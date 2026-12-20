@@ -96,12 +96,19 @@ function clockTime(beforeLead: string, lead: string, word: string, ahead: Readon
   const follows = trail === "" ? norm(next) : "";
   if (isAmountWord(follows) || AMOUNT_FOLLOWERS.includes(follows)) return undefined;
   const timed = meridiem !== "" || MERIDIEMS.includes(follows) || follows === "o'clock";
+  const bareLead = norm(lead);
+  const anchored =
+    trail === "" &&
+    timeAnchor(next, ahead[1] ?? "") &&
+    !NON_TIME_LEADS.includes(bareLead) &&
+    !VERSION_LEADS.includes(bareLead) &&
+    !AMOUNT_LEADS.includes(bareLead);
   if (
     !timed &&
-    (!TIME_LEADS.includes(norm(lead)) ||
+    (!(TIME_LEADS.includes(bareLead) || anchored) ||
       AMOUNT_LEADS.includes(norm(beforeLead)) ||
       VERSION_LEADS.includes(norm(beforeLead)) ||
-      (RANGE_WORDS.includes(norm(lead)) && DOTTED.test(norm(beforeLead))) ||
+      (!anchored && RANGE_WORDS.includes(bareLead) && DOTTED.test(norm(beforeLead))) ||
       (trail === "" && versionOrAmountRange(ahead)))
   )
     return undefined;
@@ -159,6 +166,36 @@ function clockLookahead(words: ReadonlyArray<string>, at: number) {
   return words.slice(at + 1, end + 1);
 }
 
+/** The joiners each range opener allows; "" is a range that opens its sentence. */
+const RANGE_JOINERS = new Map([
+  ["", ["to", "-"]],
+  ["from", ["to", "until", "through", "-"]],
+  ["between", ["and"]],
+]);
+
+/**
+ * The start of "from 2.30 to 3.45 pm" is timed by the meridiem of its end. Without an opener the
+ * meridiem may belong to a deadline instead: "keep the price at 2.30 through 5.15 pm".
+ */
+function dottedRangeStart(
+  beforeLead: string,
+  lead: string,
+  word: string,
+  [next = "", end = "", ...afterEnd]: ReadonlyArray<string>,
+  terms: ProtectedTerms,
+) {
+  const joiner = next === "-" || next === "–" ? "-" : norm(next);
+  // A lead of punctuation alone normalizes to "" but does not open the sentence.
+  const opener = lead === "" ? "" : norm(lead) || undefined;
+  return opener !== undefined &&
+    RANGE_JOINERS.get(opener)?.includes(joiner) &&
+    CLOCK_DOT.exec(word)?.[5] === "" &&
+    !terms.contains(end) &&
+    clockTime("", "", end, afterEnd) !== undefined
+    ? clockTime(beforeLead, "from", word, [])
+    : undefined;
+}
+
 /** A word that ends the previous sentence gives no context to the next one. */
 const sentenceWord = (word: string | undefined) =>
   word === undefined || endsSentence(word) ? "" : word;
@@ -179,9 +216,11 @@ function clockTimes(words: string[], terms: ProtectedTerms) {
         timeAnchor(ahead[2] ?? "", ahead[3] ?? ""));
     const meeting =
       norm(beforeLead) === "meet" && norm(lead) === "at" && (next === "" || CLOCK_DOT.test(word));
+    const rangeStart = dottedRangeStart(beforeLead, lead, word, ahead, terms);
     if (
       !anchored &&
       !meeting &&
+      rangeStart === undefined &&
       !MERIDIEMS.includes(norm(next)) &&
       norm(next) !== "o'clock" &&
       !/\d(?:am|pm)\b/i.test(word)
@@ -190,7 +229,7 @@ function clockTimes(words: string[], terms: ProtectedTerms) {
     const military = timeContext(beforeLead, lead, ahead)
       ? militaryTime(word, anchored)
       : undefined;
-    const written = military ?? clockTime(beforeLead, lead, word, ahead);
+    const written = military ?? rangeStart ?? clockTime(beforeLead, lead, word, ahead);
     if (written !== undefined) words[at] = written;
   });
 }

@@ -42,6 +42,7 @@ import { observeResize } from "~/lib/observeResize";
 import { findAssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
 import { RevertConfirmHost, openRevertConfirm } from "./ChatOverlayHosts";
 import { MessagesTimeline } from "./MessagesTimeline";
+import { SecretRequestCard, fillPendingSecretRequest } from "./SecretRequestCard";
 import { TimelineMinimap } from "./TimelineMinimap";
 import { OwnerWindowContext } from "../../lib/ownerWindow";
 import { PortalContainerContext } from "../ui/portal-container";
@@ -3013,4 +3014,131 @@ it("captures rendered opening text when replying to a formatted response in a th
   const citation = replies[0]!.citation;
   expect(citation.text).toBe("Summary\n\n\nFixed clamp in foo.ts.");
   expect(findAssistantCitationSourceAnchor(popoutWindow.document, citation)).not.toBeNull();
+});
+
+it("focuses the secret input and respects owning-window text selection in a thread pop-out", async () => {
+  const popoutWindow = window.open("about:blank", "", "popup,width=640,height=480");
+  if (popoutWindow === null) throw new Error("expected pop-out window to open");
+  using _popout = { [Symbol.dispose]: () => popoutWindow.close() };
+  // Matches threadPopoutStore.ts:makeNodesWithThisDocument so React nodes stay instanceof Element.
+  Object.defineProperties(popoutWindow.document, {
+    createElement: { value: document.createElement.bind(document) },
+    createElementNS: { value: document.createElementNS.bind(document) },
+    createTextNode: { value: document.createTextNode.bind(document) },
+    createComment: { value: document.createComment.bind(document) },
+    createDocumentFragment: { value: document.createDocumentFragment.bind(document) },
+  });
+
+  const at = DateTime.makeUnsafe(CREATED_AT);
+  const item = {
+    id: TurnItemId.make("secret-popout-1"),
+    threadId: ThreadId.make("thread-secret-popout"),
+    runId: RunId.make("run-1"),
+    nodeId: null,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: 0,
+    status: "running" as const,
+    title: null,
+    startedAt: at,
+    completedAt: null,
+    updatedAt: at,
+    type: "secret_request" as const,
+    label: "DEPLOY_TOKEN",
+    reason: "Needed to deploy.",
+    secretStatus: "pending" as const,
+  };
+
+  await using _popoutScreen = await render(
+    createPortal(
+      <OwnerWindowContext value={popoutWindow}>
+        <PortalContainerContext value={popoutWindow.document.body}>
+          <SecretRequestCard environmentId={ENVIRONMENT_ID} item={item} visibility="local" />
+        </PortalContainerContext>
+      </OwnerWindowContext>,
+      popoutWindow.document.body,
+    ),
+    { router: false },
+  );
+
+  const input = popoutWindow.document.querySelector<HTMLInputElement>('input[type="password"]');
+  const reason = [...popoutWindow.document.querySelectorAll<HTMLElement>("p")].find((node) =>
+    node.textContent?.includes("Needed to deploy."),
+  );
+  if (!input || !reason) throw new Error("expected pop-out secret input and reason");
+
+  // Non-collapsed selection in the main window must not block clicking the card in the pop-out.
+  const mainNote = document.body.appendChild(document.createElement("p"));
+  mainNote.textContent = "Main window selection";
+  using _mainNote = {
+    [Symbol.dispose]: () => {
+      window.getSelection()?.removeAllRanges();
+      mainNote.remove();
+    },
+  };
+  const mainRange = document.createRange();
+  mainRange.selectNodeContents(mainNote);
+  window.getSelection()?.removeAllRanges();
+  window.getSelection()?.addRange(mainRange);
+
+  await click(reason);
+  expect(popoutWindow.document.activeElement).toBe(input);
+
+  // Selecting text inside the pop-out card's reason must not steal focus back to the input.
+  input.blur();
+  window.getSelection()?.removeAllRanges();
+  const popoutRange = popoutWindow.document.createRange();
+  popoutRange.selectNodeContents(reason);
+  popoutWindow.getSelection()?.removeAllRanges();
+  popoutWindow.getSelection()?.addRange(popoutRange);
+
+  await click(reason);
+  expect(popoutWindow.document.activeElement).not.toBe(input);
+  expect(popoutWindow.getSelection()?.isCollapsed).toBe(false);
+});
+
+it("fills a secret request field that holds only whitespace from a composer paste", async () => {
+  const at = DateTime.makeUnsafe(CREATED_AT);
+  const threadId = ThreadId.make("thread-secret-whitespace");
+  const item = {
+    id: TurnItemId.make("secret-whitespace-1"),
+    threadId,
+    runId: RunId.make("run-1"),
+    nodeId: null,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: 0,
+    status: "running" as const,
+    title: null,
+    startedAt: at,
+    completedAt: null,
+    updatedAt: at,
+    type: "secret_request" as const,
+    label: "DEPLOY_TOKEN",
+    reason: "Needed to deploy.",
+    secretStatus: "pending" as const,
+  };
+
+  await using _screen = await render(
+    <SecretRequestCard environmentId={ENVIRONMENT_ID} item={item} visibility="local" />,
+    { router: false },
+  );
+
+  const input = document.querySelector<HTMLInputElement>('input[type="password"]');
+  if (!input) throw new Error("expected secret input");
+  await userEvent.type(input, "   ");
+  expect(input.value).toBe("   ");
+  const save = [...document.querySelectorAll<HTMLButtonElement>('button[type="submit"]')][0];
+  expect(save?.disabled).toBe(true);
+
+  // Save treats the field as empty, so a paste from the composer should fill it too.
+  const filled = await act(() =>
+    fillPendingSecretRequest(ENVIRONMENT_ID, threadId, "sk-test-dummy-value"),
+  );
+  expect(filled).toBe(true);
+  expect(input.value).toBe("sk-test-dummy-value");
 });

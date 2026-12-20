@@ -132,11 +132,26 @@ export function shouldTypeToFocusComposer(event: KeyboardEvent): boolean {
   return true;
 }
 
+export function wslImagePasteReader(data: DataTransfer, trusted: boolean) {
+  const read = window.desktopBridge?.takeWslImagePaste;
+  return read &&
+    trusted &&
+    data.files.length === 0 &&
+    data.types.every((type) => type === "text/plain") &&
+    data.getData("text/plain") === ""
+    ? read
+    : undefined;
+}
+
 export function shouldPasteToFocusComposer(event: ClipboardEvent): boolean {
   const clipboardData = event.clipboardData;
   if (!clipboardData) return false;
   if (!shouldRedirectInputToComposer(event)) return false;
-  if (clipboardData.getData("text/plain").length > 0) return true;
+  if (
+    clipboardData.getData("text/plain").length > 0 ||
+    wslImagePasteReader(clipboardData, event.isTrusted)
+  )
+    return true;
   const { files, folders, unreadyImages } = splitTransferredFiles(clipboardData);
   return files.length > 0 || folders.length > 0 || unreadyImages > 0;
 }

@@ -52,14 +52,24 @@ import {
 import {
   clearComposerDraft,
   composerDraftsAtom,
+  composerDraftsReadyAtom,
+  isEmptyComposerDraft,
   moveComposerDraft,
   queuedEditDraftKey,
   readComposerDraft,
   restoreComposerDraft,
   setComposerDraftText,
+  waitForComposerDraftsLoaded,
 } from "./composerDrafts.ts";
 import { environmentCatalog } from "./environments.ts";
 import { appAtomRegistry } from "./registry.ts";
+import {
+  moveReviewComments,
+  readPendingReviewComments,
+  reviewCommentsReadyAtom,
+  reviewCommentThreadKeysAtom,
+  waitForReviewCommentsLoaded,
+} from "./reviewComments.ts";
 import {
   environmentProjects,
   environmentThreadDetails,
@@ -319,6 +329,13 @@ export function keptQueuedEditAttachments(
   return kept.length === edit.existingAttachments.length ? edit.existingAttachments : kept;
 }
 
+export function readQueuedEditAttachmentCount(ref: ThreadRef, draftKey: string): number {
+  const key = threadKey(ref);
+  const edit = queuedRunEdits.get(key);
+  if (edit === null || queuedEditDraftKey(key, edit.runId) !== draftKey) return 0;
+  return keptQueuedEditAttachments(edit, readComposerDraft(draftKey).text).length;
+}
+
 function discardEditDraft(ref: ThreadRef, runId: RunId) {
   const editKey = queuedEditDraftKey(threadKey(ref), runId);
   clearComposerDraft(editKey);
@@ -344,7 +361,7 @@ function exitQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
     // A cleared edit has nothing to put back, so it can only be discarded.
     threadDraftEmpty:
       (recoveredText.trim() !== "" || attachments.length > 0) &&
-      threadDraft.text.trim() === "" &&
+      isEmptyComposerDraft(threadDraft) &&
       readDraftAttachments(key).length === 0,
   });
   if (exit !== "kept") {
@@ -357,15 +374,18 @@ function exitQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
 }
 
 const unsentDraftKeysAtom = Atom.make((get) => {
-  const keys = new Set(get(draftAttachmentKeysAtom));
+  if (!get(composerDraftsReadyAtom) || !get(reviewCommentsReadyAtom)) return [];
+  const keys = new Set([...get(draftAttachmentKeysAtom), ...get(reviewCommentThreadKeysAtom)]);
   for (const [key, draft] of Object.entries(get(composerDraftsAtom))) {
-    if (draft.text.trim() !== "" || draft.records.length > 0) keys.add(key);
+    if (!isEmptyComposerDraft(draft)) keys.add(key);
   }
   return [...keys];
 });
 
-/** Takes a thread's unsent draft and attachments along when it moves to another machine. */
+/** Takes a thread's unsent draft, attachments and review comments along when it moves to another machine. */
 export function installMovedThreadDrafts(): () => void {
+  void waitForComposerDraftsLoaded();
+  void waitForReviewCommentsLoaded();
   return subscribeMovedThreadDrafts({
     registry: appAtomRegistry,
     draftKeysAtom: unsentDraftKeysAtom,
@@ -377,14 +397,20 @@ export function installMovedThreadDrafts(): () => void {
       const toKey = threadKey(to);
       const destination = readComposerDraft(toKey);
       if (
-        destination.text.trim() !== "" ||
-        destination.records.length > 0 ||
-        readDraftAttachments(toKey).length > 0
+        !isEmptyComposerDraft(destination) ||
+        readDraftAttachments(toKey).length > 0 ||
+        readPendingReviewComments(to).length > 0
       ) {
         return;
       }
-      moveComposerDraft(fromKey, toKey);
-      moveDraftAttachments(fromKey, toKey, to.environmentId);
+      const source = readComposerDraft(fromKey);
+      Atom.batch(() => {
+        if (source.text !== "" || source.records.length > 0) {
+          moveComposerDraft(fromKey, toKey);
+        }
+        moveDraftAttachments(fromKey, toKey, to.environmentId);
+        moveReviewComments(from, to);
+      });
     },
   });
 }

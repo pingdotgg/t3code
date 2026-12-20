@@ -545,11 +545,49 @@ describe("extractTerminalLinks", () => {
     ["troff: ls.1:4: warning: can't find font 'Q'", "ls.1:4"],
     ["tbl:table.ms:4: error: premature end of file", "table.ms:4"],
     ["mandoc: ls.1:3:2: ERROR: skipping unknown macro: .foo bar", "ls.1:3:2"],
+    [
+      "troff:/tmp/a372/plain/ls.1:3: warning: name 'bogus' not defined [-w mac]",
+      "/tmp/a372/plain/ls.1:3",
+    ],
+    ["pic:p.ms:3: error: newline in string", "p.ms:3"],
+    ["eqn:e.ms:1: error: syntax error", "e.ms:1"],
+    ["refer:r.ms:2: error: unknown command 'foo'", "r.ms:2"],
   ])("opens the document of the roff diagnostic %j at its line", (line, text) => {
     const start = line.indexOf(text);
     expect(extractTerminalLinks(line)).toEqual([
       { kind: "path", text, start, end: start + text.length },
     ]);
+  });
+
+  it.each([
+    ["mandoc: my dir/ls.1:4:2: ERROR: skipping unknown macro: .BOGUS", "my dir/ls.1:4:2"],
+    ["mandoc: /tmp/my dir/ls.1:4:2: ERROR: skipping unknown macro: .BOGUS", "/tmp/my dir/ls.1:4:2"],
+  ])("opens the spaced document of the mandoc message %j at its line", (line, text) => {
+    expect(
+      extractTerminalLinks(line)
+        .filter((match) => match.start === 8)
+        .map(({ text, start, end }) => ({ text, start, end })),
+    ).toEqual([{ text, start: 8, end: 8 + text.length }]);
+  });
+
+  it.each([
+    ["troff:my dir/ls.1:3: warning: name 'bogus' not defined [-w mac]", "my dir/ls.1:3"],
+    [
+      "troff:/tmp/a372/my dir/ls.1:3: warning: name 'bogus' not defined [-w mac]",
+      "/tmp/a372/my dir/ls.1:3",
+    ],
+    ["tbl:my dir/t.ms:4: error: unexpected end of input", "my dir/t.ms:4"],
+    [
+      "soelim:./my dir/s.ms:1: error: cannot open 'nosuch.ms': No such file or directory",
+      "./my dir/s.ms:1",
+    ],
+  ])("opens the spaced document of the groff message %j at its line", (line, text) => {
+    const start = line.indexOf(":") + 1;
+    expect(
+      extractTerminalLinks(line)
+        .filter((match) => match.start === start)
+        .map(({ text, start, end }) => ({ text, start, end })),
+    ).toEqual([{ text, start, end: start + text.length }]);
   });
 
   it("links nothing for a troff warning on standard input", () => {
@@ -639,6 +677,39 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    [
+      'my dir/README.rst:4: (ERROR/3) Content block expected for the "note" directive; none found.',
+      "my dir/README.rst:4",
+    ],
+    [
+      'my dir/README.rst:4: D000 Content block expected for the "note" directive; none found.',
+      "my dir/README.rst:4",
+    ],
+    [
+      '/tmp/my dir/README.rst:4: (ERROR/3) Content block expected for the "note" directive; none found.',
+      "/tmp/my dir/README.rst:4",
+    ],
+  ])("opens the spaced file of the Docutils or doc8 message %j at its line", (line, text) => {
+    expect(
+      extractTerminalLinks(line)
+        .filter((match) => match.start === 0)
+        .map(({ text, start, end }) => ({ text, start, end })),
+    ).toEqual([{ text, start: 0, end: text.length }]);
+  });
+
+  it.each([
+    ["my dir/bad.py:1 at module level:", "my dir/bad.py:1"],
+    ["my dir/bad.py:1 in public function `f`:", "my dir/bad.py:1"],
+    ["/tmp/my dir/bad.py:1 in public function `f`:", "/tmp/my dir/bad.py:1"],
+  ])("opens the spaced file of the pydocstyle message %j at its line", (line, text) => {
+    expect(
+      extractTerminalLinks(line)
+        .filter((match) => match.start === 0)
+        .map(({ text, start, end }) => ({ text, start, end })),
+    ).toEqual([{ text, start: 0, end: text.length }]);
+  });
+
+  it.each([
     ["README.rst:4: D001 Line too long", "README.rst:4"],
     ["notes.txt:5: D005 No newline at end of file", "notes.txt:5"],
   ])("opens the file of the doc8 error %j at its line", (line, text) => {
@@ -655,6 +726,27 @@ describe("extractTerminalLinks", () => {
       { kind: "path", text, start: 0, end: text.length },
     ]);
   });
+
+  it.each([
+    ["my dir/m.i:3: Error: Syntax error in input(1).", "my dir/m.i:3", ["dir/m.i:3"]],
+    ["./my dir/m.i:3: Error: Syntax error in input(1).", "./my dir/m.i:3", ["./my", "dir/m.i:3"]],
+    [
+      "/tmp/my dir/ex.i:2: Warning 401: Nothing known about base class 'Bar'. Ignored.",
+      "/tmp/my dir/ex.i:2",
+      ["/tmp/my", "dir/ex.i:2"],
+    ],
+  ])(
+    "opens the spaced file of the SWIG message %j, with its bare paths as fallbacks",
+    (line, text, inner) => {
+      expect(
+        extractTerminalLinks(line).map((link) => [
+          link.text,
+          link.start,
+          (link.inner ?? []).map((path) => path.text),
+        ]),
+      ).toEqual([[text, 0, inner]]);
+    },
+  );
 
   it.each([
     ["possible bashism in build.sh line 3 (exponentiation is not POSIX):", "build.sh"],
@@ -709,13 +801,18 @@ describe("extractTerminalLinks", () => {
     ).toEqual([{ kind: "path", text, start: 0, end: text.length }]);
   });
 
-  it.each([
+  it.each<[string, string, string?]>([
     ["Error: g.dot: syntax error in line 3 near '->'", "g.dot"],
     ["Error: graphs/g.gv: syntax error in line 3 near '->'", "graphs/g.gv"],
     ["Error: my app/g.dot: syntax error in line 3 near ';'", "my app/g.dot"],
     ["Error: /tmp/my app/g.dot: syntax error in line 3 near ';'", "/tmp/my app/g.dot"],
-  ])("opens the graph file of the Graphviz error %j at its line", (line, path) => {
-    expect(extractTerminalLinks(line)).toEqual([
+    [
+      "Error: /work/My App/diagrams/my graph.dot: syntax error in line 3 near ';'",
+      "/work/My App/diagrams/my graph.dot",
+      "/work/My App",
+    ],
+  ])("opens the graph file of the Graphviz error %j at its line", (line, path, folder) => {
+    expect(extractTerminalLinks(line, folder)).toEqual([
       { kind: "path", text: `${path}:3`, start: 7, end: 7 + path.length },
     ]);
   });
