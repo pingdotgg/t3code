@@ -5,6 +5,7 @@ import * as Logger from "effect/Logger";
 import * as PlatformError from "effect/PlatformError";
 import * as Queue from "effect/Queue";
 import * as References from "effect/References";
+import * as Scheduler from "effect/Scheduler";
 import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
 import * as Stdio from "effect/Stdio";
@@ -306,6 +307,98 @@ it.layer(NodeServices.layer)("effect-codex-app-server protocol", (it) => {
         assert.deepEqual(notifications, [{ method: "xé" }, { method: "x/a" }]);
         assert.deepEqual(logged, [firstLine, { method: "xé" }, secondLine, { method: "x/a" }]);
       }),
+  );
+
+  it.effect("logs and routes every kind of incoming line exactly as before", () =>
+    Effect.gen(function* () {
+      const { stdio, input, output } = yield* makeInMemoryStdio();
+      const events: Array<CodexProtocol.CodexAppServerProtocolLogEvent> = [];
+      const routed: Array<unknown> = [];
+      const transport = yield* CodexProtocol.makeCodexAppServerPatchedProtocol({
+        stdio,
+        logIncoming: true,
+        logger: (event) => Effect.sync(() => events.push(event)),
+        onNotification: (notification) => Effect.sync(() => routed.push(notification)),
+        onRequest: (request) => Effect.sync(() => routed.push(request)).pipe(Effect.as("ok")),
+      });
+      const response = yield* transport.request("thread/read", {}).pipe(Effect.forkScoped);
+      yield* Queue.take(output);
+
+      const lines = [
+        "warning: not-json-secret",
+        '{"unexpected":true}',
+        "[1,2]",
+        '{"method":"x/note","params":{"a":1}}',
+        '{"id":"r","method":"x/ask","result":2}',
+        '{"id":1,"result":{"ok":true}}',
+      ];
+      yield* Queue.offer(input, encoder.encode(`${lines.join("\n")}\n`));
+
+      assert.deepEqual(yield* Fiber.join(response), { ok: true });
+      assert.deepEqual(yield* decodeJson(yield* Queue.take(output)), { id: "r", result: "ok" });
+      assert.deepEqual(routed, [
+        { method: "x/note", params: { a: 1 } },
+        { id: "r", method: "x/ask", result: 2 },
+      ]);
+      assert.deepEqual(
+        events.filter((event) => event.direction === "incoming"),
+        [
+          { direction: "incoming", stage: "raw", payload: lines[0] },
+          {
+            direction: "incoming",
+            stage: "decode_failed",
+            payload: {
+              operation: "decode-wire-message",
+              issueCount: 2,
+              issueKinds: ["Encoding", "InvalidValue"],
+              maximumPathDepth: 0,
+            },
+          },
+          ...lines.slice(1).flatMap((line) => [
+            { direction: "incoming", stage: "raw", payload: line },
+            { direction: "incoming", stage: "decoded", payload: JSON.parse(line) },
+          ]),
+        ],
+      );
+      assert.notInclude(JSON.stringify(events.slice(1)), "secret");
+    }),
+  );
+
+  it.effect("routes a notification burst within its run-loop step budget", () =>
+    Effect.gen(function* () {
+      // Counts fiber run-loop steps, a deterministic proxy for reader CPU per Codex frame.
+      class CountingScheduler extends Scheduler.MixedScheduler {
+        steps = 0;
+        override shouldYield(fiber: Parameters<Scheduler.MixedScheduler["shouldYield"]>[0]) {
+          this.steps++;
+          return super.shouldYield(fiber);
+        }
+      }
+      const scheduler = new CountingScheduler();
+      const count = 100;
+      const { stdio, input } = yield* makeInMemoryStdio();
+      const done = yield* Deferred.make<void>();
+      let seen = 0;
+      yield* CodexProtocol.makeCodexAppServerPatchedProtocol({
+        stdio,
+        onNotification: () =>
+          Effect.suspend(() =>
+            ++seen === count ? Deferred.succeed(done, undefined) : Effect.succeed(true),
+          ).pipe(Effect.asVoid),
+      }).pipe(Effect.provideService(Scheduler.Scheduler, scheduler));
+      const burst = Array.from({ length: count }, (_, index) =>
+        encodeUnknownJsonString({
+          method: "item/agentMessage/delta",
+          params: { delta: `${index}` },
+        }),
+      );
+      const before = scheduler.steps;
+      yield* Queue.offer(input, encoder.encode(`${burst.join("\n")}\n`));
+      yield* Deferred.await(done);
+
+      // About 30 steps per line through the schema JSON pipeline, about 15 parsing directly.
+      assert.isBelow(scheduler.steps - before, 2_000, "reader steps for 100 notifications");
+    }),
   );
 
   it.effect("keeps processing protocol messages while an approval is pending", () =>
