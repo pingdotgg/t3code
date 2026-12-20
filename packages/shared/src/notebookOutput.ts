@@ -17,12 +17,16 @@ const NEXT_LINE = new RegExp(
   `((?:${CONTROL_STRING.source})[^\\u001b\\u009c\\u0018\\u001a\\n]*)|\\u001b\\0*E|\\u0085`,
   "gu",
 );
+// A terminal reset is hidden like a screen clear, so the rows before it stay independent too.
+const RESET = /\u001b\0*c/gu;
 
 export function notebookStreamText(
   text: string,
   stripControls: (text: string) => string = terminalOutputPlainText,
 ): string {
-  text = stripSavedOsc(text).replace(NEXT_LINE, (_match, payload?: string) => payload ?? "\n");
+  text = stripSavedOsc(text)
+    .replace(NEXT_LINE, (_match, payload?: string) => payload ?? "\n")
+    .replace(RESET, "");
   if (!LINE_EDIT.test(text)) return terminalOutputCollapseRedraws(stripControls(text));
 
   // Replay horizontal edits, including cursor restores within a line. Keep each line
