@@ -1025,6 +1025,8 @@ export default function DiffPanel({
     if (!file) return false;
     codeViewScroll.discard();
     updateCollapsedDiffFiles((current) => {
+      // An expanded file in folds the session already stores leaves them unchanged.
+      if (!current.has(file.fileKey) && current === storedCollapsedDiffFileKeys) return current;
       const next = new Set(current);
       next.delete(file.fileKey);
       return next;
