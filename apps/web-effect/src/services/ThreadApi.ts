@@ -98,6 +98,7 @@ import {
   type ThreadRelations,
 } from "../domain/thread/detailsData.ts";
 import * as ThreadDetailsData from "../domain/thread/detailsData.ts";
+import { hasSettledDelegatedChild } from "@t3tools/client-runtime/state/thread-subagents";
 import {
   deriveSubagentPane,
   deriveSubagentsPanel,
@@ -708,6 +709,8 @@ export class ThreadApi extends Context.Service<
     readonly vcsRefs: (input: {
       readonly cwd: string;
       readonly query: string;
+      /** Where the next page starts, from the previous page's `nextCursor`. */
+      readonly cursor?: number;
     }) => Effect.Effect<VcsListRefsResult, ThreadDetailsData.DetailsActionError>;
     /** Opens a folder in any editor the server detected, or its file manager. */
     readonly openInEditor: (input: {
@@ -1181,8 +1184,15 @@ const make = Effect.gen(function* () {
       Effect.map(refOf(threadId), (ref) =>
         subagentStructure(ref).pipe(
           Stream.switchMap((projection) =>
-            Stream.zipLatest(shells.changes(ref.environmentId), remoteShellsOf(projection)).pipe(
-              Stream.map(([state, remote]) => {
+            Stream.zipLatestAll(
+              shells.changes(ref.environmentId),
+              remoteShellsOf(projection),
+              // Only a settled family read proves a settled child missing from the shells is gone.
+              hasSettledDelegatedChild(projection)
+                ? familyRows(ref.environmentId, threadId, true)
+                : Stream.succeed(null),
+            ).pipe(
+              Stream.map(([state, remote, family]) => {
                 const list = Option.match(state.snapshot, {
                   onNone: () => [],
                   onSome: (snapshot) => snapshot.threads,
@@ -1192,6 +1202,7 @@ const make = Effect.gen(function* () {
                   shell: list.find((thread) => thread.id === threadId) ?? null,
                   descendants: descendantSubagentShells(list, threadId),
                   reopenedRemoteTaskIds: ThreadDetailsData.reopenedRemoteTasks(projection, remote),
+                  childShellsComplete: family?.read === "settled" && Option.isSome(state.snapshot),
                 });
               }),
             ),
@@ -2017,11 +2028,12 @@ const make = Effect.gen(function* () {
       // After the thread's earlier changes, as apps/web's thread commands run.
       return Effect.flatMap(refOf(action.threadId), (ref) => queue.serial(ref, operation));
     },
-    vcsRefs: ({ cwd, query }) =>
+    vcsRefs: ({ cwd, query, cursor }) =>
       Effect.flatMap(rpc.client, (client) =>
         client[WS_METHODS.vcsListRefs]({
           cwd,
           limit: 100,
+          ...(cursor === undefined ? {} : { cursor }),
           ...(query.length === 0 ? {} : { query, includeMatchingRemoteRefs: true }),
         }),
       ).pipe(

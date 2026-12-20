@@ -10,7 +10,6 @@ import {
   GuestMessageId,
   isProviderDriverKind,
   ModelSelection,
-  ORCHESTRATION_V2_WS_METHODS,
   type OrchestrationV2Subagent,
   ProviderInstanceId,
   RunId,
@@ -50,7 +49,6 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
-import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import {
@@ -125,10 +123,8 @@ import * as EnvironmentServices from "../services/EnvironmentServices.ts";
 import * as Environments from "../services/Environments.ts";
 import { ProjectAvatar } from "./sidebar/sidebarVisuals.ts";
 import * as FilesApi from "../services/FilesApi.ts";
-import { EnvironmentShells } from "@t3tools/client-runtime/state/shell";
-import { agentDelegateWorktrees } from "@t3tools/client-runtime/workspace-basename-lookup";
-import { resolveWorkspaceFilePath } from "@t3tools/shared/path";
-import { findChatFileLink, replyWorkingDirectories } from "../lib/markdown/fileLinkLookup.ts";
+import { replyWorkingDirectories } from "../lib/markdown/fileLinkLookup.ts";
+import { citingReply, FindChatFileLink } from "./thread/FindChatFileLink.ts";
 import * as PreviewApi from "../services/PreviewApi.ts";
 import * as T3Server from "../services/T3Server.ts";
 import * as ThreadApi from "../services/ThreadApi.ts";
@@ -1015,119 +1011,6 @@ export class ResolveRelatedThread extends Command.Service<ResolveRelatedThread>(
 }
 
 /**
- * apps/web ChatMarkdown's findWorkspaceFileMatch: the file a relative chat link means, from the
- * thread's folder, the environment's other projects or the folders the agent `cd`-ed into. Null
- * opens the link as written.
- */
-class FindChatFileLink extends Command.Service<FindChatFileLink>()("t3/thread/FindChatFileLink", {
-  args: {
-    environmentId: EnvironmentId,
-    threadId: ThreadId,
-    cwd: Schema.String,
-    lookupPath: Schema.String,
-    agentDirectories: Schema.Array(Schema.String),
-    /** The reply citing the path: when it finished (null while streaming), for its delegates. */
-    reply: Schema.optionalKey(
-      Schema.Struct({ id: Schema.String, finishedAt: Schema.NullOr(Schema.String) }),
-    ),
-    /** The server's `shellThreadFamilies`: its shell can leave finished subagents out. */
-    families: Schema.optionalKey(Schema.Boolean),
-  },
-  success: Schema.NullOr(Schema.String),
-}) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const files = yield* FilesApi.FilesApi;
-      const environments = yield* Environments.Environments;
-      // Optional so a client without the shell sync (play tests) searches the thread's folder.
-      const shells = yield* Effect.serviceOption(EnvironmentShells.EnvironmentShells);
-      return ({ environmentId, threadId, cwd, lookupPath, agentDirectories, reply, families }) =>
-        Effect.gen(function* () {
-          const snapshot = Option.isNone(shells)
-            ? Option.none()
-            : Option.flatMap(
-                yield* Stream.runHead(shells.value.changes(environmentId)),
-                (state) => state.snapshot,
-              );
-          const projectId = Option.match(snapshot, {
-            onNone: () => undefined,
-            onSome: (shell) => shell.threads.find((thread) => thread.id === threadId)?.projectId,
-          });
-          const projectRoots = Option.match(snapshot, {
-            onNone: () => [],
-            onSome: (shell) =>
-              shell.projects.flatMap((project) =>
-                project.id === projectId ? [] : [project.workspaceRoot],
-              ),
-          });
-          // apps/web's agentDelegateWorktrees, from the shell and, where it leaves finished
-          // subagents out, the thread's family.
-          const delegateWorktrees =
-            reply === undefined
-              ? undefined
-              : Effect.gen(function* () {
-                  const shellThreads = Option.match(snapshot, {
-                    onNone: () => [],
-                    onSome: (shell) => shell.threads,
-                  });
-                  const familyThreads =
-                    families === true
-                      ? yield* environments.rpc(environmentId).client.pipe(
-                          Effect.flatMap((client) =>
-                            client[ORCHESTRATION_V2_WS_METHODS.getThreadFamily]({ threadId }),
-                          ),
-                          Effect.map((family) => family.threads),
-                          Effect.timeout("5 seconds"),
-                          Effect.orElseSucceed(() => []),
-                        )
-                      : [];
-                  const finishedAt =
-                    reply.finishedAt === null ? null : DateTime.make(reply.finishedAt);
-                  return agentDelegateWorktrees(
-                    [
-                      {
-                        sourceThreadId: threadId,
-                        sourceItemId: reply.id,
-                        item: {
-                          type: "assistant_message",
-                          completedAt: finishedAt === null ? null : Option.getOrNull(finishedAt),
-                        },
-                      },
-                    ],
-                    { sourceThreadId: threadId, sourceItemId: reply.id },
-                    [cwd, ...agentDirectories],
-                    [...shellThreads, ...familyThreads],
-                  );
-                });
-          const found = yield* findChatFileLink(files, {
-            lookupPath,
-            cwd,
-            projectRoots,
-            agentDirectories,
-            delegateWorktrees,
-          });
-          return found === null ? null : resolveWorkspaceFilePath(found, cwd);
-        });
-    }),
-  );
-}
-
-/** The reply a file link sits in, which FindChatFileLink reads its delegates' worktrees for. */
-const citingReply = (
-  snapshot: ReturnType<typeof snapshotOf>,
-  shellThreadFamilies: boolean | undefined,
-  rowId: string,
-) => {
-  const row = snapshot?.rows.find((candidate) => candidate.id === rowId);
-  return {
-    ...(row?._tag === "AssistantMessage"
-      ? { reply: { id: rowId, finishedAt: row.streaming ? null : row.updatedAt } }
-      : {}),
-    families: shellThreadFamilies === true,
-  };
-};
-
-/**
  * apps/web openFileInPreview: the file's asset URL, inside the workspace or out, opened as a
  * preview tab that the right panel then shows.
  */
@@ -1836,7 +1719,7 @@ export class LoadEarlier extends Command.Service<LoadEarlier>()("t3/thread/LoadE
 const MAX_CITATION_PAGES = 20;
 
 /** A page of history toward `/fork`'s reply: the turns a jump skipped, else the next older page. */
-class LoadForkPage extends Command.Service<LoadForkPage>()("t3/thread/LoadForkPage", {
+export class LoadForkPage extends Command.Service<LoadForkPage>()("t3/thread/LoadForkPage", {
   args: { threadId: ThreadId, gapSeamItemId: Schema.optional(Schema.String) },
   success: ThreadViewMessage,
 }) {

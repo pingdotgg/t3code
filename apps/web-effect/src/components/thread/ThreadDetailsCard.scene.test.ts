@@ -342,63 +342,79 @@ it.effect("keeps a thread's expanded issue list open across mounts, per thread",
   }),
 );
 
-it.effect("issue rows show the issue's comment count, as apps/web", () =>
-  Effect.gen(function* () {
-    const detail = { ...SourceControlFixtures.memoryIssue(), commentCount: 1234 };
-    const link = decodeIssue({
-      tracker: detail.tracker,
-      host: detail.host,
-      scope: detail.scope,
-      key: detail.key,
-      projectId: detail.projectId,
-      url: detail.url,
-      source: "agent",
-      linkedAt: "2026-12-03T00:00:00.000Z",
-      displayKey: detail.displayKey,
-      title: detail.title,
-    });
-    const s = yield* HtmlScene.make(ThreadDetailsCard, props);
-    s.shared(I18n, { locale: "en" })
-      .shared(StoredLastInvokedScripts, {})
-      .shared(ThreadDetailsPullRequestsExpanded, false)
-      .shared(ThreadDetailsIssuesExpanded, false)
-      .keepPending("vcs")
-      .keepPending("access")
-      .loaded(
-        "config",
-        ServerConfigFixtures.serverConfig({ environment: { capabilities: { issues: true } } }),
-      )
-      .keepPending("remoteOpen")
-      .keepPending("remoteEditors")
-      .keepPending("facts")
-      .loaded("settings", DEFAULT_CLIENT_SETTINGS)
-      .loaded("relations", {
-        projectId: ProjectId.make("project-1"),
-        current: null,
-        others: [],
-        lineage: [],
-        runningCount: 0,
-        issues: [link],
-      })
-      .loaded(
-        "issueDetails",
-        {
-          reference: {
-            environmentId: memoryEnvironmentId,
-            projectId: detail.projectId,
-            tracker: detail.tracker,
-            host: detail.host ?? "",
-            scope: detail.scope,
-            key: detail.key,
+it.effect(
+  "issue rows show the issue's state, tracker, assignees and comment count, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const detail = {
+        ...SourceControlFixtures.memoryIssue(),
+        commentCount: 1234,
+        state: { category: "closed" as const, name: "Closed", closeReason: "completed" },
+        assignees: [
+          { login: "ada", name: "Ada Lovelace", avatarUrl: null },
+          { login: "grace", name: "", avatarUrl: null },
+        ],
+      };
+      const link = decodeIssue({
+        tracker: detail.tracker,
+        host: detail.host,
+        scope: detail.scope,
+        key: detail.key,
+        projectId: detail.projectId,
+        url: detail.url,
+        source: "agent",
+        linkedAt: "2026-12-03T00:00:00.000Z",
+        displayKey: detail.displayKey,
+        title: detail.title,
+      });
+      const s = yield* HtmlScene.make(ThreadDetailsCard, props);
+      s.shared(I18n, { locale: "en" })
+        .shared(StoredLastInvokedScripts, {})
+        .shared(ThreadDetailsPullRequestsExpanded, false)
+        .shared(ThreadDetailsIssuesExpanded, false)
+        .keepPending("vcs")
+        .keepPending("access")
+        .loaded(
+          "config",
+          ServerConfigFixtures.serverConfig({ environment: { capabilities: { issues: true } } }),
+        )
+        .keepPending("remoteOpen")
+        .keepPending("remoteEditors")
+        .keepPending("facts")
+        .loaded("settings", DEFAULT_CLIENT_SETTINGS)
+        .loaded("relations", {
+          projectId: ProjectId.make("project-1"),
+          current: null,
+          others: [],
+          lineage: [],
+          runningCount: 0,
+          issues: [link],
+        })
+        .loaded(
+          "issueDetails",
+          {
+            reference: {
+              environmentId: memoryEnvironmentId,
+              projectId: detail.projectId,
+              tracker: detail.tracker,
+              host: detail.host ?? "",
+              scope: detail.scope,
+              key: detail.key,
+            },
           },
-        },
-        detail,
-      )
-      .keepPending("tracksFolders")
-      .expectMount(FitDetailsDensity({ density: "full" }))
-      .expect(HtmlLocator.role("img", { name: "1,234 comments" }))
-      .toExist();
-  }),
+          detail,
+        )
+        .keepPending("tracksFolders")
+        .expectMount(FitDetailsDensity({ density: "full" }))
+        .expect(HtmlLocator.role("img", { name: "1,234 comments" }))
+        .toExist()
+        .expect(HtmlLocator.role("img", { name: "Closed" }))
+        .toExist()
+        .expect(HtmlLocator.role("img", { name: "GitHub" }))
+        .toExist()
+        .expect(HtmlLocator.role("img", { name: "Assignees: Ada Lovelace and grace" }))
+        .toExist();
+    }),
 );
 
 const remoteTask = Schema.decodeSync(OrchestrationV2Subagent)({
@@ -524,6 +540,44 @@ it.effect("lists a task delegated to a linked environment, on it with its timer,
         }),
       );
   }),
+);
+
+it.effect(
+  "offers Open subagents for finished children only while the Subagents tab has them, as apps/web (#59734)",
+  () =>
+    Effect.gen(function* () {
+      const finished = deriveThreadRelations(
+        Projection.projection("thread-1", { subagents: [remoteTask] }),
+      );
+      const scene = (available: boolean) =>
+        Effect.gen(function* () {
+          const s = yield* HtmlScene.make(ThreadDetailsCard, props);
+          s.shared(I18n, { locale: "en" })
+            .shared(StoredLastInvokedScripts, {})
+            .shared(ThreadDetailsPullRequestsExpanded, false)
+            .shared(ThreadDetailsIssuesExpanded, false)
+            .keepPending("vcs")
+            .keepPending("access")
+            .keepPending("config")
+            .keepPending("remoteOpen")
+            .keepPending("remoteEditors")
+            .keepPending("facts")
+            .loaded("settings", DEFAULT_CLIENT_SETTINGS)
+            .loaded("relations", finished)
+            .loaded("subagents", { available, tab: null, key: null, activeKey: null })
+            .keepPending("tracksFolders")
+            .keepPending("linkedOpens")
+            .expectMount(FitDetailsDensity({ density: "full" }));
+          return s;
+        });
+      // An archived child stays a Previous agents row, but the Subagents tab leaves it out.
+      (yield* scene(false))
+        .expect(HtmlLocator.role("button", { name: "Open subagents in panel" }))
+        .toBeAbsent();
+      (yield* scene(true))
+        .expect(HtmlLocator.role("button", { name: "Open subagents in panel" }))
+        .toExist();
+    }),
 );
 
 it("shows follow-ups queued to one linked-environment thread in that thread's one row (#58724)", () => {

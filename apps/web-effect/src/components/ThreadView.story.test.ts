@@ -39,6 +39,7 @@ import {
   LoadCitedPage,
   MoveDepartedDraft,
   LoadEarlier,
+  LoadForkPage,
   RefreshCheckoutStatus,
   RenameThread,
   ResolveRelatedThread,
@@ -1406,6 +1407,46 @@ describe("ThreadView citations", () => {
       assert.strictEqual(s.model.citationReveal?.state, "revealed");
       s.resolve(LoadCitedPage, ThreadViewMessage.LoadedCitedPage({ nonce, failed: false }));
     }),
+  );
+});
+
+describe("ThreadView /fork", () => {
+  it.effect(
+    "loads earlier history until the last reply shows, then forks it, as apps/web (#56335)",
+    () =>
+      Effect.gen(function* () {
+        const withTarget = (forkTarget: ReturnType<typeof turn>["meta"]["forkTarget"]) => {
+          const built = turn("idle", ["m-3"]);
+          return { ...built, meta: { ...built.meta, forkTarget } };
+        };
+        const s = yield* Story.make(ThreadView, props);
+        s.keepPending("config")
+          .keepPending("serverOrigin")
+          .keepPending("settings")
+          .keepPending("worktreeSetup")
+          .keepPending("childInputs")
+          .loaded("thread", withTarget({ _tag: "load", cursor: "start:" }));
+        const fork = { expected: "/fork ", rangeStart: 0, rangeEnd: 6 };
+        s.send(ThreadViewMessage.RequestedForkLatest(fork));
+        s.expectExact(LoadForkPage.make({ threadId }));
+        assert.strictEqual(s.model.forkRequest?.state, "loading");
+
+        // The page landed with the reply's run, so the composer takes /fork out and forks it.
+        s.loaded(
+          "thread",
+          withTarget({ _tag: "run", sourceThreadId: threadId, runId: RunId.make("run-2") }),
+        );
+        s.resolve(LoadForkPage, ThreadViewMessage.LoadedForkPage({ failed: false }));
+        assert.isNull(s.model.forkRequest);
+        assert.deepStrictEqual(
+          s.model.composerRequest?.ask,
+          ComposerAsk.ConsumeFork({
+            ...fork,
+            sourceThreadId: threadId,
+            runId: RunId.make("run-2"),
+          }),
+        );
+      }),
   );
 });
 

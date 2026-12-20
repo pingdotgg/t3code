@@ -67,6 +67,7 @@ import {
   searchSettings,
   settingsNavGroups,
   isSettingsSearchScopeAvailable,
+  settingsSearchShortcut,
   settingsSearchTargetScope,
 } from "./settings/CoreSettingsSearch.ts";
 import { PrefetchSettingsSection } from "./settings/PrefetchSettingsSection.ts";
@@ -552,13 +553,9 @@ const SearchShortcut = Mount.makeStream(
         Effect.sync(() => {
           const onKeyDown = (event: KeyboardEvent) => {
             if (event.defaultPrevented || event.isComposing) return;
-            const find =
-              event.key.toLowerCase() === "f" &&
-              (event.metaKey || event.ctrlKey) &&
-              !event.altKey &&
-              !event.shiftKey;
-            const slash = event.key === "/" && !event.metaKey && !event.ctrlKey && !event.altKey;
-            if (!find && !slash) return;
+            const shortcut = settingsSearchShortcut(event);
+            if (shortcut === null) return;
+            const slash = shortcut === "slash";
             const target = event.target;
             if (
               target instanceof HTMLElement &&
@@ -1620,9 +1617,16 @@ const SettingsViewBase = SettingsDef.make({
       showScope && activeSection !== "projects" && activeSection !== "scheduled-tasks"
         ? offlineScopeOf(h.props)
         : undefined;
-    // apps/web's configPending: the scope's machine is still connecting, so the page says Loading
-    // rather than Reconnect or unsupported.
-    const configPending = offlineScope?.connecting === true;
+    // apps/web's configPending: the scope's machine is still connecting, or connected with its
+    // config on the way, so the page says Loading rather than Reconnect or unsupported. The config
+    // is this view's own scoped read, the one the page renders from, so Loading ends with it.
+    const configPending =
+      offlineScope?.connecting === true ||
+      (showScope &&
+        activeSection !== "projects" &&
+        activeSection !== "scheduled-tasks" &&
+        scopeKeyOf(h.props) !== "" &&
+        AsyncResult.isInitial(h.queries.config));
     const targetNotice = configPending
       ? null
       : searchTargetNotice(h, m, h.props, model, scopeEnvironments, {

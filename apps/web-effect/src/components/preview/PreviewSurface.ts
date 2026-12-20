@@ -86,7 +86,7 @@ import { makeAnnotationVoice } from "../desktop/speech/annotationVoice.ts";
 import { closedTooltip, IconButton, OpenTooltip, type Tips, WithTooltip } from "../panel/chrome.ts";
 import { PanelIcons } from "../panel/panelIcons.ts";
 import { FindBar } from "../FindBar.ts";
-import { CopyText } from "../panel/clipboard.ts";
+import { CopyText, CopyTextReportingFailure } from "../panel/clipboard.ts";
 import { BrowserAction } from "../../domain/preview.ts";
 import {
   FileChooser,
@@ -423,6 +423,8 @@ export const PreviewSurfaceMessage = UiSchema.TaggedEnum({
   PressedAttachCapture: {},
   AttachedCapture: { failure: Schema.NullOr(AttachFailure) },
   PressedCopyCapturePath: {},
+  /** The copy's outcome: null once copied, else the sentence saying why it was refused. */
+  CopiedCapturePath: { failure: Schema.NullOr(Schema.String) },
   ElapsedPathCopied: {},
   PressedRevealCapture: {},
   DismissedCapture: {},
@@ -1118,9 +1120,37 @@ export const PreviewSurfaceNoDeps = Html.component({
     PressedCopyCapturePath: ($) => {
       const capture = $.model.capture;
       if (capture === null) return $;
-      return $.evolve({ capture: { ...capture, pathCopied: true } }).run(
-        CopyText.make({ text: capture.artifact.path }),
-        WaitPathCopied.make({}),
+      const m = messagesFor($.reads.i18n.locale);
+      return $.run(
+        CopyTextReportingFailure.make({ text: capture.artifact.path }).pipe(
+          Command.map((failure) =>
+            PreviewSurfaceMessage.CopiedCapturePath({
+              failure: failure === null ? null : m(failure),
+            }),
+          ),
+        ),
+      );
+    },
+    // "Copied!" only once the copy landed; a refused copy gets its own notice, which never
+    // replaces the attach result.
+    CopiedCapturePath: ($, { failure }) => {
+      const capture = $.model.capture;
+      if (capture === null) return $;
+      if (failure === null) {
+        return $.evolve({ capture: { ...capture, pathCopied: true } }).run(WaitPathCopied.make({}));
+      }
+      const m = messagesFor($.reads.i18n.locale);
+      return $.send(
+        Toast.Owner,
+        Toast.add({
+          id: "preview-capture-copy",
+          variant: "error",
+          title:
+            capture.kind === "screenshot"
+              ? m(msg("Unable to copy screenshot path"))
+              : m(msg("Unable to copy recording path")),
+          description: failure,
+        }),
       );
     },
     ElapsedPathCopied: ($) =>
@@ -2685,7 +2715,7 @@ class RevealCapture extends Command.Service<RevealCapture>()("t3/preview/RevealC
   );
 }
 
-const WaitPathCopied = Command.make("WaitPathCopied", { mode: "switch" }, () =>
+export const WaitPathCopied = Command.make("WaitPathCopied", { mode: "switch" }, () =>
   Effect.sleep("2 seconds").pipe(Effect.as(PreviewSurfaceMessage.ElapsedPathCopied())),
 );
 

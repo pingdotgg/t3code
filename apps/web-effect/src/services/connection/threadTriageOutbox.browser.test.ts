@@ -2,6 +2,8 @@ import { Persistence, ThreadTriageOutboxStore } from "@t3tools/client-runtime/pl
 import { EnvironmentId } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import { AtomRegistry } from "effect/reactivity";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
@@ -55,7 +57,7 @@ it.live(
       // Removing the environment drops what is still queued for it.
       yield* (yield* Persistence.EnvironmentOwnedDataCleanup).clear(EnvironmentId.make("studio"));
       assert.deepStrictEqual(yield* store.update((stored) => stored), []);
-    }).pipe(Effect.provide(layerStorage), Effect.scoped),
+    }).pipe(Effect.provide(layerStorage.pipe(Layer.provide(AtomRegistry.layer))), Effect.scoped),
 );
 
 it.live("another tab's offline settle reaches this tab, as in apps/web", () =>
@@ -66,5 +68,5 @@ it.live("another tab's offline settle reaches this tab, as in apps/web", () =>
     window.dispatchEvent(new StorageEvent("storage", { key: "unrelated" }));
     window.dispatchEvent(new StorageEvent("storage", { key: KEY }));
     assert.isTrue(Option.isSome(yield* Fiber.join(changed)));
-  }).pipe(Effect.provide(layerStorage), Effect.scoped),
+  }).pipe(Effect.provide(layerStorage.pipe(Layer.provide(AtomRegistry.layer))), Effect.scoped),
 );

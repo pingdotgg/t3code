@@ -279,6 +279,8 @@ export function deriveSubagentsSummary(input: {
   readonly shell: Shell | null;
   readonly descendants: ReadonlyArray<Shell>;
   readonly reopenedRemoteTaskIds: ReadonlySet<NodeId>;
+  /** A settled family read backs `descendants`, so a settled child missing from them is gone. */
+  readonly childShellsComplete?: boolean;
 }): SubagentsSummary {
   const threadId = input.projection.thread.id;
   const { eligible, rolledBackOnlyChildThreadIds } = partitionProjectionSubagents(input.projection);
@@ -319,6 +321,7 @@ export function deriveSubagentsSummary(input: {
         currentThreadId: threadId,
         projection: input.projection,
         shells: children,
+        childShellsComplete: input.childShellsComplete === true,
       }),
     tab: request ?? (active ? "running" : null),
     key: keys.key,

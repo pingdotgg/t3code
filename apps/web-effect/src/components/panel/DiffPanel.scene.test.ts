@@ -158,3 +158,44 @@ it.effect(
         .resolve(RefreshDiff, Component.noop);
     }),
 );
+
+it.effect(
+  "hides Collapse all and the file tree button when every file is a hidden test, as apps/web (#59869)",
+  () =>
+    Effect.gen(function* () {
+      const s = yield* scene(props("thread-only-tests"));
+      const collapse = HtmlLocator.role("button", { name: /^(Expand|Collapse) all files$/ });
+      const tree = HtmlLocator.role("button", { name: "Show file tree" });
+      s.loaded("gitDiff", {
+        files: [
+          {
+            path: "src/math.test.ts",
+            previousPath: null,
+            changeType: "modified",
+            additions: 1,
+            deletions: 0,
+            diffStr: "@@ src/math.test.ts",
+          },
+        ],
+        truncated: false,
+        patchesDeferred: false,
+        fileStats: true,
+        baseRef: "main",
+        headRef: "feature",
+        mergeBase: "abc123",
+        completionToken: null,
+        revision: "1",
+        untrackedFailed: false,
+      })
+        .expect(collapse)
+        .toExist()
+        .expect(tree)
+        .toExist()
+        .click(HtmlLocator.role("button", { name: "Hide test files" }))
+        .resolve(PersistStoredValue, Component.noop)
+        .expect(collapse)
+        .toBeAbsent()
+        .expect(tree)
+        .toBeAbsent();
+    }),
+);

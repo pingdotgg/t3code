@@ -5,6 +5,7 @@ import { assert, it } from "@effect/vitest";
 import { BrowserAction } from "../../domain/preview.ts";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "../../lib/keybindings.ts";
 import { Toast } from "../../ui/index.ts";
+import { CopyTextReportingFailure } from "../panel/clipboard.ts";
 import { ImportAppsWebHistory } from "./browserHistory.ts";
 import {
   captureAttachPlan,
@@ -12,6 +13,7 @@ import {
   PreviewSurfaceMessage,
   PreviewSurfaceNoDeps,
   UploadChooserFiles,
+  WaitPathCopied,
 } from "./PreviewSurface.ts";
 import { ServerBrowserEvent } from "./serverBrowser.ts";
 
@@ -207,4 +209,33 @@ it("a locked viewport keeps the ratio it was locked at through rounded sizes, as
   );
   assert.strictEqual(s.current.model.sizeDraft?.height, "300");
   assert.strictEqual(s.current.model.aspectRatio, 800 / 600);
+});
+
+it("the capture notice says Copied! only once the path is copied, as apps/web (#59774)", () => {
+  const artifact = {
+    id: "shot-1",
+    path: "/Users/me/.t3/captures/shot-1.png",
+    mimeType: "image/png",
+    sizeBytes: 80,
+  };
+  const s = Story.start(PreviewSurfaceNoDeps, props)
+    .keepPending("settings")
+    .keepPending(ImportAppsWebHistory)
+    .send(PreviewSurfaceMessage.SavedCapture({ kind: "screenshot", artifact }))
+    .send(PreviewSurfaceMessage.PressedCopyCapturePath())
+    .resolve(CopyTextReportingFailure, "Failed to copy text to the clipboard.")
+    .sent(
+      Toast.Owner,
+      Toast.add({
+        id: "preview-capture-copy",
+        variant: "error",
+        title: "Unable to copy screenshot path",
+        description: "Failed to copy text to the clipboard.",
+      }),
+    );
+  assert.isFalse(s.current.model.capture?.pathCopied);
+  s.send(PreviewSurfaceMessage.PressedCopyCapturePath()).resolve(CopyTextReportingFailure, null);
+  assert.isTrue(s.current.model.capture?.pathCopied);
+  s.resolve(WaitPathCopied, PreviewSurfaceMessage.ElapsedPathCopied());
+  assert.isFalse(s.current.model.capture?.pathCopied);
 });

@@ -1,7 +1,7 @@
 import { Component } from "effect/ui";
 import { HtmlCommand } from "effect/ui/html";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
-import { Story } from "effect/ui/testing";
+import { Locator, Story } from "effect/ui/testing";
 // oxlint-disable-next-line no-restricted-imports -- a scene stands in for the tree's kit list
 import { VirtualList, VirtualListEvents } from "effect/ui/kit";
 import { assert, it } from "@effect/vitest";
@@ -317,5 +317,17 @@ it.effect("a file tab's explorer starts where the tree that opened the file was 
     explorer
       .send(FileBrowserMessage.DoubleClickedTree({ at: opening.at + 120 }))
       .emitted(FileBrowserEvents.RequestedOpenFile({ path: "README.md", preview: false }));
+  }),
+);
+
+it.effect("Ctrl+F focuses the file search on a non-Latin layout too", () =>
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(FileBrowserNoDeps, props);
+    // The browser's root listens for the shortcut wherever focus is inside it.
+    const browser = Locator.and(Locator.className("flex-col"), Locator.className("bg-background"));
+    // A Russian layout's KeyF types "а".
+    s.loaded("dirs", at(""), root).keydown(browser, "а", { ctrl: true, code: "KeyF" });
+    assert.strictEqual(focusedRef(s), "FileBrowserSearch");
+    s.resolve(HtmlCommand.Focus, { found: true });
   }),
 );

@@ -52,6 +52,16 @@ export const pendingKeyOwnersAtom = Atom.map(pendingKeysAtom, (byOwner) => Objec
 export const clearPendingKeys = (registry: AtomRegistry.AtomRegistry, owner: string) =>
   registry.set(ownerKeysAtom(owner), NONE);
 
+/** apps/web's clearPendingKeysWhere: every matching draft's keys go, as its machine is removed. */
+export const clearPendingKeysWhere = (
+  registry: AtomRegistry.AtomRegistry,
+  matches: (draftKey: string) => boolean,
+) => {
+  for (const owner of registry.get(pendingKeyOwnersAtom)) {
+    if (matches(owner)) clearPendingKeys(registry, owner);
+  }
+};
+
 export const appendPendingKeys = (
   current: PendingKeys,
   incoming: ReadonlyArray<DetectedKey>,
