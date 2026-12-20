@@ -111,6 +111,35 @@ describe("delimited file previews", () => {
     expect(unquoted.push("=;\r")).toBe(";");
     expect(createCsvPreviewDetector().push('"SEP=;"\nItem;Qty')).toBe(";");
   });
+  it("keeps a proven quoted delimiter when finishing a truncated CSV preview", () => {
+    const truncatedRow = createCsvPreviewDetector();
+    expect(truncatedRow.push('Mass, kg;"Notes"\n5;very long truncated cell')).toBeUndefined();
+    expect(truncatedRow.finish(false)).toBe(";");
+    expect(
+      parseDelimitedPreview('Mass, kg;"Notes"\n5;very long truncated cell', ",", {
+        inputComplete: false,
+      }).rows,
+    ).toEqual([
+      ["Mass, kg", "Notes"],
+      ["5", "very long truncated cell"],
+    ]);
+
+    const truncatedHeader = createCsvPreviewDetector();
+    expect(truncatedHeader.push('a,b;"c;d";still_in_header_truncated')).toBeUndefined();
+    expect(truncatedHeader.finish(false)).toBe(";");
+
+    const noQuoteRow = createCsvPreviewDetector();
+    expect(noQuoteRow.push("Mass, kg;Notes\n5;truncated")).toBeUndefined();
+    expect(noQuoteRow.finish(false)).toBe(",");
+
+    const noQuoteCommaFree = createCsvPreviewDetector();
+    expect(noQuoteCommaFree.push("Mass;Notes\n5;truncated")).toBeUndefined();
+    expect(noQuoteCommaFree.finish(false)).toBe(";");
+
+    const noQuoteHeader = createCsvPreviewDetector();
+    expect(noQuoteHeader.push("a,b;c;truncated")).toBeUndefined();
+    expect(noQuoteHeader.finish(false)).toBe(",");
+  });
   it("bounds rows, columns and cell length and reports partial content", () => {
     const table = parseDelimitedPreview(
       Array.from({ length: 101 }, () =>
