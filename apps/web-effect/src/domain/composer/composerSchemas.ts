@@ -393,6 +393,8 @@ export const LimitRecoveryNotice = Schema.Struct({
   runId: RunId,
   errorCode: Schema.NullOr(Schema.String),
   resetAt: Schema.NullOr(Schema.String),
+  /** A continuation refused right after the reset, which recovery retries after a backoff. */
+  isRetry: Schema.optional(Schema.Boolean),
   stoppedAt: Schema.String,
   settled: Schema.Boolean,
   /** The server refuses recovery changes while a request waits for an answer. */
