@@ -2813,6 +2813,8 @@ describe("UsageService", () => {
         const revalidatedFiber = yield* service
           .readSummary({ ...WINDOW, awaitRefresh: true })
           .pipe(Effect.forkChild);
+        // Each endpoint has its own 10s timeout, so a fallback answering 8s after it starts counts.
+        yield* TestClock.adjust("8 seconds");
         yield* Deferred.succeed(releaseFallback, undefined);
         const summary = yield* Fiber.join(revalidatedFiber);
         assert.strictEqual(summary.pricing.status, "fresh");
@@ -2826,6 +2828,53 @@ describe("UsageService", () => {
           ],
         );
       }),
+  );
+
+  it.effect("an awaitRefresh read waits for a slow refetch started by an unlisted model", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-08-02T00:00:00Z"));
+      const { transcript, settings, home } = yield* setup;
+      yield* Effect.promise(() => NodeFSP.writeFile(transcript, claudeLine(1, 5)));
+      const rate = { input_cost_per_token: 1e-5, output_cost_per_token: 5e-5 };
+      const refetchStarted = yield* Deferred.make<void>();
+      let fetchCount = 0;
+      const service = yield* UsageService.make.pipe(
+        Effect.provide(
+          layerService({
+            prefix: "usage-service-unlisted-refetch",
+            home,
+            settings,
+            ratesResponse: (request) => {
+              fetchCount += 1;
+              if (fetchCount === 1)
+                return Effect.succeed(Response.json({ "claude-fable-5": rate }));
+              if (!request.url.startsWith("https://raw.githubusercontent.com/"))
+                return Effect.never;
+              return Deferred.succeed(refetchStarted, undefined).pipe(
+                Effect.andThen(Effect.sleep("4 seconds")),
+                Effect.as(Response.json({ "claude-fable-5": rate, "claude-fable-6": rate })),
+              );
+            },
+          }),
+        ),
+      );
+      assert.strictEqual((yield* service.readSummary(WINDOW)).pricing.status, "fresh");
+
+      // Two hours later the table is within its TTL, but a model it does not list forces a refetch.
+      yield* TestClock.adjust(Duration.hours(2));
+      yield* Effect.promise(() =>
+        NodeFSP.appendFile(transcript, claudeLine(2, 5, "claude-fable-6")),
+      );
+      const fiber = yield* service
+        .readSummary({ ...WINDOW, awaitRefresh: true })
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(refetchStarted);
+      yield* TestClock.adjust("4 seconds");
+      const summary = yield* Fiber.join(fiber);
+      const added = summary.buckets.find((bucket) => bucket.model === "claude-fable-6");
+      assert.strictEqual(added?.unpricedRecords, 0);
+      assert.closeTo(added?.costUsd ?? -1, 0.00035, 1e-12);
+    }),
   );
 
   it.effect("does not orphan an in-flight scan when its first caller is interrupted", () =>
@@ -3399,7 +3448,7 @@ describe("UsageService", () => {
       assert.strictEqual(cold.pricing.status, "unavailable");
       assert.strictEqual(cold.sources[0]?.refreshing, true);
       assert.strictEqual(cold.buckets[0]?.totals.outputTokens, 5);
-      const failed = yield* settle("7500 millis");
+      const failed = yield* settle("10 seconds");
       assert.strictEqual(failed.sources[0]?.refreshing, undefined);
       assert.strictEqual(requests.length, 2);
 
@@ -3412,7 +3461,7 @@ describe("UsageService", () => {
       // Past it a read retries in the background, and the second failure doubles the backoff.
       yield* TestClock.adjust("31 seconds");
       assert.strictEqual((yield* service.readSummary(WINDOW)).sources[0]?.refreshing, true);
-      yield* settle("10 seconds");
+      yield* settle("12500 millis");
       assert.strictEqual(requests.length, 4);
       yield* TestClock.adjust("61 seconds");
       assert.strictEqual((yield* service.readSummary(WINDOW)).sources[0]?.refreshing, undefined);

@@ -605,6 +605,7 @@ export const make = Effect.gen(function* () {
           ? Effect.succeed({ document, parsed })
           : Effect.fail(new EmptyRateTableError());
       }),
+      Effect.timeout(RATES_FETCH_TIMEOUT_MS),
     );
 
   // Outside in-flight rate fetches: a provisional answer prices with saved rates immediately.
@@ -637,7 +638,6 @@ export const make = Effect.gen(function* () {
       Effect.andThen(fetchRates(LITELLM_RATES_API_URL, "application/vnd.github.raw+json")),
     );
     const fetched = yield* Effect.race(primary, fallback).pipe(
-      Effect.timeout(RATES_FETCH_TIMEOUT_MS),
       Effect.catchCause(() => Effect.succeed(null)),
     );
     if (fetched === null) {
@@ -728,13 +728,14 @@ export const make = Effect.gen(function* () {
   const checkedUnlistedModels = new Set<string>();
   const refreshForUnlistedModels = Effect.fn("UsageService.refreshForUnlistedModels")(function* (
     models: ReadonlySet<string>,
+    awaitInFlight: boolean,
   ) {
     if (rates.size === 0) return;
     const unlisted = [...models].filter(
       (model) => !checkedUnlistedModels.has(model) && isUnlistedModel(rates, model),
     );
     if (unlisted.length === 0) return;
-    yield* ensureRates("unlisted");
+    yield* ensureRates("unlisted", { awaitInFlight });
     const now = yield* Clock.currentTimeMillis;
     // A failed fetch leaves the models unchecked, so a later scan tries again.
     if (ratesFetchedAtMs === null || now - ratesFetchedAtMs >= RATES_REFRESH_FLOOR_MS) return;
@@ -2228,11 +2229,11 @@ export const make = Effect.gen(function* () {
       pricingSkipped &&
       filesByDir.some((files) => files.some((file) => file.records.length > 0))
     ) {
-      yield* ensureRates("automatic");
+      yield* ensureRates("automatic", { awaitInFlight: awaitRefresh });
       pricingSkipped = false;
     }
     // A saved answer prices with saved rates and the full scan after it refetches.
-    if (!fromMemory) yield* refreshForUnlistedModels(rateModels);
+    if (!fromMemory) yield* refreshForUnlistedModels(rateModels, awaitRefresh);
 
     // Snapshot rates and pricing metadata together before resolveServiceTiers can yield to a concurrent refresh.
     const scanRates = rates;
