@@ -169,7 +169,7 @@ const REVEAL_VIEWER_WAIT_MS = 1000;
 // A desktop panel's shown report waits on the renderer's layout, which a busy machine can push past a second.
 const REVEAL_DESKTOP_SHOWN_WAIT_MS = 3000;
 const NOT_VISIBLE_REASON =
-  "No client reports this tab on screen. The tab stays in this thread's browser panel. While the user is viewing this thread, preview_open with this tabId and open: true can bring it back into view.";
+  "No client reports this tab on screen. While the user is viewing this thread, preview_open with this tabId and open: true can bring it back into view.";
 
 const DESKTOP_MISSED_WARNING =
   "The desktop app did not take this tab, usually because no T3 Code window is open. It runs in T3's separate headless browser, which does not share the desktop app's sign-ins or cookies, and some sites refuse to sign in there. If the page needs the user's accounts, ask them to open the T3 Code window, then open the page again in a new tab (reuseExistingTab false).";
