@@ -247,6 +247,13 @@ describe("appendTerminalOutput under adversarial output", () => {
         expect(feed([input.slice(0, cut), input.slice(cut)], maxChars).text).toBe(whole);
       }
     }
+    // Trailing tabs move the cursor without writing cells, so they cost none of the budget.
+    const sparse = "error\na\t\t\nb\t\t\nc\t";
+    for (let cut = 0; cut < sparse.length; cut += 1) {
+      expect(feed([sparse.slice(0, cut), sparse.slice(cut), "d"], 20).text).toBe(
+        "error\na\nb\nc       d",
+      );
+    }
     expect(feed(["abcdef", "\rX"], 3).text).toBe(feed(["abcdef\rX"], 3).text);
     expect(feed(["a\r\u0301", "a"]).text).toBe("\u0301a");
   });

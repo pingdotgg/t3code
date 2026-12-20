@@ -911,9 +911,12 @@ class Terminal {
   }
 
   private feedPlainLines(input: string): boolean {
-    const lines = input
-      .split(input.includes("\r") ? /\r?\n/ : "\n", MAX_PLAIN_LINES)
-      .map((line, index) => (index > 0 && line.includes("\t") ? expandTabs(line) : line));
+    const raw = input.split(input.includes("\r") ? /\r?\n/ : "\n", MAX_PLAIN_LINES);
+    const lines = raw.map((line, index) =>
+      index > 0 && line.includes("\t") ? expandTabs(line) : line,
+    );
+    const last = raw.at(-1)!;
+    const trailingTabs = lines.length > 1 ? last.length - trimTrailingTabs(last).length : 0;
     if (lines.length === MAX_PLAIN_LINES || lines.some((line) => line.length > this.maxChars)) {
       return false;
     }
@@ -934,6 +937,7 @@ class Terminal {
     }
     this.row = this.lines.length - 1;
     this.col = lineWidth(this.lines[this.row]!);
+    for (let tabs = trailingTabs; tabs > 0; tabs -= 1) this.control(0x09);
     return true;
   }
 
@@ -1434,8 +1438,10 @@ export function terminalOutputPlainText(text: string): string {
   return text.replace(PLAIN_TEXT_ESCAPES, "");
 }
 
-/** Pads each tab to the next stop, for a line that starts at column 0. */
-function expandTabs(line: string): string {
+/** Pads each tab before text to the next stop, for a line that starts at column 0. */
+function expandTabs(tabbed: string): string {
+  // Trailing tabs write no cells; padding them would spend the output budget on blanks.
+  const line = trimTrailingTabs(tabbed);
   const ascii = ASCII.test(line);
   let col = 0;
   let last = 0;
@@ -1446,6 +1452,12 @@ function expandTabs(line: string): string {
     col += pad;
     return " ".repeat(pad);
   });
+}
+
+function trimTrailingTabs(line: string): string {
+  let end = line.length;
+  while (end > 0 && line.charCodeAt(end - 1) === 0x09) end -= 1;
+  return line.slice(0, end);
 }
 
 // tqdm redraws a progress bar after a carriage return; JupyterLab shows only what the last
