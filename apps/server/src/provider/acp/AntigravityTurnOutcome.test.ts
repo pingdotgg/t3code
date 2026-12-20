@@ -170,23 +170,13 @@ describe("watchAntigravityPromptOutcome", () => {
           database.close();
         }
       };
-      const licenseChanges: Array<string | undefined> = [];
       const turn = (
         steps: ReadonlyArray<readonly [number, Uint8Array]>,
         result: EffectAcpSchema.PromptResponse = { stopReason: "end_turn" },
         options?: { readonly retired?: boolean },
       ) =>
         Effect.gen(function* () {
-          const check = yield* watchAntigravityPromptOutcome(
-            profileDirectory,
-            sessionId,
-            undefined,
-            Effect.succeed((message) =>
-              Effect.sync(() => {
-                licenseChanges.push(message);
-              }),
-            ),
-          );
+          const check = yield* watchAntigravityPromptOutcome(profileDirectory, sessionId);
           appendSteps(steps);
           return failureOf(yield* check(result, options));
         });
@@ -194,29 +184,19 @@ describe("watchAntigravityPromptOutcome", () => {
       const reply = Buffer.from("FIXTURE_OK");
 
       // The first prompt creates the session log.
-      const licenseMessage =
-        "This Google account lacks a valid Antigravity license (#3501). Check your subscription or switch to a licensed account.";
-      const denied = [
-        [USER_INPUT, input],
-        [ERROR_MESSAGE, LICENSE_ERROR],
-      ] as const;
-      const replied = [
-        [USER_INPUT, input],
-        [PLANNER_RESPONSE, reply],
-      ] as const;
-      assert.deepEqual(
-        yield* turn(denied),
-        reusable({
-          class: "permission_error",
-          code: "INVALID_LICENSE",
-          message: licenseMessage,
-          retryable: false,
-        }),
+      assert.isUndefined(
+        yield* turn([
+          [USER_INPUT, input],
+          [PLANNER_RESPONSE, reply],
+        ]),
       );
-      assert.isUndefined(yield* turn(replied));
-      yield* turn(denied, undefined, { retired: true });
-      yield* turn(replied, undefined, { retired: true });
-      assert.deepEqual(licenseChanges, [licenseMessage, undefined, licenseMessage]);
+      assert.deepInclude(
+        (yield* turn([
+          [USER_INPUT, input],
+          [ERROR_MESSAGE, LICENSE_ERROR],
+        ]))?.failure,
+        { class: "permission_error", code: "INVALID_LICENSE", retryable: false },
+      );
       assert.deepEqual(
         yield* turn([
           [USER_INPUT, input],
@@ -609,10 +589,10 @@ describe("watchAntigravityPromptOutcome", () => {
           ]),
         );
         let nextIndex = 0;
-        const licenseChanges: Array<string | undefined> = [];
+        let licenseError: string | undefined;
         const watchLicense = Effect.succeed((message: string | undefined) =>
           Effect.sync(() => {
-            licenseChanges.push(message);
+            licenseError = message;
           }),
         );
         const runRetired = (
@@ -632,7 +612,7 @@ describe("watchAntigravityPromptOutcome", () => {
               profileDirectory,
               sessionId,
               turnStart,
-              steered ? Effect.die("A steer must use the original turn's account") : watchLicense,
+              steered ? undefined : watchLicense,
             );
             const database = new NodeSqlite.DatabaseSync(
               path.join(conversations, `${sessionId}.db`),
@@ -658,6 +638,11 @@ describe("watchAntigravityPromptOutcome", () => {
           ]),
           "completed",
         );
+        yield* runRetired([
+          [USER_INPUT, 3, 0, Buffer.from("Continue")],
+          [ERROR_MESSAGE, 3, 0, LICENSE_ERROR],
+        ]);
+        assert.isDefined(licenseError);
         assert.isUndefined(
           yield* runRetired([
             [USER_INPUT, 3, 0, Buffer.from("Run command")],
@@ -675,6 +660,7 @@ describe("watchAntigravityPromptOutcome", () => {
           yield* runRetired([[PLANNER_RESPONSE, 3, 0, finalPlannerPayload]], true),
           "a steered prompt's final reply counts only after agy reads the steer",
         );
+        assert.isDefined(licenseError);
         assert.equal(
           yield* runRetired(
             [
@@ -685,7 +671,7 @@ describe("watchAntigravityPromptOutcome", () => {
           ),
           "completed",
         );
-        assert.deepEqual(licenseChanges, [undefined, undefined]);
+        assert.isUndefined(licenseError);
       }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

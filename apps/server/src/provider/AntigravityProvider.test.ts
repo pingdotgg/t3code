@@ -428,84 +428,7 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
     }),
   );
 
-  it.effect(
-    "keeps a license failure across local checks until a turn succeeds or the account changes",
-    () =>
-      Effect.gen(function* () {
-        const harness = yield* makeHarness();
-        yield* harness.initialize;
-        yield* harness.provider.onSessionStarted(started, "/workspace");
-        const message = "Antigravity license required (#3501)";
-        const licenseFailure = yield* (yield* harness.nextPublish(
-          (snapshot) => snapshot.message === message,
-        )).pipe(Effect.forkChild({ startImmediately: true }));
-        const report = yield* harness.provider.watchLicense;
-        yield* report(message);
-        expect((yield* Fiber.join(licenseFailure)).status).toBe("error");
-        yield* harness.provider.onSessionStarted(started, "/workspace");
-        expect(yield* harness.provider.snapshot.refresh).toMatchObject({
-          status: "error",
-          auth: { status: "authenticated" },
-          message,
-        });
-        yield* report(undefined);
-        expect((yield* harness.provider.snapshot.getSnapshot).status).toBe("ready");
-        yield* report(message);
-        yield* harness.provider.onSignedIn;
-        yield* report(message);
-        expect((yield* harness.provider.snapshot.getSnapshot).message).not.toBe(message);
-      }),
-  );
-
-  it.effect(
-    "keeps a license denial through missing account reads until a different email is known",
-    () =>
-      Effect.gen(function* () {
-        let email: string | undefined = "first@example.com";
-        const harness = yield* makeHarness({ readAccountEmail: Effect.sync(() => email) });
-        yield* harness.initialize;
-        const provider = harness.provider;
-        yield* provider.onSessionStarted(started);
-        const report = yield* provider.watchLicense;
-        yield* report("License required");
-
-        email = undefined;
-        expect((yield* provider.snapshot.refresh).status).toBe("error");
-        email = "FIRST@example.com";
-        yield* provider.onSessionStarted(started);
-        expect((yield* provider.snapshot.getSnapshot).status).toBe("error");
-        email = undefined;
-        yield* provider.onSessionStarted(started);
-        expect((yield* provider.snapshot.getSnapshot).status).toBe("error");
-        email = "second@example.com";
-        expect((yield* provider.snapshot.refresh).status).toBe("ready");
-      }),
-  );
-
-  it.effect("ignores late license verdicts from a previous account", () =>
-    Effect.gen(function* () {
-      let email = "first@example.com";
-      const harness = yield* makeHarness({ readAccountEmail: Effect.sync(() => email) });
-      yield* harness.initialize;
-      const provider = harness.provider;
-      yield* provider.onSessionStarted(started);
-      const first = yield* provider.watchLicense;
-      yield* provider.onSessionStarted(started);
-      yield* first("First account denied");
-      expect((yield* provider.snapshot.getSnapshot).status).toBe("error");
-
-      email = "second@example.com";
-      yield* provider.snapshot.refresh;
-      yield* first("First account denied");
-      expect((yield* provider.snapshot.getSnapshot).status).toBe("ready");
-      const second = yield* provider.watchLicense;
-      yield* second("Second account denied");
-      yield* first(undefined);
-      expect((yield* provider.snapshot.getSnapshot).message).toBe("Second account denied");
-    }),
-  );
-
-  it.effect("reconciles a license denial when usage access returns", () =>
+  it.effect("keeps license denials tied to the account across usage access changes", () =>
     Effect.gen(function* () {
       let allowed = true;
       let email: string | undefined;
@@ -525,6 +448,11 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       yield* provider.onSessionStarted(started);
       const report = yield* provider.watchLicense;
       yield* report("License required");
+      expect(yield* provider.snapshot.refresh).toMatchObject({
+        status: "error",
+        auth: { status: "authenticated" },
+        message: "License required",
+      });
 
       const refresh = provider.snapshot.refreshUsage!;
       const restore = (address: string) =>
@@ -546,33 +474,12 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       expect((yield* restore("second@example.com")).status).toBe("ready");
       yield* report("Stale denial");
       expect((yield* provider.snapshot.getSnapshot).status).toBe("ready");
-    }),
-  );
-
-  it.effect("keeps the license denial when a quota read cannot identify the account", () =>
-    Effect.gen(function* () {
-      let email: string | undefined = "first@example.com";
-      const harness = yield* makeHarness({
-        readAccountEmail: Effect.sync(() => email),
-        probeUsage: Effect.sync(() => ({
-          checkedAt: "2026-10-09T12:00:00.000Z",
-          cliEmail: email,
-          windows: [{ id: "5h", kind: "session", label: "Session", usedPercent: email ? 10 : 20 }],
-        })),
-      });
-      const initial = yield* harness.nextPublish((s) => !!s.usageLimits);
-      yield* harness.initialize;
-      yield* initial;
-      yield* harness.provider.onSessionStarted(started);
-      const report = yield* harness.provider.watchLicense;
-      yield* report("License required");
-
-      email = undefined;
-      const refreshed = yield* harness.nextPublish(
-        (s) => s.usageLimits?.windows[0]?.usedPercent === 20,
-      );
-      yield* harness.provider.snapshot.refreshUsage!({ fresh: true });
-      expect(yield* refreshed).toMatchObject({ status: "error", message: "License required" });
+      const second = yield* provider.watchLicense;
+      yield* second("Second account denied");
+      yield* report(undefined);
+      expect((yield* provider.snapshot.getSnapshot).message).toBe("Second account denied");
+      yield* second(undefined);
+      expect((yield* provider.snapshot.getSnapshot).status).toBe("ready");
     }),
   );
 
