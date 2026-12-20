@@ -1,5 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentPresentation } from "@t3tools/client-runtime/connection";
+import type {
+  EnvironmentConnectionPresentation,
+  EnvironmentPresentation,
+} from "@t3tools/client-runtime/connection";
 import {
   createEnvironmentPresentationAtoms,
   createEnvironmentSummaryAtoms,
@@ -17,10 +20,11 @@ export const environmentPresentations = createEnvironmentPresentationAtoms({
   serverConfigValueAtom: serverEnvironment.configValueAtom,
 });
 
-export const { connectedEnvironmentIdsAtom } = createEnvironmentSummaryAtoms({
-  catalogValueAtom: environmentCatalog.catalogValueAtom,
-  presentationAtom: environmentPresentations.presentationAtom,
-});
+export const { connectedEnvironmentIdsAtom, identitiesAtom: environmentIdentitiesAtom } =
+  createEnvironmentSummaryAtoms({
+    catalogValueAtom: environmentCatalog.catalogValueAtom,
+    presentationAtom: environmentPresentations.presentationAtom,
+  });
 
 export const threadListEnvironmentsAtom = createThreadListEnvironmentsAtom(
   environmentServerConfigsAtom,
@@ -42,4 +46,18 @@ export function useEnvironmentPresentation(environmentId: EnvironmentId | null) 
     isReady: catalog.isReady,
     presentation,
   };
+}
+
+const EMPTY_ENVIRONMENT_CONNECTION_ATOM = Atom.make<EnvironmentConnectionPresentation | null>(
+  null,
+).pipe(Atom.withLabel("mobile-environment-connection:empty"));
+
+export function useEnvironmentConnection(environmentId: EnvironmentId | null) {
+  const isReady = useAtomValue(environmentCatalog.catalogValueAtom, (catalog) => catalog.isReady);
+  const connection = useAtomValue(
+    environmentId === null
+      ? EMPTY_ENVIRONMENT_CONNECTION_ATOM
+      : environmentPresentations.connectionAtom(environmentId),
+  );
+  return { isReady, connection };
 }

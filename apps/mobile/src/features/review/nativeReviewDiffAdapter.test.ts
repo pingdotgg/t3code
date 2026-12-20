@@ -8,9 +8,15 @@ import { combinePullRequestDiffPages } from "../pull-requests/pullRequestDiffPag
 import { createPullRequestDiffHighlightFiles } from "../pull-requests/pullRequestDiffHighlightFiles";
 import {
   buildNativeReviewDiffData,
+  buildReviewCommentPatch,
   getCachedNativeReviewDiffData,
 } from "./nativeReviewDiffAdapter";
-import type { ReviewInlineComment } from "./reviewCommentSelection";
+import {
+  parseReviewInlineComments,
+  relocateDraftReviewComments,
+  reviewCommentComposerDraft,
+  type ReviewInlineComment,
+} from "./reviewCommentSelection";
 import { buildReviewParsedDiff, type ReviewParsedDiff } from "./reviewModel";
 
 vi.mock("diff", { spy: true });
@@ -47,6 +53,22 @@ function filesPatch(paths: ReadonlyArray<string>) {
 }
 
 describe("getCachedNativeReviewDiffData", () => {
+  it("refreshes cached notices when the language changes without a new diff", () => {
+    const parsedDiff = buildReviewParsedDiff(filesPatch(["file.ts"]), "locale");
+    if (parsedDiff.kind !== "files") throw new Error("Expected a file");
+    const file = { ...parsedDiff.files[0]!, rows: [], changeType: "rename-pure" as const };
+    const input = { parsedDiff: { ...parsedDiff, files: [file] } };
+    const before = getCachedNativeReviewDiffData(input);
+    expect(before.rows.find((row) => row.kind === "notice")?.text).toBe(
+      "This file was renamed without modifications.",
+    );
+    const after = getCachedNativeReviewDiffData({
+      ...input,
+      locale: "de",
+      resolve: () => "Umbenannt",
+    });
+    expect(after.rows.find((row) => row.kind === "notice")?.text).toBe("Umbenannt");
+  });
   it("keeps compact identities aligned through page append, filtering, comments, and source lookup", async () => {
     const scope = JSON.stringify({ remote: 'long-target\\"'.repeat(100) });
     const cache = new WeakMap<PullRequestDiffResult, ReviewParsedDiff>();
@@ -160,7 +182,7 @@ describe("getCachedNativeReviewDiffData", () => {
     }
   });
 
-  it("does not move a draft comment onto another line after its anchor leaves the diff", () => {
+  it("keeps a queued comment on the line it quotes when the diff refreshes", () => {
     const addedLinesPatch = (lines: ReadonlyArray<string>) =>
       [
         "diff --git a/a b/a",
@@ -175,6 +197,7 @@ describe("getCachedNativeReviewDiffData", () => {
       startIndex: 2,
       endIndex: 2,
       rangeLabel: "+3",
+      diff: "@@ -0,0 +3,1 @@\n+THREE",
     };
     const rowsAfter = (lines: ReadonlyArray<string>) =>
       getCachedNativeReviewDiffData({
@@ -194,7 +217,62 @@ describe("getCachedNativeReviewDiffData", () => {
       "line 3: THREE",
       "comment: On THREE",
     ]);
+    expect(rowsAfter(["new", "one", "two", "THREE"])).toEqual([
+      "line 1: new",
+      "line 2: one",
+      "line 3: two",
+      "line 4: THREE",
+      "comment: On THREE",
+    ]);
     expect(rowsAfter(["one"])).toEqual(["line 1: one"]);
+
+    // The queued record itself follows, so its chip and the sent message name the new line.
+    const filesFor = (lines: ReadonlyArray<string>) => {
+      const parsed = buildReviewParsedDiff(addedLinesPatch(lines), "git:working-tree");
+      return parsed.kind === "files" ? parsed.files : [];
+    };
+    const before = filesFor(["one", "two", "THREE"])[0]!;
+    const draft = reviewCommentComposerDraft(
+      {
+        sectionId: "git:working-tree",
+        sectionTitle: "Dirty worktree",
+        filePath: "a",
+        lines: before.rows.filter((row) => row.kind === "line"),
+        startIndex: 2,
+        endIndex: 2,
+      },
+      "On THREE",
+    );
+    const moved = relocateDraftReviewComments(
+      draft.text,
+      { version: 1, records: draft.records },
+      "git:working-tree",
+      filesFor(["new", "one", "two", "THREE"]),
+    );
+    expect(moved?.text).toContain("[a +4]");
+    expect(parseReviewInlineComments(moved!.text, moved!.context)).toMatchObject([
+      { startIndex: 3, endIndex: 3, rangeLabel: "+4", diff: "@@ -0,0 +4,1 @@\n+THREE" },
+    ]);
+  });
+});
+
+describe("buildReviewCommentPatch", () => {
+  it("keeps a decoded tab in the filename of a chat diff excerpt", () => {
+    const filePath = "review\tnotes.ts";
+    const patch = buildReviewCommentPatch({
+      id: "comment-tab",
+      sectionId: "turn:1",
+      sectionTitle: "Turn 1",
+      filePath,
+      startIndex: 0,
+      endIndex: 1,
+      rangeLabel: "L1",
+      text: "Review this change",
+      diff: "@@ -1 +1 @@\n-before\n+after",
+    });
+
+    const parsed = buildReviewParsedDiff(patch, "comment-tab");
+    expect(parsed.kind === "files" ? parsed.files[0]?.path : null).toBe(filePath);
   });
 });
 

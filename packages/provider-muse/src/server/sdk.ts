@@ -1,6 +1,6 @@
-// @effect-diagnostics globalTimers:off
+// oxlint-disable effecttsgo/global-timers -- the SDK handshake is Promise-based and its startup deadline runs before an Effect resource exists
 // The SDK owns process shutdown; native deadlines cover initialize before an Effect resource exists.
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- FileSystem.realPath is Node's JS realpath; museCanonicalPath needs the native one.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- FileSystem.realPath is Node's JS realpath; museCanonicalPath needs the native one.
 import * as NodeFSP from "node:fs/promises";
 
 import {
@@ -61,20 +61,11 @@ export interface MuseSdkHostOptions {
   readonly signal?: AbortSignal;
   readonly startupTimeoutMs?: number;
   readonly onProcessExit?: (exit: ProcessExit) => void;
+  readonly onProcessSpawn?: (pid: number) => void;
 }
 
-export function makeMuseEnvironment(
-  environment: NodeJS.ProcessEnv = process.env,
-): NodeJS.ProcessEnv {
-  return {
-    ...Object.fromEntries(
-      Object.keys(environment)
-        .filter((key) => key.toUpperCase() !== "META_API_KEY")
-        .map((key) => [key, environment[key]]),
-    ),
-    MUSE_NO_AUTO_UPDATE: "1",
-  };
-}
+import { makeMuseEnvironment } from "./capabilities.ts";
+export { makeMuseEnvironment };
 
 function museVerbatimPath(path: string): string {
   if (path.startsWith("\\\\?\\")) return path;
@@ -179,6 +170,7 @@ export async function createMuseSdkHost(
     env: options.environment ?? makeMuseEnvironment(),
     shutdownTimeoutMs: 10_000,
     ...(options.onProcessExit ? { onProcessExit: options.onProcessExit } : {}),
+    ...(options.onProcessSpawn ? { onProcessSpawn: options.onProcessSpawn } : {}),
   });
   let closePromise: Promise<void> | undefined;
   const close = () => {

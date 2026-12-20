@@ -20,7 +20,7 @@ import {
 import { relayFailureReason } from "../../cloud/relayFailureReason";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { formatRelativeTimeLabel } from "../../timestampFormat";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { ClerkUserProfileRow } from "../clerk/ClerkUserProfilePage";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
@@ -45,7 +45,7 @@ export function T3ConnectHostRequests() {
       type: "error",
       title: decision === "approve" ? gt`Could not add machine` : gt`Could not reject machine`,
       description:
-        relayFailureReason(cause) ?? thrownErrorMessage(cause, m) ?? gt`Try again in a moment.`,
+        relayFailureReason(cause, m) ?? thrownErrorMessage(cause, m) ?? gt`Try again in a moment.`,
     });
   };
 
@@ -93,7 +93,7 @@ export function T3ConnectHostRequests() {
                   ) : null}
                   <p>
                     <T>
-                      Requested <Var>{formatRelativeTimeLabel(request.createdAt, now, m)}</Var>
+                      Requested <Var>{formatRelativeTimeLabel(request.createdAt, m, now)}</Var>
                     </T>
                   </p>
                 </div>

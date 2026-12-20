@@ -57,9 +57,9 @@ function oflNotice(copyright: string): string {
 
 export const NITRO_LICENSES: ReadonlyArray<LicenseEntry> = [
   {
-    key: "nitro-ui@0.4.0",
+    key: "nitro-ui@0.6.1",
     name: "NitroUI (renderer, runtime, navigation, networking, glass, CLI)",
-    version: "0.4.0",
+    version: "0.6.1",
     license: "MIT",
     source: "https://github.com/margelo/nitro-ui",
     noticeText: mitNotice("Copyright (c) Margelo GmbH"),
@@ -89,9 +89,9 @@ export const NITRO_LICENSES: ReadonlyArray<LicenseEntry> = [
     noticeText: mitNotice("Copyright (c) Effectful Technologies, Inc."),
   },
   {
-    key: "clerk-ios@1.8.0",
+    key: "clerk-ios@1.8.1",
     name: "clerk-ios",
-    version: "1.8.0",
+    version: "1.8.1",
     license: "MIT",
     source: "https://github.com/clerk/clerk-ios",
     noticeText: mitNotice("Copyright (c) Clerk, Inc."),
@@ -194,13 +194,13 @@ export function filterNitroLicenses(
   query: string,
   resolve: MessageResolver,
 ): ReadonlyArray<LicenseEntry> {
-  const needle = query.trim().toLocaleLowerCase();
-  if (!needle) return entries;
+  const terms = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
+  if (terms.length === 0) return entries;
   return entries.filter((entry) => {
     const haystack = [entry.name, resolve(entry.version), entry.license, entry.source]
       .join(" ")
       .toLocaleLowerCase();
-    return haystack.includes(needle);
+    return terms.every((term) => haystack.includes(term));
   });
 }
 

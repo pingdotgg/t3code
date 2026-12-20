@@ -21,25 +21,43 @@ export type TurnFoldReplyEntry =
       readonly delivery?: AssistantMessageDelivery;
     }
   | { readonly kind: "steer" }
+  /** A settled subagent wake run folded into this turn starts here. */
+  | { readonly kind: "wake" }
   | { readonly kind: "question-answer" }
   | { readonly kind: "interactive-pause" }
   | { readonly kind: "reasoning" }
-  | { readonly kind: "work"; readonly toolName?: string | undefined };
+  | {
+      readonly kind: "work";
+      readonly toolName?: string | undefined;
+      /**
+       * The caller has not read this row's tool name, or whether it is workspace preparation
+       * (which drops the entry). The rules report it through `onUnread` when either could
+       * change their result, and the caller reads it and asks again.
+       */
+      readonly unread?: true;
+    };
+
+/** Reports an unread work entry the result depends on. */
+export type TurnFoldUnreadHandler = (entry: TurnFoldReplyEntry) => void;
 
 type AssistantReply = Extract<TurnFoldReplyEntry, { readonly kind: "assistant" }>;
 
 const RICH_STRUCTURE_RE = /(?:^#{1,6}\s+\S|^```|^\|.+\|\s*$)/m;
 const LIST_ITEM_RE = /^\s*(?:[-*+]|\d+\.)\s+\S/gm;
 
-const QUESTION_TOOL_RE = /(?:^|[._:/-])(?:askuserquestion|ask_question)$/i;
-const INTERACTIVE_PAUSE_TOOL_RE = /(?:^|[._:/-])(?:askuserquestion|ask_question|request_secret)$/i;
+const QUESTION_TOOL_RE = /(?:^|[\s._:/-])(?:askuserquestion|ask_question)$/i;
+const INTERACTIVE_PAUSE_TOOL_RE =
+  /(?:^|[\s._:/-])(?:askuserquestion|ask_question|request_secret)$/i;
 // Tools an agent calls to wait or tidy up after it has already answered.
 const HOUSEKEEPING_TOOL_RE =
   /(?:^|[._:/-])(?:watch_pull_request|unwatch_pull_request|link_pull_requests?|link_issue|t3_background_wait|taskstop|manage_task|t3_preview_close|preview_close|device_close|t3_thread_organize)$/i;
 const MAX_HOUSEKEEPING_TOOLS = 4;
+// A long answer stays visible across one real tool call before the sign-off, e.g. a notes edit.
+const MAX_WORK_AFTER_LONG_ANSWER = 1;
 const MIN_ANSWER_LENGTH = 180;
 // Trimmed replies longer than this fail isThinReply (<=260) and isShortInterimNarration (<320)
-// and exceed the max 1.5x thin-reply ratio (260 * 1.5 = 390).
+// and exceed the max 1.5x thin-reply ratio (260 * 1.5 = 390). Server paging bounds longer
+// replies to exactly this length, so it doubles as the long-answer bar both sides agree on.
 export const TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS = 400;
 
 function isShortInterimNarration(text: string): boolean {
@@ -105,7 +123,10 @@ export function findTerminalTurnFoldAssistantIndex(
  */
 export function selectTurnFoldSteerAnswerIds(
   entries: ReadonlyArray<TurnFoldReplyEntry>,
-  options?: { readonly includeConfirmingReply?: boolean },
+  options?: {
+    readonly includeConfirmingReply?: boolean;
+    readonly onUnread?: TurnFoldUnreadHandler | undefined;
+  },
 ): ReadonlySet<string> {
   const ids = new Set<string>();
   let awaitingReply = false;
@@ -113,6 +134,9 @@ export function selectTurnFoldSteerAnswerIds(
   for (const entry of entries) {
     if (entry.kind === "reasoning" || isAsyncAssistantReply(entry)) continue;
     const reply = entry.kind === "assistant" ? entry : null;
+    if (candidate !== null && entry.kind === "work" && entry.unread === true) {
+      options?.onUnread?.(entry);
+    }
     if (candidate !== null && reply !== null) {
       ids.add(candidate);
       if (options?.includeConfirmingReply === true) ids.add(reply.id);
@@ -128,8 +152,17 @@ export function selectTurnFoldSteerAnswerIds(
   return ids;
 }
 
-function toolMatches(entry: TurnFoldReplyEntry, pattern: RegExp): boolean {
-  return entry.kind === "work" && entry.toolName !== undefined && pattern.test(entry.toolName);
+function toolMatches(
+  entry: TurnFoldReplyEntry,
+  pattern: RegExp,
+  onUnread: TurnFoldUnreadHandler | undefined,
+): boolean {
+  if (entry.kind !== "work") return false;
+  if (entry.unread === true) {
+    onUnread?.(entry);
+    return false;
+  }
+  return entry.toolName !== undefined && pattern.test(entry.toolName);
 }
 
 /** The reply reached by walking back from `index` past reasoning and whatever `skip` accepts. */
@@ -146,13 +179,21 @@ function replyBefore(
   return null;
 }
 
+/** A reply long enough to be an answer rather than narration between tool calls. */
+function isSubstantiveReply(reply: AssistantReply): boolean {
+  const text = reply.text.trim();
+  return text.length >= 120 && !isShortInterimNarration(text);
+}
+
 /**
  * Replies a collapsed turn keeps visible besides its last one: mid-turn async
  * notifications, the reply before an answered question, the reply a steer
- * responded to, and the answer a short sign-off followed.
+ * responded to, the answer a subagent wake followed, and the answer a short
+ * sign-off followed.
  */
 export function selectRetainedTurnFoldAssistantIds(
   entries: ReadonlyArray<TurnFoldReplyEntry>,
+  onUnread?: TurnFoldUnreadHandler,
 ): ReadonlySet<string> {
   const retained = new Set<string>();
   for (const [index, entry] of entries.entries()) {
@@ -164,7 +205,8 @@ export function selectRetainedTurnFoldAssistantIds(
       const reply = replyBefore(
         entries,
         index,
-        (skipped) => isAsyncAssistantReply(skipped) || toolMatches(skipped, QUESTION_TOOL_RE),
+        (skipped) =>
+          isAsyncAssistantReply(skipped) || toolMatches(skipped, QUESTION_TOOL_RE, onUnread),
       );
       if (reply !== null && reply.phase !== "commentary") retained.add(reply.id);
     }
@@ -175,13 +217,16 @@ export function selectRetainedTurnFoldAssistantIds(
         const pause =
           skipped.kind === "interactive-pause" ||
           skipped.kind === "question-answer" ||
-          toolMatches(skipped, INTERACTIVE_PAUSE_TOOL_RE);
+          toolMatches(skipped, INTERACTIVE_PAUSE_TOOL_RE, onUnread);
         crossedPause ||= pause;
         return pause;
       });
       if (reply === null || reply.phase === "commentary") continue;
-      const text = reply.text.trim();
-      if (crossedPause || (text.length >= 120 && !isShortInterimNarration(text))) {
+      if (crossedPause || isSubstantiveReply(reply)) retained.add(reply.id);
+    }
+    if (entry.kind === "wake") {
+      const reply = replyBefore(entries, index, isAsyncAssistantReply);
+      if (reply !== null && reply.phase !== "commentary" && isSubstantiveReply(reply)) {
         retained.add(reply.id);
       }
     }
@@ -193,16 +238,23 @@ export function selectRetainedTurnFoldAssistantIds(
   const terminalText = terminal.text.trim();
   if (!isThinReply(terminalText)) return retained;
   let housekeepingTools = 0;
+  let workItems = 0;
   const reply = replyBefore(entries, terminalIndex, (skipped) => {
+    if (skipped.kind === "wake") return true;
     if (skipped.kind === "assistant") {
       return isAsyncAssistantReply(skipped) || skipped.text.trim().length < MIN_ANSWER_LENGTH;
     }
-    if (!toolMatches(skipped, HOUSEKEEPING_TOOL_RE)) return false;
-    housekeepingTools += 1;
-    return housekeepingTools <= MAX_HOUSEKEEPING_TOOLS;
+    if (toolMatches(skipped, HOUSEKEEPING_TOOL_RE, onUnread)) {
+      housekeepingTools += 1;
+      return housekeepingTools <= MAX_HOUSEKEEPING_TOOLS;
+    }
+    if (skipped.kind !== "work") return false;
+    workItems += 1;
+    return workItems <= MAX_WORK_AFTER_LONG_ANSWER;
   });
   if (reply === null || reply.phase !== undefined) return retained;
   const text = reply.text.trim();
+  if (workItems > 0 && text.length < TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS) return retained;
   if (text.length >= terminalText.length * 1.5 && !isShortInterimNarration(text)) {
     retained.add(reply.id);
   }

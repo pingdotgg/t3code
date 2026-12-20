@@ -2,7 +2,7 @@ import type { RepositoryIdentity } from "@t3tools/contracts";
 import { canonicalizeGitCafePullRequestUrl } from "@t3tools/source-control-definitions/registry";
 
 import { sourceControlClients, type ChangeRequestTerminology } from "./sourceControlClients.ts";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 const PULL_REQUEST_NUMBER_PATTERN = /^#?(\d+)$/;
@@ -24,14 +24,16 @@ export function parsePullRequestReference(input: string): string | null {
   if (
     sourceControlClients.definitions.some((definition) =>
       definition.isChangeRequestReference(normalizedInput),
-    )
+    ) &&
+    sourceControlClients.parseChangeRequestUrl(normalizedInput) !== null
   ) {
     return normalizedInput;
   }
 
   const numberMatch = PULL_REQUEST_NUMBER_PATTERN.exec(normalizedInput);
   if (numberMatch?.[1]) {
-    return numberMatch[1];
+    const number = Number(numberMatch[1]);
+    return Number.isSafeInteger(number) && number > 0 ? numberMatch[1] : null;
   }
 
   return null;
@@ -79,7 +81,7 @@ export function resolveLinkPullRequestInput(
     } | null;
     readonly hasProject: (reference: ResolvedLink) => boolean;
   },
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): { link: ResolvedLink } | { error: string } | null {
   const parsed =
     sourceControlClients.parseChangeRequestUrl(input.reference.trim()) !== null

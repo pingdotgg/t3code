@@ -66,7 +66,7 @@ export function planThreadUndo(
   thread?: ThreadUndoSource | null,
   options?: { readonly now?: string },
 ): ThreadUndoPlan {
-  // @effect-diagnostics-next-line globalDate:off
+  // oxlint-disable-next-line effecttsgo/global-date -- synchronous planner; callers can inject `now` and the wall clock is only the default
   const now = options?.now ?? new Date().toISOString();
   const snoozedUntil =
     thread?.snoozedUntil != null &&
@@ -93,13 +93,13 @@ export function planThreadUndo(
   // Pinning clears snooze on the server; restore it after restoring pin placement.
   const snooze = snoozedUntil != null ? [{ action: "snooze" as const, snoozedUntil }] : [];
   if (action === "unpin") return [pin, ...snooze];
-  // Settling clears a manual active position; pinned threads are placed by their pin instead.
-  const placement: ThreadUndoStep[] =
-    thread?.pinnedAt != null
-      ? [pin]
-      : thread?.activeOrderKey != null
-        ? [{ action: "reorderActive", orderKey: thread.activeOrderKey }]
-        : [];
+  // Settling clears the pin and the manual active position; a pinned thread keeps both for unpin.
+  // The server rejects active reorders while pinned, so the active order goes first.
+  const active: ThreadUndoStep[] =
+    thread?.activeOrderKey != null
+      ? [{ action: "reorderActive", orderKey: thread.activeOrderKey }]
+      : [];
+  const placement = thread?.pinnedAt != null ? [...active, pin] : active;
   const unsettle: ThreadUndoStep =
     thread == null
       ? { action: "unsettle" }
@@ -109,7 +109,7 @@ export function planThreadUndo(
 
 /** True when a snooze restore failed because its prior wake time already elapsed. */
 export function isExpiredSnoozeRestoreFailure(error: unknown, snoozedUntil: string): boolean {
-  // @effect-diagnostics-next-line globalDate:off
+  // oxlint-disable-next-line effecttsgo/global-date -- synchronous predicate comparing a wake time with the wall clock
   if (Date.parse(snoozedUntil) <= Date.now()) return true;
   const message =
     error instanceof Error
@@ -149,7 +149,7 @@ export async function executeThreadUndo<Result>(
   for (const step of plan.slice(1)) {
     if (!succeeded(result)) return result;
     // A snooze can expire before Undo runs, and the server rejects an expired restore.
-    // @effect-diagnostics-next-line globalDate:off
+    // oxlint-disable-next-line effecttsgo/global-date
     if (step.action === "snooze" && Date.parse(step.snoozedUntil) <= Date.now()) continue;
     result = await execute(step);
   }
