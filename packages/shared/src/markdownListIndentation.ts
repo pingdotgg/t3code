@@ -123,24 +123,28 @@ export function expandIndentedCodeTabs(value: string, source: string, start: num
   });
 }
 
+/**
+ * The recovered text of tab-expanded indented code: every line loses the first line's indentation,
+ * so a later line that keeps it does not read as indented code again, and keeps what it adds.
+ */
+export function dedentIndentedCode(value: string): string {
+  const indent = /^ */.exec(value)![0].length;
+  // Not the `m` flag: its `^` also matches after U+2028/U+2029, which Markdown treats as text.
+  return value.replace(new RegExp(`(?<=^|[\\r\\n]) {0,${indent}}`, "g"), "").trim();
+}
+
 function blocksFromIndentedCode(
   node: MarkdownAstNode,
   parser: MarkdownParser,
   refs: string,
 ): RecoveredMarkdown {
-  const value = typeof node.value === "string" ? node.value.trim() : "";
+  const value = typeof node.value === "string" ? dedentIndentedCode(node.value) : "";
   const recovered = parseRecoveredMarkdown(value, parser, refs);
   if (keepsOrderedListNumbers(parser)) {
     for (const block of recovered.blocks) keepOrderedListNumbers(block, recovered.source);
   }
   if (keepsLeadingWhitespace(parser)) {
-    // The trimmed first line sets where the item's content starts.
-    const indent = /^[\t ]*/.exec(String(node.value))![0];
-    const columns = [...indent].reduce(
-      (column, character) => (character === "\t" ? (Math.floor(column / 4) + 1) * 4 : column + 1),
-      0,
-    );
-    keepLeadingWhitespace({ type: "root", children: recovered.blocks }, recovered.source, columns);
+    keepLeadingWhitespace({ type: "root", children: recovered.blocks }, recovered.source);
   }
   const first = recovered.blocks[0];
   return {

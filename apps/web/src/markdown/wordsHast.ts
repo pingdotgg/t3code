@@ -12,7 +12,10 @@ import { resolveCodexFileCitationLink } from "@t3tools/shared/codexFileCitations
 import type { ReferenceAutolink } from "@t3tools/client-runtime/source-control-clients";
 import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
 import { resolveChangeRequestMediaUrl } from "@t3tools/client-runtime/pull-request-references";
-import { expandIndentedCodeTabs } from "@t3tools/shared/markdownListIndentation";
+import {
+  dedentIndentedCode,
+  expandIndentedCodeTabs,
+} from "@t3tools/shared/markdownListIndentation";
 import { taskListMarkerOffset } from "@t3tools/shared/markdownTaskEdits";
 import { GITHUB_ALERT_MARKER } from "@t3tools/shared/markdownGithubAlerts";
 import { isWindowsDrivePath } from "@t3tools/shared/path";
@@ -654,8 +657,8 @@ function sanitizeMath(node: Element): Element | null {
 }
 
 interface Walk {
-  /** Words' hast for more Markdown, rendered with the same options; `indent` as leadingWhitespace's. */
-  readonly render: (markdown: string, indent: number) => Root;
+  /** Words' hast for more Markdown, rendered with the same options. */
+  readonly render: (markdown: string) => Root;
   /** Reference definitions for re-rendering `markdown`; its own come first, as the first one wins. */
   readonly definitions: (markdown: string) => string;
   readonly source: string;
@@ -780,15 +783,10 @@ function recoverIndentedCode(
   if (/[\r\n]/.test(walk.source.slice(itemStart, start)) || /[`~]/.test(walk.source[start]!)) {
     return false;
   }
-  value = expandIndentedCodeTabs(value, walk.source, itemStart);
-  // The trimmed first line sets where the item's content starts.
-  const indent = [.../^[\t ]*/.exec(value)![0]].reduce(
-    (column, character) => (character === "\t" ? (Math.floor(column / 4) + 1) * 4 : column + 1),
-    0,
-  );
+  value = dedentIndentedCode(expandIndentedCodeTabs(value, walk.source, itemStart));
   // The prefix keeps block syntax at the start, such as `#`, from opening a block.
-  const source = `${walk.definitions(value)}${INLINE_PREFIX}${value.trim()}`;
-  const recovered = walk.render(source, indent);
+  const source = `${walk.definitions(value)}${INLINE_PREFIX}${value}`;
+  const recovered = walk.render(source);
   const block = recovered.children.find((child) => child.type === "element");
   if (!block || !/^(?:p|h[1-6])$/.test(block.tagName)) return false;
   const first = block.children[0];
@@ -1641,11 +1639,7 @@ export function wordsHast(text: string, options: WordsHastOptions): Root {
       ]
         .map((definition) => `${definition}\n\n`)
         .join(""),
-    render: (markdown, indent) =>
-      parse(markdown, {
-        ...renderOptions,
-        leadingWhitespace: extensions.leadingWhitespace === true && { indent },
-      }),
+    render: (markdown) => parse(markdown, renderOptions),
     source,
     options,
     mathEnabled,

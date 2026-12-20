@@ -59,6 +59,28 @@ describe("remarkNormalizeListItemIndentation", () => {
     );
   });
 
+  it("reads later lines of an item indented nine or more columns as it reads the first", () => {
+    const item = (pad: string) =>
+      [
+        `-${pad}**first**`,
+        `${pad} [second](https://example.com)`,
+        `${pad} \`\`\`ts\n${pad} const value = 1;\n${pad} \`\`\``,
+        `${pad}   deeper`,
+      ].join("\n\n");
+    const html = renderMarkdown(item(" ".repeat(9)));
+
+    expect(html).toBe(renderMarkdown(item(" ".repeat(7))));
+    expect(html).toContain('<a href="https://example.com">second</a>');
+    expect(html).toContain('<pre><code class="language-ts">const value = 1;');
+    expect(renderMarkdown("-\t\t\tfirst\n\n\t\t\t[second](https://example.com)")).toContain(
+      '<a href="https://example.com">second</a>',
+    );
+    // The first line stays inline text, so a definition there is not hidden.
+    expect(renderMarkdown("-         [label]: https://example.org\n\n          next")).toContain(
+      "[label]: ",
+    );
+  });
+
   it("preserves fenced code blocks within list items", () => {
     const html = renderMarkdown(`- \`\`\`ts
   const value = 1;

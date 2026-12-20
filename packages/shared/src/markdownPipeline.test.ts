@@ -582,6 +582,11 @@ it("shows the spaces and tabs typed at the start of each line of a user message"
   expect(shown("-       first block\n        continued\n          deeper")).toBe(
     "first block\ncontinued\n  deeper",
   );
+  // Past a blank line too, however wide the first line's indentation is.
+  expect(shown("-         first\n\n            deeper")).toBe(
+    shown("-       first\n\n          deeper"),
+  );
+  expect(shown("-         first\n\n            deeper")).toContain("  deeper");
 
   // A space or tab written as a character reference after the indentation is dropped, as it is
   // without the indentation; only the typed indentation is added.

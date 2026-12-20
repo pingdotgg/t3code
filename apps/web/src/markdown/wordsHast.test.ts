@@ -307,6 +307,34 @@ describe("wordsHast", () => {
     );
   });
 
+  it("reads later lines of an item indented nine or more columns as it reads the first", () => {
+    const item = (pad: string) =>
+      [
+        `-${pad}**first**`,
+        `${pad} [second](https://example.com)`,
+        `${pad} \`\`\`ts\n${pad} const x = 1;\n${pad} \`\`\``,
+        `${pad} Read [the guide][guide].`,
+        `${pad} [guide]: /local`,
+      ].join("\n\n");
+    const html = wordsHtml(item(" ".repeat(9)));
+    expect(html).toBe(wordsHtml(item(" ".repeat(7))));
+    expect(html).toContain('<a href="https://example.com">second</a>');
+    expect(html).toContain('<pre><code class="language-ts">const x = 1;');
+    expect(html).toContain('<a href="/local">the guide</a>');
+    expect(wordsHtml("-\t\t\tfirst\n\n\t\t\t[second](https://example.com)")).toContain(
+      '<a href="https://example.com">second</a>',
+    );
+    // Typed indentation counts from where the item's text starts, on every line.
+    expect(
+      wordsHtml("-         first\n\n            second", {
+        breaks: true,
+        extensions: { userMessage: true, leadingWhitespace: true },
+      }),
+    ).toBe(
+      '<ul dir="ltr">\n<li>first\n<span data-leading-whitespace="">  </span>second</li>\n</ul>',
+    );
+  });
+
   it("gives elements the source positions components read", () => {
     // A wide item's text is parsed again on its own, so its link has no place in the message.
     const markdown =
