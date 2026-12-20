@@ -443,11 +443,11 @@ describe("Antigravity permissions and questions", () => {
         },
       },
     } satisfies EffectAcpSchema.RequestPermissionRequest;
-    const prompt = antigravityApprovalPresentation(
-      request,
-      parsePermissionRequest(request),
-    )?.prompt;
+    const presentation = antigravityApprovalPresentation(request, parsePermissionRequest(request));
+    const prompt = presentation?.prompt;
 
+    expect(presentation?.requestKind).toBe("mcp-elicitation");
+    expect(presentation?.appName).toBe("everything");
     expect(prompt).toContain("everything");
     expect(prompt).toContain("echo");
     expect(prompt).toContain("approve-me-61236");

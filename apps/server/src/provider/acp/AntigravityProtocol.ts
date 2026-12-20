@@ -1122,7 +1122,10 @@ export function antigravityApprovalPresentation(
     parsed.toolCall === undefined ? undefined : extractMcpToolCallIdentity(parsed.toolCall);
   if (mcpIdentity !== undefined) {
     const target = `${mcpIdentity.server}/${mcpIdentity.tool}`;
+    // Presented like Codex's MCP tool approvals: an app access request naming the server.
     return {
+      requestKind: "mcp-elicitation",
+      appName: mcpIdentity.server,
       prompt:
         mcpIdentity.input === undefined || isEmptyRecord(mcpIdentity.input)
           ? target
