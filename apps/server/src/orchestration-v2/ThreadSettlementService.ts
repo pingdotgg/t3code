@@ -390,7 +390,10 @@ export const make = Effect.gen(function* () {
   const terminals = yield* TerminalManager.TerminalManager;
   const projectScripts = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
   // Repeated thread.settled retains settledAt; run the action only once per settlement.
-  const settleActions = new Map<ThreadId, { at: number; waiting: boolean }>();
+  const settleActions = new Map<
+    ThreadId,
+    { at: number; state: "pending" | "waiting" | "completed" }
+  >();
   const noPullRequestRechecks = makeNoPullRequestRechecks();
   // A run seen completing, kept only until the thread's next targeted sweep. A quiet check settles
   // its thread then or never, so a guard lifted later or a restart does not settle it.
@@ -857,10 +860,13 @@ export const make = Effect.gen(function* () {
   // Skip settle scripts in shared checkouts where other threads may still work.
   const runSettleScript = Effect.fn("ThreadSettlementServiceV2.runSettleScript")(
     function* (threadId: ThreadId, queuedAt: DateTime.Utc) {
-      // A covering shell may still fail to write. Keep the held retry until it succeeds.
       const action = settleActions.get(threadId);
       if (action?.at === DateTime.toEpochMillis(queuedAt)) {
-        action.waiting = true;
+        if (action.state !== "completed") {
+          action.state = "waiting";
+        } else if (pendingSettleScripts.isQueued(threadId, queuedAt)) {
+          return yield* pendingSettleScripts.settle(threadId, queuedAt);
+        }
         return;
       }
       // Leaving the script queued instead runs it again after a restart.
@@ -930,7 +936,10 @@ export const make = Effect.gen(function* () {
         trigger: "settle",
         observeCompletion: {},
       });
-      settleActions.set(threadId, { at: settledAtMs, waiting: false });
+      settleActions.set(threadId, {
+        at: settledAtMs,
+        state: run.status === "started" ? "pending" : "completed",
+      });
       // A link can be barred from running a script that another thread may run.
       if (run.status !== "started") return yield* pendingSettleScripts.settle(threadId, settledAt);
       const covered = [{ id: threadId, settledAt }];
@@ -939,8 +948,16 @@ export const make = Effect.gen(function* () {
       for (const other of [...worktree.threads, ...worktree.archivedThreads]) {
         if (other.id === threadId || other.settledAt === null) continue;
         const at = DateTime.toEpochMillis(other.settledAt);
-        if (settleActions.get(other.id)?.at === at) continue;
-        settleActions.set(other.id, { at, waiting: false });
+        const previous = settleActions.get(other.id);
+        if (previous?.at !== at) {
+          settleActions.set(other.id, { at, state: "pending" });
+        } else if (
+          previous.state !== "completed" ||
+          !pendingSettleScripts.isQueued(other.id, other.settledAt)
+        ) {
+          // Only retry a completed action's dequeue if its row survived the earlier attempts.
+          continue;
+        }
         covered.push({ id: other.id, settledAt: other.settledAt });
       }
       yield* (run.commandWritten ?? Effect.succeed(true)).pipe(
@@ -950,9 +967,14 @@ export const make = Effect.gen(function* () {
             // Retrying every claimed thread would bounce failed writes between siblings.
             const waiting = covered.filter(({ id, settledAt }) => {
               const action = settleActions.get(id);
-              if (action?.at !== DateTime.toEpochMillis(settledAt)) return false;
+              if (
+                action?.at !== DateTime.toEpochMillis(settledAt) ||
+                action.state === "completed"
+              ) {
+                return false;
+              }
               settleActions.delete(id);
-              return id !== threadId && action.waiting;
+              return id !== threadId && action.state === "waiting";
             });
             return Effect.forEach(
               waiting,
@@ -965,6 +987,8 @@ export const make = Effect.gen(function* () {
             covered,
             ({ id, settledAt }) => {
               const at = DateTime.toEpochMillis(settledAt);
+              const action = settleActions.get(id);
+              if (action?.at === at) action.state = "completed";
               if (toMillis(heldSettleScripts.get(id)?.settledAt) === at) {
                 heldSettleScripts.delete(id);
               }
