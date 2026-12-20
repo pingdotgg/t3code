@@ -570,7 +570,6 @@ export const layer: Layer.Layer<
             checkpointRef,
           });
           const shared = input.ordinalWithinScope > 0 && input.thread?.worktreePath === null;
-          if (exists && !shared) return;
           const copied =
             !exists &&
             input.sourceOrdinalWithinScope !== undefined &&
@@ -587,22 +586,31 @@ export const layer: Layer.Layer<
                 Effect.timeout(BASELINE_CAPTURE_BUDGET),
                 Effect.orElseSucceed(() => false),
               ));
-          if (copied && !shared) return;
+          let baselineRef = checkpointRef;
+          if (exists || copied) {
+            if (!shared) return;
+            baselineRef = turnStartRef(
+              yield* checkpointRefFor({
+                scopeId: input.scope.id,
+                ordinalWithinScope: input.ordinalWithinScope + 1,
+              }),
+            );
+            // Steering restarts the same run. Keep edits from its earlier attempts in the diff.
+            if (
+              yield* checkpointStore.hasCheckpointRef({
+                cwd: input.scope.cwd,
+                checkpointRef: baselineRef,
+              })
+            )
+              return;
+          }
 
           if (yield* skipBaselineAfterRepeatedTimeouts(input)) return;
 
           yield* captureWorkspaceCheckpoint(
             {
               cwd: input.scope.cwd,
-              checkpointRef:
-                exists || copied
-                  ? turnStartRef(
-                      yield* checkpointRefFor({
-                        scopeId: input.scope.id,
-                        ordinalWithinScope: input.ordinalWithinScope + 1,
-                      }),
-                    )
-                  : checkpointRef,
+              checkpointRef: baselineRef,
               ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
             },
             true,

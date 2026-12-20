@@ -664,6 +664,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
           readonly files?: ReadonlyArray<string>;
         }>
       >;
+      readonly baseline: (ordinal: number) => Effect.Effect<void>;
       readonly capture: (ordinal: number) => Effect.Effect<void>;
       readonly commits: Ref.Ref<number>;
       readonly threadId: ThreadId;
@@ -844,14 +845,18 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
               scopeId: repositoryRootScopeId,
             })
             .pipe(Effect.orDie);
-        const turn = (ordinal: number, edits: Effect.Effect<void>) =>
-          Effect.gen(function* () {
-            yield* seedRun(ordinal);
-            yield* checkpoints.captureBaseline({
+        const baseline = (ordinal: number) =>
+          checkpoints
+            .captureBaseline({
               scope: rootScope,
               ordinalWithinScope: ordinal - 1,
               thread: { projectId, worktreePath: null },
-            });
+            })
+            .pipe(Effect.orDie);
+        const turn = (ordinal: number, edits: Effect.Effect<void>) =>
+          Effect.gen(function* () {
+            yield* seedRun(ordinal);
+            yield* baseline(ordinal);
             yield* edits;
             yield* captureRun(ordinal);
             return (yield* Ref.get(committed)).flatMap((recorded) => {
@@ -879,6 +884,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
           initRepository,
           write,
           turn,
+          baseline,
           capture: captureRun,
           commits,
           threadId: repositoryThreadId,
@@ -912,7 +918,18 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
         assert.strictEqual((yield* patch(1, 2)).diff, "");
 
         yield* thread.write(`${root}/README.md`, "before turn three\n");
-        yield* thread.turn(3, thread.write(`${root}/README.md`, "third\n"));
+        const restarted = yield* thread.turn(
+          3,
+          Effect.gen(function* () {
+            yield* thread.write(`${root}/README.md`, "third\n");
+            // A steer restarts the same run after its first attempt has already edited the file.
+            yield* thread.baseline(3);
+          }),
+        );
+        assert.deepEqual(
+          restarted.flatMap((entry) => entry.files ?? []),
+          ["README.md"],
+        );
         const third = yield* patch(2, 3);
         assert.include(third.diff, "-before turn three");
         assert.include(third.diff, "+third");
