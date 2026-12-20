@@ -167,8 +167,9 @@ function sharedRun(a: string, aAt: number, b: string, bAt: number, step: 1 | -1)
   let shared = 0;
   for (;;) {
     while (a[aAt] !== undefined && !WORD_CHARACTER.test(a[aAt]!)) aAt += step;
+    if (a[aAt] === undefined) return shared;
     while (b[bAt] !== undefined && !WORD_CHARACTER.test(b[bAt]!)) bAt += step;
-    if (a[aAt] === undefined || a[aAt] !== b[bAt]) return shared;
+    if (a[aAt] !== b[bAt]) return shared;
     shared++;
     aAt += step;
     bAt += step;
@@ -190,6 +191,8 @@ function startOccurrence(
   if (!near) return start.occurrence;
   // Hits are numbered per segment, but a snippet reads on past a paragraph or heading.
   const whole = segments.join("\n");
+  const symbolsOnly = !WORD_CHARACTER.test(query);
+  let previousEnd = 0;
   let best = { occurrence: 0, shared: 0 };
   let occurrence = 0;
   let base = 0;
@@ -198,11 +201,19 @@ function startOccurrence(
     const offsets = findThreadSearchOccurrences(text, query, lengths);
     for (const [index, offset] of offsets.entries()) {
       const at = base + offset;
+      const end = at + lengths[index]!;
+      const current = occurrence++;
+      // Consecutive symbol hits with no letters or digits between them see the
+      // same context on both sides. Score only the first, which wins the tie.
+      if (symbolsOnly) {
+        const sameContext = current > 0 && !WORD_CHARACTER.test(whole.slice(previousEnd, at));
+        previousEnd = end;
+        if (sameContext) continue;
+      }
       const shared =
         sharedRun(near.before, near.before.length - 1, whole, at - 1, -1) +
-        sharedRun(near.after, 0, whole, at + lengths[index]!, 1);
-      if (shared > best.shared) best = { occurrence, shared };
-      occurrence++;
+        sharedRun(near.after, 0, whole, end, 1);
+      if (shared > best.shared) best = { occurrence: current, shared };
     }
     base += text.length + 1;
   }
@@ -303,6 +314,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         query: Schema.optional(Schema.String),
         skills: OrchestrationV2SearchThreadInput.fields.skills,
         theme: OrchestrationV2SearchThreadInput.fields.theme,
+        noneSelectedLabel: OrchestrationV2SearchThreadInput.fields.noneSelectedLabel,
       }),
     ),
   );
@@ -411,7 +423,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
       scans: CompletedScans,
       renderedSnapshot: RenderedSnapshot,
     ) {
-      const { threadId, theme } = input;
+      const { threadId, theme, noneSelectedLabel } = input;
       const active = yield* sql<{ cwd: string | null }>`
       SELECT COALESCE(json_extract(t.payload_json, '$.worktreePath'), p.workspace_root) AS cwd
       FROM orchestration_v2_projection_threads t JOIN projection_projects p ON p.project_id = t.project_id
@@ -425,6 +437,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         query: input.query,
         skills: input.skills ?? [],
         ...(theme === undefined ? {} : { theme }),
+        ...(noneSelectedLabel === undefined ? {} : { noneSelectedLabel }),
       });
       // Completed scans keep counts only; a snippet's hit is found in the rendered text.
       const cached = input.start?.near ? undefined : scans.get(cacheKey);
@@ -439,6 +452,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         cwd,
         skills: input.skills ?? [],
         ...(theme === undefined ? {} : { theme }),
+        ...(noneSelectedLabel === undefined ? {} : { noneSelectedLabel }),
       });
       const rendered = renderedSnapshot.current;
       if (
@@ -550,8 +564,15 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
             claudeResumeCompactionAge(item.questionAnswer) !== null
           )
             continue;
+          // The web card shows only the stored question text, and its translated label for an
+          // empty optional choice, which older clients do not send.
+          const questionTextById = item.questionAnswer.questionTextById;
           const segments = questionAnswerEntries(item.questionAnswer, item.questions).flatMap(
-            (entry) => [entry.question, entry.text].filter((text): text is string => Boolean(text)),
+            (entry) =>
+              [
+                questionTextById?.[entry.id],
+                entry.noneSelected ? (input.noneSelectedLabel ?? "None selected") : entry.text,
+              ].filter((text): text is string => Boolean(text)),
           );
           answeredCards.set(payload.position, {
             ...documentFor(decoded, 0),

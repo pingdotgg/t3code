@@ -119,10 +119,23 @@ interface TextTree {
 // file-path autolinking, HTML/entities, Codex directives, insights, skill mentions (`\p{Sc}`),
 // or line-whitespace trimming.
 const PLAIN_TEXT_DISQUALIFIER =
-  /[\u0000-\u0009\u000B-\u001F\u007F\uFEFF*_`~[\]{}<>&\\/|@★\p{Sc}]|(?:^|\n)(?: |[#>=+:-]|\d{1,9}[.)](?:[ \n]|$))| (?=\n|$)|:[A-Za-z:]|\bwww\.|\b(?:mailto|xmpp):/iu;
+  /[\u0000-\u0009\u000B-\u001F\u007F\uFEFF*~[\]{}<>&\\/|@★\p{Sc}]|(?:^|\n)(?: |[#>=+:-]|\d{1,9}[.)](?:[ \n]|$))| (?=\n|$)|:[A-Za-z:]|\bwww\.|\b(?:mailto|xmpp):/iu;
+
+// `_` between ASCII letters or digits cannot open or close emphasis, but GFM still autolinks
+// `www.` after it. Tested before code spans are unwrapped: "`a`_b" can open emphasis.
+const UNSAFE_UNDERSCORE = /(?<![a-z0-9])_|_(?![a-z0-9])|_www\./i;
 
 function plainTextThreadFindSegments(markdown: string, preserveBreaks: boolean): string[] | null {
+  // CommonMark treats CRLF as one line ending; a lone CR stays disqualified.
+  if (markdown.includes("\r")) markdown = markdown.replace(/\r\n/g, "\n");
   if (PLAIN_TEXT_DISQUALIFIER.test(markdown)) return null;
+  if (markdown.includes("_") && UNSAFE_UNDERSCORE.test(markdown)) return null;
+  if (markdown.includes("`")) {
+    // With only single backticks, `word` spans pair left to right and render as the word.
+    if (markdown.includes("``")) return null;
+    markdown = markdown.replace(/`(\w+)`/g, "$1");
+    if (markdown.includes("`")) return null;
+  }
   let start = 0;
   let end = markdown.length;
   while (start < end && markdown[start] === "\n") start++;

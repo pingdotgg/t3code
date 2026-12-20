@@ -3921,11 +3921,22 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
   it.effect("sends a leading path as literal text without disabling slash commands", () =>
     Effect.gen(function* () {
       const h = yield* makeClaudeHarness({ modelSelection: CLAUDE_TEST_RESTART_MODEL_SELECTION });
-      const turn = yield* h.startTurn("Find the trace files.");
       const path = "/private/var/tmp/traces";
-      yield* h.steerTurn(turn, path);
+      const appContext = [{ key: "mcp_app_item-1", text: "Look at trace 42" }];
+      yield* h.startTurn(`/review ${path}`, { appContext });
+      assert.equal(h.claude.offers()[0]?.message.content, `/review ${path}`);
+      yield* h.finishTurn();
+      const turn = yield* h.startTurn(path, { appContext });
+      assert.deepEqual(h.claude.offers()[1]?.message.content, [
+        {
+          type: "text",
+          text: "<external_mcp_app_item-1>Look at trace 42</external_mcp_app_item-1>",
+        },
+        { type: "text", text: path },
+      ]);
+      yield* h.steerTurn(turn, path, { appContext });
       yield* h.steerTurn(turn, `/review ${path}`);
-      const [, steer, command] = h.claude.offers();
+      const [, , steer, command] = h.claude.offers();
       assert.equal(steer?.message.content, path);
       assert.equal(steer?.priority, "next");
       assert.isTrue(steer?.client_composed);
@@ -5454,6 +5465,142 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect.each([
+    "streamed retry",
+    "non-streaming fallback",
+    "stopped before the retry shows text",
+  ] as const)("withdraws the partial replies of attempts Claude abandoned: %s", (recovery) =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      yield* h.startTurn("Say gw-ok");
+      const droppedAttempt = (id: string) => [
+        F.streamDelta({ type: "message_start", message: { id } }),
+        F.streamDelta({
+          type: "content_block_start",
+          index: 0,
+          content_block: { type: "text", text: "" },
+        }),
+        F.streamDelta({
+          type: "content_block_delta",
+          index: 0,
+          delta: { type: "text_delta", text: "gw-ok " },
+        }),
+        F.streamDelta({ type: "content_block_stop", index: 0 }),
+        F.streamDelta({ type: "message_stop" }),
+      ];
+      const retryText = F.streamDelta({
+        type: "content_block_delta",
+        index: 0,
+        delta: { type: "text_delta", text: "gw-ok done" },
+      });
+      const frames = {
+        "streamed retry": () => [
+          ...droppedAttempt("msg_16"),
+          F.apiRetry({ attempt: 1, errorStatus: null, error: "unknown" }),
+          F.streamDelta({ type: "message_start", message: { id: "msg_17" } }),
+          F.streamDelta({
+            type: "content_block_start",
+            index: 0,
+            content_block: { type: "text", text: "" },
+          }),
+          retryText,
+          F.assistantText("gw-ok done", { messageId: "msg_17" }),
+          F.streamDelta({ type: "content_block_stop", index: 0 }),
+          F.streamDelta({ type: "message_stop" }),
+          F.result({ result: "gw-ok done" }),
+        ],
+        // msg_39 is cut before any text, so msg_38's partial must still be withdrawn.
+        "non-streaming fallback": () => [
+          ...droppedAttempt("msg_38"),
+          F.apiRetry({ attempt: 1, errorStatus: null, error: "unknown" }),
+          F.streamDelta({ type: "message_start", message: { id: "msg_39" } }),
+          F.streamDelta({
+            type: "content_block_start",
+            index: 0,
+            content_block: { type: "thinking", thinking: "" },
+          }),
+          F.streamDelta({
+            type: "content_block_delta",
+            index: 0,
+            delta: { type: "thinking_delta", thinking: "Retrying" },
+          }),
+          F.streamDelta({ type: "content_block_stop", index: 0 }),
+          F.streamDelta({ type: "message_stop" }),
+          F.apiRetry({ attempt: 2, errorStatus: null, error: "unknown" }),
+          F.assistantText("gw-ok done", { messageId: "msg_41" }),
+          F.result({ result: "gw-ok done" }),
+        ],
+        "stopped before the retry shows text": () => [
+          ...droppedAttempt("msg_16"),
+          F.apiRetry({ attempt: 1, errorStatus: null, error: "unknown" }),
+          F.streamDelta({ type: "message_start", message: { id: "msg_17" } }),
+          F.streamDelta({
+            type: "content_block_start",
+            index: 0,
+            content_block: { type: "thinking", thinking: "" },
+          }),
+          F.streamDelta({
+            type: "content_block_delta",
+            index: 0,
+            delta: { type: "thinking_delta", thinking: "Retrying" },
+          }),
+          // Whitespace alone is not replacement text.
+          F.streamDelta({
+            type: "content_block_start",
+            index: 1,
+            content_block: { type: "text", text: "" },
+          }),
+          F.streamDelta({
+            type: "content_block_delta",
+            index: 1,
+            delta: { type: "text_delta", text: " " },
+          }),
+          F.assistantText("", {
+            messageId: "msg_17",
+            content: [{ type: "thinking", thinking: "Retrying", signature: "sig" }],
+          }),
+          F.streamDelta({ type: "content_block_stop", index: 0 }),
+          F.result({ result: "", terminalReason: "aborted_streaming" }),
+        ],
+      }[recovery]();
+      const withdrawn = () =>
+        h.harness
+          .turnItems()
+          .filter((i) => i.type === "assistant_message" && i.status === "cancelled")
+          .map((i) => [i.nativeItemRef?.nativeId, i.type === "assistant_message" && i.text]);
+      const expectedWithdrawn = {
+        "streamed retry": ["msg_16"],
+        "non-streaming fallback": ["msg_38"],
+        "stopped before the retry shows text": [],
+      }[recovery].map((id) => [`${id}:text:0`, ""]);
+      const textAt = frames.indexOf(retryText);
+      if (textAt >= 0) {
+        yield* h.claude.emitAll(frames.slice(0, textAt));
+        yield* h.claude.emitAndWait(retryText);
+        yield* TestClock.adjust("50 millis");
+        yield* h.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.nativeItemRef?.nativeId === "msg_17:text:0",
+        );
+        // The partial is withdrawn before the retry's text shows, not at its snapshot.
+        assert.deepEqual(withdrawn(), expectedWithdrawn);
+      }
+      yield* h.claude.emitAll(frames.slice(textAt + 1));
+      const stopped = recovery === "stopped before the retry shows text";
+      assert.equal((yield* h.awaitTerminal(1)).status, stopped ? "interrupted" : "completed");
+      assert.deepEqual(withdrawn(), expectedWithdrawn);
+      const kept = h.harness
+        .turnItems()
+        .filter((i) => i.type === "assistant_message" && i.status !== "cancelled");
+      assert.deepEqual(
+        kept.map((i) => i.type === "assistant_message" && i.text),
+        stopped ? ["gw-ok ", " "] : ["gw-ok done"],
+      );
+      // A cut-off partial's status is not settled here; only its text must survive.
+      if (!stopped) assert.equal(kept[0]?.status, "completed");
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #15892 #53514 tool non-execution metadata, failed web_search error text, Edit/Write diffs
   it.effect(
     "preserves tool non-execution metadata, WebSearch errors, and Edit/Write diff patches",
@@ -5599,12 +5746,14 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
   );
 
   it.effect.each([
-    { terminalReason: "aborted_streaming" as const, steered: false, queryExits: false },
-    { terminalReason: "aborted_streaming" as const, steered: true, queryExits: false },
-    { terminalReason: "aborted_tools" as const, steered: true, queryExits: true },
-  ])(
-    "handles $terminalReason (steered=$steered, exits=$queryExits)",
-    ({ terminalReason, steered, queryExits }) =>
+    { terminalReason: "aborted_streaming", steered: false, queryExits: false, streamed: false },
+    { terminalReason: "aborted_streaming", steered: true, queryExits: false, streamed: false },
+    // Text cut off with no SDK snapshot stays when the steered follow-up message starts.
+    { terminalReason: "aborted_streaming", steered: true, queryExits: false, streamed: true },
+    { terminalReason: "aborted_tools", steered: true, queryExits: true, streamed: false },
+  ] as const)(
+    "handles $terminalReason (steered=$steered, exits=$queryExits, streamed=$streamed)",
+    ({ terminalReason, steered, queryExits, streamed }) =>
       Effect.gen(function* () {
         const h = yield* makeClaudeHarness();
         const turn = yield* h.startTurn("Audit the settings pages.");
@@ -5626,7 +5775,22 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
               index: 0,
               delta: { type: "thinking_delta", thinking: "Weighing the mock" },
             }),
-            F.assistantText(partialText),
+            ...(streamed
+              ? [
+                  F.streamDelta({
+                    type: "content_block_start",
+                    index: 1,
+                    content_block: { type: "text", text: "" },
+                  }),
+                  F.streamDelta({
+                    type: "content_block_delta",
+                    index: 1,
+                    delta: { type: "text_delta", text: partialText },
+                  }),
+                  F.streamDelta({ type: "content_block_stop", index: 1 }),
+                  F.streamDelta({ type: "message_stop" }),
+                ]
+              : [F.assistantText(partialText)]),
           ]);
         }
         yield* h.claude.emitAndWait(
@@ -5673,7 +5837,8 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
             const partial = h.harness
               .turnItems()
               .find((i) => i.type === "assistant_message" && i.text === partialText);
-            assert.equal(partial?.status, "interrupted");
+            assert.exists(partial);
+            if (!streamed) assert.equal(partial?.status, "interrupted");
           }
         }
         if (steered) {
@@ -8123,6 +8288,97 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
           }),
         );
       }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each([false, true])("keeps both notices pending (later: %s)", (later) =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      const commandTaskId = "bxcazk1gd";
+      const commandToolUseId = "toolu_command_after_monitor";
+      const commandNotice = F.taskNotification({
+        taskId: commandTaskId,
+        toolUseId: commandToolUseId,
+        summary: 'Background command "Echo the token" completed (exit code 0)',
+        runId: "run-command",
+      });
+      yield* h.startTurn("Watch the monitor, run the command in background, then reply.");
+      yield* h.claude.emitAll([
+        F.taskStarted({
+          taskId: WAKE_TASK_ID,
+          toolUseId: WAKE_TOOL_USE_ID,
+          description: WAKE_TASK_DESCRIPTION,
+          isBackgrounded: true,
+          taskType: "local_bash",
+          runId: "run-monitor",
+        }),
+        F.taskStarted({
+          taskId: commandTaskId,
+          toolUseId: commandToolUseId,
+          description: "Echo the token",
+          isBackgrounded: true,
+          taskType: "local_bash",
+          runId: "run-command",
+        }),
+        F.taskNotification({
+          taskId: WAKE_TASK_ID,
+          toolUseId: WAKE_TOOL_USE_ID,
+          summary: WAKE_SUMMARY,
+          runId: "run-monitor",
+        }),
+        ...(later ? [] : [commandNotice]),
+        F.assistantText("one\ntwo\nthree"),
+        turnOneResult,
+      ]);
+      yield* h.awaitTerminal(1);
+      assert.isTrue(yield* h.hasPendingBackgroundWork);
+
+      // Claude Code answers queued items one turn each; Monitor events name no run.
+      for (const ordinal of [2, 3]) {
+        yield* h.claude.emitAndWait(wakeTurnInit);
+        yield* h.claude.emitAndWait(F.assistantText("event"));
+        yield* h.awaitContinuation(ordinal - 1);
+        yield* h.startWakeTurn("Background task completed.", { providerTurnOrdinal: ordinal });
+        if (later && ordinal === 2) yield* h.claude.emitAndWait(commandNotice);
+        yield* h.claude.emitAndWait(
+          F.result({ result: "event", origin: { kind: "task-notification" } }),
+        );
+        yield* h.awaitTerminal(ordinal);
+        assert.sameMembers(
+          h.publishedRoster().map((task) => task.taskId),
+          [WAKE_TASK_ID, commandTaskId],
+        );
+        assert.isTrue(
+          yield* h.hasPendingBackgroundWork,
+          "a Monitor event turn answers no held notice",
+        );
+      }
+
+      // The Monitor's own notice ends with an empty lifecycle result naming its run.
+      yield* h.claude.emitAndWait(
+        F.result({
+          result: "",
+          numTurns: 0,
+          origin: { kind: "task-notification", runId: "run-monitor" },
+        }),
+      );
+      assert.isTrue(
+        yield* h.hasPendingBackgroundWork,
+        "the command's notice has not had its wake turn yet",
+      );
+
+      yield* h.claude.emitAndWait(wakeTurnInit);
+      yield* h.claude.emitAndWait(F.assistantText("SUB-TOKEN"));
+      yield* h.awaitContinuation(3);
+      yield* h.startWakeTurn("Background task completed.", { providerTurnOrdinal: 4 });
+      yield* h.claude.emitAndWait(
+        F.result({
+          result: "SUB-TOKEN",
+          origin: { kind: "task-notification", runId: "run-command" },
+        }),
+      );
+      yield* h.awaitTerminal(4);
+      assert.isFalse(yield* h.hasPendingBackgroundWork);
+    }).pipe(Effect.provide(layerAdapterTest)),
   );
 
   it.effect(

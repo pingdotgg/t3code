@@ -256,7 +256,7 @@ const make = Effect.gen(function* () {
   )(function* () {
     const parentReactions = yield* KeyedLock.makeRunner<ThreadId>();
     yield* forkParked(
-      Stream.runForEach(engine.streamDomainEvents, (event) =>
+      Stream.runForEach(engine.streamReactorEvents("lifecycle"), (event) =>
         parentOf(event).pipe(
           Effect.flatMap((parentThreadId) =>
             parentThreadId === null

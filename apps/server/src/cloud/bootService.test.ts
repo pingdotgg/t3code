@@ -11,7 +11,6 @@ import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
-import * as TestClock from "effect/testing/TestClock";
 import { CliError } from "effect/cli";
 import { HttpClient } from "effect/http";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -112,7 +111,6 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
     launcher?: { readonly close: () => void };
     /** Task Scheduler's own copy of the task. */
     task?: { xml: string; enabled: boolean };
-    onCommand?: (command: string) => void;
     /** What Win32_Process lists for the launcher query. */
     processes?: ReadonlyArray<object>;
   } = {
@@ -129,7 +127,6 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
     ) {
       const command = `${input.command} ${input.args.join(" ")}`;
       commands.push(command);
-      control.onCommand?.(command);
       const marker = path.join(baseDir, "runtime", DESKTOP_UPDATE_RESTART_MARKER_FILE);
       if (
         command === "systemctl --user stop t3code.service" ||
@@ -1216,21 +1213,43 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
         },
       ];
       delete control.task;
-      const ended = Promise.withResolvers<void>();
-      control.onCommand = (command) => {
-        if (command === `${SCHTASKS} /End /TN t3code-PC-theo`) ended.resolve();
-      };
 
-      const install = yield* service.install().pipe(Effect.exit, Effect.forkChild);
-      yield* Effect.promise(() => ended.promise);
-      yield* TestClock.adjust(Duration.seconds(121));
-      const exit = yield* Fiber.join(install);
+      const exit = yield* service.install().pipe(Effect.exit);
       if (launcher.isOpen) launcher.close();
 
       expect(exit).toMatchObject({ _tag: "Success" });
       expect(commands.filter((command) => command.startsWith(TASKKILL))).toEqual([
         `${TASKKILL} /PID 4242 /F`,
       ]);
+    }),
+  );
+
+  it.effect("repair starts again a Windows launcher whose task was deleted while it ran", () =>
+    Effect.gen(function* () {
+      const { service, control, commands } = yield* makeHarness("win32");
+      const plan = yield* service.install();
+      const launcher = new NodeSqlite.DatabaseSync(serviceLauncherLockPath(plan.baseDir));
+      launcher.exec("BEGIN EXCLUSIVE");
+      control.launcher = launcher;
+      control.processes = [
+        {
+          ProcessId: 4242,
+          ParentProcessId: 8,
+          Name: "conhost.exe",
+          CommandLine: `C:\\Windows\\System32\\conhost.exe --headless "C:\\t3\\t3.exe" "__service-launcher" "--base-dir" "${plan.baseDir}"`,
+        },
+        { ProcessId: 4243, ParentProcessId: 4242, Name: "t3.exe", CommandLine: null },
+      ];
+      delete control.task;
+      commands.length = 0;
+
+      const repaired = yield* service.withStopped(Effect.succeed("repaired")).pipe(Effect.exit);
+      if (launcher.isOpen) launcher.close();
+
+      expect(repaired).toMatchObject({ _tag: "Success", value: "repaired" });
+      expect(commands).toContain(`${TASKKILL} /PID 4242 /F`);
+      expect(control.task).toMatchObject({ enabled: true });
+      expect(commands.at(-1)).toBe(`${SCHTASKS} /Run /TN t3code-PC-theo`);
     }),
   );
 
