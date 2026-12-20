@@ -1345,6 +1345,13 @@ export const Composer = memo(function Composer(props: {
       queuedFollowUp.current = { draftKey, followUp };
     }
   };
+  // A blocked attachment needs editing again, even while the transcript is still on its way.
+  useEffect(() => {
+    if (dictation.sendQueued && attachmentBlock !== null) {
+      queuedFollowUp.current = null;
+      globalVoiceSession.cancelPendingSend(composerKey);
+    }
+  }, [dictation.sendQueued, attachmentBlock, composerKey]);
   const sendAfterDictation = useEffectEvent(() => {
     if (!sendOpen || sendInFlightRef.current || !attachmentsCurrent()) return;
     const queued = queuedFollowUp.current;
