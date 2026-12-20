@@ -277,6 +277,18 @@ it("leaves rendered formulas out of the cues a renderer searches its text for", 
   expect(readAloudPosition(plain, tex, tex + 3)?.word.cue).toEqual({ text: "$i$", occurrence: 0 });
 });
 
+it("cues a decoded file name by the escapes the bare address shows", () => {
+  const markdown = "See https://github.com/o/docs/blob/main/caf%C3%A9.md for details.";
+  const speech = readAloudSpeech(markdown, true);
+  expect(speech.text).toBe("See café.md in docs for details.");
+  const name = speech.text.indexOf("café.md");
+  expect(readAloudPosition(speech, name, name + "café.md".length)?.word).toEqual({
+    start: markdown.indexOf("caf%"),
+    end: markdown.indexOf(" for"),
+    cue: { text: "caf%C3%A9.md", occurrence: 0 },
+  });
+});
+
 it("leaves key and emoji names out of the cues, since renderers show the symbols", () => {
   const markdown = "Press ⌘K and pick a file, and a menu opens.";
   const speech = readAloudSpeech(markdown, true);
