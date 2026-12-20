@@ -31,6 +31,11 @@ describe("resolveEventKeys", () => {
     expect([...keys]).toEqual([","]);
   });
 
+  it("keeps the physical letter for punctuation on a non-Latin layout's letter key", () => {
+    const keys = resolveEventKeys(event("'", { code: "KeyW", ctrlKey: true }));
+    expect(keys.has("w")).toBe(true);
+  });
+
   it("does not add the physical letter for a named key from a layout's navigation layer", () => {
     const keys = resolveEventKeys(
       event("ArrowRight", { code: "KeyF", ctrlKey: true, shiftKey: true }),

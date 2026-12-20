@@ -146,6 +146,17 @@ export function ctrlShiftPunctuationKey(event: ShortcutEventLike) {
   return event.key === "<" ? "," : event.key === ">" ? "." : undefined;
 }
 
+// Symbols that Latin layouts (Dvorak, AZERTY) type on a letter key while the letter itself sits
+// elsewhere, so Dvorak's "," on KeyW is Cmd+, not Cmd+W. Non-Latin layouts (Hebrew "'" on KeyW)
+// have no other way to reach the letter and keep the physical fallback.
+const LATIN_LAYOUT_LETTER_KEY_SYMBOLS: ReadonlyMap<string, string> = new Map([
+  ["KeyQ", "'"],
+  ["KeyW", ","],
+  ["KeyE", "."],
+  ["KeyZ", ";"],
+  ["KeyM", ","],
+]);
+
 export function resolveEventKeys(
   event: ShortcutEventLike,
   keyboardLayoutMap?: ShortcutKeyboardLayoutMap,
@@ -161,10 +172,11 @@ export function resolveEventKeys(
   if (allowDottedIFallback && layoutKey === "i\u0307") keys.add("i");
   const bracketKey = shiftedBracketKey(event);
   if (bracketKey) keys.add(bracketKey);
-  // Named keys (a Neo/Bone navigation layer's arrows on letter keys) keep their own name, and a
-  // shortcut symbol keeps its meaning: Dvorak's "," on KeyW is Cmd+, not Cmd+W.
+  // Named keys (a Neo/Bone navigation layer's arrows on letter keys) keep their own name.
   const typesCharacter =
-    (event.key.length === 1 && !SYMBOL_EVENT_CODES.has(layoutKey)) || event.key === "Dead";
+    (event.key.length === 1 &&
+      LATIN_LAYOUT_LETTER_KEY_SYMBOLS.get(event.code ?? "") !== layoutKey) ||
+    event.key === "Dead";
   const letterCode = typesCharacter ? event.code?.match(/^Key([A-Z])$/)?.[1] : undefined;
   const shortcutKey = shortcutKeyFromEvent(event, keyboardLayoutMap);
   if (letterCode && !/^[a-z]$/.test(shortcutKey)) {
