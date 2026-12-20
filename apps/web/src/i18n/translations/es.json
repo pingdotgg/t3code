@@ -5873,6 +5873,21 @@
   "5f92fd5ae0997594": "Leer las transferencias de hilos",
   "51dba0dc3fafe4af": "Organizar un hilo",
   "aabc7679b1936396": "Actualizar los metadatos del hilo de T3",
+  "c1f8e5d35004e174": "Mover el espacio de trabajo de un hilo",
+  "df75802fae236ddc": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Movió el espacio de trabajo de un hilo",
+        "declined": "Se rechazó mover el espacio de trabajo de un hilo",
+        "failed": "No se pudo mover el espacio de trabajo de un hilo",
+        "inProgress": "Moviendo el espacio de trabajo de un hilo",
+        "other": "Moviendo el espacio de trabajo de un hilo",
+        "stopped": "Se dejó de mover el espacio de trabajo de un hilo"
+      }
+    ]
+  ],
   "bfe15d7f26aa7012": "Listar ramas del espacio de trabajo",
   "509b376752a0aaac": "Listar pestañas de vista previa",
   "289a225a6b746ff3": "Cerrar una pestaña de vista previa",

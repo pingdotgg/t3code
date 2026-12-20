@@ -10408,6 +10408,21 @@
   "5f92fd5ae0997594": "Ler transferências de threads",
   "51dba0dc3fafe4af": "Organizar uma thread",
   "aabc7679b1936396": "Atualizar os metadados da thread do T3",
+  "c1f8e5d35004e174": "Mover o workspace de uma thread",
+  "df75802fae236ddc": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Moveu o workspace de uma thread",
+        "declined": "Recusou-se a mover o workspace de uma thread",
+        "failed": "Falha ao mover o workspace de uma thread",
+        "inProgress": "Movendo o workspace de uma thread",
+        "other": "Movendo o workspace de uma thread",
+        "stopped": "Parou de mover o workspace de uma thread"
+      }
+    ]
+  ],
   "bfe15d7f26aa7012": "Listar os branches do workspace",
   "509b376752a0aaac": "Listar as abas de pré-visualização",
   "289a225a6b746ff3": "Fechar uma aba de pré-visualização",

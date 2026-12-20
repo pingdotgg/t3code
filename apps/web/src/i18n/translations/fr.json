@@ -5902,6 +5902,21 @@
   "5f92fd5ae0997594": "Lire les transferts de fil",
   "51dba0dc3fafe4af": "Organiser un fil",
   "aabc7679b1936396": "Mettre à jour les métadonnées d’un fil T3",
+  "c1f8e5d35004e174": "Déplacer l’espace de travail d’un fil",
+  "df75802fae236ddc": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Espace de travail d’un fil déplacé",
+        "declined": "Refus de déplacer l’espace de travail d’un fil",
+        "failed": "Impossible de déplacer l’espace de travail d’un fil",
+        "inProgress": "Déplacement de l’espace de travail d’un fil",
+        "other": "Déplacement de l’espace de travail d’un fil",
+        "stopped": "Arrêt du déplacement de l’espace de travail d’un fil"
+      }
+    ]
+  ],
   "bfe15d7f26aa7012": "Lister les branches de l’espace de travail",
   "509b376752a0aaac": "Lister les onglets d’aperçu",
   "289a225a6b746ff3": "Fermer un onglet d’aperçu",

@@ -22,6 +22,7 @@ import {
   NonNegativeInt,
   PositiveInt,
   ProjectId,
+  ThreadWorkspaceDestination,
   clampedPositiveInt,
 } from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -29,6 +30,7 @@ import * as Schema from "effect/Schema";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 
 import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
+import * as ThreadWorkspaceService from "../../../project/ThreadWorkspaceService.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../../../scheduledTasks/ScheduledTaskService.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
@@ -214,6 +216,20 @@ const ThreadTransferTool = Tool.make("t3_thread_transfer", {
   ]),
 }).annotate(Tool.Destructive, true);
 
+// Its agent works and writes in the new folder from its next turn, so this needs full access.
+const ThreadMoveWorkspaceTool = Tool.make("t3_thread_move_workspace", {
+  ...commandTool,
+  description:
+    "Move an idle thread on its machine to a project, No project (`scratch`), or a folder (`directory`); `project-directory` repoints a missing project folder. Needs full access. Other machine: `t3_thread_handoff`; new worktree: `t3_worktree_handoff`.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    threadId: ThreadId,
+    target: ThreadWorkspaceDestination,
+  }),
+  success: Schema.Struct({ projectId: ProjectId, cwd: TrimmedNonEmptyString }),
+  dependencies: [...commandTool.dependencies, ThreadWorkspaceService.ThreadWorkspaceService],
+}).annotate(Tool.Destructive, true);
+
 const ThreadSearchTool = Tool.make("t3_thread_search", {
   ...commandTool,
   description:
@@ -283,6 +299,7 @@ export const ThreadToolkit = Toolkit.make(
   ThreadSearchTool,
   ThreadConfigureTool,
   ThreadTransferTool,
+  ThreadMoveWorkspaceTool,
   ThreadOrganizeTool,
   ThreadGroupTool,
   PendingRequestTool,

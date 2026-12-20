@@ -1533,6 +1533,23 @@ const T3_TOOL_SENTENCES: ReadonlyMap<string, T3ToolSentence> = new Map<string, T
     },
   ],
   [
+    "Move\nMoving\nMoved\na thread's workspace",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Moving a thread's workspace",
+            completed: "Moved a thread's workspace",
+            failed: "Failed to move a thread's workspace",
+            declined: "Declined to move a thread's workspace",
+            stopped: "Stopped moving a thread's workspace",
+            other: "Moving a thread's workspace",
+          },
+        )}`,
+    },
+  ],
+  [
     "Update\nUpdating\nUpdated\nT3 thread metadata",
     {
       detail: ({ status }: { status: string }) =>
