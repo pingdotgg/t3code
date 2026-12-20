@@ -13,7 +13,7 @@ import {
   formatUsd,
   makeWindow,
 } from "@t3tools/shared/usageFormat";
-import { usageSourceMessages } from "@t3tools/shared/usageFormatCopy";
+import { formatCacheSavings, usageSourceMessages } from "@t3tools/shared/usageFormatCopy";
 import { CHATGPT_USAGE_URL } from "@t3tools/shared/usageLimits";
 import { collectExternalUsageLinks } from "@t3tools/shared/usageLimitsCopy";
 import {
@@ -762,9 +762,9 @@ function TotalsSection(props: { readonly merged: MergedUsage; readonly isPast24H
     },
     {
       label: m(msg("Cache savings")),
-      value: formatUsd(merged.costQuality.cacheSavingsUsd, locale),
+      value: formatCacheSavings(merged.costQuality, m, locale),
       detail:
-        merged.costUsd > 0
+        merged.costQuality.cacheSavingsStatus === "complete" && merged.costUsd > 0
           ? m(
               msg`${{
                 ratio: new Intl.NumberFormat(locale, {
