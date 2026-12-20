@@ -11151,3 +11151,246 @@ it.effect(
       }).pipe(Effect.provide(cleanupTestLayer), Effect.scoped),
     ),
 );
+
+it.effect(
+  "reuses remoteMainHeadsCache across automatic sweeps until TTL expiry, clock rollback, merge, or manual runNow",
+  () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW_MS);
+        const fixture = yield* cleanupFixture();
+        fixture.disable();
+        fixture.setSettings({ autoDeleteMergedBranches: true });
+        yield* fixture.command(fixture.repo, ["remote", "add", "origin", fixture.repo]);
+        yield* fixture.fs.writeFileString(`${fixture.worktree}/feature.txt`, "wip\n");
+        yield* fixture.command(fixture.worktree, ["add", "."]);
+        yield* fixture.command(fixture.worktree, ["commit", "-m", "wip"]);
+        fixture.setPullRequestListResult(mergedPullRequestList([]));
+
+        let mainBranchesCalls = 0;
+        fixture.setBeforeGitExecute((input) =>
+          Effect.sync(() => {
+            if (input.operation === "StorageCleanup.mainBranches") {
+              mainBranchesCalls += 1;
+            }
+          }),
+        );
+
+        const sweepQueue = yield* Queue.unbounded<{
+          readonly event: OrchestrationV2DomainEvent;
+          readonly delivered: Deferred.Deferred<void>;
+        }>();
+        const mergeQueue = yield* Queue.unbounded<{
+          readonly event: PullRequestService.PullRequestMergeEvent;
+          readonly delivered: Deferred.Deferred<void>;
+        }>();
+        let sweepCounter = 0;
+        const triggerAutomaticSweep = Effect.gen(function* () {
+          sweepCounter += 1;
+          const delivered = yield* Deferred.make<void>();
+          const id = `event:remote-main-heads-${sweepCounter}`;
+          yield* Queue.offer(sweepQueue, {
+            event: {
+              id: EventId.make(id),
+              type: "thread.deleted",
+              threadId: ThreadId.make(id),
+              occurredAt: at(0),
+              payload: shell({ id: ThreadId.make(id) }),
+            } as unknown as OrchestrationV2DomainEvent,
+            delivered,
+          });
+          yield* Deferred.await(delivered);
+          yield* fixture.service.drain;
+        });
+
+        yield* fixture.activate(
+          Stream.fromQueue(sweepQueue).pipe(
+            Stream.flatMap(({ event, delivered }) =>
+              Stream.make(event).pipe(
+                Stream.concat(
+                  Stream.fromEffect(Deferred.succeed(delivered, undefined)).pipe(Stream.drain),
+                ),
+              ),
+            ),
+          ),
+          Stream.fromQueue(mergeQueue).pipe(
+            Stream.flatMap(({ event, delivered }) =>
+              Stream.make(event).pipe(
+                Stream.concat(
+                  Stream.fromEffect(Deferred.succeed(delivered, undefined)).pipe(Stream.drain),
+                ),
+              ),
+            ),
+          ),
+        );
+        yield* fixture.service.reports.pipe(
+          Stream.filter((report) => report !== null),
+          Stream.take(1),
+          Stream.runDrain,
+        );
+        yield* fixture.service.drain;
+        expect(mainBranchesCalls).toBe(1);
+
+        // Consecutive automatic sweep within the 2-minute TTL reuses remoteMainHeadsCache.
+        yield* TestClock.adjust("1 minute");
+        yield* triggerAutomaticSweep;
+        expect(mainBranchesCalls).toBe(1);
+
+        // TTL expiry (2 minutes) invalidates remoteMainHeadsCache on the next automatic sweep.
+        yield* TestClock.adjust("2 minutes");
+        yield* triggerAutomaticSweep;
+        expect(mainBranchesCalls).toBe(2);
+
+        // Backwards wall-clock jump invalidates remoteMainHeadsCache even within 2 minutes.
+        yield* TestClock.setTime(NOW_MS + 2 * 60_000);
+        yield* triggerAutomaticSweep;
+        expect(mainBranchesCalls).toBe(3);
+
+        // Merge event invalidates remoteMainHeadsCache for the repository.
+        const mergeDelivered = yield* Deferred.make<void>();
+        yield* TestClock.setTime(NOW_MS + 2 * 60_000 + 30_000);
+        yield* Queue.offer(mergeQueue, {
+          event: {
+            projectId: ProjectId.make("project-1"),
+            repository: "owner/repo",
+            url: "https://github.com/owner/repo/pull/101",
+            number: 101,
+            baseBranch: "main",
+            headBranch: "feature",
+            mergedAt: DateTime.formatIso(at(0)),
+          },
+          delivered: mergeDelivered,
+        });
+        yield* Deferred.await(mergeDelivered);
+        yield* fixture.service.drain;
+        expect(mainBranchesCalls).toBe(4);
+
+        // Manual runNow clears and bypasses remoteMainHeadsCache without populating it.
+        yield* fixture.service.runNow;
+        expect(mainBranchesCalls).toBe(5);
+
+        yield* TestClock.setTime(NOW_MS + 3 * 60_000);
+        yield* triggerAutomaticSweep;
+        expect(mainBranchesCalls).toBe(6);
+
+        // Automatic sweep above populated remoteMainHeadsCache; next automatic sweep reuses it.
+        yield* TestClock.setTime(NOW_MS + 3 * 60_000 + 30_000);
+        yield* triggerAutomaticSweep;
+        expect(mainBranchesCalls).toBe(6);
+      }).pipe(Effect.provide(cleanupTestLayer), Effect.scoped),
+    ),
+);
+
+it.effect(
+  "deduplicates matching merge notifications from subscribeMerges and thread.pull-request-link-updated",
+  () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW_MS);
+        const fixture = yield* cleanupFixture();
+        fixture.disable();
+        fixture.setSettings({ autoDeleteMergedBranches: true });
+        yield* fixture.command(fixture.repo, ["remote", "add", "origin", fixture.repo]);
+        yield* fixture.fs.writeFileString(`${fixture.worktree}/feature.txt`, "wip\n");
+        yield* fixture.command(fixture.worktree, ["add", "."]);
+        yield* fixture.command(fixture.worktree, ["commit", "-m", "wip"]);
+        fixture.setThreads([
+          shell({
+            id: ThreadId.make("thread-1"),
+            projectId: ProjectId.make("project-1"),
+            branch: "feature",
+            worktreePath: fixture.worktree,
+          }),
+        ]);
+        fixture.setPullRequestListResult(mergedPullRequestList([]));
+
+        let mainBranchesCalls = 0;
+        fixture.setBeforeGitExecute((input) =>
+          Effect.sync(() => {
+            if (input.operation === "StorageCleanup.mainBranches") {
+              mainBranchesCalls += 1;
+            }
+          }),
+        );
+
+        const triggerMerge = yield* Deferred.make<void>();
+        const triggerDomain = yield* Deferred.make<void>();
+        const mergeDelivered = yield* Deferred.make<void>();
+        const domainDelivered = yield* Deferred.make<void>();
+        const mergedAt = DateTime.formatIso(at(0));
+        const mergeEvent: PullRequestService.PullRequestMergeEvent = {
+          projectId: ProjectId.make("project-1"),
+          repository: "owner/repo",
+          url: "https://github.com/owner/repo/pull/99",
+          number: 99,
+          baseBranch: "main",
+          headBranch: "feature",
+          mergedAt,
+        };
+        const domainEvent: OrchestrationV2DomainEvent = {
+          id: EventId.make("merged-pr-duplicate"),
+          threadId: ThreadId.make("thread-1"),
+          occurredAt: at(0),
+          type: "thread.pull-request-link-updated",
+          payload: {
+            host: "github.com",
+            repository: "owner/repo",
+            number: 99,
+            url: mergeEvent.url,
+            source: "manual",
+            linkedAt: mergedAt,
+            stack: null,
+            snapshot: {
+              state: "merged",
+              title: "Merged",
+              headBranch: "feature",
+              baseBranch: "main",
+              isDraft: false,
+              updatedAt: mergedAt,
+              syncedAt: mergedAt,
+              mergedAt,
+            },
+          },
+        };
+
+        yield* fixture.activate(
+          Stream.fromEffect(Deferred.await(triggerDomain)).pipe(
+            Stream.map(() => domainEvent),
+            Stream.concat(
+              Stream.fromEffect(Deferred.succeed(domainDelivered, undefined)).pipe(Stream.drain),
+            ),
+          ),
+          Stream.fromEffect(Deferred.await(triggerMerge)).pipe(
+            Stream.map(() => mergeEvent),
+            Stream.concat(
+              Stream.fromEffect(Deferred.succeed(mergeDelivered, undefined)).pipe(Stream.drain),
+            ),
+          ),
+        );
+
+        yield* fixture.service.reports.pipe(
+          Stream.filter((report) => report !== null),
+          Stream.take(1),
+          Stream.runDrain,
+        );
+        yield* fixture.service.drain;
+        expect(mainBranchesCalls).toBe(1);
+        expect(fixture.pullRequestListCalls()).toBe(1);
+
+        yield* TestClock.adjust("30 seconds");
+        yield* Deferred.succeed(triggerMerge, undefined);
+        yield* Deferred.await(mergeDelivered);
+        yield* fixture.service.drain;
+        expect(mainBranchesCalls).toBe(2);
+        expect(fixture.pullRequestListCalls()).toBe(2);
+
+        // A later duplicate thread PR link update for the same PR must not re-invalidate or resweep.
+        yield* TestClock.adjust("30 seconds");
+        yield* Deferred.succeed(triggerDomain, undefined);
+        yield* Deferred.await(domainDelivered);
+        yield* fixture.service.drain;
+        expect(mainBranchesCalls).toBe(2);
+        expect(fixture.pullRequestListCalls()).toBe(2);
+      }).pipe(Effect.provide(cleanupTestLayer), Effect.scoped),
+    ),
+);
