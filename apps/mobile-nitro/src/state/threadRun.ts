@@ -52,15 +52,24 @@ import {
 import {
   clearComposerDraft,
   composerDraftsAtom,
+  composerDraftsReadyAtom,
   isEmptyComposerDraft,
   moveComposerDraft,
   queuedEditDraftKey,
   readComposerDraft,
   restoreComposerDraft,
   setComposerDraftText,
+  waitForComposerDraftsLoaded,
 } from "./composerDrafts.ts";
 import { environmentCatalog } from "./environments.ts";
 import { appAtomRegistry } from "./registry.ts";
+import {
+  moveReviewComments,
+  readPendingReviewComments,
+  reviewCommentsReadyAtom,
+  reviewCommentThreadKeysAtom,
+  waitForReviewCommentsLoaded,
+} from "./reviewComments.ts";
 import {
   environmentProjects,
   environmentThreadDetails,
@@ -365,15 +374,18 @@ function exitQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
 }
 
 const unsentDraftKeysAtom = Atom.make((get) => {
-  const keys = new Set(get(draftAttachmentKeysAtom));
+  if (!get(composerDraftsReadyAtom) || !get(reviewCommentsReadyAtom)) return [];
+  const keys = new Set([...get(draftAttachmentKeysAtom), ...get(reviewCommentThreadKeysAtom)]);
   for (const [key, draft] of Object.entries(get(composerDraftsAtom))) {
     if (!isEmptyComposerDraft(draft)) keys.add(key);
   }
   return [...keys];
 });
 
-/** Takes a thread's unsent draft and attachments along when it moves to another machine. */
+/** Takes a thread's unsent draft, attachments and review comments along when it moves to another machine. */
 export function installMovedThreadDrafts(): () => void {
+  void waitForComposerDraftsLoaded();
+  void waitForReviewCommentsLoaded();
   return subscribeMovedThreadDrafts({
     registry: appAtomRegistry,
     draftKeysAtom: unsentDraftKeysAtom,
@@ -384,11 +396,21 @@ export function installMovedThreadDrafts(): () => void {
       const fromKey = threadKey(from);
       const toKey = threadKey(to);
       const destination = readComposerDraft(toKey);
-      if (!isEmptyComposerDraft(destination) || readDraftAttachments(toKey).length > 0) {
+      if (
+        !isEmptyComposerDraft(destination) ||
+        readDraftAttachments(toKey).length > 0 ||
+        readPendingReviewComments(to).length > 0
+      ) {
         return;
       }
-      moveComposerDraft(fromKey, toKey);
-      moveDraftAttachments(fromKey, toKey, to.environmentId);
+      const source = readComposerDraft(fromKey);
+      Atom.batch(() => {
+        if (source.text !== "" || source.records.length > 0) {
+          moveComposerDraft(fromKey, toKey);
+        }
+        moveDraftAttachments(fromKey, toKey, to.environmentId);
+        moveReviewComments(from, to);
+      });
     },
   });
 }
