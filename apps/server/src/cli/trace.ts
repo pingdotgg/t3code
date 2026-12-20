@@ -44,8 +44,8 @@ function parseTraceSpanLine(line: string) {
     attributes === null
   )
     return undefined;
+  if (rawEnd.trim().length === 0) return undefined;
   const isInt = /^-?\d+$/.test(rawEnd);
-  if (!isInt && rawEnd.trim().length === 0) return undefined;
   const endFloat = Number(rawEnd);
   // The report prints end times as dates, so skip ones outside the Date range.
   if (!(Math.abs(endFloat / 1_000_000) <= 8_640_000_000_000_000)) return undefined;
