@@ -8527,7 +8527,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...(recovery?.autoResume &&
             recovery.requestId === command.usageLimitRecoveryRequestId &&
             recovery.runId === command.usageLimitContinuationOfRunId &&
-            (projection.thread.providerInstanceId !== run?.providerInstanceId ||
+            (projection.thread.archivedAt !== null ||
+              projection.thread.providerInstanceId !== run?.providerInstanceId ||
               projection.runtimeRequests.some((request) => request.status === "pending") ||
               (projection.thread.snoozedUntil != null &&
                 DateTime.toEpochMillis(projection.thread.snoozedUntil) >
@@ -19114,6 +19115,45 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ...(command.type === "queued-run.start" ? { queuedRunId: command.runId } : {}),
         }),
       );
+    }
+    // Archive refusal receipts outlive their events. A queued continuation already
+    // has a message even while the failed run is still the latest executed run.
+    if (
+      command.type === "message.dispatch" &&
+      command.usageLimitContinuationOfRunId !== undefined
+    ) {
+      const [candidate] = yield* projectionStore
+        .getLimitRecoveryCandidates({
+          threadId: command.threadId,
+          now: yield* DateTime.now,
+          autoResume: false,
+          snooze: false,
+        })
+        .pipe(mapDispatchError(command));
+      const recovery = candidate?.limitRecovery;
+      if (
+        recovery?.autoResume &&
+        recovery.runId === command.usageLimitContinuationOfRunId &&
+        recovery.requestId === command.usageLimitRecoveryRequestId &&
+        !(yield* projectionStore
+          .getMessagesById(command.threadId, [command.messageId])
+          .pipe(mapDispatchError(command))).has(command.messageId)
+      ) {
+        const rotateCommandId = yield* idAllocator.allocate
+          .command({ fixtureName: "usage-limit-recovery", commandName: "rotate-archive" })
+          .pipe(mapDispatchError(command));
+        yield* dispatchCommandWithReceipt({
+          type: "thread.metadata.update",
+          commandId: rotateCommandId,
+          threadId: command.threadId,
+          limitRecovery: {
+            runId: recovery.runId,
+            resetAt: recovery.resetAt,
+            autoResume: true,
+            snooze: false,
+          },
+        }).pipe(Effect.ignore);
+      }
     }
     return {
       sequence: receipt.resultSequence,

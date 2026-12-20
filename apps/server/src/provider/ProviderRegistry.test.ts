@@ -2507,6 +2507,22 @@ it.layer(
       }),
     );
 
+    it.effect(
+      "skips the scan of a provider without workspace models for a models-only lookup",
+      () =>
+        Effect.gen(function* () {
+          const h = yield* makeWorkspaceRescanHarness;
+          const instanceId = h.first.instance.instanceId;
+          yield* h.registry.refreshWorkspaceSnapshot({
+            instanceId,
+            cwd: "/workspace",
+            modelsOnly: true,
+          });
+          assert.equal(yield* Queue.size(h.scans), 0);
+          assert.isUndefined(yield* h.skillsOf("/workspace"));
+        }),
+    );
+
     it.effect("rescans a requested cwd whose snapshot is still current", () =>
       Effect.gen(function* () {
         const h = yield* makeWorkspaceRescanHarness;
