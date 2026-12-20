@@ -92,6 +92,8 @@ export type VoiceDraftSnapshot = {
   readonly ownerKey: string;
   readonly text: string;
   readonly selection: { readonly start: number; readonly end: number };
+  /** The editor shows spoken words between the existing draft and newly typed text. */
+  readonly typedAfterPreview?: boolean;
 };
 
 export type VoiceRecorderStatus = {
@@ -266,14 +268,14 @@ export function resolveTranscriptCommit(
           replacement,
         )) &&
       (leftEdge.test(left) || (closesQuote.test(left) && !/^\p{P}/u.test(replacement))) &&
-      (!right || /^\s/.test(right));
+      (captured.typedAfterPreview || !right || /^\s/.test(right));
     const rightNeedsBoundary =
       (!auto ||
         /(?![\p{M}\p{Pd}])[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Hebrew}\p{Script=Hangul}\p{Script=Bengali}\p{Script=Devanagari}\p{Script=Arabic}\p{N}]\p{M}*$/u.test(
           replacement,
         )) &&
       (rightEdge.test(right) || opensQuote.test(right)) &&
-      (!left || /\s$/.test(left));
+      (captured.typedAfterPreview || !left || /\s$/.test(left));
     insertion = `${leftNeedsBoundary ? " " : ""}${replacement}${rightNeedsBoundary ? " " : ""}`;
   }
 
@@ -403,6 +405,7 @@ export class VoiceInputController {
   private postProcessingAbortController: AbortController | null = null;
   private skipPostProcessingRequested = false;
   private capturedDraft: VoiceDraftSnapshot | null = null;
+  private editedAnchor: VoiceDraftSnapshot | null = null;
   private recordingUri: string | null = null;
   private readonly ownedRecordingUris = new Set<string>();
   private recordingConfigured = false;
@@ -419,6 +422,15 @@ export class VoiceInputController {
 
   get currentState(): VoiceInputState {
     return this.state;
+  }
+
+  get transcriptAnchor(): VoiceDraftSnapshot | null {
+    return this.editedAnchor ?? this.capturedDraft;
+  }
+
+  /** Keep the original draft for cleanup, but insert where the editor moved the live words. */
+  setTranscriptAnchor(anchor: VoiceDraftSnapshot): void {
+    if (anchor.ownerKey === this.capturedDraft?.ownerKey) this.editedAnchor = anchor;
   }
 
   async start(): Promise<void> {
@@ -766,8 +778,9 @@ export class VoiceInputController {
         await pendingInput;
         if (!this.isCurrent(operationToken)) return;
       }
+      const anchor = this.editedAnchor ?? capturedDraft;
       const result = resolveTranscriptCommit(
-        capturedDraft,
+        anchor,
         this.dependencies.readDraft(),
         transcript,
         transcription.locale,
@@ -787,7 +800,7 @@ export class VoiceInputController {
 
       const { locale } = transcription;
       this.dependencies.commitDraft(result.text, result.selection, (draft, edit) =>
-        resolveTranscriptCommit(capturedDraft, draft, transcript, locale, edit),
+        resolveTranscriptCommit(anchor, draft, transcript, locale, edit),
       );
       this.dependencies.onDraftCommitted?.();
       this.setState(IDLE_STATE);
@@ -833,6 +846,7 @@ export class VoiceInputController {
     releaseSession(this.sessionToken);
     this.sessionToken = null;
     this.capturedDraft = null;
+    this.editedAnchor = null;
     this.transcription = null;
     this.recordingHandler = null;
     this.transcriptionAbortController = null;

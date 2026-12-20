@@ -493,6 +493,39 @@ describe("VoiceInputController", () => {
     expect(harness.deleted).toEqual(["file:///voice.m4a"]);
   });
 
+  it("keeps typing after live words when the transcript finishes during an edit", async () => {
+    const finishing = deferred<void>();
+    const transcript = deferred<string>();
+    const selection = { start: 5, end: 5 };
+    const harness = createHarness(
+      {
+        getTranscriber: () => ({
+          prepare: async () =>
+            preparedStreamingTranscription(async () => {
+              finishing.resolve();
+              return transcript.promise;
+            }),
+        }),
+      },
+      draft({ text: "Notes", selection }),
+    );
+    await harness.controller.start();
+    const stopping = harness.controller.stop();
+    await finishing.promise;
+
+    const text = "Notesnext step";
+    harness.setDraft(draft({ text, selection: { start: text.length, end: text.length } }));
+    harness.controller.setTranscriptAnchor(draft({ text, selection, typedAfterPreview: true }));
+    transcript.resolve("review this.");
+    await stopping;
+
+    const expected = "Notes review this. next step";
+    expect(harness.commits).toEqual([
+      { text: expected, selection: { start: expected.length, end: expected.length } },
+    ]);
+    expect(harness.controller.transcriptAnchor).toBeNull();
+  });
+
   it("stops recording after a live inference failure and preserves the draft for retry", async () => {
     const transcript = deferred<string>();
     const released = deferred<void>();

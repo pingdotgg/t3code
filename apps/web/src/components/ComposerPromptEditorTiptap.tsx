@@ -1386,6 +1386,7 @@ function voicePreviewBoundaryAt(
   doc: ProseMirrorNode,
   pos: number,
   locale: string,
+  typedAfterPreview: boolean,
 ): VoicePreviewBoundary {
   const map = serializeEditorDoc(doc);
   const offset = flatToMarkdown(map, pmToFlat(map, pos));
@@ -1394,6 +1395,7 @@ function voicePreviewBoundaryAt(
   return {
     before: map.value.slice(Math.max(0, offset - 16), offset),
     after: map.value.slice(offset, offset + 16),
+    typedAfterPreview,
     usePreviewDirection: !!block && !block.type.spec.code && blockDirection(block) === null,
     locale,
   };
@@ -1419,7 +1421,7 @@ const ComposerVoiceLivePreviewExtension = Extension.create({
             }
             if (value !== null && tr.docChanged) {
               return {
-                pos: clampInlinePos(tr.doc, tr.mapping.map(value.pos, 1)),
+                pos: clampInlinePos(tr.doc, tr.mapping.map(value.pos, -1)),
                 element: value.element,
                 key: value.key,
               };
@@ -1433,7 +1435,8 @@ const ComposerVoiceLivePreviewExtension = Extension.create({
             if (!value) return DecorationSet.empty;
             return DecorationSet.create(state.doc, [
               Decoration.widget(value.pos, value.element, {
-                side: 1,
+                // The visible caret follows the preview, so typing belongs after it.
+                side: -1,
                 key: value.key,
                 ignoreSelection: true,
               }),
@@ -1482,10 +1485,10 @@ function attachVoiceLivePreview(
   let userEdited = false;
 
   const resolveAnchorPos = (doc: ProseMirrorNode, fallback: number): number => {
-    const { capturedDraft } = readVoicePreview(ownerKey);
-    if (!capturedDraft) return clampInlinePos(doc, fallback);
+    const { anchor } = readVoicePreview(ownerKey);
+    if (!anchor) return clampInlinePos(doc, fallback);
     const map = serializeEditorDoc(doc);
-    const offset = resolveTranscriptInsertionOffset(capturedDraft, map.value);
+    const offset = resolveTranscriptInsertionOffset(anchor, map.value);
     return clampInlinePos(doc, flatToPm(map, markdownToFlat(map, offset)));
   };
 
@@ -1515,7 +1518,7 @@ function attachVoiceLivePreview(
 
   const sync = (animate: boolean) => {
     if (editor.isDestroyed) return;
-    const { preview, locale } = readVoicePreview(ownerKey);
+    const { preview, locale, anchor } = readVoicePreview(ownerKey);
     const pluginState = voiceLivePreviewPluginKey.getState(editor.state);
     const sameElement = pluginState?.element === controller.element;
     const currentPos = resolveAnchorPos(
@@ -1523,7 +1526,12 @@ function attachVoiceLivePreview(
       sameElement ? pluginState.pos : anchorPos,
     );
     anchorPos = currentPos;
-    const boundary = voicePreviewBoundaryAt(editor.state.doc, currentPos, locale);
+    const boundary = voicePreviewBoundaryAt(
+      editor.state.doc,
+      currentPos,
+      locale,
+      !!anchor?.typedAfterPreview,
+    );
     const scroller = editor.view.dom;
     // Follow a visible insertion point, even with more draft text below it.
     // Once the user scrolls away, subsequent words must not pull them back.
@@ -1568,10 +1576,24 @@ function attachVoiceLivePreview(
   const handleTransaction = ({ transaction }: { transaction: Transaction }) => {
     if (!transaction.docChanged) return;
     userEdited = true;
-    anchorPos = resolveAnchorPos(transaction.doc, transaction.mapping.map(anchorPos, 1));
-    if (voiceLivePreviewPluginKey.getState(editor.state) !== null) {
+    const widget = voiceLivePreviewPluginKey.getState(editor.state);
+    if (widget?.element === controller.element) {
+      const { anchor, setAnchor } = readVoicePreview(ownerKey);
+      // Left and right mappings diverge when text is inserted at the live caret.
+      // Keep later edits relative to that same widget, including edits during cleanup.
+      if (anchor?.typedAfterPreview || transaction.mapping.map(anchorPos, 1) > widget.pos) {
+        const map = serializeEditorDoc(editor.state.doc);
+        const offset = flatToMarkdown(map, pmToFlat(map, widget.pos));
+        setAnchor?.({
+          ownerKey,
+          text: map.value,
+          selection: { start: offset, end: offset },
+          typedAfterPreview: true,
+        });
+      }
       sync(false);
     } else {
+      anchorPos = resolveAnchorPos(transaction.doc, transaction.mapping.map(anchorPos, 1));
       syncCaret();
     }
   };

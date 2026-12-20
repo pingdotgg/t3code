@@ -158,7 +158,6 @@ export class VoiceInputSession {
   private activity = SILENT_ACTIVITY;
   private preview: SpeechStreamText | null = null;
   private previewLocale: string | null = null;
-  private capturedDraft: DraftInput | null = null;
   // Kept here, not in a meter, so a meter that remounts (a thread switch) draws the same recording.
   private readonly levelHistory = new Float32Array(VOICE_LEVEL_HISTORY);
   private readonly listeners = new Set<() => void>();
@@ -316,9 +315,6 @@ export class VoiceInputSession {
       readDraft: (): VoiceDraftSnapshot | null => {
         const target = this.target;
         const draft = target?.readDraft();
-        if (target && draft && this.controller.currentState.phase === "preparing") {
-          this.capturedDraft = draft;
-        }
         return target && draft ? { ownerKey: target.ownerKey, ...draft } : null;
       },
       commitDraft: (text, selection) => {
@@ -342,7 +338,6 @@ export class VoiceInputSession {
           for (const listener of registryListeners) listener();
         }
         if (!voiceInputBlocksSubmission(state)) {
-          this.capturedDraft = null;
           this.previewLocale = null;
           this.publishPreview(null);
         }
@@ -392,7 +387,11 @@ export class VoiceInputSession {
 
   readonly getPreview = (): SpeechStreamText | null => this.preview;
 
-  readonly getCapturedDraft = (): DraftInput | null => this.capturedDraft;
+  readonly getTranscriptAnchor = (): VoiceDraftSnapshot | null => this.controller.transcriptAnchor;
+
+  readonly setTranscriptAnchor = (anchor: VoiceDraftSnapshot): void => {
+    this.controller.setTranscriptAnchor(anchor);
+  };
 
   readonly getPreviewLocale = (): string => {
     if (this.previewLocale) return this.previewLocale;
@@ -421,7 +420,6 @@ export class VoiceInputSession {
     this.levelHistory.fill(0);
     for (const listener of this.levelListeners) listener();
     const initialDraft = target.readDraft();
-    this.capturedDraft = initialDraft;
     this.previewLocale = null;
     if (previousOwnerKey !== null && previousOwnerKey !== target.ownerKey) {
       notifyPreviewSubscribers(previousOwnerKey);
@@ -482,7 +480,6 @@ export class VoiceInputSession {
     const ownerKey = this.target?.ownerKey ?? null;
     this.disposed = true;
     this.pendingSubmission = null;
-    this.capturedDraft = null;
     this.previewLocale = null;
     this.preview = null;
     this.controller.dispose();
@@ -544,7 +541,8 @@ export function subscribeVoicePreview(ownerKey: string, listener: () => void): (
 
 export function readVoicePreview(ownerKey: string): {
   readonly preview: SpeechStreamText | null;
-  readonly capturedDraft: DraftInput | null;
+  readonly anchor: VoiceDraftSnapshot | null;
+  readonly setAnchor?: (anchor: VoiceDraftSnapshot) => void;
   readonly locale: string;
 } {
   for (const session of sessions.keys()) {
@@ -555,12 +553,13 @@ export function readVoicePreview(ownerKey: string): {
     ) {
       return {
         preview: session.getPreview(),
-        capturedDraft: session.getCapturedDraft(),
+        anchor: session.getTranscriptAnchor(),
+        setAnchor: session.setTranscriptAnchor,
         locale: session.getPreviewLocale(),
       };
     }
   }
-  return { preview: null, capturedDraft: null, locale: "auto" };
+  return { preview: null, anchor: null, locale: "auto" };
 }
 
 export function hasActiveVoiceInputMatching(predicate: (ownerKey: string) => boolean): boolean {

@@ -33,6 +33,7 @@ type WordToken = {
 export type VoicePreviewBoundary = {
   readonly before: string;
   readonly after: string;
+  readonly typedAfterPreview: boolean;
   readonly usePreviewDirection: boolean;
   readonly locale?: string | undefined;
 };
@@ -74,11 +75,12 @@ function tokenizeVoicePreview(preview: SpeechStreamText | null): {
 
 function previewBoundarySpaces(
   trimmed: string,
-  { before, after, locale }: VoicePreviewBoundary,
+  { before, after, locale, typedAfterPreview }: VoicePreviewBoundary,
 ): { readonly leading: string; readonly trailing: string } {
   if (before.length === 0 && after.length === 0) return { leading: "", trailing: "" };
   const snapshot = {
     ownerKey: "voice-live-preview",
+    typedAfterPreview,
     text: `${before}${after}`,
     selection: { start: before.length, end: before.length },
   };
