@@ -20,7 +20,11 @@ import {
   projectedSubagentsToRuntime,
   type SubagentWorkflowGroup,
 } from "./subagentRuntime.ts";
-import { selectLatestSubagentsByChildThread } from "./threadRelationships.ts";
+import {
+  selectLatestSubagentsByChildThread,
+  subagentShellMatchesOwner,
+} from "./threadRelationships.ts";
+export { subagentShellMatchesOwner };
 import { resolveActiveThreadRun } from "./threadWorkflows.ts";
 import { mSource, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
@@ -325,20 +329,6 @@ export interface SubagentShellTimingSource {
     | Pick<OrchestrationV2ThreadShell["lineage"], "parentThreadId" | "relationshipToParent">
     | undefined;
   readonly taskOwnerThreadId?: ThreadId | undefined;
-}
-
-/** Whether a subagent shell's active or latest run belongs to `ownerThreadId`. */
-export function subagentShellMatchesOwner(
-  shell: Pick<SubagentShellTimingSource, "lineage" | "taskOwnerThreadId">,
-  ownerThreadId: ThreadId,
-): boolean {
-  if (shell.taskOwnerThreadId !== undefined) {
-    return shell.taskOwnerThreadId === ownerThreadId;
-  }
-  if (shell.lineage?.relationshipToParent === "subagent" && shell.lineage.parentThreadId !== null) {
-    return shell.lineage.parentThreadId === ownerThreadId;
-  }
-  return true;
 }
 
 /** Subagent shells whose current ownership chain (`taskOwnerThreadId ?? lineage.parentThreadId`) reaches `ownerThreadId`. */

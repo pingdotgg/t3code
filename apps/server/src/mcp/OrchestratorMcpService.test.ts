@@ -5534,6 +5534,43 @@ describe("OrchestratorMcpService forked subagent follow-ups", () => {
         },
       },
       turns,
+      onInterrupt: (interrupt) =>
+        Effect.gen(function* () {
+          const started = turns.findLast(
+            (candidate) =>
+              candidate.turn.providerThread.id === interrupt.providerThread.id &&
+              ProviderTurnId.make(`provider-turn:${candidate.turn.attemptId}`) ===
+                interrupt.providerTurnId,
+          );
+          if (started === undefined) return;
+          const now = yield* DateTime.now;
+          const providerTurnId = ProviderTurnId.make(`provider-turn:${started.turn.attemptId}`);
+          yield* Queue.offer(started.events, {
+            type: "provider_turn.updated",
+            driver,
+            providerTurn: {
+              id: providerTurnId,
+              providerThreadId: started.turn.providerThread.id,
+              nodeId: started.turn.rootNodeId,
+              runAttemptId: started.turn.attemptId,
+              nativeTurnRef: null,
+              ordinal: started.turn.providerTurnOrdinal,
+              status: "interrupted",
+              startedAt: now,
+              completedAt: now,
+            },
+          });
+          yield* Queue.offer(started.events, {
+            type: "turn.terminal",
+            driver,
+            providerThreadId: started.turn.providerThread.id,
+            providerTurnId,
+            runOrdinal: started.turn.runOrdinal,
+            status: "interrupted",
+            failure: null,
+            threadDisposition: "reusable",
+          });
+        }),
     });
     const layerTest = OrchestratorMcpService.layer.pipe(
       Layer.provideMerge(
@@ -6037,6 +6074,305 @@ describe("OrchestratorMcpService forked subagent follow-ups", () => {
             forkThreadId,
           )).subagents.find((task) => task.id === liveForkSend.taskId);
           assert.equal(forkFinalTask?.result, "FORK_LIVE_DONE");
+        }).pipe(Effect.provide(layerTest));
+      }),
+  );
+
+  it.effect(
+    "[#58127] cancelling or stopping a fork follow-up awaiting a nested subagent disposes the nested wake while foreign work runs",
+    () =>
+      Effect.gen(function* () {
+        const turns: Array<McpToolkitSupport.ScriptedStartedTurn> = [];
+        const { driver, instanceId, modelSelection, cwd, layerTest } =
+          yield* makeForkedSubagentLayer("fork-nested-dispose-mcp", turns);
+
+        yield* Effect.gen(function* () {
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const { watch, turnRunning, finishTurn, scopeOf } = makeTurnHelpers({
+            driver,
+            instanceId,
+            orchestrator,
+            worker,
+            turns,
+          });
+          const parentThreadId = ThreadId.make("thread:fork-nested-parent");
+          const forkThreadId = ThreadId.make("thread:fork-nested-fork");
+          const projectId = ProjectId.make("project:fork-nested");
+
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("create-nested-parent"),
+            threadId: parentThreadId,
+            projectId,
+            title: "Parent",
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: cwd,
+            createdBy: "user",
+            creationSource: "web",
+          });
+          const parentRunning = yield* turnRunning(parentThreadId);
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("start-nested-parent"),
+            threadId: parentThreadId,
+            messageId: MessageId.make("message:start-nested-parent"),
+            text: "Delegate child",
+            attachments: [],
+            dispatchMode: { type: "start_immediately" },
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* worker.drain();
+          yield* Fiber.join(parentRunning);
+          const parentRun = (yield* orchestrator.getThreadProjection(parentThreadId)).runs[0]!;
+
+          const childRunning = yield* turnRunning();
+          yield* orchestrator.dispatch({
+            type: "delegated_task.request",
+            commandId: CommandId.make("delegate-nested-child"),
+            parentThreadId,
+            parentRunId: parentRun.id,
+            parentNodeId: parentRun.rootNodeId!,
+            task: "Initial child work",
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            completionWake: "always",
+            createdBy: "agent",
+            creationSource: "mcp",
+          });
+          yield* worker.drain();
+          yield* Fiber.join(childRunning);
+          const originalTask = (yield* orchestrator.getThreadProjection(parentThreadId))
+            .subagents[0]!;
+          const childThreadId = originalTask.childThreadId!;
+
+          const originalSettled = yield* watch(
+            (event) =>
+              event.type === "subagent.updated" &&
+              event.threadId === parentThreadId &&
+              event.payload.id === originalTask.id &&
+              event.payload.status === "completed",
+          );
+          yield* finishTurn(childThreadId, "INITIAL_DONE");
+          yield* Fiber.join(originalSettled);
+          yield* finishTurn(parentThreadId);
+          yield* worker.drain();
+
+          yield* orchestrator.dispatch({
+            type: "thread.fork",
+            commandId: CommandId.make("fork-nested-parent"),
+            sourceThreadId: parentThreadId,
+            targetThreadId: forkThreadId,
+            sourcePoint: { type: "latest_stable" },
+            title: "Fork",
+            createdBy: "user",
+            creationSource: "web",
+          });
+          const forkRunning = yield* turnRunning(forkThreadId);
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("start-nested-fork"),
+            threadId: forkThreadId,
+            messageId: MessageId.make("message:start-nested-fork"),
+            text: "Reuse child with nested work",
+            attachments: [],
+            dispatchMode: { type: "start_immediately" },
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* worker.drain();
+          yield* Fiber.join(forkRunning);
+
+          // Start a fresh active turn on parent so parent can send foreign follow-ups via MCP.
+          const parentTurn2Running = yield* turnRunning(parentThreadId);
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("start-nested-parent-2"),
+            threadId: parentThreadId,
+            messageId: MessageId.make("message:start-nested-parent-2"),
+            text: "Continue parent work",
+            attachments: [],
+            dispatchMode: { type: "start_immediately" },
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* worker.drain();
+          yield* Fiber.join(parentTurn2Running);
+
+          const parentScope = scopeOf(parentThreadId);
+          const forkScope = scopeOf(forkThreadId);
+
+          const startForkFollowupWithNestedAndForeignRun = Effect.fn(
+            "startForkFollowupWithNestedAndForeignRun",
+          )(function* (suffix: string) {
+            const forkChildRunning = yield* turnRunning(childThreadId);
+            const forkSend = yield* service.sendToThread(forkScope, {
+              threadId: childThreadId,
+              message: `Fork follow-up ${suffix}`,
+              clientRequestId: `fork-followup-${suffix}`,
+            });
+            yield* worker.drain();
+            yield* Fiber.join(forkChildRunning);
+            assert.isDefined(forkSend.taskId);
+
+            const childRun = (yield* orchestrator.getThreadProjection(childThreadId)).runs.find(
+              (run) => run.id === forkSend.runId,
+            )!;
+            const nestedRunning = yield* turnRunning();
+            yield* orchestrator.dispatch({
+              type: "delegated_task.request",
+              commandId: CommandId.make(`delegate-nested-${suffix}`),
+              parentThreadId: childThreadId,
+              parentRunId: childRun.id,
+              parentNodeId: childRun.rootNodeId!,
+              task: `Nested async work ${suffix}`,
+              modelSelection,
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              completionWake: "always",
+              createdBy: "agent",
+              creationSource: "mcp",
+            });
+            yield* worker.drain();
+            yield* Fiber.join(nestedRunning);
+            const nestedTask = (yield* orchestrator.getThreadProjection(
+              childThreadId,
+            )).subagents.find((subagent) => subagent.runId === childRun.id)!;
+            const nestedThreadId = nestedTask.childThreadId!;
+
+            // Child's turn for fork finishes while nested subagent is still running (waiting_for_children).
+            yield* finishTurn(childThreadId, `Waiting on nested ${suffix}`);
+            yield* worker.drain();
+            const forkStatus = yield* service.taskStatus(forkScope, forkSend.taskId);
+            assert.equal(forkStatus.workState, "waiting_for_children");
+
+            // Parent starts foreign work on the shared child while fork awaits nested.
+            const parentFollowupRunning = yield* turnRunning(childThreadId);
+            const parentSend = yield* service.sendToThread(parentScope, {
+              threadId: childThreadId,
+              message: `Parent foreign run ${suffix}`,
+              clientRequestId: `parent-foreign-${suffix}`,
+            });
+            yield* worker.drain();
+            yield* Fiber.join(parentFollowupRunning);
+
+            return {
+              forkTaskId: forkSend.taskId,
+              forkRunId: forkSend.runId,
+              nestedTaskId: nestedTask.id,
+              nestedThreadId,
+              parentRunId: parentSend.runId,
+            };
+          });
+
+          // 1. Fork cancels via task_cancel while parent's foreign run is active on child.
+          const case1 = yield* startForkFollowupWithNestedAndForeignRun("cancel");
+          const runsBeforeCancel = (yield* orchestrator.getThreadProjection(childThreadId)).runs
+            .length;
+          const nested1Settled = yield* watch(
+            (event) =>
+              event.type === "subagent.updated" &&
+              event.threadId === childThreadId &&
+              event.payload.id === case1.nestedTaskId &&
+              event.payload.status === "interrupted",
+          );
+          yield* service.cancelTask(forkScope, {
+            taskId: case1.forkTaskId,
+            clientRequestId: "cancel-fork-nested-1",
+          });
+          yield* worker.drain();
+          yield* Fiber.join(nested1Settled);
+
+          const childAfterCancel = yield* orchestrator.getThreadProjection(childThreadId);
+          assert.equal(
+            childAfterCancel.runs.find((run) => run.id === case1.parentRunId)?.status,
+            "running",
+          );
+          const nested1AfterCancel = childAfterCancel.subagents.find(
+            (subagent) => subagent.id === case1.nestedTaskId,
+          );
+          assert.equal(nested1AfterCancel?.completionDelivery?.state, "disposed");
+          assert.equal(
+            childAfterCancel.runs.find((run) => run.id === case1.forkRunId)?.delegatedCompletion
+              ?.delivery ?? null,
+            null,
+          );
+          assert.equal(childAfterCancel.runs.length, runsBeforeCancel);
+
+          yield* finishTurn(childThreadId, "PARENT_FOREIGN_1_DONE");
+          yield* worker.drain();
+          assert.equal(
+            (yield* orchestrator.getThreadProjection(childThreadId)).runs.length,
+            runsBeforeCancel,
+          );
+
+          // 2. Fork stops via stopDelegatedTasks while parent's foreign run is active on child.
+          const case2 = yield* startForkFollowupWithNestedAndForeignRun("stop");
+          const runsBeforeStop = (yield* orchestrator.getThreadProjection(childThreadId)).runs
+            .length;
+          const nested2Settled = yield* watch(
+            (event) =>
+              event.type === "subagent.updated" &&
+              event.threadId === childThreadId &&
+              event.payload.id === case2.nestedTaskId &&
+              event.payload.status === "interrupted",
+          );
+          yield* threadManagement.stopDelegatedTasks({
+            threadId: forkThreadId,
+            commandId: CommandId.make("stop-fork-nested-2"),
+          });
+          yield* worker.drain();
+          yield* Fiber.join(nested2Settled);
+
+          const childAfterStop = yield* orchestrator.getThreadProjection(childThreadId);
+          assert.equal(
+            childAfterStop.runs.find((run) => run.id === case2.parentRunId)?.status,
+            "running",
+          );
+          const nested2AfterStop = childAfterStop.subagents.find(
+            (subagent) => subagent.id === case2.nestedTaskId,
+          );
+          assert.equal(nested2AfterStop?.completionDelivery?.state, "disposed");
+          assert.equal(
+            childAfterStop.runs.find((run) => run.id === case2.forkRunId)?.delegatedCompletion
+              ?.delivery ?? null,
+            null,
+          );
+          assert.equal(childAfterStop.runs.length, runsBeforeStop);
+
+          yield* finishTurn(childThreadId, "PARENT_FOREIGN_2_DONE");
+          yield* worker.drain();
+          assert.equal(
+            (yield* orchestrator.getThreadProjection(childThreadId)).runs.length,
+            runsBeforeStop,
+          );
+
+          // 3. Stopping idle lineage parent when no foreign work runs on child must not recurse
+          // into grandchildren spawned by the fork's earlier settled follow-up.
+          const grandchildRunning = yield* turnRunning(case2.nestedThreadId);
+          yield* service.sendToThread(forkScope, {
+            threadId: case2.nestedThreadId,
+            message: "Follow up on fork grandchild",
+            clientRequestId: "reuse-fork-grandchild",
+          });
+          yield* worker.drain();
+          yield* Fiber.join(grandchildRunning);
+          yield* threadManagement.stopDelegatedTasks({
+            threadId: parentThreadId,
+            commandId: CommandId.make("stop-parent-skip-fork-grandchild"),
+          });
+          yield* worker.drain();
+          const grandchildAfterParentStop = yield* orchestrator.getThreadProjection(
+            case2.nestedThreadId,
+          );
+          assert.equal(grandchildAfterParentStop.runs.at(-1)?.status, "running");
         }).pipe(Effect.provide(layerTest));
       }),
   );

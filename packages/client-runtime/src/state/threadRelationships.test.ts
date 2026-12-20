@@ -275,4 +275,93 @@ describe("web thread lineage ordering", () => {
       },
     ]);
   });
+
+  it("does not overlay a fork-owned subagent's live or failed shell status onto the idle original parent", () => {
+    const parent = ThreadId.make("thread-parent");
+    const fork = ThreadId.make("thread-fork");
+    const child = ThreadId.make("thread-child");
+    const parentShell = {
+      id: parent,
+      title: "Parent",
+      status: "completed",
+      activityRunStatus: null,
+      archivedAt: null,
+      forkedFrom: null,
+      lineage: { rootThreadId: parent, parentThreadId: null, relationshipToParent: null },
+    };
+    const forkShell = {
+      id: fork,
+      title: "Fork",
+      status: "running",
+      activityRunStatus: "running",
+      archivedAt: null,
+      forkedFrom: { type: "run", threadId: parent, runId: "run:parent" },
+      lineage: { rootThreadId: parent, parentThreadId: parent, relationshipToParent: "fork" },
+    };
+    const runningChildShell = {
+      id: child,
+      title: "Subagent",
+      status: "running",
+      activityRunStatus: "running",
+      latestRunId: "run:fork-followup",
+      archivedAt: null,
+      forkedFrom: null,
+      taskOwnerThreadId: fork,
+      lineage: { rootThreadId: parent, parentThreadId: parent, relationshipToParent: "subagent" },
+    };
+    const failedChildShell = {
+      ...runningChildShell,
+      status: "failed",
+      activityRunStatus: null,
+    };
+
+    const parentRunningGraph = deriveThreadRelationshipGraph({
+      threads: [parentShell, forkShell, runningChildShell] as never,
+      projection: {
+        thread: parentShell,
+        subagents: [{ childThreadId: child, status: "completed" }],
+        contextTransfers: [],
+      } as never,
+    });
+    expect(
+      parentRunningGraph.edges.find(
+        (edge) =>
+          edge.sourceThreadId === parent &&
+          edge.targetThreadId === child &&
+          edge.kind === "subagent",
+      )?.status,
+    ).toBe("completed");
+
+    const parentFailedGraph = deriveThreadRelationshipGraph({
+      threads: [parentShell, forkShell, failedChildShell] as never,
+      projection: {
+        thread: parentShell,
+        subagents: [{ childThreadId: child, status: "completed" }],
+        contextTransfers: [],
+      } as never,
+    });
+    expect(
+      parentFailedGraph.edges.find(
+        (edge) =>
+          edge.sourceThreadId === parent &&
+          edge.targetThreadId === child &&
+          edge.kind === "subagent",
+      )?.status,
+    ).toBe("completed");
+
+    const forkGraph = deriveThreadRelationshipGraph({
+      threads: [parentShell, forkShell, runningChildShell] as never,
+      projection: {
+        thread: forkShell,
+        subagents: [{ childThreadId: child, status: "pending" }],
+        contextTransfers: [],
+      } as never,
+    });
+    expect(
+      forkGraph.edges.find(
+        (edge) =>
+          edge.sourceThreadId === fork && edge.targetThreadId === child && edge.kind === "subagent",
+      )?.status,
+    ).toBe("running");
+  });
 });

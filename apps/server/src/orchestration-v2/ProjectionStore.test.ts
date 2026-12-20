@@ -15593,6 +15593,40 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         const childShell = yield* store.getThreadShell(childId);
         assert.equal(childShell?.taskOwnerThreadId, forkId);
 
+        // Active shell index also reports taskOwnerThreadId when the child may be live.
+        const liveRunId = RunId.make("run:fork-limit-child-live");
+        yield* store.apply({
+          id: EventId.make("event:fork-limit:child-live-run"),
+          type: "run.created",
+          threadId: childId,
+          runId: liveRunId,
+          providerInstanceId: instanceId,
+          occurredAt: DateTime.add(now, { seconds: 1 }),
+          payload: {
+            id: liveRunId,
+            threadId: childId,
+            ordinal: 3,
+            status: "running",
+            userMessageId: MessageId.make("message:fork-limit-child-live"),
+            rootNodeId: NodeId.make("node:fork-limit-child-live"),
+            providerInstanceId: instanceId,
+            providerThreadId: null,
+            modelSelection,
+            activeAttemptId: null,
+            checkpointId: null,
+            contextHandoffId: null,
+            delegatedTaskId: forkTaskId,
+            requestedAt: DateTime.add(now, { seconds: 1 }),
+            startedAt: DateTime.add(now, { seconds: 1 }),
+            completedAt: null,
+          },
+        });
+        const activeIndex = yield* store.listActiveShellIndex();
+        const childIndexEntry = activeIndex.find((entry) => entry.id === childId);
+        assert.isTrue(childIndexEntry?.mayBeLive);
+        assert.equal(childIndexEntry?.taskOwnerThreadId, forkId);
+        yield* sql`DELETE FROM orchestration_v2_projection_runs WHERE run_id = ${liveRunId}`;
+
         // Even though lineage parent A is settled, active fork B owns the failed run so recovery stays eligible.
         const candidates = yield* store.getLimitRecoveryCandidates({
           now,

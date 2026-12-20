@@ -2,6 +2,7 @@ import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   isOrchestrationV2WorkActive,
   orchestrationV2SubagentDisplayStatus,
+  type OrchestrationV2AppThreadLineage,
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
@@ -33,6 +34,25 @@ export interface ThreadRelationshipWalkRow {
   readonly fromThreadId: ThreadId;
   readonly depth: number;
   readonly edge: ThreadRelationshipEdge;
+}
+
+/** Whether a subagent shell's active or latest run belongs to `ownerThreadId`. */
+export function subagentShellMatchesOwner(
+  shell: {
+    readonly lineage?:
+      | Pick<OrchestrationV2AppThreadLineage, "parentThreadId" | "relationshipToParent">
+      | undefined;
+    readonly taskOwnerThreadId?: ThreadId | undefined;
+  },
+  ownerThreadId: ThreadId,
+): boolean {
+  if (shell.taskOwnerThreadId !== undefined) {
+    return shell.taskOwnerThreadId === ownerThreadId;
+  }
+  if (shell.lineage?.relationshipToParent === "subagent" && shell.lineage.parentThreadId !== null) {
+    return shell.lineage.parentThreadId === ownerThreadId;
+  }
+  return true;
 }
 
 export function resolveMergeBackTargetThreadId(
@@ -124,11 +144,13 @@ export function deriveThreadRelationshipGraph(input: {
         ? thread.forkedFrom.threadId
         : thread.lineage.parentThreadId;
     if (parentThreadId === null) continue;
+    const isSubagent = thread.lineage.relationshipToParent === "subagent";
+    const shellMatchesOwner = !isSubagent || subagentShellMatchesOwner(thread, parentThreadId);
     addEdge({
       sourceThreadId: parentThreadId,
       targetThreadId: thread.id,
-      kind: thread.lineage.relationshipToParent === "subagent" ? "subagent" : "fork",
-      status: thread.activityRunStatus ?? thread.status,
+      kind: isSubagent ? "subagent" : "fork",
+      status: shellMatchesOwner ? (thread.activityRunStatus ?? thread.status) : null,
     });
   }
 
@@ -137,15 +159,18 @@ export function deriveThreadRelationshipGraph(input: {
     const latestByChildId = selectLatestSubagentsByChildThread(input.projection.subagents);
     for (const [childThreadId, subagent] of latestByChildId) {
       const child = threadsById.get(childThreadId);
+      const childOwnedByCaller =
+        child !== undefined && subagentShellMatchesOwner(child, ownerThreadId);
       addEdge({
         sourceThreadId: ownerThreadId,
         targetThreadId: childThreadId,
         kind: "subagent",
-        status:
-          child?.activityRunStatus ??
-          (child?.latestRunId != null && !isOrchestrationV2WorkActive(subagent.status)
-            ? child.status
-            : orchestrationV2SubagentDisplayStatus(subagent)),
+        status: childOwnedByCaller
+          ? (child.activityRunStatus ??
+            (child.latestRunId != null && !isOrchestrationV2WorkActive(subagent.status)
+              ? child.status
+              : orchestrationV2SubagentDisplayStatus(subagent)))
+          : orchestrationV2SubagentDisplayStatus(subagent),
       });
     }
     for (const transfer of input.projection.contextTransfers) {

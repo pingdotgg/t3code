@@ -21505,6 +21505,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   },
                 ]).pipe(mapDispatchError(command));
               }
+              if (liveRun !== undefined) {
+                yield* dispatchWithReceiptEffect({
+                  type: "run.interrupt",
+                  commandId: CommandId.make(`${command.commandId}:interrupt:${liveRun.id}`),
+                  threadId: command.threadId,
+                  runId: liveRun.id,
+                  allowAlreadySettled: true,
+                  ...(command.reason === undefined ? {} : { reason: command.reason }),
+                });
+              }
+              for (const queued of queuedRuns) {
+                yield* dispatchWithReceiptEffect({
+                  type: "queued-run.cancel",
+                  commandId: CommandId.make(`${command.commandId}:cancel-queued:${queued.id}`),
+                  threadId: command.threadId,
+                  runId: queued.id,
+                });
+              }
               for (const nested of currentChild.subagents) {
                 if (
                   nested.origin !== "app_owned" ||
@@ -21512,6 +21530,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   !targetRunIds.has(nested.runId)
                 )
                   continue;
+                if (
+                  nested.completionDelivery?.state !== "acknowledged" &&
+                  nested.completionDelivery?.state !== "delivered" &&
+                  nested.completionDelivery?.state !== "disposed"
+                ) {
+                  yield* dispatchWithReceiptEffect({
+                    type: "delegated_task.completion-delivery.dispose",
+                    commandId: CommandId.make(`${command.commandId}:dispose:${nested.id}`),
+                    parentThreadId: command.threadId,
+                    taskId: nested.id,
+                  });
+                }
                 if (nested.childThreadId !== null) {
                   yield* dispatchWithReceipt({
                     type: "thread.stop",
@@ -21542,24 +21572,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                         },
                   );
                 }
-              }
-              if (liveRun !== undefined) {
-                yield* dispatchWithReceiptEffect({
-                  type: "run.interrupt",
-                  commandId: CommandId.make(`${command.commandId}:interrupt:${liveRun.id}`),
-                  threadId: command.threadId,
-                  runId: liveRun.id,
-                  allowAlreadySettled: true,
-                  ...(command.reason === undefined ? {} : { reason: command.reason }),
-                });
-              }
-              for (const queued of queuedRuns) {
-                yield* dispatchWithReceiptEffect({
-                  type: "queued-run.cancel",
-                  commandId: CommandId.make(`${command.commandId}:cancel-queued:${queued.id}`),
-                  threadId: command.threadId,
-                  runId: queued.id,
-                });
               }
               return;
             }

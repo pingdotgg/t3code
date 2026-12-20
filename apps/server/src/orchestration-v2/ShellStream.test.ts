@@ -520,6 +520,125 @@ describe("omitOlderSettledShells", () => {
         expect(omit(all).threads.map((thread) => thread.id)).toContain("thread:import:moved");
       }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
   );
+
+  it.effect(
+    "[#58127] retains an older settled fork owner when a shared subagent is live for it and walks taskOwnerThreadId chains",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const newest = Array.from({ length: 25 }, (_, index) => row(`new-${index}`, index));
+        const oldFork = shellFixture({
+          id: ThreadId.make("old-fork"),
+          projectId: ProjectId.make("project-a"),
+          lineage: {
+            parentThreadId: ThreadId.make("new-0"),
+            relationshipToParent: "fork",
+            rootThreadId: ThreadId.make("new-0"),
+          },
+          settledOverride: "settled",
+          settledAt: DateTime.makeUnsafe("2026-08-01T00:00:00.000Z"),
+        });
+        const liveSharedChild = shellFixture({
+          id: ThreadId.make("shared-child"),
+          projectId: ProjectId.make("project-a"),
+          lineage: {
+            parentThreadId: ThreadId.make("new-0"),
+            relationshipToParent: "subagent",
+            rootThreadId: ThreadId.make("new-0"),
+          },
+          taskOwnerThreadId: oldFork.id,
+          status: "running",
+          activityRunStatus: "running",
+          settledOverride: null,
+          settledAt: null,
+        });
+        const all = [...newest, oldFork, liveSharedChild];
+        const { snapshot } = yield* loadSubscriberShellSnapshot({
+          sql,
+          listShellIndex: Effect.succeed(
+            all.map((thread) => ({
+              ...thread,
+              pinnedAt: null,
+              snoozedUntil: null,
+              mayBeLive: thread.id === liveSharedChild.id,
+              hasRemoteTasks: false,
+            })),
+          ),
+          readThreads: (threadIds) =>
+            Effect.succeed(
+              Effect.succeed({
+                schemaVersion: 1,
+                snapshotSequence: 0,
+                threads: all.filter((thread) => threadIds?.includes(thread.id) ?? true),
+                archivedThreads: [],
+              }),
+            ),
+          listProjects: Effect.succeed([]),
+          latestSequence: Effect.succeed(0),
+          options: { omitIdleSubagents: true, omitOlderSettled: true },
+        });
+        expect(snapshot.threads.map((thread) => thread.id)).toContain(oldFork.id);
+        expect(snapshot.threads.map((thread) => thread.id)).toContain(liveSharedChild.id);
+
+        // subagentChainIds follows taskOwnerThreadId through an idle owner subagent instead of the lineage parent.
+        const root = shellFixture({
+          id: ThreadId.make("chain-root"),
+          lineage: {
+            parentThreadId: null,
+            relationshipToParent: null,
+            rootThreadId: ThreadId.make("chain-root"),
+          },
+        });
+        const lineageParentSubagent = shellFixture({
+          id: ThreadId.make("lineage-parent-subagent"),
+          lineage: {
+            parentThreadId: root.id,
+            relationshipToParent: "subagent",
+            rootThreadId: root.id,
+          },
+          status: "completed",
+          activityRunStatus: null,
+          pendingRuntimeRequest: null,
+          pendingBackgroundTasks: [],
+        });
+        const ownerSubagent = shellFixture({
+          id: ThreadId.make("owner-subagent"),
+          lineage: {
+            parentThreadId: root.id,
+            relationshipToParent: "subagent",
+            rootThreadId: root.id,
+          },
+          status: "completed",
+          activityRunStatus: null,
+          pendingRuntimeRequest: null,
+          pendingBackgroundTasks: [],
+        });
+        const liveLeaf = shellFixture({
+          id: ThreadId.make("live-leaf"),
+          lineage: {
+            parentThreadId: lineageParentSubagent.id,
+            relationshipToParent: "subagent",
+            rootThreadId: root.id,
+          },
+          taskOwnerThreadId: ownerSubagent.id,
+          status: "running",
+          activityRunStatus: "running",
+          pendingRuntimeRequest: null,
+          pendingBackgroundTasks: [],
+        });
+        const trimmedChain = omitIdleSubagentShells([
+          root,
+          lineageParentSubagent,
+          ownerSubagent,
+          liveLeaf,
+        ]);
+        expect(trimmedChain.map((thread) => thread.id)).toEqual([
+          root.id,
+          ownerSubagent.id,
+          liveLeaf.id,
+        ]);
+      }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+  );
 });
 
 describe("shellStreamItemsFromInitialSnapshot", () => {

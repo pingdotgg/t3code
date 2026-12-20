@@ -841,6 +841,7 @@ export interface ActiveShellIndexEntry extends Pick<
   | "id"
   | "projectId"
   | "lineage"
+  | "taskOwnerThreadId"
   | "delegatedFrom"
   | "settledOverride"
   | "settledAt"
@@ -14761,6 +14762,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         readonly pinned_at: string | null;
         readonly pin_order_key: string | null;
         readonly snoozed_until: string | null;
+        readonly task_owner_thread_id: string | null;
         readonly may_be_live: number;
         readonly has_remote_tasks: number;
       }>`
@@ -14780,6 +14782,48 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           ${indexedField("$.pinnedAt")} AS pinned_at,
           ${indexedField("$.pinOrderKey")} AS pin_order_key,
           ${indexedField("$.snoozedUntil")} AS snoozed_until,
+          CASE
+            WHEN ${indexedField("$.lineage.relationshipToParent")} = 'subagent'
+              AND (
+                ${mayBeLiveSql}
+                OR t.thread_id IN (
+                  SELECT thread_id FROM orchestration_v2_projection_subagents
+                    INDEXED BY orchestration_v2_projection_subagents_remote_idx
+                  WHERE ${sql.literal(REMOTE_DELEGATED_TASK_CONDITION)}
+                )
+              )
+            THEN (
+              SELECT owner_task.thread_id
+              FROM orchestration_v2_projection_runs owner_run
+              JOIN orchestration_v2_projection_subagents owner_task
+                ON owner_task.subagent_id = json_extract(owner_run.payload_json, '$.delegatedTaskId')
+              WHERE owner_run.run_id = COALESCE(
+                (
+                  SELECT r.run_id
+                  FROM orchestration_v2_projection_runs r
+                    INDEXED BY orchestration_v2_projection_runs_thread_ordinal_idx
+                  WHERE r.thread_id = t.thread_id
+                    AND r.status IN ('preparing', 'starting', 'running', 'waiting')
+                    AND NOT ${isSilentShellRun("r")}
+                  ORDER BY r.ordinal DESC
+                  LIMIT 1
+                ),
+                (
+                  SELECT r.run_id
+                  FROM orchestration_v2_projection_runs r
+                    INDEXED BY orchestration_v2_projection_runs_thread_ordinal_idx
+                  WHERE r.thread_id = t.thread_id
+                    AND NOT (r.status = 'queued' AND json_extract(r.payload_json, '$.queueHeld') IS 1)
+                    AND NOT ${isSilentShellRun("r")}
+                  ORDER BY r.ordinal DESC
+                  LIMIT 1
+                )
+              )
+                AND owner_task.origin = 'app_owned'
+                AND owner_task.thread_id <> ${indexedField("$.lineage.parentThreadId")}
+              LIMIT 1
+            )
+          END AS task_owner_thread_id,
           -- A superset of isLiveSubagentShell: the sources of its run status, pending request,
           -- and pending background work. Each source is one list for the whole read, found
           -- through its partial index, so finished threads cost no lookups.
@@ -14802,6 +14846,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         id: ThreadId.make(row.thread_id),
         projectId: ProjectId.make(row.project_id),
         lineage: shellIndexLineage(row),
+        ...(row.task_owner_thread_id === null
+          ? {}
+          : { taskOwnerThreadId: ThreadId.make(row.task_owner_thread_id) }),
         ...(row.delegated_from_environment_id === null || row.delegated_from_thread_id === null
           ? {}
           : {
