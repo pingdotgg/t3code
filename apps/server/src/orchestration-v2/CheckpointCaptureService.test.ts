@@ -893,6 +893,34 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
       }).pipe(Effect.provide(layer), Effect.scoped);
     });
 
+  it.effect("keeps edits made between turns out of the next turn's summary and patch", () =>
+    withTrackedRepositories("shared-checkout", (thread) =>
+      Effect.gen(function* () {
+        const { root, threadId } = thread;
+        yield* thread.initRepository(root);
+        yield* thread.turn(1, thread.write(`${root}/README.md`, "first\n"));
+        // Another thread edits the same checkout while this one is idle.
+        yield* thread.write(`${root}/other.txt`, "external\n");
+        yield* thread.write(`${root}/README.md`, "external\n");
+        const reply = yield* thread.turn(2, Effect.void);
+        assert.deepEqual(
+          reply.flatMap((entry) => entry.files ?? []),
+          [],
+        );
+        const patch = (fromTurnCount: number, toTurnCount: number) =>
+          thread.diffs.getTurnDiff({ threadId, fromTurnCount, toTurnCount });
+        assert.strictEqual((yield* patch(1, 2)).diff, "");
+
+        yield* thread.write(`${root}/README.md`, "before turn three\n");
+        yield* thread.turn(3, thread.write(`${root}/README.md`, "third\n"));
+        const third = yield* patch(2, 3);
+        assert.include(third.diff, "-before turn three");
+        assert.include(third.diff, "+third");
+        assert.include((yield* patch(1, 3)).diff, "-first");
+      }),
+    ),
+  );
+
   it.effect("captures a turn without re-reading the previous checkpoint", () =>
     withTrackedRepositories("capture-git-commands", (thread) =>
       Effect.gen(function* () {

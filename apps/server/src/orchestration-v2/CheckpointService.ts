@@ -307,6 +307,10 @@ export const checkpointRefForScopeOrdinal = Effect.fn("checkpointRefForScopeOrdi
     scopeRef(input.scopeId, `ordinal/${input.ordinalWithinScope}`),
 );
 
+// Completion refs belong to restore and multi-turn diffs. A single turn starts from the
+// checkout the provider actually saw, which can include edits from another thread.
+export const turnStartRef = (ref: CheckpointRef) => CheckpointRef.make(`${ref}-start`);
+
 function checkpointIdForScopeOrdinal(
   idAllocator: IdAllocator.IdAllocatorV2["Service"],
   input: {
@@ -544,6 +548,7 @@ export const layer: Layer.Layer<
     });
 
     const captureScopeBaselineLocked = (input: {
+      readonly thread?: Pick<OrchestrationV2AppThread, "projectId" | "worktreePath">;
       readonly scope: OrchestrationV2CheckpointScope;
       readonly ordinalWithinScope: number;
       readonly sourceOrdinalWithinScope?: number | undefined;
@@ -564,10 +569,10 @@ export const layer: Layer.Layer<
             cwd: input.scope.cwd,
             checkpointRef,
           });
-          if (exists) {
-            return;
-          }
+          const shared = input.ordinalWithinScope > 0 && input.thread?.worktreePath === null;
+          if (exists && !shared) return;
           const copied =
+            !exists &&
             input.sourceOrdinalWithinScope !== undefined &&
             (yield* checkpointStore
               .copyCheckpointRef({
@@ -582,14 +587,22 @@ export const layer: Layer.Layer<
                 Effect.timeout(BASELINE_CAPTURE_BUDGET),
                 Effect.orElseSucceed(() => false),
               ));
-          if (copied) return;
+          if (copied && !shared) return;
 
           if (yield* skipBaselineAfterRepeatedTimeouts(input)) return;
 
           yield* captureWorkspaceCheckpoint(
             {
               cwd: input.scope.cwd,
-              checkpointRef,
+              checkpointRef:
+                exists || copied
+                  ? turnStartRef(
+                      yield* checkpointRefFor({
+                        scopeId: input.scope.id,
+                        ordinalWithinScope: input.ordinalWithinScope + 1,
+                      }),
+                    )
+                  : checkpointRef,
               ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
             },
             true,
@@ -783,6 +796,9 @@ export const layer: Layer.Layer<
                   cwd: input.scope.cwd,
                   checkpointRef,
                   ...(input.ordinalWithinScope > 0 ? { previousCheckpointRef } : {}),
+                  ...(input.ordinalWithinScope > 1 && input.scope.kind === "root_run"
+                    ? { turnStartRef: turnStartRef(checkpointRef) }
+                    : {}),
                   ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
                 }).pipe(Effect.map((range) => ({ status: "ready" as const, range })))
               : checkpointStore
@@ -1312,7 +1328,9 @@ export const layer: Layer.Layer<
         input.scope.cwd,
         checkpointStore.deleteCheckpointRefs({
           cwd: input.scope.cwd,
-          checkpointRefs: input.checkpoints.map((checkpoint) => checkpoint.ref),
+          checkpointRefs: input.checkpoints.flatMap(({ ref, ordinalWithinScope }) =>
+            ordinalWithinScope > 1 ? [ref, turnStartRef(ref)] : [ref],
+          ),
         }),
       ).pipe(
         Effect.mapError(
