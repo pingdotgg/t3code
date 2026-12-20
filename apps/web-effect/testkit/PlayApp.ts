@@ -41,7 +41,7 @@ import {
   replay,
 } from "./FakeServer.ts";
 
-export const PRIMARY_ENVIRONMENT_ID = EnvironmentId.make("local");
+const PRIMARY_ENVIRONMENT_ID = EnvironmentId.make("local");
 
 /** The fake servers behind a Play, one per environment; the primary serves the page. */
 export class PlayServers extends Context.Service<

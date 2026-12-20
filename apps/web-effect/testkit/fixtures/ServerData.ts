@@ -144,7 +144,7 @@ export const WORKSPACE_FILES: Readonly<Record<string, string>> = {
   "apps/web-effect/src/services/T3Server.ts": "",
 };
 
-export const pullRequest = (
+const pullRequest = (
   overrides: Partial<typeof PullRequestListEntry.Encoded> & { readonly number: number },
 ) =>
   decodePullRequest({
