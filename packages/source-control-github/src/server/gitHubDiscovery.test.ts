@@ -1,6 +1,8 @@
 import { ServerSettings, SourceControlProviderKind } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import { assert, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -197,4 +199,56 @@ it.effect.each([
     );
     assert.include(Option.getOrThrow(item.auth.detail), scenario.detail);
   }),
+);
+
+it.effect(
+  "runs gh CLI probe and REST user verification concurrently when a token is configured",
+  () =>
+    Effect.gen(function* () {
+      const cliStarted = yield* Deferred.make<void>();
+      const restStarted = yield* Deferred.make<void>();
+      const discovery = yield* GitHubSourceControlProvider.makeDiscovery.pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            Layer.mock(GitHubRest.GitHubRest)({
+              rest: (input) =>
+                Effect.gen(function* () {
+                  assert.strictEqual(input.path, "user");
+                  yield* Deferred.succeed(restStarted, undefined);
+                  yield* Deferred.await(cliStarted);
+                  return {
+                    status: 200,
+                    headers: {},
+                    body: JSON.stringify({ login: "octocat" }),
+                    truncated: false,
+                    invalidUtf8: false,
+                  };
+                }),
+            }),
+            Layer.mock(GitHubAppSignIn.GitHubAppSignIn)({ enabled: false }),
+            FileSystem.layerNoop({}),
+            TestSourceControlHost.layer({
+              process: {
+                run: (input) =>
+                  Effect.gen(function* () {
+                    yield* Deferred.succeed(cliStarted, undefined);
+                    yield* Deferred.await(restStarted);
+                    return input.args[0] === "--version"
+                      ? TestSourceControlHost.processOutput("gh version 2.81.0\n")
+                      : TestSourceControlHost.processOutput(JSON.stringify({ hosts: {} }));
+                  }),
+              },
+            }),
+          ),
+        ),
+        Effect.provideService(HostProcess.Environment, { GH_TOKEN: "environment-token" }),
+        Effect.provideService(SpawnExecutableResolution, (command) => `/usr/local/bin/${command}`),
+      );
+      if (discovery.type !== "managed-cli") return assert.fail("expected a managed CLI");
+      const item = yield* discovery.probe("/repo");
+      assert.strictEqual(item.status, "available");
+      assert.deepStrictEqual(item.version, Option.some("gh version 2.81.0"));
+      assert.strictEqual(item.auth.status, "authenticated");
+      assert.deepStrictEqual(item.auth.account, Option.some("octocat"));
+    }),
 );

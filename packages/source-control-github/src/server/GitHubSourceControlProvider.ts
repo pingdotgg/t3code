@@ -259,30 +259,12 @@ export const makeDiscovery = Effect.gen(function* () {
         GitHubClient.settings,
         current?.sourceControlHosts[GitHubClient.definition.kind],
       );
-      const cli = yield* probeSourceControlProvider({
-        cwd,
-        process: {
-          run: (input) => process.run({ ...input, concurrency: GH_PROCESS_CONCURRENCY }),
-        },
-        spec: { ...discovery, parseAuth: (input) => parseGitHubAuth(input, settings) },
-      });
       const saved = yield* Effect.result(
         requireSettingsSecretLiteral(
           sourceControlTokenForHost("github", settings.tokens, "github.com"),
           current?.secretProviders ?? {},
         ),
       );
-      if (Result.isFailure(saved) && settings.hosts["github.com"]?.enabled !== false) {
-        return offerAppSignIn({
-          ...cli,
-          status: "available" as const,
-          auth: providerAuth({
-            status: "unauthenticated",
-            host: "github.com",
-            detail: saved.failure.message,
-          }),
-        });
-      }
       const savedToken = Result.isSuccess(saved) && saved.success.trim() !== "";
       const signedIn =
         appSignIn.enabled && !savedToken && (settings.signIns["github.com"] ?? "").trim() !== "";
@@ -293,12 +275,37 @@ export const makeDiscovery = Effect.gen(function* () {
         : signedIn
           ? `the ${appName} sign-in`
           : variable;
-      if (tokenSource === null || settings.hosts["github.com"]?.enabled === false) {
-        return offerAppSignIn(cli);
+      const cliProbe = probeSourceControlProvider({
+        cwd,
+        process: {
+          run: (input) => process.run({ ...input, concurrency: GH_PROCESS_CONCURRENCY }),
+        },
+        spec: { ...discovery, parseAuth: (input) => parseGitHubAuth(input, settings) },
+      });
+      if (Result.isFailure(saved) && settings.hosts["github.com"]?.enabled !== false) {
+        const cli = yield* cliProbe;
+        return offerAppSignIn({
+          ...cli,
+          status: "available" as const,
+          auth: providerAuth({
+            status: "unauthenticated",
+            host: "github.com",
+            detail: saved.failure.message,
+          }),
+        });
       }
-      const viewer = yield* api
-        .rest({ host: "github.com", operation: "discovery", path: "user" })
-        .pipe(Effect.result);
+      if (tokenSource === null || settings.hosts["github.com"]?.enabled === false) {
+        return offerAppSignIn(yield* cliProbe);
+      }
+      const [cli, viewer] = yield* Effect.all(
+        [
+          cliProbe,
+          api
+            .rest({ host: "github.com", operation: "discovery", path: "user" })
+            .pipe(Effect.result),
+        ],
+        { concurrency: "unbounded" },
+      );
       const login = Result.isSuccess(viewer)
         ? Option.getOrUndefined(decodeViewer(viewer.success.body))?.login
         : undefined;
