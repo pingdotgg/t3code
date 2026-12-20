@@ -1,5 +1,10 @@
+import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
+import type { OrchestrationMessageContext } from "@t3tools/contracts";
 import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
-import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import {
+  collectComposerContextReferences,
+  replaceComposerContextReferences,
+} from "@t3tools/shared/composerContextReferences";
 
 // Anything markdown would draw differently from plain text: inline syntax, links and bare URLs,
 // mail addresses, model mentions, list items, setext underlines and rules, indented code.
@@ -8,10 +13,41 @@ const MARKDOWN_HINT =
 const MARKDOWN_SYNTAX = /[\\`*_~[\]<>#|&$]/g;
 // A label is literal text, so one that opens like a list item (`1. `, `- `), or is all a rule
 // (`---`) or a setext underline (`===`), has that marker escaped. `-config.ts` is left alone.
-const LIST_MARKER = /^(\s*)(?:(\d+)([.)])(?=\s)|([-+](?=\s)|[-=](?=[-=\s]*$)))/;
+const LIST_MARKER = /^(\s*)(?:(\d+)([.)])(?=\s|$)|([-+](?=\s|$)|[-=](?=[-=\s]*$)))/;
 // A `$skill` mention under any currency sign, as apps/mobile recognises them.
 const SKILL_MENTION = /\p{Sc}[A-Za-z0-9]/u;
 const MAX_CACHED = 256;
+
+const EMPTY_ATTACHMENT_IDS: ReadonlySet<string> = new Set();
+
+/** Attachments a user message's text references as inline chips. */
+export function inlineReferencedAttachmentIds(message: {
+  readonly text: string;
+  readonly context?: OrchestrationMessageContext | undefined;
+}): ReadonlySet<string> {
+  const records = message.context?.records ?? [];
+  if (records.length === 0) return EMPTY_ATTACHMENT_IDS;
+  const referenced = new Set(
+    collectComposerContextReferences(message.text).map((reference) => reference.contextId),
+  );
+  if (referenced.size === 0) return EMPTY_ATTACHMENT_IDS;
+  return new Set(
+    records.flatMap((record) =>
+      "attachmentId" in record && referenced.has(record.contextId) ? [record.attachmentId] : [],
+    ),
+  );
+}
+
+/** A saved key reads as its name, as the bubble shows other context chips by their labels. */
+export function withSecretNames(text: string): string {
+  const secrets = pastedSecretReferenceFiles(text);
+  let named = text;
+  for (let index = secrets.length - 1; index >= 0; index--) {
+    const { name, start, end } = secrets[index]!;
+    named = named.slice(0, start) + name + named.slice(end);
+  }
+  return named;
+}
 
 const cache = new Map<string, string>();
 

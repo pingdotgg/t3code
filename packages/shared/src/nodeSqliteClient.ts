@@ -429,6 +429,27 @@ const failedWith = (
     operation,
   );
 
+const isNoTransactionError = (error: SqlError): boolean => {
+  const cause = error.reason.cause;
+  const message =
+    typeof cause === "string"
+      ? cause
+      : Predicate.hasProperty(cause, "message") && typeof cause.message === "string"
+        ? cause.message
+        : "";
+  return /no transaction is active/i.test(message);
+};
+
+// SQLite ends a transaction itself on errors like SQLITE_FULL or SQLITE_IOERR, leaving its ROLLBACK moot.
+// A savepoint rollback still fails then, so an enclosing transaction cannot go on writing outside one.
+const quietRollback = (
+  sql: string,
+  effect: Effect.Effect<ReadonlyArray<any>, SqlError>,
+): Effect.Effect<ReadonlyArray<any>, SqlError> =>
+  /^\s*ROLLBACK\s*$/i.test(sql)
+    ? Effect.catchIf(effect, isNoTransactionError, () => Effect.succeed([]))
+    : effect;
+
 // Read-transaction cleanup succeeds after worker exit because it can no longer change anything.
 const endsReadTransaction = (sql: string) => /^\s*ROLLBACK\b|^\s*COMMIT\b/i.test(sql);
 
@@ -652,13 +673,16 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
             }
           }
           if (statement === "COMMIT" || statement === "ROLLBACK") pendingSavepoints.length = 0;
-          return request({
-            sql: statement,
-            params: params ?? [],
-            cached: false,
-            values: false,
-            raw: false,
-          });
+          return quietRollback(
+            statement,
+            request({
+              sql: statement,
+              params: params ?? [],
+              cached: false,
+              values: false,
+              raw: false,
+            }),
+          );
         });
         return rowTransform ? Effect.map(effect, rowTransform) : effect;
       },
@@ -798,15 +822,16 @@ const makeReader = Effect.fnUntraced(function* (filename: string, pool: { unavai
 
 // A checkpoint copies WAL pages into the database and syncs it. On the writer's thread every
 // write would wait for that sync, so a second connection checkpoints beside the writes.
-const CHECKPOINT_FRAMES = 1000;
-const CHECKPOINT_IDLE_MS = 100;
-const CHECKPOINT_STREAM_IDLE_MS = 2_000;
-// With synchronous=NORMAL a power loss can roll back commits since the last sync.
-// This targets the next attempt, since a reader can prevent a checkpoint indefinitely.
-const CHECKPOINT_MAX_AGE_MS = 5_000;
+const CHECKPOINT_FRAMES = 4_000;
+// Under synchronous=NORMAL, app crashes lose nothing (WAL stays in the OS page cache), while
+// power loss or a kernel panic can roll back commits since the last completed checkpoint without
+// corruption. This targets a 30 s sync attempt; a pinned reader can delay sync indefinitely.
+const CHECKPOINT_MAX_AGE_MS = 30_000;
 const CHECKPOINT_NOTIFY_MS = 50;
 // If checkpoints fall behind constant writes, the writer checkpoints itself, delaying writes only.
-const WRITER_BACKSTOP_FRAMES = 10_000;
+// Sized well above CHECKPOINT_FRAMES because PASSIVE runs during active writes leave a tail that
+// grows the WAL across passes until a quiet gap lets it reset.
+const WRITER_BACKSTOP_FRAMES = 20_000;
 
 const checkpointWorkerSource = `
 const { parentPort, workerData } = require("node:worker_threads");
@@ -814,11 +839,9 @@ const { DatabaseSync } = require("node:sqlite");
 let db;
 let frames;
 let passive;
-let idle;
 let deadline;
 let lastAttempt = 0;
-let lastLog = 0;
-const check = (trigger) => {
+const check = (force) => {
   if (db === undefined) {
     db = new DatabaseSync(workerData.filename);
     db.exec("PRAGMA busy_timeout = 5000;");
@@ -829,42 +852,33 @@ const check = (trigger) => {
   }
   let state = frames.get();
   // While a reader pins the WAL, count new frames instead of retrying on every writer reply.
-  if (state.log < lastAttempt) lastAttempt = 0;
+  if (state.log >= 0 && state.log < lastAttempt) lastAttempt = 0;
   const added = state.log - Math.max(state.checkpointed, lastAttempt);
-  const force = trigger === "deadline" || (trigger === "idle" && state.log === lastLog);
-  if (added >= workerData.frames || (force && state.log > state.checkpointed)) {
+  const attempted = added >= workerData.frames || (force && state.log > state.checkpointed);
+  if (attempted) {
     lastAttempt = state.log;
     passive.get();
     state = frames.get();
+    if (state.log >= 0 && state.log < lastAttempt) lastAttempt = 0;
   }
   const pending = state.busy || state.log > state.checkpointed;
-  if (force || !pending) {
+  if (force || attempted || !pending) {
     clearTimeout(deadline);
     deadline = undefined;
   }
   // Retry even if a reader pinned frame zero and writes have stopped.
-  if (pending) deadline ??= setTimeout(() => run("deadline"), workerData.maxAgeMs);
+  if (pending) deadline ??= setTimeout(() => run(true), workerData.maxAgeMs);
   else lastAttempt = 0;
-
-  // A lone write keeps the short flush. Only WAL growth extends it, never a read reply.
-  if (force || !pending || state.log !== lastLog) {
-    clearTimeout(idle);
-    if (pending && state.log > lastAttempt) {
-      const streaming = lastLog > 0 && state.log > lastLog;
-      idle = setTimeout(() => run("idle"), streaming ? workerData.streamIdleMs : workerData.idleMs);
-    }
-    lastLog = pending ? state.log : 0;
-  }
   parentPort.postMessage({ type: "checked", log: state.log, checkpointed: state.checkpointed });
 };
-const run = (trigger) => {
+const run = (force) => {
   try {
-    check(trigger);
+    check(force);
   } catch (error) {
     parentPort.postMessage({ type: "failed", message: String(error && error.message ? error.message : error) });
   }
 };
-parentPort.on("message", () => run("notify"));
+parentPort.on("message", () => run(false));
 `;
 
 const sqliteVersion = () => {
@@ -896,8 +910,6 @@ const startCheckpointWorker = Effect.fnUntraced(function* (filename: string) {
         workerData: {
           filename,
           frames: CHECKPOINT_FRAMES,
-          idleMs: CHECKPOINT_IDLE_MS,
-          streamIdleMs: CHECKPOINT_STREAM_IDLE_MS,
           maxAgeMs: CHECKPOINT_MAX_AGE_MS,
         },
       }),
@@ -1076,8 +1088,9 @@ const make = Effect.fn("makeWithDatabase")(function* (
         );
       },
       executeUnprepared(sql, params, rowTransform) {
-        const effect = prepare(sql).pipe(
-          Effect.flatMap((statement) => runStatement(statement, params ?? [])),
+        const effect = quietRollback(
+          sql,
+          prepare(sql).pipe(Effect.flatMap((statement) => runStatement(statement, params ?? []))),
         );
         return rowTransform ? Effect.map(effect, rowTransform) : effect;
       },
@@ -1272,17 +1285,6 @@ const make = Effect.fn("makeWithDatabase")(function* (
     }),
   );
 
-  const isNoTransactionError = (error: SqlError): boolean => {
-    const cause = error.reason.cause;
-    const message =
-      typeof cause === "string"
-        ? cause
-        : Predicate.hasProperty(cause, "message") && typeof cause.message === "string"
-          ? cause.message
-          : "";
-    return /no transaction is active/i.test(message);
-  };
-
   const client = yield* Client.make({
     driver: "node:sqlite",
     acquirer: transactionAcquirer,
@@ -1291,12 +1293,7 @@ const make = Effect.fn("makeWithDatabase")(function* (
     transactionAcquirer,
     // BEGIN IMMEDIATE avoids read-then-write SQLITE_BUSY_SNAPSHOT, which busy_timeout cannot resolve.
     beginTransaction: options.readonly === true ? "BEGIN" : "BEGIN IMMEDIATE",
-    onCommitFailure: (conn) =>
-      Effect.catchIf(
-        conn.executeUnprepared("ROLLBACK", [], undefined),
-        isNoTransactionError,
-        () => Effect.void,
-      ).pipe(Effect.asVoid),
+    onCommitFailure: (conn) => Effect.asVoid(conn.executeUnprepared("ROLLBACK", [], undefined)),
     spanAttributes: [
       ...(options.spanAttributes ? Object.entries(options.spanAttributes) : []),
       [ATTR_DB_SYSTEM_NAME, "sqlite"],
