@@ -626,6 +626,7 @@ function runLinkMenuAction(
   threadRef: ScopedThreadRef,
   directory: string | null,
   open: (url: string) => void,
+  diffRef: ScopedThreadRef,
   openDiff: (turnCount: number, path: string) => void,
 ) {
   const tunnelOff = readEnvironmentPreviewTunnelOff(threadRef.environmentId);
@@ -655,7 +656,7 @@ function runLinkMenuAction(
           threadWorkspaceRoot(threadRef),
           environmentHomeDirectory(threadRef.environmentId),
         ),
-        appAtomRegistry.get(environmentThreadDetails.checkpointSummariesAtom(threadRef)),
+        appAtomRegistry.get(environmentThreadDetails.checkpointSummariesAtom(diffRef)),
       );
       if (found !== null) openDiff(found.summary.checkpointTurnCount, found.path);
       return;
@@ -1036,9 +1037,15 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
   // Inline code spans that name files are links too.
   const hasLinkMenus =
     !props.streaming && (text.includes("](") || text.includes("://") || text.includes("`"));
+  // A message's diff is its own thread's: inherited history (a side chat's parent) has its source.
+  const diffThreadId = props.reply?.sourceThreadId ?? threadRef.threadId;
+  const diffRef = useMemo(
+    () => ({ environmentId: threadRef.environmentId, threadId: diffThreadId }),
+    [threadRef.environmentId, diffThreadId],
+  );
   // A turn's checkpoint lands after its reply, so a file link's Open diff follows it.
   const checkpoints = useOptionalAtomValue(
-    hasLinkMenus ? environmentThreadDetails.checkpointSummariesAtom(threadRef) : null,
+    hasLinkMenus ? environmentThreadDetails.checkpointSummariesAtom(diffRef) : null,
   );
   const linkMenusJson = useMemo(() => {
     const links = hasLinkMenus
@@ -1061,11 +1068,11 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
       if (id === "open-video") return openInlineLink(url);
       if (id === "copy-video" && target) return copyText(target.href);
       if (id === "share-video" && target) return shareUrl(target.href);
-      runLinkMenuAction(id, url, threadRef, directory, onLinkPress, (turnCount, path) =>
-        navigation.push("ThreadReview", { ...threadRef, turnCount, path }),
+      runLinkMenuAction(id, url, threadRef, directory, onLinkPress, diffRef, (turnCount, path) =>
+        navigation.push("ThreadReview", { ...diffRef, turnCount, path }),
       );
     },
-    [videoLinks, openInlineLink, threadRef, directory, onLinkPress, navigation],
+    [videoLinks, openInlineLink, threadRef, directory, onLinkPress, diffRef, navigation],
   );
 
   const onImagePress = useCallback(
