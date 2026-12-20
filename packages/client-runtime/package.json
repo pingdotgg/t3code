@@ -528,6 +528,10 @@
       "types": "./src/state/workspace.ts",
       "default": "./src/state/workspace.ts"
     },
+    "./icon-search": {
+      "types": "./src/iconSearch.ts",
+      "default": "./src/iconSearch.ts"
+    },
     "./thread-group-editor": {
       "types": "./src/threadGroupEditor.ts",
       "default": "./src/threadGroupEditor.ts"
