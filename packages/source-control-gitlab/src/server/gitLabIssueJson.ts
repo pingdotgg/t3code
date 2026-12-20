@@ -135,11 +135,18 @@ function trimmed(value: string | null | undefined): string | null {
   return text.length > 0 ? text : null;
 }
 
-function toActor(raw: typeof RawUserSchema.Type | null | undefined): IssueActor | null {
+function toActor(
+  raw: typeof RawUserSchema.Type | null | undefined,
+  webUrl?: string,
+): IssueActor | null {
   const login = trimmed(raw?.username);
-  return login === null
-    ? null
-    : { login, name: trimmed(raw?.name), avatarUrl: trimmed(raw?.avatar_url) };
+  if (login === null) return null;
+  const avatar = trimmed(raw?.avatar_url);
+  return {
+    login,
+    name: trimmed(raw?.name),
+    avatarUrl: avatar && webUrl ? (URL.parse(avatar, webUrl)?.href ?? null) : avatar,
+  };
 }
 
 function toLabels(
@@ -523,15 +530,21 @@ export function decodeTemplateJson(
 }
 
 // Reading both on one connection keeps reactions attached when newer notes appear or disappear.
-export const ISSUE_COMMENTS_GRAPHQL_QUERY = `query($fullPath: ID!, $iid: String!, $cursor: String) {
+export const issueCommentsQuery = (
+  filtered: boolean,
+) => `query($fullPath: ID!, $iid: String!, $cursor: String) {
   currentUser { username }
   project(fullPath: $fullPath) {
     issue(iid: $iid) {
-      notes(filter: ONLY_COMMENTS, last: ${PAGE_SIZE}, before: $cursor) {
-        pageInfo { hasPreviousPage startCursor }
-        nodes {
-          id body created_at: createdAt author { username name avatar_url: avatarUrl }
-          awardEmoji { nodes { name user { username } } }
+      webUrl
+      notes(${filtered ? "filter: ONLY_COMMENTS, " : ""}last: ${PAGE_SIZE}, before: $cursor) {
+        pageInfo { hasPreviousPage }
+        edges {
+          cursor
+          node {
+            id system body created_at: createdAt author { username name avatar_url: avatarUrl }
+            awardEmoji { nodes { name user { username } } }
+          }
         }
       }
     }
@@ -544,37 +557,40 @@ const CommentSchema = Schema.Struct({
   awardEmoji: RawAwardEmojiNodesSchema,
 });
 const NotesSchema = Schema.Struct({
-  pageInfo: Schema.Struct({
-    hasPreviousPage: Schema.Boolean,
-    startCursor: Schema.NullOr(Schema.String),
-  }),
-  nodes: Schema.Array(CommentSchema),
+  pageInfo: Schema.Struct({ hasPreviousPage: Schema.Boolean }),
+  edges: Schema.Array(Schema.Struct({ cursor: Schema.String, node: CommentSchema })),
 });
 const decodeComments = decodeJsonResult(
   Schema.Struct({
     data: Schema.Struct({
       currentUser: Schema.NullOr(RawUserSchema),
-      project: Schema.Struct({ issue: Schema.Struct({ notes: NotesSchema }) }),
+      project: Schema.Struct({
+        issue: Schema.Struct({ webUrl: Schema.String, notes: NotesSchema }),
+      }),
     }),
   }),
 );
 
-export function decodeIssueCommentsJson(raw: string) {
+export function decodeIssueCommentsJson(raw: string, limit: number) {
   return Result.map(decodeComments(raw), ({ data }) => {
-    const { nodes, pageInfo } = data.project.issue.notes;
+    const { edges, pageInfo } = data.project.issue.notes;
+    const users = edges.filter(({ node }) => !node.system);
+    const page = users.slice(-limit);
     const comments: IssueComment[] = [];
-    for (const note of nodes) {
+    for (const { node: note } of page) {
       const id = noteIdOf(note.id);
       if (id === null) continue;
       comments.push({
         id,
-        author: toActor(note.author),
+        author: toActor(note.author, data.project.issue.webUrl),
         body: note.body ?? "",
         createdAt: note.created_at,
         url: null,
         reactions: toReactions(note.awardEmoji, data.currentUser?.username ?? null),
       });
     }
-    return { comments, nextCursor: pageInfo.hasPreviousPage ? pageInfo.startCursor : null };
+    // If a mixed page overflows, resume before the oldest comment kept.
+    const next = users.length > limit ? page[0] : pageInfo.hasPreviousPage ? edges[0] : null;
+    return { comments, nextCursor: next?.cursor ?? null };
   });
 }

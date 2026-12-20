@@ -130,7 +130,11 @@ export class GitLabMergeRequestNotFoundError extends Schema.TaggedError<GitLabMe
 
 export class GitLabCliCommandError extends Schema.TaggedError<GitLabCliCommandError>()(
   "GitLabCliCommandError",
-  { ...gitLabCliExecutionErrorContext, userFacingDetail: Schema.optional(Schema.String) },
+  {
+    ...gitLabCliExecutionErrorContext,
+    userFacingDetail: Schema.optional(Schema.String),
+    unsupportedNotesField: Schema.optional(Schema.Literals(["awardEmoji", "filter"])),
+  },
 ) {
   get detail(): string {
     return "GitLab CLI command failed.";
@@ -555,6 +559,7 @@ export const make = Effect.gen(function* () {
     input: Parameters<GitLabCli["Service"]["execute"]>[0],
     mapError: (error: VcsError) => GitLabCliError,
   ) {
+    let unsupportedNotesField: GitLabCliCommandError["unsupportedNotesField"];
     const namedHosts = [input.host, input.callerNamedHost].filter((host) => host !== undefined);
     const withholdToken =
       namedHosts.length > 0
@@ -571,13 +576,28 @@ export const make = Effect.gen(function* () {
           ...(input.host === undefined ? {} : { GITLAB_HOST: input.host }),
           ...(withholdToken ? WITHOUT_ENVIRONMENT_TOKEN : {}),
         },
-        classifyFailure: classifyGlabFailure,
+        classifyFailure: (stderr) => {
+          // VcsProcess discards stderr after classification. Keep only known schema mismatches.
+          if (stderr.includes("Field 'awardEmoji' doesn't exist on type 'Note'")) {
+            unsupportedNotesField = "awardEmoji";
+          } else if (stderr.includes("Field 'notes' doesn't accept argument 'filter'")) {
+            unsupportedNotesField = "filter";
+          }
+          return classifyGlabFailure(stderr);
+        },
         notFoundDetail: "Merge request not found.",
         timeoutMs: input.timeoutMs ?? DEFAULT_TIMEOUT_MS,
         ...(input.stdin === undefined ? {} : { stdin: input.stdin }),
         ...(input.maxOutputBytes === undefined ? {} : { maxOutputBytes: input.maxOutputBytes }),
       })
-      .pipe(Effect.mapError(mapError));
+      .pipe(
+        Effect.mapError((cause) => {
+          const error = mapError(cause);
+          return unsupportedNotesField && error._tag === "GitLabCliCommandError"
+            ? new GitLabCliCommandError({ ...error, cause, unsupportedNotesField })
+            : error;
+        }),
+      );
   });
 
   const execute: GitLabCli["Service"]["execute"] = (input) =>

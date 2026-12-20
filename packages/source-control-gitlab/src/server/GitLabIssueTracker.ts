@@ -7,6 +7,7 @@ import * as Schema from "effect/Schema";
 import {
   IssueTrackerKind,
   type IssueCapabilities,
+  type IssueComment,
   type IssueEvent,
   type IssueViewerPermissions,
 } from "@t3tools/contracts";
@@ -33,7 +34,7 @@ import {
   decodeTemplateEntriesJson,
   decodeTemplateJson,
   decodeIssueCommentsJson,
-  ISSUE_COMMENTS_GRAPHQL_QUERY,
+  issueCommentsQuery,
   ISSUE_STATES,
   PAGE_SIZE,
   type GitLabTemplateEntry,
@@ -46,6 +47,7 @@ import {
   gitLabAwardName,
 } from "./gitLabMergeRequestJson.ts";
 
+const isCommandError = Schema.is(GitLabCli.GitLabCliCommandError);
 const KIND = IssueTrackerKind.make("gitlab");
 /** How many pages the timeline reads from each paged activity source. */
 const MAX_ACTIVITY_PAGES = 20;
@@ -80,8 +82,8 @@ const VIEWER_PERMISSIONS: IssueViewerPermissions = {
 /** How many of a scope's templates are read in full; each one is a request of its own. */
 const TEMPLATE_LIMIT = 20;
 
-// A project issues response includes descriptions even when only the summaries are kept.
-const ISSUE_SUMMARIES_MAX_BYTES = 8_000_000;
+// A page can include 100 full issue descriptions or comment bodies.
+const ISSUE_PAGE_MAX_BYTES = 8_000_000;
 
 const encodeBody = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
@@ -227,6 +229,7 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
         .pipe(Effect.mapError(fail(input.operation)));
 
     const read = <A>(input: {
+      readonly maxOutputBytes?: number;
       readonly cwd: string;
       readonly host: string;
       readonly operation: string;
@@ -329,6 +332,7 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
         cwd: input.cwd,
         host: input.host,
         operation: input.operation,
+        ...(input.onlyActivity ? {} : { maxOutputBytes: ISSUE_PAGE_MAX_BYTES }),
         path: `${input.path}/notes?${query([
           ["per_page", String(PAGE_SIZE)],
           ["page", String(input.page)],
@@ -407,7 +411,7 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
       return events;
     });
 
-    const commentsPage = (input: {
+    const commentsPage = Effect.fn("GitLabIssueTracker.commentsPage")(function* (input: {
       readonly path: string;
       readonly page: number;
       readonly cwd: string;
@@ -416,34 +420,49 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
       readonly number: number;
       readonly operation: string;
       readonly cursor?: string | undefined;
-    }) => {
+    }) {
       const fallback = () =>
         notesPage(input).pipe(Effect.map(({ comments, nextCursor }) => ({ comments, nextCursor })));
-      if (input.page > 1 && !input.cursor) return fallback();
-      return read({
+      if (input.page > 1 && !input.cursor) return yield* fallback();
+      const request = {
         cwd: input.cwd,
         host: input.host,
         operation: input.operation,
         path: "graphql",
         method: "POST",
-        body: {
-          query: ISSUE_COMMENTS_GRAPHQL_QUERY,
-          variables: {
-            fullPath: input.scope.trim(),
-            iid: String(input.number),
-            cursor: input.cursor ?? null,
-          },
-        },
-        decode: decodeIssueCommentsJson,
-      }).pipe(
-        Effect.map(({ comments, nextCursor }) => ({
-          comments,
-          nextCursor: nextCursor === null ? null : `${input.page + 1}:${nextCursor}`,
-        })),
-        // Older hosts lack `Note.awardEmoji`. Switching to a REST offset mid-read can skip comments.
-        Effect.catchIf((error) => !input.cursor && error.reason === "failed", fallback),
-      );
-    };
+        maxOutputBytes: ISSUE_PAGE_MAX_BYTES,
+      };
+      const comments: IssueComment[] = [];
+      let cursor = input.cursor ?? null;
+      let filtered = true;
+      for (let count = 0; count < MAX_ACTIVITY_PAGES; count++) {
+        const result = yield* Effect.result(
+          read({
+            ...request,
+            body: {
+              query: issueCommentsQuery(filtered),
+              variables: { fullPath: input.scope.trim(), iid: String(input.number), cursor },
+            },
+            decode: (raw) => decodeIssueCommentsJson(raw, PAGE_SIZE - comments.length),
+          }),
+        );
+        if (Result.isFailure(result)) {
+          const { cause } = result.failure;
+          const missing = isCommandError(cause) ? cause.unsupportedNotesField : undefined;
+          if (!cursor && missing === "awardEmoji") return yield* fallback();
+          // GitLab 16.1 through 16.4 supports awards but pages comments and activity together.
+          if (filtered && missing === "filter") {
+            filtered = false;
+            continue;
+          }
+          return yield* result.failure;
+        }
+        comments.unshift(...result.success.comments);
+        cursor = result.success.nextCursor;
+        if (filtered || cursor === null || comments.length === PAGE_SIZE) break;
+      }
+      return { comments, nextCursor: cursor === null ? null : `${input.page + 1}:${cursor}` };
+    });
 
     const linked = (input: {
       readonly cwd: string;
@@ -540,7 +559,7 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
               ["per_page", String(batch.length)],
               ...batch.map((iid) => ["iids[]", iid] as const),
             ])}`,
-            maxOutputBytes: ISSUE_SUMMARIES_MAX_BYTES,
+            maxOutputBytes: ISSUE_PAGE_MAX_BYTES,
           });
           if (result.stdoutTruncated) {
             // Retry only the oversized batch, one half at a time. An oversized

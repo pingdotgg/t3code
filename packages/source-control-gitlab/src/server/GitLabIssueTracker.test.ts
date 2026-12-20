@@ -120,19 +120,23 @@ function answer(path: string): string {
         currentUser: { username: "julius" },
         project: {
           issue: {
+            webUrl: ISSUE.web_url,
             notes: {
-              pageInfo: { hasPreviousPage: false, startCursor: null },
-              nodes: [
+              pageInfo: { hasPreviousPage: false },
+              edges: [
                 {
-                  id: "gid://gitlab/Note/7",
-                  body: "Repro attached.",
-                  author: { username: "julius" },
-                  created_at: "2026-07-02T00:00:00Z",
-                  awardEmoji: {
-                    nodes: [
-                      { name: "thumbsup", user: { username: "julius" } },
-                      { name: "thumbsup", user: { username: "theo" } },
-                    ],
+                  cursor: "after-7",
+                  node: {
+                    id: "gid://gitlab/Note/7",
+                    body: "Repro attached.",
+                    author: { username: "julius" },
+                    created_at: "2026-07-02T00:00:00Z",
+                    awardEmoji: {
+                      nodes: [
+                        { name: "thumbsup", user: { username: "julius" } },
+                        { name: "thumbsup", user: { username: "theo" } },
+                      ],
+                    },
                   },
                 },
               ],
