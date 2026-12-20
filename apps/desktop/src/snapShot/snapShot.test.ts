@@ -68,6 +68,42 @@ describe("accessibleWindowElementTree", () => {
     });
   });
 
+  it("omits bounds for elements Chromium reports as a 1 point sliver at a scroll edge", async () => {
+    // Frames read from T3 Code's own Settings list on macOS: "Worktrees" is visible, the
+    // rows below it are scrolled out of view and Chromium clamps each to a 1 point
+    // rect on the list's bottom edge instead of omitting it.
+    const window = { x: 170, y: 30, width: 1_100, height: 780 };
+    const row = (
+      name: string,
+      bounds: { x: number; y: number; width: number; height: number },
+    ) => ({
+      role: "button",
+      name,
+      bounds,
+      children: async () => [],
+    });
+    const tree = await accessibleWindowElementTree(
+      {
+        role: "window",
+        name: "T3 Code (Dev)",
+        bounds: window,
+        children: async () => [
+          row("Worktrees", { x: 219, y: 699, width: 223, height: 32 }),
+          row("Environments", { x: 219, y: 756, width: 223, height: 1 }),
+          row("Archive", { x: 219, y: 756, width: 223, height: 1 }),
+        ],
+      },
+      window,
+      { width: 2_200, height: 1_560 },
+    );
+
+    expect(tree?.root.children.map((child) => [child.name, child.bounds])).toEqual([
+      ["Worktrees", { x: 98, y: 1_338, width: 446, height: 64 }],
+      ["Environments", null],
+      ["Archive", null],
+    ]);
+  });
+
   it("collapses anonymous wrapper chains and removes duplicate text fields", async () => {
     const tree = await accessibleWindowElementTree(
       {
