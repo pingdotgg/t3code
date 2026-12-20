@@ -1352,6 +1352,39 @@ it.layer(
     }).pipe(Effect.provide([TestClock.layer(), layerWithHostPlatform("linux")])),
   );
 
+  it.effect("Ctrl+C cancels a held line that is waiting for another viewer's paste", () =>
+    Effect.gen(function* () {
+      const probes = yield* Queue.unbounded<Deferred.Deferred<boolean>>();
+      const { manager, ptyAdapter } = yield* createManager(5, {
+        canonicalInput: () =>
+          Effect.gen(function* () {
+            const probe = yield* Deferred.make<boolean>();
+            yield* Queue.offer(probes, probe);
+            return yield* Deferred.await(probe);
+          }),
+      });
+      yield* manager.open(openInput());
+      const target = { threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID };
+      const process = ptyAdapter.processes[0]!;
+      process.onKill = () => process.emitExit({ exitCode: 0, signal: 0 });
+      const typing = (data: string) =>
+        manager
+          .write({ ...target, data }, "typing")
+          .pipe(Effect.forkScoped({ startImmediately: true }));
+
+      yield* manager.write({ ...target, data: "paste ", plainWrite: "start" }, "paste");
+      const held = yield* typing("x".repeat(5_000));
+      yield* Queue.take(probes).pipe(Effect.flatMap((probe) => Deferred.succeed(probe, false)));
+      const interrupt = yield* typing("\x03");
+      const next = yield* typing("n\r");
+      yield* manager.write({ ...target, data: "end\r", plainWrite: "end" }, "paste");
+      expect((yield* Fiber.join(held).pipe(Effect.flip))._tag).toBe("TerminalWriteError");
+      yield* Fiber.join(interrupt);
+      yield* Fiber.join(next);
+      expect(process.writes).toEqual(["paste ", "end\r", "\x03", "n\r"]);
+    }).pipe(Effect.provide([TestClock.layer(), layerWithHostPlatform("linux")])),
+  );
+
   it.effect("does not reserve the terminal when writing a paste start fails", () =>
     Effect.gen(function* () {
       const { manager, ptyAdapter } = yield* createManager();
