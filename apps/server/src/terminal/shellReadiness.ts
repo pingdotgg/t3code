@@ -10,6 +10,9 @@ export function lineEditorReading(text: string, previous: boolean): boolean {
   return on === off ? previous : on > off;
 }
 
+// Longer than one subprocess poll plus its ps timeout, so a startup prompt is seen as busy first.
+const SHELL_QUIET_FALLBACK = "3 seconds";
+
 export const waitForShellQuiet = Effect.fnUntraced(function* (
   activity: () => number,
   busy: Effect.Effect<boolean>,
@@ -17,7 +20,7 @@ export const waitForShellQuiet = Effect.fnUntraced(function* (
 ) {
   while (true) {
     const seen = activity();
-    yield* Effect.sleep("3 seconds");
+    yield* Effect.sleep(SHELL_QUIET_FALLBACK);
     if (activity() !== seen) continue;
     const running = yield* busy;
     if (activity() !== seen) continue;
