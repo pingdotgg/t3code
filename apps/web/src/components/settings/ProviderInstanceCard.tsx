@@ -27,6 +27,7 @@ import { Fragment, useState, type ComponentProps, type ReactElement, type ReactN
 import { T, useGT, useMessages, Var } from "gt-react";
 import {
   isProviderDriverKind,
+  isRetiredProviderDriver,
   resolveProviderInstanceEnabled,
   type ProviderInstanceConfig,
   type ProviderInstanceEnvironmentVariable,
@@ -1377,7 +1378,7 @@ export function ProviderInstanceCard({
             <Switch
               checked={enabled}
               disabled={
-                instance.driver === "grok" ||
+                isRetiredProviderDriver(instance.driver) ||
                 readOnly ||
                 (projectOverride !== undefined && !canWriteSettings)
               }

@@ -576,15 +576,18 @@ describe("provider enabled defaults", () => {
     ).toBe(false);
   });
 
-  it("keeps the retired Grok ACP driver disabled even when explicitly enabled", () => {
-    expect(
-      resolveProviderInstanceEnabled({
-        driver: ProviderDriverKind.make("grok"),
-        enabled: true,
-        config: { enabled: true },
-      }),
-    ).toBe(false);
-  });
+  it.each(["grok", "fx", "kiro", "muse"])(
+    "keeps the retired %s driver disabled even when explicitly enabled",
+    (driver) => {
+      expect(
+        resolveProviderInstanceEnabled({
+          driver: ProviderDriverKind.make(driver),
+          enabled: true,
+          config: { enabled: true },
+        }),
+      ).toBe(false);
+    },
+  );
 });
 
 describe("ServerSettings worktree defaults", () => {
@@ -694,6 +697,23 @@ describe("resolveProjectProviderInstanceEnabled", () => {
     };
     expect(resolveProjectProviderInstanceEnabled(settings, projectId, instanceId)).toBe(false);
   });
+
+  it.each(["grok", "fx", "kiro", "muse"])(
+    "keeps retired %s driver disabled even when a project override enables it",
+    (driver) => {
+      const retiredId = ProviderInstanceId.make(driver);
+      const settings: ServerSettings = {
+        ...DEFAULT_SERVER_SETTINGS,
+        providerInstances: {
+          [retiredId]: { driver: ProviderDriverKind.make(driver), enabled: true },
+        },
+        projectSettingsOverrides: {
+          [projectId]: { providerInstances: { [retiredId]: { enabled: true } } },
+        },
+      };
+      expect(resolveProjectProviderInstanceEnabled(settings, projectId, retiredId)).toBe(false);
+    },
+  );
 });
 
 describe("requiredScopesForProjectMutation", () => {

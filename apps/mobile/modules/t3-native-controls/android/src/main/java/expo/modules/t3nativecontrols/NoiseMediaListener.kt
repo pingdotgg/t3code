@@ -96,20 +96,24 @@ internal class NoiseMediaListener(context: AppContext) : SharedObject(context) {
   }
 
   fun accept(): Int = ready.take()
+
   fun read(id: Int): ByteArray {
     firstLines.remove(id)?.let { return it }
     val bytes = ByteArray(48 * 1024)
     val count = inputs.getValue(id).read(bytes)
     return if (count < 1) byteArrayOf() else bytes.copyOf(count)
   }
+
   fun write(id: Int, bytes: ByteArray) {
     channels.getValue(id).getOutputStream().write(bytes)
   }
+
   fun close(id: Int) {
     firstLines.remove(id)
     inputs.remove(id)
     runCatching { channels.remove(id)?.close() }
   }
+
   override fun sharedObjectDidRelease() {
     server.close()
     channels.keys.forEach { close(it) }

@@ -78,7 +78,7 @@ is set. Main's Android ARM64 client is built there on every native change. One i
 build serves every iPhone and iPad simulator, and one APK per ABI (x86_64 or arm64-v8a) serves
 every emulator and phone of that ABI. Build output goes to the
 log file it prints (`T3_NATIVE_CLIENT_VERBOSE=1` streams it instead). Builds are shared back when
-your task-cache login (`bash infra/task-cache/install.sh`) can write. `T3_NATIVE_CLIENT_CACHE=read`
+your task-cache credentials (`~/.config/t3-task-cache/credentials.json`) can write. `T3_NATIVE_CLIENT_CACHE=read`
 skips the upload and `off` skips the shared cache. Physical iPhones still use `vp run ios:dev`.
 
 A machine that must never build native clients (one short on memory, or shared with other work)

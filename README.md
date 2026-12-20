@@ -10,7 +10,7 @@
 
 ## 项目功能
 
-- **多代理开发**：接入 Codex、Claude Code、Cursor、Grok Build、OpenCode、Antigravity、Kiro、Pi、Muse Code、fx 等代理，在对话中完成开发、执行命令和审查代码。
+- **多代理开发**：接入 Codex、Claude Code、Cursor / Grok Build、OpenCode、Antigravity、Pi 与 ACP Registry 等代理，在对话中完成开发、执行命令和审查代码。
 - **项目与任务管理**：按项目组织对话，使用独立 Git Worktree 隔离任务，支持跨项目迁移会话与恢复缺失工作区目录，查看每轮变更、检查点并恢复文件。
 - **代码协作**：查看差异、提交和推送代码，创建、评审、关联及跟踪 PR，支持在文件与方案预览中直接引用片段或添加图像标注。
 - **远程访问**：从浏览器、桌面或手机连接运行代理的环境，支持局域网直连、Tailscale 和 T3 Connect。
@@ -44,7 +44,7 @@
 
 正式安装包包括 macOS Apple Silicon（arm64）DMG、Linux x64/arm64 AppImage 与 DEB、macOS arm64 和 Linux x64/arm64 CLI，以及 Android arm64 APK。[下载最新正式版](https://github.com/uiliugang/t3code/releases/latest)
 
-本分支的原生桌面端与服务端面向 macOS 和 Linux，不提供原生 Windows 版本或桌面托管 WSL。Windows 用户可用浏览器连接受支持的主机，也可在 WSL 发行版内自行运行 Linux CLI，再按普通远端连接。iOS 和 iPadOS 可使用上游 App Store 客户端连接 T3 环境，本分支不分发这两种安装包。
+本分支的原生桌面端与服务端面向 macOS 和 Linux，不提供原生 Windows 版本或桌面托管 WSL。Windows 用户可用浏览器连接受支持的主机，也可在 WSL 发行版内自行运行 Linux CLI，再按普通远端连接。移动端仅分发 Android APK，不再跟踪上游官方 App Store iOS 客户端兼容。
 
 - macOS 正式版采用 ad hoc 签名，未经过 Apple 公证，首次打开可能需要在系统安全设置中明确允许；正式版通过「设置 → 关于」查找新版安装包，不会自动安装。Nightly 预发布在配置自签证书后支持应用内原地自动更新，见 [macOS 自签证书说明](apps/desktop/certs/README.md)。
 - Linux AppImage 和 DEB 支持应用内更新。仍关闭更新功能的旧版需要先手动安装一次新版。

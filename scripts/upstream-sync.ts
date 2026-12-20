@@ -1,118 +1,138 @@
 #!/usr/bin/env node
-// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console -- A read-only planner for upstream syncs.
-// Reads scripts/upstream-sync-rules.json and reports which upstream commits to sync, skip, or take
-// only partially. It never merges, cherry-picks, or writes to the repository.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console -- Read-only upstream provider watcher.
+// Reads scripts/upstream-sync-rules.json and lists upstream commits that touch retained provider
+// adapters/packages so maintainers can selectively port provider updates without full-repo syncs.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
-export type SyncKind = "sync" | "skip" | "optional" | "partial";
+export type ProviderSyncKind = "provider" | "mixed" | "ignore";
 
-export interface UpstreamSyncRules {
+export interface UpstreamProviderSyncRules {
   readonly upstreamRemote: string;
   readonly upstreamBranch: string;
   readonly localBase: string;
-  readonly keepLocales: ReadonlyArray<string>;
-  readonly paths: {
-    readonly skip: ReadonlyArray<string>;
-    readonly optional: ReadonlyArray<string>;
-  };
+  readonly providerPaths: ReadonlyArray<string>;
+  readonly ignoredPaths: ReadonlyArray<string>;
   readonly skipCommits: Readonly<Record<string, string>>;
-  readonly optionalCommits: Readonly<Record<string, string>>;
-  readonly partialCommits: Readonly<
-    Record<string, { readonly reason: string; readonly keepPaths: ReadonlyArray<string> }>
-  >;
 }
 
 export interface CommitClassification {
-  readonly kind: SyncKind;
+  readonly kind: ProviderSyncKind;
   readonly reason: string;
-  readonly kept: ReadonlyArray<string>;
-  readonly excluded: ReadonlyArray<string>;
+  readonly providerFiles: ReadonlyArray<string>;
+  readonly otherFiles: ReadonlyArray<string>;
 }
 
-const LOCALE_FILE = /(?:^|\/)i18n\/translations\/([^/]+)\.json$/u;
-const MARKETING_LOCALE_FILE = /^apps\/marketing\/src\/i18n\/([a-z]{2}(?:-[A-Za-z0-9]+)*)\.ts$/u;
+export interface RawGitCommit {
+  readonly hash: string;
+  readonly subject: string;
+  readonly files: ReadonlyArray<string>;
+}
 
-const startsWithAny = (path: string, prefixes: ReadonlyArray<string>) =>
-  prefixes.some((prefix) => (prefix.endsWith("/") ? path.startsWith(prefix) : path === prefix));
+const LOG_RECORD_SEPARATOR = "\u001e";
+
+const hasFileExtension = (value: string) => {
+  const slash = value.lastIndexOf("/");
+  return value.indexOf(".", slash + 1) !== -1;
+};
+
+const matchesPathRule = (file: string, rules: ReadonlyArray<string>) =>
+  rules.some((rule) =>
+    rule.endsWith("/") || !hasFileExtension(rule) ? file.startsWith(rule) : file === rule,
+  );
 
 /** Rules store short hashes; git hands out full ones. */
 const ruleFor = <T>(record: Readonly<Record<string, T>>, hash: string): T | undefined => {
-  const key = Object.keys(record).find((candidate) => hash.startsWith(candidate));
+  const key = Object.keys(record).find(
+    (candidate) => candidate.length > 0 && hash.startsWith(candidate),
+  );
   return key === undefined ? undefined : record[key];
 };
 
-export function localeOf(path: string): string | undefined {
-  return LOCALE_FILE.exec(path)?.[1] ?? MARKETING_LOCALE_FILE.exec(path)?.[1];
+export function isTrackedProviderPath(
+  file: string,
+  rules: Pick<UpstreamProviderSyncRules, "providerPaths" | "ignoredPaths">,
+): boolean {
+  return matchesPathRule(file, rules.providerPaths) && !matchesPathRule(file, rules.ignoredPaths);
+}
+
+export function parseGitLog(output: string): ReadonlyArray<RawGitCommit> {
+  const commits: Array<RawGitCommit> = [];
+  for (const record of output.split(LOG_RECORD_SEPARATOR)) {
+    const trimmed = record.trim();
+    if (trimmed.length === 0) continue;
+    const lines = trimmed.split("\n");
+    const header = lines[0] ?? "";
+    const nul = header.indexOf("\u0000");
+    if (nul === -1) continue;
+    const hash = header.slice(0, nul).trim();
+    const subject = header.slice(nul + 1).trim();
+    const files = lines
+      .slice(1)
+      .map((line) => line.trim())
+      .filter((line) => line.length > 0);
+    if (hash.length > 0) commits.push({ hash, subject, files });
+  }
+  return commits;
 }
 
 /**
- * Classifies one upstream commit. `files` are the repository-relative paths the commit touches.
- * Explicit rules win; otherwise a commit is skipped when nothing in it is kept, partial when it
- * mixes kept and excluded files, optional when it only touches optional paths, and synced otherwise.
+ * Classifies one upstream commit for provider-only tracking.
+ * - `provider`: every changed file falls inside tracked provider paths.
+ * - `mixed`: touches both tracked provider paths and non-provider files; review `providerFiles`.
+ * - `ignore`: unrelated to retained providers or explicitly skipped.
  */
 export function classifyCommit(
   hash: string,
   files: ReadonlyArray<string>,
-  rules: UpstreamSyncRules,
+  rules: UpstreamProviderSyncRules,
 ): CommitClassification {
-  const partial = ruleFor(rules.partialCommits, hash);
-  if (partial !== undefined) {
-    const kept = files.filter((file) => startsWithAny(file, partial.keepPaths));
+  const skipReason = ruleFor(rules.skipCommits, hash);
+  if (skipReason !== undefined) {
+    return { kind: "ignore", reason: skipReason, providerFiles: [], otherFiles: files };
+  }
+
+  const providerFiles = files.filter((file) => isTrackedProviderPath(file, rules));
+  const otherFiles = files.filter((file) => !isTrackedProviderPath(file, rules));
+
+  if (providerFiles.length === 0) {
     return {
-      kind: "partial",
-      reason: partial.reason,
-      kept,
-      excluded: files.filter((file) => !kept.includes(file)),
+      kind: "ignore",
+      reason: "不涉及保留的 Provider 适配路径",
+      providerFiles: [],
+      otherFiles: files,
     };
   }
-  const skipReason = ruleFor(rules.skipCommits, hash);
-  if (skipReason !== undefined)
-    return { kind: "skip", reason: skipReason, kept: [], excluded: files };
-  const optionalReason = ruleFor(rules.optionalCommits, hash);
-  if (optionalReason !== undefined)
-    return { kind: "optional", reason: optionalReason, kept: [], excluded: files };
 
-  const excluded = files.filter(
-    (file) =>
-      startsWithAny(file, rules.paths.skip) ||
-      (localeOf(file) !== undefined && !rules.keepLocales.includes(localeOf(file)!)),
-  );
-  const kept = files.filter((file) => !excluded.includes(file));
-  if (
-    files.length > 0 &&
-    excluded.length === 0 &&
-    files.every((file) => startsWithAny(file, rules.paths.optional))
-  )
-    return { kind: "optional", reason: "仅涉及可选路径", kept: [], excluded: files };
-  if (kept.length === 0 && files.length > 0) {
-    const skipPath = files.find((file) => startsWithAny(file, rules.paths.skip));
-    if (skipPath !== undefined)
-      return { kind: "skip", reason: `仅涉及未启用路径 ${skipPath}`, kept: [], excluded: files };
-    const nonKeptLocale = files.find(
-      (file) => localeOf(file) !== undefined && !rules.keepLocales.includes(localeOf(file)!),
-    );
-    if (nonKeptLocale !== undefined)
-      return {
-        kind: "skip",
-        reason: `仅涉及未发行语言 ${localeOf(nonKeptLocale)}`,
-        kept: [],
-        excluded: files,
-      };
+  if (otherFiles.length === 0) {
+    return {
+      kind: "provider",
+      reason: "纯 Provider 适配改动",
+      providerFiles,
+      otherFiles: [],
+    };
   }
-  if (excluded.length > 0)
-    return { kind: "partial", reason: "混有排除路径或未发行语言", kept, excluded };
-  return { kind: "sync", reason: "常规同步", kept: files, excluded: [] };
+
+  return {
+    kind: "mixed",
+    reason: "包含 Provider 适配与其他路径改动，按需抽取 providerFiles",
+    providerFiles,
+    otherFiles,
+  };
 }
 
-export function readRules(path: string): UpstreamSyncRules {
-  return JSON.parse(NodeFS.readFileSync(path, "utf8")) as UpstreamSyncRules;
+export function readRules(path: string): UpstreamProviderSyncRules {
+  return JSON.parse(NodeFS.readFileSync(path, "utf8")) as UpstreamProviderSyncRules;
 }
 
 const git = (cwd: string, args: ReadonlyArray<string>): string => {
-  const result = NodeChildProcess.spawnSync("git", args, { cwd, encoding: "utf8" });
+  const result = NodeChildProcess.spawnSync("git", args, {
+    cwd,
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
+  });
   if (result.status !== 0) throw new Error(`git ${args.join(" ")} failed: ${result.stderr}`);
   return result.stdout;
 };
@@ -127,14 +147,14 @@ const printTable = (commits: ReadonlyArray<PlannedCommit>) => {
     const subject =
       commit.subject.length > 90 ? `${commit.subject.slice(0, 87)}...` : commit.subject;
     console.log(`${commit.kind.padEnd(8)} ${commit.hash.slice(0, 10)}  ${subject}`);
-    if (commit.kind === "optional") console.log(`         ${commit.reason}`);
-    if (commit.kind === "partial") {
-      console.log(`         ${commit.reason}`);
-      for (const file of commit.kept.slice(0, 8)) console.log(`         keep ${file}`);
-      if (commit.kept.length > 8) console.log(`         keep … (${commit.kept.length - 8} more)`);
-      for (const file of commit.excluded.slice(0, 8)) console.log(`         drop ${file}`);
-      if (commit.excluded.length > 8)
-        console.log(`         drop … (${commit.excluded.length - 8} more)`);
+    if (commit.kind !== "ignore") {
+      for (const file of commit.providerFiles.slice(0, 8)) console.log(`         provider ${file}`);
+      if (commit.providerFiles.length > 8) {
+        console.log(`         provider … (${commit.providerFiles.length - 8} more)`);
+      }
+    }
+    if (commit.kind === "mixed") {
+      console.log(`         other    (${commit.otherFiles.length} non-provider files ignored)`);
     }
   }
 };
@@ -151,21 +171,24 @@ const main = () => {
   const rules = readRules(NodePath.join(root, "scripts/upstream-sync-rules.json"));
   const upstream = option("upstream", rules.upstreamRemote);
   const upstreamRef = `${upstream}/${option("branch", rules.upstreamBranch)}`;
-  const base = option("base", rules.localBase);
+  const since = option("since", rules.localBase);
 
   if (has("fetch")) git(root, ["fetch", upstream, "--prune"]);
 
-  const mergeBase = git(root, ["merge-base", base, upstreamRef]).trim();
-  const hashes = git(root, ["rev-list", "--reverse", `${base}..${upstreamRef}`])
-    .trim()
-    .split("\n")
-    .filter(Boolean);
+  const rawLog = git(root, [
+    "log",
+    "--reverse",
+    "--no-merges",
+    "--name-only",
+    `--format=${LOG_RECORD_SEPARATOR}%H%x00%s`,
+    `${since}..${upstreamRef}`,
+  ]);
 
-  const commits: PlannedCommit[] = hashes.map((hash) => {
-    const subject = git(root, ["show", "-s", "--format=%s", hash]).trim();
-    const files = git(root, ["show", "--name-only", "--format=", hash]).split("\n").filter(Boolean);
-    return { hash, subject, ...classifyCommit(hash, files, rules) };
-  });
+  const commits: PlannedCommit[] = parseGitLog(rawLog).map(({ hash, subject, files }) => ({
+    hash,
+    subject,
+    ...classifyCommit(hash, files, rules),
+  }));
 
   const counts = commits.reduce<Record<string, number>>((all, commit) => {
     all[commit.kind] = (all[commit.kind] ?? 0) + 1;
@@ -175,7 +198,7 @@ const main = () => {
   if (has("json")) {
     console.log(
       JSON.stringify(
-        { base, upstream: upstreamRef, mergeBase, total: commits.length, counts, commits },
+        { since, upstream: upstreamRef, total: commits.length, counts, commits },
         null,
         2,
       ),
@@ -183,10 +206,10 @@ const main = () => {
     return;
   }
 
-  console.log(`base ${base}  upstream ${upstreamRef}  merge-base ${mergeBase.slice(0, 10)}`);
+  console.log(`since ${since}  upstream ${upstreamRef}`);
   console.log(
-    `total ${commits.length}  sync ${counts.sync ?? 0}  partial ${counts.partial ?? 0}  ` +
-      `optional ${counts.optional ?? 0}  skip ${counts.skip ?? 0}\n`,
+    `total ${commits.length}  provider ${counts.provider ?? 0}  mixed ${counts.mixed ?? 0}  ` +
+      `ignore ${counts.ignore ?? 0}\n`,
   );
   const only = option("only", "");
   const targets =
@@ -194,12 +217,12 @@ const main = () => {
       ? commits.filter((commit) => commit.kind === only)
       : has("all")
         ? commits
-        : commits.filter((commit) => commit.kind !== "sync");
+        : commits.filter((commit) => commit.kind !== "ignore");
   printTable(targets);
   if (only === "" && !has("all")) {
     console.log(
-      `\n${counts.sync ?? 0} 条常规同步未逐条列出。用 --all 查看全部，--json 输出机器可读结果，` +
-        `--only <kind> 只看一类。`,
+      `\n已忽略 ${counts.ignore ?? 0} 条非 Provider 提交。用 --all 查看全部，--json 输出机器可读结果，` +
+        `--since <sha> 指定起始锚点，--only <provider|mixed|ignore> 过滤类别。`,
     );
   }
 };
