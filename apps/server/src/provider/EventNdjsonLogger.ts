@@ -416,14 +416,7 @@ const writeBatchedMessages = Effect.fnUntraced(function* (
   yield* flush;
 });
 
-async function isProviderLogFile(
-  filePath: string,
-  fileName: string,
-  filePrefix: string,
-): Promise<boolean> {
-  if (!/\.log(?:\.\d+)?$/u.test(fileName)) return false;
-  if (fileName.startsWith(filePrefix)) return true;
-
+async function hasProviderLogHeader(filePath: string): Promise<boolean> {
   const descriptor = await NodeFS.promises.open(filePath, "r");
   try {
     const header = Buffer.alloc(256);
@@ -478,7 +471,7 @@ async function enforceRetention(input: {
     if (base?.startsWith(input.filePrefix) && base.endsWith(".log")) pending.add(base);
   }
 
-  const candidates: Array<{ filePath: string; name: string; group: string; check: boolean }> = [];
+  const candidates: Array<{ filePath: string; group: string; checkHeader: boolean }> = [];
   for (const entry of entries) {
     if (!entry.isFile()) continue;
     const filePath = NodePath.join(input.directory, entry.name);
@@ -487,13 +480,13 @@ async function enforceRetention(input: {
     if (!isPendingSidecar && !/\.log(?:\.\d+)?$/u.test(entry.name)) continue;
     const base = sidecar ?? entry.name.replace(/\.\d+$/u, "");
     const group = pending.has(base) ? base : entry.name;
-    const check = !isPendingSidecar && !entry.name.startsWith(input.filePrefix);
-    candidates.push({ filePath, name: entry.name, group, check });
+    const checkHeader = !isPendingSidecar && !entry.name.startsWith(input.filePrefix);
+    candidates.push({ filePath, group, checkHeader });
   }
 
-  const probed = await mapWithConcurrency(candidates, async ({ filePath, name, check }) => {
+  const probed = await mapWithConcurrency(candidates, async ({ filePath, checkHeader }) => {
     try {
-      if (check && !(await isProviderLogFile(filePath, name, input.filePrefix))) return undefined;
+      if (checkHeader && !(await hasProviderLogHeader(filePath))) return undefined;
       return await NodeFS.promises.stat(filePath);
     } catch (cause) {
       return { cause };

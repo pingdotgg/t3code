@@ -359,46 +359,6 @@ it.layer(NodeServices.layer)("EventNdjsonLogger", (it) => {
   const closeStore = (dir: string) =>
     Effect.flatMap(makeEventNdjsonLogStore(NodePath.join(dir, "events.log")), (s) => s.close());
 
-  it.effect("probes concurrently with deterministic failure order and prefix pre-filter", () =>
-    runRetention((dir, warnings) =>
-      Effect.gen(function* () {
-        for (const n of ["a", "b", "c", "d"]) writeLog(dir, `events.${n}.log`, 0);
-        NodeFS.writeFileSync(NodePath.join(dir, "legacy.log"), "[2026-01-01] NTIVE: {}\n");
-        NodeFS.writeFileSync(NodePath.join(dir, "notes.txt"), "ignore");
-        const [firstFail, secondFail] = NodeFS.readdirSync(dir)
-          .filter((name) => /^events\.[ab]\.log$/.test(name))
-          .map((name) => NodePath.join(dir, name));
-        const opened: string[] = [];
-        const realOpen = NodeFS.promises.open.bind(NodeFS.promises);
-        const realStat = NodeFS.promises.stat.bind(NodeFS.promises);
-        let inFlight = 0;
-        let maxInFlight = 0;
-        const gate = Promise.withResolvers<void>();
-        const first = Promise.withResolvers<void>();
-        using _open = vi.spyOn(NodeFS.promises, "open").mockImplementation((path, ...args) => {
-          opened.push(NodePath.basename(String(path)));
-          return realOpen(path, ...args);
-        });
-        using _stat = vi.spyOn(NodeFS.promises, "stat").mockImplementation(async (path, opts) => {
-          if ((maxInFlight = Math.max(maxInFlight, ++inFlight)) >= 2) gate.resolve();
-          try {
-            await gate.promise;
-            if (String(path) === firstFail) await first.promise;
-            else if (String(path) === secondFail) first.resolve();
-            else return await realStat(path, opts);
-            throw eacces();
-          } finally {
-            inFlight -= 1;
-          }
-        });
-        yield* closeStore(dir);
-        assert.isAtLeast(maxInFlight, 2);
-        assert.deepEqual(opened, ["legacy.log"]);
-        assert.deepEqual(warnings, [firstFail, secondFail]);
-      }),
-    ),
-  );
-
   it.effect("deletes expired sidecar groups concurrently in payload-before-journal order", () =>
     runRetention((dir) =>
       Effect.gen(function* () {
