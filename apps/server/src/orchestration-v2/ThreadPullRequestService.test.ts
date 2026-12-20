@@ -851,4 +851,76 @@ describe("ThreadPullRequestServiceV2 reads", () => {
       );
     }),
   );
+
+  it.effect("retries a settled branch after its repository identity was briefly unavailable", () =>
+    Effect.gen(function* () {
+      const thread = makeThread("settled-thread", {
+        settledOverride: "settled",
+        settledAt: NOW,
+        branch: "feature/settled",
+      });
+      const project = defaultProject({ id: thread.projectId });
+      const activation = yield* Deferred.make<void>();
+      const sweeps = yield* Queue.unbounded<void>();
+      const commands: Array<OrchestrationV2ServerCommand> = [];
+      let identityReads = 0;
+      const dependencies = makeHarnessLayer({
+        projects: [project],
+        threads: [thread],
+        onPullRequestSnapshot: () => Queue.offer(sweeps, undefined).pipe(Effect.asVoid),
+        onDispatch: (command) => {
+          commands.push(command);
+        },
+        gitManager: {
+          branchPullRequest: (input) =>
+            Effect.succeed({
+              number: 9,
+              title: "Settled work",
+              url: "https://github.com/acme/project/pull/9",
+              baseRef: "main",
+              headRef: input.branch,
+              state: "open" as const,
+              repositoryKey: "github.com/acme/project",
+              updatedAt: null,
+            }),
+        },
+        // Git stalls on the first read only.
+        resolveRepositoryIdentity: (cwd) =>
+          identityReads++ === 0
+            ? Effect.fail(
+                new RepositoryIdentityResolver.RepositoryIdentityUnavailableError({ cwd }),
+              )
+            : Effect.succeed(acmeIdentity),
+        backgroundPolicy: {
+          shouldRunOpportunisticWork: Effect.succeed(true),
+        },
+        activation: Deferred.await(activation),
+      });
+      yield* Effect.gen(function* () {
+        const service = yield* ThreadPullRequestService.make;
+        yield* service.start();
+        yield* Deferred.succeed(activation, undefined);
+        yield* Queue.take(sweeps);
+        yield* service.drain;
+        expect(commands).toEqual([]);
+
+        yield* TestClock.adjust("1 minute");
+        yield* Queue.take(sweeps);
+        yield* service.drain;
+      }).pipe(Effect.provide(dependencies));
+
+      expect(commands).toMatchObject([
+        {
+          type: "thread.pull-request.sync",
+          threadId: thread.id,
+          branchPullRequest: {
+            projectId: project.id,
+            repository: "acme/project",
+            number: 9,
+            url: "https://github.com/acme/project/pull/9",
+          },
+        },
+      ]);
+    }),
+  );
 });
