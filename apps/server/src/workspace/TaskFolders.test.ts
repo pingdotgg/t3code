@@ -953,7 +953,7 @@ it.live("gives every repository one branch name when one of them already has it"
       const { path, tmp, run, repository } = yield* fixture;
       const api = yield* repository("shop/api");
       const web = yield* repository("shop/web");
-      yield* run(web, "branch", "feature");
+      yield* run(web, "branch", "Feature");
       state.workspaceRoot = path.join(tmp, "shop");
       state.trackedFolders = tracked(api, web);
 
@@ -989,7 +989,7 @@ it.live("gives every repository one branch name when one of them already has it"
           (_, index) => `create refs/heads/fix-login-${index + 2} HEAD\n`,
         ).join(""),
       });
-      yield* run(api, "branch", "fix-login-51/child");
+      yield* run(api, "branch", "Fix-Login-51/child");
       assert.deepEqual(
         yield* (yield* TaskFolders.TaskFolders).renameBranch({
           root: taskFolder.root,
@@ -1011,7 +1011,7 @@ it.live("flattens a branch name whose parent path is a branch in one repository"
       const { path, tmp, run, repository } = yield* fixture;
       const api = yield* repository("shop/api");
       const web = yield* repository("shop/web");
-      yield* run(web, "branch", "dev");
+      yield* run(web, "branch", "Dev");
       yield* run(web, "branch", "feat");
       state.workspaceRoot = path.join(tmp, "shop");
       state.trackedFolders = tracked(api, web);
@@ -1022,13 +1022,13 @@ it.live("flattens a branch name whose parent path is a branch in one repository"
         yield* (yield* TaskFolders.TaskFolders).renameBranch({
           root: taskFolder.root,
           oldBranch: branch,
-          newBranch: "feat/add-search",
+          newBranch: "Feat/add-search",
         }),
-        { branch: "feat-add-search" },
+        { branch: "Feat-add-search" },
       );
       assert.equal(
         yield* run(path.join(taskFolder.root, "web"), "symbolic-ref", "--short", "HEAD"),
-        "feat-add-search",
+        "Feat-add-search",
       );
     }),
   ),

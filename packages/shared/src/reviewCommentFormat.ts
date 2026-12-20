@@ -9,7 +9,7 @@ import {
 import { sanitizeComposerContextLabel } from "./composerContextReferences.ts";
 import {
   diffChangeMarker,
-  findDiffExcerpt,
+  findDiffExcerptInRows,
   formatDiffExcerpt,
   type DiffExcerptLine,
 } from "./diffExcerpt.ts";
@@ -159,7 +159,7 @@ export function formatReviewSelectedRangeLabel<Line extends ReviewCommentLine>(
 }
 
 /**
- * A queued comment moved onto the lines it quotes in a refreshed file, with its range, excerpt and
+ * A queued comment moved onto the lines it quotes in a refreshed file's rows, with its range, excerpt and
  * label rewritten. Null when the quote is gone or did not move.
  */
 export function relocateReviewComment<
@@ -170,8 +170,11 @@ export function relocateReviewComment<
     readonly diff: string;
     readonly label?: string;
   },
->(comment: Comment, lines: ReadonlyArray<ReviewCommentLine>): Comment | null {
-  const found = findDiffExcerpt(lines, comment.diff, comment.startIndex);
+>(
+  comment: Comment,
+  rows: ReadonlyArray<(ReviewCommentLine & { readonly kind: "line" }) | { readonly kind: "hunk" }>,
+): Comment | null {
+  const { lines, found } = findDiffExcerptInRows(rows, comment.diff, comment.startIndex);
   if (!found) return null;
   const target = { sectionId: "", sectionTitle: "", filePath: "", lines, ...found };
   const diff = formatDiffExcerpt(getSelectedReviewCommentLines(target));
