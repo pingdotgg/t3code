@@ -284,11 +284,14 @@ export const prepareQueuedMessageAttachments = Effect.fn("ThreadOutbox.prepareAt
       ) {
         if (isEditingQueuedMessage(queuedMessage.messageId)) return "abandon" as const;
         const updatedMessage = { ...queuedMessage, attachments: draftAttachments };
-        if (!(yield* Effect.promise(() => updateThreadOutboxMessage(updatedMessage, revision)))) {
+        const saved = yield* Effect.promise(() =>
+          updateThreadOutboxMessage(updatedMessage, deliveryRevision),
+        );
+        if (!saved) {
           return "abandon" as const;
         }
         persistedMessage = updatedMessage;
-        deliveryRevision = revision + 1;
+        deliveryRevision += 1;
         return "persisted" as const;
       }),
     });

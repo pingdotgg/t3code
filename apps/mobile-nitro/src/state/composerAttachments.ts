@@ -21,6 +21,7 @@ import { VoiceTranscriptionError } from "@t3tools/client-runtime/voice-input";
 import { encodeSpeechWav, voiceMessageDuration } from "@t3tools/shared/speech";
 import {
   AuthOrchestrationOperateScope,
+  type ChatAttachment,
   type ChatFileAttachment,
   type ChatImageAttachment,
   type EnvironmentId,
@@ -399,6 +400,24 @@ export function readDraftAttachments(key: string): ReadonlyArray<DraftAttachment
   return appAtomRegistry.get(draftsAtom)[key]?.attachments ?? EMPTY;
 }
 
+function discardDraftAttachments(
+  environmentId: EnvironmentId,
+  attachments: ReadonlyArray<DraftAttachment>,
+) {
+  const drafts = Object.values(appAtomRegistry.get(draftsAtom));
+  for (const attachment of attachments) {
+    if (drafts.some((draft) => draft.attachments.includes(attachment))) continue;
+    const upload = completedDraftUploads.get(attachment);
+    if (
+      attachment.sizeBytes > PROVIDER_SEND_TURN_MAX_FILE_BYTES &&
+      upload?.environmentId === environmentId
+    ) {
+      releasePendingUploads(environmentId, [upload.id]);
+    }
+    discardAttachmentFiles([attachment]);
+  }
+}
+
 export function removeDraftAttachment(key: string, environmentId: EnvironmentId, id: string): void {
   const attachments = readDraftAttachments(key);
   setDraft(
@@ -406,14 +425,17 @@ export function removeDraftAttachment(key: string, environmentId: EnvironmentId,
     environmentId,
     attachments.filter((attachment) => attachment.id !== id),
   );
-  discardAttachmentFiles(attachments.filter((attachment) => attachment.id === id));
+  discardDraftAttachments(
+    environmentId,
+    attachments.filter((item) => item.id === id),
+  );
 }
 
 export function clearDraftAttachments(key: string, environmentId: EnvironmentId): void {
   appAtomRegistry.set(pendingImportsAtom(key), []);
   const attachments = readDraftAttachments(key);
   setDraft(key, environmentId, EMPTY);
-  discardAttachmentFiles(attachments);
+  discardDraftAttachments(environmentId, attachments);
 }
 
 // A removed environment's draft attachments and their files go with it.
@@ -639,6 +661,19 @@ function pickerOptions(selectionLimit: number, maxVideoBytes = 0) {
   };
 }
 
+function draftLimitError(
+  key: string,
+  accepted: ReadonlyArray<DraftAttachment>,
+  picked: PickedAttachment,
+  kept: ReadonlyArray<ChatAttachment> = [],
+) {
+  const draft = [...readDraftAttachments(key), ...accepted, picked];
+  return getProviderAttachmentLimitError([
+    ...kept,
+    ...draft.map((item) => ({ ...item, type: item.kind })),
+  ]);
+}
+
 const ATTACHMENT_LIMIT_MESSAGE = msg`You can attach up to ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }} attachments per message.`;
 
 export async function addVoiceRecording(input: {
@@ -705,6 +740,7 @@ async function importPastedImages(
     readonly key: string;
     readonly environmentId: EnvironmentId;
     readonly fileURLs: ReadonlyArray<string>;
+    readonly keptAttachments?: ReadonlyArray<ChatAttachment>;
     readonly providerFailed: boolean;
     readonly onFailure: () => void;
   },
@@ -743,13 +779,12 @@ async function importPastedImages(
   }
   for (const picked of result.attachments) {
     const kind = picked.kind === "image" ? "image" : "file";
-    if (kind === "image" && picked.sizeBytes > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) {
+    const problem =
+      kind === "image" && picked.sizeBytes > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES
+        ? fileAttachmentTooLargeMessage(picked.name, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES, mNow)
+        : draftLimitError(input.key, accepted, picked, input.keptAttachments);
+    if (problem) {
       rejected.push(picked);
-      const problem = fileAttachmentTooLargeMessage(
-        picked.name,
-        PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
-        mNow,
-      );
       if (!problems.includes(problem)) problems.push(problem);
       continue;
     }
@@ -858,6 +893,7 @@ async function importPickedAttachments(
     readonly key: string;
     readonly environmentId: EnvironmentId;
     readonly source: "media" | "camera" | "files";
+    readonly keptAttachments?: ReadonlyArray<ChatAttachment>;
   },
   isCurrent: () => boolean,
 ): Promise<void> {
@@ -917,7 +953,7 @@ async function importPickedAttachments(
             ? fileAttachmentTooLargeMessage(picked.name, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES, mNow)
             : kind !== "image" && picked.sizeBytes > fileLimit
               ? fileAttachmentTooLargeMessage(picked.name, fileLimit, mNow)
-              : (getProviderAttachmentLimitError([{ ...picked, type: "file" }]) ?? null);
+              : (draftLimitError(key, accepted, picked, input.keptAttachments) ?? null);
     if (problem === null) {
       accepted.push({ ...picked, kind, id: randomUUID() });
     } else {
@@ -1001,7 +1037,7 @@ async function importSharedAttachments(
                 )
               : kind !== "image" && picked.sizeBytes > fileLimit
                 ? fileAttachmentTooLargeMessage(picked.name, fileLimit, mNow)
-                : (getProviderAttachmentLimitError([{ ...picked, type: "file" }]) ?? null);
+                : (draftLimitError(input.key, accepted, picked) ?? null);
     if (problem === null) {
       accepted.push({ ...picked, kind, id: randomUUID() });
     } else {

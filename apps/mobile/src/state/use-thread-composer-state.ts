@@ -1066,6 +1066,10 @@ export function useThreadComposerState(input: {
     draftKey: selectedThreadShell ? activeComposerDraftKey(selectedThreadShell) : null,
     environmentId: selectedThreadShell?.environmentId ?? null,
     existingAttachmentNames: queuedRunEdit?.existingAttachments.map(({ name }) => name),
+    keptAttachments: (key) =>
+      queuedRunEdit
+        ? keptQueuedEditAttachments(queuedRunEdit, getComposerDraftSnapshot(key).context)
+        : [],
   });
 
   const onRemoveDraftImage = (imageId: string) => {

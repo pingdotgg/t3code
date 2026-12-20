@@ -10,7 +10,7 @@ import {
   type ComposerMediaSource,
 } from "../../lib/composerImages";
 import { loadResizeImageAttachments } from "../../state/preferences";
-import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS, type UserInputQuestion } from "@t3tools/contracts";
+import { getProviderAttachmentLimitError, type UserInputQuestion } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { View, type TextInputInstance } from "react-native";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
@@ -89,17 +89,17 @@ export function QuestionAttachments(props: {
   ) => {
     if (!selectedThread) return 0;
     const current = appAtomRegistry.get(composerDraftsAtom);
-    const otherCount = props.questions.reduce((count, question) => {
+    const otherAttachments = props.questions.flatMap((question) => {
       const target = questionAttachmentDraftKey(
         selectedThread.environmentId,
         selectedThread.id,
         props.requestId,
         question.id,
       );
-      return target === key ? count : count + (current[target]?.attachments.length ?? 0);
-    }, 0);
+      return target === key ? [] : (current[target]?.attachments ?? []);
+    });
     return appendComposerDraftAttachments(key, attachments, {
-      maxAttachments: Math.max(0, PROVIDER_SEND_TURN_MAX_ATTACHMENTS - otherCount),
+      accept: (next) => !getProviderAttachmentLimitError([...otherAttachments, ...next]),
     });
   };
   const paste = useNativePaste((uris) => {

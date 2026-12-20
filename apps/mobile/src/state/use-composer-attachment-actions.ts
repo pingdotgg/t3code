@@ -3,7 +3,12 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useMessages, msg } from "gt-react-native";
 import { useRef } from "react";
 
-import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS, type EnvironmentId } from "@t3tools/contracts";
+import {
+  getProviderAttachmentLimitError,
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  type EnvironmentId,
+  type ChatAttachment,
+} from "@t3tools/contracts";
 import { clampFileAttachmentUploadBytes } from "@t3tools/client-runtime/state/attachments";
 import { nextPastedTextFileName } from "@t3tools/client-runtime/text-paste";
 import { imageMimeType } from "@t3tools/shared/image";
@@ -36,6 +41,7 @@ export function useComposerAttachmentActions(props: {
   readonly locked?: boolean;
   /** A queued message being edited keeps its attachments outside the draft. */
   readonly existingAttachmentNames?: ReadonlyArray<string>;
+  readonly keptAttachments?: (key: string) => ReadonlyArray<ChatAttachment>;
 }) {
   const m = useMessages();
   const reservedNames = useRef(new Map<string, Set<string>>());
@@ -54,21 +60,30 @@ export function useComposerAttachmentActions(props: {
       );
       return 0;
     }
-    return appendComposerDraftAttachments(key, attachments, {
+    const kept = props.keptAttachments?.(key) ?? [];
+    let problem: string | undefined;
+    const rejected = appendComposerDraftAttachments(key, attachments, {
+      accept: (next) => {
+        const error = getProviderAttachmentLimitError([...kept, ...next]);
+        if (error) problem = error;
+        return !error;
+      },
       appendReference: true,
       skipImageReferencesWithoutText: true,
       insertion,
     });
+    return problem ?? rejected;
   };
   // A picker may finish after its draft was discarded or the composer moved off it.
   const withDraftOperation = async <T>(key: string, work: (signal: AbortSignal) => Promise<T>) => {
     const operation = startComposerDraftOperation(key);
     return work(operation.signal).finally(operation.finish);
   };
-  const report = (title: string, error: string | null | undefined, rejected: number) => {
+  const report = (title: string, error: string | null | undefined, rejected: number | string) => {
     const problems = [
       ...(error ? [error] : []),
-      ...(rejected
+      ...(typeof rejected === "string" ? [rejected] : []),
+      ...(typeof rejected === "number" && rejected
         ? [
             m(
               msg`You can attach up to ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }} attachments per message.`,
@@ -134,7 +149,7 @@ export function useComposerAttachmentActions(props: {
         report(m(msg("Could not paste images")), result.error, rejected);
         if (signal.aborted) return false;
         if (result.error) return false;
-        if (rejected > 0) return false;
+        if (rejected) return false;
         return result.attachments.length > 0;
       } catch (error) {
         Dialog.alert(

@@ -446,6 +446,7 @@ export const prepareTurnAttachments = Effect.fn("prepareTurnAttachments")(functi
   });
   const uploadedAttachments: UploadedMobileAttachment[] = [];
   const pendingAttachmentIds: string[] = [];
+  let draftAttachments = input.attachments;
   for (const attachment of input.attachments) {
     if (attachment.type === "image" && !input.supportsImageUploads) {
       uploadedAttachments.push(...(yield* inlineImages([attachment])));
@@ -454,22 +455,23 @@ export const prepareTurnAttachments = Effect.fn("prepareTurnAttachments")(functi
     const uploadedId = yield* input.uploadAttachment(attachment);
     pendingAttachmentIds.push(uploadedId);
     uploadedAttachments.push(uploadedReference(attachment, uploadedId));
-  }
-
-  const draftAttachments = withUploadedMobileAttachmentReferences({
-    environmentId,
-    attachments: input.attachments,
-    uploadedAttachments,
-  });
-  const referencesChanged = draftAttachments.some(
-    (attachment, index) => attachment !== input.attachments[index],
-  );
-  if (
-    referencesChanged &&
-    input.persistUploadedReferences &&
-    (yield* input.persistUploadedReferences(draftAttachments)) === "abandon"
-  ) {
-    return { status: "abandoned" } as PrepareTurnAttachmentsResult;
+    if (
+      attachment.uploadedAttachmentId === uploadedId &&
+      attachment.uploadEnvironmentId === environmentId
+    )
+      continue;
+    // Save replacement ids before the next transfer can fail.
+    draftAttachments = withUploadedMobileAttachmentReferences({
+      environmentId,
+      attachments: draftAttachments,
+      uploadedAttachments,
+    });
+    if (
+      input.persistUploadedReferences &&
+      (yield* input.persistUploadedReferences(draftAttachments)) === "abandon"
+    ) {
+      return { status: "abandoned" } as PrepareTurnAttachmentsResult;
+    }
   }
   return {
     status: "ready",

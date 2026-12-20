@@ -508,8 +508,8 @@ export async function saveQueuedRunEdit(
     },
   });
   if (result._tag === "Success") {
-    releasePending?.();
     if (finish(true)) discardEditDraft(ref, edit.runId);
+    else releasePending?.();
     return null;
   }
   return finish(false)

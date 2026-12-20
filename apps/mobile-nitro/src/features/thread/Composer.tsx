@@ -1515,7 +1515,9 @@ export const Composer = memo(function Composer(props: {
       size={BUTTON}
       enabled={editable}
       supportsFiles={supportsFiles}
-      onPick={(source) => void pickDraftAttachments({ key: draftKey, environmentId, source })}
+      onPick={(source) =>
+        void pickDraftAttachments({ key: draftKey, environmentId, source, keptAttachments })
+      }
     />
   );
   const compactControl =
@@ -1853,6 +1855,7 @@ export const Composer = memo(function Composer(props: {
                     void addPastedImages({
                       key: draftKey,
                       environmentId,
+                      keptAttachments,
                       fileURLs,
                       providerFailed,
                       onFailure: () => globalVoiceSession.cancelPendingSend(composerKey),
