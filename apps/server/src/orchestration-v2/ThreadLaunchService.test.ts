@@ -671,6 +671,49 @@ it.live(
     ),
 );
 
+it.live("keeps an existing task folder on the branch recorded for the new thread", () =>
+  withGitRepo("launch-existing-folder-", ({ repo, git }) =>
+    Effect.gen(function* () {
+      yield* git.execute({ operation: "launch-test", cwd: repo, args: ["clone", repo, "api"] });
+      const fixture = makeLaunchFixture({ workspaceRoot: repo });
+      yield* Effect.gen(function* () {
+        const folders = yield* TaskFolders.TaskFolders;
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const branch = "t3/aaaa1111";
+        const plan = yield* folders.plan({ projectId });
+        assert(plan !== null);
+        const { taskFolder } = yield* folders.create({
+          plan,
+          branch,
+          projectStart: { refName: "main", baseRefName: "main" },
+          startFromOrigin: false,
+          projectCommands: "permitted",
+        });
+        const worktreePath = taskFolder.projectPath;
+        const api = taskFolder.repositories[0]!.worktreePath;
+        const current = (cwd: string) =>
+          git
+            .execute({ operation: "launch-test", cwd, args: ["branch", "--show-current"] })
+            .pipe(Effect.map(({ stdout }) => stdout.trim()));
+        assert.equal(yield* current(worktreePath), branch);
+        assert.equal(yield* current(api), branch);
+        const launched = yield* launches.launch(
+          launchInput({
+            command: "launch:existing-folder",
+            message: "Start",
+            workspace: { type: "existing_worktree", worktreePath, branch },
+          }),
+        );
+        const settled = yield* preparationSettled(launched.threadId);
+        assert.equal(settled.runs[0]?.status, "starting");
+        assert.equal(settled.thread.branch, "generated-branch");
+        assert.equal(yield* current(worktreePath), settled.thread.branch);
+        assert.equal(yield* current(api), settled.thread.branch);
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  ),
+);
+
 it.live("a custom generated branch name that is taken gets a free suffix", () =>
   withGitRepo("launch-custom-taken-", ({ repo, git }) =>
     Effect.gen(function* () {
