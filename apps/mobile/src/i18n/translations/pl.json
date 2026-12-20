@@ -15707,6 +15707,10 @@
   "d7b3ff765acb3b58": "Delivery status",
   "cc53b5d390836046": ["Ton wiadomości bota: ", ["emotion"]],
   "4f5a45f5f3469dc0": "Szczegóły wiadomości bota",
+  "b0b03d9ef98b8f7d": "Ukryj akcje wiadomości",
+  "396a4af8cc1c0d56": "Pokaż akcje wiadomości",
+  "9544a2196a5527ec": ["Dzisiaj ", ["time"]],
+  "cd278159c6ea394d": ["Wczoraj ", ["time"]],
   "9c9acca28d90618a": "Wyszukaj projekty…",
   "aa98c8fd1a96f74e": "Przypięte",
   "ca4dac899e7cd15d": "Pozostałe projekty",
@@ -15747,6 +15751,8 @@
   "40f6c92c89d88553": "Usuwa tę wiadomość i późniejsze odpowiedzi, a prompt wraca do kompozytora.",
   "95021203628e2378": "Przywróć też pliki",
   "d8af9ef5b1e4d98d": "Kompaktowanie jest teraz niedostępne",
+  "c19929cba539edc1": "Model i rozumowanie",
+  "490f48bca6eedfb9": "Opcje bota",
   "17e070feffc35cfc": "Cofanie…",
   "6e597eeb80483dda": "Edytuj od tego miejsca",
   "a68d5d74846411f7": "Skompaktuj kontekst",
@@ -15783,6 +15789,7 @@
       }
     ]
   ],
+  "99f2e82d703c209d": [["label"], ", pracuje"],
   "8d7f717587d4fea0": "Otwórz bota",
   "0cbf3fb2f9d45aad": "Bot",
   "5ce81af614a59854": "Wybierz komputer bota",

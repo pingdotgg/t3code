@@ -87,7 +87,7 @@ export function useSelectedThreadDetailHistory(): EnvironmentThreadState["histor
   );
 }
 
-function useThreadProjection(target: ThreadDetailTarget): EnvironmentThread | null {
+export function useThreadProjection(target: ThreadDetailTarget): EnvironmentThread | null {
   return useAtomValue(
     target.environmentId === null || target.threadId === null
       ? EMPTY_THREAD_PROJECTION_ATOM
@@ -120,7 +120,7 @@ export function useSelectedThreadProjection(): EnvironmentThread | null {
   });
 }
 
-function useThreadVisibleTurnItems(
+export function useThreadVisibleTurnItems(
   target: ThreadDetailTarget,
 ): OrchestrationV2ThreadProjection["visibleTurnItems"] {
   return useAtomValue(

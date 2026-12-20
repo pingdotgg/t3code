@@ -465,7 +465,7 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
           linkRecognition={linkRecognition}
           containerStyle={{ flexShrink: 1, minWidth: 0 }}
           flavor="github"
-          selectable
+          selectable={props.selectable ?? true}
           contextMenuItems={
             props.onCopyThought || props.onCiteText || props.onReadFromSelection
               ? [

@@ -2,6 +2,7 @@ import {
   deriveLatestContextWindowSnapshot,
   latestProviderTurnTokenUsage,
 } from "@t3tools/client-runtime/state/context-window";
+import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useGT, useMessages } from "gt-react-native";
 import { memo, useMemo } from "react";
 import { View } from "react-native";
@@ -10,10 +11,8 @@ import { withUniwind } from "uniwind";
 
 import { Menu } from "../../components/ui/Menu";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
-import {
-  useSelectedThreadProjection,
-  useSelectedThreadVisibleTurnItems,
-} from "../../state/use-thread-detail";
+import { useThreadProjection, useThreadVisibleTurnItems } from "../../state/use-thread-detail";
+import { useThreadSelection } from "../../state/use-thread-selection";
 import {
   COMPACT_CONTEXT_ACTION_ID,
   resolveComposerContextWindowPresentation,
@@ -32,6 +31,7 @@ const ThemedCircle = withUniwind(Circle);
  * queued thread exists on the server.
  */
 export const ComposerContextWindowMeter = memo(function ComposerContextWindowMeter(props: {
+  readonly threadRef?: ScopedThreadRef | null;
   readonly compactSupported: boolean;
   readonly compactDisabledReason: string | null;
   readonly onCompact: () => void;
@@ -39,8 +39,14 @@ export const ComposerContextWindowMeter = memo(function ComposerContextWindowMet
   const gt = useGT();
   const messages = useMessages();
   const { scale } = useAndroidControlSizing();
-  const thread = useSelectedThreadProjection();
-  const turnItems = useSelectedThreadVisibleTurnItems();
+  const { selectedThreadDetailRef } = useThreadSelection();
+  const targetRef = props.threadRef !== undefined ? props.threadRef : selectedThreadDetailRef;
+  const target = {
+    environmentId: targetRef?.environmentId ?? null,
+    threadId: targetRef?.threadId ?? null,
+  };
+  const thread = useThreadProjection(target);
+  const turnItems = useThreadVisibleTurnItems(target);
   const usage = useMemo(() => {
     if (thread === null) return null;
     const { projection } = thread;

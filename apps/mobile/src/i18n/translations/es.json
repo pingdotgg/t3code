@@ -14589,6 +14589,10 @@
   "d7b3ff765acb3b58": "Delivery status",
   "cc53b5d390836046": ["Tono del mensaje del bot: ", ["emotion"]],
   "4f5a45f5f3469dc0": "Detalles del mensaje del bot",
+  "b0b03d9ef98b8f7d": "Ocultar acciones del mensaje",
+  "396a4af8cc1c0d56": "Mostrar acciones del mensaje",
+  "9544a2196a5527ec": ["Hoy ", ["time"]],
+  "cd278159c6ea394d": ["Ayer ", ["time"]],
   "9c9acca28d90618a": "Buscar proyectos…",
   "aa98c8fd1a96f74e": "Fijados",
   "ca4dac899e7cd15d": "Otros proyectos",
@@ -14629,6 +14633,8 @@
   "40f6c92c89d88553": "Elimina este mensaje y las respuestas posteriores, y devuelve el prompt al cuadro de mensaje.",
   "95021203628e2378": "Revertir también los archivos",
   "d8af9ef5b1e4d98d": "La compactación no está disponible en este momento",
+  "c19929cba539edc1": "Modelo y razonamiento",
+  "490f48bca6eedfb9": "Opciones del bot",
   "17e070feffc35cfc": "Volviendo atrás…",
   "6e597eeb80483dda": "Editar desde aquí",
   "a68d5d74846411f7": "Compactar contexto",
@@ -14663,6 +14669,7 @@
       }
     ]
   ],
+  "99f2e82d703c209d": [["label"], ", trabajando"],
   "8d7f717587d4fea0": "Abrir el bot",
   "0cbf3fb2f9d45aad": "Bot",
   "5ce81af614a59854": "Elegir la máquina del bot",
