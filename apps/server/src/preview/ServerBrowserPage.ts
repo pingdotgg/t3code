@@ -95,6 +95,16 @@ const CALL_LOG_STEP =
 const ACTION_DONE = /^\w+ action done$/;
 const MAX_WAIT_REASON_CHARS = 160;
 
+// Interception lines quote the page's HTML and navigation waits its URLs, either of which can
+// carry secrets; reasons reach tool results and provider logs, so only their kind is kept.
+const withoutPageContent = (line: string) => {
+  if (line.endsWith(" intercepts pointer events")) {
+    const tag = /^<([a-z][\w-]*)/i.exec(line)?.[1]?.toLowerCase();
+    return `${tag === undefined ? "another element" : `a <${tag}> element`} intercepts pointer events`;
+  }
+  return /^waiting for .*navigation/.test(line) ? "waiting for a navigation to finish" : line;
+};
+
 /**
  * Playwright's call log, below the first line, ends with what the action last waited for. An
  * actionable element can still wait on an overlay that intercepts the pointer or on a navigation.
@@ -106,10 +116,8 @@ const readCallLog = (cause: Error) => {
     .map((line) => line.trim())
     .filter((line) => line.startsWith("- "))
     .map((line) => line.slice(2).replace(/^\d+ × /, ""));
-  // Interception lines quote the page's HTML.
-  const reason = lines
-    .findLast((line) => !CALL_LOG_STEP.test(line) && !ACTION_DONE.test(line))
-    ?.replace(/\s+/g, " ");
+  const last = lines.findLast((line) => !CALL_LOG_STEP.test(line) && !ACTION_DONE.test(line));
+  const reason = last && withoutPageContent(last.replace(/\s+/g, " "));
   return {
     dispatched: lines.some((line) => ACTION_DONE.test(line)),
     reason:

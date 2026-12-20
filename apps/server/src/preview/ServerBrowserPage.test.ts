@@ -211,9 +211,9 @@ describe("server browser element refs", () => {
     expect(await page.locator("li").count()).toBe(5);
   });
 
-  it("names the overlay a timed-out click waited on, not the earlier actionability check", async () => {
+  it("names the overlay a timed-out click waited on without quoting its markup", async () => {
     await page.setContent(
-      `<button id="save">Save</button><div style="position:fixed;inset:0" id="overlay"></div>`,
+      `<button id="save">Save</button><div style="position:fixed;inset:0" data-token="sk-overlay-secret">sk-overlay-secret</div>`,
     );
     const failure = await ServerBrowserPage.click(page, { selector: "#save", timeoutMs: 500 }).then(
       () => undefined,
@@ -222,7 +222,8 @@ describe("server browser element refs", () => {
     expect(failure).toMatchObject({ tag: "PreviewAutomationTimeoutError" });
     const { message } = failure as ServerBrowserPage.ServerBrowserOperationError;
     expect(message).toContain("The click may have happened; check the page before retrying.");
-    expect(message).toMatch(/Playwright last saw: .*id="overlay".* intercepts pointer events\.$/);
+    expect(message).toMatch(/ Playwright last saw: a <div> element intercepts pointer events\.$/);
+    expect(message).not.toContain("sk-overlay-secret");
   });
 
   it("says when a timed-out hover target matches nothing", async () => {
