@@ -8526,6 +8526,7 @@
   "08a665e9d68c0120": "Impossible de se connecter à la transcription en direct.",
   "e5dd1bc7e06d05c5": "Impossible d’envoyer l’audio du microphone.",
   "2aa7bc5b038bc9b2": "Impossible de terminer la transcription en direct.",
+  "cb0fde81c976e43e": "Limite audio probablement atteinte. Codex peut ignorer les anciens messages vocaux.",
   "35bce3e0c031e2f9": "Échec du compactage du contexte",
   "e6f8df86f9a695b1": "Compactage du contexte arrêté",
   "652d49a870f94e28": ["Contexte compacté de ", ["before"], " → ", ["after"], " tokens"],

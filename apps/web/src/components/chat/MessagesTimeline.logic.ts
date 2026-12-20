@@ -43,6 +43,7 @@ import {
   workEntryFileLabel,
   toolGroupSummaryKind,
   contextCompactionTokenCounts,
+  voiceCompactionLabel,
   workEntriesViewedImages,
   type ToolGroupSummaryKind,
   type ViewedImage,
@@ -2490,6 +2491,12 @@ export function deriveMessagesTimelineRows(
       )
         continue;
       const compaction = timelineEntry.entry.structuredPayload;
+      const previous = timelineEntries[index - 1];
+      const voiceLabel = voiceCompactionLabel(
+        compaction,
+        previous?.kind === "message" ? previous.projectedItem?.item : undefined,
+        resolve,
+      );
       const compactionRunId = timelineEntry.entry.runId;
       const title = compactionTitle(compactionRunId, timelineEntry.id);
       const reason = compactionRunId == null ? undefined : compactionRuns.get(compactionRunId);
@@ -2512,9 +2519,11 @@ export function deriveMessagesTimelineRows(
         ...(failure ? { failure } : {}),
         createdAt: timelineEntry.createdAt,
         label:
-          active && reason ? resolve(IDLE_COMPACTING_LABELS[reason]) : timelineEntry.entry.label,
+          active && reason
+            ? resolve(IDLE_COMPACTING_LABELS[reason])
+            : (voiceLabel ?? timelineEntry.entry.label),
         tokenCounts:
-          compaction?.type === "compaction"
+          !voiceLabel && compaction?.type === "compaction"
             ? contextCompactionTokenCounts(compaction, input.locale)
             : null,
         active,

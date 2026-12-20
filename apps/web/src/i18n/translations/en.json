@@ -3837,6 +3837,7 @@
   "08a665e9d68c0120": "Could not connect to live transcription.",
   "e5dd1bc7e06d05c5": "Could not send microphone audio.",
   "2aa7bc5b038bc9b2": "Could not finish live transcription.",
+  "cb0fde81c976e43e": "Audio limit likely reached. Codex may skip older voice messages.",
   "35bce3e0c031e2f9": "Context compaction failed",
   "e6f8df86f9a695b1": "Context compaction stopped",
   "9993eae2878cea04": "Compacting context",

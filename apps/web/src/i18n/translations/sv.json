@@ -3907,6 +3907,7 @@
   "08a665e9d68c0120": "Kunde inte ansluta till livetranskribering.",
   "e5dd1bc7e06d05c5": "Kunde inte skicka ljud från mikrofonen.",
   "2aa7bc5b038bc9b2": "Kunde inte slutföra livetranskriberingen.",
+  "cb0fde81c976e43e": "Ljudgränsen har troligen nåtts. Codex kan hoppa över äldre röstmeddelanden.",
   "35bce3e0c031e2f9": "Kontextkomprimeringen misslyckades",
   "e6f8df86f9a695b1": "Kontextkomprimeringen stoppades",
   "9993eae2878cea04": "Komprimerar kontext",

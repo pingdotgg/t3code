@@ -30,6 +30,7 @@ import {
   commandlessCommandLabel,
   workEntryCommandDescription,
   contextCompactionLabel,
+  voiceCompactionLabel,
   isCommandCompletion,
   providerErrorPresentation,
   liveThoughtLine,
@@ -426,6 +427,7 @@ const projectedEntriesCache = new WeakMap<
   {
     readonly attemptId: RunAttemptId | null;
     readonly locale: string | undefined;
+    readonly voiceLabel?: string | undefined;
     readonly entries: ReadonlyArray<RawThreadFeedEntry>;
   }
 >();
@@ -1163,10 +1165,11 @@ function toFeedActivity(
   attemptId: RunAttemptId | null,
   resolve: M,
   locale: string | undefined,
+  voiceLabel: string | undefined,
 ): ThreadFeedActivity {
   const item = row.item;
   const toolPresentation = itemToolPresentation(item, resolve);
-  const summary = itemSummary(item, toolPresentation, resolve, locale);
+  const summary = voiceLabel ?? itemSummary(item, toolPresentation, resolve, locale);
   const detail = item.type === "notification" ? null : itemPreview(item, resolve, locale);
   const createdAt = DateTime.formatIso(item.startedAt ?? item.updatedAt);
   const workEntry = toWorkLogEntry(item, createdAt, summary, detail, resolve);
@@ -3525,8 +3528,13 @@ export function buildThreadFeed(
       continue;
     }
     const attemptId = resolveAttemptId(item);
+    const voiceLabel = voiceCompactionLabel(item, visibleTurnItems[index - 1]?.item, resolve);
     const cached = projectedEntriesCache.get(row);
-    if (cached?.attemptId === attemptId && cached.locale === locale) {
+    if (
+      cached?.attemptId === attemptId &&
+      cached.locale === locale &&
+      cached.voiceLabel === voiceLabel
+    ) {
       for (const entry of cached.entries) {
         entries.push(entry);
         entryRows.push(index);
@@ -3629,7 +3637,7 @@ export function buildThreadFeed(
       entryRows.push(index);
       continue;
     }
-    const activity = toFeedActivity(row, attemptId, resolve, locale);
+    const activity = toFeedActivity(row, attemptId, resolve, locale, voiceLabel);
     const rowEntries: RawThreadFeedEntry[] = [
       { type: "activity", id: activity.id, createdAt, runId: item.runId, activity },
     ];
@@ -3648,7 +3656,7 @@ export function buildThreadFeed(
         app,
       });
     }
-    projectedEntriesCache.set(row, { attemptId, locale, entries: rowEntries });
+    projectedEntriesCache.set(row, { attemptId, locale, voiceLabel, entries: rowEntries });
     for (const entry of rowEntries) {
       entries.push(entry);
       entryRows.push(index);

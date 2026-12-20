@@ -21,6 +21,7 @@ import { formatConjunctionList } from "@t3tools/client-runtime/list-format";
 import { resolveMediaSource } from "@t3tools/client-runtime/media-source";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
+import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { formatTokens } from "@t3tools/shared/usageFormat";
 import {
   classifyToolActivity,
@@ -59,6 +60,32 @@ export function toolItemForDisplay(item: OrchestrationV2TurnItem): Orchestration
     default:
       return item;
   }
+}
+
+// Codex reports audio eviction as a normal compaction, without a reason or (on
+// a fresh fork) token counts. A voice turn without a token drop is only a hint.
+export function voiceCompactionLabel(
+  item: OrchestrationV2TurnItem | undefined,
+  previous: OrchestrationV2TurnItem | undefined,
+  resolve: M,
+): string | undefined {
+  if (
+    item?.type !== "compaction" ||
+    item.driver !== "codex" ||
+    item.status !== "completed" ||
+    item.runId === null ||
+    previous?.type !== "user_message" ||
+    previous.runId !== item.runId ||
+    (item.beforeTokenCount !== undefined &&
+      item.afterTokenCount !== undefined &&
+      item.afterTokenCount < item.beforeTokenCount) ||
+    !previous.attachments.some(
+      (file) => file.type === "file" && voiceMessageDuration(file) !== null,
+    )
+  ) {
+    return undefined;
+  }
+  return resolve(msg("Audio limit likely reached. Codex may skip older voice messages."));
 }
 
 type CompactionLabelItem = Pick<
