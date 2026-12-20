@@ -146,21 +146,21 @@ const LATE_DEFAULT_KEYBINDINGS: ReadonlyArray<{
   },
 ];
 
-function keybindingShortcutContext(rule: KeybindingRule): string | null {
+function encodedRuleShortcut(rule: KeybindingRule): string | null {
   const parsed = parseKeybindingShortcut(rule.key);
-  if (!parsed) return null;
-  const encoded = encodeShortcut(parsed);
-  if (!encoded) return null;
-  if (rule.when === undefined) return `${encoded}\u0000`;
-  const whenAst = parseKeybindingWhenExpression(rule.when);
-  return `${encoded}\u0000${whenAst ? encodeWhenAst(whenAst) : rule.when}`;
+  return parsed ? encodeShortcut(parsed) : null;
 }
 
-function hasSameShortcutContext(left: KeybindingRule, right: KeybindingRule): boolean {
-  const leftContext = keybindingShortcutContext(left);
-  const rightContext = keybindingShortcutContext(right);
-  if (!leftContext || !rightContext) return false;
-  return leftContext === rightContext;
+// Persisted custom rules follow defaults, so a conditional override leaves the default available elsewhere.
+function shadowsShortcut(existing: KeybindingRule, rule: KeybindingRule): boolean {
+  const existingShortcut = encodedRuleShortcut(existing);
+  if (!existingShortcut || existingShortcut !== encodedRuleShortcut(rule)) return false;
+  if (existing.when === undefined) return true;
+  if (rule.when === undefined) return false;
+  return (
+    JSON.stringify(parseKeybindingWhenExpression(existing.when)) ===
+    JSON.stringify(parseKeybindingWhenExpression(rule.when))
+  );
 }
 
 function keybindingRuleFromInput(input: ServerRemoveKeybindingInput): KeybindingRule {
@@ -549,9 +549,7 @@ const make = Effect.gen(function* () {
         if (existingCommands.has(defaultRule.command)) {
           continue;
         }
-        const conflictingEntry = customConfig.find((entry) =>
-          hasSameShortcutContext(entry, defaultRule),
-        );
+        const conflictingEntry = customConfig.find((entry) => shadowsShortcut(entry, defaultRule));
         if (conflictingEntry) {
           shortcutConflictWarnings.push({
             defaultCommand: defaultRule.command,
@@ -571,8 +569,7 @@ const make = Effect.gen(function* () {
           add &&
           !customConfig.some(
             (entry) =>
-              hasSameShortcutContext(entry, add) ||
-              isSameKeybindingRule(entry, { ...add, when: "false" }),
+              shadowsShortcut(entry, add) || isSameKeybindingRule(entry, { ...add, when: "false" }),
           )
         ) {
           missingDefaults.push(add);
