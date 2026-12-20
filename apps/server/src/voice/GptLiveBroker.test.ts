@@ -21,6 +21,8 @@ import * as VoiceBridge from "./VoiceBridge.ts";
 import { buildBridgePromptContext, VOICE_BRIDGE_TOOL_DEFINITIONS } from "./VoiceBridgeHelpers.ts";
 
 const OWNER = AuthSessionId.make("auth-sess-owner");
+const decodeStart = Schema.decodeEffect(VoiceLiveStartSessionInput);
+const encodeResult = Schema.encodeEffect(VoiceLiveStartSessionResult);
 
 const SNAPSHOT: VoiceBridgeSnapshot = {
   revision: 1,
@@ -181,10 +183,8 @@ describe("GptLiveBroker", () => {
 
       const created = yield* Effect.gen(function* () {
         const broker = yield* GptLiveBroker.GptLiveBroker;
-        const input = Schema.decodeUnknownSync(VoiceLiveStartSessionInput)({ offerSdp });
-        return Schema.encodeSync(VoiceLiveStartSessionResult)(
-          yield* broker.startSession(input, OWNER),
-        );
+        const input = yield* decodeStart({ offerSdp });
+        return yield* encodeResult(yield* broker.startSession(input, OWNER));
       }).pipe(Effect.provide(layer));
 
       assert.equal(created.sessionId, VoiceLiveSessionId.make("live-sess-42"));
