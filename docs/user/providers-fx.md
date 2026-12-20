@@ -14,6 +14,7 @@ Run [fx](https://fx.sh) in T3 Code using the fx login and backends configured on
 All fx instances on a machine share that machine's fx login.
 
 - **Updates**: Click **Update now** in **Settings → Providers** for standalone (`fx upgrade`) or Homebrew (`fx-agent`) installs. Update mise, MacPorts, Nix, or dev-channel installs manually.
+- **Usage**: Allow **Usage access** to count saved fx sessions on the [Usage page](./usage.md), including sub-agents and sessions you ran in a terminal. This needs sessions from **fx 0.0.16+**. fx doesn't save the tokens it spends on session titles and permission reviews, so they are not counted. Fast mode is priced at standard rates because fx doesn't save which speed was served.
 
 ## Backends, models, skills, and MCP
 

@@ -43,6 +43,7 @@ import {
 } from "@t3tools/provider-core/server/snapshotSettings";
 import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
 import { FX_DRIVER_KIND, FxProviderCapabilities } from "./constants.ts";
+import { fxUsageReader } from "./usage.ts";
 
 const decodeFxSettings = Schema.decodeSync(FxSettings);
 
@@ -75,12 +76,13 @@ export type FxDriverEnv =
   | ProviderHost.ProviderHost
   | ProviderLatestVersions.ProviderLatestVersions;
 
-export const FxDriver: ProviderDriver<FxSettings, FxDriverEnv> = {
+export const FxDriver: ProviderDriver<FxSettings, FxDriverEnv, Path.Path> = {
   driverKind: FX_DRIVER_KIND,
   metadata: {
     displayName: "fx",
     supportsMultipleInstances: true,
   },
+  usage: fxUsageReader,
   configSchema: FxSettings,
   defaultConfig: (): FxSettings => decodeFxSettings({}),
   create: Effect.fn("FxDriver.create")(function* ({

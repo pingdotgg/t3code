@@ -1291,6 +1291,172 @@ describe("UsageService", () => {
       }),
   );
 
+  it.effect(
+    "counts every rise of fx session totals once, across forks, restarts and profiles",
+    () =>
+      Effect.gen(function* () {
+        const { home, settings } = yield* setup;
+        const at = Date.parse("2026-08-01T10:00:00Z");
+        const line = (seq: number, fields: Record<string, unknown>) =>
+          `${encodeUnknownJsonString({ v: 1, seq, ts: at + seq, ...fields })}\n`;
+        const prefs = (seq: number, model: string) =>
+          line(seq, { kind: "set", key: "prefs", value: { model, fast_mode: false } });
+        const usage = (seq: number, input: number, cacheRead: number, output: number) =>
+          line(seq, {
+            kind: "set",
+            key: "usage",
+            value: {
+              input_tokens: input,
+              output_tokens: output,
+              cache_read_tokens: cacheRead,
+              cache_write_tokens: null,
+              reasoning_tokens: output / 2,
+            },
+          });
+        const call = (seq: number, model: string, routedModel: string | null = null) =>
+          line(seq, {
+            kind: "item",
+            type: "model_call",
+            data: { model, routed_model: routedModel, generation_id: null },
+          });
+        const history = [
+          prefs(2, "google/saved-model"),
+          line(3, { kind: "turn_started" }),
+          usage(4, 1_000, 0, 40),
+          // FX_MODEL replaces the saved model for one run; only the call names it.
+          call(5, "anthropic/claude-priced-1.5"),
+          // Cache warming logs totals without a call.
+          usage(6, 3_000, 1_900, 42),
+          usage(7, 5_000, 3_800, 82),
+          // A router alias; the call names the model that answered.
+          call(8, "router/coding", "anthropic/claude-priced-1.5"),
+          // A reply whose provider reported no usage.
+          call(9, "anthropic/claude-priced-1.5"),
+          // The provider's final count for a reply can lower the totals.
+          usage(10, 4_900, 3_750, 80),
+          line(11, { kind: "turn_committed" }),
+          // Compaction between turns logs totals without a call.
+          usage(12, 6_000, 4_700, 102),
+        ].join("");
+        const session = (id: string) => line(1, { kind: "session_created", id }) + history;
+        const work = NodePath.join(home, "fx-work");
+        const personal = NodePath.join(home, "fx-personal");
+        const log = (profile: string, id: string) =>
+          NodePath.join(profile, "sessions", "v2", id, "log.jsonl");
+        yield* Effect.promise(async () => {
+          for (const [profile, id, contents] of [
+            [work, "original", session("original")],
+            [work, "fork", session("fork")],
+            // fx 0.0.16 logs no calls at all.
+            [
+              personal,
+              "older",
+              line(1, { kind: "session_created", id: "older" }) +
+                prefs(2, "google/saved-model") +
+                line(3, { kind: "turn_started" }) +
+                usage(4, 500, 0, 20) +
+                line(5, { kind: "turn_committed" }),
+            ],
+          ] as const) {
+            await NodeFSP.mkdir(NodePath.dirname(log(profile, id)), { recursive: true });
+            await NodeFSP.writeFile(log(profile, id), contents);
+          }
+        });
+        const instances = (profile: string) =>
+          Object.fromEntries(
+            ["fx", "fx-alias"].map((id) => [
+              ProviderInstanceId.make(id),
+              {
+                driver: ProviderDriverKind.make("fx"),
+                enabled: true,
+                usageAccess: "allowed" as const,
+                environment: [{ name: "FX_HOME", value: profile, sensitive: false }],
+              },
+            ]),
+          );
+        const fx = (summary: UsageSummary) =>
+          summary.buckets
+            .filter((bucket) => bucket.provider === "fx")
+            .map(({ model, records, totals }) => ({ model, records, totals }));
+        const priced = (records: number, input: number, cacheRead: number, output: number) => ({
+          model: "anthropic/claude-priced-1.5",
+          records,
+          totals: {
+            uncachedInputTokens: input - cacheRead,
+            cachedInputTokens: cacheRead,
+            cacheCreationTokens: 0,
+            outputTokens: output,
+            reasoningTokens: output / 2,
+          },
+        });
+
+        yield* Effect.gen(function* () {
+          const service = yield* UsageService.make;
+          const first = yield* service.readSummary(WINDOW);
+          assert.deepStrictEqual(fx(first), [priced(4, 6_000, 4_700, 102)]);
+          const bucket = first.buckets.find((candidate) => candidate.provider === "fx");
+          assert.strictEqual(bucket?.costSource, "modelPriced");
+          assert.closeTo(bucket?.costUsd ?? NaN, 0.003948, 1e-12);
+          assert.strictEqual(
+            first.sources.filter((source) => source.fingerprint.provider === "fx").length,
+            1,
+          );
+
+          // The server stops between a reply's totals and the call that names its model.
+          const original = log(work, "original");
+          yield* Effect.promise(() =>
+            NodeFSP.appendFile(
+              original,
+              line(13, { kind: "turn_started" }) + usage(14, 8_000, 6_500, 132),
+            ),
+          );
+          assert.deepStrictEqual(fx(yield* service.readSummary(WINDOW)), [
+            priced(4, 6_000, 4_700, 102),
+          ]);
+          yield* service.awaitPersisted;
+          const restarted = yield* UsageService.make;
+          yield* Effect.promise(() =>
+            NodeFSP.appendFile(original, call(15, "anthropic/claude-priced-1.5")),
+          );
+          assert.deepStrictEqual(fx(yield* restarted.readSummary(WINDOW)), [
+            priced(5, 8_000, 6_500, 132),
+          ]);
+
+          yield* restarted.awaitPersisted;
+          const settingsService = yield* ServerSettings.ServerSettingsService;
+          const { providerInstances } = yield* settingsService.getSettings;
+          yield* settingsService.updateSettings({
+            providerInstances: { ...providerInstances, ...instances(personal) },
+          });
+          const moved = yield* UsageService.make;
+          for (const provisional of [true, false]) {
+            assert.deepStrictEqual(fx(yield* moved.readSummary({ ...WINDOW, provisional })), [
+              { ...priced(1, 500, 0, 20), model: "google/saved-model" },
+            ]);
+          }
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            layerService({
+              prefix: "usage-fx",
+              home,
+              settings: {
+                ...settings,
+                providerInstances: { ...settings.providerInstances, ...instances(work) },
+              },
+              ratesDocument: {
+                "claude-priced-1-5": {
+                  input_cost_per_token: 0.000002,
+                  output_cost_per_token: 0.000004,
+                  cache_read_input_token_cost: 0.0000002,
+                },
+              },
+            }),
+          ),
+        );
+      }),
+  );
+
   it.effect("returns other providers' usage while Muse home discovery is still pending", () =>
     Effect.gen(function* () {
       const { transcript, settings, home } = yield* setup;

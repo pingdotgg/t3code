@@ -26,6 +26,7 @@ import {
   fxEffortOptionDescriptor,
   fxModelSlug,
 } from "./constants.ts";
+import { fxProfileDir } from "./profile.ts";
 import {
   AUTH_PROBE_TIMEOUT_MS,
   buildServerProvider,
@@ -288,10 +289,7 @@ const readFxConfiguredBackends = Effect.fn("readFxConfiguredBackends")(function*
   environment: NodeJS.ProcessEnv,
 ) {
   const path = yield* Path.Path;
-  // fx keeps its profile in `FX_HOME` when set, else `~/.fx`.
-  const fxHome = environment.FX_HOME?.trim();
-  const home = environment.HOME?.trim();
-  const profile = fxHome ? fxHome : home ? path.join(home, ".fx") : undefined;
+  const profile = fxProfileDir(environment, path);
   if (profile === undefined) return [];
   const fileSystem = yield* FileSystem.FileSystem;
   const text = yield* fileSystem
