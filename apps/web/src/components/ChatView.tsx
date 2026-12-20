@@ -4525,7 +4525,7 @@ export default function ChatView(props: ChatViewProps) {
                           <div
                             data-terminal-open={terminalUiState.terminalOpen ? "true" : undefined}
                             // Fade behind the rounded card even when the context row is hidden.
-                            className="relative z-0 bg-background before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-6 before:bg-linear-to-b before:from-transparent before:to-background before:to-30%"
+                            className="relative -z-1 bg-background before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-6 before:bg-linear-to-b before:from-transparent before:to-background before:to-30% group-data-context-row/composer-surface:z-0"
                           >
                             {showComposerContextStrip && (
                               <div className="pointer-events-auto">
