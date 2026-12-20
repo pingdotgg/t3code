@@ -40,7 +40,7 @@ import { terminalOutputPlainText } from "@t3tools/shared/terminalOutput";
 import * as DateTime from "effect/DateTime";
 import { AsyncResult } from "effect/reactivity";
 import { msg, part, plural } from "gt-i18n";
-import { memo, useCallback, useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
@@ -711,8 +711,16 @@ export function BackgroundWorkLines(props: {
   const pending =
     stop !== null && (!stop.accepted || tasks.some((task) => stop.taskIds.includes(task.taskId)));
 
+  // A queued press must not stop another run after these tasks disappear.
+  const activeTasks = useRef<typeof tasks | null>(null);
+  useLayoutEffect(() => {
+    activeTasks.current = tasks;
+    return () => {
+      activeTasks.current = null;
+    };
+  }, [tasks]);
   const runStop = async () => {
-    if (pending || !props.canOperate) return;
+    if (pending || !props.canOperate || tasks !== activeTasks.current) return;
     setStop({ taskIds: tasks.map((task) => task.taskId), accepted: false });
     const result = await runAtomCommand(
       appAtomRegistry,

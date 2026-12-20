@@ -292,6 +292,7 @@ export interface ThreadDetailScreenProps {
   /** The thread's cached messages are checking in; see `ThreadFeedProps.syncing`. */
   readonly syncing?: boolean;
   readonly detailLive?: boolean;
+  readonly shellLive?: boolean;
   readonly screenTone: StatusTone;
   readonly connectionError: string | null;
   readonly environmentLabel: string | null;
@@ -719,11 +720,12 @@ function ThreadDetailBody(
       ? NO_RUN_STOP_ATOM
       : environmentThreadDetails.runStopAtom(props.selectedThreadDetailRef),
   );
-  // A background Stop matters only while that work is still pending.
-  const runStop =
-    anyRunStop?.background && props.selectedThread.pendingBackgroundTasks.length === 0
-      ? null
-      : anyRunStop;
+  const tasks = props.shellLive ? props.selectedThread.pendingBackgroundTasks : [];
+  const stopConfirmed = anyRunStop?.background
+    ? props.detailLive && tasks.length > 0
+    : props.canStopThread &&
+      (props.detailLive || props.selectedThread.runtime?.activeRunId === anyRunStop?.runId);
+  const runStop = stopConfirmed ? anyRunStop : null;
   const forceStopThread = useAtomCommand(orchestrationEnvironment.forceStopThread, {
     reportFailure: false,
   });
@@ -732,15 +734,13 @@ function ThreadDetailBody(
     props.serverConfig?.environment.capabilities.threadForceStop === true;
   const [forceStoppingKey, setForceStoppingKey] = useState<string | null>(null);
   // The run that ignored Stop, so a confirmation left open cannot hit a newer run.
-  const forceStop = async (runId: RunId | undefined) => {
+  const forceStop = useStableCallback(async (runId: RunId) => {
+    if (runStop?.runId !== runId || runStop.state !== "unresponsive") return;
     const threadKey = selectedThreadKey;
     setForceStoppingKey(threadKey);
     const result = await forceStopThread({
       environmentId: props.environmentId,
-      input:
-        runId === undefined
-          ? { threadId: props.selectedThread.id }
-          : { threadId: props.selectedThread.id, runId },
+      input: { threadId: props.selectedThread.id, runId },
     });
     setForceStoppingKey((current) => (current === threadKey ? null : current));
     if (result._tag === "Failure") {
@@ -764,7 +764,7 @@ function ThreadDetailBody(
         )}`,
       );
     }
-  };
+  });
   const statusRequest = props.statusRequests[selectedThreadKey] ?? null;
   const statusPending = isBackgroundWorkStopPending(
     statusRequest,
@@ -867,7 +867,9 @@ function ThreadDetailBody(
     }
     setGoalCommandPending(false);
   };
-  const tasks = props.selectedThread.pendingBackgroundTasks;
+  const stopBackground = useStableCallback((expected: typeof tasks) => {
+    if (tasks === expected && tasks.length > 0) void runStatusAction("stop");
+  });
   const { userAction, background } = splitPendingBackgroundWork(tasks, messages);
   const extensionStatus = props.extensionStatuses?.length
     ? {
@@ -907,7 +909,7 @@ function ThreadDetailBody(
             label: statusPending ? gt`Stopping...` : gt({ context: "verb, button" })`Stop`,
             accessibilityLabel: gt`Stop background work`,
             disabled: !props.canOperateThread || statusPending,
-            onPress: () => void runStatusAction("stop"),
+            onPress: () => stopBackground(tasks),
           }
         : undefined,
     };
@@ -995,11 +997,7 @@ function ThreadDetailBody(
       return connectionStatus;
     }
     // Before the request check: an agent stuck on an approval may also ignore Stop.
-    if (
-      runStop !== null &&
-      (runStop.background || props.canStopThread) &&
-      contentPresentationKind === "ready"
-    ) {
+    if (runStop !== null && contentPresentationKind === "ready") {
       const unresponsive = runStop.state === "unresponsive";
       return {
         kind: "stop",

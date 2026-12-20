@@ -28,7 +28,6 @@ import {
   deriveProviderSubagentStatus,
   deriveRunlessWorkStartedAt,
   deriveThreadActivityRun,
-  deriveThreadRuntime,
   deriveThreadStructureRuntime,
   formatModelSelectionEffort,
   threadRuntimeHasInterruptibleRun,
@@ -496,13 +495,17 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const approval = requests?.approvals[0] ?? null;
   const userInput = requests?.userInputs[0] ?? null;
   const runControls = useThreadRunControls(threadRef);
+  const stopRunId = sync.live
+    ? runControls.interruptibleRunId
+    : sync.shellLive && threadRuntimeHasInterruptibleRun(shell?.runtime)
+      ? (shell?.runtime?.activeRunId ?? null)
+      : null;
   const guestShare = useThreadGuestShare(threadRef);
 
   // This screen shows one thread of one environment for its lifetime, so the run names the target.
   const confirmedStopRunIds = useRef(new Set<RunId>());
-  const stop = async () => {
-    const runId = runControls.interruptibleRunId;
-    if (runId === null) return;
+  const stop = async (runId: RunId | null) => {
+    if (runId === null || runId !== stopRunId) return;
     if (!confirmedStopRunIds.current.has(runId)) {
       const confirmed = await confirm({
         title: m(msg("Stop agent?")),
@@ -512,9 +515,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       });
       if (!confirmed) return;
       // The run can end, or another start, while the alert is up.
-      const current = appAtomRegistry.get(environmentThreadDetails.threadAtom(threadRef));
-      const runtime = current === null ? null : deriveThreadRuntime(current.projection);
-      if (!threadRuntimeHasInterruptibleRun(runtime) || runtime?.activeRunId !== runId) return;
+      if (runHandlersRef.current.stopRunId !== runId) return;
       confirmedStopRunIds.current.add(runId);
     }
     void stopThread(threadRef, runId);
@@ -730,7 +731,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
 
   const sideChats = useAtomValue(environmentThreadShells.sideChatsAtom(threadRef));
   const pendingSideChats = sideChats.filter(resolveThreadRequest);
-  const backgroundTasks = shell?.pendingBackgroundTasks ?? [];
+  const backgroundTasks = sync.shellLive ? (shell?.pendingBackgroundTasks ?? []) : [];
   const hasComposer = !isProviderSubagent && !handoffClosesComposer;
   // Work waiting on the user always shows its own line; the toggle is for the rest.
   const canShowBackground =
@@ -1204,9 +1205,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       : null;
 
   const staleWork = activeWorkStartedAt !== null && !sync.live;
-  const hideStop =
-    staleWork &&
-    (!sync.shellLive || shell?.runtime?.activeRunId !== runControls.interruptibleRunId);
   const dimMessages = staleWork || (sync.checkingIn && sync.shown);
   const staleLabel = (() => {
     if (!staleWork) return null;
@@ -1248,17 +1246,17 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     () => toggleInspectorMode("agents"),
     [toggleInspectorMode],
   );
-  const runHandlersRef = useRef({ stop, resume });
+  const runHandlersRef = useRef({ stop, stopRunId, resume });
   useLayoutEffect(() => {
-    runHandlersRef.current = { stop, resume };
+    runHandlersRef.current = { stop, stopRunId, resume };
   });
-  const stableStop = useCallback(() => runHandlersRef.current.stop(), []);
+  const stableStop = useCallback(() => runHandlersRef.current.stop(stopRunId), [stopRunId]);
   const stableResume = useCallback(() => runHandlersRef.current.resume(), []);
   const composerApprovals =
     userInput === null ? (requests?.approvals ?? NO_APPROVALS) : NO_APPROVALS;
   const composerRun = useMemo(
     () => ({
-      controls: hideStop ? { ...runControls, interruptibleRunId: null } : runControls,
+      controls: { ...runControls, interruptibleRunId: stopRunId },
       userInput: approval === null ? userInput : null,
       approvals: composerApprovals,
       promptSuggestion: approval === null && userInput === null ? promptSuggestion : null,
@@ -1268,7 +1266,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     [
       approval,
       composerApprovals,
-      hideStop,
+      stopRunId,
       promptSuggestion,
       runControls,
       stableResume,
@@ -1419,7 +1417,10 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           projection={projection}
           guestShare={guestShare}
           shellPreparing={shell?.runtime?.status === "preparing"}
-          shellConfirmed={sync.shellLive && !hideStop}
+          shellConfirmed={
+            sync.shellLive &&
+            (!staleWork || shell?.runtime?.activeRunId === runControls.interruptibleRunId)
+          }
           hasWorktree={shell?.worktreePath != null}
           detailLive={sync.live}
           dimMessages={dimMessages}

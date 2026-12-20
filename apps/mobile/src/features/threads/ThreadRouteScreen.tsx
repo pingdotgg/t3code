@@ -9,6 +9,7 @@ import { armAgentAwarenessLiveActivityForLocalWork } from "../agent-awareness/re
 import { useWorktreeSetup } from "./use-worktree-setup";
 import { worktreeSetupAgentStarted } from "@t3tools/client-runtime/worktree-setup";
 import { AppBar, type AppBarMenu, type AppBarMenuItem } from "../../components/ui/AppBar";
+import { threadRuntimeHasInterruptibleRun } from "@t3tools/client-runtime/state/thread-execution";
 import { resolveThreadRequest } from "@t3tools/client-runtime/state/thread-status";
 import { threadHandoffClosesComposer } from "@t3tools/client-runtime/state/peerLinks";
 import {
@@ -41,7 +42,6 @@ import {
   EnvironmentId,
   isProviderNativeSubagentThread,
   MessageId,
-  type RunId,
   ThreadId,
   type ProjectScript,
 } from "@t3tools/contracts";
@@ -1099,33 +1099,6 @@ function ThreadRouteContent(
   const handleOpenConnectionEditor = () => {
     void navigation.navigate("Connections");
   };
-  const confirmedStopTargetsRef = useRef(new Set<string>());
-  const handleStopThread = useStableCallback((threadKey: string, confirmedRunId: RunId | null) => {
-    if (
-      !selectedThread ||
-      scopedThreadKey(selectedThread.environmentId, selectedThread.id) !== threadKey ||
-      !readEnvironmentScope(selectedThread.environmentId, AuthOrchestrationOperateScope) ||
-      composer.interruptibleRunId === null ||
-      (confirmedRunId !== null && confirmedRunId !== composer.interruptibleRunId)
-    ) {
-      return;
-    }
-    confirmedStopTargetsRef.current.add(
-      JSON.stringify([
-        selectedThread.environmentId,
-        selectedThread.id,
-        composer.interruptibleRunId,
-      ]),
-    );
-    return interruptThreadTurn({
-      environmentId: selectedThread.environmentId,
-      input: {
-        threadId: selectedThread.id,
-        runId: composer.interruptibleRunId,
-      },
-    });
-  });
-
   const handleResumeQueue = async () => {
     if (!selectedThread || missingWorkspace) return;
     const result = await resumeThread({
@@ -1370,23 +1343,41 @@ function ThreadRouteContent(
     (composer.activeWorkStartedAt !== null ||
       awaitingBootstrapTurn ||
       worktreeSetup?.phase === "running");
-  const shellConfirmsRun =
-    connectionConfirmed &&
-    props.shellSynced &&
-    composer.interruptibleRunId !== null &&
-    selectedThread?.runtime?.activeRunId === composer.interruptibleRunId;
+  const shellLive = connectionConfirmed && props.shellSynced;
+  const shellRunId =
+    shellLive && threadRuntimeHasInterruptibleRun(selectedThread?.runtime)
+      ? (selectedThread?.runtime?.activeRunId ?? null)
+      : null;
+  const stopRunId =
+    detailLive || selectedThreadCreation !== null ? composer.interruptibleRunId : shellRunId;
   const showSetup =
-    !staleWork || (shellConfirmsRun && selectedThread?.runtime?.status === "preparing");
+    !staleWork ||
+    (shellRunId !== null &&
+      shellRunId === composer.interruptibleRunId &&
+      selectedThread?.runtime?.status === "preparing");
   const stopTarget =
-    selectedThread &&
-    (!staleWork || shellConfirmsRun) &&
-    (awaitingBootstrapTurn || composer.interruptibleRunId !== null)
+    selectedThread && ((awaitingBootstrapTurn && showSetup) || stopRunId !== null)
       ? JSON.stringify([
           selectedThread.environmentId,
           selectedThread.id,
-          composer.interruptibleRunId ?? worktreeSetup?.startedAt,
+          stopRunId ?? worktreeSetup?.startedAt,
         ])
       : null;
+  const confirmedStopTargetsRef = useRef(new Set<string>());
+  const interruptConfirmedRun = useStableCallback((target: string) => {
+    if (
+      !selectedThread ||
+      target !== stopTarget ||
+      stopRunId === null ||
+      !readEnvironmentScope(selectedThread.environmentId, AuthOrchestrationOperateScope)
+    ) {
+      return;
+    }
+    return interruptThreadTurn({
+      environmentId: selectedThread.environmentId,
+      input: { threadId: selectedThread.id, runId: stopRunId },
+    });
+  });
   const stopConfirmedRun = useStableCallback(async (target: string) => {
     if (!selectedThread || target !== stopTarget) return;
     confirmedStopTargetsRef.current.add(target);
@@ -1394,10 +1385,7 @@ function ThreadRouteContent(
       const result = await handleCancelWorktreeSetup();
       if (result?._tag !== "Success" || result.value.cancelled) return;
     }
-    void handleStopThread(
-      scopedThreadKey(selectedThread.environmentId, selectedThread.id),
-      composer.interruptibleRunId,
-    );
+    void interruptConfirmedRun(target);
   });
   const handleRequestStopThread = () => {
     if (!selectedThread || stopTarget === null) return;
@@ -1548,7 +1536,7 @@ function ThreadRouteContent(
       !syncError);
   const sideChats = useSideChats(selectedThreadDetailRef);
   const pendingSideChats = sideChats.filter(resolveThreadRequest);
-  const tasks = selectedThread?.pendingBackgroundTasks ?? [];
+  const tasks = shellLive ? (selectedThread?.pendingBackgroundTasks ?? []) : [];
   const canShowActivity =
     contentPresentation.kind === "ready" && !threadHandoffClosesComposer(selectedThread?.handoff);
   // Work waiting on the user always shows its own line; the toggle is for the rest.
@@ -1676,6 +1664,7 @@ function ThreadRouteContent(
         contentPresentation={contentPresentation}
         syncing={dimMessages}
         detailLive={detailLive}
+        shellLive={shellLive}
         screenTone={connectionTone(
           routeConnectionState,
           routeEnvironmentRuntime?.connectionAwaitingApproval === true,
