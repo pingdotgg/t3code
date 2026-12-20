@@ -114,19 +114,13 @@ const isBefore = (a: CommentKey, b: CommentKey) => a.at < b.at || (a.at === b.at
 /** `page:rows-before-it` may end with issue keys already returned on this page. A bare page is legacy. */
 function parseIssuesCursor(cursor: string | undefined) {
   if (cursor === undefined) return { page: 1, seen: 0, emittedKeys: new Set<string>() };
-  const match = /^([1-9]\d{0,6})(?::(\d{1,9})(?::([1-9]\d{0,15}(?:,[1-9]\d{0,15})*))?)?$/.exec(
+  const match = /^([1-9]\d{0,6})(?::(\d{1,9})(?::([1-9]\d{0,14}(?:,[1-9]\d{0,14})*))?)?$/.exec(
     cursor,
   );
   if (match === null) return null;
-  const keys = match[3]?.split(",", PAGE_SIZE) ?? [];
+  const keys = match[3]?.split(",") ?? [];
   const emittedKeys = new Set(keys);
-  if (
-    keys.length >= PAGE_SIZE ||
-    emittedKeys.size !== keys.length ||
-    keys.some((key) => !Number.isSafeInteger(Number(key)))
-  ) {
-    return null;
-  }
+  if (keys.length >= PAGE_SIZE || emittedKeys.size !== keys.length) return null;
   const page = Number(match[1]);
   const seen = match[2] === undefined ? (page - 1) * PAGE_SIZE : Number(match[2]);
   return { page, seen, emittedKeys };
@@ -546,7 +540,7 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
               (alsoAssignedTo === null ||
                 issue.assignees.some((actor) => actor.login.toLowerCase() === alsoAssignedTo)),
           );
-        const items = matches.slice(0, Math.min(Math.max(Math.trunc(input.limit), 1), PAGE_SIZE));
+        const items = matches.slice(0, Math.min(Math.max(input.limit, 1), PAGE_SIZE));
         if (items.length < matches.length) {
           const emittedKeys = new Set(items.map((issue) => issue.key));
           for (const row of rows) {
