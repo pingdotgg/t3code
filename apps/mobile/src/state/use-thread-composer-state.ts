@@ -1064,7 +1064,7 @@ export function useThreadComposerState(input: {
     onAttachPreviewFile,
   } = useComposerAttachmentActions({
     draftKey: selectedThreadShell ? activeComposerDraftKey(selectedThreadShell) : null,
-    serverConfig: selectedEnvironmentRuntime?.serverConfig,
+    environmentId: selectedThreadShell?.environmentId ?? null,
     existingAttachmentNames: queuedRunEdit?.existingAttachments.map(({ name }) => name),
   });
 

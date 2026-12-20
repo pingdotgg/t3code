@@ -3,7 +3,7 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useMessages, msg } from "gt-react-native";
 import { useRef } from "react";
 
-import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS, type ServerConfig } from "@t3tools/contracts";
+import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS, type EnvironmentId } from "@t3tools/contracts";
 import { clampFileAttachmentUploadBytes } from "@t3tools/client-runtime/state/attachments";
 import { nextPastedTextFileName } from "@t3tools/client-runtime/text-paste";
 import { imageMimeType } from "@t3tools/shared/image";
@@ -26,19 +26,20 @@ import {
   type ComposerDraftInsertion,
 } from "./use-composer-drafts";
 import { startComposerDraftOperation } from "./composerDraftOperations";
+import { readFileUploadLimit } from "./entities";
 import { loadResizeImageAttachments } from "./preferences";
 import type { AttachPreviewFile } from "../lib/mediaActionsSource";
 
 export function useComposerAttachmentActions(props: {
   readonly draftKey: string | null;
-  readonly serverConfig: ServerConfig | null | undefined;
+  readonly environmentId: EnvironmentId | null;
   readonly locked?: boolean;
   /** A queued message being edited keeps its attachments outside the draft. */
   readonly existingAttachmentNames?: ReadonlyArray<string>;
 }) {
   const m = useMessages();
   const reservedNames = useRef(new Map<string, Set<string>>());
-  const capabilities = props.serverConfig?.environment.capabilities;
+  const readMaxUploadBytes = () => readFileUploadLimit(props.environmentId);
   const append = async (
     key: string,
     signal: AbortSignal,
@@ -85,7 +86,7 @@ export function useComposerAttachmentActions(props: {
       const result = await pickComposerMedia({
         existingCount: countComposerDraftAttachmentsAfterSelection(key, insertion),
         source,
-        maxVideoBytes: capabilities?.fileAttachments?.maxUploadBytes,
+        readMaxUploadBytes,
         resizeImages: await loadResizeImageAttachments(),
       });
       report(
@@ -98,8 +99,7 @@ export function useComposerAttachmentActions(props: {
   const onPickDraftFiles = async () => {
     const key = props.draftKey;
     if (!key || props.locked) return;
-    const maxBytes = capabilities?.fileAttachments?.maxUploadBytes;
-    if (maxBytes === undefined) {
+    if (readMaxUploadBytes() === undefined) {
       Dialog.alert(
         m(msg("Could not attach file")),
         m(msg("This server does not support file attachments.")),
@@ -110,7 +110,7 @@ export function useComposerAttachmentActions(props: {
     await withDraftOperation(key, async (signal) => {
       const result = await pickComposerFiles({
         existingCount: countComposerDraftAttachmentsAfterSelection(key, insertion),
-        maxBytes,
+        readMaxUploadBytes,
         resizeImages: await loadResizeImageAttachments(),
       });
       report(
@@ -148,7 +148,6 @@ export function useComposerAttachmentActions(props: {
   const onAttachPreviewFile: AttachPreviewFile = async (loadFile) => {
     const key = props.draftKey;
     if (!key || props.locked) return;
-    const maxBytes = capabilities?.fileAttachments?.maxUploadBytes;
     const insertion = captureComposerDraftInsertion(key);
     await withDraftOperation(key, async (signal) => {
       const file = await loadFile(signal);
@@ -159,6 +158,7 @@ export function useComposerAttachmentActions(props: {
       }
       if (!file.mimeType.startsWith("image/") && imageMimeType(file) === null) {
         // Videos, PDFs and other files take the file picker's path.
+        const maxBytes = readMaxUploadBytes();
         if (maxBytes === undefined) {
           file.dispose();
           throw new Error(m(msg("This server does not support file attachments.")));
@@ -188,7 +188,7 @@ export function useComposerAttachmentActions(props: {
   const onNativePasteText = async (paste: ComposerTextPaste) => {
     const key = props.draftKey;
     if (!key || props.locked) return false;
-    const maxBytes = capabilities?.fileAttachments?.maxUploadBytes;
+    const maxBytes = readMaxUploadBytes();
     if (maxBytes === undefined) return false;
     // Names still being written are reserved until the draft holds them (or drops them).
     const names = reservedNames.current.get(key) ?? new Set<string>();

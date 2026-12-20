@@ -605,7 +605,7 @@ export function NewTaskDraftScreen(props: {
     onNativePasteText: handleNativePasteText,
   } = useComposerAttachmentActions({
     draftKey: flow.draftKey,
-    serverConfig: selectedEnvironmentServerConfig,
+    environmentId: selectedProject?.environmentId ?? null,
     locked: isComposerInteractionLocked,
   });
 

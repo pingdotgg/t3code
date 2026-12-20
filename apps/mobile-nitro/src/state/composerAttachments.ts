@@ -495,11 +495,11 @@ export async function uploadAttachmentsForSend(
   | {
       readonly _tag: "Ready";
       readonly references: ReadonlyArray<ChatImageAttachment | ChatFileAttachment>;
-      readonly releasePending?: () => void;
+      readonly pendingAttachmentIds: ReadonlyArray<string>;
     }
   | { readonly _tag: "Failed"; readonly message: string; readonly temporary: boolean }
 > {
-  if (attachments.length === 0) return { _tag: "Ready", references: [] };
+  if (attachments.length === 0) return { _tag: "Ready", references: [], pendingAttachmentIds: [] };
   const config = appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId));
   const unsupported = attachments.find((attachment) => !canUpload(attachment, config));
   if (unsupported !== undefined) {
@@ -525,18 +525,9 @@ export async function uploadAttachmentsForSend(
         onSuccess: (references) => ({
           _tag: "Ready" as const,
           references,
-          // The server copies uploads on claim. Keep the retry source until it accepts the send.
-          releasePending() {
-            for (const attachment of references) {
-              if (attachment.sizeBytes <= PROVIDER_SEND_TURN_MAX_FILE_BYTES) continue;
-              deletePendingAttachmentUpload({
-                registry: appAtomRegistry,
-                remove: attachmentCommands.remove,
-                environmentId,
-                attachmentId: attachment.id,
-              });
-            }
-          },
+          pendingAttachmentIds: references
+            .filter((attachment) => attachment.sizeBytes > PROVIDER_SEND_TURN_MAX_FILE_BYTES)
+            .map((attachment) => attachment.id),
         }),
         onFailure: (error) => ({
           _tag: "Failed" as const,
@@ -547,6 +538,18 @@ export async function uploadAttachmentsForSend(
       }),
     ),
   );
+}
+
+/** The server copies uploads on claim. Keep the retry source until it accepts the send. */
+export function releasePendingUploads(environmentId: EnvironmentId, ids: ReadonlyArray<string>) {
+  for (const attachmentId of ids) {
+    deletePendingAttachmentUpload({
+      registry: appAtomRegistry,
+      remove: attachmentCommands.remove,
+      environmentId,
+      attachmentId,
+    });
+  }
 }
 
 let picker: T3UIKit | undefined;
@@ -835,7 +838,10 @@ async function importPickedAttachments(
     return;
   }
   if (!isCurrent()) return discardAttachmentFiles(result.attachments);
-  const fileLimit = maxUploadBytes ?? PROVIDER_SEND_TURN_MAX_FILE_BYTES;
+  const current = appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId));
+  const fileLimit =
+    current?.environment.capabilities.fileAttachments?.maxUploadBytes ??
+    PROVIDER_SEND_TURN_MAX_FILE_BYTES;
   const problems = result.failedNames.map((name) => mNow(msg`Could not read '${{ name }}'.`));
   const accepted: DraftAttachment[] = [];
   const rejected: PickedAttachment[] = [];
@@ -884,9 +890,7 @@ async function importSharedAttachments(
   if (remaining <= 0) {
     return { addedCount: 0, warnings: [mNow(ATTACHMENT_LIMIT_MESSAGE)] };
   }
-  const config = appAtomRegistry.get(serverEnvironment.configValueAtom(input.environmentId));
-  const maxUploadBytes = config?.environment.capabilities.fileAttachments?.maxUploadBytes;
-  const fileLimit = maxUploadBytes ?? PROVIDER_SEND_TURN_MAX_FILE_BYTES;
+  const configAtom = serverEnvironment.configValueAtom(input.environmentId);
   const warnings: string[] = [];
   if (input.fileURLs.length > remaining) {
     warnings.push(mNow(ATTACHMENT_LIMIT_MESSAGE));
@@ -896,7 +900,11 @@ async function importSharedAttachments(
   try {
     result = await picker.importAttachmentFiles(
       input.fileURLs.slice(0, remaining),
-      pickerOptions(remaining, fileLimit),
+      pickerOptions(
+        remaining,
+        appAtomRegistry.get(configAtom)?.environment.capabilities.fileAttachments?.maxUploadBytes ??
+          PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+      ),
     );
   } catch {
     if (!isCurrent()) return { addedCount: 0, warnings: [] };
@@ -909,6 +917,9 @@ async function importSharedAttachments(
     discardAttachmentFiles(result.attachments);
     return { addedCount: 0, warnings: [] };
   }
+  const config = appAtomRegistry.get(configAtom);
+  const maxUploadBytes = config?.environment.capabilities.fileAttachments?.maxUploadBytes;
+  const fileLimit = maxUploadBytes ?? PROVIDER_SEND_TURN_MAX_FILE_BYTES;
   for (const failed of result.failedNames) {
     warnings.push(mNow(msg`Could not read '${{ name: failed }}'.`));
   }

@@ -12,6 +12,7 @@ import {
 import {
   AuthOrchestrationOperateScope,
   type ChatAttachment,
+  ChatAttachmentId,
   CommandId,
   EnvironmentId,
   MessageId,
@@ -32,7 +33,7 @@ import { msg } from "gt-i18n";
 import { m as mNow } from "../i18n/messages.ts";
 import { t3Platform } from "../platform/native.ts";
 import { discardAttachmentFiles, SavedDraftAttachment } from "./attachmentCache.ts";
-import { uploadAttachmentsForSend } from "./composerAttachments.ts";
+import { releasePendingUploads, uploadAttachmentsForSend } from "./composerAttachments.ts";
 import { environmentShell } from "./environments.ts";
 import { alert } from "../ui/uikit.ts";
 import { appAtomRegistry } from "./registry.ts";
@@ -62,6 +63,8 @@ const QueuedNewChat = Schema.Struct({
   commandId: CommandId,
   text: Schema.String,
   attachments: Schema.Array(SavedDraftAttachment),
+  /** Server ids survive an app restart between accepting the turn and receiving its reply. */
+  pendingAttachmentIds: Schema.optional(Schema.Array(ChatAttachmentId)),
   title: Schema.String,
   modelSelection: ModelSelection,
   runtimeMode: RuntimeMode,
@@ -277,6 +280,8 @@ function pruneDelivered() {
 
 function finish(chat: QueuedNewChat, attachments: DeliveredChat["attachments"] = chat.attachments) {
   attempts.delete(chat.messageId);
+  if (chat.pendingAttachmentIds)
+    releasePendingUploads(chat.environmentId, chat.pendingAttachmentIds);
   discardAttachmentFiles(chat.attachments);
   releaseSavedModelPick(chat, chat.modelSelection);
   const { environmentId, threadId, messageId, text, createdAt } = chat;
@@ -328,6 +333,16 @@ async function deliver(chat: QueuedNewChat) {
     }
     const workspace = await pullRequestWorkspace(chat);
     if (workspace === null) return;
+    let sending = chat;
+    if (uploaded.pendingAttachmentIds.length > 0) {
+      const pendingAttachmentIds = [
+        ...new Set([...(chat.pendingAttachmentIds ?? []), ...uploaded.pendingAttachmentIds]),
+      ];
+      sending = { ...chat, pendingAttachmentIds };
+      // A failed cache write still leaves the server sweep as a fallback.
+      await replaceChat(chat.messageId, () => sending).catch(() => undefined);
+      if (!readOutbox().includes(sending)) return;
+    }
     const isWorktree = workspace.workspaceMode === "worktree";
     const result = await runAtomCommand(
       appAtomRegistry,
@@ -380,8 +395,7 @@ async function deliver(chat: QueuedNewChat) {
       { reportFailure: false },
     );
     if (result._tag === "Success") {
-      uploaded.releasePending?.();
-      await finish(chat, uploaded.references);
+      await finish(sending, uploaded.references);
       return;
     }
     await retryOrFail(chat, result.cause, mNow(msg("The thread could not be started.")));
@@ -498,7 +512,9 @@ export async function enqueueNewChat(
 }
 
 /** Sends a refused chat again. */
-export function retryQueuedChat(messageId: MessageId): Promise<void> {
+export async function retryQueuedChat(messageId: MessageId): Promise<void> {
+  // The Failed row appears before its cache write settles. Drain skips a retry still in flight.
+  if (inFlight.has(messageId)) await writes.catch(() => undefined);
   attempts.delete(messageId);
   return replaceChat(messageId, ({ failure: _failure, ...chat }) => chat);
 }

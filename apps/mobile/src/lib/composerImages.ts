@@ -361,7 +361,7 @@ export async function removeDocumentPickerCacheFiles(uris: ReadonlyArray<string>
 
 export async function pickComposerFiles(input: {
   readonly existingCount: number;
-  readonly maxBytes?: number;
+  readonly readMaxUploadBytes?: () => number | undefined;
   readonly acceptSelection?: () => boolean;
   readonly resizeImages?: boolean;
 }): Promise<{
@@ -403,7 +403,7 @@ export async function pickComposerFiles(input: {
       return { files: [], error: null };
     }
 
-    const maxBytes = input.maxBytes ?? PROVIDER_SEND_TURN_MAX_FILE_BYTES;
+    const maxBytes = input.readMaxUploadBytes?.() ?? PROVIDER_SEND_TURN_MAX_FILE_BYTES;
     const attachments: DraftComposerAttachment[] = [];
     let error: string | null = null;
     let exceededAttachmentLimit = false;
@@ -511,7 +511,7 @@ export async function pickComposerImages(input: {
 export async function pickComposerMedia(input: {
   readonly source?: ComposerMediaSource;
   readonly existingCount: number;
-  readonly maxVideoBytes?: number;
+  readonly readMaxUploadBytes?: () => number | undefined;
   readonly acceptSelection?: () => boolean;
   readonly resizeImages?: boolean;
 }): Promise<{
@@ -530,16 +530,17 @@ export async function pickComposerMedia(input: {
   }
 
   const source = input.source ?? "library";
+  const maxVideoBytes = input.readMaxUploadBytes?.();
   // Android pickers report background state; guard against deferred restarts mid-pick.
   const endHandoff = beginForegroundHandoff();
   let result: ImagePickerResult | null;
   try {
     if (source !== "library") {
-      result = await source.captureMedia(input.maxVideoBytes ?? 0);
+      result = await source.captureMedia(maxVideoBytes ?? 0);
     } else {
       const imagePicker = await loadImagePicker();
       result = await imagePicker.launchImageLibraryAsync({
-        mediaTypes: input.maxVideoBytes === undefined ? ["images"] : ["images", "videos"],
+        mediaTypes: maxVideoBytes === undefined ? ["images"] : ["images", "videos"],
         allowsMultipleSelection: true,
         selectionLimit: remainingSlots,
         // Base64 makes iOS decode all full-size photos and stalls JS with large strings; read bytes only as needed.
@@ -566,7 +567,7 @@ export async function pickComposerMedia(input: {
     return await prepareComposerMedia(
       result.assets,
       remainingSlots,
-      input.maxVideoBytes,
+      input.readMaxUploadBytes?.(),
       input.resizeImages,
     );
   } finally {

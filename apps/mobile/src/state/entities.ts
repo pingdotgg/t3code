@@ -258,6 +258,11 @@ export function resolveThreadLink(
     : scopeThreadRef(link.environmentId, link.threadId);
 }
 
+export function readFileUploadLimit(environmentId: EnvironmentId | null) {
+  return appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId))?.environment
+    .capabilities.fileAttachments?.maxUploadBytes;
+}
+
 export function useEnvironmentServerConfig(
   environmentId: EnvironmentId | null,
 ): ServerConfig | null {

@@ -102,6 +102,7 @@ import {
   pickDraftAttachments,
   previewDraftAttachments,
   readDraftAttachments,
+  releasePendingUploads,
   removeDraftAttachment,
   restoreDraftAttachments,
   takeDraftAttachments,
@@ -1169,7 +1170,7 @@ export const Composer = memo(function Composer(props: {
         return;
       }
       references = uploaded.references;
-      releasePending = uploaded.releasePending;
+      releasePending = () => releasePendingUploads(environmentId, uploaded.pendingAttachmentIds);
     }
     if (queuedEdit !== null) {
       // The edit's draft keeps its text and attachments until the save lands, so an edit whose
