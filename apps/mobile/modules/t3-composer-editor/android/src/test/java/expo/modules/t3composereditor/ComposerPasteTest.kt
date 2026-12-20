@@ -9,7 +9,9 @@ import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.pm.ProviderInfo
+import android.graphics.Typeface
 import android.net.Uri
+import android.text.Spanned
 import android.view.DragEvent
 import android.view.View
 import android.view.KeyEvent
@@ -89,6 +91,28 @@ class ComposerPasteTest {
     assertEquals("", T3ComposerClipboard.read(context)["fragment"])
     clipboard.setPrimaryClip(ClipData.newPlainText("other app", copiedText))
     assertEquals("", T3ComposerClipboard.read(context)["fragment"])
+  }
+
+  @Test
+  fun keyboardSwipeDeletesTheWholeCitationAndOnlyTheRequestedText() {
+    val citation = "[Assistant quote](t3-citation://v1/turn?text=hello)"
+    val draft = "keep $citation words after"
+    editor.setText(draft)
+    val chip = T3ContextChip(T3ContextChip.Content("hello"), 16f, Typeface.DEFAULT, 0, 320f, 1f)
+    editor.text.setSpan(
+      ComposerChipSpan(chip),
+      draft.indexOf(citation),
+      draft.indexOf(" words"),
+      Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+    )
+    val caret = draft.indexOf(" after")
+    editor.setSelection(caret)
+    val connection = editor.onCreateInputConnection(EditorInfo())!!
+
+    assertTrue(connection.deleteSurroundingText("hello) words".length, 0))
+
+    assertEquals("keep  after", editor.text.toString())
+    assertEquals("keep ".length, editor.selectionStart)
   }
 
   @Test
