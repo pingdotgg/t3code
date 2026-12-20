@@ -1675,6 +1675,8 @@ describe("DocumentText", () => {
       const omitted = [
         "photo.png",
         "media/image1.png",
+        "media\\Picture 1.jpg",
+        "diagrams/flow chart.png",
         "./My Pictures/photo 1.png",
         "C:\\Users\\Ada\\My Pictures\\Picture 1.jpg",
       ];

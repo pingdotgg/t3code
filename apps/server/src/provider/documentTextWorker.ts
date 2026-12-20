@@ -95,9 +95,10 @@ const WORD_DRAWING_NAMESPACES = new Set([
 ]);
 // Only a lone file name or path: prose can mention a path, like "Wiring is in diagrams/flow.png".
 const IMAGE_FILE = /^\S+\.(?:png|jpe?g|gif|bmp|svg|webp|tiff?|emf|wmf)$/iu;
-// A rooted path is a source path even when its folders have spaces, as in C:\My Pictures\a.png.
+// A rooted path, or one whose first folder has no space as in media\Picture 1.jpg, is a source path.
+// Words before the first separator read as prose, as in "See diagrams/flow.png".
 const IMAGE_PATH =
-  /^(?:file:|[a-z]:[\\/]|[\\/]|\.{1,2}[\\/])|^\S+\.(?:png|jpe?g|gif|bmp|svg|webp|tiff?|emf|wmf)$/iu;
+  /^(?:file:|[a-z]:[\\/]|[\\/]|\.{1,2}[\\/])|^[^\s\\/]+(?:[\\/].*)?\.(?:png|jpe?g|gif|bmp|svg|webp|tiff?|emf|wmf)$/iu;
 const INLINE_HIDDEN_STYLE =
   /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*(?:hidden|collapse))\s*(?:!important\s*)?(?:;|$)/i;
 const DRAWING_PICTURE_NAMESPACES = new Set([
