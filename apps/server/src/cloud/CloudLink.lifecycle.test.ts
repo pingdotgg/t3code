@@ -3,7 +3,6 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -46,7 +45,7 @@ import {
 import * as CloudLink from "./CloudLink.ts";
 import * as ConnectReachability from "./ConnectReachability.ts";
 import { consumeCloudReplayGuards } from "./CloudLink.ts";
-import { makeManagedTunnelRecovery, managedTunnelStartupAction } from "./managedTunnelStartup.ts";
+import { managedTunnelStartupAction } from "./managedTunnelStartup.ts";
 import * as ManagedEndpointRuntime from "./ManagedEndpointRuntime.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -868,7 +867,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
     }).pipe(provideReleaseHarness({ store, applyConfigCalls, requests }));
   });
 
-  it.effect("keeps the shared cooldown when a recovery POST is superseded by a relink", () => {
+  it.effect("reports a recovery relay request only once it contacts the relay", () => {
     const first = {
       providerKind: "cloudflare_tunnel",
       connectorToken: "first-token",
@@ -878,11 +877,6 @@ describe("releaseManagedTunnelOnShutdown", () => {
       providerKind: "cloudflare_tunnel",
       connectorToken: "relinked-token",
       tunnelId: "relinked-tunnel",
-    } as const;
-    const recovered = {
-      providerKind: "cloudflare_tunnel",
-      connectorToken: "recovered-token",
-      tunnelId: "recovered-tunnel",
     } as const;
     const { store, values } = makeMemorySecretStore([
       [CLOUD_ENDPOINT_RUNTIME_CONFIG, JSON.stringify(first)],
@@ -895,21 +889,21 @@ describe("releaseManagedTunnelOnShutdown", () => {
 
     return Effect.gen(function* () {
       const link = yield* CloudLink.CloudLink;
-      const recover = yield* makeManagedTunnelRecovery({
-        recover: (config, { onRelayRequest }) =>
-          link.recoverManagedTunnel("http://127.0.0.1:3773", config, { onRelayRequest }),
-        isRetryable: () => false,
+      let relayRequests = 0;
+      const onRelayRequest = Effect.sync(() => {
+        relayRequests += 1;
       });
+      const recover = (config: typeof first | typeof relinked) =>
+        link.recoverManagedTunnel("http://127.0.0.1:3773", config, { onRelayRequest });
+
+      expect(yield* recover(relinked)).toBe(false);
+      expect(relayRequests).toBe(0);
+      expect(requests).toHaveLength(0);
+
       expect(yield* recover(first)).toBe(false);
+      expect(relayRequests).toBe(1);
       expect(requests).toHaveLength(1);
       expect(applyConfigCalls).toEqual([]);
-
-      const next = yield* Effect.forkChild(recover(relinked));
-      yield* TestClock.adjust("3 minutes");
-      expect(requests).toHaveLength(1);
-      yield* TestClock.adjust("1 minute");
-      expect(yield* Fiber.join(next)).toBe(true);
-      expect(requests).toHaveLength(2);
     }).pipe(
       provideReleaseHarness({
         store,
@@ -917,12 +911,10 @@ describe("releaseManagedTunnelOnShutdown", () => {
         requests,
         onRequest: () =>
           Effect.sync(() => {
-            if (requests.length === 1) {
-              values.set(
-                CLOUD_ENDPOINT_RUNTIME_CONFIG,
-                new TextEncoder().encode(JSON.stringify(relinked)),
-              );
-            }
+            values.set(
+              CLOUD_ENDPOINT_RUNTIME_CONFIG,
+              new TextEncoder().encode(JSON.stringify(relinked)),
+            );
           }),
         respond: () =>
           Response.json({
@@ -931,7 +923,11 @@ describe("releaseManagedTunnelOnShutdown", () => {
               wsBaseUrl: "wss://environment.example.test/ws",
               providerKind: "cloudflare_tunnel",
             },
-            endpointRuntime: recovered,
+            endpointRuntime: {
+              providerKind: "cloudflare_tunnel",
+              connectorToken: "recovered-token",
+              tunnelId: "recovered-tunnel",
+            },
           }),
       }),
     );

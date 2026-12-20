@@ -36,38 +36,42 @@ describe("retryManagedTunnelRegistration", () => {
 });
 
 describe("makeManagedTunnelRecovery", () => {
-  it.effect.each(["without", "with"])(
-    "recovers the current tunnel after the cooldown %s an obsolete request",
-    (duplicate) =>
-      Effect.gen(function* () {
-        const tunnel = (id: string) => ({
-          providerKind: "cloudflare_tunnel" as const,
-          connectorToken: id,
-          tunnelId: id,
-        });
-        let active = tunnel("first");
-        const recover = yield* makeManagedTunnelRecovery({
-          recover: (expected) =>
-            Effect.sync(() => {
-              // CloudLink ignores a queued request for a replaced tunnel before contacting the relay.
-              if (expected.tunnelId !== active.tunnelId) return false;
-              active = tunnel(active.tunnelId === "first" ? "second" : "third");
-              return true;
-            }),
-          isRetryable: () => false,
-        });
-        const first = active;
-        expect(yield* recover(first)).toBe(true);
-        expect(active.tunnelId).toBe("second");
-        const requests = yield* Queue.sliding<typeof first>(1);
-        if (duplicate === "with") yield* Queue.offer(requests, first);
-        yield* Stream.fromQueue(requests).pipe(Stream.runForEach(recover), Effect.forkChild);
-        yield* TestClock.adjust("3 minutes");
-        yield* Queue.offer(requests, active);
-        expect(active.tunnelId).toBe("second");
-        yield* TestClock.adjust("1 minute");
-        expect(active.tunnelId).toBe("third");
-      }),
+  it.effect.each([
+    { name: "a request dropped before the relay leaves the cooldown", contactsRelay: false },
+    { name: "a request superseded at the relay extends the cooldown", contactsRelay: true },
+  ])("$name", ({ contactsRelay }) =>
+    Effect.gen(function* () {
+      const tunnel = (id: string) => ({
+        providerKind: "cloudflare_tunnel" as const,
+        connectorToken: id,
+        tunnelId: id,
+      });
+      let active = tunnel("first");
+      const recover = yield* makeManagedTunnelRecovery({
+        recover: (expected, { onRelayRequest }) =>
+          Effect.gen(function* () {
+            if (expected.tunnelId !== active.tunnelId) {
+              if (contactsRelay) yield* onRelayRequest;
+              return false;
+            }
+            yield* onRelayRequest;
+            active = tunnel(active.tunnelId === "first" ? "second" : "third");
+            return true;
+          }),
+        isRetryable: () => false,
+      });
+      const first = active;
+      expect(yield* recover(first)).toBe(true);
+      const requests = yield* Queue.sliding<typeof first>(1);
+      yield* Queue.offer(requests, first);
+      yield* Stream.fromQueue(requests).pipe(Stream.runForEach(recover), Effect.forkChild);
+      yield* TestClock.adjust("3 minutes");
+      yield* Queue.offer(requests, active);
+      yield* TestClock.adjust("1 minute");
+      expect(active.tunnelId).toBe(contactsRelay ? "second" : "third");
+      yield* TestClock.adjust("8 minutes");
+      expect(active.tunnelId).toBe("third");
+    }),
   );
 });
 
