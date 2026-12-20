@@ -406,14 +406,15 @@ describe("IdleCompactionService", () => {
         });
         const dependencies = Layer.mergeAll(
           Layer.mock(Orchestrator.OrchestratorV2)({
-            streamDomainEvents: Stream.make({
-              id: EventId.make("idle-completed"),
-              type: "run.updated",
-              threadId,
-              runId,
-              occurredAt: at(),
-              payload: data.runs[0]!,
-            }),
+            streamReactorEvents: () =>
+              Stream.make({
+                id: EventId.make("idle-completed"),
+                type: "run.updated",
+                threadId,
+                runId,
+                occurredAt: at(),
+                payload: data.runs[0]!,
+              }),
             dispatch: () =>
               Effect.sync(() => {
                 dispatches++;
@@ -519,9 +520,10 @@ describe("IdleCompactionService", () => {
       const dependencies = Layer.mergeAll(
         Layer.mock(Orchestrator.OrchestratorV2)({
           // A delegated completion on the earlier run lands after the later run completed.
-          streamDomainEvents: Stream.make(completed(laterRun), completed(earlierRun)).pipe(
-            Stream.ensuring(Deferred.succeed(streamDone, undefined)),
-          ),
+          streamReactorEvents: () =>
+            Stream.make(completed(laterRun), completed(earlierRun)).pipe(
+              Stream.ensuring(Deferred.succeed(streamDone, undefined)),
+            ),
           dispatch: (command) =>
             Effect.sync(() => {
               dispatched.push(command.commandId);
@@ -620,14 +622,15 @@ describe("IdleCompactionService", () => {
       });
       const dependencies = Layer.mergeAll(
         Layer.mock(Orchestrator.OrchestratorV2)({
-          streamDomainEvents: Stream.make({
-            id: EventId.make("scheduled-completed"),
-            type: "run.updated",
-            threadId,
-            runId,
-            occurredAt: at(),
-            payload: data.runs[0]!,
-          }),
+          streamReactorEvents: () =>
+            Stream.make({
+              id: EventId.make("scheduled-completed"),
+              type: "run.updated",
+              threadId,
+              runId,
+              occurredAt: at(),
+              payload: data.runs[0]!,
+            }),
           dispatch: () =>
             Effect.sync(() => {
               dispatches++;

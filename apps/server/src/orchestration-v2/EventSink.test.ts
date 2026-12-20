@@ -3,6 +3,7 @@ import {
   CommandId,
   ContextTransferId,
   EventId,
+  MessageId,
   NodeId,
   ProjectId,
   ProviderDriverKind,
@@ -18,6 +19,7 @@ import {
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ExecutionNode,
   type OrchestrationV2ProviderThread,
+  type OrchestrationV2Run,
   type OrchestrationV2RuntimeRequest,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
@@ -25,6 +27,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
 
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as EventSink from "./EventSink.ts";
@@ -484,4 +487,190 @@ it.effect("drops a turn-end cancellation of a question answered after the termin
     assert.equal(projection.nodes.find((entry) => entry.id === nodeId)?.status, "completed");
     assert.equal(projection.turnItems.find((entry) => entry.id === item.id)?.status, "completed");
   }).pipe(Effect.provide(layer)),
+);
+
+it.effect("streams reactors every event they read in commit order across replay and live", () =>
+  Effect.gen(function* () {
+    const sink = yield* EventSink.EventSinkV2;
+    const now = yield* DateTime.now;
+    const threadId = ThreadId.make("reactor-stream");
+    const providerInstanceId = ProviderInstanceId.make("codex");
+    const modelSelection = { instanceId: providerInstanceId, model: "gpt-5" };
+    const thread: OrchestrationV2AppThread = {
+      id: threadId,
+      projectId: ProjectId.make("project"),
+      title: "Reactor stream",
+      createdBy: "user",
+      creationSource: "web",
+      providerInstanceId,
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      activeProviderThreadId: null,
+      lineage: { rootThreadId: threadId, parentThreadId: null, relationshipToParent: null },
+      forkedFrom: null,
+      createdAt: now,
+      updatedAt: now,
+      archivedAt: null,
+      deletedAt: null,
+      settledOverride: null,
+      settledAt: null,
+      snoozedUntil: null,
+      snoozedAt: null,
+      lastVisitedAt: null,
+    };
+    const runPayload: OrchestrationV2Run = {
+      id: RunId.make("run:reactor-stream"),
+      threadId,
+      ordinal: 1,
+      providerInstanceId,
+      modelSelection,
+      providerThreadId: null,
+      userMessageId: MessageId.make("message:reactor-stream"),
+      rootNodeId: null,
+      activeAttemptId: null,
+      status: "running",
+      queuePosition: null,
+      requestedAt: now,
+      startedAt: now,
+      completedAt: null,
+      checkpointId: null,
+      contextHandoffId: null,
+    };
+    const base = (id: string) => ({
+      id: EventId.make(`event:reactor-stream:${id}`),
+      threadId,
+      occurredAt: now,
+    });
+    const run = (id: string, status: OrchestrationV2Run["status"]): OrchestrationV2DomainEvent => ({
+      ...base(id),
+      type: "run.updated",
+      payload: { ...runPayload, status, completedAt: status === "completed" ? now : null },
+    });
+    const message = (id: string): OrchestrationV2DomainEvent => ({
+      ...base(id),
+      type: "message.updated",
+      payload: {
+        id: MessageId.make("reactor-stream-message"),
+        threadId,
+        runId: null,
+        nodeId: null,
+        createdBy: "agent",
+        creationSource: "provider",
+        role: "assistant",
+        text: id,
+        streaming: true,
+        attachments: [],
+        createdAt: now,
+        updatedAt: now,
+      },
+    });
+    const nodeId = NodeId.make("node:reactor-stream");
+    const node = (id: string): OrchestrationV2DomainEvent => ({
+      ...base(id),
+      type: "node.updated",
+      payload: {
+        id: nodeId,
+        threadId,
+        runId: null,
+        parentNodeId: null,
+        rootNodeId: nodeId,
+        kind: "assistant_message",
+        status: "running",
+        countsForRun: false,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        runtimeRequestId: null,
+        checkpointScopeId: null,
+        startedAt: now,
+        completedAt: null,
+      },
+    });
+    const tool = (id: string): OrchestrationV2DomainEvent => ({
+      ...base(id),
+      type: "turn-item.updated",
+      payload: {
+        id: TurnItemId.make("tool:reactor-stream"),
+        type: "dynamic_tool",
+        threadId,
+        runId: null,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1,
+        status: "completed",
+        title: id,
+        toolName: "test_tool",
+        input: {},
+        output: { ok: true },
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+      },
+    });
+    const [created] = yield* sink.write({
+      events: [{ ...base("created"), type: "thread.created", payload: thread }],
+    });
+    const afterSequence = created!.sequence;
+    // A replay page holding only streaming progress must not end the catch-up.
+    const history = [
+      ...(yield* sink.write({
+        events: Array.from({ length: 300 }, (_, index) =>
+          index % 2 === 0 ? message(`history:${index}`) : node(`history:${index}`),
+        ),
+      })),
+      ...(yield* sink.write({ events: [tool("history:tool"), run("history:run", "running")] })),
+    ];
+    // The trailing singletons check a skipped one-event batch is not delivered.
+    const liveBatches: ReadonlyArray<ReadonlyArray<OrchestrationV2DomainEvent>> = [
+      [message("live:message"), tool("live:tool"), node("live:node"), run("live:run", "completed")],
+      [message("live:singleton")],
+      [
+        {
+          ...base("renamed"),
+          type: "thread.metadata-updated",
+          payload: { ...thread, title: "Renamed" },
+        },
+      ],
+    ];
+    const readTypes = {
+      withTurnItems: new Set(["run.updated", "turn-item.updated", "thread.metadata-updated"]),
+      lifecycle: new Set(["run.updated", "thread.metadata-updated"]),
+    };
+    const reads = (reactor: EventSink.ReactorEventStream, events: typeof history) =>
+      events
+        .filter((stored) => readTypes[reactor].has(stored.event.type))
+        .map((stored) => stored.sequence);
+    // Drain each replay before writing so every live event arrives through the subscription.
+    const readers = {
+      withTurnItems: yield* Stream.toPull(sink.stream({ afterSequence, reactor: "withTurnItems" })),
+      lifecycle: yield* Stream.toPull(sink.stream({ afterSequence, reactor: "lifecycle" })),
+    };
+    const take = Effect.fnUntraced(function* (
+      reactor: EventSink.ReactorEventStream,
+      count: number,
+    ) {
+      const sequences: Array<number> = [];
+      while (sequences.length < count) {
+        sequences.push(...(yield* readers[reactor]).map((stored) => stored.sequence));
+      }
+      return sequences;
+    });
+    for (const reactor of ["withTurnItems", "lifecycle"] as const) {
+      const expected = reads(reactor, history);
+      assert.deepEqual(yield* take(reactor, expected.length), expected);
+    }
+    const live = [];
+    for (const events of liveBatches) live.push(...(yield* sink.write({ events })));
+    // Live events skip the stream's own filter, so full fan-out would deliver streaming progress here.
+    for (const reactor of ["withTurnItems", "lifecycle"] as const) {
+      const expected = reads(reactor, live);
+      assert.deepEqual(yield* take(reactor, expected.length), expected);
+    }
+  }).pipe(Effect.scoped, Effect.provide(layer)),
 );

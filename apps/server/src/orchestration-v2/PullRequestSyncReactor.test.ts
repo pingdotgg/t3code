@@ -287,7 +287,7 @@ const makeHarness = Effect.fn("makePullRequestSyncHarness")(function* (options: 
           Effect.andThen(Effect.die(new Error("pull request sync must not read the shell"))),
         ),
       dispatch,
-      streamDomainEvents: Stream.fromQueue(domainEvents),
+      streamReactorEvents: () => Stream.fromQueue(domainEvents),
     }),
     Layer.succeed(ServerActivation.ServerActivation, Deferred.await(activation)),
     Layer.succeed(SecureRandom.SecureRandom, testCrypto),
