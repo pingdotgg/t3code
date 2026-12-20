@@ -179,6 +179,7 @@ describe("panel shortcuts floating dock and header controls", () => {
     });
 
     await screen.getByRole("button", { name: "More panel tools" }).click();
+    await expect.element(page.getByRole("menu")).toBeVisible();
     const menu = page.getByRole("menu").element();
     await act(() => {
       menu.dispatchEvent(
@@ -314,6 +315,7 @@ describe("panel shortcuts floating dock and header controls", () => {
       .toHaveAttribute("aria-pressed", "false");
 
     await screen.getByRole("button", { name: "More panel tools" }).click();
+    await expect.element(page.getByRole("menu")).toBeVisible();
     const unpinIcon = page
       .getByRole("button", { name: "Unpin Browser" })
       .element()
