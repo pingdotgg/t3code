@@ -344,6 +344,7 @@ import * as RelayClient from "@t3tools/shared/relayClient";
 import {
   parseSocketAckWindow,
   SOCKET_ACK_WINDOW_QUERY_PARAM,
+  SOCKET_COLUMNS_QUERY_PARAM,
   SOCKET_FRAME_PARTS_QUERY_PARAM,
   splitLargeSocketFrames,
 } from "@t3tools/shared/socketFrameParts";
@@ -2988,8 +2989,11 @@ export const layerAuthAccessWsRpc = (currentSessionId: AuthSessionId) =>
     }),
   );
 
+const SocketColumns = Context.Reference<boolean>("ws/SocketColumns", { defaultValue: () => false });
+
 export const layerOrchestrationReadWsRpc = OrchestrationReadWsRpcGroup.toLayer(
   Effect.gen(function* () {
+    const socketColumns = yield* SocketColumns;
     const sql = yield* SqlClient.SqlClient;
     const threadManagement = yield* ThreadManagementService.ThreadManagementService;
     const applicationEvents = yield* OrchestrationEventStore.OrchestrationEventStore;
@@ -3023,7 +3027,7 @@ export const layerOrchestrationReadWsRpc = OrchestrationReadWsRpcGroup.toLayer(
             ...family,
             ...(input.compactShell === true ? { compactShell: true as const } : {}),
             ...(input.compactIds === true ? { idTable: true as const } : {}),
-            ...(input.acceptColumns === true ? { columns: true as const } : {}),
+            ...(socketColumns || input.acceptColumns === true ? { columns: true as const } : {}),
           })),
         ),
       [ORCHESTRATION_V2_WS_METHODS.getThreadProjection]: (input) => {
@@ -3137,12 +3141,19 @@ export const layerOrchestrationReadWsRpc = OrchestrationReadWsRpcGroup.toLayer(
         );
       },
       [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: (input) =>
-        Stream.unwrap(subscribeOrchestrationV2Shell(input)),
+        Stream.unwrap(
+          subscribeOrchestrationV2Shell(socketColumns ? { ...input, acceptColumns: true } : input),
+        ),
       [ORCHESTRATION_V2_WS_METHODS.subscribeThread]: (input) =>
         Stream.unwrap(
           Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
             Effect.andThen(threadViewers.view(input.threadId)),
-            Effect.andThen(subscribeOrchestrationV2Thread(input, providers.preloadAdapter)),
+            Effect.andThen(
+              subscribeOrchestrationV2Thread(
+                socketColumns ? { ...input, acceptColumns: true } : input,
+                providers.preloadAdapter,
+              ),
+            ),
           ),
         ),
       [ORCHESTRATION_V2_WS_METHODS.subscribeCommandOutput]: (input) =>
@@ -3359,6 +3370,7 @@ const layerWsRpc = (
     layerTerminalWsRpc,
     Layer.effectContext(
       Effect.gen(function* () {
+        const socketColumns = yield* SocketColumns;
         const currentSessionId = currentSession.sessionId;
         const sql = yield* SqlClient.SqlClient;
         const threadManagement = yield* ThreadManagementService.ThreadManagementService;
@@ -3612,7 +3624,7 @@ const layerWsRpc = (
               threads: threads.archivedThreads,
               ...(input.compactShell === true ? { compactShell: true as const } : {}),
               ...(input.compactIds === true ? { idTable: true as const } : {}),
-              ...(input.acceptColumns === true ? { columns: true as const } : {}),
+              ...(socketColumns || input.acceptColumns === true ? { columns: true as const } : {}),
             } as const;
           },
           Effect.mapError(
@@ -3748,7 +3760,9 @@ const layerWsRpc = (
                 ...page,
                 ...(input.compactShell === true ? { compactShell: true as const } : {}),
                 ...(input.compactIds === true ? { idTable: true as const } : {}),
-                ...(input.acceptColumns === true ? { columns: true as const } : {}),
+                ...(socketColumns || input.acceptColumns === true
+                  ? { columns: true as const }
+                  : {}),
               })),
               Effect.mapError(
                 (cause) =>
@@ -5145,6 +5159,10 @@ export const makeWsRoute = <E, R>(
       const rpcWebSocketHttpEffect = yield* Effect.gen(function* () {
         const { protocol, httpEffect } = yield* RpcServer.makeProtocolWithHttpEffectWebsocket;
         yield* startRpcServer(connection).pipe(
+          Effect.provideService(
+            SocketColumns,
+            url.value.searchParams.get(SOCKET_COLUMNS_QUERY_PARAM) === "1",
+          ),
           Effect.provideService(RpcServer.Protocol, withOutputWindow(protocol, { ackWindow })),
           Effect.forkScoped,
         );

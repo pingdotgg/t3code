@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Socket from "effect/socket/Socket";
 
 // Old clients omit these; old servers ignore them.
+export const SOCKET_COLUMNS_QUERY_PARAM = "columns";
 export const SOCKET_FRAME_PARTS_QUERY_PARAM = "frameParts";
 export const SOCKET_ACK_WINDOW_QUERY_PARAM = "ackWindow";
 export const DEFAULT_SOCKET_ACK_WINDOW = 4;

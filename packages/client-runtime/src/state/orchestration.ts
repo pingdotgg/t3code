@@ -15,7 +15,6 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import type { HttpClient } from "effect/http";
 import { Atom } from "effect/reactivity";
 
-import { acceptColumnsInput } from "./columnWire.ts";
 import {
   applyCommandOutputFrame,
   EMPTY_COMMAND_OUTPUT,
@@ -246,7 +245,6 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
         request(ORCHESTRATION_V2_WS_METHODS.getArchivedShellSnapshot, {
           compactShell: true,
           compactIds: true,
-          ...acceptColumnsInput(),
           ...input,
         }),
       // The shell reports archiving a thread, and deleting or changing an archived one, as a removal,
@@ -264,7 +262,6 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
         request(ORCHESTRATION_V2_WS_METHODS.getThreadFamily, {
           compactShell: true,
           compactIds: true,
-          ...acceptColumnsInput(),
           ...input,
         }),
       staleTimeMs: 0,

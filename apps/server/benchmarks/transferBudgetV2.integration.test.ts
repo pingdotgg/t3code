@@ -106,7 +106,6 @@ import {
 // its opt-ins. T3CODE_WIRE_BENCHMARK_COMPACT_SYNC=1 sends them, to measure what they save.
 const COMPACT_SYNC = process.env.T3CODE_WIRE_BENCHMARK_COMPACT_SYNC === "1";
 const COMPACT_SYNC_HTTP = { columns: "1" } as const;
-const COMPACT_SYNC_WS = { acceptColumns: true } as const;
 
 // The opt-ins current web and mobile clients send, as client-runtime's boundedThreadSnapshotHttp.ts,
 // threadHistoryHttp.ts, shellSnapshotHttp.ts, threads.ts and shell.ts send them. Each is `Required`,
@@ -167,12 +166,8 @@ const CLIENT_THREAD_SUBSCRIPTION = {
   acceptCompactItemBodies: true,
   acceptPrunedOffWindowMessages: true,
   acceptHistoryGap: true,
-  ...(COMPACT_SYNC ? COMPACT_SYNC_WS : {}),
 } satisfies Required<
-  Omit<
-    OrchestrationV2SubscribeThreadInput,
-    "threadId" | "afterSequence" | keyof typeof COMPACT_SYNC_WS
-  >
+  Omit<OrchestrationV2SubscribeThreadInput, "threadId" | "afterSequence" | "acceptColumns">
 >;
 type ShellResumeField = "afterSequence" | "httpSnapshotFallback" | "knownProjectIdentities";
 const CLIENT_SHELL_SUBSCRIPTION = {
@@ -182,10 +177,7 @@ const CLIENT_SHELL_SUBSCRIPTION = {
   compactShell: true,
   compactIds: true,
   acceptShellDeltas: true,
-  ...(COMPACT_SYNC ? COMPACT_SYNC_WS : {}),
-} satisfies Required<
-  Omit<OrchestrationV2SubscribeShellInput, ShellResumeField | keyof typeof COMPACT_SYNC_WS>
->;
+} satisfies Required<Omit<OrchestrationV2SubscribeShellInput, ShellResumeField | "acceptColumns">>;
 const query = (optIns: Readonly<Record<string, string>>) =>
   new URLSearchParams({ ...optIns, ...(COMPACT_SYNC ? COMPACT_SYNC_HTTP : {}) }).toString();
 const CLIENT_BOUNDED_QUERY = query(CLIENT_BOUNDED_OPT_INS);
@@ -311,9 +303,13 @@ const group = RpcGroup.make(
 );
 const layerHandlers = group.toLayer({
   [ORCHESTRATION_V2_WS_METHODS.subscribeThread]: (input) =>
-    Stream.unwrap(subscribeOrchestrationV2Thread(input)),
+    Stream.unwrap(
+      subscribeOrchestrationV2Thread(COMPACT_SYNC ? { ...input, acceptColumns: true } : input),
+    ),
   [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: (input) =>
-    Stream.unwrap(subscribeOrchestrationV2Shell(input)),
+    Stream.unwrap(
+      subscribeOrchestrationV2Shell(COMPACT_SYNC ? { ...input, acceptColumns: true } : input),
+    ),
 });
 const layerRoutes = Layer.mergeAll(
   HttpApiBuilder.layer(TransferApi).pipe(
@@ -447,7 +443,7 @@ it.live("reports V2 thread HTTP and WebSocket transfer budgets", () =>
           assert.equal(decodedShell.threads.length, 1);
           const sequence = decodedThread.snapshotSequence;
           assert.equal(decodedShell.snapshotSequence, sequence);
-          const url = `${base.replace("http:", "ws:")}/ws`;
+          const url = `${base.replace("http:", "ws:")}/ws${COMPACT_SYNC ? "?columns=1" : ""}`;
           const thread = yield* openMeasuredWsClient({ url, cookie: "" });
           const shell = yield* openMeasuredWsClient({ url, cookie: "" });
           const second = yield* openMeasuredWsClient({ url, cookie: "" });

@@ -174,7 +174,7 @@ describe("boundedThreadSnapshotLoader", () => {
     );
   });
 
-  it.effect("asks for columns only while Compact sync is on", () => {
+  it.effect("keeps the prepared connection’s columns setting across preference changes", () => {
     const urls: string[] = [];
     const fetchFn = ((input: RequestInfo | URL) => {
       urls.push(String(input));
@@ -183,8 +183,10 @@ describe("boundedThreadSnapshotLoader", () => {
 
     return Effect.gen(function* () {
       const loader = yield* ThreadSnapshotLoader.ThreadSnapshotLoader;
+      const result = yield* loader.load({ ...PREPARED, compactSync: true }, THREAD_ID);
       setCompactWireEnabled(true);
-      const result = yield* loader.load(PREPARED, THREAD_ID);
+      yield* loader.load(PREPARED, THREAD_ID);
+      expect(new URL(urls[1]!).searchParams.has("columns")).toBe(false);
       expect(new URL(urls[0]!).searchParams.get("columns")).toBe("1");
       expect(result._tag).toBe("present");
     }).pipe(
