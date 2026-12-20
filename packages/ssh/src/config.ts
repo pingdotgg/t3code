@@ -113,6 +113,10 @@ interface IncludePath {
   readonly type: FileSystem.File.Type;
 }
 
+function isMissingOrUnreadable(error: PlatformError.PlatformError): boolean {
+  return error.reason._tag === "NotFound" || error.reason._tag === "PermissionDenied";
+}
+
 const expandGlob = Effect.fnUntraced(function* (
   pattern: string,
 ): Effect.fn.Return<
@@ -128,20 +132,19 @@ const expandGlob = Effect.fnUntraced(function* (
 
   const directoryPattern = path.dirname(pattern);
   const basePattern = path.basename(pattern);
-  const directoryIsGlob = hasGlobWildcard(directoryPattern);
   const directories = yield* expandGlob(directoryPattern);
 
   const matches = globMatcher(basePattern);
   const matchedPaths: IncludePath[] = [];
   for (const { path: directory, type } of directories) {
     const kind = yield* resolveEntryType(fs, directory, type).pipe(
-      Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined),
+      Effect.catchIf(isMissingOrUnreadable, () => Effect.undefined),
     );
     if (kind !== "Directory") continue;
-    // Like OpenSSH's glob, a wildcard-matched directory we cannot read matches nothing.
-    const entries = directoryIsGlob
-      ? yield* fs.readDirectoryEntries(directory).pipe(Effect.orElseSucceed(() => []))
-      : yield* fs.readDirectoryEntries(directory);
+    // Like OpenSSH's glob, a directory we cannot read matches nothing.
+    const entries = yield* fs
+      .readDirectoryEntries(directory)
+      .pipe(Effect.catchIf(isMissingOrUnreadable, () => Effect.succeed([])));
     for (const { name, type } of entries) {
       if (name.startsWith(".") && !basePattern.startsWith(".")) continue;
       if (!matches(name)) continue;
