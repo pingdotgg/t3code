@@ -53,6 +53,7 @@ it("opens full command details for short labels and keeps pending tasks current"
         backgroundWorkNowItems({
           environmentId: EnvironmentId.make("test"),
           threadId: ThreadId.make("thread"),
+          locale: undefined,
           tasks: [
             {
               taskId: "native-task",
@@ -115,6 +116,7 @@ it("gives a subagent the same status as the background work line", async () => {
         backgroundWorkNowItems({
           environmentId: EnvironmentId.make("test"),
           threadId: ThreadId.make("thread"),
+          locale: undefined,
           tasks: [
             {
               taskId: "subagent-task",
@@ -150,6 +152,7 @@ it("offers to open a subagent running in a linked environment", async () => {
         backgroundWorkNowItems({
           environmentId: EnvironmentId.make("mac"),
           threadId: ThreadId.make("parent"),
+          locale: undefined,
           tasks: [
             {
               taskId: "remote-task",

@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import {
   deriveWorkflowGroups,
   projectedSubagentsToRuntime,
@@ -225,6 +226,7 @@ function useSubagentElapsed(
       : null,
   );
   const messages = useMessages();
+  const locale = useFormattingLocale();
   const elapsedMs = deriveSubagentElapsedMs(
     {
       status: subagent.status,
@@ -234,5 +236,7 @@ function useSubagentElapsed(
     nowMs,
   );
   if (elapsedMs === null || (!running && elapsedMs === 0)) return null;
-  return running ? formatLiveDuration(elapsedMs, messages) : formatDuration(elapsedMs, messages);
+  return running
+    ? formatLiveDuration(elapsedMs, messages, locale)
+    : formatDuration(elapsedMs, messages);
 }

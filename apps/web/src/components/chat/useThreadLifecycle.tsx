@@ -1,4 +1,5 @@
 import { msg, useGT, useMessages } from "gt-react";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
@@ -195,6 +196,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
   } = input;
   const gt = useGT();
   const messages = useMessages();
+  const locale = useFormattingLocale();
   const navigate = useNavigate();
   const router = useRouter();
   const { settleThread, pinThread, confirmAndUnpinThread, markThreadUnread } = useThreadActions();
@@ -620,6 +622,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
             driver: threadDriver,
             isWorking,
             onSendCommand: sendStandaloneCommandStable,
+            locale,
           },
           messages,
         )
@@ -634,6 +637,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
   const runStopNow =
     activeThread && runStop !== null
       ? runStopNowItem({
+          locale,
           threadId: activeThread.id,
           stop: runStop,
           canForceStop: forceStop.canForceStop,
@@ -648,6 +652,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
           threadId: activeThread.id,
           tasks: activeBackgroundTasks,
           turnItems,
+          locale,
           // Interrupt stops the active run first, not this work; the composer owns that Stop.
           stopDisabled: runIsLive || !canOperateThread || isStoppingBackgroundWork,
           stopping: isStoppingBackgroundWork,

@@ -18,6 +18,7 @@ describe("custom snooze", () => {
   it.each([
     ["minutes", "45", 45 * 60_000],
     ["hours", "1.5", 90 * 60_000],
+    ["hours", "1,5", 90 * 60_000],
     ["days", "2", 48 * 3_600_000],
   ] as const)("resolves %s from the confirmation time", (unit, amount, elapsed) => {
     const confirmedAt = new Date(now.getTime() + 5 * 60_000);

@@ -1019,15 +1019,18 @@ describe("isBackgroundWorkStopPending", () => {
 
 describe("presentProviderGoal", () => {
   it("rolls token counts that round to 1000k over to 1m", () => {
-    const usage = (tokensUsed: number) =>
+    const usage = (tokensUsed: number, locale = "en") =>
       presentProviderGoal(
         { objective: "Ship the feature", status: "active", tokensUsed, tokenBudget: 2_000_000 },
         true,
+        undefined,
+        locale,
       ).usage;
     expect(usage(999_499)).toBe("999k / 2m tokens");
     expect(usage(999_500)).toBe("1m / 2m tokens");
     expect(usage(999_999)).toBe("1m / 2m tokens");
     expect(usage(1_000_000)).toBe("1m / 2m tokens");
+    expect(usage(1_500_000, "de")).toBe("1,5m / 2m tokens");
     expect(
       presentProviderGoal(
         {
@@ -1037,6 +1040,8 @@ describe("presentProviderGoal", () => {
           tokenBudget: 999_500,
         },
         false,
+        undefined,
+        "en",
       ).usage,
     ).toBe("1m / 1m tokens");
   });
@@ -1061,6 +1066,7 @@ describe("duration units follow the app language", () => {
         { objective: "Ship the feature", status: "paused", timeUsedSeconds: 125 },
         false,
         japaneseUnits,
+        "ja",
       ).usage,
     ).toBe("2分5秒");
   });

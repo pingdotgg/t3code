@@ -1,10 +1,22 @@
 import { mFallback, msg } from "gt-i18n";
 import type { MFunctionType } from "gt-i18n/types";
 
-export function formatLiveDuration(elapsedMs: number, resolve: MFunctionType = mFallback): string {
+const tenthFormats = new Map<string | undefined, Intl.NumberFormat>();
+
+/** `locale` is the app's formatting locale; `undefined` follows the host's, like `Intl`. */
+export function formatLiveDuration(
+  elapsedMs: number,
+  resolve: MFunctionType = mFallback,
+  locale: string | undefined,
+): string {
   if (elapsedMs >= 10_000) return formatDuration(elapsedMs, resolve);
   const tenths = Number.isFinite(elapsedMs) ? Math.max(0, Math.floor(elapsedMs / 100)) : 0;
-  return resolve(msg("{seconds}s", { seconds: (tenths / 10).toFixed(1) }));
+  let format = tenthFormats.get(locale);
+  if (!format) {
+    format = new Intl.NumberFormat(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+    tenthFormats.set(locale, format);
+  }
+  return resolve(msg("{seconds}s", { seconds: format.format(tenths / 10) }));
 }
 
 /** @public */

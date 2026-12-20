@@ -21,6 +21,7 @@ import { Spinner } from "~/components/ui/spinner";
 import { MiddleTruncate } from "../ui/middle-truncate";
 import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { cn } from "~/lib/utils";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { tickLiveDuration } from "~/lib/tickTextContent";
 import { WorkLogRow } from "./WorkLog";
 
@@ -43,13 +44,14 @@ function Elapsed({
   live: boolean;
 }) {
   const m = useMessages();
+  const locale = useFormattingLocale();
   const start = Date.parse(startedAt ?? "");
   if (!Number.isFinite(start)) return null;
   if (endedAt) {
     const elapsed = Date.parse(endedAt) - start;
     return Number.isFinite(elapsed) ? formatDuration(Math.max(0, elapsed), m) : null;
   }
-  return live ? <span ref={tickLiveDuration(start, m)} /> : null;
+  return live ? <span ref={tickLiveDuration(start, m, locale)} /> : null;
 }
 
 function StageIcon({ status }: { status: WorktreeSetupStage["status"] }) {
