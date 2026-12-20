@@ -29,7 +29,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
-import { desktopBridge } from "../../lib/desktop.ts";
+import { DesktopBridgeRef } from "../../lib/desktop.ts";
 import * as Environments from "../../services/Environments.ts";
 import * as LinkedEnvironments from "../../services/LinkedEnvironments.ts";
 import * as ThreadApi from "../../services/ThreadApi.ts";
@@ -166,7 +166,7 @@ export class CheckFolderPicking extends Command.Service<CheckFolderPicking>()(
       const environments = yield* Effect.serviceOption(Environments.Environments);
       return ({ environmentId }) =>
         Effect.gen(function* () {
-          const bridge = desktopBridge;
+          const bridge = yield* DesktopBridgeRef;
           if (
             bridge?.pickFolder === undefined ||
             bridge.getLocalEnvironmentEnabled() === false ||
@@ -194,7 +194,7 @@ export class PickComposerFolder extends Command.Service<PickComposerFolder>()(
       const environments = yield* Effect.serviceOption(Environments.Environments);
       return ({ environmentId, cwd }) =>
         Effect.gen(function* () {
-          const bridge = desktopBridge;
+          const bridge = yield* DesktopBridgeRef;
           if (bridge === undefined || Option.isNone(environments)) return Component.noop;
           const target = yield* folderDropTarget(environments.value, environmentId);
           if (target === "remote") return Component.noop;
@@ -252,7 +252,7 @@ export class ResolveLocalFilePaths extends Command.Service<ResolveLocalFilePaths
       const environments = yield* Effect.serviceOption(Environments.Environments);
       return ({ environmentId, files, errors, uploads, paths }) =>
         Effect.gen(function* () {
-          const bridge = desktopBridge;
+          const bridge = yield* DesktopBridgeRef;
           const uploadable = files.filter((_, index) => uploads[index] === true);
           const failed = ComposerMessage.ResolvedLocalFilePaths({
             paths: [],

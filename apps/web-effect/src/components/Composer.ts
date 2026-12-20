@@ -5618,6 +5618,8 @@ const intake = (
   let reserved = $.model.attachments.length + $.model.pending.length + markers.length;
   let error: string | null = null;
   const accepted: Array<PendingAttachment> = [];
+  // A restored file keeps its id, so its old chip names it; only a new chip goes in the text.
+  const ownChips = new Set<string>();
   const fallback =
     options.annotation === undefined && options.uploadOnly !== true && localPathFallback($);
   const byPath: Array<{
@@ -5706,10 +5708,11 @@ const intake = (
       dataUrl: type === "image" ? (options.dataUrls?.[index] ?? null) : null,
       notSaved: false,
     });
+    if (ownChip) ownChips.add(id);
     if (marker === undefined) reserved += 1;
     else claimed.add(marker.id);
   }
-  const chips = accepted.filter((entry) => entry.replaces[0] === pendingChipId(entry));
+  const chips = accepted.filter((entry) => ownChips.has(entry.id));
   const replaced = options.selection;
   const inserted =
     chips.length === 0
@@ -10326,7 +10329,10 @@ export const ComposerNoDeps = ComposerDef.make({
           ids: files.map((entry) => entry.id),
         },
       );
-      return $.evolve(fields).run(...uploads);
+      // The send's failure stays on screen beside its files, unless they bring their own.
+      return $.evolve({ ...fields, uploadError: fields.uploadError ?? $.model.uploadError }).run(
+        ...uploads,
+      );
     },
     SucceededStartSideChat: ($, { threadId }) =>
       $.emit(ComposerEvents.StartedSideChat({ threadId })),

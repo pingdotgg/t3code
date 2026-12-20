@@ -9,7 +9,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 
-import * as DesktopHostFixtures from "../../../services/DesktopHost.test-fixtures.ts";
+import * as FakeDesktop from "../../../../testkit/FakeDesktop.ts";
 import * as SnapShots from "../../../services/desktop/SnapShots.ts";
 import * as SettingsCoreApi from "../../../services/SettingsCoreApi.ts";
 import * as SettingsCoreApiFixtures from "../../../services/SettingsCoreApi.test-fixtures.ts";
@@ -61,7 +61,7 @@ const run = <A, E>(
         Layer.provideMerge(
           Layer.mergeAll(
             SettingsCoreApiFixtures.makeMemory({ client: { snapShotEnabled: enabled } }),
-            SnapShots.layerFor(DesktopHostFixtures.fakeDesktopBridge(bridge)),
+            SnapShots.layerFor(FakeDesktop.fakeDesktopBridge(bridge)),
           ),
         ),
       ),

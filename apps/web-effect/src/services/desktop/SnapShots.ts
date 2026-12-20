@@ -18,7 +18,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
-import { desktopBridge } from "../../lib/desktop.ts";
+import { DesktopBridgeRef } from "../../lib/desktop.ts";
 
 export class SnapShotError extends Schema.TaggedError<SnapShotError>()("SnapShotError", {
   operation: Schema.String,
@@ -281,7 +281,12 @@ const makeFor = Effect.fnUntraced(function* (bridge: DesktopBridge | undefined) 
   });
 });
 
-export const layer = Layer.effect(SnapShots, makeFor(desktopBridge));
+export const layer = Layer.effect(
+  SnapShots,
+  Effect.gen(function* () {
+    return yield* makeFor(yield* DesktopBridgeRef);
+  }),
+);
 
 /** For tests: a fake bridge. */
 export const layerFor = (bridge: DesktopBridge) => Layer.effect(SnapShots, makeFor(bridge));

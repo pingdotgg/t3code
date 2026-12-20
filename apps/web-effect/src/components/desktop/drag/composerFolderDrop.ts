@@ -8,7 +8,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import { messagesFor } from "../../../i18n/messages.ts";
-import { desktopBridge } from "../../../lib/desktop.ts";
+import { DesktopBridgeRef } from "../../../lib/desktop.ts";
 import * as Environments from "../../../services/Environments.ts";
 import { droppedPath, splitDroppedFolders } from "./folderDrop.ts";
 
@@ -38,6 +38,7 @@ export const folderDropTarget = Effect.fn("ComposerFolderDrop.target")(function*
   trustSavedLoopback = true,
 ) {
   const primaryId = yield* environments.primaryId;
+  const desktopBridge = yield* DesktopBridgeRef;
   const localEnabled = desktopBridge?.getLocalEnvironmentEnabled() !== false;
   if (localEnabled && environmentId === primaryId) {
     const runsInWsl =
@@ -104,8 +105,8 @@ export class ResolveComposerDrop extends Command.Service<ResolveComposerDrop>()(
           const mentions: Array<string> = [];
           const errors: Array<string> = [];
           for (const folder of split.folders) {
-            const local = droppedPath(folder);
-            const bridge = desktopBridge;
+            const local = yield* droppedPath(folder);
+            const bridge = yield* DesktopBridgeRef;
             const path =
               local === null || target === "local" || bridge === undefined
                 ? local

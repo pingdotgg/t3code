@@ -27,7 +27,7 @@ import * as DesktopHost from "./services/DesktopHost.ts";
 import * as Toast from "./ui/Toast.ts";
 import * as SettingsCoreApiFixtures from "./services/SettingsCoreApi.test-fixtures.ts";
 import * as ServerConfigFixtures from "./services/ServerConfig.test-fixtures.ts";
-import * as DesktopHostFixtures from "./services/DesktopHost.test-fixtures.ts";
+import * as FakeDesktop from "../testkit/FakeDesktop.ts";
 import * as LayersFixtures from "./services/layers.test-fixtures.ts";
 
 const NIGHTLY = "9.9.0-nightly.20261130.1";
@@ -191,7 +191,7 @@ it.effect(
           Layer.mergeAll(
             UpdateEverything.layerFor(
               fleet,
-              DesktopHost.layerFor(DesktopHostFixtures.fakeDesktopBridge(bridge)),
+              DesktopHost.layerFor(FakeDesktop.fakeDesktopBridge(bridge)),
             ),
             UpdateTracks.layerFor({
               release: (channel) => ({
@@ -249,7 +249,7 @@ it.effect("the shortcut recorder checks a new shortcut with the desktop before s
         { url: "/settings/snapshots" },
         Layer.mergeAll(
           SettingsCoreApiFixtures.makeMemory({ client: { snapShotEnabled: true } }),
-          SnapShots.layerFor(DesktopHostFixtures.fakeDesktopBridge(bridge)),
+          SnapShots.layerFor(FakeDesktop.fakeDesktopBridge(bridge)),
         ),
       ),
     ),
@@ -289,7 +289,7 @@ it.effect("the shortcut recorder hints at a plain key and stops on a second pres
         { url: "/settings/snapshots" },
         Layer.mergeAll(
           SettingsCoreApiFixtures.makeMemory({ client: { snapShotEnabled: true } }),
-          SnapShots.layerFor(DesktopHostFixtures.fakeDesktopBridge(bridge)),
+          SnapShots.layerFor(FakeDesktop.fakeDesktopBridge(bridge)),
         ),
       ),
     ),
@@ -326,7 +326,7 @@ it.effect(
         LayersFixtures.makeTestWith(
           { url: "/settings/connections" },
           DesktopHost.layerFor(
-            DesktopHostFixtures.fakeDesktopBridge({
+            FakeDesktop.fakeDesktopBridge({
               getServerExposureState: async () => ({
                 mode: "network-accessible",
                 endpointUrl: "http://192.168.1.4:3773",

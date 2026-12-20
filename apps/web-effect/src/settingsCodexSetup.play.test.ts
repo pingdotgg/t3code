@@ -28,7 +28,7 @@ import type {
 } from "./domain/settings/AgentsProvidersModel.ts";
 import { I18n } from "./i18n/I18n.ts";
 import * as DesktopHost from "./services/DesktopHost.ts";
-import { fakeDesktopBridge } from "./services/DesktopHost.test-fixtures.ts";
+import { fakeDesktopBridge } from "../testkit/FakeDesktop.ts";
 import * as LayersFixtures from "./services/layers.test-fixtures.ts";
 import * as SettingsAgentsApi from "./services/SettingsAgentsApi.ts";
 import * as SettingsAgentsApiFixtures from "./services/SettingsAgentsApi.test-fixtures.ts";

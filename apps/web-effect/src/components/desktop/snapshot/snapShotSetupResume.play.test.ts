@@ -14,7 +14,7 @@ import { vi } from "vite-plus/test";
 
 import { I18n } from "../../../i18n/I18n.ts";
 import { AppRoute } from "../../../routes.ts";
-import * as DesktopHostFixtures from "../../../services/DesktopHost.test-fixtures.ts";
+import * as FakeDesktop from "../../../../testkit/FakeDesktop.ts";
 import * as SnapShots from "../../../services/desktop/SnapShots.ts";
 import * as LayersFixtures from "../../../services/layers.test-fixtures.ts";
 import * as SettingsCoreApiFixtures from "../../../services/SettingsCoreApi.test-fixtures.ts";
@@ -77,7 +77,7 @@ const settingsLayer = (bridge: Partial<DesktopBridge>) =>
     { url: "/settings/snap-shot" },
     Layer.mergeAll(
       SettingsCoreApiFixtures.makeMemory({ client: { snapShotEnabled: false } }),
-      SnapShots.layerFor(DesktopHostFixtures.fakeDesktopBridge(bridge)),
+      SnapShots.layerFor(FakeDesktop.fakeDesktopBridge(bridge)),
     ),
   );
 
@@ -147,7 +147,7 @@ const checkAuthAt = (bridge: DesktopBridge | null) => {
 it.effect("startup with an interrupted setup opens SnapShot settings in the desktop app only", () =>
   withStorage([[RESUME_KEY, "enabled"]], () =>
     Effect.gen(function* () {
-      const desktop = checkAuthAt(DesktopHostFixtures.fakeDesktopBridge());
+      const desktop = checkAuthAt(FakeDesktop.fakeDesktopBridge());
       yield* CheckAuth.make({}).effect.pipe(Effect.provide(desktop.layer));
       assert.strictEqual(desktop.history.current().url, "/settings/snap-shot");
 
@@ -161,7 +161,7 @@ it.effect("startup with an interrupted setup opens SnapShot settings in the desk
 it.effect("startup without an interrupted setup stays where it was", () =>
   withStorage([], () =>
     Effect.gen(function* () {
-      const desktop = checkAuthAt(DesktopHostFixtures.fakeDesktopBridge());
+      const desktop = checkAuthAt(FakeDesktop.fakeDesktopBridge());
       yield* CheckAuth.make({}).effect.pipe(Effect.provide(desktop.layer));
       assert.strictEqual(desktop.history.current().url, "/new");
     }),

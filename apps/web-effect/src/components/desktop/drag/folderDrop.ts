@@ -11,7 +11,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import { messagesFor } from "../../../i18n/messages.ts";
-import { desktopBridge } from "../../../lib/desktop.ts";
+import { DesktopBridgeRef } from "../../../lib/desktop.ts";
 import * as Environments from "../../../services/Environments.ts";
 import * as ServerConfig from "../../../services/ServerConfig.ts";
 import * as SidebarApi from "../../../services/SidebarApi.ts";
@@ -31,10 +31,10 @@ export const splitDroppedFolders = (files: ReadonlyArray<File>) =>
   ).pipe(Effect.map(([plainFiles, folders]) => ({ folders, files: plainFiles })));
 
 /** The absolute path the desktop gives a dropped entry; null in a browser or when it has none. */
-export const droppedPath = (file: File): string | null => {
-  const path = desktopBridge?.getPathForFile(file);
+export const droppedPath = Effect.fn("FolderDrop.droppedPath")(function* (file: File) {
+  const path = (yield* DesktopBridgeRef)?.getPathForFile(file);
   return typeof path === "string" && path.length > 0 ? path : null;
-};
+});
 
 export const DroppedFolderNotice = Schema.Struct({
   title: Schema.String,
@@ -87,6 +87,7 @@ export class OpenDroppedFolders extends Command.Service<OpenDroppedFolders>()(
             });
           }
           if (split.folders.length === 0) return { opened, notices };
+          const desktopBridge = yield* DesktopBridgeRef;
           if (desktopBridge === undefined) {
             notices.push({
               title: m(msg("Dropping folders needs the desktop app")),
@@ -113,7 +114,7 @@ export class OpenDroppedFolders extends Command.Service<OpenDroppedFolders>()(
           const local = projects.filter((project) => project.environmentId === environmentId);
           // One at a time, so the last folder is the one left open.
           for (const folder of split.folders) {
-            const workspaceRoot = droppedPath(folder);
+            const workspaceRoot = yield* droppedPath(folder);
             const failed = (description: string) =>
               notices.push({
                 title: m(msg`Could not add "${{ name: folder.name }}"`),

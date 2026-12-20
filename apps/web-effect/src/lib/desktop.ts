@@ -1,4 +1,5 @@
 import type { DesktopBridge } from "@t3tools/contracts";
+import * as Context from "effect/Context";
 
 declare global {
   interface Window {
@@ -11,6 +12,12 @@ export const desktopBridge: DesktopBridge | undefined =
   typeof window === "undefined" ? undefined : window.desktopBridge;
 
 export const isElectron = desktopBridge !== undefined;
+
+/** The window's bridge for Effect code, so a test can stand in for the desktop; none in a browser. */
+export class DesktopBridgeRef extends Context.Reference<DesktopBridge | undefined>(
+  "@t3tools/web-effect/lib/DesktopBridge",
+  { defaultValue: () => desktopBridge },
+) {}
 
 /**
  * apps/web's custom frontend switch: a desktop that offers it, and whether this window runs a

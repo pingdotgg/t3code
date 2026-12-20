@@ -17,7 +17,7 @@ import { vi } from "vite-plus/test";
 
 import { I18n } from "../../../i18n/I18n.ts";
 import * as ComposerApiFixtures from "../../../services/ComposerApi.test-fixtures.ts";
-import * as DesktopHostFixtures from "../../../services/DesktopHost.test-fixtures.ts";
+import * as FakeDesktop from "../../../../testkit/FakeDesktop.ts";
 import * as SnapShots from "../../../services/desktop/SnapShots.ts";
 import * as LayersFixtures from "../../../services/layers.test-fixtures.ts";
 import * as SettingsCoreApiFixtures from "../../../services/SettingsCoreApi.test-fixtures.ts";
@@ -107,7 +107,7 @@ const composerWith = (sound: SnapShotSound, playSound: boolean) => {
         },
       }),
       SnapShots.layerFor(
-        DesktopHostFixtures.fakeDesktopBridge({
+        FakeDesktop.fakeDesktopBridge({
           onSnapShotEvent: (listener) => {
             listeners.add(listener);
             return () => listeners.delete(listener);

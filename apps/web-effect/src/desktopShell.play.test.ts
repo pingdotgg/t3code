@@ -7,7 +7,7 @@ import * as Layer from "effect/Layer";
 import { buildPairingAppLink } from "@t3tools/shared/remote";
 
 import { AppNoDeps } from "./components/App.ts";
-import * as DesktopHostFixtures from "./services/DesktopHost.test-fixtures.ts";
+import * as FakeDesktop from "../testkit/FakeDesktop.ts";
 import { AppRoute } from "./routes.ts";
 import * as DesktopShell from "./services/desktop/DesktopShell.ts";
 import * as LayersFixtures from "./services/layers.test-fixtures.ts";
@@ -18,7 +18,7 @@ const fakeBridge = () => {
   const menuListeners = new Set<(action: string) => void>();
   const linkListeners = new Set<(url: string) => void>();
   const unsubscribe = () => () => undefined;
-  const bridge = DesktopHostFixtures.fakeDesktopBridge({
+  const bridge = FakeDesktop.fakeDesktopBridge({
     onMenuAction: (listener: (action: string) => void) => {
       menuListeners.add(listener);
       return () => menuListeners.delete(listener);

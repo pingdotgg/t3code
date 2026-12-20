@@ -1,4 +1,4 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { type DesktopBridge, EnvironmentId } from "@t3tools/contracts";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import {
   PrimaryConnectionRegistration,
@@ -36,6 +36,8 @@ import { TestHost } from "effect/ui/testing";
 import * as TestClock from "effect/testing/TestClock";
 
 import { ReviewCommentInbox } from "../src/components/composer/reviewComments.ts";
+import { DesktopBridgeRef } from "../src/lib/desktop.ts";
+import { fakeDesktopBridge } from "./FakeDesktop.ts";
 import { VoiceOwners } from "../src/components/composer/voiceOwners.ts";
 import { PreviewComposerInbox } from "../src/components/preview/PreviewComposerInbox.ts";
 import { ThreadShortcutContext } from "../src/components/threadShortcutContext.ts";
@@ -121,6 +123,8 @@ export interface PlayAppOptions {
   readonly saved?: ReadonlyArray<PlayHost>;
   /** Local storage as an earlier visit left it, such as `storedLocally` read before a reload. */
   readonly storage?: Readonly<Record<string, string>>;
+  /** The desktop app's bridge members the story uses; a browser without it when omitted. */
+  readonly desktop?: Partial<DesktopBridge>;
 }
 
 const originOf = (url: string) => {
@@ -264,6 +268,15 @@ export const makePlayApp = (options: PlayAppOptions = {}) =>
     Layer.merge(Router.memory({ routes: AppRoute, url: options.url ?? "/" })),
     Layer.provideMerge(AtomRegistry.layer),
     Layer.provideMerge(
-      Layer.mergeAll(testHost, layerStorage(options.storage), layerStartTime, layerWindow),
+      Layer.mergeAll(
+        testHost,
+        layerStorage(options.storage),
+        layerStartTime,
+        layerWindow,
+        Layer.succeed(
+          DesktopBridgeRef,
+          options.desktop === undefined ? undefined : fakeDesktopBridge(options.desktop),
+        ),
+      ),
     ),
   );

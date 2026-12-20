@@ -5,6 +5,7 @@ import {
   MessageId,
   OrchestrationV2ThreadShell,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   ProjectId,
   AssetAttachmentNotFoundError,
@@ -4210,3 +4211,371 @@ it.effect("a model picked in a thread's composer is the one a new draft starts o
     ),
   );
 });
+
+// The desktop app with its server on this computer, so a chosen file has a path the agent can read.
+const onThisComputer = (paths: Readonly<Record<string, string>>) => ({
+  desktop: {
+    getPathForFile: (file: File) => paths[file.name] ?? "",
+    getLocalEnvironmentEnabled: () => true,
+    getLocalEnvironmentBootstraps: () => [],
+  },
+});
+const SCAN_LOG = { "scan.log": "/Users/me/scan.log" };
+const scanLog = () => new File(["log"], "scan.log", { type: "text/plain" });
+const caretAt = (value: string, cursor: number, selectionEnd?: number): PromptEditorEvent => ({
+  _tag: "Edited",
+  value,
+  cursor,
+  textChanged: false,
+  ...(selectionEnd === undefined ? {} : { selectionEnd }),
+});
+const withoutUploads = { capabilities: { repositoryIdentity: true } };
+const limitedToSupervised = (server: FakeServer) =>
+  answer(server.host, WS_METHODS.serverGetProviderRuntimeModeLimits, () => ({
+    limits: [{ mode: "full-access", reason: "managed-settings" }],
+  }));
+
+it.effect(
+  "in full access, a file the server cannot take goes in at the caret as its local path [#49745]",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedComposer, {
+        ...threadComposerProps,
+        runtimeMode: "full-access",
+      });
+      yield* play.mounted(MountPromptEditor, edited("See and"));
+      yield* play.mounted(MountPromptEditor, caretAt("See and", 3));
+      yield* play.drop(surface, { files: [scanLog()] });
+      yield* play.expect(HtmlLocator.label("Message")).toExist();
+      assert.strictEqual(yield* editorValue, "See [scan.log](/Users/me/scan.log) and");
+      assert.lengthOf((yield* PlayServers).primary.uploads, 0);
+    }).pipe(
+      Effect.provide(
+        Layer.merge(
+          composerApp({
+            url: "/threads/thread-1",
+            primary: withoutUploads,
+            ...onThisComputer(SCAN_LOG),
+          }),
+          TestFiles.layer,
+        ),
+      ),
+    ),
+);
+
+it.effect.each([
+  { mode: "approval-required" as const, limited: false },
+  { mode: "full-access" as const, limited: true },
+])(
+  "a file the server cannot take is refused when the agent could not read its path ($mode, limited $limited) [#49745]",
+  ({ mode, limited }) =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedComposer, {
+        ...threadComposerProps,
+        runtimeMode: mode,
+      });
+      yield* play.drop(surface, { files: [scanLog()] });
+      yield* play.expect(Locator.text("This server does not support file attachments.")).toExist();
+      assert.strictEqual(yield* editorValue, "");
+    }).pipe(
+      Effect.provide(
+        Layer.merge(
+          composerApp({
+            url: "/threads/thread-1",
+            primary: { ...withoutUploads, ...(limited ? { setup: limitedToSupervised } : {}) },
+            ...onThisComputer(SCAN_LOG),
+          }),
+          TestFiles.layer,
+        ),
+      ),
+    ),
+);
+
+it.effect("in full access, a local path replaces the selected text", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, {
+      ...threadComposerProps,
+      runtimeMode: "full-access",
+    });
+    yield* play.mounted(MountPromptEditor, edited("See this and"));
+    yield* play.mounted(MountPromptEditor, caretAt("See this and", 4, 8));
+    yield* play.drop(surface, { files: [scanLog()] });
+    yield* play.expect(HtmlLocator.label("Message")).toExist();
+    assert.strictEqual(yield* editorValue, "See [scan.log](/Users/me/scan.log) and");
+  }).pipe(
+    Effect.provide(
+      Layer.merge(
+        composerApp({
+          url: "/threads/thread-1",
+          primary: withoutUploads,
+          ...onThisComputer(SCAN_LOG),
+        }),
+        TestFiles.layer,
+      ),
+    ),
+  ),
+);
+
+it.effect(
+  "in full access, a file an answer cannot take goes into the answer as its path [#49745]",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedComposer, {
+        ...askedProps,
+        runtimeMode: "full-access",
+      });
+      yield* play.drop(surface, { files: [scanLog()] });
+      yield* play.expect(Locator.text("Which database?")).toExist();
+      assert.strictEqual(yield* editorValue, "[scan.log](/Users/me/scan.log) ");
+      yield* TestClock.adjust("300 millis");
+      assert.strictEqual(yield* threadDraftText, "");
+    }).pipe(
+      Effect.provide(
+        composerApp({
+          url: "/threads/thread-1",
+          primary: withoutUploads,
+          ...onThisComputer(SCAN_LOG),
+        }),
+      ),
+    ),
+);
+
+// A file the agent could not otherwise get: past the usual cap, which a server with room still takes.
+const dump = () => new File([new Uint8Array(PROVIDER_SEND_TURN_MAX_FILE_BYTES + 1)], "dump.bin");
+const ROOMY = {
+  capabilities: { repositoryIdentity: true, fileAttachments: { maxUploadBytes: 2 * 1024 ** 3 } },
+};
+
+it.effect(
+  "in full access, a file past the usual cap goes in by path where the disk is shared [#51627]",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedComposer, {
+        ...threadComposerProps,
+        runtimeMode: "full-access",
+      });
+      yield* play.drop(surface, { files: [dump()] });
+      yield* play.expect(HtmlLocator.label("Message")).toExist();
+      assert.strictEqual(yield* editorValue, "[dump.bin](/Users/me/dump.bin) ");
+      assert.lengthOf((yield* PlayServers).primary.uploads, 0);
+    }).pipe(
+      Effect.provide(
+        composerApp({
+          url: "/threads/thread-1",
+          primary: ROOMY,
+          ...onThisComputer({ "dump.bin": "/Users/me/dump.bin" }),
+        }),
+      ),
+    ),
+);
+
+// A saved loopback address can be a forward to another machine, so its disk is not trusted.
+it.effect(
+  "in full access, a file past the usual cap uploads to a machine saved at a loopback address [#51627]",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedComposer, {
+        ...threadComposerProps,
+        environmentId: LAPTOP,
+        runtimeMode: "full-access",
+      });
+      yield* play.expect(HtmlLocator.label("Message")).toExist();
+      yield* play.drop(surface, { files: [dump()] });
+      yield* play.expect(HtmlLocator.label("Message")).toExist();
+      assert.deepStrictEqual(
+        (yield* editorChips).map((chip) => chip.title),
+        ["dump.bin"],
+      );
+      assert.lengthOf((yield* PlayServers).byId.get(LAPTOP)?.uploads ?? [], 1);
+    }).pipe(
+      Effect.provide(
+        composerApp({
+          url: "/threads/thread-1",
+          saved: [
+            { environmentId: LAPTOP, label: "Laptop", origin: "http://127.0.0.1:4000", ...ROOMY },
+          ],
+          ...onThisComputer({ "dump.bin": "/Users/me/dump.bin" }),
+        }),
+      ),
+    ),
+);
+
+it.effect(
+  "an open permissions picker asks which modes the folder rules out, and lists them unavailable",
+  () => {
+    const asked: Array<unknown> = [];
+    return Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedComposer, {
+        ...threadComposerProps,
+        runtimeMode: "approval-required",
+      });
+      yield* play.expect(HtmlLocator.label("Message")).toExist();
+      assert.lengthOf(asked, 0);
+      yield* play.click(HtmlLocator.role("button", { name: /^Permissions:/ }));
+      yield* play.expect(Locator.text("Your Claude settings turn auto mode off.")).toExist();
+      yield* play
+        .expect(HtmlLocator.role("menuitemradio", { name: /^Auto/ }))
+        .toHaveAttribute("aria-disabled", "true");
+      assert.deepStrictEqual(asked, [{ instanceId: "codex", cwd: "/workspace/codething-mvp" }]);
+    }).pipe(
+      Effect.provide(
+        playComposer({
+          setup: (server) =>
+            answer(server.host, WS_METHODS.serverGetProviderRuntimeModeLimits, (request) => {
+              asked.push(request);
+              return { limits: [{ mode: "auto", reason: "user-settings" }] };
+            }),
+        }),
+      ),
+    );
+  },
+);
+
+it.effect("an empty image is refused without a broken tile", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    yield* play.drop(surface, { files: [new File([], "empty.png", { type: "image/png" })] });
+    yield* TestClock.adjust("1 second");
+    yield* play.expect(Locator.text("'empty.png' could not be read as an image.")).toExist();
+    yield* play.expect(HtmlLocator.role("button", { name: "Preview empty.png" })).toBeAbsent();
+    assert.lengthOf((yield* PlayServers).primary.uploads, 0);
+    assert.deepStrictEqual(yield* editorChips, []);
+  }).pipe(Effect.provide(playComposer())),
+);
+
+it.effect(
+  "a send retries a failed upload once, then keeps the draft until it is retried or removed",
+  () =>
+    Effect.gen(function* () {
+      const server = (yield* PlayServers).primary;
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      yield* play.mounted(MountPromptEditor, edited("See notes "));
+      yield* play.drop(surface, { files: [new File(["hi"], "notes.txt")] });
+      yield* play.expect(Locator.text("[notes.txt](t3-context:")).toExist();
+      assert.lengthOf(server.uploads, 1);
+      yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
+      yield* play.expect(Locator.text("Retry or remove failed uploads before sending.")).toExist();
+      assert.lengthOf(server.uploads, 2);
+      assert.lengthOf(server.messages(), 0);
+      assert.isTrue((yield* editorValue).startsWith("See notes"));
+    }).pipe(Effect.provide(playComposer({ upload: () => Effect.succeed(503) }))),
+);
+
+it.effect(
+  "a thread's send while a file uploads clears the draft and goes once the file lands",
+  () => {
+    const uploaded = Deferred.makeUnsafe<void>();
+    return Effect.gen(function* () {
+      const server = (yield* PlayServers).primary;
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      yield* play.mounted(MountPromptEditor, edited("Ship it "));
+      yield* play.drop(surface, { files: [new File(["hi"], "notes.txt")] });
+      yield* play.keydown(HtmlLocator.label("Message"), "Enter", { code: "Enter" });
+      yield* play.mounted(MountPromptEditor, submitRequested(1, yield* editorValue));
+      // apps/web's held send: the composer is free at once, and the send carries the file.
+      assert.isTrue(play.root.emitted.some((event) => event._tag === "SentPrompt"));
+      assert.strictEqual(yield* editorValue, "");
+      yield* expectDraft(play, "");
+      assert.lengthOf(server.messages(), 0);
+      yield* Deferred.succeed(uploaded, undefined);
+      yield* play.expect(HtmlLocator.label("Message")).toExist();
+      const [sent] = server.messages();
+      assert.deepStrictEqual(
+        sent?.attachments.map((attachment) => attachment.name),
+        ["notes.txt"],
+      );
+      assert.match(sent?.text ?? "", /^Ship it \[notes\.txt\]/);
+    }).pipe(
+      Effect.provide(playComposer({ upload: () => Effect.as(Deferred.await(uploaded), 200) })),
+    );
+  },
+);
+
+it.effect(
+  "a held send whose upload failed comes back after what was typed since, its file too",
+  () => {
+    const failed = Deferred.makeUnsafe<void>();
+    return Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      yield* play.mounted(MountPromptEditor, edited("Ship it "));
+      yield* play.drop(surface, { files: [new File(["hi"], "notes.txt")] });
+      yield* play.keydown(HtmlLocator.label("Message"), "Enter", { code: "Enter" });
+      yield* play.mounted(MountPromptEditor, submitRequested(1, yield* editorValue));
+      assert.strictEqual(yield* editorValue, "");
+      yield* play.mounted(MountPromptEditor, edited("Typed since"));
+      yield* Deferred.succeed(failed, undefined);
+      yield* play.expect(Locator.text("Upload rejected (500)")).toExist();
+      const value = yield* editorValue;
+      assert.match(value, /^Typed since\n\nShip it \[notes\.txt\]\(t3-context:[^)]*\)$/);
+      assert.deepStrictEqual(
+        (yield* editorChips).map((chip) => chip.title),
+        ["notes.txt"],
+      );
+    }).pipe(Effect.provide(playComposer({ upload: () => Effect.as(Deferred.await(failed), 500) })));
+  },
+);
+
+it.effect("removing a file while it uploads lets a draft's held send go without it", () =>
+  Effect.gen(function* () {
+    const server = (yield* PlayServers).primary;
+    const play = yield* HtmlPlay.make(HostedComposer, draftComposerProps(PRIMARY_ENVIRONMENT_ID));
+    yield* play.mounted(MountPromptEditor, edited("Ship it"));
+    yield* play.drop(surface, { files: [pngFile("shot.png")] });
+    yield* TestClock.adjust("1 second");
+    yield* play.keydown(HtmlLocator.label("Message"), "Enter", { code: "Enter" });
+    yield* play.mounted(MountPromptEditor, submitRequested(1, yield* editorValue));
+    assert.isFalse(play.root.emitted.some((event) => event._tag === "SubmittedPrompt"));
+    yield* play.click(HtmlLocator.role("button", { name: "Remove shot.png" }));
+    assert.deepStrictEqual(
+      play.root.emitted.filter((event) => event._tag === "SubmittedPrompt"),
+      [ComposerEvents.SubmittedPrompt({ text: "Ship it" })],
+    );
+    assert.lengthOf(server.uploads, 1);
+  }).pipe(Effect.provide(playComposer({ upload: () => Effect.never }))),
+);
+
+it.effect(
+  "an image tile shows its picture while it uploads and opens it at full size after",
+  () => {
+    const uploaded = Deferred.makeUnsafe<void>();
+    return Effect.gen(function* () {
+      const lightbox = yield* ImageLightbox;
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      yield* play.drop(surface, { files: [pngFile("shot.png")] });
+      yield* TestClock.adjust("1 second");
+      const tile = HtmlLocator.role("button", { name: "Preview shot.png" });
+      yield* play.expect(Locator.inside(tile, Locator.attr("src", /^blob:/))).toExist();
+      yield* Deferred.succeed(uploaded, undefined);
+      yield* play.click(tile);
+      const gallery = Option.getOrThrow(yield* Stream.runHead(lightbox.galleries));
+      assert.match(gallery.items[0]?.src ?? "", /^blob:/);
+    }).pipe(
+      Effect.provide(playComposer({ upload: () => Effect.as(Deferred.await(uploaded), 200) })),
+    );
+  },
+);
+
+it.effect(
+  "a held send shows its video's first frame in the thread while it uploads, as apps/web [#57782]",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const prompt = Locator.attr("data-composer-prompt", "true");
+      yield* play.expect(prompt).toExist();
+      yield* play.mounted(MountPromptEditor, edited("Watch this "));
+      yield* play.drop(surface, { files: [new File(["clip"], "clip.mp4", { type: "video/mp4" })] });
+      yield* TestClock.adjust("1 second");
+      yield* play.keydown(prompt, "Enter", { code: "Enter" });
+      yield* play.mounted(MountPromptEditor, submitRequested(1, yield* editorValue));
+      const held = Locator.attr("data-held-send");
+      yield* play.expect(Locator.inside(held, Locator.text("Watch this"))).toExist();
+      yield* play.expect(Locator.inside(held, Locator.attr("src", /^blob:.*#t=0\.001$/))).toExist();
+    }).pipe(
+      Effect.provide(
+        Layer.merge(
+          composerApp({ url: "/local/thread-1", primary: { upload: () => Effect.never } }),
+          TestMediaQueries.layer,
+        ),
+      ),
+    ),
+);
