@@ -179,6 +179,8 @@ export const WorkflowLinkedItem = Html.component({
             scope: issue.scope,
             key: issue.key,
           },
+          // A failed load links to the issue on its host.
+          ...(reference.url ? { url: reference.url } : {}),
           theme: props.theme,
         },
         onEmit: openThread,
