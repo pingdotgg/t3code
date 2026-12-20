@@ -16,6 +16,7 @@ import {
   createThreadSearchResultsAtomFamily,
   makeThreadSearchKey,
   threadSearchMatchKey,
+  threadSearchRecency,
   threadSearchSubject,
   threadTitleMatchesQuery,
   visibleThreadSearch,
@@ -281,4 +282,29 @@ it("sends one open per thread every ten minutes by this client's clock", () => {
   expect(claimThreadOpen(envA, "thread-open", 9 * minute)).toBe(false);
   expect(claimThreadOpen(envB, "thread-open", 9 * minute)).toBe(true);
   expect(claimThreadOpen(envA, "thread-open", 10 * minute)).toBe(true);
+});
+
+it("rebuilds only the opened thread's subject after a local open", () => {
+  const shell = (id: string) => ({
+    environmentId: envA,
+    id: ThreadId.make(id),
+    title: id,
+    branch: null,
+    createdAt: "2026-10-01T00:00:00.000Z",
+    updatedAt: "2026-10-01T00:00:00.000Z",
+    latestUserMessageAt: null,
+    latestUserAuthoredMessageAt: null,
+    opens: null,
+    projectId: ProjectId.make("proj-active"),
+  });
+  const a = shell("thread-a");
+  const b = shell("thread-b");
+  const subjectA = threadSearchSubject(a, "App");
+  const subjectB = threadSearchSubject(b, "App");
+
+  claimThreadOpen(envA, b.id, 1_000);
+
+  expect(threadSearchSubject(a, "App")).toBe(subjectA);
+  expect(threadSearchSubject(b, "App")).not.toBe(subjectB);
+  expect(threadSearchRecency(b)).not.toEqual(threadSearchRecency(a));
 });

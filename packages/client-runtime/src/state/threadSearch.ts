@@ -30,16 +30,16 @@ import { getThreadSortTimestamp } from "./threadSort.ts";
 const sentThreadOpens = new Map<string, number>();
 // When this client last opened each thread, sent or not, so recent threads
 // follow quick switches the server merges.
-const localThreadOpens = new Map<string, number>();
-let localThreadOpensVersion = 0;
+const localThreadOpens = new Map<EnvironmentId, Map<string, number>>();
+
 /**
  * Records that this client opened a thread, and says whether to send the open
  * to the server now.
  */
 export function claimThreadOpen(environmentId: EnvironmentId, threadId: string, now: number) {
+  const localOpens = localThreadOpens.get(environmentId) ?? new Map<string, number>();
+  localThreadOpens.set(environmentId, localOpens.set(threadId, now));
   const key = `${environmentId}:${threadId}`;
-  localThreadOpens.set(key, now);
-  localThreadOpensVersion += 1;
   if (now - (sentThreadOpens.get(key) ?? Number.NEGATIVE_INFINITY) < THREAD_OPEN_DEDUPE_MS) {
     return false;
   }
@@ -229,6 +229,10 @@ export function createThreadSearchResultsAtomFamily<E>(options: {
   };
 }
 
+function localThreadOpenedAt(thread: Pick<ThreadSearchShell, "environmentId" | "id">): number {
+  return localThreadOpens.get(thread.environmentId)?.get(thread.id) ?? 0;
+}
+
 export type ThreadSearchShell = Pick<
   EnvironmentThreadShell,
   | "environmentId"
@@ -259,11 +263,12 @@ export function threadSearchSubject(
 ): ThreadSearchSubject {
   // A keystroke ranks the same shells again, so a subject is built once per shell.
   const cached = subjectCache.get(thread);
+  const localOpenedAt = localThreadOpenedAt(thread);
   if (
     cached !== undefined &&
     cached.projectTitle === projectTitle &&
     cached.environmentLabel === environmentLabel &&
-    cached.opensVersion === localThreadOpensVersion
+    cached.localOpenedAt === localOpenedAt
   ) {
     return cached.subject;
   }
@@ -271,7 +276,7 @@ export function threadSearchSubject(
   subjectCache.set(thread, {
     projectTitle,
     environmentLabel,
-    opensVersion: localThreadOpensVersion,
+    localOpenedAt,
     subject,
   });
   return subject;
@@ -282,7 +287,7 @@ const subjectCache = new WeakMap<
   {
     readonly projectTitle: string | null | undefined;
     readonly environmentLabel: string | null | undefined;
-    readonly opensVersion: number;
+    readonly localOpenedAt: number;
     readonly subject: ThreadSearchSubject;
   }
 >();
@@ -290,7 +295,7 @@ const subjectCache = new WeakMap<
 /** A thread search subject's recency alone, for callers that rank without searching. */
 export function threadSearchRecency(thread: ThreadSearchShell) {
   const activityAt = getThreadSortTimestamp(thread, "updated_at");
-  const localOpenedAt = localThreadOpens.get(`${thread.environmentId}:${thread.id}`) ?? 0;
+  const localOpenedAt = localThreadOpenedAt(thread);
   // This client's own latest open counts too: the server merged it, or has
   // no record yet (an older server ignores opens).
   const opens =
