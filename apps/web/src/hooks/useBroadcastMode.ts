@@ -96,6 +96,8 @@ export function maskBroadcastText(doc: Document) {
             else if (host.contains(block)) hidden = true;
           }
           host.toggleAttribute("data-broadcast-mask", hidden);
+          if (hidden && host instanceof view.HTMLElement) hiddenEditors.add(host);
+          else hiddenEditors.delete(host);
         }
         continue;
       }
