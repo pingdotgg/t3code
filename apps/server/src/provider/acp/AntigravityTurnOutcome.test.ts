@@ -195,11 +195,16 @@ describe("watchAntigravityPromptOutcome", () => {
       // The first prompt creates the session log.
       const licenseMessage =
         "This Google account lacks a valid Antigravity license (#3501). Check your subscription or switch to a licensed account.";
+      const denied = [
+        [USER_INPUT, input],
+        [ERROR_MESSAGE, LICENSE_ERROR],
+      ] as const;
+      const replied = [
+        [USER_INPUT, input],
+        [PLANNER_RESPONSE, reply],
+      ] as const;
       assert.deepEqual(
-        yield* turn([
-          [USER_INPUT, input],
-          [ERROR_MESSAGE, LICENSE_ERROR],
-        ]),
+        yield* turn(denied),
         reusable({
           class: "permission_error",
           code: "INVALID_LICENSE",
@@ -207,13 +212,10 @@ describe("watchAntigravityPromptOutcome", () => {
           retryable: false,
         }),
       );
-      assert.isUndefined(
-        yield* turn([
-          [USER_INPUT, input],
-          [PLANNER_RESPONSE, reply],
-        ]),
-      );
-      assert.deepEqual(licenseChanges, [licenseMessage, undefined]);
+      assert.isUndefined(yield* turn(replied));
+      yield* turn(denied, undefined, { retired: true });
+      yield* turn(replied, undefined, { retired: true });
+      assert.deepEqual(licenseChanges, [licenseMessage, undefined, licenseMessage]);
       assert.deepEqual(
         yield* turn([
           [USER_INPUT, input],

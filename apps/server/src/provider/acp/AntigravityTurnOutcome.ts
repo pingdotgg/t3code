@@ -484,10 +484,10 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
     const retired = options?.retired === true;
     const now = retired ? undefined : yield* DateTime.now;
     const failure = turnFailure(result.stopReason, step, now);
-    if (onLicenseError && !retired) {
+    if (onLicenseError) {
       if (failure?.failure.code === "INVALID_LICENSE") {
         yield* onLicenseError(failure.failure.message);
-      } else if (failure === undefined && step?.type === PLANNER_RESPONSE_STEP_TYPE) {
+      } else if (!retired && failure === undefined && step?.type === PLANNER_RESPONSE_STEP_TYPE) {
         yield* onLicenseError(undefined);
       }
     }

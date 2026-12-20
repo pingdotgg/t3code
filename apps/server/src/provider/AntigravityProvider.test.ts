@@ -455,6 +455,56 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       }),
   );
 
+  it.effect(
+    "keeps a license denial through missing account reads until a different email is known",
+    () =>
+      Effect.gen(function* () {
+        let email: string | undefined = "first@example.com";
+        const harness = yield* makeHarness({ readAccountEmail: Effect.sync(() => email) });
+        yield* harness.initialize;
+        const provider = harness.provider;
+        yield* provider.onSessionStarted(started);
+        yield* provider.onLicenseError("License required");
+
+        email = undefined;
+        expect((yield* provider.snapshot.refresh).status).toBe("error");
+        email = "FIRST@example.com";
+        yield* provider.onSessionStarted(started);
+        expect((yield* provider.snapshot.getSnapshot).status).toBe("error");
+        email = undefined;
+        yield* provider.onSessionStarted(started);
+        expect((yield* provider.snapshot.getSnapshot).status).toBe("error");
+        email = "second@example.com";
+        expect((yield* provider.snapshot.refresh).status).toBe("ready");
+      }),
+  );
+
+  it.effect("keeps the license denial when a quota read cannot identify the account", () =>
+    Effect.gen(function* () {
+      let email: string | undefined = "first@example.com";
+      const harness = yield* makeHarness({
+        readAccountEmail: Effect.sync(() => email),
+        probeUsage: Effect.sync(() => ({
+          checkedAt: "2026-10-09T12:00:00.000Z",
+          cliEmail: email,
+          windows: [{ id: "5h", kind: "session", label: "Session", usedPercent: email ? 10 : 20 }],
+        })),
+      });
+      const initial = yield* harness.nextPublish((s) => !!s.usageLimits);
+      yield* harness.initialize;
+      yield* initial;
+      yield* harness.provider.onSessionStarted(started);
+      yield* harness.provider.onLicenseError("License required");
+
+      email = undefined;
+      const refreshed = yield* harness.nextPublish(
+        (s) => s.usageLimits?.windows[0]?.usedPercent === 20,
+      );
+      yield* harness.provider.snapshot.refreshUsage!({ fresh: true });
+      expect(yield* refreshed).toMatchObject({ status: "error", message: "License required" });
+    }),
+  );
+
   it.effect("clears all account metadata on authentication failure", () =>
     Effect.gen(function* () {
       const auth = { type: "gemini-api-key", label: "Gemini API key" };

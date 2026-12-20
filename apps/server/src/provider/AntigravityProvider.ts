@@ -233,9 +233,21 @@ function isMissingInstallation(
 
 interface AntigravityProviderState {
   readonly draft: ServerProviderDraft;
-  readonly licenseError?: string | undefined;
+  readonly licenseError?:
+    | { readonly message: string; readonly email: string | undefined }
+    | undefined;
   readonly authRevision: number;
   readonly supportsAudioInput: boolean;
+}
+
+// Missing identity invalidates quota windows, but only a confirmed switch clears a denial.
+function licenseErrorForAccount(
+  { draft, licenseError }: AntigravityProviderState,
+  email: string | undefined,
+) {
+  if (!licenseError || !email || draft.usageLimits?.needsUsageAccess) return licenseError;
+  if (!licenseError.email) return { ...licenseError, email };
+  return licenseError.email.toLowerCase() === email.toLowerCase() ? licenseError : undefined;
 }
 
 export class AntigravityProbeIncompatibility extends Schema.TaggedError<AntigravityProbeIncompatibility>()(
@@ -371,7 +383,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   const stampSnapshot = ({ draft, licenseError }: AntigravityProviderState) =>
     options.stampIdentity(
       licenseError && draft.status === "ready"
-        ? { ...draft, status: "error", message: licenseError }
+        ? { ...draft, status: "error", message: licenseError.message }
         : draft,
     );
   const getSnapshot = SubscriptionRef.get(metadata).pipe(Effect.flatMap(stampSnapshot));
@@ -421,8 +433,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
               ...state,
               // An older health check or session must not relabel these windows.
               authRevision: cliRead ? state.authRevision + 1 : state.authRevision,
-              licenseError:
-                cliRead && isOtherAccount(draft, cliEmail) ? undefined : state.licenseError,
+              licenseError: cliRead ? licenseErrorForAccount(state, cliEmail) : state.licenseError,
               draft: {
                 ...draft,
                 auth: cliRead ? { ...draft.auth, email: cliEmail } : draft.auth,
@@ -465,7 +476,11 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       if (state.draft.usageLimits?.needsUsageAccess) return [false, state] as const;
       // The address is read with usage access, so it goes with it.
       const { email: _email, ...auth } = state.draft.auth;
-      return [true, { ...state, draft: { ...state.draft, auth, usageLimits: denied } }] as const;
+      const licenseError = state.licenseError && { ...state.licenseError, email: undefined };
+      return [
+        true,
+        { ...state, licenseError, draft: { ...state.draft, auth, usageLimits: denied } },
+      ] as const;
     });
     if (changed) yield* (yield* Deferred.await(applyUsageLimits))(denied);
   });
@@ -519,7 +534,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
             : authUncheckedMessage);
       return {
         ...state,
-        licenseError: accountChanged ? undefined : state.licenseError,
+        licenseError: licenseErrorForAccount(state, email),
         draft: {
           ...draft,
           auth: {
@@ -653,7 +668,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         draft.slashCommands;
       const next = {
         authRevision: state.authRevision + 1,
-        licenseError: accountChanged ? undefined : state.licenseError,
+        licenseError: licenseErrorForAccount(state, email),
         supportsAudioInput,
         draft: {
           ...draft,
@@ -876,10 +891,13 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       }),
     } satisfies ManagedServerProvider,
     onSessionStarted,
-    onLicenseError: (licenseError: string | undefined) =>
+    onLicenseError: (message: string | undefined) =>
       SubscriptionRef.updateSome(metadata, (state) =>
-        state.draft.auth.status === "authenticated" && state.licenseError !== licenseError
-          ? Option.some({ ...state, licenseError })
+        state.draft.auth.status === "authenticated" && state.licenseError?.message !== message
+          ? Option.some({
+              ...state,
+              licenseError: message ? { message, email: state.draft.auth.email } : undefined,
+            })
           : Option.none(),
       ),
     onConfigOptionsUpdated,
