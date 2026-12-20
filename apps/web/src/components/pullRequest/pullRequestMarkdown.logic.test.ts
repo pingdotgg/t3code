@@ -186,6 +186,7 @@ describe("pullRequestCommentPreview", () => {
     ["Cache holds 10<sup>6</sup> entries, not 106.", "Cache holds 10⁶ entries, not 106."],
     ["Timeout is 10<sup>-3</sup> s; store H<sub>2</sub>O.", "Timeout is 10⁻³ s; store H₂O."],
     ["See note<sup>[2](#n2)</sup> and Q<sup>th</sup>.", "See note2 and Qth."],
+    ["- [x] Ran the tests\n- [ ] Update the docs", "[x] Ran the tests [ ] Update the docs"],
   ])("extracts readable text from %s", (body, expected, provider = "github") => {
     expect(pullRequestCommentPreview(body, provider)).toBe(expected);
   });
