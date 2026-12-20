@@ -555,25 +555,32 @@ t3_acquire_lock() {
       fi
     fi
     if [ "$T3_RC" = 0 ]; then
+      if [ "$T3_GUARDED" = 0 ] && [ "$T3_BREAK_HELD" = 0 ]; then
+        printf 'Cannot safely recover %s.break. If no %s is running, remove %s.break and retry.\\n' "$1" "$4" "$1" >&2
+        exit 1
+      fi
       T3_UNSAFE=0
-      if [ -d "$1" ] && [ "$4" = installation ]; then
-        # Older installers used a directory instead of a PID file.
-        T3_LOCK_UNOWNED=$((T3_LOCK_UNOWNED + 1))
-        if [ "$T3_LOCK_UNOWNED" -ge 5 ]; then
-          if [ "$T3_GUARDED" = 1 ]; then rm -rf "$1"; else T3_UNSAFE=1; fi
-        fi
-      elif [ -f "$1" ] && T3_OWNER="$(cat "$1" 2>/dev/null)"; then
-        if [ -z "$T3_OWNER" ]; then
+      T3_PID_FILE="$1"
+      if [ -d "$1" ] && [ ! -L "$1" ] && [ "$4" = installation ]; then
+        # Older installers rename pid.tmp to pid and never take the guard.
+        T3_PID_FILE="$1/pid"
+      fi
+      if [ -f "$T3_PID_FILE" ] && T3_OWNER="$(cat "$T3_PID_FILE" 2>/dev/null)"; then
+        if [ "$T3_PID_FILE" != "$1" ]; then
+          T3_LOCK_UNOWNED=0
+          case "$T3_OWNER" in "" | 0* | *[!0-9]*) T3_OWNER= ;; esac
+        elif [ -z "$T3_OWNER" ]; then
           T3_LOCK_UNOWNED=$((T3_LOCK_UNOWNED + 1))
         else
           T3_LOCK_UNOWNED=0
         fi
         if { [ -n "$T3_OWNER" ] || [ "$T3_LOCK_UNOWNED" -ge 5 ]; } && ! t3_pid_alive "$T3_OWNER"; then
           if [ "$T3_GUARDED" = 0 ] || [ -e "$1.releasing.$T3_OWNER" ]; then T3_UNSAFE=1; fi
-          if ! T3_CURRENT_OWNER="$(cat "$1" 2>/dev/null)" || [ "$T3_CURRENT_OWNER" != "$T3_OWNER" ]; then
+          if ! T3_CURRENT_OWNER="$(cat "$T3_PID_FILE" 2>/dev/null)" || [ "$T3_CURRENT_OWNER" != "$T3_OWNER" ]; then
             T3_UNSAFE=0
           elif [ "$T3_UNSAFE" = 0 ]; then
-            rm -f "$1"
+            rm -f "$T3_PID_FILE"
+            if [ "$T3_PID_FILE" != "$1" ]; then rmdir "$1"; fi
           fi
         fi
       else
