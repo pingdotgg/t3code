@@ -17,6 +17,7 @@ import {
 } from "@t3tools/shared/markdownNativeAutolinks";
 import { isWindowsAbsolutePath, isWindowsDrivePath } from "@t3tools/shared/path";
 import { mathKind, mayContainMath, parseMarkdownWithMath } from "@t3tools/shared/markdownMath";
+import { markdownWithWideListItems } from "@t3tools/shared/markdownWideListItems";
 import { hasRightToLeftLetter, textDirection } from "@t3tools/shared/textDirection";
 
 const parser = unified().use(remarkParse).use(remarkGfm).use(remarkKeepWindowsProsePaths);
@@ -745,54 +746,6 @@ function markdownWithImageParagraphs(markdown: string): string {
 }
 
 // HTML wrappers can expose Markdown that wasn't in the first AST, so normalize them first.
-const WIDE_LIST_ITEM = /(?:^|\n)[\t >]*(?:[-+*]|\d{1,9}[.)]) {5}/;
-
-/**
- * CommonMark reads text five or more spaces past a list marker as indented code. Web and Find in
- * Thread reparse it as the item's text (`remarkNormalizeListItemIndentation`); native has no such
- * pass, so this removes the first line's excess indentation from each of the code's lines.
- */
-function markdownWithWideListItems(markdown: string): string {
-  if (!WIDE_LIST_ITEM.test(markdown)) return markdown;
-  const [, source] = splitLeadingBom(markdown);
-  const edits: MarkdownEdit[] = [];
-  const lineEnd = (offset: number) => {
-    const newline = source.indexOf("\n", offset);
-    const end = newline === -1 ? source.length : newline;
-    return source[end - 1] === "\r" ? end - 1 : end;
-  };
-  const visit = (node: MarkdownNode) => {
-    if (!("children" in node)) return;
-    const code = node.type === "listItem" ? node.children[0] : undefined;
-    const start = code?.position?.start;
-    if (
-      code?.type === "code" &&
-      start?.offset !== undefined &&
-      start.line === node.position?.start.line &&
-      source[start.offset] === " "
-    ) {
-      const lines = code.value.split("\n");
-      const indent = /^ */.exec(lines[0]!)![0].length;
-      const itemEdits: MarkdownEdit[] = [];
-      let offset = start.offset;
-      for (const line of lines) {
-        const end = lineEnd(offset);
-        const text = end - line.length;
-        const removed = Math.min(indent, /^ */.exec(line)![0].length);
-        const edit = { start: text - 4, end: text + removed, content: "" };
-        if (line.trim() && /^ +$/.test(source.slice(edit.start, edit.end))) itemEdits.push(edit);
-        else if (line.trim()) return;
-        offset = source.indexOf("\n", end) + 1;
-      }
-      if (indent > 0) edits.push(...itemEdits);
-      return;
-    }
-    node.children.forEach(visit);
-  };
-  visit(parse(markdown));
-  return applyMarkdownEdits(markdown, edits);
-}
-
 function normalizedMarkdown(markdown: string): string {
   return markdownWithWindowsPathDestinations(markdownWithHtml(markdownWithWideListItems(markdown)));
 }

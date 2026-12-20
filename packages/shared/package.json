@@ -690,6 +690,10 @@
       "types": "./src/markdownNativeAutolinks.ts",
       "import": "./src/markdownNativeAutolinks.ts"
     },
+    "./markdownWideListItems": {
+      "types": "./src/markdownWideListItems.ts",
+      "import": "./src/markdownWideListItems.ts"
+    },
     "./markdownScriptPunctuationAutolinks": {
       "types": "./src/markdownScriptPunctuationAutolinks.ts",
       "import": "./src/markdownScriptPunctuationAutolinks.ts"

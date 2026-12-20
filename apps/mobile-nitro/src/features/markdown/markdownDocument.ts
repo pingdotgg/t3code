@@ -13,6 +13,7 @@ import {
   visitMarkdownLines,
 } from "@t3tools/shared/markdownLinks";
 import { markdownWithNativeAutolinks as wrapNativeAutolinks } from "@t3tools/shared/markdownNativeAutolinks";
+import { markdownWithWideListItems as dedentWideListItems } from "@t3tools/shared/markdownWideListItems";
 
 // apps/mobile's useEnrichedLinkVariants pill geometry.
 const PILL = { radius: 6, paddingHorizontal: 5, paddingVertical: 2 };
@@ -946,6 +947,9 @@ export function inlineVideoLinks<T extends { readonly name: string }>(
   };
 }
 
+/** Wide-indented list items as their text rather than code, as web reads them, like apps/mobile. */
+const markdownWithWideListItems = cached(dedentWideListItems);
+
 /** Every bare URL written as `<url>`, so md4c links it where web does, like apps/mobile. */
 export const markdownWithNativeAutolinks = cached(wrapNativeAutolinks);
 
@@ -953,3 +957,16 @@ export const markdownWithNativeAutolinks = cached(wrapNativeAutolinks);
 export const markdownWithHtmlImages = cached((markdown: string): string =>
   rewriteInlineMarkdownImageUrls(markdown, NO_REPLACEMENTS),
 );
+
+/** The text the native view parses. Only the iOS renderer parses with md4c; Android's links URLs itself. */
+export function nativeMarkdownSource(
+  text: string,
+  windowsDrivePaths: boolean | undefined,
+  md4c: boolean,
+): string {
+  const markdown = markdownWithHtmlImages(markdownWithWideListItems(text));
+  return markdownWithMultilineFileLinks(
+    md4c ? markdownWithNativeAutolinks(markdown) : markdown,
+    windowsDrivePaths,
+  );
+}

@@ -14,9 +14,7 @@ import {
   markdownLinksJson,
   markdownCitationRange,
   markdownParts,
-  markdownWithHtmlImages,
-  markdownWithMultilineFileLinks,
-  markdownWithNativeAutolinks,
+  nativeMarkdownSource,
 } from "./markdownDocument.ts";
 import { fileLinkColor, markdownStyleJson, type MarkdownStyleVariant } from "./markdownStyle.ts";
 
@@ -69,14 +67,8 @@ const NativeMarkdown = registerView("T3MarkdownView", () => new T3MarkdownView()
   },
 });
 
-function preparedMarkdown(text: string, windowsDrivePaths: boolean | undefined): string {
-  const markdown = markdownWithHtmlImages(text);
-  // Only the iOS renderer parses with md4c; Android's links these URLs itself.
-  return markdownWithMultilineFileLinks(
-    Platform.OS === "ios" ? markdownWithNativeAutolinks(markdown) : markdown,
-    windowsDrivePaths,
-  );
-}
+const preparedMarkdown = (text: string, windowsDrivePaths: boolean | undefined) =>
+  nativeMarkdownSource(text, windowsDrivePaths, Platform.OS === "ios");
 
 let prewarmHost: T3MarkdownView | null = null;
 

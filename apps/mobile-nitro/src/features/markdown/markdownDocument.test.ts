@@ -10,6 +10,7 @@ import {
   markdownWithNativeAutolinks,
   markdownWithReadOnlyTasks,
   markdownWithHtmlImages,
+  nativeMarkdownSource,
   rewriteInlineMarkdownImageUrls,
 } from "./markdownDocument.ts";
 
@@ -346,5 +347,17 @@ describe("markdownLinksJson", () => {
       "spec.md",
       "notes.md · L10",
     ]);
+  });
+});
+
+describe("nativeMarkdownSource", () => {
+  it.each([true, false])("gives wide-indented list items as their text (md4c %s)", (md4c) => {
+    expect(
+      nativeMarkdownSource(
+        "-         **first**\n\n          [second](https://example.com)\n\n              nested",
+        false,
+        md4c,
+      ),
+    ).toBe("- **first**\n\n  [second](https://example.com)\n\n      nested");
   });
 });
