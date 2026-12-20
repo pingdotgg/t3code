@@ -1352,9 +1352,21 @@ const make = Effect.gen(function* () {
       yield* followStreamInEnvironment(
         environmentId,
         Stream.unwrap(makeEnvironmentShellState().pipe(Effect.map(SubscriptionRef.changes))),
-        { onRemoved: Stream.make(EMPTY_SHELL_STATE) },
+        { onRemoved: Stream.make(null) },
       ).pipe(
-        Stream.runForEach((next) => SubscriptionRef.set(state, next)),
+        Stream.runForEach((next) =>
+          SubscriptionRef.update(state, (previous) => {
+            if (next === null) return EMPTY_SHELL_STATE;
+            if (Option.isSome(next.snapshot) || Option.isNone(previous.snapshot)) return next;
+            // Rows awaiting pull request links may never reach disk. Keep them on screen only,
+            // outside the replacement's persistence and resume cursor.
+            return {
+              ...next,
+              snapshot: previous.snapshot,
+              status: next.status === "empty" ? "cached" : next.status,
+            };
+          }),
+        ),
         Effect.forkScoped,
       );
       return state;
