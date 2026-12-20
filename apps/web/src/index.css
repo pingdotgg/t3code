@@ -2944,6 +2944,12 @@ code {
   caret-color: transparent;
 }
 
+/* The direction plugin sees only committed prose. Let live words align an
+   undirected paragraph until the document supplies its own direction. */
+.composer-tiptap > p:not([dir]):has(> [data-voice-rtl]) {
+  direction: rtl;
+}
+
 .composer-voice-live-preview {
   pointer-events: none;
   user-select: none;

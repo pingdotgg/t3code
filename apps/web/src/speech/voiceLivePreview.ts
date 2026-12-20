@@ -1,5 +1,6 @@
 import { resolveTranscriptCommit } from "@t3tools/client-runtime/voice-input";
 import type { SpeechStreamText } from "@t3tools/contracts";
+import { textDirection } from "@t3tools/shared/textDirection";
 import * as Schema from "effect/Schema";
 
 import { useLocalStorage } from "../hooks/useLocalStorage";
@@ -132,6 +133,7 @@ export class VoicePreviewDomController {
     }
 
     const { leading, trailing } = previewBoundarySpaces(trimmed, boundary);
+    this.element.toggleAttribute("data-voice-rtl", textDirection(trimmed) === "rtl");
     if (this.leadingSpaceNode.data !== leading) this.leadingSpaceNode.data = leading;
     if (this.trailingSpaceNode.data !== trailing) this.trailingSpaceNode.data = trailing;
 
