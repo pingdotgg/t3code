@@ -1542,6 +1542,7 @@ function replaySavedLine(
   let plainParts: string[] | undefined = replayEdits ? [] : undefined;
   let plainStart = 0;
   let eraseBudget = 4 * columnLimit;
+  let deleteBudget = 4 * columnLimit;
   // A short REP sequence can draw a full-width rule. Bound expansion including combining marks.
   let repeatBudget = Math.max(256, 4 * line.length);
 
@@ -1712,8 +1713,11 @@ function replaySavedLine(
             removed = Math.min(length - col, removed + (nextFirst || 1));
             index = SAVED_CSI.lastIndex;
           }
-          eraseBudget -= length - col + prefixes.size + suffixes.size;
-          if (eraseBudget < 0) return undefined;
+          // Deletes have their own budget and are skipped past it, as before CSI P was replayed,
+          // so a long run of them cannot exhaust the budget later erases need.
+          const cost = length - col + prefixes.size + suffixes.size;
+          if (cost > deleteBudget) continue;
+          deleteBudget -= cost;
           const delEnd = col + removed;
           const splitStart = columns[col] === 1;
           clearBoundary(col);

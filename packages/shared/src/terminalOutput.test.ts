@@ -279,6 +279,7 @@ describe("appendTerminalOutput under adversarial output", () => {
     expect(terminalOutputReplayLineEdits(`${line}\u001b[8P`)).toBe(expected);
     expect(terminalOutputReplayLineEdits(`${line}${"\u001b[P".repeat(8)}`)).toBe(expected);
     expect(terminalOutputReplayLineEdits(`${line}${"\u001b[P".repeat(8)}\u001b[KOK`)).toBe("OK");
+    expect(terminalOutputReplayLineEdits(`${line}${"\r\u001b[P".repeat(8)}\u001b[KOK`)).toBe("OK");
   });
 });
 
