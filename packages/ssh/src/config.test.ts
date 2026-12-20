@@ -211,6 +211,32 @@ describe("ssh config", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
+  it.effect("keeps every alias when a large Include glob is reached under two Host blocks", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const homeDir = yield* makeTempHomeDir();
+      const includeDir = path.join(homeDir, ".ssh", "config.d");
+      yield* fs.makeDirectory(includeDir, { recursive: true });
+      yield* fs.writeFileString(
+        path.join(homeDir, ".ssh", "config"),
+        "Host dev-*\n  Include config.d/*\nHost prod-*\n  Include config.d/*\n",
+      );
+      for (let n = 1; n <= 257; n += 1) {
+        yield* fs.writeFileString(
+          path.join(includeDir, String(n).padStart(3, "0")),
+          `Host prod-${n}\n  HostName %h.example.com\n`,
+        );
+      }
+      const hosts = yield* discoverSshHosts({ homeDir });
+      assert.equal(hosts.length, 257);
+      assert.equal(
+        hosts.find((host) => host.alias === "prod-257")?.hostname,
+        "prod-257.example.com",
+      );
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("parses known_hosts entries without hashed, revoked or unknown-marker hosts", () =>
     Effect.sync(() => {
       assert.deepEqual(
