@@ -153,6 +153,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerSecretStor
             { encoding: "utf8" },
           ),
         )?.[1];
+        // SDDL names the built-in Administrator (RID 500, as on CI runners) by its alias.
+        const owner = userSid?.endsWith("-500") ? "LA" : userSid;
         // `/save` prints each path's ACL as SDDL, which reads the same in every Windows language.
         const saved = join(yield* fileSystem.makeTempDirectoryScoped(), "acl.txt");
         icacls([secretsDir, "/save", saved, "/T"]);
@@ -171,9 +173,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerSecretStor
           "files\\delivered",
           "later.bin",
         ]);
-        assert.equal(dacls.get(""), `D:PAI(A;OICI;FA;;;${userSid})`);
+        assert.equal(dacls.get(""), `D:PAI(A;OICI;FA;;;${owner})`);
         for (const [name, dacl] of dacls) {
-          if (name !== "") assert.match(dacl, new RegExp(`^D:AI\\(A;[A-Z]*ID;FA;;;${userSid}\\)$`));
+          if (name !== "") assert.match(dacl, new RegExp(`^D:AI\\(A;[A-Z]*ID;FA;;;${owner}\\)$`));
         }
         assert.equal(yield* fileSystem.readFileString(join(secretsDir, "earlier.bin")), "earlier");
       }).pipe(Effect.scoped, Effect.provide(layerServerConfig())),
