@@ -8,6 +8,7 @@ export function attachMcpAppDocumentLink(
   deliver: (data: unknown) => void,
   onStop: (reason: "missing" | "navigated") => void,
 ) {
+  const hostWindow = frame.ownerDocument.defaultView ?? window;
   let port: MessagePort | undefined;
   let disposed = false;
   let loaded = false;
@@ -18,7 +19,7 @@ export function attachMcpAppDocumentLink(
   const dispose = () => {
     disposed = true;
     clearTimeout(handshakeTimeout);
-    window.removeEventListener("message", receive);
+    hostWindow.removeEventListener("message", receive);
     frame.removeEventListener("load", onLoad);
     if (port !== undefined) {
       port.onmessage = null;
@@ -75,7 +76,7 @@ export function attachMcpAppDocumentLink(
     loaded = true;
   };
 
-  window.addEventListener("message", receive);
+  hostWindow.addEventListener("message", receive);
   frame.addEventListener("load", onLoad);
   return {
     dispose,
