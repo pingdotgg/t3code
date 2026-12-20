@@ -1823,6 +1823,27 @@ describe("ChatMarkdown inline code paths of another OS", () => {
       ]);
     });
   });
+
+  it("wraps a long authored path so its file name stays in the column", async () => {
+    setup();
+    await using screen = await render(
+      <div style={{ width: "200px" }}>
+        <ChatMarkdown
+          cwd="/tmp/project"
+          text="See `apps/mobile-nitro/Modules/T3Markdown/android/src/main/java/com/margelo/nitro/app/t3markdown/MarkdownBlocks.kt`."
+        />
+      </div>,
+    );
+    await vi.waitFor(() => {
+      const label = screen.container.querySelector(
+        '.chat-markdown-file-link [data-slot="context-chip-label"]',
+      );
+      expect(label?.textContent).toMatch(/MarkdownBlocks\.kt$/);
+      // A clipped chip's content runs past its box, hiding the file name.
+      const chip = label!.closest<HTMLElement>(".chat-markdown-file-link")!;
+      expect(chip.scrollWidth).toBeLessThanOrEqual(Math.ceil(chip.getBoundingClientRect().width));
+    });
+  });
 });
 
 describe("ChatMarkdown copy of file link labels", () => {

@@ -1291,6 +1291,7 @@ function useChatMarkdownState(
         workspaceRelativePath={fileLinkMeta.workspaceRelativePath}
         panelPath={isAppBundle ? null : panelPath}
         line={fileLinkMeta.line}
+        wrapLabel={chipLabelOverride !== undefined}
         label={
           chipLabelOverride ??
           fileLinkLabel(

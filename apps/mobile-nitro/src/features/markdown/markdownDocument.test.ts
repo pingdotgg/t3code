@@ -278,7 +278,7 @@ describe("inline markdown image extraction and rewriting", () => {
 });
 
 describe("markdownLinksJson", () => {
-  it("turns file links and file path code spans into pills, leaving web links alone", () => {
+  it("pills file links, keeps file path code spans as written, and leaves web links alone", () => {
     const entries = JSON.parse(
       markdownLinksJson(
         "See [the view](apps/web/src/View.tsx:12), `packages/shared/src/path.ts`, [report](sandbox:C:/Users/test/report.md#L7) and [docs](https://example.com).",
@@ -286,17 +286,18 @@ describe("markdownLinksJson", () => {
       ),
     );
     expect(
-      entries.map((entry: { url: string; pill: { label: string } }) => entry.pill.label),
-    ).toEqual(["View.tsx · L12", "report.md · L7", "packages/shared/src/path.ts"]);
+      entries.map((entry: { url: string; pill?: { label: string } }) => entry.pill?.label),
+    ).toEqual(["View.tsx · L12", "report.md · L7", undefined]);
+    expect(entries[2].url).toBe("packages/shared/src/path.ts");
     expect(entries[0].icon).toBe("file-icons/pierre_react.png");
     expect(entries[1].icon).toBe("file-icons/pierre_markdown.png");
   });
 
-  it("pills root file names with a line suffix, not URL schemes", () => {
+  it("links root file names with a line suffix, not URL schemes", () => {
     const entries = JSON.parse(
       markdownLinksJson("See `Makefile:3`, `index.ts:3` and [mail](mailto:a@b.co).", "#0096af"),
     );
-    expect(entries.map((entry: { pill: { label: string } }) => entry.pill.label)).toEqual([
+    expect(entries.map((entry: { url: string }) => entry.url)).toEqual([
       "Makefile:3",
       "index.ts:3",
     ]);

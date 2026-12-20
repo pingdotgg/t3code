@@ -104,8 +104,8 @@ function presentation(
   const link = resolveMarkdownLinkPresentation(url);
   if (link.kind === "file")
     return {
-      // Inline code keeps the path as written; a link to the same URL shares its pill.
-      label: inlineCode ? url : link.label,
+      // Inline code shows the path as written, as wrapping text rather than one unbreakable pill.
+      ...(inlineCode ? {} : { label: link.label }),
       icon: markdownFileIconSource(link.icon),
       chip: { accent: contextChipPresentation("mention").accent, tintsIcon: false },
     };

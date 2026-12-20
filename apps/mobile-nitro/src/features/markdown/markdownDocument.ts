@@ -228,8 +228,10 @@ export function markdownLinksJson(markdown: string, fileColor: string): string {
           url,
           color: fileColor,
           icon: `file-icons/pierre_${resolveMarkdownFileIcon(target.path)}.png`,
-          // Inline code keeps the path as written; a link to the same URL shares its pill.
-          pill: markdownLinkPill(inlineCode.has(url) ? url : fileLinkLabel(target, new Map())),
+          // Inline code shows the path as written, as wrapping text rather than one unbreakable pill.
+          ...(inlineCode.has(url)
+            ? {}
+            : { pill: markdownLinkPill(fileLinkLabel(target, new Map())) }),
         });
       }
       return entries.length === 0 ? "" : JSON.stringify(entries);
