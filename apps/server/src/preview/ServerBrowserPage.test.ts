@@ -676,6 +676,15 @@ describe("server browser action timeout reasons", () => {
     }).catch((cause: unknown) => cause);
     expect(error).toMatchObject({ tag: "PreviewAutomationTimeoutError" });
     expect((error as Error).message).toMatch(/no element matches "#absent"/i);
+
+    const queried = await ServerBrowserPage.hover(page, {
+      selector: 'a[href="/next?ref=example"]',
+      timeoutMs: 1000,
+    }).catch((cause: unknown) => cause);
+    expect(queried).toMatchObject({ tag: "PreviewAutomationTimeoutError" });
+    expect((queried as Error).message).toMatch(/no element matches the target/i);
+    expect((queried as Error).message).not.toContain("ref=example");
+    expect(JSON.stringify((queried as { detail?: unknown }).detail)).not.toContain("ref=example");
   });
 
   it("reports the pointer interception that blocked a hover", async () => {

@@ -926,8 +926,10 @@ const namedTargetTimeout = async (
   if (!(cause instanceof Error && cause.name === "TimeoutError")) return cause;
   const selector = JSON.stringify(input.locator ?? input.selector);
   // The warning leads and the target is capped, so a reply cut short still carries the warning.
-  const target =
-    selector.length > MAX_TARGET_CHARS
+  // A selector can quote a URL; a query string in it may carry a token.
+  const target = selector.includes("?")
+    ? "the target"
+    : selector.length > MAX_TARGET_CHARS
       ? `${selector.slice(0, MAX_TARGET_CHARS).replace(/[\uD800-\uDBFF]$/, "")}...`
       : selector;
   // The host's reply must still beat the broker's short grace after the operation timeout.
@@ -949,7 +951,7 @@ const namedTargetTimeout = async (
       ? `Whether ${target} still matches an element is unknown.`
       : matches === 0
         ? `No element matches ${target} after the timeout; take a fresh snapshot and use its locator.`
-        : `${target} still matches an element after the timeout.`;
+        : `${target.charAt(0).toUpperCase()}${target.slice(1)} still matches an element after the timeout.`;
   const message = withActionabilityReason(warning + found, cause);
   return new ServerBrowserOperationError({
     tag: "PreviewAutomationTimeoutError",
