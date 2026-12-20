@@ -1,4 +1,5 @@
 import {
+  CloudSpeechError,
   CloudSpeechKeys,
   EnvironmentSpeechPostProcessingRequest,
   EnvironmentSpeechPostProcessingResult,
@@ -43,10 +44,13 @@ export * from "./fixtures/ServerData.ts";
 export class FakeUnavailable extends Schema.TaggedError<FakeUnavailable>()("FakeUnavailable", {}) {}
 
 export interface FakeVoice {
-  /** What the environment's model hears in each recording; `hello world` unless set. */
+  /**
+   * What the environment's model hears in each recording; `hello world` unless set. A cloud
+   * provider's refusal answers as the server does, with the provider's reason.
+   */
   readonly transcribe?: (request: {
     readonly cloudProvider: string | null;
-  }) => Effect.Effect<string, FakeUnavailable>;
+  }) => Effect.Effect<string, FakeUnavailable | CloudSpeechError>;
   /** Each transcript's cleanup; the transcript unchanged unless set. */
   readonly cleanUp?: (
     request: EnvironmentSpeechPostProcessingRequest,
@@ -84,6 +88,11 @@ export interface FakeServerOptions {
   readonly dispatch?: (
     command: OrchestrationV2Command,
   ) => Effect.Effect<void, OrchestrationV2DispatchCommandError>;
+  /**
+   * Whether the reply to a command is lost: the server accepts it, then the socket drops before
+   * the answer goes out, as a reconnect mid-request does. `attempt` counts the command's sends.
+   */
+  readonly losesReply?: (command: OrchestrationV2Command, attempt: number) => boolean;
   /** The status the upload endpoint answers each upload with; 200 unless set. */
   readonly upload?: (attachmentId: string) => Effect.Effect<number>;
   /** What the checkout's status reports first; open with no status yet unless set. */
@@ -101,6 +110,7 @@ const encodeBoundedSnapshot = Schema.encodeSync(
   Schema.toCodecJson(OrchestrationV2ThreadBoundedSnapshot),
 );
 const encodeCloudKeys = Schema.encodeSync(Schema.toCodecJson(CloudSpeechKeys));
+const encodeCloudSpeechError = Schema.encodeSync(Schema.toCodecJson(CloudSpeechError));
 const encodeTranscript = Schema.encodeSync(
   Schema.toCodecJson(EnvironmentSpeechTranscriptionResult),
 );
@@ -288,8 +298,18 @@ export const makeFakeServer = (host: FakeHost, options: FakeServerOptions = {}) 
   // Each transcription as the server decodes it: its provider and the samples it heard.
   const transcriptions: Array<{
     readonly cloudProvider: string | null;
+    readonly model: string | null;
     readonly samples: Float32Array;
   }> = [];
+  const transcribed = (reply: Effect.Effect<string, FakeUnavailable | CloudSpeechError>) =>
+    reply.pipe(
+      Effect.map((text) => Response.json(encodeTranscript({ text }))),
+      Effect.catchTags({
+        CloudSpeechError: (error) =>
+          Effect.succeed(Response.json(encodeCloudSpeechError(error), { status: 422 })),
+        FakeUnavailable: () => Effect.succeed(new Response("unavailable", { status: 500 })),
+      }),
+    );
   const heard = (bytes: Uint8Array | null) => {
     if (bytes === null) return new Float32Array();
     const { pcm } = decodeSpeechPcmRequest(bytes);
@@ -337,20 +357,20 @@ export const makeFakeServer = (host: FakeHost, options: FakeServerOptions = {}) 
     ),
   };
   route(host, "/api/voice/transcribe", ({ bytes }) => {
-    transcriptions.push({ cloudProvider: null, samples: heard(bytes) });
-    return orFailure(transcribe({ cloudProvider: null }), (text) =>
-      Response.json(encodeTranscript({ text })),
-    );
+    transcriptions.push({ cloudProvider: null, model: null, samples: heard(bytes) });
+    return transcribed(transcribe({ cloudProvider: null }));
   });
   host.setHttpPatternHandler(
     "cloud-transcription",
     (pathname) => /^\/api\/voice\/cloud\/[^/]+\/transcribe$/.test(pathname),
     ({ url, bytes }) => {
       const cloudProvider = url.pathname.split("/")[4] ?? null;
-      transcriptions.push({ cloudProvider, samples: heard(bytes) });
-      return orFailure(transcribe({ cloudProvider }), (text) =>
-        Response.json(encodeTranscript({ text })),
-      );
+      transcriptions.push({
+        cloudProvider,
+        model: url.searchParams.get("model"),
+        samples: heard(bytes),
+      });
+      return transcribed(transcribe({ cloudProvider }));
     },
   );
   route(host, "/api/voice/post-process", ({ body }) => {
@@ -368,7 +388,19 @@ export const makeFakeServer = (host: FakeHost, options: FakeServerOptions = {}) 
     return { file: `/state/secrets/files/${secretCount.toString(16).padStart(32, "0")}` };
   });
   let sequence = 1;
+  // The server's receipts: a command sent again is answered as it was, not applied twice.
+  const receipts = new Map<string, number>();
+  const attempts = new Map<string, number>();
   const commands = answer(host, ORCHESTRATION_V2_WS_METHODS.dispatchCommand, (command) => {
+    const attempt = (attempts.get(command.commandId) ?? 0) + 1;
+    attempts.set(command.commandId, attempt);
+    const lost = options.losesReply?.(command, attempt) === true;
+    const answered = (sequence: number) =>
+      lost
+        ? Effect.sync(() => host.dropSockets()).pipe(Effect.andThen(Effect.never))
+        : Effect.succeed({ sequence });
+    const receipt = receipts.get(command.commandId);
+    if (receipt !== undefined) return answered(receipt);
     // A fork's side chat joins the shell, as the server's projection adds it.
     if (command.type === "thread.fork") {
       const source = snapshot.threads.find((existing) => existing.id === command.sourceThreadId);
@@ -381,7 +413,11 @@ export const makeFakeServer = (host: FakeHost, options: FakeServerOptions = {}) 
       );
     }
     return (options.dispatch?.(command) ?? Effect.void).pipe(
-      Effect.map(() => ({ sequence: (sequence += 1) })),
+      Effect.flatMap(() => {
+        sequence += 1;
+        receipts.set(command.commandId, sequence);
+        return answered(sequence);
+      }),
     );
   });
   let launchCount = 1;

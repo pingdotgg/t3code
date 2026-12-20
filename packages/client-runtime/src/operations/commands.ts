@@ -37,6 +37,7 @@ import {
 import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Context from "effect/Context";
 import * as Exit from "effect/Exit";
@@ -388,11 +389,26 @@ const resendAfterSocketLoss = Effect.fn("EnvironmentCommands.resendAfterSocketLo
   R,
 >(attempt: Effect.Effect<A, E, R>, maxResends = MAX_LOST_TRANSPORT_RESENDS) {
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+  // A closed session interrupts its requests; giving up must not interrupt the caller with them,
+  // or a send whose answer never came would end silently instead of failing.
+  const givenUp = (exit: Exit.Exit<A, E>) =>
+    Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)
+      ? Effect.fail(
+          new EnvironmentRpcUnavailableError({
+            environmentId: supervisor.target.environmentId,
+            replyLost: true,
+            ...translatableMessage(
+              msg`The connection to ${{ host: supervisor.target.label }} was lost before it answered.`,
+            ),
+          }),
+        )
+      : exit;
   for (let resends = 0; ; resends += 1) {
     const attemptSession = yield* SubscriptionRef.get(supervisor.session);
     const exit = yield* Effect.exit(attempt);
     if (Exit.isSuccess(exit)) return exit.value;
-    if (!isLostTransportCause(exit.cause) || resends >= maxResends) return yield* exit;
+    if (!isLostTransportCause(exit.cause)) return yield* exit;
+    if (resends >= maxResends) return yield* givenUp(exit);
     const replacement = yield* Effect.raceFirst(
       SubscriptionRef.changes(supervisor.session).pipe(
         Stream.filter(
@@ -408,7 +424,7 @@ const resendAfterSocketLoss = Effect.fn("EnvironmentCommands.resendAfterSocketLo
         Effect.as(Option.none()),
       ),
     );
-    if (Option.isNone(replacement)) return yield* exit;
+    if (Option.isNone(replacement)) return yield* givenUp(exit);
   }
 });
 export { resendAfterSocketLoss };

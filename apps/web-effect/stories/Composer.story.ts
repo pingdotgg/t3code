@@ -73,6 +73,7 @@ import {
   submitRequested,
   threadComposerProps,
 } from "../testkit/ComposerHost.ts";
+import { storedInTab } from "../testkit/FakeBrowser.ts";
 
 const HostedNewThreadView = Html.component({
   name: "HostedNewThreadView",
@@ -1250,4 +1251,142 @@ it.effect(
       ),
     );
   },
+);
+
+const forksOf = Effect.map(PlayServers, (servers) =>
+  servers.primary.commands.flatMap((command) => (command.type === "thread.fork" ? [command] : [])),
+);
+const sendsOf = Effect.map(PlayServers, (servers) => servers.primary.messages());
+const reconnect = TestClock.adjust("10 seconds");
+
+it.effect("a side chat fork whose reply a reconnect lost is resent once with the same ids", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    yield* play.mounted(MountPromptEditor, edited("/side what is this"));
+    yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
+    yield* reconnect;
+    yield* play.expect(HtmlLocator.label("Message")).toExist();
+    const forks = yield* forksOf;
+    assert.lengthOf(forks, 2);
+    assert.deepStrictEqual(forks[1], forks[0]);
+    assert.deepStrictEqual(
+      play.root.emitted.filter((event) => event._tag === "StartedSideChat"),
+      [ComposerEvents.StartedSideChat({ threadId: forks[0]!.targetThreadId })],
+    );
+  }).pipe(
+    Effect.provide(
+      playComposer({
+        losesReply: (command, attempt) => command.type === "thread.fork" && attempt === 1,
+      }),
+    ),
+  ),
+);
+
+it.effect("a side chat question whose reply was lost is resent until the server answers", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    yield* play.mounted(MountPromptEditor, edited("/side Why did the build fail?"));
+    yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
+    for (let round = 0; round < 4; round++) yield* reconnect;
+    yield* play.expect(HtmlLocator.label("Message")).toExist();
+    const sends = yield* sendsOf;
+    assert.lengthOf(sends, 4);
+    assert.strictEqual(new Set(sends.map((send) => send.commandId)).size, 1);
+    assert.isTrue(play.root.emitted.some((event) => event._tag === "StartedSideChat"));
+  }).pipe(
+    Effect.provide(
+      playComposer({
+        losesReply: (command, attempt) => command.type === "message.dispatch" && attempt <= 3,
+      }),
+    ),
+  ),
+);
+
+it.effect.each([
+  { case: "twice, then answered", lost: 2, sends: 3, delivered: true },
+  { case: "every time", lost: Infinity, sends: 3, delivered: false },
+])(
+  "an ordinary send whose reply was lost $case is resent twice at most, as apps/web",
+  ({ lost, sends, delivered }) =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      yield* play.mounted(MountPromptEditor, edited("Ship it"));
+      yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
+      for (let round = 0; round < 4; round++) yield* reconnect;
+      yield* play.expect(HtmlLocator.label("Message")).toExist();
+      const sent = yield* sendsOf;
+      assert.lengthOf(sent, sends);
+      assert.strictEqual(new Set(sent.map((send) => send.commandId)).size, 1);
+      // A send that never got its answer comes back to the draft and says why.
+      assert.strictEqual(yield* editorValue, delivered ? "" : "Ship it");
+      if (!delivered) {
+        yield* play
+          .expect(Locator.text("The connection to Local was lost before it answered."))
+          .toExist();
+      }
+    }).pipe(
+      Effect.provide(
+        playComposer({
+          losesReply: (command, attempt) => command.type === "message.dispatch" && attempt <= lost,
+        }),
+      ),
+    ),
+);
+
+it.effect("starting a side chat again after its fork was lost reuses that fork's ids", () => {
+  let losing = true;
+  return Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    yield* play.mounted(MountPromptEditor, edited("/side what is this"));
+    yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
+    for (let round = 0; round < 3; round++) yield* reconnect;
+    yield* play.expect(HtmlLocator.label("Message")).toExist();
+    assert.isFalse(play.root.emitted.some((event) => event._tag === "StartedSideChat"));
+    losing = false;
+    yield* play.mounted(MountPromptEditor, edited("/side what is this"));
+    yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
+    yield* reconnect;
+    const forks = yield* forksOf;
+    assert.isAbove(forks.length, 1);
+    assert.strictEqual(new Set(forks.map((fork) => fork.commandId)).size, 1);
+    assert.strictEqual(new Set(forks.map((fork) => fork.targetThreadId)).size, 1);
+    assert.isTrue(play.root.emitted.some((event) => event._tag === "StartedSideChat"));
+  }).pipe(
+    Effect.provide(
+      playComposer({ losesReply: (command) => losing && command.type === "thread.fork" }),
+    ),
+  );
+});
+
+it.effect("a side chat started again after a reload reuses the fork it lost [#47803]", () =>
+  Effect.gen(function* () {
+    const lost = yield* Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      yield* play.mounted(MountPromptEditor, edited("/side what is this"));
+      yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
+      for (let round = 0; round < 3; round++) yield* reconnect;
+      yield* play.expect(HtmlLocator.label("Message")).toExist();
+      return { forks: yield* forksOf, tab: yield* storedInTab };
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(playComposer({ losesReply: (command) => command.type === "thread.fork" })),
+    );
+    // Only the tab's session storage remembers the fork the reload lost track of.
+    yield* Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      yield* play.mounted(MountPromptEditor, edited("/side what is this"));
+      yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
+      yield* reconnect;
+      const [fork] = yield* forksOf;
+      assert.deepStrictEqual(
+        fork === undefined ? null : { commandId: fork.commandId, target: fork.targetThreadId },
+        { commandId: lost.forks[0]!.commandId, target: lost.forks[0]!.targetThreadId },
+      );
+      assert.isTrue(play.root.emitted.some((event) => event._tag === "StartedSideChat"));
+      assert.deepStrictEqual((yield* storedInTab).session, {});
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(composerApp({ url: "/threads/thread-1", storage: lost.tab })),
+    );
+  }),
 );

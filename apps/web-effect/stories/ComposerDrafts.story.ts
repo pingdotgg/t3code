@@ -15,6 +15,7 @@ import { Locator } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as TestClock from "effect/testing/TestClock";
@@ -54,7 +55,19 @@ import {
   sentMessages,
   submitRequested,
   threadComposerProps,
+  composerApp,
+  surface,
 } from "../testkit/ComposerHost.ts";
+import {
+  firePageEvent,
+  setStorageUnreadable,
+  storedLocally,
+  writeFromAnotherTab,
+} from "../testkit/FakeBrowser.ts";
+import {
+  APPS_WEB_STASH_KEY,
+  appsWebPromptStash,
+} from "../src/domain/composer/appsWebDrafts.test-fixtures.ts";
 
 const repliedCitation: AssistantCitation = {
   version: 1,
@@ -932,4 +945,212 @@ it.effect("a stashed prompt keeps the context its chips cite, and brings it back
     const [sent] = (yield* PlayServers).primary.messages();
     assert.deepStrictEqual(sent?.context?.records, [BUILD_FAILURE]);
   }).pipe(Effect.provide(playComposer())),
+);
+
+const toJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+const fromJson = Schema.decodeUnknownSync(
+  Schema.fromJsonString(
+    Schema.NullOr(
+      Schema.Struct({
+        text: Schema.String,
+        attachments: Schema.Array(Schema.Unknown),
+        previews: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+      }),
+    ),
+  ),
+);
+const draftText = Schema.decodeUnknownSync(
+  Schema.fromJsonString(Schema.Struct({ text: Schema.String })),
+);
+const STASH_KEY = "t3code.effect.prompt-stash.v1";
+const stashEntry = (id: string, text: string) => ({
+  id,
+  createdAt: "2026-12-02T00:00:00.000Z",
+  text,
+  attachments: [],
+});
+const restoreButtons = HtmlLocator.role("button", { name: /^Restore stashed prompt: / });
+
+it.effect(
+  "the stash lists apps/web's stashed prompts after this app's own, and one taken stays taken",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      yield* play.click(HtmlLocator.role("button", { name: "Stashed prompts: 3. Open stash." }));
+      const restore = (text: RegExp) =>
+        HtmlLocator.role("button", { name: new RegExp(`^Restore stashed prompt: ${text.source}`) });
+      yield* play.expect(restore(/mine/)).toExist();
+      yield* play.expect(restore(/Stashed/)).toExist();
+      yield* play.expect(restore(/older/)).toExist();
+      yield* play.click(restore(/Stashed/));
+      yield* play
+        .expect(HtmlLocator.role("button", { name: "Stashed prompts: 2. Open stash." }))
+        .toExist();
+      // apps/web's own copy is left for going back to apps/web.
+      assert.strictEqual(
+        (yield* storedLocally).local?.[APPS_WEB_STASH_KEY],
+        toJson(appsWebPromptStash),
+      );
+    }).pipe(
+      Effect.provide(
+        composerApp({
+          url: "/threads/thread-1",
+          storage: {
+            local: {
+              [APPS_WEB_STASH_KEY]: toJson(appsWebPromptStash),
+              [STASH_KEY]: toJson([stashEntry("own-1", "mine")]),
+            },
+          },
+        }),
+      ),
+    ),
+);
+
+it.effect(
+  "the stash follows another tab, emptying when site data is cleared but kept when storage can't be read, as apps/web [#51947]",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      const badge = (count: number) =>
+        HtmlLocator.role("button", { name: `Stashed prompts: ${count}. Open stash.` });
+      yield* play.expect(HtmlLocator.label("Message")).toExist();
+      yield* writeFromAnotherTab(STASH_KEY, toJson([stashEntry("other-1", "x")]));
+      yield* play.expect(badge(1)).toExist();
+      yield* setStorageUnreadable(true);
+      yield* writeFromAnotherTab(STASH_KEY, "[]");
+      yield* play.expect(badge(1)).toExist();
+      yield* setStorageUnreadable(false);
+      yield* writeFromAnotherTab("unrelated", "1");
+      yield* play.expect(badge(1)).toExist();
+      yield* writeFromAnotherTab(null, null);
+      yield* play.expect(HtmlLocator.role("button", { name: /^Stashed prompts/ })).toBeAbsent();
+      yield* play.expect(restoreButtons).toBeAbsent();
+    }).pipe(Effect.provide(playComposer())),
+);
+
+const DRAFT_KEY = `t3code.effect.draft.${threadKey({ environmentId: PRIMARY_ENVIRONMENT_ID, threadId: ThreadId.make("thread-1") })}`;
+const OTHER_TAB_IMAGE = {
+  type: "image" as const,
+  id: "first",
+  name: "image.png",
+  mimeType: "image/png",
+  sizeBytes: 1,
+};
+const savedDraft = Effect.map(storedLocally, (stored) =>
+  fromJson(stored.local?.[DRAFT_KEY] ?? "null"),
+);
+
+it.effect(
+  "a draft open in two tabs keeps what each tab changed, and waits out unreadable storage, as apps/web [#56802] [#56835]",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      yield* play.expect(HtmlLocator.label("Message")).toExist();
+      assert.strictEqual(yield* editorValue, "draft");
+      // The other tab attached an image to the same draft.
+      yield* writeFromAnotherTab(
+        DRAFT_KEY,
+        toJson({
+          text: "draft",
+          attachments: [OTHER_TAB_IMAGE],
+          previews: { first: "data:image/png;base64,AA==" },
+        }),
+      );
+      yield* play.mounted(MountPromptEditor, edited("edited draft"));
+      yield* TestClock.adjust("300 millis");
+      assert.deepStrictEqual(yield* savedDraft, {
+        text: "edited draft",
+        attachments: [OTHER_TAB_IMAGE],
+        previews: { first: "data:image/png;base64,AA==" },
+      });
+      // While storage can't be read, nothing is written over what the other tab may hold.
+      yield* setStorageUnreadable(true);
+      yield* play.mounted(MountPromptEditor, edited("edited again"));
+      yield* TestClock.adjust("300 millis");
+      yield* setStorageUnreadable(false);
+      assert.strictEqual((yield* savedDraft)?.text, "edited draft");
+      yield* play.mounted(MountPromptEditor, edited("edited again!"));
+      yield* TestClock.adjust("300 millis");
+      assert.strictEqual((yield* savedDraft)?.text, "edited again!");
+      assert.deepStrictEqual((yield* savedDraft)?.attachments, [OTHER_TAB_IMAGE]);
+    }).pipe(
+      Effect.provide(
+        composerApp({
+          url: "/threads/thread-1",
+          storage: { local: { [DRAFT_KEY]: toJson({ text: "draft", attachments: [] }) } },
+        }),
+      ),
+    ),
+);
+
+it.effect(
+  "a message typed after a send takes none of the sent message's images from another tab",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      yield* play.mounted(MountPromptEditor, edited("Ship it"));
+      yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
+      // Another tab still holds the sent message with its image.
+      yield* writeFromAnotherTab(
+        DRAFT_KEY,
+        toJson({ text: "Ship it", attachments: [OTHER_TAB_IMAGE] }),
+      );
+      yield* play.mounted(MountPromptEditor, edited("follow-up"));
+      yield* TestClock.adjust("300 millis");
+      assert.deepStrictEqual(yield* savedDraft, { text: "follow-up", attachments: [] });
+    }).pipe(Effect.provide(playComposer())),
+);
+
+it.effect(
+  "a held send's message is saved when the tab closes before its upload lands, and dropped after, as apps/web [#56406]",
+  () => {
+    const uploaded = Deferred.makeUnsafe<void>();
+    return Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      yield* play.mounted(MountPromptEditor, edited("Read my notes "));
+      yield* play.drop(surface, { files: [new File(["notes"], "notes.txt")] });
+      yield* play.keydown(HtmlLocator.label("Message"), "Enter", { code: "Enter" });
+      yield* play.mounted(MountPromptEditor, submitRequested(1, yield* editorValue));
+      assert.strictEqual(yield* savedDraft, null);
+      yield* firePageEvent("pagehide");
+      assert.match((yield* savedDraft)?.text ?? "", /^Read my notes /);
+      // A page kept for back navigation drops the copy once the send is over.
+      yield* Deferred.succeed(uploaded, undefined);
+      yield* play.expect(HtmlLocator.label("Message")).toExist();
+      assert.lengthOf((yield* PlayServers).primary.messages(), 1);
+      assert.strictEqual(yield* savedDraft, null);
+    }).pipe(
+      Effect.provide(playComposer({ upload: () => Effect.as(Deferred.await(uploaded), 200) })),
+    );
+  },
+);
+
+// ThreadView moves the draft when a thread continues on another machine; here, the move itself.
+const storedDraftKey = (key: string) => `t3code.effect.draft.${key}`;
+const textOf = (raw: string | undefined) => (raw === undefined ? null : draftText(raw).text);
+it.effect(
+  "an unsent draft follows its thread to another machine, unless one waits there, as apps/web [#59951]",
+  () =>
+    Effect.gen(function* () {
+      const api = yield* ComposerApi.ComposerApi;
+      yield* api.moveDraft("here", "there");
+      yield* api.moveDraft("busy", "taken");
+      const { local = {} } = yield* storedLocally;
+      assert.isUndefined(local[storedDraftKey("here")]);
+      assert.strictEqual(textOf(local[storedDraftKey("there")]), "unsent");
+      assert.strictEqual(textOf(local[storedDraftKey("busy")]), "mine");
+      assert.strictEqual(textOf(local[storedDraftKey("taken")]), "theirs");
+    }).pipe(
+      Effect.provide(
+        composerApp({
+          storage: {
+            local: {
+              [storedDraftKey("here")]: toJson({ text: "unsent", attachments: [] }),
+              [storedDraftKey("busy")]: toJson({ text: "mine", attachments: [] }),
+              [storedDraftKey("taken")]: toJson({ text: "theirs", attachments: [] }),
+            },
+          },
+        }),
+      ),
+    ),
 );

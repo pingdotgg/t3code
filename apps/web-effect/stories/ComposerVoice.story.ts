@@ -1,4 +1,4 @@
-import { ThreadId } from "@t3tools/contracts";
+import { CloudSpeechError, ThreadId } from "@t3tools/contracts";
 import { Component, Router } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { HtmlLocator, HtmlPlay, TestMediaQueries } from "effect/ui/html/testing";
@@ -957,5 +957,80 @@ it.effect("samples a resampler pushed past ±1 reach the server clamped, as apps
     yield* expectDraft(play, "hello world");
     const [transcription] = server.voice.transcriptions;
     assert.deepStrictEqual(Array.from(transcription?.samples ?? []), [1, -1, 0.25]);
+  }).pipe(Effect.provide(playComposer())),
+);
+
+it.effect(
+  "a cloud recording goes to the provider's route with the chosen model, and its refusal says why",
+  () => {
+    let attempts = 0;
+    return Effect.gen(function* () {
+      const core = yield* SettingsCoreApi.SettingsCoreApi;
+      const server = (yield* PlayServers).primary;
+      yield* core.updateDevicePreferences({
+        voiceDestination: "cloud",
+        voiceEnvironmentId: PRIMARY_ENVIRONMENT_ID,
+        voiceCloudProvider: "openrouter",
+        voiceCloudModel: "openai/whisper-large-v3",
+      });
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      yield* play.click(startVoice);
+      yield* speak;
+      yield* play.click(HtmlLocator.role("button", { name: "Stop voice input" }));
+      yield* expectDraft(play, "hello world");
+      assert.deepStrictEqual(
+        server.voice.transcriptions.map(({ cloudProvider, model }) => [cloudProvider, model]),
+        [["openrouter", "openai/whisper-large-v3"]],
+      );
+      // The provider's refusal is what the error pill explains, as apps/web's.
+      yield* play.click(startVoice);
+      yield* speak;
+      yield* play.click(HtmlLocator.role("button", { name: "Stop voice input" }));
+      yield* play
+        .expect(
+          HtmlLocator.role("status", {
+            name: "OpenRouter reached a usage limit. Check the account's quota or try again later.",
+          }),
+        )
+        .toHaveText("Transcription failed");
+    }).pipe(
+      Effect.provide(
+        playComposer({
+          voice: {
+            cloudKeys: { openai: false, xai: false, openrouter: true },
+            transcribe: () =>
+              attempts++ === 0
+                ? Effect.succeed("hello world")
+                : Effect.fail(
+                    new CloudSpeechError({ provider: "openrouter", reason: "rate-limit" }),
+                  ),
+          },
+        }),
+      ),
+    );
+  },
+);
+
+// Cancel has no Retry to offer afterwards, so the kept audio is checked on the service itself.
+it.effect("cancel drops a kept recording, so nothing is left to transcribe", () =>
+  Effect.gen(function* () {
+    const api = yield* ComposerApi.ComposerApi;
+    const recording = yield* api.voice.keepRecording(new Uint8Array(8));
+    yield* api.voice.cancel;
+    assert.isNull(yield* api.voice.takeRecording(recording));
+  }).pipe(Effect.provide(playComposer())),
+);
+
+it.effect("a kept recording is taken once: a second Retry of it has nothing to transcribe", () =>
+  Effect.gen(function* () {
+    const api = yield* ComposerApi.ComposerApi;
+    const server = (yield* PlayServers).primary;
+    const recording = yield* api.voice.keepRecording(
+      new Uint8Array(Float32Array.from([0.1, 0.2]).buffer),
+    );
+    assert.strictEqual(yield* api.voice.retry(recording), "hello world");
+    const dropped = yield* Effect.flip(api.voice.retry(recording));
+    assert.isUndefined(dropped.recording);
+    assert.lengthOf(server.voice.transcriptions, 1);
   }).pipe(Effect.provide(playComposer())),
 );

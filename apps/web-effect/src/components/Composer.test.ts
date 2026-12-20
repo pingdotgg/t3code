@@ -1,6 +1,7 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   ChatAttachmentId,
+  EnvironmentId,
   ProjectId,
   ProviderInstanceId,
   RuntimeRequestId,
@@ -9,8 +10,8 @@ import {
 import { Story } from "effect/ui/testing";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 
-import { memoryEnvironmentId } from "../services/T3Server.test-fixtures.ts";
 import { ComposerMessage, ComposerNoDeps } from "./Composer.ts";
 import { Toast } from "../ui/index.ts";
 import { DraftReviewComments } from "./composer/reviewComments.ts";
@@ -18,9 +19,35 @@ import { DraftPendingKeys } from "./composer/pendingKeys.ts";
 import { CodexFeedbackSubmissions } from "./composer/codexFeedback.ts";
 import { HeldSendFailures } from "./composer/heldSends.ts";
 import { DraftUploads } from "../services/AttachmentUploads.ts";
-import { MEMORY_COMPOSER_CATALOG } from "../services/ComposerApi.test-fixtures.ts";
+import { ComposerCatalog } from "../domain/composer/composerSchemas.ts";
 import type { StoredDraft } from "../domain/composer/composerSchemas.ts";
 import type { PendingQuestion } from "../model.ts";
+
+const memoryEnvironmentId = EnvironmentId.make("env-local");
+// Enough of a catalog for a question to take files: Codex, with uploads up to 50 MiB.
+const CATALOG = Schema.decodeSync(ComposerCatalog)({
+  freshContextSupported: true,
+  fileAttachmentMaxBytes: 50 * 1024 * 1024,
+  multipleModelsSupported: true,
+  environmentId: "env-local",
+  serverVersion: null,
+  providers: [
+    {
+      instanceId: "codex",
+      driver: "codex",
+      displayName: "Codex",
+      supportedRuntimeModes: ["approval-required", "auto", "full-access"],
+      showInteractionModeToggle: true,
+      enabled: true,
+      pickerReady: true,
+      offersSetup: false,
+      statusMessage: "",
+      models: [{ slug: "gpt-5", name: "GPT-5", descriptors: [] }],
+      skills: [],
+      slashCommands: [],
+    },
+  ],
+});
 
 const props = {
   threadId: ThreadId.make("thread-1"),
@@ -135,9 +162,7 @@ describe("Composer question", () => {
           imageKeys: { [existing.id]: "same-image" },
         }));
       s.keepPending("settings").keepPending("notices");
-      s.loaded("catalog", MEMORY_COMPOSER_CATALOG).send(
-        ComposerMessage.ArrivedQuestion({ requestId }),
-      );
+      s.loaded("catalog", CATALOG).send(ComposerMessage.ArrivedQuestion({ requestId }));
       const settle = () => {
         for (const pending of s.current.pending) s.keepPending(pending.command);
       };
