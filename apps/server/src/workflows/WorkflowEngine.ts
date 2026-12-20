@@ -884,14 +884,21 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     }
     if (Option.isNone(result) || result.value._tag !== "Suspended") return;
     if (result.value.failed !== true) return;
-    if (resuming.has(row.run_id) || (yield* store.placesReturning(row.run_id))) return;
+    if (resuming.has(row.run_id) || (yield* store.placesPending(row.run_id))) return;
     const cause = result.value.cause;
     // Held as it was: a run that waited for a person still does.
-    yield* store.runPaused(
+    const paused = yield* store.runPaused(
       row.run_id,
       cause === undefined ? "A step failed." : text(Cause.squash(cause)),
+      undefined,
+      {
+        pauses: Number(row.pauses),
+        updatedAt: row.updated_at,
+        held: Number(row.held),
+        status: row.status,
+      },
     );
-    yield* placesFreed;
+    if (paused) yield* placesFreed;
   });
 
   // A cancelled run's body is gone, so its `onEnd` runs here, outside the engine. The sweep asks
