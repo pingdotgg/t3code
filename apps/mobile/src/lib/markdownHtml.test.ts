@@ -113,11 +113,13 @@ describe("HTML in native Markdown", () => {
     ["Line 1<br><br>Line 2", ["Line 1", "LineBreak", "LineBreak", "Line 2"]],
     ["Line 1<br> <br>Line 2", ["Line 1", "LineBreak", "LineBreak", "Line 2"]],
     ["Line 1<br>\n  <br>\n  Line 2", ["Line 1", "LineBreak", "LineBreak", "Line 2"]],
+    ["<br>Line 2", ["LineBreak", "Line 2"]],
   ])("keeps an HTML link whole when %j breaks its line", async (label, expected) => {
     const link = `<a href="https://example.com">${label}</a>`;
     for (const [markdown, links] of [
       [`See ${link} and ${link}`, 2],
       [`<a href="https://example.com">\n  ${label}\n</a>`, 1],
+      [`<div align="center">\n  ${link}\n</div>`, 1],
     ] as const) {
       const native = markdownForNativeRendering(markdown, ENRICHED_INLINE_FILE_LINK_REGEX);
       const tree = await parseMarkdown(native);

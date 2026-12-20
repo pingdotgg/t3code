@@ -3,6 +3,7 @@ import { act, fakeTimers, render, stubGlobal, type Screen } from "../../../test/
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
+import { isMacPlatform } from "~/lib/utils";
 import "~/index.css";
 
 // Prepare the real worker before tests; Vite's worker transform adds a large inline source map.
@@ -86,6 +87,7 @@ import type { TextPreviewResult } from "./largeTextProtocol";
 import type { ReactElement } from "react";
 import type { OfficeWorkerRequest, OfficeWorkerResult } from "./officePreviewProtocol";
 import { ToastProvider } from "~/components/ui/toast";
+import { shouldTypeToFocusComposer } from "~/components/chat/composerFocusRedirect";
 
 // Real worker imports and WASM initialization can exceed waitFor's default second
 // when the full browser project runs concurrently on CI.
@@ -603,6 +605,24 @@ describe("document output sanitization", () => {
   });
 });
 
+it("numbers a decimal ODT list in decimal inside a Roman-numbered item", async () => {
+  await using screen = await render(
+    <DocumentPages
+      html={`<ol type="i"><li data-odf-prefix="(" data-odf-suffix=")" data-odf-format="i"><p>Outer</p><ol><li data-odf-prefix="" data-odf-suffix=")" data-odf-format="1"><p>Inner</p></li></ol></li></ol>`}
+      name="Lists"
+      output
+    />,
+  );
+  const frame = screen.container.querySelector("iframe")!;
+  const item = (format: string) =>
+    frame.contentDocument?.querySelector(`li[data-odf-format="${format}"]`);
+  await vi.waitFor(() => expect(item("1")).toBeTruthy());
+  const counter = (format: string) =>
+    frame.contentWindow!.getComputedStyle(item(format)!).getPropertyValue("--odf-counter");
+  expect(counter("i")).toBe("lower-roman");
+  expect(counter("1")).toBe("decimal");
+});
+
 it("grows a wide output by the horizontal scrollbar its frame paints", async () => {
   const cells = "<td>wide column</td>".repeat(60);
   await using screen = await render(
@@ -681,6 +701,38 @@ it("keeps an attachment URL when the parent passes a fresh asset object for the 
   }
 });
 
+it("stays in HTML source mode when the file cannot be decoded", async () => {
+  const file = new File(["<p>hello</p>\0"], "page.html", { type: "text/html" });
+  await using screen = await render(
+    <AttachmentFilePreview
+      name={file.name}
+      mimeType={file.type}
+      sizeBytes={file.size}
+      file={file}
+    />,
+  );
+  await screen.getByRole("button", { name: "Show HTML source" }).click();
+  await expect.element(screen.getByText("No preview for this file")).toBeVisible();
+  expect(screen.container.querySelector("iframe")).toBeNull();
+  await screen.getByRole("button", { name: "Show rendered page" }).click();
+  await vi.waitFor(() => expect(screen.container.querySelector("iframe")).not.toBeNull());
+});
+
+it.each([
+  ["NOTICE.doc", "application/octet-stream"],
+  ["report.xls", "application/vnd.ms-excel"],
+] as const)("keeps binary %s out of the text viewer", async (name, mimeType) => {
+  // Word and Excel both use the OLE compound file header.
+  const header = new Uint8Array([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1, 0, 0, 0, 0]);
+  const file = new File([header], name, { type: mimeType });
+  await using screen = await render(
+    <AttachmentFilePreview name={name} mimeType={mimeType} sizeBytes={file.size} file={file} />,
+  );
+  await expect.element(screen.getByText("No preview for this file")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Copy contents" }).query()).toBeNull();
+  expect(screen.getByRole("button", { name: "Try again" }).query()).toBeNull();
+});
+
 it.each(["draft", "thread"] as const)(
   "reads an unknown-size %s workspace file instead of treating it as empty",
   async (source) => {
@@ -702,14 +754,10 @@ it.each(["draft", "thread"] as const)(
               : { _tag: "media-file", threadId: ThreadId.make("test"), path: "/repo/binary.txt" },
         }}
       />,
+      { locale: "de" },
     );
-    await vi.waitFor(() =>
-      expect(screen.container.textContent).toContain(
-        "This file contains binary data and cannot be shown as text.",
-      ),
-    );
+    await expect.element(screen.getByText("Diese Datei enthält Binärdaten.")).toBeVisible();
     expect(fetch).toHaveBeenCalled();
-    expect(screen.container.textContent).not.toContain("This file is empty.");
   },
 );
 
@@ -783,6 +831,7 @@ it("reports a denied clipboard write when copying an attached file's contents", 
   using write = vi
     .spyOn(navigator.clipboard, "writeText")
     .mockRejectedValue(new DOMException("Write permission denied.", "NotAllowedError"));
+  using _execCommand = vi.spyOn(document, "execCommand").mockReturnValue(false);
   await screen.getByRole("button", { name: "Copy contents" }).click();
   await expect.element(page.getByText("Could not copy file")).toBeVisible();
   expect(write).toHaveBeenCalledWith("attached notes\n");
@@ -807,19 +856,38 @@ it("copies every indexed line rather than the mounted preview rows", async () =>
   expect(screen.container.querySelector('[role="alert"]')).toBeNull();
 });
 
-it.each([["two.csv", "text/csv", "name,count\nAda,1\nGrace,2\n", "2 rows · 2 columns ·"]] as const)(
-  "labels the counts of %s in the status line",
-  async (name, mimeType, text, label) => {
-    const file = new Blob([text], { type: mimeType });
-    await using screen = await render(
-      <AttachmentFilePreview name={name} mimeType={mimeType} sizeBytes={file.size} file={file} />,
-    );
-    const status = () => screen.container.querySelector('[role="status"]')?.textContent ?? "";
-    // A cold large-text worker can take longer than waitFor's default to boot on CI.
-    await vi.waitFor(() => expect(status()).toMatch(/ [KM]?B$/), { timeout: 10_000 });
-    expect(status()).toContain(label);
-  },
-);
+it("copies offscreen CSV rows with Select All on a non-Latin layout", async () => {
+  const text = "name,count\n" + Array.from({ length: 500 }, (_, i) => `item,${i}`).join("\n");
+  await using screen = await render(<LargeTextViewer name="items.csv" text={text} delimiter="," />);
+  const table = await vi.waitFor(() => {
+    const node = screen.container.querySelector('[role="table"]');
+    expect(node).not.toBeNull();
+    return node!;
+  });
+  const mod = isMacPlatform(navigator.platform) ? { metaKey: true } : { ctrlKey: true };
+  const init = { bubbles: true, cancelable: true, code: "KeyA", ...mod };
+  // On AZERTY this physical key types Q and must not select the file.
+  expect(table.dispatchEvent(new KeyboardEvent("keydown", { ...init, key: "q" }))).toBe(true);
+  table.dispatchEvent(new KeyboardEvent("keydown", { ...init, key: "ф" }));
+  const clipboardData = new DataTransfer();
+  const copy = new ClipboardEvent("copy", { bubbles: true, cancelable: true, clipboardData });
+  expect(table.dispatchEvent(copy)).toBe(false);
+  expect(clipboardData.getData("text/plain")).toBe(text);
+});
+
+it.each([
+  ["two.csv", "text/csv"],
+  ["report.CSV", "application/vnd.ms-excel"],
+] as const)("labels the counts of %s in the status line", async (name, mimeType) => {
+  const file = new Blob(["name,count\nAda,1\nGrace,2\n"], { type: mimeType });
+  await using screen = await render(
+    <AttachmentFilePreview name={name} mimeType={mimeType} sizeBytes={file.size} file={file} />,
+  );
+  const status = () => screen.container.querySelector('[role="status"]')?.textContent ?? "";
+  // A cold large-text worker can take longer than waitFor's default to boot on CI.
+  await vi.waitFor(() => expect(status()).toMatch(/ [KM]?B$/), { timeout: 10_000 });
+  expect(status()).toContain("2 rows · 2 columns ·");
+});
 
 it.each(["archive"] as const)("reauthorizes and retries a failed %s attachment", async (kind) => {
   const bad = URL.createObjectURL(new Blob(["invalid"]));
@@ -943,6 +1011,52 @@ it("finds text in a rendered Markdown attachment while focus is on the panel hea
   await expect.element(find).not.toBeInTheDocument();
   expect(marked()).toBeNull();
   await expect.element(screen.getByRole("button", { name: "Show markdown source" })).toHaveFocus();
+});
+
+it("pages a rendered Markdown attachment with Space and Shift+Space instead of typing into the composer", async () => {
+  const file = new Blob(
+    [Array.from({ length: 40 }, (_, i) => `## Section ${i + 1}\n\nText.\n`).join("\n")],
+    { type: "text/markdown" },
+  );
+  const typed: string[] = [];
+  const redirect = (event: KeyboardEvent) => {
+    if (!shouldTypeToFocusComposer(event)) return;
+    event.preventDefault();
+    typed.push(event.key);
+  };
+  await using screen = await render(
+    <div data-preview-panel-mode="inline" className="flex h-[400px]">
+      <AttachmentFilePreview
+        name="long.md"
+        mimeType={file.type}
+        sizeBytes={file.size}
+        file={file}
+      />
+    </div>,
+  );
+  window.addEventListener("keydown", redirect, true);
+  using _redirect = {
+    [Symbol.dispose]: () => window.removeEventListener("keydown", redirect, true),
+  };
+  await expect.element(screen.getByText("Section 1", { exact: true })).toBeVisible();
+  const scroller = screen.container
+    .querySelector<HTMLElement>("[data-markdown-find-row]")!
+    .closest<HTMLElement>('[data-slot="scroll-area-viewport"]')!;
+  await userEvent.click(screen.getByText("Section 1", { exact: true }));
+  // Space pages with a smooth scroll; a key pressed mid-animation stops short of the edge.
+  const settled = new Promise((resolve) =>
+    scroller.addEventListener("scrollend", resolve, { once: true }),
+  );
+  await userEvent.keyboard(" ");
+  expect(typed).toEqual([]);
+  await settled;
+  const paged = scroller.scrollTop;
+  expect(paged).toBeGreaterThan(0);
+  await userEvent.keyboard("{Shift>} {/Shift}");
+  await vi.waitFor(() => expect(scroller.scrollTop).toBeLessThan(paged));
+  // Only the paging keys stay with the preview; other text still goes to the composer.
+  await userEvent.keyboard("a");
+  expect(typed).toEqual(["a"]);
 });
 
 it("keeps a workspace PDF open across URL renewals and reloads it when the file changes", async () => {

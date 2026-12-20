@@ -1,0 +1,35 @@
+diff --git a/src/nativeAssets.ts b/src/nativeAssets.ts
+index 048ee91fe846b9131cb2eca83f6fdc5a15e97df0..b7a110684d8a616634fce2338ea3e40074057080 100644
+--- a/src/nativeAssets.ts
++++ b/src/nativeAssets.ts
+@@ -133,13 +133,27 @@ export { default } from ${serializedModuleId};
+   }
+ }
+ 
+-// Registers the font when the module runs, so `Text` can use it right away.
++// Registers the font when the module runs, so `Text` can use it right away. The bytes travel as
++// base64: a decimal array literal makes a multi-megabyte font millions of AST nodes, and Hermes
++// compiling that on a phone or emulator runs out of memory.
+ function devFontModule(name: string, data: Buffer) {
+   const serializedName = JSON.stringify(name)
+-  const bytes = Array.from(data).join(',')
++  const encoded = JSON.stringify(data.toString('base64'))
+   const code = `
+ import { Fonts } from 'nitro-ui-renderer/hybrids';
+-Fonts.registerFont(${serializedName}, new Uint8Array([${bytes}]).buffer);
++const encoded = ${encoded};
++const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
++const lookup = new Uint8Array(128);
++for (let index = 0; index < alphabet.length; index++) lookup[alphabet.charCodeAt(index)] = index;
++const padding = encoded.endsWith('==') ? 2 : encoded.endsWith('=') ? 1 : 0;
++const bytes = new Uint8Array((encoded.length / 4) * 3 - padding);
++for (let index = 0, offset = 0; index < encoded.length; index += 4) {
++  const chunk = (lookup[encoded.charCodeAt(index)] << 18) | (lookup[encoded.charCodeAt(index + 1)] << 12) | (lookup[encoded.charCodeAt(index + 2)] << 6) | lookup[encoded.charCodeAt(index + 3)];
++  if (offset < bytes.length) bytes[offset++] = chunk >> 16;
++  if (offset < bytes.length) bytes[offset++] = (chunk >> 8) & 255;
++  if (offset < bytes.length) bytes[offset++] = chunk & 255;
++}
++Fonts.registerFont(${serializedName}, bytes.buffer);
+ export default ${serializedName};
+ `.trim()
+   return { code: code }

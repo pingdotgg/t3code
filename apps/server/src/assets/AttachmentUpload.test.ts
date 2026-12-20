@@ -14,6 +14,7 @@ import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Stream from "effect/Stream";
 
+import { extractedTextPath } from "../attachmentPaths.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import {
@@ -90,7 +91,8 @@ describe("AttachmentUpload", () => {
         expect(yield* store(claims, bytes)).toEqual({ ok: true });
         expect(yield* store(claims, bytes)).toEqual({ ok: true });
         const filePath = path.join(config.attachmentsDir, `${issued.attachmentId}.ipynb`);
-        expect(yield* fileSystem.readFileString(`${filePath}.txt`)).toContain("Violet crates: 19");
+        const sidecar = extractedTextPath(filePath);
+        expect(yield* fileSystem.readFileString(sidecar)).toContain("Violet crates: 19");
         const replacement = new TextEncoder().encode(
           new TextDecoder().decode(bytes).replace("Violet crates: 19", "Violet crates: 28"),
         );
@@ -99,7 +101,7 @@ describe("AttachmentUpload", () => {
           status: 409,
         });
         expect(yield* fileSystem.readFile(filePath)).toEqual(Buffer.from(bytes));
-        expect(yield* fileSystem.readFileString(`${filePath}.txt`)).toContain("Violet crates: 19");
+        expect(yield* fileSystem.readFileString(sidecar)).toContain("Violet crates: 19");
         const claimed = yield* claimPendingAttachments({
           threadId: "document-thread",
           attachments: [
@@ -118,7 +120,7 @@ describe("AttachmentUpload", () => {
         );
         yield* deletePendingAttachment(issued.attachmentId);
         expect(yield* fileSystem.exists(filePath)).toBe(false);
-        expect(yield* fileSystem.exists(`${filePath}.txt`)).toBe(false);
+        expect(yield* fileSystem.exists(sidecar)).toBe(false);
         expect(yield* fileSystem.exists(claimed.claimedPaths[1]!)).toBe(true);
         yield* releaseClaimedAttachments(claimed.claimedPaths);
         expect(yield* fileSystem.exists(claimed.claimedPaths[1]!)).toBe(false);
@@ -284,6 +286,31 @@ describe("AttachmentUpload", () => {
         ok: false,
         status: 400,
       });
+
+      // An upload finishing while free disk space is sampled still counts against the sample.
+      const sampling = yield* Deferred.make<void>();
+      const resume = yield* Deferred.make<void>();
+      const paused = yield* storeAttachmentUpload(
+        yield* largeClaims("paused.mp4"),
+        Stream.die("A refused upload must not be read."),
+      ).pipe(
+        Effect.provideService(FreeDiskBytes, () =>
+          Deferred.succeed(sampling, undefined).pipe(
+            Effect.andThen(Deferred.await(resume)),
+            Effect.as(freeDiskBytes),
+          ),
+        ),
+        Effect.forkChild,
+      );
+      yield* Deferred.await(sampling);
+      expect(
+        yield* storeAttachmentUpload(
+          yield* largeClaims("racing.mp4"),
+          Stream.make(new Uint8Array(1)),
+        ),
+      ).toMatchObject({ ok: false, status: 400 });
+      yield* Deferred.succeed(resume, undefined);
+      expect(yield* Fiber.join(paused)).toMatchObject({ ok: false, status: 507 });
       expect(yield* fileSystem.readDirectory(config.attachmentsDir)).toEqual([]);
     }).pipe(
       Effect.provideService(FreeDiskBytes, () => Effect.succeed(freeDiskBytes)),
