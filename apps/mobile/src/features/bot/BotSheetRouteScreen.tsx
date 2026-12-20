@@ -86,6 +86,7 @@ import {
   deriveSheetHeaderFadeMetrics,
   resolveBotFloatingTopInset,
 } from "./botSheetLayout";
+import { BotQuestionsInTimeline } from "./BotQuestions";
 import { BotGlassPillSurface, BotVerticalRail, useBotChromeIndicators } from "./BotVerticalRail";
 import { BotSyncSheet } from "./BotSyncSheet";
 import { BotWorkContent, BotWorkPanel, useBotWorkDrawer } from "./BotWorkPanel";
@@ -345,9 +346,11 @@ export function BotSheetRouteScreen(props: StaticScreenProps<BotSheetParams>) {
         <BotTimestampRevealConfigContext value={timestampRevealConfig}>
           <ComposerAutoFocusContext value>
             <BotThreadGate key={environmentId} environmentId={environmentId} threadId={threadId}>
-              <ThreadFeedPositionMemoryContext value>
-                <ThreadRouteScreen route={props.route} inspectorPresentation={HOST_BAR} />
-              </ThreadFeedPositionMemoryContext>
+              <BotQuestionsInTimeline botRef={scopeThreadRef(environmentId, threadId)}>
+                <ThreadFeedPositionMemoryContext value>
+                  <ThreadRouteScreen route={props.route} inspectorPresentation={HOST_BAR} />
+                </ThreadFeedPositionMemoryContext>
+              </BotQuestionsInTimeline>
             </BotThreadGate>
           </ComposerAutoFocusContext>
         </BotTimestampRevealConfigContext>

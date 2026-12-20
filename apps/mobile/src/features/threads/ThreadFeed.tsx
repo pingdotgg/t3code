@@ -58,6 +58,7 @@ import { FeedbackRequestCard } from "./FeedbackRequestCard";
 import { HandoffRequestCard } from "./HandoffRequestCard";
 import { SecretRequestCard } from "./SecretRequestCard";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
+import { BotQuestionsUnderRow } from "../bot/BotQuestionsUnderRow";
 import { BotEmotionDotButton, BotEmotionInspector } from "./BotEmotionDot";
 import {
   BOT_BUBBLE_ARRIVAL_STYLE,
@@ -5867,6 +5868,15 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               workflowOpening,
             })}
           </BotSwipeTimestampRow>
+          <BotQuestionsUnderRow
+            itemId={
+              info.item.type === "sent-message"
+                ? info.item.itemId
+                : info.item.type === "message"
+                  ? info.item.message.projectedItem?.item.id
+                  : undefined
+            }
+          />
           {props.worktreeSetup && info.index === setupAnchorIndex ? (
             <WorktreeSetupCard
               key={props.threadId}
