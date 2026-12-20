@@ -1,15 +1,18 @@
-import type { OrchestrationV2TurnItem } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+import * as Option from "effect/Option";
+import type {
+  OrchestrationV2RunAttempt,
+  OrchestrationV2TurnItem,
+  RunAttemptId,
+} from "@t3tools/contracts";
 import { looksLikeInterimNarration } from "./orchestrationV2Timeline.ts";
 
-type AssistantMessagePhase = Extract<
+type AssistantMessageItem = Extract<
   OrchestrationV2TurnItem,
   { readonly type: "assistant_message" }
->["phase"];
-
-type AssistantMessageDelivery = Extract<
-  OrchestrationV2TurnItem,
-  { readonly type: "assistant_message" }
->["delivery"];
+>;
+type AssistantMessagePhase = AssistantMessageItem["phase"];
+type AssistantMessageDelivery = AssistantMessageItem["delivery"];
 
 /** One settled turn in order, reduced to what decides which replies a fold keeps visible. */
 export type TurnFoldReplyEntry =
@@ -246,4 +249,86 @@ export function selectRetainedTurnFoldAssistantIds(
     retained.add(reply.id);
   }
   return retained;
+}
+
+export type SupersededAttemptOutputEntry<Id extends string = string> =
+  | {
+      readonly kind: "assistant";
+      readonly id: Id;
+      readonly attemptId?: RunAttemptId | undefined;
+      readonly attemptStatus?: OrchestrationV2RunAttempt["status"] | undefined;
+      readonly attemptCompletedAt?: DateTime.Utc | null | undefined;
+      readonly phase?: AssistantMessagePhase | undefined;
+      readonly status?: AssistantMessageItem["status"] | undefined;
+      readonly streaming: boolean;
+      readonly completedAt: DateTime.Utc | null;
+      readonly ordinal?: number | undefined;
+    }
+  | {
+      readonly kind: "work";
+      readonly attemptId: RunAttemptId;
+      readonly attemptStatus: OrchestrationV2RunAttempt["status"];
+      readonly attemptCompletedAt: DateTime.Utc | null;
+      readonly startedAt?: DateTime.Utc | null | undefined;
+      readonly createdAt?: string | undefined;
+      readonly ordinal?: number | undefined;
+      readonly hasDeferredWork?: boolean | undefined;
+      readonly deferredWorkLastOrdinal?: number | undefined;
+    };
+
+/**
+ * Assistant replies kept visible across superseded attempts: explicit final answers and the
+ * last pre-steer completed reply when only already-running or post-supersession work followed.
+ */
+export function selectRetainedSupersededAttemptAssistantIds<Id extends string>(
+  entries: ReadonlyArray<SupersededAttemptOutputEntry<Id>>,
+): ReadonlySet<Id> {
+  const replyIds = new Set<Id>();
+  const lastOutputByAttemptId = new Map<RunAttemptId, SupersededAttemptOutputEntry<Id>>();
+  for (const entry of entries) {
+    if (entry.kind === "assistant" && entry.phase === "final_answer") {
+      replyIds.add(entry.id);
+    }
+    if (entry.attemptStatus !== "superseded" || entry.attemptId === undefined) {
+      continue;
+    }
+    const previous = lastOutputByAttemptId.get(entry.attemptId);
+    const deferredEnd = previous?.kind === "work" ? previous.deferredWorkLastOrdinal : undefined;
+    if (deferredEnd !== undefined && entry.ordinal !== undefined && deferredEnd > entry.ordinal) {
+      continue;
+    }
+    if (entry.kind === "work" && entry.hasDeferredWork !== true) {
+      const workStart =
+        entry.startedAt ??
+        (entry.createdAt === undefined
+          ? undefined
+          : Option.getOrUndefined(DateTime.make(entry.createdAt)));
+      const supersededAt = entry.attemptCompletedAt;
+      if (
+        workStart !== undefined &&
+        ((supersededAt !== null && !DateTime.isLessThan(workStart, supersededAt)) ||
+          (previous?.kind === "assistant" &&
+            previous.completedAt !== null &&
+            DateTime.isLessThan(workStart, previous.completedAt)))
+      ) {
+        continue;
+      }
+    }
+    lastOutputByAttemptId.set(entry.attemptId, entry);
+  }
+  for (const entry of lastOutputByAttemptId.values()) {
+    const supersededAt = entry.kind === "assistant" ? (entry.attemptCompletedAt ?? null) : null;
+    if (
+      entry.kind === "assistant" &&
+      !entry.streaming &&
+      entry.phase === undefined &&
+      entry.status === "completed" &&
+      entry.completedAt !== null &&
+      supersededAt !== null &&
+      DateTime.isLessThan(entry.completedAt, supersededAt)
+    ) {
+      replyIds.add(entry.id);
+    }
+  }
+  return replyIds;
 }

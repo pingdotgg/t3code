@@ -1873,7 +1873,7 @@ describe("v2 run and attempt history", () => {
     const rowsFor = (
       replyCompletedSecond: number,
       runStatus: "running" | "completed" = "completed",
-      toolCallVisibility: "showAll" | "zen" = "showAll",
+      toolCallVisibility: "showAll" | "hideSuccessful" | "hideAll" | "zen" = "showAll",
       phase?: "commentary" | "partial_answer" | "final_answer",
       nativeSteer = false,
       trailingToolSecond = 11,
@@ -2004,7 +2004,7 @@ describe("v2 run and attempt history", () => {
       "handles %s after a superseded reply (phase %s, tool at %ss): retained=%s",
       (_label, phase, trailingToolSecond, retained) => {
         for (const runStatus of ["running", "completed"] as const) {
-          for (const visibility of ["showAll", "zen"] as const) {
+          for (const visibility of ["showAll", "hideSuccessful", "hideAll", "zen"] as const) {
             const rows = rowsFor(4, runStatus, visibility, phase, false, trailingToolSecond);
             expect(rows.some((row) => row.id === "old-reply-entry")).toBe(retained);
             expect(rows.some((row) => row.id === "late-tool")).toBe(false);

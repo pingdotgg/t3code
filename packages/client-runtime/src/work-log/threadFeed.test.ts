@@ -1986,6 +1986,124 @@ describe("buildThreadFeed", () => {
       "thinking:",
     ]);
   });
+
+  it.each([
+    ["short unphased answer without trailing tool", undefined, 4, null, true],
+    ["background tool started before the reply", undefined, 4, 1, true],
+    ["late tool started after supersession", undefined, 4, 11, true],
+    ["pre-tool foreground call", undefined, 4, 8, false],
+    ["final_answer before a foreground call", "final_answer", 4, 8, true],
+    ["commentary before a steer", "commentary", 4, null, false],
+    ["unphased reply finished after supersession", undefined, 11, null, false],
+  ] as const)(
+    "retains a superseded attempt's pre-steer reply on mobile (%s, phase=%s, completed=%ss, tool=%s): retained=%s",
+    (_label, phase, completedSecond, trailingToolSecond, retained) => {
+      const at = (second: number) => `2026-06-20T00:00:${String(second).padStart(2, "0")}.000Z`;
+      const firstRootNodeId = NodeId.make("node-attempt-1");
+      const secondRootNodeId = NodeId.make("node-attempt-2");
+      const attempts = [
+        {
+          id: RunAttemptId.make("attempt-1"),
+          runId,
+          attemptOrdinal: 1,
+          rootNodeId: firstRootNodeId,
+          providerInstanceId: ProviderInstanceId.make("provider-instance-1"),
+          providerThreadId: ProviderThreadId.make("provider-thread-1"),
+          providerTurnId: null,
+          reason: "initial",
+          status: "superseded",
+          startedAt: DateTime.makeUnsafe(at(0)),
+          completedAt: DateTime.makeUnsafe(at(10)),
+        },
+        {
+          id: RunAttemptId.make("attempt-2"),
+          runId,
+          attemptOrdinal: 2,
+          rootNodeId: secondRootNodeId,
+          providerInstanceId: ProviderInstanceId.make("provider-instance-1"),
+          providerThreadId: ProviderThreadId.make("provider-thread-1"),
+          providerTurnId: null,
+          reason: "steering_restart",
+          status: "completed",
+          startedAt: DateTime.makeUnsafe(at(10)),
+          completedAt: DateTime.makeUnsafe(at(14)),
+        },
+      ] satisfies ReadonlyArray<OrchestrationV2RunAttempt>;
+
+      const items: OrchestrationV2TurnItem[] = [
+        { ...userMessage(at(0)), nodeId: firstRootNodeId, ordinal: 0 },
+        {
+          ...command(at(1)),
+          id: TurnItemId.make("item-initial-work"),
+          nodeId: firstRootNodeId,
+          ordinal: 1,
+        },
+        {
+          ...assistantMessage(at(completedSecond)),
+          id: TurnItemId.make("item-old-reply"),
+          messageId: MessageId.make("old-reply"),
+          nodeId: firstRootNodeId,
+          ordinal: 2,
+          text: "Short answer.",
+          ...(phase === undefined ? {} : { phase }),
+        },
+        ...(trailingToolSecond === null
+          ? []
+          : [
+              {
+                ...command(at(trailingToolSecond)),
+                id: TurnItemId.make("item-trailing-tool"),
+                nodeId: firstRootNodeId,
+                ordinal: 3,
+              },
+            ]),
+        {
+          ...userMessage(at(10)),
+          id: TurnItemId.make("item-steer"),
+          messageId: MessageId.make("steer"),
+          inputIntent: "steer",
+          nodeId: secondRootNodeId,
+          ordinal: 4,
+        },
+        {
+          ...assistantMessage(at(14)),
+          id: TurnItemId.make("item-new-reply"),
+          messageId: MessageId.make("new-reply"),
+          nodeId: secondRootNodeId,
+          ordinal: 5,
+          text: "Final answer.",
+        },
+      ];
+      const feed = buildThreadFeed(
+        items.map((item, index) => projected(item, index)),
+        { attempts },
+      );
+      for (const visibility of ["showAll", "hideSuccessful", "hideAll", "zen"] as const) {
+        const presented = deriveThreadFeedPresentation(
+          feed,
+          { runId, status: "completed", startedAt: at(0), completedAt: at(14) },
+          new Set(),
+          new Set(),
+          null,
+          false,
+          undefined,
+          { toolCallVisibility: visibility, revealedMessageId: null },
+        );
+        expect(
+          presented.some((row) => row.type === "message" && row.message.id === "old-reply"),
+        ).toBe(retained);
+        expect(
+          presented.some(
+            (row) =>
+              row.type === "activity-group" &&
+              row.activities.some(
+                (activity) => activity.projectedItem.item.id === "item-trailing-tool",
+              ),
+          ),
+        ).toBe(false);
+      }
+    },
+  );
 });
 
 describe("retained v2 feed presentation", () => {
