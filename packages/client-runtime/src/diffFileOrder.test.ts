@@ -220,6 +220,14 @@ describe("orderDiffFilesForReview", () => {
     }
   });
 
+  it("ignores a dynamic import written inside a string that is still open", () => {
+    const importer = file("src/a.ts", ['import { example } from "./z";', "console.log(example);"]);
+    for (const opening of ["export const example = `const a = import(", "const s = 'import("]) {
+      const example = file("src/z.ts", [opening, '  "./a"', ");`;"]);
+      expect(order([importer, example])).toEqual(["src/z.ts", "src/a.ts"]);
+    }
+  });
+
   it("does not carry a dynamic import or an open comment into the next hunk", () => {
     const hunks = [
       { additionLineIndex: 0, deletionLineIndex: 0 },

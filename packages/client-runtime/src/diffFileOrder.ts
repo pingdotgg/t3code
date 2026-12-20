@@ -126,10 +126,13 @@ const DANGLING_DYNAMIC_IMPORT = /\bimport\s*\(\s*$/;
 // Ends a member access or private name (`obj.import(`, `this.#import(`) or a JSDoc `*` margin.
 const NOT_AN_IMPORT_PREFIX = /[.#$*]\s*$/;
 
-// Where `text` ends: in code, after a `//`, or inside a block comment. Strings are skipped so a
-// path such as "/api/*" does not open a comment; one left open ends with the line. Each character
-// is read once, so a long line of escaped quotes stays linear.
-function commentStateAfter(text: string, inBlockComment: boolean): "code" | "line" | "block" {
+// Where `text` ends: in code, inside a string its line leaves open, after a `//`, or inside a
+// block comment. Strings are skipped so a path such as "/api/*" does not open a comment. Each
+// character is read once, so a long line of escaped quotes stays linear.
+function commentStateAfter(
+  text: string,
+  inBlockComment: boolean,
+): "code" | "string" | "line" | "block" {
   let position = 0;
   if (inBlockComment) {
     const close = text.indexOf("*/");
@@ -143,6 +146,7 @@ function commentStateAfter(text: string, inBlockComment: boolean): "code" | "lin
       while (position < text.length && text[position] !== char) {
         position += text[position] === "\\" ? 2 : 1;
       }
+      if (position >= text.length) return "string";
       position++;
     } else if (char !== "/") {
       position++;
