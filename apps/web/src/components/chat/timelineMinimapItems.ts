@@ -134,13 +134,12 @@ const BLOCK_CHILDREN = new Set([
 function isInlineImage(node: Nodes | undefined): boolean {
   if (node?.type !== "element") return false;
   if (node.tagName === "img") return true;
-  const child = node.children[0];
-  return (
-    node.tagName === "a" &&
-    node.children.length === 1 &&
-    child?.type === "element" &&
-    child.tagName === "img"
+  if (node.tagName !== "a") return false;
+  const children = node.children.filter(
+    (child) => child.type !== "text" || child.value.trim() !== "",
   );
+  const child = children[0];
+  return children.length === 1 && child?.type === "element" && child.tagName === "img";
 }
 
 function markdownNodeText(node: Nodes): string {
@@ -179,7 +178,10 @@ function markdownNodeText(node: Nodes): string {
           .map((child, index, siblings) => {
             const value = markdownNodeText(child);
             if (child.type === "element" && BLOCK_CHILDREN.has(child.tagName)) return ` ${value} `;
-            return index > 0 && isInlineImage(child) && isInlineImage(siblings[index - 1])
+            return value !== "" &&
+              index > 0 &&
+              isInlineImage(child) &&
+              isInlineImage(siblings[index - 1])
               ? ` ${value}`
               : value;
           })
