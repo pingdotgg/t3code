@@ -68,6 +68,8 @@ export function AssistantCitationCommentEditor({
   const locale = useFormattingLocale();
   const [comment, setComment] = useState(citation.comment ?? "");
   const [confirmingDiscard, setConfirmingDiscard] = useState(false);
+  // Save opens under the Cite click, so pointer entry alone does not mean hover intent.
+  const [saveTooltipEnabled, setSaveTooltipEnabled] = useState(false);
   const keepEditingRef = useRef<HTMLButtonElement>(null);
   const localInputRef = useRef<HTMLTextAreaElement | null>(null);
   const textareaRef = inputRef ?? localInputRef;
@@ -164,6 +166,7 @@ export function AssistantCitationCommentEditor({
       onKeyDown={(event) => {
         event.stopPropagation();
         if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+        if (event.key === "Tab") setSaveTooltipEnabled(true);
         if (event.key === "Escape") {
           event.preventDefault();
           if (confirmingDiscard) keepEditing();
@@ -258,7 +261,7 @@ export function AssistantCitationCommentEditor({
               <T>Cancel</T>
             </Button>
             <SharedTooltipTrigger
-              disabled={commentTooLong}
+              disabled={commentTooLong || !saveTooltipEnabled}
               label={gt`Save to composer (${{ shortcut: saveShortcut }})`}
               render={
                 <Button
@@ -266,6 +269,7 @@ export function AssistantCitationCommentEditor({
                   disabled={submitDisabled}
                   onPointerDown={(event) => event.preventDefault()}
                   data-citation-save=""
+                  onPointerMove={() => setSaveTooltipEnabled(true)}
                   onClick={submit}
                 />
               }
