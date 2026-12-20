@@ -5301,14 +5301,17 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           Effect.map((outputs) => {
             const entries = new Map<string, string>();
             for (const stdout of outputs) {
-              for (const record of stdout.split("\0")) {
+              for (const [filePath, record] of indexEntriesByPath(stdout)) {
                 const tab = record.indexOf("\t");
-                if (tab === -1) continue;
-                const filePath = record.slice(tab + 1);
-                if (filePath.length === 0 || entries.has(filePath)) continue;
-                const [mode, objectId] = record.slice(0, tab).split(" ");
-                if (!mode || !objectId) continue;
-                entries.set(filePath, `${mode} ${objectId} 0\t${filePath}\0`);
+                // Unmerged conflict entries (stages 1-3) are not force-added files; keep stage 0.
+                if (
+                  tab !== -1 &&
+                  record.slice(0, tab).endsWith(" 0") &&
+                  record.indexOf("\0") === record.length - 1 &&
+                  !entries.has(filePath)
+                ) {
+                  entries.set(filePath, record);
+                }
               }
             }
             return entries;
@@ -5408,8 +5411,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         });
       }
       if (stagedIgnored.size > 0) {
-        // Restore force-added ignored additions dropped by read-tree/reset so git add updates them.
-        const remainingOutputs = yield* listIndexPaths([...stagedIgnored.keys()], ["--cached"]);
+        // Restore force-added ignored additions dropped by read-tree/reset, then refresh them with
+        // add -u so ignored ancestor directories do not make add -A reject them.
+        const stagedIgnoredPaths = [...stagedIgnored.keys()];
+        const remainingOutputs = yield* listIndexPaths(stagedIgnoredPaths, ["--cached"]);
         const remaining = new Set(
           remainingOutputs.flatMap((stdout) =>
             stdout.split("\0").filter((entry) => entry.length > 0),
@@ -5427,13 +5432,30 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             { ...(env ? { env } : {}), stdin: restoreRecords.join("") },
           );
         }
+        const ignoredSelection = commitPathspecs(stagedIgnoredPaths, fromStdin);
+        yield* runGit(
+          "GitVcsDriver.commit.addSelectedIgnored",
+          cwd,
+          [...config, "add", "-u", ...ignoredSelection.args],
+          { env, stdin: ignoredSelection.stdin },
+        );
       }
-      yield* runGit(
-        "GitVcsDriver.commit.addSelected",
-        cwd,
-        [...config, "add", "-A", ...selection.args],
-        { env, stdin: selection.stdin },
-      );
+      const remainingFilePaths =
+        stagedIgnored.size > 0
+          ? filePaths.filter((filePath) => !stagedIgnored.has(filePath))
+          : filePaths;
+      if (remainingFilePaths.length > 0) {
+        const addSelection =
+          remainingFilePaths.length === filePaths.length
+            ? selection
+            : commitPathspecs(remainingFilePaths, fromStdin);
+        yield* runGit(
+          "GitVcsDriver.commit.addSelected",
+          cwd,
+          [...config, "add", "-A", ...addSelection.args],
+          { env, stdin: addSelection.stdin },
+        );
+      }
       return { ...selection, filePaths, fromStdin };
     } else {
       // add -A marks unmerged paths resolved, so refuse while one still has conflict markers.
