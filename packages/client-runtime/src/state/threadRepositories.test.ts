@@ -230,6 +230,36 @@ describe("threadRepositorySections", () => {
     ).toEqual([{ repositoryPath: "/work/api", name: "api", cwd: "/wt/api" }]);
   });
 
+  it("waits for the current worktree when a saved repository has a historical scope", () => {
+    const repositoryPath = "/work/shared";
+    const selection = {
+      projection: { checkpoints, checkpointScopes: scopes },
+      threadCwd: "/wt/task",
+      threadIsRepo: false,
+      savedPath: repositoryPath,
+      listingPending: true,
+      taskFolder: null,
+      folders: null,
+    };
+    expect(resolveThreadGitRepository(selection)).toMatchObject({ resolving: true, cwd: null });
+    expect(resolveThreadGitRepository({ ...selection, savedPath: null }).cwd).toBeNull();
+
+    const taskFolder = {
+      repositories: [{ repositoryPath, name: "api", worktreePath: "/wt/task/api" }],
+    };
+    expect(resolveThreadGitRepository({ ...selection, taskFolder })).toMatchObject({
+      resolving: false,
+      cwd: "/wt/task/api",
+    });
+    expect(
+      resolveThreadGitRepository({
+        ...selection,
+        threadCwd: "/work",
+        folders: [{ path: repositoryPath, name: "api", state: "git" }],
+      }).cwd,
+    ).toBe(repositoryPath);
+  });
+
   it("lists a task folder's worktrees, changed first, and never a shared checkout", () => {
     const taskFolder = {
       root: "/wt/task",

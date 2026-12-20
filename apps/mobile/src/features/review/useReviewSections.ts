@@ -6,7 +6,7 @@ import {
   workingTreeStatusRevision,
 } from "@t3tools/client-runtime/state/revisionedQuery";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { useContext, useMemo } from "react";
+import { useContext, useMemo, useState } from "react";
 import { msg, useMessages } from "gt-react-native";
 
 import { deriveThreadCheckpointSummaries } from "@t3tools/client-runtime/state/thread-checkpoints";
@@ -103,13 +103,35 @@ export function useReviewSections(input: {
       ? vcsEnvironment.status({ environmentId, input: { cwd: selectedThreadCwd } })
       : null,
   );
+  // Disabling the queries on disconnect must not switch the cached diff to the thread folder.
+  const scope = JSON.stringify([
+    environmentId,
+    threadId,
+    selectedThreadProject?.id,
+    selectedThreadCwd,
+    selectedThreadWorktreePath,
+  ]);
+  const taskFolder = task.data?.taskFolder ?? null;
+  const folders = projectFolders.data?.folders ?? null;
+  const threadIsRepo = threadStatus.data?.isRepo ?? true;
+  const [last, setLast] = useState({ scope, taskFolder, folders, threadIsRepo });
+  if (
+    last.scope !== scope ||
+    ((task.data !== null || projectFolders.data !== null) &&
+      (taskFolder !== last.taskFolder ||
+        folders !== last.folders ||
+        threadIsRepo !== last.threadIsRepo))
+  ) {
+    setLast({ scope, taskFolder, folders, threadIsRepo });
+  }
+  const retain = !enabled && last.scope === scope && (canReadFiles || fileAccess.isPending);
   const gitRepository = reviewGitRepository({
     projection: canReadFiles ? selectedThread?.projection : undefined,
     threadCwd: selectedThreadCwd,
     threadName: selectedThreadProject?.title ?? messages(msg("Project")),
-    threadIsRepo: threadStatus.data?.isRepo ?? true,
-    taskFolder: task.data?.taskFolder ?? null,
-    folders: projectFolders.data?.folders ?? null,
+    threadIsRepo: retain ? last.threadIsRepo : threadIsRepo,
+    taskFolder: retain ? last.taskFolder : taskFolder,
+    folders: retain ? last.folders : folders,
     listingPending: task.isPending || projectFolders.isPending,
     savedPath,
   });

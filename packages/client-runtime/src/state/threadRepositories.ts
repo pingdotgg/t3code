@@ -506,9 +506,17 @@ export function resolveThreadGitRepository(
     threadCwd: input.threadCwd,
   });
   const saved = repositories.find((entry) => entry.repositoryPath === input.savedPath);
-  // Reading the thread folder while restoring a saved repository would show the wrong history.
-  const resolving = input.savedPath !== null && !saved && input.listingPending;
   const repository = saved ?? (input.threadIsRepo ? null : (repositories[0] ?? null));
+  // A checkpoint can match the saved path but still point at the checkout a moved thread left.
+  const path = input.savedPath ?? repository?.repositoryPath;
+  const resolving =
+    input.listingPending &&
+    path !== undefined &&
+    !(input.taskFolder
+      ? input.taskFolder.repositories.some((entry) => entry.repositoryPath === path)
+      : input.folders?.some(
+          (folder) => folder.state === "git" && folder.path === path && path !== input.threadCwd,
+        ));
   const cwd = resolving ? null : (repository?.cwd ?? input.threadCwd);
   return { repositories, repository, resolving, cwd };
 }
