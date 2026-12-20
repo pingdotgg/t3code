@@ -177,7 +177,8 @@ describe("ManagedRelayClient", () => {
         expect(Exit.isFailure(reset)).toBe(defectOnClear);
         yield* register;
         yield* status;
-        expect(exchanges).toBe(cachedExchanges + 2);
+        // A failed store clear keeps the primary's tokens; the background cache still resets.
+        expect(exchanges).toBe(cachedExchanges + (defectOnClear ? 1 : 2));
       }).pipe(
         Effect.provide(
           layerManagedRelayTest(
