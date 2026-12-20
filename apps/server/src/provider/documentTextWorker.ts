@@ -1262,6 +1262,9 @@ function xml(
   const stack = [root];
   const wordMergeTables = new WeakSet<XmlNode>();
   const epubBranches = extension === ".epub" ? new WeakMap<XmlNode, XmlNode>() : undefined;
+  // Where a form field's added check box mark or drop-down choice sits, until the next text settles it.
+  let formMark: { run: XmlNode; at: number } | undefined;
+  let formChoice: { run: XmlNode; at: number } | undefined;
   let rootTagName: string | undefined;
   let nodes = 0;
   const openTags: SaxesTagPlain[] = [];
@@ -1629,7 +1632,7 @@ function xml(
       const value = node.children.join("");
       const number = value.trim();
       // A sign can follow the digits, as in Ca²⁺.
-      if (/^(?:[+−-]?\d+[+−-]?|[+−-])$/u.test(number))
+      if (/^[\d+−\s-]+$/u.test(number))
         node.children = [value.replace(number, scriptNumber(number, parent.wordScript))];
     }
     if (extension === ".pptx" && parent.name === "r") {
@@ -1839,9 +1842,53 @@ function xml(
       (isCompatibilityChoice && parent.hasSelectedChoice)
     ) {
       parent.children.pop();
-      if (wordRunHidden)
-        parent.children.push(...children(node).filter((c) => c.name === "fldChar"));
+      if (wordRunHidden) {
+        const markers = children(node).filter((c) => c.name === "fldChar");
+        parent.children.push(...markers);
+        if (markers.some((c) => c.attrs.fldCharType === "end")) formChoice = undefined;
+      }
       return;
+    }
+    // Legacy form fields keep their shown value only in ffData. Word also caches a drop-down's choice
+    // as result text, which then replaces the added one; a space typed after a check box replaces the
+    // mark's own. A run can hold a whole field, so its parts are read in order.
+    if (extension === ".docx" && node.name === "r" && !stack.some((c) => c.name === "del")) {
+      for (let at = 0; at < node.children.length; at++) {
+        const part = node.children[at]!;
+        if (typeof part === "string") continue;
+        if (part.name === "t") {
+          const shown = part.children.join("");
+          if (!shown) continue;
+          if (formChoice && /\S/.test(shown)) {
+            formChoice.run.children.splice(formChoice.at, 1);
+            if (formChoice.run === node) at--;
+            formChoice = undefined;
+          }
+          if (formMark && /^\s/.test(shown))
+            formMark.run.children[formMark.at] = (
+              formMark.run.children[formMark.at] as string
+            ).trimEnd();
+          formMark = undefined;
+        } else if (part.name === "fldChar" && part.attrs.fldCharType === "end") {
+          formChoice = undefined;
+        } else if (part.name === "fldChar" && part.attrs.fldCharType === "begin") {
+          const data = childNamed(part, "ffData");
+          const box = childNamed(data, "checkBox");
+          const list = childNamed(data, "ddList");
+          const state = childNamed(box, "checked") ?? childNamed(box, "default");
+          const choice = childNamed(list, "result") ?? childNamed(list, "default");
+          const value = box
+            ? (state && wordVanish(state.attrs) ? "☒" : "☐") + " "
+            : children(list).filter((c) => c.name === "listEntry")[Number(choice?.attrs.val ?? 0)]
+                ?.attrs.val;
+          if (!value) continue;
+          node.children.splice(at, 0, value);
+          node.hasText = true;
+          if (box) formMark = { run: node, at };
+          else formChoice = { run: node, at };
+          at++;
+        }
+      }
     }
     if (
       extension === ".docx" &&
@@ -2496,7 +2543,7 @@ function applyWordRunStyleScripts(
     if (script && child.name === "t") {
       const value = child.children.join("");
       const number = value.trim();
-      if (/^(?:[+−-]?\d+[+−-]?|[+−-])$/u.test(number))
+      if (/^[\d+−\s-]+$/u.test(number))
         child.children = [value.replace(number, scriptNumber(number, script))];
     } else {
       // Text boxes sit inside a drawing run, so keep descending past runs.

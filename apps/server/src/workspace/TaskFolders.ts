@@ -19,6 +19,7 @@ import {
   type WorkspaceLayoutCommandsResult,
   type WorktreeLayoutCommandKind,
   T3_PROJECT_FILE_NAME,
+  trimAsciiWhitespace,
 } from "@t3tools/contracts";
 import { isNetworkPath, isSameOrInsideProjectPath, isWslSharePath } from "@t3tools/shared/path";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
@@ -434,6 +435,12 @@ const layoutAnchor = (
     else anchor = shared;
   }
   return { anchor, unreachable };
+};
+
+const normalizeBaseBranch = (baseBranch: string | undefined): string | undefined => {
+  if (baseBranch === undefined) return undefined;
+  const trimmed = trimAsciiWhitespace(baseBranch);
+  return trimmed === "" || trimmed === "HEAD" ? undefined : trimmed;
 };
 
 const isGitCommandError = Schema.is(GitCommandError);
@@ -1320,6 +1327,7 @@ const make = Effect.gen(function* () {
       const root = yield* allocateRoot(taskPlan, branch);
       // A failed store removal can leave rollback state behind after the directory is gone.
       failedCreations.delete(root);
+      const baseBranch = normalizeBaseBranch(input.baseBranch);
       const empty: TaskFolder = {
         root,
         projectId: taskPlan.projectId,
@@ -1328,6 +1336,7 @@ const make = Effect.gen(function* () {
         projectPath: path.join(root, path.relative(taskPlan.anchor, taskPlan.projectRoot)),
         projectIsWorktree: taskPlan.projectIsRepository,
         repositories: [],
+        ...(baseBranch !== undefined ? { baseBranch } : {}),
       };
       const created: TaskFolderRepository[] = [];
       let repositoriesStartedFromOrigin = false;
@@ -1494,7 +1503,7 @@ const make = Effect.gen(function* () {
                     repository,
                     branch,
                     input.startFromOrigin,
-                    input.baseBranch,
+                    baseBranch,
                     recordBranch(repository.path),
                     (worktree) => Effect.sync(() => created.push(worktree)),
                   )
@@ -1774,7 +1783,11 @@ const make = Effect.gen(function* () {
               path: worktreePath,
             });
           } else {
-            const start = yield* repositoryStart(repositoryPath, startFromOrigin);
+            const start = yield* repositoryStart(
+              repositoryPath,
+              startFromOrigin,
+              taskFolder.baseBranch,
+            );
             yield* git.createWorktree({
               cwd: repositoryPath,
               refName: start.refName,
