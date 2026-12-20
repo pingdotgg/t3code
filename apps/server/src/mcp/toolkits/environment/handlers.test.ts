@@ -3,11 +3,13 @@ import {
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   EventId,
+  McpServerName,
   MessageId,
   ProjectId,
   ProviderInstanceId,
   RunId,
   SecretRef,
+  syncedItemEntryKey,
   ThreadId,
   type OrchestrationV2DomainEvent,
   type ServerSettings,
@@ -108,6 +110,7 @@ const layerEnvironment = (
     readonly consumeSecret?: SecretRequests.SecretRequests["Service"]["consume"];
     readonly settings?: Partial<ServerSettings>;
     readonly settingsSync?: boolean;
+    readonly settingsSyncItems?: boolean;
   } = {},
 ) => {
   const layerBase = McpToolkitSupport.makeMcpTestBaseLayer({
@@ -118,7 +121,11 @@ const layerEnvironment = (
       label: "Test",
       platform: { os: "linux", arch: "x64" },
       serverVersion: "0.0.0",
-      capabilities: { repositoryIdentity: false, settingsSync: overrides.settingsSync === true },
+      capabilities: {
+        repositoryIdentity: false,
+        settingsSync: overrides.settingsSync === true,
+        settingsSyncItems: overrides.settingsSyncItems === true,
+      },
     },
     ...(overrides.settings === undefined ? {} : { settings: overrides.settings }),
   });
@@ -223,6 +230,53 @@ it.effect("rejoins only the requested preference and keeps ordinary agent edits 
     });
     expect((yield* settings.getSettings).syncedSettings.defaultThreadEnvMode?.value).toBe("local");
   }).pipe(Effect.provide(layerEnvironment({ settingsSync: true }))),
+);
+
+it.effect("changes one item's sharing without disclosing its contents or activating it", () =>
+  Effect.gen(function* () {
+    const toolkit = yield* EnvironmentToolkit;
+    const settings = yield* Settings.ServerSettingsService;
+    const name = McpServerName.make("docs");
+    const key = syncedItemEntryKey("mcpServers", name);
+    const sync = (action: string, itemId?: string) =>
+      toolkit
+        .handle("t3_environment_item_sync", {
+          collection: "mcpServers",
+          action,
+          ...(itemId === undefined ? {} : { itemId }),
+        })
+        .pipe(
+          Stream.unwrap,
+          Stream.runCollect,
+          Effect.map((rows) => rows.at(-1)?.result),
+        );
+    yield* settings.updateSettings({
+      mcpServers: {
+        [name]: {
+          enabled: false,
+          transport: { type: "http", url: "https://example.invalid/private", headers: [] },
+        },
+      },
+    });
+    expect(yield* sync("share", name)).toMatchObject({ code: "invalid_request" });
+    yield* settings.updateSettings({ syncSettingsEnabled: true });
+    const status = (shared: boolean, localOverride: boolean) => ({
+      items: [{ itemId: name, shared, localOverride, managed: false }],
+    });
+    expect(yield* sync("list")).toEqual(status(false, false));
+    expect(yield* sync("share")).toMatchObject({ code: "invalid_request" });
+    expect(yield* sync("share", name)).toEqual(status(true, false));
+    const shared = yield* settings.getSettings;
+    expect(yield* sync("keepLocal", name)).toEqual(status(true, true));
+    expect(yield* sync("share", name)).toMatchObject({ code: "invalid_request" });
+    expect((yield* settings.getSettings).syncedSettings[key]).toEqual(shared.syncedSettings[key]);
+    expect(yield* sync("rejoin", name)).toEqual(status(true, false));
+    expect(yield* sync("stop", name)).toEqual(status(false, false));
+    const stopped = yield* settings.getSettings;
+    expect(stopped.syncedSettings[key]?.cleared).toBe(true);
+    expect(stopped.mcpServers[name]).toEqual(shared.mcpServers[name]);
+    expect(stopped.mcpServers[name]?.enabled).toBe(false);
+  }).pipe(Effect.provide(layerEnvironment({ settingsSync: true, settingsSyncItems: true }))),
 );
 
 it.effect("t3_mcp_server_update saves a secretRef as a secret and never shows it back", () => {

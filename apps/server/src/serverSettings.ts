@@ -73,6 +73,7 @@ import {
   portableSettingsSyncEntries,
   reapplyPendingSyncedSettings,
   reconcileDiskSyncedSettings,
+  syncedItemPath,
   type SettingsSyncApplyOptions,
 } from "@t3tools/shared/settingsSync";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
@@ -1050,7 +1051,7 @@ const make = Effect.gen(function* () {
   const syncBaseOptions = (current: ServerSettings): SettingsSyncApplyOptions => ({
     ...syncOptions,
     isItemAllowed: (collection, itemId, value) => {
-      const path = collection === "defaultProjectScripts" ? collection : `${collection}.${itemId}`;
+      const path = syncedItemPath(collection, itemId);
       if (isKeyLocked(path)) return false;
       if (collection !== "providerInstances") return true;
       const instance = value as ProviderInstanceConfig;

@@ -450,6 +450,10 @@ const T3_MCP_TOOL_DEFINITIONS = {
     ["Update", "Updating", "Updated", "environment preferences"],
     "environment-update",
   ),
+  t3_environment_item_sync: tool(
+    ["Update", "Updating", "Updated", "item sharing"],
+    "environment-update",
+  ),
   t3_theme_read: tool(["Read", "Reading", "Read", "themes"], "theme-read"),
   t3_theme_set: tool(["Set", "Setting", "Set", "the theme"], "theme-set"),
   t3_widget_set: tool(["Set", "Setting", "Set", "a Home Screen widget"], "widget-set"),
@@ -566,6 +570,7 @@ const asSummaryInput = (input: unknown): SummaryInput | undefined =>
 
 /** Action tools present each call as the single-purpose tool its action replaced. */
 const ACTION_TOOLS: Readonly<Record<string, (action: string) => string | undefined>> = {
+  t3_environment_item_sync: (action) => (action === "list" ? "t3_environment_read" : undefined),
   preview_act: (action) => `preview_${action}`,
   t3_queue: (action) => `t3_queue_${action}`,
   t3_pending_request: (action) => `t3_pending_request_${action}`,

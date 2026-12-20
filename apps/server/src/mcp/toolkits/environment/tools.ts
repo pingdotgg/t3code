@@ -10,6 +10,7 @@ import {
   ServerSettings,
   SecretRef,
   ServerSettingsPatch,
+  SYNCED_ITEM_COLLECTIONS,
   SYNCED_SERVER_SETTING_KEYS,
   isSyncedServerSettingKey,
   TrimmedNonEmptyString,
@@ -120,6 +121,27 @@ const EnvironmentPreferencesTool = Tool.make("t3_environment_preferences_update"
   }),
   success: Schema.Struct({ ...PreferenceFields, settingsSync }),
 }).annotate(Tool.Destructive, true);
+const EnvironmentItemSyncTool = Tool.make("t3_environment_item_sync", {
+  ...shared,
+  description:
+    "Full access. list shows IDs and sharing status. Changes require one itemId. Before share, check commands, arguments and URL paths for secrets. Credentials and activation stay local.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    collection: Schema.Literals(SYNCED_ITEM_COLLECTIONS),
+    action: Schema.Literals(["list", "share", "keepLocal", "rejoin", "stop"]),
+    itemId: Schema.optionalKey(TrimmedNonEmptyString),
+  }),
+  success: Schema.Struct({
+    items: Schema.Array(
+      Schema.Struct({
+        itemId: Schema.String,
+        shared: Schema.Boolean,
+        localOverride: Schema.Boolean,
+        managed: Schema.Boolean,
+      }),
+    ),
+  }),
+}).annotate(Tool.Destructive, true);
 // A secret is never a plain value: settings.json holds plain values as written.
 const McpValueRead = Schema.Union([Schema.String, Schema.Struct({ stored: Schema.Boolean })]);
 const McpValueWrite = Schema.Union([
@@ -177,6 +199,7 @@ const McpServerUpdateTool = Tool.make("t3_mcp_server_update", {
 export const EnvironmentToolkit = Toolkit.make(
   EnvironmentReadTool,
   EnvironmentPreferencesTool,
+  EnvironmentItemSyncTool,
   McpServersReadTool,
   McpServerUpdateTool,
 );

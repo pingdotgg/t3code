@@ -8,13 +8,22 @@ import {
   type McpServerProjectOverride,
   type McpServerVariable,
   OrchestratorMcpFailure,
+  parseSyncedItemEntryKey,
   type ProjectId,
   type SecretRef,
   type ServerSettings,
   SYNCED_SERVER_SETTING_KEYS,
+  syncedItemEntryKey,
   type SyncedServerSettingKey,
 } from "@t3tools/contracts";
-import { getSyncedKeyState, touchedSyncedKeysForPatch } from "@t3tools/shared/settingsSync";
+import {
+  getSyncedItemState,
+  getSyncedKeyState,
+  syncedItemMatches,
+  syncedItemPatch,
+  syncedItemPath,
+  touchedSyncedKeysForPatch,
+} from "@t3tools/shared/settingsSync";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Environment from "../../../environment/ServerEnvironment.ts";
@@ -388,6 +397,75 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
         ? update
         : executor.withLock(scope.thread.threadId, update);
     }),
+  ),
+  t3_environment_item_sync: McpToolAccess.writesEnvironment(
+    ({ collection, itemId, action }, check) =>
+      Effect.gen(function* () {
+        const scope = yield* McpInvocationContext.McpInvocationContext;
+        const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+        const update = Effect.gen(function* () {
+          yield* check;
+          const { descriptor, settings } = yield* access;
+          if (!descriptor.capabilities.settingsSync || !descriptor.capabilities.settingsSyncItems)
+            return yield* invalid("This environment does not support item sharing.");
+          if (scope.runtimeModeCeiling !== undefined && scope.runtimeModeCeiling !== "full-access")
+            return yield* new OrchestratorMcpFailure({
+              code: "capability_denied",
+              message: "Item sharing requires full access.",
+            });
+          const managed = (id: string) =>
+            isManagedSettingPath(settings.managedPolicy, syncedItemPath(collection, id));
+          const status = (current: ServerSettings, id: string) => {
+            const { shared, localOverride } = getSyncedItemState(
+              current,
+              descriptor.environmentId,
+              collection,
+              id,
+            );
+            return { itemId: id, shared, localOverride, managed: managed(id) };
+          };
+          if (action === "list") {
+            if (itemId !== undefined) return yield* invalid("Omit itemId when listing items.");
+            const current = yield* settings.getSettings.pipe(Effect.mapError(unavailable));
+            if (!current.syncSettingsEnabled) return yield* invalid("Turn on settings sync first.");
+            const ids = new Set(
+              collection === "defaultProjectScripts"
+                ? current.defaultProjectScripts.map((script) => script.id)
+                : Object.keys(current[collection]),
+            );
+            for (const [key, entry] of Object.entries(current.syncedSettings)) {
+              const item = parseSyncedItemEntryKey(key);
+              if (!entry.cleared && item?.collection === collection) ids.add(item.itemId);
+            }
+            return { items: Array.from(ids, (id) => status(current, id)) };
+          }
+          if (itemId === undefined) return yield* invalid("Name one itemId to change.");
+          if (managed(itemId)) return yield* invalid("This item is locked by policy.");
+          const key = syncedItemEntryKey(collection, itemId);
+          const state = (current: ServerSettings) =>
+            getSyncedItemState(current, descriptor.environmentId, collection, itemId);
+          const saved = yield* settings
+            .updateSettings(syncedItemPatch(key, action), (current) => {
+              if (!current.syncSettingsEnabled) return false;
+              const { shared, localOverride } = state(current);
+              if (action === "share") return !shared;
+              return shared && (action === "stop" || localOverride === (action === "rejoin"));
+            })
+            .pipe(Effect.mapError(unavailable));
+          if (
+            !saved.syncSettingsEnabled ||
+            !saved.syncedSettings[key] ||
+            !syncedItemMatches(state(saved), action)
+          )
+            return yield* invalid(
+              "Item sharing did not change. Check enrollment and list the collection.",
+            );
+          return { items: [status(saved, itemId)] };
+        });
+        return yield* scope.thread === undefined
+          ? update
+          : executor.withLock(scope.thread.threadId, update);
+      }),
   ),
   t3_mcp_servers_read: McpToolAccess.reads(({ projectId }) =>
     Effect.gen(function* () {

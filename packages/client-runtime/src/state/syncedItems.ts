@@ -6,11 +6,16 @@ import {
   parseSyncedItemEntryKey,
   requiredScopesForServerSettingsPatch,
   type ServerSettings,
-  type ServerSettingsPatch,
   type SyncedItemCollection,
   syncedItemEntryKey,
 } from "@t3tools/contracts";
-import { getSyncedItemState } from "@t3tools/shared/settingsSync";
+import {
+  getSyncedItemState,
+  syncedItemMatches,
+  syncedItemPatch,
+  syncedItemPath,
+  type SyncedItemAction,
+} from "@t3tools/shared/settingsSync";
 import type { AtomRegistry } from "effect/reactivity";
 import { type M, msg } from "gt-i18n";
 import type { EnvironmentPresentation } from "../connection/presentation.ts";
@@ -50,18 +55,14 @@ const actions = {
   stop: msg("Stop sharing across environments"),
 };
 
-export type SyncedItemAction = keyof typeof actions;
+export type { SyncedItemAction };
 
 export const ITEM_SHARING_WARNING = msg(
   "Templates can include commands, arguments, and URL paths. Remove any secrets from them before sharing. Credential fields and on/off settings stay local.",
 );
 
 function itemAction(key: string, action: SyncedItemAction) {
-  const patch: ServerSettingsPatch =
-    action === "share" || action === "stop"
-      ? { settingsSyncSharedItems: { [key]: action === "share" } }
-      : { settingsSyncLocalOverrides: { [key]: action === "keepLocal" } };
-  return { action, patch, label: actions[action] };
+  return { action, patch: syncedItemPatch(key, action), label: actions[action] };
 }
 
 function itemControl(
@@ -76,7 +77,7 @@ function itemControl(
   const { shared, localOverride } = getSyncedItemState(settings, environmentId, collection, itemId);
   if (!shared && (!exists || environmentCount <= 1)) return null;
   const key = syncedItemEntryKey(collection, itemId);
-  const path = collection === "defaultProjectScripts" ? collection : `${collection}.${itemId}`;
+  const path = syncedItemPath(collection, itemId);
   return {
     environmentId,
     collection,
@@ -202,8 +203,7 @@ export function syncedItemApplied(
 ) {
   if (!settings.syncSettingsEnabled) return false;
   const state = getSyncedItemState(settings, item.environmentId, item.collection, item.itemId);
-  if (action === "stop") return !state.shared;
-  return state.shared && state.localOverride === (action === "keepLocal");
+  return syncedItemMatches(state, action);
 }
 
 export async function saveSyncedItem<E>(

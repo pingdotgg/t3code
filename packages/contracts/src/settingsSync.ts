@@ -72,7 +72,7 @@ export function isModelSelectionSyncedSettingKey(
 }
 
 /** Collections that support opt-in per-item sharing across environments (`item:<collection>:<id>`). */
-const SYNCED_ITEM_COLLECTIONS = [
+export const SYNCED_ITEM_COLLECTIONS = [
   "mcpServers",
   "providerInstances",
   "usageLimitSources",

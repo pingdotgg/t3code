@@ -75,6 +75,23 @@ export interface SyncedItemState {
   readonly hasFleetValue: boolean;
 }
 
+export type SyncedItemAction = "share" | "keepLocal" | "rejoin" | "stop";
+
+export function syncedItemPatch(key: string, action: SyncedItemAction): ServerSettingsPatch {
+  return action === "share" || action === "stop"
+    ? { settingsSyncSharedItems: { [key]: action === "share" } }
+    : { settingsSyncLocalOverrides: { [key]: action === "keepLocal" } };
+}
+
+export function syncedItemMatches(state: SyncedItemState, action: SyncedItemAction) {
+  if (action === "stop") return !state.shared;
+  return state.shared && state.localOverride === (action === "keepLocal");
+}
+
+export function syncedItemPath(collection: SyncedItemCollection, itemId: string) {
+  return collection === "defaultProjectScripts" ? collection : `${collection}.${itemId}`;
+}
+
 const HOST_PREFIX = "host:";
 
 type ParsedEntryKey =
