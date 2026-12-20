@@ -583,7 +583,6 @@ const make = Effect.gen(function* () {
     stopCount?: number,
     answer?: {
       readonly runId: RunId;
-      readonly ownerTaskId: NodeId | undefined;
       readonly executedModel: string | undefined;
     },
   ) {
@@ -598,9 +597,7 @@ const make = Effect.gen(function* () {
         result,
         ...(stoppedThere === undefined ? {} : { stoppedThere }),
         ...(stopCount === undefined ? {} : { stopCount }),
-        ...(answer === undefined
-          ? {}
-          : { resultRun: { runId: answer.runId, ownerTaskId: answer.ownerTaskId } }),
+        ...(answer === undefined ? {} : { remoteResultRunId: answer.runId }),
         ...(answer?.executedModel === undefined ? {} : { executedModel: answer.executedModel }),
       })
       .pipe(
@@ -1106,11 +1103,7 @@ const make = Effect.gen(function* () {
           reply.text ?? noReply,
           "ran-out",
           undefined,
-          {
-            runId,
-            ownerTaskId: owner?.id,
-            executedModel: reply.executedModel,
-          },
+          { runId, executedModel: reply.executedModel },
         );
       }),
     );
