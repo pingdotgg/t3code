@@ -14,9 +14,9 @@ import {
   FLOATING_BOT_BOTTOM_MARGIN,
   floatingBotContentSize,
   floatingBotFeedMaskLocations,
+  floatingBotFrameFitsWindow,
   floatingBotPanelSize,
   floatingBotPlacementArea,
-  floatingBotShownHeadroom,
   isPointInsideFloatingBotFrame,
   parseFloatingBotGlassFrame,
   toAppKitViewRect,
@@ -161,13 +161,20 @@ describe("FloatingBotGlass", () => {
     expect(resize("e", 5000, 0).width).toBe(area.x + area.width - startBounds.x);
   });
 
-  it("keeps room above a shown box for its top edge, but never most of the window", () => {
-    const box = computeFloatingBotPanelBounds(area, undefined, compact);
-    // Alone on its display the room reaches the placement area's top, where the top edge stops.
-    expect(floatingBotShownHeadroom(box, area, false)).toBe(box.y - area.y);
-    // With another display the box keeps most of the window wherever it is moved.
-    expect(floatingBotShownHeadroom(box, area, true)).toBe(box.height);
-    expect(floatingBotShownHeadroom({ ...box, y: area.y + 10 }, area, true)).toBe(10);
+  it("shows a moved panel again only once the page drew the box where the window has it", () => {
+    const fits = (y: number, height: number, viewHeight: number, headroom: number) =>
+      floatingBotFrameFitsWindow(
+        { interactiveRect: { x: insets.left, y, width: compact.width, height } },
+        viewHeight,
+        new Set([headroom]),
+      );
+    const fitted = insets.top + compact.height + insets.bottom;
+    expect(fits(insets.top, compact.height, fitted, 0)).toBe(true);
+    // A frame from before the window grew for the height toggle still ends at the old bottom.
+    expect(fits(insets.top, compact.height, fitted + 236, 0)).toBe(false);
+    // Below the room a top-edge drag took, the box sits under the headroom the page was sent.
+    expect(fits(500 + insets.top, compact.height, 500 + fitted, 500)).toBe(true);
+    expect(fits(insets.top, 500 + compact.height, 500 + fitted, 500)).toBe(false);
   });
 
   it("checks multi-rect Air-Float frames and interactive envelopes for click-through", () => {

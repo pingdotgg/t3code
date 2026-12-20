@@ -220,6 +220,15 @@ export const botQuestionDraftsAtom = Atom.family((_environmentId: EnvironmentId)
   Atom.make<BotQuestionDrafts>(new Map()).pipe(Atom.keepAlive),
 );
 
+/**
+ * A send of answers in flight from any view of the questions. Every view waits for it, since an
+ * answer unlocked elsewhere meanwhile could be sent again, or relocked and then unlocked by the
+ * first send's failure.
+ */
+export const botQuestionAnswersSendingAtom = Atom.family((_environmentId: EnvironmentId) =>
+  Atom.make(false).pipe(Atom.keepAlive),
+);
+
 /** The answer the next send carries, or null when this question is left out of it. */
 export function botQuestionAnswer(
   question: BotQuestion,

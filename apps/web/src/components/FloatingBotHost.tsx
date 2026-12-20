@@ -84,6 +84,7 @@ import {
 } from "./floatingBot/FloatingBotDock";
 import { FloatingBotFeed } from "./floatingBot/FloatingBotFeed";
 import { FloatingBotPendingRequests } from "./floatingBot/FloatingBotPendingRequests";
+import { BotQuestionCards } from "./botWork/BotQuestions";
 import type { FloatingBotOptimisticMessage } from "./floatingBot/floatingBotTimeline";
 import { Button } from "./ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "./ui/empty";
@@ -92,6 +93,7 @@ import { SharedTooltipProvider } from "./ui/shared-tooltip";
 import { Spinner } from "./ui/spinner";
 
 const DRAG_THRESHOLD_PX = 3;
+const DRAG_BAR_HEIGHT_PX = 28;
 const CLICK_THROUGH_APPROACH_PAD_PX = 16;
 
 const FLOATING_OPEN_POPUP_SELECTOR = [
@@ -108,7 +110,7 @@ const FLOATING_OPEN_POPUP_SELECTOR = [
 ].join(",");
 
 const DOCK_CONTROL_SELECTOR =
-  "button, a, input, textarea, [contenteditable='true'], [role='menuitem'], [role='button']";
+  "button, a, input, textarea, label, [contenteditable='true'], [role='menuitem'], [role='button'], [role='radio']";
 const PRESS_CONTROL_SELECTOR = `[data-floating-bot-resize], video, ${DOCK_CONTROL_SELECTOR}`;
 const IN_PAGE_PADDING = { x: 12, y: 6 } as const;
 // Keep in step with `.floating-bot-box-outline` in index.css: the backdrop fills that outline.
@@ -383,7 +385,6 @@ function FloatingBotAirFloatShell({
   const shell = useQuietThreadShell(threadRef);
   const status = shell === null ? null : resolveThreadListStatus(shell);
 
-  const shellRef = useRef<HTMLDivElement>(null);
   const stackRef = useRef<HTMLDivElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
   const focusGainedAtRef = useRef(Number.NEGATIVE_INFINITY);
@@ -737,6 +738,13 @@ function FloatingBotAirFloatShell({
       attributeFilter: ["class", "data-theme-id"],
     });
     const stopResize = stack ? observeResize(stack, scheduleGeometrySync) : null;
+    // A window whose top edge moved also moves the box without resizing it, and puts a resting
+    // pointer at other client coordinates than the last pointermove gave.
+    const onWindowResize = () => {
+      pointerRef.current = null;
+      scheduleGeometrySync();
+    };
+    ownerWindow.addEventListener("resize", onWindowResize);
     const domObserver = stack
       ? new MutationObserver(() => {
           if (openSpringRef.current.x > 0) scheduleGeometrySync();
@@ -749,6 +757,7 @@ function FloatingBotAirFloatShell({
       themeObserver.disconnect();
       domObserver?.disconnect();
       stopResize?.();
+      ownerWindow.removeEventListener("resize", onWindowResize);
     };
   }, [desktopPanel, ownerWindow, scheduleGeometrySync]);
 
@@ -848,11 +857,6 @@ function FloatingBotAirFloatShell({
       }
       if (held || event.buttons !== 0) {
         setIgnoreMouse(false);
-        return;
-      }
-      // Nothing is drawn in the headroom the window keeps above the box, popups included.
-      if (event.clientY < (shellRef.current?.getBoundingClientRect().top ?? 0)) {
-        setIgnoreMouse(true);
         return;
       }
       if (popupContainer.childElementCount > 0 && hasOpenPopup(doc)) {
@@ -1134,7 +1138,6 @@ function FloatingBotAirFloatShell({
 
   return (
     <div
-      ref={shellRef}
       className={cn(
         "relative select-none",
         desktopPanel
@@ -1183,6 +1186,25 @@ function FloatingBotAirFloatShell({
             ))}
           </div>
         ) : null}
+        {desktopPanel ? (
+          // Its surface is the box's air, so the stack's press handler moves the panel from it.
+          <div
+            data-slot="floating-bot-drag-bar"
+            className="floating-bot-glass-island floating-bot-drag-bar absolute z-5 flex items-center rounded-full px-2.5"
+            style={{
+              top: FLOATING_BOT_CONTENT_INSETS.top,
+              left: FLOATING_BOT_CONTENT_INSETS.left,
+              right: FLOATING_BOT_CONTENT_INSETS.right,
+              height: DRAG_BAR_HEIGHT_PX,
+            }}
+          >
+            <FloatingBotCloseButton onClose={closeFloatingBot} tooltipSide="bottom" />
+            <span
+              aria-hidden
+              className="absolute left-1/2 h-1 w-8 -translate-x-1/2 rounded-full bg-muted-foreground/35"
+            />
+          </div>
+        ) : null}
         {poppedOut ? (
           <>
             <div
@@ -1214,6 +1236,7 @@ function FloatingBotAirFloatShell({
             fadeRef={feedFadeRef}
             onGeometryChange={scheduleGeometrySync}
             onGeometryFrame={syncGeometryNow}
+            startInset={desktopPanel ? DRAG_BAR_HEIGHT_PX : 0}
             dock={
               <>
                 {hudError !== null ? (
@@ -1236,6 +1259,7 @@ function FloatingBotAirFloatShell({
                   </div>
                 ) : null}
                 <FloatingBotPendingRequests threadRef={threadRef} onError={showHudError} />
+                <BotQuestionCards botRef={threadRef} floating />
                 <FloatingBotComposer
                   threadRef={threadRef}
                   status={status}

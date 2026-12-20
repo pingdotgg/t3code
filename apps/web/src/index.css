@@ -3279,9 +3279,10 @@ html[data-floating-bot-window="true"] body {
       --floating-bot-island-border: color-mix(in srgb, var(--warning) 36%, transparent);
     }
 
-    /* Native NSGlassEffectView / NSVisualEffectView already renders optical desktop blur & rim. */
-    [data-floating-bot-surface][data-native-glass="liquid"] &,
-    [data-floating-bot-surface][data-native-glass="vibrancy"] & {
+    /* Native NSGlassEffectView / NSVisualEffectView already renders optical desktop blur & rim,
+       behind every island but the drag bar, which has no glass view of its own. */
+    [data-floating-bot-surface][data-native-glass="liquid"] &:not(.floating-bot-drag-bar),
+    [data-floating-bot-surface][data-native-glass="vibrancy"] &:not(.floating-bot-drag-bar) {
       -webkit-backdrop-filter: none;
       backdrop-filter: none;
       --floating-bot-island-border: transparent;
@@ -3408,6 +3409,12 @@ html[data-floating-bot-window="true"] body {
     );
     -webkit-mask-image: var(--floating-bot-feed-mask);
     mask-image: var(--floating-bot-feed-mask);
+    /* FloatingBotFeed sets the SVG filters that blur the bands under the dock and the drag bar. */
+    filter: var(--floating-bot-feed-dock-filter, none);
+  }
+
+  [data-pointer-inside] ~ [data-floating-bot-feed-viewport] > .floating-bot-feed {
+    filter: var(--floating-bot-feed-dock-filter,) var(--floating-bot-feed-start-filter,);
   }
 
   /*
@@ -3488,6 +3495,23 @@ html[data-floating-bot-window="true"] body {
     [data-floating-bot-surface]:not([data-native-glass="liquid"], [data-native-glass="vibrancy"])
       & {
       background: color-mix(in srgb, var(--background) 72%, transparent);
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      transition: none;
+    }
+  }
+
+  /* The bar over the top of the box shows with the outline, and for a keyboard focus inside it. */
+  .floating-bot-drag-bar {
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 200ms ease-out;
+
+    [data-pointer-inside] ~ &,
+    &:has(:focus-visible) {
+      opacity: 1;
+      pointer-events: auto;
     }
 
     @media (prefers-reduced-motion: reduce) {
