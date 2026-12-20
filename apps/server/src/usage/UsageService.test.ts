@@ -3881,11 +3881,8 @@ describe("UsageService", () => {
             // The second read answers from per-file rollups and must report the copy the same way.
             const again = yield* service.readSummary(WINDOW);
             assert.deepStrictEqual(again.buckets, first.buckets);
-            assert.deepStrictEqual(again.ownedSessionKeys, first.ownedSessionKeys);
-            const unchanged = yield* service.readSummary({ ...WINDOW, ifRevision: first.revision });
-            assert.isUndefined(unchanged.ownedSessionKeys);
             // A client that cached these buckets from a server without session keys holds the
-            // revision of the buckets alone, and must be sent the keys.
+            // revision of the buckets without them, and must be sent the keys.
             const bucketsOnlyRevision = NodeCrypto.createHash("sha256")
               .update(
                 encodeUnknownJsonString([
@@ -3897,7 +3894,7 @@ describe("UsageService", () => {
                   null,
                   null,
                   null,
-                  first.buckets,
+                  first.buckets.map(({ ownedSessionKeys: _ownedSessionKeys, ...bucket }) => bucket),
                 ]),
               )
               .digest("base64url");
@@ -3906,7 +3903,7 @@ describe("UsageService", () => {
               ifRevision: bucketsOnlyRevision,
             });
             assert.isUndefined(upgraded.notModified);
-            assert.deepStrictEqual(upgraded.ownedSessionKeys, first.ownedSessionKeys);
+            assert.deepStrictEqual(upgraded.buckets, first.buckets);
             return first;
           }).pipe(Effect.scoped, Effect.provide(layerService({ prefix, home, settings })));
         const remoteSummary = yield* read("usage-mirror-remote", remote);

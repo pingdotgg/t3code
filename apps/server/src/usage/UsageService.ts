@@ -1941,9 +1941,7 @@ export const make = Effect.gen(function* () {
                 ...saved,
                 sources: markedSources,
                 scanDurationMs: Math.max(0, finishedAtMs - startedAtMs),
-                revision:
-                  saved.revision ??
-                  computeUsageSummaryRevision(input, saved.buckets, saved.ownedSessionKeys ?? []),
+                revision: saved.revision ?? computeUsageSummaryRevision(input, saved.buckets),
               },
               fromMemory: true,
             };
@@ -2366,7 +2364,6 @@ export const make = Effect.gen(function* () {
       return rollup;
     };
 
-    const ownedSessionKeySet = new Set<string>();
     const shortHashes = new Map<string, string>();
     const shortHash = (value: string, length: number) => {
       let hash = shortHashes.get(value);
@@ -2378,7 +2375,7 @@ export const make = Effect.gen(function* () {
     };
     const sessionKeysByProvider = new Map<UsageProviderKind, Map<string, Map<string, string>>>();
     // `<session>:<model>`, by the model as recorded: a model filter can keep one model of a session
-    // and not another. Short enough to list a whole window; machines compare keys, never ids.
+    // and not another. Short enough to list on every bucket; machines compare keys, never ids.
     const sessionKey = (provider: UsageProviderKind, sessionId: string, model: string) => {
       let bySession = sessionKeysByProvider.get(provider);
       if (bySession === undefined) {
@@ -2461,14 +2458,12 @@ export const make = Effect.gen(function* () {
               copiedSessionModel === undefined
                 ? undefined
                 : sessionKey(provider, ...copiedSessionModel);
-            if (aggregator.addPreAggregated(bucket, dir, copiedSessionKey)) {
+            const ownedSessionKeys = ownsSessions
+              ? bucket.sessionModels.map((sessionModel) => sessionKey(provider, ...sessionModel))
+              : undefined;
+            if (aggregator.addPreAggregated(bucket, dir, copiedSessionKey, ownedSessionKeys)) {
               counted = true;
               for (const sessionId of bucket.sessionIds) sessionIds.add(sessionId);
-              if (ownsSessions) {
-                for (const sessionModel of bucket.sessionModels) {
-                  ownedSessionKeySet.add(sessionKey(provider, ...sessionModel));
-                }
-              }
             }
           }
           continue;
@@ -2516,12 +2511,9 @@ export const make = Effect.gen(function* () {
             isCopiedSession !== undefined && record.sessionId.length > 0
               ? sessionKey(record.provider, record.sessionId, record.model)
               : undefined;
-          if (aggregator.add(usageRecord, dir, copied ? recordSessionKey : undefined)) {
+          if (aggregator.add(usageRecord, dir, recordSessionKey, copied)) {
             counted = true;
             if (record.sessionId.length > 0) sessionIds.add(record.sessionId);
-            if (ownsSessions && recordSessionKey !== undefined) {
-              ownedSessionKeySet.add(recordSessionKey);
-            }
           }
         }
       }
@@ -2609,8 +2601,7 @@ export const make = Effect.gen(function* () {
     const pendingAccessRequests = yield* accessRequests(settings).pipe(
       Effect.provideContext(readerContext),
     );
-    const ownedSessionKeys = [...ownedSessionKeySet].sort();
-    const revision = computeUsageSummaryRevision(input, aggregated.buckets, ownedSessionKeys);
+    const revision = computeUsageSummaryRevision(input, aggregated.buckets);
 
     const summary = {
       contractVersion: USAGE_CONTRACT_VERSION,
@@ -2625,7 +2616,6 @@ export const make = Effect.gen(function* () {
       ...(input.modelFilter === undefined ? {} : { modelFilter: input.modelFilter }),
       accessRequests: pendingAccessRequests,
       revision,
-      ...(ownedSessionKeys.length === 0 ? {} : { ownedSessionKeys }),
     } satisfies UsageSummary;
 
     const isSettledSummary =
@@ -2728,8 +2718,7 @@ export const make = Effect.gen(function* () {
       summary.revision !== undefined &&
       ifRevision === summary.revision
     ) {
-      const { ownedSessionKeys: _ownedSessionKeys, ...unchanged } = summary;
-      return { ...unchanged, buckets: [], notModified: true } satisfies UsageSummary;
+      return { ...summary, buckets: [], notModified: true } satisfies UsageSummary;
     }
     return summary;
   });
@@ -2739,12 +2728,7 @@ export const make = Effect.gen(function* () {
 
 const encodeRevisionPayload = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
-// A matching reply omits the session keys with the buckets, so both are part of the revision.
-function computeUsageSummaryRevision(
-  input: UsageSummaryInput,
-  buckets: unknown,
-  ownedSessionKeys: readonly string[],
-): string {
+function computeUsageSummaryRevision(input: UsageSummaryInput, buckets: unknown): string {
   return NodeCrypto.createHash("sha256")
     .update(
       encodeRevisionPayload([
@@ -2757,7 +2741,6 @@ function computeUsageSummaryRevision(
         input.untilTime ?? null,
         input.modelFilter ?? null,
         buckets,
-        ownedSessionKeys,
       ]),
     )
     .digest("base64url");

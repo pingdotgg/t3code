@@ -394,4 +394,65 @@ describe("mergeUsage", () => {
       }
     });
   });
+  describe("sessions copied from another machine", () => {
+    const local = { provider: "claude", hostId: "local", homePath: "/home/local/.claude" } as const;
+    const remote = {
+      provider: "claude",
+      hostId: "remote",
+      homePath: "/home/remote/.claude",
+    } as const;
+    const tokens = (outputTokens: number) => ({
+      uncachedInputTokens: 0,
+      cachedInputTokens: 0,
+      cacheCreationTokens: 0,
+      outputTokens,
+      reasoningTokens: 0,
+    });
+    const mirror = bucket({ totals: tokens(100), copiedSessionKey: "session:model" });
+
+    it("keeps a copy on a day the owning machine has nothing for the session", () => {
+      const merged = mergeUsage(
+        [
+          environment("local", summary([mirror], [local])),
+          environment(
+            "remote",
+            summary(
+              [
+                bucket({
+                  day: "2026-08-08" as UsageDay,
+                  totals: tokens(50),
+                  ownedSessionKeys: ["session:model"],
+                }),
+              ],
+              [remote],
+            ),
+          ),
+        ],
+        USAGE_CONTRACT_VERSION,
+      );
+      expect(merged.outputTokens).toBe(150);
+      expect(merged.daily.map((day) => day.day)).toEqual(["2026-08-07", "2026-08-08"]);
+    });
+
+    it("lets only a scan that won its directory claim a copy", () => {
+      const olderWithModel = {
+        ...summary(
+          [bucket({ totals: tokens(100), ownedSessionKeys: ["session:model"] })],
+          [remote],
+        ),
+        readAt: "2026-08-07T00:00:00.000Z",
+      };
+      const newerWithoutModel = { ...summary([], [remote]), readAt: "2026-08-07T01:00:00.000Z" };
+      const merged = mergeUsage(
+        [
+          environment("local", summary([mirror], [local])),
+          environment("remote-older", olderWithModel),
+          environment("remote-newer", newerWithoutModel),
+        ],
+        USAGE_CONTRACT_VERSION,
+      );
+      expect(merged.outputTokens).toBe(100);
+      expect(merged.contributingEnvironments).toEqual(["local"]);
+    });
+  });
 });

@@ -112,6 +112,7 @@ interface MutableBucket {
   unpricedTokens: number;
   providerReportedRecords: number;
   sessions: Set<string>;
+  ownedSessionKeys?: Set<string>;
 }
 
 export interface AggregateOptions {
@@ -519,8 +520,11 @@ export class UsageAggregator {
     }
   }
 
-  /** `copiedSessionKey` keeps a record of another machine's session apart; see `UsageBucket.copiedSessionKey`. */
-  add(input: UsageRecord, sourcePath?: string, copiedSessionKey = ""): boolean {
+  /**
+   * `sessionKey` names the record's session where a provider can hold copies of another machine's
+   * sessions; `copied` keeps such a copy apart. See `UsageBucket.copiedSessionKey`.
+   */
+  add(input: UsageRecord, sourcePath?: string, sessionKey = "", copied = false): boolean {
     if (!keepsUsageRecord(this.#options.modelFilter, input)) return false;
     const record = this.#mapModel(input);
     if (record.dedupeKey !== null) {
@@ -537,12 +541,13 @@ export class UsageAggregator {
       }
     }
 
-    const bucket = this.#placeInWindow(record, sourcePath ?? "", copiedSessionKey);
+    const bucket = this.#placeInWindow(record, sourcePath ?? "", copied ? sessionKey : "");
     if (record.dedupeKey !== null) this.#seen.set(record.dedupeKey, { record, bucket });
     if (bucket === null) {
       this.#outOfWindow += 1;
       return false;
     }
+    if (!copied && sessionKey !== "") (bucket.ownedSessionKeys ??= new Set()).add(sessionKey);
     // Keyed usage is counted in finish(), once all its copies are merged.
     if (record.dedupeKey === null) this.#accumulate(bucket, record);
     if (record.sessionId.length > 0) bucket.sessions.add(record.sessionId);
@@ -553,6 +558,7 @@ export class UsageAggregator {
     entry: PreAggregatedDayBucket,
     sourcePath?: string,
     copiedSessionKey = "",
+    ownedSessionKeys?: Iterable<string>,
   ): boolean {
     if (
       this.#hourlyWindow !== null ||
@@ -599,6 +605,10 @@ export class UsageAggregator {
     bucket.unpricedTokens += entry.unpricedTokens;
     bucket.providerReportedRecords += entry.providerReportedRecords;
     for (const sessionId of entry.sessionIds) bucket.sessions.add(sessionId);
+    if (ownedSessionKeys !== undefined) {
+      const owned = (bucket.ownedSessionKeys ??= new Set());
+      for (const key of ownedSessionKeys) owned.add(key);
+    }
     return true;
   }
 
@@ -744,6 +754,9 @@ export class UsageAggregator {
         unpricedTokens: bucket.unpricedTokens,
         sessions: bucket.sessions.size,
         ...(copiedSessionKey === "" ? {} : { copiedSessionKey }),
+        ...(bucket.ownedSessionKeys === undefined
+          ? {}
+          : { ownedSessionKeys: [...bucket.ownedSessionKeys].sort() }),
       });
     }
     buckets.sort(
