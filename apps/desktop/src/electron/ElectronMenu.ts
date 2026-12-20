@@ -27,8 +27,14 @@ export interface ElectronMenuTemplateInput {
   readonly source: Option.Option<NonNullable<Electron.PopupOptions["sourceType"]>>;
 }
 
+export interface ElectronMenuPopupState {
+  readonly open: boolean;
+  readonly seq: number;
+}
+
 const ElectronMenuOperation = Schema.Literals([
   "set-application-menu",
+  "popup-application-menu",
   "popup-template",
   "show-context-menu",
 ]);
@@ -60,6 +66,10 @@ export class ElectronMenu extends Context.Service<
       input: ElectronMenuContextInput,
     ) => Effect.Effect<Option.Option<string>>;
     readonly popupTemplate: (input: ElectronMenuTemplateInput) => Effect.Effect<void>;
+    readonly popupApplicationMenu: (
+      input: ElectronMenuPosition & { readonly window: Electron.BrowserWindow },
+    ) => Effect.Effect<void>;
+    readonly getPopupState: () => ElectronMenuPopupState;
   }
 >()("@t3tools/desktop/electron/ElectronMenu") {}
 
@@ -127,10 +137,82 @@ function menuIconImage(dataUrl: string): Option.Option<Electron.NativeImage> {
   }
 }
 
+export function makeOpenMenuTracker() {
+  let count = 0;
+  let seq = 0;
+  const active = new Map<object, () => void>();
+  return {
+    getPopupState: (): ElectronMenuPopupState => ({ open: count > 0, seq }),
+    isOpen: (menu: object) => active.has(menu),
+    popup(
+      menu: {
+        readonly items?: ReadonlyArray<{ readonly visible?: boolean }>;
+        readonly popup: (o: Electron.PopupOptions) => void;
+      },
+      options: Electron.PopupOptions,
+      onClosed = options.callback,
+    ) {
+      const owner = options.window;
+      if (owner?.isDestroyed() || menu.items?.every((i) => i.visible === false)) {
+        onClosed?.();
+        return;
+      }
+      active.get(menu)?.();
+      let open = true;
+      const release = () => {
+        if (!open) return false;
+        open = false;
+        owner?.off("closed", close);
+        if (active.get(menu) === close) active.delete(menu);
+        count -= 1;
+        return true;
+      };
+      const close = () => {
+        if (release()) onClosed?.();
+      };
+      active.set(menu, close);
+      count += 1;
+      seq += 1;
+      owner?.once("closed", close);
+      try {
+        menu.popup({ ...options, callback: close });
+      } catch (cause) {
+        release();
+        throw cause;
+      }
+    },
+  };
+}
+
 /** @public */
 export const make = Effect.gen(function* () {
   const platform = yield* HostProcess.Platform;
   let destructiveMenuIconCache: Option.Option<Electron.NativeImage> | undefined;
+  const openMenus = makeOpenMenuTracker();
+
+  const popupUntilClosed = (
+    operation: "popup-application-menu" | "popup-template",
+    itemCount: number,
+    buildMenu: () => Electron.Menu,
+    options: Omit<Electron.PopupOptions, "callback"> & { readonly window: Electron.BrowserWindow },
+  ) =>
+    Effect.callback<void>((resume) => {
+      try {
+        openMenus.popup(buildMenu(), options, () => resume(Effect.void));
+      } catch (cause) {
+        resume(
+          Effect.die(
+            new ElectronMenuOperationError({
+              operation,
+              platform,
+              windowId: options.window.id,
+              itemCount,
+              cause,
+            }),
+          ),
+        );
+      }
+    });
 
   const getDestructiveMenuIcon = (): Option.Option<Electron.NativeImage> => {
     if (platform !== "darwin") {
@@ -238,25 +320,26 @@ export const make = Effect.gen(function* () {
           }),
       }).pipe(Effect.orDie);
     }),
+    getPopupState: openMenus.getPopupState,
+    popupApplicationMenu: Effect.fn("ElectronMenu.popupApplicationMenu")(function (input) {
+      const menu = Electron.Menu.getApplicationMenu();
+      return input.window.isDestroyed() || !menu || openMenus.isOpen(menu)
+        ? Effect.void
+        : popupUntilClosed("popup-application-menu", menu.items.length, () => menu, input);
+    }),
     popupTemplate: Effect.fn("ElectronMenu.popupTemplate")(function (input) {
       return input.template.length === 0
         ? Effect.void
-        : Effect.try({
-            try: () =>
-              Electron.Menu.buildFromTemplate([...input.template]).popup({
-                window: input.window,
-                ...(input.frame ? { frame: input.frame } : {}),
-                ...(Option.isSome(input.source) ? { sourceType: input.source.value } : {}),
-              }),
-            catch: (cause) =>
-              new ElectronMenuOperationError({
-                operation: "popup-template",
-                platform,
-                windowId: input.window.id,
-                itemCount: input.template.length,
-                cause,
-              }),
-          }).pipe(Effect.orDie);
+        : popupUntilClosed(
+            "popup-template",
+            input.template.length,
+            () => Electron.Menu.buildFromTemplate([...input.template]),
+            {
+              window: input.window,
+              ...(input.frame ? { frame: input.frame } : {}),
+              ...(Option.isSome(input.source) ? { sourceType: input.source.value } : {}),
+            },
+          );
     }),
     showContextMenu: Effect.fn("ElectronMenu.showContextMenu")(function (input) {
       return Effect.callback<Option.Option<string>>((resume) => {
@@ -293,7 +376,8 @@ export const make = Effect.gen(function* () {
               callback: () => complete(Option.none()),
             }),
           });
-          menu.popup(
+          openMenus.popup(
+            menu,
             Option.isSome(input.source)
               ? { ...popupOptions, sourceType: input.source.value }
               : popupOptions,
