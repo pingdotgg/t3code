@@ -2164,8 +2164,8 @@ const make = Effect.gen(function* () {
   };
 
   // The desktop draws its tabs in its own webview, so they never get a streamed viewer.
-  const isVisible = (tab: ServerTab) =>
-    tab.viewers.size > 0 || (tab.desktop !== null && desktopChannel.isShown(tab));
+  const isVisible = (tab: ServerTab, desktopShown?: boolean) =>
+    tab.viewers.size > 0 || (tab.desktop !== null && desktopChannel.isShown(tab, desktopShown));
 
   const reclaimingTabs = new Set<ServerTab>();
   const idleAgentTabs = () => {
@@ -2472,6 +2472,7 @@ const make = Effect.gen(function* () {
   const statusWithTitle = async (
     tab: ServerTab | undefined,
     agentSessionId?: string,
+    desktopShown?: boolean,
   ): Promise<PreviewAutomationStatus> => {
     if (!tab) {
       return {
@@ -2498,7 +2499,8 @@ const make = Effect.gen(function* () {
             () => "",
           ).then((title) => title || null),
     ]);
-    const visible = isVisible(tab);
+    // A report arriving during the title or viewport read supersedes the wait result.
+    const visible = isVisible(tab, desktopShown);
     return {
       available: true,
       visible,
@@ -2528,7 +2530,7 @@ const make = Effect.gen(function* () {
           ...(candidate.openerTabId === undefined ? {} : { openerTabId: candidate.openerTabId }),
           owner: tabOwner(candidate),
           ownedByCaller: candidate.control.agentId === agentSessionId,
-          visible: isVisible(candidate),
+          visible: candidate === tab ? visible : isVisible(candidate),
           ...(candidate.profileId === undefined ? {} : { profileId: candidate.profileId }),
         })),
       ...profileStatus(),
@@ -3141,7 +3143,7 @@ const make = Effect.gen(function* () {
                 });
             }
             const reveal = open.open ?? open.show;
-            let shown: Promise<void> | undefined;
+            let desktopShown: boolean | undefined;
             if (reveal !== false) {
               await runPromise(
                 manager.requestReveal({
@@ -3150,21 +3152,21 @@ const make = Effect.gen(function* () {
                   force: reveal === true,
                 }),
               );
-              // Only an explicit show is sure to reach a client; desktop tabs are visible without a viewer.
-              const remainingMs = deadlineMs - performance.now();
-              if (reveal === true && tab.viewers.size === 0 && tab.desktop === null)
-                shown = awaitViewer(tab, Math.min(REVEAL_VIEWER_WAIT_MS, remainingMs));
-              // isVisible treats a missing desktop report as visible, but a reveal needs confirmation.
-              else if (reveal === true && tab.viewers.size === 0)
-                shown = runPromise(
-                  desktopChannel.awaitShown(
-                    tab,
-                    Math.max(0, Math.min(REVEAL_DESKTOP_SHOWN_WAIT_MS, remainingMs)),
-                  ),
-                ).then(constVoid);
+              if (reveal === true && tab.viewers.size === 0) {
+                const remainingMs = deadlineMs - performance.now();
+                if (tab.desktop === null) {
+                  await awaitViewer(tab, Math.min(REVEAL_VIEWER_WAIT_MS, remainingMs));
+                } else {
+                  desktopShown = await runPromise(
+                    desktopChannel.awaitShown(
+                      tab,
+                      Math.max(0, Math.min(REVEAL_DESKTOP_SHOWN_WAIT_MS, remainingMs)),
+                    ),
+                  );
+                }
+              }
             }
-            await shown;
-            return statusWithTitle(tab, request.agentSessionId);
+            return statusWithTitle(tab, request.agentSessionId, desktopShown);
           },
           deadlineMs,
         );
