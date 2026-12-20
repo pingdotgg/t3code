@@ -55,6 +55,7 @@ import { clearPendingKeysWhere } from "../../components/composer/pendingKeys.ts"
 import { clearIssueCommentDraftsEnvironment } from "../../components/issue/issueCommentDrafts.ts";
 import { desktopBridge } from "../../lib/desktop.ts";
 import * as CloudAuth from "../CloudAuth.ts";
+import * as DocumentViewing from "../DocumentViewing.ts";
 import * as EnvironmentCacheStore from "./cacheStore.ts";
 import { makeCatalog, platformCatalogBackend } from "./catalog.ts";
 import { currentClientMetadata } from "./clientMetadata.ts";
@@ -434,13 +435,18 @@ const layerRelay = ManagedRelay.layer({
   clientId: RelayWebClientId,
 }).pipe(Layer.provideMerge(layerRelaySigner), Layer.provide(layerHttpClient));
 
-/** The origin of the server that served this page, which takes paths relative to the page. */
-export class PageOrigin extends Context.Service<PageOrigin, { readonly origin: string }>()(
-  "@t3tools/web-effect/services/connection/platform/PageOrigin",
-) {}
+/** Where this page was served from: its server's origin, which takes paths relative to the page. */
+export class PageLocation extends Context.Service<
+  PageLocation,
+  { readonly origin: string; readonly href: Effect.Effect<string> }
+>()("@t3tools/web-effect/services/connection/platform/PageLocation") {}
 
 export const layer = Layer.mergeAll(
-  Layer.sync(PageOrigin, () => ({ origin: window.location.origin })),
+  DocumentViewing.layer,
+  Layer.sync(PageLocation, () => ({
+    origin: window.location.origin,
+    href: Effect.sync(() => window.location.href),
+  })),
   layerRelay,
   layerStorage,
   layerConnectivity,

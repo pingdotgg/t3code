@@ -3,17 +3,24 @@ import {
   EnvironmentSpeechPostProcessingRequest,
   EnvironmentSpeechPostProcessingResult,
   EnvironmentSpeechTranscriptionResult,
+  ModelSelection,
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationV2ShellHttpSnapshot,
+  OrchestrationV2ThreadBoundedSnapshot,
+  type OrchestrationV2ThreadStreamItem,
   type OrchestrationProjectShell,
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ShellStreamItem,
-  type OrchestrationV2ThreadShell,
+  OrchestrationV2ThreadShell,
+  type PeerLinkName,
+  type VcsStatusStreamEvent,
   type PullRequestListEntry,
   RunId,
   WS_METHODS,
 } from "@t3tools/contracts";
 import type { FakeHost } from "@t3tools/client-runtime/testkit/FakeHost";
+import { threadProjection } from "@t3tools/client-runtime/testkit/Orchestration";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -53,9 +60,20 @@ export interface FakeServerOptions {
   readonly suggestion?: string;
   readonly pullRequests?: ReadonlyArray<PullRequestListEntry>;
   readonly voice?: FakeVoice;
+  /** What the checkout's status reports first; open with no status yet unless set. */
+  readonly vcs?: VcsStatusStreamEvent;
+  /** The machines this server is peer-linked to, whose threads its agents can read. */
+  readonly peerLinks?: ReadonlyArray<PeerLinkName>;
 }
 
 const encodeHttpShell = Schema.encodeSync(Schema.toCodecJson(OrchestrationV2ShellHttpSnapshot));
+const encodeModelSelection = Schema.encodeSync(Schema.toCodecJson(ModelSelection)) as (
+  selection: ModelSelection,
+) => (typeof OrchestrationV2ThreadShell.Encoded)["modelSelection"];
+const THREAD_SEQUENCE = 1;
+const encodeBoundedSnapshot = Schema.encodeSync(
+  Schema.toCodecJson(OrchestrationV2ThreadBoundedSnapshot),
+);
 const encodeCloudKeys = Schema.encodeSync(Schema.toCodecJson(CloudSpeechKeys));
 const encodeTranscript = Schema.encodeSync(
   Schema.toCodecJson(EnvironmentSpeechTranscriptionResult),
@@ -112,6 +130,59 @@ export const makeFakeServer = (host: FakeHost, options: FakeServerOptions = {}) 
       shellStream.push({ kind: "thread.updated", sequence, location: "active", thread: next });
     },
   };
+
+  // A thread loads its bounded snapshot over HTTP, then resumes its stream from that sequence.
+  const projectionOf = (threadId: string) => {
+    const shellThread = snapshot.threads.find((candidate) => candidate.id === threadId);
+    return shellThread === undefined ? undefined : threadProjection(shellThread);
+  };
+  const threadLoads: Array<string> = [];
+  host.setHttpPatternHandler(
+    "thread-snapshots",
+    (pathname) => /^\/api\/orchestration\/threads\/[^/]+\/bounded$/.test(pathname),
+    ({ url }) =>
+      Effect.sync(() => {
+        const threadId = decodeURIComponent(url.pathname.split("/")[4] ?? "");
+        threadLoads.push(threadId);
+        const projection = projectionOf(threadId);
+        return projection === undefined
+          ? new Response("not found", { status: 404 })
+          : Response.json(
+              encodeBoundedSnapshot({
+                snapshotSequence: THREAD_SEQUENCE,
+                projection,
+                historyCursor: null,
+                hasMoreHistory: false,
+                latestLocalTurnOrdinal: null,
+              }),
+            );
+      }),
+  );
+  const threadStreams = subscription(
+    host,
+    ORCHESTRATION_V2_WS_METHODS.subscribeThread,
+    ({ threadId, afterSequence }): ReadonlyArray<OrchestrationV2ThreadStreamItem> => {
+      const projection = projectionOf(threadId);
+      if (projection === undefined || afterSequence === THREAD_SEQUENCE) {
+        return [{ kind: "synchronized" }];
+      }
+      return [
+        { kind: "snapshot", snapshotSequence: THREAD_SEQUENCE, projection },
+        { kind: "synchronized" },
+      ];
+    },
+  );
+  // The page's other live state, held open with nothing to report.
+  subscription(host, WS_METHODS.subscribeServerLifecycle);
+  subscription(host, WS_METHODS.subscribeDeviceState);
+  subscription(host, WS_METHODS.subscribeTerminalMetadata);
+  subscription(host, WS_METHODS.subscribeAuthAccess);
+  subscription(host, WS_METHODS.subscribePreviewEvents);
+  answer(host, WS_METHODS.previewList, () => ({
+    sessions: [],
+    serverEpoch: "epoch-1",
+    revision: 0,
+  }));
 
   const searches = answer(host, WS_METHODS.projectsSearchEntries, ({ query }) => {
     const q = query.trim().toLowerCase();
@@ -210,9 +281,29 @@ export const makeFakeServer = (host: FakeHost, options: FakeServerOptions = {}) 
     );
   });
 
+  let secretCount = 0;
+  const storedSecrets = answer(host, WS_METHODS.secretsStorePasted, () => {
+    secretCount += 1;
+    return { file: `/state/secrets/files/${secretCount.toString(16).padStart(32, "0")}` };
+  });
   const commands = answer(host, ORCHESTRATION_V2_WS_METHODS.dispatchCommand, () => ({
     sequence: 2,
   }));
+  let launchCount = 1;
+  // A launched thread joins the shell, as the server's projection would add it.
+  const launches = answer(host, ORCHESTRATION_V2_WS_METHODS.launchThread, (input) => {
+    const launched = thread({
+      id: input.threadId ?? `thread-launched-${launchCount++}`,
+      projectId: input.projectId,
+      title: input.title,
+      providerInstanceId: input.modelSelection.instanceId,
+      modelSelection: encodeModelSelection(input.modelSelection),
+      runtimeMode: input.runtimeMode,
+      interactionMode: input.interactionMode,
+    });
+    shell.updateThread(launched);
+    return { threadId: launched.id, projection: threadProjection(launched), resumed: false };
+  });
   const suggestions = subscription(
     host,
     ORCHESTRATION_V2_WS_METHODS.subscribePromptSuggestion,
@@ -241,25 +332,49 @@ export const makeFakeServer = (host: FakeHost, options: FakeServerOptions = {}) 
     };
   });
   answer(host, WS_METHODS.serverGetProviderRuntimeModeLimits, () => ({ limits: [] }));
-  // Open with no status yet, as a checkout the server is still reading.
-  const vcsStatus = subscription(host, WS_METHODS.subscribeVcsStatus);
+  answer(host, WS_METHODS.peerLinksNames, () => ({ links: options.peerLinks ?? [] }));
+  const vcsStatus = subscription(host, WS_METHODS.subscribeVcsStatus, () =>
+    options.vcs === undefined ? [] : [options.vcs],
+  );
   answer(host, WS_METHODS.workspaceListFolders, () => ({ folders: [] }));
+  // Projects declare no worktree layout, so a worktree launch needs no approval.
+  answer(host, WS_METHODS.workspaceLayoutCommands, () => ({ commands: [] }));
+  const local = options.vcs?._tag === "snapshot" ? options.vcs.local : null;
+  const refLists = answer(host, WS_METHODS.vcsListRefs, () => ({
+    isRepo: local?.isRepo === true,
+    hasPrimaryRemote: local?.hasPrimaryRemote === true,
+    refs:
+      local?.refName == null
+        ? []
+        : [{ name: local.refName, current: true, isDefault: true, worktreePath: null }],
+    nextCursor: null,
+    totalCount: local?.refName == null ? 0 : 1,
+  }));
+  // A clean checkout: its review preview holds nothing.
+  answer(host, WS_METHODS.reviewGetDiffPreview, ({ cwd }) =>
+    Effect.map(DateTime.now, (generatedAt) => ({ cwd, generatedAt, sources: [] })),
+  );
   const providerRefreshes = answer(host, WS_METHODS.serverRefreshProviders, () => ({
     providers: host.serverConfig.providers,
   }));
   return {
     host,
     shell,
+    threadLoads,
+    threadStreams,
     searches,
     reads,
     uploads,
     uploadStatus,
     deletedAttachments,
+    storedSecrets,
     voice,
     commands,
+    launches,
     suggestions,
     pullRequestLists,
     vcsStatus,
+    refLists,
     providerRefreshes,
     /** The messages the app dispatched, in order. */
     messages: () =>

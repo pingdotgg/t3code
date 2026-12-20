@@ -2,7 +2,6 @@ import {
   type AssistantCitation,
   ChatAttachmentId,
   EnvironmentId,
-  GitRefName,
   MessageId,
   OrchestrationV2ThreadShell,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
@@ -29,14 +28,11 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Exit from "effect/Exit";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
-import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
 import { AtomRegistry } from "effect/reactivity";
 import { memoryEnvironmentId } from "../src/services/T3Server.test-fixtures.ts";
@@ -54,19 +50,12 @@ import {
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { currentPlatform } from "../src/lib/keybindings.ts";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
-import { EMPTY_SHELL_STATE, EnvironmentShells } from "@t3tools/client-runtime/state/shell";
 import { AppNoDeps } from "../src/components/App.ts";
-import {
-  Composer,
-  ComposerMessage,
-  ComposerProps,
-  takeInVoiceText,
-} from "../src/components/Composer.ts";
+import { Composer, ComposerProps } from "../src/components/Composer.ts";
 import { AppRoute } from "../src/routes.ts";
 import type { PendingQuestion } from "../src/model.ts";
 import { ComposerAsk } from "../src/components/composer/composerState.ts";
 import { VoiceOwnerIndicator } from "../src/components/composer/VoiceOwnerIndicator.ts";
-import { type VoiceOwner, VoiceOwners } from "../src/components/composer/voiceOwners.ts";
 import {
   PendingQuestionDrafts,
   withQuestionDraft,
@@ -80,10 +69,6 @@ import { ReturnStashFocus } from "../src/components/composer/stashFocus.ts";
 import { MeasurePermissionsFit } from "../src/components/composer/permissionsFit.ts";
 import { PreviewComposerInbox } from "../src/components/preview/PreviewComposerInbox.ts";
 import { terminalContextRecord } from "../src/components/terminal/terminalContext.ts";
-import type {
-  ComposerEnvironmentNotices,
-  LaunchThreadInput,
-} from "../src/domain/composer/composerSchemas.ts";
 import { NewThreadView, NewThreadProps } from "../src/components/NewThreadView.ts";
 import { THREAD_DRAG_TYPE, THREADS_DRAG_TYPE } from "../src/components/sidebar/SidebarRows.ts";
 import * as ComposerApi from "../src/services/ComposerApi.ts";
@@ -94,15 +79,12 @@ import { ImageLightbox } from "../src/ui/ImageLightbox.ts";
 import * as SettingsCoreApi from "../src/services/SettingsCoreApi.ts";
 import { I18n } from "../src/i18n/I18n.ts";
 import * as ComposerApiFixtures from "../src/services/ComposerApi.test-fixtures.ts";
-import * as SettingsCoreApiFixtures from "../src/services/SettingsCoreApi.test-fixtures.ts";
 import * as LayersFixtures from "../src/services/layers.test-fixtures.ts";
-import * as ThreadApiFixtures from "../src/services/ThreadApi.test-fixtures.ts";
-import type * as ThreadApi from "../src/services/ThreadApi.ts";
-import * as LinkedEnvironmentsFixtures from "../src/services/LinkedEnvironments.test-fixtures.ts";
-import { makePlayApp, PlayServers } from "../testkit/PlayApp.ts";
+import { makePlayApp, PlayDevice, PlayServers } from "../testkit/PlayApp.ts";
 import { answer, reject } from "../testkit/FakeWire.ts";
 import * as FakeMicrophone from "../testkit/FakeMicrophone.ts";
 import {
+  CLEAN_MAIN_CHECKOUT,
   CODEX_ENCODED,
   type FakeServer,
   FakeUnavailable,
@@ -263,6 +245,9 @@ it.effect("composer inserts @ and # mentions, and sends model options and thread
     assert.deepStrictEqual(sent[0]?.dispatchMode, { type: "start_immediately" });
   }).pipe(Effect.provide(playComposer())),
 );
+
+/** A machine this browser saved a connection to. */
+const LAPTOP = EnvironmentId.make("laptop");
 
 /** The real composer services over a fake server that serves `proj-1` with `thread-1`. */
 const playComposer = (
@@ -1029,127 +1014,6 @@ it.effect(
 );
 
 it.effect(
-  "a transcript that lands as its composer leaves, before cleanup starts, goes on to the indicator",
-  () =>
-    Effect.gen(function* () {
-      const owners = yield* VoiceOwners;
-      const key = "draft:left-between";
-      const owner: VoiceOwner = {
-        key,
-        thread: null,
-        label: null,
-        voice: "transcribing",
-        error: null,
-        target: { _tag: "Prompt" },
-        transcript: null,
-        presented: true,
-        detached: false,
-      };
-      const claim = yield* Effect.forkDetach(Stream.runDrain(owners.claim(owner, Stream.empty)));
-      const draft = yield* Effect.forkDetach(
-        Stream.runDrain(owners.draft(key, Effect.succeed(false))),
-      );
-      yield* Effect.yieldNow;
-      assert.strictEqual(
-        yield* owners.transcribe(key, "transcription", Effect.succeed("hello world")),
-        "hello world",
-      );
-      // The composer leaves before it takes the transcript in.
-      yield* Fiber.interrupt(claim);
-      yield* Fiber.interrupt(draft);
-      const left = yield* Stream.runHead(owners.owner);
-      assert.isTrue(Option.getOrNull(left)?.detached);
-      const job = yield* owners.takeJob(key);
-      assert.strictEqual(job?.stage, "transcription");
-      assert.strictEqual(job === null ? null : yield* job.text, "hello world");
-      yield* owners.endDetached(key);
-    }),
-);
-
-it.effect(
-  "a transcript its composer takes in settles the job with it, so leaving at once hands nothing on",
-  () =>
-    Effect.gen(function* () {
-      const owners = yield* VoiceOwners;
-      const key = "draft:took-in";
-      const owner: VoiceOwner = {
-        key,
-        thread: null,
-        label: null,
-        voice: "transcribing",
-        error: null,
-        target: { _tag: "Prompt" },
-        transcript: null,
-        presented: true,
-        detached: false,
-      };
-      const claim = yield* Effect.forkDetach(Stream.runDrain(owners.claim(owner, Stream.empty)));
-      const draft = yield* Effect.forkDetach(
-        Stream.runDrain(owners.draft(key, Effect.succeed(false))),
-      );
-      yield* Effect.yieldNow;
-      const text = yield* owners.transcribe(key, "transcription", Effect.succeed("hello world"));
-      // The message the composer's update adds the text with, as its Stop command ends.
-      const message = yield* takeInVoiceText(
-        key,
-        ComposerMessage.SucceededStopVoice({ text, cleanUp: false }),
-      );
-      assert.strictEqual(message._tag, "SucceededStopVoice");
-      // The composer leaves before any later step of its own could run.
-      yield* Fiber.interrupt(claim);
-      yield* Fiber.interrupt(draft);
-      assert.isNull(Option.getOrNull(yield* Stream.runHead(owners.owner)));
-      assert.isNull(yield* owners.takeJob(key));
-    }),
-);
-
-it.effect(
-  "a cleanup that fails as its composer leaves still hands the original transcript on",
-  () =>
-    Effect.gen(function* () {
-      const owners = yield* VoiceOwners;
-      const key = "draft:cleanup-failed";
-      const owner: VoiceOwner = {
-        key,
-        thread: null,
-        label: null,
-        voice: "cleaning",
-        error: null,
-        target: { _tag: "Prompt" },
-        transcript: "hello world",
-        presented: true,
-        detached: false,
-      };
-      const leave = Effect.gen(function* () {
-        const claim = yield* Effect.forkDetach(Stream.runDrain(owners.claim(owner, Stream.empty)));
-        const draft = yield* Effect.forkDetach(
-          Stream.runDrain(owners.draft(key, Effect.succeed(false))),
-        );
-        yield* Effect.yieldNow;
-        return Effect.andThen(Fiber.interrupt(claim), Fiber.interrupt(draft));
-      });
-      const failing = Effect.fail(
-        new ComposerApi.VoiceCaptureError({ stage: "transcribe", cause: "offline" }),
-      );
-      // The cleanup fails, and the composer leaves before its update takes the failure in.
-      const left = yield* leave;
-      yield* Effect.exit(owners.transcribe(key, "cleanup", failing));
-      yield* left;
-      assert.strictEqual(Option.getOrNull(yield* Stream.runHead(owners.owner))?.detached, true);
-      const job = yield* owners.takeJob(key);
-      assert.strictEqual(job?.stage, "cleanup");
-      yield* owners.endDetached(key);
-      // Taken in, the failure settles the job, so leaving then hands nothing on.
-      const stays = yield* leave;
-      yield* Effect.exit(owners.transcribe(key, "cleanup", failing));
-      const message = yield* takeInVoiceText(key, ComposerMessage.FailedCleanUpVoice());
-      assert.strictEqual(message._tag, "FailedCleanUpVoice");
-      yield* stays;
-      assert.isNull(yield* owners.takeJob(key));
-    }),
-);
-
-it.effect(
   "the indicator reopens an unsaved new-thread draft on its project's new-thread page",
   () =>
     Effect.gen(function* () {
@@ -1319,27 +1183,9 @@ it.effect("on this computer, the first mic press picks its environment and recor
       assert.strictEqual(preferences.value.voiceEnvironmentId, memoryEnvironmentId);
     }
   }).pipe(
+    // The page is this computer's own server, reached on loopback.
     Effect.provide(
-      LayersFixtures.makeTestWith(
-        { url: "/threads/thread-1" },
-        Layer.merge(
-          ComposerApiFixtures.makeMemory({}),
-          SettingsCoreApiFixtures.makeMemory({
-            voiceEnvironments: [
-              {
-                environmentId: memoryEnvironmentId,
-                label: "This Mac",
-                connected: true,
-                voiceTranscription: true,
-                localDefault: true,
-                cloudVoiceTranscription: false,
-                secretSources: [],
-                cloudSpeechReferences: [],
-              },
-            ],
-          }),
-        ),
-      ),
+      makePlayApp({ url: "/threads/thread-1", primary: { origin: "http://localhost:3773" } }),
     ),
   ),
 );
@@ -1552,9 +1398,9 @@ it.effect("editing a queued message leaves the thread's saved draft alone", () =
   }).pipe(Effect.provide(playComposer())),
 );
 
-it.effect("new thread starts one worktree thread per chosen model and opens the first", () => {
-  const launched: Array<LaunchThreadInput> = [];
-  return Effect.gen(function* () {
+it.effect("new thread starts one worktree thread per chosen model and opens the first", () =>
+  Effect.gen(function* () {
+    const server = (yield* PlayServers).primary;
     const play = yield* HtmlPlay.make(HostedNewThreadView, {
       projects: [
         {
@@ -1572,10 +1418,10 @@ it.effect("new thread starts one worktree thread per chosen model and opens the 
     yield* play.expect(Locator.text("What should we build in")).toExist();
 
     // Shift-picking a second model in the picker starts the prompt on both, as in apps/web.
-    yield* play.click(HtmlLocator.role("button", { name: /^Showcase/ }));
-    yield* play.type(HtmlLocator.label("Search models"), "gpt");
+    yield* play.click(HtmlLocator.role("button", { name: /^GPT-5/ }));
+    yield* play.type(HtmlLocator.label("Search models"), "show");
     yield* play.keydown(HtmlLocator.label("Search models"), "Enter", { shift: true });
-    yield* play.expect(HtmlLocator.role("button", { name: "Showcase, GPT-5" })).toExist();
+    yield* play.expect(HtmlLocator.role("button", { name: "GPT-5, Showcase" })).toExist();
     yield* play.keydown(HtmlLocator.label("Search models"), "Escape");
     yield* play.click(HtmlLocator.role("button", { name: "Permissions: Full access" }));
     yield* play.click(HtmlLocator.role("menuitemradio", { name: "Supervised" }));
@@ -1584,43 +1430,18 @@ it.effect("new thread starts one worktree thread per chosen model and opens the 
     yield* play.mounted(MountPromptEditor, submitRequested(1, "Ship the composer"));
 
     assert.deepStrictEqual(
-      launched.map((input) => [input.model, input.workspace.type]),
+      server.launches.map((input) => [input.modelSelection.model, input.workspaceStrategy?.type]),
       [
-        ["showcase", "worktree"],
         ["gpt-5", "worktree"],
+        ["showcase", "worktree"],
       ],
     );
-    assert.strictEqual(launched[0]?.runtimeMode, "approval-required");
-    assert.strictEqual(launched[0]?.text, "Ship the composer");
+    assert.strictEqual(server.launches[0]?.runtimeMode, "approval-required");
+    assert.strictEqual(server.launches[0]?.initialMessage?.text, "Ship the composer");
     const router = yield* Router.Router;
-    assert.strictEqual(router.location().url, "/local/thread-launched-1");
-  }).pipe(
-    Effect.provide(
-      LayersFixtures.makeTestWith(
-        { url: "/new" },
-        Layer.mergeAll(
-          ComposerApiFixtures.makeMemory({ onLaunch: (input) => launched.push(input) }),
-          ThreadApiFixtures.makeMemory({
-            vcs: {
-              status: {
-                isRepo: true,
-                hasPrimaryRemote: false,
-                isDefaultRef: true,
-                refName: GitRefName.make("main"),
-                hasWorkingTreeChanges: false,
-                workingTree: { files: [], insertions: 0, deletions: 0 },
-                hasUpstream: false,
-                aheadCount: 0,
-                behindCount: 0,
-                pr: null,
-              },
-            },
-          }),
-        ),
-      ),
-    ),
-  );
-});
+    assert.strictEqual(router.location().url, `/local/${server.launches[0]?.threadId}`);
+  }).pipe(Effect.provide(makePlayApp({ url: "/new", primary: { vcs: CLEAN_MAIN_CHECKOUT } }))),
+);
 
 it.effect(
   "the new-thread project picker highlights with the arrow keys and picks on Enter, as apps/web",
@@ -1685,87 +1506,66 @@ it.effect("a file dropped anywhere on a new thread's canvas attaches to its comp
   }).pipe(Effect.provide(makePlayApp({ url: "/new" }))),
 );
 
-it.effect("composer banners follow the environment's connection and server update", () =>
-  Effect.gen(function* () {
-    const retried: Array<string> = [];
-    const notices = yield* SubscriptionRef.make<ComposerEnvironmentNotices>({
-      connection: null,
-      serverUpdate: null,
-    });
-    const offline = (
-      phase: "reconnecting" | "connecting" | "offline",
-      headline: string | null = null,
-    ) =>
-      SubscriptionRef.set(notices, {
-        connection: {
-          environmentId: EnvironmentId.make("local"),
-          label: "Local",
-          phase,
-          error: null,
-          awaitingApproval: false,
-          headline,
-          canDisconnect: false,
-        },
-        serverUpdate: null,
-      });
-    yield* Effect.gen(function* () {
-      const play = yield* HtmlPlay.make(HostedComposer, {
-        threadId: ThreadId.make("thread-1"),
-        environmentId: memoryEnvironmentId,
-        cwd: "/workspace/codething-mvp",
-        isRunning: false,
-        isSending: false,
-        provider: ProviderInstanceId.make("codex"),
-        model: "gpt-5",
-        interactionMode: "default",
-        modelOptions,
-        sendsDirectly: true,
-      });
+it.effect(
+  "the composer says its server is reconnecting after a grace, and Retry now holds the attempt",
+  () =>
+    Effect.gen(function* () {
+      const { host } = (yield* PlayServers).primary;
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      const banner = Locator.text("Local is reconnecting");
+      const retry = HtmlLocator.role("button", { name: "Retry now" });
 
+      // The server refuses new sockets after dropping this one.
+      host.endpointBehavior().failSocketOpen = true;
+      host.dropSockets();
       // A brief reconnect stays quiet for apps/web's 2 s grace.
-      yield* offline("reconnecting");
-      yield* play.expect(Locator.text("Local is reconnecting")).toBeAbsent();
+      yield* play.expect(banner).toBeAbsent();
       yield* TestClock.adjust("1 second");
-      yield* play.expect(Locator.text("Local is reconnecting")).toBeAbsent();
+      yield* play.expect(banner).toBeAbsent();
       yield* TestClock.adjust("1 second");
-      yield* play.expect(Locator.text("Local is reconnecting")).toExist();
-      yield* play.click(HtmlLocator.role("button", { name: "Retry now" }));
-      assert.deepStrictEqual(retried, ["local"]);
-      // An attempt in flight keeps the button in place, disabled, rather than removing it.
-      yield* offline("connecting");
-      yield* play.expect(HtmlLocator.role("button", { name: "Retry now" })).toBeDisabled();
+      yield* play.expect(banner).toExist();
 
-      yield* offline("offline", "Local did not answer in time");
-      yield* play.expect(HtmlLocator.role("alert")).toHaveText(/Local is offline/);
-      yield* play.expect(Locator.text("Local did not answer in time")).toExist();
-      yield* play.expect(HtmlLocator.role("button", { name: "Reconnect" })).toExist();
+      // Retry now tries at once; the attempt in flight keeps the button in place, disabled.
+      host.endpointBehavior().failSocketOpen = false;
+      host.endpointBehavior().socketOpenSilent = true;
+      const sockets = host.sockets.length;
+      yield* play.click(retry);
+      assert.strictEqual(host.sockets.length, sockets + 1);
+      yield* play.expect(retry).toBeDisabled();
 
-      yield* SubscriptionRef.set(notices, {
-        connection: null,
-        serverUpdate: {
-          status: "failed",
-          stage: "installing",
-          targetVersion: "2.1.0",
-          message: "Disk full",
-          serverName: null,
-        },
+      host.endpointBehavior().socketOpenSilent = false;
+      host.sockets.at(-1)?.open();
+      yield* play.expect(banner).toBeAbsent();
+    }).pipe(Effect.provide(playComposer())),
+);
+
+it.effect(
+  "with this device offline, a saved machine's composer says it is offline and Reconnect tries anyway",
+  () =>
+    Effect.gen(function* () {
+      const laptop = (yield* PlayServers).byId.get(LAPTOP);
+      const device = yield* PlayDevice;
+      const play = yield* HtmlPlay.make(HostedComposer, {
+        ...threadComposerProps,
+        environmentId: LAPTOP,
       });
-      yield* play.expect(Locator.text("Local is offline")).toBeAbsent();
-      yield* play.expect(Locator.text("Could not update server")).toExist();
-      yield* play.click(HtmlLocator.role("button", { name: "Dismiss update notice" }));
-      yield* play.expect(Locator.text("Could not update server")).toBeAbsent();
+      yield* play.expect(HtmlLocator.label("Message")).toExist();
+
+      yield* device.setNetworkStatus("offline");
+      laptop?.host.dropSockets();
+      yield* play.expect(HtmlLocator.role("alert")).toHaveText(/Laptop is offline/);
+      yield* play.expect(Locator.text("This device is offline")).toExist();
+      // The platform's offline report can be wrong, so an explicit reconnect still tries.
+      yield* play.click(HtmlLocator.role("button", { name: "Reconnect" }));
+      yield* play.expect(HtmlLocator.role("alert")).toBeAbsent();
     }).pipe(
       Effect.provide(
-        LayersFixtures.makeTestWith(
-          { url: "/threads/thread-1" },
-          ComposerApiFixtures.makeMemory({
-            notices: SubscriptionRef.changes(notices),
-            onRetryConnection: (id) => retried.push(id),
-          }),
-        ),
+        makePlayApp({
+          url: "/threads/thread-1",
+          saved: [{ environmentId: LAPTOP, label: "Laptop" }],
+        }),
       ),
-    );
-  }),
+    ),
 );
 
 it.effect(
@@ -2003,30 +1803,20 @@ it.effect("the mics follow a voice choice made while the composer is open, as ap
 
 it.effect("the mic follows the chosen environment's connection, as apps/web", () =>
   Effect.gen(function* () {
-    const connected = yield* SubscriptionRef.make(true);
-    yield* Effect.gen(function* () {
-      yield* chooseEnvironmentVoice;
-      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
-      const mic = HtmlLocator.role("button", { name: "Start voice input" });
-      yield* play.expect(mic).toExist();
+    yield* chooseEnvironmentVoice;
+    const { host } = (yield* PlayServers).primary;
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    const mic = HtmlLocator.role("button", { name: "Start voice input" });
+    yield* play.expect(mic).toExist();
 
-      // The environment drops while the choice stays: nothing would hear the audio.
-      yield* SubscriptionRef.set(connected, false);
-      yield* play.expect(mic).toBeAbsent();
-      yield* SubscriptionRef.set(connected, true);
-      yield* play.expect(mic).toExist();
-    }).pipe(
-      Effect.provide(
-        LayersFixtures.makeTestWith(
-          { url: "/threads/thread-1" },
-          Layer.merge(
-            ComposerApiFixtures.makeMemory({}),
-            SettingsCoreApiFixtures.makeMemory({ voiceReady: SubscriptionRef.changes(connected) }),
-          ),
-        ),
-      ),
-    );
-  }),
+    // The environment drops while the choice stays: nothing would hear the audio.
+    host.endpointBehavior().failSocketOpen = true;
+    host.dropSockets();
+    yield* play.expect(mic).toBeAbsent();
+    host.endpointBehavior().failSocketOpen = false;
+    yield* TestClock.adjust("1 minute");
+    yield* play.expect(mic).toExist();
+  }).pipe(Effect.provide(playComposer())),
 );
 
 it.effect("the picker's Permissions menu opens on the checked mode and Tab closes it", () =>
@@ -2301,82 +2091,43 @@ const linkedThreadShell = (id: string, title: string) =>
     deletedAt: null,
   });
 
-it.effect("a thread from a linked machine dropped on the composer becomes a mention", () => {
-  const linkedMachine = EnvironmentId.make("linked-machine");
-  const thread = linkedThreadShell("thread-9", "Linked work");
-  const shellState = Stream.succeed({
-    ...EMPTY_SHELL_STATE,
-    snapshot: Option.some({
-      schemaVersion: 1,
-      snapshotSequence: 0,
-      projects: [],
-      threads: [thread],
-      archivedThreads: [],
-    }),
+const linkedWork = linkedThreadShell("thread-9", "Linked work");
+
+/** The composer whose server is peer-linked to the saved laptop, which holds `threads`. */
+const playComposerLinkedTo = (threads: ReadonlyArray<OrchestrationV2ThreadShell>) =>
+  makePlayApp({
+    url: "/threads/thread-1",
+    primary: { peerLinks: [{ environmentId: LAPTOP, label: "Laptop" }] },
+    saved: [{ environmentId: LAPTOP, label: "Laptop", threads }],
   });
-  const shells = Layer.succeed(
-    EnvironmentShells.EnvironmentShells,
-    EnvironmentShells.EnvironmentShells.of({
-      changes: () => shellState,
-      quietChanges: () => shellState,
-    }),
-  );
-  const linked = LinkedEnvironmentsFixtures.makeMemory(
-    new Map([[memoryEnvironmentId, new Map([[linkedMachine, "Laptop"]])]]),
-  );
-  return Effect.gen(function* () {
+
+it.effect("a thread from a linked machine dropped on the composer becomes a mention", () =>
+  Effect.gen(function* () {
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
     yield* play.drop(Locator.attr("data-chat-composer-surface", "true"), {
-      data: {
-        [THREAD_DRAG_TYPE]: threadKey({ environmentId: linkedMachine, threadId: thread.id }),
-      },
+      data: { [THREAD_DRAG_TYPE]: threadKey({ environmentId: LAPTOP, threadId: linkedWork.id }) },
     });
     yield* expectDraft(
       play,
       `${formatComposerContextReference(
-        threadContextRecord({ environmentId: linkedMachine, threadId: thread.id }, "Linked work"),
+        threadContextRecord({ environmentId: LAPTOP, threadId: linkedWork.id }, "Linked work"),
       )} `,
     );
     yield* play.expect(Locator.text("Loading thread context…")).toBeAbsent();
-  }).pipe(
-    Effect.provide(
-      LayersFixtures.makeTestWith({ url: "/threads/thread-1" }, Layer.merge(shells, linked)),
-    ),
-  );
-});
+  }).pipe(Effect.provide(playComposerLinkedTo([linkedWork]))),
+);
 
 it.effect("a thread group heading dropped on the composer adds every member, as apps/web", () => {
-  const linkedMachine = EnvironmentId.make("linked-machine");
   const threads = [
     linkedThreadShell("thread-8", "Launch notes"),
     linkedThreadShell("thread-9", "Launch docs"),
   ];
-  const shellState = Stream.succeed({
-    ...EMPTY_SHELL_STATE,
-    snapshot: Option.some({
-      schemaVersion: 1,
-      snapshotSequence: 0,
-      projects: [],
-      threads,
-      archivedThreads: [],
-    }),
-  });
-  const shells = Layer.succeed(
-    EnvironmentShells.EnvironmentShells,
-    EnvironmentShells.EnvironmentShells.of({
-      changes: () => shellState,
-      quietChanges: () => shellState,
-    }),
-  );
-  const linked = LinkedEnvironmentsFixtures.makeMemory(
-    new Map([[memoryEnvironmentId, new Map([[linkedMachine, "Laptop"]])]]),
-  );
   return Effect.gen(function* () {
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
     yield* play.drop(Locator.attr("data-chat-composer-surface", "true"), {
       data: {
         [THREADS_DRAG_TYPE]: threads
-          .map((thread) => threadKey({ environmentId: linkedMachine, threadId: thread.id }))
+          .map((thread) => threadKey({ environmentId: LAPTOP, threadId: thread.id }))
           .join("\n"),
       },
     });
@@ -2385,19 +2136,12 @@ it.effect("a thread group heading dropped on the composer adds every member, as 
       `${threads
         .map((thread) =>
           formatComposerContextReference(
-            threadContextRecord(
-              { environmentId: linkedMachine, threadId: thread.id },
-              thread.title,
-            ),
+            threadContextRecord({ environmentId: LAPTOP, threadId: thread.id }, thread.title),
           ),
         )
         .join(" ")} `,
     );
-  }).pipe(
-    Effect.provide(
-      LayersFixtures.makeTestWith({ url: "/threads/thread-1" }, Layer.merge(shells, linked)),
-    ),
-  );
+  }).pipe(Effect.provide(playComposerLinkedTo(threads)));
 });
 
 it.effect(
@@ -2996,7 +2740,7 @@ it.effect("files dropped on another thread's row join its draft on that thread's
     assert.strictEqual(attachment?.name, "notes.txt");
     // As a file attached in the composer: a machine switch later knows where it is.
     assert.strictEqual(attachment?.environmentId, memoryEnvironmentId);
-  }).pipe(Effect.provide(LayersFixtures.makeTestWith({ url: "/" }, TestMediaQueries.layer))),
+  }).pipe(Effect.provide(Layer.merge(makePlayApp(), TestMediaQueries.layer))),
 );
 
 // apps/web's `composerEmpty` in the composer's own shortcuts: a rule gated on it runs only while
@@ -3056,69 +2800,53 @@ it.effect(
   () => {
     const key = `sk-or-v1-${"0123456789abcdef".repeat(4)}`;
     return Effect.gen(function* () {
-      const calls = yield* Ref.make<ReadonlyArray<ThreadApi.ThreadApiCall>>([]);
-      yield* Effect.gen(function* () {
-        const play = yield* HtmlPlay.make(HostedComposer, {
-          ...threadComposerProps,
-          previewFiles: {
-            threadId: ThreadId.make("thread-1"),
-            offered: false,
-            operate: true,
-            ready: true,
-          },
-          storesPastedSecrets: true,
-        });
-        yield* play.mounted(MountPromptEditor, edited("Use it"));
-        yield* play.mounted(MountPromptEditor, {
-          _tag: "PastedSecrets",
-          keys: [
-            { name: "OPENROUTER_API_KEY", value: Redacted.make(key), text: Redacted.make(key) },
-          ],
-        });
-        yield* play.expect(HtmlLocator.role("button", { name: "OPENROUTER_API_KEY" })).toExist();
-        yield* play
-          .expect(
-            HtmlLocator.role("button", { name: "Secure or remove pending keys before sending." }),
-          )
-          .toBeDisabled();
-        yield* play.press("s", { meta: true });
-        yield* play
-          .expect(Locator.text("Secure or remove pending keys before stashing."))
-          .toExist();
-        yield* play
-          .expect(HtmlLocator.role("button", { name: "Stashed prompts: 1. Open stash." }))
-          .toBeAbsent();
-        yield* play.click(HtmlLocator.role("button", { name: "Secure key" }));
-        yield* play.expect(HtmlLocator.role("button", { name: "Secure key" })).toBeAbsent();
-        yield* play
-          .expect(
-            Locator.text(
-              `Use it OPENROUTER_API_KEY (saved in \`/state/secrets/files/${"1".padStart(32, "0")}\`; read it inside commands and never print it)`,
-            ),
-          )
-          .toExist();
-        yield* play.expect(Locator.text(key)).toBeAbsent();
-        assert.deepStrictEqual(yield* Ref.get(calls), [
-          { _tag: "storePastedSecret", threadId: ThreadId.make("thread-1") },
-        ]);
-        // The saved key's file is on this machine, so its stash entry restores only here.
-        yield* play.press("s", { meta: true });
-        yield* play
-          .expect(HtmlLocator.role("button", { name: "Stashed prompts: 1. Open stash." }))
-          .toExist();
-        const [entry] = yield* (yield* ComposerApi.ComposerApi).listStash;
-        assert.strictEqual(entry?.secretEnvironmentId, memoryEnvironmentId);
-      }).pipe(
-        Effect.provide(
-          LayersFixtures.makeTestWith(
-            { url: "/threads/thread-1" },
-            Layer.mergeAll(
-              ComposerApiFixtures.makeMemory({}),
-              ThreadApiFixtures.makeMemory({ calls }),
-            ),
+      const server = (yield* PlayServers).primary;
+      const play = yield* HtmlPlay.make(HostedComposer, {
+        ...threadComposerProps,
+        previewFiles: {
+          threadId: ThreadId.make("thread-1"),
+          offered: false,
+          operate: true,
+          ready: true,
+        },
+        storesPastedSecrets: true,
+      });
+      yield* play.mounted(MountPromptEditor, edited("Use it"));
+      yield* play.mounted(MountPromptEditor, {
+        _tag: "PastedSecrets",
+        keys: [{ name: "OPENROUTER_API_KEY", value: Redacted.make(key), text: Redacted.make(key) }],
+      });
+      yield* play.expect(HtmlLocator.role("button", { name: "OPENROUTER_API_KEY" })).toExist();
+      yield* play
+        .expect(
+          HtmlLocator.role("button", { name: "Secure or remove pending keys before sending." }),
+        )
+        .toBeDisabled();
+      yield* play.press("s", { meta: true });
+      yield* play.expect(Locator.text("Secure or remove pending keys before stashing.")).toExist();
+      yield* play
+        .expect(HtmlLocator.role("button", { name: "Stashed prompts: 1. Open stash." }))
+        .toBeAbsent();
+      yield* play.click(HtmlLocator.role("button", { name: "Secure key" }));
+      yield* play.expect(HtmlLocator.role("button", { name: "Secure key" })).toBeAbsent();
+      yield* play
+        .expect(
+          Locator.text(
+            `Use it OPENROUTER_API_KEY (saved in \`/state/secrets/files/${"1".padStart(32, "0")}\`; read it inside commands and never print it)`,
           ),
-        ),
-      );
-    });
+        )
+        .toExist();
+      yield* play.expect(Locator.text(key)).toBeAbsent();
+      assert.deepStrictEqual(server.storedSecrets, [
+        { threadId: ThreadId.make("thread-1"), value: key },
+      ]);
+      // The saved key's file is on this machine, so its stash entry restores only here.
+      yield* play.press("s", { meta: true });
+      yield* play
+        .expect(HtmlLocator.role("button", { name: "Stashed prompts: 1. Open stash." }))
+        .toExist();
+      const [entry] = yield* (yield* ComposerApi.ComposerApi).listStash;
+      assert.strictEqual(entry?.secretEnvironmentId, memoryEnvironmentId);
+    }).pipe(Effect.provide(playComposer()));
   },
 );

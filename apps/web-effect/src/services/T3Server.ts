@@ -48,6 +48,7 @@ import {
   type UploadedAttachment,
   type VcsRefItem,
 } from "../model.ts";
+import { PageLocation } from "./connection/platform.ts";
 import * as ServerConfig from "./ServerConfig.ts";
 import * as ThreadVisits from "@t3tools/client-runtime/state/thread-visits";
 import type * as Environments from "./Environments.ts";
@@ -312,12 +313,12 @@ const SessionResponseSchema = Schema.Struct({
   authenticated: Schema.optional(Schema.Boolean),
 });
 
-const readUrlPairingToken = Effect.sync(() => {
-  const params = new URLSearchParams(window.location.search);
-  const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ""));
-  const token = (params.get("token") ?? hashParams.get("token"))?.trim() ?? "";
+const pairingTokenOf = (href: string) => {
+  const url = new URL(href);
+  const hashParams = new URLSearchParams(url.hash.replace(/^#/, ""));
+  const token = (url.searchParams.get("token") ?? hashParams.get("token"))?.trim() ?? "";
   return token.length > 0 ? Option.some(token) : Option.none<string>();
-});
+};
 
 const make = Effect.gen(function* () {
   const rpc = yield* T3Rpc.T3Rpc;
@@ -325,6 +326,7 @@ const make = Effect.gen(function* () {
   const queue = yield* ThreadCommandQueue.ThreadCommandQueue;
   const threads = yield* EnvironmentThreads.EnvironmentThreads;
   const visits = yield* ThreadVisits.ThreadVisits;
+  const page = yield* PageLocation;
   const http = rpc.http;
   const signedHttp = rpc.signedHttp;
   const getClient = rpc.client;
@@ -344,7 +346,7 @@ const make = Effect.gen(function* () {
   const checkAuth: Effect.Effect<AuthCheckResult> = Effect.gen(function* () {
     // The desktop authorizes its shell with a bearer on every connection; there is no pairing.
     if (isElectron) return { _tag: "Authenticated", pairedFromUrl: false } as const;
-    const maybeToken = yield* readUrlPairingToken;
+    const maybeToken = pairingTokenOf(yield* page.href);
     if (Option.isSome(maybeToken)) {
       const failure = yield* postBrowserSession(maybeToken.value).pipe(
         Effect.as(null),

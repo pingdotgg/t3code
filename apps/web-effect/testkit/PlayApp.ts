@@ -12,6 +12,7 @@ import {
   makeFakeHost,
 } from "@t3tools/client-runtime/testkit/FakeHost";
 import {
+  type FakePlatform,
   makeFakePlatform,
   makeInMemoryStorage,
   seedBearerConnection,
@@ -32,8 +33,13 @@ import { TestHtmlHost } from "effect/ui/html/testing";
 import { TestHost } from "effect/ui/testing";
 import * as TestClock from "effect/testing/TestClock";
 
+import { ReviewCommentInbox } from "../src/components/composer/reviewComments.ts";
+import { VoiceOwners } from "../src/components/composer/voiceOwners.ts";
+import { PreviewComposerInbox } from "../src/components/preview/PreviewComposerInbox.ts";
+import { ThreadShortcutContext } from "../src/components/threadShortcutContext.ts";
 import { AppRoute } from "../src/routes.ts";
-import { analyticsDevice, PageOrigin } from "../src/services/connection/platform.ts";
+import { HoverGroup } from "../src/ui/HoverGroup.ts";
+import { analyticsDevice, PageLocation } from "../src/services/connection/platform.ts";
 import * as Environments from "../src/services/Environments.ts";
 import * as Layers from "../src/services/layers.ts";
 import { layerStorage, layerUploadTransport } from "./FakeBrowser.ts";
@@ -58,11 +64,18 @@ export class PlayServers extends Context.Service<
   }
 >()("@t3tools/web-effect/testkit/PlayApp/PlayServers") {}
 
+/** This device as the app's connections see it: its network, wakeups, cloud sign-in. */
+export class PlayDevice extends Context.Service<PlayDevice, FakePlatform>()(
+  "@t3tools/web-effect/testkit/PlayApp/PlayDevice",
+) {}
+
 export interface PlayHost extends FakeServerOptions {
   readonly environmentId: EnvironmentId;
   readonly label?: string;
+  /** Where the server is reached; `http://<environment id>.test` unless set. */
+  readonly origin?: string;
   readonly serverConfig?: FakeHostOptions["serverConfig"];
-  /** Replaces the default capabilities: uploads up to 50 MiB, fresh context, worktree bootstrap, voice. */
+  /** Replaces the default capabilities: uploads, fresh context, worktree bootstrap, voice, peer links. */
   readonly capabilities?: FakeHostOptions["capabilities"];
   /** Answers more of this server's RPCs and HTTP routes before the Play mounts. */
   readonly setup?: (server: FakeServer) => void;
@@ -94,6 +107,7 @@ const DEFAULT_CAPABILITIES = {
   requiredWorktreeBootstrap: true,
   voiceTranscription: true,
   cloudVoiceTranscription: true,
+  peerLinks: true,
 } satisfies FakeHostOptions["capabilities"];
 
 export interface PlayAppOptions {
@@ -112,11 +126,11 @@ const originOf = (url: string) => {
   return parsed.origin;
 };
 
-const makeServer = Effect.fn("PlayApp.makeServer")(function* (host: PlayHost, httpBaseUrl: string) {
+const makeServer = Effect.fn("PlayApp.makeServer")(function* (host: PlayHost) {
   const fake = yield* makeFakeHost({
     environmentId: host.environmentId,
     label: host.label ?? host.environmentId,
-    httpBaseUrl,
+    httpBaseUrl: host.origin ?? `http://${host.environmentId}.test`,
     capabilities: host.capabilities ?? DEFAULT_CAPABILITIES,
     // A real server resolves the default keybindings into every config it sends.
     serverConfig: {
@@ -132,13 +146,12 @@ const makeServer = Effect.fn("PlayApp.makeServer")(function* (host: PlayHost, ht
 
 const servers = (options: PlayAppOptions) =>
   Effect.gen(function* () {
-    const primary = yield* makeServer(
-      { label: "Local", ...options.primary, environmentId: PRIMARY_ENVIRONMENT_ID },
-      "http://local.test",
-    );
-    const saved = yield* Effect.forEach(options.saved ?? [], (host) =>
-      makeServer(host, `http://${host.environmentId}.test`),
-    );
+    const primary = yield* makeServer({
+      label: "Local",
+      ...options.primary,
+      environmentId: PRIMARY_ENVIRONMENT_ID,
+    });
+    const saved = yield* Effect.forEach(options.saved ?? [], (host) => makeServer(host));
     const all = [primary, ...saved];
     yield* failOnUnanswered(all.map((server) => server.host));
     const byOrigin = new Map<string, FakeHost>();
@@ -191,7 +204,10 @@ const servers = (options: PlayAppOptions) =>
       relay.layerClient.pipe(Layer.provide(Layer.merge(remoteHttp, signer.layer))),
       Layer.succeed(Socket.WebSocketConstructor, webSocket),
       Layer.succeed(ClientCapabilities.AnalyticsDevice, analyticsDevice),
-      Layer.succeed(PageOrigin, { origin: primary.host.httpBaseUrl }),
+      Layer.succeed(PageLocation, {
+        origin: primary.host.httpBaseUrl,
+        href: Effect.succeed(new URL(options.url ?? "/", primary.host.httpBaseUrl).href),
+      }),
     );
     const environments = Environments.layerWith(
       connectionPlatform,
@@ -199,6 +215,7 @@ const servers = (options: PlayAppOptions) =>
     );
     const browserPlatform = Layer.merge(FakeMicrophone.layer, layerUploadTransport(fetch));
     return Layers.layerWith(environments, browserPlatform).pipe(
+      Layer.merge(Layer.succeed(PlayDevice, platform)),
       Layer.merge(
         Layer.succeed(PlayServers, {
           primary,
@@ -212,6 +229,18 @@ const servers = (options: PlayAppOptions) =>
 const PLAY_START = 1_767_225_600_000;
 const layerStartTime = Layer.effectDiscard(TestClock.setTime(PLAY_START));
 
+/**
+ * The app's window-wide references default to one instance per process. Each Play is its own
+ * window, so it gets fresh ones and no story sees another's voice owners, inboxes or hovers.
+ */
+const layerWindow = Layer.mergeAll(
+  Layer.sync(VoiceOwners, () => VoiceOwners.defaultValue()),
+  Layer.sync(ReviewCommentInbox, () => ReviewCommentInbox.defaultValue()),
+  Layer.sync(PreviewComposerInbox, () => PreviewComposerInbox.defaultValue()),
+  Layer.sync(ThreadShortcutContext, () => ThreadShortcutContext.defaultValue()),
+  HoverGroup.layer,
+);
+
 // `TestHtmlHost` follows focus, so a Play can read what `HtmlCommand.focus` focused.
 const testHost = Layer.merge(TestHost.layer(), TestHtmlHost.layer());
 
@@ -223,5 +252,5 @@ export const makePlayApp = (options: PlayAppOptions = {}) =>
   Layer.unwrap(servers(options)).pipe(
     Layer.merge(Router.memory({ routes: AppRoute, url: options.url ?? "/" })),
     Layer.provideMerge(AtomRegistry.layer),
-    Layer.provideMerge(Layer.mergeAll(testHost, layerStorage, layerStartTime)),
+    Layer.provideMerge(Layer.mergeAll(testHost, layerStorage, layerStartTime, layerWindow)),
   );

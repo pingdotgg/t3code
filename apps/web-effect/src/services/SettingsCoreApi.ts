@@ -105,6 +105,7 @@ import {
 } from "@t3tools/client-runtime/thread-row-layout";
 import * as Environments from "./Environments.ts";
 import * as ServerConfig from "./ServerConfig.ts";
+import { PageLocation } from "./connection/platform.ts";
 import * as Microphone from "./Microphone.ts";
 import * as ServerSettingsApi from "./ServerSettingsApi.ts";
 import * as T3Rpc from "./T3Rpc.ts";
@@ -276,9 +277,8 @@ export type CoreVoiceEnvironment = typeof CoreVoiceEnvironment.Type;
  * apps/web's isClientHostEnvironment for the primary: the desktop app's own server, or one this
  * browser reached at a loopback address (the page's own origin).
  */
-const primaryIsClientHost = () =>
-  desktopBridge !== undefined ||
-  (typeof location !== "undefined" && isLoopbackHost(location.hostname));
+const primaryIsClientHost = (pageOrigin: string) =>
+  desktopBridge !== undefined || isLoopbackHost(new URL(pageOrigin).hostname);
 
 /** apps/web's key dialogs' secret sources, and the saved keys that read from one of them. */
 const cloudSpeechSecrets = (config: ServerConfigValue | null) => {
@@ -1195,6 +1195,7 @@ const environmentServerSettings = Effect.gen(function* () {
 const make = Effect.gen(function* () {
   const microphone = yield* Microphone.Microphone;
   const speechPrewarm = yield* SpeechPrewarm.SpeechPrewarm;
+  const { origin: pageOrigin } = yield* PageLocation;
   const rpc = yield* T3Rpc.T3Rpc;
   const server = yield* ServerSettingsApi.ServerSettingsApi;
   const { themeRef, themeReadFailed, ...stores } = yield* makeDeviceStores;
@@ -1387,7 +1388,7 @@ const make = Effect.gen(function* () {
                         : config.environment.capabilities.voiceTranscription === true,
                     localDefault:
                       entry.primary &&
-                      primaryIsClientHost() &&
+                      primaryIsClientHost(pageOrigin) &&
                       entry.phase === "connected" &&
                       config?.environment.capabilities.voiceTranscription === true,
                     cloudVoiceTranscription:

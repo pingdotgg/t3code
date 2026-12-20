@@ -79,7 +79,6 @@ import { FetchHttpClient, HttpClient, HttpClientError, HttpClientRequest } from 
 import { expectsPrimaryEnvironment, isLocalEnvironmentDisabled } from "../cloud/hostedApp.ts";
 import { desktopBridge, isElectron } from "../lib/desktop.ts";
 import { hostEnvironmentId } from "./connection/desktop.ts";
-import * as DocumentViewing from "./DocumentViewing.ts";
 import * as BackgroundActivityReporter from "./connection/backgroundActivityReporter.ts";
 import * as IdleThreadPages from "./connection/idleThreadPages.ts";
 import * as ConnectionPlatform from "./connection/platform.ts";
@@ -605,7 +604,7 @@ const make = Effect.gen(function* () {
     RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization,
   );
   const sameOriginHttp = mediaHttp.pipe(HttpClient.filterStatusOk);
-  const { origin: pageOrigin } = yield* ConnectionPlatform.PageOrigin;
+  const { origin: pageOrigin } = yield* ConnectionPlatform.PageLocation;
   // The page's own server takes paths relative to the page.
   const pageOriginHttp = sameOriginHttp.pipe(
     HttpClient.mapRequest((request) =>
@@ -1080,10 +1079,7 @@ export const layerWith = <A, E, R>(
 ) =>
   Layer.merge(
     Layer.effect(Environments, make),
-    Layer.merge(
-      ThreadVisits.layer.pipe(Layer.provide(DocumentViewing.layer)),
-      IdleThreadPages.layer,
-    ).pipe(
+    Layer.merge(ThreadVisits.layer, IdleThreadPages.layer).pipe(
       Layer.provideMerge(
         Layer.mergeAll(
           ClientState.layer(serverConfigOptions),

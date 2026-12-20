@@ -1,4 +1,6 @@
 import {
+  GitRefName,
+  type VcsStatusStreamEvent,
   OrchestrationProjectShell,
   OrchestrationV2ThreadShell,
   PullRequestListEntry,
@@ -191,4 +193,18 @@ export const READY_SPEECH_STATUS = {
   acceleration: "auto",
   modelUnloadTimeout: "min_15",
   gpuDevices: [],
+};
+
+/** A clean checkout on `main` with no remote, as a VCS status snapshot reports it. */
+export const CLEAN_MAIN_CHECKOUT: VcsStatusStreamEvent = {
+  _tag: "snapshot",
+  local: {
+    isRepo: true,
+    hasPrimaryRemote: false,
+    isDefaultRef: true,
+    refName: GitRefName.make("main"),
+    hasWorkingTreeChanges: false,
+    workingTree: { files: [], insertions: 0, deletions: 0 },
+  },
+  remote: { hasUpstream: false, aheadCount: 0, behindCount: 0, pr: null },
 };
