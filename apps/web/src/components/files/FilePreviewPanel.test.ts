@@ -1355,7 +1355,7 @@ describe("document preview contents", () => {
           <li><a href="a.xhtml" aria-labelledby="route north" aria-label="Map"><img alt="Map"/></a></li>
           <li><a href="b.xhtml" aria-labelledby="missing" aria-label="South">Map</a></li>
           <li><a href="a.xhtml#more" aria-labelledby="named">More</a></li>
-        </ol></nav><span id="north">North</span><span id="route">Route</span>
+        </ol></nav><span id="north">North</span><img id="route" aria-hidden="true" alt="Route"/>
         <span id="named" aria-label="Appendix">Ignored</span></body></html>`,
       )
       .file("a.xhtml", '<html><body><p id="more">First</p></body></html>')
@@ -1367,6 +1367,28 @@ describe("document preview contents", () => {
       { index: 0, anchor: "more", title: "Appendix" },
     ]);
     expect(book.chapters[0]?.title).toBe("Route North");
+  });
+
+  it("leaves aria-hidden icon text out of EPUB contents titles", async () => {
+    // Material Symbols draws "menu_book" as an icon; the link's accessible name is "Chapter One".
+    const archive = new JSZip()
+      .file("META-INF/container.xml", '<container><rootfile full-path="book.opf"/></container>')
+      .file(
+        "book.opf",
+        `<package><manifest>
+          <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+          <item id="a" href="a.xhtml" media-type="application/xhtml+xml"/>
+        </manifest><spine><itemref idref="a"/></spine></package>`,
+      )
+      .file(
+        "nav.xhtml",
+        `<html xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol>
+          <li><a href="a.xhtml"><span aria-hidden="true" class="icon">menu_book</span> Chapter One</a></li>
+        </ol></nav></body></html>`,
+      )
+      .file("a.xhtml", "<html><body><p>First</p></body></html>");
+    const book = await openEpub(archive);
+    expect(book.contents).toEqual([{ index: 0, title: "Chapter One" }]);
   });
 
   it("keeps a line break in an EPUB contents label as a space", async () => {
