@@ -1,0 +1,828 @@
+import { ComposerContextId, RuntimeRequestId, ThreadId } from "@t3tools/contracts";
+import { Component } from "effect/ui";
+import { Html } from "effect/ui/html";
+import { formatThreadLink } from "@t3tools/shared/threadLinks";
+import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
+import { Locator } from "effect/ui/testing";
+import { assert, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import * as TestClock from "effect/testing/TestClock";
+import { AtomRegistry } from "effect/reactivity";
+
+import {
+  formatComposerContextReference,
+  threadContextRecord,
+} from "@t3tools/shared/composerContextReferences";
+import { isMacPlatform } from "@t3tools/shared/keybindings";
+import { currentPlatform } from "../src/lib/keybindings.ts";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
+import { Composer, ComposerEvents } from "../src/components/Composer.ts";
+import type { PendingQuestion } from "../src/model.ts";
+import { VoiceOwnerIndicator } from "../src/components/composer/VoiceOwnerIndicator.ts";
+import {
+  PendingQuestionDrafts,
+  withQuestionDraft,
+} from "../src/components/composer/questionDrafts.ts";
+import {
+  MountPromptEditor,
+  type PromptEditorEvent,
+} from "../src/components/composer/promptEditor/PromptEditor.ts";
+import { PreviewComposerInbox } from "../src/components/preview/PreviewComposerInbox.ts";
+import { THREAD_DRAG_TYPE } from "../src/components/sidebar/SidebarRows.ts";
+import * as ComposerApi from "../src/services/ComposerApi.ts";
+import { Toast } from "../src/ui/index.ts";
+import { Toaster, ToasterRelay } from "../src/ui/Toaster.ts";
+import { Confirmations } from "../src/ui/Confirmations.ts";
+import * as SettingsCoreApi from "../src/services/SettingsCoreApi.ts";
+import { I18n } from "../src/i18n/I18n.ts";
+import { PlayServers, PRIMARY_ENVIRONMENT_ID } from "../testkit/PlayApp.ts";
+import { thread } from "../testkit/FakeServer.ts";
+
+import {
+  COPIED_SHOT,
+  HostedComposer,
+  LAPTOP,
+  ONE_PIXEL_PNG,
+  SCAN_LOG,
+  answerQuote,
+  chooseEnvironmentVoice,
+  composerApp,
+  draftComposerProps,
+  edited,
+  editorValue,
+  laptopHolding,
+  onThisComputer,
+  option,
+  playComposer,
+  playComposerHearingAudio,
+  pngFile,
+  recordRawAudio,
+  scanLog,
+  speak,
+  submitRequested,
+  surface,
+  threadComposerProps,
+  withoutUploads,
+} from "./ComposerPlay.ts";
+
+const answerQuestion: PendingQuestion = {
+  requestId: RuntimeRequestId.make("req-voice"),
+  dismissible: false,
+  canRespond: true,
+  questions: [
+    {
+      id: "db",
+      header: "Database",
+      question: "Which database?",
+      options: [{ label: "SQLite", description: "Local", value: "SQLite" }],
+      multiSelect: false,
+      allowCustomAnswer: true,
+    },
+  ],
+};
+
+// A thread's composer asking `answerQuestion`, which unmounts when the thread is left.
+const QuestionComposerPage = Html.component({
+  name: "QuestionComposerPage",
+  props: Schema.Struct({ shown: Schema.Boolean }),
+  model: Schema.Null,
+  message: Schema.Never,
+})
+  .make({
+    init: () => null,
+    update: ($) => $.model,
+    view: (h) =>
+      I18n(h, {
+        props: {},
+        view: () =>
+          Toast.Provider(h, {
+            children: [
+              Toast.ScopedOwner(h, {
+                props: { scope: null },
+                view: () =>
+                  h.div.children(
+                    h.props.shown &&
+                      Composer(h, {
+                        key: "thread",
+                        props: { ...threadComposerProps, pendingQuestion: answerQuestion },
+                      }),
+                    VoiceOwnerIndicator(h, { props: {} }),
+                  ),
+              }),
+              ToasterRelay(h, {}),
+            ],
+          }),
+      }),
+  })
+  .pipe(Component.provide([Confirmations.layer, Toaster.layer]));
+
+const askedQuestion: PendingQuestion = {
+  requestId: RuntimeRequestId.make("req-ask"),
+  dismissible: true,
+  canRespond: true,
+  questions: [
+    {
+      id: "db",
+      header: "Database",
+      question: "Which database?",
+      options: [
+        { label: "SQLite", description: "SQLite option", value: "SQLite" },
+        { label: "Postgres", description: "Postgres option", value: "Postgres" },
+      ],
+      multiSelect: false,
+      allowCustomAnswer: true,
+    },
+    {
+      id: "tests",
+      header: "Tests",
+      question: "Which suites?",
+      options: [
+        { label: "unit", description: "unit option", value: "unit" },
+        { label: "e2e", description: "e2e option", value: "e2e" },
+      ],
+      multiSelect: true,
+      allowCustomAnswer: true,
+    },
+  ],
+};
+const askedProps = { ...threadComposerProps, pendingQuestion: askedQuestion };
+const answeredQuestions = <Event extends { readonly _tag: string }>(play: {
+  readonly root: { readonly emitted: ReadonlyArray<Event> };
+}) =>
+  play.root.emitted.filter(
+    (event): event is Extract<Event, { readonly _tag: "AnsweredQuestion" }> =>
+      event._tag === "AnsweredQuestion",
+  );
+const threadDraftText = Effect.gen(function* () {
+  const api = yield* ComposerApi.ComposerApi;
+  const draft = yield* api.loadDraft(
+    threadKey({ environmentId: PRIMARY_ENVIRONMENT_ID, threadId: ThreadId.make("thread-1") }),
+  );
+  return Option.match(draft, { onNone: () => "", onSome: (saved) => saved.text });
+});
+
+const copiedShot = (id: string) => ({
+  ...COPIED_SHOT,
+  contextId: ComposerContextId.make(`image_${id}`),
+  label: `${id}.png`,
+  attachmentId: id,
+  name: `${id}.png`,
+});
+const pastedIntoAnswer = (answer: string, id: string): PromptEditorEvent => ({
+  _tag: "PastedContext",
+  text: `Like ${formatComposerContextReference(copiedShot(id))}`,
+  context: { version: 1, source: { environmentId: LAPTOP }, records: [copiedShot(id)] },
+  selection: { start: answer.length, end: answer.length },
+});
+const answerFiles = (play: {
+  readonly root: { readonly emitted: ReadonlyArray<ComposerEvents> };
+}) =>
+  answeredQuestions(play).flatMap((answered) =>
+    Object.values(answered.attachments).flatMap((files) => files.map((file) => file.name)),
+  );
+
+it.effect(
+  "a question's dictation finished after its thread was left cleans up against the answer and lands in it, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const core = yield* SettingsCoreApi.SettingsCoreApi;
+      const api = yield* ComposerApi.ComposerApi;
+      const registry = yield* AtomRegistry.AtomRegistry;
+      const server = (yield* PlayServers).primary;
+      const key = threadKey({
+        environmentId: PRIMARY_ENVIRONMENT_ID,
+        threadId: ThreadId.make("thread-1"),
+      });
+      yield* chooseEnvironmentVoice;
+      yield* core.updateDevicePreferences({ voiceCleanupEnabled: true });
+      yield* api.saveDraft(key, { text: "the thread's own prompt", attachments: [] });
+      const drafts = PendingQuestionDrafts.family(key);
+      registry.update(drafts, (stored) =>
+        withQuestionDraft(stored, answerQuestion, {
+          requestId: answerQuestion.requestId,
+          index: 0,
+          answers: { db: { customAnswer: "Use Postgres" } },
+          collapsed: null,
+          cursor: null,
+        }),
+      );
+      const indicator = Locator.attr("data-voice-owner-indicator", "");
+      const play = yield* HtmlPlay.make(QuestionComposerPage, { shown: true });
+      yield* play.expect(Locator.text("Which database?")).toExist();
+      yield* play.click(HtmlLocator.role("button", { name: "Start voice input" }));
+      yield* play.expect(HtmlLocator.role("button", { name: "Stop voice input" })).toExist();
+
+      play.root.setProps({ shown: false });
+      yield* speak;
+      yield* play.click(
+        Locator.inside(indicator, HtmlLocator.role("button", { name: "Stop voice input" })),
+      );
+      yield* play.expect(indicator).toBeAbsent();
+      assert.deepStrictEqual(
+        server.voice.cleanups.map((request) => request.draft.text),
+        ["Use Postgres"],
+      );
+      assert.strictEqual(
+        registry.get(drafts)[answerQuestion.requestId]?.draft?.answers["db"]?.customAnswer,
+        "Use Postgres or SQLite",
+      );
+      assert.strictEqual(
+        Option.getOrNull(yield* api.loadDraft(key))?.text,
+        "the thread's own prompt",
+      );
+    }).pipe(
+      Effect.provide(playComposer({ voice: { transcribe: () => Effect.succeed("or SQLite") } })),
+    ),
+);
+
+it.effect("a digit key picks the open question's option, unless typed into a field", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, {
+      ...threadComposerProps,
+      pendingQuestion: {
+        requestId: RuntimeRequestId.make("req-1"),
+        dismissible: false,
+        canRespond: true,
+        questions: [
+          {
+            id: "tests",
+            header: "Tests",
+            question: "Which suites?",
+            options: [
+              { label: "unit", description: "Fast", value: "unit" },
+              { label: "e2e", description: "Slow", value: "e2e" },
+            ],
+            multiSelect: true,
+            allowCustomAnswer: true,
+          },
+        ],
+      },
+    });
+    const e2e = HtmlLocator.role("button", { name: /^e2e/ });
+    yield* play.press("2", { editable: true });
+    yield* play.expectIgnored();
+    yield* play.expect(e2e).toHaveAttribute("aria-pressed", "false");
+    yield* play.press("2");
+    yield* play.expect(e2e).toHaveAttribute("aria-pressed", "true");
+    yield* play.expect(HtmlLocator.role("button", { name: "Submit" })).toExist();
+  }).pipe(Effect.provide(playComposer())),
+);
+
+it.effect("in the answer box, Option (Alt) and a digit picks the question's option", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, {
+      ...threadComposerProps,
+      pendingQuestion: {
+        requestId: RuntimeRequestId.make("req-1"),
+        dismissible: false,
+        canRespond: true,
+        questions: [
+          {
+            id: "tests",
+            header: "Tests",
+            question: "Which suites?",
+            options: [
+              { label: "unit", description: "Fast", value: "unit" },
+              { label: "e2e", description: "Slow", value: "e2e" },
+            ],
+            multiSelect: true,
+            allowCustomAnswer: true,
+          },
+        ],
+      },
+    });
+    const prompt = Locator.attr("data-composer-prompt", "true");
+    const e2e = HtmlLocator.role("button", { name: /^e2e/ });
+    const badge = isMacPlatform(currentPlatform()) ? "⌥2" : "Alt+2";
+    yield* play.expect(Locator.text("2")).toExist();
+    yield* play.focus(prompt);
+    yield* play.expect(Locator.text(badge)).toExist();
+    yield* play.keydown(prompt, "2", { code: "Digit2" });
+    yield* play.expectIgnored();
+    yield* play.expect(e2e).toHaveAttribute("aria-pressed", "false");
+    yield* play.keydown(prompt, "™", { code: "Digit2", alt: true });
+    yield* play.expect(e2e).toHaveAttribute("aria-pressed", "true");
+  }).pipe(Effect.provide(playComposer())),
+);
+
+it.effect("a question takes back the answers given before its composer was here", () =>
+  Effect.gen(function* () {
+    const first = yield* HtmlPlay.make(HostedComposer, askedProps);
+    yield* first.mounted(MountPromptEditor, edited("MySQL"));
+    yield* TestClock.adjust("1 second");
+    // Another composer on the thread finds the typed answer where the first left it.
+    const back = yield* HtmlPlay.make(HostedComposer, askedProps);
+    yield* back.expect(Locator.text("Which database?")).toExist();
+    assert.strictEqual(yield* editorValue, "MySQL");
+  }).pipe(Effect.provide(playComposer())),
+);
+
+it.effect("a question is answered one card at a time and submitted together", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, askedProps);
+    yield* play.click(option("SQLite"));
+    // apps/web shows a single choice picked for a moment, then moves on.
+    yield* play.expect(Locator.text("Which database?")).toExist();
+    yield* TestClock.adjust("200 millis");
+    yield* play.expect(Locator.text("Which suites?")).toExist();
+    yield* play.click(option("unit"));
+    yield* play.click(option("e2e"));
+    yield* play.click(HtmlLocator.role("button", { name: "Submit" }));
+    assert.deepStrictEqual(answeredQuestions(play), [
+      ComposerEvents.AnsweredQuestion({
+        requestId: askedQuestion.requestId,
+        answers: { db: "SQLite", tests: ["unit", "e2e"] },
+        attachments: {},
+      }),
+    ]);
+  }).pipe(Effect.provide(playComposer())),
+);
+
+it.effect(
+  "an option picked from the focused options keeps focus on the next question's options, as apps/web [#34637]",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedComposer, askedProps);
+      yield* play.focus(option("SQLite"));
+      yield* play.click(option("SQLite"));
+      yield* TestClock.adjust("200 millis");
+      yield* play.expect(option("unit")).toBeFocused();
+    }).pipe(Effect.provide(playComposer())),
+);
+
+it.effect(
+  "a dropped thread and an @-picked one go in the answer as chips, and reach the agent as links, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedComposer, askedProps);
+      const chip = (id: string, title: string) =>
+        formatComposerContextReference(
+          threadContextRecord(
+            { environmentId: PRIMARY_ENVIRONMENT_ID, threadId: ThreadId.make(id) },
+            title,
+          ),
+        );
+      const link = (id: string, title: string) =>
+        formatThreadLink(
+          { environmentId: PRIMARY_ENVIRONMENT_ID, threadId: ThreadId.make(id) },
+          title,
+        );
+      yield* play.mounted(MountPromptEditor, edited("See"));
+      yield* play.drop(surface, {
+        data: {
+          [THREAD_DRAG_TYPE]: threadKey({
+            environmentId: PRIMARY_ENVIRONMENT_ID,
+            threadId: ThreadId.make("thread-notes"),
+          }),
+        },
+      });
+      assert.strictEqual(yield* editorValue, `See ${chip("thread-notes", "Release notes")} `);
+      yield* TestClock.adjust("300 millis");
+      assert.strictEqual(yield* threadDraftText, "");
+      // The answer's `@` searches threads as the prompt's does, and the pick goes in the answer.
+      yield* play.mounted(MountPromptEditor, edited(`${yield* editorValue}and @rel`));
+      yield* play.click(HtmlLocator.role("option", { name: /Relay fix/ }));
+      assert.strictEqual(
+        yield* editorValue,
+        `See ${chip("thread-notes", "Release notes")} and ${chip("thread-relay", "Relay fix")} `,
+      );
+      yield* play.keydown(HtmlLocator.label("Message"), "Enter", { code: "Enter" });
+      yield* play.mounted(MountPromptEditor, submitRequested(1, yield* editorValue));
+      yield* play.click(option("unit"));
+      yield* play.click(HtmlLocator.role("button", { name: "Submit" }));
+      assert.deepStrictEqual(answeredQuestions(play), [
+        ComposerEvents.AnsweredQuestion({
+          requestId: askedQuestion.requestId,
+          answers: {
+            db: `See ${link("thread-notes", "Release notes")} and ${link("thread-relay", "Relay fix")}`,
+            tests: ["unit"],
+          },
+          attachments: {},
+        }),
+      ]);
+    }).pipe(
+      Effect.provide(
+        playComposer({
+          threads: [
+            thread({ id: "thread-1", projectId: "proj-1" }),
+            thread({ id: "thread-notes", projectId: "proj-1", title: "Release notes" }),
+            thread({ id: "thread-relay", projectId: "proj-1", title: "Relay fix" }),
+          ],
+        }),
+      ),
+    ),
+);
+
+it.effect(
+  "a question's files upload apart from the draft and go with its answer once uploaded",
+  () => {
+    const uploaded = Deferred.makeUnsafe<void>();
+    return Effect.gen(function* () {
+      const server = (yield* PlayServers).primary;
+      const play = yield* HtmlPlay.make(HostedComposer, askedProps);
+      yield* play.mounted(MountPromptEditor, edited("MySQL"));
+      yield* play.drop(surface, { files: [new File(["hi"], "schema.sql")] });
+      yield* play.keydown(HtmlLocator.label("Message"), "Enter", { code: "Enter" });
+      yield* play.mounted(MountPromptEditor, submitRequested(1, "MySQL"));
+      yield* play.click(option("unit"));
+      yield* play.click(HtmlLocator.role("button", { name: "Submit" }));
+      // apps/web holds the answer until its files have uploaded.
+      yield* play
+        .expect(Locator.text("Wait for attachments to finish uploading, or remove failed uploads."))
+        .toExist();
+      assert.lengthOf(answeredQuestions(play), 0);
+      yield* Deferred.succeed(uploaded, undefined);
+      yield* play.click(HtmlLocator.role("button", { name: "Submit" }));
+      const [answered] = answeredQuestions(play);
+      assert.deepStrictEqual(answered?.answers, {
+        db: "MySQL",
+        tests: ["unit"],
+      });
+      assert.deepStrictEqual(
+        answered?.attachments["db"]?.map(({ id }) => id),
+        [server.uploads[0]?.attachmentId],
+      );
+      yield* TestClock.adjust("300 millis");
+      assert.strictEqual(yield* threadDraftText, "");
+    }).pipe(
+      Effect.provide(playComposer({ upload: () => Effect.as(Deferred.await(uploaded), 200) })),
+    );
+  },
+);
+
+it.effect("a question refuses files while it cannot take them, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, {
+      ...threadComposerProps,
+      pendingQuestion: {
+        ...askedQuestion,
+        questions: askedQuestion.questions.map((question) => ({
+          ...question,
+          allowCustomAnswer: false,
+        })),
+      },
+    });
+    yield* play.drop(surface, { files: [new File(["hi"], "notes.txt")] });
+    yield* play.expect(Locator.text("This question cannot accept attachments.")).toExist();
+    assert.strictEqual((yield* PlayServers).primary.uploads.length, 0);
+  }).pipe(Effect.provide(playComposer())),
+);
+
+it.effect("a question refuses files until the server's config says whether answers take them", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, askedProps);
+    yield* play.drop(surface, { files: [new File(["hi"], "notes.txt")] });
+    yield* play.expect(Locator.text("This question cannot accept attachments.")).toExist();
+    assert.strictEqual((yield* PlayServers).primary.uploads.length, 0);
+  }).pipe(
+    Effect.provide(
+      playComposer({ setup: (server) => server.host.setDeferInitialConfig(Deferred.makeUnsafe()) }),
+    ),
+  ),
+);
+
+it.effect("a typed answer comes from the prompt, leaving the thread's draft alone", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, askedProps);
+    yield* play.mounted(MountPromptEditor, edited("MySQL"));
+    yield* play.keydown(HtmlLocator.label("Message"), "Enter", { code: "Enter" });
+    yield* play.mounted(MountPromptEditor, submitRequested(1, "MySQL"));
+    yield* play.expect(Locator.text("Which suites?")).toExist();
+    assert.strictEqual(yield* threadDraftText, "");
+    yield* play.click(HtmlLocator.role("button", { name: "Previous question" }));
+    assert.strictEqual(yield* editorValue, "MySQL");
+  }).pipe(Effect.provide(playComposer())),
+);
+
+it.effect(
+  "an option picked over typed text sets the text aside in the thread's draft, and undo takes it back",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedComposer, askedProps);
+      yield* play.mounted(MountPromptEditor, edited("Maybe both?"));
+      yield* play.click(option("Postgres"));
+      yield* play.expect(Locator.text("Your typed text was set aside")).toExist();
+      assert.strictEqual(yield* threadDraftText, "Maybe both?");
+      // Typing (or undoing) the answer back to the set-aside text takes it out of the draft.
+      yield* play.mounted(MountPromptEditor, edited("Maybe both?"));
+      yield* play.expect(option("Postgres")).toHaveAttribute("aria-pressed", "false");
+      assert.strictEqual(yield* threadDraftText, "");
+    }).pipe(Effect.provide(playComposer())),
+);
+
+it.effect(
+  "an option picked over typed text sets the answer's files aside with it, and undo brings them back, as apps/web",
+  () => {
+    const uploaded = Deferred.makeUnsafe<void>();
+    return Effect.gen(function* () {
+      const api = yield* ComposerApi.ComposerApi;
+      const key = threadKey({
+        environmentId: PRIMARY_ENVIRONMENT_ID,
+        threadId: ThreadId.make("thread-1"),
+      });
+      const play = yield* HtmlPlay.make(HostedComposer, askedProps);
+      yield* play.mounted(MountPromptEditor, edited("Maybe this"));
+      yield* play.drop(surface, { files: [new File(["hi"], "shade.sql")] });
+      yield* play.click(option("Postgres"));
+      yield* play.expect(Locator.text("Your typed text was set aside")).toExist();
+      // Still uploading when set aside, it lands in the thread's draft.
+      yield* Deferred.succeed(uploaded, undefined);
+      yield* play.expect(option("Postgres")).toHaveAttribute("aria-pressed", "true");
+      const aside = Option.getOrThrow(yield* api.loadDraft(key));
+      assert.strictEqual(aside.text, "Maybe this");
+      assert.deepStrictEqual(
+        aside.attachments.map((attachment) => attachment.name),
+        ["shade.sql"],
+      );
+      yield* play.expect(Locator.text("shade.sql")).toBeAbsent();
+      yield* play.mounted(MountPromptEditor, edited("Maybe this"));
+      yield* play.expect(option("Postgres")).toHaveAttribute("aria-pressed", "false");
+      assert.isTrue(Option.isNone(yield* api.loadDraft(key)));
+      yield* play.expect(Locator.text("shade.sql")).toExist();
+    }).pipe(
+      Effect.provide(playComposer({ upload: () => Effect.as(Deferred.await(uploaded), 200) })),
+    );
+  },
+);
+
+it.effect("an option picked over a files-only answer sets the files aside [#49517]", () =>
+  Effect.gen(function* () {
+    const api = yield* ComposerApi.ComposerApi;
+    const play = yield* HtmlPlay.make(HostedComposer, askedProps);
+    yield* play.drop(surface, { files: [new File(["hi"], "shade.sql")] });
+    yield* play.click(option("Postgres"));
+    yield* play.expect(option("Postgres")).toHaveAttribute("aria-pressed", "true");
+    yield* TestClock.adjust("300 millis");
+    const aside = Option.getOrThrow(
+      yield* api.loadDraft(
+        threadKey({ environmentId: PRIMARY_ENVIRONMENT_ID, threadId: ThreadId.make("thread-1") }),
+      ),
+    );
+    assert.deepStrictEqual(
+      aside.attachments.map((attachment) => attachment.name),
+      ["shade.sql"],
+    );
+  }).pipe(Effect.provide(playComposer())),
+);
+
+it.effect("dictating while a question is open fills its answer, not the thread's draft", () =>
+  Effect.gen(function* () {
+    yield* chooseEnvironmentVoice;
+    const play = yield* HtmlPlay.make(HostedComposer, askedProps);
+    yield* play.mounted(MountPromptEditor, edited("Use"));
+    yield* play.click(HtmlLocator.role("button", { name: "Start voice input" }));
+    yield* speak;
+    yield* play.click(HtmlLocator.role("button", { name: "Stop voice input" }));
+    assert.strictEqual(yield* editorValue, "Use MySQL");
+    yield* TestClock.adjust("300 millis");
+    assert.strictEqual(yield* threadDraftText, "");
+  }).pipe(Effect.provide(playComposer({ voice: { transcribe: () => Effect.succeed("MySQL") } }))),
+);
+
+it.effect(
+  "a question's dictation fills the answer it started on after the card moves on, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      yield* chooseEnvironmentVoice;
+      const play = yield* HtmlPlay.make(HostedComposer, askedProps);
+      yield* play.mounted(MountPromptEditor, edited("Use"));
+      yield* play.click(HtmlLocator.role("button", { name: "Start voice input" }));
+      yield* speak;
+      yield* play.keydown(HtmlLocator.label("Message"), "Enter", { code: "Enter" });
+      yield* play.mounted(MountPromptEditor, submitRequested(1, "Use"));
+      yield* play.expect(Locator.text("Which suites?")).toExist();
+      yield* play.click(option("unit"));
+      // The answers wait for the first question's transcript.
+      yield* play.click(HtmlLocator.role("button", { name: "Submit" }));
+      assert.lengthOf(answeredQuestions(play), 0);
+      yield* play.click(HtmlLocator.role("button", { name: "Stop voice input" }));
+      yield* play.click(HtmlLocator.role("button", { name: "Submit" }));
+      const [answered] = answeredQuestions(play);
+      assert.deepStrictEqual(answered?.answers, {
+        db: "Use MySQL",
+        tests: ["unit"],
+      });
+    }).pipe(Effect.provide(playComposer({ voice: { transcribe: () => Effect.succeed("MySQL") } }))),
+);
+
+it.effect("a question that arrives while the user types waits until typing pauses", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    yield* play.mounted(MountPromptEditor, edited("Ship"));
+    play.root.setProps(askedProps);
+    // The next keys still go to the draft, not to the question's answer.
+    yield* play.mounted(MountPromptEditor, edited("Ship it"));
+    yield* play.expect(Locator.text("Which database?")).toBeAbsent();
+    yield* TestClock.adjust("1500 millis");
+    yield* play.expect(Locator.text("Which database?")).toExist();
+    assert.strictEqual(yield* threadDraftText, "Ship it");
+  }).pipe(Effect.provide(playComposer())),
+);
+
+it.effect("a quote cited while a choice-only question is open is refused with a toast", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, {
+      ...threadComposerProps,
+      pendingQuestion: {
+        ...askedQuestion,
+        questions: askedQuestion.questions.map((question) => ({
+          ...question,
+          allowCustomAnswer: false,
+        })),
+      },
+    });
+    const inbox = yield* PreviewComposerInbox;
+    yield* inbox.deliverCitation(ThreadId.make("thread-1"), answerQuote);
+    yield* play.expect(Locator.text("The composer is not ready")).toExist();
+    yield* TestClock.adjust("300 millis");
+    assert.strictEqual(yield* threadDraftText, "");
+  }).pipe(Effect.provide(playComposer())),
+);
+
+it.effect("a dismissible question is dismissed without an answer", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, askedProps);
+    yield* play.click(HtmlLocator.role("button", { name: "Dismiss question without answering" }));
+    assert.deepStrictEqual(
+      play.root.emitted.filter((event) => event._tag === "DismissedQuestion"),
+      [ComposerEvents.DismissedQuestion({ requestId: askedQuestion.requestId })],
+    );
+  }).pipe(Effect.provide(playComposer())),
+);
+
+it.effect(
+  "in full access, a file an answer cannot take goes into the answer as its path [#49745]",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedComposer, {
+        ...askedProps,
+        runtimeMode: "full-access",
+      });
+      yield* play.drop(surface, { files: [scanLog()] });
+      yield* play.expect(Locator.text("Which database?")).toExist();
+      assert.strictEqual(yield* editorValue, "[scan.log](/Users/me/scan.log) ");
+      yield* TestClock.adjust("300 millis");
+      assert.strictEqual(yield* threadDraftText, "");
+    }).pipe(
+      Effect.provide(
+        composerApp({
+          url: "/threads/thread-1",
+          primary: withoutUploads,
+          ...onThisComputer(SCAN_LOG),
+        }),
+      ),
+    ),
+);
+
+it.effect(
+  "a paste into an answer puts the text in the answer and the downloaded picture in its files",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedComposer, askedProps);
+      yield* play.mounted(MountPromptEditor, pastedIntoAnswer("", "one"));
+      yield* TestClock.adjust("1 second");
+      yield* play.expect(HtmlLocator.label("Message")).toExist();
+      assert.strictEqual(yield* editorValue, "Like ");
+      assert.strictEqual(yield* threadDraftText, "");
+      yield* play.keydown(HtmlLocator.label("Message"), "Enter", { code: "Enter" });
+      yield* play.mounted(MountPromptEditor, submitRequested(1, "Like "));
+      yield* play.click(option("unit"));
+      yield* play.click(HtmlLocator.role("button", { name: "Submit" }));
+      assert.deepStrictEqual(answerFiles(play), ["one.png"]);
+    }).pipe(Effect.provide(laptopHolding({ one: ONE_PIXEL_PNG }))),
+);
+
+it.effect(
+  "an option picked while a pasted screenshot downloads keeps it off the question [#49639]",
+  () => {
+    const downloaded = Deferred.makeUnsafe<void>();
+    return Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedComposer, askedProps);
+      yield* play.mounted(MountPromptEditor, pastedIntoAnswer("", "one"));
+      yield* play.click(option("Postgres"));
+      yield* Deferred.succeed(downloaded, undefined);
+      yield* TestClock.adjust("1 second");
+      yield* TestClock.adjust("200 millis");
+      yield* play.click(option("unit"));
+      yield* play.click(HtmlLocator.role("button", { name: "Submit" }));
+      assert.deepStrictEqual(answerFiles(play), []);
+      assert.lengthOf((yield* PlayServers).primary.uploads, 0);
+    }).pipe(
+      Effect.provide(laptopHolding({ one: Effect.as(Deferred.await(downloaded), ONE_PIXEL_PNG) })),
+    );
+  },
+);
+
+it.effect("a screenshot set aside by an option stays out of a replacement answer [#49906]", () => {
+  const stale = Deferred.makeUnsafe<void>();
+  const current = Deferred.makeUnsafe<void>();
+  return Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, askedProps);
+    yield* play.mounted(MountPromptEditor, pastedIntoAnswer("", "one"));
+    yield* play.click(option("Postgres"));
+    yield* TestClock.adjust("200 millis");
+    yield* play.click(HtmlLocator.role("button", { name: "Previous question" }));
+    yield* play.mounted(MountPromptEditor, edited("Other "));
+    yield* play.mounted(MountPromptEditor, pastedIntoAnswer("Other ", "two"));
+    yield* Deferred.succeed(stale, undefined);
+    yield* TestClock.adjust("1 second");
+    yield* Deferred.succeed(current, undefined);
+    yield* TestClock.adjust("1 second");
+    yield* play.expect(HtmlLocator.label("Message")).toExist();
+    yield* play.keydown(HtmlLocator.label("Message"), "Enter", { code: "Enter" });
+    yield* play.mounted(MountPromptEditor, submitRequested(1, yield* editorValue));
+    yield* play.click(option("unit"));
+    yield* play.click(HtmlLocator.role("button", { name: "Submit" }));
+    assert.deepStrictEqual(answerFiles(play), ["two.png"]);
+  }).pipe(
+    Effect.provide(
+      laptopHolding({
+        one: Effect.as(Deferred.await(stale), ONE_PIXEL_PNG),
+        two: Effect.as(Deferred.await(current), ONE_PIXEL_PNG),
+      }),
+    ),
+  );
+});
+
+it.effect(
+  "an answer's picture set aside while it prepares calls off the draft's held send [#51677]",
+  () => {
+    const uploaded = Deferred.makeUnsafe<void>();
+    return Effect.gen(function* () {
+      const draft = draftComposerProps(PRIMARY_ENVIRONMENT_ID);
+      const play = yield* HtmlPlay.make(HostedComposer, draft);
+      yield* play.mounted(MountPromptEditor, edited("Look at this"));
+      yield* play.drop(surface, { files: [pngFile("shot.png")] });
+      yield* TestClock.adjust("1 second");
+      yield* play.keydown(HtmlLocator.label("Message"), "Enter", { code: "Enter" });
+      yield* play.mounted(MountPromptEditor, submitRequested(1, yield* editorValue));
+      play.root.setProps({ ...draft, pendingQuestion: askedQuestion });
+      yield* play.expect(HtmlLocator.label("Message")).toExist();
+      // The question waits out the typing pause before it takes the prompt.
+      yield* TestClock.adjust("1500 millis");
+      yield* play.expect(Locator.text("Which database?")).toExist();
+      yield* play.mounted(MountPromptEditor, edited("Like this"));
+      yield* play.drop(surface, { files: [pngFile("answer.png")] });
+      // The picked option sets the answer and its picture aside into the draft, ending the hold.
+      yield* play.click(option("Postgres"));
+      yield* Deferred.succeed(uploaded, undefined);
+      yield* TestClock.adjust("1 second");
+      yield* play.expect(Locator.text("Which suites?")).toExist();
+      assert.isFalse(play.root.emitted.some((event) => event._tag === "SubmittedPrompt"));
+    }).pipe(
+      Effect.provide(playComposer({ upload: () => Effect.as(Deferred.await(uploaded), 200) })),
+    );
+  },
+);
+
+it.effect(
+  "restoring a custom answer brings back a picture set aside while it uploads [#49643]",
+  () => {
+    const uploaded = Deferred.makeUnsafe<void>();
+    return Effect.gen(function* () {
+      const api = yield* ComposerApi.ComposerApi;
+      const play = yield* HtmlPlay.make(HostedComposer, askedProps);
+      yield* play.mounted(MountPromptEditor, edited("Like this"));
+      yield* play.drop(surface, { files: [pngFile("shot.png")] });
+      yield* play.click(option("Postgres"));
+      yield* TestClock.adjust("200 millis");
+      // Back on the question, undo brings the answer back while the picture is still uploading.
+      yield* play.click(HtmlLocator.role("button", { name: "Previous question" }));
+      yield* play.mounted(MountPromptEditor, edited("Like this"));
+      yield* Deferred.succeed(uploaded, undefined);
+      yield* TestClock.adjust("1 second");
+      yield* play.expect(HtmlLocator.label("Message")).toExist();
+      const saved = yield* api.loadDraft(
+        threadKey({ environmentId: PRIMARY_ENVIRONMENT_ID, threadId: ThreadId.make("thread-1") }),
+      );
+      assert.lengthOf(Option.getOrNull(saved)?.attachments ?? [], 0);
+      yield* play.keydown(HtmlLocator.label("Message"), "Enter", { code: "Enter" });
+      yield* play.mounted(MountPromptEditor, submitRequested(1, "Like this"));
+      yield* play.click(option("unit"));
+      yield* play.click(HtmlLocator.role("button", { name: "Submit" }));
+      assert.deepStrictEqual(answerFiles(play), ["shot.png"]);
+    }).pipe(
+      Effect.provide(playComposer({ upload: () => Effect.as(Deferred.await(uploaded), 200) })),
+    );
+  },
+);
+
+it.effect("a question no longer discards a voice note being recorded, as apps/web [#56073]", () =>
+  Effect.gen(function* () {
+    yield* chooseEnvironmentVoice;
+    yield* recordRawAudio;
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    yield* play.click(HtmlLocator.role("button", { name: "Record audio" }));
+    play.root.setProps(askedProps);
+    yield* play.expect(Locator.text("Which database?")).toExist();
+    yield* speak;
+    yield* play.click(HtmlLocator.role("button", { name: "Stop voice input" }));
+    yield* play.expect(HtmlLocator.label("Message")).toExist();
+    // The note belongs to the thread's draft, not the question's answer.
+    assert.match(yield* threadDraftText, /^\[Voice\]\(t3-context:/);
+    assert.strictEqual(yield* editorValue, "");
+  }).pipe(Effect.provide(playComposerHearingAudio)),
+);
