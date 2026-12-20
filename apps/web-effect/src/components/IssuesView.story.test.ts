@@ -145,3 +145,16 @@ it("label and people filters find a name typed without its accents, as apps/web 
     ["jose"],
   );
 });
+
+it("label and people filters list every loaded choice, not just the first few, as apps/web", () => {
+  const labels = Array.from({ length: 120 }, (_, index) => ({ name: `label-${index}` }));
+  const choices = issueFilterChoices(
+    labels,
+    [],
+    "",
+    (label) => label.name,
+    (label) => [label.name],
+    (name) => ({ name }),
+  );
+  assert.strictEqual(choices.length, 120);
+});
