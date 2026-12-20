@@ -333,6 +333,7 @@ export function WorkflowInbox({
         })
       : null,
   );
+  const lookupPending = lookUp && unlisted.data === null && unlisted.error === null;
   const extraEnvironmentId = unlisted.data === null ? null : wanted?.environmentId;
   const sources = live.flatMap(({ environmentId, result }) => {
     if (result._tag !== "Success") return [];
@@ -347,9 +348,7 @@ export function WorkflowInbox({
     (runs.length === 0 &&
       open.length === 0 &&
       live.some(({ result }) => result._tag === "Initial")) ||
-    (named !== null &&
-      (source?.result._tag === "Initial" ||
-        (lookUp && unlisted.data === null && unlisted.error === null)));
+    (named !== null && (source?.result._tag === "Initial" || lookupPending));
   const allRuns = scope === "all";
   const openKeys = new Set(open.map((row) => row.key));
   /** A question still to decide here: open on the server and not answered in this session. */
@@ -438,7 +437,7 @@ export function WorkflowInbox({
   const selected: WorkflowInboxRow | null =
     namedRow !== null && picked !== null && workflowRunKey(picked) === namedRow.key
       ? (queueByKey.get(picked.key) ?? picked)
-      : named !== null
+      : named !== null || lookupPending
         ? namedRow === null
           ? null
           : (queueByKey.get(namedRow.key) ?? namedRow)
@@ -1396,6 +1395,8 @@ export function WorkflowInbox({
         >
           {loading ? (
             <div className="flex-1" />
+          ) : lookupPending ? (
+            loadingRun
           ) : viewer !== null && (namedMissing || selected === null) ? (
             // The linked item says why it cannot show, whatever the run or list shows.
             <div className="relative flex min-h-0 flex-1 flex-col">{viewer}</div>
