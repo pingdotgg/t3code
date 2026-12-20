@@ -316,6 +316,20 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    ["  in block <unit> at my dir/t.raku line 2", "my dir/t.raku"],
+    ["  in sub f at /home/dev/my app/t.raku line 1", "/home/dev/my app/t.raku"],
+  ])("opens the spaced script of the Raku stack frame %j at its line", (line, path) => {
+    const start = line.indexOf(path);
+    const row = line.slice(-1);
+    expect(extractTerminalLinks(line)[0]).toMatchObject({
+      kind: "path",
+      text: `${path}:${row}`,
+      start,
+      end: start + path.length,
+    });
+  });
+
+  it.each([
     [
       'Parse error: syntax error, unexpected end of file, expecting "," or ";" in bad.php on line 3',
       "bad.php",
