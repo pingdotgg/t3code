@@ -1,3 +1,4 @@
+import { isElementOfAnyWindow } from "~/lib/ownerWindow";
 import { pipe } from "effect/Function";
 import {
   secretRequestAnswerInput,
@@ -275,12 +276,13 @@ function PendingSecretRequestForm(props: {
       // moves focus back off the input. A click that ends a text selection
       // leaves it alone so the reason can still be copied.
       onClick={(event) => {
-        if (!(event.target instanceof Element) || !event.currentTarget.contains(event.target))
+        if (!isElementOfAnyWindow(event.target) || !event.currentTarget.contains(event.target))
           return;
         if (event.target.closest("input, button, a")) return;
-        if (window.getSelection()?.isCollapsed === false) return;
+        const ownerDocument = event.currentTarget.ownerDocument;
+        if (ownerDocument.defaultView?.getSelection()?.isCollapsed === false) return;
         const empty = inputs.findIndex((input) => !secretRequestValue(values, input.key).trim());
-        document.getElementById(inputId(Math.max(empty, 0)))?.focus();
+        ownerDocument.getElementById(inputId(Math.max(empty, 0)))?.focus();
       }}
     >
       <div className="flex min-h-9 min-w-0 items-center gap-2 px-2.5 py-1.5">
