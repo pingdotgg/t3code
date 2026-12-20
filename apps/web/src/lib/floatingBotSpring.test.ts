@@ -6,9 +6,15 @@ import {
   computeFloatingBotFeedFade,
   computeFloatingBotOpenVisuals,
   floatingBotFeedMaskProperties,
+  floatingBotFitWaitMs,
   floatingBotPressMovesPanel,
+  FLOATING_BOT_FIT_GROW_INTERVAL_MS,
+  FLOATING_BOT_FIT_SETTLE_MS,
   NO_FLOATING_BOT_FEED_FADE,
+  nextFloatingBotFit,
   stepSpring,
+  type FloatingBotFit,
+  type FloatingBotFitInput,
   type SpringState,
 } from "./floatingBotSpring";
 
@@ -109,6 +115,7 @@ describe("floatingBotSpring", () => {
       },
       box: { x: 12, y: 24, width: 380, height: 312 },
       backdrop: { x: 6, y: 18, width: 392, height: 324, cornerRadius: 30 },
+      fitHeight: null,
       openOpacity: 1,
       isDark: true,
     });
@@ -153,6 +160,7 @@ describe("floatingBotSpring", () => {
       feedClip: { top: 40, bottom: 520, fade: NO_FLOATING_BOT_FEED_FADE },
       box: null,
       backdrop: null,
+      fitHeight: null,
       openOpacity: 1,
       isDark: false,
     });
@@ -169,6 +177,7 @@ describe("floatingBotSpring", () => {
       feedClip: { top: 40, bottom: 70, fade: shortFade },
       box: null,
       backdrop: null,
+      fitHeight: null,
       openOpacity: 1,
       isDark: false,
     });
@@ -182,6 +191,69 @@ describe("floatingBotSpring", () => {
       "--floating-bot-fade-out-start": "-5.45px",
       "--floating-bot-fade-out-end": "0.00px",
     });
+  });
+
+  it("fits the window to the conversation, moving its top edge as seldom as it can", () => {
+    let fit: FloatingBotFit | null = null;
+    const at = (
+      now: number,
+      input: Partial<FloatingBotFitInput> & { contentHeight: number | null },
+    ) => {
+      const full: FloatingBotFitInput = { active: false, loadingHistory: false, now, ...input };
+      fit = nextFloatingBotFit(fit, full);
+      return { height: fit.height, waitMs: floatingBotFitWaitMs(fit, full) };
+    };
+
+    // An opening panel fits at once, also during a run.
+    expect(at(0, { contentHeight: 150, active: true })).toEqual({ height: 150, waitMs: null });
+    // A run that grows the conversation takes the whole box at once and keeps it while it lasts.
+    expect(at(1000, { contentHeight: 210, active: true })).toEqual({ height: null, waitMs: null });
+    expect(at(1500, { contentHeight: 300, active: true }).height).toBeNull();
+    expect(at(2000, { contentHeight: 270, active: true })).toEqual({ height: null, waitMs: null });
+    // Once nothing is under way the window fits the conversation after it kept its height, counted
+    // from the end: what ended can leave the height a frame later.
+    expect(at(2100, { contentHeight: 270 })).toEqual({
+      height: null,
+      waitMs: FLOATING_BOT_FIT_SETTLE_MS,
+    });
+    expect(at(2150, { contentHeight: 230 })).toEqual({
+      height: null,
+      waitMs: FLOATING_BOT_FIT_SETTLE_MS,
+    });
+    expect(at(2150 + FLOATING_BOT_FIT_SETTLE_MS, { contentHeight: 230 })).toEqual({
+      height: 230,
+      waitMs: null,
+    });
+
+    // With nothing under way the window grows to what the conversation needs, at most once per
+    // interval, and shrinks only after the conversation settled.
+    expect(at(5000, { contentHeight: 300 })).toEqual({ height: 300, waitMs: null });
+    expect(at(5100, { contentHeight: 330 })).toEqual({
+      height: 300,
+      waitMs: FLOATING_BOT_FIT_GROW_INTERVAL_MS - 100,
+    });
+    expect(at(5000 + FLOATING_BOT_FIT_GROW_INTERVAL_MS, { contentHeight: 330 }).height).toBe(330);
+    expect(at(6000, { contentHeight: 210 })).toEqual({
+      height: 330,
+      waitMs: FLOATING_BOT_FIT_SETTLE_MS,
+    });
+    expect(at(6000 + FLOATING_BOT_FIT_SETTLE_MS - 1, { contentHeight: 210 }).height).toBe(330);
+    expect(at(6000 + FLOATING_BOT_FIT_SETTLE_MS, { contentHeight: 210 }).height).toBe(210);
+
+    // A menu or a preview takes the whole box, which the window keeps until the conversation settles.
+    expect(at(10_000, { contentHeight: null })).toEqual({ height: null, waitMs: null });
+    expect(at(10_100, { contentHeight: 210 })).toEqual({
+      height: null,
+      waitMs: FLOATING_BOT_FIT_SETTLE_MS,
+    });
+    expect(at(10_100 + FLOATING_BOT_FIT_SETTLE_MS, { contentHeight: 210 }).height).toBe(210);
+
+    // Older history loading in keeps the height until it is in.
+    expect(at(20_000, { contentHeight: 400, loadingHistory: true })).toEqual({
+      height: 210,
+      waitMs: null,
+    });
+    expect(at(20_100, { contentHeight: 400 }).height).toBe(400);
   });
 
   it("converts resolved bot.toggle keybindings to Electron globalShortcut accelerators", () => {

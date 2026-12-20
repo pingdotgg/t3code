@@ -15,9 +15,12 @@ import {
   FLOATING_BOT_BOTTOM_MARGIN,
   FLOATING_BOT_THROW_SPEED,
   floatingBotCollectionBehavior,
+  floatingBotBoxWithMinimumHeight,
   floatingBotContentSize,
   floatingBotFeedMaskLocations,
+  floatingBotFitHeadroom,
   floatingBotFrameFitsWindow,
+  floatingBotGestureStartBox,
   floatingBotPanelSize,
   floatingBotPlacementArea,
   floatingBotThrowBoxAt,
@@ -287,6 +290,65 @@ describe("FloatingBotGlass", () => {
     // Below the room a top-edge drag took, the box sits under the headroom the page was sent.
     expect(fits(500 + insets.top, compact.height, 500 + fitted, 500)).toBe(true);
     expect(fits(insets.top, 500 + compact.height, 500 + fitted, 500)).toBe(false);
+    // A window that shows only the box's bottom 150 has the page measure that part at its top.
+    expect(fits(insets.top, 150, insets.top + 150 + insets.bottom, -186)).toBe(true);
+    // A frame from before the window shrank to it still ends at the old bottom.
+    expect(fits(insets.top, compact.height, insets.top + 150 + insets.bottom, -186)).toBe(false);
+  });
+
+  it("shows the bottom of the box a short conversation fills, and starts edge drags where they are", () => {
+    const box = computeFloatingBotPanelBounds(area, undefined, compact);
+    expect(floatingBotFitHeadroom(box, 150)).toBe(-(compact.height - 150));
+    expect(floatingBotFitHeadroom(box, 149.2)).toBe(-(compact.height - 150));
+    expect(floatingBotFitHeadroom(box, compact.height + 40)).toBe(0);
+    expect(floatingBotFitHeadroom(box, null)).toBe(0);
+
+    const headroom = floatingBotFitHeadroom(box, 150);
+    const shown = floatingBotGestureStartBox("n", box, headroom);
+    expect(shown).toEqual({
+      x: box.x,
+      y: box.y + compact.height - 150,
+      width: box.width,
+      height: 150 + insets.top + insets.bottom,
+    });
+    // A side drag keeps the box the window cuts.
+    expect(floatingBotGestureStartBox("e", box, headroom)).toEqual(box);
+    expect(floatingBotGestureStartBox("move", box, headroom)).toEqual(box);
+
+    // A press on the top or bottom edge that moves nothing changes nothing, though the box it
+    // takes hold of is shorter than the minimum.
+    const cursor = { x: shown.x + 100, y: shown.y };
+    for (const edge of ["n", "s", "nw", "se"] as const) {
+      const startBounds = floatingBotGestureStartBox(edge, box, headroom);
+      expect(
+        computeFloatingBotEdgeResizedBounds({
+          edge,
+          startCursor: cursor,
+          currentCursor: cursor,
+          startBounds,
+          area,
+        }),
+      ).toEqual(startBounds);
+    }
+    // Dragged up, the top follows the cursor; it cannot go below the short box's own top.
+    const drag = (deltaY: number) =>
+      computeFloatingBotEdgeResizedBounds({
+        edge: "n",
+        startCursor: cursor,
+        currentCursor: { x: cursor.x, y: cursor.y + deltaY },
+        startBounds: shown,
+        area,
+      });
+    expect(drag(-30)).toEqual({ ...shown, y: shown.y - 30, height: shown.height + 30 });
+    expect(drag(30)).toEqual(shown);
+    // Released below the minimum, the box takes it upward, where the window crops it.
+    const minHeight = FLOATING_BOT_MIN_CONTENT_SIZE.height + insets.top + insets.bottom;
+    expect(floatingBotBoxWithMinimumHeight(drag(-30))).toEqual({
+      ...shown,
+      y: shown.y + shown.height - minHeight,
+      height: minHeight,
+    });
+    expect(floatingBotBoxWithMinimumHeight(box)).toBe(box);
   });
 
   it("checks multi-rect Air-Float frames and interactive envelopes for click-through", () => {
@@ -379,8 +441,17 @@ describe("FloatingBotGlass", () => {
       feedMask,
       interactiveRect: { x: 12, y: 180, width: 380, height: 148 },
       backdrop: { x: 6, y: 174, width: 392, height: 160, cornerRadius: 0 },
+      fitHeight: null,
       isDark: true,
     });
+    // The height the window shows must be a real one.
+    expect(
+      parseFloatingBotGlassFrame({ rects: [], feedRects: [], fitHeight: 148, isDark: true })
+        ?.fitHeight,
+    ).toBe(148);
+    expect(
+      parseFloatingBotGlassFrame({ rects: [], feedRects: [], fitHeight: 0, isDark: true }),
+    ).toBeNull();
     // A frame without a backdrop leaves it out, and a broken one rejects the frame.
     expect(
       parseFloatingBotGlassFrame({ rects: [], feedRects: [], isDark: false })?.backdrop,
