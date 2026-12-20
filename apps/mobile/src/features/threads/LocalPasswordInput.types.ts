@@ -7,5 +7,6 @@ export interface LocalPasswordInputProps {
   readonly environmentId: EnvironmentId;
   readonly item: SecretRequestItem;
   readonly enabled: boolean;
+  readonly onInterrupted: () => void;
   readonly onSend: (password: string, generation: number) => void;
 }

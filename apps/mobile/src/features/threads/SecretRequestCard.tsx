@@ -140,7 +140,8 @@ function PendingSecretRequestForm(props: {
     }
     if (localGeneration === undefined) setValues(typed);
     else registry.refresh(environmentThreads.stateAtom(props.environmentId, item.threadId));
-    if (!isAtomCommandInterrupted(result)) {
+    // A local answer stopped by a connection change still needs a retry message.
+    if (localGeneration !== undefined || !isAtomCommandInterrupted(result)) {
       setError(secretRequestFailureMessage(squashAtomCommandFailure(result), m));
     }
   };
@@ -191,6 +192,7 @@ function PendingSecretRequestForm(props: {
         item={item}
         environmentId={props.environmentId}
         enabled={!multiple && !item.delivery && !submitting && source === null && !values[""]}
+        onInterrupted={() => setError(secretRequestFailureMessage(undefined, m))}
         onSend={(password, generation) =>
           void send({ type: "save", values: { "": password } }, generation)
         }

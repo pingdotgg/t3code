@@ -33,6 +33,7 @@ function AvailableInput({
   environmentId,
   item,
   enabled,
+  onInterrupted,
   onSend,
 }: LocalPasswordInputProps) {
   const gt = useGT();
@@ -117,8 +118,11 @@ function AvailableInput({
           live?.generation !== current.generation ||
           localPasswordDestination(item, live.connection, live.session, registry.get(shellAtom))
             ?.key !== destination.key
-        )
+        ) {
+          // The review is already closed, so a still-pending request needs a fresh one.
+          onInterrupted();
           return;
+        }
         onSend(password, live.generation);
       }}
     />
