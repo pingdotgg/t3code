@@ -566,3 +566,64 @@ it("falls back to local file paths when files exceed attachment limits", async (
     "'huge.png' is too large to attach, even after compression.",
   );
 });
+
+it("adds a pasted file whose held match was removed while a path fallback ran", async () => {
+  const target = DraftId.make("intake-distinct-files-removed");
+  const store = useComposerDraftStore.getState();
+  using _draft = { [Symbol.dispose]: () => store.clearComposerContent(target) };
+  const limit = 1024 * 1024;
+  const fallbackStarted = deferred<void>();
+  const fallback = deferred<{ insertedCount: number; failedEntries: [] }>();
+  const archive = oversizedFile("archive.7z", limit + 1);
+  let intake!: Intake;
+  await using _screen = await render(
+    <Harness
+      input={{
+        activeThreadId: ThreadId.make("thread"),
+        activePendingProgress: null,
+        activePendingIsResponding: false,
+        pendingUserInputs: [],
+        supportsQuestionAttachments: false,
+        isLiteralPendingAnswer: false,
+        projectSelectionRequired: false,
+        questionAttachmentTarget: null,
+        attachmentTargetKey: target,
+        attachmentDraftTarget: target,
+        fileStagingLimit: limit,
+        promptRef: { current: "" },
+        composerImagesRef: { current: [] },
+        composerFilesRef: { current: [] },
+        composerEditorRef: { current: null },
+        isRevertingCheckpointRef: { current: false },
+        setThreadError: () => {},
+        countReservedAttachments: () => 0,
+        addComposerImage: (image) => [image.id],
+        addComposerImagesToDraft: () => [],
+        addComposerFilesToDraft: (files, options) => store.addFiles(target, files, options),
+        removeComposerImageFromDraft: () => {},
+        insertAttachmentReferences: () => false,
+        createLocalFileFallbackPathResolver: () => (file) =>
+          file === archive ? "/Users/test/Downloads/archive.7z" : null,
+        insertLocalFileFallbackPaths: () => {
+          fallbackStarted.resolve();
+          return fallback.promise;
+        },
+      }}
+      ready={(value) => {
+        intake = value;
+      }}
+    />,
+  );
+  const notes = (text: string) => new File([text], "notes.txt", { type: "text/plain" });
+  await act(() => intake.addComposerAttachments([notes("blue")]));
+  const original = store.getComposerDraft(target)!.files[0]!;
+
+  const paste = intake.addComposerAttachments([notes("gold"), archive]);
+  await fallbackStarted.promise;
+  act(() => store.removeFile(target, original.id));
+  fallback.resolve({ insertedCount: 1, failedEntries: [] });
+  await act(() => paste);
+
+  const files = store.getComposerDraft(target)?.files ?? [];
+  expect(await Promise.all(files.map((file) => file.file?.text()))).toEqual(["gold"]);
+});

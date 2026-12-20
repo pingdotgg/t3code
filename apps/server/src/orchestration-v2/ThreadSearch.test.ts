@@ -741,11 +741,15 @@ it.layer(layerTest)("ThreadSearch across scripts and without the index", (it) =>
         // A short accented or stroke word finds its plain spelling and sibling accents.
         const latin = ThreadId.make("thread:latin");
         yield* Effect.forEach(
-          [thread(latin, project), message(latin, "latin", "user", "Kestrel lo nè")],
+          [
+            thread(latin, project),
+            message(latin, "latin", "user", "Kestrel lo nè"),
+            message(latin, "ascii-latin", "user", "Falcon LO ne"),
+          ],
           projections.apply,
           { discard: true },
         );
-        for (const query of ["kestrel ło", "kestrel né"]) {
+        for (const query of ["kestrel ło", "kestrel né", "falcon ło", "falcon né"]) {
           assert.include(yield* threadIds(query), latin, query);
         }
         // A word beats the same letters inside a longer word, even in an older message.
