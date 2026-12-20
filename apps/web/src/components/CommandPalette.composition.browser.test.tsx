@@ -106,40 +106,46 @@ vi.mock("../state/use-atom-query-runner", () => ({
   useAtomQueryRunner: (family: unknown) =>
     family === sourceControlEnvironment.repository ? scopes.lookupRepository : scopes.browse,
 }));
-vi.mock("../state/environments", async (original) => ({
-  ...(await original<typeof import("../state/environments")>()),
-  useEnvironments: () => ({
-    environments: [
-      {
-        environmentId: "local",
-        label: "Local",
-        connection: { phase: "connected" },
-        entry: { target: { _tag: "PrimaryConnectionTarget" } },
-        serverConfig: {
-          environment: { platform: { os: "linux" }, capabilities: { projectCloneTracking: true } },
-          settings: { addProjectBaseDirectory: "/workspace/" },
-          newProjectsRoot: "/workspace/",
-        },
+vi.mock("../state/environments", async (original) => {
+  const actual = await original<typeof import("../state/environments")>();
+  const environments = () => [
+    {
+      environmentId: "local",
+      label: "Local",
+      connection: { phase: "connected" },
+      entry: { target: { _tag: "PrimaryConnectionTarget" } },
+      serverConfig: {
+        environment: { platform: { os: "linux" }, capabilities: { projectCloneTracking: true } },
+        settings: { addProjectBaseDirectory: "/workspace/" },
+        newProjectsRoot: "/workspace/",
       },
-      ...(scopes.hasRemote
-        ? [
-            {
-              environmentId: "remote",
-              label: "Build machine",
-              connection: { phase: "connected" },
-              entry: { target: { _tag: "BearerConnectionTarget", connectionId: "saved:remote" } },
-              serverConfig: {
-                environment: { platform: { os: "linux" }, capabilities: {} },
-                settings: { addProjectBaseDirectory: "/remote/" },
-              },
+    },
+    ...(scopes.hasRemote
+      ? [
+          {
+            environmentId: "remote",
+            label: "Build machine",
+            connection: { phase: "connected" },
+            entry: { target: { _tag: "BearerConnectionTarget", connectionId: "saved:remote" } },
+            serverConfig: {
+              environment: { platform: { os: "linux" }, capabilities: {} },
+              settings: { addProjectBaseDirectory: "/remote/" },
             },
-          ]
-        : []),
-    ],
-  }),
-  usePrimaryEnvironmentId: () => "local",
-  useEnvironmentProviders: () => new Map(),
-}));
+          },
+        ]
+      : []),
+  ];
+  return {
+    ...actual,
+    useEnvironments: () => ({ environments: environments() }),
+    useCommandPaletteEnvironments: () =>
+      environments().map((environment) =>
+        actual.projectCommandPaletteEnvironment(environment as never),
+      ),
+    usePrimaryEnvironmentId: () => "local",
+    useEnvironmentProviders: () => new Map(),
+  };
+});
 vi.mock("../state/entities", async (original) => ({
   ...(await original<typeof import("../state/entities")>()),
   useProjects: () => scopes.projects,

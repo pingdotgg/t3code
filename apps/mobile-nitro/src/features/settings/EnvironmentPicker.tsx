@@ -84,7 +84,7 @@ export function selectAllSettingsEnvironments(): void {
 
 export function toggleSettingsScopeEnvironment(
   environmentId: EnvironmentId,
-  availableTargets: ReadonlyArray<SettingsTarget>,
+  availableTargets: ReadonlyArray<{ readonly environmentId: EnvironmentId }>,
 ): void {
   const current = appAtomRegistry.get(selectedEnvironmentIdsAtom);
   const presentations = appAtomRegistry.get(environmentPresentations.presentationsAtom);
@@ -100,7 +100,9 @@ export function toggleSettingsScopeEnvironment(
 
 /** Multi-environment + project-group scope filter for Settings and Server Settings, matching RN. */
 export function useSettingsScopeFilter() {
-  const availableTargets = useAtomValue(settingsTargetsAtom);
+  // The picker rows and the selected environments are read apart, so a config push from an
+  // environment outside the selection leaves the selected targets, and their pages, as they were.
+  const availableTargets = useAtomValue(environmentPresentations.configuredIdentitiesAtom);
   const selectedIds = useAtomValue(selectedEnvironmentIdsAtom);
   const selectedProjectKey = useAtomValue(selectedSettingsProjectKeyAtom);
   const projects = useAtomValue(environmentProjects.projectsAtom);
@@ -108,12 +110,20 @@ export function useSettingsScopeFilter() {
   const m = useMessages();
   const locale = useLocale();
 
+  const selectedPresentations = useAtomValue(
+    environmentPresentations.selectedPresentationsAtom(
+      availableTargets
+        .map((entry) => entry.environmentId)
+        .filter((environmentId) => selectedIds === null || selectedIds.has(environmentId)),
+    ),
+  );
   const selectedTargets = useMemo(
     () =>
-      availableTargets.filter(
-        (entry) => selectedIds === null || selectedIds.has(entry.environmentId),
-      ),
-    [availableTargets, selectedIds],
+      [...selectedPresentations].flatMap(([environmentId, presentation]) => {
+        const target = settingsTarget(environmentId, presentation);
+        return target === null ? [] : [target];
+      }),
+    [selectedPresentations],
   );
 
   const projectGroups = useMemo(

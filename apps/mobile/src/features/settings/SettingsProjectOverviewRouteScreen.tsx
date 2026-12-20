@@ -46,7 +46,11 @@ import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActi
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { ProjectRepositoriesSection } from "./ProjectRepositoriesSection";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
-import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
+import {
+  useConnectedSettingsTargets,
+  useSettingsEnvironmentFilter,
+  type SettingsTarget,
+} from "./settings-environment-filter";
 import { leaveSettingsPage } from "./settings-navigation";
 import { workspaceHasColumns } from "../layout/workspace/workspace-selection-store";
 import { DEFAULT_SETTINGS_PAGE } from "../layout/workspace/workspace-tab-navigation";
@@ -69,13 +73,13 @@ export function SettingsProjectOverviewRouteScreen() {
   };
   const navigation = useNavigation();
   const {
-    availableTargets,
     selectedTargets,
     projectGroups,
     selectedProjectKey,
     selectProject,
     getSelectedProjectKey,
   } = useSettingsEnvironmentFilter();
+  const availableTargets = useConnectedSettingsTargets();
   // The filter can move to another project while a removal is still running.
   const finishProjectRemoval = (projectKey: string | null) => {
     if (getSelectedProjectKey() !== projectKey) return;

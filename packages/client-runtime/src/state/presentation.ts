@@ -183,6 +183,42 @@ export function createEnvironmentPresentationAtoms<E>(input: {
     return previous;
   }).pipe(Atom.withLabel("environment-presentations"));
 
+  // Connected environments whose config has arrived, as the rows a settings scope picker lists.
+  // Only a change to which they are, their order, a label, an address or a machine kind replaces it.
+  const configuredIdentitiesAtom = Atom.make((get) => {
+    const next: Array<{
+      readonly environmentId: EnvironmentId;
+      readonly label: string;
+      readonly displayUrl: string | null;
+      readonly machine: EnvironmentMachineKind;
+    }> = [];
+    for (const [environmentId, entry] of orderedCatalogEntries(
+      get(input.catalogValueAtom).entries,
+    )) {
+      const presentation = get(presentationAtom(environmentId));
+      if (presentation?.connection.phase === "connected" && presentation.serverConfig !== null) {
+        next.push({
+          environmentId,
+          label: entry.target.label,
+          displayUrl: connectionCatalogDisplayUrl(entry),
+          machine: resolveEnvironmentMachineKind(presentation.serverConfig),
+        });
+      }
+    }
+    const previous = Option.getOrNull(get.self<typeof next>());
+    return previous !== null &&
+      previous.length === next.length &&
+      next.every(
+        (value, index) =>
+          value.environmentId === previous[index]?.environmentId &&
+          value.label === previous[index]?.label &&
+          value.displayUrl === previous[index]?.displayUrl &&
+          value.machine === previous[index]?.machine,
+      )
+      ? previous
+      : next;
+  }).pipe(Atom.withLabel("environment-configured-identities"));
+
   // Only the listed environments, in the listed order, so a view scoped to some of them is not
   // woken when another one's config, connection or catalog entry changes.
   const selectedPresentationsFamily = Atom.family((key: string) => {
@@ -267,6 +303,7 @@ export function createEnvironmentPresentationAtoms<E>(input: {
     connectionPhaseAtom,
     presentationsAtom,
     selectedPresentationsAtom,
+    configuredIdentitiesAtom,
     serverConfigsAtom,
     providersByEnvironmentAtom,
     presentationsWithProvidersAtom,

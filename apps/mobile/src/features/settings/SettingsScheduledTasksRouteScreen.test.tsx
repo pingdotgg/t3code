@@ -116,6 +116,10 @@ vi.mock("../../state/entities", () => ({
   useQuietThreadShell: () => null,
 }));
 vi.mock("./settings-environment-filter", () => ({
+  useConnectedSettingsTargets: () => [
+    { environmentId: "environment", label: "Environment" },
+    { environmentId: "target", label: "Target" },
+  ],
   useSettingsEnvironmentFilter: () => ({
     selectedTargets: [{ environmentId: "environment", label: "Environment" }],
     availableTargets: [

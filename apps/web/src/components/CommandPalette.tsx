@@ -56,7 +56,6 @@ import {
   SourceControlProviderKind,
   PRIMARY_LOCAL_ENVIRONMENT_ID,
   type Project,
-  resolveEnvironmentMachineKind,
   type ScopedProjectRef,
 } from "@t3tools/contracts";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
@@ -149,7 +148,7 @@ import { useOrderWhileOpen } from "../hooks/useOrderWhileOpen";
 import { reportProjectFailure, useProjectPin } from "../hooks/useProjectGroupUpdate";
 import {
   readEnvironmentProviders,
-  useEnvironments,
+  useCommandPaletteEnvironments,
   usePrimaryEnvironmentId,
 } from "../state/environments";
 import {
@@ -490,7 +489,7 @@ function OpenCommandPaletteDialog(props: {
   const navigate = useNavigate();
   const pathname = useLocation({ select: (location) => location.pathname });
   const { openChildSearch, setOpen } = props;
-  const { environments } = useEnvironments();
+  const environments = useCommandPaletteEnvironments();
   const setEnvironmentPinned = useSetEnvironmentPinned();
   const [workspaceFolder] = useState(() =>
     props.openIntent?.kind === "change-workspace-folder" ? props.openIntent.target : null,
@@ -506,7 +505,7 @@ function OpenCommandPaletteDialog(props: {
       const owner = environments.find(
         (environment) => environment.environmentId === workspaceFolder.thread.environmentId,
       );
-      const path = getAddProjectInitialQuery(owner?.serverConfig?.settings.addProjectBaseDirectory);
+      const path = getAddProjectInitialQuery(owner?.addProjectBaseDirectory);
       return {
         query: isExplicitRelativeProjectPath(path) ? "~/" : path,
         linkedThreadSearch: null,
@@ -584,11 +583,10 @@ function OpenCommandPaletteDialog(props: {
   const paletteRouteTarget = useThreadRouteTarget();
   const projects = useProjects();
   const issuesPanelEnvironmentId =
-    environments.find((environment) => environment.serverConfig?.environment.capabilities.issues)
-      ?.environmentId ?? null;
+    environments.find((environment) => environment.supportsIssues)?.environmentId ?? null;
   const referencePanelRef =
     pathname === "/pull-requests"
-      ? environments.some((environment) => environment.serverConfig !== null)
+      ? environments.some((environment) => environment.hasConfig)
         ? PULL_REQUESTS_PANEL_REF
         : null
       : pathname === "/issues"
@@ -838,7 +836,7 @@ function OpenCommandPaletteDialog(props: {
           ),
           isPrimary,
           pinned: environment.pinned,
-          machine: resolveEnvironmentMachineKind(environment.serverConfig),
+          machine: environment.machine,
           isConnected: canCreateProjectInEnvironment(environment.connection.phase),
           status: connectionStatusText(environment.connection, messages),
         };
@@ -903,9 +901,7 @@ function OpenCommandPaletteDialog(props: {
           input: {},
         }),
   );
-  const browseEnvironmentPlatform = getEnvironmentBrowsePlatform(
-    browseEnvironment?.serverConfig?.environment.platform.os,
-  );
+  const browseEnvironmentPlatform = getEnvironmentBrowsePlatform(browseEnvironment?.platformOs);
   const isRemoteProjectCloneFlow = addProjectCloneFlow !== null;
   const isRemoteProjectRepositoryStep = addProjectCloneFlow?.step === "repository";
   const pinnedCloneDirectoryName =
@@ -914,7 +910,7 @@ function OpenCommandPaletteDialog(props: {
           addProjectCloneFlow.remoteUrl,
           environments.find(
             (candidate) => candidate.environmentId === addProjectCloneFlow.environmentId,
-          )?.serverConfig?.settings.ghqCloneLayout === true,
+          )?.ghqCloneLayout === true,
           addProjectCloneFlow.repository?.nameWithOwner ?? addProjectCloneFlow.remoteUrl,
         )
       : "";
@@ -926,7 +922,7 @@ function OpenCommandPaletteDialog(props: {
   const paletteMode = getCommandPaletteMode({ currentView, isBrowsing });
   const getAddProjectInitialQueryForEnvironment = (environmentId: EnvironmentId | null): string => {
     const environment = environments.find((candidate) => candidate.environmentId === environmentId);
-    return getAddProjectInitialQuery(environment?.serverConfig?.settings.addProjectBaseDirectory);
+    return getAddProjectInitialQuery(environment?.addProjectBaseDirectory);
   };
 
   const { projectByKey } = useProjectLookups();
@@ -944,14 +940,14 @@ function OpenCommandPaletteDialog(props: {
   );
   const supportsThreadFind =
     environments.find((environment) => environment.environmentId === activeThread?.environmentId)
-      ?.serverConfig?.threadFind === true;
+      ?.supportsThreadFind === true;
   const currentProjectEnvironmentId =
     activeThread?.environmentId ?? activeDraftThread?.environmentId ?? null;
   const currentProjectId = activeThread?.projectId ?? activeDraftThread?.projectId ?? null;
   const scratchTargetEnvironmentId = scratchEnvironmentId(currentProjectEnvironmentId);
   const supportsTriage = (environmentId: EnvironmentId | null) =>
-    environments.find((environment) => environment.environmentId === environmentId)?.serverConfig
-      ?.environment.capabilities.triage === true;
+    environments.find((environment) => environment.environmentId === environmentId)
+      ?.supportsTriage === true;
   const triageEnvironmentId = pickTriageEnvironment({
     onScreen: currentProjectEnvironmentId,
     primary: primaryEnvironmentId,
@@ -1313,12 +1309,12 @@ function OpenCommandPaletteDialog(props: {
   };
 
   const newProjectsRootFor = (environmentId: EnvironmentId | null): string | null =>
-    environments.find((environment) => environment.environmentId === environmentId)?.serverConfig
+    environments.find((environment) => environment.environmentId === environmentId)
       ?.newProjectsRoot ?? null;
 
   const offeredProvidersFor = (environmentId: EnvironmentId | null) =>
-    environments.find((environment) => environment.environmentId === environmentId)?.serverConfig
-      ?.settings.offeredSourceControlProviders;
+    environments.find((environment) => environment.environmentId === environmentId)
+      ?.offeredSourceControlProviders;
 
   const startNewProject = (
     environmentId: EnvironmentId,
@@ -2029,7 +2025,7 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  if (environments.some((environment) => environment.serverConfig !== null)) {
+  if (environments.some((environment) => environment.hasConfig)) {
     actionItems.push({
       kind: "action",
       value: "action:pull-requests",
@@ -2057,11 +2053,7 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  if (
-    environments.some(
-      (environment) => environment.serverConfig?.environment.capabilities.issues === true,
-    )
-  ) {
+  if (environments.some((environment) => environment.supportsIssues)) {
     actionItems.push({
       kind: "action",
       value: "action:issues",
@@ -2661,11 +2653,7 @@ function OpenCommandPaletteDialog(props: {
     const environment = environments.find((candidate) => candidate.environmentId === environmentId);
     return getCloneDestinationPath(
       getAddProjectInitialQueryForEnvironment(environmentId),
-      getCloneDirectoryPath(
-        remoteUrl,
-        environment?.serverConfig?.settings.ghqCloneLayout === true,
-        repository,
-      ),
+      getCloneDirectoryPath(remoteUrl, environment?.ghqCloneLayout === true, repository),
     );
   }
 

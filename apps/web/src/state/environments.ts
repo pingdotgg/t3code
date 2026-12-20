@@ -10,6 +10,7 @@ import { resolveEnvironmentMachineKind, type EnvironmentId } from "@t3tools/cont
 import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
 import { useState } from "react";
+import { shallow } from "zustand/shallow";
 
 import { environmentCatalog } from "../connection/catalog";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -103,6 +104,64 @@ export function useSelectedEnvironments(
   return [...selected].map(([environmentId, presentation]) =>
     projectEnvironmentPresentation(environmentId, presentation),
   );
+}
+
+/** An environment as the command palette reads it: its identity, connection, and a few config values. */
+export function projectCommandPaletteEnvironment(environment: EnvironmentPresentation) {
+  const config = environment.serverConfig;
+  return {
+    environmentId: environment.environmentId,
+    label: environment.label,
+    displayUrl: environment.displayUrl,
+    pinned: environment.pinned,
+    entry: environment.entry,
+    connection: environment.connection,
+    machine: resolveEnvironmentMachineKind(config),
+    hasConfig: config !== null,
+    platformOs: config?.environment.platform.os,
+    supportsIssues: config?.environment.capabilities.issues === true,
+    supportsTriage: config?.environment.capabilities.triage === true,
+    supportsThreadFind: config?.threadFind === true,
+    newProjectsRoot: config?.newProjectsRoot ?? null,
+    addProjectBaseDirectory: config?.settings.addProjectBaseDirectory,
+    ghqCloneLayout: config?.settings.ghqCloneLayout === true,
+    offeredSourceControlProviders: config?.settings.offeredSourceControlProviders,
+  };
+}
+
+export type CommandPaletteEnvironment = ReturnType<typeof projectCommandPaletteEnvironment>;
+
+const commandPaletteEnvironmentAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get) => {
+    const presentation = get(environmentPresentations.presentationAtom(environmentId));
+    if (presentation === null) return null;
+    const next = projectCommandPaletteEnvironment(
+      projectEnvironmentPresentation(environmentId, presentation),
+    );
+    const previous = Option.getOrNull(get.self<CommandPaletteEnvironment | null>());
+    const keys = Object.keys(next) as ReadonlyArray<keyof CommandPaletteEnvironment>;
+    return previous !== null && keys.every((key) => shallow(previous[key], next[key]))
+      ? previous
+      : next;
+  }),
+);
+
+const commandPaletteEnvironmentsAtom = Atom.make((get) => {
+  const next = get(environmentSummaries.environmentIdsAtom).flatMap((environmentId) => {
+    const environment = get(commandPaletteEnvironmentAtom(environmentId));
+    return environment === null ? [] : [environment];
+  });
+  const previous = Option.getOrNull(get.self<ReadonlyArray<CommandPaletteEnvironment>>());
+  return previous !== null &&
+    previous.length === next.length &&
+    next.every((environment, index) => environment === previous[index])
+    ? previous
+    : next;
+}).pipe(Atom.withLabel("web-command-palette-environments"));
+
+/** Every environment, pinned first, as the command palette reads it. Other config updates do not re-render. */
+export function useCommandPaletteEnvironments(): ReadonlyArray<CommandPaletteEnvironment> {
+  return useAtomValue(commandPaletteEnvironmentsAtom);
 }
 
 /** Provider statuses change on every push, so they live apart from the presentations. */

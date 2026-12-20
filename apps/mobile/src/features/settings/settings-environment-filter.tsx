@@ -1,3 +1,5 @@
+import { useAtomValue } from "@effect/atom-react";
+import type { EnvironmentPresentation as BaseEnvironmentPresentation } from "@t3tools/client-runtime/connection";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { buildProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
 import { useLocale, useMessages } from "gt-react-native";
@@ -13,7 +15,12 @@ import {
 } from "react";
 
 import type { MessageResolver } from "../../i18n/messages";
-import { useEnvironments, type EnvironmentPresentation } from "../../state/environments";
+import { appAtomRegistry } from "../../state/atom-registry";
+import {
+  projectEnvironmentPresentation,
+  type EnvironmentPresentation,
+} from "../../state/environments";
+import { environmentPresentations } from "../../state/presentation";
 import { useProjects } from "../../state/entities";
 import { useMobileProjectGroupingSettings } from "../../state/project-grouping";
 import { toggleSettingsEnvironment } from "./settings-environment-filter.logic";
@@ -24,22 +31,35 @@ export type SettingsTarget = EnvironmentPresentation & {
 
 // Several mounted Settings components read the scope at once (the list, its header, a page and
 // its editor), so share the derived lists across them for the same inputs.
-const targetsCache = new WeakMap<readonly EnvironmentPresentation[], readonly SettingsTarget[]>();
+const targetsCache = new WeakMap<object, readonly SettingsTarget[]>();
 const groupsCache = new WeakMap<
   object,
   Map<string, Map<string, ReturnType<typeof buildProjectGroups>>>
 >();
 
-function connectedSettingsTargets(environments: readonly EnvironmentPresentation[]) {
-  let targets = targetsCache.get(environments);
+function connectedSettingsTargets(
+  presentations: ReadonlyMap<EnvironmentId, BaseEnvironmentPresentation>,
+) {
+  let targets = targetsCache.get(presentations);
   if (!targets) {
-    targets = environments.filter(
-      (entry): entry is SettingsTarget =>
-        entry.connection.phase === "connected" && entry.serverConfig !== null,
+    targets = [...presentations].flatMap(([environmentId, presentation]) =>
+      presentation.connection.phase === "connected" && presentation.serverConfig !== null
+        ? [
+            {
+              ...projectEnvironmentPresentation(environmentId, presentation),
+              serverConfig: presentation.serverConfig,
+            },
+          ]
+        : [],
     );
-    targetsCache.set(environments, targets);
+    targetsCache.set(presentations, targets);
   }
   return targets;
+}
+
+/** Every connected environment with its config, for pages that list them all. */
+export function useConnectedSettingsTargets(): readonly SettingsTarget[] {
+  return connectedSettingsTargets(useAtomValue(environmentPresentations.presentationsAtom));
 }
 
 function settingsProjectGroups(
@@ -128,20 +148,23 @@ export function useSettingsEnvironmentFilter() {
   if (selection === null) throw new Error("Settings environment filter provider is missing.");
   const { selectedIds, selectedProjectKey, setSelectedIds, selectProject, getSelectedProjectKey } =
     selection;
-  const { environments } = useEnvironments();
   const projects = useProjects();
   const groupingSettings = useMobileProjectGroupingSettings();
   const groupingMode = groupingSettings.sidebarProjectGroupingMode;
   const messages = useMessages();
   const locale = useLocale();
   const projectGroups = settingsProjectGroups(projects, groupingMode, messages, locale);
-  const availableTargets = connectedSettingsTargets(environments);
-  const selectedTargets = useMemo(
-    () =>
-      availableTargets.filter(
-        (entry) => selectedIds === null || selectedIds.has(entry.environmentId),
+  // The picker rows and the selected environments are read apart, so a config push from an
+  // environment outside the selection leaves the selected targets, and their pages, as they were.
+  const availableTargets = useAtomValue(environmentPresentations.configuredIdentitiesAtom);
+  const selectedTargets = connectedSettingsTargets(
+    useAtomValue(
+      environmentPresentations.selectedPresentationsAtom(
+        availableTargets
+          .map((entry) => entry.environmentId)
+          .filter((environmentId) => selectedIds === null || selectedIds.has(environmentId)),
       ),
-    [availableTargets, selectedIds],
+    ),
   );
   const selectableProjectGroups = useMemo(
     () =>
@@ -165,11 +188,18 @@ export function useSettingsEnvironmentFilter() {
       selectAll: () => setSelectedIds(null),
       toggleEnvironment: (environmentId: EnvironmentId) =>
         setSelectedIds((current) =>
-          toggleSettingsEnvironment(current, availableTargets, environmentId, environments),
+          toggleSettingsEnvironment(
+            current,
+            availableTargets,
+            environmentId,
+            Array.from(
+              appAtomRegistry.get(environmentPresentations.presentationsAtom).keys(),
+              (id) => ({ environmentId: id }),
+            ),
+          ),
         ),
     }),
     [
-      environments,
       availableTargets,
       selectedTargets,
       selectedIds,

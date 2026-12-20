@@ -92,7 +92,11 @@ import { ScheduledTaskPromptField } from "./components/ScheduledTaskPromptField"
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
-import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
+import {
+  useConnectedSettingsTargets,
+  useSettingsEnvironmentFilter,
+  type SettingsTarget,
+} from "./settings-environment-filter";
 import {
   changeDraftProject,
   editDraft,
@@ -577,7 +581,7 @@ function SettingsScheduledTaskEditorScreen({ title }: { readonly title: string }
     setSaving,
     draftForEnvironment,
   } = useScheduledTaskEditor();
-  const { availableTargets } = useSettingsEnvironmentFilter();
+  const availableTargets = useConnectedSettingsTargets();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   // Set once the save lands, so the removal guard lets the editor close.

@@ -219,4 +219,36 @@ describe("selected presentations", () => {
       h.registry.dispose();
     }
   });
+
+  it("keeps the picker rows when a config changes and drops one that loses its config", () => {
+    const h = harness();
+    h.registry.set(
+      h.state,
+      AsyncResult.success({ ...AVAILABLE_CONNECTION_STATE, phase: "connected" as const }),
+    );
+    const atom = h.full.configuredIdentitiesAtom;
+    let notifications = 0;
+    const stop = h.registry.subscribe(atom, () => {
+      notifications += 1;
+    });
+    try {
+      const rows = h.registry.get(atom);
+      const displayUrl = rows[0]?.displayUrl;
+      expect(typeof displayUrl).toBe("string");
+      expect(rows).toEqual([
+        { environmentId: FIRST, label: "first", displayUrl, machine: "desktop" },
+        { environmentId: SECOND, label: "second", displayUrl, machine: "desktop" },
+      ]);
+      h.registry.set(h.configs(SECOND), config("/second"));
+      expect(h.registry.get(atom)).toBe(rows);
+      expect(notifications).toBe(0);
+      h.registry.set(h.configs(SECOND), null);
+      expect(h.registry.get(atom)).toEqual([
+        { environmentId: FIRST, label: "first", displayUrl, machine: "desktop" },
+      ]);
+    } finally {
+      stop();
+      h.registry.dispose();
+    }
+  });
 });
