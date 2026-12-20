@@ -64,6 +64,7 @@ import {
 } from "./TimelineWorkEntryRow";
 import { sliceThoughtPreviewSource, thoughtPreviewMarkdown } from "./TimelineWorkEntryRow.logic";
 import { formatWorkingTimerNow } from "./TimelineWorkGroupRows.logic";
+import { HiddenThreadContext } from "./backgroundThread";
 import { useMcpServerIcon } from "./McpServerIconsContext";
 
 export const WorkGroupSection = memo(function WorkGroupSection({
@@ -116,12 +117,13 @@ export const WorkGroupSection = memo(function WorkGroupSection({
 
 function WorkingTimer({ createdAt }: { createdAt: string }) {
   const m = useMessages();
+  const hidden = use(HiddenThreadContext);
   const { activeThreadEnvironmentId } = use(TimelineRowCtx);
   return (
     <span
       ref={tickTextContent(
         () => formatWorkingTimerNow(createdAt, activeThreadEnvironmentId, m),
-        true,
+        !hidden,
       )}
       className="tabular-nums"
     />

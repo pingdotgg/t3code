@@ -205,10 +205,11 @@ const ThreadSlot = memo(function ThreadSlot({
     !active && chat.routeKind === "server" ? chat : null,
     (shell) => !shell || !!shell.archivedAt || !!shell.deletedAt,
   );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- release atom subscriptions until the chat is visible
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- apply the live rows that hover already fetched before the click
   useLayoutEffect(() => {
-    atoms.setPaused(!active || background);
-  }, [active, background, atoms]);
+    const hovered = preparing ? readThreadShell(chat) : null;
+    atoms.setPaused(background || (!active && !(hovered && isThreadWorking(hovered))));
+  }, [active, background, preparing, chat, atoms]);
   const hidden = useAtomValue(environmentThreadShells.hiddenThreadKeysAtom);
   const unreachable = useAtomValue(environmentUnreachableAtom(chat.environmentId));
   const poppedOut = useThreadPopout(chat);
