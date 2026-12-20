@@ -27,6 +27,7 @@ export interface FloatingBotNativeGlass {
   readonly kind: FloatingBotNativeGlassKind;
   readonly updateFrame: (frame: FloatingBotGlassFrame, viewSize: FloatingBotViewSize) => void;
   readonly isPrimaryMouseButtonDown: () => boolean | null;
+  readonly isOnActiveSpace: () => boolean | null;
   readonly dispose: () => void;
 }
 
@@ -498,6 +499,7 @@ interface MacObjcRuntime {
   ) => void;
   readonly decodeViewPointer: (handle: Buffer) => unknown;
   readonly setCursorInBackground: ((on: boolean) => void) | null;
+  readonly usePlainCollectionBehaviorSetter: (nsWindow: unknown) => boolean;
 }
 
 const NS_WINDOW_ABOVE = 1;
@@ -507,7 +509,20 @@ const NS_WINDOW_BELOW = -1;
 // for the feed container.
 const NS_VIEW_TOP_PINNED = 8n;
 const NS_VIEW_WIDTH_SIZABLE_TOP_PINNED = 2n | 8n;
-const NS_WINDOW_COLLECTION_BEHAVIOR_FLOATING = 1n | 64n | 256n;
+// IgnoresCycle | FullScreenAuxiliary.
+const NS_WINDOW_COLLECTION_BEHAVIOR_FLOATING = 64n | 256n;
+const NS_WINDOW_COLLECTION_BEHAVIOR_MOVE_TO_ACTIVE_SPACE = 2n;
+
+/**
+ * The panel stays on the Space it was shown on; MoveToActiveSpace brings it to the Space it is shown
+ * from. AppKit throws when that bit meets CanJoinAllSpaces, which Electron's panel setter adds.
+ */
+export function floatingBotCollectionBehavior(plainSetter: boolean): bigint {
+  return plainSetter
+    ? NS_WINDOW_COLLECTION_BEHAVIOR_FLOATING | NS_WINDOW_COLLECTION_BEHAVIOR_MOVE_TO_ACTIVE_SPACE
+    : NS_WINDOW_COLLECTION_BEHAVIOR_FLOATING;
+}
+
 const NS_VISUAL_EFFECT_MATERIAL_POPOVER = 6;
 const NS_VISUAL_EFFECT_MATERIAL_HUD_WINDOW = 13;
 const NS_VISUAL_EFFECT_BLENDING_BEHIND_WINDOW = 0;
@@ -596,6 +611,35 @@ async function loadMacObjcRuntime(): Promise<MacObjcRuntime | null> {
         }
       };
 
+      const classGetInstanceMethod = objc.func(
+        "void* class_getInstanceMethod(void* cls, void* name)",
+      );
+      const methodGetImplementation = objc.func("void* method_getImplementation(void* method)");
+      const methodSetImplementation = objc.func(
+        "void* method_setImplementation(void* method, void* imp)",
+      );
+      const objectGetClass = objc.func("void* object_getClass(void* obj)");
+      const classGetSuperclass = objc.func("void* class_getSuperclass(void* cls)");
+      // ElectronNSPanel adds CanJoinAllSpaces to every collection behavior it is given
+      // (shell/browser/ui/cocoa/electron_ns_panel.mm). The class gets its superclass's setter back
+      // for the whole process; the picture-in-picture panel asks for every Space itself.
+      const usePlainCollectionBehaviorSetter = (nsWindow: unknown) => {
+        const setter = sel("setCollectionBehavior:");
+        const panelClass = objcGetClass("ElectronNSPanel");
+        if (!panelClass) return false;
+        const panelMethod = classGetInstanceMethod(panelClass, setter);
+        const superMethod = classGetInstanceMethod(classGetSuperclass(panelClass), setter);
+        if (!panelMethod || !superMethod) return false;
+        const plainSetter = methodGetImplementation(superMethod);
+        methodSetImplementation(panelMethod, plainSetter);
+        // The window's own class, a KVO subclass, could still put another setter in front.
+        const ownMethod = classGetInstanceMethod(objectGetClass(nsWindow), setter);
+        return (
+          !!ownMethod &&
+          koffi.address(methodGetImplementation(ownMethod)) === koffi.address(plainSetter)
+        );
+      };
+
       return {
         objcGetClass,
         sel,
@@ -626,6 +670,7 @@ async function loadMacObjcRuntime(): Promise<MacObjcRuntime | null> {
         ),
         decodeViewPointer: (handle: Buffer) => koffi.decode(handle, "void*"),
         setCursorInBackground: bindCursorInBackground(),
+        usePlainCollectionBehaviorSetter,
       } satisfies MacObjcRuntime;
     })
     .catch(() => null);
@@ -637,6 +682,7 @@ function makeNoopGlass(kind: FloatingBotNativeGlassKind): FloatingBotNativeGlass
     kind,
     updateFrame: () => {},
     isPrimaryMouseButtonDown: () => null,
+    isOnActiveSpace: () => null,
     dispose: () => {},
   };
 }
@@ -756,7 +802,7 @@ export async function attachFloatingBotNativeGlass(
     rt.msgSendVoidUInt64(
       nsWindow,
       rt.sel("setCollectionBehavior:"),
-      NS_WINDOW_COLLECTION_BEHAVIOR_FLOATING,
+      floatingBotCollectionBehavior(rt.usePlainCollectionBehaviorSetter(nsWindow)),
     );
     if (nsColorClass) {
       const clearColor = rt.msgSendPtr(nsColorClass, rt.sel("clearColor"));
@@ -1135,6 +1181,8 @@ export async function attachFloatingBotNativeGlass(
           return null;
         }
       },
+      isOnActiveSpace: () =>
+        disposed ? null : rt.msgSendBool(nsWindow, rt.sel("isOnActiveSpace")),
       dispose: () => {
         if (disposed) return;
         disposed = true;
