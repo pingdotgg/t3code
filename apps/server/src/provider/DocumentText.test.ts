@@ -392,8 +392,8 @@ describe("DocumentText", () => {
         expect(extracted).toBe(expected);
         NodeFS.writeFileSync(path + "-v15.txt", "Price: $5\n3412\n56\n78\n90");
         const documents = yield* DocumentText.DocumentText;
-        expect(yield* documents.ensure(path)).toBe(path + "-v24.txt");
-        expect(NodeFS.readFileSync(path + "-v24.txt", "utf8")).toBe(expected);
+        expect(yield* documents.ensure(path)).toBe(path + "-v25.txt");
+        expect(NodeFS.readFileSync(path + "-v25.txt", "utf8")).toBe(expected);
         expect(attachmentStoragePaths(path)).toContain(path + "-v15.txt");
       }).pipe(Effect.provide(layer)),
   );
@@ -1566,7 +1566,7 @@ describe("DocumentText", () => {
                       : item.ext === "pptx"
                         ? path + "-v27.txt"
                         : item.ext === "epub"
-                          ? path + "-v24.txt"
+                          ? path + "-v25.txt"
                           : extractedTextPath(path);
           expect(yield* documents.ensure(path)).toBe(sidecar);
           expect(NodeFS.readFileSync(sidecar, "utf8")).toBe(extracted);
@@ -1741,6 +1741,33 @@ describe("DocumentText", () => {
       NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
       expect(yield* Effect.promise(() => extractDocumentText(path, ".epub"))).toBe(
         "## Chapter 1\nHarbor opens at dawn.\n\n## Chapter 2\nHarbor opens at dawn.",
+      );
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("reads EPUB chapters whose ZIP entry names contain a literal percent sign", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const path = NodePath.join(config.attachmentsDir, "percent.epub");
+      const chapter = (text: string) =>
+        `<html xmlns="http://www.w3.org/1999/xhtml"><body><p>${text}</p></body></html>`;
+      const { local, central, end } = buildZip({
+        mimetype: "application/epub+zip",
+        "META-INF/container.xml":
+          '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0"><rootfiles><rootfile full-path="EPUB/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>',
+        "EPUB/content.opf":
+          '<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">' +
+          '<manifest><item id="a" href="100%.xhtml" media-type="application/xhtml+xml"/>' +
+          '<item id="b" href="50%25.xhtml" media-type="application/xhtml+xml"/>' +
+          '<item id="c" href="a%20b.xhtml" media-type="application/xhtml+xml"/></manifest>' +
+          '<spine><itemref idref="a"/><itemref idref="b"/><itemref idref="c"/></spine></package>',
+        "EPUB/100%.xhtml": chapter("Full refund."),
+        "EPUB/50%25.xhtml": chapter("Half off."),
+        "EPUB/a b.xhtml": chapter("Decoded."),
+      });
+      NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
+      expect(yield* Effect.promise(() => extractDocumentText(path, ".epub"))).toBe(
+        "## Chapter 1\nFull refund.\n\n## Chapter 2\nHalf off.\n\n## Chapter 3\nDecoded.",
       );
     }).pipe(Effect.provide(layer)),
   );
