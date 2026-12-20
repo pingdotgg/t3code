@@ -264,8 +264,8 @@ export function WorkflowsPage() {
     );
   };
 
-  // Pin a legacy file link before mounting the editor. A disconnect must not swap out its draft.
-  if (search.file !== undefined && search.env === undefined && owner !== null) {
+  // Pin legacy links before a disconnect can switch the run or draft to another server.
+  if (search.env === undefined && owner !== null) {
     return <Navigate to="/workflows" search={{ ...search, env: owner }} replace />;
   }
 
