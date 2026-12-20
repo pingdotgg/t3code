@@ -263,6 +263,7 @@ export function createThreadFamilyAtoms<R, ER, E>(
 
   const snapshotAtom = Atom.family((environmentId: EnvironmentId) => {
     interface FamilySnapshot {
+      readonly mounts: ReadonlyMap<string, MountedRows>;
       readonly snapshot: OrchestrationV2ShellSnapshot;
       readonly removedAt: ReadonlyMap<ThreadId, number>;
       readonly families: ReadonlyArray<OrchestrationV2ThreadFamily>;
@@ -274,6 +275,10 @@ export function createThreadFamilyAtoms<R, ER, E>(
       const mounts = get(mountsAtom(environmentId));
       if (snapshot === null || state === null) return null;
       const previous = Option.getOrNull(get.self<FamilySnapshot | null>());
+      // Keep mounted rows on screen during replacement without using the old generation for reads.
+      if (state.generation === 0 && previous?.snapshot === snapshot && previous.mounts === mounts) {
+        return previous;
+      }
       // A read from before the latest authoritative snapshot can hold threads removed before it,
       // and that snapshot cleared those removals; such reads (a cached search) wait for new ones.
       const cut = snapshot.olderSettled?.asOfSequence ?? 0;
@@ -292,7 +297,7 @@ export function createThreadFamilyAtoms<R, ER, E>(
         previous.removedAt === state.removedAt &&
         arrayElementsEqual(previous.families, families)
       ) {
-        if (previous.snapshot === snapshot) return previous;
+        if (previous.snapshot === snapshot && previous.mounts === mounts) return previous;
         if (previous.merged !== previous.snapshot) {
           merged = { ...snapshot, threads: previous.merged.threads };
         }
@@ -304,7 +309,7 @@ export function createThreadFamilyAtoms<R, ER, E>(
         });
         if (extras.length > 0) merged = { ...snapshot, threads: [...snapshot.threads, ...extras] };
       }
-      return { snapshot, removedAt: state.removedAt, families, merged };
+      return { snapshot, removedAt: state.removedAt, families, merged, mounts };
     });
     return view.pipe(
       Atom.map((value) => value?.merged ?? null),

@@ -1357,12 +1357,13 @@ const make = Effect.gen(function* () {
         Stream.runForEach((next) =>
           SubscriptionRef.update(state, (previous) => {
             if (next === null) return EMPTY_SHELL_STATE;
-            if (Option.isSome(next.snapshot) || Option.isNone(previous.snapshot)) return next;
-            // Rows awaiting pull request links may never reach disk. Keep them on screen only,
-            // outside the replacement's persistence and resume cursor.
+            if (next.generation !== 0 || Option.isNone(previous.snapshot)) return next;
+            // Disk rows may be stale or absent. Keep the visible rows outside the replacement's
+            // persistence and resume cursor until its first authoritative snapshot.
             return {
               ...next,
               snapshot: previous.snapshot,
+              removedAt: previous.removedAt,
               status: next.status === "empty" ? "cached" : next.status,
             };
           }),

@@ -45,7 +45,15 @@ export function resolveThreadRouteRenderState(input: {
     return "unreachable";
   }
   if (!input.bootstrapComplete) {
-    return "loading";
+    // A partial shell can leave out the open thread while its family reloads.
+    const { status, data } = input.unlistedThreadDetail;
+    const thread = Option.getOrNull(data)?.thread;
+    return !input.serverThreadExists &&
+      (status === "synchronizing" || status === "live") &&
+      thread?.deletedAt === null &&
+      thread.archivedAt === null
+      ? "ready"
+      : "loading";
   }
   if (input.serverThreadExists || input.unlistedThreadDetail.status === "deleted") {
     return "missing";
