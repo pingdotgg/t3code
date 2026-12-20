@@ -2770,8 +2770,9 @@ it.effect("/usage-limits goes to a provider that reports no limits", () =>
 
 // apps/web's /feedback on Codex: the session goes to OpenAI instead of the agent, and a banner
 // reports it with the thread id to copy.
-it.effect("/feedback on Codex uploads the session and shows the feedback thread id", () =>
-  Effect.gen(function* () {
+it.effect("/feedback on Codex uploads the session and shows the feedback thread id", () => {
+  const uploads: Array<unknown> = [];
+  return Effect.gen(function* () {
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
     yield* play.mounted(MountPromptEditor, edited("/feedback flaky tests"));
     yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
@@ -2780,6 +2781,7 @@ it.effect("/feedback on Codex uploads the session and shows the feedback thread 
     yield* play.expect(HtmlLocator.role("button", { name: "Copy ID" })).toExist();
     yield* expectDraft(play, "");
     assert.strictEqual((yield* sentMessages).length, 0);
+    assert.deepInclude(uploads[0], { threadId: "thread-1", reason: "flaky tests" });
 
     yield* play.click(HtmlLocator.role("button", { name: "Dismiss feedback notice" }));
     yield* play.expect(Locator.text("Feedback sent to OpenAI")).toBeAbsent();
@@ -2790,14 +2792,55 @@ it.effect("/feedback on Codex uploads the session and shows the feedback thread 
           thread({ id: "thread-1", projectId: "proj-1", activeProviderThreadId: "codex-thread-1" }),
         ],
         setup: (server) => {
-          answer(server.host, WS_METHODS.providerUploadFeedback, () => ({
-            feedbackId: "feedback-1",
-          }));
+          answer(server.host, WS_METHODS.providerUploadFeedback, (request) => {
+            uploads.push(request);
+            return { feedbackId: "feedback-1" };
+          });
         },
       }),
     ),
-  ),
+  );
+});
+
+it.effect("/feedback asks for a Codex session first and keeps the draft", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    yield* play.mounted(MountPromptEditor, edited("/feedback"));
+    yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
+    yield* play.expect(Locator.text("Start a Codex thread first")).toExist();
+    yield* play.expect(Locator.text("Send a message before you submit feedback.")).toExist();
+    assert.strictEqual(yield* editorValue, "/feedback");
+    assert.lengthOf(yield* sentMessages, 0);
+  }).pipe(Effect.provide(playComposer())),
 );
+
+it.effect("/feedback holds every send while its upload is on its way", () => {
+  const uploaded = Deferred.makeUnsafe<void>();
+  return Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    yield* play.mounted(MountPromptEditor, edited("/feedback"));
+    yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
+    yield* play.mounted(MountPromptEditor, edited("Ship it"));
+    yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
+    assert.strictEqual(yield* editorValue, "Ship it");
+    assert.lengthOf(yield* sentMessages, 0);
+    yield* Deferred.succeed(uploaded, undefined);
+    yield* play.expect(Locator.text("Feedback sent to OpenAI")).toExist();
+  }).pipe(
+    Effect.provide(
+      playComposer({
+        threads: [
+          thread({ id: "thread-1", projectId: "proj-1", activeProviderThreadId: "codex-thread-1" }),
+        ],
+        setup: (server) => {
+          answer(server.host, WS_METHODS.providerUploadFeedback, () =>
+            Effect.as(Deferred.await(uploaded), { feedbackId: "feedback-1" }),
+          );
+        },
+      }),
+    ),
+  );
+});
 
 it.effect("files dropped on another thread's row join its draft on that thread's machine", () =>
   Effect.gen(function* () {
@@ -4844,5 +4887,214 @@ it.effect("a fallback model notice's Use action switches back to the default mod
         }),
       ],
     );
+  }).pipe(Effect.provide(playComposer())),
+);
+
+/** The orchestration commands the composer dispatched, by type, in order. */
+const commandTypes = Effect.map(PlayServers, (servers) =>
+  servers.primary.commands.map((command) => command.type),
+);
+
+it.effect(
+  "a standalone command goes on the picked model, options and permission mode, saving the branch, and leaves the draft",
+  () =>
+    Effect.gen(function* () {
+      const props = {
+        ...threadComposerProps,
+        checkoutBranch: "main",
+        runtimeMode: "full-access" as const,
+        interactionMode: "plan" as const,
+      };
+      const play = yield* HtmlPlay.make(HostedComposer, props);
+      yield* play.mounted(MountPromptEditor, edited("half a thought"));
+      yield* play.click(HtmlLocator.role("button", { name: /^GPT-5/ }));
+      yield* play.click(Locator.text("High"));
+      yield* play.click(HtmlLocator.role("button", { name: "Permissions: Full access" }));
+      yield* play.click(HtmlLocator.role("menuitemradio", { name: /^Auto/ }));
+      // apps/web keeps the pick in the draft; the send saves it.
+      assert.deepStrictEqual(
+        play.root.emitted.filter((event) => event._tag === "SelectedRuntimeMode"),
+        [ComposerEvents.SelectedRuntimeMode({ runtimeMode: "auto" })],
+      );
+      assert.deepStrictEqual(yield* commandTypes, []);
+      play.root.setProps({
+        ...props,
+        request: {
+          seq: 4,
+          ask: ComposerAsk.SendCommand({
+            text: "/goal resume",
+            failureMessage: "Failed to resume goal.",
+          }),
+        },
+      });
+      yield* play.expect(HtmlLocator.label("Message")).toExist();
+      assert.deepStrictEqual(yield* commandTypes, [
+        "thread.metadata.update",
+        "thread.runtime-mode.set",
+        "thread.interaction-mode.set",
+        "message.dispatch",
+      ]);
+      const server = (yield* PlayServers).primary;
+      const [sent] = server.messages();
+      assert.strictEqual(sent?.text, "/goal resume");
+      assert.deepStrictEqual(sent?.modelSelection?.options, [
+        { id: "reasoningEffort", value: "high" },
+      ]);
+      assert.strictEqual(yield* editorValue, "half a thought");
+      assert.isTrue(
+        play.root.emitted.some((event) => event._tag === "HandledRequest" && event.seq === 4),
+      );
+    }).pipe(Effect.provide(playComposer())),
+);
+
+it.effect("a standalone command that fails says so and leaves the draft", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    yield* play.mounted(MountPromptEditor, edited("half a thought"));
+    play.root.setProps({
+      ...threadComposerProps,
+      request: {
+        seq: 1,
+        ask: ComposerAsk.SendCommand({
+          text: "/goal resume",
+          failureMessage: "Failed to resume goal.",
+        }),
+      },
+    });
+    yield* play.expect(HtmlLocator.label("Message")).toExist();
+    assert.deepStrictEqual(
+      play.root.emitted.filter((event) => event._tag === "FailedSendCommand"),
+      // The server's reason, when it gives one, says more than the command's fallback.
+      [ComposerEvents.FailedSendCommand({ message: "offline" })],
+    );
+    assert.strictEqual(yield* editorValue, "half a thought");
+  }).pipe(
+    Effect.provide(
+      playComposer({
+        dispatch: (command) =>
+          Effect.fail(
+            new OrchestrationV2DispatchCommandError({
+              commandId: command.commandId,
+              commandType: command.type,
+              message: "offline",
+            }),
+          ),
+      }),
+    ),
+  ),
+);
+
+it.effect.each([
+  { branch: "main" as string | undefined, saved: ["thread.metadata.update", "message.dispatch"] },
+  { branch: undefined, saved: ["message.dispatch"] },
+])(
+  "an ordinary send saves the checkout's branch ($branch) first, and nothing that already matches",
+  ({ branch, saved }) =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedComposer, {
+        ...threadComposerProps,
+        runtimeMode: "auto",
+        ...(branch === undefined ? {} : { checkoutBranch: branch }),
+      });
+      yield* play.mounted(MountPromptEditor, edited("Carry on"));
+      yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
+      assert.deepStrictEqual(yield* commandTypes, saved);
+    }).pipe(Effect.provide(playComposer())),
+);
+
+it.effect(
+  "every send starts the thread back in the default mode, each time it is in plan mode",
+  () =>
+    Effect.gen(function* () {
+      const server = (yield* PlayServers).primary;
+      const modeSets = () =>
+        server.commands.filter((command) => command.type === "thread.interaction-mode.set").length;
+      const plan = { ...threadComposerProps, interactionMode: "plan" as const };
+      const play = yield* HtmlPlay.make(HostedComposer, plan);
+      // apps/web's persistThreadSettingsForNextTurn sends the default mode, then the thread keeps it.
+      yield* play.mounted(MountPromptEditor, edited("plan it"));
+      yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
+      assert.strictEqual(modeSets(), 1);
+      play.root.setProps({ ...plan, interactionMode: "default" });
+      yield* play.mounted(MountPromptEditor, edited("carry on"));
+      yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
+      assert.strictEqual(modeSets(), 1);
+      // An agent put the thread back in plan mode: the next send resets it again.
+      play.root.setProps(plan);
+      yield* play.mounted(MountPromptEditor, edited("and again"));
+      yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
+      assert.strictEqual(modeSets(), 2);
+      assert.lengthOf(server.messages(), 3);
+    }).pipe(Effect.provide(playComposer())),
+);
+
+it.effect.each([
+  { why: "another send is on its way", props: { isSending: true } },
+  { why: "the provider is gone", props: { provider: ProviderInstanceId.make("gone") } },
+])("a standalone command sends nothing while $why", ({ props }) =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, {
+      ...threadComposerProps,
+      ...props,
+      request: {
+        seq: 1,
+        ask: ComposerAsk.SendCommand({
+          text: "/goal clear",
+          failureMessage: "Failed to clear goal.",
+        }),
+      },
+    });
+    yield* play.expect(HtmlLocator.label("Message")).toExist();
+    assert.deepStrictEqual(
+      play.root.emitted.filter((event) => event._tag === "HandledRequest"),
+      [ComposerEvents.HandledRequest({ seq: 1 })],
+    );
+    assert.deepStrictEqual(yield* commandTypes, []);
+  }).pipe(Effect.provide(playComposer())),
+);
+
+// A chip's text grows when its upload lands (the pending id becomes the server's longer one), and
+// the caret must move with it: Add to chat stages the next file without focusing the editor.
+it.effect("a file added after another landed goes after its chip, not inside it", () =>
+  Effect.gen(function* () {
+    const inbox = yield* PreviewComposerInbox;
+    const play = yield* HtmlPlay.make(HostedComposer, {
+      ...threadComposerProps,
+      // The thread's view offers its composer to preview tools' Add to chat.
+      previewFiles: {
+        threadId: ThreadId.make("thread-1"),
+        offered: true,
+        operate: true,
+        ready: true,
+      },
+      request: { seq: 1, ask: ComposerAsk.Insert({ text: "see " }) },
+    });
+    yield* play.expect(HtmlLocator.label("Message")).toExist();
+    yield* inbox.attachPreviewFile("thread-1", Effect.succeed(new File(["one"], "notes.txt")));
+    yield* play.expect(HtmlLocator.label("Message")).toExist();
+    yield* inbox.attachPreviewFile("thread-1", Effect.succeed(new File(["two"], "more.txt")));
+    yield* play.expect(HtmlLocator.label("Message")).toExist();
+    assert.match(yield* editorValue, /^see \[notes\.txt\]\([^)]+\) \[more\.txt\]\([^)]+\) $/);
+  }).pipe(Effect.provide(playComposer({ idPrefix: "1f0c2e7a-91ee-411d-bab7-815216e56743" }))),
+);
+
+it.effect("deleting the last stashed prompt closes the drawer, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    yield* play.mounted(MountPromptEditor, edited("First idea"));
+    yield* play.press("s", { meta: true });
+    yield* play.mounted(MountPromptEditor, edited("Second idea"));
+    yield* play.press("s", { meta: true });
+    yield* play.click(HtmlLocator.role("button", { name: "Stashed prompts: 2. Open stash." }));
+    const remove = HtmlLocator.role("button", { name: "Delete stashed prompt" });
+    yield* play.click(Locator.inside(Locator.attr("data-highlighted"), remove));
+    yield* play
+      .expect(HtmlLocator.role("button", { name: "Restore stashed prompt: First idea" }))
+      .toExist();
+    yield* play.click(remove);
+    yield* play
+      .expect(HtmlLocator.role("button", { name: /^Restore stashed prompt/ }))
+      .toBeAbsent();
+    yield* play.expect(HtmlLocator.role("button", { name: /^Stashed prompts/ })).toBeAbsent();
   }).pipe(Effect.provide(playComposer())),
 );
