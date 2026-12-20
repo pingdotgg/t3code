@@ -1724,3 +1724,129 @@ it.live(
       expect((yield* serviceB.getPeerWork()).snapshots).toEqual([]);
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
+
+it.live(
+  "listCandidates filters out peers without failover status endpoint and orders the already-syncing peer first",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dirA = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+      const dirB = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+      const scratchA = ProjectId.make("scratch-cand-a");
+      const scratchB = ProjectId.make("scratch-cand-b");
+      const noopNegotiate: Negotiate = () =>
+        Effect.succeed({ accept: true, summary: "merged", question: "" });
+
+      const hostA = yield* open(dirA, a.environmentId, noopNegotiate, true);
+      const hostB = yield* open(dirB, b.environmentId, noopNegotiate, false);
+      const legacyDescriptor = descriptorOf("env-legacy", "AAA-Legacy");
+      const linksCtxA = yield* Layer.build(layerLinkingEnvironment(a));
+      const linksCtxB = yield* Layer.build(layerLinkingEnvironment(b));
+      const linksA = Context.get(linksCtxA, PeerLinks.PeerLinks);
+
+      const serviceA = yield* BotSync.make({
+        stateDir: hostA.stateDir,
+        botFolder: Effect.succeedSome(hostA.root),
+        negotiate: noopNegotiate,
+        ensureThread: Effect.void,
+        autoStartMonitor: false,
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            Layer.succeedContext(hostA.context),
+            Layer.succeedContext(linksCtxA),
+            makeInMemoryScheduledTasks().layer,
+            makeScratchFoldersLayer(scratchA, hostA.root),
+            FetchHttpClient.layer,
+          ),
+        ),
+      );
+
+      const serviceB = yield* BotSync.make({
+        stateDir: hostB.stateDir,
+        botFolder: Effect.succeedSome(hostB.root),
+        negotiate: noopNegotiate,
+        ensureThread: Effect.void,
+        autoStartMonitor: false,
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            Layer.succeedContext(hostB.context),
+            Layer.succeedContext(linksCtxB),
+            makeInMemoryScheduledTasks().layer,
+            makeScratchFoldersLayer(scratchB, hostB.root),
+            FetchHttpClient.layer,
+          ),
+        ),
+      );
+
+      // Legacy peer serves only core descriptor/auth routes, not BotSync failover routes.
+      const serverCtxLegacy = yield* Layer.build(Layer.fresh(NodeHttpServer.layerTest));
+      const peerLegacy = yield* servePeer(legacyDescriptor, Layer.empty, Layer.empty).pipe(
+        Effect.provide(serverCtxLegacy),
+      );
+
+      const serverCtxB = yield* Layer.build(Layer.fresh(NodeHttpServer.layerTest));
+      const peerB = yield* servePeer(
+        b,
+        Layer.empty,
+        BotSync.route.pipe(Layer.provide(Layer.succeed(BotSync.BotSync, serviceB))),
+      ).pipe(Effect.provide(serverCtxB));
+
+      const peerCDescriptor = descriptorOf("env-c", "AAA-Fresh-Eligible");
+      const dirC = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+      const hostC = yield* open(dirC, peerCDescriptor.environmentId, noopNegotiate, false);
+      const linksCtxC = yield* Layer.build(layerLinkingEnvironment(peerCDescriptor));
+      const serviceC = yield* BotSync.make({
+        stateDir: hostC.stateDir,
+        botFolder: Effect.succeedSome(hostC.root),
+        negotiate: noopNegotiate,
+        ensureThread: Effect.void,
+        autoStartMonitor: false,
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            Layer.succeedContext(hostC.context),
+            Layer.succeedContext(linksCtxC),
+            makeInMemoryScheduledTasks().layer,
+            makeScratchFoldersLayer(ProjectId.make("scratch-cand-c"), hostC.root),
+            FetchHttpClient.layer,
+          ),
+        ),
+      );
+      const serverCtxC = yield* Layer.build(Layer.fresh(NodeHttpServer.layerTest));
+      const peerC = yield* servePeer(
+        peerCDescriptor,
+        Layer.empty,
+        BotSync.route.pipe(Layer.provide(Layer.succeed(BotSync.BotSync, serviceC))),
+      ).pipe(Effect.provide(serverCtxC));
+
+      yield* linkTo(linksA, peerLegacy, "full-access");
+      yield* linkTo(linksA, peerC, "full-access");
+      yield* linkTo(linksA, peerB, "full-access");
+
+      // Legacy file sync policy already points at peerB (alphabetically after AAA-Fresh-Eligible).
+      yield* fs.writeFileString(
+        path.join(hostA.stateDir, "bot-sync.jsonc"),
+        encodePolicy({
+          folder: hostA.root,
+          outbound: [],
+          inbound: [{ environmentId: b.environmentId, sessionId: "existing-session" }],
+        }),
+      );
+
+      const { candidates } = yield* serviceA.listCandidates();
+      expect(candidates.map((candidate) => candidate.environmentId)).toEqual([
+        b.environmentId,
+        peerCDescriptor.environmentId,
+        legacyDescriptor.environmentId,
+      ]);
+      expect(candidates[0]?.eligible).toBe(true);
+      expect(candidates[1]?.eligible).toBe(true);
+      expect(candidates[2]?.eligible).toBe(false);
+      expect(candidates[2]?.ineligibleReason).toBe(
+        "Peer needs a newer T3 Code version for automatic failover",
+      );
+    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);

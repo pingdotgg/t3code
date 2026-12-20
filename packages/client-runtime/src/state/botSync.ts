@@ -12,6 +12,7 @@ import {
   BotSyncPeerWorkResponse,
   BotSyncStatus,
   type BotPeerWorkSnapshot,
+  type BotSyncCandidate,
   type EnvironmentId,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
@@ -110,6 +111,53 @@ export function botSyncAgeSeconds(iso: string | null, nowMs: number): number | n
   const parsed = Date.parse(iso);
   if (!Number.isFinite(parsed)) return null;
   return Math.max(0, Math.floor((nowMs - parsed) / 1_000));
+}
+
+export const BOT_SYNC_INELIGIBLE_UNSUPPORTED_VERSION =
+  "Peer needs a newer T3 Code version for automatic failover";
+export const BOT_SYNC_INELIGIBLE_NO_BOT = "Bot is not set up on this machine";
+export const BOT_SYNC_INELIGIBLE_PAIRED_ELSEWHERE = "Already paired with another machine";
+
+export interface ResolvedBotSyncCandidates {
+  readonly eligible: ReadonlyArray<BotSyncCandidate>;
+  readonly ineligible: ReadonlyArray<BotSyncCandidate>;
+  readonly defaultPeerId: EnvironmentId | null;
+}
+
+/** Filters ineligible candidates using client-known bot availability and prioritizes the already-syncing peer. */
+export function resolveBotSyncCandidates(input: {
+  readonly candidates: ReadonlyArray<BotSyncCandidate>;
+  readonly currentPeerId: EnvironmentId | null;
+  readonly hasBotOf?: (environmentId: EnvironmentId) => boolean | null;
+}): ResolvedBotSyncCandidates {
+  const refined = input.candidates.map((candidate): BotSyncCandidate => {
+    if (!candidate.eligible) return candidate;
+    if (input.hasBotOf?.(candidate.environmentId) === false) {
+      return {
+        ...candidate,
+        eligible: false,
+        ineligibleReason: BOT_SYNC_INELIGIBLE_NO_BOT,
+      };
+    }
+    return candidate;
+  });
+
+  const compareCurrentFirst = (left: BotSyncCandidate, right: BotSyncCandidate) => {
+    const leftCurrent = left.environmentId === input.currentPeerId ? 0 : 1;
+    const rightCurrent = right.environmentId === input.currentPeerId ? 0 : 1;
+    return leftCurrent - rightCurrent;
+  };
+
+  const eligible = refined.filter((candidate) => candidate.eligible).sort(compareCurrentFirst);
+  const ineligible = refined.filter((candidate) => !candidate.eligible).sort(compareCurrentFirst);
+
+  const defaultPeerId =
+    input.currentPeerId !== null &&
+    eligible.some((candidate) => candidate.environmentId === input.currentPeerId)
+      ? input.currentPeerId
+      : (eligible[0]?.environmentId ?? null);
+
+  return { eligible, ineligible, defaultPeerId };
 }
 
 const buildAuthHeaders = Effect.fn("botSync.buildAuthHeaders")(function* (
@@ -249,6 +297,14 @@ const executeBotSyncJson = Effect.fn("botSync.executeJson")(function* <A, E>(inp
         message: Option.isSome(parsedError)
           ? parsedError.value.error
           : `Request failed (HTTP ${response.status})`,
+      });
+    }
+
+    const contentType = response.headers["content-type"] ?? "";
+    if (jsonBody === undefined && contentType.toLowerCase().includes("text/html")) {
+      return yield* new BotSyncClientError({
+        status: 404,
+        message: "This machine does not support bot sync.",
       });
     }
 
@@ -534,15 +590,63 @@ export function createBotSyncAtoms<R, E>(
     }),
   });
 
+  const probeConnectedCandidate = Effect.fn("botSync.probeConnectedCandidate")(function* (
+    targetEnvironmentId: EnvironmentId,
+    candidate: BotSyncCandidate,
+  ) {
+    if (!candidate.eligible) return candidate;
+    const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+    const probed = yield* registry
+      .run(
+        candidate.environmentId,
+        Effect.gen(function* () {
+          const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+          const prepared = yield* SubscriptionRef.get(supervisor.prepared);
+          if (Option.isNone(prepared)) return undefined;
+          return yield* fetchStatusFromPrepared(prepared.value).pipe(
+            Effect.timeout("3 seconds"),
+            Effect.orElseSucceed(() => undefined),
+          );
+        }),
+      )
+      .pipe(Effect.orElseSucceed(() => undefined));
+    if (probed === null) {
+      return {
+        ...candidate,
+        eligible: false,
+        ineligibleReason: BOT_SYNC_INELIGIBLE_UNSUPPORTED_VERSION,
+      };
+    }
+    if (
+      probed !== undefined &&
+      probed.enabled &&
+      probed.peerEnvironmentId !== null &&
+      probed.peerEnvironmentId !== targetEnvironmentId
+    ) {
+      return {
+        ...candidate,
+        eligible: false,
+        ineligibleReason: BOT_SYNC_INELIGIBLE_PAIRED_ELSEWHERE,
+      };
+    }
+    return candidate;
+  });
+
   const loadCandidates = createRuntimeCommand(runtime, {
     label: "bot-sync:load-candidates",
     execute: Effect.fn("botSync.loadCandidates")(function* (environmentId: EnvironmentId) {
-      return yield* runInEnvironment({
+      const result = yield* runInEnvironment({
         environmentId,
         method: "GET",
         path: BOT_SYNC_CANDIDATES_ROUTE,
         decode: decodeCandidates,
       });
+      const candidates = yield* Effect.forEach(
+        result.candidates,
+        (candidate) => probeConnectedCandidate(environmentId, candidate),
+        { concurrency: "unbounded" },
+      );
+      return { candidates };
     }),
   });
 

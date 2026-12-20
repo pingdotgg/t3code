@@ -24,7 +24,12 @@ import {
   resolvePairedBotPeers,
   type BotTurnItemRow,
 } from "./bot.ts";
-import { botSyncAgeSeconds, deriveBotSyncPresentation } from "./botSync.ts";
+import {
+  BOT_SYNC_INELIGIBLE_NO_BOT,
+  botSyncAgeSeconds,
+  deriveBotSyncPresentation,
+  resolveBotSyncCandidates,
+} from "./botSync.ts";
 import type { ThreadStructure } from "./models.ts";
 
 describe("resolveBotTarget", () => {
@@ -312,6 +317,55 @@ describe("deriveBotSyncPresentation", () => {
     expect(
       botSyncAgeSeconds("2026-12-20T00:00:00.000Z", Date.parse("2026-12-20T00:00:45.000Z")),
     ).toBe(45);
+  });
+});
+
+describe("resolveBotSyncCandidates", () => {
+  const peerA = EnvironmentId.make("environment-a");
+  const peerB = EnvironmentId.make("environment-b");
+  const peerC = EnvironmentId.make("environment-c");
+
+  it("prioritizes the already-syncing peer as default and moves machines without bots to ineligible", () => {
+    const resolved = resolveBotSyncCandidates({
+      currentPeerId: peerC,
+      candidates: [
+        {
+          environmentId: peerA,
+          label: "Alpha-NoBot",
+          access: "full-access",
+          status: "reachable",
+          eligible: true,
+          ineligibleReason: null,
+        },
+        {
+          environmentId: peerB,
+          label: "Beta-Eligible",
+          access: "full-access",
+          status: "reachable",
+          eligible: true,
+          ineligibleReason: null,
+        },
+        {
+          environmentId: peerC,
+          label: "Gamma-Syncing",
+          access: "full-access",
+          status: "reachable",
+          eligible: true,
+          ineligibleReason: null,
+        },
+      ],
+      hasBotOf: (id) => id !== peerA,
+    });
+
+    expect(resolved.defaultPeerId).toBe(peerC);
+    expect(resolved.eligible.map((entry) => entry.environmentId)).toEqual([peerC, peerB]);
+    expect(resolved.ineligible).toEqual([
+      expect.objectContaining({
+        environmentId: peerA,
+        eligible: false,
+        ineligibleReason: BOT_SYNC_INELIGIBLE_NO_BOT,
+      }),
+    ]);
   });
 });
 
