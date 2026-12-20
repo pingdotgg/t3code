@@ -10832,15 +10832,20 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           { mode: 0o755 },
         );
         const env = yield* HostProcess.Environment;
-        const realGit = (env.PATH ?? "")
+        const searchPath = env.PATH ?? "";
+        const realGit = searchPath
           .split(NodePath.delimiter)
           .map((directory) => NodePath.join(directory, "git"))
           .find((candidate) => NodeFS.existsSync(candidate));
         assert.isDefined(realGit);
         const bin = yield* makeTmpDir("git-wrapper-");
+        // The wrapper drops itself from PATH before running the next git, as a
+        // real wrapper does. When that git is a shim that finds git on PATH, it
+        // would otherwise find this wrapper again, and the two would recurse
+        // until the machine runs out of processes.
         NodeFS.writeFileSync(
           NodePath.join(bin, "git"),
-          `#!/bin/sh\n'${realGit}' --version >/dev/null\nexec '${realGit}' "$@"\n`,
+          `#!/bin/sh\nPATH='${searchPath}'\nexport PATH\n'${realGit}' --version >/dev/null\nexec '${realGit}' "$@"\n`,
           { mode: 0o755 },
         );
         const wrappedGit = Effect.provideService(HostProcess.Environment, {
