@@ -10,6 +10,7 @@ import {
   squashAtomCommandFailure,
   type AtomCommand,
 } from "@t3tools/client-runtime/state/runtime";
+import { speechLanguageLabel } from "@t3tools/client-runtime/speech-model-search";
 import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
 import {
   AuthFilesystemReadScope,
@@ -345,15 +346,6 @@ function MicrophoneOrderRow(props: {
   );
 }
 
-const languageNames = new Map<string, Intl.DisplayNames>();
-function languageLabel(code: string, locale: string) {
-  if (typeof Intl.DisplayNames !== "function") return code.toUpperCase();
-  let names = languageNames.get(locale);
-  if (!names)
-    languageNames.set(locale, (names = new Intl.DisplayNames([locale], { type: "language" })));
-  return names.of(code) ?? code.toUpperCase();
-}
-
 /** The device's language, which the recommended model must transcribe. */
 const deviceSpeechLanguage = () =>
   new Intl.DateTimeFormat().resolvedOptions().locale.split("-")[0]!.toLowerCase();
@@ -545,7 +537,7 @@ function RecommendedModelRows(props: {
         subtitle={
           choice.language
             ? m(
-                msg`Recommended for ${{ language: languageLabel(choice.language, props.locale) }} · ${{ size }}`,
+                msg`Recommended for ${{ language: speechLanguageLabel(choice.language, props.locale) }} · ${{ size }}`,
               )
             : size
         }
