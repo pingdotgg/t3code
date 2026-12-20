@@ -25,7 +25,7 @@ import {
   withStreamedText,
 } from "../../test-fixtures";
 import type { TurnDiffSummary } from "../../types";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { MessageId, RunId } from "@t3tools/contracts";
 import {
   computeStableMessagesTimelineRows,
@@ -2656,6 +2656,199 @@ describe("streaming v2 row projection", () => {
       }
     }
   });
+
+  function settledHistoryFixture(turns: number) {
+    const source = makeStreamingTimelineFixture();
+    const liveAt = turns * 10;
+    type Item = OrchestrationV2TurnItem;
+    const user = (
+      id: string,
+      run: RunId,
+      at: number,
+      inputIntent: "turn_start" | "steer" = "turn_start",
+    ) =>
+      ({
+        ...source.base(id, run, at),
+        type: "user_message",
+        messageId: MessageId.make(id),
+        text: "Go",
+        attachments: [],
+        inputIntent,
+        createdBy: "user",
+        creationSource: "web",
+      }) satisfies Item;
+    const reply = (id: string, run: RunId, at: number) =>
+      ({
+        ...source.base(id, run, at),
+        type: "assistant_message",
+        messageId: MessageId.make(id),
+        text: "Done",
+        streaming: false,
+      }) satisfies Item;
+    const tool = (
+      id: string,
+      status: "running" | "completed" | "failed",
+      at: number,
+      run = source.runId,
+    ) =>
+      ({
+        ...source.base(id, run, at),
+        type: "command_execution",
+        status,
+        input: `vp run ${id}`,
+        output: "",
+        ...(status === "running"
+          ? { completedAt: null }
+          : { exitCode: status === "failed" ? 1 : 0 }),
+      }) satisfies Item;
+    const items: Item[] = [];
+    const turnDiffSummaries: TurnDiffSummary[] = [];
+    for (let turn = 0; turn < turns; turn += 1) {
+      const run = RunId.make(`settled-run-${turn}`);
+      const at = turn * 10;
+      items.push(
+        user(`settled-user-${turn}`, run, at),
+        {
+          ...source.base(`thought-${turn}`, run, at + 1),
+          type: "reasoning",
+          text: "Hmm",
+          streaming: false,
+        },
+        tool(`settled-command-${turn}`, "completed", at + 2, run),
+        reply(`settled-assistant-${turn}`, run, at + 3),
+      );
+      turnDiffSummaries.push({
+        runId: run,
+        checkpointTurnCount: turn + 1,
+        checkpointRef: CheckpointRef.make(`refs/t3/checkpoints/${turn}`),
+        status: "ready",
+        files: [],
+        assistantMessageId: MessageId.make(`settled-assistant-${turn}`),
+        completedAt: source.time(at + 3),
+      });
+    }
+    items.push(user("live-user", source.runId, liveAt));
+    // Like the client store, unchanged items keep their projected rows.
+    const projected = new WeakMap<Item, OrchestrationV2ProjectedTurnItem>();
+    const timelineInput = (list: ReadonlyArray<Item>) => ({
+      optimisticMessages: [],
+      visibleTurnItems: list.map((item, position) => {
+        const row = projected.get(item) ?? {
+          position,
+          visibility: "local" as const,
+          sourceThreadId: source.threadId,
+          sourceItemId: item.id,
+          item,
+        };
+        projected.set(item, row);
+        return row;
+      }),
+    });
+    // Selectors rebuild the run and checkpoint objects per event.
+    const rowsInput = (timelineEntries: ReadonlyArray<TimelineEntry>) => ({
+      timelineEntries,
+      latestRun: {
+        runId: source.runId,
+        status: "running" as const,
+        startedAt: source.time(liveAt),
+        completedAt: null,
+      },
+      runningRunId: source.runId,
+      isWorking: true,
+      activeTurnStartedAt: source.time(liveAt),
+      turnDiffSummaries: turnDiffSummaries.map((summary) => ({ ...summary })),
+      supportsConversationRollback: true,
+    });
+    return { source, liveAt, items, user, reply, tool, timelineInput, rowsInput };
+  }
+
+  it("re-times no settled turn when a running tool starts or completes", () => {
+    const { liveAt, items, tool, timelineInput, rowsInput } = settledHistoryFixture(8);
+    let timeline = deriveTimelineEntriesFromVisibleTurnItemsWithState(timelineInput(items));
+    let projection = deriveMessagesTimelineRowsWithState(rowsInput(timeline.entries));
+    let settledTurnTimings = 0;
+    for (const status of ["running", "completed"] as const) {
+      const next = timelineInput([...items, tool("c1", status, liveAt + 1)]);
+      timeline = deriveTimelineEntriesFromVisibleTurnItemsWithState(next, timeline);
+      const input = rowsInput(timeline.entries);
+      using parse = vi.spyOn(Date, "parse");
+      projection = deriveMessagesTimelineRowsWithState(input, projection);
+      settledTurnTimings += parse.mock.calls.length;
+    }
+    expect(settledTurnTimings, "settled turn durations recomputed").toBe(0);
+  });
+
+  it.each(["showAll", "hideSuccessful"] as const)(
+    "matches a full derivation for running tool events with %s",
+    (toolCallVisibility) => {
+      const fixture = settledHistoryFixture(4);
+      const { source, liveAt, items, user, reply, tool, timelineInput, rowsInput } = fixture;
+      const live: OrchestrationV2TurnItem[] = [];
+      const set =
+        (...next: OrchestrationV2TurnItem[]) =>
+        () => {
+          for (const item of next) {
+            const index = live.findIndex((entry) => entry.id === item.id);
+            if (index < 0) live.push(item);
+            else live[index] = item;
+          }
+        };
+      let expandedWorkGroupIds = new Set<string>();
+      const steps: Array<[reusesHistory: boolean, step: () => void]> = [
+        [true, set(tool("c1", "running", liveAt + 1))],
+        [true, set(tool("c1", "completed", liveAt + 1))],
+        [true, set(tool("c2", "running", liveAt + 2), tool("c3", "running", liveAt + 3))],
+        [true, set(tool("c2", "failed", liveAt + 2))],
+        [true, set(tool("c3", "completed", liveAt + 3))],
+        [
+          true,
+          set(
+            {
+              ...source.base("t1", source.runId, liveAt + 4),
+              type: "reasoning",
+              text: "Next",
+              streaming: false,
+            },
+            reply("live-reply", source.runId, liveAt + 5),
+            tool("c4", "running", liveAt + 6),
+          ),
+        ],
+        [false, () => (expandedWorkGroupIds = new Set(["work-group:c4"]))],
+        [true, set(tool("c4", "completed", liveAt + 6))],
+        [false, set(user("live-steer", source.runId, liveAt + 7, "steer"))],
+        [false, set(tool("c5", "running", liveAt + 8))],
+      ];
+      let timeline = deriveTimelineEntriesFromVisibleTurnItemsWithState(timelineInput(items));
+      const input = () => ({
+        ...rowsInput(timeline.entries),
+        expandedWorkGroupIds,
+        toolCallVisibility,
+      });
+      let projection = deriveMessagesTimelineRowsWithState(input());
+      let stable = computeStableMessagesTimelineRows(projection.rows, {
+        byId: new Map(),
+        result: [],
+      });
+      for (const [reusesHistory, step] of steps) {
+        step();
+        const previous = projection;
+        const next = timelineInput([...items, ...live]);
+        timeline = deriveTimelineEntriesFromVisibleTurnItemsWithState(next, timeline);
+        projection = deriveMessagesTimelineRowsWithState(input(), previous);
+        const expected = deriveMessagesTimelineRows({
+          ...input(),
+          timelineEntries: deriveTimelineEntriesFromVisibleTurnItems(next),
+        });
+        expect(projection.rows).toEqual(expected);
+        stable = computeStableMessagesTimelineRows(projection.rows, stable);
+        expect(stable.result).toEqual(expected);
+        if (!reusesHistory) continue;
+        const prompt = previous.rows.findIndex((row) => row.id === "live-user");
+        const history = projection.rows.slice(0, prompt);
+        expect(history.every((row, index) => row === previous.rows[index])).toBe(true);
+      }
+    },
+  );
 });
 
 describe("linked timeline resources", () => {

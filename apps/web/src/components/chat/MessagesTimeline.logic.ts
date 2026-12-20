@@ -3107,12 +3107,13 @@ function sameCheckpointSummaries(
   return true;
 }
 
-function replaceStreamingMessageRows(
+// Shell/checkpoint selectors rebuild summaries per event; compare contents.
+function sameRowsContext(
+  previousInput: MessagesTimelineRowsInput,
   input: MessagesTimelineRowsInput,
-  previous: MessagesTimelineRowsProjection,
-): MessagesTimelineRow[] | null {
+): boolean {
   const {
-    timelineEntries: previousEntries,
+    timelineEntries: _previousEntries,
     latestRun: previousRun,
     turnDiffSummaries: previousCheckpoints,
     expandedRunIds: previousExpandedRuns,
@@ -3121,9 +3122,9 @@ function replaceStreamingMessageRows(
     pendingApprovalRequestIds: previousPendingApprovalRequestIds,
     availableRevertTurnCounts: previousAvailableRevertTurnCounts,
     ...previousContext
-  } = previous.input;
+  } = previousInput;
   const {
-    timelineEntries,
+    timelineEntries: _entries,
     latestRun,
     turnDiffSummaries,
     expandedRunIds,
@@ -3133,17 +3134,27 @@ function replaceStreamingMessageRows(
     availableRevertTurnCounts,
     ...context
   } = input;
-  // Shell/checkpoint selectors rebuild summaries per event; compare contents.
+  return (
+    shallow(previousContext, context) &&
+    shallow(previousRun, latestRun) &&
+    shallow(previousExpandedRuns, expandedRunIds) &&
+    shallow(previousExpandedAttempts, expandedAttemptIds) &&
+    shallow(previousExpandedGroups, expandedWorkGroupIds) &&
+    shallow(previousPendingApprovalRequestIds, pendingApprovalRequestIds) &&
+    shallow(previousAvailableRevertTurnCounts, availableRevertTurnCounts) &&
+    sameCheckpointSummaries(previousCheckpoints, turnDiffSummaries)
+  );
+}
+
+function replaceStreamingMessageRows(
+  input: MessagesTimelineRowsInput,
+  previous: MessagesTimelineRowsProjection,
+): MessagesTimelineRow[] | null {
+  const { timelineEntries } = input;
+  const previousEntries = previous.input.timelineEntries;
   if (
     timelineEntries.length !== previousEntries.length ||
-    !shallow(previousContext, context) ||
-    !shallow(previousRun, latestRun) ||
-    !shallow(previousExpandedRuns, expandedRunIds) ||
-    !shallow(previousExpandedAttempts, expandedAttemptIds) ||
-    !shallow(previousExpandedGroups, expandedWorkGroupIds) ||
-    !shallow(previousPendingApprovalRequestIds, pendingApprovalRequestIds) ||
-    !shallow(previousAvailableRevertTurnCounts, availableRevertTurnCounts) ||
-    !sameCheckpointSummaries(previousCheckpoints, turnDiffSummaries)
+    !sameRowsContext(previous.input, input)
   ) {
     return null;
   }
@@ -3284,6 +3295,105 @@ function isStreamingThoughtUpdate(previous: WorkLogEntry, next: WorkLogEntry): b
   return shallow(rest, nextRest);
 }
 
+/** Tool work and replies of the running turn, which never fold or group with earlier turns. */
+function isActiveTurnTailEntry(entry: TimelineEntry, runId: RunId): boolean {
+  if (entry.attempt?.status === "superseded") return false;
+  if (entry.kind === "message") {
+    return (
+      entry.message.role === "assistant" &&
+      entry.message.runId === runId &&
+      entry.optimistic !== true
+    );
+  }
+  if (entry.kind !== "work") return false;
+  const work = entry.entry;
+  const item = work.projectedItem?.item;
+  return (
+    work.runId === runId &&
+    work.itemType !== "notification" &&
+    work.itemType !== "system_notice" &&
+    work.itemType !== "error" &&
+    work.sourceActivityKind !== "context-compaction" &&
+    work.questionAnswer === undefined &&
+    item?.deferredWork === undefined &&
+    item?.type !== "thread_created"
+  );
+}
+
+function activeTurnPromptIndex(entries: ReadonlyArray<TimelineEntry>, runId: RunId): number {
+  let index = entries.length - 1;
+  while (index >= 0 && isActiveTurnTailEntry(entries[index]!, runId)) index -= 1;
+  const prompt = entries[index];
+  return prompt?.kind === "message" &&
+    prompt.message.role === "user" &&
+    prompt.message.runId === runId &&
+    prompt.optimistic !== true &&
+    (prompt.message.inputIntent === "turn_start" || prompt.message.inputIntent === "queued_turn") &&
+    !isCompactionCommandMessage(prompt.message)
+    ? index
+    : -1;
+}
+
+function entryMayShareRun(entry: TimelineEntry, runId: RunId): boolean {
+  return (
+    timelineEntryRunId(entry) === runId ||
+    entry.attempt?.runId === runId ||
+    (entry.kind === "message" && (entry.message.runId === runId || entry.optimistic === true)) ||
+    (entry.kind === "event" && entry.projectedItem.item.runId === runId)
+  );
+}
+
+/**
+ * While a turn runs, rows before its prompt depend only on earlier entries when the
+ * turn's tail holds just its own tool work and replies, so only the tail is derived.
+ */
+function replaceActiveTurnRows(
+  input: MessagesTimelineRowsInput,
+  previous: MessagesTimelineRowsProjection,
+  resolve: MessageResolver,
+): MessagesTimelineRow[] | null {
+  const runId = deriveUnsettledRunId(input.latestRun ?? null, input.runningRunId ?? null);
+  if (
+    runId === null ||
+    !input.isWorking ||
+    input.runlessWorkActive === true ||
+    input.latestRun?.turnEnded === true ||
+    input.toolCallVisibility === "zen" ||
+    input.worktreeSetup != null ||
+    (input.pendingApprovalRequestIds?.size ?? 0) > 0 ||
+    !sameRowsContext(previous.input, input)
+  ) {
+    return null;
+  }
+  const entries = input.timelineEntries;
+  const previousEntries = previous.input.timelineEntries;
+  const promptIndex = activeTurnPromptIndex(entries, runId);
+  if (promptIndex <= 0 || activeTurnPromptIndex(previousEntries, runId) !== promptIndex) {
+    return null;
+  }
+  for (let index = 0; index <= promptIndex; index += 1) {
+    const entry = entries[index]!;
+    if (entry !== previousEntries[index]) return null;
+    if (index < promptIndex && entryMayShareRun(entry, runId)) return null;
+  }
+  const promptId = entries[promptIndex]!.id;
+  const promptRowIndex = previous.rows.findLastIndex((row) => row.id === promptId);
+  // The prompt row must follow earlier rows without joining them as a message group.
+  if (
+    promptRowIndex <= 0 ||
+    previous.rows[promptRowIndex]!.kind !== "message" ||
+    timelineRowIsOwnUserMessage(previous.rows[promptRowIndex - 1])
+  ) {
+    return null;
+  }
+  const tailRows = deriveMessagesTimelineRows(
+    { ...input, timelineEntries: entries.slice(promptIndex) },
+    resolve,
+  );
+  if (tailRows[0]?.id !== promptId) return null;
+  return [...previous.rows.slice(0, promptRowIndex), ...tailRows];
+}
+
 export function deriveMessagesTimelineRowsWithState(
   input: MessagesTimelineRowsInput,
   previous: MessagesTimelineRowsProjection | null = null,
@@ -3292,7 +3402,10 @@ export function deriveMessagesTimelineRowsWithState(
   return {
     input,
     rows:
-      (previous === null ? null : replaceStreamingMessageRows(input, previous)) ??
+      (previous === null
+        ? null
+        : (replaceStreamingMessageRows(input, previous) ??
+          replaceActiveTurnRows(input, previous, resolve))) ??
       deriveMessagesTimelineRows(input, resolve),
   };
 }
