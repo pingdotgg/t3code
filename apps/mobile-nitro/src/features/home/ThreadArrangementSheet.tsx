@@ -453,9 +453,7 @@ export function ThreadArrangementSheet() {
       )
     : undefined;
   const previewTops =
-    sourceRow?.thread &&
-    (destination?.section === "pinned" ||
-      (sourceRow.section === "pinned" && destination?.section === "active"))
+    sourceRow?.thread && destination?.section
       ? threadArrangementPreviewTops({
           sections,
           threads,

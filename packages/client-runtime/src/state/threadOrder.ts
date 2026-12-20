@@ -334,7 +334,7 @@ export function threadArrangementPreviewTops(input: {
   };
   readonly threads: readonly EnvironmentThreadShell[];
   readonly source: EnvironmentThreadShell;
-  readonly section: "pinned" | "active";
+  readonly section: "pinned" | "active" | "settled";
   readonly keys: ReadonlyMap<string, string>;
   readonly now: string;
   readonly boringSidebarEnabled: boolean;
@@ -344,12 +344,23 @@ export function threadArrangementPreviewTops(input: {
   readonly rowHeight: number;
 }) {
   const { sections, source, section, keys, headerHeight, rowHeight } = input;
+  const groupId = source.group?.id;
+  if (
+    section !== "pinned" &&
+    !sections.arrangeablePinned.some(
+      (pin) =>
+        pin === source ||
+        (section === "active" && groupId !== undefined && pin.group?.id === groupId),
+    )
+  )
+    return undefined;
+
   const pins = sections.arrangeablePinned.filter((thread) => thread !== source);
   const reorderingPins = section === "pinned" && pins.length !== sections.arrangeablePinned.length;
   const active = reorderingPins ? [] : sections.active.filter((thread) => thread !== source);
   active.push(...sections.followers);
   if (section === "pinned") pins.push({ ...source, pinnedAt: source.pinnedAt ?? input.now });
-  else active.push({ ...source, pinnedAt: null, pinOrderKey: null });
+  else if (section === "active") active.push({ ...source, pinnedAt: null, pinOrderKey: null });
 
   const ordered =
     section === "pinned" ? orderPinsAfterMove(pins, keys) : sortPinnedThreadsByOrderKey(pins);
@@ -363,21 +374,27 @@ export function threadArrangementPreviewTops(input: {
   const activeTop = headerHeight + pinned.length * rowHeight;
   tops.set("active", activeTop);
   let sorted: readonly EnvironmentThreadShell[] = active;
-  if (section === "active") {
+  if (section !== "pinned") {
     const remaining = active.map((thread) => {
       const activeOrderKey = keys.get(rowId(thread));
       return activeOrderKey === undefined
         ? thread
         : { ...thread, activeOrderKey, activeOrderAt: input.now };
     });
+    // A settled origin still anchors its group, but settling clears its saved move and reopen time.
+    const context =
+      section === "settled" && source.activeOrderKey != null
+        ? input.threads.map((thread) =>
+            thread === source
+              ? { ...thread, activeOrderKey: null, activeOrderAt: null, unsettledAt: null }
+              : thread,
+          )
+        : input.threads;
     sorted = input.boringSidebarEnabled
       ? sortWorkingThreadsBySend(remaining)
       : input.workingShelfEnabled
-        ? sortInboxThreadsByReturn(remaining, input.returnedAt, input.threads)
-        : adjacentGroupMembers(
-            sortActiveThreadsByOrderKey(remaining, undefined, input.threads),
-            true,
-          );
+        ? sortInboxThreadsByReturn(remaining, input.returnedAt, context)
+        : adjacentGroupMembers(sortActiveThreadsByOrderKey(remaining, undefined, context), true);
   }
   sorted.forEach((thread, i) => tops.set(rowId(thread), activeTop + headerHeight + i * rowHeight));
   return tops;
