@@ -594,8 +594,8 @@ describe("DocumentText", () => {
         ],
         [
           "drop-down-fields",
-          String.raw`{\rtf1\ansi{\header {\field{\*\fldinst FORMDROPDOWN {\*\formfield{\fftype2\ffres0{\*\ffl SECRET}}}}{\fldrslt }}}Colour {\field{\*\fldinst { FORMDROPDOWN {\*\formfield{\fftype2\ffres1{\*\ffl Red}{\*\ffl Gr\'fcn}}}}}{\fldrslt {}}}, size {\field{\*\fldinst {FORMDROPDOWN }{\*\formfield{\fftype2\ffres25\ffdefres1{\*\ffl Small}{\*\ffl Large}}}}{\fldrslt Large}}, code {\field{\*\fldinst FORMDROPDOWN {\*\formfield{\fftype2\ffres25\ffdefres1{\*\ffl A}{\*\ffl \u945?}}}}{\fldrslt \b \u945?}}, {\field{\*\fldinst IF {\field{\*\fldinst FORMDROPDOWN {\*\formfield{\fftype2\ffres0{\*\ffl Yes}}}}{\fldrslt }} = "Yes" "Approved" "Denied"}{\fldrslt Approved}}\par}`,
-          "Colour Grün, size Large, code α, Approved",
+          String.raw`{\rtf1\ansi{\header {\field{\*\fldinst FORMDROPDOWN {\*\formfield{\fftype2\ffres0{\*\ffl SECRET}}}}{\fldrslt }}}Colour {\field{\*\fldinst { FORMDROPDOWN {\*\formfield{\fftype2\ffres1{\*\ffl Red}{\*\ffl Gr\'fcn}}}}}{\fldrslt {}}}, size {\field{\*\fldinst {FORMDROPDOWN }{\*\formfield{\fftype2\ffres25\ffdefres1{\*\ffl Small}{\*\ffl Large}}}}{\fldrslt Large}}, code {\field{\*\fldinst FORMDROPDOWN {\*\formfield{\fftype2\ffres25\ffdefres1{\*\ffl A}{\*\ffl \u945?}}}}{\fldrslt \b \u945?}}, style {\field{\*\fldinst FORMDROPDOWN {\*\formfield{\fftype2\ffres25\ffdefres1{\*\ffl Small}{\*\ffl Large}}}}{\fldrslt {\*\cs7\b Large}}}, {\field{\*\fldinst IF {\field{\*\fldinst FORMDROPDOWN {\*\formfield{\fftype2\ffres0{\*\ffl Yes}}}}{\fldrslt }} = "Yes" "Approved" "Denied"}{\fldrslt Approved}}\par}`,
+          "Colour Grün, size Large, code α, style Large, Approved",
         ],
         [
           "raised-and-lowered",

@@ -3415,11 +3415,14 @@ function* rtfParts(
     script: false as OdfScript,
     // The drop-down whose instruction this group is in, while its result is empty.
     dropDown: undefined as { result: number; default: number; entry: number } | undefined,
+    // Whether an instruction in this group was checked for a drop-down, so each field is read once.
+    dropDownChecked: false,
   };
   const stack: Array<typeof state> = [];
   const openGroup = () => {
     stack.push({ ...state });
     state.definedStyle = undefined;
+    state.dropDownChecked = false;
     state.inheritedHidden = state.styleHidden;
     state.inheritedDeleted = state.styleDeleted;
     if (stack.length > MAX_RTF_DEPTH) throw new Truncation("RTF depth limit");
@@ -3462,8 +3465,6 @@ function* rtfParts(
   }
   let fallback = 0;
   let verifiedThrough = 0;
-  // The field group whose instruction was last checked for a drop-down, so each field is read once.
-  let dropDownField: object | undefined;
   const dropDownHeader = /[\s{]*FORMDROPDOWN(?![A-Za-z])/y;
   const fieldResultHeader = /\s*\{[\r\n]*\\fldrslt(?![A-Za-z])/y;
   const fieldResultToken = /\\(?:([a-z]+)(-?\d+)? ?|'[\da-f]{2}|[^])|([{}])|[^\\{}]/giy;
@@ -3479,8 +3480,10 @@ function* rtfParts(
       if (token[3] === "{") depth++;
       else if (token[3] === "}") ignored = depth-- === ignored ? 0 : ignored;
       else if (ignored) continue;
-      else if (token[0] === "\\*") ignored = depth;
-      else if (token[1] === "bin") fieldResultToken.lastIndex += Number(token[2] ?? 0);
+      else if (token[0] === "\\*") {
+        shapeInstructions.lastIndex = characterStyle.lastIndex = fieldResultToken.lastIndex - 1;
+        if (!shapeInstructions.test(source) && !characterStyle.test(source)) ignored = depth;
+      } else if (token[1] === "bin") fieldResultToken.lastIndex += Number(token[2] ?? 0);
       else if (
         (!token[1] && token[0].trim()) ||
         (token[1] === "u" && token[2]) ||
@@ -3585,8 +3588,8 @@ function* rtfParts(
             );
           const field = stack.at(-1);
           // LibreOffice saves a drop-down with an empty result; read its chosen entry then.
-          if (field && field !== dropDownField) {
-            dropDownField = field;
+          if (field && !field.dropDownChecked) {
+            field.dropDownChecked = true;
             dropDownHeader.lastIndex = i + 1;
             if (!hidden(field) && dropDownHeader.test(source) && !rtfFieldResultShowsText(i + 1))
               state.dropDown = { result: 25, default: 0, entry: 0 };

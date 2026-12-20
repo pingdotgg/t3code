@@ -1054,6 +1054,8 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
     decoder: new TextDecoder("windows-1252") as RtfDecoder,
     // The drop-down whose instruction this group is in, while its result is empty.
     dropDown: undefined as { result: number; default: number; entry: number } | undefined,
+    // Whether an instruction in this group was checked for a drop-down, so each field is read once.
+    dropDownChecked: false,
   };
   // A font's \cpg, else its \fcharset, encodes the bytes written in that font. A \cpg inside
   // \fontfile encodes the font's file name instead.
@@ -1065,8 +1067,6 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   const symbolNamedFonts = new Set<number>();
   // A font entry's own text up to its ";", not its nested {\*\panose} or {\*\falt} groups.
   let fontName: { depth: number; text: string } | undefined;
-  // The field group whose instruction was last checked for a drop-down, so each field is read once.
-  let dropDownField: object | undefined;
   const symbolCharacter = (code: number) =>
     symbolNamedFonts.has(state.font) ? symbolGlyph(code) : undefined;
   let defaultFont = 0;
@@ -1209,8 +1209,10 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
       if (token[3] === "{") depth++;
       else if (token[3] === "}") ignored = depth-- === ignored ? 0 : ignored;
       else if (ignored) continue;
-      else if (token[0] === "\\*") ignored = depth;
-      else if (token[1] === "bin") fieldResultToken.lastIndex += Number(token[2] ?? 0);
+      else if (token[0] === "\\*") {
+        keptOptionalDestination.lastIndex = fieldResultToken.lastIndex - 1;
+        if (!keptOptionalDestination.test(source)) ignored = depth;
+      } else if (token[1] === "bin") fieldResultToken.lastIndex += Number(token[2] ?? 0);
       else if (
         (!token[1] && token[0].trim()) ||
         (token[1] === "u" && token[2]) ||
@@ -1224,6 +1226,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
     if (stack.length > 100) throw new PreviewError({ code: "rtf-too-deep" });
     stack.push({ ...state });
     state.definedStyle = undefined;
+    state.dropDownChecked = false;
     state.inheritedDeleted = state.styleDeleted;
     state.inheritedHidden = state.styleHidden;
   };
@@ -1356,8 +1359,8 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         state.skip = true;
         const field = stack.at(-1);
         // LibreOffice saves a drop-down with an empty result; show its chosen entry then.
-        if (field && field !== dropDownField) {
-          dropDownField = field;
+        if (field && !field.dropDownChecked) {
+          field.dropDownChecked = true;
           dropDownHeader.lastIndex = i;
           if (!hidden(field) && dropDownHeader.test(source) && !fieldResultShowsText(i))
             state.dropDown = { result: 25, default: 0, entry: 0 };
