@@ -42,7 +42,9 @@ import {
   playComposerHearingAudio,
   recordRawAudio,
   shownToast,
+  sentMessages,
   speak,
+  submitRequested,
   threadComposerProps,
 } from "./ComposerPlay.ts";
 
@@ -147,6 +149,14 @@ it.effect("a software keyboard's Enter leaves the newline to the editor, as apps
     // Android resizes the layout viewport too, so only the empty `code` marks the soft key.
     yield* play.keydown(HtmlLocator.label("Message"), "Enter");
     yield* play.expectIgnored();
+    assert.lengthOf(yield* sentMessages, 0);
+    // A hardware Enter, whose key code is set, still sends there.
+    yield* play.keydown(HtmlLocator.label("Message"), "Enter", { code: "Enter" });
+    yield* play.mounted(MountPromptEditor, submitRequested(1, "Ship"));
+    assert.deepStrictEqual(
+      (yield* sentMessages).map((message) => message.text),
+      ["Ship"],
+    );
   }).pipe(Effect.provide(Layer.merge(playComposer(), TestMediaQueries.layer))),
 );
 
@@ -533,7 +543,12 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
-      yield* play.expect(HtmlLocator.role("button", { name: "Start voice input" })).toBeAbsent();
+      const mic = HtmlLocator.role("button", { name: "Start voice input" });
+      yield* play.expect(HtmlLocator.label("Message")).toExist();
+      yield* play.expect(mic).toBeAbsent();
+      // Choosing where audio goes is what brings the mic.
+      yield* chooseEnvironmentVoice;
+      yield* play.expect(mic).toExist();
     }).pipe(Effect.provide(playComposer())),
 );
 

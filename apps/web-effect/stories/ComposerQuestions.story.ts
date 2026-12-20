@@ -708,6 +708,8 @@ it.effect(
       yield* TestClock.adjust("200 millis");
       yield* play.click(option("unit"));
       yield* play.click(HtmlLocator.role("button", { name: "Submit" }));
+      const [answered] = answeredQuestions(play);
+      assert.deepStrictEqual(answered?.answers, { db: "Postgres", tests: ["unit"] });
       assert.deepStrictEqual(answerFiles(play), []);
       assert.lengthOf((yield* PlayServers).primary.uploads, 0);
     }).pipe(

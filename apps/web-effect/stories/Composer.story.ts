@@ -1159,6 +1159,8 @@ it.effect("a side chat its message never reached is dropped, as apps/web", () =>
     yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
     const fork = server.commands.find((command) => command.type === "thread.fork");
     const dropped = server.commands.find((command) => command.type === "thread.delete");
+    assert.isDefined(fork);
+    assert.isDefined(dropped);
     assert.deepStrictEqual(
       dropped?.type === "thread.delete"
         ? { threadId: dropped.threadId, onlyIfUnused: dropped.onlyIfUnused }

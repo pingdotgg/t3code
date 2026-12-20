@@ -185,6 +185,8 @@ it.effect("editing a queued message leaves the thread's saved draft alone", () =
       ...threadComposerProps,
       request: { seq: 1, ask: ComposerAsk.Replace({ id: "run-1", text: "Queued text" }) },
     });
+    yield* play.expect(HtmlLocator.label("Message")).toExist();
+    assert.strictEqual(yield* editorValue, "Queued text");
     yield* play.mounted(MountPromptEditor, edited("Queued text, edited"));
     yield* TestClock.adjust("300 millis");
     yield* expectDraft(play, "");

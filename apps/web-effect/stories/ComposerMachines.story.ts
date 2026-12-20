@@ -349,6 +349,7 @@ it.effect(
         const local = Option.getOrThrow(yield* api.loadDraft("draft:draft-1")).attachments.find(
           (attachment) => attachment.name === "local.txt",
         );
+        assert.isDefined(local);
         assert.strictEqual(servers.primary.uploads.length, 1);
 
         play.root.setProps(draftComposerProps(LAPTOP));
