@@ -1505,7 +1505,14 @@ export const Composer = memo(function Composer(props: {
       size={BUTTON}
       enabled={editable}
       supportsFiles={supportsFiles}
-      onPick={(source) => void pickDraftAttachments({ key: draftKey, environmentId, source })}
+      onPick={(source) =>
+        void pickDraftAttachments({
+          key: draftKey,
+          environmentId,
+          source,
+          existingCount: keptAttachments.length,
+        })
+      }
     />
   );
   const compactControl =
