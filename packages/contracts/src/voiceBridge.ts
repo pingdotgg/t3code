@@ -4,6 +4,7 @@ import * as SchemaTransformation from "effect/SchemaTransformation";
 
 import {
   IsoDateTime,
+  NonBlankString,
   NonNegativeInt,
   ProjectId,
   RuntimeRequestId,
@@ -117,7 +118,8 @@ export const VoiceBridgeSessionEvent = Schema.Union([
 export type VoiceBridgeSessionEvent = typeof VoiceBridgeSessionEvent.Type;
 
 export const VoiceLiveStartSessionInput = Schema.Struct({
-  offerSdp: TrimmedNonEmptyString.check(Schema.isMaxLength(200_000)),
+  // SDP requires a line terminator even on its final media attribute.
+  offerSdp: NonBlankString.check(Schema.isMaxLength(200_000)),
   activeProjectId: Schema.optionalKey(Schema.NullOr(ProjectId)),
   voice: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(64))),
   liveModel: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(128))),
@@ -128,7 +130,7 @@ export type VoiceLiveStartSessionInput = typeof VoiceLiveStartSessionInput.Type;
 export const VoiceLiveStartSessionResult = Schema.Struct({
   sessionId: VoiceLiveSessionId,
   frontendKind: VoiceFrontendKind,
-  answerSdp: TrimmedNonEmptyString,
+  answerSdp: NonBlankString,
   snapshot: VoiceBridgeSnapshot,
 });
 export type VoiceLiveStartSessionResult = typeof VoiceLiveStartSessionResult.Type;

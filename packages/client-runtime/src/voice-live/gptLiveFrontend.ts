@@ -53,13 +53,13 @@ export function createGptLiveFrontend(options: GptLiveFrontendOptions): VoiceLiv
   let sessionId: VoiceLiveSessionId | undefined;
   let peerConnection: VoiceLiveRtcPeerConnection | undefined;
   let dataChannel: VoiceLiveRtcDataChannel | undefined;
+  let audioTrack = options.audioTrack;
   let lastHandbackRevision = 0;
   let muted = false;
   let closedByServer = false;
   let closeRequested = false;
   let closePromise: Promise<void> | undefined;
-  let resolveStarted: (() => void) | undefined;
-  let rejectStarted: ((error: Error) => void) | undefined;
+  let settleStart: ((error?: Error) => void) | undefined;
   let resolveClosed: (() => void) | undefined;
 
   const emit = (event: VoiceLiveFrontendEvent) => {
@@ -80,7 +80,18 @@ export function createGptLiveFrontend(options: GptLiveFrontendOptions): VoiceLiv
     return true;
   };
 
+  const stopAudio = () => {
+    const track = audioTrack;
+    audioTrack = undefined;
+    try {
+      track?.stop();
+    } catch {
+      // Continue closing the peer and the server session if the media device has gone away.
+    }
+  };
+
   const cleanupTransport = () => {
+    stopAudio();
     const channel = dataChannel;
     const pc = peerConnection;
     dataChannel = undefined;
@@ -95,11 +106,6 @@ export function createGptLiveFrontend(options: GptLiveFrontendOptions): VoiceLiv
     } catch {
       // Best-effort cleanup on shutdown.
     }
-    try {
-      options.audioTrack?.stop();
-    } catch {
-      // Best-effort cleanup on shutdown.
-    }
   };
 
   const runToolCall = async (
@@ -109,7 +115,7 @@ export function createGptLiveFrontend(options: GptLiveFrontendOptions): VoiceLiv
     argumentsJson: string,
   ) => {
     const activeSessionId = sessionId;
-    if (activeSessionId === undefined) return;
+    if (activeSessionId === undefined || state !== "live") return;
     emit({ type: "tool_started", callId, name });
     let outputJson: string;
     let snapshot: VoiceBridgeSnapshot | undefined;
@@ -150,13 +156,12 @@ export function createGptLiveFrontend(options: GptLiveFrontendOptions): VoiceLiv
     if (parsed === undefined) return;
     const actions = protocol.handleServerEvent(parsed);
     for (const action of actions) {
+      if (closeRequested && action.type !== "closed") continue;
       switch (action.type) {
         case "started": {
+          if (state !== "connecting") break;
           setState("live");
-          const done = resolveStarted;
-          resolveStarted = undefined;
-          rejectStarted = undefined;
-          done?.();
+          settleStart?.();
           break;
         }
         case "transcript": {
@@ -190,34 +195,34 @@ export function createGptLiveFrontend(options: GptLiveFrontendOptions): VoiceLiv
         }
         case "error":
           emit({ type: "error", message: action.message });
-          if (rejectStarted !== undefined) {
-            const failStart = rejectStarted;
-            resolveStarted = undefined;
-            rejectStarted = undefined;
-            failStart(new Error(action.message));
-          }
+          settleStart?.(new Error(action.message));
           break;
       }
     }
   };
 
+  const releaseSession = async (reason: string) => {
+    const id = sessionId;
+    sessionId = undefined;
+    if (id === undefined) return;
+    try {
+      await options.transport.closeSession({ sessionId: id, reason });
+    } catch {
+      // Session cleanup on server is best-effort during local teardown.
+    }
+  };
+
+  const cancelled = () => new Error("Voice session closed before connecting.");
+
   const close = (reason = "user_ended"): Promise<void> => {
     closeRequested = true;
     if (closePromise !== undefined) return closePromise;
     closePromise = (async () => {
-      if (rejectStarted !== undefined) {
-        const cancelStart = rejectStarted;
-        resolveStarted = undefined;
-        rejectStarted = undefined;
-        cancelStart(new Error("Voice session closed before connecting."));
-      }
-      if (state === "closed" || state === "idle") {
-        cleanupTransport();
-        setState("closed");
-        return;
-      }
+      settleStart?.(cancelled());
+      stopAudio();
+      const wasLive = state === "live";
       setState("closing");
-      if (!closedByServer && dataChannel !== undefined) {
+      if (wasLive && !closedByServer && dataChannel !== undefined) {
         const closedWait = new Promise<void>((resolve) => {
           resolveClosed = resolve;
         });
@@ -233,36 +238,19 @@ export function createGptLiveFrontend(options: GptLiveFrontendOptions): VoiceLiv
         );
       }
       cleanupTransport();
-      const activeSessionId = sessionId;
-      sessionId = undefined;
-      if (activeSessionId !== undefined) {
-        try {
-          await options.transport.closeSession({ sessionId: activeSessionId, reason });
-        } catch {
-          // Session cleanup on server is best-effort during local teardown.
-        }
-      }
+      await releaseSession(reason);
       setState("closed");
     })();
     return closePromise;
   };
 
-  const start = async (startOptions?: {
-    readonly activeProjectId?: ProjectId | null;
-    readonly voice?: string;
-    readonly liveModel?: string;
-    readonly backendModel?: string;
-  }) => {
-    if (state !== "idle") {
-      throw new Error("Voice session was already started.");
-    }
-    setState("connecting");
+  const connect = () => {
     const pc = options.createPeerConnection();
     peerConnection = pc;
 
-    if (options.audioTrack !== undefined) {
-      options.audioTrack.enabled = !muted;
-      pc.addTrack(options.audioTrack);
+    if (audioTrack !== undefined) {
+      audioTrack.enabled = !muted;
+      pc.addTrack(audioTrack);
     }
 
     pc.ontrack = (event) => {
@@ -284,9 +272,9 @@ export function createGptLiveFrontend(options: GptLiveFrontendOptions): VoiceLiv
     const channel = pc.createDataChannel("oai-events");
     dataChannel = channel;
 
-    const startedWait = new Promise<void>((resolve, reject) => {
-      resolveStarted = resolve;
-      rejectStarted = reject;
+    // End can arrive while the broker is still minting, before start awaits this result.
+    const startedWait = new Promise<Error | undefined>((resolve) => {
+      settleStart = resolve;
     });
 
     channel.onmessage = (event) => handleDataChannelMessage(event.data);
@@ -294,27 +282,33 @@ export function createGptLiveFrontend(options: GptLiveFrontendOptions): VoiceLiv
       const done = resolveClosed;
       resolveClosed = undefined;
       done?.();
-      if (rejectStarted !== undefined) {
-        const failStart = rejectStarted;
-        resolveStarted = undefined;
-        rejectStarted = undefined;
-        failStart(new Error("Voice data channel closed before session started."));
-      }
+      settleStart?.(new Error("Voice data channel closed before session started."));
+      if (state === "live") void close("channel_closed");
     };
     channel.onerror = (event) => {
       const message = event.message ?? "Voice data channel error.";
       emit({ type: "error", message });
-      if (rejectStarted !== undefined) {
-        const failStart = rejectStarted;
-        resolveStarted = undefined;
-        rejectStarted = undefined;
-        failStart(new Error(message));
-      }
+      settleStart?.(new Error(message));
+      if (state === "live") void close("channel_error");
     };
+    return { pc, startedWait };
+  };
 
+  const start = async (startOptions?: {
+    readonly activeProjectId?: ProjectId | null;
+    readonly voice?: string;
+    readonly liveModel?: string;
+    readonly backendModel?: string;
+  }) => {
+    if (state !== "idle") {
+      throw new Error("Voice session was already started.");
+    }
+    setState("connecting");
     try {
+      const { pc, startedWait } = connect();
       const offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
+      if (closeRequested) throw cancelled();
       const minted = await options.transport.startSession({
         offerSdp: offer.sdp,
         ...(startOptions?.activeProjectId === undefined
@@ -327,10 +321,7 @@ export function createGptLiveFrontend(options: GptLiveFrontendOptions): VoiceLiv
           : { backendModel: startOptions.backendModel }),
       });
       sessionId = minted.sessionId;
-      if (closeRequested) {
-        cleanupTransport();
-        return { sessionId: minted.sessionId, snapshot: minted.snapshot };
-      }
+      if (closeRequested) throw cancelled();
       emit({ type: "snapshot", snapshot: minted.snapshot });
       await pc.setRemoteDescription({ type: "answer", sdp: minted.answerSdp });
 
@@ -342,39 +333,30 @@ export function createGptLiveFrontend(options: GptLiveFrontendOptions): VoiceLiv
       if (Option.isNone(started)) {
         throw new Error("Timed out waiting for GPT-Live session to start.");
       }
+      if (started.value !== undefined) throw started.value;
+      if (closeRequested) throw cancelled();
 
       return { sessionId: minted.sessionId, snapshot: minted.snapshot };
     } catch (error) {
       cleanupTransport();
+      await releaseSession(closeRequested ? "user_cancelled" : "start_failed");
       if (closeRequested) {
-        if (sessionId !== undefined) {
-          const id = sessionId;
-          sessionId = undefined;
-          void options.transport
-            .closeSession({ sessionId: id, reason: "user_cancelled" })
-            .catch(() => undefined);
-        }
         setState("closed");
         throw error;
       }
       const message = error instanceof Error ? error.message : "Could not start voice session.";
       emit({ type: "error", message });
       setState("error");
-      if (sessionId !== undefined) {
-        const id = sessionId;
-        sessionId = undefined;
-        void options.transport
-          .closeSession({ sessionId: id, reason: "start_failed" })
-          .catch(() => undefined);
-      }
       throw error;
+    } finally {
+      settleStart = undefined;
     }
   };
 
   const setMuted = (nextMuted: boolean) => {
     muted = nextMuted;
-    if (options.audioTrack !== undefined) {
-      options.audioTrack.enabled = !nextMuted;
+    if (audioTrack !== undefined) {
+      audioTrack.enabled = !nextMuted;
     }
   };
 

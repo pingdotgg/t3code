@@ -15,6 +15,7 @@ import {
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
   type Project,
+  type ProviderApprovalPushHooks,
   type ServerProvider,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -118,6 +119,7 @@ interface TestHarnessOptions {
   readonly projects?: ReadonlyArray<Project>;
   readonly shells?: ReadonlyArray<OrchestrationV2ThreadShell>;
   readonly approvalPromptByRequestId?: Readonly<Record<string, string | undefined>>;
+  readonly pushHooks?: ProviderApprovalPushHooks;
 }
 
 const makeHarness = Effect.fn("VoiceBridge.test.makeHarness")(function* (
@@ -192,6 +194,8 @@ const makeHarness = Effect.fn("VoiceBridge.test.makeHarness")(function* (
                 requestId: pendingReq.id,
                 requestKind: pendingReq.kind,
                 prompt: approvalPrompt,
+                reason: "Needed to run tests",
+                pushHooks: options.pushHooks,
               },
             ]
           : [];
@@ -243,6 +247,8 @@ const makeHarness = Effect.fn("VoiceBridge.test.makeHarness")(function* (
 
   const settingsLayer = ServerSettings.layerTest({
     voiceLiveEnabled: options.enabled ?? true,
+    defaultRuntimeMode: "full-access",
+    projectSettingsOverrides: { [PROJECT_WEB]: { defaultRuntimeMode: "approval-required" } },
   });
 
   const layer = VoiceBridge.layer.pipe(
@@ -250,7 +256,7 @@ const makeHarness = Effect.fn("VoiceBridge.test.makeHarness")(function* (
     Layer.provide(launchLayer),
     Layer.provide(projectLayer),
     Layer.provide(providerLayer),
-    Layer.provide(settingsLayer),
+    Layer.provideMerge(settingsLayer),
   );
 
   return { layer, domainEvents, dispatchedCommands, launchCalls, shellById };
@@ -276,6 +282,33 @@ describe("VoiceBridge", () => {
           assert.equal(exit.failure.reason, "disabled");
         }
       }
+    }),
+  );
+
+  it.effect("closes a subscribed session when Labs voice is turned off", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      yield* Effect.gen(function* () {
+        const bridge = yield* VoiceBridge.VoiceBridge;
+        const settings = yield* ServerSettings.ServerSettingsService;
+        yield* bridge.openSession({
+          sessionId: SESSION_ID,
+          ownerSessionId: OWNER_A,
+          frontendKind: "gpt-live",
+        });
+        const first = yield* bridge
+          .streamEvents(SESSION_ID, OWNER_A)
+          .pipe(Stream.runHead, Effect.forkChild({ startImmediately: true }));
+        yield* settings.updateSettings({ voiceLiveEnabled: false });
+        yield* TestClock.adjust(Duration.minutes(31));
+        assert.deepEqual(Option.getOrThrow(yield* Fiber.join(first)), {
+          type: "session_closed",
+          reason: "disabled",
+        });
+        yield* settings.updateSettings({ voiceLiveEnabled: true });
+        const result = yield* bridge.closeSession(SESSION_ID, OWNER_A).pipe(Effect.result);
+        assert.equal(result._tag, "Failure");
+      }).pipe(Effect.provide(harness.layer));
     }),
   );
 
@@ -509,6 +542,7 @@ describe("VoiceBridge", () => {
           assert.isTrue((JSON.parse(startRes.outputJson) as { ok: boolean }).ok);
           assert.equal(harness.launchCalls.length, 1);
           assert.equal(harness.launchCalls[0]?.projectId, PROJECT_WEB);
+          assert.equal(harness.launchCalls[0]?.runtimeMode, "approval-required");
 
           // 5. Summarise strips code blocks and keeps filenames intact
           const summaryRes = yield* bridge.executeTool(SESSION_ID, OWNER_A, {
@@ -529,26 +563,9 @@ describe("VoiceBridge", () => {
       }),
   );
 
-  it.effect("refuses userOnly approvals and blind approvals with no inspectable detail", () =>
+  it.effect("does not stop a replacement run using the first run's confirmation", () =>
     Effect.gen(function* () {
-      const harness = yield* makeHarness({
-        shells: [
-          makeShell({
-            id: THREAD_SECRET,
-            projectId: PROJECT_API,
-            title: "Deploy secrets",
-            status: "waiting",
-            pendingRuntimeRequest: {
-              id: APPROVAL_SECRET,
-              kind: "command",
-              createdAt: NOW,
-              blocking: true,
-              userOnly: false,
-            },
-          }),
-        ],
-        approvalPromptByRequestId: {},
-      });
+      const harness = yield* makeHarness();
       yield* Effect.gen(function* () {
         const bridge = yield* VoiceBridge.VoiceBridge;
         yield* bridge.openSession({
@@ -556,22 +573,103 @@ describe("VoiceBridge", () => {
           ownerSessionId: OWNER_A,
           frontendKind: "gpt-live",
         });
-        const result = yield* bridge.executeTool(SESSION_ID, OWNER_A, {
-          callId: "c-blind",
-          name: "voice_respond_approval",
-          argumentsJson: JSON.stringify({
-            decision: "approve",
-            thread: null,
-            requestId: null,
-            confirmationId: null,
-          }),
+        const interrupt = (confirmationId: string | null) =>
+          bridge.executeTool(SESSION_ID, OWNER_A, {
+            callId: confirmationId === null ? "ask" : "confirm",
+            name: "voice_interrupt",
+            argumentsJson: JSON.stringify({ thread: THREAD_AUTH, confirmationId }),
+          });
+        const ask = yield* interrupt(null);
+        harness.shellById.set(THREAD_AUTH, {
+          ...harness.shellById.get(THREAD_AUTH)!,
+          activeRunId: RunId.make("replacement"),
         });
-        const payload = JSON.parse(result.outputJson) as { ok: boolean; spoken: string };
-        assert.isFalse(payload.ok);
-        assert.isTrue(payload.spoken.includes("T3 Code app"));
-        assert.equal(harness.dispatchedCommands.length, 0);
-        yield* bridge.closeSession(SESSION_ID, OWNER_A);
+        const result = yield* interrupt(ask.snapshot.pendingConfirmations[0]!.confirmationId);
+        assert.equal(JSON.parse(result.outputJson).status, "confirmation_mismatch");
+        assert.isEmpty(harness.dispatchedCommands);
       }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+
+  it.effect("preserves command syntax and refuses a changed approval", () =>
+    Effect.gen(function* () {
+      const prompts = { [APPROVAL_AUTH]: "echo test > build_log.txt" };
+      const harness = yield* makeHarness({ approvalPromptByRequestId: prompts });
+      yield* Effect.gen(function* () {
+        const bridge = yield* VoiceBridge.VoiceBridge;
+        yield* bridge.openSession({
+          sessionId: SESSION_ID,
+          ownerSessionId: OWNER_A,
+          frontendKind: "gpt-live",
+        });
+        const approve = (confirmationId: string | null) =>
+          bridge.executeTool(SESSION_ID, OWNER_A, {
+            callId: confirmationId === null ? "ask" : "confirm",
+            name: "voice_respond_approval",
+            argumentsJson: JSON.stringify({ decision: "approve", confirmationId }),
+          });
+        const ask = yield* approve(null);
+        assert.equal(JSON.parse(ask.outputJson).detail, prompts[APPROVAL_AUTH]);
+        prompts[APPROVAL_AUTH] = "echo test > buildlog.txt";
+        const result = yield* approve(ask.snapshot.pendingConfirmations[0]!.confirmationId);
+        assert.equal(JSON.parse(result.outputJson).status, "confirmation_mismatch");
+        assert.isEmpty(harness.dispatchedCommands);
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+
+  it.effect("refuses app-only, missing and oversized approval details", () =>
+    Effect.gen(function* () {
+      for (const [userOnly, prompt, pushHooks] of [
+        [true, "Run tests"],
+        [false, undefined],
+        [false, ""],
+        [false, "Push changes", { branch: "main", files: ["pre-push"], commands: [] }],
+        [false, "echo " + "x".repeat(130) + " > report"],
+      ] as const) {
+        const harness = yield* makeHarness({
+          shells: [
+            makeShell({
+              id: THREAD_SECRET,
+              projectId: PROJECT_API,
+              title: "Deploy secrets",
+              status: "waiting",
+              pendingRuntimeRequest: {
+                id: APPROVAL_SECRET,
+                kind: "command",
+                createdAt: NOW,
+                blocking: true,
+                userOnly,
+              },
+            }),
+          ],
+          approvalPromptByRequestId: { [APPROVAL_SECRET]: prompt },
+          ...(pushHooks ? { pushHooks } : {}),
+        });
+        yield* Effect.gen(function* () {
+          const bridge = yield* VoiceBridge.VoiceBridge;
+          yield* bridge.openSession({
+            sessionId: SESSION_ID,
+            ownerSessionId: OWNER_A,
+            frontendKind: "gpt-live",
+          });
+          const result = yield* bridge.executeTool(SESSION_ID, OWNER_A, {
+            callId: "c-blind",
+            name: "voice_respond_approval",
+            argumentsJson: JSON.stringify({
+              decision: "approve",
+              thread: null,
+              requestId: null,
+              confirmationId: null,
+            }),
+          });
+          const payload = JSON.parse(result.outputJson) as { ok: boolean; spoken: string };
+          assert.isFalse(payload.ok);
+          assert.isTrue(payload.spoken.includes("T3 Code app"));
+          assert.equal(harness.dispatchedCommands.length, 0);
+          yield* bridge.closeSession(SESSION_ID, OWNER_A);
+        }).pipe(Effect.provide(harness.layer));
+      }
     }),
   );
 

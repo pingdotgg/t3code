@@ -68,6 +68,41 @@ const makeFakeRtc = () => {
 };
 
 describe("createGptLiveFrontend (recorded GPT-Live protocol fixture)", () => {
+  it("releases a session minted after End without connecting it", async () => {
+    const rtc = makeFakeRtc();
+    const requested = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const closed: Array<string> = [];
+    const frontend = createGptLiveFrontend({
+      createPeerConnection: () => rtc.pc,
+      transport: {
+        startSession: async () => {
+          requested.resolve();
+          await release.promise;
+          return {
+            sessionId: VoiceLiveSessionId.make("late-session"),
+            frontendKind: "gpt-live",
+            answerSdp: "v=0\r\n",
+            snapshot: BASE_SNAPSHOT,
+          };
+        },
+        closeSession: async ({ sessionId }) => {
+          closed.push(sessionId);
+          return { closed: true };
+        },
+        executeTool: () => Promise.reject(new Error("Unexpected tool call")),
+      },
+    });
+    const starting = frontend.start();
+    await requested.promise;
+    const closing = frontend.close();
+    rtc.deliver({ type: "session.closed" });
+    await closing;
+    release.resolve();
+    await expect(starting).rejects.toThrow();
+    expect(closed).toEqual(["late-session"]);
+  });
+
   it("runs delegation tool round-trip, deduplicates call ids, relays spoken hand-backs, and closes cleanly", async () => {
     const rtc = makeFakeRtc();
     const audioTrack: VoiceLiveMediaTrack = {
@@ -203,6 +238,17 @@ describe("createGptLiveFrontend (recorded GPT-Live protocol fixture)", () => {
 
     // Clean close sends `session.close`, handles `session.closed`, stops track, and closes server session.
     const closePromise = frontend.close("user_ended");
+    expect(audioTrack.stop).toHaveBeenCalledTimes(1);
+    rtc.deliver({
+      type: "response.event",
+      delegation_id: "del-2",
+      event: {
+        type: "response.output_item.done",
+        response_id: "resp-2",
+        item: { ...callItem, call_id: "late-call" },
+      },
+    });
+    expect(executedCalls).toHaveLength(1);
     rtc.deliver({ type: "session.closed", reason: "client_closed" });
     await closePromise;
 

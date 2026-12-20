@@ -144,8 +144,8 @@ const make = Effect.gen(function* () {
     ).pipe(
       Effect.mapError((cause) => new VoiceBridgeError({ reason: "upstream-unavailable", cause })),
     );
-    const answerSdp = created.transport.sdp.trim();
-    if (answerSdp.length === 0) {
+    const answerSdp = created.transport.sdp;
+    if (answerSdp.trim().length === 0) {
       return yield* new VoiceBridgeError({ reason: "upstream-unavailable" });
     }
 

@@ -4,11 +4,14 @@ import {
   IsoDateTime,
   ProjectId,
   VoiceLiveSessionId,
+  VoiceLiveStartSessionInput,
+  VoiceLiveStartSessionResult,
   type VoiceBridgeSnapshot,
 } from "@t3tools/contracts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { HttpClient, HttpClientResponse, type HttpClientRequest } from "effect/http";
 
@@ -147,6 +150,8 @@ describe("GptLiveBroker", () => {
 
   it.effect("mints a GPT-Live session with Responses delegation and all 7 bridge tools", () =>
     Effect.gen(function* () {
+      const offerSdp = "v=0\r\na=sendrecv\r\n";
+      const answerSdp = "v=0\r\na=recvonly\r\n";
       let seenAuthHeader: string | undefined;
       let seenBody: Record<string, unknown> | undefined;
 
@@ -165,7 +170,7 @@ describe("GptLiveBroker", () => {
               new Response(
                 JSON.stringify({
                   session: { id: "live-sess-42" },
-                  transport: { type: "webrtc", sdp: "v=0\r\nanswer-42" },
+                  transport: { type: "webrtc", sdp: answerSdp },
                 }),
                 { status: 201, headers: { "content-type": "application/json" } },
               ),
@@ -176,12 +181,16 @@ describe("GptLiveBroker", () => {
 
       const created = yield* Effect.gen(function* () {
         const broker = yield* GptLiveBroker.GptLiveBroker;
-        return yield* broker.startSession({ offerSdp: "v=0\r\noffer-42" }, OWNER);
+        const input = Schema.decodeUnknownSync(VoiceLiveStartSessionInput)({ offerSdp });
+        return Schema.encodeSync(VoiceLiveStartSessionResult)(
+          yield* broker.startSession(input, OWNER),
+        );
       }).pipe(Effect.provide(layer));
 
       assert.equal(created.sessionId, VoiceLiveSessionId.make("live-sess-42"));
       assert.equal(created.frontendKind, "gpt-live");
-      assert.equal(created.answerSdp, "v=0\r\nanswer-42");
+      assert.deepEqual(seenBody?.transport, { type: "webrtc", sdp: offerSdp });
+      assert.equal(created.answerSdp, answerSdp);
       assert.deepEqual(openedSessions, [{ sessionId: "live-sess-42", ownerSessionId: OWNER }]);
       assert.equal(seenAuthHeader, "Bearer sk-test-12345");
 

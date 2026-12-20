@@ -8,6 +8,7 @@ import {
   type OrchestrationV2ThreadShell,
   type Project,
   type ProjectId,
+  type RunId,
   type RuntimeRequestId,
   type ThreadId,
   VoiceBridgeError,
@@ -19,13 +20,13 @@ import {
   type VoiceLiveSessionId,
 } from "@t3tools/contracts";
 import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
@@ -62,12 +63,15 @@ const MAX_REPORTED_IDS = 128;
 const decodeJsonUnknown = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
-interface PendingConfirmationRecord {
-  readonly confirmationId: string;
+interface ConfirmationTarget {
   readonly action: VoiceBridgeConfirmationAction;
   readonly threadId: ThreadId;
-  readonly requestId?: RuntimeRequestId;
+  readonly targetId: RunId | RuntimeRequestId;
   readonly targetSummary: string;
+}
+
+interface PendingConfirmationRecord extends ConfirmationTarget {
+  readonly confirmationId: string;
   readonly expiresAtMs: number;
 }
 
@@ -87,7 +91,6 @@ interface BridgeSession {
   pendingConfirmation: PendingConfirmationRecord | null;
   readonly events: PubSub.PubSub<VoiceBridgeSessionEvent>;
   readonly scope: Scope.Closeable;
-  watcherFiber: Fiber.Fiber<void, never> | undefined;
 }
 
 const workspaceBasename = (workspaceRoot: string): string => {
@@ -322,25 +325,18 @@ const make = Effect.gen(function* () {
     if (item === undefined || item.type !== "approval_request") {
       return { appOnly: true as const, detail: null };
     }
-    if (item.pushHooks !== undefined) {
+    if (item.pushHooks !== undefined || item.fullAccessOverride !== undefined) {
       return { appOnly: true as const, detail: null };
     }
-    const rawDetail = item.prompt?.trim() || item.reason?.trim() || "";
-    const detail = formatSpokenSummary(rawDetail, 120);
-    if (detail.length === 0) {
+    // A provider's reason can omit the operation. Summarizing the prompt can change shell syntax.
+    const detail = item.prompt;
+    if (!detail?.trim() || detail.length > 120) {
       return { appOnly: true as const, detail: null };
     }
     return { appOnly: false as const, detail };
   });
 
-  const resolveModelSelectionForProject = Effect.fn("VoiceBridge.resolveModelSelection")(function* (
-    project: Project,
-  ) {
-    if (project.defaultModelSelection !== null) return project.defaultModelSelection;
-    const settings = yield* settingsService.getSettings.pipe(
-      Effect.mapError((cause) => new VoiceBridgeError({ reason: "internal", cause })),
-    );
-    if (settings.defaultModelSelection !== null) return settings.defaultModelSelection;
+  const fallbackModelSelection = Effect.fn("VoiceBridge.fallbackModelSelection")(function* () {
     const availableProviders = yield* providers.getProviders;
     const ready =
       availableProviders.find(
@@ -356,22 +352,14 @@ const make = Effect.gen(function* () {
 
   const issueConfirmation = Effect.fn("VoiceBridge.issueConfirmation")(function* (
     session: BridgeSession,
-    input: {
-      readonly action: VoiceBridgeConfirmationAction;
-      readonly threadId: ThreadId;
-      readonly requestId?: RuntimeRequestId;
-      readonly targetSummary: string;
-    },
+    target: ConfirmationTarget,
   ) {
     const nowMs = yield* Clock.currentTimeMillis;
     const confirmationId = `confirm-${yield* randomUuidV4}`;
     // Replacing any older confirmation keeps at most one live confirmation per session.
     session.pendingConfirmation = {
       confirmationId,
-      action: input.action,
-      threadId: input.threadId,
-      ...(input.requestId === undefined ? {} : { requestId: input.requestId }),
-      targetSummary: input.targetSummary,
+      ...target,
       expiresAtMs: nowMs + CONFIRMATION_TTL_MS,
     };
     session.revision += 1;
@@ -380,28 +368,21 @@ const make = Effect.gen(function* () {
 
   const consumeConfirmation = Effect.fn("VoiceBridge.consumeConfirmation")(function* (
     session: BridgeSession,
-    input: {
-      readonly confirmationId: string;
-      readonly action: VoiceBridgeConfirmationAction;
-      readonly threadId: ThreadId;
-      readonly requestId?: RuntimeRequestId;
-    },
+    confirmationId: string,
+    target: ConfirmationTarget,
   ) {
     const nowMs = yield* Clock.currentTimeMillis;
     pruneExpiredConfirmation(session, nowMs);
     const record = session.pendingConfirmation;
-    if (
-      record === null ||
-      record.confirmationId !== input.confirmationId ||
-      record.action !== input.action ||
-      record.threadId !== input.threadId ||
-      record.requestId !== input.requestId
-    ) {
-      return false;
-    }
+    if (record === null || record.confirmationId !== confirmationId) return false;
     session.pendingConfirmation = null;
     session.revision += 1;
-    return true;
+    return (
+      record.action === target.action &&
+      record.threadId === target.threadId &&
+      record.targetId === target.targetId &&
+      record.targetSummary === target.targetSummary
+    );
   });
 
   // Untraced: runs for every domain event in the background subscription fiber.
@@ -494,17 +475,17 @@ const make = Effect.gen(function* () {
         Effect.orElseSucceed(() => undefined),
       );
       if (snapshot === undefined) return;
-      const userOnly = shell.pendingRuntimeRequest?.userOnly === true;
+      const pending = shell.pendingRuntimeRequest;
       const inspection =
-        !userOnly && isVoiceActionableApprovalKind(request.kind)
+        pending?.id === request.id &&
+        !pending.userOnly &&
+        isVoiceActionableApprovalKind(request.kind)
           ? yield* inspectApprovalDetail(event.threadId, request.id)
           : { appOnly: true as const, detail: null };
       const kindLabel = describeApprovalKind(request.kind);
       const spoken =
         !inspection.appOnly && inspection.detail !== null
-          ? formatSpokenSummary(
-              `${shell.title} needs approval for ${kindLabel}: ${inspection.detail}. Say approve or deny when ready.`,
-            )
+          ? `${formatSpokenSummary(shell.title, 48)} needs approval for ${kindLabel}: ${inspection.detail}. Say approve or deny when ready.`
           : formatSpokenSummary(
               `${shell.title} is waiting on ${kindLabel}. Open T3 Code to review and answer it.`,
             );
@@ -526,9 +507,9 @@ const make = Effect.gen(function* () {
 
   const openSession: VoiceBridgePort["openSession"] = Effect.fn("VoiceBridge.openSession")(
     function* (input) {
-      yield* requireEnabled();
       const existing = sessions.get(input.sessionId);
       if (existing !== undefined) {
+        yield* requireEnabled();
         if (existing.ownerSessionId !== input.ownerSessionId) {
           return yield* new VoiceBridgeError({ reason: "session-not-found" });
         }
@@ -553,7 +534,6 @@ const make = Effect.gen(function* () {
         pendingConfirmation: null,
         events,
         scope: sessionScope,
-        watcherFiber: undefined,
       };
       // Register before async work and unwind on error so concurrent opens cannot orphan scopes.
       if (sessions.has(input.sessionId)) {
@@ -563,7 +543,9 @@ const make = Effect.gen(function* () {
       sessions.set(input.sessionId, session);
 
       return yield* Effect.gen(function* () {
+        yield* requireEnabled();
         const snapshot = yield* snapshotForSession(session);
+        yield* requireOwnedSession(input.sessionId, input.ownerSessionId);
         for (const thread of snapshot.threads) {
           if (thread.activeRunStatus !== null || thread.pendingApproval !== null) {
             watchBounded(session.watchedThreadIds, thread.threadId);
@@ -573,7 +555,7 @@ const make = Effect.gen(function* () {
           }
         }
 
-        session.watcherFiber = yield* orchestrator.streamDomainEvents.pipe(
+        yield* orchestrator.streamDomainEvents.pipe(
           Stream.runForEach((event) => handleDomainEvent(session, event)),
           Effect.catchCause((cause) =>
             Effect.logWarning("voice bridge domain event stream failed", { cause }).pipe(
@@ -585,20 +567,18 @@ const make = Effect.gen(function* () {
         );
 
         // Enforce idle and absolute session lifetimes so abandoned calls cannot leak watchers.
-        yield* Effect.forever(
-          Effect.sleep(SESSION_SWEEP_INTERVAL).pipe(
-            Effect.andThen(Clock.currentTimeMillis),
-            Effect.flatMap((currentMs) => {
-              if (currentMs - session.createdAtMs >= SESSION_MAX_LIFETIME_MS) {
-                return closeSessionInternal(session.sessionId, "max_lifetime").pipe(Effect.asVoid);
-              }
-              if (currentMs - session.lastActivityMs >= SESSION_IDLE_TTL_MS) {
-                return closeSessionInternal(session.sessionId, "idle_timeout").pipe(Effect.asVoid);
-              }
-              return Effect.void;
-            }),
-          ),
-        ).pipe(Effect.forkIn(sessionScope));
+        yield* Effect.gen(function* () {
+          while (true) {
+            yield* Effect.sleep(SESSION_SWEEP_INTERVAL);
+            const currentMs = yield* Clock.currentTimeMillis;
+            if (currentMs - session.createdAtMs >= SESSION_MAX_LIFETIME_MS) {
+              return yield* closeSessionInternal(session.sessionId, "max_lifetime");
+            }
+            if (currentMs - session.lastActivityMs >= SESSION_IDLE_TTL_MS) {
+              return yield* closeSessionInternal(session.sessionId, "idle_timeout");
+            }
+          }
+        }).pipe(Effect.forkIn(sessionScope));
 
         return snapshot;
       }).pipe(
@@ -622,10 +602,17 @@ const make = Effect.gen(function* () {
     },
   );
 
-  yield* Effect.addFinalizer(() =>
-    Effect.forEach([...sessions.keys()], (id) => closeSessionInternal(id, "server_shutdown"), {
+  const closeAll = (reason: string) =>
+    Effect.forEach([...sessions.keys()], (id) => closeSessionInternal(id, reason), {
       discard: true,
-    }).pipe(Effect.ignore),
+    });
+  yield* Effect.addFinalizer(() => closeAll("server_shutdown"));
+  const changes = yield* settingsService.subscribeChanges;
+  yield* changes.pipe(
+    Stream.runForEach((settings) =>
+      settings.voiceLiveEnabled ? Effect.void : closeAll("disabled"),
+    ),
+    Effect.forkScoped,
   );
 
   const executeTool: VoiceBridgePort["executeTool"] = Effect.fn("VoiceBridge.executeTool")(
@@ -954,16 +941,19 @@ const make = Effect.gen(function* () {
             });
           }
           const project = projectOption.value;
-          const modelSelection = yield* resolveModelSelectionForProject(project);
+          const settings = resolveProjectSettings(
+            yield* requireEnabled(),
+            project.id,
+            project,
+          ).settings;
+          const modelSelection =
+            settings.defaultModelSelection ?? (yield* fallbackModelSelection());
           if (modelSelection === null) {
             return yield* finishReadOnly({
               ok: false,
               spoken: "No ready model provider is configured on this environment.",
             });
           }
-          const settings = yield* settingsService.getSettings.pipe(
-            Effect.mapError((cause) => new VoiceBridgeError({ reason: "internal", cause })),
-          );
           const customTitle = optionalString(args, "title");
           const fallbackTitle = formatSpokenSummary(prompt, 72) || "Voice task";
           const commandId = CommandId.make(`voice-launch-${yield* randomUuidV4}`);
@@ -1046,12 +1036,14 @@ const make = Effect.gen(function* () {
             });
           }
 
+          const target = {
+            action: "interrupt_thread",
+            threadId: match.item.threadId,
+            targetId: shell.activeRunId,
+            targetSummary: `stop ${match.item.title}`,
+          } satisfies ConfirmationTarget;
           if (confirmationId === null) {
-            const issuedId = yield* issueConfirmation(session, {
-              action: "interrupt_thread",
-              threadId: match.item.threadId,
-              targetSummary: `stop ${match.item.title}`,
-            });
+            const issuedId = yield* issueConfirmation(session, target);
             return yield* finishMutated({
               ok: false,
               status: "confirmation_required",
@@ -1062,13 +1054,9 @@ const make = Effect.gen(function* () {
             });
           }
 
-          const confirmed = yield* consumeConfirmation(session, {
-            confirmationId,
-            action: "interrupt_thread",
-            threadId: match.item.threadId,
-          });
+          const confirmed = yield* consumeConfirmation(session, confirmationId, target);
           if (!confirmed) {
-            return yield* finishReadOnly({
+            return yield* finishMutated({
               ok: false,
               status: "confirmation_mismatch",
               threadId: match.item.threadId,
@@ -1165,14 +1153,14 @@ const make = Effect.gen(function* () {
             rawDecision === "approve" ? "approve_request" : "deny_request";
           const verb = rawDecision === "approve" ? "approve" : "deny";
           const targetSummary = `${verb} ${approval.summary} (${inspection.detail}) on ${thread.title}`;
-
+          const target = {
+            action,
+            threadId: thread.threadId,
+            targetId: approval.requestId,
+            targetSummary,
+          };
           if (confirmationId === null) {
-            const issuedId = yield* issueConfirmation(session, {
-              action,
-              threadId: thread.threadId,
-              requestId: approval.requestId,
-              targetSummary,
-            });
+            const issuedId = yield* issueConfirmation(session, target);
             return yield* finishMutated({
               ok: false,
               status: "confirmation_required",
@@ -1185,14 +1173,9 @@ const make = Effect.gen(function* () {
             });
           }
 
-          const confirmed = yield* consumeConfirmation(session, {
-            confirmationId,
-            action,
-            threadId: thread.threadId,
-            requestId: approval.requestId,
-          });
+          const confirmed = yield* consumeConfirmation(session, confirmationId, target);
           if (!confirmed) {
-            return yield* finishReadOnly({
+            return yield* finishMutated({
               ok: false,
               status: "confirmation_mismatch",
               threadId: thread.threadId,
@@ -1343,7 +1326,11 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         yield* requireEnabled();
         const session = yield* requireOwnedSession(sessionId, ownerSessionId);
-        return Stream.fromPubSub(session.events);
+        const subscription = yield* PubSub.subscribe(session.events);
+        yield* requireOwnedSession(sessionId, ownerSessionId);
+        return Stream.fromSubscription(subscription).pipe(
+          Stream.takeUntil((event) => event.type === "session_closed"),
+        );
       }),
     );
 

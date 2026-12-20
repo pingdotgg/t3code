@@ -46,28 +46,16 @@ interface TranscriptEntry {
 
 const MAX_TRANSCRIPT_ENTRIES = 24;
 
-interface AcquiredMicrophone {
-  readonly primaryTrack: VoiceLiveMediaTrack;
-  readonly stopAll: () => void;
-}
-
-async function acquireMicrophone(): Promise<AcquiredMicrophone | null> {
+async function acquireMicrophone(): Promise<VoiceLiveMediaTrack | null> {
   if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
     return null;
   }
   const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-  const tracks = stream.getTracks();
-  const primary = stream.getAudioTracks()[0] as unknown as VoiceLiveMediaTrack | undefined;
-  if (primary === undefined) {
-    for (const track of tracks) track.stop();
-    return null;
+  const primary = stream.getAudioTracks()[0];
+  for (const track of stream.getTracks()) {
+    if (track !== primary) track.stop();
   }
-  return {
-    primaryTrack: primary,
-    stopAll: () => {
-      for (const track of tracks) track.stop();
-    },
-  };
+  return primary ?? null;
 }
 
 function attachRemoteTrack(audio: HTMLAudioElement | null, track: VoiceLiveMediaTrack) {
@@ -91,6 +79,10 @@ function VoiceLiveEventBridge({
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- forwards streamed server bridge events to the imperative WebRTC frontend instance
   useEffect(() => {
+    if (AsyncResult.isFailure(result)) {
+      void frontend.close("subscription_failed");
+      return;
+    }
     if (!AsyncResult.isSuccess(result)) return;
     if (result.value === lastEventRef.current) return;
     lastEventRef.current = result.value;
@@ -121,6 +113,7 @@ export function VoiceLiveOverlay({
       : null;
   return (
     <VoiceLiveOverlayGate
+      key={environmentId}
       environmentId={environmentId}
       activeProjectId={activeProjectId}
       hidden={hidden}
@@ -174,22 +167,16 @@ function VoiceLiveOverlayPanel({
     readonly frontend: VoiceLiveFrontend;
   } | null>(null);
 
-  const frontendRef = useRef<VoiceLiveFrontend | null>(null);
-  const stopMicRef = useRef<(() => void) | null>(null);
+  const callRef = useRef<{ frontend?: VoiceLiveFrontend } | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const entrySeqRef = useRef(0);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases the live WebRTC peer connection and microphone tracks on unmount
   useEffect(() => {
     return () => {
-      const active = frontendRef.current;
-      frontendRef.current = null;
-      const stopMic = stopMicRef.current;
-      stopMicRef.current = null;
-      if (active !== null) {
-        void active.close("unmounted");
-      }
-      stopMic?.();
+      const active = callRef.current;
+      callRef.current = null;
+      void active?.frontend?.close("unmounted");
     };
   }, []);
 
@@ -212,10 +199,10 @@ function VoiceLiveOverlayPanel({
       case "state":
         setState(event.state);
         if (event.state === "closed" || event.state === "idle") {
+          callRef.current = null;
           setActiveTool(null);
           setActiveSession(null);
-          stopMicRef.current?.();
-          stopMicRef.current = null;
+          setSnapshot(null);
         }
         break;
       case "transcript":
@@ -245,20 +232,27 @@ function VoiceLiveOverlayPanel({
   };
 
   const startCall = async () => {
-    if (frontendRef.current !== null && (state === "connecting" || state === "live")) return;
+    if (callRef.current !== null) return;
+    const call: { frontend?: VoiceLiveFrontend } = {};
+    callRef.current = call;
     setExpanded(true);
     setErrorMessage(null);
+    setEntries([]);
     setState("connecting");
 
     const mic = await acquireMicrophone().catch(() => null);
+    if (callRef.current !== call) {
+      mic?.stop();
+      return;
+    }
     if (mic === null) {
+      callRef.current = null;
       setState("error");
       setErrorMessage(
         gt`Microphone access was denied. Allow microphone permission to start voice.`,
       );
       return;
     }
-    stopMicRef.current = mic.stopAll;
 
     const transport: VoiceLiveBridgeTransport = {
       startSession: async (input) => {
@@ -291,44 +285,42 @@ function VoiceLiveOverlayPanel({
     const frontend = createGptLiveFrontend({
       transport,
       createPeerConnection: defaultPeerConnectionFactory,
-      audioTrack: mic.primaryTrack,
+      audioTrack: mic,
     });
     frontend.setMuted(muted);
-    frontend.onEvent(handleFrontendEvent);
-    frontendRef.current = frontend;
+    call.frontend = frontend;
+    frontend.onEvent((event) => {
+      if (callRef.current === call) handleFrontendEvent(event);
+    });
 
     const started = await frontend.start({ activeProjectId }).catch((error: unknown) => {
-      if (frontendRef.current !== frontend) return null;
+      if (callRef.current !== call) return null;
       const message = error instanceof Error ? error.message : gt`Couldn’t start voice session.`;
       setErrorMessage(message);
       setState("error");
-      frontendRef.current = null;
-      stopMicRef.current?.();
-      stopMicRef.current = null;
+      callRef.current = null;
+      setSnapshot(null);
       return null;
     });
-    if (started === null) return;
+    if (started === null || callRef.current !== call) return;
     setSnapshot(started.snapshot);
     setActiveSession({ sessionId: started.sessionId, frontend });
   };
 
-  const endCall = async () => {
-    const active = frontendRef.current;
-    frontendRef.current = null;
+  const endCall = () => {
+    const active = callRef.current;
+    callRef.current = null;
+    setActiveTool(null);
     setActiveSession(null);
-    if (active !== null) {
-      await active.close("user_ended");
-    } else {
-      setState("idle");
-    }
-    stopMicRef.current?.();
-    stopMicRef.current = null;
+    setSnapshot(null);
+    setState("idle");
+    void active?.frontend?.close("user_ended");
   };
 
   const toggleMute = () => {
     const next = !muted;
     setMuted(next);
-    frontendRef.current?.setMuted(next);
+    callRef.current?.frontend?.setMuted(next);
   };
 
   const isLive = state === "live";
@@ -478,12 +470,7 @@ function VoiceLiveOverlayPanel({
                     {muted ? <MicOffIcon className="size-3.5" /> : <MicIcon className="size-3.5" />}
                     {muted ? gt`Unmute` : gt`Mute`}
                   </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="destructive"
-                    onClick={() => void endCall()}
-                  >
+                  <Button type="button" size="sm" variant="destructive" onClick={endCall}>
                     <PhoneOffIcon className="size-3.5" />
                     <T>End</T>
                   </Button>
