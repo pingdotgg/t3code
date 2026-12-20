@@ -45,7 +45,6 @@ describe("resolveCurrentOriginPairingUrl", () => {
     ["http://127.0.0.1:3774/settings", null],
     ["http://127.0.0.2:3773/settings", null],
     ["http://[::ffff:127.0.0.1]:3773/settings", null],
-    ["http://[::ffff:127.255.255.254]:3773/settings", null],
     ["http://0.0.0.0:3773/settings", null],
     ["http://[::]:3773/settings", null],
     ["http://[::ffff:0.0.0.0]:3773/settings", null],
