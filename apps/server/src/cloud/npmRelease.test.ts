@@ -90,10 +90,17 @@ it.effect.each([
 
 it.effect("treats a registry 404 as unpublished without trying another registry", () =>
   Effect.gen(function* () {
-    const service = yield* makeService(() =>
-      Effect.succeed(output('{"error":{"code":"E404"}}', 1)),
-    );
+    let calls = 0;
+    const service = yield* makeService(() => {
+      calls += 1;
+      return Effect.succeed(output('{"error":{"code":"E404"}}', 1));
+    });
     expect(yield* service.get({ spec: version })).toBeNull();
+    expect(yield* service.get({ spec: version })).toBeNull();
+    expect(calls).toBe(1);
+    yield* TestClock.adjust("1 minute");
+    expect(yield* service.get({ spec: version })).toBeNull();
+    expect(calls).toBe(2);
   }),
 );
 
@@ -149,6 +156,44 @@ it.effect("falls back to public npm only when npm is not installed", () =>
       "https://registry.npmjs.org/t3/9.9.9",
       "https://registry.npmjs.org/t3/latest",
     ]);
+  }),
+);
+
+it.effect("does not cache transient npm lookup failures", () =>
+  Effect.gen(function* () {
+    let calls = 0;
+    const service = yield* makeService(() => {
+      calls += 1;
+      return calls === 1
+        ? Effect.succeed({ ...output(""), timedOut: true })
+        : Effect.succeed(output(JSON.stringify(version)));
+    });
+    const first = yield* service.get({ spec: "latest" }).pipe(Effect.result);
+    expect(Result.isFailure(first)).toBe(true);
+    expect(yield* service.get({ spec: "latest" })).toEqual({ version });
+    expect(calls).toBe(2);
+  }),
+);
+
+it.effect("does not cache transient public registry lookup failures", () =>
+  Effect.gen(function* () {
+    let calls = 0;
+    const service = yield* makeService(
+      () => Effect.die("npm is not installed"),
+      HttpClient.make((request) => {
+        calls += 1;
+        const response =
+          calls === 1
+            ? new Response("", { status: 503 })
+            : new Response(JSON.stringify({ version }));
+        return Effect.succeed(HttpClientResponse.fromWeb(request, response));
+      }),
+      false,
+    );
+    const first = yield* service.get({ spec: "latest" }).pipe(Effect.result);
+    expect(Result.isFailure(first)).toBe(true);
+    expect(yield* service.get({ spec: "latest" })).toEqual({ version });
+    expect(calls).toBe(2);
   }),
 );
 
