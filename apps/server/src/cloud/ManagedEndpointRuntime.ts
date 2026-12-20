@@ -429,7 +429,7 @@ export const make = Effect.gen(function* () {
       ) {
         return;
       }
-      const registered = yield* Deferred.isDone(connector.registered);
+      let registered = yield* Deferred.isDone(connector.registered);
       if (!registered && (yield* Ref.get(connector.superseded)) !== null) {
         const handled = yield* reconcileSemaphore.withPermits(1)(
           Effect.gen(function* () {
@@ -473,6 +473,7 @@ export const make = Effect.gen(function* () {
         if (handled) {
           return;
         }
+        registered = yield* Deferred.isDone(connector.registered);
       }
       if (connector.automaticHttp2 && !registered) {
         yield* rollBackHttp2("exited before registering");
