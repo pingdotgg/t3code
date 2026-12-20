@@ -991,8 +991,11 @@ describe("synced settings local override planning", () => {
         settingsSyncLocalOverrides: { threadGroupsEnabled: false },
       });
     expect(plan([a]).serverWrites).toHaveLength(1);
-    await write([a], plan, persist, vi.fn());
+    const outcome = await write([a], plan, persist, vi.fn());
     expect(persist).not.toHaveBeenCalled();
+    expect(outcome.failedEnvironments.map(({ environmentId }) => environmentId)).toEqual([
+      a.environmentId,
+    ]);
   });
 
   it("leaves effective cleanup rules alone on a pinned host during a bulk edit", () => {

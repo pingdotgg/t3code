@@ -1615,6 +1615,13 @@ export const ServerSettings = Schema.Struct({
   syncSettingsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** Replicated LWW map of fleet defaults and per-host overrides; omitted when empty. */
   syncedSettings: SettingsSyncEntries.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
+  /** Host-only provenance for equal legacy seeds and deferred model selections. */
+  settingsSyncLocal: Schema.Struct({
+    legacyKeys: Schema.Array(Schema.String).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+    deferredModels: Schema.Record(Schema.String, Schema.NullOr(ModelSelection)).pipe(
+      Schema.withDecodingDefault(Effect.succeed({})),
+    ),
+  }).pipe(Schema.withDecodingDefault(Effect.succeed({ legacyKeys: [], deferredModels: {} }))),
   /** Settings waiting on model availability or a managed lock. */
   deferredSyncedKeys: Schema.Array(Schema.String).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),

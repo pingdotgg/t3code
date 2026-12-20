@@ -8,6 +8,7 @@ import { getMessages, msg } from "gt-react";
 export interface UsagePriceTarget {
   readonly environmentId: EnvironmentId;
   readonly label: string;
+  readonly pinned?: ReadonlyArray<"usagePriceOverrides" | "usageModelAliases">;
   readonly prices: Readonly<Record<string, UsageModelPriceOverride>> | null;
   readonly aliases: Readonly<Record<string, string>> | null;
   readonly unavailable: string | null;
@@ -43,6 +44,9 @@ export async function writeUsagePrices(input: {
       const aliases = changes.flatMap((change) =>
         "alias" in change ? [[change.model, change.alias] as const] : [],
       );
+      const local = target.pinned?.filter((key) =>
+        key === "usagePriceOverrides" ? prices.length : aliases.length,
+      );
       if (target.unavailable !== null) {
         result = { status: "failed", error: target.unavailable };
       } else if (aliases.length > 0 && target.aliases === null) {
@@ -56,6 +60,13 @@ export async function writeUsagePrices(input: {
                   environmentId: target.environmentId,
                   input: {
                     patch: {
+                      ...(local?.length
+                        ? {
+                            settingsSyncLocalOverrides: Object.fromEntries(
+                              local.map((key) => [key, true]),
+                            ),
+                          }
+                        : {}),
                       ...(prices.length > 0
                         ? { usagePriceOverrides: Object.fromEntries(prices) }
                         : {}),

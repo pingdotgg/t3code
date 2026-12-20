@@ -2630,6 +2630,15 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
           const loaded = yield* service.getSettings;
           assert.equal(loaded.syncedSettings.threadGroupsEnabled?.stamp.ms, 0);
           assert.isFalse(loaded.mcpServers[name]?.enabled);
+          const client = ServerSettingsModule.redactServerSettingsForClient(
+            {
+              ...loaded,
+              settingsSyncLocal: { legacyKeys: ["threadGroupsEnabled"], deferredModels: {} },
+            },
+            { secretReferences: true },
+          );
+          assert.deepEqual(client.settingsSyncLocal, DEFAULT_SERVER_SETTINGS.settingsSyncLocal);
+          assert.deepEqual(client.syncedSettings[key], loaded.syncedSettings[key]);
           assert.equal(yield* fs.readFileString(config.settingsPath), file);
           const saved = yield* service.updateSettings({ defaultAutoPull: true });
           assert.deepEqual(
@@ -2679,7 +2688,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
       ),
     );
 
-    it.effect("rejects a sync merge combined with another operation", () =>
+    const verifyMerge = () =>
       Effect.gen(function* () {
         const service = yield* ServerSettingsModule.ServerSettingsService;
         const mixed = yield* Effect.exit(
@@ -2693,7 +2702,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
           ),
         );
         assert.equal(mutation._tag, "Failure");
-      }).pipe(Effect.provide(layerServerSettings())),
+      });
+    it.effect("rejects a sync merge combined with another operation", () =>
+      verifyMerge().pipe(Effect.provide(layerServerSettings())),
+    );
+    it.effect("rejects mixed operations in the test service", () =>
+      verifyMerge().pipe(Effect.provide(ServerSettingsModule.layerTest())),
     );
 
     it.effect(

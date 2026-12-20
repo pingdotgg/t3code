@@ -88,6 +88,72 @@ describe("settingsSync", () => {
     expect(local.syncedSettings).toEqual({});
   });
 
+  it("keeps an original customization through equal legacy values, restart and a later conflict", () => {
+    const seed = (envId: EnvironmentId, snoozePresets: typeof presetsA) =>
+      reconcileDiskSyncedSettings({
+        settings: { ...enabled, snoozePresets },
+        previousSettings: null,
+        envId,
+        nowMs: 1,
+      }).settings;
+    const first = seed(envA, presetsA);
+    const same = merge(envA, first, seed(envB, presetsA).syncedSettings);
+    expect(getSyncedKeyState(same, envA, "snoozePresets").localOverride).toBe(false);
+    const restart = reconcileDiskSyncedSettings({
+      settings: same,
+      previousSettings: null,
+      envId: envA,
+      nowMs: 2,
+    }).settings;
+    const third = seed(envC, presetsB);
+    const final = merge(envA, restart, third.syncedSettings);
+    expect(final.snoozePresets).toEqual(presetsA);
+    expect(final.syncedSettings.snoozePresets).toEqual(third.syncedSettings.snoozePresets);
+    expect(getSyncedKeyState(final, envA, "snoozePresets").localOverride).toBe(true);
+    const fresh = merge(envA, enabled, seed(envB, presetsA).syncedSettings);
+    expect(merge(envA, fresh, third.syncedSettings).snoozePresets).toEqual(presetsB);
+  });
+
+  it("converges when a restored host reuses its legacy stamp with a different value", () => {
+    const a = { snoozePresets: { value: presetsA, stamp: stamp(0, 0, envA) } };
+    const b = { snoozePresets: { value: presetsB, stamp: stamp(0, 0, envA) } };
+    const winner = mergeSettingsSyncEntries(a, b);
+    expect(sameSettingsSyncEntries(a, b)).toBe(false);
+    expect(mergeSettingsSyncEntries(b, a)).toEqual(winner);
+    for (const current of [a, b]) {
+      const host = merge(envC, enabled, current);
+      expect(merge(envC, host, winner).syncedSettings).toEqual(winner);
+    }
+  });
+
+  it("distinguishes an offline model edit from a still-deferred fallback", () => {
+    const wanted = { instanceId: ProviderInstanceId.make("codex"), model: "remote" };
+    const pending = merge(
+      envA,
+      enabled,
+      { defaultModelSelection: { value: wanted, stamp: stamp(9, 0, envB) } },
+      { isModelAvailable: () => false },
+    );
+    const chosen = { ...wanted, model: "local" };
+    const restart = (settings: ServerSettings) =>
+      reconcileDiskSyncedSettings({ settings, previousSettings: null, envId: envA, nowMs: 12 })
+        .settings;
+    expect(restart(pending).deferredSyncedKeys).toEqual(["defaultModelSelection"]);
+    const changed = restart({ ...pending, defaultModelSelection: chosen });
+    expect(changed.deferredSyncedKeys).toEqual([]);
+    expect(changed.syncedSettings.defaultModelSelection?.value).toEqual(chosen);
+  });
+
+  it("does not publish a paused local edit over a shared preference on rejoin", () => {
+    const synced = edit(envA, enabled, { snoozePresets: presetsA }, 1);
+    const off = edit(envA, synced, { syncSettingsEnabled: false }, 2);
+    const local = edit(envA, off, { snoozePresets: presetsB }, 3);
+    const back = edit(envA, local, { syncSettingsEnabled: true }, 4);
+    expect(back.syncedSettings.snoozePresets).toEqual(synced.syncedSettings.snoozePresets);
+    expect(back.snoozePresets).toEqual(presetsB);
+    expect(getSyncedKeyState(back, envA, "snoozePresets").localOverride).toBe(true);
+  });
+
   it("keeps a cleared legacy pin cleared when another machine joins", () => {
     const seeded = reconcileDiskSyncedSettings({
       settings: { ...enabled, snoozePresets: presetsA },
@@ -148,7 +214,9 @@ describe("settingsSync", () => {
     const local = edit(envA, off, { defaultModelSelection: chosen }, 3);
     const resumed = edit(envA, local, { syncSettingsEnabled: true }, 4);
     expect(resumed.deferredSyncedKeys).toEqual([]);
-    expect(resumed.syncedSettings.defaultModelSelection?.value).toEqual(chosen);
+    expect(resumed.defaultModelSelection).toEqual(chosen);
+    expect(resumed.syncedSettings.defaultModelSelection?.value).toEqual(model);
+    expect(getSyncedKeyState(resumed, envA, "defaultModelSelection").localOverride).toBe(true);
   });
 
   it("keeps the winning remote stamp when policy stops locking a custom local value", () => {
@@ -294,7 +362,7 @@ describe("settingsSync", () => {
 
     const paused = { ...unpinned, syncSettingsEnabled: false, threadGroupsEnabled: true };
     const resumed = edit(envA, paused, { syncSettingsEnabled: true }, 6000);
-    expect(resumed.syncedSettings.threadGroupsEnabled).toEqual({
+    expect(resumed.syncedSettings[hostOverrideEntryKey(envA, "threadGroupsEnabled")]).toEqual({
       value: true,
       stamp: stamp(6000, 0, envA),
     });
@@ -577,6 +645,23 @@ describe("settingsSync", () => {
     expect(boot(deleted).usageLimitSources[id]).toBeUndefined();
     const accepted = edit(envB, edited, { settingsSyncLocalOverrides: { [key]: false } }, 460);
     expect(accepted.usageLimitSources[id]?.url).toBe(source.url);
+    const off = edit(envB, accepted, { syncSettingsEnabled: false }, 461);
+    const changed = edit(
+      envB,
+      off,
+      { usageLimitSources: { [id]: { ...source, label: "Private" } } },
+      462,
+    );
+    const resumed = edit(envB, changed, { syncSettingsEnabled: true }, 463);
+    expect(resumed.syncedSettings[key]).toEqual(accepted.syncedSettings[key]);
+    expect(getSyncedItemState(resumed, envB, "usageLimitSources", id).localOverride).toBe(true);
+    const peerEdit = {
+      [key]: { value: { ...source, label: "Remote" }, stamp: stamp(470, 0, envA) },
+    };
+    expect(merge(envB, resumed, peerEdit).usageLimitSources[id]?.label).toBe("Private");
+    const removedWhileOff = edit(envB, off, { usageLimitSources: { [id]: null } }, 464);
+    const reconnected = edit(envB, removedWhileOff, { syncSettingsEnabled: true }, 465);
+    expect(merge(envB, reconnected, peerEdit).usageLimitSources[id]).toBeUndefined();
     const removed = boot({ ...accepted, usageLimitSources: {} });
     expect(removed.usageLimitSources[id]).toBeUndefined();
     expect(removed.syncedSettings[key]?.cleared).toBe(true);

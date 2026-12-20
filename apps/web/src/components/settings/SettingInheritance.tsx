@@ -197,9 +197,10 @@ export function settingInheritanceLayers(
     )
       ? "environment"
       : keySource;
-  const environmentSet =
-    syncState?.hasFleetValue === true || !Equal.equals(environmentValue, defaultValue);
   const fileBacked = isProjectFileBackedSettingKey(key);
+  const environmentSet =
+    (!fileBacked && syncState?.hasFleetValue === true) ||
+    !Equal.equals(environmentValue, defaultValue);
   const syncedKey = syncState !== undefined && isSyncedServerSettingKey(key);
   const localOverride = syncedKey && syncState.localOverride;
   const unappliedSynced = syncedKey && syncState.unapplied;
