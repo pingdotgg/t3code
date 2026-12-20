@@ -6,7 +6,6 @@ import {
 import { isNetworkPath, workspaceRelativeFilePath } from "@t3tools/shared/path";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as Option from "effect/Option";
 import * as Semaphore from "effect/Semaphore";
 
 import * as GitWorkflowService from "./GitWorkflowService.ts";
@@ -65,6 +64,14 @@ export const assertCheckoutIdle = Effect.fn("sharedCheckoutGuard.assertCheckoutI
   const projectService = yield* ProjectService.ProjectService;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const taskFolders = yield* TaskFolders.TaskFolders;
+  // Archiving does not stop a run, so archived threads can still be working. Fails open.
+  const activeSnapshot = yield* threadManagement
+    .getShellSnapshot({ activityCandidatesOnly: true })
+    .pipe(Effect.orElseSucceed(() => ({ threads: [], archivedThreads: [] })));
+  const activeThreads = [...activeSnapshot.threads, ...activeSnapshot.archivedThreads].filter(
+    (thread) => (thread.activityRunStatus ?? null) !== null,
+  );
+  if (activeThreads.length === 0) return;
   // Touching a network path from Windows signs in to its host, so those stay as written.
   const realPath = (target: string) =>
     isNetworkPath(target)
@@ -72,12 +79,12 @@ export const assertCheckoutIdle = Effect.fn("sharedCheckoutGuard.assertCheckoutI
       : realPathPermits
           .withPermits(1)(fileSystem.realPath(target))
           .pipe(Effect.orElseSucceed(() => target));
+  const realPaths = (targets: ReadonlyArray<string>) =>
+    Effect.forEach(targets, realPath, { concurrency: PROJECT_PROBE_CONCURRENCY });
   // `git checkout` from a subdirectory moves the whole checkout; records may hold either spelling.
   const root = yield* gitWorkflow.repositoryRoot(cwd).pipe(Effect.orElseSucceed(() => null));
-  const realCwd = yield* realPath(cwd);
-  const rootPaths =
-    root === null ? [] : [...new Set([root, root === cwd ? realCwd : yield* realPath(root)])];
-  const checkoutPaths = [...new Set([cwd, realCwd, ...rootPaths])];
+  const rootPaths = root === null ? [] : [...new Set([root, yield* realPath(root)])];
+  const checkoutPaths = [...new Set([cwd, yield* realPath(cwd), ...rootPaths])];
   // A thread in a task folder records its project folder, which sits beside or above each checkout.
   const taskProjectPaths = yield* Effect.forEach(
     checkoutPaths,
@@ -89,112 +96,68 @@ export const assertCheckoutIdle = Effect.fn("sharedCheckoutGuard.assertCheckoutI
     { concurrency: "unbounded" },
   );
   const uniqueTaskProjectPaths = [...new Set(taskProjectPaths.flat())];
-  const resolvedTaskProjectPaths = yield* Effect.forEach(uniqueTaskProjectPaths, realPath, {
-    concurrency: PROJECT_PROBE_CONCURRENCY,
-  });
   const threadPaths = [
-    ...new Set([...checkoutPaths, ...uniqueTaskProjectPaths, ...resolvedTaskProjectPaths]),
+    ...new Set([
+      ...checkoutPaths,
+      ...uniqueTaskProjectPaths,
+      ...(yield* realPaths(uniqueTaskProjectPaths)),
+    ]),
   ];
   const matchesCheckout = (folderPath: string) =>
     checkoutPaths.some((checkoutPath) => samePath(folderPath, checkoutPath));
   const matchesRoot = (folderPath: string) =>
     rootPaths.some((rootPath) => samePath(folderPath, rootPath));
-  // Find active local projects first so idle projects on slow volumes are never probed on disk.
-  const activeSnapshot = yield* threadManagement
-    .getShellSnapshot({ activityCandidatesOnly: true })
-    .pipe(Effect.option);
-  const activeLocalProjectIds = Option.isSome(activeSnapshot)
-    ? new Set(
-        [...activeSnapshot.value.threads, ...activeSnapshot.value.archivedThreads]
-          .filter(
-            (thread) => thread.worktreePath === null && (thread.activityRunStatus ?? null) !== null,
-          )
-          .map((thread) => thread.projectId),
-      )
-    : null;
+  const isInsideRoot = (folderPath: string) =>
+    rootPaths.some((rootPath) => isStrictlyInside(folderPath, rootPath));
+  // Only projects with a running local thread can make the checkout busy, so idle projects on
+  // slow volumes are never probed on disk.
+  const activeLocalProjectIds = new Set(
+    activeThreads
+      .filter((thread) => thread.worktreePath === null)
+      .map(({ projectId }) => projectId),
+  );
   const candidateProjects =
-    activeLocalProjectIds !== null && activeLocalProjectIds.size === 0
+    activeLocalProjectIds.size === 0
       ? []
       : (yield* projectService.snapshot.pipe(
           Effect.map((snapshot) => snapshot.projects),
           Effect.orElseSucceed(() => []),
-        )).filter(
-          (project) => activeLocalProjectIds === null || activeLocalProjectIds.has(project.id),
-        );
-  const resolveAliases = activeLocalProjectIds !== null;
+        )).filter((project) => activeLocalProjectIds.has(project.id));
   const matchedProjectIds = yield* Effect.forEach(
     candidateProjects,
     // Untraced: runs once per candidate project inside assertCheckoutIdle's span.
     Effect.fnUntraced(function* ({ id, workspaceRoot, trackedFolders = [] }) {
       const paths = [workspaceRoot, ...trackedFolders.map(({ path }) => path)];
       if (paths.some(matchesCheckout)) return [id];
-      const resolvedPaths = resolveAliases
-        ? yield* Effect.forEach(paths, realPath, { concurrency: PROJECT_PROBE_CONCURRENCY })
-        : paths;
-      if (resolveAliases && resolvedPaths.some(matchesCheckout)) return [id];
+      const resolvedPaths = yield* realPaths(paths);
+      if (resolvedPaths.some(matchesCheckout)) return [id];
       if (root === null) return [];
-      const resolvedWorkspaceRoot = resolvedPaths[0] ?? workspaceRoot;
-      if (
-        rootPaths.some(
-          (rootPath) =>
-            isStrictlyInside(rootPath, workspaceRoot) ||
-            (resolveAliases && isStrictlyInside(rootPath, resolvedWorkspaceRoot)),
-        )
-      ) {
+      const workspaceRoots = [workspaceRoot, resolvedPaths[0] ?? workspaceRoot];
+      if (rootPaths.some((rootPath) => workspaceRoots.some((w) => isStrictlyInside(rootPath, w)))) {
         // Snapshot trackedFolders sync asynchronously; check disk for freshly cloned child repos.
-        const liveFolders = yield* projectFolders({ workspaceRoot, trackedFolders });
-        if (liveFolders.some(({ path }) => matchesCheckout(path))) return [id];
-        if (resolveAliases) {
-          const resolvedLiveFolders = yield* Effect.forEach(
-            liveFolders,
-            ({ path }) => realPath(path),
-            { concurrency: PROJECT_PROBE_CONCURRENCY },
-          );
-          if (resolvedLiveFolders.some(matchesCheckout)) return [id];
-        }
+        const liveFolders = (yield* projectFolders({ workspaceRoot, trackedFolders })).map(
+          ({ path }) => path,
+        );
+        if (liveFolders.some(matchesCheckout)) return [id];
+        if ((yield* realPaths(liveFolders)).some(matchesCheckout)) return [id];
       }
       // A project folder inside the checkout shares it unless it is its own nested repository.
       for (const folderPath of new Set(resolvedPaths)) {
-        if (!rootPaths.some((rootPath) => isStrictlyInside(folderPath, rootPath))) continue;
+        if (!isInsideRoot(folderPath)) continue;
         const projectRoot = yield* gitWorkflow
           .repositoryRoot(folderPath)
           .pipe(Effect.orElseSucceed(() => null));
-        if (
-          projectRoot !== null &&
-          (matchesRoot(projectRoot) ||
-            (resolveAliases && matchesRoot(yield* realPath(projectRoot))))
-        ) {
-          return [id];
-        }
+        if (projectRoot === null) continue;
+        if (matchesRoot(projectRoot) || matchesRoot(yield* realPath(projectRoot))) return [id];
       }
       return [];
     }),
     { concurrency: PROJECT_PROBE_CONCURRENCY },
   );
-  const projectIds = new Set(matchedProjectIds.flat());
-  // Archiving does not stop a run, so archived threads can still be working. Each lookup fails
-  // open on its own, so one failure keeps what the others found.
-  const snapshots = yield* Effect.forEach(
-    [
-      ...threadPaths.map((worktreePath) =>
-        threadManagement.getShellSnapshot({ worktreePath, activityCandidatesOnly: true }),
-      ),
-      ...(Option.isSome(activeSnapshot)
-        ? []
-        : [...projectIds].map((projectId) =>
-            threadManagement.getShellSnapshot({ projectId, activityCandidatesOnly: true }),
-          )),
-    ],
-    (snapshot) => snapshot.pipe(Effect.orElseSucceed(() => ({ threads: [], archivedThreads: [] }))),
-    { concurrency: "unbounded" },
-  );
-  const allSnapshots = Option.isSome(activeSnapshot)
-    ? [activeSnapshot.value, ...snapshots]
-    : snapshots;
   const busy = busyThreadsInCheckout({
     checkoutPaths: threadPaths,
-    projectIds,
-    threads: allSnapshots.flatMap((snapshot) => [...snapshot.threads, ...snapshot.archivedThreads]),
+    projectIds: new Set(matchedProjectIds.flat()),
+    threads: activeThreads,
   });
   const titles = [...new Map(busy.map((thread) => [thread.id, thread.title])).values()];
   if (titles.length === 0) return;
