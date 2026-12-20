@@ -99,6 +99,7 @@ const IMAGE_FILE = /^\S+\.(?:png|jpe?g|gif|bmp|svg|webp|tiff?|emf|wmf)$/iu;
 // Words before the first separator read as prose, as in "See diagrams/flow.png".
 const IMAGE_PATH =
   /^(?:file:|[a-z]:[\\/]|[\\/]|\.{1,2}[\\/])|^[^\s\\/]+(?:[\\/].*)?\.(?:png|jpe?g|gif|bmp|svg|webp|tiff?|emf|wmf)$/iu;
+const IMAGE_FILE_NAME = /[^\\/]+\.(?:png|jpe?g|gif|bmp|svg|webp|tiff?|emf|wmf)$/iu;
 const INLINE_HIDDEN_STYLE =
   /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*(?:hidden|collapse))\s*(?:!important\s*)?(?:;|$)/i;
 const DRAWING_PICTURE_NAMESPACES = new Set([
@@ -366,6 +367,15 @@ function namespaceOf(tagName: string, scope: readonly XmlNode[]) {
   const colon = tagName.lastIndexOf(":");
   const binding = colon === -1 ? "xmlns" : `xmlns:${tagName.slice(0, colon)}`;
   return scope.findLast((node) => Object.hasOwn(node.attrs, binding))?.attrs[binding];
+}
+
+// "My Pictures/photo.jpg" reads like prose such as "Figure 3 overview/flow.png". It is the source
+// path when the picture is also named after that file, as Office names an inserted picture.
+function isPictureSource(description: string, ...names: ReadonlyArray<string | undefined>) {
+  if (IMAGE_PATH.test(description)) return true;
+  const file = description.match(IMAGE_FILE_NAME)?.[0];
+  if (!file || file === description) return false;
+  return names.some((name) => name?.trim() === file || name?.trim() === description);
 }
 
 function isDecorativePicture(node: XmlNode) {
@@ -1706,7 +1716,7 @@ function xml(
           drawing.name === "pic" &&
           !drawing.pptxHidden &&
           description &&
-          !IMAGE_PATH.test(description) &&
+          !isPictureSource(description, tag.attributes.name) &&
           !isDecorativePicture(node) &&
           PRESENTATIONML_NAMESPACES.has(namespaceOf(openTags.at(-1)!.name, stack) ?? "") &&
           PRESENTATIONML_NAMESPACES.has(
@@ -1731,7 +1741,7 @@ function xml(
         parent.name === "inline" &&
         stack.at(-2)?.name === "drawing" &&
         description &&
-        !IMAGE_PATH.test(description) &&
+        !isPictureSource(description, tag.attributes.name) &&
         WORD_DRAWING_NAMESPACES.has(namespaceOf(openTags.at(-1)!.name, stack) ?? "") &&
         !isDecorativePicture(node)
       ) {
@@ -1746,6 +1756,11 @@ function xml(
         DRAWING_PICTURE_NAMESPACES.has(namespaceOf(tag.name, [...stack, node]) ?? "") &&
         !XML_SCHEMA_TRUE.test(
           childNamed(childNamed(node, "nvPicPr"), "cNvPr")?.attrs.hidden ?? "",
+        ) &&
+        !isPictureSource(
+          drawing.wordPictureDescription,
+          childNamed(childNamed(node, "nvPicPr"), "cNvPr")?.attrs.name,
+          childNamed(childNamed(node, "nvPicPr"), "cNvPr")?.attrs.descr,
         ) &&
         !isDecorativePicture(node)
       ) {

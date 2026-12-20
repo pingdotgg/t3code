@@ -1680,7 +1680,9 @@ describe("DocumentText", () => {
         "./My Pictures/photo 1.png",
         "C:\\Users\\Ada\\My Pictures\\Picture 1.jpg",
       ];
-      const descriptions = [...kept, ...omitted];
+      // A spaced first folder reads like prose unless the picture is named after the same file.
+      const named = "My Pictures/photo.jpg";
+      const descriptions = [...kept, named, ...omitted];
       const word = buildZip({
         "word/document.xml":
           '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><w:body>' +
@@ -1691,6 +1693,7 @@ describe("DocumentText", () => {
                 `<w:p><w:r><w:drawing><wp:inline><wp:docPr descr="${description}"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic/></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`,
             )
             .join("") +
+          `<w:p><w:r><w:drawing><wp:inline><wp:docPr name="Picture 9" descr="${named}"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr name="photo.jpg"/></pic:nvPicPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>` +
           "</w:body></w:document>",
       });
       const slides = buildZip({
@@ -1707,6 +1710,7 @@ describe("DocumentText", () => {
                 `<p:pic><p:nvPicPr><p:cNvPr id="${index + 2}" name="Picture" descr="${description}"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr></p:pic>`,
             )
             .join("") +
+          `<p:pic><p:nvPicPr><p:cNvPr id="90" name="photo.jpg" descr="${named}"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr></p:pic>` +
           "</p:spTree></p:cSld></p:sld>",
       });
       for (const [extension, zip] of [
@@ -1719,6 +1723,7 @@ describe("DocumentText", () => {
         expect(extracted.split("\n").filter((line) => line && !line.startsWith("## "))).toEqual([
           "Installation",
           ...kept,
+          named,
         ]);
       }
     }).pipe(Effect.provide(layer)),
