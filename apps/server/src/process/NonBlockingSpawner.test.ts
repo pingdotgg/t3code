@@ -1,7 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off - the spawner's checks are node:fs/promises calls, which the test spies on.
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import { vi } from "vite-plus/test";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -11,8 +9,6 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as NonBlockingSpawner from "./NonBlockingSpawner.ts";
-
-vi.mock("node:fs/promises", { spy: true });
 
 const hostPath = process.env.PATH;
 
@@ -51,6 +47,8 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("NonBlockingSpa
         yield* fileSystem.writeFileString(`${root}/${file}`, `#!/bin/sh\necho ${file} "$@"\n`);
         yield* fileSystem.chmod(`${root}/${file}`, mode);
       }
+      yield* fileSystem.writeFileString(`${root}/orphan`, `#!${root}/missing-interpreter\n`);
+      yield* fileSystem.chmod(`${root}/orphan`, 0o755);
       yield* fileSystem.makeDirectory(`${root}/target/subdir`);
       yield* fileSystem.makeDirectory(`${root}/dironly/tool`, { recursive: true });
       yield* fileSystem.makeDirectory(`${root}/no-exec`);
@@ -121,6 +119,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("NonBlockingSpa
         "a non-executable command": ChildProcess.make("tool", [], {
           env: { PATH: `${root}/stale` },
         }),
+        "a script whose interpreter is missing": ChildProcess.make(`${root}/orphan`, []),
         "a missing explicit path": ChildProcess.make("./missing", [], { cwd: root }),
         "a non-executable explicit path": ChildProcess.make(`${root}/stale/tool`, []),
         "a missing cwd": ChildProcess.make("true", [], { cwd: `${root}/missing` }),

@@ -10,6 +10,7 @@ import {
   TERMINAL_PALETTES,
   terminalOutputCollapseRedraws,
   terminalOutputPlainText,
+  terminalOutputReplayLineEdits,
   terminalOutputResumeText,
   terminalOutputSpans,
   type TerminalOutputState,
@@ -23,18 +24,33 @@ function feed(chunks: ReadonlyArray<string>, maxChars?: number): TerminalOutputS
 }
 
 describe("terminalOutputCollapseRedraws", () => {
-  it.each([["12345\r进度", "进度5"]])(
-    "uses terminal columns for a saved redraw: %j",
-    (input, expected) => {
-      expect(terminalOutputCollapseRedraws(input)).toBe(expected);
-      expect(terminalOutputPlainText(feed([input]).text)).toBe(expected);
-    },
-  );
+  it.each([
+    ["12345\r进度", "进度5"],
+    ["a\r\nxy\rz\rw\nkeep\nb\rc\r", "a\nwy\nkeep\nc"],
+    ["lint:   FAIL\r\tPASS", "lint:   PASS"],
+    // Fields of one redraw cut wide glyphs: a cut glyph's cells turn blank and its mark goes.
+    ["0123456进\u0301 9abcde进\u0301x\r01234567\tZ", "01234567  9abcdeZ x"],
+  ])("uses terminal columns for a saved redraw: %j", (input, expected) => {
+    expect(terminalOutputCollapseRedraws(input)).toBe(expected);
+    expect(terminalOutputPlainText(feed([input]).text)).toBe(expected);
+  });
 });
 
 describe("appendTerminalOutput", () => {
+  it("applies C1 next line to live and resumed output", () => {
+    const first = feed(["web: FAIL\u0085"]);
+    const expected = "web: FAIL\napi: PASS";
+    expect(appendTerminalOutput(first, "api: PASS").text).toBe(expected);
+    expect(feed([terminalOutputResumeText(first), "api: PASS"]).text).toBe(expected);
+  });
+
   it("keeps only the latest frame of a carriage-return progress bar", () => {
     expect(feed(["[1/3]", "\r[2/3]", "\r[3/3] done\nnext"]).text).toBe("[3/3] done\nnext");
+  });
+
+  it("deletes lines at the cursor row and moves the rest up", () => {
+    expect(feed(["a\nb\nc\u001b[A\u001b[M\n"]).text).toBe("a\nc\n");
+    expect(feed(["a\nb\nc\u001b[A\u001b[M\u001b[BZ"]).text).toBe("a\nc\nZ");
   });
 
   it("redraws several lines in place when the cursor moves up", () => {
@@ -46,10 +62,101 @@ describe("appendTerminalOutput", () => {
     expect(feed(frames).text).toBe("layer a: done\nlayer b: done\n");
   });
 
+  it("inserts blank lines at the cursor row and moves the rest down", () => {
+    expect(feed(["a\nb\u001b[A\r\u001b[Lx\n"]).text).toBe("x\na\nb");
+  });
+
+  it("inserts cells without overwriting the rest of command output", () => {
+    expect(feed(["task: ready\r\u001b[6C\u001b[2@✓ "]).text).toBe("task: ✓ ready");
+    expect(feed(["abcd\r\u001b[2C\u001b[@X"]).text).toBe("abXcd");
+  });
+
+  it("repeats the previous character a bounded number of times", () => {
+    expect(feed(["=\u001b[9b|进\u001b[2b"]).text).toBe("==========|进进进");
+    expect(feed(["e\u0301\u001b[2b|ab\u001b[C\u001b[2b"]).text).toBe("e\u0301e\u0301e\u0301|ab");
+    expect(feed(["a\u001b[999999999b"], 8).text).toBe("aaaaaaaa");
+    const marks = feed([`a${"\u0301".repeat(8_200)}\u001b[999999999b`]).text;
+    expect(marks.length).toBeLessThanOrEqual(65_536);
+  });
+
+  it("erases only the requested columns without moving the cursor", () => {
+    expect(feed(["22 errors | done\rOK\u001b[7", "X!"]).text).toBe("OK!       | done");
+  });
+
+  it("moves to an absolute row without changing the column", () => {
+    expect(feed(["first\nabcd\nXY\u001b[2d!"]).text).toBe("first\nab!d\nXY");
+  });
+
+  it("starts over on a terminal reset", () => {
+    expect(feed(["old output\nmore\u001b[31m\u001bcfresh\n"]).text).toBe("fresh\n");
+  });
+
+  it("keeps earlier output when cursor positioning reaches a blank row", () => {
+    const source = feed(["web: FAIL\u001b[2;1H"]);
+    const resumed = feed([terminalOutputResumeText(source), "api: PASS"]);
+    expect(appendTerminalOutput(source, "api: PASS").text).toBe("web: FAIL\napi: PASS");
+    expect(resumed.text).toBe("web: FAIL\napi: PASS");
+  });
+
+  it("bounds cursor positioning while keeping earlier rows", () => {
+    const source = feed(["first\u001b[999999;1H"]);
+    expect(source.screen.lines).toHaveLength(64);
+    expect(appendTerminalOutput(source, "last").text).toBe("first" + "\n".repeat(63) + "last");
+  });
+
   it("treats CRLF as one newline even when the pair is split across chunks", () => {
     const state = feed(["one\r", "\ntwo\r\n"]);
     expect(state.text).toBe("one\ntwo\n");
     expect(state.pending).toBe("");
+  });
+
+  it("places the cursor by display width after Unicode and CRLF output", () => {
+    const state = feed(["进度\r\n完成", "\u001b[2Dx"]);
+    expect(state.text).toBe("进度\n完x ");
+    expect(state.text).toBe(feed([..."进度\r\n完成", "\u001b[2Dx"]).text);
+  });
+
+  it("moves the cursor for the ECMA-48 aliases of CHA, CUF and CUD", () => {
+    expect(feed(["abcdef\r\u001b[4`X"]).text).toBe("abcXef");
+    expect(feed(["abcdef\r\u001b[2aX"]).text).toBe("abXdef");
+    expect(feed(["a\nb\nc\u001b[2A\u001b[1eX"]).text).toBe("a\nbX\nc");
+  });
+
+  it("moves to the next line on vertical tab and form feed, also inside a CSI", () => {
+    expect(feed(["one\u000btwo\u000cthree"]).text).toBe("one\ntwo\nthree");
+    expect(feed(["a\u001b[3\u000c1mb"]).text).toBe("a\n\u001b[0;31mb\u001b[0m");
+  });
+
+  it("scrolls command output without moving the cursor on a redraw", () => {
+    const rows = "compile: FAIL\nunit: PASS\nlint: PASS\u001b[2;1H";
+    const down = feed([rows, "\u001b[", "T"]);
+    expect(feed([rows, "\u001b[0S"]).text).toBe("unit: PASS\nlint: PASS");
+    expect(feed([terminalOutputResumeText(down), "all: PASS\u001b[K"]).text).toBe(
+      "\nall: PASS\nunit: PASS\nlint: PASS",
+    );
+  });
+
+  it("reverse-index at the top scrolls output down without moving the cursor column", () => {
+    const lines = "first line\r\nsecond line";
+    const start = `${lines}\u001b[1;3H`;
+    expect(feed([start + "\u001bMX"]).text).toBe("  X\nfirst line\nsecond line");
+
+    const scrolled = feed([start + "\u001bM"]);
+    const resumed = feed([terminalOutputResumeText(scrolled), "X"]);
+    expect(resumed.text).toBe("  X\nfirst line\nsecond line");
+    expect(feed([lines + "\u001b[2;3H\u001bMX"]).text).toBe("fiXst line\nsecond line");
+  });
+
+  it("keeps reverse-index bounded to the live window and leaves a blank screen blank", () => {
+    const rows = Array.from({ length: 64 }, (_, index) => `row ${index}`);
+    const scrolled = feed([rows.join("\n"), "\u001b[H\u001bMX"]);
+    expect(scrolled.screen.lines).toHaveLength(64);
+    expect(scrolled.text).toBe(["X", ...rows.slice(0, -1)].join("\n"));
+    expect(feed(["\u001bM"]).text).toBe("");
+  });
+
+  it("moves to the next line on ESC E, keeping the column on ESC D", () => {
+    expect(feed(["one\u001bEtwo\u001bDthree"]).text).toBe("one\ntwo\n   three");
   });
 
   it("holds an escape sequence split across chunks until it finishes", () => {
@@ -137,14 +244,54 @@ describe("appendTerminalOutput under adversarial output", () => {
       "abcdef\rX\u001b[31mred\u001b[0m\nnext line\r\u001b[2Kdone\n" +
       "\u001b[1;31mbold red\u001b[mplain\u001b[38:2::12:34:56mrgb\u001b[0m\n" +
       "\u001b[1;31mbold red again\u001b[mplain again\u001b[38:2::12:34:56mrgb again\u001b[0m";
-    for (const maxChars of [3, 1_024]) {
-      const whole = feed([input], maxChars).text;
-      for (let cut = 1; cut < input.length; cut += 1) {
-        expect(feed([input.slice(0, cut), input.slice(cut)], maxChars).text).toBe(whole);
+    // Plain lines with tabs take the fast path whole and the parser when a cut lands inside them.
+    const tabbed = "name\tsize\t\n\tindented 进\tx\nlint:   FAIL\r\tPASS\ttail\t";
+    expect(feed([tabbed]).text).toBe(
+      "name    size\n        indented 进     x\nlint:   PASS    tail",
+    );
+    // Each field of this redraw takes the row past a budget of 17, so each one trims its start.
+    const trimmed = "0123456进\u0301 9abcdef\rA\u0301\tB\u0301\tC\u0301\tD";
+    for (const text of [input, tabbed, trimmed]) {
+      for (const maxChars of [3, 17, 1_024]) {
+        const whole = feed([text, "|"], maxChars).text;
+        for (let cut = 1; cut < text.length; cut += 1) {
+          expect(feed([text.slice(0, cut), text.slice(cut), "|"], maxChars).text).toBe(whole);
+        }
       }
     }
     expect(feed(["abcdef", "\rX"], 3).text).toBe(feed(["abcdef\rX"], 3).text);
     expect(feed(["a\r\u0301", "a"]).text).toBe("\u0301a");
+  });
+
+  it("keeps a combining mark that ends exactly where an overwrite starts", () => {
+    expect(feed(["ab\u0301cd\u001b[3GX"]).text).toBe("ab\u0301Xd");
+  });
+
+  it("moves back one tab stop per backtab count, as saved output does", () => {
+    const line = "0123456789abcdefghij\u001b[ZX\u001b[2ZY\u001b[9ZZ";
+    expect(feed([line]).text).toBe("Z1234567Y9abcdefXhij");
+    expect(feed([line]).text).toBe(terminalOutputReplayLineEdits(line));
+  });
+
+  it("moves forward one tab stop per forward tab count, as saved output does", () => {
+    // `tput -T ansi ht` writes CSI I instead of a literal tab.
+    expect(feed(["lint:   FAIL\r\u001b[", "IPASS"]).text).toBe("lint:   PASS");
+    for (const [line, expected] of [
+      ["0123456789abcdefghij\r\u001b[2IX", "0123456789abcdefXhij"],
+      ["12345678\u009bIX", "12345678        X"],
+    ] as const) {
+      expect(feed([line]).text).toBe(expected);
+      expect(terminalOutputReplayLineEdits(line)).toBe(expected);
+    }
+  });
+
+  it("coalesces consecutive CSI P deletes so repeated single deletes keep later erases", () => {
+    const line = "FAILED: uploading build artifacts to the staging environment\r";
+    const expected = "uploading build artifacts to the staging environment";
+    expect(terminalOutputReplayLineEdits(`${line}\u001b[8P`)).toBe(expected);
+    expect(terminalOutputReplayLineEdits(`${line}${"\u001b[P".repeat(8)}`)).toBe(expected);
+    expect(terminalOutputReplayLineEdits(`${line}${"\u001b[P".repeat(8)}\u001b[KOK`)).toBe("OK");
+    expect(terminalOutputReplayLineEdits(`${line}${"\r\u001b[P".repeat(8)}\u001b[KOK`)).toBe("OK");
   });
 });
 

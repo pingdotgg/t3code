@@ -7,6 +7,7 @@ import {
   splitPullRequestBody,
   type PullRequestBodySegment,
 } from "@t3tools/client-runtime/pull-request-markdown";
+import { resolveRelativeArtifactLink } from "@t3tools/client-runtime/pull-request-references";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { normalizeMarkdownLinkDestination } from "@t3tools/shared/markdownLinks";
 import { msg } from "gt-i18n";
@@ -29,7 +30,13 @@ import { Markdown, type MarkdownImage } from "../markdown/Markdown.tsx";
 import { useTimelineEmbedWidth } from "../thread/embedWidth.ts";
 import { openThreadPullRequest } from "../thread/git/threadGit.ts";
 import { displaySize } from "../thread/ViewedImages.tsx";
-import { forgeMediaSource, forgeMediaUri, type ForgeMediaLocation } from "./forgeMediaSource.ts";
+import {
+  forgeGalleryIndex,
+  forgeMediaSource,
+  forgeMediaUri,
+  type ForgeMediaLocation,
+} from "./forgeMediaSource.ts";
+import { openImagePreview } from "../files/openImagePreview.ts";
 
 const WEB_URL = /^(?:https?:)?\/\//i;
 const pullRequestMediaKind = makePullRequestMediaKindAtom(fetch);
@@ -99,7 +106,7 @@ function ForgeInlineImage(props: {
   readonly alt: string;
   readonly location: ForgeMediaLocation | null;
   readonly gallery: ReadonlyArray<ImageGalleryItem>;
-  readonly galleryIndex: number;
+  readonly galleryIndex: number | undefined;
 }) {
   const theme = useTheme();
   const m = useMessages();
@@ -109,17 +116,17 @@ function ForgeInlineImage(props: {
   const size = displaySize(maxWidth, media.dimensions);
 
   const open = () => {
-    if (props.location !== null && props.gallery.length > 1) {
-      navigation.push("ImagePreview", {
+    if (props.location !== null && props.galleryIndex !== undefined) {
+      openImagePreview(navigation, {
         environmentId: props.location.environmentId,
         title: props.alt || m(msg("Image")),
         items: props.gallery,
-        initialIndex: Math.max(0, props.galleryIndex),
+        initialIndex: props.galleryIndex,
       });
       return;
     }
     if (props.location !== null && "resource" in media.source && media.proxied) {
-      navigation.push("ImagePreview", {
+      openImagePreview(navigation, {
         environmentId: props.location.environmentId,
         title: props.alt || m(msg("Image")),
         resource: media.source.resource,
@@ -127,7 +134,7 @@ function ForgeInlineImage(props: {
       return;
     }
     if (media.uri !== null && props.location !== null) {
-      navigation.push("ImagePreview", {
+      openImagePreview(navigation, {
         environmentId: props.location.environmentId,
         title: props.alt || m(msg("Image")),
         url: media.uri,
@@ -179,7 +186,7 @@ function ForgeMediaAttachment(props: {
   readonly caption?: string;
   readonly location: ForgeMediaLocation | null;
   readonly gallery: ReadonlyArray<ImageGalleryItem>;
-  readonly galleryIndex: number;
+  readonly galleryIndex: number | undefined;
 }) {
   const theme = useTheme();
   const m = useMessages();
@@ -198,7 +205,7 @@ function ForgeMediaAttachment(props: {
   if (kind === null) {
     return (
       <Pressable onPress={() => openUrl(props.url)} layout={{ paddingTop: 2, paddingBottom: 2 }}>
-        <Text fontSize={14} color={theme.primary} numberOfLines={1}>
+        <Text fontSize={14} color={theme.primary} numberOfLines={1} iosRenderer="label">
           {name}
         </Text>
       </Pressable>
@@ -236,7 +243,9 @@ function collectGalleryItems(
     const source = forgeMediaSource(url, location);
     const title = label || mediaReferenceFileName({ kind: "url", url }) || "Image";
     indexByUrl.set(url, items.length);
-    items.push("resource" in source ? { title, resource: source.resource } : { title, url });
+    items.push(
+      "resource" in source ? { title, resource: source.resource } : { title, url: source.url },
+    );
   };
   const visit = (list: ReadonlyArray<PullRequestBodySegment>) => {
     for (const seg of list) {
@@ -260,6 +269,7 @@ function collectGalleryItems(
  */
 export const ForgeMarkdown = memo(function ForgeMarkdown(props: {
   readonly text: string;
+  readonly artifactUrl?: string;
   readonly onTaskListItemPress?: (index: number, checked: boolean, text: string) => void;
 }) {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
@@ -279,9 +289,12 @@ export const ForgeMarkdown = memo(function ForgeMarkdown(props: {
         else openThreadPullRequest(navigation, { environmentId, projectId }, web);
       } else if (/^(?:mailto|tel):/i.test(url)) {
         openUrl(url);
+      } else {
+        const link = resolveRelativeArtifactLink(url, props.artifactUrl);
+        if (link) openUrl(link);
       }
     },
-    [navigation, environmentId, projectId],
+    [navigation, environmentId, projectId, props.artifactUrl],
   );
 
   const expanded = useMemo(() => expandGithubEmojiAliases(props.text), [props.text]);
@@ -298,7 +311,7 @@ export const ForgeMarkdown = memo(function ForgeMarkdown(props: {
         alt={image.alt}
         location={location}
         gallery={gallery.items}
-        galleryIndex={gallery.indexByUrl.get(image.url) ?? 0}
+        galleryIndex={forgeGalleryIndex(gallery, image.url)}
       />
     ),
     [location, gallery],
@@ -326,7 +339,7 @@ export const ForgeMarkdown = memo(function ForgeMarkdown(props: {
             {...(segment.label === undefined ? {} : { caption: segment.label })}
             location={location}
             gallery={gallery.items}
-            galleryIndex={gallery.indexByUrl.get(segment.url) ?? 0}
+            galleryIndex={forgeGalleryIndex(gallery, segment.url)}
           />
         );
       }

@@ -1,4 +1,4 @@
-import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProviderInstanceId, RunId, ThreadId } from "@t3tools/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -110,6 +110,41 @@ describe("createInboxReturnTracker", () => {
     },
   );
 
+  it("keeps manual placement until the next return, even above a thread moved to the top", () => {
+    const moved = {
+      ...thread("moved", false),
+      activeOrderKey: "t",
+      activeOrderAt: "2026-06-02T00:00:00Z",
+    };
+    const top = { ...moved, id: ThreadId.make("top"), activeOrderKey: "0n" };
+    const middle = thread("middle", false);
+    expect(sortInboxThreadsByReturn([moved, middle, top])).toEqual([top, middle, moved]);
+
+    const returned = {
+      ...moved,
+      latestRun: {
+        runId: RunId.make("next"),
+        status: "completed" as const,
+        assistantMessageId: null,
+        requestedAt: "2026-06-02T01:00:00Z",
+        startedAt: "2026-06-02T01:00:00Z",
+        completedAt: "2026-06-02T01:00:01Z",
+      },
+    };
+    expect(sortInboxThreadsByReturn([middle, top, returned])).toEqual([returned, top, middle]);
+
+    const tracker = createInboxReturnTracker();
+    vi.setSystemTime(Date.parse(returned.latestRun.completedAt) + 100);
+    tracker.observe([{ ...moved, ...thread("moved", true) }]);
+    tracker.observe([returned]);
+    vi.advanceTimersByTime(2_000);
+    expect(tracker.returnedAt(returned)).toBe(Date.parse(returned.latestRun.completedAt));
+
+    // A move after the return wins, even when its server stamp reads older than the return.
+    tracker.observe([{ ...returned, activeOrderAt: "2026-06-02T01:00:00Z" }]);
+    expect(tracker.returnedAt(returned)).toBeUndefined();
+  });
+
   it("stamps only stable returns and sorts them in their actual return order", () => {
     const tracker = createInboxReturnTracker();
     const a = { ...thread("a", false), createdAt: "1970-01-01T00:00:00Z" };
@@ -126,6 +161,46 @@ describe("createInboxReturnTracker", () => {
       "b",
       "a",
     ]);
+  });
+});
+
+describe("sortInboxThreadsByReturn", () => {
+  const at = (hour: number) => `2026-06-01T${String(hour).padStart(2, "0")}:00:00.000Z`;
+  const ran = (hour: number) => ({
+    runId: RunId.make(`run-${hour}`),
+    status: "completed" as const,
+    assistantMessageId: null,
+    requestedAt: at(hour),
+    startedAt: at(hour),
+    completedAt: at(hour),
+  });
+  const group = { id: "group", name: "Group" };
+
+  it("holds a group at the place its origin had when the group formed", () => {
+    // A move saved before the origin's last return no longer holds.
+    const origin = {
+      ...thread("origin", false),
+      createdAt: at(9),
+      latestRun: ran(11),
+      activeOrderKey: "m",
+      activeOrderAt: at(10),
+      group,
+    };
+    const other = { ...thread("other", false), createdAt: at(10) };
+    const child = { ...thread("child", false), createdAt: at(12), group };
+    const order = (threads: (typeof origin | typeof other)[]) =>
+      sortInboxThreadsByReturn(threads).map((entry) => entry.id);
+    expect(order([origin, other, child])).toEqual(["origin", "child", "other"]);
+    // The origin's next run neither lifts it above a newer row nor drops it to its creation.
+    const newer = { ...thread("newer", false), createdAt: at(13) };
+    expect(order([{ ...origin, latestRun: ran(14) }, other, child, newer])).toEqual([
+      "newer",
+      "origin",
+      "child",
+      "other",
+    ]);
+    const idle = { ...origin, id: ThreadId.make("idle"), latestRun: null, activeOrderKey: null };
+    expect(order([idle, other, child])).toEqual(["other", "idle", "child"]);
   });
 });
 

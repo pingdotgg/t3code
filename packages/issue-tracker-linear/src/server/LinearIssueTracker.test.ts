@@ -58,6 +58,8 @@ const issue = (
   botActor: null,
   assignee: THEO,
   labels: { nodes: [{ id: "lbl_bug", name: "Bug", color: "#f00" }] },
+  // The detail query's own read of every label; a listing ignores it.
+  allLabels: { nodes: [{ id: "lbl_bug", name: "Bug", color: "#f00" }] },
   ...overrides,
 });
 
@@ -363,6 +365,109 @@ describe("LinearIssueTracker", () => {
 
       const missing = yield* Effect.flip(api.getIssue({ ...target, key: "123" }));
       expect(missing.reason).toBe("not-found");
+    }),
+  );
+
+  it.effect("reports a failed viewer lookup when removing a reaction", () =>
+    Effect.gen(function* () {
+      let limited = true;
+      const deleted: unknown[] = [];
+      const { tracker } = fakeLinear({
+        T3Issue: () => ({ issue: bareDetail("ENG-7") }),
+        T3IssueReactions: () => ({
+          issue: {
+            reactions: [
+              { id: "theirs", emoji: "rocket", user: THEO },
+              { id: "mine", emoji: "rocket", user: JULIUS },
+            ],
+          },
+        }),
+        T3Viewer: () =>
+          limited
+            ? new Response(null, { status: 429 })
+            : { viewer: JULIUS, organization: { urlKey: "acme" }, teams: { nodes: [] } },
+        T3ReactionDelete: ({ id }) => {
+          deleted.push(id);
+          return { reactionDelete: { success: true } };
+        },
+      });
+      const api = yield* tracker;
+      const remove = api.setReaction({
+        ...target,
+        key: "ENG-7",
+        content: "rocket",
+        reacted: false,
+      });
+      const result = yield* remove.pipe(
+        Effect.match({ onFailure: (error) => error.reason, onSuccess: () => "removed" }),
+      );
+      expect(result).toBe("rate-limited");
+      expect(deleted).toEqual([]);
+      // An absent reaction needs no viewer lookup.
+      yield* api.setReaction({ ...target, key: "ENG-7", content: "heart", reacted: false });
+      limited = false;
+      yield* remove;
+      expect(deleted).toEqual(["mine"]);
+    }),
+  );
+
+  it.effect("reads every label before the label picker replaces the issue's labels", () =>
+    Effect.gen(function* () {
+      const labels = Array.from({ length: 51 }, (_, index) => ({
+        id: `label_${index}`,
+        name: `Label ${index}`,
+        color: "#f00",
+      }));
+      const pageInfo = { hasNextPage: false, endCursor: null };
+      const updates: Array<unknown> = [];
+      const { tracker } = fakeLinear({
+        T3Viewer: () => ({
+          viewer: JULIUS,
+          organization: { urlKey: "acme" },
+          teams: { nodes: [] },
+        }),
+        T3Issue: () => ({
+          issue: {
+            ...bareDetail("ENG-7"),
+            labels: { nodes: labels.slice(0, 50) },
+            allLabels: { nodes: labels },
+          },
+        }),
+        T3Team: () => ({
+          teams: {
+            nodes: [
+              {
+                id: "team_eng",
+                key: "ENG",
+                name: "Engineering",
+                states: { nodes: [], pageInfo },
+                labels: {
+                  nodes: labels.map((label) => ({ ...label, description: null })),
+                  pageInfo,
+                },
+                members: { nodes: [], pageInfo },
+                templates: { nodes: [] },
+              },
+            ],
+          },
+          issueLabels: { nodes: [], pageInfo },
+        }),
+        T3IssueUpdate: (variables) => {
+          updates.push(variables.input);
+          return { issueUpdate: { success: true } };
+        },
+      });
+      const api = yield* tracker;
+      const detail = yield* api.getIssue({ ...target, key: "ENG-7" });
+      // Both clients remove a picked label from the names in the issue detail, then replace all labels.
+      yield* api.update({
+        ...target,
+        key: "ENG-7",
+        labels: detail.labels
+          .filter((label) => label.name !== "Label 0")
+          .map((label) => label.name),
+      });
+      expect(updates).toEqual([{ labelIds: labels.slice(1).map((label) => label.id) }]);
     }),
   );
 

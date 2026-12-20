@@ -276,6 +276,16 @@ function monogramStyle(background: string, size: number, opacity?: number) {
   return style;
 }
 
+export function ThreadGroupGlyph({
+  icon,
+  size,
+}: {
+  icon: Exclude<ProjectIcon, { kind: "lucide" }>;
+  size: number;
+}) {
+  return <ProjectGlyph title="" icon={icon} size={size} layout={sizeMetrics(size).glyphLayout} />;
+}
+
 function ProjectGlyph(props: {
   readonly title: string;
   readonly icon: ProjectIcon | null;
@@ -325,6 +335,7 @@ function ProjectGlyph(props: {
         fontWeight="bold"
         color={colors.foreground}
         numberOfLines={1}
+        iosRenderer="label"
         {...(textOpacityStyle === undefined ? {} : { style: textOpacityStyle })}
       >
         {text}

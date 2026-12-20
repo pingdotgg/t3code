@@ -44,8 +44,9 @@ import {
 } from "./terminalMenu.ts";
 
 /**
- * apps/mobile's thread Terminal menu (threadTerminalMenu): the project's scripts, the thread's live
- * shells and a new one, as rows of the thread bar's menu. Empty without terminal access.
+ * apps/mobile's thread Terminal menu (threadTerminalMenu): the thread's live shells and a new one
+ * first, then the project's scripts, as rows of the thread bar's menu. Empty without terminal
+ * access.
  */
 export function useThreadTerminalMenu(input: {
   readonly threadRef: ScopedThreadRef;
@@ -57,8 +58,8 @@ export function useThreadTerminalMenu(input: {
   const m = useMessages();
   const canRead = useEnvironmentScope(environmentId, AuthTerminalReadScope);
   const canOperate = useEnvironmentScope(environmentId, AuthTerminalOperateScope);
-  const shell = useAtomValue(environmentThreadShells.threadShellAtom(threadRef));
-  const thread = useAtomValue(environmentThreadDetails.threadAtom(threadRef));
+  const shell = useAtomValue(environmentThreadShells.quietThreadShellAtom(threadRef));
+  const thread = useAtomValue(environmentThreadDetails.quietThreadAtom(threadRef));
   const detailWorktreePath = useAtomValue(environmentThreadDetails.worktreePathAtom(threadRef));
   const project = useAtomValue(
     projectAtomOrNone(environmentId, shell?.projectId ?? thread?.projection.thread.projectId),
@@ -118,14 +119,6 @@ export function useThreadTerminalMenu(input: {
 
   const scripts = settings === undefined ? [] : resolveProjectScripts(settings, project);
   return [
-    ...scripts.map((script) => ({
-      id: `terminal-script:${script.id}`,
-      title: projectScriptMenuLabel(script, m),
-      icon: projectScriptMenuIcon(script.icon),
-      subtitle: script.command,
-      disabled: !canOperate,
-      onPress: () => runScript(script),
-    })),
     ...menuSessions.map((session) => ({
       id: `terminal-session:${session.terminalId}`,
       title: session.displayLabel,
@@ -159,5 +152,13 @@ export function useThreadTerminalMenu(input: {
             open(nextOpenTerminalId({ listedTerminalIds: listedIds, ...uniqueSuffix() }));
           },
         },
+    ...scripts.map((script) => ({
+      id: `terminal-script:${script.id}`,
+      title: projectScriptMenuLabel(script, m),
+      icon: projectScriptMenuIcon(script.icon),
+      subtitle: script.command,
+      disabled: !canOperate,
+      onPress: () => runScript(script),
+    })),
   ];
 }
