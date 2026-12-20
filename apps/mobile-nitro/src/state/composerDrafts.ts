@@ -67,8 +67,19 @@ export function queuedEditDraftKey(threadKey: string, runId: string): string {
   return `${threadKey}${QUEUED_EDIT_MARKER}${runId}`;
 }
 
-const isEmptyDraft = (draft: ComposerDraft | undefined) =>
-  draft === undefined || (draft.text.trim() === "" && draft.records.length === 0);
+/** Records only back mention chips inside `text`, so whitespace-only text has no live draft. */
+export function isEmptyComposerDraft(draft: ComposerDraft | undefined): boolean {
+  return draft === undefined || draft.text.trim() === "";
+}
+
+function referencedRecords(
+  text: string,
+  records: ReadonlyArray<ComposerContextRecord>,
+): ReadonlyArray<ComposerContextRecord> {
+  if (records.length === 0) return records;
+  const named = new Set(collectComposerContextReferences(text).map((ref) => ref.contextId));
+  return records.filter((record) => named.has(record.contextId));
+}
 
 const DraftsDocument = Schema.Struct({
   version: Schema.Literal(1),
@@ -131,7 +142,7 @@ function load() {
             ? ""
             : reference.source,
         );
-        if (isEmptyDraft(drafts[threadKey])) drafts[threadKey] = { ...draft, text };
+        if (isEmptyComposerDraft(drafts[threadKey])) drafts[threadKey] = { ...draft, text };
       }
       appAtomRegistry.set(state, { drafts, ready: true });
     });
@@ -144,23 +155,21 @@ function save() {
     .then(load)
     .then(() => {
       const drafts = Object.fromEntries(
-        Object.entries(appAtomRegistry.get(state).drafts).flatMap(([key, draft]) =>
-          isEmptyDraft(draft) && !draft.newChatPicks?.attachments.length
-            ? []
-            : [
-                [
-                  key,
-                  {
-                    text: draft.text,
-                    ...(draft.newChat ? { newChat: draft.newChat } : {}),
-                    ...(draft.newChatPicks ? { newChatPicks: draft.newChatPicks } : {}),
-                    ...(draft.records.length > 0
-                      ? { context: { version: 1 as const, records: draft.records } }
-                      : {}),
-                  },
-                ] as const,
-              ],
-        ),
+        Object.entries(appAtomRegistry.get(state).drafts).flatMap(([key, draft]) => {
+          if (isEmptyComposerDraft(draft) && !draft.newChatPicks?.attachments.length) return [];
+          const records = referencedRecords(draft.text, draft.records);
+          return [
+            [
+              key,
+              {
+                text: draft.text,
+                ...(draft.newChat ? { newChat: draft.newChat } : {}),
+                ...(draft.newChatPicks ? { newChatPicks: draft.newChatPicks } : {}),
+                ...(records.length > 0 ? { context: { version: 1 as const, records } } : {}),
+              },
+            ] as const,
+          ];
+        }),
       );
       return t3Platform().writeCacheFile(DRAFTS_FILE, encodeDocument({ version: 1, drafts }));
     })
@@ -254,8 +263,7 @@ export function composerDraftContext(
   key: string,
   text: string,
 ): ReadonlyArray<ComposerContextRecord> {
-  const named = new Set(collectComposerContextReferences(text).map((ref) => ref.contextId));
-  return readComposerDraft(key).records.filter((record) => named.has(record.contextId));
+  return referencedRecords(text, readComposerDraft(key).records);
 }
 
 export function clearComposerDraft(key: string): void {

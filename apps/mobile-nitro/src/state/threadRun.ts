@@ -52,6 +52,7 @@ import {
 import {
   clearComposerDraft,
   composerDraftsAtom,
+  isEmptyComposerDraft,
   moveComposerDraft,
   queuedEditDraftKey,
   readComposerDraft,
@@ -351,7 +352,7 @@ function exitQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
     // A cleared edit has nothing to put back, so it can only be discarded.
     threadDraftEmpty:
       (recoveredText.trim() !== "" || attachments.length > 0) &&
-      threadDraft.text.trim() === "" &&
+      isEmptyComposerDraft(threadDraft) &&
       readDraftAttachments(key).length === 0,
   });
   if (exit !== "kept") {
@@ -366,7 +367,7 @@ function exitQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
 const unsentDraftKeysAtom = Atom.make((get) => {
   const keys = new Set(get(draftAttachmentKeysAtom));
   for (const [key, draft] of Object.entries(get(composerDraftsAtom))) {
-    if (draft.text.trim() !== "" || draft.records.length > 0) keys.add(key);
+    if (!isEmptyComposerDraft(draft)) keys.add(key);
   }
   return [...keys];
 });
@@ -383,11 +384,7 @@ export function installMovedThreadDrafts(): () => void {
       const fromKey = threadKey(from);
       const toKey = threadKey(to);
       const destination = readComposerDraft(toKey);
-      if (
-        destination.text.trim() !== "" ||
-        destination.records.length > 0 ||
-        readDraftAttachments(toKey).length > 0
-      ) {
+      if (!isEmptyComposerDraft(destination) || readDraftAttachments(toKey).length > 0) {
         return;
       }
       moveComposerDraft(fromKey, toKey);
