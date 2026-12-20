@@ -2474,7 +2474,8 @@ export const layer: Layer.Layer<
                               (later) =>
                                 later.ordinal > sourceRun.ordinal &&
                                 later.providerThreadId === sourceProviderThread.id &&
-                                later.status !== "rolled_back",
+                                later.status !== "rolled_back" &&
+                                (later.status !== "failed" || later.startedAt !== null),
                             ),
                           ),
                           Effect.orElseSucceed(() => true),
