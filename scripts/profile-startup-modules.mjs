@@ -41,7 +41,12 @@ export function profileStartupModules(session, events, threadId) {
           : NodeURL.pathToFileURL(file).href
         : undefined;
   const inject = (source, statement, preserveDirectives) => {
-    let offset = source.startsWith("#!") ? source.indexOf("\n") + 1 : 0;
+    let offset = 0;
+    if (source.startsWith("#!")) {
+      const hashbang = /^#![^\r\n\u2028\u2029]*(?:\r\n|[\r\n\u2028\u2029])/.exec(source);
+      if (!hashbang) source += "\n";
+      offset = hashbang?.[0].length ?? source.length;
+    }
     if (preserveDirectives) {
       for (;;) {
         const trivia = /^(?:\s+|\/\/[^\n]*(?:\n|$)|\/\*[\s\S]*?\*\/)*/.exec(
