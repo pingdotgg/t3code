@@ -761,6 +761,36 @@ it.effect("reads the project's own repository when the server inherited GIT_DIR"
   ).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("starts a worktree from a branch that shares its name with a tag", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const cwd = yield* makeTmpDir();
+      const { initialBranch } = yield* initRepoWithCommit(cwd);
+      yield* git(cwd, ["switch", "-c", "release"]);
+      yield* git(cwd, ["commit", "--allow-empty", "-m", "release work"]);
+      yield* git(cwd, ["switch", initialBranch]);
+      yield* git(cwd, ["tag", "release", initialBranch]);
+      const driver = yield* GitVcsDriver.GitVcsDriver;
+      const worktreePath = path.join(yield* makeTmpDir("git-worktrees-"), "feature");
+
+      yield* driver.createWorktree({
+        cwd,
+        path: worktreePath,
+        refName: "release",
+        baseRefName: "release",
+        newRefName: "feature",
+      });
+
+      assert.equal(
+        yield* git(worktreePath, ["rev-parse", "HEAD"]),
+        yield* git(cwd, ["rev-parse", "refs/heads/release"]),
+      );
+      assert.equal(yield* driver.readBranchBase(cwd, "feature"), "release");
+    }),
+  ).pipe(Effect.provide(layerTest)),
+);
+
 it.effect.each(["an existing"] as const)(
   "follows a checkout of %s branch made outside the driver after refs were cached",
   (branch) =>
@@ -4409,11 +4439,12 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             const oldSubSha = yield* git(submoduleRepo, ["rev-parse", "HEAD"]);
 
             const { initialBranch } = yield* initRepoWithCommit(cwd);
-            yield* git(cwd, ["submodule", "add", NodeURL.pathToFileURL(submoduleRepo).href, "sub"]);
+            const sub = "asset.png";
+            yield* git(cwd, ["submodule", "add", NodeURL.pathToFileURL(submoduleRepo).href, sub]);
             yield* git(cwd, ["commit", "-m", "Add submodule"]);
 
             yield* git(cwd, ["checkout", "-b", "feature/submodule-fp"]);
-            const subPath = NodePath.join(cwd, "sub");
+            const subPath = NodePath.join(cwd, sub);
             yield* git(subPath, ["config", "user.email", "test@test.com"]);
             yield* git(subPath, ["config", "user.name", "Test"]);
             yield* writeTextFile(subPath, "sub.txt", "v2\n");
@@ -4423,7 +4454,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
 
             // Stage the bumped gitlink, then dirty the submodule so `git diff --raw HEAD` emits a
             // non-zero submodule OID even though the patch carries a `-dirty` suffix.
-            yield* git(cwd, ["add", "sub"]);
+            yield* git(cwd, ["add", sub]);
             yield* writeTextFile(subPath, "sub.txt", "dirty\n");
 
             const driver = yield* GitVcsDriver.GitVcsDriver;
@@ -4433,7 +4464,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
               metadataOnly: true,
               includeFileFingerprints: true,
             });
-            const wtSub = worktreePreview.sources[0]!.files?.find((file) => file.path === "sub");
+            const wtSub = worktreePreview.sources[0]!.files?.find((file) => file.path === sub);
             assert.isDefined(wtSub);
             assert.isUndefined(wtSub!.fingerprint);
 
@@ -4447,17 +4478,21 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
               metadataOnly: true,
               includeFileFingerprints: true,
             });
-            const brSub = branchPreview.sources[0]!.files?.find((file) => file.path === "sub");
+            const brSub = branchPreview.sources[0]!.files?.find((file) => file.path === sub);
             assert.isDefined(brSub);
             assert.isUndefined(brSub!.fingerprint);
 
+            yield* git(cwd, ["config", "diff.ignoreSubmodules", "all"]);
             const commitPreview = yield* driver.getReviewDiffPreview({
               cwd,
               commitSha: bumpCommitSha,
-              metadataOnly: true,
               includeFileFingerprints: true,
             });
-            const commitSub = commitPreview.sources[0]!.files?.find((file) => file.path === "sub");
+            const source = commitPreview.sources[0]!;
+            const commitSub = source.files?.find((file) => file.path === sub);
+            assert.include(commitSub, { additions: 1, deletions: 1 });
+            assert.include(source.diff, `-Subproject commit ${oldSubSha}`);
+            assert.include(source.diff, `+Subproject commit ${newSubSha}`);
             assert.isDefined(commitSub?.fingerprint);
             const [oldMode, newMode, oldOid, newOidAndConversion, status] =
               commitSub!.fingerprint!.split(":");
@@ -10345,6 +10380,36 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         yield* driver.fetchRemote({ cwd, remoteName: "origin", refName: "local-only" });
         assert.isTrue(
           yield* driver.remoteBranchExists({ cwd, remoteName: "origin", refName: "unrelated" }),
+        );
+      }),
+    );
+
+    it.effect("uses the fetched commit when a local branch shadows the remote-tracking name", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const remote = yield* makeTmpDir("git-remote-");
+        yield* initRepoWithCommit(cwd);
+        yield* initRepoWithCommit(remote);
+        yield* git(cwd, ["remote", "add", "origin", remote]);
+        yield* git(cwd, ["branch", "origin/topic"]);
+        yield* git(remote, ["checkout", "-b", "topic"]);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        for (const message of ["first commit", "updated head"]) {
+          yield* git(remote, ["commit", "--allow-empty", "-m", message]);
+          yield* driver.fetchRemoteBranch({
+            cwd,
+            remoteName: "origin",
+            remoteBranch: "topic",
+            localBranch: "review",
+          });
+          assert.equal(
+            yield* git(cwd, ["rev-parse", "review"]),
+            yield* git(remote, ["rev-parse", "HEAD"]),
+          );
+        }
+        assert.equal(
+          yield* git(cwd, ["rev-parse", "--symbolic-full-name", "review@{upstream}"]),
+          "refs/remotes/origin/topic",
         );
       }),
     );

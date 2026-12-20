@@ -836,12 +836,21 @@ const make = Effect.gen(function* () {
     existing.startsWith(`${candidate}/`) ||
     candidate.startsWith(`${existing}/`);
 
+  // Loose refs are files, so on a case-insensitive filesystem names differing only in case collide.
+  const nestsUnderAny = (branch: string, names: ReadonlyArray<ReadonlyArray<string>>) => {
+    const key = branch.toLowerCase();
+    return names.some((list) =>
+      list.some((existing) => key.startsWith(`${existing.toLowerCase()}/`)),
+    );
+  };
+
   const freeBranchName = (branch: string, names: ReadonlyArray<ReadonlyArray<string>>) => {
     // A branch named like a parent path blocks every suffix beneath it, so flatten to a sibling.
-    const desired = names.some((list) => list.some((existing) => branch.startsWith(`${existing}/`)))
-      ? branch.replaceAll("/", "-")
-      : branch;
-    return resolveBranchNameSuffix(new Set(names.flat()), desired);
+    const desired = nestsUnderAny(branch, names) ? branch.replaceAll("/", "-") : branch;
+    const base = desired.toLowerCase();
+    const taken = new Set(names.flat().map((name) => name.toLowerCase()));
+    // Keep the requested spelling; only the numbered suffix comes from the lowercase search.
+    return desired + resolveBranchNameSuffix(taken, base).slice(base.length);
   };
 
   /**
@@ -1315,9 +1324,7 @@ const make = Effect.gen(function* () {
       // A temporary name nests under its prefix, which a repository may hold as a branch.
       const requested =
         isTemporaryWorktreeBranch(input.branch) &&
-        [...names, projectNames].some((list) =>
-          list.some((existing) => input.branch.startsWith(`${existing}/`)),
-        )
+        nestsUnderAny(input.branch, [...names, projectNames])
           ? flattenTemporaryWorktreeBranchName(input.branch)
           : input.branch;
       // A name the project folder already has is Git's to refuse, as for a single worktree.
