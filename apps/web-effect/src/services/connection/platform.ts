@@ -1,3 +1,4 @@
+import { AtomRegistry } from "effect/reactivity";
 import {
   PlatformConnectionSource,
   Persistence,
@@ -50,6 +51,7 @@ import { loadOrCreateProofKey } from "../../cloud/dpop.ts";
 import { isHostedStaticApp } from "../../cloud/hostedApp.ts";
 import { hasCloudPublicConfig, resolveCloudPublicConfig } from "../../cloud/publicConfig.ts";
 import { clearComposerDraftsEnvironment } from "../../components/composer/environmentDrafts.ts";
+import { clearPendingKeysWhere } from "../../components/composer/pendingKeys.ts";
 import { clearIssueCommentDraftsEnvironment } from "../../components/issue/issueCommentDrafts.ts";
 import { desktopBridge } from "../../lib/desktop.ts";
 import * as CloudAuth from "../CloudAuth.ts";
@@ -209,6 +211,7 @@ export const layerStorage = Layer.effectContext(
         })),
     });
     const cache = yield* EnvironmentCacheStore.make;
+    const registry = yield* AtomRegistry.AtomRegistry;
     const pullRequestRouting = makeBrowserPullRequestRoutingPermissions();
     return Context.make(Persistence.ConnectionTargetStore, targets).pipe(
       Context.add(PullRequestRoutingPermissions, pullRequestRouting),
@@ -222,7 +225,7 @@ export const layerStorage = Layer.effectContext(
       Context.add(Persistence.EnvironmentOwnedDataCleanup, {
         clear: (environmentId) =>
           Effect.sync(() => {
-            clearComposerDraftsEnvironment(environmentId);
+            clearPendingKeysWhere(registry, clearComposerDraftsEnvironment(environmentId));
             clearIssueCommentDraftsEnvironment(environmentId);
           }).pipe(
             Effect.andThen(
