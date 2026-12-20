@@ -45,6 +45,19 @@ it("redacts credentials and URL secrets from provider failures", () => {
   assert.notInclude(failure.message, "json-secret");
   assert.notInclude(failure.message, "key-secret");
   assert.notInclude(failure.message, "sk-abcdefghijklmnop");
+  for (const prose of [
+    "Missing bearer or basic authentication in header",
+    "Invalid bearer token.",
+  ]) {
+    assert.equal(makeProviderFailure({ message: prose }).message, prose);
+  }
+  for (const [input, expected] of [
+    ["Authorization: Bearer or", "Authorization: [REDACTED] [REDACTED]"],
+    ["Proxy-Authorization: Bearer auth", "Proxy-Authorization: [REDACTED] [REDACTED]"],
+    ["Bearer token-abc123", "Bearer [REDACTED]"],
+  ] as const) {
+    assert.equal(makeProviderFailure({ message: input }).message, expected);
+  }
 });
 
 it("redacts credentials whose key names end in a credential word", () => {
