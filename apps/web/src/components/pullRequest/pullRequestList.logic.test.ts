@@ -326,6 +326,54 @@ describe("merging the environments' own listings", () => {
     expect(merged?.entries).toEqual([{ ...newer, environmentId: ENV_1 }]);
   });
 
+  it("compares same-environment duplicate timestamps numerically and keeps the first on ties", () => {
+    const mergePair = (firstUpdatedAt: string, secondUpdatedAt: string) =>
+      mergePullRequestLists([
+        [
+          ENV_1,
+          answer({
+            entries: [
+              entry({
+                projectId: "worktree-1" as ProjectId,
+                number: 4,
+                title: "first",
+                updatedAt: firstUpdatedAt,
+              }),
+            ],
+          }),
+        ],
+        [
+          ENV_1,
+          answer({
+            entries: [
+              entry({
+                projectId: "worktree-2" as ProjectId,
+                number: 4,
+                title: "second",
+                updatedAt: secondUpdatedAt,
+              }),
+            ],
+          }),
+        ],
+      ])?.entries[0];
+
+    expect(mergePair("2026-07-02T00:00:00Z", "2026-07-02T00:00:00.500Z")?.updatedAt).toBe(
+      "2026-07-02T00:00:00.500Z",
+    );
+    expect(mergePair("2026-07-02T00:00:00.500Z", "2026-07-02T00:00:00Z")?.updatedAt).toBe(
+      "2026-07-02T00:00:00.500Z",
+    );
+    expect(mergePair("2026-07-02T01:30:00+02:00", "2026-07-02T00:00:00Z")?.updatedAt).toBe(
+      "2026-07-02T00:00:00Z",
+    );
+    expect(mergePair("2026-07-02T00:00:00Z", "2026-07-02T01:30:00+02:00")?.updatedAt).toBe(
+      "2026-07-02T00:00:00Z",
+    );
+    expect(mergePair("unknown", "2026-07-02T00:00:00Z")?.updatedAt).toBe("2026-07-02T00:00:00Z");
+    expect(mergePair("2026-07-02T00:00:00Z", "unknown")?.updatedAt).toBe("2026-07-02T00:00:00Z");
+    expect(mergePair("2026-07-02T00:00:00Z", "2026-07-02T02:00:00+02:00")?.title).toBe("first");
+  });
+
   it("tells a continuation answered with the cursors it asked with from one that moved on", () => {
     const asked = { [ENV_1]: { "github.com acme/docs": "a", "github.com acme/web": "b" } };
 

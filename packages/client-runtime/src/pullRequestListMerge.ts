@@ -64,7 +64,10 @@ export function mergePullRequestLists(
   const truncatedEnvironments = new Set<string>();
   const providers = new Map<string, PullRequestListResult["providers"][number]>();
   const refinedProjectKeys = new Set<string>();
-  const entries = new Map<string, EnvironmentPullRequestEntry>();
+  const entries = new Map<
+    string,
+    { readonly entry: EnvironmentPullRequestEntry; readonly updatedAtMs: number }
+  >();
   const errors: EnvironmentPullRequestError[] = [];
   const nextCursors: Record<string, PullRequestListCursors> = {};
   let truncated = false;
@@ -90,11 +93,10 @@ export function mergePullRequestLists(
     }
     for (const entry of answer.entries) {
       const held = entries.get(entry.url);
-      if (
-        held === undefined ||
-        (held.environmentId === environmentId && entry.updatedAt > held.updatedAt)
-      ) {
-        entries.set(entry.url, { ...entry, environmentId });
+      if (held !== undefined && held.entry.environmentId !== environmentId) continue;
+      const updatedAtMs = toSortableTimestamp(entry.updatedAt) ?? Number.NEGATIVE_INFINITY;
+      if (held === undefined || updatedAtMs > held.updatedAtMs) {
+        entries.set(entry.url, { entry: { ...entry, environmentId }, updatedAtMs });
       }
     }
     errors.push(...answer.errors.map((error) => ({ ...error, environmentId })));
@@ -106,11 +108,8 @@ export function mergePullRequestLists(
   }
   const merged =
     entries.size < 2
-      ? Array.from(entries.values())
-      : Array.from(entries.values(), (entry) => ({
-          entry,
-          updatedAtMs: toSortableTimestamp(entry.updatedAt) ?? Number.NEGATIVE_INFINITY,
-        }))
+      ? Array.from(entries.values(), ({ entry }) => entry)
+      : Array.from(entries.values())
           // Equal times compare as 0 explicitly: -Infinity minus -Infinity is NaN.
           .sort((left, right) =>
             right.updatedAtMs === left.updatedAtMs ? 0 : right.updatedAtMs - left.updatedAtMs,
