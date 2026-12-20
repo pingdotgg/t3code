@@ -12,6 +12,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
+import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 
 import { extractedTextPath } from "../attachmentPaths.ts";
@@ -317,4 +318,35 @@ describe("AttachmentUpload", () => {
       Effect.provide(layerTest),
     );
   });
+  it.effect("tells the client the disk is full when a small upload hits ENOSPC", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const issued = yield* issueAttachmentUploadUrl({
+        type: "file",
+        name: "recording.wav",
+        mimeType: "audio/wav",
+        sizeBytes: 6,
+      });
+      const claims = yield* validateAttachmentUploadToken(
+        issued.relativeUrl.slice(`${ATTACHMENT_UPLOAD_ROUTE_PREFIX}/`.length),
+      );
+      if (!claims) throw new Error("Expected upload claims");
+      const diskFull = PlatformError.systemError({
+        _tag: "Unknown",
+        module: "FileSystem",
+        method: "write",
+        cause: Object.assign(new Error("ENOSPC: no space left on device, write"), {
+          code: "ENOSPC",
+        }),
+      });
+      expect(
+        yield* storeAttachmentUpload(claims, new Uint8Array(6)).pipe(
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fileSystem,
+            sink: () => Sink.fail(diskFull),
+          }),
+        ),
+      ).toMatchObject({ ok: false, status: 507 });
+    }).pipe(Effect.provide(layerTest)),
+  );
 });

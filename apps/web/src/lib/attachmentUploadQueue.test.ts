@@ -111,6 +111,7 @@ class TestXmlHttpRequest {
   static requests: TestXmlHttpRequest[] = [];
 
   status = 0;
+  responseText = "";
   timeout = 0;
   method: string | null = null;
   url: string | null = null;
@@ -151,8 +152,9 @@ class TestXmlHttpRequest {
     this.progressListener?.({ lengthComputable: true, loaded, total });
   }
 
-  complete(status = 204): void {
+  complete(status = 204, responseText = ""): void {
     this.status = status;
+    this.responseText = responseText;
     this.listeners.get("load")?.();
   }
 
@@ -618,5 +620,17 @@ describe("attachmentUploadQueue", () => {
       status: "ready",
       environmentId: firstEnvironment,
     });
+  });
+  it("explains a server that has run out of disk space instead of showing only the status code", async () => {
+    const recording = makeFile("recording");
+    startAttachmentUpload({ environmentId: firstEnvironment, image: recording });
+    await Promise.resolve();
+    const settled = awaitAttachmentUploads([recording.id]);
+    TestXmlHttpRequest.requests[0]!.complete(507, "Not enough disk space for this file.");
+    await settled;
+
+    const upload = readAttachmentUpload(recording.id);
+    expect(upload).toMatchObject({ status: "failed" });
+    expect(upload?.status === "failed" ? upload.reason : "").toMatch(/disk space/i);
   });
 });
