@@ -431,27 +431,21 @@ export function readAloudSpeech(
     if (spokenStart !== null && sourceStart !== undefined && sourceEnd !== undefined)
       blocks.push({ spokenStart, spokenEnd: text.length, sourceStart, sourceEnd });
   };
-  // A file's name and lines keep their place in its path, or spread after its opening mark when
-  // the path lives in a definition. The words between them, such as "line", are only said: they
-  // sit on the node's opening mark, which cues leave out.
+  // A file's name and lines keep their place in its path. The words between them, such as
+  // "line", are only said: they sit on the node's opening mark, which cues leave out.
   const sayFile = (file: SpokenFile, node: Positioned): Run => {
     const words = fileWords(file);
     const start = node.position?.start.offset;
     const end = node.position?.end.offset;
-    const parts =
-      start === undefined || end === undefined ? null : fileParts(markdown.slice(start, end), file);
-    if (
-      start === undefined ||
-      end === undefined ||
-      (!parts && (words.length === 1 || end <= start + 1))
-    )
-      return spread(words.join(" "), node);
+    if (start === undefined || end === undefined) return spread(words.join(" "), node);
+    const parts = fileParts(markdown.slice(start, end), file);
+    // A reference link's path sits in its definition, so its name and lines spread over the link.
+    const spreadSources = parts
+      ? []
+      : spreadOver(words.filter((_, index) => index % 2 === 0).join(""), start + 1, end).sources;
+    let spreadAt = 0;
     if (words.length > 1) named.push({ start, end: start + 1 });
     const run: Run = { text: "", sources: [] };
-    const fallback = parts
-      ? undefined
-      : spreadOver(words.filter((_, index) => index % 2 === 0).join(""), start + 1, end).sources;
-    let shownOffset = 0;
     words.forEach((word, index) => {
       // The space goes with the word before it, so the name and lines stay apart in a cue.
       if (index) {
@@ -460,11 +454,10 @@ export function readAloudSpeech(
       }
       const part = index % 2 ? undefined : parts?.[index / 2];
       run.text += word;
-      for (let at = 0; at < word.length; at++) {
-        if (index % 2) run.sources.push(start);
-        else if (part) run.sources.push(start + part.start + at);
-        else run.sources.push(fallback?.[shownOffset++] ?? start + 1);
-      }
+      for (let at = 0; at < word.length; at++)
+        run.sources.push(
+          index % 2 ? start : part ? start + part.start + at : (spreadSources[spreadAt++] ?? end),
+        );
     });
     return run;
   };
