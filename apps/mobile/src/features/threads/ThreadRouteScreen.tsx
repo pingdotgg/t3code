@@ -65,6 +65,7 @@ import { Platform, Pressable, View } from "react-native";
 import { HeaderHeightContext } from "@react-navigation/elements";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
+import { useAppForeground } from "../../lib/appState";
 import { cn } from "../../lib/cn";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useDelayedStatus } from "../../lib/useDelayedStatus";
@@ -1494,6 +1495,12 @@ function ThreadRouteContent(
   const environmentUnconfirmed = useAtomValue(
     environmentId === null ? NO_ENVIRONMENT_ATOM : unconfirmedEnvironmentAtom(environmentId),
   );
+  // A warm link can render before the active event starts the resume check.
+  const foreground = useAppForeground();
+  const connectionConfirmed =
+    foreground && routeConnectionState === "connected" && !environmentUnconfirmed;
+  const detailLive = connectionConfirmed && props.detailStatus === "live";
+  const staleWork = creationState === null && composer.activeWorkStartedAt !== null && !detailLive;
   const syncError = props.detailError !== null;
   // A thread this client is creating has nothing older to sync, and cached messages only sync on
   // a connected host. One that reads live can still be behind while its socket has not answered
@@ -1503,7 +1510,7 @@ function ThreadRouteContent(
     connectionStatusLabel === null &&
     (routeConnectionState === "connected" || contentPresentation.kind !== "ready" || syncError)
       ? threadSyncStatusLabel(
-          environmentUnconfirmed && props.detailStatus === "live"
+          (environmentUnconfirmed || staleWork) && props.detailStatus === "live"
             ? "synchronizing"
             : props.detailStatus,
           contentPresentation.kind,
@@ -1516,11 +1523,6 @@ function ThreadRouteContent(
     selectedThread === null ? "" : scopedThreadKey(selectedThread.environmentId, selectedThread.id);
   const delayedConnectionLabel = useDelayedStatus(statusKey, connectionStatusLabel);
   const delayedSyncLabel = useDelayedStatus(statusKey, threadSyncLabel, SYNCING_SHOW_DELAY_MS);
-  const connectionConfirmed = routeConnectionState === "connected" && !environmentUnconfirmed;
-  const staleWork =
-    creationState === null &&
-    composer.activeWorkStartedAt !== null &&
-    (!connectionConfirmed || props.detailStatus !== "live");
   const shellConfirmsRun =
     connectionConfirmed &&
     props.shellSynced &&
@@ -1661,6 +1663,7 @@ function ThreadRouteContent(
         onOpenAgentsInspector={props.inspectorPresentation ? undefined : handleOpenAgentsInspector}
         contentPresentation={contentPresentation}
         syncing={syncingMessages}
+        detailLive={detailLive}
         screenTone={connectionTone(
           routeConnectionState,
           routeEnvironmentRuntime?.connectionAwaitingApproval === true,

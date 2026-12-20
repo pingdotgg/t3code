@@ -290,6 +290,7 @@ export interface ThreadDetailScreenProps {
   readonly contentPresentation: ThreadContentPresentation;
   /** The thread's cached messages are checking in; see `ThreadFeedProps.syncing`. */
   readonly syncing?: boolean;
+  readonly detailLive?: boolean;
   readonly screenTone: StatusTone;
   readonly connectionError: string | null;
   readonly environmentLabel: string | null;
@@ -1819,6 +1820,7 @@ function ThreadDetailBody(
       isProviderSubagent || pendingMessageEditBlocked ? null : handleEditPendingMessage,
     contentPresentation: props.contentPresentation,
     syncing: props.syncing,
+    detailLive: props.detailLive,
     threadTitle: props.selectedThread.title,
     latestRun: props.activityRun,
     activeWorkStartedAt: props.activeWorkStartedAt,

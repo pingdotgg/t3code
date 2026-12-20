@@ -468,6 +468,7 @@ export interface ThreadFeedProps {
   readonly onOpenAgents?: (() => void) | undefined;
   /** The cached messages can be out of date while the thread checks in; they dim until it is current. */
   readonly syncing?: boolean;
+  readonly detailLive?: boolean;
   readonly toolCallVisibility?: ToolCallVisibility;
   readonly windowsHost?: boolean;
   readonly worktreeSetup?: WorktreeSetupCardProps | null;
@@ -2254,6 +2255,7 @@ function renderFeedEntry(
   info: { item: ThreadFeedRow; index: number },
   props: Pick<
     ThreadFeedProps,
+    | "detailLive"
     | "detailRef"
     | "environmentId"
     | "onOpenAgents"
@@ -2592,9 +2594,13 @@ function renderFeedEntry(
   }
 
   if (entry.type === "activity-group" && isContextCompactionActivityGroup(entry)) {
-    const label = entry.activities[0]!.summary;
     const item = entry.activities[0]!.projectedItem.item;
+    const label =
+      !props.detailLive && isOrchestrationV2WorkActive(item.status)
+        ? m(msg("Context compaction"))
+        : entry.activities[0]!.summary;
     const active =
+      props.detailLive === true &&
       props.unsettledTurnId !== null &&
       entry.runId === props.unsettledTurnId &&
       item.status === "running";
@@ -2667,7 +2673,10 @@ function renderFeedEntry(
     }
     if (isCompactionCommandFeedEntry(entry)) {
       // Stands in for the compaction item until the provider reports it.
-      const active = props.unsettledTurnId !== null && message.runId === props.unsettledTurnId;
+      const active =
+        props.detailLive === true &&
+        props.unsettledTurnId !== null &&
+        message.runId === props.unsettledTurnId;
       const reason = idleCompactionOf(message);
       return (
         <ThreadContextDivider
@@ -4369,6 +4378,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     // Rows hold translated text, so a language switch has to invalidate them.
     locale,
     syncing: props.syncing,
+    detailLive: props.detailLive,
     setupDetailsOpen,
     disclosureLayout,
     reduceMotion,
@@ -5245,6 +5255,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           {renderFeedEntry(info, {
             m,
             detailRef: props.detailRef,
+            detailLive: props.detailLive,
             userMessageGrouping: info.item.userMessageGrouping,
             formatMessageTime,
             environmentId: props.environmentId,

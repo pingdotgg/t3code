@@ -79,6 +79,7 @@ import {
   View,
 } from "nitro-ui-renderer";
 
+import { useAppForeground } from "../../lib/screenState.ts";
 import { type MessageResolver, m as mNow, useLocale, useMessages } from "../../i18n/messages.ts";
 import {
   SplitInspector,
@@ -427,6 +428,8 @@ function useSyncingMessages(threadRef: ScopedThreadRef, hasDetail: boolean) {
     (shell) => shell.status === "live",
   );
   const connected = connection?.phase === "connected";
+  const foreground = useAppForeground();
+  const confirmed = foreground && connected && !unconfirmed;
   const checkingIn =
     hasDetail &&
     connected &&
@@ -439,8 +442,8 @@ function useSyncingMessages(threadRef: ScopedThreadRef, hasDetail: boolean) {
     return () => clearTimeout(timer);
   }, [checkingIn]);
   return {
-    live: connected && !unconfirmed && status === "live",
-    shellLive: connected && !unconfirmed && shellSynced,
+    live: confirmed && status === "live",
+    shellLive: confirmed && shellSynced,
     connection,
     failed: status === null,
     checkingIn,
@@ -1192,7 +1195,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const hideStop =
     staleWork &&
     (!sync.shellLive || shell?.runtime?.activeRunId !== runControls.interruptibleRunId);
-  const syncingMessages = sync.checkingIn && (sync.shown || staleWork);
+  const syncingMessages = (sync.checkingIn && sync.shown) || (staleWork && !sync.failed);
   const staleLabel = (() => {
     if (!staleWork) return null;
     if (!sync.connection || sync.connection.phase === "available") {
@@ -1405,7 +1408,8 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           guestShare={guestShare}
           shellPreparing={shell?.runtime?.status === "preparing"}
           hasWorktree={shell?.worktreePath != null}
-          syncingMessages={syncingMessages || (staleWork && !sync.failed)}
+          detailLive={sync.live}
+          syncingMessages={syncingMessages}
           latestRun={latestRun}
           runlessWorkStartedAt={runlessWorkStartedAt}
           activeWorkStartedAt={staleWork ? null : activeWorkStartedAt}
@@ -1501,6 +1505,7 @@ interface ThreadTimelinePaneProps {
   readonly guestShare: ReturnType<typeof useThreadGuestShare>;
   readonly shellPreparing: boolean;
   readonly hasWorktree: boolean;
+  readonly detailLive: boolean;
   readonly syncingMessages: boolean;
   readonly latestRun: ThreadFeedLatestRun | null;
   readonly runlessWorkStartedAt: string | null;
@@ -1526,6 +1531,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     guestShare,
     shellPreparing,
     hasWorktree,
+    detailLive,
     syncingMessages,
     latestRun,
     runlessWorkStartedAt,
@@ -1753,6 +1759,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
         !(unsettledRunId !== null && message.runId === unsettledRunId) &&
         !(message.runId !== null && failedRunIds.has(message.runId));
       const compactionActive =
+        detailLive &&
         entry.type === "activity-group" &&
         isContextCompactionActivityGroup(entry) &&
         unsettledRunId !== null &&
@@ -1947,6 +1954,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     };
   }, [
     activeWorkStartedAt,
+    detailLive,
     embedWidth,
     environmentId,
     expandedGroups,

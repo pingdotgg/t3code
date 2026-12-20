@@ -1943,8 +1943,8 @@ const ActivityGroup = memo(function ActivityGroup(props: {
         label={
           failure
             ? `${first.summary} · ${failure}`
-            : props.row.compactionActive
-              ? m(msg("Compacting context"))
+            : !props.row.compactionActive && item.status === "running"
+              ? m(msg("Context compaction"))
               : first.summary
         }
         failed={item.status === "failed"}
