@@ -7,12 +7,14 @@ import { remarkCodexDirectives } from "./codexMarkdownDirectives.ts";
 import { remarkGithubAlerts } from "./markdownGithubAlerts.ts";
 import { markdownMathRanges, mayContainMath, parseMarkdownWithMath } from "./markdownMath.ts";
 import {
+  absoluteFilePathMatches,
   inlineCodeFilePathCandidate,
   isMarkdownFileLinkLabel,
   parseMarkdownFileLink,
   safeDecodeURIComponent,
 } from "./markdownLinks.ts";
 import { remarkEndAutolinksAtScriptPunctuation } from "./markdownScriptPunctuationAutolinks.ts";
+import { remarkKeepWindowsPaths } from "./markdownWindowsPaths.ts";
 import { fileBasename } from "./path.ts";
 
 // Codex citations and follow-ups are read as the chip or label the reply shows, not as syntax.
@@ -20,6 +22,7 @@ const parser = unified()
   .use(remarkParse)
   .use(remarkGfm)
   .use(remarkEndAutolinksAtScriptPunctuation)
+  .use(remarkKeepWindowsPaths)
   .use(remarkCodexDirectives)
   .freeze();
 const mathParser = parser().use(remarkMath, { singleDollarTextMath: true }).freeze();
@@ -421,28 +424,48 @@ export function readAloudSpeech(
       blocks.push({ spokenStart, spokenEnd: text.length, sourceStart, sourceEnd });
   };
   // A file's name and lines keep their place in its path. The words between them, such as
-  // "line", are only said: they sit on the node's opening mark, which cues leave out.
-  const sayFile = (file: SpokenFile, node: Positioned): Run => {
+  // "line", are only said: they sit on the path's opening mark, which cues leave out.
+  const sayFileRun = (file: SpokenFile, raw: Run): Run => {
     const words = fileWords(file);
-    const start = node.position?.start.offset;
-    const end = node.position?.end.offset;
-    const parts =
-      start === undefined || end === undefined ? null : fileParts(markdown.slice(start, end), file);
-    if (start === undefined || !parts) return spread(words.join(" "), node);
-    if (words.length > 1) named.push({ start, end: start + 1 });
+    const parts = fileParts(raw.text, file);
+    const open = raw.sources[0];
+    if (open === undefined || !parts) {
+      const joined = words.join(" ");
+      return {
+        text: joined,
+        sources: Array.from(
+          joined,
+          (_, index) =>
+            raw.sources[Math.floor((index * raw.sources.length) / Math.max(joined.length, 1))] ??
+            ADDED,
+        ),
+      };
+    }
+    if (words.length > 1 && open !== ADDED && open < (raw.sources[parts[0]!.start] ?? Infinity))
+      named.push({ start: open, end: open + 1 });
     const run: Run = { text: "", sources: [] };
     words.forEach((word, index) => {
       // The space goes with the word before it, so the name and lines stay apart in a cue.
       if (index) {
         run.text += " ";
-        run.sources.push(run.sources.at(-1) ?? start);
+        run.sources.push(run.sources.at(-1) ?? open);
       }
       const part = index % 2 ? undefined : parts[index / 2];
       run.text += word;
       for (let at = 0; at < word.length; at++)
-        run.sources.push(start + (part ? part.start + at : 0));
+        run.sources.push(part ? (raw.sources[part.start + at] ?? ADDED) : open);
     });
     return run;
+  };
+  const sayFile = (file: SpokenFile, node: Positioned): Run => {
+    const start = node.position?.start.offset;
+    const end = node.position?.end.offset;
+    if (start === undefined || end === undefined) return spread(fileWords(file).join(" "), node);
+    const raw = markdown.slice(start, end);
+    return sayFileRun(file, {
+      text: raw,
+      sources: Array.from({ length: raw.length }, (_, index) => start + index),
+    });
   };
   // A file's escaped name is said decoded; each of its words is cued by the whole name as shown.
   const sayUrl = (href: string, node: Positioned): Run => {
@@ -458,7 +481,33 @@ export function readAloudSpeech(
     if (said !== file) escapes.push({ start: from, end: from + file.length, text: file });
     return concat([spreadOver(said, from, from + file.length), spreadOver(words, start, from)]);
   };
-  const inline = (node: RootContent): Run => {
+  const sayProse = (run: Run): Run => {
+    const keys = sayAs(run, KEYS, sayKeys, named);
+    return words.emoji ? sayAs(keys, EMOJI, words.emoji, named) : keys;
+  };
+  const sayText = (run: Run, bareFiles: boolean): Run => {
+    const matches = bareFiles ? absoluteFilePathMatches(run.text) : [];
+    if (!matches.length) return sayProse(run);
+    const parts: Run[] = [];
+    let from = 0;
+    for (const { index, path } of matches) {
+      const file = spokenFile(path);
+      if (!file) continue;
+      if (index > from)
+        parts.push(
+          sayProse({ text: run.text.slice(from, index), sources: run.sources.slice(from, index) }),
+        );
+      parts.push(
+        sayFileRun(file, { text: path, sources: run.sources.slice(index, index + path.length) }),
+      );
+      from = index + path.length;
+    }
+    if (!parts.length) return sayProse(run);
+    if (from < run.text.length)
+      parts.push(sayProse({ text: run.text.slice(from), sources: run.sources.slice(from) }));
+    return concat(parts);
+  };
+  const inline = (node: RootContent, inLink = false): Run => {
     if (node.type === "break" || (node.type === "html" && HTML_BREAK.test(node.value)))
       return added("\n");
     if (node.type === "html" || node.type === "image" || node.type === "imageReference")
@@ -478,12 +527,13 @@ export function readAloudSpeech(
         WEB_URL.test(node.url) && [label, `http://${label}`, `https://${label}`].includes(node.url);
       if (bare) return padded(sayUrl(node.url, node));
     }
-    if ("children" in node) return concat(node.children.map(inline));
-    if (node.type === "text" || node.type === "inlineCode") {
-      const keys = sayAs(located(markdown, node.value, node), KEYS, sayKeys, named);
-      const emoji = words.emoji;
-      return node.type === "text" && emoji ? sayAs(keys, EMOJI, emoji, named) : keys;
+    if ("children" in node) {
+      const childInLink = inLink || node.type === "link" || node.type === "linkReference";
+      return concat(node.children.map((child) => inline(child, childInLink)));
     }
+    if (node.type === "text") return sayText(located(markdown, node.value, node), !inLink);
+    if (node.type === "inlineCode")
+      return sayAs(located(markdown, node.value, node), KEYS, sayKeys, named);
     return "value" in node ? located(markdown, node.value, node) : added("");
   };
   const block = (node: Root | RootContent, visible = true) => {
