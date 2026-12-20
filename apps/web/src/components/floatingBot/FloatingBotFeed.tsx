@@ -843,6 +843,8 @@ export function FloatingBotFeed({
         >
           <div
             ref={contentRef}
+            data-floating-bot-feed-content=""
+            data-loading-history={threadHistory.loading ? "" : undefined}
             className={cn(
               "pointer-events-auto relative mt-auto flex shrink-0 flex-col pt-2",
               pane ? "chat-content-lane gap-3" : "gap-1.5",

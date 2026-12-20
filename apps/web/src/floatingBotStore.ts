@@ -17,7 +17,10 @@ import { setFocusedFloatingWindow } from "./threadPopoutStore";
 export interface FloatingBotSurface {
   readonly name: string;
   readonly window: Window;
-  /** The islands' box, below the headroom the desktop panel's window takes for a top-edge drag. */
+  /**
+   * The islands' box, below the headroom the desktop panel's window takes for a top-edge drag. A
+   * window that shows only the box's bottom cuts its top off, which `--floating-bot-cut` measures.
+   */
   readonly box: HTMLElement;
   readonly root: HTMLElement;
   readonly popups: HTMLElement;
@@ -82,7 +85,9 @@ export function focusedFloatingBotWindow(): Window | undefined {
 setFocusedFloatingWindow(focusedFloatingBotWindow);
 window.desktopBridge?.onFloatingBotHeadroom?.((headroom) => {
   const surface = useFloatingBotStore.getState().surface;
-  if (surface) surface.box.style.top = `${headroom}px`;
+  if (!surface) return;
+  surface.box.style.top = `${headroom}px`;
+  surface.box.style.setProperty("--floating-bot-cut", `${Math.max(0, -headroom)}px`);
 });
 
 function mirrorFloatingBotStyles(child: Document): () => void {

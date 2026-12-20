@@ -241,8 +241,84 @@ export function emptyFloatingBotGlassFrame(isDark: boolean): FloatingBotGlassFra
     feedMask: null,
     interactiveRect: null,
     backdrop: null,
+    fitHeight: null,
     isDark,
   };
+}
+
+/** Growths with nothing under way closer together than this move the window's top edge once. */
+export const FLOATING_BOT_FIT_GROW_INTERVAL_MS = 250;
+/** How long the conversation keeps its height, with nothing under way, before the window shrinks. */
+export const FLOATING_BOT_FIT_SETTLE_MS = 500;
+
+export interface FloatingBotFit {
+  /** How much of the box's height the window shows, or null for the whole box. */
+  readonly height: number | null;
+  /** The height the conversation needs, or null while the panel needs its whole box. */
+  readonly contentHeight: number | null;
+  readonly active: boolean;
+  /** When the conversation last changed its height, or something under way ended. */
+  readonly changedAt: number;
+  readonly movedAt: number;
+}
+
+export interface FloatingBotFitInput {
+  readonly contentHeight: number | null;
+  /** A run, a send or a draft is under way, which grows the conversation again soon. */
+  readonly active: boolean;
+  /** Older history is loading in: the window keeps its height until it is in. */
+  readonly loadingHistory: boolean;
+  readonly now: number;
+}
+
+/**
+ * Each move of the window's top edge hides the panel for a few frames. A conversation that outgrows
+ * the window while something is under way takes the whole box at once, so a run moves the edge
+ * twice at most; otherwise the window follows at most every `FLOATING_BOT_FIT_GROW_INTERVAL_MS`.
+ */
+export function nextFloatingBotFit(
+  previous: FloatingBotFit | null,
+  input: FloatingBotFitInput,
+): FloatingBotFit {
+  const { contentHeight, active, now } = input;
+  if (contentHeight === null) {
+    const movedAt = previous?.height === null ? previous.movedAt : now;
+    return { height: null, contentHeight, active, changedAt: now, movedAt };
+  }
+  if (previous === null) {
+    return { height: contentHeight, contentHeight, active, changedAt: now, movedAt: now };
+  }
+  // What ended often leaves the conversation's height a frame later, so its end counts as a change.
+  const changedAt =
+    contentHeight === previous.contentHeight && (active || !previous.active)
+      ? previous.changedAt
+      : now;
+  const shown = previous.height;
+  let height = shown;
+  if (input.loadingHistory || contentHeight === shown) {
+    height = shown;
+  } else if (shown !== null && contentHeight > shown) {
+    if (active) height = null;
+    else if (now - previous.movedAt >= FLOATING_BOT_FIT_GROW_INTERVAL_MS) height = contentHeight;
+  } else if (!active && now - changedAt >= FLOATING_BOT_FIT_SETTLE_MS) {
+    height = contentHeight;
+  }
+  const movedAt = height === shown ? previous.movedAt : now;
+  return { height, contentHeight, active, changedAt, movedAt };
+}
+
+/** In how many ms the window would follow the conversation, or null when nothing waits. */
+export function floatingBotFitWaitMs(
+  fit: FloatingBotFit,
+  input: FloatingBotFitInput,
+): number | null {
+  const { contentHeight, height } = fit;
+  if (contentHeight === null || contentHeight === height || input.loadingHistory) return null;
+  if (input.active) return null;
+  if (height !== null && contentHeight > height) {
+    return Math.max(0, fit.movedAt + FLOATING_BOT_FIT_GROW_INTERVAL_MS - input.now);
+  }
+  return Math.max(0, fit.changedAt + FLOATING_BOT_FIT_SETTLE_MS - input.now);
 }
 
 export function buildFloatingBotGlassFrame(input: {
@@ -252,6 +328,7 @@ export function buildFloatingBotGlassFrame(input: {
   readonly box: FloatingBotInteractiveRect | null;
   /** The box's outline while the pointer is in the box, or null. */
   readonly backdrop: FloatingBotGlassFrame["backdrop"];
+  readonly fitHeight: number | null;
   readonly openOpacity: number;
   readonly isDark: boolean;
 }): FloatingBotGlassFrame {
@@ -301,6 +378,7 @@ export function buildFloatingBotGlassFrame(input: {
     feedMask,
     interactiveRect: input.box,
     backdrop: input.backdrop,
+    fitHeight: input.fitHeight,
     isDark: input.isDark,
   };
 }

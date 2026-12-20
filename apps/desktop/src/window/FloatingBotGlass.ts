@@ -4,6 +4,7 @@ import {
   FLOATING_BOT_MIN_CONTENT_SIZE,
   type FloatingBotContentSize,
   type FloatingBotFeedMask,
+  type FloatingBotGesture,
   type FloatingBotGlassFrame,
   type FloatingBotGlassRect,
   type FloatingBotInteractiveRect,
@@ -142,7 +143,8 @@ export function isPointOverFloatingBotMargin(
 
 /**
  * Whether the page measured the islands' box at the bottom of a window `viewHeight` tall, below
- * one of `headrooms`: then it has drawn the window's latest geometry.
+ * one of `headrooms`: then it has drawn the window's latest geometry. Under a cut-off top
+ * (a negative headroom) the page measures the part of the box the window shows.
  */
 export function floatingBotFrameFitsWindow(
   frame: Pick<FloatingBotGlassFrame, "interactiveRect">,
@@ -150,11 +152,55 @@ export function floatingBotFrameFitsWindow(
   headrooms: ReadonlySet<number>,
 ): boolean {
   const box = frame.interactiveRect;
-  return (
-    box !== null &&
-    Math.abs(box.y + box.height + FLOATING_BOT_CONTENT_INSETS.bottom - viewHeight) < 1 &&
-    headrooms.has(Math.round(box.y - FLOATING_BOT_CONTENT_INSETS.top))
-  );
+  if (
+    box === null ||
+    Math.abs(box.y + box.height + FLOATING_BOT_CONTENT_INSETS.bottom - viewHeight) >= 1
+  ) {
+    return false;
+  }
+  const top = Math.round(box.y - FLOATING_BOT_CONTENT_INSETS.top);
+  for (const headroom of headrooms) {
+    if (Math.max(0, headroom) === top) return true;
+  }
+  return false;
+}
+
+/**
+ * The headroom that shows only the bottom `fitHeight` of the islands' box: negative, the box's top
+ * cut off above the window. Zero when the box is no taller than that or nothing is fitted.
+ */
+export function floatingBotFitHeadroom(box: FloatingBotViewSize, fitHeight: number | null): number {
+  if (fitHeight === null) return 0;
+  const cut = box.height - INSET_HEIGHT - Math.ceil(fitHeight);
+  return cut > 0 ? -cut : 0;
+}
+
+/**
+ * The box grown upward to the minimum height, its bottom in place. A drag that began on the shown
+ * part of a box can end below the minimum, which the next open would restore anyway.
+ */
+export function floatingBotBoxWithMinimumHeight(box: FloatingBotRect): FloatingBotRect {
+  const minHeight = FLOATING_BOT_MIN_CONTENT_SIZE.height + INSET_HEIGHT;
+  if (box.height >= minHeight) return box;
+  return { x: box.x, y: box.y + box.height - minHeight, width: box.width, height: minHeight };
+}
+
+/** Whether a gesture drags the box's top or bottom edge, which sets the box's height. */
+export function floatingBotGestureResizesHeight(gesture: FloatingBotGesture): boolean {
+  return gesture !== "move" && (gesture.includes("n") || gesture.includes("s"));
+}
+
+/**
+ * The box a gesture starts from. A top or bottom edge starts from the part of the box the window
+ * shows, where the user took hold of it; the rest keep the whole box.
+ */
+export function floatingBotGestureStartBox(
+  gesture: FloatingBotGesture,
+  box: FloatingBotRect,
+  headroom: number,
+): FloatingBotRect {
+  if (headroom >= 0 || !floatingBotGestureResizesHeight(gesture)) return box;
+  return { x: box.x, y: box.y - headroom, width: box.width, height: box.height + headroom };
 }
 
 /**
@@ -237,7 +283,8 @@ export function computeFloatingBotDraggedPosition(
 /**
  * Moves the dragged edges with the cursor and leaves the opposite edges where they were. An edge
  * stops at the minimum size and at the area's border, but never jumps back inside an area the
- * panel already overhung when the drag began.
+ * panel already overhung when the drag began, nor out to a minimum height a box fitted to a short
+ * conversation began below.
  */
 export function computeFloatingBotEdgeResizedBounds(input: {
   readonly edge: FloatingBotResizeEdge;
@@ -266,12 +313,15 @@ export function computeFloatingBotEdgeResizedBounds(input: {
     );
   }
   if (edge.includes("n")) {
-    top = Math.max(Math.min(area.y, top), Math.min(top + deltaY, bottom - minHeight));
+    top = Math.max(
+      Math.min(area.y, top),
+      Math.min(top + deltaY, Math.max(top, bottom - minHeight)),
+    );
   }
   if (edge.includes("s")) {
     bottom = Math.min(
       Math.max(area.y + area.height, bottom),
-      Math.max(bottom + deltaY, top + minHeight),
+      Math.max(bottom + deltaY, Math.min(bottom, top + minHeight)),
     );
   }
 
@@ -647,12 +697,19 @@ export function parseFloatingBotGlassFrame(raw: unknown): FloatingBotGlassFrame 
     backdrop = { ...rect, cornerRadius: Math.max(0, cornerRadius) };
   }
 
+  let fitHeight: number | null = null;
+  if (value.fitHeight !== null && value.fitHeight !== undefined) {
+    fitHeight = parseFrameNumber(value.fitHeight);
+    if (fitHeight === null || fitHeight <= 0) return null;
+  }
+
   return {
     rects,
     feedRects,
     feedMask,
     interactiveRect,
     backdrop,
+    fitHeight,
     isDark: value.isDark,
   };
 }
