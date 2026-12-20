@@ -649,8 +649,7 @@ const make = Effect.gen(function* () {
     let uncertain = handoff.confirmingImport === true;
     if (uncertain) recovering.set(threadId, recovery);
     const scope = scopeFor(thread);
-    const original = handoff.sentBundle?.attachmentId;
-    const cached = recovery.upload?.bundle.attachmentId;
+    const cached = recovery.upload;
     const attempt = Effect.gen(function* () {
       const projectId =
         handoff.sentScratch !== undefined
@@ -770,7 +769,8 @@ const make = Effect.gen(function* () {
         }
       }
       const bundle = recovery.upload?.bundle ?? handoff.sentBundle;
-      const extras = recovery.upload?.extras ?? [];
+      const metadata = recovery.upload ?? packed;
+      const extras = metadata?.extras ?? [];
       const subagentBranches = extras.flatMap(({ branch, commit }) =>
         commit === null ? [] : [{ branch, commit }],
       );
@@ -779,7 +779,7 @@ const make = Effect.gen(function* () {
         (bundle === undefined && scratch === undefined
           ? "This thread was moved here with its conversation. Continue where it left off."
           : DEFAULT_CONTINUATION);
-      const lfsNotice = recovery.upload?.lfs
+      const lfsNotice = metadata?.lfs
         ? ` Git LFS files in this checkout arrived as pointers. ${LFS_DOWNLOAD_GUIDANCE}`
         : extras.some((extra) => extra.commit !== null && extra.lfs)
           ? ` Some moved subagent branches contain Git LFS pointers. ${LFS_DOWNLOAD_GUIDANCE}`
@@ -840,12 +840,11 @@ const make = Effect.gen(function* () {
       return yield* importThere.pipe(Effect.mapError(() => fromRemote(reply.failure)));
     }).pipe(Effect.scoped, Effect.result);
     let result = yield* attempt;
-    // A receiver restart loses upload ownership. Only replace the original on its
+    // A receiver restart loses upload ownership. Only replace a cached upload on its
     // explicit refusal. A lost reply must keep retrying the same upload.
     const refusal = result._tag === "Failure" ? result.failure.cause : undefined;
     if (
       cached !== undefined &&
-      cached === original &&
       isOrchestratorMcpFailure(refusal) &&
       (refusal.code === "thread_not_found" || refusal.code === "invalid_request") &&
       refusal.message === UPLOAD_OWNER_REFUSAL
@@ -876,6 +875,7 @@ const make = Effect.gen(function* () {
     yield* setHandoff(threadId, "departing", departed, "departed");
     stopRecovering();
     // Either upload may have landed before a reply was lost. Only now can we discard the other.
+    const original = handoff.sentBundle?.attachmentId;
     const rebuilt = recovery.upload?.bundle.attachmentId;
     if (original && rebuilt && original !== rebuilt) {
       for (const attachmentId of result.success.created ? [original] : [original, rebuilt]) {
