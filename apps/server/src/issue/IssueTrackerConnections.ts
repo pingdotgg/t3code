@@ -60,6 +60,8 @@ const make = Effect.gen(function* () {
   // between a check and the write that relied on it.
   const accountLock = yield* Semaphore.make(1);
   const random = yield* SecureRandom.SecureRandom;
+  // Primary accounts have no DB row, so track disconnects to reject stale probes.
+  const primaryDisconnectEpochs = new Map<IssueTrackerKind, number>();
 
   const requireTracker = (
     tracker: IssueTrackerKind,
@@ -198,15 +200,32 @@ const make = Effect.gen(function* () {
     api: StandaloneIssueTrackerApi,
     accountId: IssueTrackerAccountId | null,
   ) {
+    const secretName = issueTrackerSecretName(api.kind, accountId);
+    const previous = yield* secrets.get(secretName).pipe(Effect.catch(() => Effect.succeedNone));
     yield* secrets
-      .remove(issueTrackerSecretName(api.kind, accountId))
+      .remove(secretName)
       .pipe(Effect.mapError(secretFailure(api.kind, "The credential could not be removed.")));
     // Bindings to an account nobody is signed into would only produce errors in every listing.
-    yield* bindings
-      .removeAccount({ tracker: api.kind, accountId })
-      .pipe(Effect.mapError(secretFailure(api.kind, "The project bindings could not be cleared.")));
+    yield* bindings.removeAccount({ tracker: api.kind, accountId }).pipe(
+      Effect.mapError(secretFailure(api.kind, "The project bindings could not be cleared.")),
+      Effect.tapCause((bindingCause) => {
+        if (Option.isNone(previous)) return Effect.void;
+        const restoreFailed = secretFailure(
+          api.kind,
+          "Could not clear project bindings or restore the credential. Reconnect this account.",
+        );
+        return secrets
+          .set(secretName, previous.value)
+          .pipe(
+            Effect.mapError((error) => restoreFailed(new AggregateError([bindingCause, error]))),
+          );
+      }),
+    );
+    if (accountId === null) {
+      primaryDisconnectEpochs.set(api.kind, (primaryDisconnectEpochs.get(api.kind) ?? 0) + 1);
+    }
     return disconnected(api, accountId);
-  });
+  }, Effect.uninterruptible);
 
   /** Whether another of the tracker's accounts already holds this exact credential. */
   const heldElsewhere = Effect.fn("IssueTrackerConnections.heldElsewhere")(function* (
@@ -252,6 +271,10 @@ const make = Effect.gen(function* () {
         ),
       );
     }
+    const disconnectEpoch =
+      input.accountId === undefined && !addAccount
+        ? (primaryDisconnectEpochs.get(api.kind) ?? 0)
+        : undefined;
     // The tracker is asked before the lock, so a slow probe never holds up other settings.
     const probed = yield* api.probeCredential(token).pipe(
       Effect.mapError(
@@ -275,6 +298,16 @@ const make = Effect.gen(function* () {
                 ),
             )
           : yield* requireAccount(api.kind, input.accountId);
+        if (
+          disconnectEpoch !== undefined &&
+          (primaryDisconnectEpochs.get(api.kind) ?? 0) !== disconnectEpoch
+        ) {
+          return yield* new IssueTrackerConnectionError({
+            tracker: input.tracker,
+            reason: "failed",
+            detail: "This account was disconnected while checking the credential.",
+          });
+        }
         if (yield* heldElsewhere(api, accountId, token)) {
           return yield* new IssueTrackerConnectionError({
             tracker: input.tracker,
