@@ -1468,6 +1468,12 @@ export const PreviewSurfaceNoDeps = Html.component({
                       sizeField("width", m(msg("Viewport width"))),
                       h.span.class("text-xs text-muted-foreground").children("×"),
                       sizeField("height", m(msg("Viewport height"))),
+                      // A form with two fields submits on Enter only when it has a submit button.
+                      h.button
+                        .attr("type", "submit")
+                        .attr("tabindex", "-1")
+                        .attr("aria-hidden", "true")
+                        .class("sr-only"),
                     ),
                   WithTooltip(h, tips, {
                     id: "aspect-lock",
