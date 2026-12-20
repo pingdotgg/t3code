@@ -35,6 +35,14 @@ describe("terminalOutputCollapseRedraws", () => {
 });
 
 describe("appendTerminalOutput", () => {
+  it.each([
+    ["lint:   FAIL\r\tPASS", "lint:   PASS"],
+    // Fields of one redraw cut wide glyphs: a cut glyph's cells turn blank and its mark goes.
+    ["0123456进\u0301 9abcde进\u0301x\r01234567\tZ", "01234567  9abcdeZ x"],
+  ])("keeps the cells a tab skips in a redraw: %j", (input, expected) => {
+    expect(terminalOutputPlainText(feed([input]).text)).toBe(expected);
+  });
+
   const red = "\u001b[0;31mX\u001b[0m";
   it.each([
     ["abc\u001b[\r31mX", red + "bc"],
@@ -448,10 +456,19 @@ describe("appendTerminalOutput under adversarial output", () => {
       "abcdef\rX\u001b[31mred\u001b[0m\nnext line\r\u001b[2Kdone\n" +
       "\u001b[1;31mbold red\u001b[mplain\u001b[38:2::12:34:56mrgb\u001b[0m\n" +
       "\u001b[1;31mbold red again\u001b[mplain again\u001b[38:2::12:34:56mrgb again\u001b[0m";
-    for (const maxChars of [3, 1_024]) {
-      const whole = feed([input], maxChars).text;
-      for (let cut = 1; cut < input.length; cut += 1) {
-        expect(feed([input.slice(0, cut), input.slice(cut)], maxChars).text).toBe(whole);
+    // Plain lines with tabs take the fast path whole and the parser when a cut lands inside them.
+    const tabbed = "name\tsize\t\n\tindented 进\tx\nlint:   FAIL\r\tPASS\ttail\t";
+    expect(feed([tabbed]).text).toBe(
+      "name    size\n        indented 进     x\nlint:   PASS    tail",
+    );
+    // Each field of this redraw takes the row past a budget of 17, so each one trims its start.
+    const trimmed = "0123456进\u0301 9abcdef\rA\u0301\tB\u0301\tC\u0301\tD";
+    for (const text of [input, tabbed, trimmed]) {
+      for (const maxChars of [3, 17, 1_024]) {
+        const whole = feed([text, "|"], maxChars).text;
+        for (let cut = 1; cut < text.length; cut += 1) {
+          expect(feed([text.slice(0, cut), text.slice(cut), "|"], maxChars).text).toBe(whole);
+        }
       }
     }
     expect(feed(["abcdef", "\rX"], 3).text).toBe(feed(["abcdef\rX"], 3).text);
