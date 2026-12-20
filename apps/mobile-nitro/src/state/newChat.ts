@@ -332,7 +332,10 @@ export async function startNewChat(input: {
   readonly isGitRepo: boolean | null;
   /** A non-Git project folder whose tracked Git repositories can still get a worktree. */
   readonly tracksGitRepositories: boolean;
-}): Promise<{ readonly failure: string } | { readonly failure: null; readonly queued: boolean }> {
+}): Promise<
+  | { readonly failure: string; readonly discardDraft?: boolean }
+  | { readonly failure: null; readonly queued: boolean }
+> {
   const { draft, text } = input;
   if (draft.environmentId === null || draft.projectId === null) {
     return { failure: mNow(msg("Choose a project first.")) };
@@ -403,9 +406,12 @@ export async function startNewChat(input: {
     chips.commit();
     throw error;
   });
-  if (outcome === null) {
-    chips.restore();
-    return { failure: mNow(msg("The task could not be saved to the outbox.")) };
+  if (outcome === null || outcome === "removed") {
+    if (outcome === null) chips.restore();
+    return {
+      failure: mNow(msg("The task could not be saved to the outbox.")),
+      discardDraft: outcome === "removed",
+    };
   }
   chips.commit();
   if (!appAtomRegistry.get(unsentNewChatsReadyAtom)) void restoreUnsentNewChats();

@@ -501,44 +501,54 @@ export function startThreadOutbox(): Promise<boolean> {
 /**
  * Saves the chat and resolves once it is on disk, as apps/mobile's outbox does: the outbox sends
  * it from there, so the caller never waits on the server. `queued` when its environment is not
- * ready, so it lists as Unsent rather than starting now. Null when the outbox could not be read or
- * saved, or its environment was removed: nothing was queued, so the caller keeps the draft.
+ * ready, so it lists as Unsent rather than starting now. A failed read or write returns null so
+ * the caller keeps the draft. Removing the environment discards the draft too.
  */
 export async function enqueueNewChat(
   chat: QueuedNewChat,
-): Promise<{ readonly queued: boolean } | null> {
-  const startEpoch = removalEpochs.get(chat.environmentId) ?? 0;
-  if (!(await startThreadOutbox())) return null;
-  const queued = !readEnvironmentReady(chat.environmentId);
+): Promise<{ readonly queued: boolean } | "removed" | null> {
+  const startEpoch = removalEpochs.get(chat.environmentId);
+  const removed = () => removalEpochs.get(chat.environmentId) !== startEpoch;
+  if (!(await startThreadOutbox())) return removed() ? "removed" : null;
   return runSerialized(async () => {
-    if ((removalEpochs.get(chat.environmentId) ?? 0) !== startEpoch) return null;
+    if (removed()) return "removed";
     const next = [...readOutbox(), chat];
     try {
       await writeOutbox(next);
     } catch {
-      return null;
+      return removed() ? "removed" : null;
     }
-    if ((removalEpochs.get(chat.environmentId) ?? 0) !== startEpoch) {
-      // The draft still owns these files. Retry a failed rollback in the queued removal.
+    if (removed()) {
+      // Draft cleanup owns the attachments. The queued removal retries a failed rollback.
       pendingDiskCleanup = [];
       await writeOutbox(readOutbox()).catch(() => undefined);
-      return null;
+      return "removed";
     }
+    const queued = !readEnvironmentReady(chat.environmentId);
     publishOutbox(next);
     return { queued };
   });
 }
 
 /** Sends a refused chat again. */
-export function retryQueuedChat(messageId: MessageId): Promise<void> {
+export function retryQueuedChat(messageId: MessageId): Promise<boolean> {
   return runSerialized(async () => {
     const chats = readOutbox().map((chat) => {
       if (chat.messageId !== messageId) return chat;
       const { failure: _failure, ...retry } = chat;
       return retry;
     });
-    await writeOutbox(chats);
+    try {
+      await writeOutbox(chats);
+    } catch {
+      alert(
+        mNow(msg("Could not start thread")),
+        mNow(msg("The task could not be saved to the outbox.")),
+      );
+      return false;
+    }
     publishOutbox(chats);
+    return true;
   });
 }
 
