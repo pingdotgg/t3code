@@ -1832,11 +1832,10 @@ export function sanitizeTerminalHistoryChunk(
               oversized ||
               (!cancelled &&
                 isStrippableCsiFinalByte(cursorCodePoint) &&
-                (cursorCodePoint === 0x6e ||
-                  shouldStripCsiSequence(
-                    input.slice(contentStart, cursor).replace(/[^\x20-\x7e]+/g, ""),
-                    input[cursor] ?? "",
-                  )));
+                shouldStripCsiSequence(
+                  input.slice(contentStart, cursor).replace(/[^\x20-\x7e]+/g, ""),
+                  input[cursor] ?? "",
+                ));
             const end = cursor + 1;
             if (!strip) {
               if (prefix.length > 0) {
@@ -1998,9 +1997,6 @@ export function sanitizeTerminalHistoryChunk(
     index = nextSequenceStart === -1 ? input.length : nextSequenceStart;
   }
 
-  if (keptStart === 0 && visibleText.length === 0) {
-    return { visibleText: input, pendingControlSequence: c1Introducer };
-  }
   flushKept(input.length);
   return { visibleText, pendingControlSequence: c1Introducer };
 }
