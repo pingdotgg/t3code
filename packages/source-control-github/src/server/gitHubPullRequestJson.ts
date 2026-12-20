@@ -1450,6 +1450,8 @@ export interface GitHubReviewThreadEntry {
 }
 
 export interface GitHubReviewThreadPage {
+  readonly threadCount: number;
+  readonly pageSize: number;
   readonly threads: ReadonlyArray<GitHubReviewThreadEntry>;
   readonly nextCursor: string | null;
   readonly reactions: ReadonlyArray<PullRequestReaction>;
@@ -1643,6 +1645,8 @@ export function toReviewThreadPage(result: ReviewThreads.Result): GitHubReviewTh
     if (reactions.length > 0) reactionsById.set(id, reactions);
   }
   return {
+    threadCount: pullRequest.reviewThreads.totalCount,
+    pageSize: pullRequest.reviewThreads.nodes?.length ?? 0,
     threads: page.entries,
     nextCursor: page.nextCursor,
     reactions: toReactions(pullRequest.reactionGroups, viewer),

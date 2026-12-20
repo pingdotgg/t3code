@@ -94,7 +94,8 @@ query ReviewThreads($owner: String!, $name: String!, $number: Int!, $requestedRe
   }
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
-      reviewThreads(first: 100) {
+      # GitHub charges for nested comments and reactors even on a PR with no threads.
+      reviewThreads(first: 10) {
         ...ReviewThreadPage
       }
       viewerCanUpdate
@@ -204,13 +205,19 @@ query ReviewThreads($owner: String!, $name: String!, $number: Int!, $requestedRe
 
 # The review threads past the first page. Everything else `ReviewThreads` asks for describes the
 # whole pull request and arrived with that page, so later pages carry the threads alone.
-query ReviewThreadPages($owner: String!, $name: String!, $number: Int!, $after: String!) {
+query ReviewThreadPages(
+  $owner: String!
+  $name: String!
+  $number: Int!
+  $first: Int!
+  $after: String!
+) {
   viewer {
     login
   }
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
-      reviewThreads(first: 100, after: $after) {
+      reviewThreads(first: $first, after: $after) {
         ...ReviewThreadPage
       }
     }

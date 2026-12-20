@@ -2878,14 +2878,17 @@ export const make = Effect.gen(function* () {
         const dismissalsByReviewId = new Map(first.dismissalsByReviewId);
         const dismissalCursor = first.nextDismissalCursor;
         let cursor = first.nextCursor;
-        let page = 1;
-        // Later pages carry the threads alone; the PR-wide fields above come from the first.
-        while (cursor !== null && page < REVIEW_THREAD_PAGES) {
+        const limit = REVIEW_THREAD_PAGES * 100;
+        let requested = first.pageSize;
+        while (cursor !== null && requested < limit) {
+          // Use the count to size requests, but follow the cursor if new threads appeared.
+          const remaining = first.threadCount - requested;
+          const size = Math.min(100, limit - requested, remaining > 0 ? remaining : 100);
           const later: Pick<
             GitHubReviewThreadPage,
             "threads" | "nextCursor" | "avatarsByLogin" | "botLogins"
           > = yield* client
-            .ReviewThreadPages({ owner, name, number: input.number, after: cursor })
+            .ReviewThreadPages({ owner, name, number: input.number, first: size, after: cursor })
             .pipe(
               graphql(target),
               Effect.map(toLaterReviewThreadPage),
@@ -2896,7 +2899,7 @@ export const make = Effect.gen(function* () {
           for (const [login, avatarUrl] of later.avatarsByLogin)
             avatarsByLogin.set(login, avatarUrl);
           cursor = later.nextCursor;
-          page += 1;
+          requested += size;
         }
 
         if (dismissalCursor !== null) {

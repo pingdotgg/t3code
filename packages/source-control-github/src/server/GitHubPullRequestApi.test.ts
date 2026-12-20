@@ -398,6 +398,7 @@ function reviewThreadsPage(
   nodes: ReadonlyArray<Record<string, unknown>>,
   endCursor: string | null,
   requestedReviewers: ReadonlyArray<Record<string, unknown>> = [],
+  totalCount = nodes.length,
 ): string {
   return encodeJson({
     data: {
@@ -405,7 +406,7 @@ function reviewThreadsPage(
       repository: {
         pullRequest: {
           reviewThreads: {
-            totalCount: nodes.length,
+            totalCount,
             pageInfo: { hasNextPage: endCursor !== null, endCursor },
             nodes,
           },
@@ -3524,12 +3525,16 @@ layer("GitHubPullRequestApi.layer", (it) => {
 
   it.effect("follows the cursor to the review threads the first page left behind", () =>
     Effect.gen(function* () {
+      const firstPage = Array.from({ length: 10 }, (_, i) => `c${i + 1}`);
       mockedExecute.mockReturnValueOnce(
         Effect.succeed(
           output(
-            reviewThreadsPage([thread("PRRT_1", "c1")], "Y3Vyc29yOjE", [
-              { __typename: "User", login: "prior", name: null, avatarUrl: "https://avatars/p" },
-            ]),
+            reviewThreadsPage(
+              firstPage.map((id) => thread(`PRRT_${id}`, id)),
+              "Y3Vyc29yOjE",
+              [{ __typename: "User", login: "prior", name: null, avatarUrl: "https://avatars/p" }],
+              11,
+            ),
           ),
         ),
       );
@@ -3539,8 +3544,8 @@ layer("GitHubPullRequestApi.layer", (it) => {
             reviewThreadsPage(
               [
                 {
-                  ...thread("PRRT_2", "c2"),
-                  comments: threadComments(["c2"], null, 1, {
+                  ...thread("PRRT_c11", "c11"),
+                  comments: threadComments(["c11"], null, 1, {
                     __typename: "Bot",
                     login: "later-bot",
                     avatarUrl: "https://avatars/later-bot",
@@ -3567,11 +3572,11 @@ layer("GitHubPullRequestApi.layer", (it) => {
       assert(later.kind === "graphql");
       expect(later).toMatchObject({
         operationName: "ReviewThreadPages",
-        variables: { after: "Y3Vyc29yOjE" },
+        variables: { first: 1, after: "Y3Vyc29yOjE" },
       });
       for (const field of ["reviewRequests", "commits(", "reviewDismissals", "latestReviews"])
         expect(later.query).not.toContain(field);
-      expect(conversation.comments.map((comment) => comment.id)).toEqual(["c1", "c2"]);
+      expect(conversation.comments.map((comment) => comment.id)).toEqual([...firstPage, "c11"]);
       expect(conversation.reviewers.map((reviewer) => reviewer.login)).toEqual(["prior"]);
       expect(conversation.avatarsByLogin.get("later-bot")).toBe("https://avatars/later-bot");
       expect(conversation.botLogins.has("later-bot")).toBe(true);
