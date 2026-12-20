@@ -2163,9 +2163,8 @@ const make = Effect.gen(function* () {
       });
   };
 
-  // The desktop draws its tabs in its own webview, so they never get a streamed viewer.
-  const isVisible = (tab: ServerTab, desktopShown?: boolean) =>
-    tab.viewers.size > 0 || (tab.desktop !== null && desktopChannel.isShown(tab, desktopShown));
+  const isVisible = (tab: ServerTab, ifUnknown?: boolean) =>
+    tab.viewers.size > 0 || (tab.desktop !== null && desktopChannel.isShown(tab, ifUnknown));
 
   const reclaimingTabs = new Set<ServerTab>();
   const idleAgentTabs = () => {
@@ -2472,7 +2471,7 @@ const make = Effect.gen(function* () {
   const statusWithTitle = async (
     tab: ServerTab | undefined,
     agentSessionId?: string,
-    desktopShown?: boolean,
+    explicitReveal = false,
   ): Promise<PreviewAutomationStatus> => {
     if (!tab) {
       return {
@@ -2499,8 +2498,8 @@ const make = Effect.gen(function* () {
             () => "",
           ).then((title) => title || null),
     ]);
-    // A report arriving during the title or viewport read supersedes the wait result.
-    const visible = isVisible(tab, desktopShown);
+    // Viewers and desktop reports can change during the title and viewport reads.
+    const visible = isVisible(tab, !explicitReveal);
     return {
       available: true,
       visible,
@@ -3143,7 +3142,6 @@ const make = Effect.gen(function* () {
                 });
             }
             const reveal = open.open ?? open.show;
-            let desktopShown: boolean | undefined;
             if (reveal !== false) {
               await runPromise(
                 manager.requestReveal({
@@ -3157,7 +3155,7 @@ const make = Effect.gen(function* () {
                 if (tab.desktop === null) {
                   await awaitViewer(tab, Math.min(REVEAL_VIEWER_WAIT_MS, remainingMs));
                 } else {
-                  desktopShown = await runPromise(
+                  await runPromise(
                     desktopChannel.awaitShown(
                       tab,
                       Math.max(0, Math.min(REVEAL_DESKTOP_SHOWN_WAIT_MS, remainingMs)),
@@ -3166,7 +3164,7 @@ const make = Effect.gen(function* () {
                 }
               }
             }
-            return statusWithTitle(tab, request.agentSessionId, desktopShown);
+            return statusWithTitle(tab, request.agentSessionId, reveal === true);
           },
           deadlineMs,
         );
@@ -3297,7 +3295,7 @@ const make = Effect.gen(function* () {
         return statusWithTitle(
           tab,
           request.agentSessionId,
-          PreviewAutomationBroker.unconfirmedReveal in navigateInput ? false : undefined,
+          PreviewAutomationBroker.explicitReveal in navigateInput,
         );
       }
       case "resize": {
