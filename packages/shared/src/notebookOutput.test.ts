@@ -74,3 +74,11 @@ it("bounds cursor padding across many short notebook lines", () => {
   ).toEqual(Array.from({ length: 200 }, () => ["b", "c"]).flat());
   expect(notebookStreamText("\u001b[999999999Id")).toBe(" ".repeat(256) + "d");
 });
+
+it("strips terminal control strings in a notebook stream without line edits", () => {
+  expect(notebookStreamText("a\u001bPpayload\u001b\\b\n")).toBe("ab\n");
+  expect(notebookStreamText("a\u001b_Ga=T;foo\rbar\u001b\\b\n")).toBe("ab\n");
+  expect(
+    notebookStreamText("a\u0090dcs\u009cb\u0098sos\u009c\u009epm\u009c\u009fapc\u009cc\n"),
+  ).toBe("abc\n");
+});
