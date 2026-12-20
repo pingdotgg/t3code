@@ -102,6 +102,7 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
+import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import {
   SUBAGENT_RESULT_TURN_ITEM_TYPES,
@@ -4118,19 +4119,41 @@ const make = Effect.gen(function* () {
       const limit = input.limit ?? DEFAULT_THREAD_READ_LIMIT;
       const maxChars = input.maxCharsPerItem ?? DEFAULT_THREAD_ITEM_MAX_CHARS;
       const newestFirst = input.beforePosition !== undefined || input.afterPosition === undefined;
-      const timeline = yield* threadManagement
-        .getTimelinePage(shell.id, {
-          ...(input.afterPosition === undefined ? {} : { afterPosition: input.afterPosition }),
-          ...(newestFirst
-            ? { beforePosition: input.beforePosition ?? Number.POSITIVE_INFINITY }
-            : {}),
-          limit,
-          view,
-          ...(input.itemId === undefined ? {} : { itemId: input.itemId }),
-        })
-        .pipe(Effect.mapError(threadManagementFailure));
+      const skipReads =
+        view === "activity" && input.itemId === undefined && scope.thread?.threadId === shell.id;
+      let afterPosition = input.afterPosition;
+      let beforePosition = newestFirst
+        ? (input.beforePosition ?? Number.POSITIVE_INFINITY)
+        : undefined;
+      const readPage = () =>
+        threadManagement
+          .getTimelinePage(shell.id, {
+            ...(afterPosition === undefined ? {} : { afterPosition }),
+            ...(beforePosition === undefined ? {} : { beforePosition }),
+            limit,
+            view,
+            ...(input.itemId === undefined ? {} : { itemId: input.itemId }),
+          })
+          .pipe(Effect.mapError(threadManagementFailure));
+      let timeline = yield* readPage();
+      let visibleItems = timeline.items;
+      // Keep original positions and cross read-only pages without returning a dead cursor.
+      while (skipReads) {
+        visibleItems = timeline.items.filter(
+          ({ item }) =>
+            item.type !== "dynamic_tool" ||
+            item.status !== "completed" ||
+            resolveT3McpToolId(item.toolName) !== "t3_thread_read",
+        );
+        const edge = newestFirst ? timeline.items[0] : timeline.items.at(-1);
+        if (visibleItems.length || !edge || !(newestFirst ? timeline.hasEarlier : timeline.hasMore))
+          break;
+        if (newestFirst) beforePosition = edge.position;
+        else afterPosition = edge.position;
+        timeline = yield* readPage();
+      }
       const messageIdsByThread = new Map<ThreadId, Array<MessageId>>();
-      for (const row of timeline.items) {
+      for (const row of visibleItems) {
         if (row.item.type !== "user_message" && row.item.type !== "assistant_message") continue;
         const ids = messageIdsByThread.get(row.sourceThreadId) ?? [];
         ids.push(row.item.messageId);
@@ -4176,7 +4199,7 @@ const make = Effect.gen(function* () {
           ...(timeline.hasEarlier ? { earlierPosition: 0 } : {}),
           note: THREAD_READ_TRUNCATED_NOTE,
         },
-        timeline.items.map((row) => ({
+        visibleItems.map((row) => ({
           row,
           maxChars,
           messagesByThreadId,
@@ -4184,7 +4207,7 @@ const make = Effect.gen(function* () {
         })),
         newestFirst,
       );
-      const page = timeline.items.slice(start, start + items.length);
+      const page = visibleItems.slice(start, start + items.length);
       const returnedRunIds = new Set(
         page.filter((row) => row.sourceThreadId === target.thread.id).map((row) => row.item.runId),
       );
@@ -4243,7 +4266,7 @@ const make = Effect.gen(function* () {
         recentRuns,
         items,
         nextPosition: items.at(-1)?.position ?? null,
-        hasMore: timeline.hasMore || (!newestFirst && items.length < timeline.items.length),
+        hasMore: timeline.hasMore || (!newestFirst && items.length < visibleItems.length),
         ...(earlierPosition === null ? {} : { earlierPosition }),
         ...(items.some((item) => item.textTruncated) ? { note: THREAD_READ_TRUNCATED_NOTE } : {}),
       } satisfies OrchestratorMcpThreadReadResult;

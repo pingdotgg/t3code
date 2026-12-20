@@ -1851,8 +1851,9 @@ export function summarizeT3ToolCalls(
       break;
     }
     case "thread-read": {
-      if (threadIds.every((value) => value !== undefined)) {
-        const count = new Set(threadIds).size;
+      const distinctThreads = new Set(threadIds);
+      if (!distinctThreads.has(undefined) && distinctThreads.size === selected.length) {
+        const count = distinctThreads.size;
         label = done
           ? resolve(
               msg`${plural(

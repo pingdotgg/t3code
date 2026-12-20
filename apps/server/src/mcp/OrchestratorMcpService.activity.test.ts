@@ -815,6 +815,58 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
     }),
   );
 
+  it.effect("pages past self-reads in both directions and keeps them addressable by ID", () =>
+    Effect.gen(function* () {
+      const shell = makeShell({ threadId: parentThreadId, title: "Parent" });
+      const projection = makeProjection(shell, {
+        runs: [makeRun({ id: activeRunId, ordinal: 1, status: "running" })],
+      });
+      const rows = [0, 1, 2].map((position) =>
+        makeDynamicToolTimelineRow({
+          position,
+          sourceThreadId: parentThreadId,
+          sourceItemId: TurnItemId.make(`read-${position}`),
+          runId: activeRunId,
+          toolName: position === 1 ? "other" : "mcp__t3-code__t3_thread_read",
+          toolInput: { threadId: parentThreadId },
+          toolOutput: {},
+        }),
+      );
+      const layer = layerService({
+        getTimelinePage: (_, options) => {
+          const position = options.itemId
+            ? 0
+            : options.beforePosition === undefined
+              ? (options.afterPosition ?? -1) + 1
+              : Math.min(3, options.beforePosition) - 1;
+          return Effect.succeed({
+            items: rows.slice(position, position + 1),
+            totalItems: 3,
+            hasMore: position < 2,
+            hasEarlier: position > 0,
+          });
+        },
+        getThreadRecords: () => Effect.succeed(projection),
+        getProjectThreadRecords: () => Effect.succeed(projection),
+        getRunCount: () => Effect.succeed(projection.runs.length),
+        getThreadShell: () => Effect.succeed(shell),
+      });
+      yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const read = { threadId: parentThreadId, view: "activity", limit: 1 } as const;
+        const latest = yield* service.readThread(makeScope(), read);
+        expect(latest.earlierPosition).toBe(1);
+        const first = yield* service.readThread(makeScope(), { ...read, afterPosition: -1 });
+        expect(first.nextPosition).toBe(1);
+        const direct = yield* service.readThread(makeScope(), {
+          ...read,
+          itemId: TurnItemId.make("read-0"),
+        });
+        expect(direct.items[0]?.position).toBe(0);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
   it.effect("readThread returns the newest items that fit the response budget", () =>
     Effect.gen(function* () {
       const shell = makeShell({ threadId: parentThreadId, title: "Parent" });
