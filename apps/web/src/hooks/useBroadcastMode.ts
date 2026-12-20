@@ -213,6 +213,7 @@ export function maskBroadcastText(doc: Document) {
     root.addEventListener("input", input, true);
     // React blur handlers may restore an uncontrolled input's value without an input event.
     root.addEventListener("focusout", input);
+    if (!mask) root.addEventListener("pointerdown", focusHiddenEditor, true);
   }
 
   function disconnect(root: Document | ShadowRoot) {
