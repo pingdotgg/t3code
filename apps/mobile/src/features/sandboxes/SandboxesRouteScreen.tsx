@@ -115,6 +115,7 @@ function HostSandboxes(props: {
   const [sleepingToggledQuery, setSleepingToggledQuery] = useState<string | null>(null);
   const [otherOpen, setOtherOpen] = useState(false);
   const [otherToggledQuery, setOtherToggledQuery] = useState<string | null>(null);
+  const [profilesOpen, setProfilesOpen] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const search = {
     value: query,
@@ -576,57 +577,84 @@ function HostSandboxes(props: {
               </SettingsSection>
             ) : null}
             {status.data.profiles.length > 0 ? (
-              <SettingsSection title={gt`Profiles`}>
-                {status.data.profiles.map((profile) => (
-                  <ProfileRow
-                    key={profile.name}
-                    profile={profile}
-                    isDefault={profile.name === effectiveDefaultProfile}
-                    onPress={
-                      controlPlane
-                        ? () =>
-                            navigation.navigate("SettingsSandboxProfile", {
-                              profile: profile.name,
-                            })
-                        : undefined
-                    }
-                  />
-                ))}
-                {healthyProfiles.length > 0 ? (
-                  <MenuSelectRow
-                    borderTop
-                    label={gt`Default profile`}
-                    value={
-                      defaultProfileOverride ??
-                      (status.data.defaultProfile
-                        ? controlPlane
-                          ? gt`Control plane (${{ profile: status.data.defaultProfile }})`
-                          : gt`Host (${{ profile: status.data.defaultProfile }})`
-                        : controlPlane
-                          ? gt`Control plane default`
-                          : gt`Host default`)
-                    }
-                    actions={[
-                      {
-                        id: "__default__",
-                        title: controlPlane ? gt`Control plane default` : gt`Host default`,
-                        ...(status.data.defaultProfile
-                          ? { subtitle: gt`Currently ${{ profile: status.data.defaultProfile }}` }
-                          : {}),
-                        state: defaultProfileOverride === null ? ("on" as const) : ("off" as const),
-                      },
-                      ...healthyProfiles.map((profile) => ({
-                        id: profile.name,
-                        title: profile.name,
-                        ...(profile.provider ? { subtitle: profile.provider } : {}),
-                        state:
-                          defaultProfileOverride === profile.name
-                            ? ("on" as const)
-                            : ("off" as const),
-                      })),
-                    ]}
-                    onSelect={(nextValue) => void onSelectDefaultProfile(nextValue)}
-                  />
+              <SettingsSection>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityState={{ expanded: profilesOpen }}
+                  onPress={() => setProfilesOpen((open) => !open)}
+                  className="flex-row items-center justify-between gap-3 px-4 py-3 active:opacity-70"
+                >
+                  <Text textRole="body" className="font-t3-medium text-foreground">
+                    {gt`Profiles`}
+                  </Text>
+                  <View className="flex-row items-center gap-2">
+                    <Text className="text-sm text-foreground-muted">
+                      {status.data.profiles.length}
+                    </Text>
+                    <SymbolView
+                      name={profilesOpen ? "chevron.down" : "chevron.right"}
+                      size={12}
+                      tintColorClassName="accent-chevron"
+                    />
+                  </View>
+                </Pressable>
+                {profilesOpen ? (
+                  <View className="border-t border-border-subtle">
+                    {status.data.profiles.map((profile) => (
+                      <ProfileRow
+                        key={profile.name}
+                        profile={profile}
+                        isDefault={profile.name === effectiveDefaultProfile}
+                        onPress={
+                          controlPlane
+                            ? () =>
+                                navigation.navigate("SettingsSandboxProfile", {
+                                  profile: profile.name,
+                                })
+                            : undefined
+                        }
+                      />
+                    ))}
+                    {healthyProfiles.length > 0 ? (
+                      <MenuSelectRow
+                        borderTop
+                        label={gt`Default profile`}
+                        value={
+                          defaultProfileOverride ??
+                          (status.data.defaultProfile
+                            ? controlPlane
+                              ? gt`Control plane (${{ profile: status.data.defaultProfile }})`
+                              : gt`Host (${{ profile: status.data.defaultProfile }})`
+                            : controlPlane
+                              ? gt`Control plane default`
+                              : gt`Host default`)
+                        }
+                        actions={[
+                          {
+                            id: "__default__",
+                            title: controlPlane ? gt`Control plane default` : gt`Host default`,
+                            ...(status.data.defaultProfile
+                              ? {
+                                  subtitle: gt`Currently ${{ profile: status.data.defaultProfile }}`,
+                                }
+                              : {}),
+                            state:
+                              defaultProfileOverride === null ? ("on" as const) : ("off" as const),
+                          },
+                          ...healthyProfiles.map((profile) => ({
+                            id: profile.name,
+                            title: profile.name,
+                            ...(profile.provider ? { subtitle: profile.provider } : {}),
+                            state:
+                              defaultProfileOverride === profile.name
+                                ? ("on" as const)
+                                : ("off" as const),
+                          })),
+                        ]}
+                        onSelect={(nextValue) => void onSelectDefaultProfile(nextValue)}
+                      />
+                    ) : null}
+                  </View>
                 ) : null}
               </SettingsSection>
             ) : null}

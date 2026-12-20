@@ -404,6 +404,13 @@ describe("SandboxesRouteScreen", () => {
     expect(container.textContent).toContain("Sleeping sandboxes");
     expect(container.textContent).not.toContain("docs");
     expect(container.textContent).toContain("From sbxctl on MacBook.");
+    expect(container.textContent).toContain("Profiles");
+    expect(container.textContent).not.toContain("modal · 2 sandboxes");
+
+    const toggleProfiles = [...container.querySelectorAll("button")].find((button) =>
+      button.textContent?.includes("Profiles"),
+    );
+    await act(async () => toggleProfiles!.click());
     expect(container.textContent).toContain("modal · 2 sandboxes");
 
     const toggleSleeping = [...container.querySelectorAll("button")].find((button) =>
@@ -548,6 +555,11 @@ describe("SandboxesRouteScreen", () => {
       isPending: false,
     };
     await render();
+    expect(container.textContent).not.toContain("Default profile");
+    const toggleProfiles = [...container.querySelectorAll("button")].find((button) =>
+      button.textContent?.includes("Profiles"),
+    );
+    await act(async () => toggleProfiles!.click());
     await press("gpu");
     expect(mocks.savePreferences).toHaveBeenCalledWith({ sandboxDefaultProfile: "gpu" });
 
@@ -629,6 +641,11 @@ describe("SandboxesRouteScreen", () => {
       isPending: false,
     };
     await render();
+    expect(container.textContent).not.toContain("Default profile");
+    const toggleProfiles = [...container.querySelectorAll("button")].find((button) =>
+      button.textContent?.includes("Profiles"),
+    );
+    await act(async () => toggleProfiles!.click());
     await press("gpu");
     expect(mocks.savePreferences).toHaveBeenCalledWith({ sandboxDefaultProfile: "gpu" });
 

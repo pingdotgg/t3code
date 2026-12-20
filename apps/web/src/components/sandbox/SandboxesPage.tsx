@@ -123,6 +123,7 @@ import { randomUUID } from "~/lib/utils";
 import { Input } from "../ui/input";
 import { RefreshIcon } from "../ui/refresh-icon";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { Separator } from "../ui/separator";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 
@@ -958,6 +959,7 @@ export function SandboxesPage({
   );
   const [otherSandboxesOpen, setOtherSandboxesOpen] = useState(false);
   const [otherSandboxesToggledQuery, setOtherSandboxesToggledQuery] = useState<string | null>(null);
+  const [configuredProfilesOpen, setConfiguredProfilesOpen] = useState(false);
   const [createPanelOpen, setCreatePanelOpen] = useState(false);
 
   const [createProfile, setCreateProfile] = useState<string | undefined>(undefined);
@@ -1800,7 +1802,12 @@ export function SandboxesPage({
               {statusData.error}
             </div>
           ) : null}
-          {sandboxes.length > 0 ? <SandboxUsageSummary summary={usageSummary} mode={mode} /> : null}
+          {sandboxes.length > 0 ? (
+            <>
+              <SandboxUsageSummary summary={usageSummary} mode={mode} />
+              <Separator />
+            </>
+          ) : null}
           <div className="flex flex-wrap items-center gap-2">
             <ToggleGroup
               variant="segmented"
@@ -2116,85 +2123,112 @@ export function SandboxesPage({
           )}
 
           {profiles.length > 0 ? (
-            <section className="flex flex-col gap-2.5 pt-2">
-              <h2 className="font-medium text-muted-foreground text-xs uppercase tracking-wider">
-                <T>Configured profiles</T>
-              </h2>
-              <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-                {profiles.map((profile) => {
-                  const isDefaultProfile = profile.name === defaultProfile;
-                  return (
-                    <div
-                      key={profile.name}
-                      className="flex flex-col gap-1.5 rounded-lg border border-border/70 bg-card/35 px-3 py-2.5 text-xs"
-                    >
-                      <div className="flex min-h-6 items-center justify-between gap-2">
-                        <div className="flex min-w-0 items-center gap-1.5">
-                          <span className="truncate font-medium text-foreground">
-                            {profile.name}
-                          </span>
-                          {isDefaultProfile ? (
-                            <Badge size="sm" variant="secondary">
-                              <T>Default</T>
-                            </Badge>
-                          ) : null}
+            <section className="flex flex-col pt-1">
+              <Collapsible open={configuredProfilesOpen} onOpenChange={setConfiguredProfilesOpen}>
+                <CollapsibleTrigger className="flex w-full items-center justify-between gap-2 rounded-lg border border-border/70 bg-card/40 px-3 py-2 text-left text-xs font-medium text-muted-foreground transition-colors hover:border-border hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
+                  <span className="flex min-w-0 items-center gap-2">
+                    <ChevronRightIcon
+                      aria-hidden="true"
+                      className={cn(
+                        "size-3.5 shrink-0 transition-transform duration-150 motion-reduce:transition-none",
+                        configuredProfilesOpen && "rotate-90",
+                      )}
+                    />
+                    <span className="truncate">
+                      <T>Configured profiles</T>
+                    </span>
+                  </span>
+                  <span className="flex shrink-0 items-center gap-1.5">
+                    <Badge size="sm" variant="outline">
+                      {profiles.length}
+                    </Badge>
+                  </span>
+                </CollapsibleTrigger>
+                <CollapsiblePanel>
+                  <div
+                    className={cn(
+                      "pt-2.5",
+                      mode === "panel"
+                        ? "flex flex-col gap-2"
+                        : "grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3",
+                    )}
+                  >
+                    {profiles.map((profile) => {
+                      const isDefaultProfile = profile.name === defaultProfile;
+                      return (
+                        <div
+                          key={profile.name}
+                          className="flex flex-col gap-1.5 rounded-lg border border-border/70 bg-card/35 px-3 py-2.5 text-xs"
+                        >
+                          <div className="flex min-h-6 items-center justify-between gap-2">
+                            <div className="flex min-w-0 items-center gap-1.5">
+                              <span className="truncate font-medium text-foreground">
+                                {profile.name}
+                              </span>
+                              {isDefaultProfile ? (
+                                <Badge size="sm" variant="secondary">
+                                  <T>Default</T>
+                                </Badge>
+                              ) : null}
+                            </div>
+                            {!profile.error && !isDefaultProfile ? (
+                              <Button
+                                size="xs"
+                                variant="ghost-muted"
+                                className="shrink-0"
+                                disabled={settingDefaultProfile !== null}
+                                onClick={() => void handleSetDefaultProfile(profile.name)}
+                              >
+                                <T>Set as default</T>
+                              </Button>
+                            ) : defaultProfileOverride === profile.name ? (
+                              <Button
+                                size="xs"
+                                variant="ghost-muted"
+                                className="shrink-0"
+                                disabled={settingDefaultProfile !== null}
+                                onClick={() => void handleResetDefaultProfile()}
+                              >
+                                <T>Reset default</T>
+                              </Button>
+                            ) : null}
+                          </div>
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="min-w-0 truncate text-2xs text-muted-foreground">
+                              {profile.provider ? `${profile.provider} · ` : ""}
+                              <T>
+                                <Var>{profile.sandboxCount}</Var> sandboxes
+                              </T>
+                            </div>
+                            <div className="flex shrink-0 items-center gap-1">
+                              {profile.hasS3Plugin ? (
+                                <Badge size="sm" variant="info">
+                                  s3
+                                </Badge>
+                              ) : null}
+                              {profile.hasT3Plugin ? (
+                                <Badge size="sm" variant="info">
+                                  t3
+                                </Badge>
+                              ) : null}
+                              {profile.hasSshPlugin ? (
+                                <Badge size="sm" variant="secondary">
+                                  ssh
+                                </Badge>
+                              ) : null}
+                              {profile.hasTailscalePlugin ? (
+                                <Badge size="sm" variant="secondary">
+                                  tailscale
+                                </Badge>
+                              ) : null}
+                            </div>
+                          </div>
                         </div>
-                        {!profile.error && !isDefaultProfile ? (
-                          <Button
-                            size="xs"
-                            variant="ghost-muted"
-                            className="shrink-0"
-                            disabled={settingDefaultProfile !== null}
-                            onClick={() => void handleSetDefaultProfile(profile.name)}
-                          >
-                            <T>Set as default</T>
-                          </Button>
-                        ) : defaultProfileOverride === profile.name ? (
-                          <Button
-                            size="xs"
-                            variant="ghost-muted"
-                            className="shrink-0"
-                            disabled={settingDefaultProfile !== null}
-                            onClick={() => void handleResetDefaultProfile()}
-                          >
-                            <T>Reset default</T>
-                          </Button>
-                        ) : null}
-                      </div>
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="min-w-0 truncate text-2xs text-muted-foreground">
-                          {profile.provider ? `${profile.provider} · ` : ""}
-                          <T>
-                            <Var>{profile.sandboxCount}</Var> sandboxes
-                          </T>
-                        </div>
-                        <div className="flex shrink-0 items-center gap-1">
-                          {profile.hasS3Plugin ? (
-                            <Badge size="sm" variant="info">
-                              s3
-                            </Badge>
-                          ) : null}
-                          {profile.hasT3Plugin ? (
-                            <Badge size="sm" variant="info">
-                              t3
-                            </Badge>
-                          ) : null}
-                          {profile.hasSshPlugin ? (
-                            <Badge size="sm" variant="secondary">
-                              ssh
-                            </Badge>
-                          ) : null}
-                          {profile.hasTailscalePlugin ? (
-                            <Badge size="sm" variant="secondary">
-                              tailscale
-                            </Badge>
-                          ) : null}
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
+                      );
+                    })}
+                  </div>
+                </CollapsiblePanel>
+              </Collapsible>
             </section>
           ) : null}
         </>
