@@ -148,6 +148,7 @@ import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as Struct from "effect/Struct";
 
 import * as ProjectStore from "./ProjectStore.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
@@ -2954,8 +2955,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         (candidate) => candidate.id === storedQueuedRun.userMessageId,
       );
       const modelSelection = queuedRunModelSelection(projection, storedQueuedRun);
-      const queuedRun = {
-        ...storedQueuedRun,
+      // A released prompt is user input. A restart during session setup must hold it again.
+      const recoveredPrompt =
+        storedQueuedRun.restartContinuationOfRunId !== undefined &&
+        queuedMessage?.createdBy === "user";
+      const queuedRun: OrchestrationV2Run = {
+        ...(recoveredPrompt
+          ? Struct.omit(storedQueuedRun, ["restartContinuationOfRunId"])
+          : storedQueuedRun),
         modelSelection,
         providerInstanceId: modelSelection.instanceId,
       };
@@ -8594,12 +8601,32 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           turnItems.every(
             (item) =>
               (item.type === "user_message" && item.messageId === prompt.id) ||
-              (item.type === "system_notice" && item.providerTurnId === null) ||
-              (item.type === "command_execution" &&
-                item.providerTurnId === null &&
-                item.input === WORKSPACE_PREPARATION_INPUT),
+              (item.providerTurnId === null &&
+                (item.type === "system_notice" ||
+                  item.type === "handoff" ||
+                  (item.type === "command_execution" &&
+                    item.input === WORKSPACE_PREPARATION_INPUT))),
           )
         ) {
+          // Inline history went in the same unconfirmed prompt. Let the next send carry it again.
+          const { contextHandoffs } = yield* projectionStore
+            .getThreadRecords(command.threadId, ["contextHandoffs"])
+            .pipe(mapDispatchError(command));
+          for (const { delivery, ...handoff } of contextHandoffs) {
+            if (delivery?.status !== "inline" || delivery.runId !== source.id) continue;
+            const now = yield* DateTime.now;
+            yield* emit(
+              events,
+              command,
+            )({
+              type: "context-handoff.updated",
+              threadId: command.threadId,
+              runId: source.id,
+              providerInstanceId: source.providerInstanceId,
+              occurredAt: now,
+              payload: { ...handoff, updatedAt: now },
+            });
+          }
           command = {
             type: "message.dispatch",
             commandId: command.commandId,

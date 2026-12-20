@@ -7485,6 +7485,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
          */
         const emitNotice = Effect.fnUntraced(function* (
           context: ActiveAcpTurn,
+          source: "agent" | "setup",
           notice: {
             readonly severity: string;
             readonly title: string;
@@ -7502,7 +7503,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               runId: context.input.runId,
               nodeId: context.input.rootNodeId,
               providerThreadId: context.input.providerThread.id,
-              providerTurnId: context.providerTurnId,
+              providerTurnId: source === "agent" ? context.providerTurnId : null,
               nativeItemRef: { driver, nativeId: nativeItemId, strength: "weak" },
               parentItemId: null,
               ordinal: yield* resolveItemOrdinal(context, nativeItemId),
@@ -7554,7 +7555,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           if (key === (noticedSkippedMcpServers.get(context.nativeThreadId) ?? "")) return;
           noticedSkippedMcpServers.set(context.nativeThreadId, key);
           if (names.length === 0) return;
-          yield* emitNotice(context, {
+          yield* emitNotice(context, "setup", {
             severity: "warning",
             // The row shows one truncated line, so the names come first.
             title: `MCP servers skipped: ${names.join(", ")}`,
@@ -9027,7 +9028,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 } else if (event._tag === "PlanUpdated") {
                   yield* emitPlan(context, event.payload, update.sessionUpdate !== "plan");
                 } else if (event._tag === "NoticeReceived") {
-                  yield* emitNotice(context, event);
+                  yield* emitNotice(context, "agent", event);
                 } else if (event._tag === "UnknownUpdate") {
                   yield* emitTool(context, {
                     toolCallId: `${context.nativeTurnId}:unsupported:${event.updateType}`,
