@@ -3954,7 +3954,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         // and late callbacks never reach its replacement.
         let openAgentRequests = new Map<
           string,
-          "open" | "answered" | "cancelled" | Deferred.Deferred<false> | Fiber.Fiber<boolean>
+          | "open"
+          | "openedIdle"
+          | "answered"
+          | "cancelled"
+          | Deferred.Deferred<false>
+          | Fiber.Fiber<boolean>
         >();
         const notePromptProgress =
           /* Provider events include streaming deltas; avoid a span for each update. */
@@ -4183,7 +4188,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             // Notifications run on the reader, before the queued request handler may have started.
             onIncomingRequest: (requestId) =>
               Effect.sync(() => {
-                agentRequests.set(requestId, "open");
+                // A later idle can overtake URL handling. An earlier idle may predate this prompt.
+                const context = Ref.getUnsafe(activeTurn);
+                const idle =
+                  followsAgentWorkState && agentWork !== null
+                    ? agentWork.state === "idle" && context?.workAccepted !== false
+                    : context === null;
+                agentRequests.set(requestId, idle ? "openedIdle" : "open");
               }),
             onUndecodableNotification: noteUndecodableNotification,
             onOutgoingResponseFailure: (requestId, error) =>
@@ -8368,15 +8379,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 : Effect.acquireUseRelease(
                     runRuntimeCallbackAtGeneration(
                       generation,
-                      Effect.gen(function* () {
-                        // Session consent can predate the first work update or arrive between turns.
+                      Effect.sync(() => {
                         const token = {
                           holdsTurn:
                             !sessionUrl ||
-                            (followsAgentWorkState &&
-                              agentWork !== null &&
-                              agentWork.state !== "idle") ||
-                            (yield* Ref.get(activeTurn)) !== null,
+                            openAgentRequests.get(transportRequestId) !== "openedIdle",
                         };
                         agentRequests.add(token);
                         return token;
@@ -10451,7 +10458,17 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 const consent = yield* runRuntimeCallbackAtGeneration(
                   handlerGeneration,
                   Effect.gen(function* () {
-                    if (openAgentRequests.get(transportRequestId) === "cancelled") return null;
+                    const state = openAgentRequests.get(transportRequestId);
+                    if (state === "cancelled") return null;
+                    // Stop can finish sweeping requests before the agent receives session/cancel.
+                    if (
+                      (yield* Ref.get(stoppedRunQuarantine)) &&
+                      (!("sessionId" in params) ||
+                        params.toolCallId != null ||
+                        state !== "openedIdle" ||
+                        (yield* Ref.get(runtimeRestartRequired)))
+                    )
+                      return null;
                     // Recheck after waiting in case this runtime was replaced while queued.
                     const pending = yield* runRuntimeCallbackAtGeneration(
                       handlerGeneration,
