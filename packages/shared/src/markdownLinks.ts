@@ -1175,6 +1175,10 @@ function visitLinkTails(
   }
 }
 
+export function visitInlineCodeSpans(text: string, visit: (start: number, end: number) => void) {
+  visitLinkTails(normalizeLoneCarriageReturns(text), undefined, visit);
+}
+
 /** Preserve offsets, quote markers and list indentation for line-based Markdown scans. */
 export function maskMultilineCodeSpans(text: string): string {
   if (!text.includes("`") || !text.includes("\n")) return text;

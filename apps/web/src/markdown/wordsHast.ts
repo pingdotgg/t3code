@@ -16,7 +16,11 @@ import { expandIndentedCodeTabs } from "@t3tools/shared/markdownListIndentation"
 import { taskListMarkerOffset } from "@t3tools/shared/markdownTaskEdits";
 import { GITHUB_ALERT_MARKER } from "@t3tools/shared/markdownGithubAlerts";
 import { isWindowsDrivePath } from "@t3tools/shared/path";
-import { absoluteFilePathMatches, literalFileLinkLabel } from "@t3tools/shared/markdownLinks";
+import {
+  absoluteFilePathMatches,
+  literalFileLinkLabel,
+  visitInlineCodeSpans,
+} from "@t3tools/shared/markdownLinks";
 import {
   rehypeNormalizeLocalFileLinks,
   rehypePreserveImageSourceMeta,
@@ -1620,15 +1624,19 @@ function protectMathSource(text: string, options: RenderOptions) {
   let from = 0;
   const escapes: number[] = [];
   const formulas = sourceMathRanges(text).filter((formula) => formula.source.startsWith("$"));
-  // A display can contain an indented code block when read as ordinary Markdown.
+  // Without typesetting, both inline and block code show added escapes literally.
   const code = formulas.some((formula) => /[\r\n]/.test(formula.source))
-    ? codeBlockRanges(text, options).sort(([a], [b]) => a - b)
+    ? codeBlockRanges(text, options)
     : [];
+  if (formulas.some((formula) => formula.source.includes("`"))) {
+    visitInlineCodeSpans(text, (start, end) => code.push([start, end]));
+  }
+  code.sort(([a], [b]) => a - b);
   let block = 0;
 
   for (const { start, end, source: formula } of formulas) {
     // The apparent closer in "$HOME and **$PATH**" starts an emphasized variable.
-    if (/[*_~]/.test(text[end - 2]!) && /[A-Za-z_]/.test(text[end] ?? "")) continue;
+    if (/[*_~]/.test(text[end - 2]!) && /[\w{(@*#?$!-]/.test(text[end] ?? "")) continue;
     source += text.slice(from, start);
     source += formula.replace(punctuation, (character: string, index: number) => {
       const offset = start + index;

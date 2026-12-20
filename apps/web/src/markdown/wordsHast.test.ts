@@ -472,6 +472,12 @@ describe("wordsHast", () => {
     expect(indented).toContain("<pre><code>c_{d}\n</code></pre>");
     expect(wordsHtml("$x$\n\n\\[\n- x\n\\]")).toContain("<li>x\n]</li>");
     expect(wordsHtml("*$HOME* and _$PATH_")).toContain("<em>$HOME</em> and <em>$PATH</em>");
+    expect(wordsHtml("*$HOME* and *${PATH}*")).toContain("<em>$HOME</em> and <em>${PATH}</em>");
+    expect(wordsHtml("*$HOME* and *$1*")).toContain("<em>$HOME</em> and <em>$1</em>");
+    expect(wordsHtml("$x `a_b` y$")).toContain(">a_b</code>");
+    const withCode = wordsHtml("$$x_{a} + y_{b} and `a_b`$$");
+    expect(withCode).toContain("$$x_{a} + y_{b} and ");
+    expect(withCode).toContain(">a_b</code>");
     const loss = String.raw`$\mathcal{L}_{\text{data}} + \lambda \mathcal{L}_{\text{physics}}$`;
     expect(wordsHtml(`| Loss |\n| --- |\n| ${loss} |`)).toContain(`<td>${loss}</td>`);
     const mixed = wordsHtml(`Set $HOME and **$PATH** now.\n\n${inline}`);
