@@ -165,6 +165,7 @@ it("omits the leading space only after paired opening Markdown delimiters", () =
     ["**bold**", 8],
     ["hi**bold**", 4],
     ["```md\n**bold**\n```", 8],
+    ["**` x ` bar**", 7],
   ] as const) {
     expect(leadingBoundary(prompt, start), JSON.stringify([prompt, start])).toBe(" ");
   }

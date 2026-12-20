@@ -62,8 +62,10 @@ export function leadingBoundary(prompt: string, start: number): "" | " " | "\n" 
     if (marks[at - 1] === null && marks[at]?.length) {
       let before = at - 1;
       while (before >= 0 && marks[before] === null) before -= 1;
+      const outer = marks[before] ?? [];
       if (
         /\s/.test(prompt[lineStart + before] ?? " ") &&
+        marks[at].some((mark) => !outer.includes(mark)) &&
         !isInsideMarkdownCode(prompt, lineStart)
       ) {
         return "";
