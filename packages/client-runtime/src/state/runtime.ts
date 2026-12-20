@@ -410,9 +410,12 @@ export function isAtomCommandInterrupted(result: AtomCommandResult<unknown, unkn
   return result._tag === "Failure" && Cause.hasInterruptsOnly(result.cause);
 }
 
-/** The command may have been applied even though its reply was lost with the socket. */
+/** A timeout on a live socket needs the same command id on retry, without waiting for a reconnect. */
 export function isAtomCommandOutcomeUnknown(result: AtomCommandResult<unknown, unknown>): boolean {
-  return result._tag === "Failure" && isLostTransportCause(result.cause);
+  if (result._tag !== "Failure") return false;
+  if (isLostTransportCause(result.cause)) return true;
+  const error = Cause.squash(result.cause);
+  return isEnvironmentRpcUnavailable(error) && error.outcomeUnknown === true;
 }
 
 export function squashAtomCommandFailure(result: {

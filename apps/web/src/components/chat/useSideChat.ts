@@ -112,10 +112,7 @@ export function useSideChat(input: {
           title: "Side chat",
         },
       });
-      const outcomeUnknown =
-        fork._tag === "Failure" &&
-        (isAtomCommandOutcomeUnknown(fork) || isAtomCommandInterrupted(fork));
-      if (!outcomeUnknown) unconfirmedForks.clear(threadRef, commandId);
+      if (!isAtomCommandOutcomeUnknown(fork)) unconfirmedForks.clear(threadRef, commandId);
       if (fork._tag === "Failure") {
         reportFailure(fork, m(msg("Could not start a side chat.")));
         return false;
@@ -190,7 +187,7 @@ export function useSideChat(input: {
         },
       });
       if (turn._tag === "Failure") {
-        if (!isAtomCommandOutcomeUnknown(turn) && !isAtomCommandInterrupted(turn)) {
+        if (!isAtomCommandOutcomeUnknown(turn)) {
           unconfirmedForks.clear(threadRef, turnId, turnKey);
           discard();
         }

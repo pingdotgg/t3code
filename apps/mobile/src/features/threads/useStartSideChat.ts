@@ -109,10 +109,7 @@ export function useStartSideChat() {
           creationSource: "mobile",
         },
       });
-      const outcomeUnknown =
-        fork._tag === "Failure" &&
-        (isAtomCommandOutcomeUnknown(fork) || isAtomCommandInterrupted(fork));
-      if (!outcomeUnknown) unconfirmedForks.clear(source, commandId);
+      if (!isAtomCommandOutcomeUnknown(fork)) unconfirmedForks.clear(source, commandId);
       if (fork._tag === "Failure") {
         alertFailure(fork, gt`Could not start a side chat.`);
         return false;
@@ -189,7 +186,7 @@ export function useStartSideChat() {
       },
     });
     if (turn._tag === "Failure") {
-      if (!isAtomCommandOutcomeUnknown(turn) && !isAtomCommandInterrupted(turn)) {
+      if (!isAtomCommandOutcomeUnknown(turn)) {
         unconfirmedForks.clear(source, turnId, turnKey);
         discard();
       }

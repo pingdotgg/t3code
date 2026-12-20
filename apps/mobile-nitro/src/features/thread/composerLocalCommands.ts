@@ -228,10 +228,7 @@ export async function startSideChat(
       },
       { reportFailure: false },
     );
-    const outcomeUnknown =
-      fork._tag === "Failure" &&
-      (isAtomCommandOutcomeUnknown(fork) || isAtomCommandInterrupted(fork));
-    if (!outcomeUnknown) unconfirmedForks.clear(input.source, commandId);
+    if (!isAtomCommandOutcomeUnknown(fork)) unconfirmedForks.clear(input.source, commandId);
     if (fork._tag === "Failure") {
       return {
         _tag: "Failed",
@@ -332,7 +329,7 @@ export async function startSideChat(
     { reportFailure: false },
   );
   if (turn._tag === "Failure") {
-    if (!isAtomCommandOutcomeUnknown(turn) && !isAtomCommandInterrupted(turn)) {
+    if (!isAtomCommandOutcomeUnknown(turn)) {
       unconfirmedForks.clear(input.source, turnId, turnKey);
       discard();
     }
