@@ -5,13 +5,17 @@ import {
   turnItemIsWorkspacePreparation,
 } from "@t3tools/client-runtime/state/turn-item-presentation";
 import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
-import type {
-  OrchestrationMessageContext,
-  OrchestrationV2MessageMediaSizes,
-  OrchestrationV2ProjectedTurnItem,
-  OrchestrationV2TurnItem,
-  ScheduledTaskId,
+import {
+  hasAnyThreadDeliveryStatus,
+  type MessageId,
+  type OrchestrationMessageContext,
+  type OrchestrationV2MessageMediaSizes,
+  type OrchestrationV2ProjectedTurnItem,
+  type OrchestrationV2TurnItem,
+  type RunId,
+  type ScheduledTaskId,
 } from "@t3tools/contracts";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
   botMessageFromToolItem,
   sentMessageFromToolItem,
@@ -56,6 +60,8 @@ export type FloatingBotBubble =
   | {
       readonly kind: "assistant";
       readonly id: string;
+      readonly messageId?: MessageId;
+      readonly runId?: RunId | null;
       readonly text: string;
       readonly streaming: boolean;
       readonly botMessage?: BotSentMessageMeta;
@@ -239,6 +245,8 @@ export function deriveFloatingBotBubbles(input: {
       bubbles.push({
         kind: "assistant",
         id: item.id,
+        messageId: item.messageId,
+        runId: item.runId,
         text: item.text,
         streaming: false,
         ...(meta !== undefined ? { botMessage: meta } : {}),
@@ -249,6 +257,7 @@ export function deriveFloatingBotBubbles(input: {
       bubbles.push({
         kind: "assistant",
         id: item.id,
+        runId: item.runId,
         text: item.markdown,
         streaming: item.streaming,
         createdAt,
@@ -260,6 +269,7 @@ export function deriveFloatingBotBubbles(input: {
       bubbles.push({
         kind: "assistant",
         id: item.id,
+        runId: item.runId,
         text: sentMessage,
         streaming: false,
         ...(botSent !== undefined
@@ -294,6 +304,33 @@ export function deriveFloatingBotBubbles(input: {
   }
 
   return bubbles;
+}
+
+export function resolveFloatingBotDeliveryStatusBubbleId(input: {
+  readonly bubbles: ReadonlyArray<FloatingBotBubble>;
+  readonly visibleTurnItems: ReadonlyArray<OrchestrationV2ProjectedTurnItem>;
+  readonly deliveryStatus: EnvironmentThreadShell["deliveryStatus"] | null | undefined;
+}): string | null {
+  if (!hasAnyThreadDeliveryStatus(input.deliveryStatus)) return null;
+  const { messageId } = input.deliveryStatus;
+  const exactMatch = input.bubbles.find(
+    (bubble) => bubble.kind === "assistant" && bubble.messageId === messageId,
+  );
+  if (exactMatch !== undefined) return exactMatch.id;
+  // A bot turn can send its final reply via `send_message` while its plain `assistant_message`
+  // stays hidden; attach the delivery badges to that run's last visible assistant bubble.
+  const matchingItem = input.visibleTurnItems.find(
+    ({ item }) => item.type === "assistant_message" && item.messageId === messageId,
+  );
+  const runId = matchingItem?.item.runId ?? null;
+  if (runId === null) return null;
+  for (let index = input.bubbles.length - 1; index >= 0; index -= 1) {
+    const bubble = input.bubbles[index];
+    if (bubble?.kind === "assistant" && bubble.runId === runId) {
+      return bubble.id;
+    }
+  }
+  return null;
 }
 
 export const FLOATING_BOT_INFINITE_SCROLL_THRESHOLD_PX = 140;

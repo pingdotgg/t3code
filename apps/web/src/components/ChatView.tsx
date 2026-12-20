@@ -376,14 +376,13 @@ import type {
   MessagesTimelineHistoryControls,
   TimelineTurnNavigation,
 } from "./chat/MessagesTimeline";
-import { BotCleanFeed } from "./chat/BotCleanFeed";
+import { BotCleanFeed, BotCleanFeedScrollToEndRefContext } from "./chat/BotCleanFeed";
 import { ThreadTimeline } from "./chat/ThreadTimeline";
 import { NativeChildWorkDialog } from "./chat/NativeChildWorkDialog";
 import { ProviderSubagentBar } from "./chat/ProviderSubagentBar";
 import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
 import { resolveScrollToEndClearance } from "./composerFooterLayout";
 import { ChatHeader } from "./chat/ChatHeader";
-import { hasThreadDeliveryStatus, ThreadDeliveryStatusLabels } from "./ThreadDeliveryStatusBadge";
 import { useSideChat } from "./chat/useSideChat";
 import { sideThreadComposer, sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
 import { useOpenSurfaceInMainView } from "../hooks/useOpenSurfaceInMainView";
@@ -466,10 +465,7 @@ import { useAtomCommand } from "../state/use-atom-command";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useAtomQueryRunner } from "../state/use-atom-query-runner";
 import { observeResize } from "~/lib/observeResize";
-import {
-  ThreadDeliveryStatusRefreshOnOpen,
-  ThreadDeliveryStatusRefreshSpinner,
-} from "./chat/ThreadDeliveryStatusRefresh";
+import { ThreadDeliveryStatusRefreshOnOpen } from "./chat/ThreadDeliveryStatusRefresh";
 import { ThreadVisitWatermark } from "./chat/ThreadVisitWatermark";
 import { ChatTerminalDrawers } from "./chat/ChatTerminalDrawers";
 import { RightPanelTerminalReconciler } from "./PersistentThreadTerminals";
@@ -3923,13 +3919,18 @@ export default function ChatView(props: ChatViewProps) {
   const queuedRunCount = serverProjection ? getUserQueuedThreadRuns(serverProjection).length : 0;
   // The queue control is mounted for every server thread but joins the footer only while it shows
   // something, by its own rule: an optimistic message stops counting once the server has it.
-  const hasQueuedTurns =
-    queuedRunCount > 0 ||
-    optimisticUserMessages.some(
-      (message) =>
-        message.inputIntent === "queued_turn" &&
-        !serverProjection?.messages.some((committed) => committed.id === message.id),
-    );
+  const optimisticQueuedCount = optimisticUserMessages.filter(
+    (message) =>
+      message.inputIntent === "queued_turn" &&
+      !serverProjection?.messages.some((committed) => committed.id === message.id),
+  ).length;
+  const queuedMessageCount = isServerThread ? queuedRunCount + optimisticQueuedCount : 0;
+  const hasQueuedTurns = queuedMessageCount > 0;
+  const botCleanFeedScrollToEndRef = useRef<(() => void) | null>(null);
+  const jumpToQueuedMessagesStable = useStableCallback(() => {
+    if (botCleanView) botCleanFeedScrollToEndRef.current?.();
+    else scrollToEnd(true);
+  });
   const scrollToEndSummary =
     [
       childInputNow?.waitingLabel ?? null,
@@ -3945,15 +3946,8 @@ export default function ChatView(props: ChatViewProps) {
     ]
       .filter((part) => part !== null)
       .join(" · ") || null;
-  const threadDeliveryStatusLine =
-    isServerThread && hasThreadDeliveryStatus(activeThreadShell?.deliveryStatus) ? (
-      <ThreadDeliveryStatusLabels
-        status={activeThreadShell.deliveryStatus}
-        trailing={<ThreadDeliveryStatusRefreshSpinner threadRef={routeThreadRef} />}
-      />
-    ) : null;
   // The end of the timeline holds handoff notices, guest messages awaiting you, queued turns, and
-  // workspace warnings; status lines and delivery labels live in the bottom status bar.
+  // workspace warnings; status lines live in the bottom status bar.
   const timelineFooter =
     pendingGuestMessageCount === 0 && !hasQueuedTurns && missingWorkspace === null ? (
       pendingHandoff
@@ -4873,12 +4867,13 @@ export default function ChatView(props: ChatViewProps) {
         ) : null}
         <ThreadBottomStatusBar
           threadKey={routeThreadKey}
-          deliveryStatus={threadDeliveryStatusLine}
           attention={attentionNow}
           work={workNow}
           goal={goalNow}
           threadStatusLine={threadStatusLine}
           syncPhase={shownThreadSyncPhase}
+          queuedMessageCount={queuedMessageCount}
+          onJumpToQueuedMessages={jumpToQueuedMessagesStable}
           embedded={embedded !== undefined}
         />
       </div>
@@ -4992,7 +4987,9 @@ export default function ChatView(props: ChatViewProps) {
       checkpoints={serverProjection?.checkpoints}
       checkpointScopes={serverProjection?.checkpointScopes}
     >
-      {content}
+      <BotCleanFeedScrollToEndRefContext value={botCleanFeedScrollToEndRef}>
+        {content}
+      </BotCleanFeedScrollToEndRefContext>
     </FileMetadataThreadProvider>
   );
 }

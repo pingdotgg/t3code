@@ -35,6 +35,10 @@ import { useV2ItemSupport } from "../../state/v2ItemSupport";
 import { TimelineRowCtx, TimelineRowActivityCtx, type TimelineRow } from "./timelineRowContext";
 import { MESSAGE_HEADING_LEVEL, MessageAuthorHeading } from "./TimelineRowParts";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import {
+  MessageDeliveryStatusLabels,
+  useMessageDeliveryStatus,
+} from "./ThreadDeliveryStatusRefresh";
 
 export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
   const ctx = use(TimelineRowCtx);
@@ -357,10 +361,11 @@ function AssistantMessageMeta({
   const ctx = use(TimelineRowCtx);
   const m = useMessages();
   const [inspectorOpen, setInspectorOpen] = useState(false);
+  const deliveryStatus = useMessageDeliveryStatus(ctx.threadRef, message.id);
   const botMessage = message.botMessage;
   const controlsClassName = cn(
-    "flex items-center gap-2 text-xs tabular-nums transition-opacity duration-200",
-    alwaysVisible || inspectorOpen
+    "flex flex-wrap items-center gap-2 text-xs tabular-nums transition-opacity duration-200",
+    alwaysVisible || inspectorOpen || deliveryStatus !== null
       ? "opacity-100"
       : "opacity-0 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover/assistant:opacity-100",
   );
@@ -392,6 +397,9 @@ function AssistantMessageMeta({
           {formatDayAwareTimestamp(message.updatedAt, ctx.timestampFormat, undefined, undefined, m)}
         </SharedTooltipTrigger>
       )}
+      {deliveryStatus !== null && ctx.threadRef !== null ? (
+        <MessageDeliveryStatusLabels threadRef={ctx.threadRef} status={deliveryStatus} />
+      ) : null}
     </>
   );
 

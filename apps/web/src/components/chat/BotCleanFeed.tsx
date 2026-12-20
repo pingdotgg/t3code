@@ -2,7 +2,14 @@ import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts";
 import { T } from "gt-react";
 import { BellRingIcon } from "lucide-react";
-import { type ComponentProps, useLayoutEffect, useRef } from "react";
+import {
+  createContext,
+  type ComponentProps,
+  type RefObject,
+  use,
+  useLayoutEffect,
+  useRef,
+} from "react";
 
 import { finishBotMessageJump, useBotMessageJumpStore } from "../../botMessageJump";
 import { updateClientSettings } from "../../hooks/useSettings";
@@ -17,6 +24,11 @@ import type { ThreadTimeline } from "./ThreadTimeline";
 import { PendingApprovalCard } from "./TimelinePendingApprovalRow";
 
 const ignore = () => {};
+
+/** Registers the clean feed's jump-to-latest callback for the bottom status bar. */
+export const BotCleanFeedScrollToEndRefContext = createContext<RefObject<
+  (() => void) | null
+> | null>(null);
 
 /** A request the user answers on its own card in the timeline, which this view does not draw. */
 function turnItemAwaitsAnswerOnItsCard(item: OrchestrationV2TurnItem): boolean {
@@ -79,14 +91,15 @@ export function BotCleanFeed({
 }: ComponentProps<typeof ThreadTimeline>) {
   const fadeRef = useRef(NO_FLOATING_BOT_FEED_FADE);
   const rootRef = useRef<HTMLDivElement>(null);
+  const scrollToEndRef = use(BotCleanFeedScrollToEndRefContext);
   const sending = sendingBubbles(entriesInput.optimisticMessages);
-  const lastSentId = sending.at(-1)?.id;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the feed to the message the user just sent; by itself the feed follows new bubbles only for a reader already at its end
+  const lastSubmittedId = entriesInput.optimisticMessages.at(-1)?.id;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the feed to the message the user just sent or queued; by itself the feed follows new bubbles only for a reader already at its end
   useLayoutEffect(() => {
-    if (lastSentId === undefined) return;
+    if (lastSubmittedId === undefined) return;
     const scroller = rootRef.current?.querySelector('[data-slot="floating-bot-feed"]');
     if (scroller) scroller.scrollTop = scroller.scrollHeight;
-  }, [lastSentId]);
+  }, [lastSubmittedId]);
   const threadKey = threadDetailRef === null ? null : scopedThreadKey(threadDetailRef);
   const jump = useBotMessageJumpStore((state) =>
     state.jump?.threadKey === threadKey ? state.jump : null,
@@ -101,7 +114,7 @@ export function BotCleanFeed({
     (approval) => !heldApprovalRequestIds?.has(approval.requestId),
   );
   const hasFooterLaneContent =
-    visibleApprovals.length > 0 || awaitsAnswerOnCard || footer != null || footerStatus != null;
+    visibleApprovals.length > 0 || awaitsAnswerOnCard || footerStatus != null;
   const footerLane = hasFooterLaneContent ? (
     <div className="chat-composer-lane scrollbar-gutter-both min-h-0 overflow-y-auto">
       <div className="mx-auto flex w-full max-w-(--chat-content-max-width) flex-col gap-2 pb-3 sm:pb-4">
@@ -134,7 +147,6 @@ export function BotCleanFeed({
             </Button>
           </div>
         ) : null}
-        {footer}
         {footerStatus}
       </div>
     </div>
@@ -166,7 +178,9 @@ export function BotCleanFeed({
           fadeRef={fadeRef}
           onGeometryChange={ignore}
           onGeometryFrame={ignore}
+          tail={footer}
           footer={footerLane}
+          {...(scrollToEndRef ? { scrollToEndRef } : {})}
           endInset={contentInsetEndAdjustment}
           jump={jump}
           onJumped={() => {
