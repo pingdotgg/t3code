@@ -4593,6 +4593,14 @@ const make = Effect.gen(function* () {
         !childRequests.some(
           (request) => request.status === "pending" && request.responseCapability.type === "live",
         );
+      // A usage-limit resume can be armed during the wait, so read the thread again.
+      const queueHeld =
+        result.run?.status === "queued" &&
+        result.run.queueHeld === true &&
+        (yield* threadManagement
+          .getThreadRecords(input.threadId, [])
+          .pipe(Effect.mapError(threadManagementFailure))).thread.limitRecovery?.autoResume !==
+          true;
       return {
         threadId: input.threadId,
         runId: result.run?.id ?? null,
@@ -4601,11 +4609,7 @@ const make = Effect.gen(function* () {
           ? {}
           : { pendingQuestionRequestIds: result.pendingQuestionRequestIds }),
         timedOut: result.timedOut,
-        ...(result.run?.status === "queued" &&
-        result.run.queueHeld === true &&
-        target.thread.limitRecovery?.autoResume !== true
-          ? { queueHeld: true }
-          : {}),
+        ...(queueHeld ? { queueHeld } : {}),
         ...(wakesCaller ? { next: ORCHESTRATOR_MCP_RUNNING_TASK_NEXT } : {}),
         ...(result.resultRun === undefined
           ? {}
