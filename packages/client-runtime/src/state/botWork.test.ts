@@ -2,7 +2,12 @@ import {
   botThreadId,
   EnvironmentId,
   MessageId,
+  NodeId,
+  ProviderDriverKind,
+  ProviderInstanceId,
   RunId,
+  ThreadId,
+  type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
@@ -26,6 +31,7 @@ import {
   botTodoPendingDeletesAtom,
   canDeleteBotTodo,
   collectBotTodosToDelete,
+  collectReopenedRemoteTaskIds,
   countBotTodos,
   createBotTodoDeleteBatcher,
   formatBotDeletedTodos,
@@ -38,7 +44,9 @@ import {
   parseBotTodoRuns,
   parseBotTodoTree,
   partitionBotSettledAgents,
+  partitionBotTodoChildren,
   visibleBotTodoRows,
+  type BotTodoRow,
   type BotQueuedRunCandidate,
   type BotQuestion,
   type BotTodo,
@@ -48,6 +56,7 @@ import {
 import { presentThreadShell } from "./models.ts";
 import { v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 import type { AtomCommandResult } from "./runtime.ts";
+import { deriveThreadSubagentsOverview } from "./threadSubagents.ts";
 
 const todo = (
   id: string,
@@ -76,14 +85,33 @@ describe("parseBotTodoTree", () => {
     );
     expect(ids(tree?.open ?? [])).toEqual(["a", "b"]);
     expect(ids(tree?.closed ?? [])).toEqual(["d", "c"]);
-    const rows = visibleBotTodoRows(tree?.open ?? [], new Set(["a-wait-1"]));
-    expect(rows.map(({ todo, depth }) => [todo.id, depth])).toEqual([
+    const rowShape = (row: BotTodoRow) =>
+      row.kind === "todo"
+        ? [row.todo.id, row.depth]
+        : [`closed:${row.parent.id}:${row.count}:${row.expanded ? "open" : "folded"}`, row.depth];
+    expect(visibleBotTodoRows(tree?.open ?? [], new Set(["a-wait-1"])).map(rowShape)).toEqual([
       ["a", 0],
-      ["a-done", 1],
       ["a-wait", 1],
       ["a-wait-1", 2],
+      ["closed:a:1:folded", 1],
       ["b", 0],
       ["b-left", 1],
+    ]);
+    expect(
+      visibleBotTodoRows(tree?.open ?? [], new Set(["a-wait-1"]), new Set(["a"])).map(rowShape),
+    ).toEqual([
+      ["a", 0],
+      ["a-wait", 1],
+      ["a-wait-1", 2],
+      ["closed:a:1:open", 1],
+      ["a-done", 1],
+      ["b", 0],
+      ["b-left", 1],
+    ]);
+    expect(visibleBotTodoRows(tree?.closed ?? [], new Set()).map(rowShape)).toEqual([
+      ["d", 0],
+      ["c", 0],
+      ["c-dropped", 1],
     ]);
     expect(countBotTodos(tree?.open[0]?.children ?? [])).toEqual({
       open: 1,
@@ -92,6 +120,54 @@ describe("parseBotTodoTree", () => {
       done: 1,
       cancelled: 0,
     });
+  });
+
+  it("folds finished subtrees under an open parent, counts nested closed descendants, and avoids double-folding closed trees", () => {
+    const tree = parseBotTodoTree(
+      JSON.stringify([
+        todo("bundle", "open"),
+        todo("done-parent", "done", "bundle"),
+        todo("done-grand", "done", "done-parent"),
+        todo("done-leaf", "done", "bundle"),
+        todo("mixed", "done", "bundle"),
+        todo("mixed-open", "open", "mixed"),
+        todo("mixed-done", "done", "mixed"),
+        todo("all-done-children", "open"),
+        todo("only-done-1", "done", "all-done-children"),
+        todo("only-done-2", "done", "all-done-children"),
+      ]),
+    );
+    const [bundle, allDoneChildren] = tree?.open ?? [];
+    expect(bundle).toBeDefined();
+    expect(allDoneChildren).toBeDefined();
+    expect(partitionBotTodoChildren(bundle!)).toMatchObject({
+      active: [{ id: "mixed" }],
+      closed: [{ id: "done-parent" }, { id: "done-leaf" }],
+      closedCount: 3,
+    });
+    expect(partitionBotTodoChildren(allDoneChildren!)).toMatchObject({
+      active: [],
+      closed: [{ id: "only-done-1" }, { id: "only-done-2" }],
+      closedCount: 2,
+    });
+    const rowShape = (row: BotTodoRow) =>
+      row.kind === "todo"
+        ? [row.todo.id, row.depth]
+        : [`closed:${row.parent.id}:${row.count}:${row.expanded ? "open" : "folded"}`, row.depth];
+    expect(
+      visibleBotTodoRows(tree?.open ?? [], new Set(), new Set(["bundle"])).map(rowShape),
+    ).toEqual([
+      ["bundle", 0],
+      ["mixed", 1],
+      ["mixed-open", 2],
+      ["closed:mixed:1:folded", 2],
+      ["closed:bundle:3:open", 1],
+      ["done-parent", 1],
+      ["done-grand", 2],
+      ["done-leaf", 1],
+      ["all-done-children", 0],
+      ["closed:all-done-children:2:folded", 1],
+    ]);
   });
 
   it("shows a to-do whose parent left as a root, and a cycle or a self parent once", () => {
@@ -273,6 +349,157 @@ describe("botTaskAgent", () => {
         settledAt: null,
       }),
     ).toEqual({ group: "finished", settledAt: null });
+  });
+});
+
+describe("collectReopenedRemoteTaskIds", () => {
+  const remoteEnv = EnvironmentId.make("environment-remote");
+  const botId = botThreadId(EnvironmentId.make("environment-bot"));
+  const ts = (iso: string) => DateTime.makeUnsafe(iso);
+
+  const remoteTask = (input: {
+    readonly id: string;
+    readonly remoteThreadId: string;
+    readonly completedAt: string | null;
+    readonly updatedAt: string;
+  }): OrchestrationV2Subagent => ({
+    id: NodeId.make(input.id),
+    threadId: botId,
+    runId: RunId.make("run-1"),
+    parentNodeId: NodeId.make("node-1"),
+    origin: "app_owned",
+    createdBy: "agent",
+    driver: ProviderDriverKind.make("codex"),
+    providerInstanceId: ProviderInstanceId.make("codex"),
+    providerThreadId: null,
+    childThreadId: null,
+    remoteChild: {
+      environmentId: remoteEnv,
+      threadId: ThreadId.make(input.remoteThreadId),
+      label: "remote-box",
+    },
+    nativeTaskRef: null,
+    prompt: "Delegate work",
+    title: "Remote worker",
+    model: "gpt-5.4",
+    status: input.completedAt === null ? "running" : "completed",
+    result: null,
+    startedAt: ts("2026-12-19T09:00:00.000Z"),
+    completedAt: input.completedAt === null ? null : ts(input.completedAt),
+    updatedAt: ts(input.updatedAt),
+  });
+
+  const remoteShell = (input: {
+    readonly threadId: string;
+    readonly working: boolean;
+    readonly connected?: boolean;
+    readonly settled?: boolean;
+  }) => ({
+    ...presentThreadShell(remoteEnv, {
+      ...v2ThreadShell,
+      id: ThreadId.make(input.threadId),
+      activeRunId: input.working ? RunId.make("run-live") : null,
+      latestRunId: RunId.make(input.working ? "run-live" : "run-done"),
+      status: input.working ? "running" : "completed",
+      latestRunRequestedAt: ts("2026-12-19T10:00:00.000Z"),
+      latestRunStartedAt: ts("2026-12-19T10:00:01.000Z"),
+      latestRunCompletedAt: input.working ? null : ts("2026-12-19T10:05:00.000Z"),
+      settledOverride: input.settled ? "settled" : null,
+      settledAt: input.settled ? ts("2026-12-19T09:30:00.000Z") : null,
+      updatedAt: ts("2026-12-19T10:00:05.000Z"),
+    }),
+    connectionPhase: (input.connected === false ? "offline" : "connected") as
+      | "connected"
+      | "offline",
+  });
+
+  it("reopens only the newest completed task on a connected working remote child and moves it back to running", () => {
+    const olderReopened = remoteTask({
+      id: "task-reopened-1",
+      remoteThreadId: "remote-working",
+      completedAt: "2026-12-19T09:10:00.000Z",
+      updatedAt: "2026-12-19T09:10:00.000Z",
+    });
+    const newestReopened = remoteTask({
+      id: "task-reopened-2",
+      remoteThreadId: "remote-working",
+      completedAt: "2026-12-19T09:20:00.000Z",
+      updatedAt: "2026-12-19T09:20:00.000Z",
+    });
+    const olderWithLiveChild = remoteTask({
+      id: "task-live-1",
+      remoteThreadId: "remote-already-live",
+      completedAt: "2026-12-19T09:10:00.000Z",
+      updatedAt: "2026-12-19T09:10:00.000Z",
+    });
+    const liveTask = remoteTask({
+      id: "task-live-2",
+      remoteThreadId: "remote-already-live",
+      completedAt: null,
+      updatedAt: "2026-12-19T09:25:00.000Z",
+    });
+    const offlineTask = remoteTask({
+      id: "task-offline",
+      remoteThreadId: "remote-offline",
+      completedAt: "2026-12-19T09:20:00.000Z",
+      updatedAt: "2026-12-19T09:20:00.000Z",
+    });
+    const idleTask = remoteTask({
+      id: "task-idle",
+      remoteThreadId: "remote-idle",
+      completedAt: "2026-12-19T09:20:00.000Z",
+      updatedAt: "2026-12-19T09:20:00.000Z",
+    });
+
+    const workingSettledShell = remoteShell({
+      threadId: "remote-working",
+      working: true,
+      settled: true,
+    });
+    const shellsByThreadId = new Map([
+      ["remote-working", workingSettledShell],
+      ["remote-already-live", remoteShell({ threadId: "remote-already-live", working: true })],
+      [
+        "remote-offline",
+        remoteShell({ threadId: "remote-offline", working: true, connected: false }),
+      ],
+      ["remote-idle", remoteShell({ threadId: "remote-idle", working: false })],
+    ]);
+
+    const tasks = [
+      olderReopened,
+      newestReopened,
+      olderWithLiveChild,
+      liveTask,
+      offlineTask,
+      idleTask,
+    ];
+    const reopenedIds = collectReopenedRemoteTaskIds(tasks, (child) =>
+      child.environmentId === remoteEnv ? shellsByThreadId.get(child.threadId) : undefined,
+    );
+    expect([...reopenedIds]).toEqual([NodeId.make("task-reopened-2")]);
+
+    const classify = (reopenedRemoteTaskIds?: ReadonlySet<NodeId>) => {
+      const overview = deriveThreadSubagentsOverview({
+        currentThreadId: botId,
+        projection: { runs: [], subagents: [olderReopened, newestReopened] },
+        shells: [],
+        ...(reopenedRemoteTaskIds === undefined ? {} : { reopenedRemoteTaskIds }),
+      });
+      const row = overview.rows[0]!;
+      return {
+        active: row.active,
+        group: botTaskAgent({
+          active: row.active,
+          asksUser: false,
+          settledOverride: workingSettledShell.source.settledOverride,
+          settledAt: workingSettledShell.settledAt,
+        }).group,
+      };
+    };
+
+    expect(classify()).toEqual({ active: false, group: "settled" });
+    expect(classify(reopenedIds)).toEqual({ active: true, group: "running" });
   });
 });
 

@@ -29,6 +29,7 @@ import {
   botTaskAgent,
   botThreadAgent,
   canDeleteBotTodo,
+  collectReopenedRemoteTaskIds,
   countBotTodos,
   findBotQuestionMessage,
   formatBotQuestionAnswers,
@@ -48,6 +49,7 @@ import {
   type BotTodoCounts,
   type BotWorkTab,
 } from "@t3tools/client-runtime/state/bot-work";
+import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import {
   resolveThreadWorkingStartedAt,
   type EnvironmentThreadShell,
@@ -89,13 +91,14 @@ import {
   isManagedSettingPath,
   MessageId,
   type EnvironmentId,
+  type NodeId,
   type ScopedThreadRef,
   type ThreadId,
 } from "@t3tools/contracts";
 import { formatModelSlugName, resolveSelectableModel } from "@t3tools/shared/model";
 import { formatLiveDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import * as DateTime from "effect/DateTime";
-import { AsyncResult } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { part, plural, useGT, useMessages } from "gt-react-native";
 import { useEffect, useState, type ReactElement, type ReactNode } from "react";
 import {
@@ -438,6 +441,31 @@ const isoOf = (value: DateTime.Utc | null) => (value === null ? null : DateTime.
 const modelName = (slug: string | null | undefined) =>
   slug ? formatModelSlugName(slug.slice(slug.lastIndexOf("/") + 1)) : null;
 
+const EMPTY_REOPENED_REMOTE_TASKS: ReadonlySet<NodeId> = new Set();
+
+const reopenedRemoteTasksAtomFamily = Atom.family((key: string) => {
+  const ref = parseThreadKey(key);
+  let previous: ReadonlySet<NodeId> = EMPTY_REOPENED_REMOTE_TASKS;
+  return Atom.make((get) => {
+    const tasks = get(environmentThreadDetails.subagentsSourceAtom(ref))?.subagents ?? [];
+    const next = collectReopenedRemoteTaskIds(tasks, (child) =>
+      get(environmentThreadShells.quietThreadShellAtom(child)),
+    );
+    if (previous.size === next.size) {
+      let same = true;
+      for (const id of next) {
+        if (!previous.has(id)) {
+          same = false;
+          break;
+        }
+      }
+      if (same) return previous;
+    }
+    previous = next;
+    return next;
+  }).pipe(Atom.withLabel(`mobile-bot-reopened-remote-tasks:${key}`));
+});
+
 /** What the bot started, newest first, in the groups the web sidebar uses. */
 function useBotAgents(
   environmentId: EnvironmentId,
@@ -453,6 +481,7 @@ function useBotAgents(
   );
   const projection = useAtomValue(environmentThreadDetails.subagentsSourceAtom(botRef));
   const subagentShells = useAtomValue(environmentThreadShells.descendantSubagentsAtom(botRef));
+  const reopenedRemoteTasks = useAtomValue(reopenedRemoteTasksAtomFamily(threadKey(botRef)));
   const botGroupId = botShell?.group?.id ?? null;
 
   const agents: Agent[] = [];
@@ -482,6 +511,7 @@ function useBotAgents(
     currentThreadId: threadId,
     projection,
     shells: subagentShells,
+    reopenedRemoteTaskIds: reopenedRemoteTasks,
     childShellsComplete: familyRead === "settled",
     resolve: messages,
   });
@@ -507,7 +537,11 @@ function useBotAgents(
       at: timeOf(
         taskAgent.group === "settled"
           ? (taskAgent.settledAt ?? isoOf(row.completedAt ?? row.updatedAt))
-          : isoOf(row.active ? row.startedAt : (row.completedAt ?? row.updatedAt)),
+          : row.active
+            ? (isoOf(row.startedAt) ??
+              (remoteShell ? resolveThreadWorkingStartedAt(remoteShell) : null) ??
+              isoOf(row.updatedAt))
+            : isoOf(row.completedAt ?? row.updatedAt),
       ),
       settledAt: parsedTimeOf(taskAgent.settledAt),
       settledAtIso: taskAgent.settledAt,
@@ -598,6 +632,17 @@ export function BotWorkContent(props: {
   const [settledExpanded, setSettledExpanded] = useState(true);
   const [settledShowAll, setSettledShowAll] = useState(false);
   const [closedShown, setClosedShown] = useState(0);
+  const [expandedClosedTodoIds, setExpandedClosedTodoIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const toggleExpandedClosedTodos = (id: string) => {
+    setExpandedClosedTodoIds((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
   const nowMs = useNowMinuteMs(tab === "coding");
   const machineOf = (environmentId: EnvironmentId) =>
     environments.find((environment) => environment.environmentId === environmentId)?.label ?? null;
@@ -674,7 +719,22 @@ export function BotWorkContent(props: {
       ),
     );
   const addTodoTrees = (trees: ReadonlyArray<BotTodo>) => {
-    for (const { todo, depth, parent } of visibleBotTodoRows(trees, collapsedTodos)) {
+    for (const row of visibleBotTodoRows(trees, collapsedTodos, expandedClosedTodoIds)) {
+      if (row.kind === "closed-group") {
+        add(
+          todoRows,
+          `todo-closed:${row.parent.id}`,
+          <ClosedTodoGroupRow
+            depth={row.depth}
+            count={row.count}
+            expanded={row.expanded}
+            under={row.depth > TODO_INDENT_LEVELS ? row.parent.title : null}
+            onToggle={() => toggleExpandedClosedTodos(row.parent.id)}
+          />,
+        );
+        continue;
+      }
+      const { todo, depth, parent } = row;
       add(
         todoRows,
         `todo:${todo.id}`,
@@ -1057,6 +1117,78 @@ const TODO_ICON = {
   cancelled: ["slash.circle", "accent-icon-subtle"],
 } as const;
 
+function ClosedTodoGroupRow(props: {
+  readonly depth: number;
+  readonly count: number;
+  readonly expanded: boolean;
+  readonly under: string | null;
+  readonly onToggle: () => void;
+}) {
+  const gt = useGT();
+  const [icon, tint] = TODO_ICON.done;
+  const levels = Math.min(props.depth, TODO_INDENT_LEVELS);
+  const chevronStyle = useAnimatedStyle(() => ({
+    transform: [
+      {
+        rotate: withTiming(props.expanded ? "90deg" : "0deg", {
+          duration: MOBILE_MOTION.enter,
+        }),
+      },
+    ],
+  }));
+  return (
+    <View className="min-h-9 flex-row py-1.5" style={{ paddingLeft: levels * TODO_INDENT }}>
+      {Array.from({ length: levels }, (_, level) => (
+        <View
+          key={level}
+          className="absolute inset-y-0 w-5 items-center"
+          style={{ left: level * TODO_INDENT }}
+        >
+          <View className="h-full w-px bg-border-subtle" />
+        </View>
+      ))}
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded: props.expanded }}
+        hitSlop={{ top: 4, bottom: 4 }}
+        onPress={props.onToggle}
+        className="-my-1.5 flex-1 flex-row items-center py-1.5 active:opacity-60"
+      >
+        <View className="h-5 flex-row items-center gap-2 pr-2.5">
+          <View className="w-5 items-center">
+            <Animated.View style={chevronStyle}>
+              <SymbolView name="chevron.right" size={12} tintColorClassName="accent-icon-muted" />
+            </Animated.View>
+          </View>
+          <View className="w-4 items-center">
+            <SymbolView name={icon} size={14} tintColorClassName={tint} />
+          </View>
+        </View>
+        <Text
+          numberOfLines={1}
+          className="min-w-0 flex-1 font-t3-medium text-xs tabular-nums text-foreground-muted"
+        >
+          {gt({
+            context: "toggle label for folded completed sub-to-dos",
+          })`${{ count: props.count }} completed`}
+        </Text>
+        {props.under === null ? null : (
+          <View className="ml-2 max-w-28 shrink flex-row items-center gap-1">
+            <SymbolView
+              name="arrow.turn.down.right"
+              size={11}
+              tintColorClassName="accent-icon-subtle"
+            />
+            <Text textRole="label" numberOfLines={1} className="shrink text-foreground-muted">
+              {props.under}
+            </Text>
+          </View>
+        )}
+      </Pressable>
+    </View>
+  );
+}
+
 /** One row of the to-do tree. `collapsed` is null for a to-do with nothing under it. */
 function TodoRow(props: {
   readonly todo: BotTodo;
@@ -1088,6 +1220,11 @@ function TodoRow(props: {
           hour: "numeric",
           minute: "2-digit",
         });
+  const showContent = todo.content !== null && (!closed || textOpen);
+  const showDue = due !== null && (!closed || textOpen);
+  const showUnder = under !== null && (!closed || textOpen);
+  const inlineSummary = closed && !textOpen && summary !== null;
+  const showMetaRow = showUnder || showDue || (summary !== null && !inlineSummary);
   const chevronStyle = useAnimatedStyle(() => ({
     transform: [
       {
@@ -1108,37 +1245,55 @@ function TodoRow(props: {
           </Animated.View>
         )}
       </View>
-      <SymbolView name={icon} size={16} tintColorClassName={tint} />
+      <View className="w-4 items-center">
+        <SymbolView name={icon} size={closed ? 14 : 16} tintColorClassName={tint} />
+      </View>
     </View>
   );
   const content = (
     <Pressable
       accessibilityRole="button"
       accessibilityState={{ expanded: textOpen }}
-      accessibilityLabel={[todo.title, todo.content, due, summaryLabel]
+      accessibilityLabel={[
+        todo.title,
+        showContent ? todo.content : null,
+        showDue ? due : null,
+        summaryLabel,
+      ]
         .filter((part) => part !== null)
         .join(", ")}
+      hitSlop={closed ? { top: 4, bottom: 4 } : undefined}
       onPress={() => setTextOpen(!textOpen)}
-      className="-my-2.5 gap-1 py-2.5 active:opacity-70"
+      className={cn(
+        "active:opacity-70",
+        closed ? "-my-1.5 justify-center gap-0.5 py-1.5" : "-my-2.5 gap-1 py-2.5",
+      )}
     >
-      <Text
-        numberOfLines={textOpen ? undefined : 1}
-        className={cn(
-          "font-t3-medium text-sm",
-          closed ? "text-foreground-muted" : "text-foreground",
-          todo.status === "cancelled" && "line-through",
-        )}
-      >
-        {todo.title}
-      </Text>
-      {todo.content === null ? null : (
+      <View className="flex-row items-center gap-2">
+        <Text
+          numberOfLines={textOpen ? undefined : 1}
+          className={cn(
+            "min-w-0 flex-1",
+            closed
+              ? textOpen
+                ? "text-xs text-foreground"
+                : "text-xs text-foreground-muted"
+              : "font-t3-medium text-sm text-foreground",
+            todo.status === "cancelled" && "line-through",
+          )}
+        >
+          {todo.title}
+        </Text>
+        {inlineSummary ? <TodoSummary counts={summary} /> : null}
+      </View>
+      {showContent ? (
         <Text numberOfLines={textOpen ? undefined : 2} className="text-xs text-foreground-muted">
           {todo.content}
         </Text>
-      )}
-      {due === null && summary === null && under === null ? null : (
+      ) : null}
+      {showMetaRow ? (
         <View className="flex-row flex-wrap items-center gap-x-3 gap-y-1">
-          {under === null ? null : (
+          {showUnder ? (
             <View className="min-w-0 max-w-full flex-row items-center gap-1">
               <SymbolView
                 name="arrow.turn.down.right"
@@ -1149,19 +1304,22 @@ function TodoRow(props: {
                 {under}
               </Text>
             </View>
-          )}
-          {due === null ? null : (
+          ) : null}
+          {showDue ? (
             <Text textRole="label" className="text-foreground-muted">
               {due}
             </Text>
-          )}
-          {summary === null ? null : <TodoSummary counts={summary} />}
+          ) : null}
+          {summary !== null && !inlineSummary ? <TodoSummary counts={summary} /> : null}
         </View>
-      )}
+      ) : null}
     </Pressable>
   );
   return (
-    <View className="min-h-14 flex-row py-2.5" style={{ paddingLeft: levels * TODO_INDENT }}>
+    <View
+      className={cn("flex-row", closed ? "min-h-9 py-1.5" : "min-h-14 py-2.5")}
+      style={{ paddingLeft: levels * TODO_INDENT }}
+    >
       {Array.from({ length: levels }, (_, level) => (
         <View
           key={level}
@@ -1180,8 +1338,9 @@ function TodoRow(props: {
           accessibilityLabel={
             collapsed ? gt`Expand ${{ name: todo.title }}` : gt`Collapse ${{ name: todo.title }}`
           }
+          hitSlop={closed ? { top: 4, bottom: 4 } : undefined}
           onPress={props.onToggle}
-          className="-my-2.5 py-2.5 pr-2.5 active:opacity-60"
+          className={cn("pr-2.5 active:opacity-60", closed ? "-my-1.5 py-1.5" : "-my-2.5 py-2.5")}
         >
           {marker}
         </Pressable>
