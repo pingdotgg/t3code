@@ -47,15 +47,19 @@ export function fileChangeOperation(
   const change = item.changes[0]!;
   switch (change.operation) {
     case "add":
+    case "added":
     case "create":
       return "create";
     case "modify":
+    case "modified":
     case "update":
     case "edit":
       return change.oldPath && change.oldPath !== change.path ? "move" : "edit";
     case "delete":
+    case "deleted":
+      return "delete";
     case "move":
-      return change.operation;
+      return "move";
   }
 }
 

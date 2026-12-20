@@ -1,9 +1,12 @@
+import { ThreadId, TurnItemId, type OrchestrationV2TurnItem } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   classifyToolActivity,
   commandNotificationLabel,
   dynamicToolSurface,
+  fileChangeOperation,
   mergeToolActivityData,
 } from "./toolActivity.ts";
 
@@ -67,5 +70,69 @@ describe("toolActivity", () => {
       command: 'echo "a" and command',
       suffix: '" finished',
     });
+  });
+
+  it("maps OpenCode 2 single-file patch statuses and leaves multi-file changes undefined", () => {
+    const fileChange = (
+      extra: Pick<
+        Extract<OrchestrationV2TurnItem, { type: "file_change" }>,
+        "operation" | "changes"
+      >,
+    ): Extract<OrchestrationV2TurnItem, { type: "file_change" }> => ({
+      id: TurnItemId.make("patch-item"),
+      threadId: ThreadId.make("thread"),
+      runId: null,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 0,
+      status: "completed",
+      title: "patch",
+      startedAt: null,
+      completedAt: null,
+      updatedAt: DateTime.makeUnsafe("2026-12-16T00:00:00Z"),
+      type: "file_change",
+      fileName: "sample.txt",
+      ...extra,
+    });
+
+    expect(
+      fileChangeOperation(
+        fileChange({ operation: "create", changes: [{ operation: "added", path: "sample.txt" }] }),
+      ),
+    ).toBe("create");
+    expect(
+      fileChangeOperation(
+        fileChange({ operation: "edit", changes: [{ operation: "modified", path: "sample.txt" }] }),
+      ),
+    ).toBe("edit");
+    expect(
+      fileChangeOperation(
+        fileChange({
+          operation: "delete",
+          changes: [{ operation: "deleted", path: "sample.txt" }],
+        }),
+      ),
+    ).toBe("delete");
+    expect(
+      fileChangeOperation(
+        fileChange({
+          changes: [{ operation: "modified", path: "new.txt", oldPath: "old.txt" }],
+        }),
+      ),
+    ).toBe("move");
+    expect(
+      fileChangeOperation(
+        fileChange({
+          operation: "edit",
+          changes: [
+            { operation: "modified", path: "a.ts" },
+            { operation: "added", path: "b.ts" },
+          ],
+        }),
+      ),
+    ).toBeUndefined();
   });
 });
