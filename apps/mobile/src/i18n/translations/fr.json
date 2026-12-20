@@ -848,8 +848,6 @@
   "49e9fd60a80f16b4": ["État du ticket, ", ["state"]],
   "10970e64555d9978": "État du ticket",
   "dba9c00ab2c89e1a": "Auteur inconnu",
-  "514be781dea79088": ["Fermé ", ["time"]],
-  "00ebbce32729350c": ["Ouvert ", ["time"]],
   "da726a0e478a93bd": "Modifier",
   "c250e7baa84197cf": "Ajouter des libellés",
   "f44329dc97a47c84": "aucune",
@@ -1322,7 +1320,6 @@
     " qui annule ces modifications ?"
   ],
   "f1a92226021b1db2": "Privé",
-  "2f2ea701220e5166": ["Mis à jour ", ["time"]],
   "d87f14c8d9a1e099": "Vue d’ensemble",
   "bbb056dfb2f5537f": "Artefacts",
   "1fbb9b3b758e0d32": "Guide",
@@ -4222,7 +4219,6 @@
   "71c5c59d780cc21a": "La transcription vocale a échoué.",
   "d5c3087874b4aaba": "Impossible d’envoyer la réponse",
   "a39bd5adbd093b60": "Vous attendent",
-  "d468c34ed4d4c170": ["demandé ", ["time"]],
   "b309ef79a47395cb": "Pourquoi, en une phrase. Elle accompagne la réponse que vous choisissez.",
   "2aba4111ef8b63ea": [["choice"], " nécessite une raison."],
   "c1b3a8d67bf48697": "Demander d’abord à l’agent",
@@ -4238,7 +4234,6 @@
   "c5b5baa12282ba8b": "Elle ne peut pas continuer tant que sa version du workflow n’est pas de nouveau enregistrée.",
   "3c1a42111c032ddc": "Elle attend que vous la repreniez.",
   "a5c7dbc7c3a4452d": "Elle réessaie d’elle-même, ou reprenez-la maintenant.",
-  "9c37dfce9fdbb448": [["workflow"], " · démarré ", ["time"]],
   "cc1e7cb932c643db": "Chargement des étapes de l’exécution…",
   "2f5a7fc2b59e90be": "Chargement de l’exécution…",
   "1560ba9b106abab6": "Impossible de charger l’exécution",
@@ -4251,9 +4246,6 @@
   "6f9212ed860d178f": "Terminé",
   "8594db67359d5fac": ["A répondu ", ["choice"]],
   "65ce18ed9e68a629": ["A répondu ", ["choice"], " : ", ["reason"]],
-  "366e81c3514df129": ["par vous, ", ["time"]],
-  "71c95a5976a3f601": ["répondu ", ["time"]],
-  "2f09590a7f4f03e3": ["par ", ["who"], ", ", ["time"]],
   "cd29db2808e23bcb": ["Retirée par ", ["by"], "."],
   "f6f26af74f5e9ec3": ["Retirée par ", ["by"], " : ", ["reason"]],
   "5cf1711f75abaf49": "Suivre en direct",
@@ -11631,22 +11623,6 @@
   "c8d9ad531533cb32": ["Pull request ", ["number"], " ", ["status"], ", ", ["title"]],
   "ef739f0494c3851b": ["Ouvrir le fil ", ["title"]],
   "ccb1bd8c7385aa66": "Chargement du ticket",
-  "9c6b8031462ae6c4": [
-    "Fermé",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "382bab270029ec23": [
-    "Ouvert",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
   "115e0df4e8da2704": "Assignés",
   "7dd58ad67a6de5ba": "personne",
   "325276a3fe4e9d12": "Pull requests associées",
@@ -11962,14 +11938,6 @@
   ],
   "14ef7f4326f2df8f": "Recharger les fichiers restants",
   "129a5cce3c991555": "Aucune activité ne correspond à ces filtres.",
-  "8d1b5f1831672ff4": [
-    "Mis à jour",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
   "624da266e73f125b": "Sélectionnez une ligne actuelle, puis choisissez « Déplacer le brouillon sur cette ligne » dans son menu.",
   "8731a3896978fa9f": "La branche a changé. Rechargez avant d’ajouter des commentaires de ligne.",
   "099f09dc56979b98": "Chargement d’autres fichiers…",
@@ -13524,14 +13492,6 @@
   "136e886dfbe5951a": "L’enregistreur vocal n’est pas prêt. Réessayez.",
   "8aa3e3ac3bbc5255": "Mettez à jour T3 Code pour transcrire dans un environnement.",
   "60fbd9ca94b40a70": ["Raison pour ", ["title"]],
-  "5609160185fd6322": [
-    "question posée",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
   "15cf3d003cde7ed7": [
     {
       "i": 1,
@@ -13540,47 +13500,6 @@
     " nécessite une raison."
   ],
   "9de4e24c9273b496": "Cette connexion peut lire les exécutions, mais pas y répondre.",
-  "de0fac3298075778": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " · démarrée",
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    }
-  ],
-  "4706e84535c91ec9": [
-    "par vous,",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "182751b6ee839a4a": [
-    "répondue",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "9697d26849df3c8d": [
-    "par ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ",",
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    }
-  ],
   "f86e230035fbc5eb": "Filtrer les tickets",
   "34bb3200495d37ad": "Filtrer les pull requests",
   "51e4c77f8ed218f0": [
@@ -13787,7 +13706,6 @@
     ["version"]
   ],
   "e126665a344fb619": ["Vu depuis ", ["observed"]],
-  "ae12614ead202764": ["Demandé ", ["time"]],
   "7edc09b5a4d33940": "Ajoutez-la uniquement si la machine affiche ce code.",
   "e302302d2510a1fc": "En attente de la connexion de la machine",
   "b62ac288a6997417": "La clé de cette demande ne correspond pas. Refusez-la.",
@@ -13956,6 +13874,126 @@
   "2ca22ce96f00d9a1": ["il y a ", ["count"], " h"],
   "fa500368c74b6c98": ["il y a ", ["count"], " j"],
   "72cd46bcad05b934": "il y a",
+  "9f42ea1a264a99bd": [
+    "Ouvert ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["il y a ", ["count"], " h"],
+        "minutes": ["il y a ", ["count"], " min"],
+        "now": "à l’instant",
+        "other": ["il y a ", ["count"], " j"]
+      }
+    ]
+  ],
+  "dd64ea6549b72a54": [
+    "Fermé ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["il y a ", ["count"], " h"],
+        "minutes": ["il y a ", ["count"], " min"],
+        "now": "à l’instant",
+        "other": ["il y a ", ["count"], " j"]
+      }
+    ]
+  ],
+  "0ae5631a48a3f69f": [
+    "Mis à jour ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["il y a ", ["count"], " h"],
+        "minutes": ["il y a ", ["count"], " min"],
+        "now": "à l’instant",
+        "other": ["il y a ", ["count"], " j"]
+      }
+    ]
+  ],
+  "9da2c420fd6b4f71": [
+    "Demandé ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["il y a ", ["count"], " h"],
+        "minutes": ["il y a ", ["count"], " min"],
+        "now": "à l’instant",
+        "other": ["il y a ", ["count"], " j"]
+      }
+    ]
+  ],
+  "6788f89a9d8b676d": [
+    "demandé ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["il y a ", ["count"], " h"],
+        "minutes": ["il y a ", ["count"], " min"],
+        "now": "à l’instant",
+        "other": ["il y a ", ["count"], " j"]
+      }
+    ]
+  ],
+  "82db057fe2984d62": [
+    "répondu ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["il y a ", ["count"], " h"],
+        "minutes": ["il y a ", ["count"], " min"],
+        "now": "à l’instant",
+        "other": ["il y a ", ["count"], " j"]
+      }
+    ]
+  ],
+  "87b26e723e2264c4": [
+    "par vous, ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["il y a ", ["count"], " h"],
+        "minutes": ["il y a ", ["count"], " min"],
+        "now": "à l’instant",
+        "other": ["il y a ", ["count"], " j"]
+      }
+    ]
+  ],
+  "f1acf6250b2122a1": [
+    "par ",
+    ["who"],
+    ", ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["il y a ", ["count"], " h"],
+        "minutes": ["il y a ", ["count"], " min"],
+        "now": "à l’instant",
+        "other": ["il y a ", ["count"], " j"]
+      }
+    ]
+  ],
+  "0423fedc1a75d222": [
+    ["workflow"],
+    " · démarré ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["il y a ", ["count"], " h"],
+        "minutes": ["il y a ", ["count"], " min"],
+        "now": "à l’instant",
+        "other": ["il y a ", ["count"], " j"]
+      }
+    ]
+  ],
   "a64fc1719e73c34e": "Lire à partir d'ici",
   "96596a9c1cf43dcc": "Impossible de lire à voix haute",
   "728880184d08afe6": [["speed"], "×"],

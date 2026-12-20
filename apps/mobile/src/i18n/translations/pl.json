@@ -917,8 +917,6 @@
   "49e9fd60a80f16b4": ["Stan zgłoszenia, ", ["state"]],
   "10970e64555d9978": "Stan zgłoszenia",
   "dba9c00ab2c89e1a": "Nieznany autor",
-  "514be781dea79088": ["Zamknięto ", ["time"]],
-  "00ebbce32729350c": ["Otwarto ", ["time"]],
   "da726a0e478a93bd": "Edytuj",
   "c250e7baa84197cf": "Dodaj etykiety",
   "f44329dc97a47c84": "brak",
@@ -1393,7 +1391,6 @@
     ", który odwróci te zmiany?"
   ],
   "f1a92226021b1db2": "Prywatne",
-  "2f2ea701220e5166": ["Zaktualizowano ", ["time"]],
   "d87f14c8d9a1e099": "Przegląd",
   "bbb056dfb2f5537f": "Artefakty",
   "1fbb9b3b758e0d32": "Przewodnik",
@@ -4324,7 +4321,6 @@
   "71c5c59d780cc21a": "Transkrypcja głosowa nie powiodła się.",
   "d5c3087874b4aaba": "Nie udało się wysłać odpowiedzi",
   "a39bd5adbd093b60": "Potrzebuje Ciebie",
-  "d468c34ed4d4c170": ["asked ", ["time"]],
   "b309ef79a47395cb": "Dlaczego, w jednym zdaniu. Towarzyszy dowolnej odpowiedzi, którą wybierzesz.",
   "2aba4111ef8b63ea": [["choice"], " needs a reason."],
   "c1b3a8d67bf48697": "Najpierw zapytaj agenta",
@@ -4340,7 +4336,6 @@
   "c5b5baa12282ba8b": "Nie może kontynuować, dopóki jego wersja workflow nie zostanie ponownie zarejestrowana.",
   "3c1a42111c032ddc": "Czeka, aż je wznowisz.",
   "a5c7dbc7c3a4452d": "Próbuje ponownie samodzielnie, albo wznowić je teraz.",
-  "9c37dfce9fdbb448": [["workflow"], " · started ", ["time"]],
   "cc1e7cb932c643db": "Ładowanie kroków uruchomienia…",
   "2f5a7fc2b59e90be": "Ładowanie uruchomienia…",
   "1560ba9b106abab6": "Nie udało się załadować uruchomienia",
@@ -4353,9 +4348,6 @@
   "6f9212ed860d178f": "Gotowe",
   "8594db67359d5fac": ["Odpowiedziano ", ["choice"]],
   "65ce18ed9e68a629": ["Odpowiedziano ", ["choice"], ": ", ["reason"]],
-  "366e81c3514df129": ["by you, ", ["time"]],
-  "71c95a5976a3f601": ["answered ", ["time"]],
-  "2f09590a7f4f03e3": ["by ", ["who"], ", ", ["time"]],
   "cd29db2808e23bcb": ["Wycofane przez ", ["by"], "."],
   "f6f26af74f5e9ec3": ["Wycofane przez ", ["by"], ": ", ["reason"]],
   "5cf1711f75abaf49": "Oglądaj na żywo",
@@ -12562,22 +12554,6 @@
   "c8d9ad531533cb32": [["status"], " pull request ", ["number"], ", ", ["title"]],
   "ef739f0494c3851b": ["Otwórz wątek ", ["title"]],
   "ccb1bd8c7385aa66": "Wczytywanie zgłoszenia",
-  "9c6b8031462ae6c4": [
-    "Zamknięto",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "382bab270029ec23": [
-    "Otwarto",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
   "115e0df4e8da2704": "Przydzieleni",
   "7dd58ad67a6de5ba": "brak",
   "325276a3fe4e9d12": "Powiązane pull requesty",
@@ -12911,14 +12887,6 @@
   ],
   "14ef7f4326f2df8f": "Ponów wczytywanie pozostałych plików",
   "129a5cce3c991555": "Żadna aktywność nie pasuje do tych filtrów.",
-  "8d1b5f1831672ff4": [
-    "Zaktualizowano",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
   "624da266e73f125b": "Wybierz bieżący wiersz, a następnie wybierz z jego menu “Przenieś szkic do tego wiersza”.",
   "8731a3896978fa9f": "Gałąź się zmieniła. Przeładuj przed dodaniem komentarzy w wierszach.",
   "099f09dc56979b98": "Wczytywanie kolejnych plików…",
@@ -14535,14 +14503,6 @@
   "136e886dfbe5951a": "Rejestrator głosu nie jest gotowy. Spróbuj ponownie.",
   "8aa3e3ac3bbc5255": "Zaktualizuj T3 Code, aby transkrybować na środowisku.",
   "60fbd9ca94b40a70": ["Powód dla ", ["title"]],
-  "5609160185fd6322": [
-    "zapytano",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
   "15cf3d003cde7ed7": [
     {
       "i": 1,
@@ -14551,47 +14511,6 @@
     " wymaga podania powodu."
   ],
   "9de4e24c9273b496": "To połączenie może odczytywać uruchomienia, ale nie może na nie odpowiadać.",
-  "de0fac3298075778": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " · rozpoczęto",
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    }
-  ],
-  "4706e84535c91ec9": [
-    "od Ciebie,",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "182751b6ee839a4a": [
-    "odpowiedziano:",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "9697d26849df3c8d": [
-    "od ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ",",
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    }
-  ],
   "f86e230035fbc5eb": "Filtruj zgłoszenia",
   "34bb3200495d37ad": "Filtruj pull requesty",
   "51e4c77f8ed218f0": [
@@ -14800,7 +14719,6 @@
     ["version"]
   ],
   "e126665a344fb619": ["Widziane z ", ["observed"]],
-  "ae12614ead202764": ["Żądanie ", ["time"]],
   "7edc09b5a4d33940": "Dodaj go tylko wtedy, gdy komputer pokazuje ten kod.",
   "e302302d2510a1fc": "Oczekiwanie na połączenie komputera",
   "b62ac288a6997417": "Klucz tego żądania się nie zgadza. Odrzuć je.",
@@ -14969,6 +14887,126 @@
   "2ca22ce96f00d9a1": [["count"], "h temu"],
   "fa500368c74b6c98": [["count"], "d temu"],
   "72cd46bcad05b934": "temu",
+  "9f42ea1a264a99bd": [
+    "Otwarto ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h temu"],
+        "minutes": [["count"], "m temu"],
+        "now": "właśnie teraz",
+        "other": [["count"], "d temu"]
+      }
+    ]
+  ],
+  "dd64ea6549b72a54": [
+    "Zamknięto ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h temu"],
+        "minutes": [["count"], "m temu"],
+        "now": "właśnie teraz",
+        "other": [["count"], "d temu"]
+      }
+    ]
+  ],
+  "0ae5631a48a3f69f": [
+    "Zaktualizowano ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h temu"],
+        "minutes": [["count"], "m temu"],
+        "now": "właśnie teraz",
+        "other": [["count"], "d temu"]
+      }
+    ]
+  ],
+  "9da2c420fd6b4f71": [
+    "Żądanie ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h temu"],
+        "minutes": [["count"], "m temu"],
+        "now": "właśnie teraz",
+        "other": [["count"], "d temu"]
+      }
+    ]
+  ],
+  "6788f89a9d8b676d": [
+    "zapytano ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h temu"],
+        "minutes": [["count"], "m temu"],
+        "now": "właśnie teraz",
+        "other": [["count"], "d temu"]
+      }
+    ]
+  ],
+  "82db057fe2984d62": [
+    "odpowiedziano ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h temu"],
+        "minutes": [["count"], "m temu"],
+        "now": "właśnie teraz",
+        "other": [["count"], "d temu"]
+      }
+    ]
+  ],
+  "87b26e723e2264c4": [
+    "przez ciebie, ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h temu"],
+        "minutes": [["count"], "m temu"],
+        "now": "właśnie teraz",
+        "other": [["count"], "d temu"]
+      }
+    ]
+  ],
+  "f1acf6250b2122a1": [
+    "przez ",
+    ["who"],
+    ", ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h temu"],
+        "minutes": [["count"], "m temu"],
+        "now": "właśnie teraz",
+        "other": [["count"], "d temu"]
+      }
+    ]
+  ],
+  "0423fedc1a75d222": [
+    ["workflow"],
+    " · uruchomiono ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h temu"],
+        "minutes": [["count"], "m temu"],
+        "now": "właśnie teraz",
+        "other": [["count"], "d temu"]
+      }
+    ]
+  ],
   "a64fc1719e73c34e": "Czytaj od tego miejsca",
   "96596a9c1cf43dcc": "Nie udało się przeczytać na głos",
   "728880184d08afe6": [["speed"], "×"],

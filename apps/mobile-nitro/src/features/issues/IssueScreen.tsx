@@ -48,8 +48,10 @@ import { ForgeMarkdown } from "../forge/ForgeMarkdown.tsx";
 import { CommentComposer, LabelPills, ListMessage, TextButton } from "../forge/ForgeUI.tsx";
 import { ReactionPills } from "../forge/ReactionPills.tsx";
 import {
+  closedAgo,
   formatCompactRelativeTime,
-  formatRelativeTimeLabel,
+  formatRelativeTimeSentence,
+  openedAgo,
 } from "@t3tools/client-runtime/relative-time";
 import { pullRequestStatus, toneColor } from "../pull-requests/pullRequestPresentation.ts";
 import {
@@ -196,6 +198,9 @@ function Identity(props: Rows["identity"]) {
   const { params } = useIssueContext();
   const { detail, access } = props;
   const { nowMs } = props;
+  const age = detail.closedAt
+    ? formatRelativeTimeSentence(detail.closedAt, closedAgo, m, nowMs)
+    : formatRelativeTimeSentence(detail.createdAt, openedAgo, m, nowMs);
   return (
     <View layout={{ gap: 12, paddingBottom: 20 }}>
       <StateControl state={detail.state} states={access?.states ?? []} busy={props.busy} />
@@ -220,11 +225,11 @@ function Identity(props: Rows["identity"]) {
         >
           {detail.author?.login ?? m(msg("Unknown author"))}
         </Text>
-        <Text fontSize={11} color={theme.secondary} numberOfLines={1} iosRenderer="label">
-          {detail.closedAt
-            ? m(msg`Closed ${{ time: formatRelativeTimeLabel(detail.closedAt, m, nowMs) }}`)
-            : m(msg`Opened ${{ time: formatRelativeTimeLabel(detail.createdAt, m, nowMs) }}`)}
-        </Text>
+        {age ? (
+          <Text fontSize={11} color={theme.secondary} numberOfLines={1} iosRenderer="label">
+            {age}
+          </Text>
+        ) : null}
       </View>
       {detail.labels.length > 0 || access?.labels === true ? (
         <View layout={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>

@@ -1,5 +1,5 @@
 // oxlint-disable effecttsgo/global-date -- relative labels default to the wall clock.
-import { msg, type M } from "gt-i18n";
+import { msg, part, select, type M, type Msg } from "gt-i18n";
 
 /** `label` is the whole phrase ("5m ago"); `value` and `suffix` split it for styled layouts. */
 export type RelativeTimeParts = { value: string; suffix: string | null; label: string };
@@ -40,7 +40,10 @@ export function msUntilRelativeTimeChange(
   return Math.min(nextChangeMs - nowMs, DAY_MS);
 }
 
-type ElapsedUnit = { unit: "now" | "minutes" | "hours" | "days"; count: number };
+export type ElapsedUnit = {
+  readonly unit: "now" | "minutes" | "hours" | "days";
+  readonly count: number;
+};
 
 function elapsedUnit(elapsedMs: number): ElapsedUnit {
   const minutes = Math.floor(elapsedMs / MINUTE_MS);
@@ -112,3 +115,120 @@ export function formatCompactRelativeTime(
   const elapsedMs = relativeTimeElapsedMs(isoDate, nowMs);
   return elapsedMs === null ? "" : formatCompactRelativeElapsed(elapsedMs, resolve);
 }
+
+/** A sentence around an elapsed time, one message so translators see it whole. */
+export type RelativeTimeSentence = (elapsed: ElapsedUnit) => string | Msg;
+
+/** "" for an unparseable date, so callers can hide the whole sentence. */
+export function formatRelativeTimeSentence(
+  isoDate: string,
+  sentence: RelativeTimeSentence,
+  resolve: M,
+  nowMs: number = Date.now(),
+): string {
+  const elapsedMs = relativeTimeElapsedMs(isoDate, nowMs);
+  return elapsedMs === null ? "" : resolve(sentence(elapsedUnit(elapsedMs)));
+}
+
+export const openedAgo = ({ unit, count }: ElapsedUnit): string | Msg =>
+  msg`Opened ${select(
+    { unit },
+    {
+      now: "just now",
+      minutes: part`${{ count }}m ago`,
+      hours: part`${{ count }}h ago`,
+      other: part`${{ count }}d ago`,
+    },
+  )}`;
+
+export const closedAgo = ({ unit, count }: ElapsedUnit): string | Msg =>
+  msg`Closed ${select(
+    { unit },
+    {
+      now: "just now",
+      minutes: part`${{ count }}m ago`,
+      hours: part`${{ count }}h ago`,
+      other: part`${{ count }}d ago`,
+    },
+  )}`;
+
+export const updatedAgo = ({ unit, count }: ElapsedUnit): string | Msg =>
+  msg`Updated ${select(
+    { unit },
+    {
+      now: "just now",
+      minutes: part`${{ count }}m ago`,
+      hours: part`${{ count }}h ago`,
+      other: part`${{ count }}d ago`,
+    },
+  )}`;
+
+export const requestedAgo = ({ unit, count }: ElapsedUnit): string | Msg =>
+  msg`Requested ${select(
+    { unit },
+    {
+      now: "just now",
+      minutes: part`${{ count }}m ago`,
+      hours: part`${{ count }}h ago`,
+      other: part`${{ count }}d ago`,
+    },
+  )}`;
+
+export const askedAgo = ({ unit, count }: ElapsedUnit): string | Msg =>
+  msg`asked ${select(
+    { unit },
+    {
+      now: "just now",
+      minutes: part`${{ count }}m ago`,
+      hours: part`${{ count }}h ago`,
+      other: part`${{ count }}d ago`,
+    },
+  )}`;
+
+export const answeredAgo = ({ unit, count }: ElapsedUnit): string | Msg =>
+  msg`answered ${select(
+    { unit },
+    {
+      now: "just now",
+      minutes: part`${{ count }}m ago`,
+      hours: part`${{ count }}h ago`,
+      other: part`${{ count }}d ago`,
+    },
+  )}`;
+
+export const answeredByYouAgo = ({ unit, count }: ElapsedUnit): string | Msg =>
+  msg`by you, ${select(
+    { unit },
+    {
+      now: "just now",
+      minutes: part`${{ count }}m ago`,
+      hours: part`${{ count }}h ago`,
+      other: part`${{ count }}d ago`,
+    },
+  )}`;
+
+export const answeredByAgo =
+  (who: string): RelativeTimeSentence =>
+  ({ unit, count }) =>
+    msg`by ${{ who }}, ${select(
+      { unit },
+      {
+        now: "just now",
+        minutes: part`${{ count }}m ago`,
+        hours: part`${{ count }}h ago`,
+        other: part`${{ count }}d ago`,
+      },
+    )}`;
+
+export const workflowStartedAgo =
+  (workflow: string): RelativeTimeSentence =>
+  ({ unit, count }) =>
+    msg`${{ workflow }} · started ${select(
+      { unit },
+      {
+        now: "just now",
+        minutes: part`${{ count }}m ago`,
+        hours: part`${{ count }}h ago`,
+        other: part`${{ count }}d ago`,
+      },
+    )}`;

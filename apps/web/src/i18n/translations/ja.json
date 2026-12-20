@@ -22707,5 +22707,119 @@
   "d474542c17ada902": "上書きを追加",
   "8077d6efcae6cf94": "Issue 一覧を読み込んでいます",
   "cd87cdd348f8dc82": "Issue 一覧を読み込めませんでした",
-  "8d152cc8a5489b5d": "値"
+  "8d152cc8a5489b5d": "値",
+  "9f42ea1a264a99bd": [
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "時間前にオープン"],
+        "minutes": [["count"], "分前にオープン"],
+        "now": "たった今オープン",
+        "other": [["count"], "日前にオープン"]
+      }
+    ]
+  ],
+  "dd64ea6549b72a54": [
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "時間前にクローズ"],
+        "minutes": [["count"], "分前にクローズ"],
+        "now": "たった今クローズ",
+        "other": [["count"], "日前にクローズ"]
+      }
+    ]
+  ],
+  "0ae5631a48a3f69f": [
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "時間前に更新"],
+        "minutes": [["count"], "分前に更新"],
+        "now": "たった今更新",
+        "other": [["count"], "日前に更新"]
+      }
+    ]
+  ],
+  "9da2c420fd6b4f71": [
+    "リクエスト ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "時間前"],
+        "minutes": [["count"], "分前"],
+        "now": "たった今",
+        "other": [["count"], "日前"]
+      }
+    ]
+  ],
+  "6788f89a9d8b676d": [
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "時間前に質問"],
+        "minutes": [["count"], "分前に質問"],
+        "now": "たった今質問",
+        "other": [["count"], "日前に質問"]
+      }
+    ]
+  ],
+  "82db057fe2984d62": [
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "時間前に回答"],
+        "minutes": [["count"], "分前に回答"],
+        "now": "たった今回答",
+        "other": [["count"], "日前に回答"]
+      }
+    ]
+  ],
+  "87b26e723e2264c4": [
+    "自分、",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "時間前"],
+        "minutes": [["count"], "分前"],
+        "now": "たった今",
+        "other": [["count"], "日前"]
+      }
+    ]
+  ],
+  "f1acf6250b2122a1": [
+    ["who"],
+    "、",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "時間前"],
+        "minutes": [["count"], "分前"],
+        "now": "たった今",
+        "other": [["count"], "日前"]
+      }
+    ]
+  ],
+  "0423fedc1a75d222": [
+    ["workflow"],
+    " · ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "時間前に開始"],
+        "minutes": [["count"], "分前に開始"],
+        "now": "たった今開始",
+        "other": [["count"], "日前に開始"]
+      }
+    ]
+  ]
 }
