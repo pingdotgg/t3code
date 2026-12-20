@@ -1784,6 +1784,8 @@ export const OrchestrationV2UserInputQuestion = Schema.Struct({
   minSelections: Schema.optional(PositiveInt),
   allowCustomAnswer: Schema.optional(Schema.Boolean),
   initialAnswer: Schema.optional(Schema.String),
+  /** Option values checked before the user answers, such as the agent's recommended choice. */
+  initialSelections: Schema.optional(Schema.Array(Schema.String)),
   required: Schema.optional(Schema.Boolean),
 });
 export type OrchestrationV2UserInputQuestion = typeof OrchestrationV2UserInputQuestion.Type;

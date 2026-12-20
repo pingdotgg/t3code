@@ -370,20 +370,29 @@ export interface PendingThreadRequests {
   readonly userInputs: ReadonlyArray<ThreadPendingUserInput>;
 }
 
+type SeededUserInputDraft =
+  | { readonly customAnswer: string }
+  | { readonly selectedOptionValues: ReadonlyArray<string> };
+
 export function seedUserInputDraftAnswers<Draft extends { readonly customAnswer?: string }>(
   questions: ReadonlyArray<
-    Pick<OrchestrationV2UserInputQuestion, "id" | "allowCustomAnswer" | "initialAnswer">
+    Pick<
+      OrchestrationV2UserInputQuestion,
+      "id" | "allowCustomAnswer" | "initialAnswer" | "initialSelections"
+    >
   >,
   drafts: Record<string, Draft>,
-): Record<string, Draft | { customAnswer: string }> {
+): Record<string, Draft | SeededUserInputDraft> {
   // Entries, not assignment, so an id such as `__proto__` becomes an own draft.
-  const seeds = questions.flatMap((question) =>
-    question.initialAnswer === undefined ||
-    question.allowCustomAnswer === false ||
-    Object.hasOwn(drafts, question.id)
-      ? []
-      : [[question.id, { customAnswer: question.initialAnswer }] as const],
-  );
+  const seeds = questions.flatMap((question): Array<[string, SeededUserInputDraft]> => {
+    if (Object.hasOwn(drafts, question.id)) return [];
+    if (question.initialAnswer !== undefined && question.allowCustomAnswer !== false) {
+      return [[question.id, { customAnswer: question.initialAnswer }]];
+    }
+    return question.initialSelections !== undefined && question.initialSelections.length > 0
+      ? [[question.id, { selectedOptionValues: question.initialSelections }]]
+      : [];
+  });
   return seeds.length === 0 ? drafts : { ...drafts, ...Object.fromEntries(seeds) };
 }
 

@@ -237,6 +237,19 @@ function typedAnswer(
   }
 }
 
+/** The schema's `default` as a prefilled answer or preselected options, when it fits the field. */
+function suggestedAnswer(
+  field: Field,
+  value: unknown,
+): Pick<OrchestrationV2UserInputQuestion, "initialAnswer" | "initialSelections"> {
+  const typed = value === undefined ? undefined : typedAnswer(field, value);
+  if (typed === undefined || typed === "") return {};
+  if (typeof typed === "number") return { initialAnswer: JSON.stringify(typed) };
+  if (field.kind === "text" && typeof typed === "string") return { initialAnswer: typed };
+  if (Array.isArray(typed)) return typed.length > 0 ? { initialSelections: typed } : {};
+  return { initialSelections: [String(typed)] };
+}
+
 function requiredIds(schema: Readonly<Record<string, unknown>> | undefined): ReadonlySet<string> {
   return new Set(
     Array.isArray(schema?.required)
@@ -337,6 +350,7 @@ export function parseElicitationForm(
         ? { required: true }
         : {}),
       ...(kind !== "multiChoice" && !required.has(id) ? { required: false } : {}),
+      ...(field === undefined ? {} : suggestedAnswer(field, property.default)),
     });
   }
   return {

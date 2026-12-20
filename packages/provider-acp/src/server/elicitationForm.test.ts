@@ -249,6 +249,35 @@ describe("parseElicitationForm", () => {
       ],
     );
   });
+
+  it("preselects choice, checkbox and boolean defaults that name an offered option", () => {
+    const form = parseElicitationForm(
+      {
+        type: "object",
+        properties: {
+          store: { type: "string", enum: ["sqlite", "redis"], default: "redis" },
+          region: { type: "string", enum: ["eu", "us"], default: "mars" },
+          tags: {
+            type: "array",
+            items: { type: "string", enum: ["a", "b", "c"] },
+            default: ["c", "a"],
+          },
+          verbose: { type: "boolean", default: false },
+        },
+      },
+      "Fill in the form",
+    );
+    assert(form !== undefined);
+    assert.deepStrictEqual(
+      form.questions.map((question) => [question.id, question.initialSelections]),
+      [
+        ["store", ["redis"]],
+        ["region", undefined],
+        ["tags", ["c", "a"]],
+        ["verbose", ["false"]],
+      ],
+    );
+  });
 });
 
 describe("withOptionalChoices", () => {

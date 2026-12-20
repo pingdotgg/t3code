@@ -222,6 +222,15 @@ describe("initial user input drafts", () => {
       customAnswer: "  Proposed commit\n\n",
     });
   });
+
+  it("preselects a question's initial selections until the user edits them", () => {
+    const choices = [{ id: "store", initialSelections: ["redis"], allowCustomAnswer: false }];
+    expect(seedUserInputDraftAnswers(choices, {})).toEqual({
+      store: { selectedOptionValues: ["redis"] },
+    });
+    const edits = { store: { customAnswer: "" } };
+    expect(seedUserInputDraftAnswers(choices, edits)).toEqual(edits);
+  });
 });
 const projection: OrchestrationV2ThreadProjection = {
   ...v2Projection,

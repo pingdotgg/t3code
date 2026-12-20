@@ -146,6 +146,7 @@ const question = Schema.Struct({
   minSelections: Schema.optional(PositiveInt),
   allowCustomAnswer: Schema.optional(Schema.Boolean),
   initialAnswer: Schema.optional(Schema.String),
+  initialSelections: Schema.optional(Schema.Array(Schema.String)),
   required: Schema.optional(Schema.Boolean),
 });
 const PendingRequestTool = Tool.make("t3_pending_request", {
