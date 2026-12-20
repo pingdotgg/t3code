@@ -1418,7 +1418,11 @@ const make = Effect.gen(function* () {
           if (message.delegatedCompletion !== undefined) {
             return [message.delegatedCompletion.parentRunId];
           }
-          const sourceRunId = message.notification?.sourceRunId ?? askingRunIds.get(message.id);
+          // A live answer is recorded on the run that asked; only an answer by message wakes it.
+          const askingRunId = askingRunIds.get(message.id);
+          const sourceRunId =
+            message.notification?.sourceRunId ??
+            (askingRunId === message.runId ? undefined : askingRunId);
           return sourceRunId === undefined ? [] : [sourceRunId];
         });
         if (wakes.some((parentRunId) => !dropped.has(parentRunId))) continue;

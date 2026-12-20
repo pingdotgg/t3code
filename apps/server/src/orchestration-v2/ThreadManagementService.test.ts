@@ -12,6 +12,7 @@ import {
   ProviderInstanceId,
   ProviderThreadId,
   ProviderTurnId,
+  RuntimeRequestId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
@@ -422,6 +423,76 @@ it.effect(
             runId: firstRun.id,
             occurredAt: now,
             payload: { ...firstRun, status: "completed", startedAt: now, completedAt: now },
+          },
+        ],
+      });
+
+      // The independent run asked a question that was answered live; the answer is that run's own.
+      const queuedRun = (yield* orchestrator.getThreadProjection(parentId)).runs.find(
+        (run) => run.userMessageId === MessageId.make("wait:parent:queued"),
+      )!;
+      const liveRequestId = RuntimeRequestId.make("wait:queued:question");
+      const liveAnswerId = MessageId.make(`async-answer:${liveRequestId}`);
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("wait:queued:question"),
+            type: "turn-item.updated",
+            threadId: parentId,
+            runId: queuedRun.id,
+            nodeId: queuedRun.rootNodeId!,
+            occurredAt: now,
+            payload: {
+              id: TurnItemId.make("wait:queued:question"),
+              type: "user_input_request",
+              threadId: parentId,
+              runId: queuedRun.id,
+              nodeId: queuedRun.rootNodeId!,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 0,
+              status: "completed",
+              title: null,
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+              requestId: liveRequestId,
+              questions: [
+                {
+                  id: "fruit",
+                  header: "Fruit",
+                  question: "Which fruit?",
+                  options: [
+                    { label: "apple", description: "Apple" },
+                    { label: "pear", description: "Pear" },
+                  ],
+                },
+              ],
+            },
+          },
+          {
+            id: EventId.make("wait:queued:answer"),
+            type: "message.updated",
+            threadId: parentId,
+            runId: queuedRun.id,
+            nodeId: queuedRun.rootNodeId!,
+            occurredAt: now,
+            payload: {
+              id: liveAnswerId,
+              threadId: parentId,
+              runId: queuedRun.id,
+              nodeId: queuedRun.rootNodeId!,
+              role: "user",
+              text: "apple",
+              attachments: [],
+              streaming: false,
+              createdBy: "user",
+              creationSource: "web",
+              createdAt: now,
+              updatedAt: now,
+            },
           },
         ],
       });
