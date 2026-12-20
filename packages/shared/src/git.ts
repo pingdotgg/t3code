@@ -313,13 +313,10 @@ function parseGitConfigValue(raw: string): string {
 }
 
 // Git trims only ASCII whitespace; String#trim would also drop U+2028/U+2029 from a value.
-function trimGitWhitespace(value: string, side: "both" | "start" = "both"): string {
+function trimGitWhitespaceStart(value: string): string {
   let start = 0;
-  let end = value.length;
-  while (start < end && GIT_WHITESPACE.has(value[start]!)) start += 1;
-  if (side === "start") return value.slice(start);
-  while (end > start && GIT_WHITESPACE.has(value[end - 1]!)) end -= 1;
-  return value.slice(start, end);
+  while (start < value.length && GIT_WHITESPACE.has(value[start]!)) start += 1;
+  return value.slice(start);
 }
 
 const GIT_WHITESPACE = new Set([" ", "\t", "\n", "\r", "\f", "\v"]);
@@ -363,14 +360,14 @@ export function parseOriginUrlFromGitConfig(configText: string): string | null {
   let section: string | null = null;
   const fetchUrls = new Map<string, string>();
   for (const rawLine of gitConfigLines(configText)) {
-    let line = trimGitWhitespace(rawLine, "start");
+    let line = trimGitWhitespaceStart(rawLine);
     if (line.length === 0 || line.startsWith("#") || line.startsWith(";")) continue;
     // Git preserves case in quoted remote subsections but lowercases legacy dotted ones,
     // and accepts the first setting on the section header's own line.
     const header = /^\[\s*remote(?:\s+"((?:\\.|[^"\\])+)"|\.([^\]\s]+))\s*\](.*)$/is.exec(line);
     if (header) {
       section = header[1]?.replace(/\\(.)/g, "$1") ?? header[2]?.toLowerCase() ?? null;
-      line = trimGitWhitespace(header[3]!, "start");
+      line = trimGitWhitespaceStart(header[3]!);
     } else if (line.startsWith("[")) {
       section = null;
       continue;
