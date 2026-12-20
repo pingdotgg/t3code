@@ -62,6 +62,9 @@ import {
   type AgentAwarenessRegistrationServices,
 } from "./remoteRegistration";
 import type { AgentActivityProps } from "../../widgets/AgentActivity";
+import { republishAgentActivityWidget } from "../../widgets/publishAgentActivityWidget.ios";
+import type { MessageResolver } from "../../i18n/messages";
+import { getMessages } from "gt-react-native";
 import { publishAgentActivityWidget } from "./agentLiveActivity";
 import {
   agentActivityTimeline,
@@ -1009,6 +1012,22 @@ describe("makeRelayDeviceRegistrationRequest", () => {
       );
       expect(widgetMocks.start).not.toHaveBeenCalled();
     }).pipe(Effect.provide(snapshotRelayLayer()));
+  });
+
+  it("republishes the home-screen widget's copy in a new UI language", async () => {
+    setAgentAwarenessRelayTokenProvider(null);
+    const english = vi.mocked(publishAgentActivityWidget).mock.lastCall?.[0];
+    expect(english?.subtitle).toBe("Sign in to see agent activity");
+    const resolve = await getMessages();
+    const translated = ((...args: Parameters<MessageResolver>) =>
+      `fr:${resolve(...args)}`) as MessageResolver;
+
+    await republishAgentActivityWidget(translated);
+
+    const french = vi.mocked(publishAgentActivityWidget).mock.lastCall?.[0];
+    expect(french?.subtitle).toBe("fr:Sign in to see agent activity");
+    expect(JSON.stringify(french?.text)).toContain("fr:");
+    expect(french?.expiresAt).toBe(english?.expiresAt);
   });
 
   it("ends local Live Activities and clears the home-screen widget on cloud sign-out", () => {
