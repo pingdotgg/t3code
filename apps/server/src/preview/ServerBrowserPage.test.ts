@@ -251,7 +251,7 @@ describe("server browser element refs", () => {
     expect(await page.getByRole("textbox", { name: "parent" }).inputValue()).toBe("");
   });
 
-  it("types into a cross-site iframe editor through its paragraph and its focus, not after it loses focus", async () => {
+  it("types into a cross-site iframe editor after a click and through its paragraph, not after it loses focus", async () => {
     await page.route("http://widget.example/**", (route) =>
       route.fulfill({
         contentType: "text/html",
@@ -271,8 +271,9 @@ describe("server browser element refs", () => {
     const tree = String((await takeSnapshot()).accessibilityTree).split("\n");
     const paragraph = locators(tree.find((line) => line.includes("paragraph")))[0]!;
 
-    await ServerBrowserPage.type(page, { locator: paragraph, text: "hello" });
-    await ServerBrowserPage.type(page, { text: " world" });
+    await widget.locator("p").click();
+    await ServerBrowserPage.type(page, { text: "hello" });
+    await ServerBrowserPage.type(page, { locator: paragraph, text: " world" });
     await ServerBrowserPage.press(page, { key: "Enter" });
     expect(await widget.locator("output").textContent()).toBe("hello world");
 

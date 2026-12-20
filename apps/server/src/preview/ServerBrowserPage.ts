@@ -1064,9 +1064,18 @@ const textTarget = (target: FocusCandidate | null, fill = false) => {
   return active;
 };
 
+type FrameFocus = { activeElement: { focus?: () => void } | null };
+type FrameSelection = {
+  readonly rangeCount: number;
+  getRangeAt: (index: number) => { cloneRange: () => unknown };
+  removeAllRanges: () => void;
+  addRange: (range: unknown) => void;
+} | null;
+
 // Focusing an element inside a cross-origin OOPIF in a hidden desktop tab does not always move
 // the parent document's activeElement onto the <iframe>; focusing the frame chain top-down keeps
-// main-frame focus aligned so CDP key routing reaches the child frame.
+// main-frame focus aligned so CDP key routing reaches the child frame. Focusing an <iframe> resets
+// the element focused inside it, so a frame already focused is left alone and the rest restored.
 const focusFrameChain = async (page: Page, frame: Frame, remaining: () => number) => {
   const chain: Array<Frame> = [];
   for (let current: Frame | null = frame; current && current !== page.mainFrame();) {
@@ -1074,15 +1083,50 @@ const focusFrameChain = async (page: Page, frame: Frame, remaining: () => number
     current = current.parentFrame();
   }
   chain.reverse();
+  await using saved = await pageAnswer(
+    frame.evaluateHandle(() => {
+      const scope = globalThis as unknown as {
+        document: FrameFocus;
+        getSelection: () => FrameSelection;
+      };
+      const selection = scope.getSelection();
+      return {
+        element: scope.document.activeElement,
+        range: selection && selection.rangeCount > 0 ? selection.getRangeAt(0).cloneRange() : null,
+      };
+    }),
+    remaining(),
+  );
+  let moved = false;
   for (const child of chain) {
     await using frameElement = await pageAnswer(child.frameElement(), remaining());
-    await pageAnswer(
+    const focused = await pageAnswer(
       frameElement.evaluate((element) => {
-        (element as unknown as { focus?: () => void }).focus?.();
+        const target = element as unknown as {
+          focus?: () => void;
+          ownerDocument: FrameFocus;
+        };
+        if (target.ownerDocument.activeElement === target) return false;
+        target.focus?.();
+        return true;
       }),
       remaining(),
     );
+    moved ||= focused;
   }
+  if (!moved) return;
+  await pageAnswer(
+    saved.evaluate(({ element, range }) => {
+      element?.focus?.();
+      const selection = (
+        globalThis as unknown as { getSelection: () => FrameSelection }
+      ).getSelection();
+      if (range === null || selection === null) return;
+      selection.removeAllRanges();
+      selection.addRange(range);
+    }),
+    remaining(),
+  );
 };
 
 // A frame still loading has no context to answer from, and one that does not answer at once is
