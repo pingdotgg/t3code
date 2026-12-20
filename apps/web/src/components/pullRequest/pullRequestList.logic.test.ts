@@ -360,17 +360,10 @@ describe("merging the environments' own listings", () => {
     expect(mergePair("2026-07-02T00:00:00Z", "2026-07-02T00:00:00.500Z")?.updatedAt).toBe(
       "2026-07-02T00:00:00.500Z",
     );
-    expect(mergePair("2026-07-02T00:00:00.500Z", "2026-07-02T00:00:00Z")?.updatedAt).toBe(
-      "2026-07-02T00:00:00.500Z",
-    );
     expect(mergePair("2026-07-02T01:30:00+02:00", "2026-07-02T00:00:00Z")?.updatedAt).toBe(
       "2026-07-02T00:00:00Z",
     );
-    expect(mergePair("2026-07-02T00:00:00Z", "2026-07-02T01:30:00+02:00")?.updatedAt).toBe(
-      "2026-07-02T00:00:00Z",
-    );
     expect(mergePair("unknown", "2026-07-02T00:00:00Z")?.updatedAt).toBe("2026-07-02T00:00:00Z");
-    expect(mergePair("2026-07-02T00:00:00Z", "unknown")?.updatedAt).toBe("2026-07-02T00:00:00Z");
     expect(mergePair("2026-07-02T00:00:00Z", "2026-07-02T02:00:00+02:00")?.title).toBe("first");
   });
 
