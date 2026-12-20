@@ -3951,7 +3951,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             : Duration.toMillis(flavor.unsettledReplyVerifyGrace);
         // Each runtime owns its unanswered agent requests, so a dead process's leftovers
         // and late callbacks never reach its replacement.
-        let openAgentRequests = new Map<string, "open" | "cancelled" | Deferred.Deferred<false>>();
+        let openAgentRequests = new Map<
+          string,
+          "open" | "cancelled" | Deferred.Deferred<false> | Fiber.Fiber<boolean>
+        >();
         const notePromptProgress =
           /* Provider events include streaming deltas; avoid a span for each update. */
           Effect.fnUntraced(function* (notification?: EffectAcpSchema.SessionNotification) {
@@ -7895,7 +7898,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   // A closing usage update alone doesn't need a turn once every waiter withdrew.
                   if (
                     requested === "request" &&
-                    !openAgentRequests.values().some((state) => typeof state === "object") &&
+                    !openAgentRequests.values().some(Deferred.isDeferred) &&
                     (yield* Ref.get(wakeBuffer)).every(
                       ({ update }) => update.sessionUpdate === "usage_update",
                     )
@@ -9399,6 +9402,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         const cancelPendingRuntimeRequests = Effect.fnUntraced(function* (
           options: { readonly stopMcpCalls: boolean } = { stopMcpCalls: true },
         ) {
+          for (const state of openAgentRequests.values()) {
+            if (Fiber.isFiber(state)) yield* Fiber.interrupt(state);
+          }
           const waiting = turnAttached;
           turnAttached = yield* Deferred.make<boolean>();
           yield* Deferred.succeed(waiting, false);
@@ -10151,7 +10157,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   const id = EffectAcpProtocol.acpRequestIdentity(requestId);
                   const state = openAgentRequests.get(id);
                   if (state !== undefined) openAgentRequests.set(id, "cancelled");
-                  if (typeof state === "object") yield* Deferred.succeed(state, false);
+                  if (Deferred.isDeferred(state)) yield* Deferred.succeed(state, false);
+                  if (Fiber.isFiber(state)) yield* Fiber.interrupt(state);
                   const request = [...(yield* Ref.get(pendingRuntimeRequests)).values()].find(
                     (entry) =>
                       entry.generation === handlerGeneration && entry.transportRequestId === id,
@@ -10424,6 +10431,29 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 typeof params.elicitationId === "string"
               ) {
                 const { elicitationId, url } = params;
+                const consent = yield* runRuntimeCallbackAtGeneration(
+                  handlerGeneration,
+                  Effect.gen(function* () {
+                    if (openAgentRequests.get(transportRequestId) === "cancelled") return null;
+                    const pending = yield* Effect.forkChild(
+                      flavor.onUrlElicitation?.({
+                        elicitationId,
+                        url,
+                        message: params.message,
+                      }) ?? Effect.succeed(false),
+                    );
+                    openAgentRequests.set(transportRequestId, pending);
+                    return pending;
+                  }),
+                );
+                if (Option.isNone(consent)) return yield* Effect.never;
+                // The reader needs the permit to withdraw consent. Only drain a ready response.
+                const accepted =
+                  consent.value === null
+                    ? null
+                    : yield* Fiber.join(consent.value).pipe(
+                        Effect.catchCauseIf(Cause.hasInterruptsOnly, () => Effect.succeed(null)),
+                      );
                 const admitted = yield* runRuntimeCallbackAtGeneration(
                   handlerGeneration,
                   Effect.gen(function* () {
@@ -10436,16 +10466,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                       transportRequestId,
                       nativeResponseAcknowledgement,
                     );
-                    if (openAgentRequests.get(transportRequestId) === "cancelled") {
-                      return { action: "cancel" } as const;
-                    }
-                    const accepted = yield* (
-                      flavor.onUrlElicitation?.({
-                        elicitationId,
-                        url,
-                        message: params.message,
-                      }) ?? Effect.succeed(false)
-                    );
+                    if (accepted === null) return { action: "cancel" } as const;
                     return accepted
                       ? ({ action: "accept" } as const)
                       : ({ action: "decline" } as const);
