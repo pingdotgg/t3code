@@ -19,6 +19,7 @@ import {
   ServerProvider,
   WS_METHODS,
   ProviderInstanceId,
+  RunId,
   RuntimeRequestId,
   ThreadId,
   ThreadPullRequestLink,
@@ -51,6 +52,7 @@ import {
 } from "@t3tools/shared/keybindings";
 import {
   collectComposerContextReferences,
+  environmentContextRecord,
   formatComposerContextReference,
   threadContextRecord,
 } from "@t3tools/shared/composerContextReferences";
@@ -5473,4 +5475,219 @@ it.effect(
       Effect.provide(playComposer({ upload: () => Effect.as(Deferred.await(uploaded), 200) })),
     );
   },
+);
+
+it.effect(
+  "`@` names another machine, whose record the draft keeps and the message sends, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      yield* play.mounted(MountPromptEditor, edited("work on @lap"));
+      yield* play.click(HtmlLocator.role("option", { name: /Laptop/ }));
+      const record = environmentContextRecord(LAPTOP, "Laptop");
+      assert.strictEqual(yield* editorValue, `work on ${formatComposerContextReference(record)} `);
+      yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
+      const [sent] = (yield* PlayServers).primary.messages();
+      assert.deepInclude(sent?.context?.records[0], { kind: "environment", environmentId: LAPTOP });
+    }).pipe(Effect.provide(playComposerLinkedTo([]))),
+);
+
+it.effect("`@` offers no machines where the composer's environment offers no links", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    yield* play.mounted(MountPromptEditor, edited("work on @lap"));
+    yield* play.expect(HtmlLocator.label("Message")).toExist();
+    yield* play.expect(HtmlLocator.role("option", { name: /Laptop/ })).toBeAbsent();
+    assert.strictEqual(yield* editorValue, "work on @lap");
+  }).pipe(
+    Effect.provide(
+      composerApp({
+        url: "/threads/thread-1",
+        primary: {
+          capabilities: { repositoryIdentity: true },
+          peerLinks: [{ environmentId: LAPTOP, label: "Laptop" }],
+        },
+      }),
+    ),
+  ),
+);
+
+const longPaste = (): PromptEditorEvent => ({
+  _tag: "PastedLongText",
+  text: "x".repeat(40_000),
+  selection: { start: 0, end: 0 },
+});
+
+it.effect(
+  "folded pastes start at pasted-text.txt again once their chips are removed, as apps/web [#53533]",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      yield* play.mounted(MountPromptEditor, longPaste());
+      yield* play.mounted(MountPromptEditor, longPaste());
+      yield* play.expect(Locator.text("[pasted-text-2.txt](t3-context:")).toExist();
+      // Each chip opens its file, whose Remove from draft takes it out.
+      for (const chip of yield* editorChips) {
+        yield* play.mounted(MountPromptEditor, {
+          _tag: "PressedAttachment",
+          contextId: chip.contextId,
+        });
+        yield* play.click(HtmlLocator.role("button", { name: "Remove from draft" }));
+      }
+      assert.deepStrictEqual(yield* editorChips, []);
+      yield* play.mounted(MountPromptEditor, longPaste());
+      yield* play.expect(HtmlLocator.label("Message")).toExist();
+      assert.deepStrictEqual(
+        (yield* editorChips).map((chip) => chip.title),
+        ["pasted-text.txt"],
+      );
+    }).pipe(Effect.provide(playComposer())),
+);
+
+it.effect(
+  "a large paste in a queued-message edit gets its own filename, as apps/web [#53878]",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedComposer, {
+        ...threadComposerProps,
+        request: {
+          seq: 1,
+          ask: ComposerAsk.Replace({
+            id: "run-1",
+            text: "Queued text",
+            attachments: [
+              {
+                type: "file",
+                id: ChatAttachmentId.make("attachment-1"),
+                name: "pasted-text.txt",
+                mimeType: "text/plain",
+                sizeBytes: 40_000,
+              },
+            ],
+          }),
+        },
+      });
+      yield* play.expect(HtmlLocator.label("Message")).toExist();
+      yield* play.mounted(MountPromptEditor, longPaste());
+      yield* play.expect(Locator.text("[pasted-text-2.txt](t3-context:")).toExist();
+    }).pipe(Effect.provide(playComposer())),
+);
+
+const recordRawAudio = Effect.flatMap(SettingsCoreApi.SettingsCoreApi, (core) =>
+  core.updateDevicePreferences({ voiceRawAudio: true }),
+);
+
+it.effect("a model that hears audio gets a recorded voice note attached, as apps/web", () =>
+  Effect.gen(function* () {
+    yield* chooseEnvironmentVoice;
+    yield* recordRawAudio;
+    const server = (yield* PlayServers).primary;
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    yield* play.click(HtmlLocator.role("button", { name: "Record audio" }));
+    yield* speak;
+    yield* play.click(HtmlLocator.role("button", { name: "Stop voice input" }));
+    yield* play.expect(startVoice).toBeAbsent();
+    assert.match(yield* editorValue, /^\[Voice\]\(t3-context:/);
+    assert.lengthOf(server.uploads, 1);
+    assert.lengthOf(server.voice.transcriptions, 0);
+  }).pipe(Effect.provide(playComposerHearingAudio)),
+);
+
+it.effect("a question no longer discards a voice note being recorded, as apps/web [#56073]", () =>
+  Effect.gen(function* () {
+    yield* chooseEnvironmentVoice;
+    yield* recordRawAudio;
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    yield* play.click(HtmlLocator.role("button", { name: "Record audio" }));
+    play.root.setProps(askedProps);
+    yield* play.expect(Locator.text("Which database?")).toExist();
+    yield* speak;
+    yield* play.click(HtmlLocator.role("button", { name: "Stop voice input" }));
+    yield* play.expect(HtmlLocator.label("Message")).toExist();
+    // The note belongs to the thread's draft, not the question's answer.
+    assert.match(yield* threadDraftText, /^\[Voice\]\(t3-context:/);
+    assert.strictEqual(yield* editorValue, "");
+  }).pipe(Effect.provide(playComposerHearingAudio)),
+);
+
+it.effect(
+  "the first press on a model that hears audio dictates and says raw audio exists, once",
+  () =>
+    Effect.gen(function* () {
+      yield* chooseEnvironmentVoice;
+      const hint = Locator.text(
+        "This model accepts audio. You can turn on raw audio in Voice settings.",
+      );
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      yield* play.click(startVoice);
+      yield* play.expect(hint).toExist();
+      yield* speak;
+      yield* play.click(HtmlLocator.role("button", { name: "Stop voice input" }));
+      assert.strictEqual(yield* editorValue, "hello world");
+      yield* play.click(HtmlLocator.role("button", { name: "Dismiss notification" }));
+      yield* play.click(startVoice);
+      yield* play.expect(Locator.inside(shownToast, hint)).toBeAbsent();
+      yield* play.click(HtmlLocator.role("button", { name: "Stop voice input" }));
+    }).pipe(Effect.provide(playComposerHearingAudio)),
+);
+
+const consumeFork = (seq: number) => ({
+  seq,
+  ask: ComposerAsk.ConsumeFork({
+    expected: "/fork",
+    rangeStart: 0,
+    rangeEnd: 5,
+    sourceThreadId: ThreadId.make("thread-1"),
+    runId: RunId.make("run-1"),
+  }),
+});
+const forkEvents = (play: { readonly root: { readonly emitted: ReadonlyArray<ComposerEvents> } }) =>
+  play.root.emitted.filter(
+    (event) =>
+      event._tag === "RequestedFork" ||
+      event._tag === "ConfirmedFork" ||
+      event._tag === "HandledRequest",
+  );
+
+it.effect(
+  "/fork keeps the draft until the thread finds its reply, then forks there, as apps/web [#56335]",
+  () =>
+    Effect.gen(function* () {
+      const forking = { ...threadComposerProps, fork: true };
+      const play = yield* HtmlPlay.make(HostedComposer, forking);
+      yield* play.mounted(MountPromptEditor, edited("/fork"));
+      yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
+      assert.strictEqual(yield* editorValue, "/fork");
+      // A draft edited while history loaded is the user's now: it stays, and nothing forks.
+      yield* play.mounted(MountPromptEditor, edited("/fork it"));
+      play.root.setProps({ ...forking, request: consumeFork(1) });
+      yield* play.expect(HtmlLocator.label("Message")).toExist();
+      assert.strictEqual(yield* editorValue, "/fork it");
+      yield* play.mounted(MountPromptEditor, edited("/fork"));
+      play.root.setProps({ ...forking, request: consumeFork(2) });
+      yield* play.expect(HtmlLocator.label("Message")).toExist();
+      assert.strictEqual(yield* editorValue, "");
+      assert.deepStrictEqual(forkEvents(play), [
+        ComposerEvents.RequestedFork({ expected: "/fork", rangeStart: 0, rangeEnd: 5 }),
+        ComposerEvents.HandledRequest({ seq: 1 }),
+        ComposerEvents.ConfirmedFork({
+          sourceThreadId: ThreadId.make("thread-1"),
+          runId: RunId.make("run-1"),
+        }),
+        ComposerEvents.HandledRequest({ seq: 2 }),
+      ]);
+      assert.lengthOf((yield* PlayServers).primary.messages(), 0);
+    }).pipe(Effect.provide(playComposer())),
+);
+
+it.effect(
+  "/fork with no reply to fork stays in the draft instead of sending, as apps/web [#56335]",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedComposer, { ...threadComposerProps, fork: false });
+      yield* play.mounted(MountPromptEditor, edited("/fork"));
+      yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
+      assert.strictEqual(yield* editorValue, "/fork");
+      assert.lengthOf((yield* PlayServers).primary.messages(), 0);
+    }).pipe(Effect.provide(playComposer())),
 );
