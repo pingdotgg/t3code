@@ -540,6 +540,30 @@ describe("DocumentText", () => {
       }).pipe(Effect.provide(layer)),
   );
 
+  it.effect("reads IPython Markdown and Math values when the placeholder ends in a newline", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const documents = yield* DocumentText.DocumentText;
+      const path = NodePath.join(config.attachmentsDir, "newline-placeholders.ipynb");
+      const outputs = [
+        {
+          "text/plain": "<IPython.core.display.Markdown object>\n",
+          "text/markdown": "**Total: 120**",
+        },
+        { "text/plain": "<IPython.core.display.Math object>\n", "text/latex": "$x=42$" },
+      ].map((data) => ({ output_type: "display_data", data, metadata: {} }));
+      NodeFS.writeFileSync(
+        path,
+        JSON.stringify({ cells: [{ cell_type: "code", source: "show()", outputs }] }),
+      );
+      NodeFS.writeFileSync(path + "-v7.txt", "<IPython.core.display.Markdown object>");
+      expect(yield* documents.ensure(path)).toBe(extractedTextPath(path));
+      const extracted = NodeFS.readFileSync(extractedTextPath(path), "utf8");
+      expect(extracted).toContain("**Total: 120**\n$x=42$");
+      expect(extracted).not.toContain("<IPython.core.display");
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect("keeps cursor-style codes out of saved notebook text and refreshes old extracts", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
