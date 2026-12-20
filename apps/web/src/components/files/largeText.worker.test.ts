@@ -13,6 +13,7 @@ async function openWorker(input: Omit<Extract<TextPreviewRequest, { type: "open"
   let rejectPage = (_cause: Error) => {};
   let pageIndex = 0;
   let complete = false;
+  let columns = 0;
   const loaded = Promise.withResolvers<void>();
   vi.stubGlobal(
     "self",
@@ -22,7 +23,10 @@ async function openWorker(input: Omit<Extract<TextPreviewRequest, { type: "open"
           loaded.reject(new Error(result.code ?? result.message));
           rejectPage(new Error(result.code ?? result.message));
         }
-        if (result.type === "meta") complete = result.complete;
+        if (result.type === "meta") {
+          complete = result.complete;
+          columns = result.columns;
+        }
         if (result.type === "page") {
           if (complete) loaded.resolve();
           if (result.index === pageIndex) resolvePage(result.rows);
@@ -34,13 +38,16 @@ async function openWorker(input: Omit<Extract<TextPreviewRequest, { type: "open"
   await import("./largeText.worker");
   worker.dispatchEvent(new MessageEvent("message", { data: { type: "open", ...input } }));
   await loaded.promise;
-  return (index: number) =>
-    new Promise<string[][]>((resolve, reject) => {
-      pageIndex = index;
-      resolvePage = resolve;
-      rejectPage = reject;
-      worker.dispatchEvent(new MessageEvent("message", { data: { type: "page", index } }));
-    });
+  return Object.assign(
+    (index: number) =>
+      new Promise<string[][]>((resolve, reject) => {
+        pageIndex = index;
+        resolvePage = resolve;
+        rejectPage = reject;
+        worker.dispatchEvent(new MessageEvent("message", { data: { type: "page", index } }));
+      }),
+    { columns },
+  );
 }
 
 it.each([["without a file BOM", `${"a\tb\n".repeat(PREVIEW_PAGE_ROWS)}\uFEFF"kept"\tlast\n`]])(
@@ -167,6 +174,50 @@ it("cancels the body of a rejected download", async () => {
       "document-unavailable",
     );
     expect(cancel).toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("indexes quoted CSV transitions across split chunks and keeps NUL vs length precedence", async () => {
+  const encoder = new TextEncoder();
+  const stream = (parts: Uint8Array[]) =>
+    new ReadableStream({
+      start: (controller) => {
+        for (const part of parts) controller.enqueue(part);
+        controller.close();
+      },
+    });
+  try {
+    const parts = [
+      `"${"h".repeat(512)}"\n`,
+      '"a"',
+      '"b","c"',
+      ',"d""',
+      '""","e,f"\n',
+      '"line',
+      '\n2",',
+      '"end"\n',
+    ];
+    vi.stubGlobal(
+      "fetch",
+      async () => new Response(stream(parts.map((part) => encoder.encode(part)))),
+    );
+    const page = await openWorker({ src: "/q.csv", delimiter: "," });
+    expect(page.columns).toBe(4);
+    expect(await page(0)).toEqual([
+      ["h".repeat(512)],
+      ['a"b', "c", 'd""', "e,f"],
+      ["line\n2", "end"],
+    ]);
+    for (const [offset, code] of [
+      [10, "text-line-too-long"],
+      [1, "text-binary"],
+    ] as const) {
+      const body = encoder.encode(`"${"x".repeat(1024 * 1024 + offset - 1)}\0"\n`);
+      vi.stubGlobal("fetch", async () => new Response(stream([body])));
+      await expect(openWorker({ src: "/l.csv", delimiter: "," })).rejects.toThrow(code);
+    }
   } finally {
     vi.unstubAllGlobals();
   }

@@ -43,6 +43,8 @@ export interface RelayEnvironmentDiscoveryState {
   readonly refreshing: boolean;
   readonly offline: boolean;
   readonly error: Option.Option<ConnectionAttemptError>;
+  // Captured when the refresh starts, before reading credentials or listing.
+  readonly relayGeneration?: number;
 }
 
 export class RelayEnvironmentDiscovery extends Context.Service<
@@ -120,8 +122,14 @@ const relayAccountId = Effect.fn("clientRuntime.discovery.relayAccountId")(funct
 
 const FOCUS_CHECK_COOLDOWN_MS = 30_000;
 
+export interface RelayEnvironmentDiscoveryOptions {
+  readonly readRelayGeneration?: Effect.Effect<number>;
+}
+
 /** @public */
-export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
+export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* (
+  options?: RelayEnvironmentDiscoveryOptions,
+) {
   const relay = yield* ManagedRelay.ManagedRelayClient;
   const session = yield* ClientCapabilities.CloudSession;
   const connectivity = yield* Connectivity.Connectivity;
@@ -267,12 +275,19 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
 
         let generation = yield* Ref.get(accountGeneration);
         yield* Ref.set(refreshGeneration, generation);
+        const listingRelayGeneration =
+          options?.readRelayGeneration === undefined
+            ? undefined
+            : yield* options.readRelayGeneration;
         yield* SubscriptionRef.update(state, (current) => ({
           environments: keepRows ? current.environments : new Map(),
           listed: false,
           refreshing: true,
           offline: false,
           error: Option.none(),
+          ...(listingRelayGeneration === undefined
+            ? {}
+            : { relayGeneration: listingRelayGeneration }),
         }));
 
         // Sign-out triggers credentials-changed refreshes and must settle to an empty list.
