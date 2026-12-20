@@ -27,9 +27,55 @@ const continuesBlock = (line: string) => /^[ \t]/.test(line) || LIST_ITEM_PATTER
 // Claude insight fences render as one callout, so they stay in one block until the closing rule.
 const INSIGHT_OPEN_PATTERN = /^( {0,3})(`?)★ Insight[ \t]+─{3,}\2[ \t]*$/u;
 const INSIGHT_CLOSE_PATTERN = /^( {0,3})(`?)─{3,}\2[ \t]*$/u;
-// An ATX heading, also inside a list item or blockquote; group 1 is its text.
-const ATX_HEADING_PATTERN =
-  /^(?:[ \t]*(?:>|[-*+](?=[ \t])|\d{1,9}[.)](?=[ \t])))*[ \t]*#{1,6}(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$/;
+const isSpaceOrTab = (line: string, index: number) => line[index] === " " || line[index] === "\t";
+const isDigit = (line: string, index: number) => line[index]! >= "0" && line[index]! <= "9";
+
+// The text of an ATX heading, also inside a list item or blockquote. Parsed by hand because a
+// single regex lets the padding and closing hashes claim the same spaces and backtracks cubically.
+function atxHeadingText(line: string): string | undefined {
+  if (/[\n\r\u2028\u2029]/.test(line)) return undefined;
+  let start = 0;
+  for (;;) {
+    let index = start;
+    while (isSpaceOrTab(line, index)) index += 1;
+    if (line[index] === ">") {
+      start = index + 1;
+      continue;
+    }
+    if ("-*+".includes(line[index] ?? "_") && isSpaceOrTab(line, index + 1)) {
+      start = index + 1;
+      continue;
+    }
+    let digitsEnd = index;
+    while (digitsEnd - index < 10 && isDigit(line, digitsEnd)) digitsEnd += 1;
+    if (
+      digitsEnd > index &&
+      digitsEnd - index <= 9 &&
+      (line[digitsEnd] === "." || line[digitsEnd] === ")") &&
+      isSpaceOrTab(line, digitsEnd + 1)
+    ) {
+      start = digitsEnd + 1;
+      continue;
+    }
+    start = index;
+    break;
+  }
+  let hashesEnd = start;
+  while (line[hashesEnd] === "#") hashesEnd += 1;
+  const level = hashesEnd - start;
+  if (level < 1 || level > 6 || !isSpaceOrTab(line, hashesEnd)) return undefined;
+  let textStart = hashesEnd;
+  while (isSpaceOrTab(line, textStart)) textStart += 1;
+  let textEnd = line.length;
+  while (textEnd > textStart && isSpaceOrTab(line, textEnd - 1)) textEnd -= 1;
+  let closingStart = textEnd;
+  while (closingStart > textStart && line[closingStart - 1] === "#") closingStart -= 1;
+  if (closingStart < textEnd && closingStart > textStart && isSpaceOrTab(line, closingStart - 1)) {
+    textEnd = closingStart - 1;
+    while (textEnd > textStart && isSpaceOrTab(line, textEnd - 1)) textEnd -= 1;
+  }
+  return textStart < textEnd ? line.slice(textStart, textEnd) : undefined;
+}
 // Setext headings may span a paragraph and containers, so leave their parsing to the renderer.
 const SETEXT_UNDERLINE_PATTERN =
   /^(?:[ \t]*(?:>|[-*+](?=[ \t])|\d{1,9}[.)](?=[ \t])))*[ \t]*(?:=+|-+)[ \t]*$/;
@@ -164,7 +210,7 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
   };
   const headingNeedsWholeDocument = (line: string, mayUnderline = true) =>
     (mayUnderline && SETEXT_UNDERLINE_PATTERN.test(line)) ||
-    needsWholeHeading(ATX_HEADING_PATTERN.exec(line)?.[1]);
+    needsWholeHeading(atxHeadingText(line));
   // Only a line right after paragraph text can underline it; elsewhere "---" is a thematic break.
   let afterContentLine = false;
   // A code span can wrap lines, so raw HTML a line's spans seem to hide is rechecked per paragraph.

@@ -2,6 +2,7 @@ import { splitMarkdownStreamBlocks } from "@t3tools/shared/markdownStreamBlocks"
 import {
   markdownForNativeParsing,
   markdownForNativeRendering,
+  markdownHtmlTags,
   markdownWithFileEmbeds,
   markdownWithInlineFileLinks,
   markdownWithTableBreaks,
@@ -127,8 +128,9 @@ export function prepareNativeMarkdown(
     return matched.result;
   }
 
-  // HTML normalization can expose reference definitions across block boundaries.
-  const split = /<(?:!--|\/?[a-z])/i.test(markdown) ? null : splitMarkdownStreamBlocks(markdown);
+  // HTML normalization can expose reference definitions across block boundaries. Tags inside code
+  // are left alone, so generics and placeholders in code keep the block path.
+  const split = markdownHtmlTags(markdown).length > 0 ? null : splitMarkdownStreamBlocks(markdown);
   let chunks: ReadonlyArray<CachedChunk>;
   let markdownOut: string;
   let hrefs: ReadonlySet<string>;

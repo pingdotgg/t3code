@@ -88,6 +88,21 @@ const samples: ReadonlyArray<readonly [string, string]> = [
       "",
     ].join("\n"),
   ],
+  [
+    "angle brackets in code and an html comment around a blank line",
+    [
+      "Run `git checkout <branch>` first.",
+      "",
+      "```ts",
+      "const m = new Map<string, number>();",
+      "```",
+      "",
+      "Hello <!-- comment",
+      "",
+      "still --> world",
+      "",
+    ].join("\n"),
+  ],
   ["CRLF", "One `src/a.ts`\r\n\r\ntwo https://example.com\r\n"],
 ];
 
