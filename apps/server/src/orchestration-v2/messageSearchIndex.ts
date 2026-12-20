@@ -311,9 +311,26 @@ const indexedText = Effect.fn("MessageSearchIndex.indexedText")(function* (
 const CJK_LETTER =
   "\\u3041-\\u3096\\u309d-\\u309f\\u30a1-\\u30fa\\u30fc-\\u30ff\\u3400-\\u4dbf\\u4e00-\\u9fff\\uac00-\\ud7af\\uf900-\\ufaff";
 const CJK_WORD = new RegExp(`^[${CJK_LETTER}]{2,}$`);
-const CJK_PAIRS = new RegExp(`(?=([${CJK_LETTER}]{2}))`, "g");
 // Decomposed Hangul starts at U+1100; nothing below it is or composes to a CJK letter.
 const MAY_HOLD_CJK = /[\u1100-\uffff]/;
+
+const isCjkLetterCode = (code: number): boolean => {
+  if (code < 0x3041 || code > 0xfaff) return false;
+  if (code <= 0x9fff) {
+    if (code >= 0x4e00) return true;
+    if (code >= 0x3400) return code <= 0x4dbf;
+    if (code <= 0x30ff) {
+      return (
+        code <= 0x3096 ||
+        (code >= 0x309d && code <= 0x309f) ||
+        (code >= 0x30a1 && code <= 0x30fa) ||
+        code >= 0x30fc
+      );
+    }
+    return false;
+  }
+  return (code >= 0xac00 && code <= 0xd7af) || code >= 0xf900;
+};
 
 /** Whether `token` is made of the letters the CJK pair index holds, so its pairs can be looked up. */
 export const isCjkWord = (token: string) => CJK_WORD.test(token);
@@ -325,8 +342,30 @@ export const isCjkWord = (token: string) => CJK_WORD.test(token);
  */
 export const cjkSearchPairs = (text: string): string | null => {
   if (!MAY_HOLD_CJK.test(text)) return null;
-  const pairs = new Set(Array.from(text.normalize("NFC").matchAll(CJK_PAIRS), (found) => found[1]));
-  return pairs.size === 0 ? null : Array.from(pairs).join(" ");
+  const normalized = text.normalize("NFC");
+  let seen: Set<number> | null = null;
+  let pairs: string[] | null = null;
+  let prev = -1;
+  for (let i = 0; i < normalized.length; i += 1) {
+    const code = normalized.charCodeAt(i);
+    if (isCjkLetterCode(code)) {
+      if (prev !== -1) {
+        const key = (prev << 16) | code;
+        if (seen === null || pairs === null) {
+          seen = new Set();
+          seen.add(key);
+          pairs = [String.fromCharCode(prev, code)];
+        } else if (!seen.has(key)) {
+          seen.add(key);
+          pairs.push(String.fromCharCode(prev, code));
+        }
+      }
+      prev = code;
+    } else {
+      prev = -1;
+    }
+  }
+  return pairs === null ? null : pairs.join(" ");
 };
 
 const dropMessageSearchTriggers = Effect.fn("MessageSearchIndex.dropTriggers")(function* (
