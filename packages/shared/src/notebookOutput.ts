@@ -56,11 +56,15 @@ function stripControlStrings(text: string): string {
     match;
     match = CONTROL_STRING_START.exec(text)
   ) {
-    result += dropIncompleteEsc(text.slice(cursor, match.index));
     CONTROL_STRING_END.lastIndex = CONTROL_STRING_START.lastIndex;
     const end = CONTROL_STRING_END.exec(text);
     // A payload cut off by an ESC sequence that never finishes is still unterminated.
-    if (!end || (end[0] === "\u001b" && escapeRunsTo(text, end.index, text.length))) return result;
+    if (!end || (end[0] === "\u001b" && escapeRunsTo(text, end.index, text.length))) {
+      // Latin-1 decoded text holds lone C1 bytes (0x9E for "ž"), so only ESC hides the rest.
+      if (match[0].length === 1) break;
+      return result + dropIncompleteEsc(text.slice(cursor, match.index));
+    }
+    result += dropIncompleteEsc(text.slice(cursor, match.index));
     cursor = end[0] === "\u001b" ? end.index : end.index + end[0].length;
     CONTROL_STRING_START.lastIndex = cursor;
   }

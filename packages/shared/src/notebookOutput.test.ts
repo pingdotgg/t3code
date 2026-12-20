@@ -96,9 +96,14 @@ it("strips terminal control strings that span lines", () => {
 
 it("hides unterminated control strings through the end of the output", () => {
   expect(notebookStreamText("a\u001bPline1\nline2")).toBe("a");
-  expect(notebookPlainText("a\u0098sos\nline2")).toBe("a");
   expect(notebookPlainText("a\u001bPpay\nload\u001b[12;3")).toBe("a");
   expect(notebookStreamText("a\u001bPpay\nload\u001b")).toBe("a");
+});
+
+it("keeps text after a lone 8-bit introducer, as in latin-1 decoded data", () => {
+  const series = "0    Bo\u009eena\n1    Anna\nName: name, dtype: object";
+  expect(notebookPlainText(series)).toBe(series);
+  expect(notebookStreamText(series)).toBe(series);
 });
 
 it("strips control strings in linear time", () => {
