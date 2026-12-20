@@ -2124,7 +2124,11 @@ const make = Effect.gen(function* () {
                   !guardedPaths.some(
                     (root) => pathKey(root) === worktreeKey || inside(root, worktreeKey),
                   )
-                    ? { id: thread.id, branch: thread.branch, path: worktreeKey }
+                    ? {
+                        threadIds: new Set(group.map((member) => member.id)),
+                        branch: thread.branch,
+                        path: worktreeKey,
+                      }
                     : undefined,
                 projectCommands: TaskFolders.projectCommandsForLink(thread.linkOrigin),
                 checkUnused: blockedSinceCheck(true).pipe(

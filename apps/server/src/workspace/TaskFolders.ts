@@ -241,7 +241,11 @@ export class TaskFolders extends Context.Service<
       readonly deleteBranchIn?: ReadonlySet<string> | undefined;
       readonly checkUnused?: Effect.Effect<string | null, TaskFolderError>;
       readonly projectOwner?:
-        | { readonly id: ThreadId; readonly branch: string; readonly path: string }
+        | {
+            readonly threadIds: ReadonlySet<ThreadId>;
+            readonly branch: string;
+            readonly path: string;
+          }
         | undefined;
       readonly inspect?: (
         checkout: TaskFolderCheckout,
@@ -1104,7 +1108,7 @@ const make = Effect.gen(function* () {
         { repositoryPath: taskFolder.projectRoot, worktreePath: resolved },
         owner.branch,
       );
-      return refusal ?? (yield* checkBindings(resolved, owner.id));
+      return refusal ?? (yield* checkBindings(resolved, owner.threadIds));
     });
     // The project's own teardown goes first; what it leaves is removed below as usual. Only when
     // every checkout may go: the command cannot be told which ones to keep.
@@ -1907,9 +1911,13 @@ const make = Effect.gen(function* () {
   });
 
   const checkBindings = Effect.fn("TaskFolders.checkUnused")(
-    function* (root: string, owner?: ThreadId) {
+    function* (root: string, owner?: ThreadId | ReadonlySet<ThreadId>) {
       const ids = yield* worktreeThreadIds(root);
-      return ids.some((id) => id !== owner) ? "The worktree is still used by a thread." : null;
+      const blocked =
+        typeof owner === "object"
+          ? ids.length !== owner.size || ids.some((id) => !owner.has(id))
+          : ids.some((id) => id !== owner);
+      return blocked ? "The worktree is still used by a thread." : null;
     },
     Effect.orElseSucceed(() => "Could not check whether the task folder is in use."),
   );
