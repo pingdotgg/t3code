@@ -1394,6 +1394,50 @@ it.effect("stops new reads only for shared rate limits and leaves manual actions
   }),
 );
 
+it.effect("keeps listing a host whose provider deferred a background summary itself", () =>
+  Effect.gen(function* () {
+    const gitlab = SourceControlProviderKind.make("gitlab");
+    const service = yield* makeService({
+      projects: [
+        project({
+          id: "p1",
+          title: "cloud",
+          workspaceRoot: "/cloud",
+          repository: "acme/web",
+          provider: "gitlab",
+        }),
+      ],
+      providers: [
+        fakePullRequestProvider(gitlab, {
+          // The host refused nothing: the provider held its own sync read back for a minute.
+          getChangeRequestSummary: () =>
+            Effect.fail(
+              new PullRequestProviderError({
+                provider: gitlab,
+                operation: "getChangeRequestSummary",
+                reason: "rate-limited",
+                rateLimitResource: "background-sync",
+                retryAt: 60_000,
+                detail: "GitLab API rate limit exceeded.",
+              }),
+            ),
+        }),
+      ],
+    });
+
+    const deferred = yield* Effect.flip(
+      service.summary(
+        { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 },
+        { recoverTransientFailure: false },
+      ),
+    );
+    const listed = yield* service.list({ state: "open", involvement: "all" });
+
+    assert.include(deferred.message, "rate limit");
+    assert.deepStrictEqual(listed.errors, []);
+  }),
+);
+
 it.effect("refuses a repository that does not belong to the requested project", () =>
   Effect.gen(function* () {
     const service = yield* makeService({

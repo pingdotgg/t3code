@@ -28,6 +28,15 @@ export const Interactive = Context.Reference<boolean>(
   { defaultValue: () => false },
 );
 
+/**
+ * Set by background work that reads again on its next pass, least recently read first. A provider
+ * may refuse such a read to keep quota free; nothing else is refused before the host does.
+ */
+export const Deferrable = Context.Reference<boolean>(
+  "@t3tools/source-control-core/server/SourceControlRateLimit/Deferrable",
+  { defaultValue: () => false },
+);
+
 interface RateLimitKey {
   readonly provider: SourceControlProviderKind;
   readonly host: string;

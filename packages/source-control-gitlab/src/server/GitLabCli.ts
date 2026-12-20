@@ -35,22 +35,26 @@ const DEFAULT_TIMEOUT_MS = 30_000;
 // GitLab.com's lowest plan allows 100 requests a minute per user, counted across every checkout
 // and anything else using the account. A host that reports its own limit replaces the assumption.
 const ASSUMED_REQUESTS_PER_MINUTE = 100;
+// GitLab counts in fixed minutes of the clock, as `Ratelimit-Reset` shows.
 const QUOTA_WINDOW_MS = 60_000;
-// Background reads may start while this share of the limit is unused in the last minute.
-const BACKGROUND_QUOTA_SHARE = 0.5;
+// Deferrable reads may start while this share of the minute's limit is unused.
+const DEFERRABLE_QUOTA_SHARE = 0.5;
 // What a host's reported remainder must keep for a person opening a merge request.
 const INTERACTIVE_QUOTA_SHARE = 0.1;
 const MAX_QUOTA_PAUSE_MS = 60 * 60 * 1_000;
+/** Marks a refusal as this server's own pacing, so callers do not pause the host over it. */
+const DEFERRED_RESOURCE = "background-sync";
 
-/** Set inside a read whose requests `reserve` already admitted, so they are not counted twice. */
+/** Set inside a read whose requests `reserve` already counted, so they are not counted twice. */
 export const Reserved = Context.Reference<boolean>(
   "@t3tools/source-control-gitlab/server/GitLabCli/Reserved",
   { defaultValue: () => false },
 );
 
 interface HostQuota {
-  /** When each request of the last minute started. */
-  starts: Array<number>;
+  /** The clock minute `started` counts requests for. */
+  minute: number;
+  started: number;
   outstanding: number;
   limit: number;
   pausedUntil: number;
@@ -114,7 +118,12 @@ export class GitLabCliAuthenticationError extends Schema.TaggedError<GitLabCliAu
 
 export class GitLabCliRateLimitError extends Schema.TaggedError<GitLabCliRateLimitError>()(
   "GitLabCliRateLimitError",
-  { ...gitLabCliExecutionErrorContext, retryAt: Schema.optionalKey(Schema.Number) },
+  {
+    ...gitLabCliExecutionErrorContext,
+    retryAt: Schema.optionalKey(Schema.Number),
+    /** Set when this server held the read back itself; absent when the host refused it. */
+    resource: Schema.optionalKey(Schema.String),
+  },
 ) {
   get detail(): string {
     return "GitLab API rate limit exceeded.";
@@ -355,8 +364,9 @@ export class GitLabCli extends Context.Service<
     }) => Effect.Effect<SourceControlHost.SourceControlProcessOutput, GitLabCliError>;
 
     /**
-     * Counts a read's requests before any starts, and refuses a background read that would take
-     * the host's last minute past the background share. Run the read with `Reserved` set.
+     * Counts a read's requests before any starts. A `SourceControlRateLimit.Deferrable` read is
+     * refused when it would take the host's minute past the share kept for such reads. Run the
+     * read with `Reserved` set.
      */
     readonly reserve: (input: {
       readonly cwd: string;
@@ -603,7 +613,13 @@ export const make = Effect.gen(function* () {
     const key = hostOf(host ?? defaultGitLabHost);
     let quota = quotas.get(key);
     if (quota === undefined) {
-      quota = { starts: [], outstanding: 0, limit: ASSUMED_REQUESTS_PER_MINUTE, pausedUntil: 0 };
+      quota = {
+        minute: 0,
+        started: 0,
+        outstanding: 0,
+        limit: ASSUMED_REQUESTS_PER_MINUTE,
+        pausedUntil: 0,
+      };
       quotas.set(key, quota);
     }
     return quota;
@@ -612,24 +628,26 @@ export const make = Effect.gen(function* () {
   // Counted when a request starts, not when it answers: the host's own count trails every
   // request still on its way, from every checkout.
   const count = (quota: HostQuota, now: number, requests: number) => {
-    quota.starts = quota.starts.filter((startedAt) => now - startedAt < QUOTA_WINDOW_MS);
-    for (let request = 0; request < requests; request++) quota.starts.push(now);
+    const minute = Math.floor(now / QUOTA_WINDOW_MS);
+    if (quota.minute !== minute) {
+      quota.minute = minute;
+      quota.started = 0;
+    }
+    quota.started += requests;
   };
 
   const reserve: GitLabCli["Service"]["reserve"] = Effect.fnUntraced(function* (input) {
     const now = yield* Clock.currentTimeMillis;
-    const interactive = yield* SourceControlRateLimit.Interactive;
+    const deferrable = yield* SourceControlRateLimit.Deferrable;
     // Checked and counted without yielding, so reads that start together cannot share the room.
     const quota = quotaOf(input.host);
     count(quota, now, 0);
-    const { starts } = quota;
-    const over = starts.length + input.requests - Math.floor(quota.limit * BACKGROUND_QUOTA_SHARE);
-    const retryAt = interactive
+    const retryAt = !deferrable
       ? undefined
       : quota.pausedUntil > now
         ? quota.pausedUntil
-        : over > 0 && starts.length > 0
-          ? starts[Math.min(over, starts.length) - 1]! + QUOTA_WINDOW_MS
+        : quota.started + input.requests > quota.limit * DEFERRABLE_QUOTA_SHARE
+          ? (quota.minute + 1) * QUOTA_WINDOW_MS
           : undefined;
     if (retryAt === undefined) return count(quota, now, input.requests);
     return yield* new GitLabCliRateLimitError({
@@ -638,6 +656,7 @@ export const make = Effect.gen(function* () {
       cwd: input.cwd,
       cause: "Background GitLab reads are waiting for the host's per-minute quota.",
       retryAt,
+      resource: DEFERRED_RESOURCE,
     });
   });
 

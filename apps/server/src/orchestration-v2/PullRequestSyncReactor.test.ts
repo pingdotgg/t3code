@@ -24,6 +24,7 @@ import {
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, describe, it } from "@effect/vitest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -33,6 +34,7 @@ import * as Ref from "effect/Ref";
 import { TestClock } from "effect/testing";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import { PullRequestProviderError } from "@t3tools/source-control-core/server/PullRequestProvider";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as ServerActivation from "../serverActivation.ts";
 import * as EventSink from "./EventSink.ts";
@@ -971,6 +973,65 @@ describe("PullRequestSyncReactor", () => {
         );
       }).pipe(Effect.provide(fixture.layer));
     }),
+  );
+
+  it.effect("reads the links a host deferred before the ones it answered last sweep", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse(NOW));
+        // Updated moments ago, so every link is due on every sweep and none changes on a read.
+        const links = Array.from({ length: 17 }, (_, index) =>
+          makeLink(
+            index + 1,
+            { updatedAt: NOW },
+            {
+              host: "gitlab.com",
+              url: `https://gitlab.com/owner/repository/-/merge_requests/${index + 1}`,
+            },
+          ),
+        );
+        // A host that paces itself: sixteen summaries a clock minute, the rest told when to retry.
+        const answered = new Map<number, Array<number>>();
+        const fixture = yield* makeHarness({
+          batchesReads: () => false,
+          threads: links.map((link) =>
+            makeThread(`thread-${link.number}`, { pullRequests: [link] }),
+          ),
+          summary: (input) =>
+            Effect.gen(function* () {
+              const minute = Math.floor((yield* Clock.currentTimeMillis) / 60_000);
+              const numbers = answered.get(minute) ?? [];
+              answered.set(minute, numbers);
+              if (numbers.length === 16) {
+                return yield* new PullRequestOperationError({
+                  operation: "summary",
+                  detail: "GitLab API rate limit exceeded.",
+                  cause: new PullRequestProviderError({
+                    provider: SourceControlProviderKind.make("gitlab"),
+                    operation: "getChangeRequestSummary",
+                    reason: "rate-limited",
+                    rateLimitResource: "background-sync",
+                    retryAt: (minute + 1) * 60_000,
+                    detail: "GitLab API rate limit exceeded.",
+                  }),
+                });
+              }
+              numbers.push(input.number);
+              return makeSummary(input, { updatedAt: NOW });
+            }),
+        });
+        yield* Effect.gen(function* () {
+          const reactor = yield* startAndSweep(fixture);
+          yield* sweepAgain(fixture, reactor);
+
+          const [first = [], second = []] = [...answered.values()];
+          assert.lengthOf(first, 16);
+          assert.lengthOf(second, 16);
+          assert.lengthOf(new Set([...first, ...second]), 17);
+          assert.notInclude(first, second[0]);
+        }).pipe(Effect.provide(fixture.layer));
+      }),
+    ),
   );
 
   it.effect(

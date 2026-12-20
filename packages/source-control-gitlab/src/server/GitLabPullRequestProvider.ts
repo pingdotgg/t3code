@@ -115,7 +115,7 @@ function gitLabProviderFailure(
   if (error._tag === "GitLabCliUnavailableError") return { reason: "missing-tool" };
   if (error._tag === "GitLabCliAuthenticationError") return { reason: "unauthenticated" };
   if (error._tag === "GitLabCliRateLimitError") {
-    return { reason: "rate-limited", retryAt: error.retryAt };
+    return { reason: "rate-limited", retryAt: error.retryAt, rateLimitResource: error.resource };
   }
   if (error._tag === "GitLabMergeRequestNotFoundError") return { reason: "not-found" };
   if (
@@ -385,8 +385,8 @@ export const make = Effect.gen(function* () {
         .pipe(Effect.mapError(fail("getChangeRequestPreview"))),
 
     // A summary shows none of what the detail read adds for the panel, so it is three requests:
-    // the record, its line counts, and its approval and pipeline state. They are admitted
-    // together, or a spent budget would refuse the last two after the first went out.
+    // the record, its line counts, and its approval and pipeline state. They are counted
+    // together, or a deferred sweep read could go out in part.
     getChangeRequestSummary: (input) =>
       cli.reserve({ cwd: input.cwd, host: input.host, requests: 3 }).pipe(
         Effect.andThen(

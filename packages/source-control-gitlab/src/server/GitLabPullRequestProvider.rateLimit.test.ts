@@ -107,10 +107,11 @@ const summariesOn = (remaining: ((answered: number) => number) | null) =>
     );
     const summary = provider.getChangeRequestSummary;
     assert.isDefined(summary);
-    const read = (project: number, number: number) =>
+    /** A sync sweep's read by default; `deferrable: false` is any other caller's. */
+    const read = (project: number, number: number, deferrable = true) =>
       Effect.result(
         summary({ cwd: `/repo-${project}`, repository: `acme/p${project}`, host, number }),
-      );
+      ).pipe(Effect.provideService(SourceControlRateLimit.Deferrable, deferrable));
 
     /** Starts the reads together and waits out the host's answers. */
     const readTogether = <A>(reads: ReadonlyArray<Effect.Effect<A>>) =>
@@ -119,16 +120,12 @@ const summariesOn = (remaining: ((answered: number) => number) | null) =>
         yield* TestClock.adjust("5 seconds");
         return yield* Fiber.join(fiber);
       });
-    const readOne = (project: number, number: number, interactive = false) =>
-      readTogether([
-        read(project, number).pipe(
-          Effect.provideService(SourceControlRateLimit.Interactive, interactive),
-        ),
-      ]).pipe(Effect.map(([result]) => result!));
+    const readOne = (project: number, number: number, deferrable = true) =>
+      readTogether([read(project, number, deferrable)]).pipe(Effect.map(([result]) => result!));
     return { calls, read, readOne, readTogether };
   });
 
-it.effect("starts at most half a minute's quota of background reads across checkouts", () =>
+it.effect("starts at most half a minute's quota of sweep reads across checkouts", () =>
   Effect.gen(function* () {
     const { calls, read, readOne, readTogether } = yield* summariesOn((answered) => 100 - answered);
     // A cold start: 20 projects with two due merge requests each, all read in the same sweep.
@@ -141,43 +138,45 @@ it.effect("starts at most half a minute's quota of background reads across check
     const refused = first.filter((result) => result._tag === "Failure");
     expect(first).toHaveLength(16 + refused.length);
     for (const result of refused) {
-      expect(result).toMatchObject({ failure: { reason: "rate-limited", retryAt: 60_000 } });
+      // The resource marks this server's own pacing: callers must not pause the host over it.
+      expect(result).toMatchObject({
+        failure: { reason: "rate-limited", retryAt: 60_000, rateLimitResource: "background-sync" },
+      });
     }
 
-    // Someone opening a merge request is not held back by the spent background budget.
-    expect((yield* readOne(0, 99, true))._tag).toBe("Success");
+    // Only the sweep is deferred: a list, a diff or any other read still goes out.
+    expect((yield* readOne(0, 99, false))._tag).toBe("Success");
     expect(calls.started).toBe(51);
 
-    // Nothing more goes out before the minute is over (this read starts at 59s). At 64s the
-    // first wave has left the window and the person's three requests, started at 5s, have not.
-    yield* TestClock.adjust("49 seconds");
+    // The sweep stays deferred for the rest of the clock minute (this read starts at 54s) and
+    // gets its share again in the next one.
+    yield* TestClock.adjust("44 seconds");
     expect((yield* readOne(1, 2))._tag).toBe("Failure");
     expect(calls.started).toBe(51);
+    yield* TestClock.adjust("1 second");
     const second = yield* readTogether(due.slice(16));
-    expect(second.filter((result) => result._tag === "Success")).toHaveLength(15);
-    expect(calls.started).toBe(51 + 45);
+    expect(second.filter((result) => result._tag === "Success")).toHaveLength(16);
+    expect(calls.started).toBe(51 + 48);
   }).pipe(Effect.provide(NodeCrypto.layerDigest)),
 );
 
-it.effect(
-  "holds background reads once the host's remainder is spoken for by requests in flight",
-  () =>
-    Effect.gen(function* () {
-      // Another client spent most of the minute: 12 are left when the record answers, and this
-      // read's two GraphQL requests are still on their way.
-      const { calls, readOne } = yield* summariesOn(() => 12);
-      expect((yield* readOne(0, 1))._tag).toBe("Success");
+it.effect("holds sweep reads once the host's remainder is spoken for by requests in flight", () =>
+  Effect.gen(function* () {
+    // Another client spent most of the minute: 12 are left when the record answers, and this
+    // read's two GraphQL requests are still on their way.
+    const { calls, readOne } = yield* summariesOn(() => 12);
+    expect((yield* readOne(0, 1))._tag).toBe("Success");
 
-      expect(yield* readOne(1, 2)).toMatchObject({
-        _tag: "Failure",
-        failure: { reason: "rate-limited", retryAt: 60_000 },
-      });
-      expect((yield* readOne(1, 2, true))._tag).toBe("Success");
-      expect(calls.started).toBe(6);
+    expect(yield* readOne(1, 2)).toMatchObject({
+      _tag: "Failure",
+      failure: { reason: "rate-limited", retryAt: 60_000, rateLimitResource: "background-sync" },
+    });
+    expect((yield* readOne(1, 2, false))._tag).toBe("Success");
+    expect(calls.started).toBe(6);
 
-      yield* TestClock.adjust("45 seconds");
-      expect((yield* readOne(1, 2))._tag).toBe("Success");
-    }).pipe(Effect.provide(NodeCrypto.layerDigest)),
+    yield* TestClock.adjust("45 seconds");
+    expect((yield* readOne(1, 2))._tag).toBe("Success");
+  }).pipe(Effect.provide(NodeCrypto.layerDigest)),
 );
 
 it.effect("stops pacing a host that reports no request limit", () =>

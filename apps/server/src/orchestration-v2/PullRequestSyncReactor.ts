@@ -37,6 +37,7 @@ import * as Stream from "effect/Stream";
 
 import * as GitManager from "../git/GitManager.ts";
 import { PullRequestProviderError } from "@t3tools/source-control-core/server/PullRequestProvider";
+import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
@@ -849,8 +850,12 @@ export const make = Effect.gen(function* () {
         return pullRequests.batchesReads(referenceOf(hostGroups[0]![1][0]!)).pipe(
           Effect.flatMap((batches) => {
             const { width, reads } = batches ? pools.batched : pools.unbatched;
+            // A host that defers part of a sweep must not defer the same links every time.
+            const leastRecentlyReadFirst = hostGroups.toSorted(
+              ([left], [right]) => (lastSyncedAt.get(left) ?? 0) - (lastSyncedAt.get(right) ?? 0),
+            );
             return Effect.forEach(
-              hostGroups,
+              leastRecentlyReadFirst,
               ([key, entries]) => readIfDue(key, entries, pauseKey, reads),
               {
                 concurrency: width,
@@ -873,6 +878,7 @@ export const make = Effect.gen(function* () {
       return pullRequests.withSharedProjectReads(sweep(scope));
     }).pipe(
       Effect.provideService(VcsProcess.Background, true),
+      Effect.provideService(SourceControlRateLimit.Deferrable, true),
       Effect.catchCause(logSkipped("pull request sync sweep failed", {})),
     ),
   );
