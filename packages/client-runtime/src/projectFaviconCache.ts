@@ -173,15 +173,27 @@ export function createProjectFaviconCache(input: {
 
   const peek = (target: ProjectFaviconTarget) => entries.get(keyFor(target))?.dataUrl ?? null;
 
+  const wasCleared = (
+    environmentId: EnvironmentId,
+    startGeneration: number,
+    startRevision: number,
+  ) =>
+    startGeneration !== generation ||
+    startRevision !== (environmentRevisions.get(environmentId) ?? 0);
+
   const resolve = async (
     target: ProjectFaviconTarget,
     url: string | null,
     signal: AbortSignal,
   ): Promise<string | null> => {
-    await clearing;
+    while (clearing) await clearing;
     const startGeneration = generation;
     const startRevision = environmentRevisions.get(target.environmentId) ?? 0;
     await hydrate();
+    if (wasCleared(target.environmentId, startGeneration, startRevision)) {
+      while (clearing) await clearing;
+      return null;
+    }
     if (signal.aborted || url === null) return peek(target);
     const key = keyFor(target);
     if (isProjectFaviconFallbackUrl(url)) {
@@ -197,13 +209,11 @@ export function createProjectFaviconCache(input: {
     }
     try {
       const dataUrl = await input.load(url, signal);
-      if (
-        signal.aborted ||
-        startGeneration !== generation ||
-        startRevision !== (environmentRevisions.get(target.environmentId) ?? 0)
-      ) {
-        return peek(target);
+      if (wasCleared(target.environmentId, startGeneration, startRevision)) {
+        while (clearing) await clearing;
+        return null;
       }
+      if (signal.aborted) return peek(target);
       if (isImageDataUrl(dataUrl)) {
         const entry = {
           environmentId: target.environmentId,
@@ -220,6 +230,10 @@ export function createProjectFaviconCache(input: {
       if (cached && entries.get(key) === cached) remove(key);
       return url;
     } catch {}
+    if (wasCleared(target.environmentId, startGeneration, startRevision)) {
+      while (clearing) await clearing;
+      return null;
+    }
     return peek(target) ?? url;
   };
 

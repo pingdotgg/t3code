@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import { EnvironmentId } from "@t3tools/contracts";
+import { getProjectFaviconResourceKey } from "@t3tools/shared/projectFavicon";
 
 import {
   createProjectFaviconCache,
@@ -131,6 +132,100 @@ describe("persistent project favicon cache", () => {
     fetch.mockResolvedValueOnce(new Response(null, { headers: largePng }));
     expect(await cache.resolve(target, urlV3, signal())).toBe(urlV3);
     await cache.flush();
+    expect(cache.peek(target)).toBeNull();
+    expect(records.size).toBe(0);
+  });
+
+  it("does not return or repopulate icons cleared concurrently with resolve", async () => {
+    for (const clear of [
+      (cache: ReturnType<typeof createProjectFaviconCache>) =>
+        cache.clearEnvironment(target.environmentId),
+      (cache: ReturnType<typeof createProjectFaviconCache>) => cache.clearAll(),
+    ]) {
+      const miss = fixture();
+      const [missResolved] = await Promise.all([
+        miss.cache.resolve(target, url, signal()),
+        clear(miss.cache),
+      ]);
+      await miss.cache.flush();
+      expect(missResolved).toBeNull();
+      expect(miss.cache.peek(target)).toBeNull();
+      expect(await miss.storage.list()).toHaveLength(0);
+      expect(await miss.cache.resolve(target, url, signal())).toBe(image);
+
+      const hit = fixture();
+      expect(await hit.cache.resolve(target, url, signal())).toBe(image);
+      await hit.cache.flush();
+      const [hitResolved] = await Promise.all([
+        hit.cache.resolve(target, url, signal()),
+        clear(hit.cache),
+      ]);
+      await hit.cache.flush();
+      expect(hitResolved).toBeNull();
+      expect(hit.cache.peek(target)).toBeNull();
+      expect(await hit.storage.list()).toHaveLength(0);
+    }
+  });
+
+  it("returns null when clearEnvironment runs during slow hydration", async () => {
+    const { storage, load, records } = fixture();
+    let releaseHydration!: () => void;
+    const hydrationGate = new Promise<void>((resolve) => {
+      releaseHydration = resolve;
+    });
+    const cache = createProjectFaviconCache({
+      storage: {
+        ...storage,
+        list: async () => {
+          await hydrationGate;
+          return [...records.values()];
+        },
+      },
+      load,
+    });
+    records.set(getProjectFaviconResourceKey(target.environmentId, target.cwd, null), {
+      ...target,
+      faviconPath: null,
+      revision: "saved",
+      dataUrl: image,
+    });
+
+    const resolving = cache.resolve(target, url, signal());
+    const clearing = cache.clearEnvironment(target.environmentId);
+    releaseHydration();
+    const [resolved] = await Promise.all([resolving, clearing]);
+    await cache.flush();
+    expect(resolved).toBeNull();
+    expect(cache.peek(target)).toBeNull();
+    expect(records.size).toBe(0);
+  });
+
+  it("returns null instead of a stale icon when load fails after a concurrent clear", async () => {
+    const { storage, load, records } = fixture();
+    const cache = createProjectFaviconCache({ storage, load });
+    expect(await cache.resolve(target, url, signal())).toBe(image);
+    await cache.flush();
+
+    let markLoadStarted!: () => void;
+    const loadStarted = new Promise<void>((resolve) => {
+      markLoadStarted = resolve;
+    });
+    let rejectLoad!: (reason?: unknown) => void;
+    load.mockImplementationOnce(() => {
+      markLoadStarted();
+      return new Promise<string>((_, reject) => {
+        rejectLoad = reject;
+      });
+    });
+
+    const urlV2 = url.replace("vabc", "v2");
+    const resolving = cache.resolve(target, urlV2, signal());
+    await loadStarted;
+    const clearing = cache.clearEnvironment(target.environmentId);
+    rejectLoad(new Error("offline"));
+    const [resolved] = await Promise.all([resolving, clearing]);
+    await cache.flush();
+    expect(resolved).toBeNull();
     expect(cache.peek(target)).toBeNull();
     expect(records.size).toBe(0);
   });
