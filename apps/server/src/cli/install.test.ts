@@ -220,6 +220,88 @@ it.layer(NodeServices.layer)("agentvela install", (it) => {
     }),
   );
 
+  it.effect(
+    "recognizes pruned and desktop launchers through a symlinked home, not traversals",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const { root, runtimeDir, executable, link, provide } = yield* setup;
+        const alias = path.join(root, "alias");
+        const binDir = path.dirname(link);
+        const pruned = path.join(alias, "runtime/versions/0.0.1/agentvela");
+        const desktop = path.join(alias, "bin/agentvela");
+        const outside = path.join(root, "outside");
+        yield* fs.symlink(path.join(root, ".agentvela"), alias);
+        yield* fs.makeDirectory(binDir, { recursive: true });
+        yield* fs.makeDirectory(path.join(outside, "d0/d1/d2"), { recursive: true });
+        yield* fs.makeDirectory(path.join(outside, "bin"));
+        yield* fs.writeFileString(path.join(outside, "agentvela"), "", { mode: 0o755 });
+        yield* fs.writeFileString(path.join(outside, "bin/agentvela"), "", { mode: 0o755 });
+        yield* fs.symlink(path.join(outside, "d0/d1/d2"), path.join(runtimeDir, "versions/evil"));
+        yield* fs.makeDirectory(path.join(runtimeDir, "versions/0.0.1\\tools"));
+        yield* fs.writeFileString(path.join(runtimeDir, "versions/0.0.1\\tools/agentvela"), "", {
+          mode: 0o755,
+        });
+
+        const replaced = <E>(write: Effect.Effect<void, E>) =>
+          Effect.gen(function* () {
+            yield* fs.remove(link, { force: true });
+            yield* write;
+            yield* provide(installCli());
+            assert.equal(yield* fs.readFileString(link), posixLauncherScript(executable));
+          });
+        yield* replaced(fs.writeFileString(link, posixLauncherScript(pruned)));
+        yield* replaced(fs.symlink(path.relative(binDir, pruned), link));
+        yield* replaced(fs.symlink(desktop, link));
+        // install.sh writes `/cwd/./home/...` for a relative T3CODE_HOME.
+        yield* replaced(
+          fs.writeFileString(
+            link,
+            posixLauncherScript(`${root}/./.agentvela/runtime/versions/${VERSION}/agentvela`),
+          ),
+        );
+        yield* replaced(
+          fs.writeFileString(
+            link,
+            posixLauncherScript(`${root}/bin/../.agentvela/runtime/versions/${VERSION}/agentvela`),
+          ),
+        );
+        yield* replaced(fs.symlink(`../alias/runtime/./versions/${VERSION}/agentvela`, link));
+
+        const rejected = [
+          // `..` after a symlinked directory leaves it in the kernel's walk, not the lexical one.
+          `${alias}/runtime/versions/evil/../0.0.1/agentvela`,
+          `${alias}/runtime/versions/evil/../${VERSION}/agentvela`,
+          `${alias}/runtime/versions/evil/../../../bin/agentvela`,
+          `${alias}/runtime/versions/missing/../0.0.1/agentvela`,
+          // On POSIX this is one literal filename in binDir, not a path up to the runtime.
+          "..\\.agentvela\\runtime\\versions\\0.0.1\\agentvela",
+          "../alias/runtime/versions/0.0.1\\agentvela",
+          // A backslash inside the version directory, followed by a real separator.
+          "../alias/runtime/versions/0.0.1\\tools/agentvela",
+          path.join(outside, "agentvela"),
+        ];
+        for (const bad of rejected) {
+          yield* fs.remove(link, { force: true });
+          yield* fs.symlink(bad, link);
+          const error = yield* provide(installCli()).pipe(Effect.flip);
+          assert.include(error.message, "Another agentvela is already at", bad);
+        }
+
+        // A desktop launcher that is itself a link to a foreign binary is not ours.
+        yield* fs.makeDirectory(path.join(root, ".agentvela/bin"));
+        yield* fs.symlink(
+          path.join(outside, "agentvela"),
+          path.join(root, ".agentvela/bin/agentvela"),
+        );
+        yield* fs.remove(link);
+        yield* fs.symlink(desktop, link);
+        const hijacked = yield* provide(installCli()).pipe(Effect.flip);
+        assert.include(hijacked.message, "Another agentvela is already at");
+      }),
+  );
+
   it.effect("asks npx users without a t3 command once per minor release and installs on yes", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
