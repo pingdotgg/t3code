@@ -506,6 +506,12 @@ it.effect.each(["sqlite"] as const)(
       assert.equal(tool.toolName, "mcp__t3-code__preview_recording_stop");
       assert.isNull(tool.input);
       assert.isUndefined(tool.output);
+      assert.equal(
+        yield* store.sumTurnStartHistory(threadId, (row) =>
+          row.type === "dynamic_tool" && row.id === tool.id && row.output === undefined ? 1 : 0,
+        ),
+        1,
+      );
       assert.deepEqual((yield* store.getThreadAttachmentIds(threadId)).toSorted(), [
         "answer-document",
         "answer-image",
