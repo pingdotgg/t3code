@@ -345,9 +345,8 @@ interface ThreadContext {
   readonly producedBy:
     | ReadonlyArray<{ readonly model: string; readonly harness?: string | undefined }>
     | undefined;
-  // Unlike producedBy, never falls back to the thread's selected model: a commit message
-  // should not credit a model that has not run.
-  readonly startedProducedBy: ThreadContext["producedBy"];
+  // Commit attribution only includes runs with completed file edits.
+  readonly commitProducedBy: ThreadContext["producedBy"];
   // Co-authored-by values for started runs that edited files and whose agent has a git identity.
   readonly coAuthors: ReadonlyArray<string>;
   // Rendered on demand: only the PR description uses the digest.
@@ -355,7 +354,7 @@ interface ThreadContext {
 }
 const NO_THREAD_CONTEXT: ThreadContext = {
   producedBy: undefined,
-  startedProducedBy: undefined,
+  commitProducedBy: undefined,
   coAuthors: [],
   history: () => undefined,
 };
@@ -1085,25 +1084,25 @@ export const make = Effect.gen(function* () {
       const driverOf = (instanceId: ModelSelection["instanceId"]) =>
         providers.find((provider) => provider.instanceId === instanceId)?.driver ??
         ProviderDriverKind.make(instanceId);
-      const producedBy = Arr.dedupeWith(
-        (runSelections.length > 0 ? runSelections : [thread.modelSelection]).map(
-          ({ instanceId, model }) => {
+      const editingRuns = startedRuns.filter((run) => editingRunIds.has(run.id));
+      const producers = (selections: ReadonlyArray<ModelSelection>) =>
+        Arr.dedupeWith(
+          selections.map(({ instanceId, model }) => {
             // The instance's displayName is a user label (often an account), not the harness.
             // Default instances are named after their driver; a removed custom one names nothing.
             const harness = PROVIDER_DISPLAY_NAMES[driverOf(instanceId)];
             return harness === undefined ? { model } : { model, harness };
-          },
-        ),
-        (left, right) => left.model === right.model && left.harness === right.harness,
-      );
+          }),
+          (left, right) => left.model === right.model && left.harness === right.harness,
+        );
       return {
-        producedBy,
-        startedProducedBy: runSelections.length > 0 ? producedBy : undefined,
+        producedBy: producers(runSelections.length > 0 ? runSelections : [thread.modelSelection]),
+        commitProducedBy: editingRuns.length
+          ? producers(editingRuns.map((run) => run.modelSelection))
+          : undefined,
         coAuthors: Arr.dedupe(
-          startedRuns.flatMap((run) =>
-            editingRunIds.has(run.id)
-              ? (AGENT_CO_AUTHORS[driverOf(run.modelSelection.instanceId)] ?? [])
-              : [],
+          editingRuns.flatMap(
+            (run) => AGENT_CO_AUTHORS[driverOf(run.modelSelection.instanceId)] ?? [],
           ),
         ),
         history: () => {
@@ -3016,7 +3015,7 @@ export const make = Effect.gen(function* () {
       }
 
       const policy = yield* resolveStylePolicy(input.cwd, input.settings);
-      const { startedProducedBy: producedBy, coAuthors } = input.threadContext
+      const { commitProducedBy: producedBy, coAuthors } = input.threadContext
         ? yield* input.threadContext
         : NO_THREAD_CONTEXT;
 

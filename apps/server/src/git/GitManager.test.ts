@@ -3773,6 +3773,8 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         expect(prompt).toContain('- model "claude-sonnet-5-5", harness unknown\n');
         expect(prompt).not.toContain("claude-haiku-5-5");
       }
+      expect(prompts.commit).not.toContain("gpt-6.2");
+      expect(prompts.pr).toContain("gpt-6.2");
       // The commit prompt carries the producers, not the thread's history.
       expect(prompts.commit).not.toContain("Add the file");
       // The writer returned an empty body and nothing prohibits credit, so T3 credits the run that
