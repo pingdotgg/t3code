@@ -213,7 +213,7 @@ function parseInlineFavicon(
   const parameters = match[2]
     ?.split(";")
     .filter(Boolean)
-    .map((parameter) => parameter.toLowerCase());
+    .map((parameter) => parameter.replace(/^ +| +$/g, "").toLowerCase());
   const payload = match[3];
   if (!mime || !parameters || !payload) return null;
   const base64 = parameters.at(-1) === "base64";
@@ -222,8 +222,15 @@ function parseInlineFavicon(
   let buffer: Buffer;
   try {
     if (base64) {
-      const encoded = decodeInlineFaviconPayload(payload)?.toString("latin1");
-      if (!encoded || !/^[a-z0-9+/]*={0,2}$/i.test(encoded) || encoded.length % 4 === 1) {
+      const encoded = decodeInlineFaviconPayload(payload.split("#", 1)[0] ?? "")
+        ?.toString("latin1")
+        .replace(/[\t\n\f\r ]+/g, "");
+      if (
+        !encoded ||
+        !/^[a-z0-9+/]*={0,2}$/i.test(encoded) ||
+        encoded.length % 4 === 1 ||
+        (encoded.endsWith("=") && encoded.length % 4 !== 0)
+      ) {
         return null;
       }
       buffer = Buffer.from(encoded, "base64");
