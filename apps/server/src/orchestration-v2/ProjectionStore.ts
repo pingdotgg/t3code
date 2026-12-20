@@ -577,6 +577,8 @@ export interface ProjectionRecordFilter {
   readonly providerTurnAttemptId?: RunAttemptId | null;
   readonly providerTurnAttemptIds?: ReadonlyArray<RunAttemptId>;
   readonly attemptIds?: ReadonlyArray<RunAttemptId>;
+  /** All attempts of these runs and their turns, including turns reused by a steer. */
+  readonly usageRunIds?: ReadonlyArray<RunId>;
   readonly checkpointIds?: ReadonlyArray<CheckpointId>;
   readonly messageRoles?: ReadonlyArray<OrchestrationV2ConversationMessage["role"]>;
   readonly recentMessageLimit?: number;
@@ -5830,13 +5832,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ORDER BY ordinal ASC
           `,
           (fields !== undefined && !fields.includes("attempts")) ||
-          (window === undefined && matchesNothing(filter?.attemptIds))
+          (window === undefined && matchesNothing(filter?.attemptIds, filter?.usageRunIds))
             ? Effect.succeed([])
             : window === undefined
               ? sql<PayloadRow>`
             SELECT payload_json
             FROM orchestration_v2_projection_run_attempts
-            WHERE ${threadColumn(filter?.attemptIds ?? recentRuns ?? undefined)} = ${threadId}
+            WHERE ${threadColumn(filter?.attemptIds ?? filter?.usageRunIds ?? recentRuns ?? undefined)} = ${threadId}
+              ${filter?.usageRunIds === undefined ? sql`` : runIdsMatch(threadId, filter.usageRunIds)}
               ${filter?.attemptIds === undefined ? sql`` : sql`AND attempt_id IN (SELECT value FROM json_each(${encodeIdList(filter.attemptIds)}))`}
               ${
                 filter?.archiveWorkOnly
@@ -6137,6 +6140,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             matchesNothing(
               filter?.providerTurnIds,
               filter?.providerTurnAttemptIds,
+              filter?.usageRunIds,
               filter?.providerTurnThreadIds,
             ))
             ? Effect.succeed([])
@@ -6152,6 +6156,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             WHERE ${threadColumn(
               filter?.providerTurnIds ??
                 filter?.providerTurnAttemptIds ??
+                filter?.usageRunIds ??
                 (recentRunIds === null &&
                 delivery === undefined &&
                 filter?.providerTurnAttemptId === undefined
@@ -6173,6 +6178,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 SELECT json_extract(payload_json, '$.activeAttemptId') FROM orchestration_v2_projection_runs
                 WHERE run_id = (${deliveryRun}) AND +thread_id = ${threadId}
               )`
+              }
+              ${
+                filter?.usageRunIds === undefined
+                  ? sql``
+                  : sql`AND (
+                      run_attempt_id IN (
+                        SELECT attempt_id FROM orchestration_v2_projection_run_attempts
+                        WHERE +thread_id = ${threadId} ${runIdsMatch(threadId, filter.usageRunIds)}
+                      ) OR provider_turn_id IN (
+                        SELECT provider_turn_id FROM orchestration_v2_projection_run_attempts
+                        WHERE +thread_id = ${threadId} ${runIdsMatch(threadId, filter.usageRunIds)}
+                      )
+                    )`
               }
               ${filter?.providerTurnAttemptIds === undefined ? sql`` : sql`AND run_attempt_id IN (SELECT value FROM json_each(${encodeIdList(filter.providerTurnAttemptIds)}))`}
               ${filter?.providerTurnAttemptId === undefined ? sql`` : sql`AND run_attempt_id IS ${filter.providerTurnAttemptId}`}

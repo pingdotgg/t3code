@@ -67,6 +67,7 @@ import {
   OrchestrationGetTurnDiffResult,
 } from "./checkpointDiff.ts";
 import { ModelSelection } from "./modelSelection.ts";
+import { ServerProviderUsageWindow } from "./providerUsageLimits.ts";
 import { ThreadIssueKey, ThreadIssueLink, ThreadIssueLinkSource } from "./issue.ts";
 import {
   ThreadLinkedPullRequest,
@@ -951,6 +952,27 @@ export const OrchestrationV2RunOutput = Schema.Struct({
 });
 export type OrchestrationV2RunOutput = typeof OrchestrationV2RunOutput.Type;
 
+const usageWindowFields = {
+  id: ServerProviderUsageWindow.fields.id,
+  label: ServerProviderUsageWindow.fields.label,
+  kind: ServerProviderUsageWindow.fields.kind,
+  modelIds: ServerProviderUsageWindow.fields.modelIds,
+  resetAt: Schema.NullOr(IsoDateTime),
+};
+const usedPercent = Schema.NullOr(ServerProviderUsageWindow.fields.usedPercent);
+
+export const OrchestrationV2UsageLimits = Schema.Struct({
+  checkedAt: IsoDateTime,
+  windows: Schema.Array(
+    Schema.Struct({
+      ...usageWindowFields,
+      status: Schema.Literals(["available", "unavailable"]),
+      usedPercent,
+    }),
+  ),
+});
+export type OrchestrationV2UsageLimits = typeof OrchestrationV2UsageLimits.Type;
+
 export const OrchestrationV2Run = Schema.Struct({
   id: RunId,
   threadId: ThreadId,
@@ -976,6 +998,8 @@ export const OrchestrationV2Run = Schema.Struct({
   manualContinuationOfRunId: Schema.optional(RunId),
   usageLimitContinuationOfRunId: Schema.optional(RunId),
   delegatedTaskId: Schema.optional(NodeId),
+  /** A linked delegate is a regular thread here, with its task row on the other machine. */
+  delegatedUsageLimitsAtStart: Schema.optional(OrchestrationV2UsageLimits),
   workStartedAt: Schema.optional(Schema.DateTimeUtc),
   restartCancelledBackgroundWork: Schema.optional(
     Schema.Array(OrchestrationV2RestartCancelledBackgroundWork),
@@ -1171,6 +1195,38 @@ export const OrchestrationV2RemoteTaskChild = Schema.Struct({
 });
 export type OrchestrationV2RemoteTaskChild = typeof OrchestrationV2RemoteTaskChild.Type;
 
+export const OrchestrationV2DelegatedTaskUsage = Schema.Struct({
+  tokens: Schema.Struct({
+    status: Schema.Literals(["complete", "partial", "unavailable"]),
+    inputTokens: NonNegativeInt,
+    cachedInputTokens: NonNegativeInt,
+    cacheCreationTokens: NonNegativeInt,
+    outputTokens: NonNegativeInt,
+    reasoningTokens: NonNegativeInt,
+    totalTokens: NonNegativeInt,
+    otherUsage: Schema.optional(
+      Schema.Struct({ inputTokens: NonNegativeInt, outputTokens: NonNegativeInt }),
+    ),
+    models: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+  }),
+  subscription: Schema.Struct({
+    scope: Schema.Literal("account"),
+    providerInstanceId: ProviderInstanceId,
+    windows: Schema.Array(
+      Schema.Struct({
+        ...usageWindowFields,
+        status: Schema.Literals(["available", "unavailable", "reset", "stale"]),
+        beforeUsedPercent: usedPercent,
+        afterUsedPercent: usedPercent,
+        observedDeltaPercentagePoints: Schema.NullOr(Schema.Number),
+        beforeCheckedAt: Schema.NullOr(IsoDateTime),
+        afterCheckedAt: Schema.NullOr(IsoDateTime),
+      }),
+    ),
+  }),
+});
+export type OrchestrationV2DelegatedTaskUsage = typeof OrchestrationV2DelegatedTaskUsage.Type;
+
 export const OrchestrationV2Subagent = Schema.Struct({
   id: NodeId,
   threadId: ThreadId,
@@ -1211,6 +1267,8 @@ export const OrchestrationV2Subagent = Schema.Struct({
   parked: Schema.optional(Schema.Literal(true)),
   progress: Schema.optional(Schema.String),
   workflow: Schema.optional(OrchestrationV2SubagentWorkflow),
+  usageLimitsAtStart: Schema.optional(OrchestrationV2UsageLimits),
+  usage: Schema.optional(OrchestrationV2DelegatedTaskUsage),
   result: Schema.NullOr(Schema.String),
   startedAt: Schema.NullOr(Schema.DateTimeUtc),
   completedAt: Schema.NullOr(Schema.DateTimeUtc),
@@ -4289,6 +4347,7 @@ const OrchestrationV2InternalCommand = Schema.Union([
     taskId: NodeId,
     status: Schema.Literals(["completed", "failed", "cancelled", "interrupted"]),
     result: Schema.String,
+    usage: Schema.optional(OrchestrationV2DelegatedTaskUsage),
     executedModel: Schema.optional(Schema.String),
     /**
      * `ran-out`: the run there ended by itself; `stopped`: a stop from here reached it. Either

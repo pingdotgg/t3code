@@ -227,6 +227,7 @@ export interface ThreadManagementWaitResult {
   readonly timedOut: boolean;
   /** With `untilDelegatedWorkSettled`, once settled: the run with the thread's final answer. */
   readonly resultRun?: OrchestrationV2Run;
+  readonly resultRuns?: ReadonlyArray<OrchestrationV2Run>;
 }
 
 export interface ThreadManagementInterruptInput {
@@ -1496,6 +1497,7 @@ const make = Effect.gen(function* () {
         ...current,
         settled: delegated.resultRun !== undefined,
         resultRun: delegated.resultRun,
+        resultRuns: delegated.runs,
       };
     });
     const settledResult = (current: Effect.Success<ReturnType<typeof evaluate>>) => ({
@@ -1505,7 +1507,9 @@ const make = Effect.gen(function* () {
       ...("pendingQuestionRequestIds" in current
         ? { pendingQuestionRequestIds: current.pendingQuestionRequestIds }
         : {}),
-      ...(current.resultRun === undefined ? {} : { resultRun: current.resultRun }),
+      ...(current.resultRun === undefined
+        ? {}
+        : { resultRun: current.resultRun, resultRuns: current.resultRuns }),
     });
     const initial = yield* evaluate(runs);
     if (initial.settled) return settledResult(initial);

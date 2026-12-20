@@ -251,9 +251,11 @@ const boxToolkitLayer = (thread: BoxThread) => {
     Effect.gen(function* () {
       if ((yield* Ref.get(thread.launched)) !== threadId) return null;
       const linkOrigin = yield* Ref.get(thread.linkOrigin);
+      const delegatedFrom = yield* Ref.get(thread.delegatedFrom);
       return {
         ...liveThreadShell(threadId, { runtimeMode: "full-access" }),
         projectId: boxProject,
+        ...(delegatedFrom == null ? {} : { delegatedFrom }),
         ...(linkOrigin === null ? {} : { linkOrigin }),
       };
     });
@@ -289,6 +291,13 @@ const boxToolkitLayer = (thread: BoxThread) => {
     status: "completed",
     startedAt: DateTime.makeUnsafe(0),
     completedAt: DateTime.makeUnsafe(0),
+    turnTokenUsage: {
+      usageScope: "main_agent",
+      usageStatus: "complete",
+      hasSubagents: false,
+      inputTokens: 12,
+      outputTokens: 4,
+    },
     model,
   });
   const projectionOf = (threadId: ThreadId) =>
@@ -310,6 +319,24 @@ const boxToolkitLayer = (thread: BoxThread) => {
                 ? []
                 : [runOf(laterEnded ? "completed" : "running", boxLaterRunId, 2)]),
             ],
+        attempts:
+          model === null
+            ? []
+            : [
+                {
+                  id: RunAttemptId.make("attempt:box"),
+                  runId,
+                  attemptOrdinal: 1,
+                  rootNodeId: NodeId.make("node:box"),
+                  providerInstanceId: instanceId,
+                  providerThreadId: ProviderThreadId.make("provider-thread:box"),
+                  providerTurnId: ProviderTurnId.make("turn:box"),
+                  reason: "initial" as const,
+                  status: "completed" as const,
+                  startedAt: DateTime.makeUnsafe(0),
+                  completedAt: DateTime.makeUnsafe(0),
+                },
+              ],
         providerTurns: model === null ? [] : [providerTurnOf(model)],
       };
     });
@@ -444,6 +471,9 @@ const boxToolkitLayer = (thread: BoxThread) => {
             later ? boxLaterRunId : runId,
           ),
           timedOut: Option.isNone(done),
+          ...(Option.isSome(done) && input.untilDelegatedWorkSettled === true
+            ? { resultRuns: [runOf("completed", runId)] }
+            : {}),
         };
       }),
     getTimelinePage: (threadId, options) =>
@@ -1590,6 +1620,7 @@ it.effect("a task's result is its own run's whole last reply, not a later run's"
       expect(status.structuredContent).toMatchObject({
         status: "completed",
         executedModel: "gpt-5.4-mini",
+        usage: { tokens: { status: "complete", totalTokens: 16 } },
       });
       // Every wait was for the run the launch started.
       const waits = yield* Ref.get(thread.waitedFor);

@@ -609,6 +609,22 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
         model: "gpt-5.6-terra",
         status: "completed",
         result: "terminal result",
+        usage: {
+          tokens: {
+            status: "complete",
+            inputTokens: 11,
+            outputTokens: 4,
+            cachedInputTokens: 5,
+            cacheCreationTokens: 0,
+            reasoningTokens: 2,
+            totalTokens: 15,
+          },
+          subscription: {
+            scope: "account",
+            providerInstanceId: ProviderInstanceId.make("codex"),
+            windows: [],
+          },
+        },
         completionDelivery: { state: "pending", observedByRunId: null },
       });
       const parentProjection = makeThreadProjection(parentThreadId, {
@@ -687,6 +703,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
         const result = yield* service.taskStatus(scope, taskId);
         assert.equal(result.status, "completed");
         assert.equal(result.summary, "terminal result");
+        assert.deepEqual(result.usage, completedTask.usage);
         assert.equal(result.latestTerminalRunId, childRunId);
         assert.equal(result.latestTerminalStatus, "completed");
         assert.equal(result.resultContextTransferId, resultTransferId);
@@ -722,6 +739,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
                           ...parentProjection,
                           subagents: parentProjection.subagents.map((task) => ({
                             ...task,
+                            usage: undefined,
                             result: null,
                             status: "running" as const,
                           })),
@@ -1796,6 +1814,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
         if (terminal) {
           assert.equal(result.status, "completed");
           if (wake === "parent completion") assert.equal(result.summary, "done");
+          else assert.equal(result.usage?.tokens.status, "unavailable");
         } else {
           assert.equal(result.status, "running");
           if (wake === "child question") assert.isTrue(result.hasPendingQuestion);
@@ -2079,6 +2098,73 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                       : Effect.void
                   ).pipe(Effect.as(emptyDispatchResult));
                 },
+              }),
+          }),
+        ),
+      );
+    }),
+  );
+
+  it.effect("returns only public cached account windows and probes usage on explicit refresh", () =>
+    Effect.gen(function* () {
+      let probes = 0;
+      const provider = providerSnapshot({
+        instanceId: codexInstanceId,
+        driver: ProviderDriverKind.make("codex"),
+      });
+      const checkedAt = "2026-09-13T00:00:00Z";
+      const window = {
+        id: "primary",
+        kind: "session",
+        label: "Session",
+        usedPercent: 42,
+        modelIds: ["one"],
+      } as const;
+      yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const result = yield* service.capabilities(scope);
+        assert.equal(probes, 0);
+        assert.deepEqual(result.providers[0]?.usageLimits, {
+          checkedAt,
+          windows: [{ ...window, status: "available", resetAt: null }],
+        });
+        assert.notInclude(JSON.stringify(result), "private-value");
+        const refreshed = yield* service.capabilities(scope, { refresh: true });
+        assert.equal(probes, 1);
+        assert.equal(refreshed.providers[0]?.usageLimits?.windows[0]?.usedPercent, 43);
+      }).pipe(
+        Effect.provide(
+          layerOrchestratorMcp({
+            adapterInstanceIds: [codexInstanceId],
+            wrapProviderRegistry: (real) =>
+              ProviderRegistry.ProviderRegistry.of({
+                ...real,
+                getProviders: Effect.sync(() => [
+                  {
+                    ...provider,
+                    auth: { status: "authenticated" as const, email: "private-value@example.com" },
+                    usageLimits: {
+                      checkedAt,
+                      credentialFingerprint: "private-value",
+                      externalUsage: {
+                        label: "private-value",
+                        url: "https://example.com/private-value",
+                      },
+                      windows: [
+                        { ...window, usedPercent: 42 + probes, providerIds: ["private-value"] },
+                      ],
+                    },
+                  },
+                ]),
+                refreshUsageLimits: () =>
+                  Effect.sync(() => {
+                    probes++;
+                  }),
+              }),
+            wrapThreads: (real) =>
+              ThreadManagementService.ThreadManagementService.of({
+                ...real,
+                getThreadRecords: () => Effect.succeed(parentProjection([])),
               }),
           }),
         ),

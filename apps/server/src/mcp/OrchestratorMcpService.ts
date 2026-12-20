@@ -135,6 +135,13 @@ import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingEr
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import {
+  accountUsageLimits,
+  delegatedTokens,
+  refreshUsageLimits,
+  subscriptionUsage,
+  terminalUsageLimits,
+} from "../orchestration-v2/DelegatedTaskUsage.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
@@ -2349,8 +2356,32 @@ const make = Effect.gen(function* () {
         instanceId: task.providerInstanceId,
         model: task.model,
       };
+    // A child run can wake a blocking wait before the parent projection has its result.
+    let usage = task.usage;
+    if (usage === undefined && summaryRun !== undefined) {
+      const settled = (yield* loadTasks(scope.thread.threadId, [task.id])).find(
+        (row) => row.id === task.id,
+      );
+      if (settled?.usage !== undefined) {
+        usage = settled.usage;
+      } else {
+        const usageRunIds = (followupRuns ?? childControls.runs).map((run) => run.id);
+        const { attempts } = yield* loadThreadRecords(task.childThreadId, ["attempts"], {
+          usageRunIds,
+        });
+        usage = {
+          tokens: delegatedTokens(attempts, childControls.providerTurns),
+          subscription: subscriptionUsage(
+            task.providerInstanceId,
+            task.usageLimitsAtStart,
+            yield* terminalUsageLimits(providerRegistry, task.providerInstanceId, task.startedAt),
+          ),
+        };
+      }
+    }
     const result = {
       taskId: task.id,
+      ...(usage === undefined ? {} : { usage }),
       childThreadId: task.childThreadId,
       link: formatThreadLink(
         { environmentId: scope.environmentId, threadId: task.childThreadId },
@@ -2550,6 +2581,7 @@ const make = Effect.gen(function* () {
     return {
       taskId: task.id,
       childThreadId: null,
+      ...(task.usage === undefined ? {} : { usage: task.usage }),
       ...(task.remoteChild === undefined
         ? {}
         : {
@@ -3181,6 +3213,7 @@ const make = Effect.gen(function* () {
       if (input.refresh === true) {
         yield* providerRegistry.invalidateModelCaches({ cwd, fresh: true });
         yield* providerRegistry.refresh();
+        yield* refreshUsageLimits(providerRegistry);
         if (Option.isSome(providerInstances)) {
           const refreshedProviders = yield* loadProviders;
           const instances = yield* providerInstances.value.listInstances;
@@ -3302,6 +3335,9 @@ const make = Effect.gen(function* () {
             providerInstanceId: provider.instanceId,
             driverKind: provider.driver,
             displayName: provider.displayName ?? null,
+            ...(provider.usageLimits === undefined
+              ? {}
+              : { usageLimits: accountUsageLimits(provider.usageLimits) }),
             models: listed.map((model) => {
               const options = model.capabilities?.optionDescriptors ?? [];
               return {
@@ -4365,9 +4401,33 @@ const make = Effect.gen(function* () {
         !childRequests.some(
           (request) => request.status === "pending" && request.responseCapability.type === "live",
         );
+      // A linked delegation runs as a regular thread here. Only this side knows
+      // which runs and turns belong to the wait, and whose quota they used.
+      let usage: OrchestratorMcpThreadWaitResult["usage"];
+      if (
+        scope.client?.linked === true &&
+        target.thread.delegatedFrom != null &&
+        !result.timedOut &&
+        result.run !== null &&
+        result.resultRuns !== undefined
+      ) {
+        const first = result.resultRuns.find((run) => run.id === input.runId) ?? result.run;
+        const records = yield* loadThreadRecords(input.threadId, ["attempts", "providerTurns"], {
+          usageRunIds: result.resultRuns.map((run) => run.id),
+        });
+        usage = {
+          tokens: delegatedTokens(records.attempts, records.providerTurns),
+          subscription: subscriptionUsage(
+            first.providerInstanceId,
+            first.delegatedUsageLimitsAtStart,
+            yield* terminalUsageLimits(providerRegistry, first.providerInstanceId, first.startedAt),
+          ),
+        };
+      }
       return {
         threadId: input.threadId,
         runId: result.run?.id ?? null,
+        ...(usage === undefined ? {} : { usage }),
         status,
         ...(result.pendingQuestionRequestIds === undefined
           ? {}

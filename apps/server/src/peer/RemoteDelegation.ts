@@ -580,6 +580,7 @@ const make = Effect.gen(function* () {
     stoppedThere: "ran-out" | "stopped" | undefined,
     stopCount?: number,
     executedModel?: string,
+    usage?: OrchestrationV2Subagent["usage"],
   ) {
     const attempt = yield* random.uuidV4();
     yield* threads
@@ -593,6 +594,7 @@ const make = Effect.gen(function* () {
         ...(stoppedThere === undefined ? {} : { stoppedThere }),
         ...(stopCount === undefined ? {} : { stopCount }),
         ...(executedModel === undefined ? {} : { executedModel }),
+        ...(usage === undefined ? {} : { usage }),
       })
       .pipe(
         Effect.catch((error) =>
@@ -1089,6 +1091,7 @@ const make = Effect.gen(function* () {
       "ran-out",
       undefined,
       result.executedModel,
+      sharedThread ? undefined : waited.usage,
     );
     return yield* settled(parentThreadId, taskId);
   });

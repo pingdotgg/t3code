@@ -268,11 +268,24 @@ export const ProviderEvents = {
     options: {
       readonly retainRequests?: ReadonlyArray<string>;
       readonly childTurnsContinue?: true;
+      readonly turnTokenUsage?: OrchestrationV2ProviderTurn["turnTokenUsage"];
     } = {},
   ) =>
-    builder(threadId, "turn completed", (turn) =>
-      Effect.succeed({
+    builder(threadId, "turn completed", (turn) => {
+      const completed = providerTurn(turn, "completed", turn.startedAt);
+      return Effect.succeed({
         events: [
+          ...(options.turnTokenUsage === undefined
+            ? []
+            : [
+                {
+                  ...completed,
+                  providerTurn: {
+                    ...completed.providerTurn,
+                    turnTokenUsage: options.turnTokenUsage,
+                  },
+                },
+              ]),
           {
             type: "turn.terminal",
             driver: turn.driver,
@@ -287,8 +300,8 @@ export const ProviderEvents = {
           },
         ],
         ingested: runIs(turn, "completed"),
-      }),
-    ),
+      });
+    }),
 
   turnInterrupted: (threadId: ThreadId, options: { readonly promptDropped?: true } = {}) =>
     builder(

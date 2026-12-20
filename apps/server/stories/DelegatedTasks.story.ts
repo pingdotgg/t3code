@@ -35,6 +35,8 @@ describe("Spec: Delegated Completion Delivery", () => {
       Story.turnStarts(child, "check the tests too"),
       Story.projection(parent, (p) => {
         assert.lengthOf(p.subagents, 2);
+        assert.isDefined(p.subagents[0]?.usage);
+        assert.isUndefined(p.subagents[1]?.usage);
         assert.isNull(p.subagents[1]?.result);
       }),
       Story.emit(Provider.assistantMessage(child, "TESTS_REVIEWED")),
@@ -213,7 +215,17 @@ describe("Spec: Delegated Completion Delivery", () => {
       // Child queues a follow-up on its own thread before finishing step 1.
       Story.when(Thread.queue(child, "step 2")),
       Story.emit(Provider.assistantMessage(child, "INTERMEDIATE_STEP_1")),
-      Story.emit(Provider.turnCompleted(child)),
+      Story.emit(
+        Provider.turnCompleted(child, {
+          turnTokenUsage: {
+            usageScope: "main_agent",
+            usageStatus: "complete",
+            hasSubagents: false,
+            inputTokens: 7,
+            outputTokens: 3,
+          },
+        }),
+      ),
 
       // Step 2 starts on child; parent's delegated task is still running (not settled on step 1).
       Story.turnStarts(child, "step 2"),
@@ -223,8 +235,22 @@ describe("Spec: Delegated Completion Delivery", () => {
 
       // Once step 2 finishes, child settles and wakes parent with step 2's final answer.
       Story.emit(Provider.assistantMessage(child, "FINAL_STEP_2")),
-      Story.emit(Provider.turnCompleted(child)),
-      Story.turnStarts(parent, /FINAL_STEP_2/),
+      Story.emit(
+        Provider.turnCompleted(child, {
+          turnTokenUsage: {
+            usageScope: "main_agent",
+            usageStatus: "complete",
+            hasSubagents: false,
+            inputTokens: 5,
+            outputTokens: 2,
+          },
+        }),
+      ),
+      Story.turnStarts(parent, /Tokens 17 \(12 in, 5 out\)[\s\S]*FINAL_STEP_2/),
+      Story.projection(parent, (p) => {
+        assert.equal(p.subagents[0]?.usage?.tokens.totalTokens, 17);
+        assert.equal(p.subagents[0]?.result, "FINAL_STEP_2");
+      }),
       Story.emit(Provider.turnCompleted(parent)),
       Story.runs(parent, ["completed", "completed"]),
     );

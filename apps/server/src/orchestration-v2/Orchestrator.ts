@@ -197,6 +197,7 @@ import {
   runOutcome,
 } from "./RestartBackgroundNote.ts";
 import {
+  delegatedCompletionText,
   isBufferedProviderNotification,
   isLaunchCompletion,
   isUnreadSteer,
@@ -273,6 +274,14 @@ import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
 import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
+import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
+import {
+  cachedUsageLimits,
+  delegatedTokens,
+  subscriptionUsage,
+  terminalUsageLimits,
+  usageSummary,
+} from "./DelegatedTaskUsage.ts";
 
 const isMessageQuestionAnswer = Schema.is(
   Schema.Union([TrimmedNonEmptyString, Schema.NonEmptyArray(TrimmedNonEmptyString)]),
@@ -1155,24 +1164,28 @@ function delegatedCompletionWakeDetail(
   taskIds: ReadonlyArray<string>,
   tasks: ReadonlyArray<OrchestrationV2Subagent>,
 ): string {
-  let remainingBytes = DELEGATED_RESULT_INLINE_BYTES;
-  return taskIds
+  let remainingBytes = DELEGATED_RESULT_INLINE_BYTES - Math.max(0, taskIds.length - 1) * 2;
+  const text = taskIds
     .map((taskId) => {
       const task = tasks.find((candidate) => candidate.id === taskId);
       // A follow-up gets a fresh task id; the child thread links it to the task delegate_task returned.
       const thread = task?.childThreadId == null ? "" : ` in child thread ${task.childThreadId}`;
       const label = `Delegated task ${taskId}${task?.title == null ? "" : ` (${task.title})`}${thread}${task === undefined ? " reached a terminal state" : ` [${task.status}]`}`;
+      const header = task?.usage === undefined ? label : `${label}\n${usageSummary(task.usage)}`;
       if (task?.result != null) {
-        const detail = `${label}:\n${task.result}`;
+        const detail = `${header}:\n${task.result}`;
         const bytes = Buffer.byteLength(detail);
         if (bytes <= remainingBytes) {
           remainingBytes -= bytes;
           return detail;
         }
       }
-      return `${label}. Use task_status with taskId ${taskId} to read the result.`;
+      const reference = `${header}. Use task_status with taskId ${taskId} to read the result.`;
+      remainingBytes -= Buffer.byteLength(reference);
+      return reference;
     })
     .join("\n\n");
+  return remainingBytes >= 0 ? text : delegatedCompletionText(taskIds);
 }
 
 // Startup recovery settles whatever is still missed after this window.
@@ -1964,6 +1977,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const providerAdapters = yield* ProviderAdapterRegistryV2;
+  const providerRegistry = Option.getOrUndefined(yield* Effect.serviceOption(ProviderRegistry));
   const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
   const providerSessions = yield* ProviderSessionManagerV2;
   const backgroundCompactions = yield* BackgroundCompactions;
@@ -9424,6 +9438,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : projection.thread.modelSelection;
     }
     yield* ensureGoalCommandSupported(command, command, modelSelection.instanceId);
+    const linkedUsage =
+      projection.thread.delegatedFrom == null
+        ? {}
+        : {
+            delegatedUsageLimitsAtStart: yield* cachedUsageLimits(
+              providerRegistry,
+              modelSelection.instanceId,
+            ),
+          };
     // Client messages resume held queues; server continuations and scheduled tasks do not.
     // Provider failure or usage limits re-hold the queue.
     const worktreeSetupUnresolved = worktreeSetupPending(projection);
@@ -9650,6 +9673,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           : { usageLimitContinuationOfRunId: command.usageLimitContinuationOfRunId }),
         ...(continuedTaskId === undefined ? {} : { delegatedTaskId: continuedTaskId }),
         ...(freshContext ? { freshContext: true } : {}),
+        ...linkedUsage,
         ...output,
       };
       const attempt: OrchestrationV2RunAttempt = {
@@ -10118,6 +10142,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(continuedTaskId === undefined ? {} : { delegatedTaskId: continuedTaskId }),
         ...wakeWorkStartedAt(projection, command),
         ...(freshContext ? { freshContext: true } : {}),
+        ...linkedUsage,
         ...output,
       };
       const attempt: OrchestrationV2RunAttempt = {
@@ -10990,6 +11015,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : { usageLimitContinuationOfRunId: command.usageLimitContinuationOfRunId }),
       ...(continuedTaskId === undefined ? {} : { delegatedTaskId: continuedTaskId }),
       ...wakeWorkStartedAt(projection, command),
+      ...linkedUsage,
       ...output,
     };
     const attempt: OrchestrationV2RunAttempt = {
@@ -11604,6 +11630,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         createdBy: command.createdBy,
         driver: targetAdapter.driver,
         providerInstanceId: command.modelSelection.instanceId,
+        usageLimitsAtStart: yield* cachedUsageLimits(
+          providerRegistry,
+          command.modelSelection.instanceId,
+        ),
         providerThreadId: null,
         childThreadId,
         nativeTaskRef: null,
@@ -11883,6 +11913,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const taskId = idAllocator.derive.delegatedTaskNode({ commandId: command.commandId });
     const task: OrchestrationV2Subagent = {
       ...original,
+      usage: undefined,
+      usageLimitsAtStart: yield* cachedUsageLimits(providerRegistry, run.providerInstanceId),
       createdBy: command.createdBy,
       driver: adapter.driver,
       id: taskId,
@@ -12425,6 +12457,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       remoteChild,
       status: command.status,
       result: command.result,
+      ...(command.usage === undefined ? {} : { usage: command.usage }),
       ...(command.executedModel === undefined ? {} : { executedModel: command.executedModel }),
       completedAt: now,
       updatedAt: now,
@@ -17323,17 +17356,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
    * Thread lineage and fork origin are immutable, so this
    * is safe to read without holding either thread's dispatch lock.
    */
-  const appOwnedSubagentParentThreadId = Effect.fn("Orchestrator.appOwnedSubagentParentThreadId")(
-    function* (childThreadId: ThreadId) {
-      const childThread = yield* projectionStore.getThread(childThreadId);
-      const lineage = childThread.lineage;
-      return lineage.relationshipToParent === "subagent" &&
-        lineage.parentThreadId !== null &&
-        childThread.forkedFrom?.type === "node"
-        ? lineage.parentThreadId
-        : undefined;
-    },
-  );
+  const appOwnedSubagentOwner = Effect.fn("Orchestrator.appOwnedSubagentOwner")(function* (
+    childThreadId: ThreadId,
+  ) {
+    const childThread = yield* projectionStore.getThread(childThreadId);
+    const lineage = childThread.lineage;
+    return lineage.relationshipToParent === "subagent" &&
+      lineage.parentThreadId !== null &&
+      childThread.forkedFrom?.type === "node"
+      ? {
+          parentThreadId: lineage.parentThreadId,
+          providerInstanceId: childThread.providerInstanceId,
+        }
+      : undefined;
+  });
 
   const getRestartContinuation = (run: OrchestrationV2Run) =>
     effectOutbox.get(`effect:restart-continuation:${run.id}`);
@@ -17792,11 +17828,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       // A run queued behind the report can end the task without saying anything.
       const reportFrom = { ...childRun, status: outcome };
       let reportRuns = delegatedTaskReportRuns(childControls, reportFrom);
-      if (!reportRunsRead(childControls, reportFrom, reportRuns)) {
-        reportRuns = delegatedTaskReportRuns(
-          yield* readAllDelegatedChildControls(childThreadId),
-          reportFrom,
-        );
+      // The window includes every tagged follow-up and its wakes. The original task
+      // owns the untagged history until it settles, even beyond the report window.
+      let usageRuns = taskRuns.length === 0 ? childControls.runs : taskRuns;
+      if (
+        (taskRuns.length === 0 && childControls.runsFloor !== undefined) ||
+        !reportRunsRead(childControls, reportFrom, reportRuns)
+      ) {
+        const all = yield* readAllDelegatedChildControls(childThreadId);
+        reportRuns = delegatedTaskReportRuns(all, reportFrom);
+        if (taskRuns.length === 0) usageRuns = all.runs;
       }
       const resultRunIds = [childRun.id, ...reportRuns.map((run) => run.id)];
       const childResult = yield* projectionStore.getThreadRecords(
@@ -17807,27 +17848,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           messageRunIds: resultRunIds,
           turnItemRunIds: resultRunIds,
           turnItemTypes: [...SUBAGENT_RESULT_TURN_ITEM_TYPES, "run_interrupt_request"],
-          providerTurnAttemptIds: [childRun, ...reportRuns].flatMap(
-            (run) => run.activeAttemptId ?? [],
-          ),
-          attemptIds: childRun.activeAttemptId === null ? [] : [childRun.activeAttemptId],
+          usageRunIds: usageRuns.map((run) => run.id),
         },
       );
-      // A steered run's attempt can point at a provider turn that another attempt started.
-      const attemptTurnId = childResult.attempts[0]?.providerTurnId;
-      const steeredTurns =
-        attemptTurnId == null ||
-        childResult.providerTurns.some((turn) => turn.runAttemptId === childRun.activeAttemptId)
-          ? []
-          : (yield* projectionStore.getThreadRecords(childThreadId, ["providerTurns"], {
-              providerTurnIds: [attemptTurnId],
-            })).providerTurns;
       const childProjection = {
         ...childControls,
         runs: reportRuns,
         messages: childResult.messages,
         turnItems: childResult.turnItems,
-        providerTurns: [...childResult.providerTurns, ...steeredTurns],
+        providerTurns: childResult.providerTurns,
         attempts: childResult.attempts,
       };
       const parentThreadId = childControls.thread.lineage.parentThreadId;
@@ -17901,6 +17930,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         providerThreadId: childRun.providerThreadId,
         status: terminalStatus,
         result: result.text,
+        usageLimitsAtStart: undefined,
+        usage: {
+          tokens: delegatedTokens(childResult.attempts, childResult.providerTurns),
+          subscription: subscriptionUsage(
+            task.providerInstanceId,
+            task.usageLimitsAtStart,
+            yield* cachedUsageLimits(providerRegistry, task.providerInstanceId),
+          ),
+        },
         completedAt: now,
         updatedAt: now,
         // The cancelling parent gets no wake, and the task records the run it settled from.
@@ -19694,10 +19732,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   // Follow-up intake and Stop serialize on the parent before taking the child lock.
   const withSubagentParentLock = <A, E, R>(threadId: ThreadId, dispatch: Effect.Effect<A, E, R>) =>
-    appOwnedSubagentParentThreadId(threadId).pipe(
+    appOwnedSubagentOwner(threadId).pipe(
       Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
-      Effect.flatMap((parentThreadId) =>
-        parentThreadId === undefined ? dispatch : threadDispatch.withLock(parentThreadId, dispatch),
+      Effect.flatMap((owner) =>
+        owner === undefined ? dispatch : threadDispatch.withLock(owner.parentThreadId, dispatch),
       ),
     );
 
@@ -19854,13 +19892,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const parentTaskSyncRetries = yield* FiberSet.make();
   const syncDelegatedParentTask = Effect.fn("Orchestrator.syncDelegatedParentTask")(function* (
     childThreadId: ThreadId,
-    options: { readonly syncRunId: RunId | undefined; readonly retry: boolean },
+    options: { readonly syncRun: OrchestrationV2Run | undefined; readonly retry: boolean },
   ) {
-    const parentThreadId = yield* appOwnedSubagentParentThreadId(childThreadId);
-    if (parentThreadId === undefined) return;
+    const owner = yield* appOwnedSubagentOwner(childThreadId);
+    if (owner === undefined) return;
+    const { parentThreadId } = owner;
+    // Probe outside the dispatch lock. A background task can settle the child
+    // without a run update. Settlement reads the resulting registry cache.
+    const run = options.syncRun;
+    if (run === undefined || delegatedTaskTerminalStatus(run.status) !== null) {
+      yield* terminalUsageLimits(
+        providerRegistry,
+        run?.providerInstanceId ?? owner.providerInstanceId,
+        run?.startedAt ?? null,
+      );
+    }
     const finalize = finalizeAppOwnedSubagent(
       childThreadId,
-      options.syncRunId === undefined ? undefined : { syncRunId: options.syncRunId },
+      run === undefined ? undefined : { syncRunId: run.id },
     );
     yield* threadDispatch.withLock(
       parentThreadId,
@@ -19919,20 +19968,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   // Only these reactions tell a parent about its child before a restart; a dropped one leaves its task running.
   const updateDelegatedParentTask = Effect.fn("Orchestrator.updateDelegatedParentTask")(function* (
     childThreadId: ThreadId,
-    syncRunId?: RunId,
+    syncRun?: OrchestrationV2Run,
   ) {
     const context = {
       threadId: childThreadId,
-      ...(syncRunId === undefined ? {} : { runId: syncRunId }),
+      ...(syncRun === undefined ? {} : { runId: syncRun.id }),
     };
-    yield* syncDelegatedParentTask(childThreadId, { syncRunId, retry: false }).pipe(
+    yield* syncDelegatedParentTask(childThreadId, { syncRun, retry: false }).pipe(
       Effect.catchCause((cause) =>
         Effect.logWarning("Retrying a delegated task update for its parent", {
           ...context,
           cause,
         }).pipe(
           Effect.andThen(
-            syncDelegatedParentTask(childThreadId, { syncRunId, retry: true }).pipe(
+            syncDelegatedParentTask(childThreadId, { syncRun, retry: true }).pipe(
               Effect.retry({ schedule: parentTaskSyncRetry }),
               Effect.delay("1 second"),
               Effect.catchCause((cause) =>
@@ -20045,7 +20094,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ),
         );
       }
-      yield* parentUpdates.run(threadId, updateDelegatedParentTask(threadId, run.id));
+      yield* parentUpdates.run(threadId, updateDelegatedParentTask(threadId, run));
     },
     (effect, stored, _afterCaptureFailure?: boolean) =>
       effect.pipe(
@@ -20260,9 +20309,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           (threadId) =>
             Effect.gen(function* () {
               const thread = yield* projectionStore.getThreadShell(threadId);
-              const parentThreadId = thread?.lineage.parentThreadId;
-              if (parentThreadId === undefined || parentThreadId === null) return;
-              yield* threadDispatch.withLock(parentThreadId, finalizeAppOwnedSubagent(threadId));
+              if (thread?.lineage.parentThreadId == null) return;
+              yield* terminalUsageLimits(providerRegistry, thread.providerInstanceId, null);
+              yield* threadDispatch.withLock(
+                thread.lineage.parentThreadId,
+                finalizeAppOwnedSubagent(threadId),
+              );
             }).pipe(
               Effect.catchCause((cause) =>
                 Effect.logWarning("Failed to recover terminal app-owned subagent", {
@@ -20421,13 +20473,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           yield* endRestartLoad(threadId, sourceRunId);
         }
       }
-      const parentThreadId = yield* appOwnedSubagentParentThreadId(threadId);
-      if (parentThreadId === undefined) return;
+      const owner = yield* appOwnedSubagentOwner(threadId);
+      if (owner === undefined) return;
+      const { parentThreadId } = owner;
       if (
         sourceRunId === undefined &&
         !(yield* projectionStore.hasPendingDelegatedCompletion(threadId))
       )
         return;
+      yield* terminalUsageLimits(providerRegistry, owner.providerInstanceId, null);
       yield* threadDispatch.withLock(
         parentThreadId,
         offerChildTaskDeliveries(parentThreadId, threadId).pipe(
