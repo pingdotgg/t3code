@@ -1405,7 +1405,11 @@ export function createThreadOutboxDelivery(): {
     const dispatchStep = resolveThreadOutboxDispatchStep({
       deliveryAction,
       fileAttachments: nextQueuedMessage.attachments.filter(
-        (attachment) => attachment.type === "file",
+        (attachment) =>
+          attachment.type === "file" &&
+          (serverConfig?.environment.capabilities.fileAttachments === undefined ||
+            !attachment.uploadedAttachmentId ||
+            attachment.uploadEnvironmentId !== nextQueuedMessage.environmentId),
       ),
       serverConfig: serverConfig
         ? {

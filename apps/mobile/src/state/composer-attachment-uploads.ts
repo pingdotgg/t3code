@@ -1,16 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  AuthOrchestrationOperateScope,
-  type EnvironmentId,
-  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope, type EnvironmentId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import {
   attachmentUploadError,
   createAttachmentUploadRegistry,
 } from "@t3tools/client-runtime/state/attachment-uploads";
-import { getMessages } from "gt-react-native";
+import { getMessages, msg } from "gt-react-native";
 import {
   fileAttachmentTooLargeMessage,
   verifyPersistedAttachmentUpload,
@@ -278,35 +274,42 @@ function composerAttachmentUploads() {
 /** Every send uploads through here, so it joins the composer's upload of the same attachment. */
 export const uploadComposerAttachmentShared = Effect.fn("ComposerAttachments.uploadForSend")(
   function* (environmentId: EnvironmentId, attachment: DraftComposerAttachment) {
-    if (attachment.type === "file") {
-      const config = appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId));
-      const limit =
-        config?.environment.capabilities.fileAttachments?.maxUploadBytes ??
-        PROVIDER_SEND_TURN_MAX_FILE_BYTES;
-      if (attachment.sizeBytes > limit) {
-        const m = yield* Effect.promise(() => getMessages());
-        return yield* attachmentUploadError(
-          new Error(fileAttachmentTooLargeMessage(attachment.name, limit, m)),
-        );
-      }
-    }
     const uploads = composerAttachmentUploads();
     const request = { environmentId, attachment };
     const key = composerAttachmentUploadKey(environmentId, attachment.id);
-    // An upload that finished earlier can outlive the server's pending-upload sweep.
+    // Pending uploads can expire. Only a verified reference can skip the current upload limit.
     const finishedEarlier = uploads.status(key)?.status === "ready";
-    const uploadedId = yield* uploads.upload(request);
-    if (!finishedEarlier) return uploadedId;
-    const verification = yield* verifyPersistedAttachmentUpload({
-      registry: appAtomRegistry,
-      createAssetUrl: assetEnvironment.createUrl,
-      environmentId,
-      attachmentId: uploadedId,
-    });
-    if (verification.status === "verified") return uploadedId;
-    if (verification.status === "failed") return yield* attachmentUploadError(verification.error);
-    // Starting over verifies the saved id again and uploads the bytes when it is gone.
-    uploads.restart(key);
+    let uploadedId = finishedEarlier
+      ? yield* uploads.upload(request)
+      : attachment.type === "file" && attachment.uploadEnvironmentId === environmentId
+        ? attachment.uploadedAttachmentId
+        : undefined;
+    if (uploadedId) {
+      const verification = yield* verifyPersistedAttachmentUpload({
+        registry: appAtomRegistry,
+        createAssetUrl: assetEnvironment.createUrl,
+        environmentId,
+        attachmentId: uploadedId,
+      });
+      if (verification.status === "failed") return yield* attachmentUploadError(verification.error);
+      if (verification.status === "missing") uploadedId = undefined;
+    }
+    if (attachment.type === "file") {
+      const config = appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId));
+      const limit = config?.environment.capabilities.fileAttachments?.maxUploadBytes;
+      if (limit === undefined || (!uploadedId && attachment.sizeBytes > limit)) {
+        const m = yield* Effect.promise(() => getMessages());
+        return yield* attachmentUploadError(
+          new Error(
+            limit === undefined
+              ? m(msg("This server does not support file attachments."))
+              : fileAttachmentTooLargeMessage(attachment.name, limit, m),
+          ),
+        );
+      }
+    }
+    if (uploadedId) return uploadedId;
+    if (finishedEarlier) uploads.restart(key);
     return yield* uploads.upload(request);
   },
 );

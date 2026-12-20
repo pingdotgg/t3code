@@ -183,12 +183,22 @@ const isConnectionTransientError = Schema.is(ConnectionTransientError);
 
 /** Streams the cached file to the upload URL natively; aborting the signal cancels it. */
 async function transfer(
+  environmentId: EnvironmentId,
   url: string,
   attachment: DraftAttachment,
   signal: AbortSignal,
   onProgress: (progress: number) => void,
   onTransportFailure: () => void,
 ): Promise<void> {
+  if (attachment.kind !== "image" && attachment.sizeBytes > PROVIDER_SEND_TURN_MAX_FILE_BYTES) {
+    const config = appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId));
+    const limit =
+      config?.environment.capabilities.fileAttachments?.maxUploadBytes ??
+      PROVIDER_SEND_TURN_MAX_FILE_BYTES;
+    if (attachment.sizeBytes > limit) {
+      throw new Error(fileAttachmentTooLargeMessage(attachment.name, limit, mNow));
+    }
+  }
   const id = randomUUID();
   const cancel = () => t3Platform().cancelUpload(id);
   signal.addEventListener("abort", cancel);
@@ -269,7 +279,8 @@ const uploadAttachment = Effect.fn("ComposerAttachments.upload")(function* (
     },
     transport: (url) =>
       Effect.tryPromise({
-        try: (signal) => transfer(url, attachment, signal, onProgress, checkHttpOrigin),
+        try: (signal) =>
+          transfer(environmentId, url, attachment, signal, onProgress, checkHttpOrigin),
         catch: attachmentUploadError,
       }),
   });
@@ -498,8 +509,25 @@ const uploadForSend = Effect.fn("ComposerAttachments.uploadForSend")(function* (
     environmentId: request.environmentId,
     attachmentId: uploadedId,
   });
-  if (verification.status === "verified") return uploadedId;
   if (verification.status === "failed") return yield* attachmentUploadError(verification.error);
+  const { environmentId, attachment } = request;
+  if (attachment.kind !== "image") {
+    const config = appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId));
+    const limit = config?.environment.capabilities.fileAttachments?.maxUploadBytes;
+    if (
+      limit === undefined ||
+      (verification.status === "missing" && attachment.sizeBytes > limit)
+    ) {
+      return yield* attachmentUploadError(
+        new Error(
+          limit === undefined
+            ? mNow(msg("This server does not support file attachments."))
+            : fileAttachmentTooLargeMessage(attachment.name, limit, mNow),
+        ),
+      );
+    }
+  }
+  if (verification.status === "verified") return uploadedId;
   queue.restart(key);
   return yield* queue.upload(request);
 });
@@ -519,7 +547,13 @@ export async function uploadAttachmentsForSend(
 > {
   if (attachments.length === 0) return { _tag: "Ready", references: [], pendingAttachmentIds: [] };
   const config = appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId));
-  const unsupported = attachments.find((attachment) => !canUpload(attachment, config));
+  const unsupported = attachments.find(
+    (attachment) =>
+      !canUpload(attachment, config) &&
+      (config?.environment.capabilities.fileAttachments === undefined ||
+        (!attachment.uploadedAttachmentId &&
+          completedDraftUploads.get(attachment)?.environmentId !== environmentId)),
+  );
   if (unsupported !== undefined) {
     const limit = config?.environment.capabilities.fileAttachments?.maxUploadBytes;
     return {

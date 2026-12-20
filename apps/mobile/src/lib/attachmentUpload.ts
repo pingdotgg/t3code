@@ -1,12 +1,13 @@
 import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
 import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
 import {
+  fileAttachmentTooLargeMessage,
   isAssetAttachmentNotFoundFailure,
   runAttachmentUploadCycle,
   verifyPersistedAttachmentUpload,
 } from "@t3tools/client-runtime/state/attachments";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { msg } from "gt-react-native";
+import { getMessages, msg } from "gt-react-native";
 import { translatableDetail, translatableError } from "@t3tools/client-runtime/errors";
 import type {
   ChatFileAttachment,
@@ -16,6 +17,7 @@ import type {
 } from "@t3tools/contracts";
 import {
   AuthOrchestrationOperateScope,
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -222,6 +224,16 @@ async function uploadFileBytes(
   if (signal.aborted) throw new Error("Upload cancelled.");
   if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) {
     throw translatableError(msg("This connection cannot upload attachments."));
+  }
+  if (attachment.type === "file" && attachment.sizeBytes > PROVIDER_SEND_TURN_MAX_FILE_BYTES) {
+    const { serverEnvironment } = await import("../state/server");
+    const config = appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId));
+    const limit =
+      config?.environment.capabilities.fileAttachments?.maxUploadBytes ??
+      PROVIDER_SEND_TURN_MAX_FILE_BYTES;
+    if (attachment.sizeBytes > limit) {
+      throw new Error(fileAttachmentTooLargeMessage(attachment.name, limit, await getMessages()));
+    }
   }
   const fileUri = attachment.fileUri;
   const inlineDataUrl = attachment.type === "image" ? attachment.dataUrl : undefined;
