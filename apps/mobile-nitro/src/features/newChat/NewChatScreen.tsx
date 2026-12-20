@@ -340,6 +340,10 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
       });
       if (result.failure !== null) {
         setSubmitting(false);
+        if (result.discardDraft) {
+          resetNewChat({ ...effective, environmentId: null, projectId: null });
+          return null;
+        }
         return result.failure;
       }
       if (result.queued || environmentId === null) {
