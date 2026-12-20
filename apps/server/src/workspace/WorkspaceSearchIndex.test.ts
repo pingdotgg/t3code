@@ -49,6 +49,9 @@ it.live("keeps file filters and whitespace in regex searches", () =>
       );
 
     expect(yield* paths("^  hello")).toEqual(["src/app.ts"]);
+    expect(yield* paths("src/ ^  hello")).toEqual(["src/app.ts"]);
+    expect(yield* paths("other/ ^  hello")).toEqual([]);
+    expect(yield* paths("^  hello src/")).toEqual(["src/app.ts"]);
     expect(yield* paths("(?x)^  hello")).toEqual(["other/app.ts"]);
     const caseSensitive = yield* searchIndex.searchContents({
       query: "^  HELLO",
@@ -64,25 +67,6 @@ it.live("keeps file filters and whitespace in regex searches", () =>
     expect(yield* paths("Api/uSERS")).toEqual(["src/api.ts"]);
     expect(yield* paths("src/ api/users")).toEqual(["src/api.ts"]);
     expect(yield* paths("/api/")).toEqual(["src/api.ts"]);
-  }).pipe(Effect.scoped, Effect.provide(testLayer)),
-);
-
-it.live.each(["", "src/ "])("matches two spaces in the regex %s^  hello", (filter) =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const cwd = yield* fs.makeTempDirectoryScoped();
-    yield* fs.makeDirectory(path.join(cwd, "src"));
-    yield* fs.writeFileString(path.join(cwd, "src/app.ts"), " HELLO\n  HELLO\n");
-    const index = yield* WorkspaceSearchIndex.make(cwd, "content");
-    const result = yield* index.searchContents({
-      query: `${filter}^  hello`,
-      limit: 10,
-      caseSensitive: false,
-      wholeWord: false,
-      useRegex: true,
-    });
-    expect(result.matches.map((match) => match.lineNumber)).toEqual([2]);
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
 
