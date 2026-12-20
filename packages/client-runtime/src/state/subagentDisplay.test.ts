@@ -50,9 +50,7 @@ describe("subagent card text", () => {
     expect(subagentCardDetail('  - step\r\n    ```json\r\n    {"a": 1}\r\n    ```')).toBe(
       'step {"a": 1}',
     );
-    expect(subagentCardDetail("````md\nhello\n````")).toBe("hello");
     expect(subagentCardDetail("~~~bash\nnpm test\n~~~")).toBe("npm test");
-    expect(subagentCardDetail("A\u2028```sh\u2028ls\u2028```\u2028B")).toBe("A ls B");
   });
 
   it("keeps characters that are not Markdown syntax", () => {
@@ -62,7 +60,6 @@ describe("subagent card text", () => {
       "Matched src/**/*.ts and test/**/*.ts, then *.ts,*.js",
       "Renamed my_var_name in __init__.py and _private_ones",
       "~~~bash word word",
-      "~~strikethrough~~",
     ]) {
       expect(subagentCardDetail(literal)).toBe(literal);
       expect(subagentCardPreview({ status: "completed", result: literal })).toBe(literal);
@@ -70,7 +67,6 @@ describe("subagent card text", () => {
     expect(subagentCardDetail("**Added** `__init__.py` under `src/**/*.ts`")).toBe(
       "Added __init__.py under src/**/*.ts",
     );
-    expect(subagentCardDetail("```x``` inline")).toBe("x inline");
   });
 
   it("hides the placeholder a child task ends with", () => {

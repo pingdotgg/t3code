@@ -139,7 +139,7 @@ function formatCompactPreview(raw: string | null | undefined): string | null {
   const cleaned = raw
     .replace(/^Requested model [^;\n]+;\s*the provider reported running [^\n]+?\.(?=\s|$)\s*/i, "")
     .replace(/\[([^\]]+)\]\([^)\s]*(?:\)|$)/g, "$1")
-    .replace(/[*`#]+/g, "")
+    .replace(/[*#]+/g, "")
     .trim();
   return subagentCardDetail(cleaned.length > 0 ? cleaned : raw);
 }

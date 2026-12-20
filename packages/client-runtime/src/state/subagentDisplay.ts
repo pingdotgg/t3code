@@ -212,7 +212,7 @@ function markdownText(markdown: string): string {
       .replace(/!?\[([^\]]+)\]\((?:\\.|[^\\()]|\((?:\\.|[^\\()])*\))*\)/g, "$1")
       .replace(/^[ \t]*[-*][ \t]+/gm, "")
       .replace(/^[ \t]{0,3}#{1,6}[ \t]+(?=\S)/gm, "")
-      // Leave single-line inputs intact; callers like the subagents panel collapse lines first.
+      // Fence lines only exist in multiline text; a one-line preview that starts with ``` is prose.
       .replace(
         /^[ \t]*(?:`{3,}[^`\r\n\u2028\u2029]*|~{3,}[^~\r\n\u2028\u2029]*)$/gm,
         (line, _offset: number, text: string) => (/[\r\n\u2028\u2029]/.test(text) ? "" : line),
