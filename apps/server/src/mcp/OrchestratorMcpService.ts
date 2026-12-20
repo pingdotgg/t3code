@@ -4,6 +4,7 @@ import {
   CommandId,
   ProviderDriverKind,
   type RunId,
+  sideChatContextThreadId,
   idleCompactionOf,
   isProviderAvailable,
   MessageId,
@@ -102,6 +103,8 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
+import * as ServerConfig from "../config.ts";
+import * as ContextHandoffService from "../orchestration-v2/ContextHandoffService.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import {
   SUBAGENT_RESULT_TURN_ITEM_TYPES,
@@ -1441,11 +1444,13 @@ function timelineItem(input: {
   readonly row: OrchestrationV2ThreadProjection["visibleTurnItems"][number];
   readonly maxChars: number;
   readonly textOffset?: number;
+  readonly pastedTextSources: string;
   readonly messagesByThreadId: ReadonlyMap<ThreadId, OrchestrationV2ThreadProjection["messages"]>;
 }): OrchestratorMcpThreadTimelineItem {
   const { item } = input.row;
   const itemText = turnItemText(item);
-  const text = itemText === null ? null : withoutWebhookUrlToken(itemText);
+  const text =
+    itemText === null ? null : withoutWebhookUrlToken(itemText + input.pastedTextSources);
   const offset = textPageStart(text, input.textOffset ?? 0);
   const end = textPageEnd(text, offset, input.maxChars);
   const textTruncated = text !== null && text.length > end;
@@ -1594,6 +1599,7 @@ function threadListRowsWithinBudget(
 }
 
 const make = Effect.gen(function* () {
+  const { attachmentsDir } = yield* ServerConfig.ServerConfig;
   const observe = yield* HistoryReads.HistoryReads;
   const random = yield* SecureRandom.SecureRandom;
   const digest = yield* Digest.Digest;
@@ -4129,15 +4135,16 @@ const make = Effect.gen(function* () {
           ...(input.itemId === undefined ? {} : { itemId: input.itemId }),
         })
         .pipe(Effect.mapError(threadManagementFailure));
-      // Side chats hide the fork prefix, but a mixed handoff names the side chat for every omission.
+      // Side chats and their forks hide the context prefix that a mixed handoff can name.
       const { itemId } = input;
-      const fork = target.thread.forkedFrom;
+      const exactActivity = view === "activity" && itemId !== undefined;
+      const contextThreadId = sideChatContextThreadId(target.thread.lineage);
+      const hasTimelineItems = timeline.items.length > 0;
       if (
-        view === "activity" &&
-        itemId !== undefined &&
-        timeline.items.length === 0 &&
-        target.thread.lineage.sideChat &&
-        fork?.type === "run"
+        exactActivity &&
+        !hasTimelineItems &&
+        contextThreadId !== null &&
+        target.thread.forkedFrom?.type === "run"
       ) {
         const { contextHandoffs } = yield* threadManagement
           .getThreadRecords(shell.id, ["contextHandoffs"])
@@ -4151,14 +4158,23 @@ const make = Effect.gen(function* () {
               ),
           )
         ) {
-          yield* loadTargetThread(scope, fork.threadId);
-          const source = yield* threadManagement
-            .getTimelinePage(fork.threadId, { itemId, view, limit: 1 })
-            .pipe(Effect.mapError(threadManagementFailure));
-          timeline = {
-            ...timeline,
-            items: source.items.map((row) => ({ ...row, visibility: "inherited" as const })),
-          };
+          const source = yield* loadTargetThread(scope, contextThreadId).pipe(
+            Effect.andThen(
+              threadManagement
+                .getTimelinePage(contextThreadId, { itemId, view, limit: 1 })
+                .pipe(Effect.mapError(threadManagementFailure)),
+            ),
+            Effect.catchIf(
+              (error) => error.code === "thread_not_found",
+              () => Effect.succeed(null),
+            ),
+          );
+          if (source !== null) {
+            timeline = {
+              ...timeline,
+              items: source.items.map((row) => ({ ...row, visibility: "inherited" as const })),
+            };
+          }
         }
       }
       const messageIdsByThread = new Map<ThreadId, Array<MessageId>>();
@@ -4212,6 +4228,10 @@ const make = Effect.gen(function* () {
           row,
           maxChars,
           messagesByThreadId,
+          pastedTextSources:
+            exactActivity && row.item.type === "user_message"
+              ? ContextHandoffService.pastedTextSources(row.item, attachmentsDir)
+              : "",
           ...(input.itemId === undefined ? {} : { textOffset: input.textOffset ?? 0 }),
         })),
         newestFirst,
@@ -4274,7 +4294,7 @@ const make = Effect.gen(function* () {
         thread,
         recentRuns,
         items,
-        nextPosition: items.at(-1)?.position ?? null,
+        nextPosition: hasTimelineItems ? (items.at(-1)?.position ?? null) : null,
         hasMore: timeline.hasMore || (!newestFirst && items.length < timeline.items.length),
         ...(earlierPosition === null ? {} : { earlierPosition }),
         ...(items.some((item) => item.textTruncated) ? { note: THREAD_READ_TRUNCATED_NOTE } : {}),
@@ -4549,6 +4569,7 @@ const make = Effect.gen(function* () {
 export const layer: Layer.Layer<
   OrchestratorMcpService,
   never,
+  | ServerConfig.ServerConfig
   | SecureRandom.SecureRandom
   | Digest.Digest
   | ThreadManagementService.ThreadManagementService

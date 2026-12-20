@@ -461,6 +461,15 @@ function withContextSources(
       emitted.add(key);
     }
   }
+  text += pastedTextSources(item, attachmentsDir);
+  return text === item.text ? item : { ...item, text };
+}
+
+export function pastedTextSources(
+  item: Extract<OrchestrationV2TurnItem, { type: "user_message" }>,
+  attachmentsDir: string,
+): string {
+  let text = "";
   for (const attachment of item.attachments) {
     if (
       attachment.type !== "file" ||
@@ -471,7 +480,7 @@ function withContextSources(
     const path = resolveAttachmentPath({ attachmentsDir, attachment });
     if (path !== null) text += `\n[Pasted text: ${escapeHandoffJson({ path })}]`;
   }
-  return text === item.text ? item : { ...item, text };
+  return text;
 }
 
 const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffService.layer")(
