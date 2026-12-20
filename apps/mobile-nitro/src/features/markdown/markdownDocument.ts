@@ -179,17 +179,25 @@ function multilineFileLinks(markdown: string, fileLink: RegExp): string {
   return cursor === 0 ? markdown : out + markdown.slice(cursor);
 }
 
+/** Inline code spans the renderer links, as it will see their URLs. */
+const inlineCodeLinkUrls = cached((markdown: string): ReadonlySet<string> => {
+  const prepared = markdownWithMultilineFileLinks(markdown);
+  const urls = new Set<string>();
+  if (prepared.includes("`")) {
+    for (const span of extractInlineCodeSpans(prepared)) {
+      if (isInlineCodeFileLink(span, INLINE_CODE_FILE_LINK_REGEX)) urls.add(span);
+    }
+  }
+  return urls;
+});
+
 /** Destinations and inline code spans the renderer links, as it will see their URLs. */
 function linkUrls(markdown: string): ReadonlySet<string> {
   const prepared = markdownWithMultilineFileLinks(markdown);
   const urls = new Set<string>();
   if (prepared.includes("]("))
     for (const href of extractMarkdownLinkHrefs(prepared)) urls.add(href);
-  if (prepared.includes("`")) {
-    for (const span of extractInlineCodeSpans(prepared)) {
-      if (isInlineCodeFileLink(span, INLINE_CODE_FILE_LINK_REGEX)) urls.add(span);
-    }
-  }
+  for (const span of inlineCodeLinkUrls(markdown)) urls.add(span);
   return urls;
 }
 
@@ -208,6 +216,7 @@ export function markdownLinksJson(markdown: string, fileColor: string): string {
   if (compute === undefined) {
     compute = cached((text) => {
       const entries: MarkdownLinkEntry[] = [];
+      const inlineCode = inlineCodeLinkUrls(text);
       for (const url of markdownLinkUrls(text)) {
         const href = normalizeMarkdownLinkDestination(url);
         const target =
@@ -219,7 +228,8 @@ export function markdownLinksJson(markdown: string, fileColor: string): string {
           url,
           color: fileColor,
           icon: `file-icons/pierre_${resolveMarkdownFileIcon(target.path)}.png`,
-          pill: markdownLinkPill(fileLinkLabel(target, new Map())),
+          // Inline code keeps the path as written; a link to the same URL shares its pill.
+          pill: markdownLinkPill(inlineCode.has(url) ? url : fileLinkLabel(target, new Map())),
         });
       }
       return entries.length === 0 ? "" : JSON.stringify(entries);
