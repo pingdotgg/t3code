@@ -137,6 +137,8 @@ import {
   armLiveActivityForThread,
   composerDraftKey,
   endQueuedRunEdit,
+  isCurrentQueuedRunEdit,
+  keptQueuedEditAttachments,
   removeQueuedRunEditAttachment,
   saveQueuedRunEdit,
   type ThreadRunControls,
@@ -822,7 +824,7 @@ export const Composer = memo(function Composer(props: {
     (config) => config?.environment.capabilities.fileAttachments !== undefined,
   );
 
-  const keptAttachments = queuedEdit?.existingAttachments ?? [];
+  const keptAttachments = queuedEdit === null ? [] : keptQueuedEditAttachments(queuedEdit, draft);
   const maxAudioBytes = picks.config?.environment.capabilities.fileAttachments?.maxUploadBytes;
   const audioModel =
     queuedEdit && !queuedEdit.followsThreadSelection
@@ -1155,7 +1157,8 @@ export const Composer = memo(function Composer(props: {
       return;
     }
     if (queuedEdit !== null) {
-      const failure = await saveQueuedRunEdit(props.threadRef, queuedEdit, text, sending, records);
+      if (!isCurrentQueuedRunEdit(props.threadRef, queuedEdit)) return;
+      const failure = await saveQueuedRunEdit(props.threadRef, text, sending, records);
       if (failure !== null) setError(failure);
       return;
     }
