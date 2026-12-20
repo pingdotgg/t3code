@@ -11,7 +11,10 @@ import {
   highlightCodeToHast,
 } from "../../lib/incrementalHighlighting";
 import { LRUCache } from "../../lib/lruCache";
-import { getSyntaxHighlighterPromise } from "../../lib/syntaxHighlighting";
+import {
+  getHighlightsModulePromise,
+  getSyntaxHighlighterPromise,
+} from "../../lib/syntaxHighlighting";
 import { cn } from "../../lib/utils";
 import {
   hasSpecificPierreIconForFileName,
@@ -331,8 +334,10 @@ function UncachedShikiCodeBlock({
   preserveLines,
 }: UncachedShikiCodeBlockProps) {
   const highlighter = use(getSyntaxHighlighterPromise(language));
+  const highlights =
+    preserveLines && highlighter.name === "highlights" ? use(getHighlightsModulePromise()) : null;
   const incrementalHighlight = preserveLines
-    ? createIncrementalHighlightedDocument(highlighter, language, themeName)
+    ? createIncrementalHighlightedDocument(highlighter, language, themeName, highlights)
     : null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- disposes the incremental Shiki highlighter when it is replaced or the block unmounts
   useEffect(() => () => incrementalHighlight?.dispose(), [incrementalHighlight]);
