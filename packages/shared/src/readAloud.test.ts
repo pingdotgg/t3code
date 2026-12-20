@@ -72,6 +72,9 @@ it("reads file chips as they show, and bare addresses as a person would say them
       true,
     ),
   ).toBe("Open SpeechAligner.ts line 120, a.ts line 4, b.ts lines 10 to 20, and the reader.");
+  expect(readAloudText('See <a href="https://example.com">/tmp/notes.md</a>', true)).toBe(
+    "See /tmp/notes.md.",
+  );
   expect(
     readAloudText(
       [
@@ -173,6 +176,13 @@ it("maps each spoken word back to its markdown, leaving added punctuation unmapp
   expect(source("message.id")).toBe("message.id");
   expect(source("code();")).toBe("code();");
   expect(source("Next line")).toBe("Next  line");
+  const emojiFile = "See [📁 notes.md](/home/me/📁%20notes.md#L42) then proceed";
+  const emojiSpeech = readAloudSpeech(emojiFile, true);
+  const proceed = emojiSpeech.text.indexOf("proceed");
+  const proceedSources = emojiSpeech.sources.slice(proceed, proceed + "proceed".length);
+  expect(emojiFile.slice(Math.min(...proceedSources), Math.max(...proceedSources) + 1)).toBe(
+    "proceed",
+  );
   expect(speech.sources[speech.text.indexOf("Findings.") + "Findings".length]).toBe(-1);
   expect(speech.sources[speech.text.indexOf("c, d") + 1]).toBe(-1);
   expect(
@@ -231,6 +241,13 @@ it("locates a spoken word by markdown range and by its repeats in the block", ()
     start: ar.indexOf("نعم"),
     end: ar.indexOf(" كان"),
   });
+});
+
+it.each([
+  ["inline code", "`/home/me/app.ts#L42`"],
+  ["prose", "/home/me/app.ts#L42"],
+])("reads the file chip in %s as its name and line", (_, path) => {
+  expect(readAloudText(`See ${path}`, true)).toBe("See app.ts line 42.");
 });
 
 it("cues a file's name and lines where its path holds them, and leaves out the words only said", () => {
