@@ -540,7 +540,10 @@ describe("V2 thread find", () => {
       yield* putItems([
         item("blocks", 3, "décafé\n\ncafé"),
         item("heading", 4, "authentication\n\n# auth\n\nlater"),
+        item("symbols", 5, "red -- green -- blue"),
       ]);
+      // Symbol hits sharing context are skipped when scoring but still numbered.
+      assert.equal((yield* near("symbols", "-", "green ", "- blue")).match?.occurrence, 2);
       assert.equal((yield* near("blocks", "café", "décafé ", "")).match?.occurrence, 1);
       assert.equal(
         (yield* near("heading", "auth", "authentication # ", " later")).match?.occurrence,
