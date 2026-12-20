@@ -1473,6 +1473,11 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+/* Chromium applies the root overscroll policy to nested scroll bounce. */
+html.electron {
+  overscroll-behavior-y: contain;
+}
+
 /* React's shell sizes itself with viewport units; this one fills the root, so html carries a height. */
 html,
 body {
