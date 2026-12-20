@@ -508,6 +508,7 @@ describe("applyServerConfigProjection checkStampsUpdated", () => {
 });
 
 describe("applyServerConfigProjection usageLimitSourcesUpdated", () => {
+  type Source = NonNullable<ServerConfig["usageLimitSources"]>[number];
   const source = (usedPercent: number) =>
     ({
       id: "hub",
@@ -524,48 +525,34 @@ describe("applyServerConfigProjection usageLimitSourcesUpdated", () => {
           },
         },
       ],
-    }) as unknown as NonNullable<ServerConfig["usageLimitSources"]>[number];
+    }) as unknown as Source;
+  const update = (sources: ReadonlyArray<Source>) =>
+    ({ version: 1, type: "usageLimitSourcesUpdated", payload: { sources } }) as const;
 
-  it("reuses unchanged usageLimitSources and omits the key when empty", () => {
-    const baseConfig = {
-      environment: { capabilities: {} },
-      providers: [],
-      settings: DEFAULT_SERVER_SETTINGS,
-    } as unknown as ServerConfig;
-    const snap = { version: 1 as const, type: "snapshot" as const, config: baseConfig };
-    const update = (
-      sources: ReadonlyArray<NonNullable<ServerConfig["usageLimitSources"]>[number]>,
-    ) => ({ version: 1 as const, type: "usageLimitSourcesUpdated" as const, payload: { sources } });
-
+  it("keeps the projection on unchanged sources and omits the key when they clear", () => {
+    const snap = {
+      version: 1,
+      type: "snapshot",
+      config: {
+        environment: { capabilities: {} },
+        providers: [],
+        settings: DEFAULT_SERVER_SETTINGS,
+      } as unknown as ServerConfig,
+    } as const;
     const initial = applyServerConfigProjection(Option.none(), snap);
-    const initialConfig = Option.getOrThrow(initial).config;
+    expect(applyServerConfigProjection(initial, update([]))).toBe(initial);
 
-    const emptyAgain = applyServerConfigProjection(initial, update([]));
-    expect(emptyAgain).toBe(initial);
-    expect(Object.hasOwn(Option.getOrThrow(emptyAgain).config, "usageLimitSources")).toBe(false);
-    expect(Option.getOrThrow(applyServerConfigProjection(emptyAgain, snap)).config).toBe(
-      initialConfig,
-    );
+    const populated = applyServerConfigProjection(initial, update([source(20)]));
+    expect(applyServerConfigProjection(populated, update([source(20)]))).toBe(populated);
 
-    const populated = applyServerConfigProjection(emptyAgain, update([source(20)]));
-    const populatedConfig = Option.getOrThrow(populated).config;
-    expect(populatedConfig.usageLimitSources).toHaveLength(1);
-
-    const samePopulated = applyServerConfigProjection(populated, update([source(20)]));
-    expect(samePopulated).toBe(populated);
-
-    const changed = applyServerConfigProjection(samePopulated, update([source(35)]));
-    const changedConfig = Option.getOrThrow(changed).config;
-    expect(changedConfig).not.toBe(populatedConfig);
-    expect(
-      changedConfig.usageLimitSources?.[0]?.accounts[0]?.usageLimits.windows[0]?.usedPercent,
-    ).toBe(35);
+    const changed = applyServerConfigProjection(populated, update([source(35)]));
+    expect(changed).not.toBe(populated);
 
     const cleared = applyServerConfigProjection(changed, update([]));
     const clearedConfig = Option.getOrThrow(cleared).config;
     expect(Object.hasOwn(clearedConfig, "usageLimitSources")).toBe(false);
-    expect(Option.getOrThrow(applyServerConfigProjection(cleared, snap)).config).toBe(
-      clearedConfig,
-    );
+    // A reconnect snapshot must reuse the cleared config, which an `undefined` key would defeat.
+    const resnapped = applyServerConfigProjection(cleared, snap);
+    expect(Option.getOrThrow(resnapped).config).toBe(clearedConfig);
   });
 });

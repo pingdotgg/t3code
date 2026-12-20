@@ -314,15 +314,10 @@ export function applyServerConfigProjection(
       return Option.flatMap(current, (projection) => {
         const previous = projection.config.usageLimitSources;
         if (event.payload.sources.length === 0) {
-          if (previous === undefined && !Object.hasOwn(projection.config, "usageLimitSources")) {
-            return current;
-          }
+          // Omit rather than set undefined, so a reconnect snapshot still reuses this config.
+          if (!Object.hasOwn(projection.config, "usageLimitSources")) return current;
           const { usageLimitSources: _previous, ...config } = projection.config;
-          return Option.some({
-            config,
-            latestEvent: event,
-            source: "live",
-          });
+          return Option.some({ config, latestEvent: event, source: "live" });
         }
         const usageLimitSources = reuseUnchanged(previous, event.payload.sources);
         if (usageLimitSources === previous) return current;
