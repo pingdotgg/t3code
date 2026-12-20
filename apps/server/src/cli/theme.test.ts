@@ -119,6 +119,34 @@ describe("t3 theme", () => {
     }),
   );
 
+  it.effect("rejects a theme whose CSS loads remote files and sets nothing", () =>
+    Effect.gen(function* () {
+      const baseDir = makeBaseDir();
+      const themeFile = NodePath.join(baseDir, "remote-css.json");
+      NodeFS.writeFileSync(
+        themeFile,
+        `${JSON.stringify({
+          name: "Remote CSS",
+          appearance: "dark",
+          canvas: "#1a1b26",
+          accent: "#7aa2f7",
+          css: '@import url("https://example.com/theme.css");',
+        })}\n`,
+      );
+
+      const failure = yield* runCli(["theme", "set", themeFile, "--base-dir", baseDir]).pipe(
+        Effect.flip,
+      );
+
+      assert.include(
+        String(failure),
+        'Theme "remote-css" has CSS that loads files. Remove @import, image-set(), and url() that is not data: or #id.',
+      );
+      assert.equal(NodeFS.existsSync(NodePath.join(baseDir, "userdata", "themes")), false);
+      assert.equal(NodeFS.existsSync(settingsPathFor(baseDir)), false);
+    }),
+  );
+
   it.effect.skipIf(windowsHost)("restores the previous theme when a re-publish fails to set", () =>
     Effect.gen(function* () {
       const baseDir = makeBaseDir();

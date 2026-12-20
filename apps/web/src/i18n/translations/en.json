@@ -5825,6 +5825,7 @@
   "68a6002c522ab033": ["Read file +", ["count"], " more"],
   "27b24e3e8eaada60": ["Read ", ["path"], " +", ["count"], " more"],
   "1eda8f0046341481": ["Read ", ["path"]],
+  "9934be8a15d616f3": [["amount"], " (partial)"],
   "730cbd27813906fc": [
     [
       "count",
@@ -7843,6 +7844,7 @@
   "08ff4b5e32bc46b8": "No matching projects.",
   "6392f9e0f61ae70c": "No projects yet",
   "19df05d390e2c3ae": "Show all projects",
+  "2c9a9539e606d4fd": "No threads in the selected environments",
   "84fa7d3765db7e84": "No threads yet",
   "5a1318ba39deca58": [
     {
@@ -8798,6 +8800,17 @@
   "3b890173a6021412": "Update this environment's server to reorder active threads.",
   "54604e3f4e62f601": ["Unpin group \"", ["name"], "\"?"],
   "a7c968e6e1d16e87": "This will move the group's threads out of your pinned section.",
+  "7bac7ac07f4f49f6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Unpin ", ["count"], " thread?"],
+        "other": ["Unpin ", ["count"], " threads?"]
+      }
+    ]
+  ],
+  "d6c1accd646153b4": "This will move these threads out of your pinned section.",
   "d1b05dce314d9c1e": "Unpin thread \"this thread\"?",
   "d76787f796274a3c": ["Unpin thread \"", ["title"], "\"?"],
   "6695b76e97426e7a": "This will move the thread out of your pinned section.",
@@ -9986,28 +9999,9 @@
   "af6bc7ae73374c91": "Loading work history",
   "015a485547489ae6": "No messages yet",
   "70267e0b78c1df51": "Send a message to start the conversation.",
-  "8c2d81e40e6a8454": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    {
-      "t": "ArrowRightIcon",
-      "i": 3
-    },
-    {
-      "i": 4,
-      "v": "v"
-    },
-    " tokens"
-  ],
-  "1ef62b9636671aea": [
-    "Context compacted ",
+  "34cd7ecdba15034c": "Context compacted",
+  "6e66ea25a61c51a4": [
+    "(",
     {
       "i": 1,
       "v": "v"
@@ -10020,7 +10014,7 @@
       "i": 3,
       "v": "v"
     },
-    " tokens"
+    " tokens)"
   ],
   "5e304d3afa0b58f1": "Cut off by a steer",
   "a060187e70ab99ff": "New model",
@@ -10993,6 +10987,7 @@
       }
     }
   ],
+  "08e4f118ba567126": "Waiting to retry",
   "46119b67f9a0235a": ["Resumes ", ["time"]],
   "d476966d0432c477": ["Reset ", ["time"]],
   "48ccf4190b671dc7": ["Resets ", ["time"]],
@@ -13662,6 +13657,7 @@
       }
     ]
   ],
+  "ddadb39f4b251309": [["count"], "+ files"],
   "f192df1431dc553d": ["viewed in ", ["app"]],
   "b220feac2662ad6e": "viewed",
   "5ed25b84783d8069": "These ticks are kept here, not on the host",
@@ -23466,5 +23462,6 @@
   "4b0d04596075e4c8": "Every repository uses the default account. Add an override to use another login for one owner or repository.",
   "1c62629150f90c20": "All of this owner's repositories",
   "d474542c17ada902": "Add override",
-  "8077d6efcae6cf94": "Loading issues"
+  "8077d6efcae6cf94": "Loading issues",
+  "cd87cdd348f8dc82": "Could not load issues"
 }

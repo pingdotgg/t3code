@@ -30,6 +30,8 @@ const SPACE = /\s/;
 // One closing mark of any kind, then only directional ones: a second straight quote may open the next sentence.
 const WORD = /[^\s。！？؟]*[。！？؟]+["'”’)\]）」』]?[”’)\]）」』]*|[^\s。！？؟]+/gu;
 const PAUSE = /[,.;:!?…]/;
+// A raw `<br>` (or `</br>`) renders as a line break, matching markdown hard breaks.
+const HTML_BREAK = /^<\/?br[\s/>]/i;
 
 /** Marks a spoken character that the markdown does not contain, such as an added full stop. */
 const ADDED = -1;
@@ -425,7 +427,8 @@ export function readAloudSpeech(
     return run;
   };
   const inline = (node: RootContent): Run => {
-    if (node.type === "break") return added("\n");
+    if (node.type === "break" || (node.type === "html" && HTML_BREAK.test(node.value)))
+      return added("\n");
     if (node.type === "html" || node.type === "image" || node.type === "imageReference")
       return added("");
     if (node.type === "inlineMath") return padded(spread(formula(node.value, node), node));
@@ -496,8 +499,12 @@ export function splitReadAloudSpans(text: string, limit = 3500) {
   while (rest.length > limit) {
     const part = rest.slice(0, limit);
     const sentence = [
-      ...part.matchAll(/[.!?]["'”’)\]]*(?:\s|$)|[؟۔।॥](?:\s|$)|[。！？]["'”’）」』]?[”’）」』]*/gu),
-    ].at(-1);
+      ...rest
+        .slice(0, limit + 1)
+        .matchAll(/[.!?]["'”’)\]]*(?=\s)|[؟۔।॥](?=\s)|[。！？]["'”’）」』]?[”’）」』]*/gu),
+    ]
+      .filter((match) => match.index + match[0].length <= limit)
+      .at(-1);
     let at = sentence ? sentence.index + sentence[0].length : part.lastIndexOf(" ");
     if (at <= 0) at = limit;
     if (/[\uD800-\uDBFF]/.test(rest[at - 1] ?? "")) at--;
@@ -576,7 +583,14 @@ const occurrences = (text: string, find: string) => {
   return count;
 };
 
-const blockEdges = new WeakMap<ReadAloudBlock, ReadAloudPosition["block"]>();
+interface BlockCues {
+  readonly edges: ReadAloudPosition["block"];
+  /** The block's shown text, and how much of it comes before each spoken offset in the block. */
+  readonly shown: string;
+  readonly shownBefore: ReadonlyArray<number>;
+}
+
+const blockCues = new WeakMap<ReadAloudBlock, BlockCues>();
 
 /** The block and word at a spoken range, or null when the range has no markdown source. */
 export function readAloudPosition(
@@ -599,16 +613,26 @@ export function readAloudPosition(
     for (let index = start; index < end; index++) if (shownAt(index)) result += speech.text[index];
     return result;
   };
+  let cached = blockCues.get(block);
+  // Built once per block so a word's occurrence count does not rebuild the block's prefix.
+  let blockShown = cached?.shown ?? "";
+  let shownBefore = cached?.shownBefore;
+  if (!shownBefore) {
+    const before: number[] = [];
+    for (let index = block.spokenStart; index < block.spokenEnd; index++) {
+      before.push(blockShown.length);
+      if (shownAt(index)) blockShown += speech.text[index];
+    }
+    shownBefore = before;
+  }
   const cue = (start: number, end: number) => {
     const text = shown(start, end);
-    return text
-      ? { text, occurrence: occurrences(shown(block.spokenStart, start), text) }
-      : undefined;
+    const before = blockShown.slice(0, shownBefore[start - block.spokenStart]);
+    return text ? { text, occurrence: occurrences(before, text) } : undefined;
   };
   // The block's outermost words with shown text, past any formula at either end. A mark the reply
   // sets apart at the end, as in "prêt ?", is in many blocks; the word before it finds this one.
-  let edges = blockEdges.get(block);
-  if (!edges) {
+  if (!cached) {
     const spoken = speech.text.slice(block.spokenStart, block.spokenEnd);
     const words = [...spoken.replace(/(?:\s[,.;:!?…]+)+$/, "").matchAll(/\S+/g)];
     const edge = (ordered: typeof words) => {
@@ -619,20 +643,21 @@ export function readAloudPosition(
       }
       return null;
     };
-    edges = {
+    const edges = {
       start: block.sourceStart,
       end: block.sourceEnd,
       first: edge(words),
       last: edge([...words].reverse()),
     };
-    blockEdges.set(block, edges);
+    cached = { edges, shown: blockShown, shownBefore };
+    blockCues.set(block, cached);
   }
   const wordSources = speech.sources
     .slice(spokenStart, spokenEnd)
     .filter((source) => source !== ADDED);
   if (wordSources.length === 0) return null;
   return {
-    block: edges,
+    block: cached.edges,
     word: {
       start: Math.min(...wordSources),
       end: Math.max(...wordSources) + 1,

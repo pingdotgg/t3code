@@ -491,6 +491,22 @@ it("splits long replies without losing content or cutting surrogate pairs", () =
     "هل فشل الاختبار؟نعم كان",
     "المنفذ مشغولا",
   ]);
+  expect(splitReadAloudText("Run the check on example.com now", 25)).toEqual([
+    "Run the check on",
+    "example.com now",
+  ]);
+  expect(splitReadAloudText('He said "Done." Then we left.', 14)).toEqual([
+    "He said",
+    '"Done."',
+    "Then we left.",
+  ]);
+  expect(splitReadAloudText("هل فشل الاختبار؟نعم كان المنفذ مشغولا", 16)).toEqual([
+    "هل فشل",
+    "الاختبار؟نعم",
+    "كان المنفذ",
+    "مشغولا",
+  ]);
+  expect(splitReadAloudText("よし。次「成功！」次", 8)).toEqual(["よし。", "次「成功！」次"]);
 });
 
 it("picks speech up from the start of a word's sentence, unless that runs too long", () => {
@@ -518,4 +534,12 @@ it("picks speech up from the start of a word's sentence, unless that runs too lo
     expect(readAloudSentenceStart(spoken, spoken.indexOf(word))).toBe(spoken.indexOf(sentence));
   const long = `${"word ".repeat(100)}end`;
   expect(readAloudSentenceStart(long, long.indexOf("end"))).toBe(long.indexOf("end"));
+});
+
+it("keeps words separate across raw HTML line breaks", () => {
+  const table = "| Step | Result |\n| --- | --- |\n| Run tests<br>Fix lint | Done |";
+  expect(readAloudText(table, true)).toBe("Step, Result.\nRun tests.\nFix lint, Done.");
+  const shown = "Step\nResult\nRun tests\nFix lint\nDone";
+  expect(readAloudSourceAtShown(table, shown, shown.indexOf("Fix"))).toBe(table.indexOf("Fix"));
+  expect(readAloudText("Alpha<br />Beta", true)).toBe("Alpha.\nBeta.");
 });
