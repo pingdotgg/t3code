@@ -302,6 +302,29 @@ describe("DocumentText", () => {
     }).pipe(Effect.provide(layer)),
   );
 
+  it.effect("keeps paragraphs apart around an empty table in an inline ODT text box", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const documents = yield* DocumentText.DocumentText;
+      const box = (middle: string) =>
+        '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0">' +
+        `<office:body><office:text><text:p>Lead <draw:frame text:anchor-type="as-char"><draw:text-box><text:p>Before</text:p>${middle}<text:p>After</text:p></draw:text-box></draw:frame> tail.</text:p></office:text></office:body></office:document-content>`;
+      for (const [name, middle] of [
+        ["no-table.odt", ""],
+        ["empty-table.odt", '<table:table table:name="Empty"><table:table-column/></table:table>'],
+      ] as const) {
+        const path = NodePath.join(config.attachmentsDir, name);
+        const zip = buildZip({ "content.xml": box(middle) });
+        NodeFS.writeFileSync(path, Buffer.concat([...zip.local, ...zip.central, zip.end]));
+        expect(yield* Effect.promise(() => extractDocumentText(path, ".odt"))).toBe(
+          "Lead Before\nAfter tail.",
+        );
+        const sidecar = yield* documents.ensure(path);
+        expect(NodeFS.readFileSync(sidecar!, "utf8")).toBe("Lead Before\nAfter tail.");
+      }
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect(
     "keeps SVG illustration labels separate in extracted EPUB text and replaces stale sidecars",
     () =>
