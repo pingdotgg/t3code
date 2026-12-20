@@ -1,5 +1,6 @@
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -15,10 +16,11 @@ export const servicePreflightCommand = Command.make("__service-preflight", {
   launcherProtocol: Flag.Int("launcher-protocol"),
 }).pipe(
   Command.unlisted,
-  Command.withHandler(({ databasePath, launcherProtocol }) =>
+  Command.withHandler((flags) =>
     Effect.gen(function* () {
-      const launcherVersion = yield* runningServiceLauncherVersion();
-      const result = runServicePreflight({ databasePath, launcherProtocol, launcherVersion });
+      const platform = yield* HostProcess.Platform;
+      const launcherVersion = yield* runningServiceLauncherVersion;
+      const result = runServicePreflight({ ...flags, launcherVersion, platform });
       yield* Console.log(yield* encodeResult(result));
     }),
   ),

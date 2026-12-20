@@ -23,6 +23,7 @@ import {
   isSupportedLauncherProtocol,
   SERVICE_LAUNCHER_CONTEXT_ENV,
   SERVICE_LAUNCHER_PROTOCOL,
+  SERVICE_UNIT_ENV,
   type SupportedLauncherProtocol,
 } from "./serviceProtocol.ts";
 
@@ -45,14 +46,15 @@ export type ServicePreflightResult =
 
 // A remote update replaces the child and can repoint the unit while the old launcher
 // keeps running. Only the staged target can check it before an older server hands off.
-export const runningServiceLauncherVersion = Effect.fn("cloud.service_preflight.launcher_version")(
-  function* () {
-    const env = yield* HostProcess.Environment;
-    const raw = env[SERVICE_LAUNCHER_CONTEXT_ENV];
-    if (!raw) return undefined;
-    const reported = decodeServiceLauncherContext(raw)?.launcherVersion;
-    if (reported !== undefined) return reported;
+export const runningServiceLauncherVersion = Effect.gen(function* () {
+  const env = yield* HostProcess.Environment;
+  const raw = env[SERVICE_LAUNCHER_CONTEXT_ENV];
+  if (!raw) return undefined;
+  const context = decodeServiceLauncherContext(raw);
+  const reported = context?.launcherVersion;
+  if (reported && isExactServiceVersion(reported)) return reported;
 
+  const version = yield* Effect.gen(function* () {
     const versionOf = (program: string | undefined) =>
       program?.match(/[\\/]versions[\\/]([^\\/]+)[\\/]t3(?:\.exe)?$/i)?.[1];
     const platform = yield* HostProcess.Platform;
@@ -123,14 +125,16 @@ export const runningServiceLauncherVersion = Effect.fn("cloud.service_preflight.
       if (Option.isNone(ino)) return null;
       return images.stdout.split("\n").includes(`i${ino.value}`) ? version : null;
     }).pipe(Effect.orElseSucceed(() => null));
-  },
-  Effect.orElseSucceed(() => undefined),
-);
+  }).pipe(Effect.orElseSucceed(() => undefined));
+  if (version === null || (version && isExactServiceVersion(version))) return version;
+  return context && env[SERVICE_UNIT_ENV]?.trim() ? null : undefined;
+}).pipe(Effect.withSpan("cloud.service_preflight.launcher_version"));
 
 export function runServicePreflight(input: {
   readonly databasePath: string;
   readonly launcherProtocol: number;
   readonly version?: string;
+  readonly platform?: NodeJS.Platform;
   readonly launcherVersion?: string | null | undefined;
 }): ServicePreflightResult {
   const version = input.version ?? packageJson.version;
@@ -158,19 +162,22 @@ export function runServicePreflight(input: {
       (isExactServiceVersion(launcherVersion) &&
         compareExactServiceVersions(launcherVersion, "0.1.17-nightly.20261217.6373") < 0))
   ) {
-    const problem =
-      launcherVersion === null
-        ? "Could not verify that the running service launcher can safely roll back this update."
-        : `The running t3@${launcherVersion} service launcher can damage the database if an update rolls back.`;
     return {
       status: "blocked",
       version,
       reason: [
-        problem,
-        "On the server, stop the service with the OS service manager. Leave it installed and back up the database while stopped.",
-        `In a terminal outside T3 Code, run \`t3 update ${version} --yes\` to replace the launcher.`,
-        "With the updated CLI, check `t3 service status` and run `t3 service install` if stopped or missing.",
-        "For a custom T3 home, append `--base-dir <path>` to each command. Use the path from `t3 service install` or `T3CODE_HOME`.",
+        launcherVersion === null
+          ? "Could not verify that the running service launcher can safely roll back this update."
+          : `The running t3@${launcherVersion} service launcher can damage the database if an update rolls back.`,
+        input.platform === "darwin"
+          ? "On the server, run `launchctl bootout gui/$(id -u)/com.t3tools.t3code.service`. Keep the plist."
+          : input.platform === "win32"
+            ? "In Task Scheduler on the server, disable your `t3code-<domain>-<user>` task, then end it. Keep the task."
+            : "On the server, run `systemctl --user stop t3code.service`. Keep the unit installed.",
+        "Wait for the launcher and server to exit, then back up the database.",
+        `In a terminal outside T3 Code, run \`t3 update ${version} --yes\`.`,
+        "With the updated CLI, check `t3 service status` and run `t3 service install` if stopped, disabled or missing.",
+        "For a custom T3 home, append `--base-dir <path>` to each `t3` command. Use the same path as for `t3 service install` or `T3CODE_HOME`.",
       ].join(" "),
     };
   }
@@ -236,6 +243,7 @@ export const runStagedServicePreflight = Effect.fn("cloud.service_preflight.run_
     const result = yield* input.runner
       .run({
         command: command.command,
+        env: input.launcherProtocol ? undefined : { [SERVICE_LAUNCHER_CONTEXT_ENV]: "" },
         args: [
           ...command.args,
           "__service-preflight",
