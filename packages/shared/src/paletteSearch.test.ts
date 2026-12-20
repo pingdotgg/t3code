@@ -10,6 +10,7 @@ import {
   recordThreadOpen,
   messageMatcher,
   scoreSearchTerms,
+  splitSearchText,
   scoreThreadSearch,
   SEARCH_RECENCY_HALF_LIFE_MS,
   type ThreadSearchSubject,
@@ -90,6 +91,7 @@ describe("scoreThreadSearch", () => {
     expect(starts("Upgrade to pnpm12", "12")).toEqual([{ start: 15, end: 17 }]);
     expect(starts("Fix JSONSchema parsing", "sch")).toEqual([{ start: 8, end: 11 }]);
     expect(starts("Fix HTTPServer crash", "ser")).toEqual([{ start: 8, end: 11 }]);
+    expect(starts("Add v2API client", "api")).toEqual([{ start: 6, end: 9 }]);
     expect(starts("Rename index.ts", ".ts")).toEqual([{ start: 12, end: 15 }]);
     // A match is whole only where a word ends: "githuba" does not fill "GitHubActions".
     expect(scoreThreadSearch("githuba", thread("GitHubActions setup"), NOW)?.quality).toBeLessThan(
@@ -408,6 +410,18 @@ describe("scoreThreadSearch beyond Latin text and titles", () => {
     expect(scoreSearchTerms(foldSearchQuery("deploy"), ["De\u0301ploy"])?.ranges).toEqual([
       { start: 0, end: "De\u0301ploy".length },
     ]);
+    // Halfwidth "ｶ" folds to "カ" but never composes with its mark, so the query keeps it.
+    for (const [title, typed] of [
+      ["パッケージ".normalize("NFD"), "パッケージ"],
+      ["ｶ゙イド", "ｶ゙イド"],
+    ] as const) {
+      for (const query of [`"${typed}"`, typed]) {
+        expect(search(query, thread(title))).toMatchObject({
+          quality: 1.5,
+          ranges: [{ start: 0, end: title.length }],
+        });
+      }
+    }
     const nfcPrefix = search("cafe", thread("Caféteria"));
     expect(search("cafe", thread("Cafe\u0301teria"))).toMatchObject({
       wholeWords: false,
@@ -457,6 +471,16 @@ describe("scoreThreadSearch beyond Latin text and titles", () => {
       ranges: [{ start: 0, end: 8 }],
     });
     expect(typo("edietur", "e\u0301diteur")?.ranges).toEqual([{ start: 0, end: 8 }]);
+  });
+
+  it("matches a one-character typo in a decomposed kana title", () => {
+    const title = "パッケージ".normalize("NFD");
+    expect(
+      scoreThreadSearch(foldSearchQuery("パッケジ"), thread(title), NOW, { typos: true }),
+    ).toMatchObject({
+      quality: 0.45,
+      ranges: [{ start: 0, end: title.length }],
+    });
   });
 });
 
@@ -517,6 +541,80 @@ describe("scoreThreadSearch with heavy use and loose input", () => {
     for (const query of ["github.com/pingdotgg/t3code/pull/2288", "t3code#2288"]) {
       expect(scoreThreadSearch(foldSearchQuery(query), subject, NOW), query).toBeNull();
     }
+  });
+
+  it("ranks threads linked to the pull request or issue a query names first", () => {
+    const busy = { activityAt: NOW, pinned: true };
+    const url = "https://github.com/pingdotgg/t3code/pull/22889";
+    const issueUrl = "https://github.com/pingdotgg/t3code/issues/22889";
+    const pullRequest = (repository: string, number: number, link = "") => ({
+      number,
+      references: [
+        `${repository}#${number}`,
+        link || `https://github.com/${repository}/pull/${number}`,
+      ],
+    });
+    const issue = (displayKey: string, url: string) => ({
+      displayKey,
+      title: "Crash on start",
+      scope: "pingdotgg/t3code",
+      url,
+    });
+    const linked = [
+      thread("Shipped it", {
+        pullRequests: [pullRequest("pingdotgg/t3code", 22889, `${url}/files`)],
+      }),
+      thread("Crash report", { issues: [issue("#22889", `${issueUrl}#top`)] }),
+    ];
+    const others = [
+      thread("Longer number", { ...busy, pullRequests: [pullRequest("pingdotgg/t3code", 228890)] }),
+      thread("Repo named issues", { pullRequests: [pullRequest("acme/issues", 7)] }),
+      thread("Linear work", {
+        issues: [issue("ENG-41", "https://linear.app/acme/issue/ENG-41/x")],
+      }),
+    ];
+    const rankWith = (query: string) => {
+      // A pinned thread titled with the query, and one picked for it, both rank below.
+      const opens = {
+        openedAt: NOW,
+        score: 12,
+        picks: [{ at: NOW, query: foldSearchQuery(query) }],
+      };
+      return rankTitles(query, [
+        thread(query, busy),
+        thread(`Notes ${query}`, { opens }),
+        ...others,
+        ...linked,
+      ]);
+    };
+    for (const query of ["22889", "#22889", "pingdotgg/t3code#22889"]) {
+      expect(rankWith(query).slice(0, 2), query).toEqual(["Shipped it", "Crash report"]);
+    }
+    for (const query of ["pr 22889", url, `${url}/files?w=1`]) {
+      expect(rankWith(query)[0], query).toBe("Shipped it");
+      expect(rankWith(query)[1], query).not.toBe("Crash report");
+    }
+    for (const query of ["issue 22889", issueUrl]) {
+      expect(rankWith(query)[0], query).toBe("Crash report");
+      expect(rankWith(query)[1], query).not.toBe("Shipped it");
+    }
+    expect(rankWith("eng-41")[0]).toBe("Linear work");
+    // Malformed references, shorter numbers, and other items in a repo named "issues" name nothing.
+    const unlinked = ["Shipped it", "Crash report", "Repo named issues"];
+    for (const query of [
+      `${url}abc`,
+      "pingdotgg/t3code#22889 notes",
+      "2288",
+      "https://github.com/acme/issues/pull/8",
+    ]) {
+      expect(unlinked, query).not.toContain(rankWith(query)[0]);
+    }
+    expect(scoreThreadSearch("#22889", linked[1]!, NOW)?.explain?.()).toEqual({
+      field: "issue",
+      label: "Issue",
+      text: "#22889 Crash on start",
+      ranges: [{ start: 0, end: 6 }],
+    });
   });
 });
 
@@ -587,6 +685,26 @@ describe("lifecycle, automated-thread demotion, and project path helpers", () =>
         thread("Triage pinned", { activityAt: NOW - 2 * DAY, pinned: true }),
       ]),
     ).toEqual(["Triage pinned", "Triage active", "Triage older settled", "Daily triage run"]);
+
+    // At the use cap, active threads break score ties ahead of heavily-opened settled threads,
+    // while uncapped use still orders ties within the same settled state.
+    expect(
+      rankTitles("math", [
+        thread("Math heavily opened settled", {
+          activityAt: NOW - 2 * DAY,
+          settled: true,
+          opens: { openedAt: NOW - DAY, score: 170, picks: [] },
+        }),
+        thread("Math lab design", {
+          activityAt: NOW,
+          opens: { openedAt: NOW, score: 3, picks: [] },
+        }),
+        thread("Math lab busy active", {
+          activityAt: NOW,
+          opens: { openedAt: NOW, score: 12, picks: [] },
+        }),
+      ]),
+    ).toEqual(["Math lab busy active", "Math lab design", "Math heavily opened settled"]);
   });
 
   it("trims home directory prefixes from project search paths without leaking usernames or dropping middle folders", () => {
@@ -616,6 +734,30 @@ describe("rankSearchGroups", () => {
       ["threads", ["Settings sync rewrite", "Thread settings"]],
       ["projects", ["Settings app"]],
     ]);
+
+    const bounded = rankSearchGroups(
+      [
+        { group: "actions", items: ["Open settings", "New thread"], limit: 1 },
+        {
+          group: "threads",
+          items: ["Settings sync rewrite", "Thread settings", "Settings"],
+          limit: 1.5,
+        },
+        { group: "projects", items: ["Settings app"], limit: 1 },
+      ],
+      (item, options) => scoreSearchTerms("settings", [item], options),
+    );
+    expect(bounded.map(({ group, ranked }) => [group, ranked.map(({ item }) => item)])).toEqual([
+      ["threads", ["Settings"]],
+      ["actions", ["Open settings"]],
+      ["projects", ["Settings app"]],
+    ]);
+
+    const topThree = rankSearchGroups(
+      [{ group: "scores", items: [1, 4, 2, 3, 2.5], limit: 3 }],
+      (score) => ({ score, quality: 1, strong: true }),
+    );
+    expect(topThree[0]?.ranked.map(({ item }) => item)).toEqual([4, 3, 2.5]);
   });
 });
 
@@ -665,6 +807,14 @@ describe("findSearchTokenRanges", () => {
 
   it("keeps a word's trailing decomposed accent inside its highlight", () => {
     expect(findSearchTokenRanges("Le Cafe\u0301 ouvert", "cafe")).toEqual([{ start: 3, end: 8 }]);
+  });
+
+  it("widens a highlight that ends inside a grapheme to the whole grapheme", () => {
+    const text = "किताबें पढ़ो 👍🏽";
+    const highlighted = (ranges: ReadonlyArray<{ start: number; end: number }>) =>
+      splitSearchText(text, ranges).flatMap((part) => (part.highlighted ? [part.text] : []));
+    expect(highlighted(findSearchTokenRanges(text, "किताबे"))).toEqual(["किताबें"]);
+    expect(highlighted([{ start: 13, end: 15 }])).toEqual(["👍🏽"]);
   });
 });
 
@@ -728,6 +878,13 @@ describe("scoreMessageMatch", () => {
       quality: 1.25,
       offset: together.indexOf("vp run dev"),
     });
+    // Find searches each paragraph apart, so a blank line parts the words.
+    expect(scoreMessageMatch("The alpha\n\nbravo update", "alpha bravo")?.quality).toBe(1.1);
+    expect(scoreMessageMatch("The alpha\nbravo update", "alpha bravo")?.quality).toBe(1.25);
+    expect(scoreMessageMatch("The alpha\n\nbravo update", '"alpha bravo"')).toBeNull();
+    // A heading renders as its own block; a shell comment in fenced code does not.
+    expect(scoreMessageMatch("# Quartz\nDiagnostics on", "quartz diagnostics")?.quality).toBe(1.1);
+    expect(scoreMessageMatch("~~~\n# install\nnpm i\n~~~", "install npm")?.quality).toBe(1.25);
     // Near each other ranks above far apart.
     expect(scoreMessageMatch("dev notes: vp is slow, run it", "vp run dev")?.quality).toBe(1.1);
     const far = `run the tests. ${"More notes. ".repeat(10)}Then dev mode, then vp`;

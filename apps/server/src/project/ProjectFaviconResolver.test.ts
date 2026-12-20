@@ -102,6 +102,67 @@ it.layer(layerTest)("ProjectFaviconResolverLive", (it) => {
       }),
     );
 
+    it.effect("finds the favicon of a Vite app in a web/ folder", () =>
+      Effect.gen(function* () {
+        const resolver = yield* ProjectFaviconResolver.ProjectFaviconResolver;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir;
+        yield* writeTextFile(cwd, "web/public/favicon.svg", "<svg>favicon</svg>");
+
+        const resolved = yield* resolver.resolvePath(cwd);
+
+        expect(resolved).toBe(path.join(cwd, "web", "public", "favicon.svg"));
+      }),
+    );
+
+    it.effect("finds SvelteKit favicons below every existing candidate", () =>
+      Effect.gen(function* () {
+        const resolver = yield* ProjectFaviconResolver.ProjectFaviconResolver;
+        const path = yield* Path.Path;
+
+        const staticCwd = yield* makeTempDir;
+        yield* writeTextFile(staticCwd, "static/favicon.png", "png");
+        expect(yield* resolver.resolvePath(staticCwd)).toBe(
+          path.join(staticCwd, "static", "favicon.png"),
+        );
+
+        const templateCwd = yield* makeTempDir;
+        yield* writeTextFile(templateCwd, "src/lib/assets/favicon.svg", "<svg>svelte</svg>");
+        expect(yield* resolver.resolvePath(templateCwd)).toBe(
+          path.join(templateCwd, "src", "lib", "assets", "favicon.svg"),
+        );
+
+        const mixedCwd = yield* makeTempDir;
+        yield* writeTextFile(mixedCwd, "static/favicon.svg", "<svg>static</svg>");
+        yield* writeTextFile(mixedCwd, "public/favicon.ico", "ico");
+        expect(yield* resolver.resolvePath(mixedCwd)).toBe(
+          path.join(mixedCwd, "public", "favicon.ico"),
+        );
+
+        const declaredCwd = yield* makeTempDir;
+        yield* writeTextFile(declaredCwd, "static/favicon.svg", "<svg>static</svg>");
+        yield* writeTextFile(declaredCwd, "index.html", '<link rel="icon" href="/brand.svg">');
+        yield* writeTextFile(declaredCwd, "public/brand.svg", "<svg>brand</svg>");
+        expect(yield* resolver.resolvePath(declaredCwd)).toBe(
+          path.join(declaredCwd, "public", "brand.svg"),
+        );
+      }),
+    );
+
+    it.effect("resolves an icon declared in web/index.html from web/public", () =>
+      Effect.gen(function* () {
+        const resolver = yield* ProjectFaviconResolver.ProjectFaviconResolver;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir;
+        yield* writeTextFile(cwd, "web/index.html", '<link rel="icon" href="/brand.svg">');
+        yield* writeTextFile(cwd, "web/public/brand.svg", "<svg>brand</svg>");
+
+        const resolved = yield* resolver.resolvePath(cwd);
+
+        expect(resolved).toBe(path.join(cwd, "web", "public", "brand.svg"));
+      }),
+    );
+
     it.effect("uses a saved project favicon outside the workspace", () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;

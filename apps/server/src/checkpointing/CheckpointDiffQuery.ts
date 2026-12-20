@@ -21,6 +21,7 @@ import { CHECKPOINT_DIFF_MAX_OUTPUT_BYTES } from "../vcs/VcsDriver.ts";
 import {
   checkpointRefForScopeOrdinal,
   nestedScopePaths,
+  turnStartRef,
 } from "../orchestration-v2/CheckpointService.ts";
 import type { ProjectionCheckpointContext } from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
@@ -33,6 +34,7 @@ import {
   type CheckpointServiceError,
 } from "./Errors.ts";
 import * as CheckpointStore from "./CheckpointStore.ts";
+import { collapseBinaryFormatPatches } from "../vcs/binaryFormatDiff.ts";
 import { isGitImport, parseTurnDiffFilesFromNumstat, type TurnDiffFileSummary } from "./Diffs.ts";
 
 // Windows limits a command line to 32,767 characters. Leave room for the rest of git's arguments.
@@ -160,7 +162,7 @@ export const make = Effect.gen(function* () {
     let diff = "";
     let remainingBytes = maxBytes;
     for (const filePaths of pathBatches) {
-      const patch = yield* checkpointStore
+      const rawPatch = yield* checkpointStore
         .diffCheckpoints({
           ...comparison,
           ...(filePaths === undefined ? {} : { filePaths }),
@@ -168,9 +170,10 @@ export const make = Effect.gen(function* () {
           maxOutputBytes: remainingBytes + 1,
         })
         .pipe(Effect.withSpan("checkpoint.turnDiff.diffCheckpoints"));
+      const patch = collapseBinaryFormatPatches(rawPatch);
       const patchBytes = Buffer.byteLength(patch);
       diff += patch;
-      if (patchBytes > remainingBytes) {
+      if (Buffer.byteLength(rawPatch) > remainingBytes) {
         // Reserve marker space only on overflow, which may trim an earlier batch.
         // Streaming decode drops an incomplete final UTF-8 character at the byte boundary.
         diff =
@@ -275,22 +278,24 @@ export const make = Effect.gen(function* () {
 
       const projection = yield* threads.getCheckpointContext(input.threadId).pipe(
         Effect.mapError(
-          () =>
+          (cause) =>
             new CheckpointThreadNotFoundError({
               operation,
               threadId: input.threadId,
+              cause,
             }),
         ),
         Effect.withSpan("checkpoint.turnDiff.lookupContext"),
       );
-      // Stopped runs capture a checkpoint too (RunExecutionService), so they are turns with a diff.
+      // Settled runs capture a checkpoint (RunExecutionService), so they are turns with a diff.
       const turnRunIds = new Set(
         projection.runs
           .filter(
             (run) =>
               run.status === "completed" ||
               run.status === "interrupted" ||
-              run.status === "cancelled",
+              run.status === "cancelled" ||
+              run.status === "failed",
           )
           .map((run) => run.id),
       );
@@ -426,11 +431,18 @@ export const make = Effect.gen(function* () {
         });
       }
 
+      const startRef = turnStartRef(toCheckpoint.ref);
+      const hasStart =
+        input.fromTurnCount > 0 &&
+        input.toTurnCount === input.fromTurnCount + 1 &&
+        (yield* checkpointStore
+          .hasCheckpointRef({ cwd: toScope.cwd, checkpointRef: startRef })
+          .pipe(Effect.orElseSucceed(() => false)));
       const excludePaths = nested?.get(toScope.id);
       const diff = yield* patchBetween(
         {
           cwd: toScope.cwd,
-          fromCheckpointRef,
+          fromCheckpointRef: hasStart ? startRef : fromCheckpointRef,
           toCheckpointRef: toCheckpoint.ref,
           fallbackFromToHead: false,
           ignoreWhitespace,
