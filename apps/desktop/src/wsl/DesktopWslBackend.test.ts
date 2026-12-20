@@ -12,6 +12,7 @@ import type {
   DesktopBackendSnapshot,
   DesktopBackendStartConfig,
 } from "../backend/DesktopBackendManager.ts";
+import * as DesktopNetworkInterfaces from "../backend/DesktopNetworkInterfaces.ts";
 import * as DesktopServerExposure from "../backend/DesktopServerExposure.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopWslEnvironment from "./DesktopWslEnvironment.ts";
@@ -83,6 +84,18 @@ const layerNet = Layer.succeed(NetService.NetService, {
   reserveLoopbackPort: () => Effect.succeed(41773),
   findAvailablePort: (preferred) => Effect.succeed(preferred),
 } satisfies NetService.NetService["Service"]);
+
+const TAILSCALE_IPV4 = "100.101.102.103";
+
+const layerNetworkInterfaces = Layer.succeed(DesktopNetworkInterfaces.DesktopNetworkInterfaces, {
+  read: Effect.succeed({
+    Loopback: [{ address: "127.0.0.1", family: "IPv4", internal: true }],
+    Tailscale: [
+      { address: TAILSCALE_IPV4, family: "IPv4", internal: false },
+      { address: "fe80::1", family: "IPv6", internal: false },
+    ],
+  }),
+});
 
 describe("DesktopWslBackend", () => {
   it.effect("clears the stored preflight error when a registered WSL backend becomes ready", () => {
@@ -195,6 +208,7 @@ describe("DesktopWslBackend", () => {
           Layer.provideMerge(layerBackendConfiguration),
           Layer.provideMerge(layerServerExposure),
           Layer.provideMerge(layerNet),
+          Layer.provideMerge(layerNetworkInterfaces),
           Layer.provideMerge(
             DesktopAppSettings.layerTest({
               ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
@@ -209,6 +223,76 @@ describe("DesktopWslBackend", () => {
               isAvailable: false,
               recheckAvailability: () => wslInstalled,
             }),
+          ),
+        ),
+      ),
+    );
+  });
+
+  // Windows lets a wildcard or loopback bind succeed while Tailscale Serve holds the port on the
+  // Tailscale IP, but mirrored WSL then refuses it with EADDRINUSE.
+  it.effect("skips a port another process holds on one of the machine's addresses", () => {
+    const allocatedPorts: Array<number> = [];
+    const primary = makeStubInstance({
+      id: DesktopBackendPool.PRIMARY_INSTANCE_ID,
+      label: "Windows",
+      snapshot: primarySnapshot,
+    });
+    const layerPool = Layer.succeed(DesktopBackendPool.DesktopBackendPool, {
+      get: () => Effect.succeedSome(primary),
+      list: Effect.succeed([primary]),
+      primary: Effect.succeed(primary),
+      register: (spec) =>
+        Effect.succeed(makeStubInstance({ id: spec.id, label: "WSL", snapshot: idleSnapshot })),
+      unregister: () => Effect.void,
+    } satisfies DesktopBackendPool.DesktopBackendPool["Service"]);
+    const layerConfiguration = Layer.succeed(
+      DesktopBackendConfiguration.DesktopBackendConfiguration,
+      {
+        resolvePrimary: Effect.die("unexpected resolvePrimary"),
+        resolvePrimaryLabel: Effect.succeed("Windows"),
+        resolveWsl: ({ port }) => {
+          allocatedPorts.push(port);
+          return Effect.die("unexpected resolveWsl");
+        },
+        currentBootstrapToken: Effect.die("unexpected currentBootstrapToken"),
+      } satisfies DesktopBackendConfiguration.DesktopBackendConfiguration["Service"],
+    );
+    const layerTailscaleHoldsPort = Layer.succeed(NetService.NetService, {
+      canListenOnHost: () => Effect.succeed(true),
+      probeListenOnHost: (port, host) =>
+        host === "fe80::1"
+          ? Effect.fail(
+              new NetService.NetListenError({ host, port, code: "EINVAL", cause: undefined }),
+            )
+          : Effect.succeed(!(host === TAILSCALE_IPV4 && port === 3774)),
+      isPortAvailableOnLoopback: () => Effect.succeed(true),
+      hasListenerOnHost: () => Effect.succeed(false),
+      reserveLoopbackPort: () => Effect.succeed(41773),
+      findAvailablePort: (preferred) => Effect.succeed(preferred),
+    } satisfies NetService.NetService["Service"]);
+
+    return Effect.gen(function* () {
+      yield* (yield* DesktopWslBackend.DesktopWslBackend).reconcile;
+      assert.deepEqual(allocatedPorts, [3775]);
+    }).pipe(
+      Effect.provide(
+        DesktopWslBackend.layer.pipe(
+          Layer.provideMerge(layerPool),
+          Layer.provideMerge(layerConfiguration),
+          Layer.provideMerge(layerServerExposure),
+          Layer.provideMerge(layerTailscaleHoldsPort),
+          Layer.provideMerge(layerNetworkInterfaces),
+          Layer.provideMerge(
+            DesktopAppSettings.layerTest({
+              ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
+              wslBackendEnabled: true,
+              wslDistro: "Ubuntu",
+              wslOnly: false,
+            }),
+          ),
+          Layer.provideMerge(
+            DesktopWslEnvironment.layerTest({ isAvailable: true, recheckAvailability: () => true }),
           ),
         ),
       ),

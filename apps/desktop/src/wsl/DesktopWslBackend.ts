@@ -10,6 +10,7 @@ import * as NetService from "@t3tools/shared/Net";
 
 import * as DesktopObservability from "../app/DesktopObservability.ts";
 import * as DesktopBackendConfiguration from "../backend/DesktopBackendConfiguration.ts";
+import * as DesktopNetworkInterfaces from "../backend/DesktopNetworkInterfaces.ts";
 import * as DesktopBackendPool from "../backend/DesktopBackendPool.ts";
 import * as DesktopServerExposure from "../backend/DesktopServerExposure.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
@@ -41,16 +42,15 @@ const isWslInstanceId = (id: DesktopBackendPool.BackendInstanceId): boolean =>
 const buildLabel = (distro: string | null): string =>
   distro === null ? "WSL (default distro)" : `WSL (${distro})`;
 
-// WSL auto-forwards loopback ports, so only IPv4 loopback availability matters.
+// WSL auto-forwards loopback ports; mirrored WSL also refuses a port Windows holds on any address.
 const scanForWslPort = Effect.fn("desktop.wslBackend.scanForWslPort")(function* (
   startPort: number,
-): Effect.fn.Return<number, NetService.NetError, NetService.NetService> {
-  const net = yield* NetService.NetService;
-  for (let port = startPort; port <= MAX_TCP_PORT; port += 1) {
-    if (yield* net.canListenOnHost(port, "127.0.0.1")) {
-      return port;
-    }
-  }
+) {
+  const port = yield* DesktopNetworkInterfaces.findPortFreeOnEveryAddress({
+    startPort,
+    hosts: ["127.0.0.1"],
+  });
+  if (Option.isSome(port)) return port.value;
   return yield* new NetService.NetError({
     message: `No loopback port available for WSL backend between ${startPort} and ${MAX_TCP_PORT}.`,
   });
@@ -65,6 +65,7 @@ export const layer = Layer.effect(
     const wslEnvironment = yield* DesktopWslEnvironment.DesktopWslEnvironment;
     const appSettings = yield* DesktopAppSettings.DesktopAppSettings;
     const net = yield* NetService.NetService;
+    const networkInterfaces = yield* DesktopNetworkInterfaces.DesktopNetworkInterfaces;
     // Serialize bootstrap and IPC reconciles so concurrent reads cannot register competing WSL instances.
     const reconcileMutex = yield* Semaphore.make(1);
 
@@ -93,6 +94,7 @@ export const layer = Layer.effect(
       const primaryConfig = yield* serverExposure.backendConfig;
       const port = yield* scanForWslPort(primaryConfig.port + 1).pipe(
         Effect.provideService(NetService.NetService, net),
+        Effect.provideService(DesktopNetworkInterfaces.DesktopNetworkInterfaces, networkInterfaces),
         Effect.asSome,
         Effect.catch((error) =>
           logWslBackendWarning("could not allocate port for WSL backend", {
