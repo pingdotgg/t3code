@@ -474,14 +474,17 @@ export const make = Effect.gen(function* () {
         const warm = resumeCheck(route);
         if (warm) yield* warm;
         const routeCatalog = routeEntry(entry, route);
-        const open = Effect.fnUntraced(function* (prepared: PreparedConnection) {
+        const open = Effect.fnUntraced(function* (
+          prepared: PreparedConnection,
+          onOpen = options?.onSocketOpen,
+        ) {
           const directBearerToken =
             prepared.socketHeaders !== undefined && prepared.httpAuthorization?._tag === "Bearer"
               ? prepared.httpAuthorization.token
               : undefined;
           const session = yield* Effect.gen(function* () {
             yield* reportProgress({ stage: "opening", prepared });
-            const opened = yield* sessions.connect(prepared, options?.onSocketOpen);
+            const opened = yield* sessions.connect(prepared, onOpen);
             yield* reportProgress({ stage: "synchronizing", prepared, session: opened });
             yield* opened.ready;
             return opened;
@@ -505,12 +508,17 @@ export const make = Effect.gen(function* () {
           // Native sockets hide upgrade status codes. A fresh descriptor and
           // ticket recover both the route and the host's actual diagnosis.
           const scope = yield* Scope.fork(yield* Scope.Scope);
-          const result = yield* open(candidate).pipe(
+          let upgraded = false;
+          const onOpen = Effect.sync(() => {
+            upgraded = true;
+          }).pipe(Effect.andThen(options?.onSocketOpen ?? Effect.void));
+          const result = yield* open(candidate, onOpen).pipe(
             Scope.provide(scope),
             Effect.onError((cause) => Scope.close(scope, Exit.failCause(cause))),
             Effect.result,
           );
           if (result._tag === "Success") return result.success;
+          if (!upgraded) yield* remote.requireSocketTicket(candidate.httpBaseUrl);
           if (result.failure.reason === "timeout") return yield* result.failure;
           yield* reportProgress({ stage: "preparing" });
           return yield* open(yield* resolver.prepare(routeCatalog));

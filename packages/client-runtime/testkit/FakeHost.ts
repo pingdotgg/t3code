@@ -258,6 +258,8 @@ export interface HostEndpointBehavior {
   failSocketOpen: boolean;
   /** Hold WebSocket open silently (never fires `open`). */
   socketOpenSilent: boolean;
+  /** Proxy strips the upgrade credentials or drops the handshake entirely. */
+  dpopUpgradeFault?: "strip" | "silent";
   /** Delay before firing `open` on new sockets. */
   socketOpenDelay: Duration.Input | null;
   /** Half-open silent socket: accepts writes, sends no replies or pongs, does not close. */
@@ -991,10 +993,11 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
     sockets.push(socket);
     Queue.offerUnsafe(socketChanges, undefined);
 
-    if (behavior.socketOpenSilent) {
+    const upgradeFault = headers?.dpop ? behavior.dpopUpgradeFault : undefined;
+    if (behavior.socketOpenSilent || upgradeFault === "silent") {
       return socket;
     }
-    if (behavior.failSocketOpen) {
+    if (behavior.failSocketOpen || upgradeFault === "strip") {
       Effect.runForkWith(services)(
         Effect.yieldNow.pipe(
           Effect.andThen(Effect.sync(() => socket.failHandshake())),

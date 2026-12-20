@@ -92,6 +92,7 @@ export class RemoteEnvironmentAuthorization extends Context.Service<
   {
     /** Predicts whether to warm the HTTP pool. Authorization still checks the current credential. */
     readonly canResumeWithUpgrade: (previous: PreparedConnection) => Effect.Effect<boolean>;
+    readonly requireSocketTicket: (httpBaseUrl: string) => Effect.Effect<void>;
     readonly authorizeBearer: (input: {
       readonly expectedEnvironmentId: EnvironmentId;
       readonly httpBaseUrl: string;
@@ -216,6 +217,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
   const httpClient = yield* HttpClient.HttpClient;
   const cache = yield* Effect.serviceOption(EnvironmentCacheStore);
   const knownHosts = new Map<string, ExecutionEnvironmentDescriptor>();
+  const ticketOnlyHosts = new Set<string>();
   const tokenLock = yield* Semaphore.make(1);
   const directTokenLocks = yield* KeyedLock.make<string>();
   const tokenOwners = new Map<
@@ -704,6 +706,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
     issuedHere: boolean,
     fresh?: ExecutionEnvironmentDescriptor,
   ) {
+    if (ticketOnlyHosts.has(endpoint.httpBaseUrl)) return;
     const http = new URL(endpoint.httpBaseUrl);
     const ws = new URL(endpoint.wsBaseUrl);
     if (http.protocol !== "https:" || ws.protocol !== "wss:" || http.host !== ws.host) return;
@@ -979,9 +982,15 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
 
   return RemoteEnvironmentAuthorization.of({
     authorizeBearer,
+    requireSocketTicket: Effect.fn("environment.authorization.requireSocketTicket")((httpBaseUrl) =>
+      Effect.sync(() => {
+        ticketOnlyHosts.add(httpBaseUrl);
+      }),
+    ),
     canResumeWithUpgrade: Effect.fn("environment.authorization.canResumeWithUpgrade")((previous) =>
       Effect.succeed(
         previous.httpAuthorization?._tag === "Dpop" &&
+          !ticketOnlyHosts.has(previous.httpBaseUrl) &&
           knownHosts.get(previous.httpBaseUrl)?.environmentId === previous.environmentId,
       ),
     ),

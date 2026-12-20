@@ -5,6 +5,59 @@ import * as Story from "../testkit/story/Story.ts";
 const { Auth } = Story;
 
 describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
+  for (const fault of ["strip", "silent"] as const) {
+    it.effect(
+      `remembers a proxy that interferes with DPoP upgrades until restart (${fault})`,
+      () => {
+        const box = Story.Host.define("proxy", {
+          label: "Laptop",
+          httpBaseUrl: "https://proxy.example.test",
+          dpopEnabled: true,
+        });
+        return Story.make({
+          name: `upgrade-proxy-${fault}`,
+          hosts: [box],
+          connection: { dpopWebSocketHeaders: true },
+        })(
+          Story.Client.pair(box),
+          Story.Client.awaitConnected(box),
+          Story.Connection.seedServerConfigCache(box),
+          Story.Host.configure(box, "block authenticated upgrades", (host) => {
+            host.endpointBehavior().dpopUpgradeFault = fault;
+          }),
+          Auth.rememberCounts(box),
+          Story.Client.restart(),
+          Story.settle(),
+          ...(fault === "silent"
+            ? [
+                Story.advance("14 seconds"),
+                Story.Client.expectPhase(box, "connecting"),
+                Auth.expectCounts(box, { wsTicketFetchesDelta: 0 }),
+                Story.advance("3 seconds"),
+              ]
+            : []),
+          Story.Client.awaitConnected(box),
+          Auth.expectCounts(box, { descriptorFetchesDelta: 1, wsTicketFetchesDelta: 1 }),
+          Story.Client.reconnect(box),
+          Auth.expectCounts(box, { descriptorFetchesDelta: 2, wsTicketFetchesDelta: 2 }),
+          Story.Host.configure(box, "only the first connect pays for a failed dial", (host) => {
+            expect(host.sockets.slice(1).map((socket) => Boolean(socket.headers?.dpop))).toEqual([
+              true,
+              false,
+              false,
+            ]);
+            delete host.endpointBehavior().dpopUpgradeFault;
+          }),
+          Story.Client.restart(),
+          Story.Client.awaitConnected(box),
+          Story.Rpc.expectSocket(box, "tries the upgrade again", (socket) => {
+            expect(socket.headers?.dpop).toBeTruthy();
+          }),
+        );
+      },
+    );
+  }
+
   it.effect(
     "uses a bound token only at its paired HTTPS origin and diagnoses rejected upgrades",
     () => {
