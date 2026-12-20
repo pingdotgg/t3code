@@ -11372,6 +11372,7 @@
   "cca1b18e73991009": ["Subagent ", ["model"], ": ", ["status"]],
   "ae51240f58f43cb1": "Działa samodzielnie",
   "6e213186f9f6f071": "Otwórz element nadrzędny",
+  "67701090633d4483": "Dostawca wybrał ten model przy uruchomieniu subagenta i nie można go zmienić.",
   "660cc8dae49b790d": "Nie udało się wysłać wiadomości z kolejki",
   "c2d2854c41d42826": [
     [

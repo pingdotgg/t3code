@@ -3,6 +3,7 @@ import type { ComposerHandleRef } from "../../composerHandleContext";
 import type { BranchToolbarHandle } from "../BranchToolbar";
 import { closeOpenPopups } from "../ui/open-popups";
 import type { ChatComposerHandle } from "./ChatComposer";
+import type { SubagentModelControlsHandle } from "./SubagentModelControls";
 import type { ChatShortcutCommands, ChatShortcutHandler } from "./useChatShortcuts";
 
 const COMPOSER_SHORTCUT_KEYS = [
@@ -31,10 +32,15 @@ const openControl =
 export function composerShortcutCommands(
   composerRef: ComposerHandleRef,
   branchToolbarRef: { readonly current: BranchToolbarHandle | null },
+  subagentModelRef?: { readonly current: SubagentModelControlsHandle | null },
 ): ChatShortcutCommands {
   return {
     "modelPicker.toggle": ({ event }) => {
-      if (event.repeat || !composerRef.current) return;
+      if (event.repeat) return;
+      if (!composerRef.current) {
+        subagentModelRef?.current?.toggle();
+        return;
+      }
       if (!composerRef.current.isModelPickerOpen()) closeOpenPopups();
       composerRef.current.toggleModelPicker();
     },

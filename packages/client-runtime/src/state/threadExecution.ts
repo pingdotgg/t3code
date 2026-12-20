@@ -323,6 +323,20 @@ export function deriveProviderSubagentStatus(
   };
 }
 
+/** Whether a person can change a native subagent's model. Its own session must still be open. */
+export function subagentModelCanChange(
+  projection: Pick<ThreadStructure, "thread" | "providerThreads">,
+): boolean {
+  if (!isProviderNativeSubagentThread(projection.thread)) return false;
+  const providerThread = projection.providerThreads.find(
+    (candidate) => candidate.id === projection.thread.activeProviderThreadId,
+  );
+  return (
+    providerThread?.providerSessionId != null &&
+    providerThread.nativeMetadata?.subagentModelSwitch === true
+  );
+}
+
 export function deriveReportedModelSelection(projection: ThreadStructure): ModelSelection | null {
   const providerThread = projection.providerThreads.find(
     (candidate) =>

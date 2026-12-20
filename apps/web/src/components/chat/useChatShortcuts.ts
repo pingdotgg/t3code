@@ -28,6 +28,7 @@ import {
   threadFindTakesEscape,
   TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR,
 } from "./composerFocusRedirect";
+import type { SubagentModelControlsHandle } from "./SubagentModelControls";
 import { COMPOSER_SHORTCUT_COMMANDS, composerShortcutCommands } from "./composerShortcuts";
 
 /** Returning false lets the key through, except for cycling while a terminal owns focus. */
@@ -136,6 +137,8 @@ interface ChatShortcutsInput {
   readonly threadFindKey?: string | null;
   /** Takes type-to-focus keys and the composer and branch toolbar chords. */
   readonly composerRef: ComposerHandleRef;
+  /** The model picker a provider-run subagent shows in place of a composer. */
+  readonly subagentModelRef?: { readonly current: SubagentModelControlsHandle | null };
   readonly branchToolbarRef: { readonly current: BranchToolbarHandle | null };
   readonly closeThreadFind: () => void;
   readonly commands: ChatShortcutCommands;
@@ -274,7 +277,9 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     if (command === "thread.stop" && deferEscapeStop(event, doc)) return;
     const run =
       input.commands[command] ??
-      composerShortcutCommands(input.composerRef, input.branchToolbarRef)[command] ??
+      composerShortcutCommands(input.composerRef, input.branchToolbarRef, input.subagentModelRef)[
+        command
+      ] ??
       input.fallback(command);
     if (!run) return;
     if (!inSideChatPane) popupOwners.delete(doc);
@@ -332,7 +337,11 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       (isInsideComposerFloatingLayer(event.target) ||
         (event.target instanceof Node && composerElement?.contains(event.target)))
     ) {
-      run = composerShortcutCommands(input.composerRef, input.branchToolbarRef)[command];
+      run = composerShortcutCommands(
+        input.composerRef,
+        input.branchToolbarRef,
+        input.subagentModelRef,
+      )[command];
     }
     if (!run || run({ event, terminalFocusOwner: null }) === false) return;
     event.preventDefault();

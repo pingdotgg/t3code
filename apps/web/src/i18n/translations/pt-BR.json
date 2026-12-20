@@ -10401,6 +10401,7 @@
   "cca1b18e73991009": ["Subagente ", ["model"], ": ", ["status"]],
   "ae51240f58f43cb1": "Roda por conta própria",
   "6e213186f9f6f071": "Abrir thread pai",
+  "67701090633d4483": "O provedor escolheu este modelo quando o subagente foi iniciado, e ele não pode ser alterado.",
   "660cc8dae49b790d": "Não foi possível enviar a mensagem na fila",
   "c2d2854c41d42826": [
     [

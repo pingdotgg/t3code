@@ -10203,6 +10203,7 @@
   "cca1b18e73991009": [["model"], " subagent: ", ["status"]],
   "ae51240f58f43cb1": "Runs on its own",
   "6e213186f9f6f071": "Open parent",
+  "67701090633d4483": "The provider chose this model when the subagent started, and it cannot change.",
   "660cc8dae49b790d": "Could not send queued message",
   "c2d2854c41d42826": [
     [

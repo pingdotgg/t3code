@@ -10,6 +10,7 @@ import type { ReactNode } from "react";
 import { tickTextContent } from "~/lib/tickTextContent";
 import type { ProviderInstanceEntry } from "../../providerInstances";
 import { Button } from "../ui/button";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import {
   ReadOnlyComposerBar,
@@ -24,6 +25,8 @@ export function ProviderSubagentBar(props: {
   readonly effortLabel: string | null;
   readonly status: ProviderSubagentStatus | null;
   readonly onOpenParent: (() => void) | null;
+  /** Set when the provider lets a person change this subagent's model; it replaces the label. */
+  readonly modelControls?: ReactNode;
   readonly actions?: ReactNode;
 }) {
   const { status } = props;
@@ -61,22 +64,41 @@ export function ProviderSubagentBar(props: {
       }
     >
       <ReadOnlyComposerLead>
-        {props.provider ? (
-          <ProviderInstanceIcon
-            driverKind={props.provider.driverKind}
-            displayName={props.provider.displayName}
-            accentColor={props.provider.accentColor}
-            acpRegistryAgentId={props.provider.acpRegistryAgentId}
-            acpRegistryIconUrl={props.provider.acpRegistryIconUrl}
-            showBadge={props.showInstanceBadge}
-            className="h-4 shrink-0"
-            size="compact"
-            iconClassName="size-4"
-          />
-        ) : null}
-        <span className="min-w-0 truncate font-medium text-foreground">{props.modelLabel}</span>
-        {props.effortLabel === null ? null : (
-          <span className="shrink-0 text-muted-foreground">{props.effortLabel}</span>
+        {props.modelControls ? (
+          <div className="-ms-2 flex min-w-0 items-center gap-1">{props.modelControls}</div>
+        ) : (
+          <>
+            {props.provider ? (
+              <ProviderInstanceIcon
+                driverKind={props.provider.driverKind}
+                displayName={props.provider.displayName}
+                accentColor={props.provider.accentColor}
+                acpRegistryAgentId={props.provider.acpRegistryAgentId}
+                acpRegistryIconUrl={props.provider.acpRegistryIconUrl}
+                showBadge={props.showInstanceBadge}
+                className="h-4 shrink-0"
+                size="compact"
+                iconClassName="size-4"
+              />
+            ) : null}
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <span className="min-w-0 truncate font-medium text-foreground">
+                    {props.modelLabel}
+                  </span>
+                }
+              />
+              <TooltipPopup>
+                <T>
+                  The provider chose this model when the subagent started, and it cannot change.
+                </T>
+              </TooltipPopup>
+            </Tooltip>
+            {props.effortLabel === null ? null : (
+              <span className="shrink-0 text-muted-foreground">{props.effortLabel}</span>
+            )}
+          </>
         )}
       </ReadOnlyComposerLead>
       <ReadOnlyComposerStatus

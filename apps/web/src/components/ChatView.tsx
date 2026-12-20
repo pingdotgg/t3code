@@ -124,6 +124,7 @@ import {
   deriveProviderSubagentStatus,
   deriveProviderExtensionStatuses,
   deriveReportedModelSelection,
+  subagentModelCanChange,
   deriveResumableRunId,
   formatModelSelectionEffort,
   deriveRunlessWorkStartedAt,
@@ -381,6 +382,10 @@ import type {
 import { ThreadTimeline } from "./chat/ThreadTimeline";
 import { NativeChildWorkDialog } from "./chat/NativeChildWorkDialog";
 import { ProviderSubagentBar } from "./chat/ProviderSubagentBar";
+import {
+  SubagentModelControls,
+  type SubagentModelControlsHandle,
+} from "./chat/SubagentModelControls";
 import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
 import { resolveScrollToEndClearance } from "./composerFooterLayout";
 import { ChatHeader } from "./chat/ChatHeader";
@@ -855,6 +860,7 @@ export default function ChatView(props: ChatViewProps) {
   const composerFilesRef = useRef<ComposerFileAttachment[]>([]);
   const composerTerminalContextsRef = useRef<TerminalContextDraft[]>([]);
   const branchToolbarRef = useRef<BranchToolbarHandle>(null);
+  const subagentModelRef = useRef<SubagentModelControlsHandle>(null);
   const citeAssistantText = (
     citation: AssistantCitation,
     sourceAnchor: AssistantCitationSourceAnchor,
@@ -3378,6 +3384,7 @@ export default function ChatView(props: ChatViewProps) {
     threadFindActive: isThreadFindActive,
     threadFindKey: threadFindEnabled ? activeThreadKey : null,
     composerRef,
+    subagentModelRef,
     branchToolbarRef,
     closeThreadFind: () => {
       if (activeThreadKey !== null) closeThreadFindIn(activeThreadKey);
@@ -4478,6 +4485,24 @@ export default function ChatView(props: ChatViewProps) {
                                 effortLabel={providerSubagentEffortLabel}
                                 status={providerSubagentStatus}
                                 onOpenParent={parentThreadLink?.open ?? null}
+                                modelControls={
+                                  canOperateThread &&
+                                  activeThread !== undefined &&
+                                  selectedProviderEntry !== undefined &&
+                                  serverProjection !== null &&
+                                  subagentModelCanChange(serverProjection) ? (
+                                    <SubagentModelControls
+                                      ref={subagentModelRef}
+                                      threadRef={scopeThreadRef(environmentId, activeThread.id)}
+                                      provider={selectedProviderEntry}
+                                      modelSelection={activeThread.modelSelection}
+                                      model={
+                                        providerSubagentModelSlug ??
+                                        activeThread.modelSelection.model
+                                      }
+                                    />
+                                  ) : undefined
+                                }
                                 actions={
                                   selectedProviderEntry?.driverKind === "antigravity" ? (
                                     <NativeChildWorkDialog
