@@ -1693,10 +1693,11 @@ function xml(
         DRAWINGML_NAMESPACES.has(namespaceOf(tag.name, [...stack, node]) ?? "")
       ) {
         const value = node.children.join("");
+        const number = value.trim();
         // Preserve the printed digits without guessing whether this is a power or a note.
         // A formatting change can split a shifted sign into its own run, as in Fe³⁺.
-        if (/^(?:[+−-]?\d+[+−-]?|[+−-])$/u.test(value))
-          node.children = [scriptNumber(value, parent.pptxScript)];
+        if (/^(?:[+−-]?\d+[+−-]?|[+−-])$/u.test(number))
+          node.children = [value.replace(number, scriptNumber(number, parent.pptxScript))];
       }
     }
     if (extension === ".pptx" && node.name === "cNvPr") {
@@ -2356,12 +2357,20 @@ function normalizeNumberFormatId(value: string | undefined): string | undefined 
 
 function* xstringText(node: XmlNode): Generator<string, void> {
   if (HIDDEN.has(node.name)) return;
-  const script = node.name === "r" && childNamed(childNamed(node, "rPr"), "vertAlign")?.attrs.val;
-  if (script === "superscript" || script === "subscript") {
+  const properties = node.name === "r" ? childNamed(node, "rPr") : undefined;
+  const script = childNamed(properties, "vertAlign")?.attrs.val;
+  const symbol = childNamed(properties, "rFont")?.attrs.val?.trim().toLowerCase() === "symbol";
+  const shifted = script === "superscript" || script === "subscript";
+  if (symbol || shifted) {
+    let value = [...children(node)].flatMap((child) => [...xstringText(child)]).join("");
+    if (symbol)
+      value = value.replace(
+        /[\uf020-\uf0ff]/gu,
+        (char) => wordSymbolText("Symbol", char.charCodeAt(0).toString(16)) ?? char,
+      );
     // Like Word runs, a raised or lowered run keeps its position only when it is a number.
-    const value = [...children(node)].flatMap((child) => [...xstringText(child)]).join("");
     const number = value.trim();
-    yield /^(?:[+−-]?\d+[+−-]?|[+−-])$/u.test(number)
+    yield shifted && /^(?:[+−-]?\d+[+−-]?|[+−-])$/u.test(number)
       ? value.replace(number, scriptNumber(number, script))
       : value;
     return;
@@ -2998,7 +3007,8 @@ function* notebook(source: string): Generator<TextPart, void> {
           "text/plain" in output.data ? output.data["text/plain"] : undefined,
         );
         let text = plain;
-        const markdownPlaceholder = plain === "<IPython.core.display.Markdown object>";
+        const trimmedPlain = plain.trim();
+        const markdownPlaceholder = trimmedPlain === "<IPython.core.display.Markdown object>";
         if (
           "text/markdown" in output.data &&
           (markdownPlaceholder || !NOTEBOOK_OUTPUT_TEXT.test(plain))
@@ -3009,8 +3019,8 @@ function* notebook(source: string): Generator<TextPart, void> {
         if (
           "text/latex" in output.data &&
           (!NOTEBOOK_OUTPUT_TEXT.test(text) ||
-            plain === "<IPython.core.display.Math object>" ||
-            plain === "<IPython.core.display.Latex object>")
+            trimmedPlain === "<IPython.core.display.Math object>" ||
+            trimmedPlain === "<IPython.core.display.Latex object>")
         ) {
           const latex = outputText(output.data["text/latex"]);
           if (NOTEBOOK_OUTPUT_TEXT.test(latex)) text = latex;
