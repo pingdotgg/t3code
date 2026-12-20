@@ -1,5 +1,4 @@
 import { CommandId, MessageId, type OrchestrationV2Command } from "@t3tools/contracts";
-import { USAGE_LIMIT_CONTINUATION_PROMPT } from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 import type * as ProjectionStore from "./ProjectionStore.ts";
 
@@ -68,7 +67,7 @@ export function limitRecoveryCommand(
     ...(recovery.requestId === undefined
       ? {}
       : { usageLimitRecoveryRequestId: recovery.requestId }),
-    text: USAGE_LIMIT_CONTINUATION_PROMPT,
+    text: "Continue where you left off.",
     attachments: [],
     dispatchMode: { type: "start_immediately" },
     createdBy: "agent",

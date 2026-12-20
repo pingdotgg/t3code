@@ -7040,14 +7040,30 @@ describe("CodexAdapter native goals", () => {
                 "refused" in row &&
                 row.refused === "before start returns"
               ) {
+                // Only the notification carries the 429; the completion's status is null.
                 const turn = { threadId: p.threadId!, turnId: "fake-codex-turn-2" };
-                const error = { message: "Limit reached.", codexErrorInfo: "rateLimitExceeded" };
-                return ctrl
-                  .emitTurnStarted(turn)
-                  .pipe(
-                    Effect.andThen(ctrl.completeTurn({ ...turn, status: "failed", error })),
-                    Effect.andThen(fallback()),
-                  );
+                const message = "Provider stopped.";
+                return ctrl.emitTurnStarted(turn).pipe(
+                  Effect.andThen(
+                    ctrl.emitError({
+                      ...turn,
+                      message,
+                      willRetry: false,
+                      codexErrorInfo: { responseTooManyFailedAttempts: { httpStatusCode: 429 } },
+                    }),
+                  ),
+                  Effect.andThen(
+                    ctrl.completeTurn({
+                      ...turn,
+                      status: "failed",
+                      error: {
+                        message,
+                        codexErrorInfo: { responseTooManyFailedAttempts: { httpStatusCode: null } },
+                      },
+                    }),
+                  ),
+                  Effect.andThen(fallback()),
+                );
               }
               return fallback();
             },

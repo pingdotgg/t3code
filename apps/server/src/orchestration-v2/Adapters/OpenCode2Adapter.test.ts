@@ -464,7 +464,6 @@ type ResumedOpts = ReplayOpts & {
   readonly pendingBackgroundTasks?: OrchestrationV2ProviderThread["pendingBackgroundTasks"];
   readonly goal?: OrchestrationV2ProviderThread["goal"];
   readonly supervised?: boolean;
-  readonly loadedGoal?: ReturnType<typeof nativeGoal>;
 };
 
 const openHarness = Effect.fn("openHarness")(function* (
@@ -490,7 +489,7 @@ const openResumed = Effect.fn("openResumed")(function* (
       ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
       ...openRequests(),
       ...(opts?.version === "2.2.5" || opts?.version === "2.2.6"
-        ? req("rpc.call", "<any>", { output: opts.loadedGoal ?? null })
+        ? req("rpc.call", "<any>", { output: null })
         : []),
       ...(opts?.shellRecovery ??
         (opts?.version === undefined
@@ -4068,41 +4067,6 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       assert.isNull(
         harness.eventsOf("provider_thread.updated").at(-1)?.providerThread.goal ?? null,
       );
-    }),
-  );
-
-  it.effect.each([
-    { name: "failure", reason: "The session failed: Rate limit.", added: "", resumes: true },
-    { name: "user pause", reason: "Paused by the user", added: "", resumes: false },
-    {
-      name: "failure, with output instructions to deliver",
-      reason: "The session failed: Rate limit.",
-      added: "\n\nReturn the result as data.",
-      resumes: false,
-    },
-  ])("auto-resume after a usage limit with a paused goal ($name)", ({ reason, added, resumes }) =>
-    Effect.gen(function* () {
-      const { thread } = yield* openResumed(
-        [
-          ...(resumes
-            ? [
-                ...commandSeq("goal", "resume"),
-                ...activeSeq({ [SESSION]: { type: "running" } }),
-                goalEv(nativeGoal("active")),
-                goalEv(nativeGoal("complete")),
-              ]
-            : promptSeq(`Continue where you left off.${added}`)),
-          execOk(),
-        ],
-        {
-          version: "2.2.5",
-          loadedGoal: { ...nativeGoal("paused"), reason },
-        },
-      );
-      const { terminal } = yield* thread.turn(`Continue where you left off.${added}`, {
-        usageLimitContinuationOfRunId: RunId.make("run-limited-goal"),
-      });
-      assert.equal(terminal.status, "completed");
     }),
   );
 

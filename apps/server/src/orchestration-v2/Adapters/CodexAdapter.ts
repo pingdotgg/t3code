@@ -1572,6 +1572,58 @@ interface ActiveCodexProviderRetry {
   readonly id: TurnItemId | undefined;
 }
 
+interface CodexRootFailureInput {
+  readonly context: ActiveCodexTurnContext;
+  readonly failureMessage?: string;
+  readonly failureErrorInfo?: CodexErrorInfo;
+  readonly providerRetry?: ActiveCodexProviderRetry;
+}
+
+/** Classifies a failed root turn from its completion and the error notification before it. */
+function codexRootFailure(input: CodexRootFailureInput) {
+  const previousFailure = input.context.latestProviderFailure ?? input.providerRetry;
+  const failureCode =
+    input.failureErrorInfo === undefined ? undefined : codexErrorInfoCode(input.failureErrorInfo);
+  const failureClass = codexTerminalFailureClass(input.failureErrorInfo, failureCode ?? null);
+  // Retry exhaustion without a status cannot replace the notification's evidence.
+  const completionHasClass =
+    failureCode != null && !codexTerminalErrorNeedsEvidence(input.failureErrorInfo, failureCode);
+  let failure =
+    previousFailure !== undefined &&
+    (input.failureMessage === undefined ||
+      input.failureMessage === previousFailure.nativeMessage) &&
+    (failureCode === undefined || failureCode === previousFailure.nativeCode) &&
+    (!completionHasClass || previousFailure.failure.class === failureClass)
+      ? previousFailure.failure
+      : withCodexManagedFailure(
+          makeProviderFailure({
+            message: input.failureMessage,
+            code: failureCode,
+            class: failureClass,
+          }),
+          input.failureMessage,
+        );
+  const retry = input.providerRetry;
+  const notification = input.context.latestProviderFailure;
+  // Codex 0.164 reports an exhausted stream error as `other` with the same details.
+  if (
+    codexTerminalErrorNeedsEvidence(input.failureErrorInfo, failure.code) &&
+    failure.class === "provider_error" &&
+    (notification === undefined ||
+      notification.failure.class === "transport_error" ||
+      codexTerminalErrorNeedsEvidence(notification.errorInfo, notification.nativeCode)) &&
+    ((retry !== undefined &&
+      input.failureMessage !== undefined &&
+      input.failureMessage === retry.nativeDetails &&
+      codexTerminalFailureClass(retry.errorInfo, retry.nativeCode) === "transport_error") ||
+      (notification?.failure.class === "transport_error" &&
+        input.failureMessage === notification.nativeMessage))
+  ) {
+    failure = { ...failure, class: "transport_error" };
+  }
+  return { failure, previousFailure, completionHasClass };
+}
+
 function retryRemainingMs(state: ActiveCodexProviderRetry, now: DateTime.Utc) {
   return Math.max(
     0,
@@ -7664,56 +7716,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           }): Effect.fn.Return<CodexRootTerminalEvent> {
             const terminalStatus = providerTurnStatusToTerminal(input.status);
             if (terminalStatus === "failed") {
-              const previousFailure = input.context.latestProviderFailure ?? input.providerRetry;
-              const failureCode =
-                input.failureErrorInfo === undefined
-                  ? undefined
-                  : codexErrorInfoCode(input.failureErrorInfo);
-              const failureClass = codexTerminalFailureClass(
-                input.failureErrorInfo,
-                failureCode ?? null,
-              );
-              // Retry exhaustion without a status cannot replace the notification's evidence.
-              const completionHasClass =
-                failureCode != null &&
-                !codexTerminalErrorNeedsEvidence(input.failureErrorInfo, failureCode);
-              let failure =
-                previousFailure !== undefined &&
-                (input.failureMessage === undefined ||
-                  input.failureMessage === previousFailure.nativeMessage) &&
-                (failureCode === undefined || failureCode === previousFailure.nativeCode) &&
-                (!completionHasClass || previousFailure.failure.class === failureClass)
-                  ? previousFailure.failure
-                  : withCodexManagedFailure(
-                      makeProviderFailure({
-                        message: input.failureMessage,
-                        code: failureCode,
-                        class: failureClass,
-                      }),
-                      input.failureMessage,
-                    );
-              const retry = input.providerRetry;
-              const notification = input.context.latestProviderFailure;
-              // Codex 0.164 reports an exhausted stream error as `other` with the same details.
-              if (
-                codexTerminalErrorNeedsEvidence(input.failureErrorInfo, failure.code) &&
-                failure.class === "provider_error" &&
-                (notification === undefined ||
-                  notification.failure.class === "transport_error" ||
-                  codexTerminalErrorNeedsEvidence(
-                    notification.errorInfo,
-                    notification.nativeCode,
-                  )) &&
-                ((retry !== undefined &&
-                  input.failureMessage !== undefined &&
-                  input.failureMessage === retry.nativeDetails &&
-                  codexTerminalFailureClass(retry.errorInfo, retry.nativeCode) ===
-                    "transport_error") ||
-                  (notification?.failure.class === "transport_error" &&
-                    input.failureMessage === notification.nativeMessage))
-              ) {
-                failure = { ...failure, class: "transport_error" };
-              }
+              const { failure, previousFailure, completionHasClass } = codexRootFailure(input);
               const failureItemId = codexFailureItemId(input.context);
               const matchesNotification =
                 previousFailure &&
@@ -8733,14 +8736,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
 
         yield* client.handleServerNotification("turn/completed", (payload) =>
           Effect.gen(function* () {
-            const activation = goalActivations.get(payload.threadId);
-            const errorInfo = payload.turn.error?.codexErrorInfo;
-            if (
-              activation !== undefined &&
-              codexUsageLimitError(typeof errorInfo === "string" ? errorInfo : null, errorInfo)
-            ) {
-              activation.limited = true;
-            }
             const compacted = yield* Ref.modify(threadsAwaitingContextRestore, (current) => {
               if (!current.has(payload.threadId)) return [false, current] as const;
               const next = new Set(current);
@@ -8787,6 +8782,15 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                       : { failureErrorInfo: payload.turn.error.codexErrorInfo }),
                   }),
             };
+            const activation = goalActivations.get(payload.threadId);
+            // The terminal waits for activation, so activation reads the same classification now.
+            if (
+              activation !== undefined &&
+              status === "failed" &&
+              codexRootFailure(terminal).failure.class === "usage_limit"
+            ) {
+              activation.limited = true;
+            }
             if (!(yield* retryTerminalFailure(terminal))) yield* finalizeCodexTurn(terminal);
           }).pipe(
             // The retry watchdog can register an orphan while completion waits for the permit.
