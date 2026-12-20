@@ -46,7 +46,7 @@ import { toastManager } from "~/components/ui/toast";
 import { isHostedStaticApp } from "~/hostedPairing";
 import { environmentCatalog } from "~/connection/catalog";
 import { primaryServerSettingsAtom, serverEnvironment } from "~/state/server";
-import { useEnvironments, usePrimaryEnvironment } from "~/state/environments";
+import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useTheme } from "./useTheme";
 import { type M, useMessages, msg } from "gt-react";
@@ -333,7 +333,57 @@ export function mergeEnvironmentSettings(
   };
 }
 
-const selectLegacyModelPreferences = (settings: ClientSettings) => ({
+const mergedSettingsCache = new WeakMap<ServerSettings, WeakMap<ClientSettings, UnifiedSettings>>();
+
+function cachedMergeEnvironmentSettings(
+  serverSettings: ServerSettings,
+  clientSettings: ClientSettings,
+): UnifiedSettings {
+  let byClient = mergedSettingsCache.get(serverSettings);
+  if (!byClient) {
+    byClient = new WeakMap();
+    mergedSettingsCache.set(serverSettings, byClient);
+  }
+  let merged = byClient.get(clientSettings);
+  if (!merged) {
+    merged = mergeEnvironmentSettings(serverSettings, clientSettings);
+    byClient.set(clientSettings, merged);
+  }
+  return merged;
+}
+
+const selectWholeUnifiedSettings = (settings: UnifiedSettings) => settings;
+const getDefaultUnifiedSettings = () =>
+  cachedMergeEnvironmentSettings(DEFAULT_SERVER_SETTINGS, DEFAULT_CLIENT_SETTINGS);
+
+function useSelectedMergedSettingsAtom<T = UnifiedSettings>(
+  serverSettingsAtom: Atom.Atom<ServerSettings | null>,
+  selector?: (settings: UnifiedSettings) => T,
+): T {
+  const registry = use(RegistryContext);
+  const subscribe = (listener: () => void) => {
+    const unsubscribeServer = registry.subscribe(serverSettingsAtom, () => listener());
+    const unsubscribeClient = subscribeClientSettings(listener);
+    return () => {
+      unsubscribeServer();
+      unsubscribeClient();
+    };
+  };
+  const getSnapshot = () =>
+    cachedMergeEnvironmentSettings(
+      registry.get(serverSettingsAtom) ?? DEFAULT_SERVER_SETTINGS,
+      getClientSettingsSnapshot(),
+    );
+  return useSyncExternalStoreWithSelector(
+    subscribe,
+    getSnapshot,
+    getDefaultUnifiedSettings,
+    selector ?? (selectWholeUnifiedSettings as (settings: UnifiedSettings) => T),
+    Equal.equals,
+  );
+}
+
+const selectModelPreferences = (settings: UnifiedSettings) => ({
   favorites: settings.favorites,
   providerModelPreferences: settings.providerModelPreferences,
 });
@@ -393,7 +443,7 @@ export function useMergedSettings<T = UnifiedSettings>(
   selector?: (settings: UnifiedSettings) => T,
 ): T {
   return useClientSettings((clientSettings) => {
-    const merged = mergeEnvironmentSettings(serverSettings, clientSettings);
+    const merged = cachedMergeEnvironmentSettings(serverSettings, clientSettings);
     return selector ? selector(merged) : (merged as T);
   });
 }
@@ -442,12 +492,12 @@ export async function prepareModelPreferencesPatch(
 
 export function useUpdateEnvironmentModelPreferences(environmentId: EnvironmentId | null) {
   const m = useMessages();
-  const settings = useAtomValue(
-    environmentId ? serverEnvironment.settingsValueAtom(environmentId) : noEnvironmentSettingsAtom,
-  );
+  const registry = use(RegistryContext);
   const save = useAtomCommand(serverEnvironment.updateSettings, "model preferences update");
   return async (patch: ServerSettingsPatch) => {
-    if (!environmentId || !settings) return;
+    if (!environmentId) return;
+    const settings = registry.get(serverEnvironment.settingsValueAtom(environmentId));
+    if (!settings) return;
     let prepared: ServerSettingsPatch;
     try {
       prepared = await prepareModelPreferencesPatch(settings, patch);
@@ -530,11 +580,10 @@ export function useToggleEnvironmentModelFavorite(environmentId: EnvironmentId |
 const noEnvironmentSettingsAtom = Atom.make<ServerSettings | null>(null);
 
 export function useEnvironmentModelPreferences(environmentId: EnvironmentId | null) {
-  const settings = useAtomValue(
+  return useSelectedMergedSettingsAtom(
     environmentId ? serverEnvironment.settingsValueAtom(environmentId) : noEnvironmentSettingsAtom,
+    selectModelPreferences,
   );
-  const legacy = useClientSettings(selectLegacyModelPreferences);
-  return resolveModelPreferences(settings ?? DEFAULT_SERVER_SETTINGS, legacy);
 }
 
 export function readEnvironmentSettings(environmentId: EnvironmentId): UnifiedSettings {
@@ -548,8 +597,10 @@ export function useEnvironmentSettings<T = UnifiedSettings>(
   environmentId: EnvironmentId,
   selector?: (settings: UnifiedSettings) => T,
 ): T {
-  const serverSettings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
-  return useMergedSettings(serverSettings ?? DEFAULT_SERVER_SETTINGS, selector);
+  return useSelectedMergedSettingsAtom(
+    serverEnvironment.settingsValueAtom(environmentId),
+    selector,
+  );
 }
 
 export function usePersistEnvironmentProviderInstanceMutation(environmentId: EnvironmentId) {
@@ -566,8 +617,7 @@ export function usePersistEnvironmentProviderInstanceMutation(environmentId: Env
 export function usePrimarySettings<T = UnifiedSettings>(
   selector?: (settings: UnifiedSettings) => T,
 ): T {
-  const settings = useAtomValue(primaryServerSettingsAtom);
-  return useMergedSettings(settings, selector);
+  return useSelectedMergedSettingsAtom(primaryServerSettingsAtom, selector);
 }
 
 export const PRIMARY_SETTINGS_UNAVAILABLE_MESSAGE = msg(
@@ -576,8 +626,8 @@ export const PRIMARY_SETTINGS_UNAVAILABLE_MESSAGE = msg(
 
 /** Hosted clients have no primary: usePrimarySettings reads defaults and cannot write. */
 export function usePrimarySettingsAvailable(): boolean {
-  const primaryEnvironment = usePrimaryEnvironment();
-  return primaryEnvironment !== null || !isHostedStaticApp();
+  const primaryEnvironmentId = useAtomValue(primaryEnvironmentIdAtom);
+  return primaryEnvironmentId !== null || !isHostedStaticApp();
 }
 
 function deniedSettingsDescription(environmentLabel: string | null | undefined, m: M): string {
@@ -590,12 +640,14 @@ function deniedSettingsDescription(environmentLabel: string | null | undefined, 
 
 function useUpdateSettingsTarget(environmentId: EnvironmentId | null) {
   const m = useMessages();
+  const registry = use(RegistryContext);
   useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const persist = useAtomCommand(serverEnvironment.updateSettings, {
     label: "server settings update",
     reportFailure: false,
   });
-  const { environments } = useEnvironments();
+  const readEnvironmentLabel = (id: EnvironmentId) =>
+    registry.get(environmentCatalog.catalogValueAtom).entries.get(id)?.target.label;
   const persistServerSettings = async (
     request: Parameters<typeof persist>[0],
     onFailed?: () => void,
@@ -603,9 +655,7 @@ function useUpdateSettingsTarget(environmentId: EnvironmentId | null) {
     const result = await persist(request);
     if (result._tag === "Failure") onFailed?.();
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-      const label =
-        environments.find((environment) => environment.environmentId === request.environmentId)
-          ?.label ?? request.environmentId;
+      const label = readEnvironmentLabel(request.environmentId) ?? request.environmentId;
       const error = squashAtomCommandFailure(result);
       toastManager.add({
         type: "error",
@@ -638,7 +688,7 @@ function useUpdateSettingsTarget(environmentId: EnvironmentId | null) {
         type: "warning",
         title: m(msg("Setting not saved")),
         description: deniedSettingsDescription(
-          environments.find((target) => target.environmentId === environmentId)?.label,
+          environmentId ? readEnvironmentLabel(environmentId) : null,
           m,
         ),
       });
@@ -674,7 +724,7 @@ export function useUpdateEnvironmentSettings(environmentId: EnvironmentId | null
 }
 
 export function useUpdatePrimarySettings() {
-  return useUpdateSettingsTarget(usePrimaryEnvironment()?.environmentId ?? null);
+  return useUpdateSettingsTarget(useAtomValue(primaryEnvironmentIdAtom));
 }
 
 export function updateClientSettings(patch: ClientSettingsPatch): Promise<void> {
