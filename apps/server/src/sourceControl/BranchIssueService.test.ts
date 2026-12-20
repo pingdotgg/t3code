@@ -412,15 +412,26 @@ describe("branch issue associations", () => {
 
   it.effect("skips ls-remote on unpublished branches with standard wildcard fetch refspecs", () =>
     Effect.gen(function* () {
-      for (const fetchRefspecs of [
-        "+refs/heads/*:refs/remotes/origin/*\n",
-        "  refs/heads/*:refs/remotes/origin/*  \n",
+      for (const scenario of [
+        { fetchRefspecs: "+refs/heads/*:refs/remotes/origin/*\n" },
+        { fetchRefspecs: "  refs/heads/*:refs/remotes/origin/*  \n" },
+        {
+          fetchRefspecs: "+refs/heads/*:refs/remotes/origin/*\n",
+          branchRemote: "origin",
+          branchMerge: "refs/heads/main",
+        },
       ]) {
         const fixture = setup({
           published: false,
           remotePublished: true,
-          fetchRefspecs,
+          fetchRefspecs: scenario.fetchRefspecs,
         });
+        if (scenario.branchRemote) {
+          fixture.config.set(`branch.${target.branch}.remote`, scenario.branchRemote);
+        }
+        if (scenario.branchMerge) {
+          fixture.config.set(`branch.${target.branch}.merge`, scenario.branchMerge);
+        }
         const result = yield* Effect.gen(function* () {
           const service = yield* Service.BranchIssueService;
           return yield* service.list(target);
@@ -439,6 +450,11 @@ describe("branch issue associations", () => {
           { fetchRefspecs: "+refs/heads/*:refs/remotes/origin/*\n^refs/heads/feature/*\n" },
           { fetchRefspecs: "+refs/heads/main:refs/remotes/origin/main\n" },
           { fetchRefspecs: "+refs/heads/*:refs/remotes/origin/*\n", branchRemote: "origin" },
+          {
+            fetchRefspecs: "+refs/heads/*:refs/remotes/origin/*\n",
+            branchRemote: "origin",
+            branchMerge: `refs/heads/${target.branch}`,
+          },
         ]) {
           const fixture = setup({
             published: false,
@@ -447,6 +463,9 @@ describe("branch issue associations", () => {
           });
           if (scenario.branchRemote) {
             fixture.config.set(`branch.${target.branch}.remote`, scenario.branchRemote);
+          }
+          if (scenario.branchMerge) {
+            fixture.config.set(`branch.${target.branch}.merge`, scenario.branchMerge);
           }
           const result = yield* Effect.gen(function* () {
             const service = yield* Service.BranchIssueService;

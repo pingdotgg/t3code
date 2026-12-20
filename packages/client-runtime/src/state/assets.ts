@@ -336,7 +336,7 @@ export function createAssetEnvironmentAtoms<R, E>(
     flushed: boolean;
     fiber: Fiber.Fiber<void> | undefined;
   }
-  const batchUnsupportedSessions = new WeakSet<RpcSession.RpcSession>();
+  const batchSupport = new WeakMap<RpcSession.RpcSession, boolean>();
   const pendingBatches = new WeakMap<RpcSession.RpcSession, Map<boolean, AssetMintBatch>>();
   const isBatchUnsupportedCause = (cause: Cause.Cause<unknown>) =>
     cause.reasons.some(
@@ -373,9 +373,20 @@ export function createAssetEnvironmentAtoms<R, E>(
             ),
       { concurrency: "unbounded", discard: true },
     );
-    if (active.length === 1 || batchUnsupportedSessions.has(session)) {
+    if (active.length === 1 || batchSupport.get(session) === false) {
       yield* replayIndividually;
       return;
+    }
+    if (batchSupport.get(session) === undefined) {
+      const advertised = yield* session.initialConfig.pipe(
+        Effect.map((config) => config.environment.capabilities.assetsBatchCreateUrls === true),
+        Effect.orElseSucceed(() => false),
+      );
+      batchSupport.set(session, advertised);
+      if (!advertised) {
+        yield* replayIndividually;
+        return;
+      }
     }
     const exit = yield* requestInSession(session, WS_METHODS.assetsCreateUrls, {
       resources: active.map((item) => item.resource),
@@ -383,7 +394,7 @@ export function createAssetEnvironmentAtoms<R, E>(
     if (Exit.isFailure(exit)) {
       if (Cause.hasInterruptsOnly(exit.cause)) return;
       if (isBatchUnsupportedCause(exit.cause)) {
-        batchUnsupportedSessions.add(session);
+        batchSupport.set(session, false);
         yield* replayIndividually;
         return;
       }
@@ -396,7 +407,7 @@ export function createAssetEnvironmentAtoms<R, E>(
     }
     const results = exit.value.results;
     if (results.length !== active.length) {
-      batchUnsupportedSessions.add(session);
+      batchSupport.set(session, false);
       yield* replayIndividually;
       return;
     }
@@ -425,7 +436,7 @@ export function createAssetEnvironmentAtoms<R, E>(
     const session = sessionOption.value;
     if (
       !sessionHasRpcMethod(session, WS_METHODS.assetsCreateUrls) ||
-      batchUnsupportedSessions.has(session)
+      batchSupport.get(session) === false
     ) {
       return yield* mintSingle(environmentId, input);
     }

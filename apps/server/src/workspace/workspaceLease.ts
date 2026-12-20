@@ -2,33 +2,58 @@ import * as Quiescence from "@t3tools/shared/Quiescence";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
+import type * as Option from "effect/Option";
 import type * as Path from "effect/Path";
 import * as Semaphore from "effect/Semaphore";
 
 const EXCLUSIVE = Number.MAX_SAFE_INTEGER;
 
 const makeKeyedLease = () => {
-  const leases = new Map<string, { semaphore: Semaphore.Semaphore; users: number }>();
-  return <A, E, R>(
+  const leases = new Map<
+    string,
+    { semaphore: Semaphore.Semaphore; users: number; exclusiveUsers: number }
+  >();
+  const acquireNow = <A, E, R>(
     cwd: string,
     permits: number,
     effect: Effect.Effect<A, E, R>,
-  ): Effect.Effect<A, E, R> =>
+  ): Effect.Effect<A, E, R> => {
+    const lease = leases.get(cwd) ?? {
+      semaphore: Semaphore.makeUnsafe(EXCLUSIVE),
+      users: 0,
+      exclusiveUsers: 0,
+    };
+    leases.set(cwd, lease);
+    lease.users++;
+    const isExclusive = permits === EXCLUSIVE;
+    if (isExclusive) lease.exclusiveUsers++;
+    return lease.semaphore
+      .withPermits(permits)(effect)
+      .pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            lease.users--;
+            if (isExclusive) lease.exclusiveUsers--;
+            if (lease.users === 0) leases.delete(cwd);
+          }),
+        ),
+      );
+  };
+  const acquire = <A, E, R>(
+    cwd: string,
+    permits: number,
+    effect: Effect.Effect<A, E, R>,
+  ): Effect.Effect<A, E, R> => Effect.suspend(() => acquireNow(cwd, permits, effect));
+  const tryShared = <A, E, R>(
+    cwd: string,
+    effect: Effect.Effect<A, E, R>,
+  ): Effect.Effect<Option.Option<A>, E, R> =>
     Effect.suspend(() => {
-      const lease = leases.get(cwd) ?? { semaphore: Semaphore.makeUnsafe(EXCLUSIVE), users: 0 };
-      leases.set(cwd, lease);
-      lease.users++;
-      return lease.semaphore
-        .withPermits(permits)(effect)
-        .pipe(
-          Effect.ensuring(
-            Effect.sync(() => {
-              lease.users--;
-              if (lease.users === 0) leases.delete(cwd);
-            }),
-          ),
-        );
+      const lease = leases.get(cwd);
+      if (lease !== undefined && lease.exclusiveUsers > 0) return Effect.succeedNone;
+      return acquireNow(cwd, 1, Effect.asSome(effect));
     });
+  return { acquire, tryShared };
 };
 
 const workspaceLease = makeKeyedLease();
@@ -40,20 +65,27 @@ const turnStartLease = makeKeyedLease();
 export const withWorkspaceLease = <A, E, R>(
   cwd: string,
   effect: Effect.Effect<A, E, R>,
-): Effect.Effect<A, E, R> => workspaceLease(cwd, EXCLUSIVE, effect);
+): Effect.Effect<A, E, R> => workspaceLease.acquire(cwd, EXCLUSIVE, effect);
 
-/** Waits out exclusive holders of the folder; shared holders never wait on each other. */
-const withSharedWorkspaceLease = <A, E, R>(
+/** Runs with a shared lease when no exclusive holder is active or queued; otherwise returns `Option.none()` without waiting. */
+export const tryWithSharedWorkspaceLease = <A, E, R>(
   cwd: string,
   effect: Effect.Effect<A, E, R>,
-): Effect.Effect<A, E, R> => workspaceLease(cwd, 1, effect);
+): Effect.Effect<Option.Option<A>, E, R> => workspaceLease.tryShared(cwd, effect);
+
+/** Waits out exclusive holders of the folder; shared holders never wait on each other. */
+export const withSharedWorkspaceLease = <A, E, R>(
+  cwd: string,
+  effect: Effect.Effect<A, E, R>,
+): Effect.Effect<A, E, R> => workspaceLease.acquire(cwd, 1, effect);
 
 // Turn startup can recreate the checkout. Keep it apart from terminal startup
 // and local Git changes, but let it overlap publishing an already prepared branch.
 export const withTurnStartLease = <A, E, R>(
   cwd: string,
   effect: Effect.Effect<A, E, R>,
-): Effect.Effect<A, E, R> => withSharedWorkspaceLease(cwd, turnStartLease(cwd, EXCLUSIVE, effect));
+): Effect.Effect<A, E, R> =>
+  withSharedWorkspaceLease(cwd, turnStartLease.acquire(cwd, EXCLUSIVE, effect));
 
 export type WithLocalChanges = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
 
@@ -64,10 +96,10 @@ export const withGitActionLease = <A, E, R>(
 ): Effect.Effect<A, E, R> =>
   withSharedWorkspaceLease(
     cwd,
-    checkoutLease(
+    checkoutLease.acquire(
       cwd,
       EXCLUSIVE,
-      run((effect) => turnStartLease(cwd, 1, effect)),
+      run((effect) => turnStartLease.acquire(cwd, 1, effect)),
     ),
   );
 
@@ -77,7 +109,10 @@ export const withGitCheckoutLease = <A, E, R>(
   cwd: string,
   effect: Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E, R> =>
-  withSharedWorkspaceLease(cwd, turnStartLease(cwd, 1, checkoutLease(cwd, EXCLUSIVE, effect)));
+  withSharedWorkspaceLease(
+    cwd,
+    turnStartLease.acquire(cwd, 1, checkoutLease.acquire(cwd, EXCLUSIVE, effect)),
+  );
 
 // Terminal startup can recreate a removed worktree, so opens on one path exclude
 // each other; they hold the folder shared so they do not wait for Git work.
@@ -85,7 +120,11 @@ export const withTerminalLease = <A, E, R>(
   cwd: string,
   effect: Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E, R> =>
-  terminalLease(cwd, EXCLUSIVE, withSharedWorkspaceLease(cwd, turnStartLease(cwd, 1, effect)));
+  terminalLease.acquire(
+    cwd,
+    EXCLUSIVE,
+    withSharedWorkspaceLease(cwd, turnStartLease.acquire(cwd, 1, effect)),
+  );
 
 export const withWorkspaceLeases = <A, E, R>(
   paths: ReadonlyArray<string>,

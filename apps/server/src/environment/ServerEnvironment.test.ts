@@ -158,6 +158,7 @@ it.layer(
           worktreesDirectory: true,
           threadAutoSettlementScope: true,
           threadTerminalCleanup: true,
+          assetsBatchCreateUrls: true,
           issueProjectSourcesCas: true,
           githubIssueSourcePorts: true,
           singleProjectIssueProvider: true,

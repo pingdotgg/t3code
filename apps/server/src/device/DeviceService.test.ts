@@ -1606,15 +1606,19 @@ describe("local simulator lifecycle", () => {
           service.cleanupIdleLocalDevices((id) =>
             Effect.succeed(isRunning && id === other.threadId),
           );
+        const listRequests = () => requests.filter((url) => url.endsWith("/api/devices")).length;
+        const beforeSweeps = listRequests();
         yield* TestClock.adjust("10 minutes");
         yield* sweep(true);
         yield* sweep(false);
         yield* TestClock.adjust("9 minutes");
         yield* sweep(false);
+        expect(listRequests()).toBe(beforeSweeps);
         expect(requests.filter((url) => url.endsWith("/shutdown"))).toHaveLength(0);
         yield* TestClock.adjust("1 minute");
         yield* sweep(false);
         const state = yield* service.state;
+        expect(listRequests()).toBeGreaterThan(beforeSweeps);
         expect(requests.filter((url) => url.endsWith("/shutdown"))).toHaveLength(1);
         expect(state.sessions).toEqual([]);
         expect(state.devices.find((device) => device.id === session.deviceId)).toBeUndefined();

@@ -17,12 +17,19 @@ describe("ExecutionEnvironmentDescriptor", () => {
   it("decodes old, recognized and future manual installation descriptors", () => {
     expect(decodeDescriptor(descriptor).capabilities.serverInstallation).toBeUndefined();
     expect(decodeDescriptor(descriptor).capabilities.threadTerminalCleanup).toBeUndefined();
+    expect(decodeDescriptor(descriptor).capabilities.assetsBatchCreateUrls).toBeUndefined();
     expect(decodeDescriptor(descriptor).capabilities.meituanIntegration).toBeUndefined();
     expect(
       decodeDescriptor({
         ...descriptor,
         capabilities: { ...descriptor.capabilities, threadTerminalCleanup: true },
       }).capabilities.threadTerminalCleanup,
+    ).toBe(true);
+    expect(
+      decodeDescriptor({
+        ...descriptor,
+        capabilities: { ...descriptor.capabilities, assetsBatchCreateUrls: true },
+      }).capabilities.assetsBatchCreateUrls,
     ).toBe(true);
     for (const installation of [
       { kind: "npx" },
