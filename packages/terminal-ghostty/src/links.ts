@@ -475,7 +475,7 @@ function toPosition(_: string, row: string, column?: string): string {
 
 type Span = { readonly start: number; readonly end: number };
 
-function overlaps(a: { start: number; end: number }, b: { start: number; end: number }): boolean {
+function overlaps(a: Span, b: Span): boolean {
   return a.start < b.end && b.start < a.end;
 }
 
@@ -609,8 +609,9 @@ function collectMatches(
   continues = false,
 ): TerminalLinkMatch[] {
   const matches: TerminalLinkMatch[] = [];
-  // Keep `existing` in a separate read-only merged index so monotonic candidates append to
-  // `sortedNew` in O(1) instead of splicing into a combined array of prior URLs/paths.
+  // `existing` may overlap itself, so it is merged. Accepted matches never overlap, so sorted by
+  // `start` they are sorted by `end` and a binary search finds the only possible collision.
+  // Candidates keep their own order, so the first one offered still wins.
   const sortedExisting = mergeSpans(existing);
   const sortedNew: TerminalLinkMatch[] = [];
 
