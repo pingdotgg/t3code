@@ -1,6 +1,7 @@
 import { scriptPunctuationAfterAscii } from "@t3tools/shared/markdownLinks";
 import { parseFileUrlHref, resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
+import { unescapeShellPath } from "@t3tools/shared/path";
 
 export type TerminalLinkKind = "url" | "path";
 
@@ -68,9 +69,11 @@ const MAKE_LOCATION = String.raw`(?:^${MAKE_FILE}(?=: \*{3} )|(?<=^g?make: (?:\*
 // Perl's `die` and `warn` name a script or module without a slash, e.g. `Died at app.pl line 3.`.
 const PERL_LOCATION = String.raw`(?<=\bat )${BARE_CHAR}+\.(?:p[lm]|t)(?= line \d+[.,])`;
 // GNU sed names a `-f` script as given, e.g. `sed: file fix.sed line 2: unknown option to s`.
-const SED_LOCATION = String.raw`(?<=^sed: file )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?= line \d+:)`;
+// The path runs to the line, spaces included.
+const SED_LOCATION = String.raw`(?<=^sed: file )(?:${BARE_CHAR}|[ /])+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?= line \d+:)`;
 // gawk and mawk name a `-f` program as given, e.g. `gawk: prog.awk:3:` and `awk: prog.awk: line 3:`.
-const AWK_LOCATION = String.raw`(?<=^[gm]?awk: )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?::\d+(?=: )|(?=: line \d+:))`;
+// The path runs to the line, spaces included.
+const AWK_LOCATION = String.raw`(?<=^[gm]?awk: )(?:${BARE_CHAR}|[ /])+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?::\d+(?=: )|(?=: line \d+:))`;
 // Prettier names a file as given, e.g. `[error] bad.js: SyntaxError: Unexpected token (2:11)`.
 const PRETTIER_FILE = String.raw`(?<=^\[error\] )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=: SyntaxError: )`;
 // glibc names a failed `assert`'s source as compiled, after the program, e.g. `app: main.c:12: main: Assertion `x' failed.`.
@@ -100,8 +103,9 @@ const PSQL_LOCATION_PATTERN = new RegExp(
   "u",
 );
 // libxml2's xmllint names a document as given, e.g. `bad.xml:3: parser error : Opening and ending tag`.
+// The path runs to the line, spaces included.
 const XMLLINT_LOCATION_PATTERN = new RegExp(
-  String.raw`^${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+(?=: (?:element [^:]+: )?(?:parser|namespace|(?:Schemas )?validity) error : )`,
+  String.raw`^(?! )(?:${BARE_CHAR}|[ /])+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+(?=: (?:element [^:]+: )?(?:parser|namespace|(?:Schemas )?validity) error : )`,
   "u",
 );
 // libxslt's xsltproc names a stylesheet as given, e.g. `compilation error: file bad.xsl line 4 element bogus`.
@@ -175,13 +179,19 @@ const FLAWFINDER_LOCATION_PATTERN = new RegExp(
 // Icarus Verilog names a Verilog or SystemVerilog file as given, e.g. `bad.v:3: syntax error`.
 const IVERILOG_LOCATION_PATTERN = new RegExp(String.raw`^${BARE_CHAR}+\.s?vh?:\d+(?=: )`, "u");
 // Graphviz names a graph file as given, e.g. `Error: g.dot: syntax error in line 3 near '->'`.
+// The path runs to the colon, spaces included.
 const GRAPHVIZ_FILE_PATTERN = new RegExp(
-  String.raw`(?<=^Error: )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=: syntax error in line \d+)`,
+  String.raw`(?<=^Error: )(?! )(?:${BARE_CHAR}|[ /])+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=: syntax error in line \d+)`,
   "u",
 );
 // BibTeX names a database as given, after the line, e.g. `I was expecting a `,' or a `}'---line 3 of file refs.bib`.
 const BIBTEX_FILE_PATTERN = new RegExp(
   String.raw`(?<=--line \d+ of file )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=\s*$)`,
+  "u",
+);
+// Git names a config file it cannot parse after the line, e.g. `fatal: bad config line 2 in file .gitmodules`.
+const GIT_CONFIG_FILE_PATTERN = new RegExp(
+  String.raw`(?<=^(?:fatal|error): bad config line \d+ in file )${BARE_CHAR}+(?=\s*$)`,
   "u",
 );
 // macOS `assert`, Swift runtime errors and gdb breakpoints name the source as compiled, e.g. `..., file main.c, line 12.`.
@@ -207,7 +217,7 @@ const D_PASCAL_SEVERITY = String.raw`:? (?:Error|Warning|Deprecation|Fatal|Hint|
 const GO_CONFIG_LOCATION_PATTERN = /^go\.(?:mod|work):\d+(?=: )/u;
 // Bash names the failing script before `: line N:` and does not quote paths with spaces.
 const BASH_SPACED_SCRIPT_PATTERN =
-  /^(?:(?:~[\\/]|\.{1,2}[\\/]|\/|[A-Za-z]:[\\/]|\\\\)(?=[^:"`<>\r\n]* )[^:"`<>\r\n]*[^\s:\\/"'`<>\r\n]|(?=[^:\r\n]* )[^:\s][^:\r\n]*\.(?:sh|bash))(?=: line \d+: )/u;
+  /^(?:(?:~[\\/]|\.{1,2}[\\/]|\/|[A-Za-z]:[\\/]|\\\\)(?=[^:"`<>\r\n]* )[^:"`<>\r\n]*[^\s:\\/"'`<>\r\n]|(?=[^:|[\]"`<>\r\n]*[\\/])(?=[^:|[\]"`<>\r\n]* )[\p{L}\p{M}\p{N}._$@](?:[^\s:|[\]"`<>]| (?! ))*[^\s:\\/"'`<>|[\]]|(?=[^:\r\n]* )[^:\s][^:\r\n]*\.(?:sh|bash))(?=: line \d+: )/u;
 // tsc prints unquoted paths with spaces in both pretty and plain diagnostics.
 const TSC_SPACED_LOCATION_PATTERN =
   /^(?:[A-Za-z]:)?[^\s:"`<>]+ [^:"`<>]*\.\w+(?::\d+:\d+(?= - (?:error|warning) TS\d+:)|\(\d+,\d+\)(?=: (?:error|warning) TS\d+:))/u;
@@ -290,6 +300,14 @@ const DASH_SCRIPT_NAME_PATTERN = new RegExp(
   String.raw`^${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=${DASH_ERROR})`,
   "u",
 );
+// The `: 3: ` of groovyc, read only when Groovy's own ` @ line 3, column 13.` repeats the line at the end.
+const GROOVY_ERROR = String.raw`: (\d+): .* @ line \1, column \d+\.\s*$`;
+const GROOVY_LINE_AFTER_PATH_PATTERN = new RegExp(`^${GROOVY_ERROR}`, "u");
+// groovyc names a script as given, e.g. `a.groovy: 3: unexpected token: = @ line 3, column 13.`.
+const GROOVY_FILE_PATTERN = new RegExp(
+  String.raw`^${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=${GROOVY_ERROR})`,
+  "u",
+);
 // The `(line)` that pdb follows with the function name, as in `/a.py(3)f()` or `/a.py(3)f()->None`;
 // the candidate stops at the `>`.
 const POSITION_BEFORE_FUNCTION_PATTERN = /^.+[^\\/]\(\d+\)(?=[\p{L}\p{M}\p{N}_]+\(\)-?$)/u;
@@ -311,6 +329,8 @@ function isBabelPrefix(before: string): boolean {
 // The line that BibTeX (`---line 3 of file refs.bib`) and Octave (`error: parse error near line 3 of file /w/a.m`)
 // put before the file.
 const LINE_BEFORE_FILE_PATTERN = /(?:--|^error: parse error near )line (\d+) of file $/u;
+// The line that Git puts before a config file it cannot parse (`fatal: bad config line 3 in file .git/config`).
+const GIT_CONFIG_LINE_BEFORE_FILE_PATTERN = /^(?:fatal|error): bad config line (\d+) in file $/u;
 // The line that Graphviz puts after `Error: <path>`.
 const GRAPHVIZ_LINE_AFTER_PATH_PATTERN = /^: syntax error in line (\d+)\b/u;
 // The `(2:11)` that Prettier ends `[error] src/a.js: SyntaxError: Unexpected token (2:11)` with;
@@ -454,8 +474,38 @@ function toPosition(_: string, row: string, column?: string): string {
   return column === undefined ? `:${row}` : `:${row}:${column}`;
 }
 
-function overlaps(a: { start: number; end: number }, b: { start: number; end: number }): boolean {
+type Span = { readonly start: number; readonly end: number };
+
+function overlaps(a: Span, b: Span): boolean {
   return a.start < b.end && b.start < a.end;
+}
+
+function firstEndingAfter(spans: ReadonlyArray<Span>, start: number): number {
+  let low = 0;
+  let high = spans.length;
+  while (low < high) {
+    const middle = (low + high) >>> 1;
+    if (spans[middle]!.end > start) high = middle;
+    else low = middle + 1;
+  }
+  return low;
+}
+
+function mergeSpans(spans: ReadonlyArray<Span>): Span[] {
+  if (spans.length <= 1) return [...spans];
+  const sorted = [...spans].sort((a, b) => a.start - b.start || a.end - b.end);
+  const merged: Array<{ start: number; end: number }> = [];
+  for (const span of sorted) {
+    const last = merged.at(-1);
+    if (last && span.start <= last.end) last.end = Math.max(last.end, span.end);
+    else merged.push({ start: span.start, end: span.end });
+  }
+  return merged;
+}
+
+function findOverlappingSpan<T extends Span>(spans: ReadonlyArray<T>, target: Span): T | undefined {
+  const span = spans[firstEndingAfter(spans, target.start)];
+  return span !== undefined && span.start < target.end ? span : undefined;
 }
 
 function isBlank(character: string): boolean {
@@ -560,20 +610,11 @@ function collectMatches(
   continues = false,
 ): TerminalLinkMatch[] {
   const matches: TerminalLinkMatch[] = [];
-  // Accepted matches never overlap, so sorted by `start` they are sorted by `end`: a candidate can
-  // only collide with a contiguous run, found by binary search. Candidates keep their own order, so
-  // the first one offered still wins.
-  const accepted = [...existing].sort((a, b) => a.start - b.start);
-  const firstOverlapping = (candidate: { start: number; end: number }): number => {
-    let low = 0;
-    let high = accepted.length;
-    while (low < high) {
-      const middle = (low + high) >>> 1;
-      if (accepted[middle]!.end > candidate.start) high = middle;
-      else low = middle + 1;
-    }
-    return low;
-  };
+  // `existing` may overlap itself, so it is merged. Accepted matches never overlap, so sorted by
+  // `start` they are sorted by `end` and a binary search finds the only possible collision.
+  // Candidates keep their own order, so the first one offered still wins.
+  const sortedExisting = mergeSpans(existing);
+  const sortedNew: TerminalLinkMatch[] = [];
 
   for (const rawMatch of candidates) {
     const quotedPath = rawMatch.groups?.path;
@@ -642,6 +683,7 @@ function collectMatches(
             ? LINE_AFTER_QUOTE_PATTERN.exec(afterPath)
             : (LINE_AFTER_PATH_PATTERN.exec(afterPath) ??
               (continues ? null : DASH_LINE_AFTER_PATH_PATTERN.exec(afterPath)) ??
+              (continues ? null : GROOVY_LINE_AFTER_PATH_PATTERN.exec(afterPath)) ??
               (!continues && isBabelPrefix(before)
                 ? BABEL_POSITION_AFTER_PATH_PATTERN.exec(afterPath)
                 : null) ??
@@ -649,6 +691,9 @@ function collectMatches(
                 ? PRETTIER_POSITION_AFTER_PATH_PATTERN.exec(afterPath)
                 : null) ??
               (before.endsWith(" of file ") ? LINE_BEFORE_FILE_PATTERN.exec(before) : null) ??
+              (before.endsWith(" in file ")
+                ? GIT_CONFIG_LINE_BEFORE_FILE_PATTERN.exec(before)
+                : null) ??
               (!continues && before === "Error: "
                 ? GRAPHVIZ_LINE_AFTER_PATH_PATTERN.exec(afterPath)
                 : null) ??
@@ -683,25 +728,22 @@ function collectMatches(
     };
 
     if (rawMatch.groups?.escaped) {
-      candidate.text = candidate.text.replaceAll("\\ ", " ");
-      if (candidate.fallback)
-        candidate.fallback.text = candidate.fallback.text.replaceAll("\\ ", " ");
+      candidate.text = unescapeShellPath(candidate.text);
+      if (candidate.fallback) candidate.fallback.text = unescapeShellPath(candidate.fallback.text);
     }
 
-    const from = firstOverlapping(candidate);
-    let collides = false;
-    for (let index = from; index < accepted.length; index += 1) {
-      const other = accepted[index]!;
-      if (other.start >= candidate.end) break;
-      if (overlaps(candidate, other)) {
-        collides = true;
-        break;
-      }
+    if (findOverlappingSpan(sortedExisting, candidate) !== undefined) continue;
+    const last = sortedNew.at(-1);
+    if (last === undefined || candidate.start >= last.end) {
+      matches.push(candidate);
+      sortedNew.push(candidate);
+      continue;
     }
-    if (collides) continue;
+    const from = firstEndingAfter(sortedNew, candidate.start);
+    if (from < sortedNew.length && sortedNew[from]!.start < candidate.end) continue;
 
     matches.push(candidate);
-    accepted.splice(from, 0, candidate);
+    sortedNew.splice(from, 0, candidate);
   }
 
   return matches;
@@ -815,9 +857,12 @@ function extractUnframedLinks(
     separatedLine.matchAll(URL_PATTERN),
     promptMatches,
   );
-  const isPath = (match: TerminalLinkMatch) =>
-    !nonPathRanges.some((range) => overlaps(match, range)) &&
-    !remoteTails.some((tail) => match.start >= tail.start && match.end <= tail.end);
+  const mergedNonPathRanges = mergeSpans(nonPathRanges);
+  const isPath = (match: TerminalLinkMatch) => {
+    if (findOverlappingSpan(mergedNonPathRanges, match) !== undefined) return false;
+    const tail = remoteTails[firstEndingAfter(remoteTails, match.start)];
+    return tail === undefined || match.start < tail.start || match.end > tail.end;
+  };
   const quoted = [...quotedPathCandidates(line)];
   // A quoted name inside an indented line keeps its own link rather than one Go frame around it.
   const goFrame = continues || quoted.length > 0 ? undefined : GO_FRAME_PATTERN.exec(line)?.indices;
@@ -876,6 +921,8 @@ function extractUnframedLinks(
   const graphvizFile = continues ? null : GRAPHVIZ_FILE_PATTERN.exec(separatedLine);
   const swigFile = SWIG_LOCATION_PATTERN.exec(separatedLine);
   const bibtexFile = continues ? null : BIBTEX_FILE_PATTERN.exec(separatedLine);
+  const groovyFile = continues ? null : GROOVY_FILE_PATTERN.exec(separatedLine);
+  const gitConfigFile = continues ? null : GIT_CONFIG_FILE_PATTERN.exec(separatedLine);
   const bareMatches = collectMatches(
     line,
     "path",
@@ -905,21 +952,36 @@ function extractUnframedLinks(
       ...(graphvizFile ? [graphvizFile] : []),
       ...(swigFile ? [swigFile] : []),
       ...(bibtexFile ? [bibtexFile] : []),
+      ...(groovyFile ? [groovyFile] : []),
+      ...(gitConfigFile ? [gitConfigFile] : []),
       ...separatedLine.matchAll(FILE_PATH_PATTERN),
     ],
     [...promptMatches, ...urlMatches, ...folderMatches],
     continues,
   );
+  const indexedDelimited = delimitedMatches
+    .map((match, order) => ({ match, order, start: match.start, end: match.end }))
+    .sort((a, b) => a.start - b.start);
   const unquotedMatches: TerminalLinkMatch[] = [];
   for (const match of [...folderMatches, ...bareMatches]) {
-    const delimited = delimitedMatches.find((other) => overlaps(match, other));
+    let delimited: (typeof indexedDelimited)[number] | undefined;
+    for (
+      let i = firstEndingAfter(indexedDelimited, match.start);
+      i < indexedDelimited.length;
+      i += 1
+    ) {
+      const entry = indexedDelimited[i]!;
+      if (entry.start >= match.end) break;
+      if (delimited === undefined || entry.order < delimited.order) delimited = entry;
+    }
     if (!delimited) unquotedMatches.push(match);
-    else if (mayIncludeProse(delimited) && isPath(match)) (delimited.inner ??= []).push(match);
+    else if (mayIncludeProse(delimited.match) && isPath(match))
+      (delimited.match.inner ??= []).push(match);
   }
   return [...promptMatches, ...urlMatches, ...delimitedMatches, ...unquotedMatches]
     .filter(
       (match) =>
-        (match.kind === "url" && !fileMatches.some((file) => overlaps(match, file))) ||
+        (match.kind === "url" && findOverlappingSpan(fileMatches, match) === undefined) ||
         isPath(match),
     )
     .concat(fileMatches)

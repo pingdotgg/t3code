@@ -1195,6 +1195,20 @@ function parseGitCheckoutProgressLine(
 
 const OUTPUT_LINE_SEPARATOR = /\r\n|\r|\n/;
 
+// With --output-indicator-new=~ only added lines start with "~". Records end at LF alone: a bare
+// CR is content, and Git takes one after the marker run as the whitespace that ends it.
+const ADDED_CONFLICT_BOUNDARY = /(?:^|\n)~(<+|>+)(?=[ \t\r\n])/g;
+
+// Git reads conflict-marker-size with atoi (a long clamped, then cut to an int) and uses 7
+// unless the result is positive.
+const conflictMarkerSize = (attribute: string | undefined) => {
+  const digits = /^[+-]?\d+/.exec(attribute ?? "")?.[0];
+  if (digits === undefined) return 7;
+  const long = BigInt.asIntN(64, BigInt(digits)) === BigInt(digits) ? BigInt(digits) : -1n;
+  const size = Number(BigInt.asIntN(32, long));
+  return size > 0 ? size : 7;
+};
+
 const strictUtf8Decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const lenientUtf8Decoder = new TextDecoder("utf-8", { ignoreBOM: true });
 const gb18030Decoder = new TextDecoder("gb18030", { ignoreBOM: true });
@@ -5363,53 +5377,42 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         .split("\0")
         .filter((file) => file.length > 0);
       if (unmergedPaths.length > 0) {
-        const check = yield* executeGit(
-          "GitVcsDriver.commit.conflictMarkers",
-          cwd,
-          [
-            "-c",
-            "diff.relative=false",
-            "diff",
-            "--check",
-            "--no-color",
-            "--",
-            ...unmergedPaths.map((file) => `:(top,literal)${file}`),
-          ],
+        const operation = "GitVcsDriver.commit.conflictMarkers";
+        // check-attr reads paths from its own directory; unmerged paths start at the root.
+        const root = (yield* runGitStdout(operation, cwd, [
+          "rev-parse",
+          "--show-toplevel",
+        ])).replace(/\n$/, "");
+        const attributes = (yield* runGitStdoutWithOptions(
+          operation,
+          root,
+          ["check-attr", "-z", "--stdin", "conflict-marker-size"],
           {
             ...(env ? { env } : {}),
-            allowNonZeroExit: true,
-            maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES,
-            appendTruncationMarker: true,
+            stdin: `${unmergedPaths.join("\0")}\0`,
+            maxOutputBytes: Number.POSITIVE_INFINITY,
           },
-        );
-        const markerLinesByFile = new Map<string, Set<number>>();
-        for (const report of check.stdout.split("\n")) {
-          const match = /^(.*):(\d+): leftover conflict marker$/s.exec(report);
-          if (match === null) continue;
-          const lines = markerLinesByFile.get(match[1]!) ?? new Set<number>();
-          lines.add(Number(match[2]) - 1);
-          markerLinesByFile.set(match[1]!, lines);
-        }
+        )).split("\0");
         const conflicted: string[] = [];
-        let emptyTree: string | undefined;
-        for (const file of unmergedPaths) {
-          const markerLines = markerLinesByFile.get(file);
-          if (markerLines === undefined) continue;
-          emptyTree ??= yield* readEmptyTreeHash(cwd);
-          // --check numbers lines after working-tree-encoding and clean filters; a diff from the
-          // empty tree prints that view. Read it in full so large resolved files can still commit.
-          const fileDiff = yield* runGitStdoutWithOptions(
-            "GitVcsDriver.commit.conflictMarkers",
+        for (const [index, file] of unmergedPaths.entries()) {
+          // Git merges text under -diff, yet diff --check skips whatever it calls binary. Read the
+          // lines added to "ours" as text, after working-tree-encoding and clean filters. Marker
+          // lines "ours" already holds are content.
+          const added = yield* runGitStdoutWithOptions(
+            operation,
             cwd,
             [
               "-c",
               "diff.relative=false",
               "diff",
+              "--ours",
+              "--text",
               "--no-color",
               "--no-ext-diff",
               "--no-textconv",
-              "--text",
-              emptyTree,
+              "--submodule=short",
+              "--unified=0",
+              "--output-indicator-new=~",
               "--",
               `:(top,literal)${file}`,
             ],
@@ -5418,7 +5421,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             Effect.mapError(
               (cause) =>
                 new GitCommandError({
-                  operation: "GitVcsDriver.commit.conflictMarkers",
+                  operation,
                   command: "git commit",
                   cwd,
                   detail: `Could not check ${file} for conflict markers.`,
@@ -5426,33 +5429,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                 }),
             ),
           );
-          // Git also reports a lone "=======", which is valid content such as a heading underline.
-          let maxMarkerLine = -1;
-          for (const lineIndex of markerLines) {
-            if (lineIndex > maxMarkerLine) maxMarkerLine = lineIndex;
-          }
+          const markerSize = conflictMarkerSize(attributes[index * 3 + 2]);
+          // A lone "=======" is valid content such as a heading underline.
           let hasOpen = false;
           let hasClose = false;
-          const hunkStart = fileDiff.startsWith("@@") ? 0 : fileDiff.indexOf("\n@@");
-          const afterHunk = hunkStart === -1 ? 0 : fileDiff.indexOf("\n", hunkStart + 1) + 1;
-          if (hunkStart === -1 || afterHunk > 0) {
-            let addedIndex = 0;
-            for (let cursor = afterHunk; cursor <= fileDiff.length;) {
-              const nextNl = fileDiff.indexOf("\n", cursor);
-              const lineEnd = nextNl === -1 ? fileDiff.length : nextNl;
-              if (cursor < lineEnd && fileDiff[cursor] === "+") {
-                if (markerLines.has(addedIndex) && cursor + 1 < lineEnd) {
-                  const marker = fileDiff[cursor + 1];
-                  if (marker === "<") hasOpen = true;
-                  else if (marker === ">") hasClose = true;
-                  if (hasOpen && hasClose) break;
-                }
-                addedIndex += 1;
-                if (addedIndex > maxMarkerLine) break;
-              }
-              if (nextNl === -1) break;
-              cursor = nextNl + 1;
-            }
+          for (const [, marker] of added.matchAll(ADDED_CONFLICT_BOUNDARY)) {
+            if (marker!.length !== markerSize) continue;
+            if (marker![0] === "<") hasOpen = true;
+            else hasClose = true;
           }
           if (hasOpen && hasClose) conflicted.push(file);
         }
@@ -5473,6 +5457,17 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       );
     }
   });
+
+  // Git commits the full index, including staged submodule updates and paths outside cwd.
+  const commitDiff = [
+    "-c",
+    "diff.relative=false",
+    "diff",
+    "--no-ext-diff",
+    "--no-textconv",
+    "--ignore-submodules=none",
+  ];
+  const diffCached = [...commitDiff, "--cached"];
 
   const prepareCommitContext: GitVcsDriver.GitVcsDriver["Service"]["prepareCommitContext"] =
     Effect.fn("prepareCommitContext")(function* (cwd, filePaths, options) {
@@ -5544,8 +5539,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           const stagedSummary = yield* runGitStdoutWithOptions(
             "GitVcsDriver.prepareCommitContext.stagedSummary",
             cwd,
-            // cwd can be a subdirectory; diff.relative would hide changes outside it.
-            ["-c", "diff.relative=false", "diff", "--cached", "--name-status"],
+            [...diffCached, "--name-status"],
             { env, maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES },
           ).pipe(Effect.map((stdout) => stdout.trim()));
           if (stagedSummary.length === 0) {
@@ -5566,17 +5560,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           const stagedPatch = yield* runGitStdoutWithOptions(
             "GitVcsDriver.prepareCommitContext.stagedPatch",
             cwd,
-            [
-              "-c",
-              "diff.relative=false",
-              "diff",
-              "--no-color",
-              "--no-ext-diff",
-              "--no-textconv",
-              "--cached",
-              "--patch",
-              "--minimal",
-            ],
+            [...diffCached, "--no-color", "--patch", "--minimal"],
             {
               env,
               maxOutputBytes: PREPARED_COMMIT_PATCH_MAX_OUTPUT_BYTES,
@@ -5776,8 +5760,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     body,
     options?: GitVcsDriver.GitCommitOptions,
   ) {
-    const diff = ["-c", "diff.relative=false", "diff", "--no-ext-diff", "--no-textconv"];
-    const diffCached = [...diff, "--cached"];
     const requireExpectedBranch = Effect.fnUntraced(function* () {
       if (
         options?.expectedBranch !== undefined &&
@@ -5949,7 +5931,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       // --only commits from the hook's temporary index. Keep excluded entries that already
       // differed from the parent in the real index, even if the hook committed another version.
       const base = parent ?? (yield* readEmptyTreeHash(cwd));
-      const names = ["--name-only", "--no-renames", "--ignore-submodules=none", "-z"];
+      const names = ["--name-only", "--no-renames", "-z"];
       const output = {
         maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES,
         appendTruncationMarker: true,
@@ -5957,7 +5939,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const committed = yield* executeGit(
         "GitVcsDriver.commit.committedPaths",
         cwd,
-        [...diff, ...names, base, commitSha, "--"],
+        [...commitDiff, ...names, base, commitSha, "--"],
         output,
       );
       const selected = new Set(selection.filePaths);
@@ -5991,7 +5973,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               const advanced = yield* executeGit(
                 "GitVcsDriver.commit.advancedPaths",
                 cwd,
-                [...diff, ...names, commitSha, currentHead, "--"],
+                [...commitDiff, ...names, commitSha, currentHead, "--"],
                 output,
               );
               if (advanced.stdoutTruncated) {
@@ -9873,21 +9855,21 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }
   });
 
+  // Ask HEAD, because sparse patterns can leave .gitmodules out of the working tree.
+  const hasGitmodules = (repositoryPath: string) =>
+    runGitStdout("GitVcsDriver.findSubmodules", repositoryPath, [
+      "ls-tree",
+      "-z",
+      "HEAD",
+      "--",
+      ":/.gitmodules",
+    ]).pipe(Effect.map((entry) => entry.length > 0));
+
   const updateWorktreeSubmodules = Effect.fn("updateWorktreeSubmodules")(function* (
     worktreePath: string,
     options?: Pick<GitVcsDriver.CreateWorktreeOptions, "progress" | "submodules">,
   ) {
     const progress = options?.progress;
-    // Ask HEAD, because sparse patterns can leave .gitmodules out of the working tree. ls-tree
-    // lists nothing for a missing file and fails only when it cannot read HEAD.
-    const hasGitmodules = (repositoryPath: string) =>
-      runGitStdout("GitVcsDriver.createWorktree.findSubmodules", repositoryPath, [
-        "ls-tree",
-        "-z",
-        "HEAD",
-        "--",
-        ".gitmodules",
-      ]).pipe(Effect.map((entry) => entry.length > 0));
     // worktree add leaves submodules empty, potentially omitting project skills, tools or source.
     const probe = yield* hasGitmodules(worktreePath).pipe(Effect.option);
     if (probe._tag === "None") return;
@@ -10531,12 +10513,37 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         return { headCommit, moved: false, onTarget };
       }
 
-      const worktreeChanges = yield* runGitStdout(
-        "GitVcsDriver.refreshCheckedOutBranch.status",
-        input.cwd,
-        [...WORKSPACE_GIT_HARDENED_CONFIG_ARGS, "status", "--porcelain"],
-      );
-      if (worktreeChanges.trim().length > 0) {
+      const isClean = (args: readonly string[]) =>
+        runGitStdoutWithOptions(
+          "GitVcsDriver.refreshCheckedOutBranch.status",
+          input.cwd,
+          [
+            ...WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
+            "-c",
+            "status.showUntrackedFiles=normal",
+            ...args,
+          ],
+          { maxOutputBytes: 1, appendTruncationMarker: true },
+        ).pipe(Effect.match({ onFailure: () => false, onSuccess: (stdout) => stdout === "" }));
+      // Each parent checks gitlinks. Check each populated worktree once because the parent's
+      // --ignore-submodules flag does not reach nested submodules.
+      const hasSubmodules = yield* hasGitmodules(input.cwd);
+      const status = [
+        "status",
+        "--porcelain",
+        hasSubmodules ? "--ignore-submodules=dirty" : "--ignore-submodules=none",
+      ];
+      if (
+        !(yield* isClean(status)) ||
+        (hasSubmodules &&
+          !(yield* isClean([
+            "submodule",
+            "foreach",
+            "--quiet",
+            "--recursive",
+            `git ${status.join(" ")}`,
+          ])))
+      ) {
         return { headCommit, moved: false, onTarget: false };
       }
 
