@@ -49,6 +49,7 @@ vi.mock(import("./SettingsScopeContext"), async (original) => ({
             storageCleanup: true,
             storageCleanupRun: true,
             settledWorktreeCleanup: true,
+            settledSubagentCleanup: true,
           },
         },
       },
@@ -113,6 +114,7 @@ function setup() {
       worktreeUnchanged: false,
       browserArtifactsAfterDays: null,
       logsAfterDays: null,
+      settledSubagentsAfterDays: null,
     },
     projectSettingsOverrides: {},
   };
@@ -260,4 +262,15 @@ it("saves a stepped first age only once it is committed", async () => {
   expect(state.update).not.toHaveBeenCalled();
   await userEvent.keyboard("{Enter}");
   expect(saves()).toEqual([{ browserArtifactsAfterDays: 10 }]);
+});
+
+it("saves settled subagent history retention when enabled and committed", async () => {
+  setup();
+  await using screen = await render(panel());
+  const label = "Delete settled subagent history";
+  await userEvent.click(screen.getByRole("switch", { name: label }));
+  const input = screen.getByLabelText(`${label} in days`);
+  await userEvent.fill(input, "14");
+  await userEvent.keyboard("{Enter}");
+  expect(saves()).toEqual([{ settledSubagentsAfterDays: 14 }]);
 });

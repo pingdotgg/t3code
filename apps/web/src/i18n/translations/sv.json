@@ -21105,7 +21105,6 @@
   "97338960aeefa5d8": "Rensning av worktrees",
   "28bd74dbcf420b82": "disk lagring automatisk ta bort borttagna arkiverade trådar gamla inaktiva mergade klara oförändrade worktrees kvarhållning dagar projekt ärv av anpassad",
   "f144f369ccedfeb3": "worktree plats mapp katalog sökväg enhet extern disk",
-  "4bd0a9f2670abf4d": "disk lagring ta bort gamla webbläsarartefakter skärmbilder inspelningar roterade loggar rensning kvarhållning",
   "86ec9e3898be8799": "Projektstandarder och åsidosättningar",
   "f16215f14985b810": "modell arbetsyta miljöer projekt arv utcheckning checkout",
   "7044ba9a74911be1": "Projektöversikt",
@@ -23607,5 +23606,12 @@
   "1c62629150f90c20": "Alla repon som ägaren har",
   "d474542c17ada902": "Lägg till åsidosättning",
   "8077d6efcae6cf94": "Läser in ärenden",
-  "cd87cdd348f8dc82": "Kunde inte läsa in ärenden"
+  "cd87cdd348f8dc82": "Kunde inte läsa in ärenden",
+  "edf5d6e8ae63f9ab": "Settled subagents",
+  "fa1d044cfa2effef": [
+    ["count", "plural", { "one": [["formatted"], " thread"], "other": [["formatted"], " threads"] }]
+  ],
+  "6a776d551694c28d": "Delete settled subagent history",
+  "219ab69ba2e60f31": "Delete settled subagent threads after this many days so their history can be reclaimed from the database. Top-level threads are kept.",
+  "63b12f786840c05b": "disk storage delete old browser artifacts screenshots captures rotated logs settled subagent history database cleanup retention"
 }

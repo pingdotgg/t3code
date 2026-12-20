@@ -2,6 +2,7 @@
 import * as NodeFSP from "node:fs/promises";
 import {
   CheckpointScopeId,
+  CommandId,
   GitCommandError,
   OrchestrationV2AppThreadJson,
   OrchestrationV2ProviderSessionJson,
@@ -188,6 +189,30 @@ export function storageCleanupThreadIdle(
   settings: LimitRecoverySettings,
 ): boolean {
   return thread.worktreePath !== null && threadIdle(thread, now, settings);
+}
+
+export function storageCleanupSettledSubagentEligible(
+  thread: OrchestrationV2ThreadShell,
+  now: number,
+  settings: LimitRecoverySettings,
+  days: number | null,
+): boolean {
+  if (
+    days === null ||
+    thread.deletedAt !== null ||
+    thread.lineage.relationshipToParent !== "subagent" ||
+    thread.lineage.sideChat === true ||
+    thread.pinnedAt != null ||
+    thread.settledAt === null ||
+    thread.settledOverride === "active" ||
+    !threadIdle(thread, now, settings)
+  ) {
+    return false;
+  }
+  const cutoff = now - days * DAY_MS;
+  return (
+    DateTime.toEpochMillis(thread.settledAt) < cutoff && storageCleanupActivityAt(thread) < cutoff
+  );
 }
 
 function threadIdle(
@@ -2858,6 +2883,187 @@ const make = Effect.gen(function* () {
       yield* Effect.yieldNow;
     }
   });
+  const selfDeletedSubagents = new Set<ThreadId>();
+  const cleanSettledSubagents = Effect.fn("StorageCleanup.cleanSettledSubagents")(function* (
+    serverSettings: ServerSettings,
+    now: number,
+    entries: StorageCleanupReportEntry[],
+  ) {
+    const days = serverSettings.storageCleanup.settledSubagentsAfterDays;
+    if (days === null) return;
+    const { threads } = yield* readThreads();
+    const byId = new Map(threads.map((thread) => [thread.id, thread]));
+    const childrenByParent = new Map<ThreadId, Set<ThreadId>>();
+    for (const thread of threads) {
+      const parentId = thread.lineage.parentThreadId;
+      if (parentId === null) continue;
+      const children = childrenByParent.get(parentId) ?? new Set<ThreadId>();
+      children.add(thread.id);
+      childrenByParent.set(parentId, children);
+    }
+    const eligible = threads.filter((thread) =>
+      storageCleanupSettledSubagentEligible(thread, now, serverSettings, days),
+    );
+    if (eligible.length === 0) {
+      entries.push({
+        kind: "settled-subagents",
+        outcome: "kept",
+        reason: "No expired settled subagent threads",
+        path: null,
+        projectPath: null,
+        threadId: null,
+        threadTitle: null,
+        bytes: null,
+        files: null,
+      });
+      return;
+    }
+    const protectedRows = yield* sql<{ readonly threadId: ThreadId }>`
+      WITH RECURSIVE shown(thread_id) AS (
+        SELECT CASE WHEN json_valid(payload_json)
+          THEN json_extract(payload_json, '$.forkedFrom.threadId') END
+        FROM orchestration_v2_projection_threads
+        WHERE deleted_at IS NULL
+          AND (CASE WHEN json_valid(payload_json)
+            THEN json_extract(payload_json, '$.forkedFrom.type') END) = 'run'
+        UNION
+        SELECT transfer.source_thread_id
+        FROM orchestration_v2_projection_context_transfers AS transfer
+        JOIN orchestration_v2_projection_threads AS target
+          ON target.thread_id = transfer.target_thread_id
+        WHERE transfer.type = 'merge_back' AND transfer.status = 'pending'
+          AND target.deleted_at IS NULL
+        UNION
+        SELECT json_extract(fork.payload_json, '$.forkedFrom.threadId')
+        FROM shown
+        JOIN orchestration_v2_projection_threads AS fork ON fork.thread_id = shown.thread_id
+        WHERE json_extract(fork.payload_json, '$.forkedFrom.type') = 'run'
+      )
+      SELECT thread_id AS "threadId" FROM shown WHERE thread_id IS NOT NULL
+      UNION
+      SELECT task.child_thread_id AS "threadId"
+      FROM orchestration_v2_projection_subagents AS task
+      JOIN orchestration_v2_projection_threads AS parent ON parent.thread_id = task.thread_id
+      WHERE task.child_thread_id IS NOT NULL
+        AND parent.deleted_at IS NULL
+        AND (
+          task.status IN ('idle', 'pending', 'running', 'waiting')
+          OR (
+            task.origin = 'app_owned'
+            AND task.completion_delivery_state IS NOT NULL
+            AND task.completion_delivery_state NOT IN ('delivered', 'acknowledged', 'disposed')
+          )
+        )
+      UNION
+      SELECT effect.thread_id AS "threadId"
+      FROM orchestration_v2_effect_outbox AS effect
+      WHERE effect.status IN ('pending', 'running')
+    `.pipe(NodeSqliteClient.readOnly);
+    const protectedIds = new Set(protectedRows.map((row) => row.threadId));
+    const depth = (thread: OrchestrationV2ThreadShell): number => {
+      let current: OrchestrationV2ThreadShell | undefined = thread;
+      let count = 0;
+      const seen = new Set<ThreadId>();
+      while (current !== undefined && current.lineage.parentThreadId !== null) {
+        if (seen.has(current.id)) break;
+        seen.add(current.id);
+        count++;
+        current = byId.get(current.lineage.parentThreadId);
+      }
+      return count;
+    };
+    // Delete deeper subagent leaves before their parent subagents so a live child is never orphaned.
+    const ordered = eligible
+      .filter((thread) => !protectedIds.has(thread.id))
+      .toSorted((left, right) => depth(right) - depth(left));
+    const deletedThisSweep = new Set<ThreadId>();
+    let removed = 0;
+    let firstFailure: string | null = null;
+    for (const thread of ordered) {
+      const currentSettings = yield* settingsService.getSettings;
+      if (currentSettings.storageCleanup.settledSubagentsAfterDays !== days) break;
+      const children = childrenByParent.get(thread.id);
+      if (children !== undefined && [...children].some((childId) => !deletedThisSweep.has(childId)))
+        continue;
+      if (
+        thread.worktreePath !== null &&
+        !resolveWorktreeCleanup(currentSettings, thread.projectId).worktreeOnDelete
+      ) {
+        const parent =
+          thread.lineage.parentThreadId === null
+            ? undefined
+            : byId.get(thread.lineage.parentThreadId);
+        const sharedWithParent =
+          parent?.worktreePath != null &&
+          pathKey(parent.worktreePath) === pathKey(thread.worktreePath);
+        if (!sharedWithParent && (yield* fs.exists(thread.worktreePath))) continue;
+      }
+      const fresh =
+        typeof projections.getThreadShell === "function"
+          ? yield* projections.getThreadShell(thread.id).pipe(Effect.orElseSucceed(() => null))
+          : thread;
+      if (
+        fresh === null ||
+        !storageCleanupSettledSubagentEligible(fresh, now, currentSettings, days)
+      ) {
+        continue;
+      }
+      selfDeletedSubagents.add(thread.id);
+      const outcome = yield* engine
+        .dispatch({
+          type: "thread.delete",
+          commandId: CommandId.make(`storage-cleanup:settled-subagent:${thread.id}:${now}`),
+          threadId: thread.id,
+        })
+        .pipe(
+          Effect.as(null as string | null),
+          Effect.catch((error) => {
+            selfDeletedSubagents.delete(thread.id);
+            return Effect.succeed(cleanupFailureReason(error));
+          }),
+        );
+      if (outcome === null) {
+        removed++;
+        deletedThisSweep.add(thread.id);
+      } else {
+        firstFailure ??= outcome;
+        yield* Effect.logWarning("settled subagent cleanup failed", {
+          threadId: thread.id,
+          reason: outcome,
+        });
+      }
+      yield* Effect.yieldNow;
+    }
+    if (firstFailure !== null) {
+      entries.push({
+        kind: "settled-subagents",
+        outcome: "failed",
+        reason: firstFailure,
+        path: null,
+        projectPath: null,
+        threadId: null,
+        threadTitle: null,
+        bytes: null,
+        files: removed > 0 ? removed : null,
+      });
+    } else {
+      entries.push({
+        kind: "settled-subagents",
+        outcome: removed > 0 ? "removed" : "kept",
+        reason:
+          removed === 0
+            ? "No expired settled subagent threads"
+            : `Removed ${removed} ${removed === 1 ? "settled subagent thread" : "settled subagent threads"}`,
+        path: null,
+        projectPath: null,
+        threadId: null,
+        threadTitle: null,
+        bytes: null,
+        files: removed > 0 ? removed : null,
+      });
+    }
+  });
+
   // Only deleted threads' worktrees wait on session stops: any stop while one waits, or a stop inside one kept for another reason.
   // A deletion stays pending until a sweep that started after it finishes.
   let deletedWorktreeWaits = true;
@@ -2872,6 +3078,24 @@ const make = Effect.gen(function* () {
     const serverSettings = yield* settingsService.getSettings;
     const settings = serverSettings.storageCleanup;
     const entries: StorageCleanupReportEntry[] = [];
+    yield* cleanSettledSubagents(serverSettings, now, entries).pipe(
+      Effect.catch((error) =>
+        Effect.gen(function* () {
+          entries.push({
+            kind: "settled-subagents",
+            outcome: "failed",
+            reason: cleanupFailureReason(error),
+            path: null,
+            projectPath: null,
+            threadId: null,
+            threadTitle: null,
+            bytes: null,
+            files: null,
+          });
+          yield* Effect.logWarning("settled subagent cleanup failed", { error });
+        }),
+      ),
+    );
     yield* cleanCheckpointRefs().pipe(
       Effect.catch((cause) => Effect.logWarning("checkpoint ref cleanup failed", { cause })),
     );
@@ -3048,8 +3272,10 @@ const make = Effect.gen(function* () {
     );
     yield* forkParked(
       Stream.runForEach(events, (event) => {
-        if (event.type === "thread.deleted") deletions++;
-        else if (
+        if (event.type === "thread.deleted") {
+          if (selfDeletedSubagents.delete(event.threadId)) return Effect.void;
+          deletions++;
+        } else if (
           event.type !== "provider-session.updated" ||
           (event.payload.status !== "stopped" && event.payload.status !== "error")
         )

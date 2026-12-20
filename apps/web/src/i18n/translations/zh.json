@@ -19824,7 +19824,6 @@
   "97338960aeefa5d8": "工作树清理",
   "28bd74dbcf420b82": "磁盘 存储 自动 删除 已删除 已归档 会话 旧 不活跃 已合并 已搞定 未更改 工作树 保留 天数 项目 继承 关闭 自定义",
   "f144f369ccedfeb3": "工作树 位置 文件夹 目录 路径 驱动器 外部 磁盘",
-  "4bd0a9f2670abf4d": "磁盘 存储 删除 旧 浏览器 产物 截图 捕获 轮换 日志 清理 保留",
   "86ec9e3898be8799": "项目默认设置与覆盖",
   "f16215f14985b810": "模型 工作区 环境 项目 继承 工作副本",
   "7044ba9a74911be1": "项目概览",
@@ -22130,5 +22129,12 @@
   "1c62629150f90c20": "此所有者的所有仓库",
   "d474542c17ada902": "添加覆盖",
   "8077d6efcae6cf94": "正在加载 issues",
-  "cd87cdd348f8dc82": "无法加载 issues"
+  "cd87cdd348f8dc82": "无法加载 issues",
+  "edf5d6e8ae63f9ab": "Settled subagents",
+  "fa1d044cfa2effef": [
+    ["count", "plural", { "one": [["formatted"], " thread"], "other": [["formatted"], " threads"] }]
+  ],
+  "6a776d551694c28d": "Delete settled subagent history",
+  "219ab69ba2e60f31": "Delete settled subagent threads after this many days so their history can be reclaimed from the database. Top-level threads are kept.",
+  "63b12f786840c05b": "disk storage delete old browser artifacts screenshots captures rotated logs settled subagent history database cleanup retention"
 }

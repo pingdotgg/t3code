@@ -20955,7 +20955,6 @@
   "97338960aeefa5d8": "Worktree cleanup",
   "28bd74dbcf420b82": "disk storage automatic delete deleted archived threads old inactive merged settled unchanged worktrees retention days project inherit off custom",
   "f144f369ccedfeb3": "worktree location folder directory path drive external disk",
-  "4bd0a9f2670abf4d": "disk storage delete old browser artifacts screenshots captures rotated logs cleanup retention",
   "86ec9e3898be8799": "Project defaults and overrides",
   "f16215f14985b810": "model workspace environments projects inheritance checkout",
   "7044ba9a74911be1": "Project overview",
@@ -23466,5 +23465,12 @@
   "1c62629150f90c20": "All of this owner's repositories",
   "d474542c17ada902": "Add override",
   "8077d6efcae6cf94": "Loading issues",
-  "cd87cdd348f8dc82": "Could not load issues"
+  "cd87cdd348f8dc82": "Could not load issues",
+  "edf5d6e8ae63f9ab": "Settled subagents",
+  "fa1d044cfa2effef": [
+    ["count", "plural", { "one": [["formatted"], " thread"], "other": [["formatted"], " threads"] }]
+  ],
+  "6a776d551694c28d": "Delete settled subagent history",
+  "219ab69ba2e60f31": "Delete settled subagent threads after this many days so their history can be reclaimed from the database. Top-level threads are kept.",
+  "63b12f786840c05b": "disk storage delete old browser artifacts screenshots captures rotated logs settled subagent history database cleanup retention"
 }

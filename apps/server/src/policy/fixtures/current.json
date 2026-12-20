@@ -119,7 +119,8 @@
         "worktreeOnDelete": false,
         "worktreeUnchanged": false,
         "browserArtifactsAfterDays": 14,
-        "logsAfterDays": 30
+        "logsAfterDays": 30,
+        "settledSubagentsAfterDays": 14
       },
       "locked": true
     },

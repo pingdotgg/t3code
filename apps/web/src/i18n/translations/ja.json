@@ -20316,7 +20316,6 @@
   "97338960aeefa5d8": "ワークツリーのクリーンアップ",
   "28bd74dbcf420b82": "ディスク ストレージ 自動 削除 アーカイブ スレッド 古い 非アクティブ マージ済み 対応済み 未変更 ワークツリー 保持期間 日数 プロジェクト 継承 オフ カスタム disk storage worktrees",
   "f144f369ccedfeb3": "ワークツリー 場所 フォルダー ディレクトリ パス ドライブ 外付け ディスク worktree location",
-  "4bd0a9f2670abf4d": "ディスク ストレージ 削除 古い ブラウザー アーティファクト スクリーンショット キャプチャ ローテーション ログ クリーンアップ 保持 screenshots logs",
   "86ec9e3898be8799": "プロジェクトのデフォルトと上書き",
   "f16215f14985b810": "モデル ワークスペース 環境 プロジェクト 継承 チェックアウト model workspace",
   "7044ba9a74911be1": "プロジェクトの概要",
@@ -22699,5 +22698,12 @@
   "1c62629150f90c20": "このオーナーのすべてのリポジトリ",
   "d474542c17ada902": "上書きを追加",
   "8077d6efcae6cf94": "Issue 一覧を読み込んでいます",
-  "cd87cdd348f8dc82": "Issue 一覧を読み込めませんでした"
+  "cd87cdd348f8dc82": "Issue 一覧を読み込めませんでした",
+  "edf5d6e8ae63f9ab": "Settled subagents",
+  "fa1d044cfa2effef": [
+    ["count", "plural", { "one": [["formatted"], " thread"], "other": [["formatted"], " threads"] }]
+  ],
+  "6a776d551694c28d": "Delete settled subagent history",
+  "219ab69ba2e60f31": "Delete settled subagent threads after this many days so their history can be reclaimed from the database. Top-level threads are kept.",
+  "63b12f786840c05b": "disk storage delete old browser artifacts screenshots captures rotated logs settled subagent history database cleanup retention"
 }

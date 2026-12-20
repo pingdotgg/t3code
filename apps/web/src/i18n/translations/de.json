@@ -21297,7 +21297,6 @@
   "97338960aeefa5d8": "Worktree-Bereinigung",
   "28bd74dbcf420b82": "festplatte speicher automatisch löschen gelöscht archivierte threads alt inaktiv gemergt erledigt unverändert worktrees aufbewahrung tage projekt erben aus benutzerdefiniert",
   "f144f369ccedfeb3": "worktree speicherort ordner verzeichnis pfad laufwerk externe festplatte",
-  "4bd0a9f2670abf4d": "festplatte speicher löschen alte browser-artefakte bildschirmfotos aufnahmen rotierte logs bereinigung aufbewahrung",
   "86ec9e3898be8799": "Projektstandards und Überschreibungen",
   "f16215f14985b810": "modell arbeitsbereich umgebungen projekte vererbung checkout",
   "7044ba9a74911be1": "Projektübersicht",
@@ -23845,5 +23844,12 @@
   "1c62629150f90c20": "Alle Repositorys dieses Besitzers",
   "d474542c17ada902": "Überschreibung hinzufügen",
   "8077d6efcae6cf94": "Issues werden geladen",
-  "cd87cdd348f8dc82": "Issues konnten nicht geladen werden"
+  "cd87cdd348f8dc82": "Issues konnten nicht geladen werden",
+  "edf5d6e8ae63f9ab": "Settled subagents",
+  "fa1d044cfa2effef": [
+    ["count", "plural", { "one": [["formatted"], " thread"], "other": [["formatted"], " threads"] }]
+  ],
+  "6a776d551694c28d": "Delete settled subagent history",
+  "219ab69ba2e60f31": "Delete settled subagent threads after this many days so their history can be reclaimed from the database. Top-level threads are kept.",
+  "63b12f786840c05b": "disk storage delete old browser artifacts screenshots captures rotated logs settled subagent history database cleanup retention"
 }

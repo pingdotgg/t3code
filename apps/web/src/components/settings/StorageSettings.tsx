@@ -341,7 +341,9 @@ function CleanupResults({
                 : entry.path?.split(/[\\/]/).findLast(Boolean)) ?? gt`Worktrees`)
             : entry.kind === "logs"
               ? gt`Rotated logs`
-              : gt`Browser artifacts`;
+              : entry.kind === "settled-subagents"
+                ? gt`Settled subagents`
+                : gt`Browser artifacts`;
         return (
           <SettingsRow
             key={`${entry.path ?? entry.kind}:${entry.threadId ?? index}`}
@@ -388,15 +390,23 @@ function CleanupResults({
                 (entry.outcome === "kept" && entry.bytes !== null)) && (
                 <span className="text-xs text-muted-foreground">
                   {[
-                    entry.kind !== "worktree" && entry.files !== null
+                    entry.kind === "settled-subagents" && entry.files !== null
                       ? gt`${plural(
                           { count: entry.files },
                           {
-                            one: part`${{ formatted: entry.files.toLocaleString(locale) }} file`,
-                            other: part`${{ formatted: entry.files.toLocaleString(locale) }} files`,
+                            one: part`${{ formatted: entry.files.toLocaleString(locale) }} thread`,
+                            other: part`${{ formatted: entry.files.toLocaleString(locale) }} threads`,
                           },
                         )}`
-                      : null,
+                      : entry.kind !== "worktree" && entry.files !== null
+                        ? gt`${plural(
+                            { count: entry.files },
+                            {
+                              one: part`${{ formatted: entry.files.toLocaleString(locale) }} file`,
+                              other: part`${{ formatted: entry.files.toLocaleString(locale) }} files`,
+                            },
+                          )}`
+                        : null,
                     entry.bytes !== null ? formatBytes(entry.bytes) : null,
                   ]
                     .filter(Boolean)
@@ -475,6 +485,7 @@ function CleanupSection() {
     return (
       settings.storageCleanup.browserArtifactsAfterDays !== null ||
       settings.storageCleanup.logsAfterDays !== null ||
+      settings.storageCleanup.settledSubagentsAfterDays !== null ||
       enabled(resolveWorktreeCleanup(settings, null)) ||
       Object.values(settings.projectSettingsOverrides).some(
         (override) =>
@@ -914,8 +925,19 @@ export function StorageCleanupSections() {
     targets.some(
       (target) => target.settings.storageCleanup.logsAfterDays !== settings.logsAfterDays,
     );
+  const settledSubagentsMixed =
+    targets.length > 1 &&
+    targets.some(
+      (target) =>
+        target.settings.storageCleanup.settledSubagentsAfterDays !==
+        settings.settledSubagentsAfterDays,
+    );
   const settledArtifactsStatus = useDebouncedValue(`${targetIdsKey}:${artifactsMixed}`, 300);
   const settledLogsStatus = useDebouncedValue(`${targetIdsKey}:${logsMixed}`, 300);
+  const settledSubagentsMixedDebounced = useDebouncedValue(
+    `${targetIdsKey}:${settledSubagentsMixed}`,
+    300,
+  );
   const artifactsStatus =
     targets.length > 1 && settledArtifactsStatus === `${targetIdsKey}:true`
       ? gt`Mixed across selected machines`
@@ -924,6 +946,16 @@ export function StorageCleanupSections() {
     targets.length > 1 && settledLogsStatus === `${targetIdsKey}:true`
       ? gt`Mixed across selected machines`
       : undefined;
+  const settledSubagentsStatus =
+    targets.length > 1 && settledSubagentsMixedDebounced === `${targetIdsKey}:true`
+      ? gt`Mixed across selected machines`
+      : undefined;
+  const supportsSettledSubagentCleanup =
+    connectedEnvironments.length > 0 &&
+    connectedEnvironments.every(
+      (environment) =>
+        environment.serverConfig?.environment.capabilities.settledSubagentCleanup === true,
+    );
   if (scope.kind === "project" || scope.kind === "checkout") return null;
   const update = (patch: Partial<StorageCleanupSettings>, options: SaveOptions) =>
     updateSettings({ storageCleanup: patch }, options);
@@ -984,6 +1016,26 @@ export function StorageCleanupSections() {
             }
           />
         </AnimatedHeight>
+        {supportsSettledSubagentCleanup && (
+          <AnimatedHeight>
+            <SettingsRow
+              title={gt`Delete settled subagent history`}
+              status={settledSubagentsStatus}
+              managedPaths={["storageCleanup.settledSubagentsAfterDays"]}
+              description={gt`Delete settled subagent threads after this many days so their history can be reclaimed from the database. Top-level threads are kept.`}
+              serverScoped
+              control={
+                <RetentionControl
+                  label={gt`Delete settled subagent history`}
+                  value={settings.settledSubagentsAfterDays}
+                  onChange={(settledSubagentsAfterDays, onFailed) =>
+                    update({ settledSubagentsAfterDays }, { onFailed })
+                  }
+                />
+              }
+            />
+          </AnimatedHeight>
+        )}
       </SettingsSection>
       <CleanupSection />
       {databaseStorageNotice}

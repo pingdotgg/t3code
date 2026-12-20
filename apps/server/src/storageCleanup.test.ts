@@ -60,7 +60,11 @@ import {
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
-import { storageCleanupPullRequestMerged, storageCleanupThreadIdle } from "./storageCleanup.ts";
+import {
+  storageCleanupPullRequestMerged,
+  storageCleanupSettledSubagentEligible,
+  storageCleanupThreadIdle,
+} from "./storageCleanup.ts";
 import { CodexProviderCapabilities } from "./orchestration-v2/Adapters/CodexAdapterSupport.ts";
 
 const NOW_MS = Date.parse("2026-06-10T12:00:00.000Z");
@@ -383,6 +387,7 @@ const cleanupFixture = (
     let projectRoots = [repo];
     let editBeforeRemoval = false;
     let pendingSettleThreadIds: ReadonlyArray<string> = [];
+    const dispatchedCommands: OrchestrationV2ServerCommand[] = [];
     let openSessionCwd: string | null = null;
     let sessionLive = true;
     let sessionLiveChecks = 0;
@@ -504,6 +509,16 @@ const cleanupFixture = (
       } as unknown as ProviderSessionManager.ProviderSessionManagerV2["Service"]),
       Effect.provideService(Orchestrator.OrchestratorV2, {
         streamDomainEvents: Stream.suspend(() => events),
+        dispatch: (command: OrchestrationV2ServerCommand) =>
+          Effect.sync(() => {
+            dispatchedCommands.push(command);
+            if (command.type === "thread.delete") {
+              threads = threads.map((thread) =>
+                thread.id === command.threadId ? { ...thread, deletedAt: at(0) } : thread,
+              );
+            }
+            return { sequence: 0, storedEvents: [] };
+          }),
       } as unknown as Orchestrator.OrchestratorV2["Service"]),
       Effect.provideService(
         SqlClient.SqlClient,
@@ -608,6 +623,7 @@ const cleanupFixture = (
       worktree,
       config,
       command,
+      dispatchedCommands,
       enableFiles: () => {
         settings = {
           ...settings,
@@ -4002,6 +4018,187 @@ describe("settled worktree rechecks", () => {
           );
           expect(yield* fixture.fs.exists(fixture.worktree)).toBe(true);
         }),
+      ),
+  );
+});
+
+describe("settled subagent history cleanup", () => {
+  const subagentShell = (
+    id: string,
+    parentId: string,
+    overrides: Partial<OrchestrationV2ThreadShell> = {},
+  ) =>
+    shell({
+      id: ThreadId.make(id),
+      title: id,
+      lineage: {
+        rootThreadId: ThreadId.make("parent-1"),
+        parentThreadId: ThreadId.make(parentId),
+        relationshipToParent: "subagent",
+      },
+      status: "completed",
+      settledAt: at(-10 * DAY_MS),
+      updatedAt: at(-10 * DAY_MS),
+      latestRunCompletedAt: at(-10 * DAY_MS),
+      ...overrides,
+    });
+
+  it("gates eligibility on subagent lineage, settlement age, pin, side chat, and idle state", () => {
+    const expired = subagentShell("sub-1", "parent-1");
+    expect(storageCleanupSettledSubagentEligible(expired, NOW_MS, DEFAULT_SERVER_SETTINGS, 7)).toBe(
+      true,
+    );
+    expect(
+      storageCleanupSettledSubagentEligible(expired, NOW_MS, DEFAULT_SERVER_SETTINGS, null),
+    ).toBe(false);
+    expect(
+      storageCleanupSettledSubagentEligible(expired, NOW_MS, DEFAULT_SERVER_SETTINGS, 14),
+    ).toBe(false);
+    expect(
+      storageCleanupSettledSubagentEligible(
+        shell({ settledAt: at(-30 * DAY_MS) }),
+        NOW_MS,
+        DEFAULT_SERVER_SETTINGS,
+        7,
+      ),
+    ).toBe(false);
+    expect(
+      storageCleanupSettledSubagentEligible(
+        subagentShell("sub-pinned", "parent-1", { pinnedAt: at(-20 * DAY_MS) }),
+        NOW_MS,
+        DEFAULT_SERVER_SETTINGS,
+        7,
+      ),
+    ).toBe(false);
+    expect(
+      storageCleanupSettledSubagentEligible(
+        subagentShell("sub-side", "parent-1", {
+          lineage: {
+            rootThreadId: ThreadId.make("parent-1"),
+            parentThreadId: ThreadId.make("parent-1"),
+            relationshipToParent: "subagent",
+            sideChat: true,
+          },
+        }),
+        NOW_MS,
+        DEFAULT_SERVER_SETTINGS,
+        7,
+      ),
+    ).toBe(false);
+    expect(
+      storageCleanupSettledSubagentEligible(
+        subagentShell("sub-recent-msg", "parent-1", { latestUserMessageAt: at(-2 * DAY_MS) }),
+        NOW_MS,
+        DEFAULT_SERVER_SETTINGS,
+        7,
+      ),
+    ).toBe(false);
+  });
+
+  it.effect(
+    "deletes expired settled subagents bottom-up while protecting forks, active tasks, outbox work, and live own worktrees",
+    () =>
+      runCleanupTest(
+        Effect.gen(function* () {
+          yield* TestClock.setTime(NOW_MS);
+          const sql = yield* SqlClient.SqlClient;
+          const fixture = yield* cleanupFixture(
+            {
+              ...DEFAULT_SERVER_SETTINGS.storageCleanup,
+              settledSubagentsAfterDays: 7,
+            },
+            sql,
+          );
+          const ts = DateTime.formatIso(at(-10 * DAY_MS));
+
+          const parent = shell({ id: ThreadId.make("parent-1"), worktreePath: null });
+          const expiredParentSub = subagentShell("sub-mid", "parent-1");
+          const expiredLeaf = subagentShell("sub-leaf", "sub-mid");
+          const forkSource = subagentShell("sub-fork-src", "parent-1");
+          const liveFork = shell({
+            id: ThreadId.make("live-fork"),
+            forkedFrom: {
+              type: "run",
+              threadId: ThreadId.make("sub-fork-src"),
+              runId: RunId.make("run-1"),
+            },
+          });
+          const activeTaskChild = subagentShell("sub-active-task", "parent-1");
+          const outboxChild = subagentShell("sub-outbox", "parent-1");
+          const ownWorktreeSub = subagentShell("sub-own-wt", "parent-1", {
+            branch: "sub-branch",
+            worktreePath: fixture.worktree,
+          });
+          const allThreads = [
+            parent,
+            expiredParentSub,
+            expiredLeaf,
+            forkSource,
+            liveFork,
+            activeTaskChild,
+            outboxChild,
+            ownWorktreeSub,
+          ];
+          fixture.setThreads(allThreads);
+
+          for (const thread of allThreads) {
+            yield* sql`INSERT INTO orchestration_v2_projection_threads ${sql.insert({
+              thread_id: thread.id,
+              project_id: "project-1",
+              title: thread.title,
+              default_provider: "codex",
+              runtime_mode: "full-access",
+              interaction_mode: "default",
+              created_at: ts,
+              updated_at: ts,
+              archived_at: null,
+              deleted_at: null,
+              payload_json: JSON.stringify(thread),
+            })}`;
+          }
+          yield* sql`INSERT INTO orchestration_v2_projection_subagents ${sql.insert({
+            subagent_id: "task-active",
+            thread_id: "parent-1",
+            run_id: null,
+            parent_node_id: "node-parent-1",
+            provider: "codex",
+            driver: "codex",
+            provider_instance_id: "codex",
+            provider_thread_id: null,
+            child_thread_id: "sub-active-task",
+            origin: "app_owned",
+            status: "running",
+            started_at: ts,
+            completed_at: null,
+            updated_at: ts,
+            completion_delivery_state: "pending",
+            payload_json: JSON.stringify({ origin: "app_owned", status: "running" }),
+          })}`;
+          yield* sql`INSERT INTO orchestration_v2_effect_outbox ${sql.insert({
+            effect_id: "eff-pending",
+            command_id: "cmd-1",
+            thread_id: "sub-outbox",
+            effect_type: "provider-turn.start",
+            status: "pending",
+            attempt_count: 0,
+            available_at: ts,
+            payload_json: "{}",
+            created_at: ts,
+            updated_at: ts,
+          })}`;
+
+          const report = yield* fixture.service.runNow;
+          const deletedIds = fixture.dispatchedCommands
+            .filter((cmd) => cmd.type === "thread.delete")
+            .map((cmd) => cmd.threadId);
+          expect(deletedIds).toEqual([ThreadId.make("sub-leaf"), ThreadId.make("sub-mid")]);
+          expect(report.entries.find((e) => e.kind === "settled-subagents")).toMatchObject({
+            kind: "settled-subagents",
+            outcome: "removed",
+            reason: "Removed 2 settled subagent threads",
+            files: 2,
+          });
+        }).pipe(Effect.provide(Sqlite.layerMemory)),
       ),
   );
 });

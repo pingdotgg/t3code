@@ -22590,7 +22590,6 @@
   "97338960aeefa5d8": "Очистка рабочих деревьев",
   "28bd74dbcf420b82": "диск хранилище автоматически удалить удалённые архивные треды старые неактивные слитые разобранные неизменённые рабочие деревья хранение дни проект наследовать выкл свой",
   "f144f369ccedfeb3": "расположение рабочих деревьев папка каталог путь диск внешний",
-  "4bd0a9f2670abf4d": "диск хранилище удалить старые артефакты браузера снимки экрана записи ротация логов очистка хранение",
   "86ec9e3898be8799": "Значения по умолчанию и переопределения проектов",
   "f16215f14985b810": "модель рабочая область окружения проекты наследование копия",
   "7044ba9a74911be1": "Обзор проекта",
@@ -25319,5 +25318,12 @@
   "1c62629150f90c20": "Все репозитории этого владельца",
   "d474542c17ada902": "Добавить переопределение",
   "8077d6efcae6cf94": "Загрузка issues",
-  "cd87cdd348f8dc82": "Не удалось загрузить issues"
+  "cd87cdd348f8dc82": "Не удалось загрузить issues",
+  "edf5d6e8ae63f9ab": "Settled subagents",
+  "fa1d044cfa2effef": [
+    ["count", "plural", { "one": [["formatted"], " thread"], "other": [["formatted"], " threads"] }]
+  ],
+  "6a776d551694c28d": "Delete settled subagent history",
+  "219ab69ba2e60f31": "Delete settled subagent threads after this many days so their history can be reclaimed from the database. Top-level threads are kept.",
+  "63b12f786840c05b": "disk storage delete old browser artifacts screenshots captures rotated logs settled subagent history database cleanup retention"
 }
