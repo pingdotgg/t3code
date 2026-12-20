@@ -1113,7 +1113,13 @@ function ResourceTelemetryDiagnosticsBody({
                 : gt`Sampling every ...`}
             </div>
           </div>
-          <div className="grid grid-cols-1 divide-x divide-y divide-border/55 sm:grid-cols-2 lg:grid-cols-3">
+          <div
+            className={cn(
+              "grid grid-cols-1 *:border-border/55 max-sm:*:not-last:border-b",
+              "sm:grid-cols-2 sm:max-lg:*:odd:border-e sm:max-lg:*:nth-last-[n+3]:border-b",
+              "lg:grid-cols-3 lg:*:not-nth-[3n]:border-e lg:*:nth-last-[n+4]:border-b",
+            )}
+          >
             <IconStat
               icon={<CpuIcon className="size-3.5" />}
               label={gt`Current CPU`}
