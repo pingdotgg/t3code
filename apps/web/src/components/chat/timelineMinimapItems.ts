@@ -131,6 +131,18 @@ const BLOCK_CHILDREN = new Set([
   "h6",
 ]);
 
+function isInlineImage(node: Nodes | undefined): boolean {
+  if (node?.type !== "element") return false;
+  if (node.tagName === "img") return true;
+  const child = node.children[0];
+  return (
+    node.tagName === "a" &&
+    node.children.length === 1 &&
+    child?.type === "element" &&
+    child.tagName === "img"
+  );
+}
+
 function markdownNodeText(node: Nodes): string {
   if (node.type === "text") return node.value;
   if (node.type === "element" && node.tagName === "br") return " ";
@@ -164,11 +176,13 @@ function markdownNodeText(node: Nodes): string {
   const text =
     node.type === "element" && INLINE_PARENTS.has(node.tagName)
       ? node.children
-          .map((child) =>
-            child.type === "element" && BLOCK_CHILDREN.has(child.tagName)
-              ? ` ${markdownNodeText(child)} `
-              : markdownNodeText(child),
-          )
+          .map((child, index, siblings) => {
+            const value = markdownNodeText(child);
+            if (child.type === "element" && BLOCK_CHILDREN.has(child.tagName)) return ` ${value} `;
+            return index > 0 && isInlineImage(child) && isInlineImage(siblings[index - 1])
+              ? ` ${value}`
+              : value;
+          })
           .join("")
       : node.children.map(markdownNodeText).join(" ");
   // Like copied text: 10<sup>6</sup> is not 106.
