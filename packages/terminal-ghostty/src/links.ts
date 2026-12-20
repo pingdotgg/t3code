@@ -903,8 +903,8 @@ function extractUnframedLinks(
     (hadolintFile?.[0].includes(" ") ? hadolintFile : null) ??
     (goFrame?.[1] ? { 0: line.slice(...goFrame[1]), index: goFrame[1][0] } : null);
   // Any space in a tsc, bash, Icarus Verilog, codespell, flawfinder, cpplint, Docutils, pydocstyle,
-  // roff or SWIG path or a Go frame may instead separate a build prefix or other paths, so its bare
-  // paths stay fallbacks.
+  // roff, SWIG or hadolint path or a Go frame may instead separate a build prefix or other paths, so
+  // its bare paths stay fallbacks.
   const mayIncludeProse = (match: TerminalLinkMatch) =>
     match.start === spaced?.index || QUOTED_PROSE_PATTERN.test(match.text);
   const delimitedMatches = collectMatches(line, "path", spaced ? [spaced, ...quoted] : quoted, [
