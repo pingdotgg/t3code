@@ -3,6 +3,7 @@ import { windowsPowerShellPath } from "@t3tools/shared/windowsSystem";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
@@ -18,6 +19,7 @@ import {
 } from "./pinnedRuntime.ts";
 import {
   compareExactServiceVersions,
+  decodeServiceLauncherContext,
   isExactServiceVersion,
   isSupportedLauncherProtocol,
   SERVICE_LAUNCHER_CONTEXT_ENV,
@@ -47,7 +49,13 @@ export type ServicePreflightResult =
 export const runningServiceLauncherVersion = Effect.fn("cloud.service_preflight.launcher_version")(
   function* () {
     const env = yield* HostProcess.Environment;
-    if (!env[SERVICE_LAUNCHER_CONTEXT_ENV]) return undefined;
+    const raw = env[SERVICE_LAUNCHER_CONTEXT_ENV];
+    if (!raw) return undefined;
+    const reported = decodeServiceLauncherContext(raw)?.launcherVersion;
+    if (reported !== undefined) return reported;
+
+    const versionOf = (program: string | undefined) =>
+      program?.match(/[\\/]versions[\\/]([^\\/]+)[\\/]t3(?:\.exe)?$/i)?.[1];
     const platform = yield* HostProcess.Platform;
     const parentPid = process.ppid;
     if (platform === "linux") {
@@ -57,7 +65,7 @@ export const runningServiceLauncherVersion = Effect.fn("cloud.service_preflight.
       for (;;) {
         const args = yield* fs.readFileString(`/proc/${pid}/cmdline`);
         const [program, command] = args.split("\0");
-        if (command === "__service-launcher") return program;
+        if (command === "__service-launcher") return versionOf(program);
         if (command !== "__process-launcher" && command !== "serve") return undefined;
         const status = yield* fs.readFileString(`/proc/${pid}/status`);
         const parent = /^PPid:\s*(\d+)$/m.exec(status)?.[1];
@@ -77,7 +85,7 @@ export const runningServiceLauncherVersion = Effect.fn("cloud.service_preflight.
         ],
         timeout: Duration.seconds(5),
       });
-      return result.stdout.trim();
+      return versionOf(result.stdout.trim());
     }
     const parent = yield* runner.run({
       command: "/bin/ps",
@@ -91,19 +99,26 @@ export const runningServiceLauncherVersion = Effect.fn("cloud.service_preflight.
       args: ["-ww", "-o", "command=", "-p", pid],
       timeout: Duration.seconds(5),
     });
-    return result.stdout.trim().split(" __service-launcher", 1)[0];
+    const program = result.stdout.trim().match(/^(.*) __service-launcher(?: |$)/)?.[1];
+    if (!program?.endsWith("/runtime/launcher/t3")) return versionOf(program);
+
+    // launchd keeps the old inode running when the launcher and its marker are replaced.
+    // Read the marker first, then verify that the process still maps that copy.
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const marker = path.join(path.dirname(program), ".install-complete");
+    return yield* Effect.gen(function* () {
+      const version = (yield* fs.readFileString(marker)).trim();
+      const { ino } = yield* fs.stat(program);
+      if (Option.isNone(ino) || !isExactServiceVersion(version)) return null;
+      const images = yield* runner.run({
+        command: "/usr/sbin/lsof",
+        args: ["-a", "-p", pid, "-d", "txt", "-Fi", "--", program],
+        timeout: Duration.seconds(5),
+      });
+      return images.stdout.split("\n").includes(`i${ino.value}`) ? version : null;
+    }).pipe(Effect.orElseSucceed(() => null));
   },
-  Effect.flatMap((program) =>
-    Effect.gen(function* () {
-      if (!program || !/[\\/]t3(?:\.exe)?$/i.test(program)) return undefined;
-      const path = yield* Path.Path;
-      const dir = path.dirname(program);
-      if (path.basename(path.dirname(dir)) === "versions") return path.basename(dir);
-      if (path.basename(dir) !== "launcher") return undefined;
-      const fs = yield* FileSystem.FileSystem;
-      return (yield* fs.readFileString(path.join(dir, ".install-complete"))).trim();
-    }),
-  ),
   Effect.orElseSucceed(() => undefined),
 );
 
@@ -111,7 +126,7 @@ export function runServicePreflight(input: {
   readonly databasePath: string;
   readonly launcherProtocol: number;
   readonly version?: string;
-  readonly launcherVersion?: string | undefined;
+  readonly launcherVersion?: string | null | undefined;
 }): ServicePreflightResult {
   const version = input.version ?? packageJson.version;
   const { launcherProtocol } = input;
@@ -134,13 +149,18 @@ export function runServicePreflight(input: {
   const { launcherVersion } = input;
   if (
     launcherVersion !== undefined &&
-    isExactServiceVersion(launcherVersion) &&
-    compareExactServiceVersions(launcherVersion, "0.1.17-nightly.20261217.6373") < 0
+    (launcherVersion === null ||
+      (isExactServiceVersion(launcherVersion) &&
+        compareExactServiceVersions(launcherVersion, "0.1.17-nightly.20261217.6373") < 0))
   ) {
+    const problem =
+      launcherVersion === null
+        ? "Could not verify that the running service launcher can safely roll back this update."
+        : `The running t3@${launcherVersion} service launcher can damage the database if an update rolls back.`;
     return {
       status: "blocked",
       version,
-      reason: `The running t3@${launcherVersion} service launcher can damage the database if an update rolls back. In a terminal outside T3 Code on the server machine, stop the service and back up the database, then run \`t3 update ${version} --yes\` to replace the launcher.`,
+      reason: `${problem} In a terminal outside T3 Code on the server machine, stop the service and back up the database, then run \`t3 update ${version} --yes\` to replace the launcher.`,
     };
   }
 
