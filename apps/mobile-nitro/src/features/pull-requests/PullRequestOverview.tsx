@@ -31,7 +31,7 @@ import { useTheme } from "../../ui/theme.ts";
 import { confirmAction, copyText, showAlert } from "../../ui/uikit.ts";
 import { singlePullRequestMergeAllowed } from "@t3tools/client-runtime/pull-request-stack";
 import { labelColor, TextButton } from "../forge/ForgeUI.tsx";
-import { relativeTime } from "../home/threadRowStatus.ts";
+import { formatRelativeTimeSentence, updatedAgo } from "@t3tools/client-runtime/relative-time";
 import { PullRequestBody, PullRequestBodyToggle } from "./PullRequestBody.tsx";
 import {
   changeRequestTermKind,
@@ -205,6 +205,7 @@ export const PullRequestHeader = memo(function PullRequestHeader(props: {
     pr.deletions !== undefined &&
     (isDetail || pr.additions + pr.deletions > 0);
   const changedFiles = "changedFiles" in pr ? pr.changedFiles : undefined;
+  const updated = formatRelativeTimeSentence(pr.updatedAt, updatedAgo, m, props.nowMs);
   return (
     <View layout={{ gap: 20, paddingLeft: 16, paddingRight: 16, paddingTop: 8, paddingBottom: 20 }}>
       <View layout={{ gap: 12 }}>
@@ -244,9 +245,11 @@ export const PullRequestHeader = memo(function PullRequestHeader(props: {
           >
             {pr.author?.login ?? m(msg("Unknown author"))}
           </Text>
-          <Text fontSize={11} color={theme.secondary} numberOfLines={1} iosRenderer="core-text">
-            {m(msg`Updated ${{ time: relativeTime(pr.updatedAt, props.nowMs) }} ago`)}
-          </Text>
+          {updated ? (
+            <Text fontSize={11} color={theme.secondary} numberOfLines={1} iosRenderer="core-text">
+              {updated}
+            </Text>
+          ) : null}
         </View>
         <View layout={{ flexDirection: "row", alignItems: "flex-start", gap: 6 }}>
           <BranchName name={pr.baseBranch} />

@@ -41,7 +41,7 @@ import { filterGroup, filterMenu, NavigationBar } from "../../ui/NavigationBar.t
 import { useTheme } from "../../ui/theme.ts";
 import { rem, useTextRoles } from "../../ui/typography.ts";
 import { chooseOption, confirmAlert, showAlert } from "../../ui/uikit.ts";
-import { relativeTime } from "../home/threadRowStatus.ts";
+import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
 import { useNowMinuteMs } from "../usage/UsageLimits.tsx";
 import { Note, SETTINGS_SECTION_GAP, SettingsPage } from "./controls.tsx";
 
@@ -241,7 +241,7 @@ function ArchivedThreadRow(props: {
       iconColor={theme.iconMuted}
       title={thread.title}
       {...(subtitle.length === 0 ? {} : { subtitle: subtitle.join(" · ") })}
-      detail={relativeTime(thread.archivedAt ?? thread.updatedAt, props.nowMs)}
+      detail={formatCompactRelativeTime(thread.archivedAt ?? thread.updatedAt, m, props.nowMs)}
       onPress={() => void openThreadActions(thread)}
     />
   );
