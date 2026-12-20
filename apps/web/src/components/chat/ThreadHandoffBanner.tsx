@@ -213,6 +213,12 @@ export function useThreadHandoffBannerItem(
                       viaEnvironmentId: shell.environmentId,
                       ...there,
                     }),
+                    search: environmentTurnedOff(
+                      appAtomRegistry.get(environmentCatalog.catalogValueAtom),
+                      handoff.environmentId,
+                    )
+                      ? {}
+                      : { connect: true },
                   }))
             }
           >
