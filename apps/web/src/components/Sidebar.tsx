@@ -37,6 +37,7 @@ import {
   inboxThreadSortKey,
   isThreadWorking,
 } from "@t3tools/client-runtime/state/thread-inbox";
+import { createMemoizedSettledThreadSorter } from "@t3tools/client-runtime/state/thread-list";
 import { activeThreadSortKey, sortSettledThreads } from "@t3tools/client-runtime/state/thread-sort";
 import {
   nextShownOrder,
@@ -383,6 +384,7 @@ const SNOOZED_SHELF_EXPANDED_KEY = "t3code:sidebar:snoozed-expanded";
 const WORKING_SHELF_EXPANDED_KEY = "t3code:sidebar:working-expanded";
 
 const inboxReturns = createInboxReturnTracker();
+const sortSettled = createMemoizedSettledThreadSorter<EnvironmentThreadShell>();
 
 type SidebarOptimisticDrop = {
   readonly key: string;
@@ -735,7 +737,7 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
       firstValidTimestampMs(left.snoozedUntil ?? null) -
       firstValidTimestampMs(right.snoozedUntil ?? null),
   );
-  const sortedSettled = sortSettledThreads(settled);
+  const sortedSettled = sortSettled(settled);
   return {
     pinnedThreads:
       optimisticDrop?.section !== "pinned" || optimisticDrop.order === null
