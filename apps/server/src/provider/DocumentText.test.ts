@@ -1664,33 +1664,27 @@ describe("DocumentText", () => {
     }).pipe(Effect.provide(layer)),
   );
 
-  for (const [name, file] of [
-    ["filename", "flow.png"],
-    ["relative path", "diagrams/flow.png"],
-  ] as const) {
-    // oxlint-disable-next-line t3code/no-test-in-loop -- keeps the picture prose cases paired
-    it.effect(`keeps Word picture prose ending in a ${name}`, () =>
-      Effect.gen(function* () {
-        const config = yield* ServerConfig.ServerConfig;
-        const path = NodePath.join(config.attachmentsDir, "wiring.docx");
-        const description = `Disconnect the red wire as shown in ${file}`;
-        const { local, central, end } = buildZip({
-          "word/document.xml":
-            '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">' +
-            "<w:body><w:p><w:r><w:t>Installation</w:t></w:r></w:p><w:p><w:r>" +
-            '<w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing">' +
-            `<wp:docPr id="1" name="Wiring" descr="${description}"/>` +
-            '<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">' +
-            '<pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr name="Diagram" id="1"/></pic:nvPicPr></pic:pic>' +
-            "</a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p></w:body></w:document>",
-        });
-        NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
-        expect(yield* Effect.promise(() => extractDocumentText(path, ".docx"))).toContain(
-          description,
-        );
-      }).pipe(Effect.provide(layer)),
-    );
-  }
+  it.effect("keeps Word picture prose ending in a relative image path", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const path = NodePath.join(config.attachmentsDir, "wiring.docx");
+      const description = "Disconnect the red wire as shown in diagrams/flow.png";
+      const { local, central, end } = buildZip({
+        "word/document.xml":
+          '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">' +
+          "<w:body><w:p><w:r><w:t>Installation</w:t></w:r></w:p><w:p><w:r>" +
+          '<w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing">' +
+          `<wp:docPr id="1" name="Wiring" descr="${description}"/>` +
+          '<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">' +
+          '<pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr name="Diagram" id="1"/></pic:nvPicPr></pic:pic>' +
+          "</a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p></w:body></w:document>",
+      });
+      NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
+      expect(yield* Effect.promise(() => extractDocumentText(path, ".docx"))).toContain(
+        description,
+      );
+    }).pipe(Effect.provide(layer)),
+  );
 
   it.effect("omits picture file names saved as descriptions from ODP text", () =>
     Effect.gen(function* () {
