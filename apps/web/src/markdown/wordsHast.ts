@@ -784,8 +784,9 @@ function recoverIndentedCode(
     return false;
   }
   value = dedentIndentedCode(expandIndentedCodeTabs(value, walk.source, itemStart));
-  // The prefix keeps block syntax at the start, such as `#`, from opening a block.
-  const source = `${walk.definitions(value)}${INLINE_PREFIX}${value}`;
+  // The prefix keeps block syntax at the start, such as `#` or a definition, from opening a block.
+  value = `${INLINE_PREFIX}${value}`;
+  const source = `${walk.definitions(value)}${value}`;
   const recovered = walk.render(source);
   const block = recovered.children.find((child) => child.type === "element");
   if (!block || !/^(?:p|h[1-6])$/.test(block.tagName)) return false;

@@ -324,6 +324,14 @@ describe("wordsHast", () => {
     expect(wordsHtml("-\t\t\tfirst\n\n\t\t\t[second](https://example.com)")).toContain(
       '<a href="https://example.com">second</a>',
     );
+    // The first line is text, so what looks like a definition there defines nothing.
+    for (const pad of [" ".repeat(9), " ".repeat(6)]) {
+      expect(
+        wordsHtml(
+          `-${pad}[label]: https://example.org\n\n      Read [docs][label].\n\n[label]: https://correct.example`,
+        ),
+      ).toContain('<a href="https://correct.example">docs</a>');
+    }
     // Typed indentation counts from where the item's text starts, on every line.
     expect(
       wordsHtml("-         first\n\n            second", {

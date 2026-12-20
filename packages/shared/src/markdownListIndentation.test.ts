@@ -79,6 +79,11 @@ describe("remarkNormalizeListItemIndentation", () => {
     expect(renderMarkdown("-         [label]: https://example.org\n\n          next")).toContain(
       "[label]: ",
     );
+    expect(
+      renderMarkdown(
+        "-         [label]: https://example.org\n\n      Read [docs][label].\n\n[label]: https://correct.example",
+      ),
+    ).toContain('<a href="https://correct.example">docs</a>');
   });
 
   it("preserves fenced code blocks within list items", () => {
