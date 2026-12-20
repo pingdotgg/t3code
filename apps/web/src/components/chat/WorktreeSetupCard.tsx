@@ -408,7 +408,22 @@ export function WorktreeSetupCard({
         ) : null}
       </div>
       {detailsOpen ? (
-        <SetupDetails snapshot={snapshot} projectRoot={checkingProject ? projectRoot : undefined} />
+        <>
+          <SetupDetails
+            snapshot={snapshot}
+            projectRoot={checkingProject ? projectRoot : undefined}
+          />
+          {collapsed && setupStage?.status === "failed" ? (
+            <>
+              {setupStage.detail ? (
+                <p className="mb-1 ml-8 wrap-anywhere text-xs text-muted-foreground tabular-nums">
+                  {setupStage.detail}
+                </p>
+              ) : null}
+              {setupStage.tail.length > 0 ? <OutputTail lines={setupStage.tail} failed /> : null}
+            </>
+          ) : null}
+        </>
       ) : null}
     </section>
   );
