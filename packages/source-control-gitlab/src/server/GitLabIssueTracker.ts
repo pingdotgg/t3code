@@ -101,7 +101,6 @@ function parsePage(cursor: string | undefined): number | null {
   return /^[1-9]\d{0,6}$/.test(cursor) ? Number(cursor) : null;
 }
 
-/** Keep the REST page alongside the GraphQL cursor in case the host rejects the query. */
 function parseCommentsCursor(
   cursor: string,
 ): { readonly page: number; readonly cursor: string | undefined } | null {
@@ -441,8 +440,8 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
           comments,
           nextCursor: nextCursor === null ? null : `${input.page + 1}:${nextCursor}`,
         })),
-        // GitLab before 16.1 has no `Note.awardEmoji`; comments then load without reactions.
-        Effect.catchIf((error) => error.reason === "failed", fallback),
+        // Older hosts lack `Note.awardEmoji`. Switching to a REST offset mid-read can skip comments.
+        Effect.catchIf((error) => !input.cursor && error.reason === "failed", fallback),
       );
     };
 
