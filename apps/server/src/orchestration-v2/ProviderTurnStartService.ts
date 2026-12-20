@@ -974,11 +974,10 @@ export const layer: Layer.Layer<
       const sharedPolicy = sharedPaths ? yield* resolvePolicy : undefined;
       if (sharedPaths && sharedPolicy?._tag === "Success") {
         const { cwd, workspace } = sharedPolicy.success;
-        if (
-          (cwd !== null && !sharedPaths.has(cwd)) ||
-          workspace?.folders.some((folder) => !sharedPaths.has(folder.path))
-        ) {
-          return { retryWithThread: projection.thread };
+        const policyPaths = workspace?.folders.map((folder) => folder.path) ?? [];
+        if (cwd !== null) policyPaths.push(cwd);
+        if (policyPaths.some((folder) => !sharedPaths.has(folder))) {
+          return { retryCheckout: { thread: projection.thread, policyPaths } };
         }
       }
       captureStartingRun(run);
@@ -3528,12 +3527,16 @@ export const layer: Layer.Layer<
     });
 
     const sharedCheckoutRoots = Effect.fn("ProviderTurnStartService.sharedCheckoutRoots")(
-      function* (project: ProjectStore.ProjectRow) {
+      function* (project: ProjectStore.ProjectRow, policyPaths: ReadonlyArray<string>) {
         const folders = yield* projectFolders(project).pipe(
           Effect.provideService(FileSystem.FileSystem, fileSystem),
           Effect.provideService(Path.Path, path),
         );
-        const paths = new Set([project.workspaceRoot, ...folders.map((folder) => folder.path)]);
+        const paths = new Set([
+          project.workspaceRoot,
+          ...folders.map((folder) => folder.path),
+          ...policyPaths,
+        ]);
         const roots = yield* Effect.forEach(
           paths,
           (folder) => {
@@ -3591,6 +3594,7 @@ export const layer: Layer.Layer<
             }
           }
           const admissionValid = admission?.valid;
+          let policyPaths: ReadonlyArray<string> = [];
           const withLease = Effect.gen(function* () {
             const project =
               thread.worktreePath === null
@@ -3599,7 +3603,7 @@ export const layer: Layer.Layer<
                     .pipe(Effect.map(Option.getOrUndefined))
                 : undefined;
             const cwd = thread.worktreePath ?? project?.workspaceRoot;
-            const shared = project ? yield* sharedCheckoutRoots(project) : undefined;
+            const shared = project ? yield* sharedCheckoutRoots(project, policyPaths) : undefined;
             // Settling a turn a restart cut off, or moving to a compacted session, changes what a
             // start reads, so it starts again; each can happen once.
             const startAttempt = start(input, captureStartingRun, admissionValid, shared?.paths);
@@ -3627,13 +3631,16 @@ export const layer: Layer.Layer<
           let providerTurn = yield* withLease;
           while (
             providerTurn === RETRY_ADMISSION ||
-            (providerTurn && ("retryWithThread" in providerTurn || "worktreeSetup" in providerTurn))
+            (providerTurn && ("retryCheckout" in providerTurn || "worktreeSetup" in providerTurn))
           ) {
             if (providerTurn === RETRY_ADMISSION) {
               if (!admission) return;
               yield* admission.retry;
-            } else if ("retryWithThread" in providerTurn) {
-              thread = providerTurn.retryWithThread;
+            } else if (providerTurn.retryCheckout !== undefined) {
+              thread = providerTurn.retryCheckout.thread;
+              // A policy override can name a cwd outside the project. Lease it on retry, but
+              // resolve grants again under the new leases in case a folder was removed.
+              policyPaths = providerTurn.retryCheckout.policyPaths;
             } else if (!(yield* providerTurn.worktreeSetup)) return;
             providerTurn = yield* withLease;
           }
