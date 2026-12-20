@@ -82,9 +82,9 @@ function textSidecars(path: string): [string, ...string[]] {
       `${base}-v8.txt`,
       ...v7,
     ];
-    if (extension === ".rtf") return [`${base}-v12.txt`, `${base}-v11.txt`, ...v10];
     const v12: [string, ...string[]] = [`${base}-v12.txt`, `${base}-v11.txt`, ...v10];
     const v13: [string, ...string[]] = [`${base}-v13.txt`, ...v12];
+    if (extension === ".rtf") return v13;
     const v14: [string, ...string[]] = [`${base}-v14.txt`, ...v13];
     const v15: [string, ...string[]] = [`${base}-v15.txt`, ...v14];
     const v16: [string, ...string[]] = [`${base}-v16.txt`, ...v15];
@@ -96,13 +96,9 @@ function textSidecars(path: string): [string, ...string[]] {
     const v22: [string, ...string[]] = [`${base}-v22.txt`, ...v21];
     const v23: [string, ...string[]] = [`${base}-v23.txt`, ...v22];
     const v24: [string, ...string[]] = [`${base}-v24.txt`, ...v23];
-    if (extension === ".epub") return v24;
-    const v27: [string, ...string[]] = [
-      `${base}-v27.txt`,
-      `${base}-v26.txt`,
-      `${base}-v25.txt`,
-      ...v24,
-    ];
+    const v25: [string, ...string[]] = [`${base}-v25.txt`, ...v24];
+    if (extension === ".epub") return v25;
+    const v27: [string, ...string[]] = [`${base}-v27.txt`, `${base}-v26.txt`, ...v25];
     return extension === ".docx"
       ? [`${base}-v30.txt`, `${base}-v29.txt`, `${base}-v28.txt`, ...v27]
       : v27;
