@@ -1701,7 +1701,7 @@ export class LoadEarlier extends Command.Service<LoadEarlier>()("t3/thread/LoadE
 const MAX_CITATION_PAGES = 20;
 
 /** A page of history toward `/fork`'s reply: the turns a jump skipped, else the next older page. */
-class LoadForkPage extends Command.Service<LoadForkPage>()("t3/thread/LoadForkPage", {
+export class LoadForkPage extends Command.Service<LoadForkPage>()("t3/thread/LoadForkPage", {
   args: { threadId: ThreadId, gapSeamItemId: Schema.optional(Schema.String) },
   success: ThreadViewMessage,
 }) {
