@@ -10,6 +10,7 @@ import {
   inlineCodeFilePathCandidate,
   isMarkdownFileLinkLabel,
   parseMarkdownFileLink,
+  safeDecodeURIComponent,
 } from "./markdownLinks.ts";
 import { remarkEndAutolinksAtScriptPunctuation } from "./markdownScriptPunctuationAutolinks.ts";
 import { fileBasename } from "./path.ts";
@@ -291,7 +292,8 @@ function sourceControlPlace(host: string, path: ReadonlyArray<string>) {
   if (kind === "merge_requests" && id) return `${repo} merge request ${id}`;
   if (kind === "issues" && id) return `${repo} issue ${id}`;
   if (kind === "commit" && id) return `${repo} commit ${id.slice(0, 7)}`;
-  if (kind === "blob" && rest.length) return `${rest.at(-1)} in ${repo}`;
+  const filename = rest.at(-1);
+  if (kind === "blob" && filename) return `${safeDecodeURIComponent(filename)} in ${repo}`;
   return `${repo} on ${site}`;
 }
 
