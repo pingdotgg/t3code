@@ -44,11 +44,14 @@ for app_id in com.apple.Notes com.apple.reminders com.apple.AddressBook com.appl
 done
 sudo_ killall tccd || true
 
-# Same flags T3 Code passes, so the runner finds it the way it finds the app's own driver.
+# Same flags T3 Code passes, so the runner finds it the way it finds the app's own driver. It
+# starts in the login session, as under the app: started from SSH it has no window server, so it
+# skips its main loop and undoes apps' self-activations late.
 "$driver" stop --socket /tmp/cub-driver.sock >/dev/null 2>&1 || true
 "$driver" telemetry disable >/dev/null
-nohup "$driver" serve --embedded --no-permissions-gate --socket /tmp/cub-driver.sock \
-  --host-bundle-id com.t3tools.t3code --permission-mode standard >/tmp/cub-driver.log 2>&1 </dev/null &
+sudo_ launchctl asuser "$(id -u)" sudo -u "$(id -un)" /bin/bash -c "nohup '$driver' serve --embedded \
+  --no-permissions-gate --socket /tmp/cub-driver.sock --host-bundle-id com.t3tools.t3code \
+  --permission-mode standard >/tmp/cub-driver.log 2>&1 </dev/null &"
 for _ in $(seq 1 20); do [ -S /tmp/cub-driver.sock ] && break; sleep 0.5; done
 "$driver" call --socket /tmp/cub-driver.sock check_permissions '{}' | grep -E '"(accessibility|screen_recording)"'
 EOF

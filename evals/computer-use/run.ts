@@ -94,7 +94,7 @@ const sh = async (script: string) => {
 const watchFrontmost = () => {
   const timeline: Array<{ readonly atMs: number; readonly app: string }> = [];
   const started = Date.now();
-  const script = NodePath.join(import.meta.dirname, "frontmost.js");
+  const script = NodePath.join(import.meta.dirname, "frontmost.jxa");
   const child =
     vm === undefined
       ? NodeChildProcess.spawn("osascript", ["-l", "JavaScript", script], {
