@@ -267,6 +267,7 @@ export class TaskFolders extends Context.Service<
     readonly worktreeThreadIds: (
       worktreePath: string,
     ) => Effect.Effect<ReadonlyArray<ThreadId>, TaskFolderError>;
+    readonly checkUnused: (root: string, owner?: ThreadId) => Effect.Effect<string | null>;
     /** Renames the branch in every checkout to one name free in all of them. */
     readonly renameBranch: (input: {
       readonly root: string;
@@ -366,41 +367,48 @@ interface ClearedLayoutCommand {
 const layoutRefusedDetail = (refusal: string) =>
   `This project lays out its worktrees with its own command (worktreeLayout in ${T3_PROJECT_FILE_NAME}), ${refusal}`;
 
-/**
- * The bindings whose path is `worktreePath` or inside it, as written or once both sides are
- * resolved: a thread can store the worktree through a symbolic link.
- */
+// An alias can lead into the task folder before a second link leads back out of it.
+// The final destination alone misses the link that removal takes away.
+export const usesWorktreePath = Effect.fnUntraced(function* (
+  path: Path.Path,
+  root: string,
+  target: string,
+  canonical: (value: string) => Effect.Effect<string>,
+) {
+  if (isSameOrInsideProjectPath(root, target)) return true;
+  // Touching a network path from Windows signs in to its host.
+  if (isNetworkPath(root) || isNetworkPath(target)) return false;
+  if (isWithinRoot(path, target, root)) return true;
+  const realRoot = yield* canonical(root);
+  let current = target;
+  while (true) {
+    if (isWithinRoot(path, yield* canonical(current), realRoot)) return true;
+    const parent = path.dirname(current);
+    if (parent === current) return false;
+    current = parent;
+  }
+});
+
 export const findWorktreeThreadIds = Effect.fn("TaskFolders.findWorktreeThreadIds")(function* (
   bindings: ReadonlyArray<{ readonly threadId: ThreadId; readonly worktreePath: string }>,
   worktreePath: string,
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  // Touching a network path from Windows signs in to its host, so those stay as written.
-  const realPath = (target: string) =>
-    isNetworkPath(target)
-      ? Effect.succeed(target)
-      : fileSystem.realPath(target).pipe(Effect.orElseSucceed(() => path.resolve(target)));
-  const worktreeRealPath = yield* realPath(worktreePath);
-  const storedPaths = [...new Set(bindings.map((binding) => binding.worktreePath))];
-  const realPaths = new Map(
-    yield* Effect.forEach(storedPaths, (storedPath) =>
-      realPath(storedPath).pipe(Effect.map((real) => [storedPath, real] as const)),
-    ),
+  const paths = new Map<string, string>();
+  const canonical = Effect.fnUntraced(function* (target: string) {
+    const cached = paths.get(target);
+    if (cached !== undefined) return cached;
+    const real = yield* fileSystem
+      .realPath(target)
+      .pipe(Effect.orElseSucceed(() => path.resolve(target)));
+    paths.set(target, real);
+    return real;
+  });
+  const matches = yield* Effect.filter(bindings, (binding) =>
+    usesWorktreePath(path, worktreePath, binding.worktreePath, canonical),
   );
-  return bindings
-    .filter(
-      (binding) =>
-        isSameOrInsideProjectPath(worktreePath, binding.worktreePath) ||
-        (!isNetworkPath(worktreePath) &&
-          !isNetworkPath(binding.worktreePath) &&
-          isWithinRoot(path, binding.worktreePath, worktreePath)) ||
-        isSameOrInsideProjectPath(
-          worktreeRealPath,
-          realPaths.get(binding.worktreePath) ?? binding.worktreePath,
-        ),
-    )
-    .map((binding) => binding.threadId);
+  return matches.map((binding) => binding.threadId);
 });
 
 const failureDetail = (cause: unknown) =>
@@ -1326,7 +1334,7 @@ const make = Effect.gen(function* () {
           occupied(worktreePath).pipe(
             Effect.flatMap((left) =>
               left
-                ? removeCheckout({ repositoryPath: repository.path, worktreePath }, true, undefined)
+                ? removeCheckout(created, true, undefined, false, checkBindings(taskFolder.root))
                 : Effect.void,
             ),
             Effect.ignoreCause({ log: true }),
@@ -1637,21 +1645,16 @@ const make = Effect.gen(function* () {
               removeLocked(current(), {
                 force: true,
                 forget: true,
+                checkUnused: checkBindings(root),
                 deleteBranch: branch,
                 projectCommands: input.projectCommands,
               }),
             ),
-            Effect.tap(({ kept }) =>
-              kept.length === 0
-                ? Effect.void
-                : Effect.logWarning("A failed task folder was not fully removed", { root, kept }),
-            ),
-            Effect.ignoreCause({ log: true }),
             // A checkout the layout command made and this service refused was deleted as files.
             // Only then: a prune can delete a concurrent `git worktree add`'s folder before Git
             // locks it, failing the creation that won the branch.
-            Effect.andThen(
-              layoutStarted
+            Effect.tap(({ kept }) =>
+              layoutStarted && kept.length === 0
                 ? Effect.forEach(
                     checkedOutFrom,
                     (cwd) => git.pruneWorktrees({ cwd }).pipe(Effect.ignoreCause({ log: true })),
@@ -1660,14 +1663,19 @@ const make = Effect.gen(function* () {
                 : Effect.void,
             ),
             // Only now that no checkout is registered on it; most went with their checkout.
-            Effect.andThen(
-              Effect.forEach(
-                branchMadeIn,
-                (cwd) =>
-                  git.deleteLocalBranch({ cwd, refName: branch, force: true }).pipe(Effect.ignore),
-                { concurrency: REPOSITORY_CONCURRENCY, discard: true },
-              ),
+            Effect.andThen(({ kept }) =>
+              kept.length > 0
+                ? Effect.logWarning("A failed task folder was not fully removed", { root, kept })
+                : Effect.forEach(
+                    branchMadeIn,
+                    (cwd) =>
+                      git
+                        .deleteLocalBranch({ cwd, refName: branch, force: true })
+                        .pipe(Effect.ignore),
+                    { concurrency: REPOSITORY_CONCURRENCY, discard: true },
+                  ),
             ),
+            Effect.ignoreCause({ log: true }),
           ),
         ),
         Effect.mapError((cause) =>
@@ -1902,6 +1910,14 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const checkBindings = Effect.fn("TaskFolders.checkUnused")(
+    function* (root: string, owner?: ThreadId) {
+      const ids = yield* worktreeThreadIds(root);
+      return ids.some((id) => id !== owner) ? "The worktree is still used by a thread." : null;
+    },
+    Effect.orElseSucceed(() => "Could not check whether the task folder is in use."),
+  );
+
   const removeWorktreeLocked = Effect.fnUntraced(function* (
     input: Parameters<TaskFolders["Service"]["removeWorktree"]>[0],
     target: string,
@@ -1934,21 +1950,18 @@ const make = Effect.gen(function* () {
         });
       }
     }
-    // A client can attach a thread after the orphan check or before a forced retry.
-    const checkUnused = Effect.gen(function* () {
-      // A thread at the task folder root can use any checkout underneath it.
-      const threadIds = yield* worktreeThreadIds(found?.root ?? target);
-      if (threadIds.length > 0) {
-        return yield* new TaskFolderError({
-          operation: "remove",
-          detail: "The worktree is still used by a thread.",
-        });
-      }
-      return null;
-    });
+    // A thread at the task folder root can use any checkout underneath it.
+    const checkUnused = checkBindings(found?.root ?? target);
     if (taskFolder === null) {
-      yield* checkUnused;
-      return yield* git.removeWorktree({ cwd: input.cwd, path: input.path, force: input.force });
+      const reason = yield* checkUnused;
+      if (reason !== null)
+        return yield* new TaskFolderError({ operation: "remove", detail: reason });
+      return yield* git.removeWorktree({
+        cwd: input.cwd,
+        path: input.path,
+        force: input.force,
+        checkUnused,
+      });
     }
     const { kept } = yield* removeLocked(taskFolder, {
       checkUnused,
@@ -2158,6 +2171,7 @@ const make = Effect.gen(function* () {
     remove,
     removeWorktree,
     worktreeThreadIds,
+    checkUnused: checkBindings,
     renameBranch,
     restore,
     layoutCommands,

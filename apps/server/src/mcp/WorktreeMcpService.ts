@@ -368,6 +368,7 @@ const make = Effect.gen(function* () {
                   )
               : taskFolders.remove({
                   root: createdTaskFolder,
+                  checkUnused: taskFolders.checkUnused(createdTaskFolder),
                   force: true,
                   forget: true,
                   projectCommands: projectCommandsNow,

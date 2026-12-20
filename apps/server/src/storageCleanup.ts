@@ -1637,7 +1637,7 @@ const make = Effect.gen(function* () {
     // Keys are only compared, never opened, so they take pathKey's Windows case folding.
     const canonicalPaths = new Map<string, string>();
     const canonical = Effect.fnUntraced(function* (target: string) {
-      if (isWslSharePath(target)) return pathKey(target);
+      if (isNetworkPath(target)) return pathKey(target);
       const resolved = path.resolve(target);
       const cached = canonicalPaths.get(resolved);
       if (cached !== undefined) return cached;
@@ -1846,6 +1846,13 @@ const make = Effect.gen(function* () {
           Effect.filter(keys, (key: string, index: number) => {
             if (key === worktreeKey) return Effect.succeed(false);
             const stored = bindings[index]!.worktreePath!;
+            if (taskFolder !== null)
+              return TaskFolders.usesWorktreePath(path, guardedPath, stored, canonical).pipe(
+                Effect.filterOrElse(
+                  (used) => used || stored === key || isNetworkPath(stored),
+                  () => occupies(guardedPaths, key),
+                ),
+              );
             return stored !== key && guardedPaths.some((root) => inside(root, stored))
               ? Effect.succeed(true)
               : occupies(guardedPaths, key);

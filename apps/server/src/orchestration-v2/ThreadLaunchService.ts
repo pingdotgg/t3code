@@ -1311,10 +1311,7 @@ const make = Effect.gen(function* () {
             const removedPath = createdWorktreePath;
             const removedBranch = createdBranch;
             const removedTaskFolder = createdTaskFolder;
-            const checkUnused = Effect.gen(function* () {
-              const ids = yield* taskFolders.worktreeThreadIds(removedTaskFolder ?? removedPath);
-              return ids.some((id) => id !== threadId) ? "shared by another thread" : null;
-            });
+            const checkUnused = taskFolders.checkUnused(removedTaskFolder ?? removedPath, threadId);
             const remove = Effect.suspend(
               (): Effect.Effect<void, GitCommandError | TaskFolderError> =>
                 removedTaskFolder === null
@@ -1323,6 +1320,7 @@ const make = Effect.gen(function* () {
                         cwd: project.workspaceRoot,
                         path: removedPath,
                         force: true,
+                        checkUnused,
                       })
                       .pipe(
                         Effect.andThen(
