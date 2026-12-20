@@ -1614,6 +1614,7 @@ function FloatingBotAirFloatShell({
                     <FloatingBotComposer
                       threadRef={threadRef}
                       status={status}
+                      optimisticMessages={optimisticMessages}
                       editorRef={editorRef}
                       draggable={desktopPanel}
                       dragHandlers={dockDragHandlers}

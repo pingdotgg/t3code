@@ -38,14 +38,14 @@ export function resolveComposerSendDispatchMode(input: {
   readonly redirectsApproval: boolean;
   readonly override: ActiveTurnComposerAction | undefined;
 }): ActiveTurnComposerAction | null {
-  if (input.setupRunning) return "queue";
   const activeTurnDefault = input.redirectsApproval ? "steer" : input.followUpBehavior;
   const action = resolveComposerDispatchMode({
-    running: input.running && input.canSteer,
+    running: (input.running || input.setupRunning) && input.canSteer,
     alternateModifier: input.override !== undefined && input.override !== activeTurnDefault,
     activeTurnDefault,
     alwaysSteer: isBotThreadId(input.threadId),
   });
+  if (input.setupRunning && action !== "steer") return "queue";
   return action === "auto" ? null : action;
 }
 

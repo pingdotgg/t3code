@@ -1,4 +1,4 @@
-import { useAtomValue } from "@effect/atom-react";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import type { ComposerAttachmentInsertion } from "@t3tools/client-runtime/composer-editor/attachment-insertion";
 import {
   type ComposerContextReference,
@@ -7,15 +7,13 @@ import {
 } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { resolveBotComposerSendState } from "@t3tools/client-runtime/state/bot";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { ThreadListStatus } from "@t3tools/client-runtime/state/thread-status";
-import {
-  threadCanSteer,
-  threadSupportsProviderHandoff,
-} from "@t3tools/client-runtime/state/thread-workflows";
+import { threadSupportsProviderHandoff } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   AuthOrchestrationOperateScope,
   type ModelSelection,
@@ -38,6 +36,7 @@ import {
   type DragEvent as ReactDragEvent,
   type ReactNode,
   type RefObject,
+  useContext,
   useEffect,
   useRef,
   useState,
@@ -76,7 +75,12 @@ import { useQuietThreadProjection, useQuietThreadShell } from "../../state/entit
 import { useEnvironmentProviders } from "../../state/environments";
 import { serverEnvironment } from "../../state/server";
 import { readPreparedConnection, useEnvironmentScope } from "../../state/session";
-import { startComposerTurn, threadEnvironment } from "../../state/threads";
+import {
+  environmentThreadDetails,
+  environmentThreadShells,
+  startComposerTurn,
+  threadEnvironment,
+} from "../../state/threads";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { isVideoAttachment, type ChatFileAttachment } from "../../types";
 import {
@@ -146,6 +150,7 @@ import {
 import type { FloatingBotOptimisticMessage } from "./floatingBotTimeline";
 
 const EMPTY_PROVIDERS: ReadonlyArray<never> = [];
+const EMPTY_OPTIMISTIC_MESSAGES: ReadonlyArray<FloatingBotOptimisticMessage> = [];
 const NO_SKILLS: ReadonlyArray<ServerProviderSkill> = [];
 const NO_PENDING_USER_INPUTS: ReadonlyArray<PendingUserInput> = [];
 const NO_IDS: ReadonlyArray<string> = [];
@@ -161,6 +166,7 @@ function modelSelectionKey(selection: ModelSelection): string {
 export function FloatingBotComposer({
   threadRef,
   status,
+  optimisticMessages = EMPTY_OPTIMISTIC_MESSAGES,
   editorRef,
   draggable,
   dragHandlers,
@@ -175,6 +181,7 @@ export function FloatingBotComposer({
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly status: ThreadListStatus | null;
+  readonly optimisticMessages?: ReadonlyArray<FloatingBotOptimisticMessage>;
   readonly editorRef: RefObject<ComposerPromptEditorHandle | null>;
   readonly draggable: boolean;
   readonly dragHandlers: FloatingBotDockDragHandlers;
@@ -189,6 +196,7 @@ export function FloatingBotComposer({
 }) {
   const gt = useGT();
   const m = useMessages();
+  const registry = useContext(RegistryContext);
   const { resolvedTheme } = useTheme();
   const environmentId = threadRef.environmentId;
   const threadKey = scopedThreadKey(threadRef);
@@ -236,6 +244,10 @@ export function FloatingBotComposer({
   const promptRef = useRef(prompt);
   const composerImagesRef = useRef<ComposerImageAttachment[]>(composerImages);
   const composerFilesRef = useRef<ComposerFileAttachment[]>(composerFiles);
+  const optimisticMessagesRef = useRef(optimisticMessages);
+  const registryRef = useRef(registry);
+  const shellRef = useRef(shell);
+  const projectionRef = useRef(projection);
   const [cursor, setCursor] = useState(() => collapseExpandedComposerCursor(prompt, prompt.length));
   const [sending, setSending] = useState(false);
   const [dragOver, setDragOver] = useState(false);
@@ -256,6 +268,14 @@ export function FloatingBotComposer({
   useEffect(() => {
     composerFilesRef.current = composerFiles;
   }, [composerFiles]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps live registry and thread snapshots readable after async attachment preparation
+  useEffect(() => {
+    optimisticMessagesRef.current = optimisticMessages;
+    registryRef.current = registry;
+    shellRef.current = shell;
+    projectionRef.current = projection;
+  }, [optimisticMessages, registry, shell, projection]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- lets a send that finishes after the panel closed skip its state updates
   useEffect(() => {
@@ -364,19 +384,14 @@ export function FloatingBotComposer({
         ? formatModelSlugName(activeModelSelection.model)
         : gt`Model`;
 
-  const isWorking = status === "working" || status === "preparing";
-  const activeRunId =
-    projection?.runs.find(
-      (run) => run.status === "running" || run.status === "queued" || run.status === "waiting",
-    )?.id ?? null;
-  const hasInterruptibleRun = isWorking || status === "waiting" || activeRunId !== null;
-  const canSteer =
-    projection !== null &&
-    threadCanSteer(projection, {
-      compactCommandIsActive: false,
-      compactionRunning: false,
-      activeRunId,
-    });
+  const sendState = resolveBotComposerSendState({
+    shell,
+    projection,
+    pendingMessages: optimisticMessages,
+  });
+  const isWorking = sendState.running;
+  const hasInterruptibleRun =
+    sendState.running || status === "waiting" || sendState.activeRunId !== null;
   const hasPayload =
     prompt.trim().length > 0 || composerImages.length > 0 || composerFiles.length > 0;
   const showStopButton = hasInterruptibleRun && !hasPayload && allPreparingImages.length === 0;
@@ -621,6 +636,20 @@ export function FloatingBotComposer({
     setCursor(0);
 
     const prepared = await turnAttachments;
+    const liveShell =
+      registryRef.current.get(environmentThreadShells.threadShellAtom(threadRef)) ??
+      shellRef.current ??
+      shell;
+    const liveProjection =
+      registryRef.current.get(environmentThreadDetails.quietThreadAtom(threadRef))?.projection ??
+      projectionRef.current;
+    const liveSendState = resolveBotComposerSendState({
+      shell: liveShell,
+      projection: liveProjection,
+      pendingMessages: optimisticMessagesRef.current.filter(
+        (candidate) => candidate.id !== messageId,
+      ),
+    });
     const result = prepared.ok
       ? await startThreadTurn({
           environmentId,
@@ -636,9 +665,9 @@ export function FloatingBotComposer({
               }),
             },
             ...(activeModelSelection !== null ? { modelSelection: activeModelSelection } : {}),
-            runtimeMode: shell.runtimeMode,
-            interactionMode: shell.interactionMode,
-            dispatchMode: isWorking && canSteer ? "steer" : "auto",
+            runtimeMode: liveShell.runtimeMode,
+            interactionMode: liveShell.interactionMode,
+            dispatchMode: liveSendState.dispatchMode,
           },
         })
       : null;

@@ -1,14 +1,23 @@
-import type {
-  BotEmotionLabel,
-  EnvironmentId,
-  OrchestrationV2TurnItem,
-  ServerConfig,
-  ThreadId,
+import {
+  isCompactionCommandMessage,
+  type BotEmotionLabel,
+  type EnvironmentId,
+  type OrchestrationV2TurnItem,
+  type RunId,
+  type ServerConfig,
+  type ThreadId,
 } from "@t3tools/contracts";
 import { botMessageFromToolItem } from "@t3tools/shared/toolOutput";
 import { Atom } from "effect/reactivity";
 
+import { resolveComposerDispatchMode, type ComposerDispatchMode } from "./composerDispatch.ts";
 import { type EnvironmentCatalogState, enabledEnvironmentIds } from "./connections.ts";
+import {
+  threadRuntimeIsActive,
+  type EnvironmentThreadShell,
+  type ThreadStructure,
+} from "./models.ts";
+import { resolveActiveThreadRun, threadCanSteer } from "./threadWorkflows.ts";
 
 // The bot's conversation never ends, so only the tail is read; the active turn is always there.
 export const BOT_ACTIVITY_TURN_ITEM_TAIL = 40;
@@ -235,4 +244,113 @@ export function resolveBotAgentText(
   }
 
   return { text: resolved, hasReasoning, emotion };
+}
+
+const ACTIVE_BOT_RUN_STATUSES = new Set<ThreadStructure["runs"][number]["status"]>([
+  "preparing",
+  "starting",
+  "running",
+  "waiting",
+]);
+
+function isSettledCompactionStatus(
+  status: ThreadStructure["turnItems"][number]["status"],
+): boolean {
+  return (
+    status === "completed" ||
+    status === "failed" ||
+    status === "interrupted" ||
+    status === "cancelled"
+  );
+}
+
+export interface BotComposerPendingMessage {
+  readonly id: string;
+  readonly text?: string | undefined;
+  readonly attachments?: ReadonlyArray<unknown> | undefined;
+}
+
+export interface BotComposerSendState {
+  readonly running: boolean;
+  readonly activeRunId: RunId | null;
+  readonly canSteer: boolean;
+  readonly dispatchMode: ComposerDispatchMode;
+}
+
+/**
+ * Resolves how a bot composer send should be dispatched so active runs steer even before full
+ * thread detail hydrates, when list status is masked by a pending request or wait state, or
+ * during rapid back-to-back sends before projection catch-up.
+ */
+export function resolveBotComposerSendState(input: {
+  readonly shell: Pick<EnvironmentThreadShell, "runtime"> | null;
+  readonly projection: ThreadStructure | null;
+  readonly pendingMessages?: ReadonlyArray<BotComposerPendingMessage> | undefined;
+}): BotComposerSendState {
+  const activeRun = input.projection === null ? null : resolveActiveThreadRun(input.projection);
+  const shellRuntimeStale =
+    input.projection !== null &&
+    ((input.shell?.runtime?.activeRunId != null &&
+      input.projection.runs.some(
+        (run) =>
+          run.id === input.shell?.runtime?.activeRunId && !ACTIVE_BOT_RUN_STATUSES.has(run.status),
+      )) ||
+      (input.shell?.runtime?.status === "queued" &&
+        activeRun === null &&
+        !input.projection.runs.some((run) => run.status === "queued" && run.queueHeld !== true)));
+  const shellRuntimeActive = threadRuntimeIsActive(input.shell?.runtime) && !shellRuntimeStale;
+  const unprojectedSends = (input.pendingMessages ?? []).filter(
+    (pending) =>
+      !(
+        input.projection?.messages.some((message) => message.id === pending.id) ||
+        input.projection?.runs.some((run) => run.userMessageId === pending.id)
+      ),
+  );
+  const running = activeRun !== null || shellRuntimeActive || unprojectedSends.length > 0;
+  const activeRunId =
+    activeRun?.id ?? (shellRuntimeActive ? (input.shell?.runtime?.activeRunId ?? null) : null);
+  const activeRunMessage =
+    activeRun === null
+      ? undefined
+      : input.projection?.messages.find((message) => message.id === activeRun.userMessageId);
+  const activeCompactSettled =
+    input.projection !== null &&
+    activeRunId !== null &&
+    input.projection.turnItems.some(
+      (item) =>
+        item.runId === activeRunId &&
+        item.type === "compaction" &&
+        isSettledCompactionStatus(item.status),
+    );
+  const pendingCompactCommand = unprojectedSends.some((pending) =>
+    isCompactionCommandMessage({
+      role: "user",
+      text: pending.text ?? "",
+      ...(pending.attachments === undefined ? {} : { attachments: pending.attachments }),
+    }),
+  );
+  const compactCommandIsActive =
+    pendingCompactCommand ||
+    (activeRunMessage !== undefined &&
+      isCompactionCommandMessage(activeRunMessage) &&
+      !activeCompactSettled);
+  const compactionRunning =
+    input.projection !== null &&
+    activeRunId !== null &&
+    input.projection.turnItems.some(
+      (item) =>
+        item.runId === activeRunId && item.type === "compaction" && item.status === "running",
+    );
+  const canSteer = threadCanSteer(input.projection, {
+    compactCommandIsActive,
+    compactionRunning,
+    activeRunId,
+  });
+  const dispatchMode = resolveComposerDispatchMode({
+    running,
+    alternateModifier: false,
+    canSteer,
+    alwaysSteer: true,
+  });
+  return { running, activeRunId, canSteer, dispatchMode };
 }

@@ -64,8 +64,13 @@ it("steers every bot send while it works, whatever the follow-up setting or the 
     [{ threadId: BOT }, "steer"],
     [{ threadId: BOT, followUpBehavior: "steer", override: "queue" }, "steer"],
     [{ threadId: BOT, canSteer: false }, null],
-    [{ threadId: BOT, setupRunning: true }, "queue"],
+    [{ threadId: BOT, setupRunning: true }, "steer"],
+    [{ threadId: BOT, running: false, setupRunning: true }, "steer"],
+    [{ threadId: BOT, canSteer: false, setupRunning: true }, "queue"],
+    [{ threadId: BOT, running: false, setupRunning: false }, null],
     [{ threadId: THREAD }, "queue"],
+    [{ threadId: THREAD, followUpBehavior: "steer", setupRunning: true }, "steer"],
+    [{ threadId: THREAD, followUpBehavior: "queue", setupRunning: true }, "queue"],
     [{ threadId: THREAD, override: "steer" }, "steer"],
   ] as const) {
     expect(resolveComposerSendDispatchMode({ ...send, ...overrides })).toBe(dispatchMode);
