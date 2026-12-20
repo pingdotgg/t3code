@@ -449,6 +449,7 @@ export function filterKeybindingRows(
   const matchesUnassigned = matches(
     resolve(msg("Unassigned", { $context: "keyboard shortcut with no key assigned" })),
   );
+  const matchesAlways = matches(resolve(msg("Always")));
   const shortcutTokens = textQuery
     .replace(/[⌘⌃⌥⇧]/g, " $& ")
     .split(/[+\s]+/)
@@ -466,6 +467,7 @@ export function filterKeybindingRows(
         (matches(formatShortcutLabel(row.binding.shortcut, platform)) ||
           shortcutMatchesQuery(row.binding.shortcut, shortcutTokens, platform))) ||
       matches(row.when) ||
+      (!row.isUnassigned && !row.when && matchesAlways) ||
       matches(row.source)
     );
   });
