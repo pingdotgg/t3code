@@ -232,9 +232,9 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
     },
   );
 
-  it.effect(
-    "races LAN vs relay, tracks refused preferred routes, restores on auth recovery, and saves learned tailnet endpoints",
-    () => {
+  it.effect.each([false, true])(
+    "keeps the relay until the preferred LAN accepts authentication, then learns tailnet routes (upgrade headers = %s)",
+    (directWebSocketHeaders) => {
       const box = Story.Host.define("env-routes", {
         label: "Multi-route Box",
         httpBaseUrl: "http://192.168.1.50:3773",
@@ -243,6 +243,7 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
 
       return Story.make({
         name: "multi-route-racing-refusal-and-learning",
+        connection: { directWebSocketHeaders },
         initialCloudAccount: { accountId: "account-1" },
         hosts: [box],
       })(
@@ -263,6 +264,12 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         Connection.expectState(box, { prepared: { targetTag: "RelayConnectionTarget" } }),
 
         // Fast LAN refusing auth keeps Relay active and records refusedRouteIds.
+        directWebSocketHeaders &&
+          Auth.seedDirectDpop(box, {
+            connectionId: "bearer:lan-routes",
+            accessToken: "revoked-lan-token",
+            expiresInMs: 3_600_000,
+          }),
         Connection.setEndpoint(box, { origin: "http://192.168.1.50:3773", httpDelay: null }),
         Auth.setHostFault(box, {
           wsTicket: {
@@ -938,6 +945,7 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
       const dpopHost = Story.Host.define("env-dpop-headers", {
         label: "DPoP Header Box",
         httpBaseUrl: "https://dpop-headers.example.test",
+        aliasOrigins: ["https://retired.example.test"],
         dpopEnabled: true,
       });
 
@@ -947,7 +955,7 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         connection: { directWebSocketHeaders: true },
         hosts: [dpopHost],
       })(
-        Story.Relay.linkHost(dpopHost),
+        Story.Relay.linkHost(dpopHost, { httpBaseUrl: "https://retired.example.test" }),
         Story.Client.registerRelay(dpopHost),
         Story.Client.awaitConnected(dpopHost, { minGeneration: 1 }),
         Connection.expectTransport(dpopHost, {
@@ -959,6 +967,23 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
           expect(socket.headers?.dpop).toBeTruthy();
           expect(socket.url).not.toContain("wsTicket=");
         }),
+        Story.do("retire the cached tunnel", (state) => {
+          state
+            .host(dpopHost)
+            .endpointBehavior("https://retired.example.test").httpNetworkError = true;
+        }),
+        Auth.setRelay(dpopHost, {
+          endpoint: {
+            httpBaseUrl: "https://dpop-headers.example.test",
+            wsBaseUrl: "wss://dpop-headers.example.test",
+          },
+        }),
+        Auth.rememberCounts(dpopHost),
+        Auth.authorize(dpopHost, {
+          mode: "dpop",
+          expectHttpBaseUrl: "https://dpop-headers.example.test",
+        }),
+        Auth.expectCounts(dpopHost, { relayConnectsDelta: 1, wsTicketFetchesDelta: 0 }),
         Story.do("reject direct-header upgrade and allow ticket fallback", (state) => {
           const host = state.host(dpopHost);
           host.endpointBehavior(host.httpBaseUrl).failSocketOpen = true;

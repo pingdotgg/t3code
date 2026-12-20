@@ -75,6 +75,11 @@ export interface RemoteEnvironmentAuthorizationOptions {
   readonly directWebSocketHeaders?: boolean;
 }
 
+export const RequireWebSocketTicket = Context.Reference<boolean>(
+  "@t3tools/client-runtime/authorization/RequireWebSocketTicket",
+  { defaultValue: () => false },
+);
+
 export interface AuthorizedRemoteHttpEnvironment {
   readonly environmentId: EnvironmentId;
   readonly label: string;
@@ -230,7 +235,9 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
   const directTokenLocks = yield* KeyedLock.make<string>();
   const ticketFallbackOrigins = new Set<string>();
   const usesDirectHeaders = (httpBaseUrl: string) =>
-    options.directWebSocketHeaders === true && !ticketFallbackOrigins.has(originKey(httpBaseUrl));
+    options.directWebSocketHeaders === true && !ticketFallbackOrigins.has(originKey(httpBaseUrl))
+      ? Effect.map(RequireWebSocketTicket, (required) => !required)
+      : Effect.succeed(false);
   const tokenOwners = new Map<
     EnvironmentId,
     { readonly accessToken: string; readonly identity: ClientCapabilities.CloudSessionIdentity }
@@ -300,7 +307,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       readonly connectionMethod: ClientConnectionMethod;
     }) {
       const descriptor = yield* verifyDirectEndpoint(input);
-      const socket = usesDirectHeaders(input.httpBaseUrl)
+      const socket = (yield* usesDirectHeaders(input.httpBaseUrl))
         ? yield* resolveDirectBearerWebSocketConnection({
             wsBaseUrl: input.wsBaseUrl,
             bearerToken: input.bearerToken,
@@ -356,7 +363,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
     ) {
       const endpoint = directEndpoint ?? token.endpoint;
       const connectionMethod = directEndpoint === undefined ? "relay" : "direct";
-      if (usesDirectHeaders(endpoint.httpBaseUrl)) {
+      if (yield* usesDirectHeaders(endpoint.httpBaseUrl)) {
         const direct = yield* resolveDirectDpopWebSocketConnection({
           wsBaseUrl: endpoint.wsBaseUrl,
           accessToken: token.accessToken,
@@ -706,7 +713,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         connectionMethod: "direct",
       });
       const connection = { connectionId: input.connectionId, httpBaseUrl: input.httpBaseUrl };
-      if (usesDirectHeaders(input.httpBaseUrl)) {
+      if (yield* usesDirectHeaders(input.httpBaseUrl)) {
         const credential = yield* directDpopToken(connection);
         const socket = yield* resolveDirectDpopWebSocketConnection({
           wsBaseUrl: input.wsBaseUrl,
@@ -808,15 +815,20 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
     const openSocket = Effect.fnUntraced(function* (
       issued: IssuedDpopToken,
       timeoutMs?: number,
-    ): Effect.fn.Return<OpenSocketResult, ConnectionAttemptError> {
+    ): Effect.fn.Return<OpenSocketResult> {
       staleRelayDescriptor = false;
       const socket = createDpopSocket(issued.token, timeoutMs, endpoint).pipe(Effect.result);
       const known = directDescriptor ?? issued.descriptor;
       if (known !== undefined) {
         return Result.map(yield* socket, (opened) => authorized(issued.token, opened, known));
       }
-      const reading = yield* fetchDescriptor(issued.token.endpoint.httpBaseUrl, "relay").pipe(
+      const reading = yield* fetchDescriptor(
+        issued.token.endpoint.httpBaseUrl,
+        "relay",
+        timeoutMs,
+      ).pipe(
         Effect.provideService(HttpClient.HttpClient, httpClient),
+        Effect.result,
         Effect.forkChild,
       );
       const opened = yield* socket;
@@ -824,7 +836,12 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         yield* Fiber.interrupt(reading);
         return Result.fail(opened.failure);
       }
-      const descriptor = yield* Fiber.join(reading);
+      const read = yield* Fiber.join(reading);
+      if (Result.isFailure(read)) {
+        staleRelayDescriptor = true;
+        return Result.fail(read.failure);
+      }
+      const descriptor = read.success;
       if (descriptor.environmentId !== input.expectedEnvironmentId) {
         staleRelayDescriptor = true;
         return Result.fail(

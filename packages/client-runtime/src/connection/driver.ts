@@ -482,7 +482,10 @@ export const make = Effect.gen(function* () {
       sendsTokenInClear(connectionRoutes(entry), route)
         ? Effect.succeed("silent" as const)
         : checkRoute(entry, route),
-      resolver.prepare(routeEntry(entry, route)),
+      // Preflight never opens a socket, so the host must accept the credential over HTTP.
+      resolver
+        .prepare(routeEntry(entry, route))
+        .pipe(Effect.provideService(RemoteEnvironmentAuthorization.RequireWebSocketTicket, true)),
     ).pipe(Effect.withSpan("ConnectionDriver.preflight"));
 
   return ConnectionDriver.of({ connect, preflight, checkHost });
