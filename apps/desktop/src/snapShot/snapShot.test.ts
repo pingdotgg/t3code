@@ -109,6 +109,33 @@ describe("accessibleWindowElementTree", () => {
     ]);
   });
 
+  it("keeps bounds for a lone thin element and a thin wrapper around it", async () => {
+    const window = { x: 170, y: 30, width: 1_100, height: 780 };
+    const separator = { x: 570, y: 130, width: 1, height: 400 };
+    const tree = await accessibleWindowElementTree(
+      {
+        role: "window",
+        bounds: window,
+        children: async () => [
+          {
+            role: "group",
+            name: "Divider",
+            bounds: separator,
+            children: async () => [
+              { role: "separator", bounds: separator, children: async () => [] },
+            ],
+          },
+        ],
+      },
+      window,
+      { width: 2_200, height: 1_560 },
+    );
+
+    const divider = tree?.root.children[0];
+    expect(divider?.bounds).toEqual({ x: 800, y: 200, width: 2, height: 800 });
+    expect(divider?.children[0]?.bounds).toEqual({ x: 800, y: 200, width: 2, height: 800 });
+  });
+
   it("collapses anonymous wrapper chains and removes duplicate text fields", async () => {
     const tree = await accessibleWindowElementTree(
       {

@@ -141,7 +141,8 @@ type AccessibilityElement = {
   readonly children?: () => Promise<ReadonlyArray<AccessibilityElement>>;
 };
 
-type MutableAccessibilityNode = Omit<SnapShotAccessibilityNode, "children"> & {
+type MutableAccessibilityNode = Omit<SnapShotAccessibilityNode, "bounds" | "children"> & {
+  bounds: SnapShotAccessibilityNode["bounds"];
   children: Array<MutableAccessibilityNode>;
 };
 
@@ -181,10 +182,7 @@ function capturedImageBounds(
     sourceBounds.height <= 0 ||
     imageSize.width <= 0 ||
     imageSize.height <= 0 ||
-    ![bounds.x, bounds.y, bounds.width, bounds.height].every(Number.isFinite) ||
-    // Chromium on macOS clips scrolled-out elements to a 1 px strip at the scroll container's edge.
-    bounds.width <= 1 ||
-    bounds.height <= 1
+    ![bounds.x, bounds.y, bounds.width, bounds.height].every(Number.isFinite)
   ) {
     return null;
   }
@@ -369,6 +367,10 @@ export async function accessibleWindowElementTree(
   const shouldContinue = options.shouldContinue ?? (() => true);
   let descendantLocationVaries = false;
   let rootBounds = sourceBounds;
+  // Chromium on macOS clips scrolled-out elements to the same 1 px strip at the scroll
+  // container's edge; unrelated elements sharing one such strip have no real location.
+  const thinFrames = new Map<string, Array<MutableAccessibilityNode>>();
+  const ancestors: Array<MutableAccessibilityNode> = [];
 
   const descendantLocationsReliable = () =>
     options.locationsReliable !== false &&
@@ -410,6 +412,22 @@ export async function accessibleWindowElementTree(
     );
     nodes += 1;
     root ??= node;
+    if (
+      !required &&
+      node.bounds &&
+      elementBounds &&
+      (elementBounds.width <= 1 || elementBounds.height <= 1)
+    ) {
+      const key = `${elementBounds.x},${elementBounds.y},${elementBounds.width},${elementBounds.height}`;
+      const shared = thinFrames.get(key) ?? [];
+      const unrelated = shared.filter((other) => !ancestors.includes(other));
+      if (unrelated.length > 0) {
+        for (const other of unrelated) other.bounds = null;
+        node.bounds = null;
+      }
+      shared.push(node);
+      thinFrames.set(key, shared);
+    }
     options.onProgress?.(root, true, descendantLocationsReliable());
 
     const readChildren = safeProperty(() => current.children);
@@ -429,11 +447,16 @@ export async function accessibleWindowElementTree(
       truncated = true;
       return node;
     }
-    for (const child of children) {
-      const childNode = await visit(child, false, depth + 1);
-      if (!childNode) break;
-      node.children.push(childNode);
-      options.onProgress?.(root, true, descendantLocationsReliable());
+    ancestors.push(node);
+    try {
+      for (const child of children) {
+        const childNode = await visit(child, false, depth + 1);
+        if (!childNode) break;
+        node.children.push(childNode);
+        options.onProgress?.(root, true, descendantLocationsReliable());
+      }
+    } finally {
+      ancestors.pop();
     }
     return node;
   };
