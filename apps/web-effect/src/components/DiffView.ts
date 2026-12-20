@@ -2989,7 +2989,9 @@ export const DiffViewNoDeps = Html.component({
                       ? h.span
                           .class("flex flex-col gap-0.5")
                           .children(
-                            h.span.children(tabTitle(surface)),
+                            h.span
+                              .attr("dir", textDirection(tabTitle(surface)))
+                              .children(tabTitle(surface)),
                             h.span
                               .class("text-muted-foreground")
                               .children(model.deviceDetails[surface.id]),
@@ -3002,7 +3004,8 @@ export const DiffViewNoDeps = Html.component({
                   dirty: model.pendingSaves.includes(surface.id),
                   italic: isPreviewFile(surface),
                   dir:
-                    surface.kind === "thread" && model.sideChatTabs[surface.id] !== undefined
+                    surface.kind === "device" ||
+                    (surface.kind === "thread" && model.sideChatTabs[surface.id] !== undefined)
                       ? textDirection(tabTitle(surface))
                       : undefined,
                   selected: selectedIds.includes(surface.id),

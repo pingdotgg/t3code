@@ -1,3 +1,4 @@
+import { textDirection } from "@t3tools/shared/textDirection";
 import { Command, Component, Mount, Renderer, UiSchema, type View } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
 import * as Effect from "effect/Effect";
@@ -93,6 +94,7 @@ export const RenameField = Html.component({
     h.input
       .ref(RenameInput)
       .attr("aria-label", h.props.label)
+      .attr("dir", textDirection(h.props.value) ?? "auto")
       .class("w-24 min-w-0 rounded-sm bg-background px-1 outline-none ring-1 ring-inset ring-ring")
       .value(h.props.value)
       .on("input", ({ value }) => RenameFieldMessage.TypedName({ value }))
