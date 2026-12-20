@@ -9335,8 +9335,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     input: GitVcsDriver.GitCreateBranchInput,
     fallbackErrorDetail: string,
   ) {
-    // `git branch` does not read a lone - as the previous checkout.
-    const startPoint = input.startPoint === "-" ? "@{-1}" : input.startPoint;
+    // `git branch` does not read a lone - as the previous checkout. A branch name is qualified
+    // because `git branch` refuses one that a tag also has.
+    const startPoint =
+      input.startPoint === "-"
+        ? "@{-1}"
+        : !input.startPoint.startsWith("refs/") &&
+            (yield* branchExists(input.cwd, input.startPoint))
+          ? `refs/heads/${input.startPoint}`
+          : input.startPoint;
     yield* executeGitWithStableDiagnostics(
       operation,
       input.cwd,
