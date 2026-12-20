@@ -1307,12 +1307,18 @@ it.effect("keeps ambient animation at full resolution with fewer frames until th
         }
       });
 
-      // A drag-scroll repaints continuously for longer than the ambient threshold.
-      for (let frame = 0; frame < 40; frame += 1) {
-        yield* viewer.input({ type: "mouse", action: "move", x: 5, y: 5, buttons: 1 });
-        yield* animate(1, 33);
-      }
+      // A drag held still at an edge autoscrolls for longer than the ambient threshold.
+      yield* viewer.input({
+        type: "mouse",
+        action: "down",
+        button: "left",
+        x: 5,
+        y: 5,
+        buttons: 1,
+      });
+      yield* animate(40, 33);
       expect(screencastCalls()).not.toContainEqual(expect.objectContaining({ everyNthFrame: 6 }));
+      yield* viewer.input({ type: "mouse", action: "up", button: "left", x: 5, y: 5, buttons: 0 });
 
       // An animated background keeps repainting after the drag while nobody touches the page.
       yield* animate(40, 33);

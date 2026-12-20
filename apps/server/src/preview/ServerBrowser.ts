@@ -3600,7 +3600,7 @@ const make = Effect.gen(function* () {
     if (
       message.type === "wheel" ||
       (message.type === "key" && message.action !== "up") ||
-      (message.type === "mouse" && (message.action === "down" || num(message.buttons) !== 0))
+      (message.type === "mouse" && (message.action !== "move" || num(message.buttons) !== 0))
     ) {
       for (const watching of tab.viewers) watching.interacted();
     }
@@ -4106,7 +4106,9 @@ const make = Effect.gen(function* () {
       } else if (
         motion &&
         arrivedAt - motionStartedAt >= SCREENCAST_MOTION_MAX_MS &&
-        arrivedAt - interactedAt > SCREENCAST_SETTLE_MS
+        arrivedAt - interactedAt > SCREENCAST_SETTLE_MS &&
+        // A drag held still (edge autoscroll) sends no input but is still a gesture.
+        ![...tab.viewers].some((watching) => watching.pressedButtons.size > 0)
       ) {
         motion = false;
         ambient = true;
