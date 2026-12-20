@@ -843,6 +843,27 @@ describe("t3_worktree_list", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
+  it.effect("lists project branches when a removed worktree folder keeps leftovers", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const leftovers = yield* fs.makeTempDirectoryScoped({ prefix: "worktree-list-" });
+      const main = { name: "main", current: true, isDefault: true, worktreePath: null };
+      const harness = makeHarness({
+        git: {
+          listRefs: ({ cwd }) =>
+            Effect.succeed({
+              refs: cwd === leftovers ? [] : [main],
+              isRepo: cwd !== leftovers,
+              hasPrimaryRemote: false,
+              nextCursor: null,
+              totalCount: cwd === leftovers ? 0 : 1,
+            }),
+        },
+      });
+      expect((yield* listRefs(harness, leftovers)).refs).toEqual([main]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("fails instead of falling back when the worktree cannot be checked", () => {
     const harness = makeHarness({ existsFails: true });
     return Effect.gen(function* () {
