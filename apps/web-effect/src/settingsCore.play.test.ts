@@ -2,6 +2,7 @@ import { Router } from "effect/ui";
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -858,8 +859,59 @@ it.effect("a server setting saves on the machine the scope picker chose", () => 
     );
     assert.isTrue(workflowsOn(onOther));
     assert.isFalse(workflowsOn(onPrimary));
-  }).pipe(Effect.provide(LayersFixtures.makeTest({ url: "/settings", environments })));
+  }).pipe(
+    // The memory server never sends a config, and the page waits for its machine's.
+    Effect.provide(
+      LayersFixtures.makeTest({
+        url: "/settings",
+        environments,
+        serverConfigs: { [other]: ServerConfigFixtures.serverConfig() },
+      }),
+    ),
+  );
 });
+
+it.effect(
+  "settings says Loading until a connected machine's config arrives, then shows the page, as apps/web (#59909)",
+  () => {
+    const config = Deferred.makeUnsafe<ReturnType<typeof ServerConfigFixtures.serverConfig>>();
+    const other = EnvironmentId.make("env-other");
+    const environments = [
+      LayersFixtures.PRIMARY_MEMORY_ENVIRONMENT,
+      {
+        ...LayersFixtures.PRIMARY_MEMORY_ENVIRONMENT,
+        environmentId: other,
+        label: "Other",
+        primary: false,
+      },
+    ];
+    return Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(SettingsHarness, {
+        ...props("beta"),
+        scope: other,
+        environments: environments.map(({ environmentId, label, primary }) => ({
+          environmentId,
+          label,
+          primary,
+        })),
+      });
+      yield* play.expect(Locator.text("Loading…")).toExist();
+      yield* play.expect(HtmlLocator.role("button", { name: "I understand" })).toBeAbsent();
+
+      yield* Deferred.succeed(config, ServerConfigFixtures.serverConfig());
+      yield* play.expect(HtmlLocator.role("button", { name: "I understand" })).toExist();
+      yield* play.expect(Locator.text("Loading…")).toBeAbsent();
+    }).pipe(
+      Effect.provide(
+        LayersFixtures.makeTest({
+          url: "/settings",
+          environments,
+          serverConfigs: { [other]: Deferred.await(config) },
+        }),
+      ),
+    );
+  },
+);
 
 it.effect("moving between pages of different scopes paints each page whole", () =>
   Effect.gen(function* () {

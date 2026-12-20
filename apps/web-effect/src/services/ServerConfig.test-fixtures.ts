@@ -1,5 +1,6 @@
 import { ServerConfig as ServerConfigSchema } from "@t3tools/contracts";
 import type { ServerConfig as ServerConfigValue } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -56,11 +57,19 @@ export const serverConfig = (overrides: ServerConfigOverrides = {}): ServerConfi
   });
 };
 
-/** Tests: emits `initial` (when given) and stays open, like a live subscription. */
-export const makeMemory = (initial?: ServerConfigValue) =>
+/**
+ * Tests: emits `initial` (when given; an effect emits once it succeeds) and stays open, like a
+ * live subscription.
+ */
+export const makeMemory = (initial?: ServerConfigValue | Effect.Effect<ServerConfigValue>) =>
   Layer.succeed(ServerConfig, {
     config:
-      initial === undefined ? Stream.never : Stream.concat(Stream.succeed(initial), Stream.never),
+      initial === undefined
+        ? Stream.never
+        : Stream.concat(
+            Effect.isEffect(initial) ? Stream.fromEffect(initial) : Stream.succeed(initial),
+            Stream.never,
+          ),
   });
 
 export const layerMemory = makeMemory();

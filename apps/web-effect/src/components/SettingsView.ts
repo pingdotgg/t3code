@@ -1620,9 +1620,16 @@ const SettingsViewBase = SettingsDef.make({
       showScope && activeSection !== "projects" && activeSection !== "scheduled-tasks"
         ? offlineScopeOf(h.props)
         : undefined;
-    // apps/web's configPending: the scope's machine is still connecting, so the page says Loading
-    // rather than Reconnect or unsupported.
-    const configPending = offlineScope?.connecting === true;
+    // apps/web's configPending: the scope's machine is still connecting, or connected with its
+    // config on the way, so the page says Loading rather than Reconnect or unsupported. The config
+    // is this view's own scoped read, the one the page renders from, so Loading ends with it.
+    const configPending =
+      offlineScope?.connecting === true ||
+      (showScope &&
+        activeSection !== "projects" &&
+        activeSection !== "scheduled-tasks" &&
+        scopeKeyOf(h.props) !== "" &&
+        AsyncResult.isInitial(h.queries.config));
     const targetNotice = configPending
       ? null
       : searchTargetNotice(h, m, h.props, model, scopeEnvironments, {
