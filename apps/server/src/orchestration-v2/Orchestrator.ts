@@ -8604,6 +8604,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               (item.providerTurnId === null &&
                 (item.type === "system_notice" ||
                   item.type === "handoff" ||
+                  (item.status === "cancelled" &&
+                    (item.type === "run_interrupt_request" ||
+                      item.type === "run_interrupt_result" ||
+                      (item.type === "error" &&
+                        item.failure.code ===
+                          ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE))) ||
                   (item.type === "command_execution" &&
                     item.input === WORKSPACE_PREPARATION_INPUT))),
           )
