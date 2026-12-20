@@ -33,10 +33,23 @@ describe("extractTerminalLinks", () => {
       ),
     ).toEqual(["./release tools/deploy:3"]);
     expect(
+      extractTerminalLinks("release tools/deploy: line 3: missing_tool: command not found").map(
+        (link) => link.text,
+      ),
+    ).toEqual(["release tools/deploy:3"]);
+    expect(
       extractTerminalLinks("[web] ./scripts/deploy: line 3: missing_tool: command not found").map(
         (link) => link.text,
       ),
     ).toEqual(["./scripts/deploy:3"]);
+  });
+
+  it.each([
+    ["web-1  | ./scripts/deploy: line 3: x", "./scripts/deploy:3"],
+    ["web-1  | /opt/app/deploy: line 3: x", "/opt/app/deploy:3"],
+    ["web-1  | scripts/deploy: line 3: x", "scripts/deploy:3"],
+  ])("keeps a compose prefix out of the Bash script link in %s", (line, expected) => {
+    expect(extractTerminalLinks(line).map((link) => link.text)).toEqual([expected]);
   });
 
   it.each([
@@ -403,11 +416,31 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    ["sed: file my app/fix.sed line 2: unknown command: `k'", "my app/fix.sed"],
+    ["sed: file /tmp/my app/fix.sed line 2: unknown command: `k'", "/tmp/my app/fix.sed"],
+  ])("opens the spaced script path of the GNU sed error %j at its line", (line, path) => {
+    expect(extractTerminalLinks(line, "/tmp")).toEqual([
+      { kind: "path", text: `${path}:2`, start: 10, end: 10 + path.length },
+    ]);
+  });
+
+  it.each([
     ['gawk: prog.awk:3:   print "x', "prog.awk:3", "prog.awk:3"],
     ['mawk: prog.awk: line 3: runaway string constant "x ...', "prog.awk", "prog.awk:3"],
   ])("opens the program of the awk error %j at its line", (line, path, text) => {
     const start = line.indexOf(path);
     expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start, end: start + path.length },
+    ]);
+  });
+
+  it.each([
+    ["gawk: my app/sum.awk:3: x = (", "my app/sum.awk:3", "my app/sum.awk:3"],
+    ["gawk: /tmp/my app/sum.awk:3: x = (", "/tmp/my app/sum.awk:3", "/tmp/my app/sum.awk:3"],
+    ["mawk: my app/m.awk: line 1: missing ) near end of line", "my app/m.awk", "my app/m.awk:1"],
+  ])("opens the spaced program path of the awk error %j at its line", (line, path, text) => {
+    const start = line.indexOf(path);
+    expect(extractTerminalLinks(line, "/tmp")).toEqual([
       { kind: "path", text, start, end: start + path.length },
     ]);
   });
@@ -448,6 +481,22 @@ describe("extractTerminalLinks", () => {
     expect(extractTerminalLinks(line)).toEqual([
       { kind: "path", text, start: 0, end: text.length },
     ]);
+  });
+
+  it("opens the spaced document path of an xmllint error at its line", () => {
+    expect(
+      extractTerminalLinks(
+        "my app/bad.xml:3: parser error : Opening and ending tag mismatch: b line 2 and a",
+        "/work",
+      ),
+    ).toEqual([{ kind: "path", text: "my app/bad.xml:3", start: 0, end: 16 }]);
+  });
+
+  it.each([
+    ["compilation error: file bad.xsl line 4 element bogus", "bad.xsl:4", 24, 31],
+    ["runtime error: file bad.xsl line 3 element value-of", "bad.xsl:3", 20, 27],
+  ])("opens the stylesheet of the xsltproc error %j at its line", (line, text, start, end) => {
+    expect(extractTerminalLinks(line)).toEqual([{ kind: "path", text, start, end }]);
   });
 
   it("leaves an xmllint location unlinked on a row the viewport cuts off", () => {
@@ -531,6 +580,17 @@ describe("extractTerminalLinks", () => {
     });
   });
 
+  it.each([
+    ["a_test.cc:3: Failure", "a_test.cc:3"],
+    ["c_test.cpp:2", "c_test.cpp:2"],
+    ["d_test.cpp:3:", "d_test.cpp:3"],
+    ["bad.c:3: error: ';' expected (got \"return\")", "bad.c:3"],
+  ])("opens the C or C++ source of the test or tcc failure %j at its line", (line, text) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start: 0, end: text.length },
+    ]);
+  });
+
   it("links no file for a cpplint error on standard input", () => {
     const line = "-:1:  Missing space after ,  [whitespace/comma] [3]";
     expect(extractTerminalLinks(line).filter((match) => match.start === 0)).toEqual([]);
@@ -564,6 +624,15 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    ["m2.i:2: Error: Syntax error in input(1).", "m2.i:2"],
+    ["ex.i:3: Warning 401: Nothing known about base class 'Foo'. Ignored.", "ex.i:3"],
+  ])("opens the file of the SWIG message %j at its line", (line, text) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start: 0, end: text.length },
+    ]);
+  });
+
+  it.each([
     ["possible bashism in build.sh line 3 (exponentiation is not POSIX):", "build.sh"],
     ["possible bashism in postinst line 3 (exponentiation is not POSIX):", "postinst"],
   ])("opens the script of the checkbashisms warning %j at its line", (line, path) => {
@@ -580,20 +649,100 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    ["my app/bad.c:2:  [5] (buffer) gets:", "my app/bad.c:2", ["app/bad.c:2"]],
+    ["/tmp/my app/bad.c:2:  [2] (buffer) char:", "/tmp/my app/bad.c:2", ["/tmp/my", "app/bad.c:2"]],
+    ["worker - src/bad.c:2:  [5] (buffer) gets:", "worker - src/bad.c:2", ["src/bad.c:2"]],
+  ])(
+    "opens the spaced source path of the flawfinder hit %j, with its bare paths as fallbacks",
+    (line, text, inner) => {
+      expect(
+        extractTerminalLinks(line).map((link) => [
+          link.text,
+          link.start,
+          (link.inner ?? []).map((path) => path.text),
+        ]),
+      ).toEqual([[text, 0, inner]]);
+    },
+  );
+
+  it.each([
+    [" my app/bad.c:2:  [5] (buffer) gets:", "app/bad.c:2", 4],
+    ["my app/bad.c:2: [5] (buffer) gets:", "app/bad.c:2", 3],
+  ])("keeps only the part after the space of the near-flawfinder line %j", (line, text, start) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start, end: start + text.length },
+    ]);
+  });
+
+  it.each([
     ["bad.v:3: syntax error", "bad.v:3"],
     ["top.sv:2: error: Could not find variable ``x'' in ``top''", "top.sv:2"],
+    ["my dir/bad.v:3: syntax error", "my dir/bad.v:3"],
+    ["my dir/undecl.sv:2: error: Could not find variable ``y'' in ``t''", "my dir/undecl.sv:2"],
   ])("opens the Verilog file of the Icarus Verilog error %j at its line", (line, text) => {
-    expect(extractTerminalLinks(line)).toEqual([
-      { kind: "path", text, start: 0, end: text.length },
-    ]);
+    expect(
+      extractTerminalLinks(line).map(({ kind, text, start, end }) => ({ kind, text, start, end })),
+    ).toEqual([{ kind: "path", text, start: 0, end: text.length }]);
   });
 
   it.each([
     ["Error: g.dot: syntax error in line 3 near '->'", "g.dot"],
     ["Error: graphs/g.gv: syntax error in line 3 near '->'", "graphs/g.gv"],
+    ["Error: my app/g.dot: syntax error in line 3 near ';'", "my app/g.dot"],
+    ["Error: /tmp/my app/g.dot: syntax error in line 3 near ';'", "/tmp/my app/g.dot"],
   ])("opens the graph file of the Graphviz error %j at its line", (line, path) => {
     expect(extractTerminalLinks(line)).toEqual([
       { kind: "path", text: `${path}:3`, start: 7, end: 7 + path.length },
+    ]);
+  });
+
+  it.each([
+    "Error: <stdin>: syntax error in line 3 near ';'",
+    "Error:  g.dot: syntax error in line 3 near ';'",
+  ])("does not open a Graphviz error line without a plain leading file name %j", (line) => {
+    expect(extractTerminalLinks(line)).toEqual([]);
+  });
+
+  it.each([
+    ["error: parse error near line 3 of file /home/dev/a.m", "/home/dev/a.m", "3"],
+    ["I was expecting a `,' or a `}'---line 3 of file refs.bib", "refs.bib", "3"],
+    ["--line 5 of file bib/refs.bib", "bib/refs.bib", "5"],
+  ])("opens the file of the Octave or BibTeX error %j at its line", (line, path, row) => {
+    const start = line.length - path.length;
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text: `${path}:${row}`, start, end: line.length },
+    ]);
+  });
+
+  it.each([
+    ["a.groovy: 3: unexpected token: = @ line 3, column 13.", "a.groovy"],
+    ["src/a.groovy: 3: unexpected token: = @ line 3, column 13.", "src/a.groovy"],
+    ["/home/dev/a.groovy: 3: unexpected token: = @ line 3, column 13.", "/home/dev/a.groovy"],
+  ])("opens the script of the groovyc error %j at its line", (line, path) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text: `${path}:3`, start: 0, end: path.length },
+    ]);
+  });
+
+  it("leaves a bare name before `: 3: ` without Groovy's own line unlinked", () => {
+    expect(extractTerminalLinks("notes.txt: 3: meet @ line 4, column 1.")).toEqual([]);
+  });
+
+  it.each([
+    ["fatal: bad config line 10 in file .git/config", ".git/config", "10"],
+    ["fatal: bad config line 2 in file .gitmodules", ".gitmodules", "2"],
+    ["fatal: bad config line 1 in file /home/dev/.gitconfig", "/home/dev/.gitconfig", "1"],
+  ])("opens the file of the Git config error %j at its line", (line, path, row) => {
+    const start = line.length - path.length;
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text: `${path}:${row}`, start, end: line.length },
+    ]);
+  });
+
+  it("does not read a line from prose that ends in `in file`", () => {
+    const line = "Found literal --line 5 in file src/a.ts";
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text: "src/a.ts", start: line.length - "src/a.ts".length, end: line.length },
     ]);
   });
 

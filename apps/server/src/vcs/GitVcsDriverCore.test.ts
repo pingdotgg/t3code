@@ -1582,10 +1582,11 @@ describe("pullCurrentBranch", () => {
       ),
   );
 
-  it.effect("disables the fsmonitor and untracked cache for branch refresh status", () =>
+  it.effect("branch refresh sees hidden untracked files without relying on caches", () =>
     Effect.gen(function* () {
       const { cwd, initialBranch, remoteHead } = yield* cloneBehindRemote;
       yield* git(cwd, ["fetch", "origin", initialBranch]);
+      yield* git(cwd, ["config", "status.showUntrackedFiles", "no"]);
       yield* writeTextFile(cwd, "untracked.txt", "local work");
       const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
       const statusArgs: string[][] = [];
@@ -1603,9 +1604,56 @@ describe("pullCurrentBranch", () => {
 
       assert.isFalse(result.moved);
       assert.deepEqual(statusArgs, [
-        ["-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false", "status", "--porcelain"],
+        [
+          "-c",
+          "core.fsmonitor=false",
+          "-c",
+          "core.untrackedCache=false",
+          "-c",
+          "status.showUntrackedFiles=normal",
+          "status",
+          "--porcelain",
+          "--ignore-submodules=none",
+        ],
       ]);
     }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("branch refresh leaves hidden work in a nested submodule in place", () =>
+    Effect.gen(function* () {
+      const driver = yield* GitVcsDriver.GitVcsDriver;
+      const fs = yield* FileSystem.FileSystem;
+      const cwd = yield* makeTmpDir();
+      const middle = yield* makeTmpDir();
+      const leaf = yield* makeTmpDir();
+      yield* initRepoWithCommit(leaf);
+      for (const [repo, sub] of [
+        [middle, leaf],
+        [cwd, middle],
+      ] as const) {
+        yield* initRepoWithCommit(repo);
+        yield* git(repo, ["submodule", "add", NodeURL.pathToFileURL(sub).href, "dep"]);
+        yield* git(repo, ["commit", "-m", "Add dependency"]);
+      }
+      yield* git(cwd, ["submodule", "update", "--init", "--recursive"]);
+      const targetCommit = yield* git(cwd, [
+        "commit-tree",
+        "HEAD^{tree}",
+        "-p",
+        "HEAD",
+        "-m",
+        "Next",
+      ]);
+      const sub = NodePath.join(cwd, "dep");
+      const nested = NodePath.join(sub, "dep");
+      yield* git(sub, ["config", "submodule.dep.ignore", "all"]);
+      yield* git(nested, ["config", "status.showUntrackedFiles", "no"]);
+      yield* writeTextFile(nested, "draft.txt", "local work");
+
+      assert.isFalse((yield* driver.refreshCheckedOutBranch({ cwd, targetCommit })).moved);
+      yield* fs.remove(NodePath.join(nested, "draft.txt"));
+      assert.isTrue((yield* driver.refreshCheckedOutBranch({ cwd, targetCommit })).moved);
+    }).pipe(withGitFileProtocol, Effect.provide(layerTest)),
   );
 
   // A slow smudge filter (LFS) can hold the checkout past 30 seconds; killing it there leaves a
@@ -9380,6 +9428,31 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
   });
 
   describe("commit context", () => {
+    it.effect("previews and commits staged submodule updates hidden by diff.ignoreSubmodules", () =>
+      withGitFileProtocol(
+        Effect.gen(function* () {
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+          const cwd = yield* makeTmpDir();
+          const source = yield* makeTmpDir();
+          yield* initRepoWithCommit(cwd);
+          yield* initRepoWithCommit(source);
+          yield* git(cwd, ["submodule", "add", NodeURL.pathToFileURL(source).href, "lib"]);
+          yield* git(cwd, ["commit", "-m", "Add lib"]);
+          yield* git(source, ["commit", "--allow-empty", "-m", "Update lib"]);
+          const updated = yield* git(source, ["rev-parse", "HEAD"]);
+          yield* git(NodePath.join(cwd, "lib"), ["pull", "--ff-only"]);
+          yield* git(cwd, ["add", "lib"]);
+          yield* git(cwd, ["config", "diff.ignoreSubmodules", "all"]);
+
+          const context = yield* driver.prepareCommitContext(cwd);
+          assert.equal(context?.stagedSummary, "M\tlib");
+          assert.include(context?.stagedPatch ?? "", "lib");
+          yield* driver.commit(cwd, "Update lib", "", { stage: {} });
+          assert.equal(yield* git(cwd, ["rev-parse", "HEAD:lib"]), updated);
+        }),
+      ),
+    );
+
     it.effect.each(["root", "aliased-nested"] as const)(
       "prepares selected files without staging and commits only those files from %s",
       (location) =>
@@ -9451,6 +9524,14 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         Effect.gen(function* () {
           let cwd = yield* makeTmpDir();
           const { initialBranch } = yield* initRepoWithCommit(cwd);
+          // Git still merges text under -diff, which hides the file from git diff --check.
+          if (location === "nested" && conflict) {
+            yield* writeTextFile(
+              cwd,
+              ".git/info/attributes",
+              "README.md -diff conflict-marker-size=10\n",
+            );
+          }
           const writeReadme = (text: string) =>
             Effect.sync(() =>
               NodeFS.writeFileSync(
@@ -9727,6 +9808,15 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             error.detail,
             `Cannot commit with unresolved merge conflicts in ${file}. Resolve them, then commit.`,
           );
+
+          // Git ends the marker run at a bare CR too, even with label text after it.
+          yield* writeTextFile(
+            cwd,
+            file,
+            "<<<<<<< Updated upstream\nx\n=======\ny\n>>>>>>>\rStashed changes\n",
+          );
+          const bareCr = yield* driver.prepareCommitContext(cwd).pipe(Effect.flip);
+          assert.equal(bareCr.detail, error.detail);
         }),
     );
 

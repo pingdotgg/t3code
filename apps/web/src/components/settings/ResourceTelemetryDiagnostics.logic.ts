@@ -77,7 +77,7 @@ export function formatDurationSeconds(value: number): string {
 
 export function formatDurationMicros(value: number): string {
   // Pick the unit after rounding so 999,995 µs never renders as "1000 ms".
-  if (Math.round(value) < 1_000) return `${Math.round(value)} µs`;
+  if (Math.round(value) < 1_000) return `${formatFixed(Math.round(value), 0)} µs`;
   const milliseconds = value / 1_000;
   if (Number(milliseconds.toFixed(2)) < 1_000) return `${formatDurationSeconds(milliseconds)} ms`;
   return `${formatDurationSeconds(value / 1_000_000)} s`;
