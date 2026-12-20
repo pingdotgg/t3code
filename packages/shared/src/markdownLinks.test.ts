@@ -10,6 +10,7 @@ import {
   INLINE_CODE_FILE_LINK_REGEX,
   absoluteFilePathMatches,
   inlineCodeFilePathCandidate,
+  isInlineCodeFileLink,
   isMarkdownFileLinkLabel,
   parseMarkdownFileLink,
 } from "./markdownLinks.ts";
@@ -58,6 +59,10 @@ describe("inlineCodeFilePathCandidate", () => {
     ["/Users/me/What?.md", null],
     ["/home/u/a.ts#L12", "/home/u/a.ts#L12"],
     ["src/a.ts#L12C5-L14C2", "src/a.ts#L12C5-L14C2"],
+    // a shell variable is not a folder under the project
+    ["$HOME/.zshrc", null],
+    ["$XDG_CONFIG_HOME/app/config.toml", null],
+    ["routes/$threadId.tsx", "routes/$threadId.tsx"],
   ])("distinguishes file paths from code and hostnames in %s", (source, candidate) => {
     expect(inlineCodeFilePathCandidate(source)).toBe(candidate);
   });
@@ -299,6 +304,11 @@ describe("INLINE_CODE_FILE_LINK_REGEX", () => {
     expect(INLINE_CODE_FILE_LINK_REGEX.test("~\\@work\\notes.md")).toBe(true);
   });
 
+  it("leaves paths that start at a shell variable as code", () => {
+    expect(INLINE_CODE_FILE_LINK_REGEX.test("$HOME/.zshrc")).toBe(false);
+    expect(INLINE_CODE_FILE_LINK_REGEX.test("routes/$threadId.tsx")).toBe(true);
+  });
+
   it("rejects a rooted path with `#` or `?` in a name but keeps `#L` anchors", () => {
     expect(INLINE_CODE_FILE_LINK_REGEX.test("~/src/C#/Program.cs")).toBe(false);
     expect(INLINE_CODE_FILE_LINK_REGEX.test("/Users/me/What?.md")).toBe(false);
@@ -339,6 +349,14 @@ describe("INLINE_CODE_FILE_LINK_REGEX", () => {
     expect(parseMarkdownFileLink(text)).toBeNull();
   });
 
+  it.each(["127.0.0.1:4176", "10.0.0.5:22", "example.com:8080", "api.example.dev:443"])(
+    "leaves the host and port %s as inline code",
+    (text) => {
+      expect(INLINE_CODE_FILE_LINK_REGEX.test(text)).toBe(false);
+      expect(isInlineCodeFileLink(text, INLINE_CODE_FILE_LINK_REGEX)).toBe(false);
+    },
+  );
+
   it("matches nested dotfiles and positioned dotfiles or build files in inline code", () => {
     expect(
       ["apps/web/.env", "config/.gitignore", ".gitignore:3", "Makefile:3", "Pipfile:3"].filter(
@@ -365,6 +383,14 @@ describe("absoluteFilePathMatches", () => {
     ["see C:/Users/me/clip.mp4 now", "C:/Users/me/clip.mp4"],
   ])("finds the Windows drive path in %s", (text, path) => {
     expect(absoluteFilePathMatches(text).map((match) => match.path)).toEqual([path]);
+  });
+
+  it.each([
+    ["see /repo/src/http.ts#L42 now", ["/repo/src/http.ts#L42"]],
+    ["see /repo/src/http.ts#L42C7-L64 now", ["/repo/src/http.ts#L42C7-L64"]],
+    ["see /repo/src/http.ts now", []],
+  ])("takes a line anchor as a file position outside known roots in %s", (text, paths) => {
+    expect(absoluteFilePathMatches(text).map((match) => match.path)).toEqual(paths);
   });
 
   it("skips drive paths on a host that cannot open them", () => {
