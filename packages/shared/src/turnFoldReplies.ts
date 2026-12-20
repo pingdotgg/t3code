@@ -29,6 +29,8 @@ export type TurnFoldReplyEntry =
   | {
       readonly kind: "work";
       readonly toolName?: string | undefined;
+      /** Passive system/runtime notifications (e.g. Stop-hook notices) do not count as real tool work. */
+      readonly isNotification?: true;
       /**
        * The caller has not read this row's tool name, or whether it is workspace preparation
        * (which drops the entry). The rules report it through `onUnread` when either could
@@ -101,6 +103,7 @@ export function turnItemFoldReplyEntry(
   return {
     kind: "work",
     toolName: item?.type === "dynamic_tool" ? (item.toolName ?? undefined) : undefined,
+    ...(item?.type === "notification" ? { isNotification: true as const } : {}),
   };
 }
 
@@ -259,4 +262,191 @@ export function selectRetainedTurnFoldAssistantIds(
     retained.add(reply.id);
   }
   return retained;
+}
+
+const SUPERSEDED_REPLY_MIN_LENGTH_RATIO = 0.55;
+const SUPERSEDED_REPLY_MIN_CONTAINMENT_CHARS = 40;
+const SUPERSEDED_REPLY_MIN_TOKENS = 8;
+const SUPERSEDED_REPLY_MAX_TOKENS = 2500;
+const SUPERSEDED_REPLY_STOPWORDS: ReadonlySet<string> = new Set([
+  "the",
+  "and",
+  "for",
+  "are",
+  "but",
+  "not",
+  "you",
+  "your",
+  "all",
+  "can",
+  "had",
+  "her",
+  "was",
+  "one",
+  "our",
+  "out",
+  "has",
+  "have",
+  "been",
+  "from",
+  "that",
+  "this",
+  "these",
+  "those",
+  "with",
+  "they",
+  "their",
+  "there",
+  "were",
+  "will",
+  "would",
+  "into",
+  "then",
+  "than",
+]);
+
+function normalizeReplyWhitespace(text: string): string {
+  return text.trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+function tokenizeReplyWords(text: string): ReadonlyArray<string> {
+  const matches = text.toLowerCase().match(/[\p{L}\p{N}]+/gu);
+  if (matches === null) return [];
+  return matches.length > SUPERSEDED_REPLY_MAX_TOKENS
+    ? matches.slice(0, SUPERSEDED_REPLY_MAX_TOKENS)
+    : matches;
+}
+
+function wordBigrams(tokens: ReadonlyArray<string>): ReadonlySet<string> {
+  const bigrams = new Set<string>();
+  for (let index = 0; index + 1 < tokens.length; index += 1) {
+    bigrams.add(`${tokens[index]}\0${tokens[index + 1]}`);
+  }
+  return bigrams;
+}
+
+function contentWords(tokens: ReadonlyArray<string>): ReadonlySet<string> {
+  const words = new Set<string>();
+  for (const token of tokens) {
+    if (token.length >= 3 && !SUPERSEDED_REPLY_STOPWORDS.has(token)) {
+      words.add(token);
+    }
+  }
+  return words;
+}
+
+function numericTokens(tokens: ReadonlyArray<string>): ReadonlySet<string> {
+  const numeric = new Set<string>();
+  for (const token of tokens) {
+    if (/\d/.test(token)) numeric.add(token);
+  }
+  return numeric;
+}
+
+function setIntersectionSize(left: ReadonlySet<string>, right: ReadonlySet<string>): number {
+  const [smaller, larger] = left.size <= right.size ? [left, right] : [right, left];
+  let count = 0;
+  for (const value of smaller) {
+    if (larger.has(value)) count += 1;
+  }
+  return count;
+}
+
+/**
+ * Whether `laterText` restates or duplicates `earlierText` (for example when a Stop hook
+ * forces an agent to re-emit its answer with an extra attestation line or minor edits).
+ * Short sign-offs never supersede a substantive answer.
+ */
+export function isSupersededAssistantReply(earlierText: string, laterText: string): boolean {
+  const earlier = normalizeReplyWhitespace(earlierText);
+  const later = normalizeReplyWhitespace(laterText);
+  if (earlier.length === 0 || later.length === 0) return false;
+  if (earlier === later) return true;
+  if (earlier.length >= SUPERSEDED_REPLY_MIN_CONTAINMENT_CHARS && later.includes(earlier)) {
+    return true;
+  }
+  if (later.length < earlier.length * SUPERSEDED_REPLY_MIN_LENGTH_RATIO) return false;
+
+  const earlierTokens = tokenizeReplyWords(earlier);
+  const laterTokens = tokenizeReplyWords(later);
+  if (
+    earlierTokens.length < SUPERSEDED_REPLY_MIN_TOKENS ||
+    laterTokens.length < SUPERSEDED_REPLY_MIN_TOKENS
+  ) {
+    return false;
+  }
+
+  const earlierBigrams = wordBigrams(earlierTokens);
+  const laterBigrams = wordBigrams(laterTokens);
+  if (earlierBigrams.size === 0 || laterBigrams.size === 0) return false;
+  // Numbers and alphanumeric IDs distinguish templated reports (e.g. "6 of 14" vs "14 of 14"
+  // or two repos with different counts) that otherwise share boilerplate wording.
+  const earlierNumeric = numericTokens(earlierTokens);
+  if (earlierNumeric.size > 0) {
+    const laterNumeric = numericTokens(laterTokens);
+    if (setIntersectionSize(earlierNumeric, laterNumeric) / earlierNumeric.size < 0.7) {
+      return false;
+    }
+  }
+  const bigramShared = setIntersectionSize(earlierBigrams, laterBigrams);
+  const bigramCoverage = bigramShared / earlierBigrams.size;
+  const bigramJaccard = bigramShared / (earlierBigrams.size + laterBigrams.size - bigramShared);
+  if (bigramCoverage >= 0.55 && bigramJaccard >= 0.3) return true;
+
+  if (bigramCoverage < 0.4) return false;
+  const earlierWords = contentWords(earlierTokens);
+  const laterWords = contentWords(laterTokens);
+  if (earlierWords.size === 0 || laterWords.size === 0) return false;
+  const wordShared = setIntersectionSize(earlierWords, laterWords);
+  const wordCoverage = wordShared / earlierWords.size;
+  const wordJaccard = wordShared / (earlierWords.size + laterWords.size - wordShared);
+  return wordCoverage >= 0.55 && wordJaccard >= 0.45;
+}
+
+/**
+ * Earlier assistant replies within a settled turn that were immediately restated by a later
+ * reply in the same uninterrupted segment (separated only by reasoning, passive notices, or
+ * housekeeping tools — never across steers, interactive pauses, wakes, or real tool work).
+ */
+export function selectSupersededTurnFoldAssistantIds(
+  entries: ReadonlyArray<TurnFoldReplyEntry>,
+  onUnread?: TurnFoldUnreadHandler,
+): ReadonlySet<string> {
+  const superseded = new Set<string>();
+  let segment: AssistantReply[] = [];
+  let housekeepingTools = 0;
+
+  const flush = () => {
+    if (segment.length >= 2) {
+      for (let index = 0; index < segment.length - 1; index += 1) {
+        const earlier = segment[index]!;
+        for (let laterIndex = index + 1; laterIndex < segment.length; laterIndex += 1) {
+          if (isSupersededAssistantReply(earlier.text, segment[laterIndex]!.text)) {
+            superseded.add(earlier.id);
+            break;
+          }
+        }
+      }
+    }
+    segment = [];
+    housekeepingTools = 0;
+  };
+
+  for (const entry of entries) {
+    if (entry.kind === "reasoning" || isAsyncAssistantReply(entry)) continue;
+    if (entry.kind === "assistant") {
+      segment.push(entry);
+      continue;
+    }
+    if (entry.kind === "work") {
+      if (entry.isNotification === true) continue;
+      if (toolMatches(entry, HOUSEKEEPING_TOOL_RE, onUnread)) {
+        housekeepingTools += 1;
+        if (housekeepingTools <= MAX_HOUSEKEEPING_TOOLS) continue;
+      }
+    }
+    flush();
+  }
+  flush();
+  return superseded;
 }

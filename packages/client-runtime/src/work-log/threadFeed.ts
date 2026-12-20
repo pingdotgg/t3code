@@ -4,6 +4,7 @@ import type { ThreadHistoryRow } from "../state/threadHistoryMerge.ts";
 import { linkRequestTargetName } from "../linkRequest.ts";
 import {
   selectRetainedTurnFoldAssistantIds,
+  selectSupersededTurnFoldAssistantIds,
   turnItemFoldReplyEntry,
   type TurnFoldReplyEntry,
 } from "../turnFoldReplies.ts";
@@ -1554,7 +1555,7 @@ function feedEntryToTurnFoldReplyEntries(entry: ThreadFeedEntry): TurnFoldReplyE
     return [
       {
         kind: "assistant",
-        id: entry.id,
+        id: entry.message.id,
         text: entry.message.text,
         phase: assistantItem?.phase,
         delivery: assistantItem?.delivery,
@@ -1693,13 +1694,15 @@ function feedRunGroupIsStreaming(group: FeedRunGroup): boolean {
 }
 
 /**
- * Replies the shared fold rules keep visible in settled runs. Pass the feed
+ * Replies the shared fold rules keep visible or supersede in settled runs. Pass the feed
  * before tool visibility filtering: hidden tools still count as work.
  */
-function deriveFeedFoldRetainedAssistantIds(
-  groupsByRunId: ReadonlyMap<RunId, FeedRunGroup>,
-): ReadonlySet<string> {
+function deriveFeedFoldAssistantVisibility(groupsByRunId: ReadonlyMap<RunId, FeedRunGroup>): {
+  readonly retained: ReadonlySet<string>;
+  readonly superseded: ReadonlySet<string>;
+} {
   const retained = new Set<string>();
+  const superseded = new Set<string>();
   for (const group of groupsByRunId.values()) {
     if (feedRunGroupIsStreaming(group)) continue;
     const steerIndexes = new Set(group.steerSegments.map((segment) => segment.startIndex));
@@ -1712,8 +1715,9 @@ function deriveFeedFoldRetainedAssistantIds(
       if (entry !== undefined) replies.push(...feedEntryToTurnFoldReplyEntries(entry));
     }
     for (const id of selectRetainedTurnFoldAssistantIds(replies)) retained.add(id);
+    for (const id of selectSupersededTurnFoldAssistantIds(replies)) superseded.add(id);
   }
-  return retained;
+  return { retained, superseded };
 }
 
 function isTerminalFeedMessage(entry: ThreadFeedEntry): boolean {
@@ -2181,6 +2185,7 @@ function zenAnswerMessageIds(
   answering: boolean,
   answeringRunId: RunId | null,
   foldRetainedAssistantIds: ReadonlySet<string>,
+  foldSupersededAssistantIds: ReadonlySet<string>,
 ): ReadonlySet<MessageId> {
   const replies: Array<{ readonly message: ThreadFeedMessage; readonly index: number }> = [];
   const lastReplyByResponse = new Map<string, MessageId>();
@@ -2224,10 +2229,11 @@ function zenAnswerMessageIds(
     replies
       .filter(
         ({ message, index }) =>
-          keptAnswers.has(message.id) ||
-          ((terminal.has(message.id) || foldRetainedAssistantIds.has(message.id)) &&
-            index < answeringFrom &&
-            (answeringRunId === null || message.runId !== answeringRunId)),
+          !foldSupersededAssistantIds.has(message.id) &&
+          (keptAnswers.has(message.id) ||
+            ((terminal.has(message.id) || foldRetainedAssistantIds.has(message.id)) &&
+              index < answeringFrom &&
+              (answeringRunId === null || message.runId !== answeringRunId))),
       )
       .map(({ message }) => message.id),
   );
@@ -2427,7 +2433,8 @@ export function deriveThreadFeedPresentation(
     start === 0 ? feed : feed.slice(start),
     separateSubagentWakeRunIds(latestRun),
   );
-  const foldRetainedAssistantIds = deriveFeedFoldRetainedAssistantIds(groupsByRunId);
+  const { retained: foldRetainedAssistantIds, superseded: foldSupersededAssistantIds } =
+    deriveFeedFoldAssistantVisibility(groupsByRunId);
   const zenAnswerIds = zen
     ? zenAnswerMessageIds(
         feed,
@@ -2435,6 +2442,7 @@ export function deriveThreadFeedPresentation(
         answering,
         answering ? activeRunId : null,
         foldRetainedAssistantIds,
+        foldSupersededAssistantIds,
       )
     : null;
   const trailingActivityGroupIds = new Set<string>();
@@ -2537,7 +2545,11 @@ export function deriveThreadFeedPresentation(
         latestRun,
         isWorking && runlessWorkActive,
         resolve,
-        new Set([...finalAnswerIds(sourceFeed), ...foldRetainedAssistantIds]),
+        new Set(
+          [...finalAnswerIds(sourceFeed), ...foldRetainedAssistantIds].filter(
+            (id) => !foldSupersededAssistantIds.has(id),
+          ),
+        ),
         display.hasSubagents === true,
       );
   const collapsedEntryIds = new Set<string>();

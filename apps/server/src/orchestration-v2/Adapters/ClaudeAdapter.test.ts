@@ -11053,6 +11053,40 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
     );
 
     it.effect(
+      "clears final_answer on a Stop-hook reply when Claude immediately restates the same answer",
+      () =>
+        Effect.gen(function* () {
+          const h = yield* makeClaudeHarness();
+          yield* h.startTurn("Summarize the status.");
+          const first =
+            "The draft has not changed. At 9:02 PM the reviewer asked again whether the summary sentence in the results section is correct, and it is.";
+          const restated =
+            "The draft has not changed. At 9:02 PM the reviewer asked again whether the summary sentence in the results section is correct, and it is.\n\nNo independent work remains.";
+          yield* h.claude.emitAll([
+            F.assistantText(first),
+            stopHookFeedback("stop-hook-dup", "continue-guard", "End with attestation line."),
+            F.assistantText(restated),
+            F.result({ result: restated }),
+          ]);
+          assert.equal((yield* h.awaitTerminal(1)).status, "completed");
+          const latestById = new Map<
+            string,
+            { readonly ordinal: number; readonly text: string; readonly phase?: string | undefined }
+          >();
+          for (const event of h.harness.events()) {
+            if (event.type === "turn_item.updated" && event.turnItem.type === "assistant_message") {
+              latestById.set(String(event.turnItem.id), event.turnItem);
+            }
+          }
+          const replies = [...latestById.values()].toSorted((a, b) => a.ordinal - b.ordinal);
+          assert.equal(replies.length, 2);
+          assert.equal(replies[0]?.text, first);
+          assert.equal(replies[0]?.phase, undefined);
+          assert.equal(replies[1]?.text, restated);
+        }).pipe(Effect.provide(layerAdapterTest)),
+    );
+
+    it.effect(
       "tracks /goal through unmet checks until Claude stops and clears via /goal clear without chat noise",
       () =>
         Effect.gen(function* () {

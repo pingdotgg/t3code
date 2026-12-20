@@ -1786,6 +1786,30 @@ describe("AcpAdapter", () => {
   );
 
   it.effect(
+    "does not promote an earlier closing reply to final_answer when a Stop-hook continuation restates it",
+    () =>
+      Effect.gen(function* () {
+        const firstDraft =
+          "All three rollout checks are live and verified end-to-end across catalog sync, shadow guardrails, and the refreshed export pack with 159 items staged.";
+        const restated =
+          "All three rollout checks are completed, deployed, and verified live across catalog sync, shadow guardrails, and the refreshed export pack with 159 items staged.\n\nNo independent work remains.";
+        const items = yield* runScriptedTextTurn([
+          u.msg(firstDraft, "step-10"),
+          u.thought("Stop hook asked for attestation; restating the final summary."),
+          u.msg(restated, "step-12"),
+        ]);
+        const latest = [...new Map(items.map((i) => [String(i.id), i])).values()].toSorted(
+          (a, b) => a.ordinal - b.ordinal,
+        );
+        const assistants = latest.flatMap((i) => (i.type === "assistant_message" ? [i] : []));
+        assert.equal(assistants.length, 2);
+        assert.equal(assistants[0]?.text, firstDraft);
+        assert.equal(assistants[0]?.phase, undefined);
+        assert.equal(assistants[1]?.text, restated);
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
     "reopens a named assistant message intact when an interleaved tool call runs mid-message",
     () =>
       Effect.gen(function* () {

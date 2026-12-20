@@ -112,6 +112,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { applyClaudePromptEffortPrefix, SLASH_COMMAND_PATTERN } from "@t3tools/shared/model";
 import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 import { compareSemverVersions } from "@t3tools/shared/semver";
+import { isSupersededAssistantReply } from "@t3tools/shared/turnFoldReplies";
 import {
   CLAUDE_RESUME_COMPACTION_COMPACT_ANSWER,
   CLAUDE_RESUME_COMPACTION_NEVER_ANSWER,
@@ -5829,6 +5830,14 @@ interface ActiveClaudeTurnContext {
       readonly text: string;
       readonly startedAt: DateTime.Utc;
     } | null;
+    // Replies promoted to final_answer when a Stop hook continued the turn without intervening
+    // tool work or steers; demoted at turn end if a later reply in the same chain restates them.
+    readonly stopHookAnswers: Array<{
+      readonly nativeItemId: string;
+      readonly text: string;
+      readonly startedAt: DateTime.Utc;
+      readonly completedAt: DateTime.Utc;
+    }>;
     // The CLI repeats a notice that ends a prompt as the turn's result text.
     noticeTexts: Set<string>;
     // Stopped messages; text from a later message before any result withdraws their
@@ -11244,6 +11253,38 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           if (input.status === "completed") {
             yield* reasoningDeltas.flushTurn(input.context.nativeTurnId);
             yield* assistantDeltas.flushTurn(input.context.nativeTurnId);
+            const stopHookAnswers = input.context.assistant.stopHookAnswers;
+            const closingReplies =
+              input.context.assistant.lastReply !== null &&
+              stopHookAnswers.at(-1)?.nativeItemId !==
+                input.context.assistant.lastReply.nativeItemId
+                ? [
+                    ...stopHookAnswers,
+                    { ...input.context.assistant.lastReply, completedAt: input.completedAt },
+                  ]
+                : stopHookAnswers;
+            for (let index = 0; index < stopHookAnswers.length; index += 1) {
+              const answer = stopHookAnswers[index]!;
+              const superseded = closingReplies
+                .slice(index + 1)
+                .some(
+                  (later) =>
+                    later.nativeItemId !== answer.nativeItemId &&
+                    isSupersededAssistantReply(answer.text, later.text),
+                );
+              if (!superseded) continue;
+              yield* publishAssistantArtifacts({
+                context: input.context,
+                nativeItemId: answer.nativeItemId,
+                text: answer.text,
+                createdAt: answer.startedAt,
+                startedAt: answer.startedAt,
+                status: "completed",
+                completedAt: answer.completedAt,
+                finalAnswer: false,
+              });
+            }
+            stopHookAnswers.length = 0;
           } else {
             yield* cutOffStreamedText(input.context);
           }
@@ -12864,6 +12905,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 completedAt: now,
                 finalAnswer: true,
               });
+              if (context.assistant.stopHookAnswers.at(-1)?.nativeItemId !== answer.nativeItemId) {
+                context.assistant.stopHookAnswers.push({ ...answer, completedAt: now });
+              }
             }
             const nativeItemId =
               message.uuid ?? `stop-hook:${context.providerTurnId}:${context.itemOrdinals.size}`;
@@ -13069,6 +13113,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 }
               }
               if (block.type !== "thinking") {
+                if (block.type === "tool_use") {
+                  context.assistant.stopHookAnswers.length = 0;
+                }
                 const update = context.reasoning.lastThinking;
                 context.reasoning.lastThinking = null;
                 if (
@@ -14184,6 +14231,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             if (!interrupted && wasSteered && isClaudeActiveSteeringAbortResult(message)) {
               const cutOffReply = context.assistant.lastReply;
               context.assistant.lastReply = null;
+              context.assistant.stopHookAnswers.length = 0;
               if (message.terminal_reason === "aborted_streaming") {
                 yield* cutOffStreamedText(context);
               }
@@ -14334,6 +14382,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               claudeEchoedPromptUuids(message).length > 0
             ) {
               context.heldResult = message;
+              context.assistant.stopHookAnswers.length = 0;
               // Claude ended its native turn on this reply; the run continues only for the steer.
               const answer = context.assistant.lastReply;
               if (answer !== null) {
@@ -16191,6 +16240,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 snapshotBlockIndex: new Map(),
                 streamItems: new Map(),
                 lastReply: null,
+                stopHookAnswers: [],
                 noticeTexts: new Set(),
                 abandonedMessageIds: new Set(),
               },

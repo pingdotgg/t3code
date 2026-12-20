@@ -4230,3 +4230,154 @@ describe("deferredTurn anchors under toolCallVisibility", () => {
     },
   );
 });
+
+describe("superseded duplicate final_answer replies in turn folds", () => {
+  it("folds an earlier back-to-back final_answer when a later reply in the same run restates it", () => {
+    const runId = RunId.make("run-dup-reply");
+    const threadId = ThreadId.make("thread-dup-reply");
+    const providerTurnId = ProviderTurnId.make("provider-turn-dup-reply");
+    const at = (second: number) =>
+      DateTime.makeUnsafe(`2026-12-20T20:19:${String(second).padStart(2, "0")}Z`);
+    const firstText =
+      "All three rollout checks are live and verified end-to-end across catalog sync, shadow guardrails, and the refreshed export pack.";
+    const revisedText =
+      "All three rollout checks are completed, deployed, and verified live across catalog sync, shadow guardrails, and the refreshed export pack.\n\nNo independent work remains.";
+    const items: OrchestrationV2ProjectedTurnItem[] = [
+      {
+        sourceThreadId: threadId,
+        sourceItemId: TurnItemId.make("user-1"),
+        position: 0,
+        visibility: "local",
+        item: {
+          id: TurnItemId.make("user-1"),
+          threadId,
+          runId,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 1,
+          status: "completed",
+          title: null,
+          startedAt: at(0),
+          completedAt: at(0),
+          updatedAt: at(0),
+          type: "user_message",
+          createdBy: "user",
+          creationSource: "web",
+          messageId: MessageId.make("user-1"),
+          inputIntent: "turn_start",
+          text: "Verify live deploy",
+          attachments: [],
+        },
+      },
+      {
+        sourceThreadId: threadId,
+        sourceItemId: TurnItemId.make("assistant-1"),
+        position: 1,
+        visibility: "local",
+        item: {
+          id: TurnItemId.make("assistant-1"),
+          threadId,
+          runId,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 2,
+          status: "completed",
+          title: null,
+          startedAt: at(10),
+          completedAt: at(20),
+          updatedAt: at(20),
+          type: "assistant_message",
+          phase: "final_answer",
+          messageId: MessageId.make("assistant-1"),
+          text: firstText,
+          streaming: false,
+        },
+      },
+      {
+        sourceThreadId: threadId,
+        sourceItemId: TurnItemId.make("assistant-2"),
+        position: 2,
+        visibility: "local",
+        item: {
+          id: TurnItemId.make("assistant-2"),
+          threadId,
+          runId,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 3,
+          status: "completed",
+          title: null,
+          startedAt: at(25),
+          completedAt: at(40),
+          updatedAt: at(40),
+          type: "assistant_message",
+          phase: "final_answer",
+          messageId: MessageId.make("assistant-2"),
+          text: revisedText,
+          streaming: false,
+        },
+      },
+    ];
+    const timelineEntries = deriveTimelineEntriesFromVisibleTurnItems({
+      visibleTurnItems: items,
+      optimisticMessages: [],
+    });
+    const latestRun = {
+      runId,
+      status: "completed" as const,
+      startedAt: DateTime.formatIso(at(0)),
+      completedAt: DateTime.formatIso(at(40)),
+    };
+
+    const collapsed = deriveMessagesTimelineRows({
+      timelineEntries,
+      latestRun,
+      isWorking: false,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+    });
+    expect(collapsed.some((row) => row.kind === "turn-fold")).toBe(true);
+    expect(
+      collapsed.flatMap((row) =>
+        row.kind === "message" && row.message.role === "assistant" ? [row.message.id] : [],
+      ),
+    ).toEqual([MessageId.make("assistant-2")]);
+
+    const zen = deriveMessagesTimelineRows({
+      timelineEntries,
+      latestRun,
+      isWorking: false,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+      toolCallVisibility: "zen",
+    });
+    expect(
+      zen.flatMap((row) =>
+        row.kind === "message" && row.message.role === "assistant" ? [row.message.id] : [],
+      ),
+    ).toEqual([MessageId.make("assistant-2")]);
+
+    const expanded = deriveMessagesTimelineRows({
+      timelineEntries,
+      latestRun,
+      expandedRunIds: new Set([runId]),
+      isWorking: false,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+    });
+    expect(
+      expanded.flatMap((row) =>
+        row.kind === "message" && row.message.role === "assistant" ? [row.message.id] : [],
+      ),
+    ).toEqual([MessageId.make("assistant-1"), MessageId.make("assistant-2")]);
+  });
+});

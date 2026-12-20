@@ -3974,3 +3974,91 @@ it.each(["hideAll", "hideSuccessful"] as const)(
     expect(legacyCollapsed.some((row) => row.type === "run-fold")).toBe(false);
   },
 );
+
+it("folds an earlier back-to-back final_answer in normal and zen mode when a later reply restates it", () => {
+  const runId = RunId.make("run-feed-dup");
+  const at = (second: number) => `2026-12-20T20:19:${String(second).padStart(2, "0")}.000Z`;
+  const firstText =
+    "All three rollout checks are live and verified end-to-end across catalog sync, shadow guardrails, and the refreshed export pack.";
+  const revisedText =
+    "All three rollout checks are completed, deployed, and verified live across catalog sync, shadow guardrails, and the refreshed export pack.\n\nNo independent work remains.";
+  const feed = buildThreadFeed([
+    projected(
+      {
+        ...base("user-1", at(0), 1),
+        runId,
+        type: "user_message",
+        createdBy: "user",
+        creationSource: "web",
+        messageId: MessageId.make("user-1"),
+        inputIntent: "turn_start",
+        text: "Verify live deploy",
+        attachments: [],
+      },
+      0,
+    ),
+    projected(
+      {
+        ...base("assistant-1", at(15), 2),
+        runId,
+        type: "assistant_message",
+        phase: "final_answer",
+        messageId: MessageId.make("assistant-1"),
+        text: firstText,
+        streaming: false,
+      },
+      1,
+    ),
+    projected(
+      {
+        ...base("assistant-2", at(35), 3),
+        runId,
+        type: "assistant_message",
+        phase: "final_answer",
+        messageId: MessageId.make("assistant-2"),
+        text: revisedText,
+        streaming: false,
+      },
+      2,
+    ),
+  ]);
+  const latestRun = {
+    runId,
+    status: "completed" as const,
+    startedAt: at(0),
+    completedAt: at(35),
+  };
+
+  const collapsed = deriveThreadFeedPresentation(
+    feed,
+    latestRun,
+    new Set(),
+    new Set(),
+    null,
+    false,
+    undefined,
+    { toolCallVisibility: "showAll", revealedMessageId: null },
+  );
+  expect(collapsed.some((row) => row.type === "run-fold")).toBe(true);
+  expect(
+    collapsed.flatMap((row) =>
+      row.type === "message" && row.message.role === "assistant" ? [row.message.id] : [],
+    ),
+  ).toEqual([MessageId.make("assistant-2")]);
+
+  const zen = deriveThreadFeedPresentation(
+    feed,
+    latestRun,
+    new Set(),
+    new Set(),
+    null,
+    false,
+    undefined,
+    { toolCallVisibility: "zen", revealedMessageId: null },
+  );
+  expect(
+    zen.flatMap((row) =>
+      row.type === "message" && row.message.role === "assistant" ? [row.message.id] : [],
+    ),
+  ).toEqual([MessageId.make("assistant-2")]);
+});

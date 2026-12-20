@@ -2,8 +2,11 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   findTerminalTurnFoldAssistantIndex,
+  isSupersededAssistantReply,
   selectRetainedTurnFoldAssistantIds,
+  selectSupersededTurnFoldAssistantIds,
   selectTurnFoldSteerAnswerIds,
+  turnItemFoldReplyEntry,
   type TurnFoldReplyEntry,
 } from "./turnFoldReplies.ts";
 
@@ -109,6 +112,102 @@ describe("turnFoldReplies", () => {
       expect([
         ...selectTurnFoldSteerAnswerIds(steeredWithAsync, { includeConfirmingReply: true }),
       ]).toEqual(["steer-ans", "confirm"]);
+    });
+  });
+
+  describe("superseded back-to-back duplicate replies", () => {
+    const firstDraft = [
+      "All three rollout checks (`rev 4` on `release-a`) are live and verified end-to-end.",
+      "",
+      "### 1. Catalog Sync + Labels — LIVE & SERVING",
+      "- Linked source `source-101` first into `feed-202` and pushed all `814/814` catalog labels (`0` errors).",
+      "- Release 7 shipped and deployed live (`app-repo` PR `#3213`, commit `4e80a673`, `7,889` full-suite tests passed).",
+      "",
+      "Next triggers (whenever ready): reply when the external edit freeze ends.",
+    ].join("\n");
+    const revisedFinal = [
+      "All three rollout checks (`rev 4` on `release-a`) are completed, deployed, and verified live.",
+      "",
+      "### 1. Catalog Sync + Labels — LIVE & SERVING",
+      "- Linked source `source-101` first into `feed-202` and pushed `814/814` catalog labels (`0` errors).",
+      "- Release 7 shipped and deployed live (`app-repo` PR `#3213`, commit `4e80a673`, `7,889` full-suite tests passed).",
+      "",
+      "No independent work remains.",
+    ].join("\n");
+
+    it("detects exact copies, verbatim containments, and lightly edited restatements", () => {
+      expect(isSupersededAssistantReply("Done.", "  Done.  ")).toBe(true);
+      expect(
+        isSupersededAssistantReply(
+          "The migration finished cleanly with all 42 rows verified in staging.",
+          "The migration finished cleanly with all 42 rows verified in staging.\n\nNo independent work remains.",
+        ),
+      ).toBe(true);
+      expect(isSupersededAssistantReply(firstDraft, revisedFinal)).toBe(true);
+    });
+
+    it("does not treat short sign-offs or distinct follow-up replies as superseding", () => {
+      expect(isSupersededAssistantReply(firstDraft, "No independent work remains.")).toBe(false);
+      expect(
+        isSupersededAssistantReply(
+          "Here is the answer.",
+          "The formatter has run and all tests pass now.",
+        ),
+      ).toBe(false);
+      expect(
+        isSupersededAssistantReply(
+          "CI agents picked up web-app deploy PR #3213 and are running shard 0.",
+          "billing-service is now live at tag 202612201653 with all health checks green.",
+        ),
+      ).toBe(false);
+      expect(isSupersededAssistantReply("Done with step 1.", "Done with step 2.")).toBe(false);
+      // Templated status updates with different counts or targets stay distinct.
+      expect(
+        isSupersededAssistantReply(
+          "CI status update: 6 of 14 required checks have passed so far on this branch.",
+          "CI status update: 14 of 14 required checks have passed so far on this branch.",
+        ),
+      ).toBe(false);
+      expect(
+        isSupersededAssistantReply(
+          "## repo-a summary\n\nAll 120 unit tests passed with 0 warnings across 18 suites.",
+          "## repo-b summary\n\nAll 98 unit tests passed with 0 warnings across 14 suites.",
+        ),
+      ).toBe(false);
+    });
+
+    it("supersedes back-to-back restatements across reasoning, notifications, and housekeeping", () => {
+      const entries: TurnFoldReplyEntry[] = [
+        { kind: "assistant", id: "draft-1", text: firstDraft, phase: "final_answer" },
+        { kind: "reasoning" },
+        turnItemFoldReplyEntry({ type: "notification" }),
+        { kind: "assistant", id: "draft-2", text: revisedFinal, phase: "final_answer" },
+        { kind: "work", toolName: "t3_thread_organize" },
+        {
+          kind: "assistant",
+          id: "final",
+          text: `${revisedFinal}\n\nVerified live.`,
+          phase: "final_answer",
+        },
+      ];
+      expect([...selectSupersededTurnFoldAssistantIds(entries)]).toEqual(["draft-1", "draft-2"]);
+    });
+
+    it("never supersedes across a user steer, question answer, wake, or real tool work", () => {
+      for (const boundary of [
+        { kind: "steer" } as const,
+        { kind: "question-answer" } as const,
+        { kind: "interactive-pause" } as const,
+        { kind: "wake" } as const,
+        { kind: "work" } as const,
+      ]) {
+        const entries: TurnFoldReplyEntry[] = [
+          { kind: "assistant", id: "first", text: firstDraft, phase: "final_answer" },
+          boundary,
+          { kind: "assistant", id: "second", text: revisedFinal, phase: "final_answer" },
+        ];
+        expect([...selectSupersededTurnFoldAssistantIds(entries)]).toEqual([]);
+      }
     });
   });
 });
