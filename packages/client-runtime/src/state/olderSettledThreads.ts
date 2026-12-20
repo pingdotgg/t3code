@@ -384,7 +384,7 @@ export function createOlderSettledThreadAtoms<R, ER, E>(
   });
 
   const pageRowsAtom = Atom.family((key: string) =>
-    Atom.map(pagesAtom(key), (pages) => pages.reads).pipe(
+    Atom.map(pagesAtom(key), (pages) => (pages === NO_PAGES ? null : pages.reads)).pipe(
       Atom.withLabel(`environment-older-settled-page-rows:${key}`),
     ),
   );

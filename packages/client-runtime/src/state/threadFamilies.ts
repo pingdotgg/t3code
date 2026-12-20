@@ -25,7 +25,7 @@ const EMPTY_FAMILY: OrchestrationV2ThreadFamily = { snapshotSequence: 0, threads
 const EMPTY_READS: ReadonlyArray<OrchestrationV2ThreadFamily> = [];
 
 interface MountedRows {
-  readonly rows: Atom.Atom<ReadonlyArray<OrchestrationV2ThreadFamily>>;
+  readonly rows: Atom.Atom<ReadonlyArray<OrchestrationV2ThreadFamily> | null>;
   readonly count: number;
 }
 const EMPTY_MOUNTS: ReadonlyMap<string, MountedRows> = new Map();
@@ -149,8 +149,10 @@ export function createThreadFamilyAtoms<R, ER, E>(
   );
 
   const familyRowsAtom = Atom.family((key: string) =>
-    Atom.make((get): ReadonlyArray<OrchestrationV2ThreadFamily> => {
-      const family = selectEnvironmentQueryData(get(familyAtom(key)));
+    Atom.make((get) => {
+      const result = get(familyAtom(key));
+      if (result === AWAITING_AUTHORITATIVE_SHELL) return null;
+      const family = selectEnvironmentQueryData(result);
       return family === null ? EMPTY_READS : [family];
     }).pipe(Atom.withLabel(`environment-thread-family-rows:${key}`)),
   );
@@ -163,7 +165,7 @@ export function createThreadFamilyAtoms<R, ER, E>(
     registry: AtomRegistry.AtomRegistry,
     environmentId: EnvironmentId,
     key: string,
-    rows: Atom.Atom<ReadonlyArray<OrchestrationV2ThreadFamily>>,
+    rows: MountedRows["rows"],
   ): (() => void) => {
     const atom = mountsAtom(environmentId);
     const mounts = registry.get(atom);
@@ -276,9 +278,8 @@ export function createThreadFamilyAtoms<R, ER, E>(
       const mounts = get(mountsAtom(environmentId));
       if (snapshot === null || state === null) return null;
       const previous = Option.getOrNull(get.self<FamilySnapshot | null>());
-      // Keep only the contributions of surviving mounts while the replacement waits to read.
+      // Paused families and shelf pages return null. An empty search result clears its rows.
       const retained = state.generation === 0 ? previous : null;
-      if (retained?.mounts === mounts && retained.snapshot === snapshot) return retained;
       // A read from before the latest authoritative snapshot can hold threads removed before it,
       // and that snapshot cleared those removals; such reads (a cached search) wait for new ones.
       const cut = snapshot.olderSettled?.asOfSequence ?? 0;
@@ -287,7 +288,7 @@ export function createThreadFamilyAtoms<R, ER, E>(
         reads === null
           ? EMPTY_READS
           : [...mounts.values()].flatMap(({ rows }) => {
-              const current = retained?.reads?.get(rows) ?? get(rows);
+              const current = get(rows) ?? retained?.reads?.get(rows) ?? EMPTY_READS;
               reads.set(rows, current);
               return current.filter((read) => read.snapshotSequence >= cut);
             });
