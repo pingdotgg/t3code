@@ -3,14 +3,14 @@ import type { Atom, AtomRegistry } from "effect/reactivity";
 
 import { threadKey } from "./entities.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
-import { isThreadWorking } from "./threadInbox.ts";
+import { isThreadRunWorking } from "./threadInbox.ts";
 import { effectiveSnoozed } from "./threadSettled.ts";
 
 // A reconnect after a long absence can report many finished threads at once.
 const MAX_IDLE_PAGES_PER_UPDATE = 8;
 
 type ListedThread = Pick<EnvironmentThreadShell, "environmentId" | "id" | "settledOverride"> &
-  Parameters<typeof isThreadWorking>[0] &
+  Parameters<typeof isThreadRunWorking>[0] &
   Parameters<typeof effectiveSnoozed>[0];
 
 interface SeenThread {
@@ -34,7 +34,8 @@ export function threadsThatWentIdle(
   const idle: ListedThread[] = [];
   for (const thread of threads) {
     const key = threadKey({ environmentId: thread.environmentId, threadId: thread.id });
-    const working = isThreadWorking(thread);
+    // A guest request leaves the run going, so its finish must still save the page.
+    const working = isThreadRunWorking(thread);
     const runId = thread.latestRun?.runId ?? null;
     const previous = seen.get(key);
     next.set(key, { working, runId });
