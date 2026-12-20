@@ -7,7 +7,7 @@ import {
 } from "@t3tools/client-runtime/secret-request";
 import { isAtomCommandInterrupted, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { T3UIKit } from "app-t3uikit";
+import { type SecureTextFieldView, T3UIKit } from "app-t3uikit";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useRef, useState } from "react";
@@ -17,10 +17,10 @@ import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { Button } from "../../ui/Button.tsx";
-import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
+import { GroupedSection } from "../../ui/Grouped.tsx";
+import { SecureTextField } from "../../ui/SecureTextField.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { promptSecret } from "../../ui/uikit.ts";
 
 const EXAMPLE_KEY_NAME = "API_KEY";
 
@@ -73,38 +73,32 @@ function SheetContent(props: { readonly target: SheetTarget }) {
   const { target } = props;
   const theme = useTheme();
   const m = useMessages();
-  // The renderer's TextInput cannot mask, so the value comes from a secure prompt and stays in a
-  // ref until it is saved; the sheet shows only that one was entered.
-  const value = useRef<string | null>(null);
+  // The value stays in the native field and this ref, never in rendered state.
+  const value = useRef("");
+  const field = useRef<SecureTextFieldView | null>(null);
   const [hasValue, setHasValue] = useState(false);
   const [name, setName] = useState("");
+  const nameEdited = useRef(false);
   // Remounts the name field so a name read from the key's shape replaces its default value.
   const [nameField, setNameField] = useState(0);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const problem = name === "" ? null : pastedSecretNameProblem(name, target.takenNames);
 
-  const enterValue = async () => {
-    const typed = (
-      await promptSecret({
-        title: m(msg("Add a secret")),
-        placeholder: m(msg("Paste the secret")),
-        confirmText: m(msg("Done")),
-      })
-    )?.trim();
-    if (!typed) return;
-    value.current = typed;
-    setHasValue(true);
+  const changeValue = (text: string) => {
+    value.current = text.trim();
+    setHasValue(value.current !== "");
     setError(null);
-    const detected = detectPastedSecret(typed)?.name;
-    if (name === "" && detected !== undefined) {
+    if (nameEdited.current) return;
+    const detected = detectPastedSecret(value.current)?.name ?? "";
+    if (detected !== name) {
       setName(detected);
-      setNameField((field) => field + 1);
+      setNameField((revision) => revision + 1);
     }
   };
   const add = async () => {
     const typed = value.current;
-    if (typed === null || name === "" || problem !== null || saving) return;
+    if (typed === "" || name === "" || problem !== null || saving) return;
     setSaving(true);
     setError(null);
     const result = await runAtomCommand(
@@ -116,7 +110,8 @@ function SheetContent(props: { readonly target: SheetTarget }) {
     );
     setSaving(false);
     if (result._tag === "Success") {
-      value.current = null;
+      value.current = "";
+      field.current?.clear();
       target.onAdded(pastedSecretReference(name, result.value.file));
       if (appAtomRegistry.get(sheetTargetAtom)?.session === target.session) {
         appAtomRegistry.set(sheetTargetAtom, null);
@@ -138,14 +133,19 @@ function SheetContent(props: { readonly target: SheetTarget }) {
       <Text fontSize={14} lineHeight={20} color={theme.muted}>
         {secretRequestPrivacyNote({ delivery: "file" }, m)}
       </Text>
-      <GroupedSection>
-        <GroupedRow
-          icon="key"
-          title={m(msg({ context: "noun, the secret's value" })`Value`)}
-          detail={hasValue ? "••••••••" : m(msg("Paste the secret"))}
-          chevron
-          {...(saving ? { disabled: true } : { onPress: () => void enterValue() })}
-        />
+      <GroupedSection title={m(msg({ context: "noun, the secret's value" })`Value`)}>
+        <View layout={{ paddingHorizontal: 12 }}>
+          <SecureTextField
+            placeholder={m(msg("Paste the secret"))}
+            editable={!saving}
+            onChangeText={changeValue}
+            onSubmit={() => void add()}
+            onMount={(view) => {
+              field.current = view;
+              view?.focusField();
+            }}
+          />
+        </View>
       </GroupedSection>
       <GroupedSection title={m(msg({ context: "the secret's variable name" })`Name`)}>
         <View layout={{ padding: 12 }}>
@@ -153,7 +153,10 @@ function SheetContent(props: { readonly target: SheetTarget }) {
             key={nameField}
             defaultValue={name}
             placeholder={EXAMPLE_KEY_NAME}
-            onTextChanged={(change) => setName(change.text.trim())}
+            onTextChanged={(change) => {
+              nameEdited.current = true;
+              setName(change.text.trim());
+            }}
           />
         </View>
       </GroupedSection>
