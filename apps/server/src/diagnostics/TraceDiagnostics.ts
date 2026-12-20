@@ -105,6 +105,14 @@ function isLongPollRequest(attributes: Readonly<Record<string, unknown>>): boole
   );
 }
 
+const STREAMING_SUBSCRIPTION_METHODS: ReadonlySet<string> = new Set([
+  "terminal.observe",
+  "terminal.attach",
+  "server.getStorageCleanupReport",
+  "server.getDatabaseStorage",
+  "workflows.counts",
+]);
+
 // Streaming RPC subscriptions stay open for the life of a view or socket rather than one request.
 function isStreamingSubscriptionSpan(
   name: string,
@@ -117,7 +125,7 @@ function isStreamingSubscriptionSpan(
   const rpcMethod = toStringValue(attributes["rpc.method"]);
   const method = rpcMethod ?? (name.startsWith("ws.rpc.") ? name.slice("ws.rpc.".length) : name);
   return (
-    method === "terminal.observe" ||
+    STREAMING_SUBSCRIPTION_METHODS.has(method) ||
     method
       .split(".")
       .some(
