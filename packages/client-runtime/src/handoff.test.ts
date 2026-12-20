@@ -7,6 +7,7 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 import {
   resolveModelSwitchChange,
+  resolveModelSwitchLabel,
   resolvePendingHandoff,
   type HandoffTimelineRun,
 } from "./handoff.ts";
@@ -137,6 +138,28 @@ describe("model switch change", () => {
     expect(
       resolveModelSwitchChange({ from: selection("gpt"), to: selection("mini") }, providers),
     ).toEqual({ modelChanged: true, effort: null });
+  });
+
+  it("labels only what changed, and nothing when nothing visible changed", () => {
+    expect(
+      resolveModelSwitchLabel(
+        { from: selection("gpt"), to: selection("gpt", { thought_level: "high" }) },
+        providers,
+      ),
+    ).toBe("Medium → High");
+    expect(
+      resolveModelSwitchLabel(
+        { from: selection("gpt"), to: selection("mini") },
+        providers,
+        (model) => model.slug.toUpperCase(),
+      ),
+    ).toBe("GPT → MINI");
+    expect(
+      resolveModelSwitchLabel(
+        { from: selection("gpt"), to: selection("gpt", { thought_level: "medium" }) },
+        providers,
+      ),
+    ).toBeNull();
   });
 
   it("labels the default variant sentinel when the catalog lacks the model", () => {
