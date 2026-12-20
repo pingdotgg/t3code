@@ -3198,13 +3198,12 @@ const RTF_SCRIPT_TOKEN = /\\([a-z]+)(-?\d+)? ?|\\'([\da-fA-F]{2})|[^\\{}]/y;
 const RTF_SCRIPT_END = /^(?:nosupersub|plain|up0|dn0)$/;
 // \pmartabq* and \pindtabq* are Word's margin- and indent-relative position tabs.
 const RTF_TAB = /^(?:tab|p(?:mar|ind)tabq[lcr])$/;
-const RTF_TEXT_CONTROL = /^(?:par|line|sect|page|column|row|cell|nestcell)$/;
+const RTF_TEXT_CONTROL = /^(?:par|line|sect|page|column|tab|row|cell|nestcell)$/;
 const RTF_SCRIPT_TEXT = /^(?:[+\u2212-]?\d+[+\u2212-]?|[+\u2212-])$/;
 
 function isRtfScriptNumber(run: string, uc: number) {
   let text = "";
   let fallback = 0;
-  let hidden = false;
   let i = 0;
   for (let token; (RTF_SCRIPT_TOKEN.lastIndex = i), (token = RTF_SCRIPT_TOKEN.exec(run));) {
     i = RTF_SCRIPT_TOKEN.lastIndex;
@@ -3221,15 +3220,9 @@ function isRtfScriptNumber(run: string, uc: number) {
     } else if (control === "uc") uc = Number(value);
     else if (control && RTF_SCRIPT_END.test(control + (value ?? "")))
       return RTF_SCRIPT_TEXT.test(text);
-    else if (control === "v") hidden = value !== "0";
     else if (control) {
-      // Font, formatting and hidden controls print nothing, so only visible text ones split the number.
-      if (
-        text &&
-        !hidden &&
-        (RTF_TEXT_CONTROL.test(control) || RTF_TAB.test(control) || RTF_SYMBOLS.has(control))
-      )
-        return false;
+      // Font and formatting controls print nothing, so only text-producing ones split the number.
+      if (text && (RTF_TEXT_CONTROL.test(control) || RTF_SYMBOLS.has(control))) return false;
     } else text += hex ? String.fromCharCode(Number.parseInt(hex, 16)) : raw;
   }
   return run[i] === "}" && RTF_SCRIPT_TEXT.test(text);
