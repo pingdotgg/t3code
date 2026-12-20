@@ -4,6 +4,7 @@ import {
   matchesKeybindingShortcut,
   matchesKeybindingShortcutModifiers,
   resolveEventKeys,
+  shortcutKeyFromEvent,
   type ShortcutEventLike,
 } from "./keybindingMatching.ts";
 
@@ -107,5 +108,68 @@ describe("matchesKeybindingShortcut", () => {
     const ctrlNumpad2 = event("Unidentified", { code: "Numpad2", ctrlKey: true });
 
     expect(matchesKeybindingShortcut(ctrlNumpad2, ctrl2, "Linux")).toBe(true);
+  });
+});
+
+describe("shortcutKeyFromEvent", () => {
+  const usMacOptionShiftGlyphs: ReadonlyArray<readonly [string, string]> = [
+    ["Å", "a"],
+    ["ı", "b"],
+    ["Ç", "c"],
+    ["Î", "d"],
+    ["´", "e"],
+    ["Ï", "f"],
+    ["˝", "g"],
+    ["Ó", "h"],
+    ["ˆ", "i"],
+    ["Ô", "j"],
+    ["\uf8ff", "k"],
+    ["Ò", "l"],
+    ["Â", "m"],
+    ["˜", "n"],
+    ["Ø", "o"],
+    ["∏", "p"],
+    ["Œ", "q"],
+    ["‰", "r"],
+    ["Í", "s"],
+    ["ˇ", "t"],
+    ["¨", "u"],
+    ["◊", "v"],
+    ["„", "w"],
+    ["˛", "x"],
+    ["Á", "y"],
+    ["¸", "z"],
+  ];
+
+  it("maps all 26 macOS US Option+Shift letter glyphs without a keyboard layout map", () => {
+    for (const [glyph, letter] of usMacOptionShiftGlyphs) {
+      const code = `Key${letter.toUpperCase()}`;
+      const pressed = event(glyph, { code, metaKey: true, altKey: true, shiftKey: true });
+      const binding = { ...shortcut(letter), modKey: true, altKey: true, shiftKey: true };
+
+      expect(shortcutKeyFromEvent(pressed)).toBe(letter);
+      expect(matchesKeybindingShortcut(pressed, binding, "MacIntel")).toBe(true);
+    }
+  });
+
+  it("does not remap Option+Shift glyphs from another physical key, without Alt, or to another letter", () => {
+    expect(shortcutKeyFromEvent(event("Å", { code: "KeyB", altKey: true, shiftKey: true }))).toBe(
+      "å",
+    );
+    expect(shortcutKeyFromEvent(event("ˇ", { code: "KeyS", altKey: true, shiftKey: true }))).toBe(
+      "ˇ",
+    );
+    expect(shortcutKeyFromEvent(event("Å", { code: "KeyA", altKey: false, shiftKey: true }))).toBe(
+      "å",
+    );
+    for (const [glyph, letter] of usMacOptionShiftGlyphs) {
+      const otherLetter = letter === "a" ? "b" : "a";
+      const pressed = event(glyph, {
+        code: `Key${otherLetter.toUpperCase()}`,
+        altKey: true,
+        shiftKey: true,
+      });
+      expect(shortcutKeyFromEvent(pressed)).not.toBe(letter);
+    }
   });
 });
