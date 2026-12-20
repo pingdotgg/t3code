@@ -66,25 +66,16 @@ describe("price table edits", () => {
     ]);
   });
 
-  it("leaves automatic pricing alone when an edit on a shared row is cleared", () => {
+  it("leaves automatic pricing and mapped models alone when an edit on a shared row is cleared", () => {
     const edits = [draft({ cacheReadCostPerMillionTokens: "" })];
     const custom = usagePriceTableChanges(
       target("a", { example: { ...price, cacheReadCostPerMillionTokens: 1 } }),
       edits,
     );
     const automatic = usagePriceTableChanges(target("b", {}), edits);
+    const mapped = usagePriceTableChanges(target("c", {}, { example: "other-model" }), edits);
     expect(custom).toEqual({ changes: [{ model: "example", price }], errors: new Map() });
     expect(automatic).toEqual({ changes: [], errors: new Map() });
-  });
-
-  it("leaves mapped models alone when an edit on a shared row is cleared", () => {
-    const edits = [draft({ cacheReadCostPerMillionTokens: "" })];
-    const custom = usagePriceTableChanges(
-      target("a", { example: { ...price, cacheReadCostPerMillionTokens: 1 } }),
-      edits,
-    );
-    const mapped = usagePriceTableChanges(target("b", {}, { example: "other-model" }), edits);
-    expect(custom).toEqual({ changes: [{ model: "example", price }], errors: new Map() });
     expect(mapped).toEqual({ changes: [], errors: new Map() });
   });
 
