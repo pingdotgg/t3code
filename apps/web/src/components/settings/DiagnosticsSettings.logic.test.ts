@@ -23,6 +23,11 @@ describe("formatDiagnosticsDuration", () => {
     expect(formatDiagnosticsDuration(12_340)).toBe("12,3 s");
   });
 
+  it("writes whole milliseconds in the locale's digits", () => {
+    runtime.formattingLocale = "ar-EG";
+    expect(formatDiagnosticsDuration(999.4)).toBe("٩٩٩ ms");
+  });
+
   it("keeps rounding and drops an all-zero fraction", () => {
     expect(formatDiagnosticsDuration(999.4)).toBe("999 ms");
     expect(formatDiagnosticsDuration(1_999.6)).toBe("2 s");
