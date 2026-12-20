@@ -101,6 +101,10 @@ export const pack = Effect.fn("HandoffScratch.pack")(
               refused = true;
               return false;
             },
+            // tar's portable mode keeps setuid/setgid/sticky bits that unpack rejects.
+            onWriteEntry: (entry) => {
+              if (entry.stat) entry.stat.mode &= ~0o7000;
+            },
           },
           paths,
         ),

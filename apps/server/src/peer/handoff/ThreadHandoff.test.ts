@@ -30,6 +30,7 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { FetchHttpClient } from "effect/http";
+import * as Tar from "tar";
 
 import { ATTACHMENT_UPLOAD_ROUTE_PREFIX } from "../../assets/AttachmentUpload.ts";
 import * as AssetSigner from "../../assets/AssetSigner.ts";
@@ -64,6 +65,7 @@ import { descriptorOf, layerLinkingEnvironment, linkTo, servePeer } from "../Pee
 import * as PeerMcpClient from "../PeerMcpClient.ts";
 import * as HandoffGit from "./HandoffGit.ts";
 import * as HandoffImport from "./HandoffImport.ts";
+import * as HandoffScratch from "./HandoffScratch.ts";
 import * as ThreadHandoff from "./ThreadHandoff.ts";
 
 // A thread on the laptop moves to the box: both are real orchestrators, the
@@ -872,6 +874,39 @@ it.live("moves only this No project folder and resumes once after a lost reply",
       expect(there.runs).toHaveLength(1);
     }),
   ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("strips special mode bits when packing a No project folder", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-scratch-modes-" });
+      const folder = path.join(root, "work");
+      const sub = path.join(folder, "sub");
+      const out = path.join(root, "out");
+      const dest = path.join(root, "dest");
+      const rawDest = path.join(root, "raw-dest");
+      yield* Effect.forEach([sub, out, dest, rawDest], (dir) =>
+        fs.makeDirectory(dir, { recursive: true }),
+      );
+      yield* fs.writeFileString(path.join(sub, "note.txt"), "hello");
+      yield* fs.chmod(sub, 0o3755);
+      const { bundlePath } = yield* HandoffScratch.pack(root, folder, out);
+      yield* HandoffScratch.unpack(bundlePath, dest);
+      expect(yield* fs.readFileString(path.join(dest, "sub", "note.txt"))).toBe("hello");
+      expect((yield* fs.stat(path.join(dest, "sub"))).mode & 0o7000).toBe(0);
+      const rawTar = path.join(out, "raw.tar");
+      yield* Effect.promise(() =>
+        Tar.create({ cwd: folder, file: rawTar, noDirRecurse: true, portable: true }, [
+          "./",
+          "./sub",
+        ]),
+      );
+      const error = yield* Effect.flip(HandoffScratch.unpack(rawTar, rawDest));
+      expect(error.message).toBe("The No project folder could not be unpacked safely.");
+    }),
+  ).pipe(Effect.provide(NodeServices.layer)),
 );
 
 it.live("a thread outside git does not arrive without its files", () =>
