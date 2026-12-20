@@ -1430,7 +1430,6 @@ function ComposerPromptEditorTiptapInner(
     expandedCursor: initialExpandedCursor,
     contextIds: literalText ? [] : collectInlineContextIds(value),
   });
-  const copiedSelectionRef = useRef(false);
   const selectionRangeRef = useRef({ start: initialExpandedCursor, end: initialExpandedCursor });
   const isApplyingControlledUpdateRef = useRef(false);
   const hasAppliedControlledSelectionRef = useRef(false);
@@ -1478,7 +1477,6 @@ function ComposerPromptEditorTiptapInner(
   };
 
   const handleEditorChange = (updated: TiptapEditor, transaction: Transaction) => {
-    copiedSelectionRef.current = false;
     const map = serializeEditorDoc(updated.state.doc);
     const contextIds = literalText ? [] : [...map.contextIds];
     const { from, to } = updated.state.selection;
@@ -2582,15 +2580,13 @@ function ComposerPromptEditorTiptapInner(
       },
       readSelectionRange: (purpose) => {
         const { value } = readSnapshot();
-        const { start, end } = selectionRangeRef.current;
-        // Select all and copy leaves a backup highlighted. Dictate after it until the selection changes.
+        // A heading prefix has no text position, so mapped offsets can miss the start of the draft.
         if (
           purpose === "dictation" &&
-          copiedSelectionRef.current &&
-          start === 0 &&
-          end === value.length
+          richText &&
+          editor?.state.selection instanceof AllSelection
         ) {
-          return { start: end, end };
+          return { start: 0, end: value.length };
         }
         return selectionRangeRef.current;
       },
@@ -2674,7 +2670,7 @@ function ComposerPromptEditorTiptapInner(
           : edgeRect.bottom - caretRect.bottom < threshold;
       },
     }),
-    [editor, focusAt, literalText, readSnapshot],
+    [editor, focusAt, literalText, readSnapshot, richText],
   );
 
   const handleCopyCut = (event: React.ClipboardEvent, cut: boolean) => {
@@ -2688,7 +2684,6 @@ function ComposerPromptEditorTiptapInner(
     const fragment = contextIds.length > 0 ? build?.(contextIds) : null;
     event.preventDefault();
     clipboardData.setData("text/plain", text);
-    copiedSelectionRef.current = !cut;
     if (fragment) {
       clipboardData.setData(COMPOSER_CONTEXT_CLIPBOARD_MIME, fragment);
       clipboardData.setData("text/html", encodeComposerContextClipboardHtml(text, fragment));
