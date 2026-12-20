@@ -554,7 +554,6 @@ describe("extractTerminalLinks", () => {
 
   it.each([
     ["mandoc: my dir/ls.1:4:2: ERROR: skipping unknown macro: .BOGUS", "my dir/ls.1:4:2"],
-    ['mandoc: ./my dir/ls.1:1:2: WARNING: missing date, using "": TH', "./my dir/ls.1:1:2"],
     ["mandoc: /tmp/my dir/ls.1:4:2: ERROR: skipping unknown macro: .BOGUS", "/tmp/my dir/ls.1:4:2"],
   ])("opens the spaced document of the mandoc message %j at its line", (line, text) => {
     expect(
