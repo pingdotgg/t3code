@@ -1,5 +1,7 @@
 import {
   ChatAttachmentId,
+  DEFAULT_THREAD_DELIVERY_STATUS_RULES,
+  matchesFromThreadDeliveryStatusRuleIds,
   MessageId,
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2TurnItem,
@@ -23,6 +25,7 @@ import {
 import {
   computePreservedUpwardScrollTop,
   deriveFloatingBotBubbles,
+  resolveFloatingBotDeliveryStatusBubbleId,
   shouldAutoLoadEarlierFloatingBotHistory,
 } from "./floatingBotTimeline";
 
@@ -392,5 +395,62 @@ describe("floatingBotTimeline", () => {
       }),
     ).toBe(false);
     expect(computePreservedUpwardScrollTop(420, 48, 960)).toBe(588);
+  });
+
+  it("matches delivery status to the exact assistant bubble or same-run send_message bubble", () => {
+    const matches = matchesFromThreadDeliveryStatusRuleIds(
+      ["merged"],
+      DEFAULT_THREAD_DELIVERY_STATUS_RULES,
+    );
+    const run1 = RunId.make("run-exact");
+    const run2 = RunId.make("run-sent");
+    const visibleTurnItems = [
+      makeProjectedRow(userMessage(baseFields("u1", 1, { runId: run1 }), "Merge it"), 0),
+      makeProjectedRow(assistantMessage(baseFields("a1", 2, { runId: run1 }), "Merged."), 1),
+      makeProjectedRow(userMessage(baseFields("u2", 3, { runId: run2 }), "Deploy it"), 2),
+      makeProjectedRow(sendMessage(baseFields("s2", 4, { runId: run2 }), "Deployed.", true), 3),
+      makeProjectedRow(assistantMessage(baseFields("a2", 5, { runId: run2 }), "Sent."), 4),
+    ];
+    const bubbles = deriveFloatingBotBubbles({
+      visibleTurnItems,
+      optimisticMessages: [],
+      unfinishedRunIds: new Set(),
+    });
+
+    expect(
+      resolveFloatingBotDeliveryStatusBubbleId({
+        bubbles,
+        visibleTurnItems,
+        deliveryStatus: {
+          matches,
+          messageId: MessageId.make("m-a1"),
+          evaluatedAt: "2026-12-20T00:00:00.000Z",
+        },
+      }),
+    ).toBe("a1");
+
+    expect(
+      resolveFloatingBotDeliveryStatusBubbleId({
+        bubbles,
+        visibleTurnItems,
+        deliveryStatus: {
+          matches,
+          messageId: MessageId.make("m-a2"),
+          evaluatedAt: "2026-12-20T00:00:00.000Z",
+        },
+      }),
+    ).toBe("s2");
+
+    expect(
+      resolveFloatingBotDeliveryStatusBubbleId({
+        bubbles,
+        visibleTurnItems,
+        deliveryStatus: {
+          matches: [],
+          messageId: MessageId.make("m-a2"),
+          evaluatedAt: "2026-12-20T00:00:00.000Z",
+        },
+      }),
+    ).toBeNull();
   });
 });
