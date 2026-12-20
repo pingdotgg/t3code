@@ -14,7 +14,6 @@ import {
   type OrchestrationV2CheckpointScope,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ServerCommand,
-  type VcsStatusLocalResult,
 } from "@t3tools/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { describe, expect, it } from "@effect/vitest";
@@ -97,19 +96,6 @@ describe("ThreadPullRequestServiceV2 reads", () => {
       ...overrides,
     };
   };
-
-  const makeLocalStatus = (refName: string, isDefaultRef: boolean): VcsStatusLocalResult => ({
-    isRepo: true,
-    hasPrimaryRemote: true,
-    isDefaultRef,
-    refName,
-    hasWorkingTreeChanges: false,
-    workingTree: {
-      files: [],
-      insertions: 0,
-      deletions: 0,
-    },
-  });
 
   const checkpointCapturedEvent = (
     threadId: ThreadId,
@@ -529,12 +515,9 @@ describe("ThreadPullRequestServiceV2 reads", () => {
               dispatched.push(command);
             },
             gitManager: {
-              localStatus: ({ cwd }) =>
+              readNonDefaultBranch: (cwd) =>
                 Effect.succeed(
-                  makeLocalStatus(
-                    cwd.endsWith("/api") ? "feature/api" : branch === null ? "main" : "other",
-                    !cwd.endsWith("/api") && branch === null,
-                  ),
+                  cwd.endsWith("/api") ? "feature/api" : branch === null ? null : "other",
                 ),
               branchPullRequest: (input) =>
                 Queue.offer(lookedUp, undefined).pipe(
