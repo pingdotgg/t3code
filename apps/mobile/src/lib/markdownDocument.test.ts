@@ -2,7 +2,11 @@ import { unified } from "unified";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { ENRICHED_INLINE_FILE_LINK_REGEX } from "./enrichedLinkPresentation";
-import { markdownForNativeRendering, markdownWithInlineFileLinks } from "./markdownDocument";
+import {
+  markdownForNativeParsing,
+  markdownForNativeRendering,
+  markdownWithInlineFileLinks,
+} from "./markdownDocument";
 const render = (markdown: string) =>
   markdownForNativeRendering(markdown, ENRICHED_INLINE_FILE_LINK_REGEX);
 
@@ -54,16 +58,27 @@ describe("bare URLs", () => {
   });
 });
 
-it("reparses only the paragraphs a streaming reply with bare URLs added", () => {
-  const reply = Array.from({ length: 12 }, (_, n) => `See https://a.dev/${n}\n\n`);
+it.each([
+  ["finished paragraphs", "", (n: number) => `See https://a.dev/${n}\n\n`, 2],
+  // A preprocessing pass already parses the growing paragraph; reuse its tree.
+  [
+    "one growing paragraph",
+    "See <https://example.com> and https://a.dev",
+    () => " for details",
+    10,
+  ],
+])("parses each streamed snapshot at most once: %s", (_, head, chunk, budget) => {
+  const reply = [head, ...Array.from({ length: 12 }, (_, n) => chunk(n))];
   using parse = vi.spyOn(Object.getPrototypeOf(unified()) as ReturnType<typeof unified>, "parse");
   for (let end = 1; end <= reply.length; end++) {
     const text = reply.slice(0, end).join("");
     render(text);
-    markdownWithInlineFileLinks(text, ENRICHED_INLINE_FILE_LINK_REGEX);
+    markdownWithInlineFileLinks(markdownForNativeParsing(text), ENRICHED_INLINE_FILE_LINK_REGEX);
   }
   const parsed = parse.mock.calls.reduce((sum, [file]) => sum + String(file).length, 0);
-  expect(parsed, "characters reparsed while streaming").toBeLessThan(reply.join("").length * 2);
+  expect(parsed, "characters reparsed while streaming").toBeLessThan(
+    reply.join("").length * budget,
+  );
 });
 
 describe("ruby annotations", () => {
