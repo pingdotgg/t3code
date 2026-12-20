@@ -1,10 +1,6 @@
 import { useGT } from "gt-react";
 import { MoonIcon, SunIcon } from "lucide-react";
-import type { CSSProperties } from "react";
-import {
-  STANDARD_THEME_PREVIEW_COLORS as SHARED_STANDARD_THEME_PREVIEW_COLORS,
-  THEME_PREVIEW_RENDER_SPECS,
-} from "@t3tools/shared/themePreview";
+import { STANDARD_THEME_PREVIEW_COLORS as SHARED_STANDARD_THEME_PREVIEW_COLORS } from "@t3tools/shared/themePreview";
 import { cn } from "../../lib/utils";
 import {
   getThemeColorsForMode,
@@ -96,23 +92,6 @@ export function getThemeCardDefinition(theme: ThemeDefinition): ThemeCardDefinit
   };
 }
 
-function getThemePreviewStyle(
-  colors: ThemeCardPreviewColors,
-  mode: ThemeAppearance,
-): CSSProperties {
-  const spec = THEME_PREVIEW_RENDER_SPECS[mode];
-  const modeBase = `color-mix(in oklab, ${colors.canvas} ${spec.baseWeight * 100}%, ${spec.baseTarget})`;
-  const accentPosition = `${spec.accent.center[0] * 100}% ${spec.accent.center[1] * 100}%`;
-  const actionPosition = `${spec.action.center[0] * 100}% ${spec.action.center[1] * 100}%`;
-  return {
-    backgroundColor: modeBase,
-    backgroundImage: [
-      `radial-gradient(circle at ${accentPosition} in oklab, ${colors.accent} 0%, color-mix(in oklab, ${colors.accent} ${spec.accent.middleOpacity * 100}%, transparent) ${spec.accent.middleOffset * 100}%, transparent ${spec.accent.endOffset * 100}%)`,
-      `radial-gradient(circle at ${actionPosition} in oklab, color-mix(in oklab, ${colors.messageAction} ${spec.action.startOpacity * 100}%, transparent) 0%, transparent ${spec.action.endOffset * 100}%)`,
-    ].join(", "),
-  };
-}
-
 function themePreviewEdgeShadow(mode: ThemeAppearance): string {
   return mode === "dark"
     ? "inset 0 0 0 1px rgb(255 255 255 / 0.14), 0 1px 2px rgb(0 0 0 / 0.18)"
@@ -132,19 +111,19 @@ export function ThemePreviewCircle({
     <span
       aria-hidden
       className={cn(
-        "relative block size-14 shrink-0 overflow-hidden rounded-full border-2 border-background",
+        "relative flex size-14 shrink-0 overflow-hidden rounded-full border-2 border-background",
         className,
       )}
-      style={{ boxShadow: themePreviewEdgeShadow(mode) }}
+      style={{ boxShadow: themePreviewEdgeShadow(mode), backgroundColor: colors.canvas }}
     >
-      <span
-        className="absolute inset-0 rounded-full"
-        style={{
-          ...getThemePreviewStyle(colors, mode),
-          filter: `blur(${THEME_PREVIEW_RENDER_SPECS[mode].blurAt56Px}px)`,
-          transform: `scale(${THEME_PREVIEW_RENDER_SPECS[mode].scale})`,
-        }}
-      />
+      {/* Flat split swatch: sidebar band, main canvas, and crisp accent stripe (no blurred gradients). */}
+      <span className="h-full w-1/3 shrink-0" style={{ backgroundColor: colors.sidebar }} />
+      <span className="relative flex h-full flex-1 flex-col justify-end p-1.5">
+        <span
+          className="h-2.5 w-full rounded-full"
+          style={{ backgroundColor: colors.messageAction || colors.accent }}
+        />
+      </span>
     </span>
   );
 }

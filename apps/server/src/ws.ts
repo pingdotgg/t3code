@@ -15,6 +15,7 @@ import * as WorkspaceCheckout from "./workspace/WorkspaceCheckout.ts";
 import * as WorkspaceAccess from "./workspace/WorkspaceAccess.ts";
 import {
   AgentToolsListError,
+  type AssetCreateUrlInput,
   GitCommandError,
   OrchestrationDispatchCommandError,
 } from "@t3tools/contracts";
@@ -1344,6 +1345,12 @@ const TERMINAL_WS_RPC_TAGS = [
 ] as const;
 export const TerminalWsRpcGroup = pickServerWsRpcGroup(TERMINAL_WS_RPC_TAGS);
 
+const ASSETS_CREATE_URL_WS_RPC_TAGS = [
+  WS_METHODS.assetsCreateUrl,
+  WS_METHODS.assetsCreateUrls,
+] as const;
+export const AssetsCreateUrlWsRpcGroup = pickServerWsRpcGroup(ASSETS_CREATE_URL_WS_RPC_TAGS);
+
 const EXTRACTED_WS_RPC_TAGS = new Set<string>([
   ...SERVER_CONFIG_WS_RPC_TAGS,
   ...SERVER_LIFECYCLE_TELEMETRY_WS_RPC_TAGS,
@@ -1352,6 +1359,7 @@ const EXTRACTED_WS_RPC_TAGS = new Set<string>([
   ...ORCHESTRATION_DISPATCH_WS_RPC_TAGS,
   ...VCS_STATUS_AND_WORKSPACE_WS_RPC_TAGS,
   ...TERMINAL_WS_RPC_TAGS,
+  ...ASSETS_CREATE_URL_WS_RPC_TAGS,
 ]);
 type ExtractedWsRpcTag =
   | (typeof SERVER_CONFIG_WS_RPC_TAGS)[number]
@@ -1360,7 +1368,8 @@ type ExtractedWsRpcTag =
   | (typeof ORCHESTRATION_READ_WS_RPC_TAGS)[number]
   | (typeof ORCHESTRATION_DISPATCH_WS_RPC_TAGS)[number]
   | (typeof VCS_STATUS_AND_WORKSPACE_WS_RPC_TAGS)[number]
-  | (typeof TERMINAL_WS_RPC_TAGS)[number];
+  | (typeof TERMINAL_WS_RPC_TAGS)[number]
+  | (typeof ASSETS_CREATE_URL_WS_RPC_TAGS)[number];
 type RemainingWsRpc = Exclude<ServerWsRpc, { readonly _tag: ExtractedWsRpcTag }>;
 
 // RpcGroup.toLayer derives each handler's requirements by scanning every RPC in
@@ -3382,6 +3391,138 @@ export const layerTerminalWsRpc = TerminalWsRpcGroup.toLayer(
   }),
 );
 
+export const layerAssetsCreateUrlWsRpc = (currentSession: EnvironmentAuth.AuthenticatedSession) =>
+  AssetsCreateUrlWsRpcGroup.toLayer(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const projectStore = yield* ProjectStore.ProjectStoreV2;
+      const projectCloneTracker = yield* ProjectCloneTracker.ProjectCloneTracker;
+      const projectService = yield* ProjectService.ProjectService;
+      const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+      const noiseAssetContext =
+        currentSession.subject === SessionStore.NOISE_SESSION_SUBJECT
+          ? noiseAssetSigningContext(currentSession)
+          : undefined;
+      const issueSessionAsset = (input: Parameters<typeof issueAssetUrl>[0]) =>
+        noiseAssetContext &&
+        (input.resource._tag === "workspace-file" ||
+          input.resource._tag === "draft-workspace-file" ||
+          input.resource._tag === "media-file")
+          ? issueNoiseWorkspaceUrl(input.resource, input.workspaceRoot, noiseAssetContext)
+          : issueAssetUrl(input, noiseAssetContext);
+      const createAssetUrl =
+        /* Request instrumentation already owns the span; keep this helper in that context. */
+        Effect.fnUntraced(function* (input: AssetCreateUrlInput) {
+          if (
+            input.resource._tag === "attachment" ||
+            input.resource._tag === "native-app-icon" ||
+            input.resource._tag === "environment-theme-background" ||
+            input.resource._tag === "tool-output-image" ||
+            input.resource._tag === SOURCE_CONTROL_MEDIA_ASSET ||
+            // A network path is served only from the thread's project, looked up below.
+            (input.resource._tag === "media-file" &&
+              !noiseAssetContext &&
+              path.isAbsolute(input.resource.path) &&
+              !isNetworkPath(input.resource.path))
+          ) {
+            return yield* issueSessionAsset({ resource: input.resource });
+          }
+          if (input.resource._tag === "draft-workspace-file") {
+            return yield* issueSessionAsset({
+              resource: input.resource,
+              workspaceRoot: input.resource.cwd,
+            });
+          }
+          if (input.resource._tag === "project-favicon") {
+            const project = yield* (
+              input.resource.projectId === undefined
+                ? projectStore.findActiveByWorkspaceRoot(input.resource.cwd)
+                : projectStore.get(input.resource.projectId)
+            ).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new AssetWorkspaceContextResolutionError({
+                    resource: input.resource,
+                    cause,
+                  }),
+              ),
+            );
+            if (Option.isNone(project)) {
+              return yield* new AssetWorkspaceContextNotFoundError({
+                resource: input.resource,
+              });
+            }
+            // Clone projects precede their files; clients retry asset URLs after clone completion.
+            const clone = yield* projectCloneTracker.get(project.value.projectId);
+            return yield* issueSessionAsset({
+              resource: { ...input.resource, cwd: project.value.workspaceRoot },
+              ...(project.value.faviconPath
+                ? { projectFaviconPath: project.value.faviconPath }
+                : {}),
+              ...(clone !== null && clone.destinationPath === project.value.workspaceRoot
+                ? { projectCheckout: clone.phase === "done" ? "cloned" : "pending" }
+                : {}),
+            });
+          }
+          const thread = yield* threadManagement.getThreadRecords(input.resource.threadId, []).pipe(
+            Effect.mapError((cause) =>
+              cause._tag === "OrchestratorProjectionError" &&
+              isProjectionStoreThreadNotFoundError(cause.cause)
+                ? new AssetWorkspaceContextNotFoundError({ resource: input.resource })
+                : new AssetWorkspaceContextResolutionError({
+                    resource: input.resource,
+                    cause,
+                  }),
+            ),
+          );
+          const project = yield* projectService.getById(thread.thread.projectId).pipe(
+            Effect.mapError(
+              (cause) =>
+                new AssetWorkspaceContextResolutionError({
+                  resource: input.resource,
+                  cause,
+                }),
+            ),
+          );
+          if (Option.isNone(project)) {
+            return yield* new AssetWorkspaceContextNotFoundError({
+              resource: input.resource,
+            });
+          }
+          return yield* issueSessionAsset({
+            resource: input.resource,
+            workspaceRoot: thread.thread.worktreePath ?? project.value.workspaceRoot,
+          });
+        });
+
+      return AssetsCreateUrlWsRpcGroup.of({
+        [WS_METHODS.assetsCreateUrl]: Effect.fnUntraced(function* (input) {
+          // The RPC span otherwise says only that resolution failed; name the resource kind so a
+          // trace distinguishes a favicon from a workspace or media file.
+          yield* Effect.annotateCurrentSpan({ "asset.resource_tag": input.resource._tag });
+          return yield* createAssetUrl(input);
+        }),
+        [WS_METHODS.assetsCreateUrls]: Effect.fnUntraced(function* (input) {
+          yield* Effect.annotateCurrentSpan({
+            "asset.batch_size": input.resources.length,
+          });
+          const results = yield* Effect.forEach(
+            input.resources,
+            (resource) =>
+              createAssetUrl({ resource }).pipe(
+                Effect.match({
+                  onSuccess: (value) => ({ _tag: "ok" as const, value }),
+                  onFailure: (error) => ({ _tag: "err" as const, error }),
+                }),
+              ),
+            { concurrency: 8 },
+          );
+          return { results };
+        }),
+      });
+    }),
+  );
+
 const layerWsRpc = (
   currentSession: EnvironmentAuth.AuthenticatedSession,
   serverBrowser: ServerBrowser.ServerBrowser["Service"],
@@ -3407,6 +3548,7 @@ const layerWsRpc = (
     layerOrchestrationDispatchWsRpc({ currentSession }),
     layerVcsStatusAndWorkspaceWsRpc,
     layerTerminalWsRpc,
+    layerAssetsCreateUrlWsRpc(currentSession),
     Layer.effectContext(
       Effect.gen(function* () {
         const noiseHttp = makeNoiseHttpBridge(currentSession, router);
@@ -3414,13 +3556,6 @@ const layerWsRpc = (
           currentSession.subject === SessionStore.NOISE_SESSION_SUBJECT
             ? noiseAssetSigningContext(currentSession)
             : undefined;
-        const issueSessionAsset = (input: Parameters<typeof issueAssetUrl>[0]) =>
-          noiseAssetContext &&
-          (input.resource._tag === "workspace-file" ||
-            input.resource._tag === "draft-workspace-file" ||
-            input.resource._tag === "media-file")
-            ? issueNoiseWorkspaceUrl(input.resource, input.workspaceRoot, noiseAssetContext)
-            : issueAssetUrl(input, noiseAssetContext);
         const previewLifetime = noiseAssetContext
           ? yield* Effect.abortSignal.pipe(
               Effect.provideService(Scope.Scope, socketScope ?? (yield* Effect.scope)),
@@ -4793,96 +4928,6 @@ const layerWsRpc = (
           [WS_METHODS.agentSessionsScan]: () => agentSessionScanner.scan,
           [WS_METHODS.agentSessionsImport]: (input) =>
             agentSessionImporter.importRecentAgentThreads(input),
-          [WS_METHODS.assetsCreateUrl]:
-            /* Request instrumentation already owns the span; keep this helper in that context. */
-            Effect.fnUntraced(function* (input) {
-              // The RPC span otherwise says only that resolution failed; name the resource kind so a
-              // trace distinguishes a favicon from a workspace or media file.
-              yield* Effect.annotateCurrentSpan({ "asset.resource_tag": input.resource._tag });
-              const path = yield* Path.Path;
-              if (
-                input.resource._tag === "attachment" ||
-                input.resource._tag === "native-app-icon" ||
-                input.resource._tag === "environment-theme-background" ||
-                input.resource._tag === "tool-output-image" ||
-                input.resource._tag === SOURCE_CONTROL_MEDIA_ASSET ||
-                // A network path is served only from the thread's project, looked up below.
-                (input.resource._tag === "media-file" &&
-                  !noiseAssetContext &&
-                  path.isAbsolute(input.resource.path) &&
-                  !isNetworkPath(input.resource.path))
-              ) {
-                return yield* issueSessionAsset({ resource: input.resource });
-              }
-              if (input.resource._tag === "draft-workspace-file") {
-                return yield* issueSessionAsset({
-                  resource: input.resource,
-                  workspaceRoot: input.resource.cwd,
-                });
-              }
-              if (input.resource._tag === "project-favicon") {
-                const project = yield* (
-                  input.resource.projectId === undefined
-                    ? projectStore.findActiveByWorkspaceRoot(input.resource.cwd)
-                    : projectStore.get(input.resource.projectId)
-                ).pipe(
-                  Effect.mapError(
-                    (cause) =>
-                      new AssetWorkspaceContextResolutionError({
-                        resource: input.resource,
-                        cause,
-                      }),
-                  ),
-                );
-                if (Option.isNone(project)) {
-                  return yield* new AssetWorkspaceContextNotFoundError({
-                    resource: input.resource,
-                  });
-                }
-                // Clone projects precede their files; clients retry asset URLs after clone completion.
-                const clone = yield* projectCloneTracker.get(project.value.projectId);
-                return yield* issueSessionAsset({
-                  resource: { ...input.resource, cwd: project.value.workspaceRoot },
-                  ...(project.value.faviconPath
-                    ? { projectFaviconPath: project.value.faviconPath }
-                    : {}),
-                  ...(clone !== null && clone.destinationPath === project.value.workspaceRoot
-                    ? { projectCheckout: clone.phase === "done" ? "cloned" : "pending" }
-                    : {}),
-                });
-              }
-              const thread = yield* threadManagement
-                .getThreadRecords(input.resource.threadId, [])
-                .pipe(
-                  Effect.mapError((cause) =>
-                    cause._tag === "OrchestratorProjectionError" &&
-                    isProjectionStoreThreadNotFoundError(cause.cause)
-                      ? new AssetWorkspaceContextNotFoundError({ resource: input.resource })
-                      : new AssetWorkspaceContextResolutionError({
-                          resource: input.resource,
-                          cause,
-                        }),
-                  ),
-                );
-              const project = yield* projectService.getById(thread.thread.projectId).pipe(
-                Effect.mapError(
-                  (cause) =>
-                    new AssetWorkspaceContextResolutionError({
-                      resource: input.resource,
-                      cause,
-                    }),
-                ),
-              );
-              if (Option.isNone(project)) {
-                return yield* new AssetWorkspaceContextNotFoundError({
-                  resource: input.resource,
-                });
-              }
-              return yield* issueSessionAsset({
-                resource: input.resource,
-                workspaceRoot: thread.thread.worktreePath ?? project.value.workspaceRoot,
-              });
-            }),
           [WS_METHODS.assetsPersistChatAttachments]: (input) =>
             persistChatAttachments(input).pipe(Effect.map((attachments) => ({ attachments }))),
           [WS_METHODS.subscribeVcsBranch]: (input) =>

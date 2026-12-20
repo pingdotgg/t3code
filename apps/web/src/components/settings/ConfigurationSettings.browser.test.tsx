@@ -57,7 +57,7 @@ function TransferHarness({
           } as unknown as Scope
         }
       >
-        <SettingsScopeSentence pathname="/settings/general" />
+        <SettingsScopeSentence pathname="/settings/maintenance" />
         <ApplicationConfigurationSettings />
       </TestScopeContext>
     </TestEnvironmentsContext>

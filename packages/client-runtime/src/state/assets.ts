@@ -1,8 +1,10 @@
 import {
+  ASSET_CREATE_URLS_MAX_BATCH,
   type AssetCreateUrlInput,
   type AssetCreateUrlResult,
   type AssetImageDimensions,
   type AssetResource,
+  assetResourceRequiresFilesystemRead,
   EnvironmentId,
   ProjectId,
   type ProjectCloneSnapshot,
@@ -16,7 +18,10 @@ import {
 } from "@t3tools/shared/projectFavicon";
 import { routineSpan } from "@t3tools/shared/routineSpan";
 import * as Cause from "effect/Cause";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -27,13 +32,15 @@ import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
-import { request } from "../rpc/client.ts";
+import { isRpcClientError, request, requestInSession, sessionHasRpcMethod } from "../rpc/client.ts";
+import type * as RpcSession from "../rpc/session.ts";
 import type { ProjectFaviconCache, ProjectFaviconTarget } from "../projectFaviconCache.ts";
 import { createEnvironmentQueryAtomFamily } from "./runtime.ts";
 
 const ASSET_URL_REFRESH_INTERVAL_MS = 30 * 60_000;
 const ASSET_URL_IDLE_TTL_MS = 60 * 60_000;
 export const ASSET_URL_MAX_IN_FLIGHT = 6;
+const ASSET_URL_BATCH_SIZE = Math.min(32, ASSET_CREATE_URLS_MAX_BATCH);
 
 // Family keys are built here from typed values. Re-decoding them against the wire schema would
 // throw in render on a resource the server is the one to reject, such as an over-long path.
@@ -299,14 +306,172 @@ export function createAssetEnvironmentAtoms<R, E>(
   // they would all wait on one socket and read as stalled, so each environment gets a few
   // at a time. A query that is interrupted, such as by a new session, gives its slot back.
   const mintLimits = new Map<EnvironmentId, Semaphore.Semaphore>();
-  const mint = (environmentId: EnvironmentId, input: AssetCreateUrlInput) => {
+  const getMintLimit = (environmentId: EnvironmentId) => {
     let limit = mintLimits.get(environmentId);
     if (limit === undefined) {
       limit = Semaphore.makeUnsafe(ASSET_URL_MAX_IN_FLIGHT);
       mintLimits.set(environmentId, limit);
     }
-    return request(WS_METHODS.assetsCreateUrl, input).pipe(limit.withPermit);
+    return limit;
   };
+  const mintSingle = (environmentId: EnvironmentId, input: AssetCreateUrlInput) =>
+    request(WS_METHODS.assetsCreateUrl, input).pipe(getMintLimit(environmentId).withPermit);
+  type AssetMintError = Effect.Error<ReturnType<typeof mintSingle>>;
+
+  interface PendingAssetMint {
+    readonly resource: AssetResource;
+    readonly deferred: Deferred.Deferred<AssetCreateUrlResult, AssetMintError>;
+    cancelled: boolean;
+  }
+  interface AssetMintBatch {
+    readonly items: Array<PendingAssetMint>;
+    readonly flushNow: Deferred.Deferred<void>;
+    activeCount: number;
+    flushed: boolean;
+    fiber: Fiber.Fiber<void> | undefined;
+  }
+  const batchUnsupportedSessions = new WeakSet<RpcSession.RpcSession>();
+  const pendingBatches = new WeakMap<RpcSession.RpcSession, Map<boolean, AssetMintBatch>>();
+  const isBatchUnsupportedCause = (cause: Cause.Cause<unknown>) =>
+    cause.reasons.some(
+      (reason) =>
+        Cause.isDieReason(reason) ||
+        (Cause.isFailReason(reason) &&
+          isRpcClientError(reason.error) &&
+          reason.error.reason._tag === "RpcClientDefect"),
+    );
+
+  const flushBatch = Effect.fnUntraced(function* (
+    session: RpcSession.RpcSession,
+    requiresFs: boolean,
+    batch: AssetMintBatch,
+    environmentId: EnvironmentId,
+  ) {
+    if (batch.flushed) return;
+    batch.flushed = true;
+    const sessionMap = pendingBatches.get(session);
+    if (sessionMap?.get(requiresFs) === batch) {
+      sessionMap.delete(requiresFs);
+    }
+    const active = batch.items.filter((item) => !item.cancelled);
+    if (active.length === 0) return;
+    const replayIndividually = Effect.forEach(
+      active,
+      (item) =>
+        item.cancelled
+          ? Effect.void
+          : mintSingle(environmentId, { resource: item.resource }).pipe(
+              Effect.exit,
+              Effect.flatMap((exit) => Deferred.done(item.deferred, exit)),
+              Effect.asVoid,
+            ),
+      { concurrency: "unbounded", discard: true },
+    );
+    if (active.length === 1 || batchUnsupportedSessions.has(session)) {
+      yield* replayIndividually;
+      return;
+    }
+    const exit = yield* requestInSession(session, WS_METHODS.assetsCreateUrls, {
+      resources: active.map((item) => item.resource),
+    }).pipe(getMintLimit(environmentId).withPermit, Effect.exit);
+    if (Exit.isFailure(exit)) {
+      if (Cause.hasInterruptsOnly(exit.cause)) return;
+      if (isBatchUnsupportedCause(exit.cause)) {
+        batchUnsupportedSessions.add(session);
+        yield* replayIndividually;
+        return;
+      }
+      yield* Effect.forEach(
+        active,
+        (item) => Deferred.done(item.deferred, Exit.failCause(exit.cause)),
+        { discard: true },
+      );
+      return;
+    }
+    const results = exit.value.results;
+    if (results.length !== active.length) {
+      batchUnsupportedSessions.add(session);
+      yield* replayIndividually;
+      return;
+    }
+    yield* Effect.forEach(
+      active,
+      (item, index) => {
+        const entry = results[index]!;
+        return Deferred.done(
+          item.deferred,
+          entry._tag === "ok" ? Exit.succeed(entry.value) : Exit.fail(entry.error),
+        );
+      },
+      { discard: true },
+    );
+  });
+
+  const mint = Effect.fnUntraced(function* (
+    environmentId: EnvironmentId,
+    input: AssetCreateUrlInput,
+  ) {
+    const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+    const sessionOption = yield* SubscriptionRef.get(supervisor.session);
+    if (Option.isNone(sessionOption)) {
+      return yield* mintSingle(environmentId, input);
+    }
+    const session = sessionOption.value;
+    if (
+      !sessionHasRpcMethod(session, WS_METHODS.assetsCreateUrls) ||
+      batchUnsupportedSessions.has(session)
+    ) {
+      return yield* mintSingle(environmentId, input);
+    }
+    const requiresFs = assetResourceRequiresFilesystemRead(input.resource);
+    const deferred = yield* Deferred.make<AssetCreateUrlResult, AssetMintError>();
+    const entry: PendingAssetMint = { resource: input.resource, deferred, cancelled: false };
+    let sessionMap = pendingBatches.get(session);
+    if (sessionMap === undefined) {
+      sessionMap = new Map();
+      pendingBatches.set(session, sessionMap);
+    }
+    let batch = sessionMap.get(requiresFs);
+    if (batch === undefined || batch.flushed || batch.items.length >= ASSET_URL_BATCH_SIZE) {
+      const flushNow = Deferred.makeUnsafe<void>();
+      batch = { items: [entry], flushNow, activeCount: 1, flushed: false, fiber: undefined };
+      sessionMap.set(requiresFs, batch);
+      const scheduledBatch = batch;
+      scheduledBatch.fiber = yield* Effect.raceFirst(
+        Effect.yieldNow,
+        Deferred.await(flushNow),
+      ).pipe(
+        Effect.andThen(flushBatch(session, requiresFs, scheduledBatch, environmentId)),
+        Effect.forkDetach,
+      );
+    } else {
+      batch.items.push(entry);
+      batch.activeCount += 1;
+      if (batch.items.length >= ASSET_URL_BATCH_SIZE) {
+        Deferred.doneUnsafe(batch.flushNow, Exit.void);
+      }
+    }
+    const ownerBatch = batch;
+    return yield* Deferred.await(deferred).pipe(
+      Effect.onInterrupt(() =>
+        Effect.suspend(() => {
+          if (entry.cancelled) return Effect.void;
+          entry.cancelled = true;
+          ownerBatch.activeCount -= 1;
+          if (ownerBatch.activeCount > 0) return Effect.void;
+          if (!ownerBatch.flushed) {
+            ownerBatch.flushed = true;
+            if (pendingBatches.get(session)?.get(requiresFs) === ownerBatch) {
+              pendingBatches.get(session)?.delete(requiresFs);
+            }
+          }
+          return ownerBatch.fiber !== undefined
+            ? Effect.forkDetach(Fiber.interrupt(ownerBatch.fiber)).pipe(Effect.asVoid)
+            : Effect.void;
+        }),
+      ),
+    );
+  });
   const execute = Effect.fn("assets.createUrl", { attributes: routineSpan })(function* (
     input: AssetCreateUrlInput,
   ) {

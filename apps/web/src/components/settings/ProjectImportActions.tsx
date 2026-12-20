@@ -34,7 +34,7 @@ export function ProjectImportActions({
   return (
     <div className="flex flex-wrap justify-end gap-2">
       <Button
-        variant="outline"
+        variant="default"
         size="sm"
         onClick={() => openCommandPalette({ open: "add-project" })}
       >
@@ -51,6 +51,7 @@ export function ProjectImportActions({
         </Button>
       ) : null}
       <Button
+        variant="outline"
         size="sm"
         onClick={() =>
           openProjectFolderImport({

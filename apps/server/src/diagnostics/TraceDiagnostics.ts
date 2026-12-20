@@ -78,8 +78,20 @@ const LIFECYCLE_SPAN_NAMES: ReadonlySet<string> = new Set([
   "WechatClient.updates",
 ]);
 
+// User-paced install and interactive sign-in workflows exclude their whole subtree from slow-request counts.
+const WORKFLOW_SPAN_NAMES: ReadonlySet<string> = new Set([
+  "CodexInstallation.install",
+  "AntigravityInstallation.install",
+  "AntigravityAuth.runSignIn",
+  "DeviceToolchain.installTool",
+]);
+
 function isLifecycleSpan(name: string): boolean {
   return LIFECYCLE_SPAN_NAMES.has(name) || name.endsWith("Adapter.prompt");
+}
+
+function isWorkflowSpan(name: string): boolean {
+  return WORKFLOW_SPAN_NAMES.has(name);
 }
 
 // A 101 response keeps a WebSocket open for as long as the client subscribes.
@@ -279,7 +291,6 @@ export function makeTraceDiagnosticsAggregator(
   let recordCount = 0;
   let failureCount = 0;
   let interruptionCount = 0;
-  let slowSpanCount = 0;
   let firstSpanAt: DateTime.Utc | null = null;
   let lastSpanAt: DateTime.Utc | null = null;
 
@@ -293,6 +304,7 @@ export function makeTraceDiagnosticsAggregator(
   // Only slow spans can dominate a slow span; keeping fast spans out bounds memory on rotated logs.
   const parentBySlowSpanKey = new Map<string, string>();
   const slowEligibleBySpanKey = new Map<string, SpanTiming>();
+  const excludedWorkflowSpanKeys = new Set<string>();
   const latestFailures: ServerTraceDiagnosticsRecentFailure[] = [];
   const slowCandidates: SlowSpanCandidate[] = [];
   const subThresholdCandidates: SlowSpanCandidate[] = [];
@@ -349,7 +361,6 @@ export function makeTraceDiagnosticsAggregator(
       exitTag === "Interrupted" ||
       attributes["effect.fiber.interrupted"] === true ||
       (status.code === "1" && status.message === "Interrupted");
-    if (isFailure) failureCount += 1;
     if (isInterrupted) interruptionCount += 1;
 
     const spanSummary = spansByName.get(name) ?? {
@@ -369,6 +380,9 @@ export function makeTraceDiagnosticsAggregator(
     if (durationMs >= slowSpanThresholdMs && parentSpanKey !== null) {
       parentBySlowSpanKey.set(spanKey, parentSpanKey);
     }
+    if (isWorkflowSpan(name)) {
+      excludedWorkflowSpanKeys.add(spanKey);
+    }
 
     const spanItem = { name, durationMs, endedAt, traceId, spanId };
     // Interrupted waits, upgrade connections, long-poll waits, and process/turn wrappers last as
@@ -378,7 +392,8 @@ export function makeTraceDiagnosticsAggregator(
       !isUpgradeConnection(attributes) &&
       !isLongPollRequest(attributes) &&
       !isStreamingSubscriptionSpan(name, attributes) &&
-      !isLifecycleSpan(name)
+      !isLifecycleSpan(name) &&
+      !isWorkflowSpan(name)
     ) {
       const candidate: SlowSpanCandidate = {
         occurrence: spanItem,
@@ -388,7 +403,6 @@ export function makeTraceDiagnosticsAggregator(
         endNs,
       };
       if (durationMs >= slowSpanThresholdMs) {
-        slowSpanCount += 1;
         const existing = slowEligibleBySpanKey.get(spanKey);
         if (existing === undefined || durationMs > existing.durationMs) {
           slowEligibleBySpanKey.set(spanKey, { durationMs, startNs, endNs });
@@ -409,6 +423,7 @@ export function makeTraceDiagnosticsAggregator(
       if (parentSpanId !== null) spansWithFailedChild.add(`${traceId}\0${parentSpanId}`);
       // A parent that only carries its child's failure is not another occurrence of it.
       if (!isPropagatedParentFailure) {
+        failureCount += 1;
         const cause =
           exitTag === "Failure"
             ? readExitCause(parsed.exit)
@@ -488,6 +503,9 @@ export function makeTraceDiagnosticsAggregator(
       let ancestorKey = candidate.parentSpanKey;
       while (ancestorKey !== undefined && ancestorKey !== null && !visited.has(ancestorKey)) {
         visited.add(ancestorKey);
+        if (excludedWorkflowSpanKeys.has(ancestorKey)) {
+          return true;
+        }
         const ancestor =
           slowEligibleBySpanKey.get(ancestorKey) ?? subThresholdEligibleBySpanKey.get(ancestorKey);
         if (
@@ -508,8 +526,18 @@ export function makeTraceDiagnosticsAggregator(
 
     const slowestSpans: ServerTraceDiagnosticsSpanOccurrence[] = [];
     const seenSpanKeys = new Set<string>();
-    const collectSlowest = (candidates: ReadonlyArray<SlowSpanCandidate>) => {
-      for (const candidate of candidates.toSorted(slowestCandidateFirst)) {
+    let slowSpanCount = 0;
+    for (const candidate of slowCandidates.toSorted(slowestCandidateFirst)) {
+      if (seenSpanKeys.has(candidate.spanKey)) continue;
+      if (hasDominatingAncestor(candidate)) continue;
+      seenSpanKeys.add(candidate.spanKey);
+      slowSpanCount += 1;
+      if (slowestSpans.length < TOP_LIMIT) {
+        slowestSpans.push(candidate.occurrence);
+      }
+    }
+    if (slowestSpans.length < TOP_LIMIT) {
+      for (const candidate of subThresholdCandidates.toSorted(slowestCandidateFirst)) {
         if (slowestSpans.length >= TOP_LIMIT) break;
         if (seenSpanKeys.has(candidate.spanKey)) continue;
         if (!hasDominatingAncestor(candidate)) {
@@ -517,10 +545,6 @@ export function makeTraceDiagnosticsAggregator(
           slowestSpans.push(candidate.occurrence);
         }
       }
-    };
-    collectSlowest(slowCandidates);
-    if (slowestSpans.length < TOP_LIMIT) {
-      collectSlowest(subThresholdCandidates);
     }
 
     const topSpansByCount: ServerTraceDiagnosticsSpanSummary[] = [...spansByName.entries()]

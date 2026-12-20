@@ -129,7 +129,9 @@ import {
   selectProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
 import {
+  buildProjectDisambiguatorMap,
   buildSidebarProjectPickerEntries,
+  formatDisambiguatedProjectName,
   projectGroupsSpanEnvironments,
   resolveSidebarProjectScope,
   getSidebarProjectSettingsKey,
@@ -1405,8 +1407,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       !hiddenBotProjectGroupKeys.has(group.projectKey) ||
       projectScopeKeys.includes(group.projectKey),
   );
+  const projectDisambiguators = buildProjectDisambiguatorMap(visibleScopeGroups);
   const scopedProjectGroups = revealWidensScope ? [] : chosenProjectGroups;
-  const scopedProjectNames = scopedProjectGroups.map((project) => project.displayName).join(", ");
+  const scopedProjectNames = scopedProjectGroups
+    .map((project) => formatDisambiguatedProjectName(project, projectDisambiguators))
+    .join(", ");
   const scopedProjectRefs = scopedProjectGroups.flatMap((project) => project.memberProjectRefs);
   const scopedProjectKeys = revealWidensScope ? null : chosenScopeProjectKeys;
   const exitArchivedView = () => {
@@ -4425,6 +4430,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               <SidebarProjectFolderHeader
                                 key={`project-folder:${folder.group.projectKey}`}
                                 group={folder.group}
+                                disambiguator={projectDisambiguators.get(folder.group.projectKey)}
                                 collapsed={folder.collapsed}
                                 hiddenThreads={folder.hiddenThreads}
                                 onDragProject={

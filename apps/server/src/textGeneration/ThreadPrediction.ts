@@ -145,7 +145,7 @@ const make = Effect.gen(function* () {
         })
         .pipe(Effect.timeoutOption(PREDICTION_GENERATION_TIMEOUT));
       if (Option.isNone(result)) {
-        yield* Effect.logWarning("Thread prediction generation timed out; skipping.", {
+        yield* Effect.logDebug("Thread prediction generation timed out; skipping.", {
           threadId: input.threadId,
           sourceRunId: input.sourceRunId,
           timeout: Duration.format(PREDICTION_GENERATION_TIMEOUT),

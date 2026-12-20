@@ -148,16 +148,15 @@ function ThemeLibraryCard({
   return (
     <SharedTooltipTrigger
       render={
-        <div
+        <article
           className={cn(
-            "cursor-pointer overflow-hidden rounded-xl border border-border/70 bg-card/60 transition-colors hover:bg-accent/10",
+            "group/theme-card relative overflow-hidden rounded-xl border border-border/60 bg-background transition-colors hover:bg-accent/15",
             isActive && "bg-accent/30",
           )}
           data-theme-library-card={theme.id}
-          onClick={onUse}
           style={isActive ? { boxShadow: "inset 0 0 0 1px var(--ring)" } : undefined}
         >
-          <div className="relative">
+          <div className="relative z-10 pointer-events-none [&_button]:pointer-events-auto">
             {variantNavigation ? (
               <div
                 aria-label={t("Light and dark theme variants")}
@@ -332,20 +331,17 @@ function ThemeLibraryCard({
                         : gt`Use ${{ label: theme.label }} theme`
                   }
                   aria-pressed={isActive}
-                  className="min-w-0 cursor-pointer truncate rounded-sm text-left text-sm font-medium text-foreground outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card"
+                  className="min-w-0 cursor-pointer truncate rounded-sm text-left text-sm font-medium text-foreground outline-none after:absolute after:inset-0 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card"
                   dir={textDirection(variantNavigation?.collectionLabel ?? theme.label)}
                   type="button"
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    onUse();
-                  }}
+                  onClick={onUse}
                 >
                   {variantNavigation?.collectionLabel ?? theme.label}
                 </button>
               </div>
             </div>
             {onEdit || onDuplicate || onDownload || onRemove ? (
-              <div className="flex shrink-0 items-center gap-1">
+              <div className="relative z-10 flex shrink-0 items-center gap-1 opacity-0 transition-opacity group-hover/theme-card:opacity-100 group-focus-within/theme-card:opacity-100 pointer-coarse:opacity-100">
                 {onDuplicate ? (
                   <SharedTooltipTrigger
                     render={
@@ -425,7 +421,7 @@ function ThemeLibraryCard({
               </div>
             ) : null}
           </div>
-        </div>
+        </article>
       }
       label={
         variantNavigation

@@ -8,13 +8,16 @@ import { PageEmptyState } from "../PageEmptyState";
 import { Button } from "../ui/button";
 import { ProjectActionsSettings } from "./ProjectActionsSettings";
 import { ProjectSettingsPanel } from "./ProjectSettingsPanel";
+import { NewProjectsSettingsSection } from "./SettingsPanels";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { SettingsScopeNotice } from "./SettingsScopeNotice";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import {
   ALL_ENVIRONMENTS_VALUE,
+  ALL_PROJECTS_VALUE,
   projectScopeMenuGroups,
   selectEnvironmentAxis,
+  selectProjectAxis,
 } from "./settingsScopeAxis";
 import { useUiTranslation } from "../../hooks/useUiTranslation";
 import { textDirection } from "~/textDirection";
@@ -47,6 +50,7 @@ export function ProjectsSettings() {
     scope.kind === "checkout" ||
     (scope.kind === "unavailable" &&
       (scope.reason === "project-missing" || scope.reason === "checkout-missing"));
+  const visibleProjectGroups = projectScopeMenuGroups(groups, value);
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {value.project && projectScope ? (
@@ -55,32 +59,49 @@ export function ProjectsSettings() {
           environmentId={value.machine ? EnvironmentId.make(value.machine) : null}
           checkoutKey={value.checkout ?? null}
           unavailable={unavailable}
+          onBackToAllProjects={() => selectScope(selectProjectAxis(value, ALL_PROJECTS_VALUE))}
         />
       ) : unavailable ? (
         unavailable
       ) : (
         <SettingsPageContainer className="min-h-full">
-          <div className="flex flex-1 flex-col justify-center gap-4">
-            <PageEmptyState
-              icon={<FolderOpenIcon />}
-              title={t("Choose a project")}
-              description={t("Choose a project to manage its name, icon, checkouts and actions.")}
-            >
-              <ProjectImportActions
-                environmentId={value.machine ? EnvironmentId.make(value.machine) : undefined}
-              />
-            </PageEmptyState>
-            {projectScopeMenuGroups(groups, value).length > 0 ? (
-              <SettingsSection title={t("Your projects")} variant="plain">
+          {visibleProjectGroups.length === 0 ? (
+            <div className="flex flex-1 flex-col justify-center gap-6">
+              <PageEmptyState
+                icon={<FolderOpenIcon />}
+                title={t("No projects yet")}
+                description={t(
+                  "Add a project or import folders to configure repositories, worktrees, and actions.",
+                )}
+              >
+                <ProjectImportActions
+                  environmentId={value.machine ? EnvironmentId.make(value.machine) : undefined}
+                />
+              </PageEmptyState>
+              <NewProjectsSettingsSection />
+              <ProjectActionsSettings />
+            </div>
+          ) : (
+            <div className="flex flex-col gap-6">
+              <SettingsSection
+                title={t("Your projects")}
+                variant="plain"
+                headerAction={
+                  <ProjectImportActions
+                    environmentId={value.machine ? EnvironmentId.make(value.machine) : undefined}
+                  />
+                }
+              >
                 <SettingsScopeNotice inline target="project">
                   {t(
                     "Choose a project or group to manage its name, icon, repositories and actions.",
                   )}
                 </SettingsScopeNotice>
               </SettingsSection>
-            ) : null}
-            <ProjectActionsSettings />
-          </div>
+              <NewProjectsSettingsSection />
+              <ProjectActionsSettings />
+            </div>
+          )}
         </SettingsPageContainer>
       )}
     </div>

@@ -194,4 +194,82 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("GitWorkflowServi
       ),
     ),
   );
+
+  it.effect("reads head branch and repository flag with one detection probe", () => {
+    const detections = { count: 0 };
+    return Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-head-branch-" });
+      const nonRepo = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-head-branch-nonrepo-",
+      });
+      const workflow = yield* GitWorkflowService.GitWorkflowService;
+      const driver = yield* GitVcsDriver.GitVcsDriver;
+      yield* driver.execute({ operation: "test.initRepo", cwd, args: ["init", "-b", "main"] });
+      yield* driver.execute({
+        operation: "test.commit",
+        cwd,
+        args: [
+          "-c",
+          "user.email=t@t",
+          "-c",
+          "user.name=t",
+          "commit",
+          "--allow-empty",
+          "-m",
+          "init",
+        ],
+      });
+
+      detections.count = 0;
+      assert.deepEqual(yield* workflow.headBranch(cwd), { refName: "main", isRepo: true });
+      assert.equal(detections.count, 1);
+
+      yield* driver.execute({
+        operation: "test.detach",
+        cwd,
+        args: ["checkout", "--detach", "HEAD"],
+      });
+      detections.count = 0;
+      assert.deepEqual(yield* workflow.headBranch(cwd), { refName: null, isRepo: true });
+      assert.equal(detections.count, 1);
+
+      detections.count = 0;
+      assert.deepEqual(yield* workflow.headBranch(nonRepo), { refName: null, isRepo: false });
+      assert.equal(detections.count, 1);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        GitWorkflowService.layerGitOnly.pipe(
+          Layer.provide(
+            Layer.effect(
+              VcsDriverRegistry.VcsDriverRegistry,
+              Effect.map(VcsDriverRegistry.VcsDriverRegistry, (real) =>
+                VcsDriverRegistry.VcsDriverRegistry.of({
+                  ...real,
+                  detect: (input) =>
+                    Effect.sync(() => {
+                      detections.count += 1;
+                    }).pipe(Effect.andThen(real.detect(input))),
+                }),
+              ),
+            ).pipe(
+              Layer.provide(VcsDriverRegistry.layer),
+              Layer.provide(VcsProjectConfig.layer),
+              Layer.provide(VcsProcess.layer),
+              Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-head-branch-" })),
+            ),
+          ),
+          Layer.provideMerge(GitVcsDriver.layer),
+          Layer.provideMerge(VcsProcess.layer),
+          Layer.provideMerge(
+            ServerConfig.layerTest(process.cwd(), { prefix: "t3-head-branch-" }).pipe(
+              Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+            ),
+          ),
+          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        ),
+      ),
+    );
+  });
 });

@@ -163,7 +163,7 @@ describe("getChangedUnifiedSettingLabels", () => {
       "Subagents and side chats",
       "上下文窗口指示器",
       "普通会话的工作树仅限 main/master",
-      "子代理与侧边对话的工作树仅限 main/master",
+      "子智能体与侧边对话的工作树仅限 main/master",
       "远程分支展示天数",
       "隐藏已合并的远程分支",
       "自动清理已合并的分支和工作树",

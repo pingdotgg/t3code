@@ -2740,93 +2740,147 @@ it.effect("explicit settle clears snooze atomically and stays idempotent after r
   }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect("automatic wakes leave a settled thread settled until a user message arrives", () =>
-  Effect.gen(function* () {
-    const orchestrator = yield* Orchestrator.OrchestratorV2;
-    const projections = yield* ProjectionStore.ProjectionStoreV2;
-    const events = yield* EventSink.EventSinkV2;
-    const threadId = ThreadId.make("thread:settled-automatic-wake");
-    yield* orchestrator.dispatch({
-      type: "thread.create",
-      commandId: CommandId.make("create-settled-automatic-wake"),
-      threadId,
-      projectId: ProjectId.make("project:settled-automatic-wake"),
-      title: "Settled automatic wake",
-      modelSelection,
-      runtimeMode: "full-access",
-      interactionMode: "default",
-      branch: null,
-      worktreePath: null,
-      createdBy: "user",
-      creationSource: "web",
-    });
-    yield* orchestrator.dispatch({
-      type: "thread.settle",
-      commandId: CommandId.make("settle-automatic-wake"),
-      threadId,
-    });
-    const settled = yield* projections.getThread(threadId);
-    assert.equal(settled.settledOverride, "settled");
-    assert.isNotNull(settled.settledAt);
-    const automaticWakes = [
-      {
-        suffix: "scheduled",
-        extra: { scheduledTaskId: ScheduledTaskId.make("scheduled-task:settled-wake") },
-      },
-      {
-        suffix: "notification",
-        extra: {
-          notification: {
-            source: { kind: "monitor" },
-            outcome: "updated",
-            summary: "Monitor reported output",
-          },
-        },
-      },
-    ] as const;
-    for (const { suffix, extra } of automaticWakes) {
-      const commandId = CommandId.make(`dispatch:${suffix}`);
+it.effect(
+  "scheduled-task runs unsettle a settled thread while preserving snooze, whereas background notifications keep it settled",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const events = yield* EventSink.EventSinkV2;
+      const projectId = ProjectId.make("project:settled-automatic-wake");
+      const settledThreadId = ThreadId.make("thread:settled-automatic-wake");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create-settled-automatic-wake"),
+        threadId: settledThreadId,
+        projectId,
+        title: "Settled automatic wake",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.settle",
+        commandId: CommandId.make("settle-automatic-wake"),
+        threadId: settledThreadId,
+      });
+      const settled = yield* projections.getThread(settledThreadId);
+      assert.equal(settled.settledOverride, "settled");
+      assert.isNotNull(settled.settledAt);
+
+      const notificationCommandId = CommandId.make("dispatch:notification");
       yield* orchestrator.dispatch({
         type: "message.dispatch",
-        commandId,
-        threadId,
-        messageId: MessageId.make(`message:${suffix}`),
-        text: "Automatic wake",
+        commandId: notificationCommandId,
+        threadId: settledThreadId,
+        messageId: MessageId.make("message:notification"),
+        text: "Monitor wake",
         attachments: [],
         dispatchMode: { type: "queue_after_active" },
         createdBy: "agent",
         creationSource: "server",
-        ...extra,
+        notification: {
+          source: { kind: "monitor" },
+          outcome: "updated",
+          summary: "Monitor reported output",
+        },
       });
-      const committed = yield* events.readByCommandId({ commandId }).pipe(Stream.runCollect);
+      const notificationEvents = yield* events
+        .readByCommandId({ commandId: notificationCommandId })
+        .pipe(Stream.runCollect);
       assert.isFalse(
-        committed.some(({ event }) => event.type === "thread.unsettled"),
-        `Expected no thread.unsettled for automatic wake ${suffix}`,
+        notificationEvents.some(({ event }) => event.type === "thread.unsettled"),
+        "Expected no thread.unsettled for background notification wake",
       );
-      const after = yield* projections.getThread(threadId);
-      assert.equal(after.settledOverride, "settled");
-      assert.deepEqual(after.settledAt, settled.settledAt);
-    }
-    const userCommandId = CommandId.make("dispatch:settled-user-message");
-    yield* orchestrator.dispatch({
-      type: "message.dispatch",
-      commandId: userCommandId,
-      threadId,
-      messageId: MessageId.make("message:settled-user-message"),
-      text: "Continue this thread",
-      attachments: [],
-      dispatchMode: { type: "queue_after_active" },
-      createdBy: "user",
-      creationSource: "web",
-    });
-    const committed = yield* events
-      .readByCommandId({ commandId: userCommandId })
-      .pipe(Stream.runCollect);
-    assert.isTrue(committed.some(({ event }) => event.type === "thread.unsettled"));
-    const unsettled = yield* projections.getThread(threadId);
-    assert.isNull(unsettled.settledOverride);
-    assert.isNull(unsettled.settledAt);
-  }).pipe(Effect.provide(layerTest)),
+      const afterNotification = yield* projections.getThread(settledThreadId);
+      assert.equal(afterNotification.settledOverride, "settled");
+      assert.deepEqual(afterNotification.settledAt, settled.settledAt);
+
+      const scheduledCommandId = CommandId.make("dispatch:scheduled");
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: scheduledCommandId,
+        threadId: settledThreadId,
+        messageId: MessageId.make("message:scheduled"),
+        text: "Scheduled check",
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "user",
+        creationSource: "web",
+        scheduledTaskId: ScheduledTaskId.make("scheduled-task:settled-wake"),
+      });
+      const scheduledEvents = yield* events
+        .readByCommandId({ commandId: scheduledCommandId })
+        .pipe(Stream.runCollect);
+      assert.isTrue(scheduledEvents.some(({ event }) => event.type === "thread.unsettled"));
+      const afterScheduled = yield* projections.getThread(settledThreadId);
+      assert.isNull(afterScheduled.settledOverride);
+      assert.isNull(afterScheduled.settledAt);
+      assert.isNotNull(afterScheduled.unsettledAt);
+
+      const snoozedThreadId = ThreadId.make("thread:snoozed-scheduled-wake");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create-snoozed-scheduled-wake"),
+        threadId: snoozedThreadId,
+        projectId,
+        title: "Snoozed scheduled wake",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const snoozedUntil = DateTime.add(yield* DateTime.now, { hours: 2 });
+      yield* orchestrator.dispatch({
+        type: "thread.snooze",
+        commandId: CommandId.make("snooze-scheduled-wake"),
+        threadId: snoozedThreadId,
+        snoozedUntil: DateTime.formatIso(snoozedUntil),
+      });
+      const snoozedScheduledCommandId = CommandId.make("dispatch:snoozed-scheduled");
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: snoozedScheduledCommandId,
+        threadId: snoozedThreadId,
+        messageId: MessageId.make("message:snoozed-scheduled"),
+        text: "Scheduled check on snoozed thread",
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "user",
+        creationSource: "web",
+        scheduledTaskId: ScheduledTaskId.make("scheduled-task:snoozed-wake"),
+      });
+      const snoozedScheduledEvents = yield* events
+        .readByCommandId({ commandId: snoozedScheduledCommandId })
+        .pipe(Stream.runCollect);
+      assert.isFalse(snoozedScheduledEvents.some(({ event }) => event.type === "thread.unsnoozed"));
+      assert.deepEqual((yield* projections.getThread(snoozedThreadId)).snoozedUntil, snoozedUntil);
+
+      const userCommandId = CommandId.make("dispatch:snoozed-user-message");
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: userCommandId,
+        threadId: snoozedThreadId,
+        messageId: MessageId.make("message:snoozed-user-message"),
+        text: "Continue this thread",
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const userEvents = yield* events
+        .readByCommandId({ commandId: userCommandId })
+        .pipe(Stream.runCollect);
+      assert.isTrue(userEvents.some(({ event }) => event.type === "thread.unsnoozed"));
+      assert.isNull((yield* projections.getThread(snoozedThreadId)).snoozedUntil);
+    }).pipe(Effect.provide(layerTest)),
 );
 
 const checkQueueAndStopReads = (type: "thread.stop" | "run.interrupt") =>

@@ -56,6 +56,24 @@ export function getProviderStatusKey(provider: ServerProvider | undefined): Prov
   return provider?.status ?? "warning";
 }
 
+function localizeCliProbeMessage(
+  message: string | null | undefined,
+  resolve: MessageResolver,
+): string | null {
+  const trimmed = message?.trim();
+  if (!trimmed) return null;
+  const missingMatch =
+    /^(.+?)\s+CLI\s*\(([^)]+)\)\s+is not installed or not on PATH/i.exec(trimmed) ??
+    /^Could not start\s+(.+?)\s+CLI\s*\(`?([^`)]+)`?\)/i.exec(trimmed);
+  if (missingMatch) {
+    const [, name, binary] = missingMatch;
+    return resolve(
+      msg`${{ name: name! }} CLI (${{ binary: binary! }}) was not found on PATH. Install it or set a custom binary path in Advanced settings below.`,
+    );
+  }
+  return trimmed;
+}
+
 export function getProviderSummary(
   provider: ServerProvider | undefined,
   resolve: MessageResolver = mSource,
@@ -68,24 +86,25 @@ export function getProviderSummary(
       ),
     };
   }
+  const localizedMessage = localizeCliProbeMessage(provider.message, resolve);
   if (!provider.enabled || provider.status === "disabled") {
     return {
       headline: resolve(msg({ context: "provider status" })`Disabled`),
       detail:
-        provider.message ??
+        localizedMessage ??
         resolve(msg("This provider is installed but disabled for new sessions in T3 Code.")),
     };
   }
   if (welcomeAgentState(provider, null) === "checking") {
     return {
       headline: resolve(msg("Checking provider status")),
-      detail: provider.message ?? null,
+      detail: localizedMessage,
     };
   }
   if (!provider.installed) {
     return {
       headline: resolve(msg({ context: "provider status, CLI is missing" })`Not found`),
-      detail: provider.message ?? resolve(msg("CLI not detected on PATH.")),
+      detail: localizedMessage ?? resolve(msg("CLI not detected on PATH.")),
     };
   }
   if (provider.auth.status === "unauthenticated") {
@@ -94,27 +113,27 @@ export function getProviderSummary(
       headline: authLabel
         ? resolve(msg`Not authenticated · ${{ account: authLabel }}`)
         : resolve(msg("Not authenticated")),
-      detail: provider.message ?? null,
+      detail: localizedMessage,
     };
   }
   if (isAntigravitySignInUnchecked(provider)) {
     return {
       headline: resolve(msg("Installed · Sign-in not checked")),
-      detail: provider.message ?? null,
+      detail: localizedMessage,
     };
   }
   if (provider.status === "warning") {
     return {
       headline: resolve(msg("Needs attention")),
       detail:
-        provider.message ??
+        localizedMessage ??
         resolve(msg("The provider is installed, but the server could not fully verify it.")),
     };
   }
   if (provider.status === "error") {
     return {
       headline: resolve(msg({ context: "provider status" })`Unavailable`),
-      detail: provider.message ?? resolve(msg("The provider failed its startup checks.")),
+      detail: localizedMessage ?? resolve(msg("The provider failed its startup checks.")),
     };
   }
   if (provider.auth.status === "authenticated") {
@@ -123,12 +142,12 @@ export function getProviderSummary(
       headline: authLabel
         ? resolve(msg`Authenticated · ${{ account: authLabel }}`)
         : resolve(msg("Authenticated")),
-      detail: provider.message ?? null,
+      detail: localizedMessage,
     };
   }
   return {
     headline: resolve(msg({ context: "provider status" })`Available`),
-    detail: provider.message ?? null,
+    detail: localizedMessage,
   };
 }
 

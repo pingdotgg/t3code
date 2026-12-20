@@ -93,6 +93,10 @@ const ROUTE_CHECK_HEAD_START_MS = 500;
 export interface ConnectionDriverOptions {
   /** Set for an explicit user retry, so a stale SSH unreachable breaker is skipped. */
   readonly bypassSshUnreachableBackoff?: boolean;
+  /** Route IDs recently seen silent, deferred behind un-cooled routes during connect. */
+  readonly silentRouteIds?: ReadonlySet<string>;
+  /** Reports route probe outcomes so the supervisor shares silent-route backoff with preflight. */
+  readonly onRouteChecked?: (routeId: string, result: RouteCheck) => Effect.Effect<void>;
 }
 
 export class ConnectionDriver extends Context.Service<
@@ -119,6 +123,7 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
     route: ConnectionRoute,
   ) => Effect.Effect<RouteConnection, ConnectionAttemptError, R | Scope.Scope>,
   routeOrder: RouteOrder = "responsive",
+  silentRouteIds?: ReadonlySet<string>,
 ) {
   const routes = usableRoutes(entry);
   const attemptScope = yield* Scope.Scope;
@@ -155,7 +160,15 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
     if (result._tag === "Failure") return yield* result.failure;
     return { ...result.success, refusedRouteIds };
   }
-  const checks = yield* Effect.forEach(routes, (route) => Effect.forkChild(checkRoute(route)));
+  const hasUnmutedRoute =
+    silentRouteIds !== undefined &&
+    silentRouteIds.size > 0 &&
+    routes.some((route) => !silentRouteIds.has(connectionRouteId(route.target)));
+  const isDeferredSilent = (route: ConnectionRoute) =>
+    hasUnmutedRoute && silentRouteIds!.has(connectionRouteId(route.target));
+  const checks = yield* Effect.forEach(routes, (route) =>
+    isDeferredSilent(route) ? Effect.undefined : Effect.forkChild(checkRoute(route)),
+  );
   const headStart =
     routeOrder === "responsive"
       ? yield* Effect.forkChild(Effect.sleep(ROUTE_CHECK_HEAD_START_MS))
@@ -163,7 +176,12 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
   const silent: Array<{ readonly route: ConnectionRoute; readonly index: number }> = [];
   const stillSilent: typeof silent = [];
   for (const [index, route] of routes.entries()) {
-    const checked = Fiber.join(checks[index]!);
+    const checkFiber = checks[index];
+    if (checkFiber === undefined) {
+      stillSilent.push({ route, index });
+      continue;
+    }
+    const checked = Fiber.join(checkFiber);
     const check = yield* headStart === undefined
       ? checked
       : Effect.raceFirst(checked, Fiber.join(headStart).pipe(Effect.as<RouteCheck>("silent")));
@@ -404,14 +422,22 @@ export const make = Effect.gen(function* () {
             connectionRoutes(entry).filter((route) => !isRelayEncryptionRestrictedRoute(route)),
           )
         : entry;
+    const observeCheckRoute = (route: ConnectionRoute) =>
+      checkRoute(routedEntry, route).pipe(
+        Effect.tap((check) =>
+          check !== "unchecked" && options?.onRouteChecked !== undefined
+            ? options.onRouteChecked(connectionRouteId(route.target), check)
+            : Effect.void,
+        ),
+      );
     return yield* connectOverRoutes(
       routedEntry,
       (route) =>
         Effect.gen(function* () {
           if (!noise?.openRelay || !isOrdinaryConnectRoute(route)) {
-            return yield* checkRoute(routedEntry, route);
+            return yield* observeCheckRoute(route);
           }
-          const check = yield* checkRoute(routedEntry, route);
+          const check = yield* observeCheckRoute(route);
           if (check !== "answered") return check;
           const profile = Option.getOrNull(route.profile);
           const probe: NoiseDirectEndpointProbe | undefined =
@@ -492,6 +518,7 @@ export const make = Effect.gen(function* () {
         return { prepared, session } satisfies RouteConnection;
       }),
       routeOrder,
+      options?.silentRouteIds,
     );
   });
 

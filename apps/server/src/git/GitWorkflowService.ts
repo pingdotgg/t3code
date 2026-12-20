@@ -54,6 +54,12 @@ export class GitWorkflowService extends Context.Service<
       options?: GitManager.GitLocalStatusOptions,
     ) => Effect.Effect<VcsStatusLocalResult, GitManagerServiceError>;
     readonly currentBranch: (cwd: string) => Effect.Effect<string | null, GitManagerServiceError>;
+    readonly headBranch: (
+      cwd: string,
+    ) => Effect.Effect<
+      { readonly refName: string | null; readonly isRepo: boolean },
+      GitManagerServiceError
+    >;
     readonly upstreamDivergence: (cwd: string) => Effect.Effect<
       {
         readonly refName: string;
@@ -324,6 +330,38 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
     (input: Input) =>
       ensureGit(operation, input.cwd).pipe(Effect.andThen(run(input)));
 
+  // Shared by `currentBranch` and `headBranch`, each of which owns the outer span.
+  const readHeadBranch = Effect.fnUntraced(function* (operation: string, cwd: string) {
+    if (!(yield* detectGitRepositoryForStatus(operation, cwd))) {
+      return { refName: null, isRepo: false };
+    }
+    const result = yield* git.execute({
+      operation,
+      cwd,
+      args: ["symbolic-ref", "--quiet", "HEAD"],
+      allowNonZeroExit: true,
+      timeoutMs: 5_000,
+      routine: true,
+    });
+    if (result.exitCode === 0) {
+      return {
+        refName: trimAsciiWhitespace(result.stdout).replace(/^refs\/heads\//, "") || null,
+        isRepo: true,
+      };
+    }
+    if (result.exitCode === 1) return { refName: null, isRepo: true };
+    return yield* new GitCommandError({
+      operation,
+      command: "git symbolic-ref",
+      cwd,
+      argumentCount: 3,
+      ...(result.exitCode === null ? {} : { exitCode: result.exitCode }),
+      stdoutLength: result.stdout.length,
+      stderrLength: result.stderr.length,
+      detail: "Failed to read the checked-out branch.",
+    });
+  });
+
   return GitWorkflowService.of({
     repositoryRoot: Effect.fn("GitWorkflowService.repositoryRoot")(function (cwd) {
       return registry.detect({ cwd }).pipe(
@@ -390,31 +428,12 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
     }),
     currentBranch: Effect.fn("GitWorkflowService.currentBranch", { attributes: routineSpan })(
       function* (cwd) {
-        if (!(yield* detectGitRepositoryForStatus("GitWorkflowService.currentBranch", cwd))) {
-          return null;
-        }
-        const result = yield* git.execute({
-          operation: "GitWorkflowService.currentBranch",
-          cwd,
-          args: ["symbolic-ref", "--quiet", "HEAD"],
-          allowNonZeroExit: true,
-          timeoutMs: 5_000,
-          routine: true,
-        });
-        if (result.exitCode === 0) {
-          return trimAsciiWhitespace(result.stdout).replace(/^refs\/heads\//, "") || null;
-        }
-        if (result.exitCode === 1) return null;
-        return yield* new GitCommandError({
-          operation: "GitWorkflowService.currentBranch",
-          command: "git symbolic-ref",
-          cwd,
-          argumentCount: 3,
-          ...(result.exitCode === null ? {} : { exitCode: result.exitCode }),
-          stdoutLength: result.stdout.length,
-          stderrLength: result.stderr.length,
-          detail: "Failed to read the checked-out branch.",
-        });
+        return (yield* readHeadBranch("GitWorkflowService.currentBranch", cwd)).refName;
+      },
+    ),
+    headBranch: Effect.fn("GitWorkflowService.headBranch", { attributes: routineSpan })(
+      function* (cwd) {
+        return yield* readHeadBranch("GitWorkflowService.headBranch", cwd);
       },
     ),
     upstreamDivergence: Effect.fn("GitWorkflowService.upstreamDivergence")(function* (cwd) {

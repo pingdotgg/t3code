@@ -149,18 +149,59 @@ type SettingsNavGroup = {
   readonly paths: ReadonlyArray<SettingsPath>;
 };
 
-/** Sidebar order. A group with a hidden heading is set apart on screen by space alone. */
+/**
+ * Consolidated sub-tab groups: related secondary routes stay directly navigable by URL and search,
+ * while sharing one top-level sidebar entry so the primary settings menu stays scannable.
+ */
+export const SETTINGS_SUBTAB_GROUPS: ReadonlyArray<{
+  readonly parent: SettingsPath;
+  readonly tabs: ReadonlyArray<SettingsPath>;
+}> = [
+  { parent: "/settings/chat", tabs: ["/settings/chat", "/settings/threads", "/settings/voice"] },
+  {
+    parent: "/settings/scheduled-tasks",
+    tabs: ["/settings/scheduled-tasks", "/settings/browser", "/settings/devices"],
+  },
+  {
+    parent: "/settings/source-control",
+    tabs: [
+      "/settings/source-control",
+      "/settings/diffs",
+      "/settings/worktrees",
+      "/settings/requirements",
+    ],
+  },
+  {
+    parent: "/settings/connections",
+    tabs: ["/settings/connections", "/settings/access", "/settings/meituan"],
+  },
+  {
+    parent: "/settings/maintenance",
+    tabs: ["/settings/maintenance", "/settings/labs", "/settings/about"],
+  },
+];
+
+export const SETTINGS_SUBTAB_PARENT_BY_PATH: Readonly<Record<string, SettingsPath>> =
+  Object.fromEntries(
+    SETTINGS_SUBTAB_GROUPS.flatMap((group) =>
+      group.tabs.filter((tab) => tab !== group.parent).map((tab) => [tab, group.parent] as const),
+    ),
+  );
+
+export function getSettingsSubtabsForPath(pathname: string): ReadonlyArray<SettingsPath> | null {
+  const normalized = pathname.replace(/\/+$/, "") || "/";
+  const group = SETTINGS_SUBTAB_GROUPS.find((candidate) =>
+    candidate.tabs.some((tab) => normalized === tab || normalized.startsWith(`${tab}/`)),
+  );
+  return group ? group.tabs : null;
+}
+
+/** Sidebar order. Consolidated into 13–14 task-oriented entries so the full list stays discoverable. */
 const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
   {
     heading: msg("Preferences"),
     headingHidden: true,
-    paths: [
-      "/settings/general",
-      "/settings/appearance",
-      "/settings/chat",
-      "/settings/keybindings",
-      "/settings/voice",
-    ],
+    paths: ["/settings/general", "/settings/appearance", "/settings/chat", "/settings/keybindings"],
   },
   {
     heading: msg("Agents"),
@@ -170,30 +211,21 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
       "/settings/agents",
       "/settings/skills",
       "/settings/tools",
-      "/settings/threads",
-      "/settings/browser",
-      "/settings/devices",
       "/settings/scheduled-tasks",
     ],
   },
   {
     heading: msg("Code"),
-    paths: [
-      "/settings/projects",
-      "/settings/requirements",
-      "/settings/source-control",
-      "/settings/diffs",
-      "/settings/worktrees",
-    ],
+    paths: ["/settings/projects", "/settings/source-control"],
   },
   {
     heading: msg("Connections"),
-    paths: ["/settings/connections", "/settings/meituan", "/settings/access", "/settings/secrets"],
+    paths: ["/settings/connections", "/settings/secrets"],
   },
   {
     heading: msg("More"),
     headingHidden: true,
-    paths: ["/settings/maintenance", "/settings/labs", "/settings/about"],
+    paths: ["/settings/maintenance"],
   },
 ];
 
@@ -397,7 +429,7 @@ export const SETTINGS_SEARCH_ITEMS = [
   {
     id: "settings-import-export",
     title: msg("Import and export settings"),
-    to: "/settings/general",
+    to: "/settings/maintenance",
     scope: "environment-defaults",
     searchTerms: ["configuration backup restore sync JSON theme shortcuts"],
   },
@@ -1367,14 +1399,14 @@ export const SETTINGS_SEARCH_ITEMS = [
   {
     id: "add-project-starts-in",
     title: msg("Add project starts in"),
-    to: "/settings/threads",
+    to: "/settings/projects",
     scope: "environment-defaults",
     searchTerms: [msg("New projects"), msg("base directory folder browser path home")],
   },
   {
     id: "ghq-clone-layout",
     title: msg("Clone into host folders"),
-    to: "/settings/threads",
+    to: "/settings/projects",
     scope: "environment-defaults",
     searchTerms: [
       msg("New projects"),

@@ -244,6 +244,10 @@ const authorizeRequest = Effect.fn("EnvironmentRpc.authorize", { attributes: rou
   },
 );
 
+export function sessionHasRpcMethod(session: RpcSession, tag: EnvironmentUnaryRpcTag): boolean {
+  return typeof session.client[tag] === "function";
+}
+
 export const requestInSession = Effect.fn("EnvironmentRpc.request", { attributes: routineSpan })(
   function* <TTag extends EnvironmentUnaryRpcTag>(
     session: RpcSession,

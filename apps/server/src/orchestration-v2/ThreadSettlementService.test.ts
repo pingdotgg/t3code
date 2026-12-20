@@ -11,6 +11,7 @@ import {
   ProviderInstanceId,
   RunId,
   RuntimeRequestId,
+  ScheduledTaskId,
   SourceControlProviderKind,
   ThreadId,
   ThreadWorkspaceRevision,
@@ -1306,4 +1307,191 @@ it.effect("passes delegatedOnly on full sweeps only when automatic settlement is
       }).pipe(Effect.provide(layerTest));
     }),
   ),
+);
+
+it.effect(
+  "unsettles a settled thread on a scheduled-task run, re-settles if quiet, and keeps it active when it replies",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const nowIso = "2026-08-28T12:00:00.000Z";
+        yield* TestClock.setTime(Date.parse(nowIso));
+        const {
+          layer: layerTest,
+          activation,
+          candidateReads,
+          dispatchedAutoSettles,
+        } = yield* makeRealSettlementEnv({
+          name: "settlement-scheduled-task-quiet-vs-reply",
+        });
+        yield* Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const eventSink = yield* EventSink.EventSinkV2;
+          const projectId = ProjectId.make("project-1");
+          const threadId = ThreadId.make("scheduled-settled-thread");
+          const taskId = ScheduledTaskId.make("scheduled-task:settled-loop");
+          const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
+
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("create:scheduled-settled"),
+            threadId,
+            projectId,
+            title: "Scheduled settled thread",
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* orchestrator.dispatch({
+            type: "thread.settle",
+            commandId: CommandId.make("settle:scheduled-settled"),
+            threadId,
+          });
+          assert.equal(
+            (yield* orchestrator.getThreadProjection(threadId)).thread.settledOverride,
+            "settled",
+          );
+
+          const service = yield* ThreadSettlementService.make;
+          yield* service.start();
+          yield* Deferred.succeed(activation, undefined);
+          yield* Queue.take(candidateReads);
+          yield* service.drain;
+
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("dispatch:scheduled-quiet"),
+            threadId,
+            messageId: MessageId.make("message:scheduled-quiet"),
+            text: "Check for issues",
+            attachments: [],
+            dispatchMode: { type: "queue_after_active" },
+            createdBy: "user",
+            creationSource: "web",
+            scheduledTaskId: taskId,
+          });
+          const afterQuietDispatch = yield* orchestrator.getThreadProjection(threadId);
+          assert.isNull(afterQuietDispatch.thread.settledOverride);
+          const quietRun = afterQuietDispatch.runs[0]!;
+          assert.deepStrictEqual(yield* Queue.take(candidateReads), {
+            threadId,
+            options: undefined,
+          });
+          yield* service.drain;
+
+          const reSettledFiber = yield* orchestrator.streamDomainEvents.pipe(
+            Stream.filter(
+              (event) => event.type === "thread.settled" && event.threadId === threadId,
+            ),
+            Stream.take(1),
+            Stream.runDrain,
+            Effect.forkChild,
+          );
+          yield* Effect.yieldNow;
+          const quietDoneAt = yield* DateTime.now;
+          yield* eventSink.write({
+            events: [
+              {
+                type: "run.updated",
+                id: EventId.make("completed:scheduled-quiet"),
+                threadId,
+                occurredAt: quietDoneAt,
+                payload: {
+                  ...quietRun,
+                  status: "completed",
+                  startedAt: quietDoneAt,
+                  completedAt: quietDoneAt,
+                },
+              },
+            ],
+          });
+          assert.deepStrictEqual(yield* Queue.take(candidateReads), {
+            threadId,
+            options: undefined,
+          });
+          yield* Fiber.join(reSettledFiber);
+          // Settling emits thread.settled, which triggers one follow-up full sweep.
+          assert.deepStrictEqual(yield* Queue.take(candidateReads), {
+            threadId: undefined,
+            options: { delegatedOnly: true },
+          });
+          yield* service.drain;
+          assert.deepStrictEqual(dispatchedAutoSettles, [threadId]);
+          assert.equal(
+            (yield* orchestrator.getThreadProjection(threadId)).thread.settledOverride,
+            "settled",
+          );
+
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("dispatch:scheduled-reply"),
+            threadId,
+            messageId: MessageId.make("message:scheduled-reply"),
+            text: "Check for issues",
+            attachments: [],
+            dispatchMode: { type: "queue_after_active" },
+            createdBy: "user",
+            creationSource: "web",
+            scheduledTaskId: taskId,
+          });
+          const afterReplyDispatch = yield* orchestrator.getThreadProjection(threadId);
+          assert.isNull(afterReplyDispatch.thread.settledOverride);
+          const replyRun = afterReplyDispatch.runs.find((run) => run.ordinal === 2)!;
+          assert.deepStrictEqual(yield* Queue.take(candidateReads), {
+            threadId,
+            options: undefined,
+          });
+          yield* service.drain;
+
+          const replyDoneAt = yield* DateTime.now;
+          yield* eventSink.write({
+            events: [
+              {
+                type: "message.updated",
+                id: EventId.make("assistant:scheduled-reply"),
+                threadId,
+                occurredAt: replyDoneAt,
+                payload: {
+                  id: MessageId.make("message:scheduled-reply-assistant"),
+                  threadId,
+                  runId: replyRun.id,
+                  nodeId: null,
+                  role: "assistant",
+                  text: "Found 2 failing checks.",
+                  attachments: [],
+                  streaming: false,
+                  createdBy: "agent",
+                  creationSource: "provider",
+                  createdAt: replyDoneAt,
+                  updatedAt: replyDoneAt,
+                },
+              },
+              {
+                type: "run.updated",
+                id: EventId.make("completed:scheduled-reply"),
+                threadId,
+                occurredAt: replyDoneAt,
+                payload: {
+                  ...replyRun,
+                  status: "completed",
+                  startedAt: replyDoneAt,
+                  completedAt: replyDoneAt,
+                },
+              },
+            ],
+          });
+          assert.deepStrictEqual(yield* Queue.take(candidateReads), {
+            threadId,
+            options: undefined,
+          });
+          yield* service.drain;
+          assert.deepStrictEqual(dispatchedAutoSettles, [threadId]);
+          assert.isNull((yield* orchestrator.getThreadProjection(threadId)).thread.settledOverride);
+        }).pipe(Effect.provide(layerTest));
+      }),
+    ),
 );

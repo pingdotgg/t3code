@@ -6,9 +6,9 @@ import {
   CheckIcon,
   ChevronDownIcon,
   FolderIcon,
-  InfoIcon,
   LayersIcon,
   PanelsTopLeftIcon,
+  XIcon,
 } from "lucide-react";
 import { Fragment, useState, type ReactNode } from "react";
 import { useMessages } from "gt-react";
@@ -94,6 +94,7 @@ export const SETTINGS_DEVICE_ONLY_PATHS: ReadonlySet<string> = new Set([
 ]);
 
 const SETTINGS_NO_SCOPE_HEADER_PATHS: ReadonlySet<string> = new Set([
+  "/settings/general",
   "/settings/appearance",
   "/settings/diffs",
   "/settings/connections",
@@ -149,7 +150,10 @@ export function SettingsScopeSentence({
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   if (scope === null || SETTINGS_NO_SCOPE_HEADER_PATHS.has(pathname)) return null;
 
-  const containerClassName = cn("flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1.5", className);
+  const containerClassName = cn(
+    "flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 sm:gap-x-3 sm:gap-y-1.5",
+    className,
+  );
 
   if (pathname === "/settings/access") {
     return (
@@ -161,7 +165,7 @@ export function SettingsScopeSentence({
     );
   }
 
-  if (pathname === "/settings/general") {
+  if (pathname === "/settings/maintenance") {
     const connectedEnvironments = environments.filter(isConnectedWithConfig);
     const environment = resolveApplicationTransferEnvironment(
       connectedEnvironments,
@@ -236,7 +240,11 @@ export function SettingsScopeSentence({
     );
   }
 
-  if (pathname === "/settings/skills") {
+  if (
+    pathname === "/settings/skills" ||
+    pathname === "/settings/keybindings" ||
+    pathname === "/settings/labs"
+  ) {
     return (
       <div className={containerClassName}>
         <EnvironmentScopeMenu
@@ -248,28 +256,36 @@ export function SettingsScopeSentence({
     );
   }
 
-  const projectSettingsHint = t(
-    "Can't find a setting? Keep this project picked above and hop to any other settings page.",
-  );
+  const hasProjectOverride =
+    pathname !== "/settings/projects" &&
+    (scope.scope.kind === "project" || scope.scope.kind === "checkout");
   return (
     <div className={containerClassName}>
       <EnvironmentScopeMenu {...props} />
-      <ProjectScopeMenu {...props} />
-      {pathname === "/settings/projects" &&
-      (scope.scope.kind === "project" || scope.scope.kind === "checkout") ? (
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Button size="icon-xs" variant="ghost-muted" aria-label={projectSettingsHint} />
-            }
-          >
-            <InfoIcon aria-hidden className="size-3.5 text-info" />
-          </TooltipTrigger>
-          <TooltipPopup side="bottom" align="end">
-            {projectSettingsHint}
-          </TooltipPopup>
-        </Tooltip>
-      ) : null}
+      <div className="inline-flex min-w-0 items-center gap-1">
+        <ProjectScopeMenu {...props} />
+        {hasProjectOverride ? (
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  size="icon-xs"
+                  variant="ghost-muted"
+                  aria-label={t("Show all projects")}
+                  onClick={() =>
+                    scope.selectScope(selectProjectAxis(scope.search, ALL_PROJECTS_VALUE))
+                  }
+                />
+              }
+            >
+              <XIcon aria-hidden className="size-3.5" />
+            </TooltipTrigger>
+            <TooltipPopup side="bottom" align="end">
+              {t("Show all projects")}
+            </TooltipPopup>
+          </Tooltip>
+        ) : null}
+      </div>
       <CheckoutScopeMenu {...props} />
     </div>
   );
@@ -764,7 +780,11 @@ function ProjectScopeMenu({ value, groups, environments, onChange }: SettingsSco
   const t = useUiTranslation();
   const { projectTypeFilter } = useSettingsScope();
   const filterLabel = t(
-    projectTypeFilter === "repo" ? "Projects" : projectTypeFilter === "group" ? "Groups" : "All",
+    projectTypeFilter === "repo"
+      ? "Projects"
+      : projectTypeFilter === "group"
+        ? "Groups"
+        : "All projects",
   );
   const selected = groups.find((group) => group.projectKey === value.project);
   const filteredGroups = projectScopeMenuGroups(groups, value, projectTypeFilter);

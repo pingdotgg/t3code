@@ -4,8 +4,10 @@ import {
   codexRuntimeSource,
   codexByokUrlError,
   codexByokLaunchArgs,
+  readCodexByokProtocol,
 } from "@t3tools/shared/codexByok";
 import { ProviderSetupError, ServerSettingsError } from "@t3tools/contracts";
+import { startCodexChatCompletionsProxy } from "../CodexChatCompletionsProxy.ts";
 import { validateCodexEndpoint } from "../CodexEndpointValidation.ts";
 import { CodexSettings, ProviderDriverKind, type ServerProviderModel } from "@t3tools/contracts";
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
@@ -24,6 +26,7 @@ import type * as PlatformError from "effect/PlatformError";
 import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import { HttpClient, HttpClientResponse } from "effect/http";
@@ -231,6 +234,13 @@ export const CodexDriver: ProviderDriver<
       yield* mergeProviderInstanceEnvironment(environment, yield* HostProcess.Environment),
     );
     const byok = codexConnectionMode(config) === "byok";
+    const byokProtocol = byok ? readCodexByokProtocol(environment) : "responses";
+    const sourceByokBaseUrl = byok
+      ? environment.find((entry) => entry.name === "T3_CODEX_BASE_URL")?.value
+      : undefined;
+    const sourceByokApiKey = byok
+      ? environment.find((entry) => entry.name === "T3_CODEX_API_KEY")?.value
+      : undefined;
     const processEnv = { ...sourceEnvironment };
     const stateDir = (yield* ServerConfig.ServerConfig).stateDir;
     const privateHome = pathService.join(stateDir, "providers", "codex", instanceId, "byok");
@@ -240,16 +250,14 @@ export const CodexDriver: ProviderDriver<
       delete processEnv.ACCESS_TOKEN;
       delete processEnv.T3CODE_CODEX_LAUNCH_ARGS;
       processEnv.CODEX_HOME = privateHome;
-      processEnv.T3_CODEX_BASE_URL = environment.find(
-        (entry) => entry.name === "T3_CODEX_BASE_URL",
-      )?.value;
-      processEnv.T3_CODEX_API_KEY = environment.find(
-        (entry) => entry.name === "T3_CODEX_API_KEY",
-      )?.value;
+      processEnv.T3_CODEX_BASE_URL = sourceByokBaseUrl;
+      processEnv.T3_CODEX_API_KEY = sourceByokApiKey;
+      processEnv.T3_CODEX_API_FORMAT = byokProtocol;
     }
     if (!byok) {
       delete processEnv.T3_CODEX_BASE_URL;
       delete processEnv.T3_CODEX_API_KEY;
+      delete processEnv.T3_CODEX_API_FORMAT;
     }
     const environmentHome = processEnv.CODEX_HOME;
     const homeConfig = byok
@@ -268,7 +276,7 @@ export const CodexDriver: ProviderDriver<
     const continuationIdentity = {
       ...codexContinuationIdentity(homeLayout),
       continuationKey: byok
-        ? `${homeLayout.continuationKey}:endpoint:${processEnv.T3_CODEX_BASE_URL?.trim().replace(/\/+$/, "")}`
+        ? `${homeLayout.continuationKey}:endpoint:${sourceByokBaseUrl?.trim().replace(/\/+$/, "")}${byokProtocol === "chatCompletions" ? ":chatCompletions" : ""}`
         : homeLayout.continuationKey,
     };
     const stampInstance = withInstanceIdentity({
@@ -278,16 +286,26 @@ export const CodexDriver: ProviderDriver<
       accentColor,
       continuationGroupKey: continuationIdentity.continuationKey,
     });
+    const proxySourceEndpoint =
+      byok && byokProtocol === "chatCompletions"
+        ? URL.parse(sourceByokBaseUrl ?? "")?.origin
+        : undefined;
     const canInstall = codexCanInstall(config);
-    const stampIdentity: typeof stampInstance = (draft) => ({
-      ...stampInstance(draft),
-      // Match providerInstallation.ts: local runtimeSource rejects managed installs, while BYOK
-      // uses API credentials instead of CLI account sign-in.
-      setup: {
-        canAuthenticate: !byok,
-        canInstall,
-      },
-    });
+    const stampIdentity: typeof stampInstance = (draft) => {
+      const stamped = stampInstance(draft);
+      return {
+        ...stamped,
+        ...(proxySourceEndpoint && stamped.auth.endpoint !== undefined
+          ? { auth: { ...stamped.auth, endpoint: proxySourceEndpoint } }
+          : {}),
+        // Match providerInstallation.ts: local runtimeSource rejects managed installs, while BYOK
+        // uses API credentials instead of CLI account sign-in.
+        setup: {
+          canAuthenticate: !byok,
+          canInstall,
+        },
+      };
+    };
     yield* materializeCodexShadowHome(homeLayout).pipe(
       Effect.mapError(
         (cause) =>
@@ -330,15 +348,72 @@ export const CodexDriver: ProviderDriver<
                   }),
               ),
             );
-    const resolveRuntime = Effect.gen(function* () {
+    const validateByokCredentials = Effect.fn("CodexDriver.validateByokCredentials")(function* (
+      operation: string,
+    ) {
+      const baseUrl = sourceByokBaseUrl ?? "";
+      const error = codexByokUrlError(baseUrl);
+      if (error || !sourceByokApiKey?.trim())
+        return yield* new ProviderSetupError({
+          instanceId,
+          operation,
+          detail: error ?? "Enter an API key.",
+        });
+      return { baseUrl, apiKey: sourceByokApiKey };
+    });
+    const acquireByokTransport = Effect.fn("CodexDriver.acquireByokTransport")(function* (
+      operation: string,
+    ) {
+      const { baseUrl, apiKey } = yield* validateByokCredentials(operation);
+      if (byokProtocol !== "chatCompletions") {
+        return { baseUrl, environment: processEnv };
+      }
+      const proxy = yield* Effect.acquireRelease(
+        Effect.tryPromise({
+          try: () => startCodexChatCompletionsProxy({ baseUrl, apiKey }),
+          catch: (cause) =>
+            new ProviderSetupError({
+              instanceId,
+              operation,
+              detail: "Could not start the local Chat Completions proxy.",
+              cause,
+            }),
+        }),
+        (running) => Effect.promise(() => running.close()),
+      );
+      return {
+        baseUrl: proxy.baseUrl,
+        environment: {
+          ...processEnv,
+          T3_CODEX_BASE_URL: proxy.baseUrl,
+          T3_CODEX_API_KEY: proxy.token,
+        },
+      };
+    });
+    const sharedByokTransportMutex = yield* Semaphore.make(1);
+    let sharedByokTransport: { baseUrl: string; environment: NodeJS.ProcessEnv } | undefined;
+    const resolveSharedByokTransport = (operation: string) =>
+      sharedByokTransportMutex.withPermits(1)(
+        Effect.gen(function* () {
+          if (sharedByokTransport !== undefined) return sharedByokTransport;
+          const transport = yield* acquireByokTransport(operation).pipe(
+            Effect.provideService(Scope.Scope, providerScope),
+          );
+          sharedByokTransport = transport;
+          return transport;
+        }),
+      );
+    const makeResolveRuntime = Effect.fn("CodexDriver.resolveRuntime")(function* (
+      resolveTransport: (
+        operation: string,
+      ) => Effect.Effect<
+        { readonly baseUrl: string; readonly environment: NodeJS.ProcessEnv },
+        ProviderSetupError,
+        Scope.Scope
+      >,
+    ) {
       if (byok) {
-        const error = codexByokUrlError(processEnv.T3_CODEX_BASE_URL ?? "");
-        if (error || !processEnv.T3_CODEX_API_KEY?.trim())
-          return yield* new ProviderSetupError({
-            instanceId,
-            operation: "runtime",
-            detail: error ?? "Enter an API key.",
-          });
+        yield* validateByokCredentials("runtime");
         yield* fileSystem.makeDirectory(privateHome, { recursive: true }).pipe(
           Effect.mapError(
             (cause) =>
@@ -366,19 +441,31 @@ export const CodexDriver: ProviderDriver<
                   }),
               ),
             );
+      const transport = byok ? yield* resolveTransport("runtime") : undefined;
+      const launchArgs =
+        transport === undefined
+          ? effectiveConfig.launchArgs
+          : [
+              codexHomeLaunchArgs(pathService, homeLayout, config.launchArgs),
+              codexByokLaunchArgs(transport.baseUrl),
+            ]
+              .filter((value) => value.length > 0)
+              .join(" ");
       return {
         config: {
           ...effectiveConfig,
           binaryPath: executable,
           launchArgs:
             catalogPath === undefined
-              ? effectiveConfig.launchArgs
-              : `-c ${quoteConfig(`model_catalog_json=${quoteConfig(catalogPath)}`)} ${effectiveConfig.launchArgs}`,
+              ? launchArgs
+              : `-c ${quoteConfig(`model_catalog_json=${quoteConfig(catalogPath)}`)} ${launchArgs}`,
         },
-        environment: processEnv,
-        revision: `${instanceId}:${homeLayout.effectiveHomePath}:${byok ? processEnv.T3_CODEX_BASE_URL : ""}`,
+        environment: transport?.environment ?? processEnv,
+        revision: `${instanceId}:${homeLayout.effectiveHomePath}:${byok ? `${sourceByokBaseUrl ?? ""}:${byokProtocol}` : ""}`,
       };
     });
+    const resolveRuntime = makeResolveRuntime(resolveSharedByokTransport);
+    const resolveScopedRuntime = makeResolveRuntime(acquireByokTransport);
     if (
       syncByokCatalog !== undefined &&
       (config.customModels.length > 0 ||
@@ -429,7 +516,7 @@ export const CodexDriver: ProviderDriver<
             config: { ...homeConfig, launchArgs: effectiveConfig.launchArgs },
           },
           {
-            resolveRuntime,
+            resolveRuntime: resolveScopedRuntime,
             connectionKey: continuationIdentity.continuationKey,
             onUsageLimits: (update) => snapshot.applyUsageLimits(update),
             usageLogin: () => login,
@@ -764,7 +851,7 @@ export const CodexDriver: ProviderDriver<
       ...(auth ? { auth } : {}),
       orchestrationAdapter,
       textGeneration,
-      resolveNativeCli: resolveRuntime.pipe(
+      resolveNativeCli: resolveScopedRuntime.pipe(
         Effect.map((runtime) => ({
           ...codexNativeLaunch(runtime),
           environmentKeys: environment.map((variable) => variable.name),
@@ -773,18 +860,20 @@ export const CodexDriver: ProviderDriver<
       investigatesCheckout: true,
       ...(byok
         ? {
-            validateEndpoint: (input: import("@t3tools/contracts").ProviderEndpointValidateInput) =>
-              snapshot.getSnapshot.pipe(
-                Effect.flatMap((provider) =>
-                  validateCodexEndpoint(
-                    input,
-                    config,
-                    processEnv,
-                    provider.models.map((model) => model.slug),
-                  ),
-                ),
-                Effect.provideService(HttpClient.HttpClient, httpClient),
-              ),
+            validateEndpoint: Effect.fn("CodexDriver.validateEndpoint")(
+              function* (input: import("@t3tools/contracts").ProviderEndpointValidateInput) {
+                const provider = yield* snapshot.getSnapshot;
+                const transport = yield* acquireByokTransport("validate-endpoint");
+                return yield* validateCodexEndpoint(
+                  input,
+                  config,
+                  transport.environment,
+                  provider.models.map((model) => model.slug),
+                );
+              },
+              Effect.scoped,
+              Effect.provideService(HttpClient.HttpClient, httpClient),
+            ),
           }
         : {}),
     } satisfies ProviderInstance;

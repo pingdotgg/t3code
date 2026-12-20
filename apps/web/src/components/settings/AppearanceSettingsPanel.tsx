@@ -425,6 +425,7 @@ export function AppearanceSettingsPanel() {
           />
         ) : null}
         <AdvancedSettings
+          ariaLabel={t("Advanced interface settings")}
           targetIds={[
             searchableSetting("panel-animations").id,
             searchableSetting("environment-identification").id,

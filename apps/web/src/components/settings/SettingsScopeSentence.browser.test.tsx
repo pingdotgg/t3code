@@ -81,12 +81,16 @@ it("keeps the project scope label in sync with the type filter", async () => {
     router: "/settings/projects",
   });
 
-  for (const label of ["Groups", "Projects", "All"]) {
+  for (const [buttonLabel, optionLabel] of [
+    ["Groups", "Groups"],
+    ["Projects", "Projects"],
+    ["All", "All projects"],
+  ] as const) {
     await screen.getByRole("combobox", { name: /^Project scope:/ }).click();
-    await screen.getByRole("button", { name: label, exact: true }).click();
-    await screen.getByRole("option", { name: label, exact: true }).click();
+    await screen.getByRole("button", { name: buttonLabel, exact: true }).click();
+    await screen.getByRole("option", { name: optionLabel, exact: true }).click();
     await expect
-      .element(screen.getByRole("combobox", { name: `Project scope: ${label}`, exact: true }))
+      .element(screen.getByRole("combobox", { name: `Project scope: ${optionLabel}`, exact: true }))
       .toBeVisible();
   }
 });
@@ -107,13 +111,14 @@ it("shows environment and project controls on scoped pages, environment-only on 
       .element(screen.getByRole("button", { name: "Environment scope: Gmac" }))
       .toBeVisible();
     await expect
-      .element(screen.getByRole("combobox", { name: "Project scope: All" }))
+      .element(screen.getByRole("combobox", { name: "Project scope: All projects" }))
       .toBeVisible();
   }
 
   for (const path of [
     "/settings/chat",
-    "/settings/general",
+    "/settings/maintenance",
+    "/settings/keybindings",
     "/settings/access",
     "/settings/skills",
     "/settings/agents",
@@ -135,6 +140,7 @@ it("shows environment and project controls on scoped pages, environment-only on 
   }
 
   for (const path of [
+    "/settings/general",
     "/settings/appearance",
     "/settings/diffs",
     "/settings/connections",
