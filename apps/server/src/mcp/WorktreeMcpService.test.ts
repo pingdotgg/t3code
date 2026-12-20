@@ -19,6 +19,7 @@ import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
@@ -47,6 +48,12 @@ import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as TaskFolders from "../workspace/TaskFolders.ts";
+import {
+  approveLayoutCommands,
+  layerTaskFoldersWithGit,
+} from "../workspace/TaskFolders.testkit.ts";
 import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
 import type * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as WorktreeMcpService from "./WorktreeMcpService.ts";
@@ -85,6 +92,7 @@ interface ThreadFixture {
 }
 
 interface HarnessOptions {
+  readonly layoutRoot?: string;
   readonly git?: Partial<GitWorkflowService.GitWorkflowService["Service"]>;
   readonly thread?: ThreadFixture;
   readonly currentBranch?: string | null;
@@ -243,7 +251,7 @@ const makeHarness = (options: HarnessOptions = {}) => {
         payload: {
           projectId,
           title: "Worktree test project",
-          workspaceRoot,
+          workspaceRoot: options.layoutRoot ?? workspaceRoot,
           defaultModelSelection: null,
           scripts: [],
           createdAt: "2026-01-01T00:00:00.000Z",
@@ -354,6 +362,22 @@ const makeHarness = (options: HarnessOptions = {}) => {
 
   const layer = WorktreeMcpService.layer.pipe(
     Layer.provide(layerSeed),
+    Layer.provide(
+      options.layoutRoot === undefined
+        ? Layer.empty
+        : Layer.effect(
+            TaskFolders.TaskFolders,
+            approveLayoutCommands.pipe(Effect.andThen(TaskFolders.TaskFolders)),
+          ).pipe(
+            Layer.provide(
+              layerTaskFoldersWithGit({
+                workspaceRoot: options.layoutRoot,
+                trackedFolders: [],
+                thread: null,
+              }),
+            ),
+          ),
+    ),
     Layer.provide(layerWrappedThreads),
     Layer.provide(layerWrappedGit),
     Layer.provide(layerWrappedSetupRunner),
@@ -397,6 +421,58 @@ const runHandoff = (
 const decodeHandoffInput = Schema.decodeUnknownEffect(WorktreeMcpHandoffInput);
 
 describe("t3_worktree_handoff", () => {
+  it.live("a late handoff preserves the existing branch used by the project layout", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const git = yield* GitVcsDriver.GitVcsDriver;
+      const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+      const api = `${root}/api`;
+      const run = (cwd: string, ...args: string[]) =>
+        git.execute({ operation: "handoff-test", cwd, args });
+      const commit = (cwd: string, subject: string) =>
+        run(
+          cwd,
+          "-c",
+          "user.name=Dev",
+          "-c",
+          "user.email=dev@example.test",
+          "commit",
+          "--allow-empty",
+          "-m",
+          subject,
+        );
+      yield* run(root, "init", "-b", "dev");
+      yield* commit(root, "init");
+      yield* run(root, "init", "-b", "feature", "api");
+      yield* commit(api, "unpublished");
+      yield* run(api, "switch", "--orphan", "main");
+      const create = [
+        '(git worktree add "$T3_WORKTREE_PROJECT_PATH" "$T3_WORKTREE_BRANCH" || git worktree add -b "$T3_WORKTREE_BRANCH" "$T3_WORKTREE_PROJECT_PATH")',
+        'git -C api worktree add "$T3_WORKTREE_PROJECT_PATH/api" "$T3_WORKTREE_BRANCH"',
+      ].join(" && ");
+      yield* fs.writeFileString(`${root}/t3.json`, JSON.stringify({ worktreeLayout: { create } }));
+      expect(yield* git.listLocalBranchNames(api)).toEqual(["feature"]);
+      const harness = makeHarness({ layoutRoot: root });
+      const exit = yield* Effect.exit(
+        runHandoff(harness, { branch: "feature" }, RunId.make("run:previous")),
+      );
+      expectTypedFailure(exit, {
+        code: "operation_failed",
+        message: expect.stringContaining("Another run took over the thread"),
+      });
+      expect(yield* git.listLocalBranchNames(root)).toEqual(["dev"]);
+      expect(yield* git.listLocalBranchNames(api)).toEqual(["feature"]);
+    }).pipe(
+      Effect.provide(
+        GitVcsDriver.layer.pipe(
+          Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "handoff-layout-" })),
+          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        ),
+      ),
+      Effect.scoped,
+    ),
+  );
+
   it.effect("rolls back a late handoff when another run has taken over the thread", () => {
     const harness = makeHarness();
     return Effect.gen(function* () {
