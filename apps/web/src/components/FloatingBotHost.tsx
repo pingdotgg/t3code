@@ -84,6 +84,7 @@ import {
 } from "./floatingBot/FloatingBotDock";
 import { FloatingBotFeed } from "./floatingBot/FloatingBotFeed";
 import { FloatingBotPendingRequests } from "./floatingBot/FloatingBotPendingRequests";
+import { BotQuestionCards } from "./botWork/BotQuestions";
 import type { FloatingBotOptimisticMessage } from "./floatingBot/floatingBotTimeline";
 import { Button } from "./ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "./ui/empty";
@@ -1236,6 +1237,7 @@ function FloatingBotAirFloatShell({
                   </div>
                 ) : null}
                 <FloatingBotPendingRequests threadRef={threadRef} onError={showHudError} />
+                <BotQuestionCards botRef={threadRef} floating />
                 <FloatingBotComposer
                   threadRef={threadRef}
                   status={status}
