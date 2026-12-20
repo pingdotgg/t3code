@@ -264,6 +264,7 @@ export function createThreadFamilyAtoms<R, ER, E>(
   const snapshotAtom = Atom.family((environmentId: EnvironmentId) => {
     interface FamilySnapshot {
       readonly mounts: ReadonlyMap<string, MountedRows>;
+      readonly reads: ReadonlyMap<MountedRows["rows"], typeof EMPTY_READS> | null;
       readonly snapshot: OrchestrationV2ShellSnapshot;
       readonly removedAt: ReadonlyMap<ThreadId, number>;
       readonly families: ReadonlyArray<OrchestrationV2ThreadFamily>;
@@ -275,19 +276,21 @@ export function createThreadFamilyAtoms<R, ER, E>(
       const mounts = get(mountsAtom(environmentId));
       if (snapshot === null || state === null) return null;
       const previous = Option.getOrNull(get.self<FamilySnapshot | null>());
-      // Keep mounted rows on screen during replacement without using the old generation for reads.
-      if (state.generation === 0 && previous?.snapshot === snapshot && previous.mounts === mounts) {
-        return previous;
-      }
+      // Keep only the contributions of surviving mounts while the replacement waits to read.
+      const retained = state.generation === 0 && previous?.snapshot === snapshot ? previous : null;
+      if (retained?.mounts === mounts) return retained;
       // A read from before the latest authoritative snapshot can hold threads removed before it,
       // and that snapshot cleared those removals; such reads (a cached search) wait for new ones.
       const cut = snapshot.olderSettled?.asOfSequence ?? 0;
+      const reads = mounts.size === 0 ? null : new Map<MountedRows["rows"], typeof EMPTY_READS>();
       const families =
-        mounts.size === 0
+        reads === null
           ? EMPTY_READS
-          : [...mounts.values()].flatMap(({ rows }) =>
-              get(rows).filter((read) => read.snapshotSequence >= cut),
-            );
+          : [...mounts.values()].flatMap(({ rows }) => {
+              const current = retained?.reads?.get(rows) ?? get(rows);
+              reads.set(rows, current);
+              return current.filter((read) => read.snapshotSequence >= cut);
+            });
       // Most shell updates move only the cursor. With the same rows, removals and families, keep
       // the merged rows so thread lists skip their rebuild.
       let merged = snapshot;
@@ -309,7 +312,7 @@ export function createThreadFamilyAtoms<R, ER, E>(
         });
         if (extras.length > 0) merged = { ...snapshot, threads: [...snapshot.threads, ...extras] };
       }
-      return { snapshot, removedAt: state.removedAt, families, merged, mounts };
+      return { snapshot, removedAt: state.removedAt, families, merged, mounts, reads };
     });
     return view.pipe(
       Atom.map((value) => value?.merged ?? null),

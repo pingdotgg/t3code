@@ -1349,27 +1349,29 @@ const make = Effect.gen(function* () {
   const states = yield* RcMap.make({
     lookup: Effect.fn("EnvironmentShells.sync")(function* (environmentId: EnvironmentId) {
       const state = yield* SubscriptionRef.make(EMPTY_SHELL_STATE);
-      yield* followStreamInEnvironment(
-        environmentId,
-        Stream.unwrap(makeEnvironmentShellState().pipe(Effect.map(SubscriptionRef.changes))),
-        { onRemoved: Stream.make(null) },
-      ).pipe(
-        Stream.runForEach((next) =>
-          SubscriptionRef.update(state, (previous) => {
-            if (next === null) return EMPTY_SHELL_STATE;
-            if (next.generation !== 0 || Option.isNone(previous.snapshot)) return next;
-            // Disk rows may be stale or absent. Keep the visible rows outside the replacement's
-            // persistence and resume cursor until its first authoritative snapshot.
-            return {
-              ...next,
-              snapshot: previous.snapshot,
-              removedAt: previous.removedAt,
-              status: next.status === "empty" ? "cached" : next.status,
-            };
-          }),
-        ),
-        Effect.forkScoped,
-      );
+      const sync = Effect.gen(function* () {
+        const shell = yield* makeEnvironmentShellState();
+        // Only rows already visible when this supervisor starts need protection from stale disk
+        // data. The initial cache can still fill in its deferred pull request links.
+        const replacing = Option.isSome((yield* SubscriptionRef.get(state)).snapshot);
+        yield* SubscriptionRef.changes(shell).pipe(
+          Stream.runForEach((next) =>
+            SubscriptionRef.update(state, (previous) =>
+              replacing && next.generation === 0
+                ? {
+                    ...next,
+                    snapshot: previous.snapshot,
+                    removedAt: previous.removedAt,
+                    status: next.status === "empty" ? "cached" : next.status,
+                  }
+                : next,
+            ),
+          ),
+        );
+      }).pipe(Effect.scoped);
+      yield* followStreamInEnvironment(environmentId, Stream.fromEffect(sync), {
+        onRemoved: Stream.fromEffect(SubscriptionRef.set(state, EMPTY_SHELL_STATE)),
+      }).pipe(Stream.runDrain, Effect.forkScoped);
       return state;
     }),
     idleTimeToLive: IDLE_TIME_TO_LIVE,
