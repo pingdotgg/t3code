@@ -261,15 +261,16 @@ function claimSources(
       }
       const supplemental =
         supplementalBucketsByEnvironment.get(environment.environmentId) ?? new Set<UsageBucket>();
-      let added = false;
+      // A cell can span several buckets when it holds copied sessions, so claim it after the pass.
+      const added = new Set<string>();
       for (const bucket of bucketsForSource(environment.summary, source)) {
         const cell = bucketKey(bucket);
         if (seen.has(cell)) continue;
-        seen.add(cell);
+        added.add(cell);
         supplemental.add(bucket);
-        added = true;
       }
-      if (!added) continue;
+      if (added.size === 0) continue;
+      for (const cell of added) seen.add(cell);
       supplementalBucketsByEnvironment.set(environment.environmentId, supplemental);
       sessionsByFingerprint.set(
         key,
@@ -325,6 +326,38 @@ function ownedContribution(
           : ownedSources.has(`${bucket.provider}\u0000${bucket.sourcePath}`)),
     ),
     sessionsByProvider,
+  };
+}
+
+/**
+ * A machine can hold copies of sessions another machine ran. Each copy counts unless a different
+ * environment in the merge owns its session, so the usage stays visible when the owner is absent.
+ */
+function copiedSessionFilter(environments: readonly EnvironmentUsage[]) {
+  const ownedByEnvironment = new Map<EnvironmentId, ReadonlySet<string>>();
+  const owners = new Map<string, number>();
+  for (const { environmentId, summary } of environments) {
+    const owned = new Set(summary.ownedSessionKeys);
+    ownedByEnvironment.set(environmentId, owned);
+    for (const key of owned) owners.set(key, (owners.get(key) ?? 0) + 1);
+  }
+  return (environmentId: EnvironmentId, buckets: readonly UsageBucket[]) => {
+    const owned = ownedByEnvironment.get(environmentId);
+    const droppedSessions = new Map<UsageProviderKind, Set<string>>();
+    const kept = buckets.filter((bucket) => {
+      const key = bucket.copiedSessionKey;
+      if (key === undefined) return true;
+      const ownsIt = owned?.has(key) ?? false;
+      if ((owners.get(key) ?? 0) - (ownsIt ? 1 : 0) === 0) return true;
+      // The source's session count includes the copy unless this machine also ran the session.
+      if (!ownsIt) {
+        const dropped = droppedSessions.get(bucket.provider) ?? new Set<string>();
+        dropped.add(key);
+        droppedSessions.set(bucket.provider, dropped);
+      }
+      return false;
+    });
+    return { buckets: kept, droppedSessions };
   };
 }
 
@@ -406,6 +439,7 @@ export function mergeUsage(
     sessionsByFingerprint,
     duplicates,
   } = claimSources(current, sourceKey);
+  const withoutCopiedSessions = copiedSessionFilter(current);
 
   let costUsd = 0;
   let uncachedInputTokens = 0;
@@ -458,16 +492,24 @@ export function mergeUsage(
   const contributingEnvironments: EnvironmentId[] = [];
 
   for (const environment of current) {
-    const { buckets, sessionsByProvider } = ownedContribution(
+    const claimed = ownedContribution(
       environment,
       ownerScanByFingerprint,
       supplementalBucketsByEnvironment.get(environment.environmentId) ?? new Set(),
       sessionsByFingerprint,
       sourceKey,
     );
+    const { buckets, droppedSessions } = withoutCopiedSessions(
+      environment.environmentId,
+      claimed.buckets,
+    );
     if (buckets.length > 0) contributingEnvironments.push(environment.environmentId);
 
-    for (const [providerKind, providerSessions] of sessionsByProvider) {
+    for (const [providerKind, claimedSessions] of claimed.sessionsByProvider) {
+      const providerSessions = Math.max(
+        0,
+        claimedSessions - (droppedSessions.get(providerKind)?.size ?? 0),
+      );
       sessions += providerSessions;
       if (providerSessions === 0) continue;
       const provider = providerAccumulator.get(providerKind) ?? {

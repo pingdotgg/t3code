@@ -256,7 +256,11 @@ export function hydrateUsageSummary(reply: UsageSummary, base: UsageSummary | nu
   ) {
     return reply;
   }
-  const hydrated = { ...reply, buckets: base.buckets };
+  const hydrated = {
+    ...reply,
+    buckets: base.buckets,
+    ...(base.ownedSessionKeys === undefined ? {} : { ownedSessionKeys: base.ownedSessionKeys }),
+  };
   delete hydrated.notModified;
   return hydrated;
 }

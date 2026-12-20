@@ -122,6 +122,14 @@ const providerRateModels = new Map(
   ),
 );
 
+const copiedSessionReaders = new Map(
+  transcriptReaders.flatMap(({ reader }) =>
+    reader.isCopiedSession === undefined
+      ? []
+      : [[reader.provider, reader.isCopiedSession] as const],
+  ),
+);
+
 const transcriptFormats = new Map(
   transcriptReaders.map(({ reader }) => [reader.provider, reader.format] as const),
 );
@@ -2356,6 +2364,18 @@ export const make = Effect.gen(function* () {
       return rollup;
     };
 
+    const ownedSessionIds = new Map<UsageProviderKind, Set<string>>();
+    const sessionKeys = new Map<string, string>();
+    const sessionKey = (provider: UsageProviderKind, sessionId: string) => {
+      const id = `${provider}\0${sessionId}`;
+      let key = sessionKeys.get(id);
+      if (key === undefined) {
+        // Short enough to list every session of a window; machines compare keys, never ids.
+        key = NodeCrypto.createHash("sha256").update(id).digest("base64url").slice(0, 10);
+        sessionKeys.set(id, key);
+      }
+      return key;
+    };
     for (const [
       index,
       {
@@ -2377,12 +2397,22 @@ export const make = Effect.gen(function* () {
       // session spans days and models, so clients total this figure instead.
       const sessionIds = new Set<string>();
       let counted = false;
+      const isCopiedSession = copiedSessionReaders.get(provider);
+      let ownedSessions: Set<string> | undefined;
+      if (isCopiedSession !== undefined) {
+        ownedSessions = ownedSessionIds.get(provider) ?? new Set();
+        ownedSessionIds.set(provider, ownedSessions);
+      }
 
       for (const file of filesByDir[index] ?? []) {
         const cached = activeCachedFiles.get(file);
+        const copied = isCopiedSession?.(path.relative(dir, file.path)) ?? false;
+        const fileOwnedSessions = copied ? undefined : ownedSessions;
         const canUseRollup =
           isDaily &&
           cached !== undefined &&
+          // A rollup merges a file's sessions, and a copy is reported per session.
+          (!copied || getFileMeta(cached).sessionIds.length === 1) &&
           isIsolatedCachedFile(cached) &&
           !duplicateCachedFiles.has(cached) &&
           (externalCollisions.size === 0 ||
@@ -2409,10 +2439,16 @@ export const make = Effect.gen(function* () {
             continue;
           }
           scannedFiles += 1;
+          const copiedSessionId = copied ? getFileMeta(cached).sessionIds[0] : undefined;
+          const copiedSessionKey =
+            copiedSessionId === undefined ? undefined : sessionKey(provider, copiedSessionId);
           for (const bucket of rollup.buckets) {
-            if (aggregator.addPreAggregated(bucket, dir)) {
+            if (aggregator.addPreAggregated(bucket, dir, copiedSessionKey)) {
               counted = true;
-              for (const sessionId of bucket.sessionIds) sessionIds.add(sessionId);
+              for (const sessionId of bucket.sessionIds) {
+                sessionIds.add(sessionId);
+                fileOwnedSessions?.add(sessionId);
+              }
             }
           }
           continue;
@@ -2456,9 +2492,16 @@ export const make = Effect.gen(function* () {
             eventOccurrences.set(key, occurrence);
             usageRecord = { ...record, dedupeKey: key + ":" + occurrence };
           }
-          if (aggregator.add(usageRecord, dir)) {
+          const copiedSessionKey =
+            copied && record.sessionId.length > 0
+              ? sessionKey(record.provider, record.sessionId)
+              : undefined;
+          if (aggregator.add(usageRecord, dir, copiedSessionKey)) {
             counted = true;
-            if (record.sessionId.length > 0) sessionIds.add(record.sessionId);
+            if (record.sessionId.length > 0) {
+              sessionIds.add(record.sessionId);
+              fileOwnedSessions?.add(record.sessionId);
+            }
           }
         }
       }
@@ -2547,6 +2590,9 @@ export const make = Effect.gen(function* () {
       Effect.provideContext(readerContext),
     );
     const revision = computeUsageSummaryRevision(input, aggregated.buckets);
+    const ownedSessionKeys = [...ownedSessionIds]
+      .flatMap(([provider, ids]) => [...ids].map((id) => sessionKey(provider, id)))
+      .sort();
 
     const summary = {
       contractVersion: USAGE_CONTRACT_VERSION,
@@ -2561,6 +2607,7 @@ export const make = Effect.gen(function* () {
       ...(input.modelFilter === undefined ? {} : { modelFilter: input.modelFilter }),
       accessRequests: pendingAccessRequests,
       revision,
+      ...(ownedSessionKeys.length === 0 ? {} : { ownedSessionKeys }),
     } satisfies UsageSummary;
 
     const isSettledSummary =
@@ -2663,7 +2710,8 @@ export const make = Effect.gen(function* () {
       summary.revision !== undefined &&
       ifRevision === summary.revision
     ) {
-      return { ...summary, buckets: [], notModified: true } satisfies UsageSummary;
+      const { ownedSessionKeys: _ownedSessionKeys, ...unchanged } = summary;
+      return { ...unchanged, buckets: [], notModified: true } satisfies UsageSummary;
     }
     return summary;
   });

@@ -152,4 +152,7 @@ export const claudeUsageReader: ProviderUsageReader<ClaudeSettings, Path.Path> =
       : environment.CLAUDE_CONFIG_DIR?.trim() || path.join(homeDirectory, ".claude");
     return [{ dir: path.resolve(home, "projects") }];
   }),
+  // Remote SSH sessions are mirrored into `projects/ssh-<sessionId>/`. A project folder is named
+  // after an absolute path, so it never starts with `ssh-`.
+  isCopiedSession: (relativePath) => relativePath.startsWith("ssh-"),
 };

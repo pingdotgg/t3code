@@ -479,9 +479,10 @@ describe("usage summary revision deduplication", () => {
     // Matching revision hydrates cached buckets and strips notModified.
     const matched = hydrateUsageSummary(
       { ...base, buckets: [], revision: "rev-2", notModified: true },
-      base,
+      { ...base, ownedSessionKeys: ["session-key"] },
     );
     expect(matched.buckets).toEqual([bucket]);
+    expect(matched.ownedSessionKeys).toEqual(["session-key"]);
     expect(matched.notModified).toBeUndefined();
 
     // Mismatched revision must NOT attach base's buckets from a different revision.

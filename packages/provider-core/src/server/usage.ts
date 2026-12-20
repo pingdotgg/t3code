@@ -144,6 +144,11 @@ export type ProviderUsageReader<Config, R> =
         never,
         R
       >;
+      /**
+       * True for a transcript, given its path below `dir`, that is a copy of a session another
+       * machine ran. Its usage is kept apart so clients count the session once across machines.
+       */
+      readonly isCopiedSession?: (relativePath: string) => boolean;
     })
   | (ProviderUsageRateModel & {
       readonly kind: "scan";

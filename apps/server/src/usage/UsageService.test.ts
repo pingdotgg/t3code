@@ -3851,4 +3851,66 @@ describe("UsageService", () => {
         );
       }),
   );
+
+  it.effect(
+    "counts a Claude session mirrored from an SSH host once when both machines are merged",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse("2026-08-02T15:00:00Z"));
+        const remote = yield* setup;
+        const local = yield* setup;
+        const mirror = NodePath.join(local.home, "claude", "projects", "ssh-remote-1");
+        yield* Effect.promise(async () => {
+          await NodeFSP.writeFile(
+            remote.transcript,
+            claudeLine(1, 100, "claude-fable-5", "remote-1") +
+              claudeLine(2, 200, "claude-fable-5", "remote-2"),
+          );
+          await NodeFSP.mkdir(mirror);
+          await NodeFSP.writeFile(
+            NodePath.join(mirror, "remote-1.jsonl"),
+            claudeLine(1, 100, "claude-fable-5", "remote-1"),
+          );
+          await NodeFSP.writeFile(local.transcript, claudeLine(3, 50, "claude-fable-5", "local-1"));
+        });
+        const read = (prefix: string, { home, settings }: typeof remote) =>
+          Effect.gen(function* () {
+            const service = yield* UsageService.make;
+            const first = yield* service.readSummary(WINDOW);
+            // The second read answers from per-file rollups and must report the copy the same way.
+            const again = yield* service.readSummary(WINDOW);
+            assert.deepStrictEqual(again.buckets, first.buckets);
+            assert.deepStrictEqual(again.ownedSessionKeys, first.ownedSessionKeys);
+            const unchanged = yield* service.readSummary({ ...WINDOW, ifRevision: first.revision });
+            assert.isUndefined(unchanged.ownedSessionKeys);
+            return first;
+          }).pipe(Effect.scoped, Effect.provide(layerService({ prefix, home, settings })));
+        const remoteSummary = yield* read("usage-mirror-remote", remote);
+        const localSummary = yield* read("usage-mirror-local", local);
+        const environments = [
+          {
+            environmentId: EnvironmentId.make("local"),
+            label: "Windows",
+            summary: localSummary,
+          },
+          {
+            environmentId: EnvironmentId.make("remote"),
+            label: "Linux",
+            summary: remoteSummary,
+          },
+        ];
+
+        // Alone, the local machine still shows the mirrored session.
+        const localOnly = mergeUsage(environments.slice(0, 1), localSummary.contractVersion);
+        assert.strictEqual(localOnly.outputTokens, 150);
+        assert.strictEqual(localOnly.sessions, 2);
+
+        for (const order of [environments, environments.toReversed()]) {
+          const merged = mergeUsage(order, localSummary.contractVersion);
+          assert.strictEqual(merged.outputTokens, 350);
+          assert.strictEqual(merged.records, 3);
+          assert.strictEqual(merged.sessions, 3);
+        }
+      }),
+  );
 });

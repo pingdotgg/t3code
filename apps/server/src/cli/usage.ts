@@ -110,7 +110,11 @@ function limitsReport(snapshot: ServerConfigSnapshot, readAt: string) {
   };
 }
 
-function usageReport(name: "tokens" | "cost", summary: UsageSummary) {
+function usageReport(
+  name: "tokens" | "cost",
+  // Session keys only matter to a client merging several environments.
+  { ownedSessionKeys: _ownedSessionKeys, ...summary }: UsageSummary,
+) {
   if (name === "cost") {
     const savings = new CacheSavings();
     for (const bucket of summary.buckets) savings.add(bucket);

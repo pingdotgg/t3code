@@ -77,6 +77,11 @@ export const UsageBucket = Schema.Struct({
   /** Absent from older servers; merges then estimate it from the unpriced record share. */
   unpricedTokens: Schema.optional(NonNegativeInt),
   sessions: NonNegativeInt,
+  /**
+   * Set when the records are this machine's copy of one session that ran on another machine.
+   * Merges drop the bucket when another environment lists the key in `ownedSessionKeys`.
+   */
+  copiedSessionKey: Schema.optional(TrimmedNonEmptyString),
 });
 export type UsageBucket = typeof UsageBucket.Type;
 
@@ -188,6 +193,11 @@ export const UsageSummary = Schema.Struct({
   revision: Schema.optional(TrimmedNonEmptyString),
   /** True when `ifRevision` matched `revision`; `buckets` is empty and the caller reuses cached buckets. */
   notModified: Schema.optional(Schema.Literal(true)),
+  /**
+   * Opaque keys of the sessions counted here that ran on this machine, for providers that can
+   * hold copies of another machine's sessions. Omitted with `buckets` when `notModified`.
+   */
+  ownedSessionKeys: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
 });
 export type UsageSummary = typeof UsageSummary.Type;
 
