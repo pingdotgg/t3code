@@ -3,6 +3,7 @@ import type { AgentAwarenessThread } from "../orchestration-v2/ProjectionStore.t
 import { ThreadId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   isListedThreadLineage,
+  subagentShellOwnerThreadId,
   type OrchestrationV2DomainEvent,
 } from "@t3tools/contracts/orchestrationV2";
 import type { Project } from "@t3tools/contracts/project";
@@ -943,10 +944,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       current?.lineage.relationshipToParent === "subagent" ||
       current?.lineage.sideChat === true
     ) {
-      const parentId: ThreadId | null =
-        current.lineage.relationshipToParent === "subagent"
-          ? (current.taskOwnerThreadId ?? current.lineage.parentThreadId)
-          : current.lineage.parentThreadId;
+      const parentId = subagentShellOwnerThreadId(current);
       if (parentId === null || seen.has(parentId)) return null;
       seen.add(parentId);
       current = yield* readAwarenessThread(parentId);

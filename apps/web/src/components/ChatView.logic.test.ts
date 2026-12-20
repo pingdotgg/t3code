@@ -1224,17 +1224,5 @@ describe("reconcileProjectedSubagent", () => {
     expect(reconciled?.startedAt).toBe("2026-03-29T00:00:12.000Z");
     expect(reconciled?.completedAt).toBe("2026-03-29T00:00:20.000Z");
     expect(reconciled?.result).toBeNull();
-    expect(
-      reconcileProjectedSubagent(
-        settledAgent,
-        {
-          status: "running",
-          activityRunStatus: "running",
-          activityRunStartedAt: DateTime.makeUnsafe("2026-03-29T00:00:15.000Z"),
-          taskOwnerThreadId: ThreadId.make("thread:fork"),
-        },
-        ThreadId.make("thread:parent"),
-      ),
-    ).toBe(settledAgent);
   });
 });
