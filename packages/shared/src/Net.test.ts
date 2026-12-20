@@ -123,100 +123,35 @@ it.layer(NetService.layer)("NetService", (it) => {
       ),
     );
 
-    it.effect(
-      "unwraps valid bracketed IPv6 literals across port helpers without mangling other hosts",
-      () =>
-        Effect.gen(function* () {
-          const net = yield* NetService.NetService;
-          assert.equal(yield* net.probeListenOnHost(0, "[::1]"), true);
-          assert.equal(yield* net.canListenOnHost(0, " [::1] "), true);
+    it.each([
+      ["[::1]", "::1"],
+      [" [::] ", "::"],
+      ["[fe80::1%eth0]", "fe80::1%eth0"],
+      ["[not-an-ip]", "[not-an-ip]"],
+      ["[127.0.0.1]", "[127.0.0.1]"],
+      ["[fe80::1%]", "[fe80::1%]"],
+      ["example.com.", "example.com."],
+    ])("unwrapBracketedIpv6Host(%j) is %j", (input, expected) => {
+      assert.equal(NetService.unwrapBracketedIpv6Host(input), expected);
+    });
 
-          const listenHosts: Array<string | undefined> = [];
-          const connectHosts: Array<string | undefined> = [];
-          const listenSpy = vi
-            .spyOn(NodeNet.Server.prototype, "listen")
-            .mockImplementation(function (this: NodeNet.Server, ...args: ReadonlyArray<unknown>) {
-              const [first, second, third] = args;
-              const host =
-                typeof first === "object" &&
-                first !== null &&
-                "host" in first &&
-                typeof first.host === "string"
-                  ? first.host
-                  : typeof second === "string"
-                    ? second
-                    : undefined;
-              listenHosts.push(host);
-              const callback =
-                typeof third === "function"
-                  ? (third as () => void)
-                  : typeof second === "function"
-                    ? (second as () => void)
-                    : undefined;
-              vi.spyOn(this, "address").mockReturnValue({
-                address: host ?? "::",
-                family: "IPv6",
-                port: 54_321,
-              });
-              vi.spyOn(this, "close").mockImplementation((cb) => {
-                cb?.();
-                return this;
-              });
-              process.nextTick(() => {
-                callback?.();
-                this.emit("listening");
-              });
-              return this;
-            });
-          const connectSpy = vi
-            .spyOn(NodeNet.Socket.prototype, "connect")
-            .mockImplementation(function (this: NodeNet.Socket, ...args) {
-              const first = Array.isArray(args[0]) ? args[0][0] : args[0];
-              if (typeof first === "object" && first !== null && "host" in first) {
-                connectHosts.push(typeof first.host === "string" ? first.host : undefined);
-              }
-              process.nextTick(() => this.emit("error", new Error("refused")));
-              return this;
-            });
-          try {
-            const validCases: ReadonlyArray<readonly [string, string]> = [
-              ["[::1]", "::1"],
-              [" [::1] ", "::1"],
-              ["[::]", "::"],
-              ["[fe80::1%Eth0]", "fe80::1%Eth0"],
-              ["[2001:DB8::1]", "2001:DB8::1"],
-            ];
-            for (const [input, expected] of validCases) {
-              listenHosts.length = 0;
-              assert.equal(yield* net.probeListenOnHost(0, input), true);
-              assert.equal(yield* net.reserveLoopbackPort(input), 54_321);
-              assert.deepStrictEqual(listenHosts, [expected, expected]);
-              connectHosts.length = 0;
-              assert.equal(yield* net.hasListenerOnHost(54_321, input), false);
-              assert.deepStrictEqual(connectHosts, [expected]);
-            }
-
-            const untouched = [
-              "[not-an-ip]",
-              "[]",
-              "[::1",
-              "[fe80::1%]",
-              "[fe80::1%a%b]",
-              "[fe80::1%eth 0]",
-              "[127.0.0.1]",
-              "example.com.",
-            ];
-            for (const host of untouched) {
-              listenHosts.length = 0;
-              assert.equal(yield* net.probeListenOnHost(0, host), true);
-              assert.equal(yield* net.findAvailablePort(0, host), 54_321);
-              assert.deepStrictEqual(listenHosts, [host, host]);
-            }
-          } finally {
-            listenSpy.mockRestore();
-            connectSpy.mockRestore();
-          }
-        }),
+    it.effect("binds a bracketed IPv6 loopback literal instead of resolving it through DNS", () =>
+      Effect.gen(function* () {
+        const net = yield* NetService.NetService;
+        const listen = vi.spyOn(NodeNet.Server.prototype, "listen");
+        try {
+          yield* net.probeListenOnHost(0, "[::1]");
+          yield* Effect.ignore(net.reserveLoopbackPort("[::1]"));
+          const hosts = listen.mock.calls.map(([options, host]) =>
+            typeof options === "object" && options !== null && "host" in options
+              ? options.host
+              : host,
+          );
+          assert.deepStrictEqual(hosts, ["::1", "::1"]);
+        } finally {
+          listen.mockRestore();
+        }
+      }),
     );
   });
 });

@@ -40,15 +40,11 @@ const isOptionalIpv6ProbeHost = (host: string): boolean => {
   return normalized === "::1" || normalized === "::";
 };
 
+// Node resolves a bracketed literal like "[::1]" through DNS and fails, so unwrap it before binding.
 /** @public */
 export const unwrapBracketedIpv6Host = (host: string): string => {
-  const trimmed = host.trim();
-  if (!trimmed.startsWith("[") || !trimmed.endsWith("]")) return host;
-  const inner = trimmed.slice(1, -1);
-  const zoneIndex = inner.indexOf("%");
-  const address = zoneIndex === -1 ? inner : inner.slice(0, zoneIndex);
-  if (zoneIndex !== -1 && !/^[^\s%]+$/u.test(inner.slice(zoneIndex + 1))) return host;
-  return NodeNet.isIPv6(address) ? inner : host;
+  const inner = /^\s*\[(.*)\]\s*$/u.exec(host)?.[1];
+  return inner !== undefined && NodeNet.isIPv6(inner) ? inner : host;
 };
 
 const closeServer = (server: NodeNet.Server) => {
@@ -238,7 +234,6 @@ export const make = () => {
     hasListenerOnHost,
     reserveLoopbackPort,
     findAvailablePort: Effect.fn("Net.findAvailablePort")(function* (preferred, rawHost) {
-      // Node resolves a bracketed IPv6 literal like "[::1]" through DNS and fails.
       const host = rawHost === undefined ? undefined : unwrapBracketedIpv6Host(rawHost);
       const wildcardHost =
         host !== undefined && (host === "" || isWildcardHost(host)) ? host : undefined;

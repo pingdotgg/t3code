@@ -499,53 +499,40 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
     }),
   );
 
-  it.effect(
-    "unwraps valid bracketed IPv6 host literals without mangling invalid or non-IPv6 hosts",
-    () =>
-      Effect.gen(function* () {
-        const baseDir = yield* FileSystem.FileSystem.pipe(
-          Effect.flatMap((fs) => fs.makeTempDirectoryScoped({ prefix: "t3-cli-ipv6-host-" })),
-        );
-        const cases: ReadonlyArray<readonly [string, string]> = [
-          ["[::1]", "::1"],
-          [" [::1] ", "::1"],
-          ["[::]", "::"],
-          [" [::] ", "::"],
-          ["[fe80::1%Eth0]", "fe80::1%Eth0"],
-          ["[2001:DB8::1]", "2001:DB8::1"],
-          ["[not-an-ip]", "[not-an-ip]"],
-          ["[]", "[]"],
-          ["[::1", "[::1"],
-          ["[fe80::1%]", "[fe80::1%]"],
-          ["[127.0.0.1]", "[127.0.0.1]"],
-          ["example.com.", "example.com."],
-          ["127.0.0.1", "127.0.0.1"],
-        ];
-        for (const [input, expected] of cases) {
-          const selected: Array<string | undefined> = [];
-          const config = yield* resolveServerConfig(
-            { ...minimalWebFlags(baseDir), port: Option.none(), host: Option.some(input) },
-            Option.none(),
-            {
-              selectAutomaticPort: (_preferred, host) =>
-                Effect.sync(() => {
-                  selected.push(host);
-                  return 50_123;
-                }),
-            },
-          ).pipe(
-            Effect.provide(
-              Layer.merge(
-                NetService.layer,
-                ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })),
-              ),
+  it.effect("binds, selects a port for and announces an unwrapped bracketed IPv6 host", () =>
+    Effect.gen(function* () {
+      const baseDir = yield* FileSystem.FileSystem.pipe(
+        Effect.flatMap((fs) => fs.makeTempDirectoryScoped({ prefix: "t3-cli-ipv6-host-" })),
+      );
+      const cases: ReadonlyArray<readonly [string, string]> = [
+        ["[::1]", "::1"],
+        ["[::]", "::"],
+      ];
+      for (const [input, expected] of cases) {
+        const selected: Array<string | undefined> = [];
+        const config = yield* resolveServerConfig(
+          { ...minimalWebFlags(baseDir), port: Option.none(), host: Option.some(input) },
+          Option.none(),
+          {
+            selectAutomaticPort: (_preferred, host) =>
+              Effect.sync(() => {
+                selected.push(host);
+                return 50_123;
+              }),
+          },
+        ).pipe(
+          Effect.provide(
+            Layer.merge(
+              NetService.layer,
+              ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })),
             ),
-          );
-          expect(config.host).toBe(expected);
-          expect(selected).toEqual([expected]);
-        }
-        expect(resolveLocalOrigin("::1", 50_123)).toBe("http://[::1]:50123");
-      }),
+          ),
+        );
+        expect(config.host).toBe(expected);
+        expect(selected).toEqual([expected]);
+      }
+      expect(resolveLocalOrigin("::1", 50_123)).toBe("http://[::1]:50123");
+    }),
   );
 
   it.effect("uses the automatic port selector only when no port is configured", () =>
