@@ -1268,10 +1268,10 @@ function xml(
   // Where a form field's added check box mark or drop-down choice sits, until the next text settles it.
   let formMark: { run: XmlNode; at: number } | undefined;
   let formChoice: { run: XmlNode; at: number } | undefined;
-  const odtCheckBoxes = new Map<string, string>();
+  const odtControls = new Map<string, string>();
   const odtListOptions = new WeakMap<XmlNode, string>();
-  // Every control repeats its box's label, so the copies share one budget before output limits apply.
-  let odtCheckBoxChars = 0;
+  // Every control repeats its field's text, so the copies share one budget before output limits apply.
+  let odtControlChars = 0;
   let rootTagName: string | undefined;
   let nodes = 0;
   const openTags: SaxesTagPlain[] = [];
@@ -2073,8 +2073,9 @@ function xml(
       namespaceOf(tag.name, [...stack, node]) === ODF_FORM_NS
     ) {
       const mark = (node.attrs["current-state"] ?? node.attrs.state) === "checked" ? "☒" : "☐";
-      odtCheckBoxes.set(node.attrs.id, `${mark} ${node.attrs.label ?? ""}`.trimEnd());
+      odtControls.set(node.attrs.id, `${mark} ${node.attrs.label ?? ""}`.trimEnd());
     }
+    // A list box shows its selected options and a combo box its current text; a cleared field shows nothing.
     if (
       extension === ".odt" &&
       (node.name === "option" || node.name === "listbox" || node.name === "combobox") &&
@@ -2090,17 +2091,17 @@ function xml(
       } else if (node.name !== "option" && node.attrs.id) {
         const choice =
           node.name === "listbox" ? odtListOptions.get(node) : node.attrs["current-value"]?.trim();
-        if (choice) odtCheckBoxes.set(node.attrs.id, choice);
+        if (choice) odtControls.set(node.attrs.id, choice);
       }
     }
-    const checkBox = node.name === "control" && odtCheckBoxes.get(node.attrs.control ?? "");
+    const control = node.name === "control" && odtControls.get(node.attrs.control ?? "");
     if (
-      checkBox &&
-      odtCheckBoxChars + checkBox.length <= MAX_OUTPUT &&
+      control &&
+      odtControlChars + control.length <= MAX_OUTPUT &&
       namespaceOf(tag.name, [...stack, node]) === ODF_DRAW_NS
     ) {
-      odtCheckBoxChars += checkBox.length;
-      node.children.unshift(` ${checkBox} `);
+      odtControlChars += control.length;
+      node.children.unshift(` ${control} `);
       node.hasText = true;
     }
     if (odf && node.name !== "page" && namespaceOf(tag.name, [...stack, node]) === ODF_DRAW_NS) {
