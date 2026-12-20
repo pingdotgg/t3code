@@ -416,22 +416,31 @@ describe("ThreadPullRequestServiceV2 reads", () => {
           yield* service.start();
           yield* Queue.take(sweeps);
           yield* Deferred.await(selected);
-          yield* limits.recordRateLimit({
-            ...key,
-            lease: yield* limits.check(key),
-            retryAt: (yield* Clock.currentTimeMillis) + 90_000,
+          const pause = Effect.gen(function* () {
+            yield* limits.recordRateLimit({
+              ...key,
+              lease: yield* limits.check(key),
+              retryAt: (yield* Clock.currentTimeMillis) + 90_000,
+            });
           });
-          yield* Deferred.succeed(paused, undefined);
-          yield* service.drain;
-          yield* TestClock.adjust("1 minute");
-          yield* Queue.take(sweeps);
-          yield* service.drain;
-          expect(reads).toEqual([]);
-          for (let i = 0; i < 5; i++) {
-            const before = reads.length;
+          const advanceSweep = Effect.gen(function* () {
             yield* TestClock.adjust("1 minute");
             yield* Queue.take(sweeps);
             yield* service.drain;
+          });
+          yield* pause;
+          yield* Deferred.succeed(paused, undefined);
+          yield* service.drain;
+          yield* advanceSweep;
+          expect(reads).toEqual([]);
+          for (let i = 0; i < 5; i++) {
+            const before = reads.length;
+            if (i === 2) {
+              yield* pause;
+              yield* advanceSweep;
+              expect(reads).toHaveLength(before);
+            }
+            yield* advanceSweep;
             if (i === 0) expect(reads).toContain(unlinked.branch);
             expect(reads.length - before).toBeLessThan(threads.length);
           }

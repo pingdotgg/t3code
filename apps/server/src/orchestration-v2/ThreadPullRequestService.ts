@@ -135,7 +135,7 @@ export const make = Effect.gen(function* () {
   const rateLimits = yield* SourceControlRateLimit.SourceControlRateLimit;
   const pendingBackfill = new Map<ThreadId, number>();
   const noPullRequestRechecks = makeNoPullRequestRechecks();
-  let sweep = 0;
+  let hostSlots = new Map<string, number>();
 
   const finishBackfill = (threads: ReadonlyArray<Pick<OrchestrationV2ThreadShell, "id">>) => {
     for (const thread of threads) pendingBackfill.delete(thread.id);
@@ -303,7 +303,6 @@ export const make = Effect.gen(function* () {
 
     // Startup backfill shares the sweep schedule. A thread's own events still read at once.
     const periodic = request.threadId === null;
-    if (periodic) sweep++;
     // A sweep's branch lookups do not check the host's background pause themselves, and a host
     // that reads each branch separately spreads lookups that cannot find a new pull request.
     const hosts = new Map<
@@ -312,9 +311,12 @@ export const make = Effect.gen(function* () {
         readonly pausedAtStart: boolean;
         readonly isPaused: Effect.Effect<boolean>;
         readonly spread: number;
+        readonly slot: number;
       }
     >();
     if (periodic) {
+      // Projects sharing a host read the same slot. Replace the map each sweep to drop inactive hosts.
+      const nextSlots = new Map<string, number>();
       yield* Effect.forEach(
         new Set(threads.map((thread) => thread.projectId)),
         (projectId) =>
@@ -327,20 +329,29 @@ export const make = Effect.gen(function* () {
             )).project.repositoryIdentity;
             const provider = identity?.provider;
             if (identity == null || provider === undefined) return;
-            const isPaused = Effect.isFailure(
-              rateLimits.check({
-                provider,
-                host: sourceControlDefinitions.changeRequestHost(identity, provider),
-              }),
-            );
+            const host = sourceControlDefinitions.changeRequestHost(identity, provider);
+            const key = `${provider}\0${host.trim().toLowerCase()}`;
+            const spread = sourceControlDefinitions.get(provider).linkedBranchRecheckSweeps ?? 1;
+            const previous = hostSlots.get(key) ?? 0;
+            const slot = (previous + 1) % spread;
+            if (!nextSlots.has(key)) nextSlots.set(key, slot);
+            const check = Effect.isFailure(rateLimits.check({ provider, host }));
+            const isPaused = Effect.gen(function* () {
+              const paused = yield* check;
+              // A pause before or during discovery must not consume this host's slot.
+              if (paused) nextSlots.set(key, previous);
+              return paused;
+            });
             hosts.set(projectId, {
               pausedAtStart: yield* isPaused,
               isPaused,
-              spread: sourceControlDefinitions.get(provider).linkedBranchRecheckSweeps ?? 1,
+              spread,
+              slot,
             });
           }),
         { concurrency: REPOSITORY_LOOKUP_CONCURRENCY, discard: true },
       );
+      hostSlots = nextSlots;
     }
     // Paused hosts' branches are left out before selection stamps them as read.
     const scheduled = new Map(
@@ -376,10 +387,7 @@ export const make = Effect.gen(function* () {
             if (host.pausedAtStart) return;
             // Branches that already have a pull request or are being backfilled take a share
             // of the sweeps; scheduled ones are paced by `noPullRequestRechecks`.
-            if (
-              !scheduled.has(key) &&
-              Math.abs(Hash.string(key)) % host.spread !== sweep % host.spread
-            ) {
+            if (!scheduled.has(key) && Math.abs(Hash.string(key)) % host.spread !== host.slot) {
               return;
             }
           }
