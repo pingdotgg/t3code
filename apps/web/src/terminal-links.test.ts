@@ -639,6 +639,39 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    [
+      'my dir/README.rst:4: (ERROR/3) Content block expected for the "note" directive; none found.',
+      "my dir/README.rst:4",
+    ],
+    [
+      'my dir/README.rst:4: D000 Content block expected for the "note" directive; none found.',
+      "my dir/README.rst:4",
+    ],
+    [
+      '/tmp/my dir/README.rst:4: (ERROR/3) Content block expected for the "note" directive; none found.',
+      "/tmp/my dir/README.rst:4",
+    ],
+  ])("opens the spaced file of the Docutils or doc8 message %j at its line", (line, text) => {
+    expect(
+      extractTerminalLinks(line)
+        .filter((match) => match.start === 0)
+        .map(({ text, start, end }) => ({ text, start, end })),
+    ).toEqual([{ text, start: 0, end: text.length }]);
+  });
+
+  it.each([
+    ["my dir/bad.py:1 at module level:", "my dir/bad.py:1"],
+    ["my dir/bad.py:1 in public function `f`:", "my dir/bad.py:1"],
+    ["/tmp/my dir/bad.py:1 in public function `f`:", "/tmp/my dir/bad.py:1"],
+  ])("opens the spaced file of the pydocstyle message %j at its line", (line, text) => {
+    expect(
+      extractTerminalLinks(line)
+        .filter((match) => match.start === 0)
+        .map(({ text, start, end }) => ({ text, start, end })),
+    ).toEqual([{ text, start: 0, end: text.length }]);
+  });
+
+  it.each([
     ["README.rst:4: D001 Line too long", "README.rst:4"],
     ["notes.txt:5: D005 No newline at end of file", "notes.txt:5"],
   ])("opens the file of the doc8 error %j at its line", (line, text) => {
@@ -709,13 +742,18 @@ describe("extractTerminalLinks", () => {
     ).toEqual([{ kind: "path", text, start: 0, end: text.length }]);
   });
 
-  it.each([
+  it.each<[string, string, string?]>([
     ["Error: g.dot: syntax error in line 3 near '->'", "g.dot"],
     ["Error: graphs/g.gv: syntax error in line 3 near '->'", "graphs/g.gv"],
     ["Error: my app/g.dot: syntax error in line 3 near ';'", "my app/g.dot"],
     ["Error: /tmp/my app/g.dot: syntax error in line 3 near ';'", "/tmp/my app/g.dot"],
-  ])("opens the graph file of the Graphviz error %j at its line", (line, path) => {
-    expect(extractTerminalLinks(line)).toEqual([
+    [
+      "Error: /work/My App/diagrams/my graph.dot: syntax error in line 3 near ';'",
+      "/work/My App/diagrams/my graph.dot",
+      "/work/My App",
+    ],
+  ])("opens the graph file of the Graphviz error %j at its line", (line, path, folder) => {
+    expect(extractTerminalLinks(line, folder)).toEqual([
       { kind: "path", text: `${path}:3`, start: 7, end: 7 + path.length },
     ]);
   });
