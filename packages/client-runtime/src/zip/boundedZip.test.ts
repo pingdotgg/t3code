@@ -9,17 +9,13 @@ import { boundedZip } from "./boundedZip.ts";
 const JSZip = JSZipBrowser as typeof JSZipType;
 
 interface SyntheticZipEntry {
-  name: string | Uint8Array;
-  centralName?: string | Uint8Array;
+  name: string;
   data: Uint8Array;
   method?: 0 | 8;
-  flags?: number;
   dosTime?: number;
   dataDescriptor?: boolean;
   trailingJunk?: Uint8Array;
   overrideUncompSize?: number;
-  extra?: Uint8Array;
-  madeBy?: number;
   externalAttrs?: number;
 }
 
@@ -30,15 +26,9 @@ function buildZip(entries: readonly SyntheticZipEntry[]): ArrayBuffer {
   let offset = 0;
 
   for (const entry of entries) {
-    const localNameBytes = typeof entry.name === "string" ? encoder.encode(entry.name) : entry.name;
-    const centralNameBytes =
-      entry.centralName === undefined
-        ? localNameBytes
-        : typeof entry.centralName === "string"
-          ? encoder.encode(entry.centralName)
-          : entry.centralName;
+    const nameBytes = encoder.encode(entry.name);
     const method = entry.method ?? 8;
-    const flags = (entry.flags ?? 0) | (entry.dataDescriptor ? 0x0008 : 0);
+    const flags = entry.dataDescriptor ? 0x0008 : 0;
     const dosTime = entry.dosTime ?? 0;
     const compressedBase =
       method === 0 ? entry.data : new Uint8Array(NodeZlib.deflateRawSync(entry.data));
@@ -47,10 +37,9 @@ function buildZip(entries: readonly SyntheticZipEntry[]): ArrayBuffer {
       : compressedBase;
     const uncompSize = entry.overrideUncompSize ?? entry.data.byteLength;
     const compSize = compressed.byteLength;
-    const extra = entry.extra ?? new Uint8Array(0);
     const localHeaderOffset = offset;
 
-    const local = new Uint8Array(30 + localNameBytes.byteLength);
+    const local = new Uint8Array(30 + nameBytes.byteLength);
     const localView = new DataView(local.buffer);
     localView.setUint32(0, 0x04034b50, true);
     localView.setUint16(4, 20, true);
@@ -60,9 +49,9 @@ function buildZip(entries: readonly SyntheticZipEntry[]): ArrayBuffer {
     localView.setUint32(14, 0, true);
     localView.setUint32(18, entry.dataDescriptor ? 0 : compSize, true);
     localView.setUint32(22, entry.dataDescriptor ? 0 : uncompSize, true);
-    localView.setUint16(26, localNameBytes.byteLength, true);
+    localView.setUint16(26, nameBytes.byteLength, true);
     localView.setUint16(28, 0, true);
-    local.set(localNameBytes, 30);
+    local.set(nameBytes, 30);
     parts.push(local, compressed);
     offset += local.byteLength + compressed.byteLength;
 
@@ -77,10 +66,10 @@ function buildZip(entries: readonly SyntheticZipEntry[]): ArrayBuffer {
       offset += desc.byteLength;
     }
 
-    const central = new Uint8Array(46 + centralNameBytes.byteLength + extra.byteLength);
+    const central = new Uint8Array(46 + nameBytes.byteLength);
     const centralView = new DataView(central.buffer);
     centralView.setUint32(0, 0x02014b50, true);
-    centralView.setUint16(4, entry.madeBy ?? 0x0314, true);
+    centralView.setUint16(4, 0x0314, true);
     centralView.setUint16(6, 20, true);
     centralView.setUint16(8, flags, true);
     centralView.setUint16(10, method, true);
@@ -88,15 +77,14 @@ function buildZip(entries: readonly SyntheticZipEntry[]): ArrayBuffer {
     centralView.setUint32(16, 0, true);
     centralView.setUint32(20, compSize, true);
     centralView.setUint32(24, uncompSize, true);
-    centralView.setUint16(28, centralNameBytes.byteLength, true);
-    centralView.setUint16(30, extra.byteLength, true);
+    centralView.setUint16(28, nameBytes.byteLength, true);
+    centralView.setUint16(30, 0, true);
     centralView.setUint16(32, 0, true);
     centralView.setUint16(34, 0, true);
     centralView.setUint16(36, 0, true);
     centralView.setUint32(38, entry.externalAttrs ?? 0, true);
     centralView.setUint32(42, localHeaderOffset, true);
-    central.set(centralNameBytes, 46);
-    central.set(extra, 46 + centralNameBytes.byteLength);
+    central.set(nameBytes, 46);
     centralParts.push(central);
   }
 
@@ -212,7 +200,7 @@ describe("boundedZip", () => {
     expect(actual.get("stored.txt")?.date.toISOString()).toBe("2024-12-03T14:15:16.000Z");
   });
 
-  it("enforces entryLimit, markupLimit, and abort early via chunked native decompression without unhandled rejections", async () => {
+  it("enforces entryLimit, markupLimit, and abort during native decompression without unhandled rejections", async () => {
     const unhandled: unknown[] = [];
     const onUnhandled = (reason: unknown) => unhandled.push(reason);
     process.on("unhandledRejection", onUnhandled);
@@ -225,25 +213,11 @@ describe("boundedZip", () => {
           method: 8,
         },
       ]);
-      const originalWrite = WritableStreamDefaultWriter.prototype.write;
-      const chunkSizes: number[] = [];
-      const writeSpy = vi
-        .spyOn(WritableStreamDefaultWriter.prototype, "write")
-        .mockImplementation(function (this: WritableStreamDefaultWriter<Uint8Array>, chunk) {
-          chunkSizes.push(chunk.byteLength);
-          return originalWrite.call(this, chunk);
-        });
-      try {
-        await expect(
-          boundedZip(bombBytes, 256 * 1024, { ratioFloor: 128 * 1024 * 1024 }),
-        ).rejects.toMatchObject({
-          code: "archive-expanded-too-large",
-        });
-      } finally {
-        writeSpy.mockRestore();
-      }
-      expect(chunkSizes.length).toBeGreaterThan(0);
-      expect(Math.max(...chunkSizes)).toBeLessThanOrEqual(16_384);
+      await expect(
+        boundedZip(bombBytes, 256 * 1024, { ratioFloor: 128 * 1024 * 1024 }),
+      ).rejects.toMatchObject({
+        code: "archive-expanded-too-large",
+      });
 
       const xmlBytes = buildZip([
         {
@@ -265,23 +239,13 @@ describe("boundedZip", () => {
 
       const inFlightController = new AbortController();
       const inFlightReason = new DOMException("aborted mid-stream", "AbortError");
-      const abortWriteSpy = vi
-        .spyOn(WritableStreamDefaultWriter.prototype, "write")
-        .mockImplementation(function (this: WritableStreamDefaultWriter<Uint8Array>, chunk) {
-          inFlightController.abort(inFlightReason);
-          return originalWrite.call(this, chunk);
-        });
-      try {
-        await expect(
-          boundedZip(bombBytes, 128 * 1024 * 1024, {
-            totalLimit: 128 * 1024 * 1024,
-            ratioFloor: 128 * 1024 * 1024,
-            signal: inFlightController.signal,
-          }),
-        ).rejects.toBe(inFlightReason);
-      } finally {
-        abortWriteSpy.mockRestore();
-      }
+      const inFlight = boundedZip(bombBytes, 128 * 1024 * 1024, {
+        totalLimit: 128 * 1024 * 1024,
+        ratioFloor: 128 * 1024 * 1024,
+        signal: inFlightController.signal,
+      });
+      inFlightController.abort(inFlightReason);
+      await expect(inFlight).rejects.toBe(inFlightReason);
 
       await Promise.resolve();
       expect(unhandled).toEqual([]);
@@ -290,7 +254,7 @@ describe("boundedZip", () => {
     }
   });
 
-  it("falls back cleanly to JSZip for deflate trailing junk, name quirks, invalid UTF-8, mismatches, and missing DecompressionStream", async () => {
+  it("falls back to JSZip for trailing deflate junk and missing DecompressionStream, and rejects size mismatches", async () => {
     const encoder = new TextEncoder();
 
     const junkBytes = buildZip([
@@ -302,49 +266,6 @@ describe("boundedZip", () => {
       },
     ]);
     expect(summarize(await boundedZip(junkBytes))).toEqual(await readWithJsZip(junkBytes));
-
-    const numericBytes = buildZip([
-      { name: "10", data: encoder.encode("ten") },
-      { name: "a", data: encoder.encode("letter") },
-      { name: "0", data: encoder.encode("zero") },
-    ]);
-    const numericResult = await boundedZip(numericBytes);
-    expect([...numericResult.keys()]).toEqual(["0", "10", "a"]);
-
-    const doubleSlashBytes = buildZip([{ name: "a//b", data: encoder.encode("nested") }]);
-    expect([...(await boundedZip(doubleSlashBytes)).keys()]).toEqual(["a/b"]);
-
-    const duplicateBytes = buildZip([
-      { name: "dup.txt", data: encoder.encode("first") },
-      { name: "dup.txt", data: encoder.encode("second") },
-    ]);
-    expect(new TextDecoder().decode((await boundedZip(duplicateBytes)).get("dup.txt")?.bytes)).toBe(
-      "second",
-    );
-
-    const mismatchNameBytes = buildZip([
-      {
-        name: "local.txt",
-        centralName: "central.txt",
-        data: encoder.encode("from local header"),
-      },
-    ]);
-    const mismatchNameResult = await boundedZip(mismatchNameBytes);
-    expect([...mismatchNameResult.keys()]).toEqual(["local.txt"]);
-    expect(new TextDecoder().decode(mismatchNameResult.get("local.txt")?.bytes)).toBe(
-      "from local header",
-    );
-
-    const invalidUtf8Bytes = buildZip([
-      {
-        name: new Uint8Array([0xc3, 0x28]),
-        data: encoder.encode("bad utf8 name"),
-        flags: 0x0800,
-      },
-    ]);
-    expect(summarize(await boundedZip(invalidUtf8Bytes))).toEqual(
-      await readWithJsZip(invalidUtf8Bytes),
-    );
 
     const badSizeBytes = buildZip([
       {

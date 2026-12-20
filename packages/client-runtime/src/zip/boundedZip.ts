@@ -4,7 +4,7 @@ import type JSZipType from "jszip";
 // @ts-expect-error -- jszip does not ship declaration files for its dist subpath
 import JSZipBrowser from "jszip/dist/jszip.min.js";
 import { checkZipDirectory, type ZipDirectoryEntry } from "./zipDirectory.ts";
-import { isZipError, ZipError } from "./zipError.ts";
+import { ZipError } from "./zipError.ts";
 
 const JSZip = JSZipBrowser as typeof JSZipType;
 
@@ -141,11 +141,6 @@ function isSafeLocalName(name: string): boolean {
   return true;
 }
 
-function isAbortFailure(cause: unknown, signal: AbortSignal | undefined): boolean {
-  if (signal?.aborted) return true;
-  return cause instanceof Error && cause.name === "AbortError";
-}
-
 function resolveLocalEntries(
   bytes: ArrayBuffer,
   entries: readonly ZipDirectoryEntry[],
@@ -212,6 +207,8 @@ function concatChunks(chunks: readonly Uint8Array<ArrayBuffer>[], length: number
   return content;
 }
 
+const sizeMismatch = () => new Error("Bug : uncompressed data size mismatch");
+
 async function inflateRawBounded(
   compressed: Uint8Array<ArrayBuffer>,
   expectedSize: number,
@@ -219,104 +216,52 @@ async function inflateRawBounded(
   isXmlEntry: boolean,
   signal: AbortSignal | undefined,
 ): Promise<Uint8Array<ArrayBuffer> | null> {
-  let stream: DecompressionStream;
+  let offset = 0;
+  // One transform call inflates its whole input (deflate reaches ~1000x), so feed small slices.
+  const source = new ReadableStream<Uint8Array<ArrayBuffer>>(
+    {
+      pull(controller) {
+        if (offset >= compressed.byteLength) return controller.close();
+        const end = Math.min(offset + INFLATE_CHUNK_BYTES, compressed.byteLength);
+        controller.enqueue(compressed.subarray(offset, end));
+        offset = end;
+      },
+    },
+    { highWaterMark: 0 },
+  );
+  let inflate: DecompressionStream;
   try {
-    stream = new DecompressionStream("deflate-raw");
+    inflate = new DecompressionStream("deflate-raw");
   } catch {
     return null;
   }
-
-  const writer = stream.writable.getWriter();
-  const reader = stream.readable.getReader();
+  const reader = source.pipeThrough(inflate, signal ? { signal } : {}).getReader();
   const chunks: Uint8Array<ArrayBuffer>[] = [];
   let length = 0;
-  let stopPump = false;
-  let hasError = false;
-  let firstError: unknown = null;
-  let sizeExceeded = false;
-
-  const cancelBoth = async (reason?: unknown) => {
-    stopPump = true;
-    await Promise.allSettled([
-      reader.cancel(reason).catch(() => undefined),
-      writer.abort(reason).catch(() => undefined),
-    ]);
-  };
-
-  const onAbort = () => {
-    void cancelBoth(signal?.reason);
-  };
-  signal?.addEventListener("abort", onAbort, { once: true });
-
-  // Stream in 16 KiB slices with backpressure so a single write cannot expand a bomb in memory.
-  const writerTask = (async () => {
-    for (let offset = 0; offset < compressed.byteLength; offset += INFLATE_CHUNK_BYTES) {
-      if (stopPump || signal?.aborted) break;
-      await writer.ready;
-      if (stopPump || signal?.aborted) break;
-      const end = Math.min(offset + INFLATE_CHUNK_BYTES, compressed.byteLength);
-      await writer.write(compressed.subarray(offset, end));
+  while (true) {
+    let result: ReadableStreamReadResult<Uint8Array<ArrayBuffer>>;
+    try {
+      result = await reader.read();
+    } catch {
+      signal?.throwIfAborted();
+      // Damaged or trailing deflate data: let JSZip report it as before.
+      return null;
     }
-    if (!stopPump && !signal?.aborted) {
-      await writer.close();
-    }
-  })().catch((cause: unknown) => {
-    if (!stopPump && !hasError) {
-      hasError = true;
-      firstError = cause;
-    }
-  });
-
-  try {
-    while (true) {
-      if (signal?.aborted) {
-        await cancelBoth(signal.reason);
-        throw signal.reason;
-      }
-      const { value, done } = await reader.read();
-      if (done) break;
-      if (signal?.aborted) {
-        await cancelBoth(signal.reason);
-        throw signal.reason;
-      }
-      const chunk = value as Uint8Array<ArrayBuffer>;
+    if (result.done) break;
+    const chunk = result.value;
+    try {
       if (length + chunk.length > expectedSize) {
         chargeChunk(budget, chunk, length, isXmlEntry);
-        sizeExceeded = true;
-        await cancelBoth();
-        break;
+        throw sizeMismatch();
       }
       length = chargeChunk(budget, chunk, length, isXmlEntry);
-      chunks.push(chunk);
+    } catch (cause) {
+      void reader.cancel(cause).catch(() => undefined);
+      throw cause;
     }
-  } catch (cause) {
-    await cancelBoth(cause);
-    await writerTask;
-    signal?.removeEventListener("abort", onAbort);
-    if (isZipError(cause)) throw cause;
-    if (isAbortFailure(cause, signal)) throw signal?.aborted ? signal.reason : cause;
-    return null;
+    chunks.push(chunk);
   }
-
-  await writerTask;
-  signal?.removeEventListener("abort", onAbort);
-
-  if (signal?.aborted) {
-    await cancelBoth(signal.reason);
-    throw signal.reason;
-  }
-  if (sizeExceeded) {
-    throw new Error("Bug : uncompressed data size mismatch");
-  }
-  if (hasError) {
-    if (isZipError(firstError)) throw firstError;
-    if (isAbortFailure(firstError, signal)) throw signal?.aborted ? signal.reason : firstError;
-    return null;
-  }
-  if (length !== expectedSize) {
-    throw new Error("Bug : uncompressed data size mismatch");
-  }
-
+  if (length !== expectedSize) throw sizeMismatch();
   return concatChunks(chunks, length);
 }
 
@@ -326,7 +271,8 @@ async function tryNativeBoundedZip(
   entryLimit: number,
   limits: BoundedZipLimits,
 ): Promise<ZipFilesMap | null> {
-  if (typeof DecompressionStream !== "function") return null;
+  if (typeof DecompressionStream !== "function" || typeof ReadableStream !== "function")
+    return null;
   const resolved = resolveLocalEntries(bytes, entries);
   if (resolved === null) return null;
 
