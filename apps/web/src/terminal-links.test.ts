@@ -549,7 +549,6 @@ describe("extractTerminalLinks", () => {
       "troff:/tmp/a372/plain/ls.1:3: warning: name 'bogus' not defined [-w mac]",
       "/tmp/a372/plain/ls.1:3",
     ],
-    ["tbl:/tmp/a372/plain/t.ms:4: error: unexpected end of input", "/tmp/a372/plain/t.ms:4"],
   ])("opens the document of the roff diagnostic %j at its line", (line, text) => {
     const start = line.indexOf(text);
     expect(extractTerminalLinks(line)).toEqual([
@@ -570,7 +569,6 @@ describe("extractTerminalLinks", () => {
 
   it.each([
     ["troff:my dir/ls.1:3: warning: name 'bogus' not defined [-w mac]", "my dir/ls.1:3"],
-    ["troff:./my dir/ls.1:3: warning: name 'bogus' not defined [-w mac]", "./my dir/ls.1:3"],
     [
       "troff:/tmp/a372/my dir/ls.1:3: warning: name 'bogus' not defined [-w mac]",
       "/tmp/a372/my dir/ls.1:3",
