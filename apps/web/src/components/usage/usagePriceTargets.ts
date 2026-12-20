@@ -5,10 +5,14 @@ import type {
 } from "@t3tools/contracts";
 import { getMessages, msg } from "gt-react";
 
+export type UsagePriceKey = "usagePriceOverrides" | "usageModelAliases";
+export type UsagePriceScope = "all" | "selected";
+
 export interface UsagePriceTarget {
   readonly environmentId: EnvironmentId;
   readonly label: string;
-  readonly pinned?: ReadonlyArray<"usagePriceOverrides" | "usageModelAliases">;
+  readonly syncEnabled?: boolean;
+  readonly pinned?: ReadonlyArray<UsagePriceKey>;
   readonly prices: Readonly<Record<string, UsageModelPriceOverride>> | null;
   readonly aliases: Readonly<Record<string, string>> | null;
   readonly unavailable: string | null;
@@ -25,6 +29,7 @@ export type UsagePriceWriteResult =
 
 /** Destinations settle independently; retries pass only failures. */
 export async function writeUsagePrices(input: {
+  readonly scope: UsagePriceScope;
   readonly targets: readonly UsagePriceTarget[];
   readonly changes: ReadonlyMap<EnvironmentId, readonly UsagePriceChange[]>;
   readonly write: (input: {
@@ -44,9 +49,7 @@ export async function writeUsagePrices(input: {
       const aliases = changes.flatMap((change) =>
         "alias" in change ? [[change.model, change.alias] as const] : [],
       );
-      const local = target.pinned?.filter((key) =>
-        key === "usagePriceOverrides" ? prices.length : aliases.length,
-      );
+      const local = input.scope === "selected" && target.syncEnabled;
       if (target.unavailable !== null) {
         result = { status: "failed", error: target.unavailable };
       } else if (aliases.length > 0 && target.aliases === null) {
@@ -60,11 +63,12 @@ export async function writeUsagePrices(input: {
                   environmentId: target.environmentId,
                   input: {
                     patch: {
-                      ...(local?.length
+                      ...(local
                         ? {
-                            settingsSyncLocalOverrides: Object.fromEntries(
-                              local.map((key) => [key, true]),
-                            ),
+                            settingsSyncLocalOverrides: {
+                              ...(prices.length ? { usagePriceOverrides: true } : {}),
+                              ...(aliases.length ? { usageModelAliases: true } : {}),
+                            },
                           }
                         : {}),
                       ...(prices.length > 0

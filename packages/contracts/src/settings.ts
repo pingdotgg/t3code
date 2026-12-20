@@ -1617,6 +1617,7 @@ export const ServerSettings = Schema.Struct({
   syncedSettings: SettingsSyncEntries.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   /** Local sync state, never replicated or returned to clients. */
   settingsSyncLocal: Schema.Struct({
+    participated: Schema.optionalKey(Schema.Literal(true)),
     pendingMcpServers: Schema.optionalKey(Schema.Array(McpServerName)),
     legacyKeys: Schema.Array(Schema.String).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
     deferredModels: Schema.Record(Schema.String, Schema.NullOr(ModelSelection)).pipe(

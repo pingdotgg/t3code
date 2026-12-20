@@ -20,6 +20,7 @@ import {
   type SimlockDeviceHostConfig,
 } from "@t3tools/contracts";
 import { createModelSelection } from "@t3tools/shared/model";
+import { isSyncedModelAvailableOnEnvironment } from "@t3tools/shared/settingsSync";
 import { assert, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -2653,7 +2654,26 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
           );
           assert.deepEqual(stored.syncedSettings, saved.syncedSettings);
           assert.deepEqual(stored.mcpServers[name], loaded.mcpServers[name]);
+          assert.isTrue(stored.settingsSyncLocal.participated);
           assert.deepEqual(stored.settingsSyncLocal.pendingMcpServers, [name]);
+
+          yield* service.updateSettings({ syncSettingsEnabled: false });
+          yield* service.updateSettings({ syncSettingsEnabled: true });
+          const joined = yield* service.updateSettings({
+            settingsSyncLocalOverrides: { [key]: false },
+          });
+          const resumed = yield* decodeServerSettingsJson(
+            yield* fs.readFileString(config.settingsPath),
+          );
+          assert.isTrue(resumed.settingsSyncLocal.participated);
+          assert.deepEqual(resumed.settingsSyncLocal.pendingMcpServers, [name]);
+          assert.isFalse(joined.mcpServers[name]?.enabled);
+          const active = yield* service.updateSettings({
+            mcpServers: { [name]: { ...joined.mcpServers[name]!, enabled: true } },
+          });
+          assert.isTrue(active.mcpServers[name]?.enabled);
+          assert.notInclude(active.settingsSyncLocal.pendingMcpServers ?? [], name);
+          assert.deepEqual(active.syncedSettings[key], stored.syncedSettings[key]);
         }).pipe(Effect.provide(layerServerSettings())),
     );
 
@@ -2687,6 +2707,61 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
               promptSuggestionsEnabled: { value: false, locked: false },
               syncSettingsEnabled: { value: false, locked: true },
             },
+          }),
+        ),
+      ),
+    );
+
+    it.effect("keeps a model deferred while policy hides its locally enabled generator", () =>
+      Effect.gen(function* () {
+        const service = yield* ServerSettingsModule.ServerSettingsService;
+        const fs = yield* FileSystem.FileSystem;
+        const { settingsPath } = yield* ServerConfig.ServerConfig;
+        const writer = ProviderInstanceId.make("writer");
+        yield* fs.writeFileString(
+          settingsPath,
+          JSON.stringify({
+            syncSettingsEnabled: true,
+            textGenerators: {
+              writer: {
+                kind: "openaiCompatible",
+                baseUrl: "https://example.invalid/v1",
+                enabled: true,
+                apiKey: "",
+              },
+            },
+          }),
+        );
+        const current = yield* service.getSettings;
+        assert.isUndefined(current.textGenerators[writer]);
+        yield* service.updateSettings(
+          {
+            mergeSyncedSettings: {
+              textGenerationModelSelection: {
+                value: { instanceId: writer, model: "test" },
+                stamp: { ms: 1000, counter: 0, envId: EnvironmentId.make("peer") },
+              },
+            },
+          },
+          undefined,
+          { providers: Effect.succeed([]) },
+        );
+        const applied = yield* service.reapplySyncedSettings({
+          isModelAvailable: (key, selection, settings) =>
+            isSyncedModelAvailableOnEnvironment(key, selection, settings, []),
+        });
+        assert.deepEqual(applied, []);
+        const after = yield* service.getSettings;
+        assert.include(after.deferredSyncedKeys, "textGenerationModelSelection");
+        const stored = yield* decodeServerSettingsJson(yield* fs.readFileString(settingsPath));
+        assert.isTrue(stored.textGenerators[writer]?.enabled);
+        assert.deepEqual(stored.textGenerationModelSelection, current.textGenerationModelSelection);
+      }).pipe(
+        Effect.provide(
+          layerServerSettings({
+            schemaVersion: 1,
+            organization: "Example Corp",
+            settings: { textGenerators: { value: {}, locked: true } },
           }),
         ),
       ),

@@ -513,6 +513,7 @@ function withSyncState(
   const keys = [...deferred].sort();
   const local = {
     ...settings.settingsSyncLocal,
+    participated: true as const,
     legacyKeys: legacy ? [...legacy].sort() : settings.settingsSyncLocal.legacyKeys,
     deferredModels: Object.fromEntries(
       keys.filter(isModelSelectionSyncedSettingKey).map((key) => [key, settings[key]]),
@@ -697,7 +698,10 @@ export function reconcileDiskSyncedSettings(input: {
   }
 
   const nextStamp = createStampGenerator(entries, input.nowMs, input.envId);
-  const resuming = previous?.syncSettingsEnabled === false && Object.keys(entries).length > 0;
+  // Older versions only recorded participation when the first value was shared.
+  const resuming =
+    previous?.syncSettingsEnabled === false &&
+    (baseline.participated || Object.keys(entries).length > 0);
   let nextSettings = clearActivatedMcpServers(input.settings);
   for (const key of SYNCED_SERVER_SETTING_KEYS) {
     if (input.isKeyLocked?.(key) === true) continue;

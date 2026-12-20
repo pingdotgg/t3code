@@ -1,5 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
-import { AuthSettingsWriteScope, type EnvironmentId, sessionGrantsScope } from "@t3tools/contracts";
+import {
+  AuthSettingsWriteScope,
+  type EnvironmentId,
+  isManagedSettingPath,
+  sessionGrantsScope,
+} from "@t3tools/contracts";
 import { getSyncedKeyState } from "@t3tools/shared/settingsSync";
 import { ChevronDownIcon, PlusIcon, RotateCcwIcon, XIcon } from "lucide-react";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -13,6 +18,7 @@ import { environmentSession, readEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import type { EnvironmentUsageStatus } from "@t3tools/client-runtime/state/usage-selection";
 import { Button } from "../ui/button";
+import { toastManager } from "../ui/toast";
 import {
   Dialog,
   DialogDescription,
@@ -39,6 +45,8 @@ import {
 } from "./usagePriceTable";
 import {
   writeUsagePrices,
+  type UsagePriceKey,
+  type UsagePriceScope,
   type UsagePriceTarget,
   type UsagePriceWriteResult,
 } from "./usagePriceTargets";
@@ -46,6 +54,9 @@ import {
 const priceTargetsAtom = Atom.make((get): readonly UsagePriceTarget[] =>
   [...get(environmentPresentations.presentationsAtom)].map(([environmentId, environment]) => {
     const settings = get(serverEnvironment.settingsValueAtom(environmentId));
+    const syncEnabled =
+      settings?.syncSettingsEnabled === true &&
+      environment.serverConfig?.environment.capabilities.settingsSync === true;
     const session = get(environmentSession.sessionStateAtom(environmentId));
     const sessionData = AsyncResult.getOrElse(session, () => null);
     const access =
@@ -61,13 +72,16 @@ const priceTargetsAtom = Atom.make((get): readonly UsagePriceTarget[] =>
     return {
       environmentId,
       label: environment.entry.target.label,
-      pinned:
-        settings?.syncSettingsEnabled &&
-        environment.serverConfig?.environment.capabilities.settingsSync === true
-          ? (["usagePriceOverrides", "usageModelAliases"] as const).filter(
-              (key) => getSyncedKeyState(settings, environmentId, key).localOverride,
-            )
-          : [],
+      syncEnabled,
+      pinned: syncEnabled
+        ? (["usagePriceOverrides", "usageModelAliases"] as const).filter(
+            (key) =>
+              (key !== "usageModelAliases" ||
+                environment.serverConfig?.environment.capabilities.usageModelAliases === true) &&
+              !isManagedSettingPath(environment.serverConfig?.managedPolicy, key) &&
+              getSyncedKeyState(settings, environmentId, key).localOverride,
+          )
+        : [],
       prices: settings?.usagePriceOverrides ?? null,
       aliases:
         environment.serverConfig?.environment.capabilities.usageModelAliases === true
@@ -100,6 +114,7 @@ const isModelOnlyDraft = (draft: UsagePriceDraft) =>
   Object.values(draft.values).every((value) => value.trim() === "");
 
 type SaveAttempt = {
+  readonly scope: UsagePriceScope;
   readonly drafts: readonly UsagePriceDraft[];
   readonly destinations: readonly {
     readonly environmentId: EnvironmentId;
@@ -261,8 +276,26 @@ export function UsagePriceOverrides({
         : { ...rest, alias: value },
     );
   };
+  const single = selected.length === 1 ? selected[0] : undefined;
+  const rejoin = async (target: UsagePriceTarget, key: UsagePriceKey) => {
+    if (locked || hasChanges || target.unavailable || !target.pinned?.includes(key)) return;
+    setPending(true);
+    setAttempt(null);
+    const result = readEnvironmentScope(target.environmentId, AuthSettingsWriteScope)
+      ? await updateSettings({
+          environmentId: target.environmentId,
+          input: { patch: { settingsSyncLocalOverrides: { [key]: false } } },
+        }).catch(() => null)
+      : null;
+    setPending(false);
+    if (result?._tag !== "Success") {
+      toastManager.add({ type: "error", title: messages(msg("Could not save. Try again.")) });
+    }
+  };
+
   const save = async (retry = false) => {
     if (pending) return;
+    const scope = retry && attempt ? attempt.scope : selectedIds === null ? "all" : "selected";
     const destinations = retry ? failedDestinations : selected;
     const edits = retry && attempt ? attempt.drafts : stagedDrafts;
     if (destinations.length === 0 || edits.length === 0) return;
@@ -272,7 +305,6 @@ export function UsagePriceOverrides({
           (environment) => environment.environmentId === destination.environmentId,
         ) ?? {
           ...destination,
-          pinned: [],
           prices: null,
           aliases: null,
           unavailable: gt`Environment removed`,
@@ -286,6 +318,7 @@ export function UsagePriceOverrides({
     );
     setPending(true);
     setAttempt((previous) => ({
+      scope,
       drafts: edits,
       destinations: retry && previous ? previous.destinations : targets,
       results: new Map([
@@ -295,9 +328,9 @@ export function UsagePriceOverrides({
     }));
     let failed = false;
     await writeUsagePrices({
+      scope,
       targets: targets.map((target) => ({
         ...target,
-        pinned: selectedIds === null ? [] : (target.pinned ?? []),
         unavailable:
           target.unavailable ?? [...changes.get(target.environmentId)!.errors.values()][0] ?? null,
       })),
@@ -338,7 +371,7 @@ export function UsagePriceOverrides({
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
-          <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <div className="flex min-w-0 items-center gap-2">
               <Label id="usage-prices-apply-label" className="shrink-0">
                 <T>Apply to</T>
@@ -388,7 +421,18 @@ export function UsagePriceOverrides({
                 </MenuPopup>
               </Menu>
             </div>
-            <span className="text-xs text-muted-foreground">
+            {single?.pinned?.map((key) => (
+              <Button
+                key={key}
+                variant="outline"
+                size="sm"
+                disabled={locked || hasChanges || single.unavailable !== null}
+                onClick={() => void rejoin(single, key)}
+              >
+                {key === "usagePriceOverrides" ? gt`Use synced prices` : gt`Use synced mappings`}
+              </Button>
+            ))}
+            <span className="ms-auto text-xs text-muted-foreground">
               <T>USD / million tokens</T>
             </span>
           </div>
