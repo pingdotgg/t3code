@@ -194,7 +194,8 @@ export const make = Effect.gen(function* () {
 
   // Git uses `cwd/.git` once it holds HEAD, objects and refs. `worktree list` then lists cwd
   // itself plus registrations under `.git/worktrees`, so with neither that nor a `commondir`
-  // redirect there is no nested worktree. Anything unusual falls back to asking Git.
+  // redirect there is no nested worktree. Anything unusual falls back to asking Git, whose
+  // call has a timeout; so nothing here follows a symlink, which may lead to a hung mount.
   const isPlainMainCheckout = async (cwd: string) => {
     const gitDir = path.join(cwd, ".git");
     const isMissing = (name: string) =>
@@ -204,7 +205,7 @@ export const make = Effect.gen(function* () {
       );
     const isSearchableDirectory = async (name: string) => {
       const directory = path.join(gitDir, name);
-      if (!(await NodeFSP.stat(directory)).isDirectory()) return false;
+      if (!(await NodeFSP.lstat(directory)).isDirectory()) return false;
       await NodeFSP.access(directory, NodeFSP.constants.X_OK);
       return true;
     };
