@@ -150,6 +150,7 @@ import { primaryServerKeybindingsAtom } from "~/state/server";
 import { hasCommandForKeyDown } from "~/shortcuts/dispatcher";
 import { fileDisplayName } from "@t3tools/shared/path";
 import { WorkspaceEntryTooltip } from "./chat/WorkspaceEntryIcon";
+import { ExternalLinkChip } from "./chat/ExternalLinkChip";
 import { SavedSecretChip } from "./chat/SavedSecretChip";
 import { FileTagChipContent } from "./chat/FileTagChip";
 import { SkillChipPopover, skillPopoverDescription } from "./chat/SkillInlineText";
@@ -532,6 +533,36 @@ const ComposerModelExtension = Node.create({
     return ReactNodeViewRenderer(ComposerModelNodeView);
   },
 });
+
+/** A pasted URL of a known service; `source` is the URL the prompt sends. */
+const ComposerLinkExtension = Node.create({
+  name: "composer-link",
+  group: "inline",
+  inline: true,
+  atom: true,
+  selectable: true,
+  addAttributes() {
+    return { source: { default: "" } };
+  },
+  parseHTML() {
+    return [{ tag: "span[data-composer-link]" }];
+  },
+  renderHTML({ HTMLAttributes }) {
+    return ["span", { "data-composer-link": "", ...HTMLAttributes }];
+  },
+  addNodeView() {
+    return ReactNodeViewRenderer(ComposerLinkNodeView);
+  },
+});
+
+function ComposerLinkNodeView({ node }: NodeViewProps) {
+  const href = String(node.attrs.source);
+  return (
+    <NodeViewWrapper as="span" className={CHIP_NODE_SELECTION_CLASS_NAME}>
+      <ExternalLinkChip href={href} tooltip={href} />
+    </NodeViewWrapper>
+  );
+}
 
 /** Chip presentation for `$name`, or null when the provider does not offer it to users. */
 function composerSkillMeta(
@@ -1270,6 +1301,7 @@ function createComposerExtensions(richText: boolean) {
     ComposerSecretExtension,
     ComposerSkillExtension,
     ComposerModelExtension,
+    ComposerLinkExtension,
     ComposerCitationExtension,
     ComposerContextReferenceExtension,
     ComposerChipSelectionExtension,
@@ -1619,6 +1651,7 @@ function ComposerPromptEditorTiptapInner(
     const isChip = (token: (typeof tokens)[number] | undefined) =>
       token?.type === "secret" ||
       token?.type === "mention" ||
+      token?.type === "link" ||
       (token?.type === "skill" && skillLabelFor(token.value) !== null) ||
       (token?.type === "model" && isKnownModel(token.instanceId, token.model));
     const lastToken = tokens.at(-1);

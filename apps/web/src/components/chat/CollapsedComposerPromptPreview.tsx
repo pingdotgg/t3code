@@ -26,6 +26,7 @@ import type {
 } from "../composerContextPresentation";
 import { ContextChip, ContextChipLabel } from "../ContextChip";
 import { ContextChipShell } from "../contextChipParts";
+import { ExternalLinkChip } from "./ExternalLinkChip";
 import { PierreEntryIcon } from "./PierreEntryIcon";
 import { SavedSecretChip } from "./SavedSecretChip";
 import { SkillChipIcon } from "./SkillInlineText";
@@ -87,6 +88,8 @@ function renderSegments(
         return segment.source;
       case "secret":
         return <SavedSecretChip key={key} name={segment.name} />;
+      case "link":
+        return <ExternalLinkChip key={key} href={segment.source} />;
       case "citation":
         return (
           <ContextChip key={key} kind="citation">

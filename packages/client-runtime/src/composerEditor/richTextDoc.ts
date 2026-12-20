@@ -868,6 +868,9 @@ function atomJsonForSegment(
       attrs: { instanceId: segment.instanceId, model: segment.model, source: segment.source },
     };
   }
+  if (segment.type === "link") {
+    return { type: "composer-link", attrs: { source: segment.source } };
+  }
   if (segment.type === "citation") {
     return {
       type: "composer-citation",
@@ -1263,6 +1266,7 @@ function readAtomSource(node: ProseMirrorNode): string {
     case "composer-secret":
     case "composer-mention":
     case "composer-model":
+    case "composer-link":
     case "composer-citation":
     case "composer-context-reference":
       return typeof attrs.source === "string" ? attrs.source : "";

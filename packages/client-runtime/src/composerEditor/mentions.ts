@@ -11,6 +11,7 @@ import {
   composerMathRanges,
   type ComposerInlineToken,
 } from "@t3tools/shared/composerInlineTokens";
+import { externalLinkLabel } from "@t3tools/shared/externalLinkLabel";
 import { markdownMathRanges } from "./markdownMath.ts";
 
 export type ComposerPromptSegment =
@@ -37,6 +38,10 @@ export type ComposerPromptSegment =
       type: "model";
       instanceId: string;
       model: string;
+      source: string;
+    }
+  | {
+      type: "link";
       source: string;
     }
   | {
@@ -95,25 +100,50 @@ function forEachMentionMatch(
   });
 }
 
+// Also covers fenced blocks, whose fences are longer backtick runs.
+const CODE_SPAN = /(?<!`)(`+)(?!`)[^]*?(?<!`)\1(?!`)/gu;
+const URL_WORD = /(?<!\S)https?:\/\/\S+(?=\s)/giu;
+const URL_TRAILING_PUNCTUATION = new Set(".,;:!?)]}'\"");
+
+/** Bare URLs the sent message shows by a short label. */
+function collectLinkTokens(text: string) {
+  const links = Array.from(text.matchAll(URL_WORD), ({ 0: word, index: start }) => {
+    let length = word.length;
+    while (URL_TRAILING_PUNCTUATION.has(word[length - 1]!)) length -= 1;
+    const source = word.slice(0, length);
+    return { type: "link" as const, source, start, end: start + length };
+  }).filter((link) => externalLinkLabel(link.source) !== null);
+  if (links.length === 0) return links;
+  const code = Array.from(text.matchAll(CODE_SPAN), ({ 0: span, index }) => ({
+    start: index,
+    end: index + span.length,
+  }));
+  return links.filter((link) => !code.some((span) => overlaps(link, span)));
+}
+
+const overlaps = (
+  left: { readonly start: number; readonly end: number },
+  right: { readonly start: number; readonly end: number },
+) => left.start < right.end && left.end > right.start;
+
 // Like `$skill`, a typed reference waits for whitespace so `gpt-6` cannot chip while typing `gpt-6.1`.
-function collectModelTokens(
+function collectTypedTokens(
   text: string,
   inlineTokens: ReadonlyArray<{ start: number; end: number }>,
   references: ContextReferences,
 ) {
-  const mentions = collectComposerModelMentions(text).filter((mention) =>
-    /\s/.test(text[mention.end] ?? ""),
-  );
-  if (mentions.length === 0) return [];
+  const typed = [
+    ...collectComposerModelMentions(text)
+      .filter((mention) => /\s/.test(text[mention.end] ?? ""))
+      .map((mention) => ({ ...mention, type: "model" as const })),
+    ...collectLinkTokens(text),
+  ];
+  if (typed.length === 0) return [];
   const taken = [
     ...inlineTokens,
     ...composerMathRanges(text, markdownMathRanges, undefined, references),
   ];
-  return mentions
-    .filter(
-      (mention) => !taken.some((range) => mention.start < range.end && mention.end > range.start),
-    )
-    .map((mention) => ({ ...mention, type: "model" as const }));
+  return typed.filter((token) => !taken.some((range) => overlaps(token, range)));
 }
 
 function withPastedSecretFiles(text: string, tokens: ReadonlyArray<ComposerInlineToken>) {
@@ -145,11 +175,11 @@ export function collectComposerPromptInlineTokens(
       contextReferences: references,
     }),
   );
-  const models = collectModelTokens(text, inlineTokens, references);
+  const typedTokens = collectTypedTokens(text, inlineTokens, references);
   const tokens =
-    models.length === 0
+    typedTokens.length === 0
       ? inlineTokens
-      : [...inlineTokens, ...models].sort((left, right) => left.start - right.start);
+      : [...inlineTokens, ...typedTokens].sort((left, right) => left.start - right.start);
   const citations = collectAssistantCitations(text);
   if (citations.length === 0 && references.length === 0) return tokens;
 
@@ -209,6 +239,8 @@ function splitPromptTextIntoComposerSegments(
         model: match.model,
         source: match.source,
       });
+    } else if (match.type === "link") {
+      segments.push({ type: "link", source: match.source });
     } else {
       segments.push({ type: match.type, name: match.value, source: match.source });
     }

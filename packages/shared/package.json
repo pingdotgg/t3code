@@ -238,6 +238,10 @@
       "types": "./src/htmlRender.ts",
       "import": "./src/htmlRender.ts"
     },
+    "./externalLinkLabel": {
+      "types": "./src/externalLinkLabel.ts",
+      "import": "./src/externalLinkLabel.ts"
+    },
     "./favicon": {
       "types": "./src/favicon.ts",
       "import": "./src/favicon.ts"

@@ -72,6 +72,24 @@ describe("splitPromptIntoComposerSegments", () => {
     ).toBe(prompt);
   });
 
+  it("splits bare URLs of known services, leaving their punctuation and the rest as text", () => {
+    const url = "https://github.com/pingdotgg/t3code/pull/1";
+    expect(splitPromptIntoComposerSegments(`See ${url}, then https://example.com/a now`)).toEqual([
+      { type: "text", text: "See " },
+      { type: "link", source: url },
+      { type: "text", text: ", then https://example.com/a now" },
+    ]);
+  });
+
+  it.each([
+    ["still being typed", "https://github.com/pingdotgg/t3code/pull/1"],
+    ["in a Markdown link", "[fix](https://github.com/pingdotgg/t3code/pull/1) now"],
+    ["in inline code", "`curl https://github.com/pingdotgg/t3code now`"],
+    ["in a code block", "```\ncurl https://github.com/pingdotgg/t3code now\n```"],
+  ])("keeps a known service's URL %s as text", (_name, prompt) => {
+    expect(splitPromptIntoComposerSegments(prompt)).toEqual([{ type: "text", text: prompt }]);
+  });
+
   it("does not turn normal web links into file mention segments", () => {
     expect(
       splitPromptIntoComposerSegments("Read [the docs](https://example.com/docs) first"),

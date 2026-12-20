@@ -10,6 +10,7 @@ import {
   artifactTemplateFromHastProperties,
   codexArtifactTemplatePresentationLabel,
 } from "./codexArtifactTemplates.ts";
+import { externalLinkLabel } from "./externalLinkLabel.ts";
 import { buildFileLinkParentSuffixByPath, fileLinkLabel } from "./fileLinks.ts";
 import {
   classifyMarkdownImageSource,
@@ -307,6 +308,13 @@ function markdownThreadFindText(
         codexArtifactTemplatePresentationLabel(template.artifactKind),
       );
       return;
+    }
+    if (node.tagName === "a" && typeof href === "string" && labelText(node) === href) {
+      const short = externalLinkLabel(href);
+      if (short) {
+        text += short.label;
+        return;
+      }
     }
     const block = THREAD_FIND_BLOCK_TAGS.has(node.tagName ?? "");
     if (block) flush();
