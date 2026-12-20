@@ -1074,7 +1074,7 @@ function isEmptyRecord(value: unknown): boolean {
   );
 }
 
-/** Surfaces Antigravity's native command and file-path fields in approval cards without truncation. */
+/** Surfaces Antigravity's native commands, MCP tools and file paths in approval cards. */
 export function antigravityApprovalPresentation(
   request: EffectAcpSchema.RequestPermissionRequest,
   parsed: AcpPermissionRequest,
@@ -1101,6 +1101,24 @@ export function antigravityApprovalPresentation(
       : requestCommand;
   if (command !== undefined) {
     return { prompt: command };
+  }
+  const { rawInput, title } = request.toolCall;
+  if (
+    (parsed.kind === "other" || parsed.kind === "unknown" || parsed.kind === "execute") &&
+    parsed.toolCall?.command === undefined &&
+    Predicate.isObject(rawInput) &&
+    typeof rawInput.ServerName === "string" &&
+    rawInput.ServerName.trim() &&
+    rawInput.ServerName !== "t3-code" &&
+    typeof rawInput.ToolName === "string" &&
+    rawInput.ToolName.trim() &&
+    (title === `MCP Tool ${rawInput.ToolName}` || title === `MCP Tool ${rawInput.ToolName}?`)
+  ) {
+    return {
+      requestKind: "permission",
+      appName: `${rawInput.ServerName}/${rawInput.ToolName}`,
+      prompt: JSON.stringify(rawInput.Arguments === undefined ? {} : rawInput.Arguments),
+    };
   }
   if (
     (parsed.kind === "edit" || parsed.kind === "delete" || parsed.kind === "move") &&
