@@ -11,6 +11,7 @@ import type {
   GrepMatch,
   MixedItem,
   Result,
+  Score,
   WatchEvent,
   WatchUnsubscribe,
 } from "@ff-labs/fff-node";
@@ -211,7 +212,23 @@ function isLoneFuzzyPath(query: string): boolean {
   );
 }
 
-type SearchPage<I> = { readonly items: ReadonlyArray<I>; readonly totalMatched: number };
+type SearchPage<I> = {
+  readonly items: ReadonlyArray<I>;
+  readonly scores?: ReadonlyArray<Score>;
+  readonly totalMatched: number;
+};
+
+// fff's fuzzy matcher allows up to 2 typos, so a 1–2 char query like `精简` or `zz` matches
+// every path with `baseScore: 0` (no characters matched). Empty and constraint-only queries
+// legitimately carry `baseScore: 0` with `matchType: "frecency"`.
+function isZeroScoreFuzzyNoise(score: Score | undefined): boolean {
+  return (
+    score !== undefined &&
+    score.matchType !== "frecency" &&
+    !score.exactMatch &&
+    score.baseScore <= 0
+  );
+}
 
 function mapFileSearchResult(
   result: SearchPage<FileItem>,
@@ -1787,9 +1804,24 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     while (true) {
       const fetchSize = size;
       const result = yield* runSearch(query, fetchSize, operation, () => execute(fetchSize));
-      const items = result.items.filter((item) => !isIgnoredPath(ignoredPaths, pathOf(item)));
-      if (ignoredPaths.size === 0 && items.length === result.items.length) return result;
+      const scores = result.scores?.length === result.items.length ? result.scores : undefined;
+      let droppedZeroScore = false;
+      const items: I[] = [];
+      for (let index = 0; index < result.items.length; index += 1) {
+        const item = result.items[index]!;
+        if (isZeroScoreFuzzyNoise(scores?.[index])) {
+          droppedZeroScore = true;
+          continue;
+        }
+        if (!isIgnoredPath(ignoredPaths, pathOf(item))) {
+          items.push(item);
+        }
+      }
+      if (!droppedZeroScore && ignoredPaths.size === 0 && items.length === result.items.length) {
+        return result;
+      }
       if (
+        droppedZeroScore ||
         items.length >= pageSize ||
         result.items.length >= result.totalMatched ||
         fetchSize >= WORKSPACE_INDEX_PAGE_SIZE
@@ -1797,7 +1829,9 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
         return {
           ...result,
           items,
-          totalMatched: result.totalMatched - (result.items.length - items.length),
+          totalMatched: droppedZeroScore
+            ? items.length
+            : result.totalMatched - (result.items.length - items.length),
         };
       }
       size = Math.min(WORKSPACE_INDEX_PAGE_SIZE, fetchSize * 4);
