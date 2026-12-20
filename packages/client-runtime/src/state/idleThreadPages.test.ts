@@ -67,6 +67,17 @@ describe("threadsThatWentIdle", () => {
     expect(ids(threadsThatWentIdle(second.seen, [thread("a", "idle")], now))).toEqual([]);
   });
 
+  it("waits for the run to finish while a guest request is pending", () => {
+    const first = threadsThatWentIdle(new Map(), [thread("a", "working")], now);
+    const waiting = threadsThatWentIdle(
+      first.seen,
+      [{ ...thread("a", "working"), pendingGuestMessageCount: 1 }],
+      now,
+    );
+    expect(ids(waiting)).toEqual([]);
+    expect(ids(threadsThatWentIdle(waiting.seen, [thread("a", "idle")], now))).toEqual(["a"]);
+  });
+
   it("returns an idle thread whose run changed between updates", () => {
     const first = threadsThatWentIdle(new Map(), [thread("a", "idle", { run: "run-1" })], now);
     expect(
