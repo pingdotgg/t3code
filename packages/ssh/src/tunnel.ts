@@ -497,14 +497,21 @@ const REMOTE_LOCK_SCRIPT = `t3_claim_guard() {
       die "Failed to lock $ARGV[0]: $!\\n";
     }' "$1" >&9
   else
-    printf 'Remote host needs flock or Perl to lock %s.\\n' "$1" >&2
-    return 2
+    T3_GUARDED=0
   fi
 }
 T3_LOCK_HELD=0
 t3_release_lock() {
   if [ "$T3_LOCK_HELD" = 1 ] && [ "$(cat "$1" 2>/dev/null || true)" = "$$" ]; then
-    rm -f "$1"
+    if [ "$T3_GUARDED" = 1 ]; then
+      rm -f "$1"
+    else
+      # A waiter with a different PATH may have flock. Keep it from
+      # reclaiming our PID while this unguarded unlink is pending.
+      : >> "$1.releasing.$$"
+      rm -f "$1"
+      rm -f "$1.releasing.$$"
+    fi
   fi
   T3_LOCK_HELD=0
   exec 9>&-
@@ -517,6 +524,7 @@ t3_acquire_lock() {
   # Keep the guard inode in place. Even if the shell dies mid-release, its
   # rm inherits fd 9 and excludes the next owner until the unlink completes.
   exec 9>>"$1.guard"
+  T3_GUARDED=1
   T3_LOCK_WAITED=0
   T3_LOCK_UNOWNED=0
   T3_BREAK_UNOWNED=0
@@ -537,22 +545,33 @@ t3_acquire_lock() {
       fi
     fi
     if [ "$T3_RC" = 0 ]; then
+      T3_UNSAFE=0
       if [ -d "$1" ] && [ "$4" = installation ]; then
         # Older installers used a directory instead of a PID file.
         T3_LOCK_UNOWNED=$((T3_LOCK_UNOWNED + 1))
-        if [ "$T3_LOCK_UNOWNED" -ge 5 ]; then rm -rf "$1"; fi
+        if [ "$T3_LOCK_UNOWNED" -ge 5 ]; then
+          if [ "$T3_GUARDED" = 1 ]; then rm -rf "$1"; else T3_UNSAFE=1; fi
+        fi
       elif [ -f "$1" ] && T3_OWNER="$(cat "$1" 2>/dev/null)"; then
         if [ -z "$T3_OWNER" ]; then
           T3_LOCK_UNOWNED=$((T3_LOCK_UNOWNED + 1))
         else
           T3_LOCK_UNOWNED=0
         fi
-        if { [ -n "$T3_OWNER" ] || [ "$T3_LOCK_UNOWNED" -ge 5 ]; } && ! t3_pid_alive "$T3_OWNER" &&
-          T3_CURRENT_OWNER="$(cat "$1" 2>/dev/null)" && [ "$T3_CURRENT_OWNER" = "$T3_OWNER" ]; then
-          rm -f "$1"
+        if { [ -n "$T3_OWNER" ] || [ "$T3_LOCK_UNOWNED" -ge 5 ]; } && ! t3_pid_alive "$T3_OWNER"; then
+          if [ "$T3_GUARDED" = 0 ] || [ -e "$1.releasing.$T3_OWNER" ]; then T3_UNSAFE=1; fi
+          if ! T3_CURRENT_OWNER="$(cat "$1" 2>/dev/null)" || [ "$T3_CURRENT_OWNER" != "$T3_OWNER" ]; then
+            T3_UNSAFE=0
+          elif [ "$T3_UNSAFE" = 0 ]; then
+            rm -f "$1"
+          fi
         fi
       else
         T3_LOCK_UNOWNED=0
+      fi
+      if [ "$T3_UNSAFE" = 1 ]; then
+        printf 'Cannot safely recover %s. If no %s is running, remove %s and retry.\\n' "$1" "$4" "$1" >&2
+        exit 1
       fi
       # Desktop also claims the PID file with exclusive create.
       if [ ! -e "$1" ]; then
