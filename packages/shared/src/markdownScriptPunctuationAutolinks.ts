@@ -41,7 +41,7 @@ function scriptPunctuationOffsets(node: RootContent, source: string): number[] {
       offsets.push(start + cursor + index);
       const tail = label.value.slice((cursor += index));
       const next = tail.search(/(?:https?:\/\/|www\.)/i);
-      if (next < 0 || /[`<]|\]\(/.test(tail.slice(0, next))) break;
+      if (next < 0 || /[`<[]|\]\(/.test(tail.slice(0, next))) break;
       cursor += next;
       index = scriptPunctuationAfterAscii(tail.slice(next));
     }

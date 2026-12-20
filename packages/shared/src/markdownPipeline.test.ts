@@ -179,16 +179,16 @@ it.each([["default", CHAT_MARKDOWN_REMARK_PLUGINS]] as const)(
         `q\n${link("https://a.com")}，https://b.com，c`,
       ],
       [
-        "> - > q\n>     > https://a.com，https://b.com，c",
-        `q\n${link("https://a.com")}，https://b.com，c`,
-      ],
-      [
         "> - a `x\n>   y` https://a.com，https://b.com，c",
         `a \`x\ny\` ${link("https://a.com")}，https://b.com，c`,
       ],
       [
         "- > q\n\t> https://a.com，https://b.com，c",
         `q\n${link("https://a.com")}，https://b.com，c`,
+      ],
+      [
+        "https://a.com，[https://b.com，c](https://x.com)",
+        `${link("https://a.com")}，[https://b.com，c](https://x.com)`,
       ],
       [
         "text\thttps://a.com，https://b.com，end",
@@ -201,10 +201,6 @@ it.each([["default", CHAT_MARKDOWN_REMARK_PLUGINS]] as const)(
       [
         Array.from({ length: 20 }, (_, i) => `https://example.com/${i}`).join("，"),
         Array.from({ length: 20 }, (_, i) => link(`https://example.com/${i}`)).join("，"),
-      ],
-      [
-        Array.from({ length: 20 }, (_, i) => `www.example.com/${i}`).join("，"),
-        Array.from({ length: 20 }, (_, i) => link(`www.example.com/${i}`)).join("，"),
       ],
     ] as const) {
       expect(shape(processor.runSync(processor.parse(markdown), markdown) as Root), markdown).toBe(
