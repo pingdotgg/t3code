@@ -7,7 +7,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { threadErrorText } from "@t3tools/client-runtime/state/threads";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ThreadGuestShare } from "@t3tools/contracts/guestShare";
+import type { GuestShareAccess, ThreadGuestShare } from "@t3tools/contracts/guestShare";
 import { msg, T, useGT, useMessages } from "gt-react-native";
 import * as DateTime from "effect/DateTime";
 import { useMemo, useState } from "react";
@@ -20,6 +20,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { ScreenContent } from "../../components/ui/ScreenContent";
+import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { useDeadlinePassed } from "../../lib/clock";
 import { tryCopyTextWithHaptic } from "../../lib/copyTextWithHaptic";
@@ -74,6 +75,7 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
     reportFailure: false,
   });
   const [state, setState] = useState<CreateState>({ status: "idle" });
+  const [access, setAccess] = useState<GuestShareAccess>("propose");
   const [copiedAtMs, setCopiedAtMs] = useState<number | null>(null);
   const copyFeedbackEnded = useDeadlinePassed(
     copiedAtMs === null ? null : copiedAtMs + COPY_FEEDBACK_DURATION_MS,
@@ -90,7 +92,7 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
       return;
     }
     setState({ status: "creating" });
-    const result = await createGuestShare({ environmentId, input: { threadId } });
+    const result = await createGuestShare({ environmentId, input: { threadId, access } });
     if (result._tag === "Success") {
       setState({ status: "created", url: result.value.url, share: result.value.share });
       return;
@@ -155,6 +157,14 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
             <Text className="px-1 text-xs text-foreground-muted">
               <T>Send it to one person. It works once and expires in 24 hours.</T>
             </Text>
+            {access === "view" && createdLink.share.access !== "view" ? (
+              <Text className="px-1 text-xs text-foreground-muted">
+                <T>
+                  This machine runs an older T3 Code, so the guest can also propose messages; each
+                  waits for you.
+                </T>
+              </Text>
+            ) : null}
           </View>
           <View className="flex-row gap-3">
             <View className="flex-1">
@@ -189,8 +199,31 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
             <Text className="min-w-0 flex-1 text-sm leading-normal text-foreground-secondary">
               <T>
                 The guest sees the thread as you do, including command output and the agent's
-                reasoning. Each message they send waits for you.
+                reasoning. Only you can change who it is shared with or stop sharing.
               </T>
+            </Text>
+          </View>
+          <View className="gap-2">
+            <SegmentedControl
+              options={[
+                {
+                  value: "propose" as const,
+                  label: gt({ context: "guest link access level" })`Can propose`,
+                },
+                {
+                  value: "view" as const,
+                  label: gt({ context: "guest link access level" })`Can view`,
+                },
+              ]}
+              selected={access}
+              onSelect={(value) => {
+                if (!creating) setAccess(value);
+              }}
+            />
+            <Text className="px-1 text-xs text-foreground-muted">
+              {access === "propose"
+                ? gt`Each message they send waits for you to send or dismiss.`
+                : gt`Watches the thread live. They cannot send messages.`}
             </Text>
           </View>
           <View className="gap-1.5">
