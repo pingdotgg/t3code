@@ -820,7 +820,10 @@ export const RevealCitation = Mount.makeStream(
     ),
 );
 
-/** apps/web forwardWheelToTimeline: a wheel over the minimap scrolls the timeline beside it. */
+/**
+ * apps/web's minimap sits inside the timeline's scroller, so a wheel over it scrolls like the
+ * chat: diagonal swipes included, and scrolling up lets go of the live end.
+ */
 export const ForwardMinimapWheel = Mount.make(
   "ForwardMinimapWheel",
   { args: {} },
@@ -828,9 +831,8 @@ export const ForwardMinimapWheel = Mount.make(
     Effect.acquireRelease(
       Effect.sync(() => {
         const onWheel = (event: WheelEvent) => {
-          // Shift-wheel scrolls sideways; trackpads can add vertical noise to a horizontal swipe.
-          const horizontal = event.shiftKey || Math.abs(event.deltaX) > Math.abs(event.deltaY);
-          if (event.defaultPrevented || event.ctrlKey || event.deltaY === 0 || horizontal) return;
+          if (event.defaultPrevented || event.ctrlKey || event.shiftKey || event.deltaY === 0)
+            return;
           const timeline = node.parentElement?.querySelector<HTMLElement>("[data-thread-timeline]");
           if (!timeline) return;
           event.preventDefault();
@@ -841,6 +843,15 @@ export const ForwardMinimapWheel = Mount.make(
                 ? timeline.clientHeight
                 : 1;
           timeline.scrollBy({ top: event.deltaY * unit });
+          // The timeline's own wheel listeners decide whether the reader navigated; an untrusted
+          // copy never scrolls by itself.
+          timeline.dispatchEvent(
+            new WheelEvent("wheel", {
+              deltaX: event.deltaX,
+              deltaY: event.deltaY,
+              deltaMode: event.deltaMode,
+            }),
+          );
         };
         node.addEventListener("wheel", onWheel, { passive: false });
         return onWheel;

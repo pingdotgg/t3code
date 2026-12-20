@@ -6,7 +6,7 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import { expect as expectBrowser } from "vite-plus/test";
 
-import { TrackTimelineNavigation } from "./mounts.ts";
+import { ForwardMinimapWheel, TrackTimelineNavigation } from "./mounts.ts";
 
 const HostMessage = UiSchema.TaggedEnum({ NavigatedUp: {} });
 
@@ -91,6 +91,70 @@ it.live("a text selection dragged past the top lets go of the live end, as apps/
     yield* nextFrame;
     expect(navigations).toBe(0);
     document.getSelection()?.removeAllRanges();
+  }),
+);
+
+const MinimapHost = Html.component({
+  name: "MinimapWheelHost",
+  model: Schema.Struct({}),
+  message: HostMessage,
+}).make({
+  init: () => ({}),
+  update: {
+    NavigatedUp: ($) => {
+      navigations++;
+      return $.model;
+    },
+  },
+  view: (h) =>
+    h.div.style({ position: "relative" }).children(
+      h.div
+        .attr("data-thread-timeline", "")
+        .style({ height: "100px", overflowY: "auto" })
+        .children(
+          h.div
+            .onMount(
+              TrackTimelineNavigation({
+                ...navigationArgs,
+                scrollContainer: "[data-thread-timeline]",
+              }).pipe(Mount.map(() => HostMessage.NavigatedUp())),
+            )
+            .children(
+              Array.from({ length: 40 }, (_, index) =>
+                h.p.key(String(index)).children(`Line ${index}`),
+              ),
+            ),
+        ),
+      h.div.attr("data-test-minimap", "").onMount(ForwardMinimapWheel()).children("minimap"),
+    ),
+});
+
+it.live("a diagonal wheel over the minimap scrolls the timeline up and lets go, as apps/web", () =>
+  Effect.gen(function* () {
+    navigations = 0;
+    const container = yield* Effect.acquireRelease(
+      Effect.sync(() => document.body.appendChild(document.createElement("div"))),
+      (element) => Effect.sync(() => element.remove()),
+    );
+    yield* Layer.build(BrowserHost.mount(MinimapHost, {}, container));
+    const scroller = yield* Effect.promise(async () => {
+      await expectBrowser
+        .poll(() => container.querySelector("[data-thread-timeline] p"))
+        .not.toBe(null);
+      const element = container.querySelector<HTMLElement>("[data-thread-timeline]");
+      if (element === null) throw new Error("no scroller");
+      return element;
+    });
+    scroller.scrollTop = scroller.scrollHeight;
+    yield* nextFrame;
+    const start = scroller.scrollTop;
+    const wheel = new WheelEvent("wheel", { deltaX: 180, deltaY: -100, cancelable: true });
+    container.querySelector("[data-test-minimap]")?.dispatchEvent(wheel);
+    expect(wheel.defaultPrevented).toBe(true);
+    expect(scroller.scrollTop).toBeLessThan(start);
+    yield* Effect.promise(() =>
+      expectBrowser.poll(() => navigations, { timeout: 2_000 }).toBeGreaterThan(0),
+    );
   }),
 );
 
