@@ -331,20 +331,52 @@ export interface SubagentShellTimingSource {
   readonly taskOwnerThreadId?: ThreadId | undefined;
 }
 
-/** Subagent shells whose current ownership chain (`taskOwnerThreadId ?? lineage.parentThreadId`) reaches `ownerThreadId`. */
-export function filterOwnedSubagentShells<
-  Shell extends Pick<OrchestrationV2ThreadShell, "id" | "lineage" | "taskOwnerThreadId">,
->(shells: ReadonlyArray<Shell>, ownerThreadId: ThreadId): ReadonlyArray<Shell> {
+type OwnerWalkShell = Pick<
+  OrchestrationV2ThreadShell,
+  "id" | "lineage" | "taskOwnerThreadId" | "parentTaskOwnerThreadId"
+>;
+
+/** The next thread up an ownership walk at `current`; after a nested shell's parent, the task that started it. */
+function nextSubagentOwnerInWalk(
+  current: OwnerWalkShell,
+  cameFrom: OwnerWalkShell | undefined,
+): ThreadId | null {
+  return cameFrom?.taskOwnerThreadId === undefined &&
+    cameFrom?.parentTaskOwnerThreadId !== undefined &&
+    current.lineage.relationshipToParent === "subagent"
+    ? cameFrom.parentTaskOwnerThreadId
+    : subagentShellOwnerThreadId(current);
+}
+
+/** Whether a nested shell under `parentShell` belongs to `viewerThreadId`, the owner of the parent's row. */
+function nestedShellBelongsTo(
+  nested: OwnerWalkShell,
+  parentShell: OwnerWalkShell | null,
+  viewerThreadId: ThreadId,
+): boolean {
+  if (nested.taskOwnerThreadId === undefined && nested.parentTaskOwnerThreadId !== undefined) {
+    return nested.parentTaskOwnerThreadId === viewerThreadId;
+  }
+  return parentShell === null || subagentShellMatchesOwner(parentShell, viewerThreadId);
+}
+
+/** Subagent shells whose ownership chain reaches `ownerThreadId`. */
+export function filterOwnedSubagentShells<Shell extends OwnerWalkShell>(
+  shells: ReadonlyArray<Shell>,
+  ownerThreadId: ThreadId,
+): ReadonlyArray<Shell> {
   if (shells.length === 0) return shells;
   const byId = new Map(shells.map((shell) => [shell.id, shell] as const));
   return shells.filter((shell) => {
     const seen = new Set<ThreadId>();
     let current: Shell | undefined = shell;
+    let cameFrom: Shell | undefined;
     while (current !== undefined && !seen.has(current.id)) {
       seen.add(current.id);
-      const parentId = subagentShellOwnerThreadId(current);
+      const parentId = nextSubagentOwnerInWalk(current, cameFrom);
       if (parentId === ownerThreadId) return true;
       if (parentId === null) return false;
+      cameFrom = current;
       current = byId.get(parentId);
     }
     return false;
@@ -721,16 +753,18 @@ export function deriveThreadSubagentsOverview(input: {
     const path: ThreadId[] = [];
     const seen = new Set<ThreadId>();
     let current: OrchestrationV2ThreadShell | undefined = shell;
+    let cameFrom: OrchestrationV2ThreadShell | undefined;
     let reachesCurrent = false;
     while (current !== undefined && !seen.has(current.id)) {
       seen.add(current.id);
       path.push(current.id);
-      const parentId: ThreadId | null = subagentShellOwnerThreadId(current);
+      const parentId: ThreadId | null = nextSubagentOwnerInWalk(current, cameFrom);
       if (parentId === input.currentThreadId) {
         reachesCurrent = true;
         break;
       }
       if (parentId === null) break;
+      cameFrom = current;
       current = shellsById.get(parentId);
     }
     if (reachesCurrent) {
@@ -912,9 +946,12 @@ export function deriveThreadSubagentsOverview(input: {
       const node = buildLocalNode(nested, params.depth + 1);
       if (node !== null) childNodes.push(node);
     }
-    if (childThreadId !== null && (childShell === null || shellOwned)) {
+    if (childThreadId !== null) {
       for (const nestedShell of childSubagentsByParentId.get(childThreadId) ?? []) {
-        if (!visited.has(nestedShell.id)) {
+        if (
+          !visited.has(nestedShell.id) &&
+          nestedShellBelongsTo(nestedShell, childShell, params.parentThreadId)
+        ) {
           childNodes.push(
             buildNode({
               key: `thread:${nestedShell.id}`,
@@ -1240,9 +1277,10 @@ export function deriveThreadSubagentsOverview(input: {
     parentId: ThreadId,
     seenThreads: Set<ThreadId>,
     countAsEarlierRow: boolean,
+    belongs?: (child: OrchestrationV2ThreadShell) => boolean,
   ) => {
     for (const child of childSubagentsByParentId.get(parentId) ?? []) {
-      if (seenThreads.has(child.id)) continue;
+      if (seenThreads.has(child.id) || (belongs !== undefined && !belongs(child))) continue;
       seenThreads.add(child.id);
       if (countAsEarlierRow) unmaterializedEarlierCount += 1;
       countStatus(shellSubagentStatus(child));
@@ -1284,11 +1322,10 @@ export function deriveThreadSubagentsOverview(input: {
         countUnmaterializedLocal(nested, seenEntries, seenThreads);
       }
     }
-    if (
-      entry.childThreadId !== null &&
-      (childShell === null || subagentShellMatchesOwner(childShell, input.currentThreadId))
-    ) {
-      countUnmaterializedShellDescendants(entry.childThreadId, seenThreads, true);
+    if (entry.childThreadId !== null) {
+      countUnmaterializedShellDescendants(entry.childThreadId, seenThreads, true, (child) =>
+        nestedShellBelongsTo(child, childShell, input.currentThreadId),
+      );
     }
     if (workflowGroup !== null) {
       for (const member of workflowMembers(workflowGroup)) {

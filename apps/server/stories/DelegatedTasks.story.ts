@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import { EnvironmentId, RunId } from "@t3tools/contracts/baseSchemas";
+import { MessageId, NodeId, type ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
@@ -1011,7 +1012,7 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
   );
 
   it.effect(
-    "[#58127] handles unsettled fork follow-ups, direct user composer follow-ups, and fork-subagent chains without waking idle parent",
+    "[#58127] handles unsettled fork follow-ups and fork-subagent chains without waking idle parent, and keeps composer follow-ups on the lineage parent",
     () => {
       const parent = Thread.ref("fork-edges-parent");
       const child = Thread.ref("fork-edges-child");
@@ -1067,7 +1068,7 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
           assert.equal(p.subagents[0]?.result, "FORK_QUEUED_RESULT");
         }),
 
-        // Direct user composer follow-up on the child after fork took over wakes fork, NOT idle parent.
+        // The user's own composer send on the child belongs to its lineage parent, even after the fork used it.
         Story.when(
           Thread.send(child, "direct user composer follow-up", {
             createdBy: "user",
@@ -1077,11 +1078,11 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
         Story.turnStarts(child, /direct user composer follow-up/),
         Story.emit(Provider.assistantMessage(child, "USER_COMPOSER_RESULT")),
         Story.emit(Provider.turnCompleted(child)),
-        Story.turnStarts(fork, /USER_COMPOSER_RESULT/),
-        Story.emit(Provider.turnCompleted(fork)),
+        Story.turnStarts(parent, /USER_COMPOSER_RESULT/),
+        Story.emit(Provider.turnCompleted(parent)),
 
-        Story.runs(parent, ["completed", "completed"]),
-        Story.runs(fork, ["completed", "completed", "completed"]),
+        Story.runs(parent, ["completed", "completed", "completed"]),
+        Story.runs(fork, ["completed", "completed"]),
 
         // A subagent spawned by the fork (A -> B -> D) messaging child routes to B, NOT idle A.
         Story.when(Thread.send(fork, "delegate helper under fork")),
@@ -1109,8 +1110,8 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
         Story.turnStarts(fork, /FORK_SUBAGENT_CHAIN_RESULT/),
         Story.emit(Provider.turnCompleted(fork)),
 
-        Story.runs(parent, ["completed", "completed"]),
-        Story.runs(fork, ["completed", "completed", "completed", "completed", "completed"]),
+        Story.runs(parent, ["completed", "completed", "completed"]),
+        Story.runs(fork, ["completed", "completed", "completed", "completed"]),
       );
     },
   );
@@ -1196,6 +1197,148 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
 
         Story.runs(parent, ["completed", "completed"]),
         Story.runs(fork, ["completed", "completed", "completed"]),
+      );
+    },
+  );
+
+  // A fork's follow-up on the shared child starts an async grandchild and ends its turn awaiting it.
+  const forkGrandchildSetup = (prefix: string, forkTask: { id?: string | undefined }) => {
+    const parent = Thread.ref(`${prefix}-parent`);
+    const child = Thread.ref(`${prefix}-child`);
+    const fork = Thread.ref(`${prefix}-fork`);
+    const grandchild = Thread.ref(`${prefix}-grandchild`);
+    const steps = [
+      Story.runningTurn(parent, "initial delegate"),
+      Story.when(Thread.delegate(parent, "initial job", { as: child, completionWake: "always" })),
+      Story.turnStarts(child, /initial job/),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.emit(Provider.assistantMessage(child, "INITIAL_DONE")),
+      Story.emit(Provider.turnCompleted(child)),
+      Story.turnStarts(parent, /INITIAL_DONE/),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.when(Thread.fork(parent, fork, { title: "Fork with nested work" })),
+      Story.when(Thread.send(fork, "run nested follow-up")),
+      Story.call(Provider.forkThread, { threadId: fork }),
+      Story.succeed(Provider.forkThread),
+      Story.turnStarts(fork, /run nested follow-up/),
+      Story.when(
+        Thread.send(child, "spawn grandchild", {
+          createdBy: "agent",
+          creationSource: "mcp",
+          senderThreadId: fork,
+          deliveryIntent: "auto",
+        }),
+      ),
+      Story.turnStarts(child, /spawn grandchild/),
+      Story.emit(Provider.turnCompleted(fork)),
+      Story.projection(fork, (p) => {
+        forkTask.id = p.subagents[0]?.id;
+        assert.isDefined(forkTask.id);
+      }),
+      Story.when(
+        Thread.delegate(child, "grandchild job", { as: grandchild, completionWake: "always" }),
+      ),
+      Story.turnStarts(grandchild, /grandchild job/),
+      Story.emit(Provider.turnCompleted(child)),
+    ] as const;
+    return { parent, child, fork, grandchild, steps };
+  };
+
+  const parentFollowup = (parent: ThreadId, child: ThreadId, text: string) =>
+    Thread.send(child, text, {
+      createdBy: "agent",
+      creationSource: "mcp",
+      senderThreadId: parent,
+      deliveryIntent: "auto",
+    });
+
+  it.effect(
+    "[#58127] queues a fork's nested result behind the original parent's turn on the shared child",
+    () => {
+      const forkTask: { id?: string | undefined } = {};
+      const { parent, child, fork, grandchild, steps } = forkGrandchildSetup(
+        "fork-nested-busy",
+        forkTask,
+      );
+      return Story.make({ name: "delegated-fork-nested-busy" })(
+        ...steps,
+        Story.when(parentFollowup(parent, child, "parent follow-up")),
+        Story.turnStarts(child, /parent follow-up/),
+
+        // The grandchild finishes during the parent's turn; its result waits for its own turn.
+        Story.emit(Provider.assistantMessage(grandchild, "GRANDCHILD_DONE")),
+        Story.emit(Provider.turnCompleted(grandchild)),
+        Story.emit(Provider.assistantMessage(child, "PARENT_FOLLOWUP_DONE")),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.turnStarts(child, /GRANDCHILD_DONE/),
+        Story.projection(child, (p) => {
+          assert.equal(p.runs.at(-1)?.delegatedTaskId, forkTask.id);
+        }),
+        Story.turnStarts(parent, /PARENT_FOLLOWUP_DONE/),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.emit(Provider.assistantMessage(child, "NESTED_REPORTED")),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.turnStarts(fork, /NESTED_REPORTED/),
+        Story.emit(Provider.turnCompleted(fork)),
+      );
+    },
+  );
+
+  it.effect(
+    "[#58127] binds a grandchild's question wake to the fork follow-up that started it",
+    () => {
+      const forkTask: { id?: string | undefined } = {};
+      const question: { requestId?: string | undefined; taskId?: string | undefined } = {};
+      const { parent, child, grandchild, steps } = forkGrandchildSetup(
+        "fork-nested-question",
+        forkTask,
+      );
+      return Story.make({ name: "delegated-fork-nested-question" })(
+        ...steps,
+        // The original parent's later follow-up settles before the grandchild asks.
+        Story.when(parentFollowup(parent, child, "parent follow-up")),
+        Story.turnStarts(child, /parent follow-up/),
+        Story.emit(Provider.assistantMessage(child, "PARENT_FOLLOWUP_DONE")),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.turnStarts(parent, /PARENT_FOLLOWUP_DONE/),
+        Story.emit(Provider.turnCompleted(parent)),
+
+        // The wake DelegatedTaskQuestionReactor sends when the grandchild asks a live question.
+        Story.emit(Provider.userInputRequest(grandchild, { id: "grandchild-q" })),
+        Story.projection(grandchild, (p) => {
+          question.requestId = p.runtimeRequests[0]?.id;
+        }),
+        Story.projection(child, (p) => {
+          question.taskId = p.subagents.find((task) => task.origin === "app_owned")?.id;
+        }),
+        Story.when({
+          _tag: "CommandBuilder",
+          label: "question wake",
+          threadId: child,
+          build: (ctx, childThreadId) =>
+            Effect.succeed({
+              type: "message.dispatch",
+              commandId: ctx.nextCommandId("question"),
+              threadId: childThreadId,
+              messageId: MessageId.make(
+                `message:delegated-task-question:${childThreadId}:${question.requestId}`,
+              ),
+              text: "Delegated task has a question",
+              attachments: [],
+              notification: {
+                source: { kind: "delegated_task", taskIds: [NodeId.make(question.taskId!)] },
+                outcome: "updated",
+                summary: "Delegated task has a question",
+              },
+              dispatchMode: { type: "queue_after_active" },
+              createdBy: "agent",
+              creationSource: "server",
+            }),
+        }),
+        Story.turnStarts(child, /has a question/),
+        Story.projection(child, (p) => {
+          assert.equal(p.runs.at(-1)?.delegatedTaskId, forkTask.id);
+        }),
       );
     },
   );

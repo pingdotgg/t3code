@@ -691,6 +691,34 @@ describe("deriveThreadSubagentsOverview", () => {
     expect(forkOverviewSettled.rows[0]?.status).toBe("completed");
     expect(forkOverviewSettled.rows[0]?.subagent?.result).toBe("FORK_RESULT");
 
+    // The child runs the parent's follow-up while the fork's grandchild still works: the
+    // grandchild stays with the fork that started it.
+    const parentRunningShell = {
+      ...parentReusedShell,
+      status: "running",
+      activityRunStatus: "running",
+    } as unknown as OrchestrationV2ThreadShell;
+    const forkNestedShell = {
+      ...nestedRunningShell,
+      parentTaskOwnerThreadId: forkId,
+    } as unknown as OrchestrationV2ThreadShell;
+    const switchedShells = [parentRunningShell, forkNestedShell];
+    const rowIds = (currentThreadId: ThreadId, subagents: ReadonlyArray<typeof parentTask>) =>
+      deriveThreadSubagentsOverview({
+        currentThreadId,
+        projection: { runs: [], subagents: [...subagents] },
+        shells: switchedShells,
+        childShellsComplete: true,
+      }).rows.map((row) => row.childThreadId);
+    expect(rowIds(forkId, [forkTaskRunning])).toContain(nestedChildId);
+    expect(rowIds(originalParentId, [parentTask])).not.toContain(nestedChildId);
+    expect(filterOwnedSubagentShells(switchedShells, forkId).map((s) => s.id)).toEqual([
+      nestedChildId,
+    ]);
+    expect(filterOwnedSubagentShells(switchedShells, originalParentId).map((s) => s.id)).toEqual([
+      childId,
+    ]);
+
     // An unused fork in the same family must not claim ancestor subagent shells.
     expect(
       hasAnyThreadSubagents({

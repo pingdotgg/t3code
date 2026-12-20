@@ -9536,7 +9536,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const activeMessage = projection.messages.find(
         (message) => message.id === active?.userMessageId,
       );
+      // On a shared child, another owner's turn must not absorb this task's result; it queues.
+      const activeServesWakeTask =
+        delegatedCompletion === undefined ||
+        active === undefined ||
+        projection.thread.lineage.relationshipToParent !== "subagent" ||
+        (delegatedTaskIdForRun(projection, active.id) ??
+          (yield* resolveDelegatedTaskIdForRun(
+            projectionStore,
+            command.threadId,
+            active,
+            projection,
+          ).pipe(mapDispatchError(command)))) === continuedTaskId;
       if (
+        activeServesWakeTask &&
         active !== undefined &&
         activeTurn !== undefined &&
         providerThread?.providerSessionId != null &&
@@ -12177,6 +12190,30 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return (followups.find((row) => workRunIds.has(row.id)) ?? followups[0])?.delegatedTaskId;
   });
 
+  // A wake naming the child's own tasks continues the follow-up whose run started them.
+  const notificationFollowupId = Effect.fnUntraced(function* (
+    childThreadId: ThreadId,
+    notification: NonNullable<
+      Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>["notification"]
+    >,
+    excludeRunId?: RunId,
+  ) {
+    const taskIds =
+      notification.source.kind === "delegated_task" ? notification.source.taskIds : [];
+    if (taskIds.length > 0) {
+      const { subagents } = yield* projectionStore.getThreadRecords(childThreadId, ["subagents"], {
+        subagentIds: [...taskIds],
+      });
+      const spawnRunId = subagents.find((task) => task.runId != null)?.runId;
+      const spawnRun =
+        spawnRunId == null ? undefined : yield* projectionStore.getRun(childThreadId, spawnRunId);
+      if (spawnRun !== undefined) {
+        return yield* resolveDelegatedTaskIdForRun(projectionStore, childThreadId, spawnRun);
+      }
+    }
+    return yield* latestSubagentFollowupId(childThreadId, excludeRunId);
+  });
+
   const liveTaskOwnerThreadId = Effect.fnUntraced(function* (
     taskId: NodeId,
     fallbackThreadId: ThreadId,
@@ -12202,7 +12239,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     )
       return undefined;
     if (command.notification !== undefined) {
-      const followupId = latestFollowupId ?? (yield* latestSubagentFollowupId(child.id));
+      const followupId =
+        latestFollowupId ?? (yield* notificationFollowupId(child.id, command.notification));
       if (followupId !== undefined) return yield* liveTaskOwnerThreadId(followupId, parentThreadId);
       return parentThreadId;
     }
@@ -12224,9 +12262,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.createdBy === "user" ||
       (command.senderThreadId === undefined && command.linkedSender === undefined)
     ) {
-      // Direct user composer sends and local non-thread clients follow the child's latest task owner.
-      const followupId = latestFollowupId ?? (yield* latestSubagentFollowupId(child.id));
-      if (followupId !== undefined) return yield* liveTaskOwnerThreadId(followupId, parentThreadId);
+      // The user's own sends belong to the lineage parent, whose agents panel lists the child.
       return parentThreadId;
     }
     if (command.senderThreadId === undefined) return undefined;
@@ -12348,9 +12384,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* projectionStore.getRun(command.threadId, answeredRunId).pipe(mapDispatchError(command))
       )?.delegatedTaskId;
     } else if (command.notification !== undefined) {
-      latestFollowupId = yield* latestSubagentFollowupId(command.threadId, run.id).pipe(
-        mapDispatchError(command),
-      );
+      latestFollowupId = yield* notificationFollowupId(
+        command.threadId,
+        command.notification,
+        run.id,
+      ).pipe(mapDispatchError(command));
     }
     const ownerThreadId =
       lockedSubagentOwner !== undefined
