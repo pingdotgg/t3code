@@ -7890,7 +7890,20 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   if ((yield* Ref.get(continuationGeneration)) !== generation) {
                     return Option.none();
                   }
-                  if (!(yield* Ref.get(continuationRequested))) return Option.none();
+                  const requested = yield* Ref.get(continuationRequested);
+                  if (!requested) return Option.none();
+                  // A closing usage update alone doesn't need a turn once every waiter withdrew.
+                  if (
+                    requested === "request" &&
+                    !openAgentRequests.values().some((state) => typeof state === "object") &&
+                    (yield* Ref.get(wakeBuffer)).every(
+                      ({ update }) => update.sessionUpdate === "usage_update",
+                    )
+                  ) {
+                    yield* Ref.set(wakeBuffer, []);
+                    yield* clearOwner;
+                    return Option.none();
+                  }
                   // Retain the dispatch flag until continuation starts so late frames cannot enqueue duplicates.
                   const exit = yield* Effect.exit(effect);
                   if (Exit.isFailure(exit)) {
@@ -8327,13 +8340,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 if (yield* Ref.get(stoppedRunQuarantine)) return false;
                 if ((yield* Ref.get(activeTurn)) !== null) return null;
                 if (openAgentRequests.get(transportRequestId) === "cancelled") return false;
-                const sessionId = yield* Ref.get(activeSessionId);
-                if (sessionId !== null) yield* offerContinuationRun(sessionId, "request");
-                const attached = Deferred.await(turnAttached);
-                if (!openAgentRequests.has(transportRequestId)) return attached;
                 const cancelled = yield* Deferred.make<false>();
                 openAgentRequests.set(transportRequestId, cancelled);
-                return Effect.raceFirst(attached, Deferred.await(cancelled));
+                const sessionId = yield* Ref.get(activeSessionId);
+                if (sessionId !== null) yield* offerContinuationRun(sessionId, "request");
+                return Effect.raceFirst(Deferred.await(turnAttached), Deferred.await(cancelled));
               }),
             );
             if (Option.isNone(waiting)) return yield* Effect.never;
