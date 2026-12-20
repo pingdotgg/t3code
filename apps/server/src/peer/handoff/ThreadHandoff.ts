@@ -833,17 +833,19 @@ const make = Effect.gen(function* () {
         (reply.failure.code === "invalid_request" || reply.failure.code === "thread_not_found") &&
         reply.failure.message === UPLOAD_OWNER_REFUSAL
       ) {
-        const replacement = yield* uploadScratch.pipe(Effect.orElseSucceed(() => undefined));
-        if (replacement !== undefined) {
-          yield* setHandoff(
-            threadId,
-            "departing",
-            { ...handoff, confirmingImport: true, sentScratch: replacement },
-            `replace-scratch:${replacement}`,
-          );
-          scratch = replacement;
-          reply = yield* Effect.result(importThere);
+        const replacement = yield* Effect.result(uploadScratch);
+        if (replacement._tag === "Failure") {
+          uncertain = false;
+          return yield* replacement.failure;
         }
+        scratch = replacement.success;
+        yield* setHandoff(
+          threadId,
+          "departing",
+          { ...handoff, confirmingImport: true, sentScratch: scratch },
+          `replace-scratch:${scratch}`,
+        );
+        reply = yield* Effect.result(importThere);
       }
       if (reply._tag === "Success") return reply.success;
       if (reply.failure.code !== "orchestration_error") {
