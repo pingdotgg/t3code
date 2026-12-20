@@ -1,3 +1,4 @@
+import type { EnvironmentPresentation } from "@t3tools/client-runtime/connection";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
   findProjectByPath,
@@ -5,14 +6,15 @@ import {
 } from "@t3tools/client-runtime/state/projects";
 import { useAtomValue } from "@effect/atom-react";
 import type { DesktopAppActivationRequest } from "@t3tools/contracts";
+import { Atom } from "effect/reactivity";
 import { useMessages, msg } from "gt-react";
 
 import { handleDesktopAppActivationRequest } from "../desktopAppActivation";
 
 import { newProjectId } from "../lib/utils";
-import { readProjects, useServerConfigEnvironmentIds, waitForProject } from "../state/entities";
+import { readProjects, waitForProject } from "../state/entities";
 import { readEnvironment } from "../state/environments";
-import { useEnvironmentConnection } from "../state/presentation";
+import { environmentPresentations } from "../state/presentation";
 import { localEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { projectEnvironment } from "../state/projects";
 import { useEnvironmentShellHasSnapshot } from "../state/shell";
@@ -20,6 +22,14 @@ import { useAtomCommand } from "../state/use-atom-command";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { reportProjectFailure } from "./useProjectGroupUpdate";
 import { useNewThreadHandler } from "./useHandleNewThread";
+
+const EMPTY_LOCAL_ENVIRONMENT_ATOM = Atom.make<EnvironmentPresentation | null>(null).pipe(
+  Atom.withLabel("web-open-local-workspace:empty"),
+);
+
+function isConnectedWithServerConfig(environment: EnvironmentPresentation | null): boolean {
+  return environment?.connection.phase === "connected" && environment.serverConfig !== null;
+}
 
 /**
  * Opens a folder on this computer as a project in this computer's environment: an
@@ -30,19 +40,19 @@ import { useNewThreadHandler } from "./useHandleNewThread";
 export function useOpenLocalWorkspace() {
   const m = useMessages();
   const localEnvironmentId = useAtomValue(localEnvironmentIdAtom);
-  const { connection } = useEnvironmentConnection(localEnvironmentId);
-  const configuredEnvironmentIds = useServerConfigEnvironmentIds();
+  const localConnectedWithConfig = useAtomValue(
+    localEnvironmentId === null
+      ? EMPTY_LOCAL_ENVIRONMENT_ATOM
+      : environmentPresentations.presentationAtom(localEnvironmentId),
+    isConnectedWithServerConfig,
+  );
   const createProject = useAtomCommand(projectEnvironment.create, { reportFailure: false });
   const updateProject = useOrchestrationCommand(projectEnvironment.update, {
     label: "project unarchive",
   });
   const openThread = useNewThreadHandler();
   const shellHasSnapshot = useEnvironmentShellHasSnapshot(localEnvironmentId);
-  const ready =
-    localEnvironmentId !== null &&
-    connection?.phase === "connected" &&
-    configuredEnvironmentIds.has(localEnvironmentId) &&
-    shellHasSnapshot;
+  const ready = localConnectedWithConfig && shellHasSnapshot;
 
   const open = (request: DesktopAppActivationRequest) =>
     handleDesktopAppActivationRequest(request, {
