@@ -1,6 +1,7 @@
 import { toHtml } from "hast-util-to-html";
 import { disposeHighlighter, getSharedHighlighter } from "@pierre/diffs";
-import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
+import * as highlights from "@pierre/highlights";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 
 import { createIncrementalHighlightedDocument } from "./incrementalHighlighting";
 
@@ -35,8 +36,16 @@ describe.each(["shiki-wasm", "highlights"] as const)(
           ...highlighterOptions,
           preferredHighlighter: engine,
         });
-        for (const theme of ["pierre-dark", "pierre-light"] as const) {
-          const highlight = createIncrementalHighlightedDocument(highlighter, language, theme);
+        const modules = engine === "highlights" ? [null, highlights] : [null];
+        for (const [theme, live] of modules.flatMap((module) =>
+          (["pierre-dark", "pierre-light"] as const).map((name) => [name, module] as const),
+        )) {
+          const highlight = createIncrementalHighlightedDocument(
+            highlighter,
+            language,
+            theme,
+            live,
+          );
           for (let end = 0; end <= code.length; end++) {
             const text = code.slice(0, end);
             expect(toHtml(highlight(text)), `${theme}, prefix ${end}`).toBe(
@@ -45,7 +54,7 @@ describe.each(["shiki-wasm", "highlights"] as const)(
           }
           highlight.dispose();
           // A streaming fence ends its open line with a newline, as the chat's markdown does.
-          const fenced = createIncrementalHighlightedDocument(highlighter, language, theme);
+          const fenced = createIncrementalHighlightedDocument(highlighter, language, theme, live);
           let previousLines: unknown[] = [];
           for (let end = 0; end <= code.length; end++) {
             const text = code.slice(0, end).replace(/(?<!\n)$/, "\n");
@@ -78,26 +87,35 @@ describe.each(["shiki-wasm", "highlights"] as const)(
         ...highlighterOptions,
         preferredHighlighter: engine,
       });
-      const highlight = createIncrementalHighlightedDocument(
-        highlighter,
-        "typescript",
-        "pierre-dark",
-      );
-      const inputs = [
-        "/* open\ncomment\n",
-        "/* open\ncomment\n*/\nconst x = 1;",
-        "const edited = 2;\nconst x = 1;",
-        "const edited = 2;\nconst x = 10;",
-        "const edited = 2;\n",
-        "",
-        "\n\n\nconst fresh = true;\n",
-      ];
-      for (const text of inputs) {
-        expect(toHtml(highlight(text))).toBe(
-          highlighter.codeToHtml(text, { lang: "typescript", theme: "pierre-dark" }),
+      for (const live of engine === "highlights" ? [null, highlights] : [null]) {
+        const highlight = createIncrementalHighlightedDocument(
+          highlighter,
+          "typescript",
+          "pierre-dark",
+          live,
         );
+        const inputs = [
+          "/* open\ncomment\n",
+          "/* open\ncomment\n*/\nconst x = 1;",
+          "const edited = 2;\nconst x = 1;",
+          "const edited = 2;\nconst x = 10;",
+          "const edited = 2;\n",
+          "",
+          "\n\n\nconst fresh = true;\n",
+          "\n\n\nconst fresh = true;\n\n\n",
+          "\n\n\nconst fresh = true;\n\n\nconst s = '😀 é",
+          "\n\n\nconst fresh = true;\n\n\nconst s = '😀 é';\n",
+          "\n\n\nconst fresh = true;\n\n\nconst s = '😀 é';\n",
+          "const s = '😀';\r\n",
+          "const s = '😀';\n",
+        ];
+        for (const text of inputs) {
+          expect(toHtml(highlight(text)), JSON.stringify(text)).toBe(
+            highlighter.codeToHtml(text, { lang: "typescript", theme: "pierre-dark" }),
+          );
+        }
+        highlight.dispose();
       }
-      highlight.dispose();
     });
 
     // MarkdownCodeBlock creates the document outside its plain-text fallback.
@@ -112,3 +130,33 @@ describe.each(["shiki-wasm", "highlights"] as const)(
     });
   },
 );
+
+// Rebuilding the lexer copies the whole fence into a fresh Wasm instance on every chunk.
+it("edits the open line of a streaming fence without rebuilding the lexer", async () => {
+  const highlighter = await getSharedHighlighter({
+    ...highlighterOptions,
+    preferredHighlighter: "highlights",
+  });
+  const code = samples.typescript.repeat(40);
+  const reset = vi.spyOn(highlights.LiveTokenizer.prototype, "reset");
+  const lineTokens = vi.spyOn(highlights.LiveTokenizer.prototype, "getLineTokens");
+  const dispose = vi.spyOn(highlights.LiveTokenizer.prototype, "dispose");
+  const fenced = createIncrementalHighlightedDocument(
+    highlighter,
+    "typescript",
+    "pierre-dark",
+    highlights,
+  );
+  let updates = 0;
+  for (let end = 1; end <= code.length; end += 7) {
+    fenced(code.slice(0, end).replace(/(?<!\n)$/, "\n"));
+    updates++;
+  }
+  expect(reset).not.toHaveBeenCalled();
+  // Each update re-tokenizes only the open line, any lines the chunk completed, and the empty one.
+  expect(lineTokens.mock.calls.length).toBeLessThan(updates * 4);
+  expect(fenced(code)).toBe(fenced(code));
+  fenced.dispose();
+  expect(dispose).toHaveBeenCalledTimes(1);
+  vi.restoreAllMocks();
+});
