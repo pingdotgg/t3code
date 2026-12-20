@@ -50,7 +50,7 @@ export const searchableThreadCondition = (sql: SqlClient.SqlClient, alias = "thr
       json_extract(${alias}.payload_json, '$.lineage.workflowStep') IS 1
       OR (
         json_type(${alias}.payload_json, '$.delegatedFrom') IS 'object'
-        AND json_extract(${alias}.payload_json, '$.pinnedAt') IS NULL
+        AND (CASE WHEN json_valid(${alias}.payload_json) THEN json_extract(${alias}.payload_json, '$.pinnedAt') END) IS NULL
       )
       OR json_extract(${alias}.payload_json, '$.handoff.state') IS 'departed'
     )

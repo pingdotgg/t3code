@@ -68,6 +68,7 @@ import {
   THREAD_HISTORY_TURN_SNAPSHOT_ROW_LIMIT,
 } from "./threadHistoryPaging.ts";
 import { buildBoundedThreadStreamSnapshot } from "./ThreadStream.ts";
+import { PULL_REQUEST_WATCH_CANDIDATE_CONDITION } from "./pullRequestWatch.ts";
 
 import { layerReaderDatabase, traceSqlRouting } from "../persistence/testkit/SqliteRouting.ts";
 import {
@@ -13764,6 +13765,54 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           },
         });
 
+        // Only a watched link keeps a settled thread live, wherever it sits in the list.
+        const sql = yield* SqlClient.SqlClient;
+        const prLink = (number: number, watched: boolean) => ({
+          host: "github.com",
+          repository: "owner/repository",
+          number,
+          url: `https://github.com/owner/repository/pull/${number}`,
+          source: "manual",
+          linkedAt: DateTime.formatIso(beforeCutoff),
+          snapshot: null,
+          stack: null,
+          ...(watched
+            ? {
+                watch: {
+                  startedAt: DateTime.formatIso(beforeCutoff),
+                  headSha: null,
+                  failedChecks: [],
+                  passed: false,
+                  passedChecks: [],
+                  remarksThrough: DateTime.formatIso(beforeCutoff),
+                  remarkIds: [],
+                  conflicting: false,
+                  wakes: 0,
+                },
+              }
+            : {}),
+        });
+        const pullRequestThreads = [
+          ["unwatched", [prLink(1, false)]],
+          ["unwatched-pair", [prLink(2, false), prLink(3, false)]],
+          ["watched-first", [prLink(4, true)]],
+          ["watched-second", [prLink(5, false), prLink(6, true)]],
+        ] as const;
+        for (const [name, links] of pullRequestThreads) {
+          const id = ThreadId.make(`thread:awareness-catchup:pr-${name}`);
+          yield* createThread(id, beforeCutoff, {
+            parentThreadId: null,
+            relationshipToParent: null,
+            rootThreadId: id,
+          });
+          yield* createRun(id, "completed", beforeCutoff);
+          yield* sql`
+            UPDATE orchestration_v2_projection_threads
+            SET payload_json = json_set(payload_json, '$.pullRequests', json(${JSON.stringify(links)}))
+            WHERE thread_id = ${id}
+          `;
+        }
+
         const awarenessStatements: Array<readonly [string, ReadonlyArray<unknown>]> = [];
         const filtered = yield* store
           .getAgentAwarenessSnapshot(undefined, {
@@ -13778,12 +13827,18 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         const matched = filtered.threads.filter((thread) => thread.projectId === projectId);
         assert.deepEqual(
           matched.map((thread) => thread.id),
-          [delegatedDeliveryParentId, recentCompletedId, runningParentId, liveChildId],
+          [
+            delegatedDeliveryParentId,
+            ThreadId.make("thread:awareness-catchup:pr-watched-first"),
+            ThreadId.make("thread:awareness-catchup:pr-watched-second"),
+            recentCompletedId,
+            runningParentId,
+            liveChildId,
+          ],
         );
         const delegatedParent = matched.find((thread) => thread.id === delegatedDeliveryParentId);
         assert.isNotEmpty(delegatedParent?.pendingBackgroundTasks ?? []);
 
-        const sql = yield* SqlClient.SqlClient;
         const [recentThreadRow] = yield* sql<{ readonly updated_at: string }>`
           SELECT updated_at FROM orchestration_v2_projection_threads
           WHERE thread_id = ${recentCompletedId}
@@ -13796,11 +13851,21 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           `EXPLAIN QUERY PLAN ${candidateQuery}`,
           candidateParams,
         )).map((row) => row.detail);
-        assert.isTrue(
-          plan.some((detail) =>
+        // One walk of the active index builds each live-work list once.
+        assert.lengthOf(
+          plan.filter((detail) =>
             detail.includes("USING INDEX orchestration_v2_projection_runs_delegated_delivery_idx"),
           ),
-          `Expected delegated delivery partial index in awareness catch-up query, got: ${plan.join(" | ")}`,
+          1,
+          `Expected one delegated delivery list in awareness catch-up query, got: ${plan.join(" | ")}`,
+        );
+        assert.isTrue(
+          plan.some((detail) =>
+            /SCAN t USING (COVERING )?INDEX orchestration_v2_projection_threads_active_shell_idx/.test(
+              detail,
+            ),
+          ),
+          `Expected active shell index walk in awareness catch-up query, got: ${plan.join(" | ")}`,
         );
         assert.isTrue(
           plan.some((detail) =>
@@ -13809,6 +13874,13 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             ),
           ),
           `Expected completedAfter seek keys in awareness catch-up query, got: ${plan.join(" | ")}`,
+        );
+        assert.lengthOf(
+          plan.filter((detail) =>
+            detail.includes("orchestration_v2_projection_threads_pull_request_watch_idx"),
+          ),
+          1,
+          `Expected one watch candidate scan in awareness catch-up, got: ${plan.join(" | ")}`,
         );
       }),
   );
@@ -17344,6 +17416,111 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
               (op.p4.includes("$.settledAt") || op.p4.includes("$.settledOverride")),
           ),
         );
+      }),
+  );
+
+  it.effect(
+    "flags pull request watches from the watch index without reading other linked payloads",
+    () =>
+      Effect.gen(function* () {
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const sql = yield* SqlClient.SqlClient;
+        const at = "2026-09-01T00:00:00.000Z";
+        const projectId = ProjectId.make("project:pull-request-watch-index");
+        const link = (number: number, extra: object = {}) => ({
+          host: "github.com",
+          repository: "acme/web",
+          number,
+          source: "manual",
+          ...extra,
+        });
+        const payload = (id: string, pullRequests: ReadonlyArray<object>, extra: object = {}) =>
+          JSON.stringify({
+            title: id,
+            lineage: { parentThreadId: null, rootThreadId: id, relationshipToParent: null },
+            pullRequests,
+            ...extra,
+          });
+        const cases: ReadonlyArray<readonly [string, string, boolean]> = [
+          ["thread:pr-unwatched", payload("thread:pr-unwatched", [link(1)]), false],
+          [
+            "thread:pr-incidental",
+            payload("thread:pr-incidental", [link(1, { repository: "acme/watchtower" })], {
+              title: "watch the build",
+              worktreePath: "C:\\Users\\user\\.t3\\worktrees\\ui",
+            }),
+            false,
+          ],
+          [
+            "thread:pr-later",
+            payload("thread:pr-later", [link(1), link(2, { watch: { checksPending: false } })]),
+            true,
+          ],
+          ["thread:pr-null", payload("thread:pr-null", [link(1, { watch: null })]), true],
+          [
+            "thread:pr-escaped",
+            payload("thread:pr-escaped", [link(1, { watch: {} })]).replace(
+              '"watch"',
+              '"\\u0077atch"',
+            ),
+            true,
+          ],
+        ];
+        for (const [id, json] of cases) {
+          yield* sql`
+            INSERT INTO orchestration_v2_projection_threads (
+              thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+              created_at, updated_at, payload_json
+            ) VALUES (${id}, ${projectId}, ${id}, 'codex', 'full-access', 'default', ${at}, ${at}, ${json})
+          `;
+        }
+        const mayBeLive = Effect.gen(function* () {
+          const ids = new Set<string>(cases.map(([id]) => id));
+          const index = yield* store.listActiveShellIndex();
+          const live = yield* store.listActiveThreads(projectId, true);
+          const flagged = index.filter((entry) => ids.has(entry.id));
+          assert.deepEqual(
+            live.map((entry) => entry.id).toSorted(),
+            flagged.flatMap((entry) => (entry.mayBeLive ? [entry.id] : [])).toSorted(),
+          );
+          return Object.fromEntries(flagged.map((entry) => [entry.id, entry.mayBeLive]));
+        });
+        assert.deepEqual(
+          yield* mayBeLive,
+          Object.fromEntries(cases.map(([id, , live]) => [id, live])),
+        );
+        // Incidental text such as paths and names must stay out of the watch index.
+        const candidates = yield* sql<{ readonly thread_id: string }>`
+          SELECT thread_id FROM orchestration_v2_projection_threads
+            INDEXED BY orchestration_v2_projection_threads_pull_request_watch_idx
+          WHERE ${sql.literal(PULL_REQUEST_WATCH_CANDIDATE_CONDITION)}
+            AND project_id = ${projectId}
+        `;
+        assert.deepEqual(
+          candidates.map((row) => row.thread_id).toSorted(),
+          cases.flatMap(([id, , live]) => (live ? [id] : [])).toSorted(),
+        );
+
+        yield* sql`UPDATE orchestration_v2_projection_threads
+          SET payload_json = ${payload("thread:pr-later", [link(1), link(2)])}
+          WHERE thread_id = 'thread:pr-later'`;
+        assert.isFalse((yield* mayBeLive)["thread:pr-later"]);
+
+        // The outer scan walks the shell index; only watch candidates read payloads.
+        const traced = traceSqlStatements();
+        yield* store.listActiveShellIndex().pipe(Effect.withTracer(traced.tracer));
+        const query = traced.statements.find((statement) =>
+          statement.includes("FROM orchestration_v2_projection_threads t"),
+        );
+        assert.isDefined(query);
+        const plan = (yield* sql.unsafe<{ readonly detail: string }>(`EXPLAIN QUERY PLAN ${query}`))
+          .map((row) => row.detail)
+          .join("\n");
+        assert.include(
+          plan,
+          "SCAN t USING INDEX orchestration_v2_projection_threads_active_shell_idx",
+        );
+        assert.include(plan, "orchestration_v2_projection_threads_pull_request_watch_idx");
       }),
   );
 

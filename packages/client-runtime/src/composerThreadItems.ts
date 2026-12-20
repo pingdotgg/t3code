@@ -27,16 +27,19 @@ export function matchComposerProjectItems(input: {
 }) {
   const query = foldSearchQuery(input.query);
   if (query.length === 0) return [];
-  return input.projects
-    .filter(
-      (project) =>
-        project.environmentId === input.environmentId &&
-        !project.archivedAt &&
-        !project.isScratch &&
-        // Match the project's own folder; its parent folders are shared with every other project.
-        (foldSearchQuery(project.title).includes(query) ||
-          foldSearchQuery(fileBasename(project.workspaceRoot)).includes(query)),
-    )
+  const exact: ComposerProjectCandidate[] = [];
+  const partial: ComposerProjectCandidate[] = [];
+  for (const project of input.projects) {
+    if (project.environmentId !== input.environmentId || project.archivedAt || project.isScratch)
+      continue;
+    const title = foldSearchQuery(project.title);
+    // Match the project's own folder; its parent folders are shared with every other project.
+    const folder = foldSearchQuery(fileBasename(project.workspaceRoot));
+    if (title === query || folder === query) exact.push(project);
+    else if (title.includes(query) || folder.includes(query)) partial.push(project);
+  }
+  return exact
+    .concat(partial)
     .slice(0, 5)
     .map((project) => ({
       id: `project:${project.environmentId}:${project.id}`,

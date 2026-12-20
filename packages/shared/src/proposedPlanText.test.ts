@@ -21,6 +21,11 @@ it("strips the displayed plan title and summary after leading blank lines", () =
   const markdown = "\r\n# My Plan\r\n\r\n## Summary\r\n\r\nBody text";
   expect(proposedPlanTitle(markdown)).toBe("My Plan");
   expect(stripDisplayedPlanMarkdown(markdown)).toBe("Body text");
+  expect(stripDisplayedPlanMarkdown("\n# Plan\n\nSummary\n---\n\nBody")).toBe("Body");
+  expect(proposedPlanTitle("# [web][&amp;] Fix\n\nBody")).toBe("[web][&] Fix");
+  const bracketedRef = "# [web][&amp;] Fix\n\n[&amp;]: https://example.com";
+  expect(proposedPlanTitle(bracketedRef)).toBe("[web][&amp;] Fix");
+  expect(stripDisplayedPlanMarkdown(bracketedRef)).toBe("[&amp;]: https://example.com");
 });
 
 it("decodes Markdown escapes and character references in the title", () => {

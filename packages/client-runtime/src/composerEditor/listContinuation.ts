@@ -317,11 +317,29 @@ export function listContinuationForEnter(value: string, cursor: number): Compose
     const end = Math.max(cursor, markerEnd);
     const renumbered =
       parent?.kind === "ordered" ? renumberFollowingItems(value, line.end, parent, tokens) : null;
-    if (renumbered) {
+    const lifted = parent ? parseListMarker(replacement + value.slice(end, line.end)) : null;
+    // As with Shift+Tab, the later siblings now nest under the lifted item and restart at 1.
+    const leftBehind =
+      lifted && parsed.marker.kind === "ordered"
+        ? renumberFollowingItems(value, line.end, parsed.marker, tokens, 1, {
+            contentColumn: lifted.contentColumn,
+            shift: lifted.contentColumn - parsed.contentColumn,
+            selectedEnd: 0,
+            continues: true,
+          })
+        : null;
+    const following =
+      leftBehind && renumbered
+        ? {
+            end: renumbered.end,
+            text: leftBehind.text + renumbered.text.slice(leftBehind.end - line.end),
+          }
+        : (leftBehind ?? renumbered);
+    if (following) {
       return {
         start: line.start,
-        end: renumbered.end,
-        replacement: replacement + value.slice(end, line.end) + renumbered.text,
+        end: following.end,
+        replacement: replacement + value.slice(end, line.end) + following.text,
         cursorAfter,
       };
     }
