@@ -185,6 +185,7 @@ const CachedSource = Schema.Struct({
   physicalSourceId: Schema.optional(Schema.String),
   // Keep canonical roots when a symlink disappears, so its cached files still belong here.
   transcriptDirs: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+  scannedAtMs: Schema.optional(Schema.Number),
 });
 
 // The retired Grok driver always resolves as disabled, so its usage follows the saved flags instead.
@@ -486,6 +487,19 @@ export const make = Effect.gen(function* () {
     const kept = current.filter((entry) => entry.windowStartMs < windowStartMs).slice(-31);
     kept.push({ scannedAtMs, windowStartMs });
     lastFullScans.set(key, kept);
+  };
+  const recordSourceScan = (source: TranscriptSource, scannedAtMs: number) => {
+    const scannedRoots = new Set(source.transcriptDirs);
+    const prefix = `${source.provider}\0`;
+    for (const [key, entry] of sourceCache) {
+      if (!key.startsWith(prefix) || entry.dir !== source.dir) continue;
+      const entryRoots = entry.transcriptDirs ? Object.values(entry.transcriptDirs) : [entry.dir];
+      if (!entryRoots.every((root) => scannedRoots.has(root))) continue;
+      if (entry.scannedAtMs === undefined) cacheDirty = true;
+      if (entry.scannedAtMs !== scannedAtMs) {
+        sourceCache.set(key, { ...entry, scannedAtMs });
+      }
+    }
   };
   const freshFullScanAtMs = (
     source: TranscriptSource,
@@ -928,6 +942,7 @@ export const make = Effect.gen(function* () {
             volumeId,
             ...(sourceId === undefined ? {} : { physicalSourceId: sourceId }),
             ...(storedRoots === undefined ? {} : { transcriptDirs: storedRoots }),
+            ...(previous?.scannedAtMs === undefined ? {} : { scannedAtMs: previous.scannedAtMs }),
           });
           cacheDirty = true;
         }
@@ -1577,6 +1592,7 @@ export const make = Effect.gen(function* () {
     source: TranscriptSource,
     windowStartMs: number,
     fromMemory: boolean,
+    startedAtMs: number,
   ) {
     const { provider, format, dir, volumeId, transcriptDirs, physicalSourceId, fileName } = source;
     const identity = {
@@ -1599,6 +1615,7 @@ export const make = Effect.gen(function* () {
       if (!fromMemory) {
         cover(source, windowStartMs);
         recordFullScan(source, windowStartMs, yield* Clock.currentTimeMillis);
+        recordSourceScan(source, startedAtMs);
       }
       return { ...identity, files: null } satisfies ScannedDir;
     }
@@ -1687,6 +1704,7 @@ export const make = Effect.gen(function* () {
     if (unread === 0 && !primaryMissing) {
       cover(source, windowStartMs);
       recordFullScan(source, windowStartMs, yield* Clock.currentTimeMillis);
+      recordSourceScan(source, startedAtMs);
     }
     yield* Effect.annotateCurrentSpan({
       "usage.files": files.length,
@@ -1802,6 +1820,7 @@ export const make = Effect.gen(function* () {
               dir,
               windowStartMs,
               transcriptsFromMemory || freshAt !== undefined,
+              startedAtMs,
             );
           },
           { concurrency: TRANSCRIPT_DIR_CONCURRENCY },
@@ -1835,17 +1854,21 @@ export const make = Effect.gen(function* () {
           const saved = sourceCache.get(provider + "\0" + dir);
           if (saved === undefined) continue;
           const roots = saved.transcriptDirs ? Object.values(saved.transcriptDirs) : [saved.dir];
+          const retainedScannedAtMs = saved.scannedAtMs ?? 0;
           const index = scanned.findIndex(
             (source) => source.provider === provider && source.dir === saved.dir,
           );
           const existing = scanned[index];
           if (existing !== undefined) {
-            scanned[index] = {
-              ...existing,
-              transcriptDirs: [
-                ...new Set([...(existing.transcriptDirs ?? [existing.dir]), ...roots]),
-              ],
-            };
+            const existingRoots = existing.transcriptDirs ?? [existing.dir];
+            const extraRoots = roots.filter((root) => !existingRoots.includes(root));
+            if (extraRoots.length > 0) {
+              scanned[index] = {
+                ...existing,
+                transcriptDirs: [...existingRoots, ...extraRoots],
+              };
+              oldestReusedScanAtMs = Math.min(oldestReusedScanAtMs, retainedScannedAtMs);
+            }
           } else {
             scanned.push({
               provider,
@@ -1857,6 +1880,7 @@ export const make = Effect.gen(function* () {
               transcriptDirs: roots,
               files: [],
             });
+            oldestReusedScanAtMs = Math.min(oldestReusedScanAtMs, retainedScannedAtMs);
           }
         }
       }
