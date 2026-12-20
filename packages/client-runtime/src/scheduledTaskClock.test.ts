@@ -29,6 +29,9 @@ describe("presentScheduledTaskClock", () => {
       unconfirmedTimers: 1,
     });
     expect(down.summary).toBe("Clock: Trogon (mac) · retrying");
-    expect(down.issues).toHaveLength(3);
+    expect(down.issues).toEqual([
+      "Cannot reach the scheduler. Retrying every few seconds.",
+      "1 timer is not confirmed by the scheduler yet.",
+    ]);
   });
 });

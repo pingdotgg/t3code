@@ -19,8 +19,7 @@ export function presentScheduledTaskClock(
   const issues: string[] = [];
   if (connection === "retrying") {
     issues.push(resolve(msg("Cannot reach the scheduler. Retrying every few seconds.")));
-  }
-  if (lastError !== undefined) issues.push(resolve(msg`Last error: ${{ lastError }}`));
+  } else if (lastError !== undefined) issues.push(resolve(msg`Last error: ${{ lastError }}`));
   if (unconfirmedTimers > 0) {
     issues.push(
       resolve(
