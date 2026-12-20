@@ -167,8 +167,9 @@ function sharedRun(a: string, aAt: number, b: string, bAt: number, step: 1 | -1)
   let shared = 0;
   for (;;) {
     while (a[aAt] !== undefined && !WORD_CHARACTER.test(a[aAt]!)) aAt += step;
+    if (a[aAt] === undefined) return shared;
     while (b[bAt] !== undefined && !WORD_CHARACTER.test(b[bAt]!)) bAt += step;
-    if (a[aAt] === undefined || a[aAt] !== b[bAt]) return shared;
+    if (a[aAt] !== b[bAt]) return shared;
     shared++;
     aAt += step;
     bAt += step;
@@ -190,6 +191,8 @@ function startOccurrence(
   if (!near) return start.occurrence;
   // Hits are numbered per segment, but a snippet reads on past a paragraph or heading.
   const whole = segments.join("\n");
+  const symbolsOnly = !WORD_CHARACTER.test(query);
+  let previousEnd = 0;
   let best = { occurrence: 0, shared: 0 };
   let occurrence = 0;
   let base = 0;
@@ -198,11 +201,19 @@ function startOccurrence(
     const offsets = findThreadSearchOccurrences(text, query, lengths);
     for (const [index, offset] of offsets.entries()) {
       const at = base + offset;
+      const end = at + lengths[index]!;
+      const current = occurrence++;
+      // Consecutive symbol hits with no letters or digits between them see the
+      // same context on both sides. Score only the first, which wins the tie.
+      if (symbolsOnly) {
+        const sameContext = current > 0 && !WORD_CHARACTER.test(whole.slice(previousEnd, at));
+        previousEnd = end;
+        if (sameContext) continue;
+      }
       const shared =
         sharedRun(near.before, near.before.length - 1, whole, at - 1, -1) +
-        sharedRun(near.after, 0, whole, at + lengths[index]!, 1);
-      if (shared > best.shared) best = { occurrence, shared };
-      occurrence++;
+        sharedRun(near.after, 0, whole, end, 1);
+      if (shared > best.shared) best = { occurrence: current, shared };
     }
     base += text.length + 1;
   }
