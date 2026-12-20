@@ -82,6 +82,7 @@ import {
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { isTriggerAtPromptStart, serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
 import { type FolderDropTarget, folderDropTarget, resolveDroppedFolderPath } from "./folderDrop";
+import { wslImagePasteReader } from "./composerFocusRedirect";
 import { splitTransferredFiles } from "./workspaceFileDrop";
 import { createModelSelection, normalizeModelSlug } from "@t3tools/shared/model";
 import {
@@ -388,7 +389,7 @@ export interface ChatComposerHandle {
   ) => boolean;
   pasteTextAtEnd: (
     clipboardData: DataTransfer,
-    options: { bypassAutoAttachment: boolean },
+    options: { bypassAutoAttachment: boolean; trusted: boolean },
   ) => boolean;
   citeAssistantText: (
     citation: AssistantCitation,
@@ -3682,9 +3683,26 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     clipboardData: DataTransfer,
     bypassAutoAttachment: boolean,
     readClipboard: (plainTextOnly: boolean) => PastedComposerClipboard,
-    options?: { readonly appendAtEnd?: boolean },
+    options: { readonly appendAtEnd?: boolean; readonly trusted: boolean },
   ): { handled: true } | { handled: false; paste: PastedComposerClipboard } => {
-    const appendAtEnd = options?.appendAtEnd ?? false;
+    const appendAtEnd = options.appendAtEnd ?? false;
+    const takeImage = !bypassAutoAttachment && wslImagePasteReader(clipboardData, options.trusted);
+    if (takeImage) {
+      const draftKey = attachmentTargetKeyRef.current;
+      pendingDraftWork.begin(draftKey);
+      void takeImage()
+        .catch(() => null)
+        .then(async (png) => {
+          if (!png || !composerMountedRef.current || attachmentTargetKeyRef.current !== draftKey)
+            return;
+          if (appendAtEnd) composerEditorRef.current?.focusAtEnd();
+          await addComposerAttachments([
+            new File([Uint8Array.from(png)], "image.png", { type: "image/png" }),
+          ]);
+        })
+        .finally(() => pendingDraftWork.end(draftKey));
+      return { handled: true };
+    }
     const { files, folders } = splitTransferredFiles(clipboardData);
     const plainText = clipboardData.getData("text/plain");
     const paste = readClipboard(bypassAutoAttachment);
@@ -3751,7 +3769,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       return;
     }
     const bypassAutoAttachment = consumePasteAsTextShortcut(pasteAsTextShortcutUntilRef);
-    const routed = routeComposerPaste(event.clipboardData, bypassAutoAttachment, readClipboard);
+    const routed = routeComposerPaste(event.clipboardData, bypassAutoAttachment, readClipboard, {
+      trusted: event.isTrusted,
+    });
     if (routed.handled) {
       event.preventDefault();
       event.stopPropagation();
@@ -4032,7 +4052,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           bypassAutoAttachment,
           (plainTextOnly) =>
             readPastedComposerClipboard(clipboardData, plainTextOnly || isLiteralPendingAnswer),
-          { appendAtEnd: true },
+          { appendAtEnd: true, trusted: options.trusted },
         );
         if (routed.handled) return true;
         const paste = routed.paste;
