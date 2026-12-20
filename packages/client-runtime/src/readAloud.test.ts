@@ -1,6 +1,11 @@
 import { expect, it, vi } from "vite-plus/test";
 import { DEFAULT_READ_ALOUD_SETTINGS, EnvironmentId } from "@t3tools/contracts";
-import { readAloudTapAtShown } from "@t3tools/shared/read-aloud";
+import {
+  readAloudPosition,
+  readAloudShownText,
+  readAloudSpeech,
+  readAloudTapAtShown,
+} from "@t3tools/shared/read-aloud";
 import {
   createReadAloudController,
   createReadAloudWarmup,
@@ -683,4 +688,33 @@ it("toggles a reply's reading: read, cancel while speech is made, stop, and resu
   expect(controller.getSnapshot().status).toBe("playing");
   await controller.toggle("1", "reply", settings);
   expect(controller.getSnapshot().status).toBe("idle");
+});
+
+it("keeps bare Windows drive paths literal when windowsDrivePaths is false", async () => {
+  const spoken: string[] = [];
+  const finish = deferred<void>();
+  const controller = createReadAloudController(async (text) => {
+    spoken.push(text);
+    return {
+      play: async () => {},
+      pause: () => {},
+      stop: () => finish.resolve(),
+      finished: finish.promise,
+    };
+  });
+  const settings = { ...DEFAULT_READ_ALOUD_SETTINGS, provider: "system" as const };
+  const markdown = "Compare C:\\one\\app.ts and C:\\two\\app.ts";
+  const reading = controller.toggle("1", markdown, settings, { windowsDrivePaths: false });
+  await vi.waitFor(() => expect(spoken).toEqual(["Compare C:\\one\\app.ts and C:\\two\\app.ts."]));
+  expect(controller.getReadingWindowsDrivePaths("1")).toBe(false);
+  const speech = readAloudSpeech(markdown, true, { windowsDrivePaths: false });
+  const atTwo = speech.text.indexOf("C:\\two\\app.ts");
+  const pos = readAloudPosition(speech, atTwo, atTwo + "C:\\two\\app.ts".length)!;
+  const located = readAloudShownText(markdown, markdown, { windowsDrivePaths: false })(pos).word;
+  expect(located && markdown.slice(located.start, located.end)).toBe("C:\\two\\app.ts");
+  const restart = controller.setSpeed(1.5);
+  await vi.waitFor(() => expect(spoken).toHaveLength(2));
+  expect(spoken[1]).toBe("Compare C:\\one\\app.ts and C:\\two\\app.ts.");
+  controller.stop();
+  await Promise.all([reading, restart]);
 });
