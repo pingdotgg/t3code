@@ -107,4 +107,53 @@ describe("TanStack Source definition", () => {
     ])
       expect(media(url), url).toBeNull();
   });
+
+  it("reads repository URLs from page routes with or without an @ owner marker", () => {
+    const repoUrl = (url: string) => definition.repositoryUrlFromPage?.(new URL(url)) ?? null;
+    for (const [pageUrl, expected] of [
+      [
+        "https://source.tanstack.com/TanStack/router/tree/main",
+        "https://source.tanstack.com/TanStack/router",
+      ],
+      [
+        "https://source.tanstack.com/TanStack/router/blob/main/README.md",
+        "https://source.tanstack.com/TanStack/router",
+      ],
+      [
+        "https://source.tanstack.com/TanStack/router/pull/8871",
+        "https://source.tanstack.com/TanStack/router",
+      ],
+      [
+        "https://source.tanstack.com/TanStack/router/issues/8870",
+        "https://source.tanstack.com/TanStack/router",
+      ],
+      [
+        "https://source.tanstack.com/TanStack/router/commit/cebaf84a4fe3776f27359ef1d978f0650d6b0e51",
+        "https://source.tanstack.com/TanStack/router",
+      ],
+      [
+        "https://source.tanstack.com/@TanStack/router/pull/3",
+        "https://source.tanstack.com/@TanStack/router",
+      ],
+      [
+        "https://source.tanstack.com/%40TanStack/router/tree/main",
+        "https://source.tanstack.com/@TanStack/router",
+      ],
+    ] as const) {
+      expect(repoUrl(pageUrl), pageUrl).toBe(expected);
+    }
+    for (const pageUrl of [
+      "https://source.tanstack.com/TanStack/router/settings",
+      "https://source.tanstack.com/@TanStack/router/settings",
+      "https://source.tanstack.com/TanStack/router/pull/",
+      "https://source.tanstack.com/@/router/tree/main",
+      "https://source.tanstack.com/@a@b/router/tree/main",
+      "https://source.tanstack.com/%41TanStack/router/tree/main",
+      "https://source.tanstack.com/api/v1/repos/TanStack/router",
+      "https://source.tanstack.com/TanStack/router",
+      "https://github.com/TanStack/router/tree/main",
+    ]) {
+      expect(repoUrl(pageUrl), pageUrl).toBeNull();
+    }
+  });
 });
