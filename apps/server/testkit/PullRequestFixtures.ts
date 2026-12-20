@@ -91,6 +91,7 @@ export function gitManagerTestLayer(
     updateWorktreeSubmodules: () => Effect.void,
     status: unused("GitManager.status"),
     localStatus: unused("GitManager.localStatus"),
+    readNonDefaultBranch: unused("GitManager.readNonDefaultBranch"),
     remoteStatus: unused("GitManager.remoteStatus"),
     branchPullRequest: () => Effect.succeed(null),
     commitPullRequest: () => Effect.succeed(null),
