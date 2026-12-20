@@ -11,12 +11,32 @@ export const loadUndici = () => requireUndici("undici") as typeof Undici;
 export const builtinFetchUsesHttp2 = (bundledUndiciVersion: string | undefined) =>
   Number.parseInt(bundledUndiciVersion ?? "", 10) >= 8;
 
+const AUTOMATIC_NO_PROXY_DEFAULT = "localhost,127.0.0.1,::1";
+
+const firstNonEmpty = (...values: ReadonlyArray<string | undefined>): string | undefined => {
+  for (const value of values) {
+    const trimmed = value?.trim();
+    if (trimmed) return trimmed;
+  }
+  return undefined;
+};
+
 /**
- * The no-proxy list an automatic env proxy was installed with, so dispatchers derived
- * from the global one keep the same loopback bypass. Undefined when Node itself opted
- * into the env proxy, where the environment's own NO_PROXY is the user's call.
+ * The automatic env-proxy dispatcher we installed and its proxy options, so derived
+ * dispatchers keep the same loopback bypass and repeated installs do not mistake our
+ * own agent for Node's --use-env-proxy / NODE_USE_ENV_PROXY agent.
  */
-let automaticNoProxy: string | undefined;
+let automaticDispatcher: Undici.Dispatcher | undefined;
+let automaticProxy: Undici.EnvHttpProxyAgent.Options | undefined;
+
+const defaultProxyOptions = (
+  undici: typeof Undici,
+): Undici.EnvHttpProxyAgent.Options | undefined => {
+  const dispatcher = undici.getGlobalDispatcher();
+  if (dispatcher === automaticDispatcher) return automaticProxy;
+  // Node's agent comes from its internal undici copy, so `instanceof` against the npm class is false.
+  return dispatcher.constructor.name === "EnvHttpProxyAgent" ? {} : undefined;
+};
 
 /**
  * A dispatcher on HTTP/1.1 that uses the proxy settings of --use-env-proxy / NODE_USE_ENV_PROXY
@@ -25,13 +45,7 @@ let automaticNoProxy: string | undefined;
 export function makeHttp1Dispatcher(
   undici: typeof Undici,
   options: Pick<Undici.Agent.Options, "connect"> = {},
-  // Node's agent comes from its internal undici copy, so `instanceof` against the npm class is false.
-  proxy: Undici.EnvHttpProxyAgent.Options | undefined = undici.getGlobalDispatcher().constructor
-    .name === "EnvHttpProxyAgent"
-    ? automaticNoProxy === undefined
-      ? {}
-      : { noProxy: automaticNoProxy }
-    : undefined,
+  proxy: Undici.EnvHttpProxyAgent.Options | undefined = defaultProxyOptions(undici),
 ): Undici.Dispatcher {
   return proxy === undefined
     ? new undici.Agent({ ...options, allowH2: false })
@@ -55,26 +69,32 @@ export const shouldUseEnvProxy = (env: NodeJS.ProcessEnv): boolean =>
   env.NODE_USE_ENV_PROXY === undefined &&
   PROXY_ENV_NAMES.some((name) => (env[name]?.trim() ?? "") !== "");
 
+const automaticProxyOptions = (env: NodeJS.ProcessEnv): Undici.EnvHttpProxyAgent.Options => ({
+  httpProxy: firstNonEmpty(env.http_proxy, env.HTTP_PROXY) ?? "",
+  httpsProxy: firstNonEmpty(env.https_proxy, env.HTTPS_PROXY) ?? "",
+  // A proxy the user never opted Node into must not swallow local server and preview probes.
+  noProxy: firstNonEmpty(env.no_proxy, env.NO_PROXY) ?? AUTOMATIC_NO_PROXY_DEFAULT,
+});
+
 /**
  * Preserves the EnvHttpProxyAgent installed by --use-env-proxy / NODE_USE_ENV_PROXY,
  * and installs one when the environment names a proxy Node would otherwise ignore.
  */
 export function installHttp1FetchDispatcher(env: NodeJS.ProcessEnv = process.env): void {
   const undici = loadUndici();
+  const current = undici.getGlobalDispatcher();
   // Node's agent comes from its internal undici copy, so `instanceof` against the npm class is false.
-  const nodeUsesEnvProxy = undici.getGlobalDispatcher().constructor.name === "EnvHttpProxyAgent";
-  const autoEnvProxy = !nodeUsesEnvProxy && shouldUseEnvProxy(env);
-  // A proxy the user never opted Node into must not swallow local server and preview probes.
-  automaticNoProxy = autoEnvProxy
-    ? (env.no_proxy ?? env.NO_PROXY ?? "localhost,127.0.0.1,::1")
-    : undefined;
-  undici.setGlobalDispatcher(
-    makeHttp1Dispatcher(
-      undici,
-      {},
-      automaticNoProxy === undefined ? undefined : { noProxy: automaticNoProxy },
-    ),
-  );
+  const nodeUsesEnvProxy =
+    current !== automaticDispatcher && current.constructor.name === "EnvHttpProxyAgent";
+  const autoProxy =
+    !nodeUsesEnvProxy && shouldUseEnvProxy(env) ? automaticProxyOptions(env) : undefined;
+  const dispatcher =
+    nodeUsesEnvProxy || autoProxy !== undefined
+      ? makeHttp1Dispatcher(undici, {}, autoProxy ?? {})
+      : new undici.Agent({ allowH2: false });
+  automaticDispatcher = autoProxy === undefined ? undefined : dispatcher;
+  automaticProxy = autoProxy;
+  undici.setGlobalDispatcher(dispatcher);
 }
 
 /**
