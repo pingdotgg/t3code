@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
   buildFileLinkParentSuffixByPath,
+  fileLinkLabel,
+  fileLinkLabelParts,
   parseFileUrlHref,
   splitFilePathPosition,
   resolveMarkdownLinkPath,
@@ -28,6 +30,28 @@ describe("buildFileLinkParentSuffixByPath", () => {
   });
 });
 
+describe("fileLinkLabelParts", () => {
+  it.each([
+    { file: { path: "/repo/src/app.ts" }, folder: undefined, parts: ["app.ts"] },
+    { file: { path: "/repo/src/app.ts", line: 12 }, folder: "repo/src", parts: ["app.ts", "12"] },
+    {
+      file: { path: "/repo/L1.ts", line: 3, endLine: 40 },
+      folder: undefined,
+      parts: ["L1.ts", "3", "40"],
+    },
+    {
+      file: { path: "/repo/a b.ts", line: 7, column: 9 },
+      folder: undefined,
+      parts: ["a b.ts", "7"],
+    },
+  ])("finds the name and lines in the label of $file", ({ file, folder, parts }) => {
+    const label = fileLinkLabel(file, new Map(folder ? [[file.path, folder]] : []));
+    expect(fileLinkLabelParts(label).map((part) => label.slice(part.start, part.end))).toEqual(
+      parts,
+    );
+  });
+});
+
 describe("parseFileUrlHref", () => {
   it.each([
     [
@@ -46,6 +70,7 @@ describe("splitFilePathPosition", () => {
     ["src/main.ts:12:5", "", { path: "src/main.ts", line: 12, column: 5 }],
     ["src/main.ts", "#L18C2", { path: "src/main.ts", line: 18, column: 2 }],
     ["src/main.ts:42-64", "", { path: "src/main.ts", line: 42, endLine: 64 }],
+    ["src/main.ts", "#L12C5-L14C2", { path: "src/main.ts", line: 12, column: 5, endLine: 14 }],
   ])("splits %s%s", (path, hash, expected) => {
     expect(splitFilePathPosition(path, hash)).toEqual(expected);
   });
@@ -92,6 +117,8 @@ describe("resolvePathLinkTarget", () => {
     ],
     ["src/index.ts:12", "/home/jane/project", "/home/jane/project/src/index.ts:12"],
     ["./reports/draft.md:2", "/home/jane/project", "/home/jane/project/reports/draft.md:2"],
+    ["~/notes.md:3", "/root/project", "/root/notes.md:3"],
+    ["~/notes.md:3", "/rootfs/project", "~/notes.md:3"],
     // A terminal path keeps `..`: through a symlinked `link` it names a file the text does not.
     ["link/../only.txt", "/workspace", "/workspace/link/../only.txt"],
   ])("resolves %s using the connected environment cwd %s", (path, cwd, expected) => {
@@ -111,4 +138,15 @@ describe("resolvePathLinkTarget", () => {
       expect(resolvePathLinkTarget("~/notes.md:3", cwd)).toBe(expected);
     },
   );
+
+  // regression: #56152 a home two levels under /home is not the folder below /home
+  it("expands home paths against the host's home folder when it is known", () => {
+    expect(
+      resolvePathLinkTarget(
+        "~/.claude/CLAUDE.md:4",
+        "/home/acme/alice/code/agent",
+        "/home/acme/alice",
+      ),
+    ).toBe("/home/acme/alice/.claude/CLAUDE.md:4");
+  });
 });

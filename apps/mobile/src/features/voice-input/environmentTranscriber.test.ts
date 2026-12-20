@@ -1,3 +1,4 @@
+import type { SpeechPcm } from "@t3tools/shared/speech";
 import { expect, it, vi } from "vite-plus/test";
 import { createEnvironmentTranscriber } from "./environmentTranscriber";
 
@@ -25,9 +26,9 @@ it("never uploads a recording whose grant changed while the phone decoded it", a
   expect(upload).not.toHaveBeenCalled();
 });
 
-it("uploads normalized mono samples only after the recording is finished", async () => {
-  const upload = vi.fn(async (bytes: Uint8Array) => {
-    expect(Array.from(new Float32Array(Uint8Array.from(bytes).buffer))).toEqual([-1, 0.5]);
+it("uploads the decoded 16-bit samples only after the recording is finished", async () => {
+  const upload = vi.fn(async (pcm: SpeechPcm) => {
+    expect(pcm).toEqual({ s16le: new Uint8Array([0, 128, 0, 64]) });
     return "hello";
   });
   const ready = Promise.withResolvers<string>();

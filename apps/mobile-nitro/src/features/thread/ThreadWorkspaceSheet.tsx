@@ -78,17 +78,19 @@ export function MissingWorkspaceCard(props: {
               })
             }
           />
-          <Button
-            label={m(msg("Continue without project"))}
-            fullWidth
-            onPress={() =>
-              navigation.push("ThreadWorkspace", {
-                environmentId: thread.environmentId,
-                threadId: thread.id,
-                mode: "scratch",
-              })
-            }
-          />
+          {thread.lineage.sideChat !== true ? (
+            <Button
+              label={m(msg("Continue without project"))}
+              fullWidth
+              onPress={() =>
+                navigation.push("ThreadWorkspace", {
+                  environmentId: thread.environmentId,
+                  threadId: thread.id,
+                  mode: "scratch",
+                })
+              }
+            />
+          ) : null}
         </View>
       ) : null}
       <Button
@@ -109,7 +111,9 @@ export function ThreadWorkspaceSheet() {
   const focused = useIsFocused();
   const params = useRoute().params as DetailRoutes["ThreadWorkspace"];
   const { environmentId, threadId, mode } = params;
-  const thread = useAtomValue(environmentThreadShells.threadShellAtom({ environmentId, threadId }));
+  const thread = useAtomValue(
+    environmentThreadShells.threadWorkspaceAtom({ environmentId, threadId }),
+  );
   const current = useAtomValue(projectAtomOrNone(environmentId, thread?.projectId));
   const allProjects = useAtomValue(environmentProjects.projectsAtom);
   const projects = allProjects.filter(
@@ -210,6 +214,7 @@ export function ThreadWorkspaceSheet() {
                     fontWeight="medium"
                     color={theme.foreground}
                     numberOfLines={1}
+                    iosRenderer="label"
                   >
                     {project.title}
                   </Text>
@@ -217,6 +222,7 @@ export function ThreadWorkspaceSheet() {
                     fontSize={12}
                     color={theme.secondary}
                     numberOfLines={1}
+                    iosRenderer="label"
                     ellipsizeMode="tail"
                   >
                     {project.workspaceRoot}

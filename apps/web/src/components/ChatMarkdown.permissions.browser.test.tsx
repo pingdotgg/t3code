@@ -118,14 +118,24 @@ vi.mock(import("../state/portForwards"), async (original) => ({
     localPort: 45000,
   })) as never,
 }));
-vi.mock(import("../state/environments"), async (original) => ({
-  ...(await original()),
-  useEnvironment: (() => ({
+vi.mock(import("../state/presentation"), async (original) => {
+  const actual = await original();
+  const { Atom } = await import("effect/reactivity");
+  const environment = {
     connection: { phase: "connected" },
     entry: { target: { _tag: "BearerConnectionTarget", connectionId: "saved:remote" } },
     serverConfig: null,
-  })) as never,
-}));
+  };
+  return {
+    ...actual,
+    environmentPresentations: {
+      ...actual.environmentPresentations,
+      presentationsAtom: Atom.make(
+        () => new Map([[threadRef.environmentId, environment]]),
+      ) as never,
+    },
+  };
+});
 vi.mock(import("@t3tools/client-runtime/change-request-links"), async (original) => ({
   ...(await original()),
   resolvePullRequestPreviewTarget: () => null,
@@ -230,6 +240,28 @@ it("removes host actions after revocation while keeping file preview and copying
   await act(async () => screen.anchor().click());
   expect(state.openFile).toHaveBeenCalledWith(threadRef, "docs/readme.md", undefined);
   expect(state.openEditor).not.toHaveBeenCalled();
+});
+
+it("copies a file link path over plain http, which has no async clipboard", async () => {
+  using _setup = setup();
+  await using screen = await renderMarkdown("[Readme](docs/readme.md)");
+  const original = Object.getOwnPropertyDescriptor(Navigator.prototype, "clipboard");
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined });
+  const copied: string[] = [];
+  const execCommand = vi.spyOn(document, "execCommand").mockImplementation(() => {
+    copied.push((document.activeElement as HTMLTextAreaElement).value);
+    return true;
+  });
+  try {
+    state.choose.mockResolvedValue("copy-full");
+    await screen.openContextMenu();
+    await vi.waitFor(() => expect(copied).toEqual(["/work/docs/readme.md"]));
+    expect(execCommand).toHaveBeenCalledWith("copy");
+  } finally {
+    execCommand.mockRestore();
+    Reflect.deleteProperty(navigator, "clipboard");
+    if (original) Object.defineProperty(Navigator.prototype, "clipboard", original);
+  }
 });
 
 it.each(["link-to-thread"])("rechecks %s after a native context menu returns", async (action) => {

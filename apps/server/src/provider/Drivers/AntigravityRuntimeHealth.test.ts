@@ -8,11 +8,12 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import { FetchHttpClient } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import * as BackgroundPolicy from "../../background/BackgroundPolicy.ts";
+import * as HostPowerMonitor from "../../background/HostPowerMonitor.ts";
 import * as ServerConfig from "../../config.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as AntigravityInstallation from "../AntigravityInstallation.ts";
@@ -23,13 +24,12 @@ import { AntigravityDriver } from "./AntigravityDriver.ts";
 const dependencies = ServerConfig.layerTest(process.cwd(), {
   prefix: "t3-antigravity-runtime-health-",
 }).pipe(
-  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, FetchHttpClient.layer)),
-  Layer.provideMerge(ServerSettings.layerTest()),
   Layer.provideMerge(
-    Layer.mock(BackgroundPolicy.BackgroundPolicy)({
-      shouldRunScopeWork: () => Effect.succeed(false),
-    }),
+    BackgroundPolicy.layer.pipe(
+      Layer.provide(Layer.effect(HostPowerMonitor.HostPowerMonitor, HostPowerMonitor.make())),
+    ),
   ),
+  Layer.provideMerge(ServerSettings.layerTest()),
   Layer.provideMerge(
     Layer.succeed(
       ProviderEventLoggers.ProviderEventLoggers,
@@ -39,6 +39,7 @@ const dependencies = ServerConfig.layerTest(process.cwd(), {
   Layer.provideMerge(ModelManifest.layerTest),
   Layer.provideMerge(IdAllocator.layer),
   Layer.provideMerge(McpProviderSessions.layer),
+  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, FetchHttpClient.layer)),
 );
 const layerTest = ProviderHostLive.layer.pipe(
   Layer.provideMerge(ServerSecretStore.layer),
@@ -50,7 +51,6 @@ const shellQuote = (value: string) => `'${value.replaceAll("'", `'"'"'`)}'`;
 const makeHarness = Effect.fn("AntigravityRuntimeHealthTest.makeHarness")(function* (
   source: "path" | "override",
   symlink: boolean,
-  threadLauncher = false,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -69,9 +69,10 @@ const makeHarness = Effect.fn("AntigravityRuntimeHealthTest.makeHarness")(functi
         file,
         [
           "#!/bin/sh",
-          ...(threadLauncher
+          ...(source === "path"
             ? [
-                `if [ -n "$T3CODE_THREAD_ID" ]; then export T3_ACP_AGENT_VERSION=1.5.12; exec ${shellQuote(node)} ${shellQuote(agent)} "$@"; fi`,
+                `if [ "$1" = "--version" ]; then printf '%s\\n' ${version === "variable" ? `"$(cat ${shellQuote(versionFile)})"` : shellQuote(version)}; exit 0; fi`,
+                'if [ "$1" = "acp" ] && [ "$2" = "--help" ]; then exit 0; fi',
               ]
             : []),
           `export T3_ACP_AGENT_VERSION=${version === "variable" ? `$(cat ${shellQuote(versionFile)})` : shellQuote(version)}`,
@@ -112,53 +113,67 @@ const makeHarness = Effect.fn("AntigravityRuntimeHealthTest.makeHarness")(functi
     writeRuntime,
     refresh: instance.refreshModels,
     check: instance.snapshot.refresh,
-    instance,
-    root,
   };
 });
 
 it.layer(layerTest)("external Antigravity runtime health", (it) => {
-  for (const [source, upgrade] of [
-    ["path", "in-place upgrade"],
-    ["override", "symlink retarget"],
-    ["path", "compatible handshake"],
-    ["path", "handshake without a version"],
+  for (const upgrade of [
+    "in-place upgrade",
+    "symlink retarget",
+    "compatible handshake",
+    "handshake without a version",
   ] as const) {
     const expectedStatus = upgrade === "handshake without a version" ? "error" : "ready";
-    it.effect.skipIf(windowsHost)(`reports ${expectedStatus} for ${source} after ${upgrade}`, () =>
-      Effect.gen(function* () {
-        const h = yield* makeHarness(source, upgrade === "symlink retarget");
-        yield* h.refresh();
-        yield* h.fs.writeFileString(h.versionFile, "1.5.0");
-        const refused = yield* h.refresh().pipe(Effect.flip);
-        expect(yield* h.check).toMatchObject({
-          status: "error",
-          version: "1.5.0",
-          message: refused.detail,
-        });
-        if (upgrade === "in-place upgrade") {
-          yield* h.writeRuntime(h.executable, "1.5.12");
-        } else if (upgrade === "symlink retarget") {
-          yield* h.writeRuntime(h.target, "variable");
-          yield* h.fs.remove(h.executable);
-          yield* h.fs.symlink(h.target, h.executable);
-          yield* h.fs.writeFileString(h.versionFile, "1.5.12");
-        } else {
-          yield* h.fs.writeFileString(
-            h.versionFile,
-            upgrade === "compatible handshake" ? "1.5.12" : "",
-          );
+    it.effect.skipIf(windowsHost)(
+      `reports ${expectedStatus} for unversioned override after ${upgrade}`,
+      () =>
+        Effect.gen(function* () {
+          const h = yield* makeHarness("override", upgrade === "symlink retarget");
           yield* h.refresh();
-        }
-        const snapshot = yield* h.check;
-        expect(snapshot.status).toBe(expectedStatus);
-        if (upgrade === "in-place upgrade" || upgrade === "symlink retarget") {
-          expect(snapshot.version).toBeNull();
-        }
-        if (upgrade === "handshake without a version") {
-          expect(snapshot).toMatchObject({ version: "1.5.0", message: refused.detail });
-        }
-      }),
+          yield* h.fs.writeFileString(h.versionFile, "1.5.0");
+          const refused = yield* h.refresh().pipe(Effect.flip);
+          expect(yield* h.check).toMatchObject({
+            status: "error",
+            version: "1.5.0",
+            message: refused.detail,
+          });
+          if (upgrade === "in-place upgrade") {
+            yield* h.writeRuntime(h.executable, "1.5.12");
+          } else if (upgrade === "symlink retarget") {
+            yield* h.writeRuntime(h.target, "variable");
+            yield* h.fs.remove(h.executable);
+            yield* h.fs.symlink(h.target, h.executable);
+            yield* h.fs.writeFileString(h.versionFile, "1.5.12");
+          } else {
+            yield* h.fs.writeFileString(
+              h.versionFile,
+              upgrade === "compatible handshake" ? "1.5.12" : "",
+            );
+            yield* h.refresh();
+          }
+          const snapshot = yield* h.check;
+          expect(snapshot.status).toBe(expectedStatus);
+          if (upgrade === "in-place upgrade" || upgrade === "symlink retarget") {
+            expect(snapshot.version).toBeNull();
+          }
+          if (upgrade === "handshake without a version") {
+            expect(snapshot).toMatchObject({ version: "1.5.0", message: refused.detail });
+          }
+        }),
     );
   }
+
+  it.effect.skipIf(windowsHost)(
+    "reports error for an incompatible PATH agy and recovers after an in-place upgrade",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness("path", false);
+        yield* h.refresh();
+        expect(yield* h.check).toMatchObject({ status: "ready", version: "1.5.12" });
+        yield* h.writeRuntime(h.executable, "1.5.0");
+        expect(yield* h.check).toMatchObject({ status: "error", version: "1.5.0" });
+        yield* h.writeRuntime(h.executable, "1.5.12");
+        expect(yield* h.check).toMatchObject({ status: "ready", version: "1.5.12" });
+      }),
+  );
 });

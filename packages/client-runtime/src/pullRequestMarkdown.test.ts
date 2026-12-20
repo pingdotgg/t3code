@@ -14,6 +14,7 @@ import {
 import {
   changeRequestReferenceAutolinker,
   resolveChangeRequestMediaUrl,
+  resolveRelativeArtifactLink,
 } from "./pullRequestReferences.ts";
 
 const definitionParser = unified().use(remarkParse).use(remarkGfm);
@@ -142,6 +143,18 @@ describe("pull request body segmentation", () => {
     ]);
   });
 
+  it("skips commented-out sources inside a video tag", () => {
+    const hidden = '<source src="https://example.org/before.mp4">';
+    const url = "https://example.org/after.mp4";
+    expect(split(`<video controls><!-- ${hidden} --><source src="${url}"></video>`)).toEqual([
+      { id: "attachment:0", kind: "attachment", url, media: "video" },
+    ]);
+    const body = `<video><!--\n${hidden}\n--></video>`;
+    expect(split(body)).toEqual([
+      { id: "markdown:0", kind: "markdown", text: body, sourceOffset: 0 },
+    ]);
+  });
+
   it("leaves the img tag GitHub writes for a dropped image as markdown", () => {
     const body =
       '<img width="1414" alt="image" src="https://github.com/user-attachments/assets/7195f963-51a9-4331-be74-3e06be760422" />';
@@ -162,6 +175,28 @@ describe("pull request body segmentation", () => {
     expect(split(body)).toEqual([
       { id: "markdown:0", kind: "markdown", text: body, sourceOffset: 0 },
     ]);
+    // A ``` four columns in is code under a top-level fence, but in a list item it closes a block
+    // when within three columns of the item's content, and further in it is code.
+    for (const code of [
+      "  ```md\n\t```\nhttps://example.com/sample.mp4\n  ```",
+      "- List\n\n  ```md\n  https://example.com/sample.mp4\n\t```",
+      "- List\n\n  ```md\n  https://example.com/sample.mp4\n    ```",
+      "- List\n\n  ```md\n\t\t```\n  https://example.com/sample.mp4\n  ```",
+      "- List\n\n  ```md\n  https://example.com/sample.mp4\n\t\t```",
+      "10. List\n\n    ```md\n\t\t```\n\t```",
+      "- List\n\n\t\t```md\n\t\thttps://example.com/sample.mp4\n\t\t```\n\t\tmore code",
+      "- ```md\n  x\n    ```\n  text\n  ```",
+    ]) {
+      expect(split(`${code}\n\nhttps://example.com/demo.mp4`)).toEqual([
+        { id: "markdown:0", kind: "markdown", text: code, sourceOffset: 0 },
+        {
+          id: "attachment:1",
+          kind: "attachment",
+          url: "https://example.com/demo.mp4",
+          media: "video",
+        },
+      ]);
+    }
   });
 
   it("closes a CRLF fence, so a video after it still lifts out", () => {
@@ -175,6 +210,26 @@ describe("pull request body segmentation", () => {
         media: "video",
       },
     ]);
+  });
+
+  it("does not open a backtick fence whose info string holds a backtick", () => {
+    const upload =
+      "https://github.com/user-attachments/assets/2f8c1a90-1b2c-4d5e-8f90-abcdef123456";
+    const prose = "``` and ` are handled differently now.";
+    const code = "```\nhttps://example.com/demo.mp4\n```";
+    expect(split(`${prose}\n\n${upload}\n\n${code}`)).toEqual([
+      { id: "markdown:0", kind: "markdown", text: prose, sourceOffset: 0 },
+      { id: "attachment:1", kind: "attachment", url: upload, media: "unknown" },
+      { id: "markdown:2", kind: "markdown", text: code, sourceOffset: 121 },
+    ]);
+    for (const literal of [
+      "```foo`\nhttps://example.com/demo.mp4\nbar```",
+      "~~~ `ts`\nhttps://example.com/demo.mp4\n~~~",
+    ]) {
+      expect(split(literal)).toEqual([
+        { id: "markdown:0", kind: "markdown", text: literal, sourceOffset: 0 },
+      ]);
+    }
   });
 
   it("never lifts media out of an HTML comment, while lifting media after it", () => {
@@ -198,6 +253,75 @@ describe("pull request body segmentation", () => {
         visible,
       ]);
     }
+  });
+
+  it("hides media in a comment that opens after prose, and only there", () => {
+    const old = "https://example.org/old.mp4";
+    const live = { id: "attachment:1", kind: "attachment", url: old, media: "video" };
+    for (const hidden of [old, `TODO\n${old}`, `<video src="${old}"></video>`]) {
+      const comment = `Release preview <!--\n${hidden}\n-->`;
+      expect(split(`${comment}\n\nhttps://example.org/new.mp4`)).toEqual([
+        { id: "markdown:0", kind: "markdown", text: comment, sourceOffset: 0 },
+        { ...live, url: "https://example.org/new.mp4" },
+      ]);
+    }
+    // A comment that ends with its list item, without a closer, hides nothing after the item.
+    const item = "- <!--\n  <video controls></video>";
+    expect(split(`${item}\n\n${old}`)).toEqual([
+      { id: "markdown:0", kind: "markdown", text: item, sourceOffset: 0 },
+      live,
+    ]);
+    // A code span, an escape, a closed comment or a heading that ends the paragraph: no comment.
+    for (const [prose, after] of [
+      ["Preview `<!--`", "-->"],
+      [String.raw`Preview \<!--`, "-->"],
+      ["Preview <!-- note -->", "-->"],
+      ["Preview <!--", "# Heading -->"],
+    ] as const) {
+      expect(split(`${prose}\n${old}\n${after}`)).toEqual([
+        { id: "markdown:0", kind: "markdown", text: prose, sourceOffset: 0 },
+        live,
+        { id: "markdown:2", kind: "markdown", text: after, sourceOffset: prose.length + 29 },
+      ]);
+    }
+  });
+
+  it("asks for no parse of a body whose unclosed openers would make it slow", () => {
+    const old = "https://example.org/old.mp4";
+    const run = `Preview ${"<!-- ".repeat(3000)}`;
+    const heading = "# Heading -->";
+    const comment = `Note <!--\n${old}\n-->`;
+    // Only a parse can hide the second video, so lifting it shows that none ran.
+    const body = `${run}\n${old}\n${heading}\n\n${comment}`;
+    expect(split(body)).toEqual([
+      { id: "markdown:0", kind: "markdown", text: run.trimEnd(), sourceOffset: 0 },
+      { id: "attachment:1", kind: "attachment", url: old, media: "video" },
+      {
+        id: "markdown:2",
+        kind: "markdown",
+        text: `${heading}\n\nNote <!--`,
+        sourceOffset: run.length + old.length + 2,
+      },
+      { id: "attachment:3", kind: "attachment", url: old, media: "video" },
+      { id: "markdown:4", kind: "markdown", text: "-->", sourceOffset: body.length - 3 },
+    ]);
+  });
+
+  it("settles a comment without spending the parse budget of a later code span", () => {
+    const old = "https://example.org/old.mp4";
+    const opener = String.raw`Preview \<!--`;
+    // Past the budget's size the body parses in pieces, and the example fills the budget alone.
+    const example = `${"x".repeat(16320)} Example \`\nhttps://example.org/new.mp4\n\``;
+    expect(split(`${opener}\n${old}\n\n${example}`)).toEqual([
+      { id: "markdown:0", kind: "markdown", text: opener, sourceOffset: 0 },
+      { id: "attachment:1", kind: "attachment", url: old, media: "video" },
+      {
+        id: "markdown:2",
+        kind: "markdown",
+        text: example,
+        sourceOffset: opener.length + old.length + 3,
+      },
+    ]);
   });
 
   it.each([["a whitespace run inside a line", `a${" ".repeat(1_000_000)}b`]])(
@@ -370,6 +494,15 @@ describe("change request reference autolinks", () => {
       "https://ghe.example.com/acme/web/issues/5",
     ]);
   });
+});
+
+it("resolves relative links against the open report and leaves absolute links to the app", () => {
+  const url = "https://github.com/acme/web/pull/7/artifacts/3";
+  expect(resolveRelativeArtifactLink("#results", url)).toBe(`${url}#results`);
+  expect(resolveRelativeArtifactLink("./4", url)).toBe(
+    "https://github.com/acme/web/pull/7/artifacts/4",
+  );
+  expect(resolveRelativeArtifactLink("https://github.com/acme/web/pull/8", url)).toBeNull();
 });
 
 describe("change request media urls", () => {

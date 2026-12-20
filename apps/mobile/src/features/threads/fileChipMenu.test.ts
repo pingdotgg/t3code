@@ -27,6 +27,12 @@ describe("file chip downloads", () => {
       id: "save",
       title: "Save or share",
     });
+    expect(fileChipMenu(target, undefined, () => "video").actions).toEqual(
+      expect.arrayContaining([
+        { id: "save-to-library", title: "Save video" },
+        { id: "save", title: "Share" },
+      ]),
+    );
     expect(fileChipShareSource(target, threadId)).toEqual({
       name: path.split("/").at(-1),
       mimeType,

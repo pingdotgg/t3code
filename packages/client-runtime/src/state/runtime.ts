@@ -1,8 +1,16 @@
-import { msg } from "gt-i18n";
-import { translatableMessage } from "../errors/translatable.ts";
+import { mSource, msg, type M } from "gt-i18n";
+import { errorDisplayMessage, translatableMessage } from "../errors/translatable.ts";
 import type { QueryPersistence } from "./queryPersistence.ts";
 import { createCommandPermissions } from "./commandPermissions.ts";
 import { followStreamInEnvironment } from "./environmentStreams.ts";
+import * as EnvironmentSessions from "./environmentSessions.ts";
+import {
+  connectionChanges,
+  type EnvironmentConnection,
+  INITIAL_SESSION_GENERATION,
+  nextSessionGeneration,
+  type SessionGeneration,
+} from "./environmentSessions.ts";
 import { reuseUnchanged } from "./serverConfigProjection.ts";
 export { runStreamInEnvironment, followStreamInEnvironment } from "./environmentStreams.ts";
 import {
@@ -22,7 +30,7 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
-import type { ConnectionAttemptError, SupervisorConnectionState } from "../connection/model.ts";
+import type { ConnectionAttemptError } from "../connection/model.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import {
   type EnvironmentRpcInput,
@@ -129,7 +137,7 @@ export type QueryAnswerHandler<Input, A> = (
 interface EnvironmentSubscriptionAtomOptions<Input, A, E, R> {
   readonly sensitiveInput?: boolean;
   readonly label: string;
-  readonly subscribe: (input: Input) => Stream.Stream<A, E, R>;
+  readonly subscribe: (input: Input, environmentId: EnvironmentIdType) => Stream.Stream<A, E, R>;
   readonly completeWhen?: (value: A) => boolean;
   readonly idleTtlMs?: number;
   /** Keeps a completed value this long after its last reader leaves, so reopening skips a resubscribe. */
@@ -415,6 +423,14 @@ export function squashAtomCommandFailure(result: {
   return typeof squashed === "string" ? new Error(squashed) : squashed;
 }
 
+export function atomCommandFailureMessage(
+  result: { readonly cause: Cause.Cause<unknown> },
+  resolve: M = mSource,
+): string {
+  const error = squashAtomCommandFailure(result);
+  return errorDisplayMessage(error, resolve) ?? String(error);
+}
+
 export async function settleAsyncResult<A, E>(
   execute: () => Promise<Exit.Exit<A, E>>,
 ): Promise<SettledAsyncResult<A, E>> {
@@ -587,9 +603,13 @@ const refreshOnSignalWhileRead =
       self,
       (get) => {
         const current = get(signal);
+        const cacheAtom = self.initialValueTarget ?? self;
+        const wasLive = get.registry.getNodes().has(cacheAtom);
         get.subscribe(self, (value) => get.setSelf(value));
         const changed =
-          readUnder.has(get.registry) && !Object.is(readUnder.get(get.registry), current);
+          wasLive &&
+          readUnder.has(get.registry) &&
+          !signal.equals(readUnder.get(get.registry), current);
         readUnder.set(get.registry, current);
         if (changed && !isFinal(get.once(self))) get.refresh(self);
         return get.once(self);
@@ -606,7 +626,7 @@ const refreshEveryUntilFinal =
       (get) => {
         const value = get(self);
         if (!isFinal(value)) {
-          // @effect-diagnostics-next-line globalTimers:off - Mirrors `Atom.withRefresh`, outside an Effect runtime.
+          // oxlint-disable-next-line effecttsgo/global-timers -- Mirrors `Atom.withRefresh`, outside an Effect runtime.
           const handle = setTimeout(() => get.refresh(self), intervalMs);
           get.addFinalizer(() => clearTimeout(handle));
         }
@@ -620,7 +640,7 @@ const isStale = (result: AsyncResult.AsyncResult<unknown, unknown>, staleTimeMs:
   const success =
     result._tag === "Failure" ? Option.getOrUndefined(result.previousSuccess) : result;
   if (success?._tag !== "Success") return result._tag === "Failure";
-  // @effect-diagnostics-next-line globalDate:off - `AsyncResult` timestamps come from `Date.now`.
+  // oxlint-disable-next-line effecttsgo/global-date -- `AsyncResult` timestamps come from `Date.now`.
   return Date.now() - success.timestamp >= staleTimeMs;
 };
 
@@ -662,11 +682,6 @@ export const revalidateOnMount =
 export const selectEnvironmentQueryData = <A, E>(result: AsyncResult.AsyncResult<A, E>): A | null =>
   AsyncResult.getOrElse(result, () => null);
 
-type EnvironmentConnection = readonly [
-  SupervisorConnectionState,
-  Option.Option<RpcSession.RpcSession>,
-];
-
 const connectionAtomsByRuntime = new WeakMap<
   object,
   (
@@ -684,21 +699,7 @@ function environmentConnectionAtoms<R, ER>(
   const existing = connectionAtomsByRuntime.get(runtime);
   if (existing !== undefined) return existing;
   const family = Atom.family((environmentId: EnvironmentIdType) =>
-    runtime.atom(
-      followStreamInEnvironment(
-        environmentId,
-        Stream.unwrap(
-          EnvironmentSupervisor.EnvironmentSupervisor.pipe(
-            Effect.map((supervisor) =>
-              SubscriptionRef.changes(supervisor.state).pipe(
-                Stream.zipLatest(SubscriptionRef.changes(supervisor.session)),
-              ),
-            ),
-          ),
-        ),
-      ),
-      { initialValue: null },
-    ),
+    runtime.atom(connectionChanges(environmentId), { initialValue: null }),
   ) as (
     environmentId: EnvironmentIdType,
   ) => Atom.Atom<AsyncResult.AsyncResult<EnvironmentConnection | null>>;
@@ -719,9 +720,8 @@ const sessionGenerationAtomsByRuntime = new WeakMap<
 >();
 
 /**
- * Counts established sessions; it changes only when a new one comes up, so failed one-shot reads
- * can watch it to run again. Keyed on the session object because the supervisor's `generation`
- * restarts when the registry installs a new supervisor (re-pairing, route edits).
+ * Counts established sessions (`nextSessionGeneration`), so failed one-shot reads can watch it to
+ * run again. `EnvironmentSessions.sessionGeneration` is the same count for services.
  */
 export function environmentSessionGenerationAtom<R, ER>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry.EnvironmentRegistry | R, ER>,
@@ -731,19 +731,11 @@ export function environmentSessionGenerationAtom<R, ER>(
   if (family === undefined) {
     const connectionAtom = environmentConnectionAtoms(runtime);
     const sessionsSeen = Atom.family((id: EnvironmentIdType) =>
-      Atom.make(
-        (get): { readonly session: RpcSession.RpcSession | null; readonly count: number } => {
-          const previous = Option.getOrElse(
-            get.self<{ readonly session: RpcSession.RpcSession | null; readonly count: number }>(),
-            () => ({ session: null, count: 0 }),
-          );
-          const connection = AsyncResult.getOrElse(get(connectionAtom(id)), () => null);
-          if (connection === null || connection[0].phase !== "connected") return previous;
-          const session = Option.getOrNull(connection[1]);
-          return session === null || session === previous.session
-            ? previous
-            : { session, count: previous.count + 1 };
-        },
+      Atom.make((get): SessionGeneration =>
+        nextSessionGeneration(
+          Option.getOrElse(get.self<SessionGeneration>(), () => INITIAL_SESSION_GENERATION),
+          AsyncResult.getOrElse(get(connectionAtom(id)), () => null),
+        ),
       ),
     );
     family = Atom.family((id: EnvironmentIdType) =>
@@ -905,36 +897,41 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
         });
       })
       .pipe(Atom.setIdleTTL(idleTtlMs));
-    const isFinal = (result: AsyncResult.AsyncResult<A, unknown>) =>
-      options.isFinal !== undefined && Option.exists(AsyncResult.value(result), options.isFinal);
-    const intervalQuery =
-      options.refreshIntervalMs === undefined
-        ? queryAtom
-        : queryAtom.pipe(refreshEveryUntilFinal(options.refreshIntervalMs, isFinal));
-    const refreshTrigger = options.refreshTrigger?.(target, intervalQuery);
-    return (
-      refreshTrigger === undefined
-        ? intervalQuery
-        : intervalQuery.pipe(refreshOnSignalWhileRead(refreshTrigger, isFinal))
-    ).pipe(Atom.setIdleTTL(idleTtlMs));
+    return queryAtom;
   });
   type QueryAtom = ReturnType<typeof cacheFamily>;
-  const membersByCache = new WeakMap<QueryAtom, Map<string | undefined, QueryAtom>>();
+  const entriesByCache = new WeakMap<
+    QueryAtom,
+    { readonly active: QueryAtom; readonly members: Map<string | undefined, QueryAtom> }
+  >();
   return (target, mountScope) => {
     const key = environmentRpcKey(target);
     const cache = cacheFamily(key);
-    let members = membersByCache.get(cache);
-    if (members === undefined) {
-      members = new Map();
-      membersByCache.set(cache, members);
+    let entry = entriesByCache.get(cache);
+    if (entry === undefined) {
+      const isFinal = (result: AsyncResult.AsyncResult<A, unknown>) =>
+        options.isFinal !== undefined && Option.exists(AsyncResult.value(result), options.isFinal);
+      // Interval and trigger wrappers stay outside the cache TTL so unmounted queries stop
+      // polling and drop their subscription to `cache` immediately while `cache` stays warm.
+      const intervalQuery =
+        options.refreshIntervalMs === undefined
+          ? cache
+          : cache.pipe(refreshEveryUntilFinal(options.refreshIntervalMs, isFinal));
+      const refreshTrigger = options.refreshTrigger?.(target, cache);
+      const active =
+        refreshTrigger === undefined
+          ? intervalQuery
+          : intervalQuery.pipe(refreshOnSignalWhileRead(refreshTrigger, isFinal));
+      entry = { active, members: new Map() };
+      entriesByCache.set(cache, entry);
     }
-    const existing = members.get(mountScope);
+    const existing = entry.members.get(mountScope);
     if (existing !== undefined) return existing;
-    const member = cache.pipe(
+    const member = entry.active.pipe(
       revalidateOnMount(options.staleTimeMs ?? 30_000),
       Atom.withLabel(`${options.label}:${key}${mountScope === undefined ? "" : `:${mountScope}`}`),
     );
-    members.set(mountScope, member);
+    entry.members.set(mountScope, member);
     return member;
   };
 }
@@ -958,7 +955,10 @@ export function createEnvironmentSubscriptionAtomFamily<R, ER, Input, A, E>(
     return runtime
       .atom(
         Stream.suspend(() =>
-          followStreamInEnvironment(target.environmentId, options.subscribe(target.input)),
+          followStreamInEnvironment(
+            target.environmentId,
+            options.subscribe(target.input, target.environmentId),
+          ),
         ).pipe(options.completeWhen ? Stream.takeUntil(options.completeWhen) : (stream) => stream),
       )
       .pipe(Atom.setIdleTTL(idleTtlMs), Atom.withLabel(label(key)));
@@ -1010,6 +1010,33 @@ export function createEnvironmentCommand<R, ER, Input, A, E>(
       ),
   });
 }
+
+/**
+ * A command for services, as `createEnvironmentCommand` is for atoms: `permission` gets the same
+ * scope check first, and guarded requests inside `effect` check their destination again.
+ */
+export const runEnvironmentCommand = Effect.fn("EnvironmentCommand.run")(function* <A, E>(
+  environmentId: EnvironmentIdType,
+  effect: Effect.Effect<A, E, EnvironmentSupervisor.EnvironmentSupervisor>,
+  permission?: { readonly method: string; readonly input?: unknown },
+) {
+  const sessions = yield* EnvironmentSessions.EnvironmentSessions;
+  const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+  if (permission !== undefined) {
+    yield* sessions.authorize(environmentId, permission.method, permission.input);
+  }
+  return yield* registry.run(
+    environmentId,
+    effect.pipe(Effect.provideService(RpcPermissionGuard, { authorize: sessions.authorize })),
+  );
+});
+
+/** `createEnvironmentRpcCommand` for services: one guarded request with its scope check. */
+export const runEnvironmentRpcCommand = <TTag extends EnvironmentUnaryRpcTag>(
+  environmentId: EnvironmentIdType,
+  tag: TTag,
+  input: EnvironmentRpcInput<TTag>,
+) => runEnvironmentCommand(environmentId, requestGuarded(tag, input), { method: tag, input });
 
 export function createEnvironmentRpcQueryAtomFamily<
   R,
