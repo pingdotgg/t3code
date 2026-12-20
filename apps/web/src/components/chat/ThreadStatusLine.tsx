@@ -4,7 +4,7 @@ import { AlarmClockIcon, CheckCircle2Icon } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { useNowMinute } from "../../hooks/useNowMinute";
-import { formatRelativeTimeLabel } from "../../timestampFormat";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { InlineButton } from "../ui/button";
 
 export function ThreadStatusLine(props: {
@@ -80,7 +80,7 @@ export function SettledThreadStatusLine(props: {
       label={
         props.settledAt
           ? gt("Settled {time}", {
-              time: formatRelativeTimeLabel(props.settledAt, nowMs, messages),
+              time: formatRelativeTimeLabel(props.settledAt, messages, nowMs),
             })
           : gt("Settled", { $context: "thread status" })
       }

@@ -24,7 +24,7 @@ import { ControlPill } from "../../components/ui/ControlPill";
 import { useNowMinuteMs } from "../../lib/clock";
 import { cn } from "../../lib/cn";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
-import { relativeTime } from "../../lib/time";
+import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import type { SettingsTarget } from "./settings-environment-filter";
@@ -254,10 +254,10 @@ export function ProviderSubscriptionUsage({
           <Text textRole="footnote" className="text-foreground-muted">
             {usage.source === "session"
               ? gt("Updated from session · {time}", {
-                  time: relativeTime(usage.checkedAt, nowMinuteMs, messages),
+                  time: formatCompactRelativeTime(usage.checkedAt, messages, nowMinuteMs),
                 })
               : gt("Checked · {time}", {
-                  time: relativeTime(usage.checkedAt, nowMinuteMs, messages),
+                  time: formatCompactRelativeTime(usage.checkedAt, messages, nowMinuteMs),
                 })}
           </Text>
           {externalUrl ? (

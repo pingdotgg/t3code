@@ -41,7 +41,7 @@ import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
 import { type ReactNode } from "react";
 import { msg } from "gt-react";
 import { m, type MessageResolver } from "../i18n/messages";
-import { formatRelativeTimeLabel } from "../timestampFormat";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { type Project, type SidebarThreadSummary, type Thread } from "../types";
 
 export const RECENT_THREAD_LIMIT = 12;
@@ -529,7 +529,6 @@ export function buildThreadActionItems<TThread extends BuildThreadActionItemsThr
         descriptionBelow: true,
         timestamp: formatRelativeTimeLabel(
           resolveThreadActivityTimestamp(thread) ?? thread.createdAt,
-          undefined,
           resolve,
         ),
         icon: input.icon,

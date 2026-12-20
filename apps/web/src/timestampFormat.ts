@@ -308,45 +308,6 @@ export function formatUpcomingTimestamp(
   return `${formatNumericDate(date, targetDay.year === today.year, timeZone)} ${time}`;
 }
 
-/** `label` is the whole phrase ("5m ago"); `value` and `suffix` split it for styled layouts. */
-type RelativeTimeParts = { value: string; suffix: string | null; label: string };
-export type RelativeTimeState =
-  | { status: "missing" }
-  | { status: "invalid" }
-  | ({ status: "relative" } & RelativeTimeParts);
-
-const MINUTE_MS = 60_000;
-const HOUR_MS = 3_600_000;
-const DAY_MS = 86_400_000;
-
-function relativeTimeUnitMs(elapsedMs: number): number {
-  if (elapsedMs < HOUR_MS) return MINUTE_MS;
-  if (elapsedMs < DAY_MS) return HOUR_MS;
-  return DAY_MS;
-}
-
-/** Elapsed time floored to formatRelativeTime precision; equal labels yield equal values. */
-export function relativeTimeElapsedMs(isoDate: string, nowMs: number = Date.now()): number | null {
-  const date = parseTimestampDate(isoDate);
-  if (!date) return null;
-  const elapsedMs = Math.max(0, nowMs - date.getTime());
-  const unitMs = relativeTimeUnitMs(elapsedMs);
-  return Math.floor(elapsedMs / unitMs) * unitMs;
-}
-
-export function msUntilRelativeTimeChange(
-  isoDate: string,
-  nowMs: number = Date.now(),
-): number | null {
-  const date = parseTimestampDate(isoDate);
-  if (!date) return null;
-  const elapsedMs = Math.max(0, nowMs - date.getTime());
-  const unitMs = relativeTimeUnitMs(elapsedMs);
-  const nextChangeMs = date.getTime() + (Math.floor(elapsedMs / unitMs) + 1) * unitMs;
-  // Delays above 2^31-1 fire immediately; cap safely and let callers reschedule.
-  return Math.min(nextChangeMs - nowMs, DAY_MS);
-}
-
 const secondsLabel = (count: number, resolve: MessageResolver) =>
   resolve(msg("{count}s", { count, $context: "seconds, abbreviated" }));
 const minutesLabel = (count: number, resolve: MessageResolver) =>
@@ -355,50 +316,6 @@ const hoursLabel = (count: number, resolve: MessageResolver) =>
   resolve(msg("{count}h", { count, $context: "hours, abbreviated" }));
 const daysLabel = (count: number, resolve: MessageResolver) =>
   resolve(msg("{count}d", { count, $context: "days, abbreviated" }));
-
-function relativeElapsedLabel(elapsedMs: number, resolve: MessageResolver): string {
-  const seconds = Math.floor(elapsedMs / 1000);
-  if (seconds < 60) return resolve(msg("just now"));
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return resolve(msg("{count}m ago", { count: minutes }));
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return resolve(msg("{count}h ago", { count: hours }));
-  return resolve(msg("{count}d ago", { count: Math.floor(hours / 24) }));
-}
-
-export function formatRelativeElapsed(
-  elapsedMs: number,
-  resolve: MessageResolver = m,
-): RelativeTimeParts {
-  const label = relativeElapsedLabel(elapsedMs, resolve);
-  const seconds = Math.floor(elapsedMs / 1000);
-  if (seconds < 60) return { value: label, suffix: null, label };
-  const ago = resolve(msg("ago", { $context: "follows an elapsed time such as 5m" }));
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return { value: minutesLabel(minutes, resolve), suffix: ago, label };
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return { value: hoursLabel(hours, resolve), suffix: ago, label };
-  const days = Math.floor(hours / 24);
-  return { value: daysLabel(days, resolve), suffix: ago, label };
-}
-
-export function formatRelativeTime(
-  isoDate: string,
-  nowMs: number = Date.now(),
-  resolve: MessageResolver = m,
-): RelativeTimeParts | null {
-  const elapsedMs = relativeTimeElapsedMs(isoDate, nowMs);
-  return elapsedMs === null ? null : formatRelativeElapsed(elapsedMs, resolve);
-}
-
-export function formatRelativeTimeLabel(
-  isoDate: string,
-  nowMs: number = Date.now(),
-  resolve: MessageResolver = m,
-) {
-  const elapsedMs = relativeTimeElapsedMs(isoDate, nowMs);
-  return elapsedMs === null ? "" : relativeElapsedLabel(elapsedMs, resolve);
-}
 
 export function formatElapsedDurationLabel(
   isoDate: string,
