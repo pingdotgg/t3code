@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { appThreadOpens } from "@t3tools/client-runtime/state/thread-search";
 import {
   type ComposerEnvironmentCandidate,
   matchComposerEnvironmentItems,
@@ -18,6 +19,7 @@ import {
   getProviderSkillsForSlashMenu,
   getProviderSlashCommandsForSlashMenu,
   isProviderSkillUserInvocable,
+  providerSkillHasFile,
   providerSkillSearchText,
   type ProviderSkillSourceKind,
   resolveProviderSkillSourceKind,
@@ -56,6 +58,7 @@ import {
 } from "@t3tools/shared/composerTrigger";
 import { sanitizeComposerContextLabel } from "@t3tools/shared/composerContextReferences";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
+import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
 import {
   insertRankedSearchResult,
   normalizeSearchQuery,
@@ -83,6 +86,7 @@ import { pullRequests } from "../../state/forge.ts";
 import { peerLinkEnvironment } from "../../state/peerLinks.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { providerWorkspaceSnapshotRefresh } from "../../state/providerWorkspace.ts";
+import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
 import {
   environmentProjects,
@@ -112,7 +116,7 @@ type CommandItem =
       readonly id: string;
       /** T3's own commands, which the composer runs rather than sends. */
       readonly type: "command";
-      readonly command: "side" | "btw" | "clear" | "usage";
+      readonly command: "side" | "btw" | "clear" | "fork" | "usage" | "secret";
       readonly label: string;
       readonly description: string;
     }
@@ -169,9 +173,14 @@ type CommandItem =
     };
 
 /** Replaces the trigger's range of the draft with `replacement`. */
-export type ComposerMenuEdit = (trigger: ComposerTrigger, replacement: string) => void;
+export type ComposerMenuEdit = (
+  trigger: ComposerTrigger,
+  replacement: string,
+  expectedDraftKey?: string,
+) => boolean;
+/** `:skill-name`: reads the local skill file and puts its instructions in place of the trigger. */
+export type ComposerSkillExpand = (trigger: ComposerTrigger, skillPath: string) => void;
 
-const IDLE_REFRESH = Atom.make<unknown>(null);
 const NO_PROJECT = Atom.make(null);
 const NO_WORKTREE = Atom.make<string | null>(null);
 const NO_ENTRIES = Atom.make(AsyncResult.initial<ProjectSearchEntriesResult, never>(false));
@@ -263,10 +272,12 @@ function slashItems(input: {
   readonly cwd: string | null;
   readonly hasThread: boolean;
   readonly local: LocalCommands;
+  readonly offersSecret: boolean;
   readonly resolve: MessageResolver;
 }): CommandItem[] {
   const { resolve } = input;
   const query = input.trigger.query.toLowerCase();
+  const nfcQuery = query.normalize("NFC");
   const items: CommandItem[] = "model".includes(query)
     ? [
         {
@@ -279,7 +290,10 @@ function slashItems(input: {
     : [];
   const skills = input.provider ? resolveProviderSkillsForCwd(input.provider, input.cwd) : [];
   const visibleSkills = getProviderSkillsForSlashMenu(skills, true);
-  const local = (command: "side" | "btw" | "clear" | "usage", description: string) => {
+  const local = (
+    command: "side" | "btw" | "clear" | "fork" | "usage" | "secret",
+    description: string,
+  ) => {
     if (command.includes(query)) {
       items.push({
         id: `cmd:${command}`,
@@ -290,10 +304,15 @@ function slashItems(input: {
       });
     }
   };
+  // Like /model, /secret works anywhere in a message.
+  if (input.offersSecret) local("secret", resolve(msg("Add a key or password, kept out of chat")));
   // Providers expand commands only at the start of a message, and T3's own run only there too.
   if (input.atPromptStart && input.local.sideChatUnavailableReason === null) {
     local("side", resolve(msg("Ask a side question in a new side chat")));
     local("btw", resolve(msg("Same as /side")));
+  }
+  if (input.atPromptStart && input.local.forkLatest) {
+    local("fork", resolve(msg("Fork from the last response")));
   }
   if (input.atPromptStart && input.local.offersFreshSession) {
     local("clear", resolve(msg("Start a fresh session")));
@@ -305,7 +324,9 @@ function slashItems(input: {
       input.provider.driver,
     );
     for (const command of commands) {
-      if (!command.name.toLowerCase().includes(query)) continue;
+      const name = command.name.toLowerCase();
+      if (!name.includes(query) && !name.normalize("NFC").includes(nfcQuery)) continue;
+      if (name === "fork") continue;
       if (command.name === "clear" && input.local.offersFreshSession) continue;
       // Opens the Usage tab; sent as text, the provider would not know it.
       if (command.name === USAGE_LIMITS_COMMAND.name) {
@@ -336,12 +357,17 @@ function slashItems(input: {
 }
 
 /** `$`: apps/mobile's skill ranking, 20 at most. */
-function skillItems(trigger: ComposerTrigger, provider: ServerProvider | null, cwd: string | null) {
+function skillItems(
+  trigger: ComposerTrigger,
+  provider: ServerProvider | null,
+  cwd: string | null,
+  expandsSkillText: boolean,
+) {
   const skills = dedupeProviderSkillsByName(
     (provider ? resolveProviderSkillsForCwd(provider, cwd) : []).filter(
       isProviderSkillUserInvocable,
     ),
-  );
+  ).filter((skill) => !expandsSkillText || providerSkillHasFile(skill));
   const query = providerSkillSearchText(
     normalizeSearchQuery(trigger.query, { trimLeadingPattern: /^\p{Sc}+/u }),
   );
@@ -541,14 +567,16 @@ function usePullRequestSearch(input: {
       pending,
     };
   }
-  const words = input.query.toLowerCase().split(/\s+/).filter(Boolean);
+  const words = foldPullRequestCompletionSearch(input.query).split(/\s+/).filter(Boolean);
   const unique = new Map<string, (typeof listed)[number]>();
   for (const entry of listed) {
     if (
       entry.projectId === input.projectId &&
       entry.repository.toLowerCase() === repository &&
       words.every((word) =>
-        `${entry.title} ${entry.headBranch} ${entry.baseBranch}`.toLowerCase().includes(word),
+        foldPullRequestCompletionSearch(
+          `${entry.title} ${entry.headBranch} ${entry.baseBranch}`,
+        ).includes(word),
       )
     ) {
       const key = threadPullRequestKeyOf(entry);
@@ -703,7 +731,10 @@ function MenuPopover(props: {
   readonly mentionsEnvironments: boolean;
   readonly projectId: ProjectId | null;
   readonly repository: string | null;
+  readonly expandsSkillText: boolean;
   readonly onEdit: ComposerMenuEdit;
+  readonly onExpandSkill: ComposerSkillExpand;
+  readonly onAddSecret: (() => void) | null;
 }) {
   const theme = useTheme();
   const m = useMessages();
@@ -770,10 +801,11 @@ function MenuPopover(props: {
           cwd: props.cwd,
           hasThread: props.hasThread,
           local: props.local,
+          offersSecret: props.onAddSecret !== null,
           resolve: m,
         })
       : trigger.kind === "skill"
-        ? skillItems(trigger, props.provider, props.cwd)
+        ? skillItems(trigger, props.provider, props.cwd, props.expandsSkillText)
         : trigger.kind === "pull-request"
           ? pullRequestSearch.entries.map((entry): CommandItem => ({
               id: `pr:${entry.projectId}:${threadPullRequestKeyOf(entry)}`,
@@ -801,6 +833,7 @@ function MenuPopover(props: {
                   environmentId,
                   linkedEnvironments,
                   excludeThreadId: props.hasThread ? props.threadRef.threadId : null,
+                  threadOpens: appThreadOpens,
                   query: trigger.query,
                   now,
                 },
@@ -877,8 +910,22 @@ function MenuPopover(props: {
       case "pull-request":
         attach(pullRequestComposerContext(item.pullRequest, randomUUID()));
         return;
+      case "skill":
+        if (props.expandsSkillText) {
+          props.onExpandSkill(trigger, item.skill.path);
+          return;
+        }
+        break;
       default:
         break;
+    }
+    if (item.type === "command" && item.command === "fork") {
+      void props.local.forkLatest?.(() => props.onEdit(trigger, "", props.draftKey));
+      return;
+    }
+    if (item.type === "command" && item.command === "secret") {
+      if (props.onEdit(trigger, "")) props.onAddSecret?.();
+      return;
     }
     props.onEdit(trigger, replacementFor(item));
     if (item.type === "model-picker") openModelPicker(props.threadRef);
@@ -948,9 +995,14 @@ function MenuPopover(props: {
 
 const NO_SHELL = Atom.make(null);
 
+const WORKSPACE_REFRESH_DEFER_MS = 500;
+
 /** The project a composer's thread belongs to and the checkout its files and skills come from. */
-export function useComposerWorkspace(threadRef: ScopedThreadRef, hasThread: boolean) {
-  const picks = useThreadPicks(threadRef);
+export function useComposerWorkspace(
+  threadRef: ScopedThreadRef,
+  hasThread: boolean,
+  picks: ReturnType<typeof useThreadPicks>,
+) {
   const environmentId = threadRef.environmentId;
   const project = useAtomValue(
     picks.projectId
@@ -978,23 +1030,48 @@ export const ComposerCommandMenu = memo(
     readonly trigger: ComposerTrigger | null;
     /** Whether only whitespace comes before the trigger in the draft. */
     readonly atPromptStart: boolean;
+    /** Whether the trigger is `:skill-name`, which inserts a skill's text instead of invoking it. */
+    readonly expandsSkillText: boolean;
     /** Whether the composer is an existing thread's rather than a new-thread draft's. */
     readonly hasThread: boolean;
+    readonly picks: ReturnType<typeof useThreadPicks>;
+    readonly local: LocalCommands;
+    readonly project: ReturnType<typeof useComposerWorkspace>["project"];
+    readonly cwd: string | null;
     /** Must keep its identity across renders. */
     readonly onEdit: ComposerMenuEdit;
+    /** Must keep its identity across renders. */
+    readonly onExpandSkill: ComposerSkillExpand;
+    /** Null where `/secret` is unavailable; otherwise must keep its identity across renders. */
+    readonly onAddSecret: (() => void) | null;
   }) {
-    const picks = useThreadPicks(props.threadRef);
-    const local = useComposerLocalCommands(props.threadRef, props.hasThread);
+    const { picks, local, project, cwd } = props;
     const environmentId = props.threadRef.environmentId;
-    const { project, cwd } = useComposerWorkspace(props.threadRef, props.hasThread);
     const providers = picks.config?.providers ?? [];
     const provider =
       providers.find((candidate) => candidate.instanceId === picks.selection?.instanceId) ?? null;
-    useAtomValue(
-      cwd && provider
-        ? providerWorkspaceSnapshotRefresh({ environmentId, instanceId: provider.instanceId, cwd })
-        : IDLE_REFRESH,
-    );
+    const instanceId = provider?.instanceId ?? null;
+    const open = props.trigger !== null;
+    // Defer pre-scanning checkout skills past the thread-open transition unless the menu is open.
+    useEffect(() => {
+      if (!cwd || !instanceId) return;
+      let unmount: (() => void) | null = null;
+      const refreshAtom = providerWorkspaceSnapshotRefresh({ environmentId, instanceId, cwd });
+      const start = () => {
+        unmount = appAtomRegistry.mount(refreshAtom);
+      };
+      if (open) {
+        start();
+        // A mount reuses the atom's last plan; opening the menu is the check that renews it.
+        appAtomRegistry.refresh(refreshAtom);
+        return () => unmount?.();
+      }
+      const timer = setTimeout(start, WORKSPACE_REFRESH_DEFER_MS);
+      return () => {
+        clearTimeout(timer);
+        unmount?.();
+      };
+    }, [environmentId, instanceId, cwd, open]);
     if (props.trigger === null) return null;
     return (
       <MenuPopover
@@ -1011,16 +1088,37 @@ export const ComposerCommandMenu = memo(
         mentionsEnvironments={offersLinkedEnvironments(picks.config)}
         projectId={picks.config && project ? project.id : null}
         repository={project?.repositoryIdentity?.displayName ?? null}
+        expandsSkillText={props.expandsSkillText}
         onEdit={props.onEdit}
+        onExpandSkill={props.onExpandSkill}
+        onAddSecret={props.onAddSecret}
       />
     );
   },
-  (previous, next) =>
-    previous.trigger === next.trigger &&
-    previous.atPromptStart === next.atPromptStart &&
-    previous.hasThread === next.hasThread &&
-    previous.onEdit === next.onEdit &&
-    previous.draftKey === next.draftKey &&
-    previous.threadRef.environmentId === next.threadRef.environmentId &&
-    previous.threadRef.threadId === next.threadRef.threadId,
+  (previous, next) => {
+    if (previous.trigger === null && next.trigger === null) {
+      return (
+        previous.cwd === next.cwd &&
+        previous.picks.selection?.instanceId === next.picks.selection?.instanceId &&
+        previous.threadRef.environmentId === next.threadRef.environmentId &&
+        previous.threadRef.threadId === next.threadRef.threadId
+      );
+    }
+    return (
+      previous.trigger === next.trigger &&
+      previous.atPromptStart === next.atPromptStart &&
+      previous.expandsSkillText === next.expandsSkillText &&
+      previous.hasThread === next.hasThread &&
+      previous.onEdit === next.onEdit &&
+      previous.onExpandSkill === next.onExpandSkill &&
+      previous.onAddSecret === next.onAddSecret &&
+      previous.draftKey === next.draftKey &&
+      previous.picks === next.picks &&
+      previous.local === next.local &&
+      previous.project === next.project &&
+      previous.cwd === next.cwd &&
+      previous.threadRef.environmentId === next.threadRef.environmentId &&
+      previous.threadRef.threadId === next.threadRef.threadId
+    );
+  },
 );

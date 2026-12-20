@@ -240,6 +240,20 @@ it.each([
   expect(searchableMessageSegments({ role, text, streaming: false })).toEqual(expected);
 });
 
+// regression: #56165 find labels `~/` chips from the host's home, as chat shows them
+it("labels home-relative chips against the host's home folder", () => {
+  expect(
+    searchableMessageSegments(
+      { role: "assistant", text: "`~/docs/notes.md` `/tmp/docs/notes.md`", streaming: false },
+      "/home/acme/alice/repo",
+      [],
+      undefined,
+      undefined,
+      "/home/acme/alice",
+    ),
+  ).toEqual(["notes.md · alice/docs notes.md · tmp/docs"]);
+});
+
 it("searches skill chip labels inside table cells as the chat renders them", () => {
   const text = "| $design |\n| --- |\n| Use $design |";
   expect(
@@ -259,12 +273,27 @@ it.each([
   ]);
 });
 
+it("joins soft line breaks when an insight appears only inside a code block", () => {
+  const text = "```text\n`★ Insight ─────`\n```\n\nWrapped\nprose.";
+  expect(searchableMessageSegments({ role: "assistant", text, streaming: false })).toEqual([
+    "`★ Insight ─────`\n",
+    "Wrapped prose.",
+  ]);
+});
+
 it("matches plain-text paragraph and line-break splitting across user and assistant messages", () => {
   expect(searchableMessageSegments({ role: "user", text: "", streaming: false })).toEqual([]);
   expect(
     searchableMessageSegments({
       role: "user",
       text: "\nFirst line\nSecond line\n\n\nNext paragraph: 10:30\n",
+      streaming: false,
+    }),
+  ).toEqual(["First line", " Second line", "Next paragraph: 10:30"]);
+  expect(
+    searchableMessageSegments({
+      role: "user",
+      text: "\r\nFirst line\r\nSecond line\r\n\r\n\r\nNext paragraph: 10:30\r\n",
       streaming: false,
     }),
   ).toEqual(["First line", " Second line", "Next paragraph: 10:30"]);
@@ -295,8 +324,33 @@ it("matches plain-text paragraph and line-break splitting across user and assist
   ).toEqual(["First", "Second", "Item"]);
 });
 
+it.each([
+  ["Read `x` then\n`y_z` too", ["Read x then", " y_z too"], ["Read x then y_z too"]],
+  ["Use `a``b` here", ["Use a``b here"], ["Use a``b here"]],
+  ["`a`_b_`c`", ["abc"], ["abc"]],
+])("renders identifiers and code spans in %j as chat shows them", (text, user, assistant) => {
+  expect(searchableMessageSegments({ role: "user", text, streaming: false })).toEqual(user);
+  expect(searchableMessageSegments({ role: "assistant", text, streaming: false })).toEqual(
+    assistant,
+  );
+});
+
 it("skips the hidden delimiter row of a one-column table without pipes", () => {
   expect(
     searchableMessageSegments({ role: "assistant", text: "Name\n:-\nAda", streaming: false }),
   ).toEqual(["Name", "Ada"]);
+});
+
+it("keeps inline and prose drive paths as written on a host that cannot open them", () => {
+  const message = {
+    role: "assistant",
+    text: "Open `C:\\work\\app.ts:42`, C:\\work\\.t3\\a.md and `src/app.ts`.",
+    streaming: false,
+  } as const;
+  expect(searchableMessageSegments(message, "/work", [], undefined, false)).toEqual([
+    "Open C:\\work\\app.ts:42, C:\\work\\.t3\\a.md and app.ts.",
+  ]);
+  expect(searchableMessageSegments(message, "/work", [], undefined, true)).toEqual([
+    "Open app.ts · C:/work · L42, a.md and app.ts · work/src.",
+  ]);
 });
