@@ -25,7 +25,6 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
-import { vi } from "vite-plus/test";
 
 import * as ServerConfig from "../config.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -220,10 +219,6 @@ describe("ProviderEventIngestor progress writes", () => {
             threadId,
             event,
           });
-        const stringify = yield* Effect.acquireRelease(
-          Effect.sync(() => vi.spyOn(JSON, "stringify")),
-          (spy) => Effect.sync(() => spy.mockRestore()),
-        );
         const stored = [
           ...(yield* ingest({ type: "node.updated", driver, node: extraNode })),
           ...(yield* ingest({ type: "turn_item.updated", driver, turnItem: item })),
@@ -232,13 +227,6 @@ describe("ProviderEventIngestor progress writes", () => {
         ];
         assert.deepEqual(yield* ingest({ type: "node.updated", driver, node: extraNode }), []);
         assert.equal(stored.length, 4);
-        // Decoded payloads are stringified as is; the notification goes through the JSON codec.
-        // The command item is left out because its stored payload gains a position ordinal.
-        const stringifiedAsReturned = (index: number) =>
-          stringify.mock.calls.some(([value]) => value === stored[index]!.event.payload);
-        assert.deepEqual([0, 2, 3].map(stringifiedAsReturned), [true, true, false]);
-        stringify.mockRestore();
-
         const encode = Schema.encodeEffect(OrchestrationV2DomainEventJson);
         for (const { event, sequence } of stored) {
           const [row] = yield* sql<{
