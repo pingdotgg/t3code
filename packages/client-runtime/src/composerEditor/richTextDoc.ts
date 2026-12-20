@@ -53,7 +53,6 @@ import {
   type RichTextMark,
 } from "./richText.ts";
 import { collectInlineContextIds } from "./inlineContextReferences.ts";
-import { isInsideMarkdownCode } from "@t3tools/shared/composerContextReferences";
 import { composerMathRanges } from "@t3tools/shared/composerInlineTokens";
 import { markdownMathRanges } from "./markdownMath.ts";
 
@@ -636,9 +635,18 @@ export function richTextAppendBoundary(
   const start = text.lastIndexOf("\n") + 1;
   const line = text.slice(start);
   const block = parseOpeningFence(line) || HORIZONTAL_RULE.test(line);
-  if (!block && !/[*_~`]$/.test(line)) return;
-  if (start && isInsideMarkdownCode(text, start) && isInsideMarkdownCode(text, text.length)) return;
+  const bareMarker = parseListPrefix(line)?.markerLength === line.length && !/[ \t]$/.test(line);
+  if (!block && !bareMarker && !/[*_~`]$/.test(line)) return;
+
+  // Match the editor's column-zero fences. Markdown also accepts indented openers.
+  let fence: string | undefined;
+  for (const previous of text.slice(0, start).split("\n")) {
+    if (!fence) fence = parseOpeningFence(previous)?.fence;
+    else if (isClosingFence(previous, fence)) fence = undefined;
+  }
+  if (fence) return isClosingFence(line, fence) ? "line" : undefined;
   if (block) return "line";
+  if (bareMarker) return "space";
 
   // The sent message also recognizes underscore emphasis. Only force a space if the mark would break.
   const underscores = line.endsWith("_");

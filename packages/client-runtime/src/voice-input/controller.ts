@@ -215,13 +215,12 @@ export function resolveTranscriptCommit(
   // ambiguous over repeated text, so insert after the selection under both extreme alignments.
   const unchanged = text === captured.text;
   // A select-all is usually left over from copying the draft, not a request to replace it.
-  const coversDraft = ({ text, selection }: VoiceDraftSnapshot) =>
-    text.length > 0 && selection.start === 0 && selection.end === text.length;
-  const fullSelection = coversDraft(captured);
-  const keepsDraft = unchanged && fullSelection;
+  const coversDraft = ({ start, end }: VoiceDraftSnapshot["selection"]) =>
+    text.length > 0 && start === 0 && end === text.length;
+  const keepsDraft = unchanged && coversDraft(captured.selection);
   // Leave the transcript with the caret after it, unless a native paste still targets the selection.
   const selection =
-    keepsDraft && !edit && coversDraft(current)
+    keepsDraft && !edit && coversDraft(current.selection)
       ? { start: text.length, end: text.length }
       : current.selection;
   const end = unchanged
@@ -236,7 +235,9 @@ export function resolveTranscriptCommit(
   const language = locale.split(/[-_]/)[0]!.toLowerCase();
   let insertion = replacement;
   const boundary =
-    fullSelection && end === text.length && captured.selection.appendBoundary?.(text, replacement);
+    isEmptySelection &&
+    end === text.length &&
+    captured.selection.appendBoundary?.(text, replacement);
   if (boundary === "line") {
     insertion = `\n${replacement}`;
   } else if (boundary === "space") {
