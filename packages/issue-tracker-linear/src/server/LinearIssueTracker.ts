@@ -556,11 +556,16 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, LinearApi.Lin
       }),
 
       update: Effect.fn("LinearIssueTracker.update")(function* (input) {
-        const { identifier } = yield* requireTeamIssue("update", input);
-        const scope =
-          input.labels !== undefined || input.assignees !== undefined
-            ? yield* requireTeam("update", input.scope)
-            : null;
+        const needsTeam = input.labels !== undefined || input.assignees !== undefined;
+        if (needsTeam) {
+          yield* requireIdentifier("update", input.key);
+        }
+        const [{ identifier }, scope] = needsTeam
+          ? yield* Effect.all(
+              [requireTeamIssue("update", input), requireTeam("update", input.scope)],
+              { concurrency: 2 },
+            )
+          : [yield* requireTeamIssue("update", input), null];
         yield* linear.updateIssue(identifier, {
           ...(input.title === undefined ? {} : { title: input.title }),
           ...(input.body === undefined ? {} : { description: input.body }),
@@ -574,12 +579,11 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, LinearApi.Lin
       }),
 
       setState: Effect.fn("LinearIssueTracker.setState")(function* (input) {
-        const { identifier } = yield* requireTeamIssue("setState", input);
-        const scope = yield* requireTeam("setState", input.scope);
-        const wanted = scope.team.states.nodes.find((state) => state.name === input.state);
+        const issue = yield* requireTeamIssue("setState", input);
+        const wanted = issue.team.states.nodes.find((state) => state.name === input.state);
         if (wanted === undefined)
           return yield* failed("setState", `This team's workflow has no "${input.state}" state.`);
-        yield* linear.updateIssue(identifier, { stateId: wanted.id });
+        yield* linear.updateIssue(issue.identifier, { stateId: wanted.id });
       }),
 
       setReaction: Effect.fn("LinearIssueTracker.setReaction")(function* (input) {
