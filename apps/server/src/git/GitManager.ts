@@ -1293,6 +1293,20 @@ export const make = Effect.gen(function* () {
         Effect.orElseSucceed(() => []),
       );
 
+  const readClaudeInstructions = Effect.fn("GitManager.readClaudeInstructions")(function* (
+    cwd: string,
+    settings: SourceControlTextGenerationSettings,
+  ) {
+    const isClaudeWriter =
+      settings.modelSelection.instanceId === "claudeAgent" ||
+      (yield* providerRegistry.getProviders).some(
+        (provider) =>
+          provider.instanceId === settings.modelSelection.instanceId &&
+          provider.driver === "claudeAgent",
+      );
+    return isClaudeWriter ? yield* readRepositoryInstructions(cwd, "CLAUDE.md") : "";
+  });
+
   const resolveStylePolicy = Effect.fn("GitManager.resolveStylePolicy")(function* (
     cwd: string,
     settings: SourceControlTextGenerationSettings,
@@ -1312,16 +1326,7 @@ export const make = Effect.gen(function* () {
       case "repo_conventions": {
         const subjects = yield* readRecentCommitSubjects(cwd);
         const agentInstructions = yield* readRepositoryInstructions(cwd, "AGENTS.md");
-        const isClaudeWriter =
-          settings.modelSelection.instanceId === "claudeAgent" ||
-          (yield* providerRegistry.getProviders).some(
-            (provider) =>
-              provider.instanceId === settings.modelSelection.instanceId &&
-              provider.driver === "claudeAgent",
-          );
-        const claudeInstructions = isClaudeWriter
-          ? yield* readRepositoryInstructions(cwd, "CLAUDE.md")
-          : "";
+        const claudeInstructions = yield* readClaudeInstructions(cwd, settings);
         const examples = [
           ...(subjects.length > 0
             ? [["Recent commit subjects from this repository:", ...subjects].join("\n")]
@@ -1355,7 +1360,7 @@ export const make = Effect.gen(function* () {
       case "repo_conventions":
         return (
           (yield* readRepositoryInstructions(cwd, "AGENTS.md")) !== "" ||
-          (yield* readRepositoryInstructions(cwd, "CLAUDE.md")) !== ""
+          (yield* readClaudeInstructions(cwd, settings)) !== ""
         );
     }
   });

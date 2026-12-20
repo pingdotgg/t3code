@@ -3660,6 +3660,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     readonly action: "commit" | "commit_push_pr";
     readonly threadId: ThreadId;
     readonly customInstructions?: string;
+    readonly claudeInstructions?: string;
     readonly seed: (
       worktreePath: string,
     ) => Effect.Effect<
@@ -3673,6 +3674,8 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     yield* runGit(repoDir, ["checkout", "-b", "feature/commit-thread-model"]);
     const remoteDir = yield* createBareRemote();
     yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
+    if (input.claudeInstructions)
+      NodeFS.writeFileSync(NodePath.join(repoDir, "CLAUDE.md"), input.claudeInstructions);
     NodeFS.writeFileSync(NodePath.join(repoDir, "commit-model.txt"), "model\n");
     const prompts = { commit: "", pr: "" };
     const writer = fromRunner("test", (request) => {
@@ -3734,6 +3737,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       const instanceId = claudeWorkProvider.instanceId;
       const prompts = yield* commitPrompt({
         action: "commit_push_pr",
+        claudeInstructions: "Claude only instructions",
         threadId,
         seed: (worktreePath) =>
           seedPrThread({
@@ -3773,6 +3777,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         expect(prompt).toContain('- model "claude-sonnet-5-5", harness unknown\n');
         expect(prompt).not.toContain("claude-haiku-5-5");
       }
+      expect(prompts.commit).not.toContain("Local CLAUDE.md:");
       expect(prompts.commit).not.toContain("gpt-6.2");
       expect(prompts.pr).toContain("gpt-6.2");
       // The commit prompt carries the producers, not the thread's history.
