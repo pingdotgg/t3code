@@ -23,6 +23,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -175,6 +176,7 @@ const make = Effect.gen(function* () {
    * stores a new entry, so a completion clears only its own, never a newer attempt's.
    */
   const owners = new Map<string, { readonly owner: "t3" | "agent" }>();
+  const startLocks = yield* KeyedLock.make<string>();
   const ownerKey = (input: ProviderMcpSignInStartInput) =>
     `${input.threadId}\u0000${input.providerThreadId}\u0000${input.server}`;
 
@@ -355,9 +357,9 @@ const make = Effect.gen(function* () {
       };
     },
     (effect, input) =>
-      effect.pipe(
-        Effect.catch(toSignInError(input, `Couldn't start the sign-in to ${input.server}.`)),
-      ),
+      startLocks
+        .withLock(ownerKey(input), effect)
+        .pipe(Effect.catch(toSignInError(input, `Couldn't start the sign-in to ${input.server}.`))),
   );
 
   /**
