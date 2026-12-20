@@ -40,8 +40,10 @@ import { m as mNow } from "../i18n/messages.ts";
 import { randomUUID } from "../platform/native.ts";
 import {
   clearDraftAttachments,
+  type DraftAttachment,
   moveDraftAttachments,
   readDraftAttachments,
+  uploadAttachmentsForSend,
 } from "./composerAttachments.ts";
 import {
   clearComposerDraft,
@@ -358,6 +360,7 @@ export function endQueuedRunEdit(ref: ThreadRef) {
 
 /** Drops one of the queued message's attachments from the edit; saving sends the rest. */
 export function removeQueuedRunEditAttachment(ref: ThreadRef, attachmentId: string) {
+  if (isQueuedRunEditSaving(ref)) return;
   const edit = queuedRunEdits.get(threadKey(ref));
   if (edit === null) return;
   // Its chip goes too, or the saved message keeps a reference to an attachment it no longer has.
@@ -382,30 +385,38 @@ export function removeQueuedRunEditAttachment(ref: ThreadRef, attachmentId: stri
  */
 export async function saveQueuedRunEdit(
   ref: ThreadRef,
+  edit: QueuedRunEdit,
   text: string,
-  added: ReadonlyArray<ChatAttachment>,
+  added: ReadonlyArray<DraftAttachment>,
   addedRecords: ReadonlyArray<ComposerContextRecord>,
 ): Promise<string | null> {
-  const key = threadKey(ref);
-  const edit = queuedRunEdits.get(key);
-  if (edit === null) return null;
-  const attachments = [...edit.existingAttachments, ...added];
-  if (text.trim().length === 0 && attachments.length === 0) {
+  if (!isCurrentQueuedRunEdit(ref, edit)) return null;
+  const count = edit.existingAttachments.length + added.length;
+  if (text.trim().length === 0 && count === 0) {
     return mNow(msg("A queued message cannot be left empty."));
   }
-  if (attachments.length > PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
+  if (count > PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
     return mNow(
       msg`Remove attachments until there are at most ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }}.`,
     );
   }
+  // Switching edits would discard the draft and its files while the upload is in flight.
+  const finish = queuedRunEdits.startSave(threadKey(ref));
+  if (finish === null) return null;
+  const uploaded = await uploadAttachmentsForSend(ref.environmentId, added).catch(
+    (error: unknown) => {
+      finish(false);
+      throw error;
+    },
+  );
+  if (uploaded._tag === "Failed") return finish(false) ? uploaded.message : null;
+  const attachments = [...edit.existingAttachments, ...uploaded.references];
   // The composer draft holds only the chips added while editing; the message keeps its own.
   const keptRecords = (edit.context?.records ?? []).filter(
     (record) =>
       !("attachmentId" in record) ||
       attachments.some((attachment) => attachment.id === record.attachmentId),
   );
-  const finish = queuedRunEdits.startSave(key);
-  if (finish === null) return null;
   const result = await runAtomCommand(appAtomRegistry, threadEnvironment.editQueuedRun, {
     environmentId: ref.environmentId,
     input: {
