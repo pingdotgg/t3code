@@ -1,5 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Workflow tests execute checked-in shell and expressions.
 import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -424,7 +425,7 @@ it("resolves stable, nightly, and private fork versions with channel isolation",
   });
   assert.equal(nightlyTag.status, 0, nightlyTag.stderr);
   assert.equal(nightlyTag.outputs.version, "0.2.8-nightly.20261215.42");
-  assert.equal(nightlyTag.outputs.version_code, "101002008");
+  assert.equal(nightlyTag.outputs.version_code, "534800042");
   assert.equal(nightlyTag.outputs.release_channel, "nightly");
   assert.equal(nightlyTag.outputs.release_tag, "v0.2.8-nightly.20261215.42");
   assert.equal(nightlyTag.outputs.should_publish, "true");
@@ -451,7 +452,8 @@ it("resolves stable, nightly, and private fork versions with channel isolation",
   });
   assert.equal(nightlyDispatch.status, 0, nightlyDispatch.stderr);
   assert.equal(nightlyDispatch.outputs.version, "0.2.8-nightly.20261215.77");
-  assert.equal(nightlyDispatch.outputs.version_code, "101002008");
+  assert.equal(nightlyDispatch.outputs.version_code, "534800077");
+  assert.ok(Number(nightlyDispatch.outputs.version_code) > Number(nightlyTag.outputs.version_code));
   assert.equal(nightlyDispatch.outputs.release_channel, "nightly");
   assert.equal(nightlyDispatch.outputs.release_tag, "v0.2.8-nightly.20261215.77");
   assert.equal(nightlyDispatch.outputs.should_publish, "true");
@@ -474,7 +476,7 @@ it("resolves stable, nightly, and private fork versions with channel isolation",
   });
   assert.equal(overflowedReleases.status, 0, overflowedReleases.stderr);
   assert.equal(overflowedReleases.outputs.version, "0.2.8-nightly.20261215.77");
-  assert.equal(overflowedReleases.outputs.version_code, "101002008");
+  assert.equal(overflowedReleases.outputs.version_code, "534800077");
   assert.equal(overflowedReleases.outputs.release_channel, "nightly");
   assert.equal(overflowedReleases.outputs.release_tag, "v0.2.8-nightly.20261215.77");
   assert.equal(overflowedReleases.outputs.should_publish, "true");
@@ -514,11 +516,24 @@ it("isolates Android nightly builds from OTA and stable APK update links", () =>
     { publish_nightly: true },
     { release_channel: "nightly", should_publish: "true", has_ota_cert: "true" },
   );
-  assert.equal(evaluate(env.T3CODE_MOBILE_UPDATES_ENABLED ?? "", nightly), "0");
-  assert.equal(evaluate(env.T3CODE_MOBILE_UPDATES_URL ?? "", nightly), "");
-  assert.equal(evaluate(env.T3CODE_MOBILE_CODE_SIGNING_CERT ?? "", nightly), "");
-  assert.equal(evaluate(env.T3CODE_ANDROID_APK_UPDATE_URL ?? "", nightly), "");
-  assert.equal(evaluate(env.MOBILE_VERSION_POLICY ?? "", nightly), "appVersion");
+  const nightlyWithoutCert = context(
+    "workflow_dispatch",
+    "refs/heads/main",
+    { publish_nightly: true },
+    { release_channel: "nightly", should_publish: "true", has_ota_cert: "false" },
+  );
+  const expectedNightlyApkUpdateUrl =
+    "https://github.com/uiliugang/t3code/releases/download/update-feed/nightly-android-update.json";
+  for (const nightlyCase of [nightly, nightlyWithoutCert]) {
+    assert.equal(evaluate(env.T3CODE_MOBILE_UPDATES_ENABLED ?? "", nightlyCase), "0");
+    assert.equal(evaluate(env.T3CODE_MOBILE_UPDATES_URL ?? "", nightlyCase), "");
+    assert.equal(evaluate(env.T3CODE_MOBILE_CODE_SIGNING_CERT ?? "", nightlyCase), "");
+    assert.equal(
+      evaluate(env.T3CODE_ANDROID_APK_UPDATE_URL ?? "", nightlyCase),
+      expectedNightlyApkUpdateUrl,
+    );
+    assert.equal(evaluate(env.MOBILE_VERSION_POLICY ?? "", nightlyCase), "appVersion");
+  }
 
   const stable = context(
     "push",
@@ -536,6 +551,17 @@ it("isolates Android nightly builds from OTA and stable APK update links", () =>
     "https://ota.uiliugang.site/android/apk.json",
   );
   assert.equal(evaluate(env.MOBILE_VERSION_POLICY ?? "", stable), "fingerprint");
+
+  const stableWithoutCert = context(
+    "push",
+    "refs/tags/v0.2.8",
+    {},
+    { release_channel: "stable", has_ota_cert: "false" },
+  );
+  assert.equal(
+    evaluate(env.T3CODE_ANDROID_APK_UPDATE_URL ?? "", stableWithoutCert),
+    "https://github.com/uiliugang/t3code/releases/latest/download/android-update.json",
+  );
 
   const fingerprintAssert = workflow.jobs.android.steps.find(
     (step) => step.name === "Assert the APK resolves its runtimeVersion from the fingerprint",
@@ -634,11 +660,24 @@ it("publishes nightlies as prereleases without touching stable latest or OTA poi
   assert.ok(nightlyEnd > nightlyStart);
   const nightlyScript = publishStep.run.slice(nightlyStart, nightlyEnd + "exit 0".length);
   assert.include(nightlyScript, "--prerelease --latest=false");
+  assert.include(nightlyScript, "test -f nightly-android-update.json");
   assert.include(nightlyScript, "test ! -f android-update.json");
+  assert.include(
+    nightlyScript,
+    'sha256sum *.dmg ${mac_updater_files[@]+"${mac_updater_files[@]}"} *.apk *.AppImage *.deb nightly-linux*.yml nightly-android-update.json t3-*.tar.gz t3-browser-bridge-*.xpi > SHA256SUMS',
+  );
+  assert.include(
+    nightlyScript,
+    'gh release create "$RELEASE_TAG" *.dmg ${mac_updater_files[@]+"${mac_updater_files[@]}"} *.apk *.AppImage *.deb nightly-linux*.yml nightly-android-update.json t3-*.tar.gz t3-browser-bridge-*.xpi SHA256SUMS',
+  );
   assert.include(nightlyScript, 'tag_args=(--target "$TARGET_SHA")');
   assert.include(nightlyScript, "tag_args=(--verify-tag)");
   assert.include(nightlyScript, 'gh api "repos/$GH_REPO/releases/tags/$RELEASE_TAG"');
   assert.include(nightlyScript, "nightly.json");
+  assert.include(
+    nightlyScript,
+    'gh release upload update-feed nightly.json nightly-android-update.json --repo "$GH_REPO" --clobber',
+  );
   assert.include(nightlyScript, "update-feed");
   assert.include(nightlyScript, "--draft=false --prerelease --latest=false");
   assert.include(nightlyScript, 'tagName != "hot-update-live"');
@@ -649,6 +688,7 @@ it("publishes nightlies as prereleases without touching stable latest or OTA poi
 
   const stableScript = publishStep.run.slice(nightlyEnd);
   assert.include(stableScript, "latest-linux.yml");
+  assert.include(stableScript, "test ! -f nightly-android-update.json");
   assert.include(stableScript, "android-update.json");
   assert.include(stableScript, "make_latest=legacy");
   assert.include(stableScript, "hot-update-live");
@@ -685,7 +725,113 @@ it("publishes nightlies as prereleases without touching stable latest or OTA poi
     (step) => step.name === "Prepare Android APK update manifest",
   );
   assert.ok(apkManifest?.if);
-  assert.include(apkManifest.if, "needs.prepare.outputs.release_channel == 'stable'");
+  assert.ok(apkManifest?.run);
+  assert.equal(apkManifest.env?.RELEASE_CHANNEL, "${{ needs.prepare.outputs.release_channel }}");
+  assert.equal(apkManifest.env?.RELEASE_TAG, "${{ needs.prepare.outputs.release_tag }}");
+  assert.equal(apkManifest.env?.RELEASE_VERSION, "${{ needs.prepare.outputs.version }}");
+  assert.equal(
+    evaluate(
+      apkManifest.if,
+      context(
+        "workflow_dispatch",
+        "refs/heads/main",
+        { publish_nightly: true },
+        { release_channel: "nightly", android_mode: "apk", should_publish: "true" },
+      ),
+    ),
+    true,
+  );
+  assert.equal(
+    evaluate(
+      apkManifest.if,
+      context(
+        "push",
+        "refs/tags/v0.2.8",
+        {},
+        { release_channel: "stable", android_mode: "apk", should_publish: "true" },
+      ),
+    ),
+    true,
+  );
+  assert.equal(
+    evaluate(
+      apkManifest.if,
+      context(
+        "push",
+        "refs/tags/v0.2.8",
+        {},
+        { release_channel: "stable", android_mode: "ota", should_publish: "true" },
+      ),
+    ),
+    false,
+  );
+
+  for (const scenario of [
+    {
+      channel: "nightly",
+      tag: "v0.2.8-nightly.20261215.77",
+      version: "0.2.8-nightly.20261215.77",
+      versionCode: "534800077",
+      fingerprint: "ignored-on-nightly",
+      expectedFile: "nightly-android-update.json",
+      forbiddenFile: "android-update.json",
+      expectRuntimeVersion: false,
+    },
+    {
+      channel: "stable",
+      tag: "v0.2.8",
+      version: "0.2.8",
+      versionCode: "101002008",
+      fingerprint: "fp-stable-028",
+      expectedFile: "android-update.json",
+      forbiddenFile: "nightly-android-update.json",
+      expectRuntimeVersion: true,
+    },
+  ] as const) {
+    const dir = NodeFS.mkdtempSync(
+      NodePath.join(NodeOS.tmpdir(), `fork-release-apk-manifest-${scenario.channel}-`),
+    );
+    try {
+      const apkName = `T3-Code-${scenario.version}-android.apk`;
+      const apkBytes = `fake-apk-${scenario.channel}`;
+      const expectedSha256 = NodeCrypto.createHash("sha256").update(apkBytes).digest("hex");
+      NodeFS.writeFileSync(NodePath.join(dir, apkName), apkBytes);
+      const result = NodeChildProcess.spawnSync("bash", ["-c", apkManifest.run], {
+        cwd: dir,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          GH_REPO: "uiliugang/t3code",
+          RELEASE_CHANNEL: scenario.channel,
+          RELEASE_TAG: scenario.tag,
+          RELEASE_VERSION: scenario.version,
+          RELEASE_VERSION_CODE: scenario.versionCode,
+          ANDROID_FINGERPRINT: scenario.fingerprint,
+        },
+      });
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(NodeFS.existsSync(NodePath.join(dir, scenario.forbiddenFile)), false);
+      const manifest = JSON.parse(
+        NodeFS.readFileSync(NodePath.join(dir, scenario.expectedFile), "utf8"),
+      );
+      assert.equal(manifest.packageName, "com.uiliugang.t3code");
+      assert.equal(manifest.versionCode, Number(scenario.versionCode));
+      assert.equal(manifest.versionName, scenario.version);
+      assert.equal(
+        manifest.url,
+        `https://github.com/uiliugang/t3code/releases/download/${scenario.tag}/${apkName}`,
+      );
+      assert.equal(manifest.sha256, expectedSha256);
+      if (scenario.expectRuntimeVersion) {
+        assert.equal(manifest.runtimeVersion, scenario.fingerprint);
+      } else {
+        assert.notProperty(manifest, "runtimeVersion");
+      }
+    } finally {
+      NodeFS.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
   const otaAssets = workflow.jobs.publish.steps.find(
     (step) => step.name === "Prepare Android OTA release assets",
   );

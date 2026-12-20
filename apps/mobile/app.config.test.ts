@@ -128,15 +128,25 @@ it("configures a standalone Android release without upstream OTA", async () => {
   );
 });
 
-it("enables APK installation only in builds configured with an update source", async () => {
-  vi.stubEnv("T3CODE_ANDROID_APK_UPDATE_URL", "https://example.com/android-update.json");
-  const config = await loadConfig("production");
-  expect(config.extra?.androidApkUpdateUrl).toBe("https://example.com/android-update.json");
-  expect(config.android?.permissions).toContain("android.permission.REQUEST_INSTALL_PACKAGES");
-  expect(config.android?.blockedPermissions).not.toContain(
-    "android.permission.REQUEST_INSTALL_PACKAGES",
-  );
-});
+it.each([
+  [undefined, true],
+  ["0", false],
+] as const)(
+  "enables APK installation only in builds configured with an update source (T3CODE_MOBILE_UPDATES_ENABLED=%j)",
+  async (updatesEnabled, expectedUpdatesEnabled) => {
+    vi.stubEnv("T3CODE_ANDROID_APK_UPDATE_URL", "https://example.com/android-update.json");
+    if (updatesEnabled !== undefined) {
+      vi.stubEnv("T3CODE_MOBILE_UPDATES_ENABLED", updatesEnabled);
+    }
+    const config = await loadConfig("production");
+    expect(config.extra?.androidApkUpdateUrl).toBe("https://example.com/android-update.json");
+    expect(config.updates?.enabled).toBe(expectedUpdatesEnabled);
+    expect(config.android?.permissions).toContain("android.permission.REQUEST_INSTALL_PACKAGES");
+    expect(config.android?.blockedPermissions).not.toContain(
+      "android.permission.REQUEST_INSTALL_PACKAGES",
+    );
+  },
+);
 
 it.each(["http://example.com/update.json", "https://user:password@example.com/update.json"])(
   "rejects an unsafe APK update source: %s",

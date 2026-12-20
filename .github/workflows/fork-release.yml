@@ -155,9 +155,15 @@ jobs:
             should_publish=false
           fi
 
+          if [[ "$release_channel" == none ]]; then
+            version_code_input="${version%%-*}"
+          else
+            version_code_input="$version"
+          fi
+
           {
             echo "version=$version"
-            echo "version_code=$(node .github/scripts/android-version-code.cjs "${version%%-*}")"
+            echo "version_code=$(node .github/scripts/android-version-code.cjs "$version_code_input")"
             echo "release_channel=$release_channel"
             echo "release_tag=$release_tag"
             echo "should_publish=$should_publish"
@@ -514,7 +520,7 @@ jobs:
       T3CODE_MOBILE_UPDATES_ENABLED: ${{ needs.prepare.outputs.release_channel == 'nightly' && '0' || (needs.prepare.outputs.has_ota_cert == 'true' && '1' || '0') }}
       T3CODE_MOBILE_UPDATES_URL: ${{ needs.prepare.outputs.release_channel != 'nightly' && needs.prepare.outputs.has_ota_cert == 'true' && 'https://ota.uiliugang.site/expo/manifest' || '' }}
       T3CODE_MOBILE_CODE_SIGNING_CERT: ${{ needs.prepare.outputs.release_channel != 'nightly' && needs.prepare.outputs.has_ota_cert == 'true' && './certs/fork-ota-certificate.pem' || '' }}
-      T3CODE_ANDROID_APK_UPDATE_URL: ${{ needs.prepare.outputs.release_channel != 'nightly' && (needs.prepare.outputs.has_ota_cert == 'true' && 'https://ota.uiliugang.site/android/apk.json' || format('https://github.com/{0}/releases/latest/download/android-update.json', github.repository)) || '' }}
+      T3CODE_ANDROID_APK_UPDATE_URL: ${{ needs.prepare.outputs.release_channel == 'nightly' && format('https://github.com/{0}/releases/download/update-feed/nightly-android-update.json', github.repository) || (needs.prepare.outputs.has_ota_cert == 'true' && 'https://ota.uiliugang.site/android/apk.json' || format('https://github.com/{0}/releases/latest/download/android-update.json', github.repository)) }}
       MOBILE_VERSION_POLICY: ${{ needs.prepare.outputs.release_channel == 'nightly' && 'appVersion' || (needs.prepare.outputs.has_ota_cert == 'true' && 'fingerprint' || 'appVersion') }}
       EXPO_NO_GIT_STATUS: "1"
       NODE_OPTIONS: --max-old-space-size=4096
@@ -911,30 +917,44 @@ jobs:
           merge-multiple: true
           path: release
       - name: Prepare Android APK update manifest
-        if: needs.prepare.outputs.release_channel == 'stable' && needs.prepare.outputs.android_mode == 'apk'
+        if: (needs.prepare.outputs.release_channel == 'stable' || needs.prepare.outputs.release_channel == 'nightly') && needs.prepare.outputs.android_mode == 'apk'
         working-directory: release
         env:
           GH_REPO: ${{ github.repository }}
-          RELEASE_TAG: ${{ github.ref_name }}
+          RELEASE_CHANNEL: ${{ needs.prepare.outputs.release_channel }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
           RELEASE_VERSION_CODE: ${{ needs.prepare.outputs.version_code }}
         run: |
           test "$(find . -maxdepth 1 -name '*.apk' | wc -l)" -eq 1
           node --input-type=module <<'NODE'
           import { createHash } from 'node:crypto';
           import { readFileSync, writeFileSync } from 'node:fs';
-          const version = process.env.RELEASE_TAG.replace(/^v/, '');
+          const version = process.env.RELEASE_VERSION;
+          const releaseTag = process.env.RELEASE_TAG;
+          const versionCode = Number(process.env.RELEASE_VERSION_CODE);
+          if (!version || !releaseTag) {
+            throw new Error('Missing RELEASE_VERSION or RELEASE_TAG for Android update manifest.');
+          }
+          if (!Number.isInteger(versionCode) || versionCode < 1 || versionCode > 2_100_000_000) {
+            throw new Error(`Invalid Android versionCode: ${process.env.RELEASE_VERSION_CODE}`);
+          }
           const apk = `T3-Code-${version}-android.apk`;
           const update = {
             packageName: 'com.uiliugang.t3code',
-            versionCode: Number(process.env.RELEASE_VERSION_CODE),
+            versionCode,
             versionName: version,
-            url: `https://github.com/${process.env.GH_REPO}/releases/download/${process.env.RELEASE_TAG}/${apk}`,
+            url: `https://github.com/${process.env.GH_REPO}/releases/download/${releaseTag}/${apk}`,
             sha256: createHash('sha256').update(readFileSync(apk)).digest('hex'),
           };
-          if (process.env.ANDROID_FINGERPRINT) {
+          if (process.env.RELEASE_CHANNEL !== 'nightly' && process.env.ANDROID_FINGERPRINT) {
             update.runtimeVersion = process.env.ANDROID_FINGERPRINT;
           }
-          writeFileSync('android-update.json', JSON.stringify(update, null, 2) + '\n');
+          const manifestFile =
+            process.env.RELEASE_CHANNEL === 'nightly'
+              ? 'nightly-android-update.json'
+              : 'android-update.json';
+          writeFileSync(manifestFile, JSON.stringify(update, null, 2) + '\n');
           NODE
       - name: Prepare Android OTA release assets
         if: needs.prepare.outputs.release_channel == 'stable' && needs.prepare.outputs.android_mode == 'ota'
@@ -971,6 +991,7 @@ jobs:
             test "$(find . -maxdepth 1 -name '*.deb' | wc -l)" -eq 2
             test -f nightly-linux.yml
             test -f nightly-linux-arm64.yml
+            test -f nightly-android-update.json
             test ! -f android-update.json
             test -f "t3-${RELEASE_VERSION}-darwin-arm64.tar.gz"
             test -f "t3-${RELEASE_VERSION}-linux-x64.tar.gz"
@@ -987,7 +1008,7 @@ jobs:
               test "$(find . -maxdepth 1 -name '*.zip.blockmap' | wc -l)" -eq 0
               mac_release_note='macOS 应用采用临时签名，未经 Apple 公证，可从“设置 → 关于”下载安装包更新。'
             fi
-            sha256sum *.dmg ${mac_updater_files[@]+"${mac_updater_files[@]}"} *.apk *.AppImage *.deb nightly-linux*.yml t3-*.tar.gz t3-browser-bridge-*.xpi > SHA256SUMS
+            sha256sum *.dmg ${mac_updater_files[@]+"${mac_updater_files[@]}"} *.apk *.AppImage *.deb nightly-linux*.yml nightly-android-update.json t3-*.tar.gz t3-browser-bridge-*.xpi > SHA256SUMS
             previous_tag=$(gh release list --repo "$GH_REPO" --exclude-drafts --limit 100 \
               --json tagName --jq 'map(select(.tagName != env.RELEASE_TAG and .tagName != "hot-update-live" and .tagName != "update-feed"))[0].tagName // empty')
             notes_args=(--generate-notes)
@@ -998,8 +1019,8 @@ jobs:
             if [[ "$IS_TAG" == true ]]; then
               tag_args=(--verify-tag)
             fi
-            release_notes="每日构建版（Nightly）预发布，仅供测试 nightly 渠道使用，不影响稳定版用户。本版本提供 Apple Silicon macOS DMG 与 CLI、支持 nightly 自动更新的 Linux x64/arm64 AppImage、DEB 与 CLI、独立签名的 ARM64 Android APK，以及未经 AMO 在线签名的 Zen/Firefox 浏览器扩展（t3-browser-bridge-*.xpi）。${mac_release_note}"
-            gh release create "$RELEASE_TAG" *.dmg ${mac_updater_files[@]+"${mac_updater_files[@]}"} *.apk *.AppImage *.deb nightly-linux*.yml t3-*.tar.gz t3-browser-bridge-*.xpi SHA256SUMS \
+            release_notes="每日构建版（Nightly）预发布，仅供测试 nightly 渠道使用，不影响稳定版用户。本版本提供 Apple Silicon macOS DMG 与 CLI、支持 nightly 自动更新的 Linux x64/arm64 AppImage、DEB 与 CLI、支持 nightly 应用内 APK 自动更新（不启用 OTA 热更新）的独立签名 ARM64 Android APK，以及未经 AMO 在线签名的 Zen/Firefox 浏览器扩展（t3-browser-bridge-*.xpi）。${mac_release_note}"
+            gh release create "$RELEASE_TAG" *.dmg ${mac_updater_files[@]+"${mac_updater_files[@]}"} *.apk *.AppImage *.deb nightly-linux*.yml nightly-android-update.json t3-*.tar.gz t3-browser-bridge-*.xpi SHA256SUMS \
               "${tag_args[@]}" --prerelease --latest=false \
               --title "T3 Code Nightly $RELEASE_TAG (fork)" \
               "${notes_args[@]}" \
@@ -1008,8 +1029,8 @@ jobs:
             gh release view update-feed --repo "$GH_REPO" > /dev/null 2>&1 ||
               gh release create update-feed --repo "$GH_REPO" --prerelease --latest=false --target main \
                 --title "Update feed" \
-                --notes "The desktop updater reads this release to find the newest nightly. Do not delete it."
-            gh release upload update-feed nightly.json --repo "$GH_REPO" --clobber
+                --notes "The desktop and Android nightly updaters read this release to find the newest nightly. Do not delete it."
+            gh release upload update-feed nightly.json nightly-android-update.json --repo "$GH_REPO" --clobber
             gh release edit update-feed --repo "$GH_REPO" --draft=false --prerelease --latest=false
             exit 0
           fi
@@ -1017,6 +1038,7 @@ jobs:
           test "$(find . -maxdepth 1 -name '*.dmg' | wc -l)" -eq 1
           test ! -f latest-mac.yml
           test ! -f nightly-mac.yml
+          test ! -f nightly-android-update.json
           test "$(find . -maxdepth 1 -name '*.zip' | wc -l)" -eq 0
           test "$(find . -maxdepth 1 -name '*.zip.blockmap' | wc -l)" -eq 0
           test "$(find . -maxdepth 1 -name '*.AppImage' | wc -l)" -eq 2

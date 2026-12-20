@@ -33,15 +33,20 @@ highest stable release, e.g. `0.2.8-nightly.YYYYMMDD.<run>`) or push a matching
 cancelled mid-run. They publish with `--prerelease --latest=false` (never
 `make_latest=legacy`), skip live AMO signing, disable Android OTA and never publish
 `android-update.json` or touch `hot-update-live`, and upload Linux
-`nightly-linux*.yml` manifests plus `update-feed/nightly.json` so only users who switch
-to the Nightly track in Settings → About see these builds. Stable users and stable
-auto-update feeds are unaffected. CLI archives cover macOS arm64 and Linux x64/arm64. This fork's clients,
+`nightly-linux*.yml` manifests plus `update-feed/nightly.json` and
+`update-feed/nightly-android-update.json` so only desktop users who switch to the Nightly
+track in Settings → About and installed Android Nightly APKs see these builds. Stable users
+and stable auto-update feeds are unaffected. CLI archives cover macOS arm64 and Linux x64/arm64. This fork's clients,
 CLI installers, and npm launcher download runtimes from `uiliugang/t3code`,
 independently of desktop update settings. Use a tagged release for SSH connections:
 manual branch builds have temporary versions with no matching published runtime.
-Android uses `com.uiliugang.t3code`. Its versionCode is
+Android uses `com.uiliugang.t3code`. Its stable versionCode is
 `101000000 + major * 1000000 + minor * 1000 + patch`, with major at most 1998
-and minor/patch at most 999. Historical `0.0.0` through `0.0.18` and the misnumbered
+and minor/patch at most 999. Nightly builds use a dedicated strictly increasing band,
+`500000000 + daysSince20260101 * 100000 + build` (with `build` in `1..99999`), so
+consecutive Nightly APKs upgrade in place via `update-feed/nightly-android-update.json`
+without enabling Expo OTA; returning from Nightly to Stable requires uninstalling Nightly
+first. Historical `0.0.0` through `0.0.18` and the misnumbered
 `0.1.9` retain the old base of `100000000`. The corrected `0.0.19` sequence can thus
 upgrade both `0.0.18` and `0.1.9` without uninstalling. Do not reuse `0.1.9` for a new
 release. Rebuilding the same version keeps the same versionCode;
