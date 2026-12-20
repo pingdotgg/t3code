@@ -343,23 +343,11 @@ const make = Effect.gen(function* () {
         if (Option.isNone(native)) return yield* fail(input.server, started.failure.detail);
       }
       const { providerThread, mcpSignIn } = yield* resolve(input);
-      const previous = owners.get(key);
-      const attempt = { owner: "agent" } as const;
-      owners.set(key, attempt);
-      const { authorizationUrl } = yield* mcpSignIn
-        .start({
-          providerThread,
-          server: input.server,
-        })
-        .pipe(
-          Effect.onError(() =>
-            Effect.sync(() => {
-              if (owners.get(key) !== attempt) return;
-              if (previous === undefined) owners.delete(key);
-              else owners.set(key, previous);
-            }),
-          ),
-        );
+      const { authorizationUrl } = yield* mcpSignIn.start({
+        providerThread,
+        server: input.server,
+      });
+      owners.set(key, { owner: "agent" });
       if (authorizationUrl === null) yield* signedIn(input.server, input);
       return {
         authorizationUrl,
