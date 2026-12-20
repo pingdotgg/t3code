@@ -1462,6 +1462,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
 
     it.effect("allows explicit home projects while excluding home at root", () =>
       Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const nowMs = Date.parse("2026-11-08T12:00:00.000Z");
         yield* TestClock.setTime(nowMs);
@@ -1469,13 +1470,19 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         const codexHomePath = yield* makeTempDir("t3code-codex-home-");
         const homeDir = yield* makeTempDir("t3code-home-");
         const rootPath = path.parse(homeDir).root;
-        const sessionId = "11111111-2222-4333-8444-555555555555";
-        const line = (type: string, cwd: string, content: unknown) =>
+        const homeSessionId = "11111111-2222-4333-8444-555555555555";
+        const rootSessionId = "33333333-4444-4555-8666-777777777777";
+        const line = (type: string, cwd: string, sessionId: string, content: unknown) =>
           encodeTranscriptRecord({ type, cwd, sessionId, message: { role: type, content } });
-        for (const [index, cwd] of [homeDir, rootPath].entries()) {
+        for (const [index, [cwd, sessionId]] of (
+          [
+            [homeDir, homeSessionId],
+            [rootPath, rootSessionId],
+          ] as const
+        ).entries()) {
           yield* writeTranscript({
             filePath: path.join(claudeHomePath, "projects", `-h-${index}`, `${sessionId}.jsonl`),
-            contents: `${line("user", cwd, `m${index}`)}\n${line("assistant", cwd, [{ type: "text", text: "ok" }])}`,
+            contents: `${line("user", cwd, sessionId, `m${index}`)}\n${line("assistant", cwd, sessionId, [{ type: "text", text: "ok" }])}`,
             mtimeMs: nowMs - 1_000 + index,
           });
         }
@@ -1493,10 +1500,38 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         expect(yield* scanPaths()).toEqual([rootPath]);
         expect(yield* scanPaths([homeDir])).toEqual([homeDir, rootPath].toSorted());
         expect(yield* scanPaths(["~"])).toEqual(["~", rootPath].toSorted());
-        expect(yield* recentIds(homeDir)).toEqual([sessionId]);
-        expect(yield* recentIds("~")).toEqual([sessionId]);
+        expect(yield* recentIds(homeDir)).toEqual([homeSessionId]);
+        expect(yield* recentIds("~")).toEqual([homeSessionId]);
         expect(yield* scanPaths([rootPath], rootPath)).toEqual([homeDir]);
         expect(yield* recentIds(rootPath, rootPath)).toEqual([]);
+
+        const symlinkParent = yield* makeTempDir("t3code-home-link-");
+        const symlinkHome = path.join(symlinkParent, "home");
+        const wtDir = yield* makeTempDir("t3code-home-wt-");
+        const wtSessionId = "22222222-3333-4444-8555-666666666666";
+        yield* fileSystem.symlink(homeDir, symlinkHome);
+        const wtGitDir = path.join(homeDir, ".git", "worktrees", "wt");
+        yield* fileSystem.makeDirectory(wtGitDir, { recursive: true });
+        yield* fileSystem.writeFileString(path.join(homeDir, ".git", "config"), "[core]\n");
+        yield* fileSystem.writeFileString(path.join(wtGitDir, "commondir"), "../..\n");
+        yield* fileSystem.writeFileString(path.join(wtGitDir, "HEAD"), "ref: refs/heads/main\n");
+        yield* fileSystem.writeFileString(
+          path.join(wtDir, ".git"),
+          `gitdir: ${path.join(symlinkHome, ".git", "worktrees", "wt")}\n`,
+        );
+        yield* writeTranscript({
+          filePath: path.join(claudeHomePath, "projects", "-h-wt", `${wtSessionId}.jsonl`),
+          contents: `${line("user", wtDir, wtSessionId, "wt")}\n${line("assistant", wtDir, wtSessionId, [{ type: "text", text: "ok" }])}`,
+          mtimeMs: nowMs - 500,
+        });
+
+        const symlinkScan = yield* runScan({
+          claudeHomePath,
+          codexHomePath,
+          importedWorkspaceRoots: [homeDir],
+        }).pipe(Effect.provideService(HostProcess.HomeDirectory, symlinkHome));
+        expect(symlinkScan.candidates.find((c) => c.path === homeDir)?.threadCount).toBe(2);
+        expect(yield* recentIds(homeDir, symlinkHome)).toContain(wtSessionId);
       }),
     );
 

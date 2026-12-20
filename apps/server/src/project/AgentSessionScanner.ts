@@ -2337,11 +2337,10 @@ export const make = Effect.gen(function* () {
   ) {
     const root = path.resolve(expandHomePath(workspaceRoot, homeDir));
     const realRoot = yield* fileSystem.realPath(root).pipe(Effect.orElseSucceed(() => root));
-    const allowHomeDir =
-      homeCanBeExplicitProject && (isHomeDirPath(root) || isHomeDirPath(realRoot));
+    const isHomeRoot = homeCanBeExplicitProject && (isHomeDirPath(root) || isHomeDirPath(realRoot));
     if (
-      isExcludedProjectPath(root, configuredT3Dirs, allowHomeDir) ||
-      isExcludedProjectPath(realRoot, realT3Dirs, allowHomeDir)
+      isExcludedProjectPath(root, configuredT3Dirs, isHomeRoot) ||
+      isExcludedProjectPath(realRoot, realT3Dirs, isHomeRoot)
     ) {
       yield* Effect.logWarning("Skipping agent session import for excluded project root", {
         reason: "excluded_project_root",
@@ -2349,6 +2348,9 @@ export const make = Effect.gen(function* () {
       return Stream.empty;
     }
     const rootIdentity = yield* directoryIdentity(root);
+    const allowHomeDir =
+      isHomeRoot ||
+      (homeCanBeExplicitProject && rootIdentity === (yield* directoryIdentity(resolvedHomeDir)));
     const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
     const cutoffMs = nowMs - RECENT_THREAD_WINDOW_MS;
 
