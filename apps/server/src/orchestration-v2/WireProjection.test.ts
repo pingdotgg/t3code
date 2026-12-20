@@ -251,6 +251,54 @@ describe("orchestration V2 wire projection", () => {
     ).toBeLessThan(270_000);
   });
 
+  it("never hands an MCP app a truncated string in place of its large tool result", () => {
+    const t3McpApp = {
+      attachmentId: "app-html",
+      server: "repro",
+      tool: "tasks",
+      resourceUri: "ui://repro/tasks",
+    };
+    const task = { id: "t1", title: "Buy milk" };
+    const result = {
+      content: [{ type: "text", text: `${JSON.stringify([task])}${" ".repeat(300_000)}` }],
+      structuredContent: { tasks: [task] },
+      _meta: { tasks: [task] },
+    };
+    const detail = projectTurnItemForDetail({
+      ...base,
+      type: "dynamic_tool" as const,
+      toolName: "repro.tasks",
+      input: {},
+      output: { t3McpApp, result },
+    });
+    const output = detail.type === "dynamic_tool" ? detail.output : undefined;
+
+    expect(output).toMatchObject({ t3McpApp });
+    expect(typeof (output as { result?: unknown } | undefined)?.result).toBe("object");
+    expect(output).toMatchObject({
+      result: { structuredContent: result.structuredContent, _meta: result._meta },
+    });
+    const projected = (output as { result: { content: ReadonlyArray<{ text: string }> } }).result;
+    expect(Buffer.byteLength(JSON.stringify(projected), "utf8")).toBeLessThanOrEqual(262_144);
+
+    // JSON escaping grows this text sixfold; it must still be cut, not dropped.
+    const escaped = projectTurnItemForDetail({
+      ...base,
+      type: "dynamic_tool" as const,
+      toolName: "repro.tasks",
+      input: {},
+      output: {
+        t3McpApp,
+        result: { ...result, content: [{ type: "text", text: "\u0001".repeat(200_000) }] },
+      },
+    });
+    const escapedResult = (
+      escaped as { output: { result: { content: ReadonlyArray<{ text: string }> } } }
+    ).output.result;
+    expect(escapedResult.content[0]?.text).toMatch(/output truncated for transport$/);
+    expect(Buffer.byteLength(JSON.stringify(escapedResult), "utf8")).toBeLessThanOrEqual(262_144);
+  });
+
   it("keeps failure evidence without retaining command output", () => {
     const item = {
       ...base,

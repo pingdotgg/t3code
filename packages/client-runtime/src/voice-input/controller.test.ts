@@ -225,6 +225,10 @@ describe("environment voice input", () => {
 describe("resolveTranscriptCommit", () => {
   it.each([
     ["Hello", "world", "Hello world"],
+    ["Привет", "мир", "Привет мир"],
+    ["Γεια", "σου", "Γεια σου"],
+    ["שלום", "עולם", "שלום עולם"],
+    ["코드를", "검토해 주세요", "코드를 검토해 주세요"],
     ["আগে", "কোড দেখো", "আগে কোড দেখো"],
     ["पहले", "कोड देखो", "पहले कोड देखो"],
     ["मैं ठीक हूँ।", "आप कैसे हैं", "मैं ठीक हूँ। आप कैसे हैं"],
@@ -244,6 +248,12 @@ describe("resolveTranscriptCommit", () => {
 
   it.each([
     ["Korean", "코드를", 3, "검토해 주세요", "ko_KR", "코드를 검토해 주세요"],
+    ["Cyrillic after the caret", "мир", 0, "Привет", "auto", "Привет мир"],
+    ["Greek after the caret", "σου", 0, "Γεια", "auto", "Γεια σου"],
+    ["Hebrew after the caret", "עולם", 0, "שלום", "auto", "שלום עולם"],
+    ["Hebrew after a maqaf", "רב־", 3, "לשוני", "auto", "רב־לשוני"],
+    ["Hebrew ending in a maqaf", "לשוני", 0, "רב־", "auto", "רב־לשוני"],
+    ["Korean after the caret", "검토해 주세요", 0, "코드를", "auto", "코드를 검토해 주세요"],
     ["a non-ASCII word after the caret", "Änderungen", 0, "Weitere", "de_DE", "Weitere Änderungen"],
     ["Bangla after the caret", "কোডটা", 0, "আগে", "auto", "আগে কোডটা"],
     ["Hindi after the caret", "कोड देखो", 0, "पहले", "auto", "पहले कोड देखो"],
@@ -252,6 +262,8 @@ describe("resolveTranscriptCommit", () => {
     ["Urdu after a full stop", "ٹھیک ہے۔", 8, "آپ کیسے ہیں", "ur-PK", "ٹھیک ہے۔ آپ کیسے ہیں"],
     ["Urdu before a full stop", "ٹھیک ۔", 5, "تھا", "auto", "ٹھیک تھا۔"],
     ["Urdu full stop dictated alone", "ٹھیک ہے", 7, "۔", "auto", "ٹھیک ہے۔"],
+    ["Urdu full stop before a word", "آپ کیسے ہیں", 0, "ٹھیک ہے۔", "auto", "ٹھیک ہے۔ آپ کیسے ہیں"],
+    ["Arabic after a percent sign", "50٪", 3, "من الملفات", "auto", "50٪ من الملفات"],
     ["after a closing curly quote", "He said “hi”", 12, "then", "en-US", "He said “hi” then"],
     ["period after a closing curly quote", "He said “hi”", 12, ".", "en-US", "He said “hi”."],
     ["after an opening Swedish quote", "Han sa: ”", 9, "hej", "sv-SE", "Han sa: ”hej"],
@@ -295,6 +307,15 @@ describe("resolveTranscriptCommit", () => {
       text: expected,
       selection: { start: 0, end: 0 },
     });
+  });
+
+  it("keeps the draft when its whole text was selected as dictation started", () => {
+    const text = "first dictation. second dictation.";
+    const captured = draft({ text, selection: { start: 0, end: text.length } });
+    const result = resolveTranscriptCommit(captured, captured, "third dictation", "en-US");
+    expect(result).toMatchObject({ kind: "commit" });
+    expect(result.kind === "commit" && result.text).toContain(text);
+    expect(result.kind === "commit" && result.text).toContain("third dictation");
   });
 });
 

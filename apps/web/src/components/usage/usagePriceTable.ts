@@ -95,7 +95,10 @@ export function usagePriceTableChanges(
     }
     const alias = (draft.alias ?? currentAlias ?? "").trim();
     if (alias !== "") {
-      if (draft.alias === undefined && Object.keys(draft.values).length > 0) {
+      if (
+        draft.alias === undefined &&
+        Object.values(draft.values).some((value) => value.trim() !== "")
+      ) {
         errors.set(
           draft.id,
           resolve(
