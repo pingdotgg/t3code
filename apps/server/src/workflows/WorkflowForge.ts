@@ -116,11 +116,10 @@ export const standingOf = (
   return {
     state: detail.state,
     // Pending first: the wait is for none of them still running, even once one has failed.
-    checks:
-      counted.length === 0
-        ? unread
-          ? "pending"
-          : "none"
+    checks: unread
+      ? "pending"
+      : counted.length === 0
+        ? "none"
         : pending
           ? "pending"
           : failing
