@@ -13,7 +13,9 @@ import * as Semaphore from "effect/Semaphore";
 import * as ServerConfig from "../config.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { routineSpan } from "@t3tools/shared/observability";
-import { restrictToCurrentUser } from "./windowsOwnerOnlyAcl.ts";
+import { restrictFileToCurrentUser, WindowsAclError } from "./windowsOwnerOnlyAcl.ts";
+
+const isWindowsAclError = Schema.is(WindowsAclError);
 
 const secretStoreErrorContext = {
   resource: Schema.String,
@@ -183,24 +185,32 @@ export const make = Effect.gen(function* () {
         }),
     ),
   );
-  if ((yield* HostProcess.Platform) === "win32") {
-    // Hardening only: a volume without ACLs (FAT, some shares) or an entry the user cannot
-    // re-ACL (left by an elevated run) must not keep the server from starting.
-    yield* Effect.try({
-      try: () => restrictToCurrentUser(serverConfig.secretsDir),
-      catch: (cause) =>
-        new SecretStoreSecureError({
-          resource: `secrets directory ${serverConfig.secretsDir}`,
-          cause,
-        }),
-    }).pipe(
-      Effect.catch((error) =>
-        Effect.logWarning("Could not restrict the secrets directory to the current user", {
-          error: error.message,
-          cause: String(error.cause),
-        }),
-      ),
-    );
+  const isWindows = (yield* HostProcess.Platform) === "win32";
+  // Runs on each new secret before its bytes are written; rename and link keep the DACL.
+  const restrictToOwner = (file: string) =>
+    isWindows
+      ? Effect.try({
+          try: () => restrictFileToCurrentUser(file),
+          catch: (cause) =>
+            isWindowsAclError(cause) ? cause : new WindowsAclError({ call: "unknown", cause }),
+        })
+      : Effect.void;
+  if (isWindows) {
+    // Secrets saved by earlier builds inherited the directory's grants. The directory itself keeps
+    // them: delivered files under `files/` must stay readable to the agent command they are for.
+    const names = yield* fileSystem
+      .readDirectory(serverConfig.secretsDir)
+      .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+    for (const name of names.filter((entry) => entry.endsWith(".bin"))) {
+      yield* restrictToOwner(path.join(serverConfig.secretsDir, name)).pipe(
+        Effect.catch(({ call, win32Error }) =>
+          Effect.logWarning("Could not restrict a saved secret to the current user", {
+            call,
+            win32Error,
+          }),
+        ),
+      );
+    }
   }
 
   // Some names carry text from outside the server; one with a separator would leave the directory.
@@ -250,7 +260,13 @@ export const make = Effect.gen(function* () {
       Effect.flatMap((uuid) => {
         const tempPath = `${secretPath}.${uuid}.tmp`;
         return Effect.gen(function* () {
-          yield* fileSystem.writeFile(tempPath, value);
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const file = yield* fileSystem.open(tempPath, { flag: "wx", mode: 0o600 });
+              yield* restrictToOwner(tempPath);
+              yield* file.writeAll(value);
+            }),
+          );
           yield* fileSystem.chmod(tempPath, 0o600);
           yield* fileSystem.rename(tempPath, secretPath);
           yield* fileSystem.chmod(secretPath, 0o600);
@@ -287,6 +303,7 @@ export const make = Effect.gen(function* () {
           yield* Effect.scoped(
             Effect.gen(function* () {
               const file = yield* fileSystem.open(tempPath, { flag: "wx", mode: 0o600 });
+              yield* restrictToOwner(tempPath);
               yield* file.writeAll(value);
               yield* file.sync;
             }),

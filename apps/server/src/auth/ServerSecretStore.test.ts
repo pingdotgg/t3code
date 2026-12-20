@@ -128,55 +128,45 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerSecretStor
   );
 
   it.effect.skipIf(HostProcess.Platform.defaultValue() !== "win32")(
-    "leaves only the current user able to open the secrets directory on Windows",
+    "leaves only the current user able to open saved secrets on Windows",
     () =>
       Effect.gen(function* () {
         const { secretsDir } = yield* ServerConfig.ServerConfig;
         const fileSystem = yield* FileSystem.FileSystem;
         const { join } = yield* Path.Path;
-        const icacls = (args: ReadonlyArray<string>) =>
-          NodeChildProcess.execFileSync(windowsSystem32Path(process.env, "icacls.exe"), args);
-        // A file from an earlier run that every local account can read.
-        yield* fileSystem.makeDirectory(secretsDir, { recursive: true });
+        const run = (exe: string, args: ReadonlyArray<string>) =>
+          NodeChildProcess.execFileSync(windowsSystem32Path(process.env, exe), args, {
+            encoding: "utf8",
+          });
+        const userSid = /"(S-[\d-]+)"/.exec(run("whoami.exe", ["/user", "/fo", "csv", "/nh"]))?.[1];
+        // A secret from an earlier run that every local account can read.
+        yield* fileSystem.makeDirectory(join(secretsDir, "files"), { recursive: true });
         yield* fileSystem.writeFileString(join(secretsDir, "earlier.bin"), "earlier");
-        icacls([join(secretsDir, "earlier.bin"), "/grant", "*S-1-5-32-545:(R)"]);
+        run("icacls.exe", [join(secretsDir, "earlier.bin"), "/grant", "*S-1-5-32-545:(R)"]);
 
         const secretStore = yield* ServerSecretStore.make;
         yield* secretStore.set("later", new TextEncoder().encode("later"));
-        yield* fileSystem.makeDirectory(join(secretsDir, "files"));
+        yield* secretStore.create("created", new TextEncoder().encode("created"));
         yield* fileSystem.writeFileString(join(secretsDir, "files", "delivered"), "x");
 
-        const userSid = /"(S-[\d-]+)"/.exec(
-          NodeChildProcess.execFileSync(
-            windowsSystem32Path(process.env, "whoami.exe"),
-            ["/user", "/fo", "csv", "/nh"],
-            { encoding: "utf8" },
-          ),
-        )?.[1];
-        // SDDL names the built-in Administrator (RID 500, as on CI runners) by its alias.
-        const owner = userSid?.endsWith("-500") ? "LA" : userSid;
         // `/save` prints each path's ACL as SDDL, which reads the same in every Windows language.
         const saved = join(yield* fileSystem.makeTempDirectoryScoped(), "acl.txt");
-        icacls([secretsDir, "/save", saved, "/T"]);
+        run("icacls.exe", [join(secretsDir, "*"), "/save", saved, "/T"]);
         const lines = new TextDecoder("utf-16le")
           .decode(yield* fileSystem.readFile(saved))
           .split(/\r?\n/);
         const dacls = new Map<string, string>();
         for (let index = 0; index + 1 < lines.length; index += 2) {
-          dacls.set(lines[index]!.replace(/^[^\\]+\\?/, ""), lines[index + 1]!);
+          dacls.set(lines[index]!, lines[index + 1]!);
         }
 
-        assert.deepEqual([...dacls.keys()].toSorted(), [
-          "",
-          "earlier.bin",
-          "files",
-          "files\\delivered",
-          "later.bin",
-        ]);
-        assert.equal(dacls.get(""), `D:PAI(A;OICI;FA;;;${owner})`);
-        for (const [name, dacl] of dacls) {
-          if (name !== "") assert.match(dacl, new RegExp(`^D:AI\\(A;[A-Z]*ID;FA;;;${owner}\\)$`));
-        }
+        // SDDL names the built-in Administrator (RID 500, as on CI runners) by its alias.
+        const ownerOnly = `D:PAI(A;;FA;;;${userSid?.endsWith("-500") ? "LA" : userSid})`;
+        assert.equal(dacls.get("earlier.bin"), ownerOnly);
+        assert.equal(dacls.get("later.bin"), ownerOnly);
+        assert.equal(dacls.get("created.bin"), ownerOnly);
+        // Delivered files are for the agent's sandboxed command, so they keep the directory's grants.
+        assert.notEqual(dacls.get("files\\delivered") ?? ownerOnly, ownerOnly);
         assert.equal(yield* fileSystem.readFileString(join(secretsDir, "earlier.bin")), "earlier");
       }).pipe(Effect.scoped, Effect.provide(layerServerConfig())),
   );
