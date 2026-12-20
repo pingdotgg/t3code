@@ -10517,6 +10517,8 @@
   "fd9d2ae3840573a0": "Saving and sharing files is unavailable on this device.",
   "5190febb53736f24": "Could not open the share sheet. Try again.",
   "b90994319a7ac242": "No app on this device can show this format. Save or share it to open it elsewhere.",
+  "624eea0e74492d5d": "This file opens in the file viewer.",
+  "6d55f7af5d5b5d2c": "Open",
   "cca98c0d56cffc58": "The file could not be opened. Check the connection and try again.",
   "4d258e6c91caf3af": "Could not download the attachment. Check the connection and try again.",
   "9767cd85f2cdc1fd": "Could not prepare the attachment for sharing.",

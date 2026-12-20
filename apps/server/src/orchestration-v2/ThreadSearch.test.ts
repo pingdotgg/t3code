@@ -236,15 +236,33 @@ it.layer(layerTest)("ThreadSearch", (it) => {
   it.effect("reads only the scoped projects' threads through the project index", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      const plan = yield* sql<{
-        readonly detail: string;
-      }>`EXPLAIN QUERY PLAN ${ThreadSearch.messageHitsQuery(sql, { match: '"needle"', cjkMatch: null, substrings: "[]", shortSpellings: "[]", hitLimit: 2000, projectIds: '["project"]', excludedThreadIds: "[]" })}`;
-      assert.isTrue(
-        plan.some((row) =>
-          row.detail.includes("orchestration_v2_projection_threads_project_settled_idx"),
-        ),
-        plan.map((row) => row.detail).join("\n"),
-      );
+      for (const [match, cjkMatch] of [
+        ['"needle"', null],
+        [null, '"部署"'],
+      ] as const) {
+        const plan = yield* sql<{
+          readonly detail: string;
+        }>`EXPLAIN QUERY PLAN ${ThreadSearch.messageHitsQuery(sql, { match, cjkMatch, substrings: "[]", shortSpellings: "[]", hitLimit: 2000, projectIds: '["project"]', excludedThreadIds: "[]" })}`;
+        const details = plan.map((row) => row.detail);
+        assert.isTrue(
+          details.some((detail) =>
+            detail.includes("orchestration_v2_projection_threads_project_settled_idx"),
+          ),
+          details.join("\n"),
+        );
+        assert.isFalse(
+          details.some((detail) => detail.includes("TEMP B-TREE")),
+          details.join("\n"),
+        );
+        // Hits outside the scope must leave before the run and item lookups, not after.
+        const eligibleLookup = details.findIndex((detail) => detail.startsWith("SEARCH eligible"));
+        assert.isAtLeast(eligibleLookup, 0, details.join("\n"));
+        assert.isBelow(
+          eligibleLookup,
+          details.findIndex((detail) => detail.startsWith("SEARCH runs")),
+          details.join("\n"),
+        );
+      }
     }),
   );
 
@@ -741,11 +759,15 @@ it.layer(layerTest)("ThreadSearch across scripts and without the index", (it) =>
         // A short accented or stroke word finds its plain spelling and sibling accents.
         const latin = ThreadId.make("thread:latin");
         yield* Effect.forEach(
-          [thread(latin, project), message(latin, "latin", "user", "Kestrel lo nè")],
+          [
+            thread(latin, project),
+            message(latin, "latin", "user", "Kestrel lo nè"),
+            message(latin, "ascii-latin", "user", "Falcon LO ne"),
+          ],
           projections.apply,
           { discard: true },
         );
-        for (const query of ["kestrel ło", "kestrel né"]) {
+        for (const query of ["kestrel ło", "kestrel né", "falcon ło", "falcon né"]) {
           assert.include(yield* threadIds(query), latin, query);
         }
         // A word beats the same letters inside a longer word, even in an older message.
