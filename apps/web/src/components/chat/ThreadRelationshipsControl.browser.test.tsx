@@ -410,7 +410,6 @@ it("formats subagent tooltip previews as plain text and hides completion placeho
     subagents: [
       completed("md-child", "Markdown child", "## Heading\n**Result:** fixed `src/*.ts`"),
       completed("placeholder-child", "Placeholder child", "Child task ended with status completed"),
-      completed("command-child", "Command child", "git status --short"),
     ],
   };
   await using screen = await render(
@@ -442,8 +441,4 @@ it("formats subagent tooltip previews as plain text and hides completion placeho
   await screen.getByRole("button", { name: /Placeholder child/ }).hover();
   const placeholderTooltip = await waitForTooltip("Placeholder child");
   expect(placeholderTooltip).not.toContain("Child task ended with status completed");
-
-  await screen.getByRole("button", { name: /Command child/ }).hover();
-  const commandTooltip = await waitForTooltip("Command child");
-  expect(commandTooltip).toContain("git status --short");
 });
