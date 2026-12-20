@@ -3,6 +3,7 @@ import {
   EnvironmentId,
   EventId,
   IssueTrackerKind,
+  IssueUnavailableError,
   MessageId,
   ProjectId,
   ProviderInstanceId,
@@ -457,7 +458,15 @@ describe("issue toolkit handlers", () => {
           capability: "issues",
         });
         // Naming the project or the issue outright must not skip the check.
-        const refused = { _tag: "McpCapabilityUnavailableError", capability: "issues" };
+        const refused = {
+          _tag: "McpCapabilityUnavailableError",
+          capability: "issues",
+        };
+        expect(
+          yield* harness
+            .call("link_issue", { url: "https://board.example.test/tasks/1" }, ["pull-requests"])
+            .pipe(Effect.flip),
+        ).toMatchObject(refused);
         expect(
           yield* harness
             .call("list_issues", { projectId: PROJECT_ID }, ["pull-requests"])
@@ -513,7 +522,7 @@ describe("issue toolkit handlers", () => {
     ),
   );
 
-  it.effect("reads but refuses to link an issue another project only lends its tracker for", () =>
+  it.effect("links an issue through a lending project without granting tracker write access", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const lent = { ...detail, projectId: ProjectId.make("other"), writable: false };
@@ -535,20 +544,99 @@ describe("issue toolkit handlers", () => {
         const url = "https://github.com/acme/api/issues/5";
         expect(yield* harness.call("read_issue", { url })).toMatchObject({ key: "5" });
         for (const params of [{ url }, { url, projectId: PROJECT_ID }]) {
-          expect(yield* harness.call("link_issue", params).pipe(Effect.flip)).toMatchObject({
-            _tag: "IssueOperationError",
-            operation: "link",
+          expect(yield* harness.call("link_issue", params)).toMatchObject({
+            projectId: ProjectId.make("other"),
+            key: "5",
+            url,
           });
         }
-        expect(yield* Ref.get(harness.links)).toEqual([]);
+        expect(yield* Ref.get(harness.links)).toHaveLength(1);
       }),
     ),
   );
 
-  it.effect("lists linked issues from the thread shell as they were named when linked", () =>
+  it.effect("links, deduplicates and removes URL tickets without a configured tracker", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({ issueOverrides: null });
+        const url = "https://board.example.test/board/tasks/101790";
+        expect(yield* harness.call("link_issue", { url })).toMatchObject({
+          tracker: "url",
+          url,
+          alreadyLinked: false,
+        });
+        expect(yield* harness.call("link_issue", { url })).toMatchObject({
+          alreadyLinked: true,
+        });
+        expect((yield* harness.call("list_thread_issues", {})).issues).toMatchObject([
+          { url, displayKey: "101790" },
+        ]);
+        expect(yield* harness.call("unlink_issue", { url })).toMatchObject({
+          wasLinked: true,
+        });
+        expect((yield* harness.call("list_thread_issues", {})).issues).toEqual([]);
+        expect(yield* harness.call("unlink_issue", { url })).toMatchObject({
+          wasLinked: false,
+        });
+        expect(yield* harness.call("link_issue", { url })).toMatchObject({
+          alreadyLinked: false,
+        });
+      }),
+    ),
+  );
+
+  it.effect("keeps a URL reference when tracker metadata is unavailable", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const harness = yield* makeHarness({
+          issueOverrides: {
+            ...defaultIssueOverrides,
+            linkMetadata: () =>
+              Effect.fail(new IssueUnavailableError({ reason: "unauthenticated" })),
+          },
+        });
+        expect(yield* harness.call("link_issue", { url: detail.url })).toMatchObject({
+          tracker: "url",
+          alreadyLinked: false,
+        });
+        expect(yield* harness.call("link_issue", { key: "7" }).pipe(Effect.flip)).toMatchObject({
+          _tag: "IssueUnavailableError",
+        });
+      }),
+    ),
+  );
+
+  it.effect("keeps URL path case distinct and rejects unsafe ticket links", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({ issueOverrides: null });
+        for (const suffix of ["ABC", "abc"]) {
+          expect(
+            yield* harness.call("link_issue", {
+              url: `https://board.example.test/tasks/${suffix}`,
+            }),
+          ).toMatchObject({ alreadyLinked: false });
+        }
+        expect((yield* harness.call("list_thread_issues", {})).issues).toHaveLength(2);
+        for (const url of [
+          "javascript:alert(1)",
+          "file:///tmp/ticket",
+          "https://user:password@board.example.test/task/1",
+        ]) {
+          expect(yield* harness.call("link_issue", { url }).pipe(Effect.flip)).toBeDefined();
+        }
+        expect((yield* harness.call("list_thread_issues", {})).issues).toHaveLength(2);
+      }),
+    ),
+  );
+
+  it.effect("lists and unlinks saved issues without consulting a removed tracker", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({
+          issueOverrides: {
+            resolveUrl: () => Effect.die("Removed tracker must not be consulted"),
+          },
           issues: [
             {
               tracker: GITHUB,

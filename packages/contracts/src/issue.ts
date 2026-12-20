@@ -595,9 +595,27 @@ export const ThreadIssueLink = Schema.Struct({
 });
 export type ThreadIssueLink = typeof ThreadIssueLink.Type;
 
-/** Issue keys are numbers or case-insensitive like ENG-7, and older links may store either case. */
+/** A URL bookmark has no tracker access; preserve path/query case in its identity. */
+export function threadIssueKeyFromUrl(url: string): ThreadIssueKey | null {
+  try {
+    const parsed = new URL(url);
+    if (!["https:", "http:"].includes(parsed.protocol) || parsed.username || parsed.password)
+      return null;
+    return {
+      tracker: IssueTrackerKind.make("url"),
+      host: parsed.host,
+      scope: parsed.origin,
+      key: parsed.href,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** Tracker keys are case-insensitive; URL bookmark paths and queries are not. */
 export function threadIssueKeyOf(key: ThreadIssueKey): string {
-  return `${key.tracker}\u0000${key.host.trim().toLowerCase()}\u0000${key.scope.trim().toLowerCase()}\u0000${key.key.trim().toLowerCase()}`;
+  const issueKey = key.tracker === "url" ? key.key.trim() : key.key.trim().toLowerCase();
+  return `${key.tracker}\u0000${key.host.trim().toLowerCase()}\u0000${key.scope.trim().toLowerCase()}\u0000${issueKey}`;
 }
 
 export function threadIssueKeysEqual(left: ThreadIssueKey, right: ThreadIssueKey): boolean {

@@ -1,3 +1,4 @@
+import { openUrl } from "../../platform/native.ts";
 import { ThreadGroupTint } from "./ThreadGroupEditSheet.tsx";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
@@ -1588,6 +1589,7 @@ function ThreadListRowView(props: ThreadRowData) {
       ? undefined
       : () => {
           if (thread.issues?.length !== 1) return openThread();
+          if (firstIssue.tracker === "url") return openUrl(firstIssue.url);
           navigation.push("Issue", {
             environmentId: thread.environmentId,
             projectId: firstIssue.projectId,

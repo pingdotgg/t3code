@@ -1,7 +1,7 @@
 /**
  * Issues linked to threads: the link and unlink commands the server's own surfaces (MCP) go
- * through. A link records how the tracker named the issue when it was made; nothing refreshes
- * it, and opening the issue reads its live state.
+ * through. Tracker links retain the issue name; URL-only links retain the supplied reference
+ * without requiring tracker access.
  *
  * @module orchestration-v2/ThreadIssueService
  */
@@ -9,7 +9,9 @@ import {
   CommandId,
   threadIssueKeysEqual,
   type IssueLinkedThreadsResult,
-  type IssueOperationError,
+  IssueOperationError,
+  threadIssueKeyFromUrl,
+  type ProjectId,
   type IssueRef,
   type ThreadId,
   type ThreadIssueKey,
@@ -45,6 +47,20 @@ export class ThreadIssueService extends Context.Service<
     readonly link: (
       input: LinkThreadIssueInput,
     ) => Effect.Effect<{ readonly alreadyLinked: boolean }, Orchestrator.OrchestratorV2Error>;
+    /** Attach a URL without requiring a project tracker or claiming live issue metadata. */
+    readonly linkUrl: (input: {
+      readonly threadId: ThreadId;
+      readonly projectId: ProjectId;
+      readonly url: string;
+      readonly source: ThreadIssueLinkSource;
+    }) => Effect.Effect<
+      {
+        readonly alreadyLinked: boolean;
+        readonly ref: IssueRef & { readonly host: string };
+        readonly url: string;
+      },
+      Orchestrator.OrchestratorV2Error | IssueOperationError
+    >;
     readonly unlink: (
       input: UnlinkThreadIssueInput,
     ) => Effect.Effect<{ readonly wasLinked: boolean }, Orchestrator.OrchestratorV2Error>;
@@ -66,18 +82,21 @@ const make = Effect.gen(function* () {
       Effect.map((uuid) => CommandId.make(`server:thread-issue-${tag}:${threadId}:${uuid}`)),
     );
 
-  const isLinked = (threadId: ThreadId, key: ThreadIssueKey) =>
+  const isLinked = (threadId: ThreadId, key: ThreadIssueKey, url?: string) =>
     orchestrator
       .getThreadShell(threadId)
       .pipe(
         Effect.map(
-          (thread) => thread?.issues?.some((link) => threadIssueKeysEqual(link, key)) === true,
+          (thread) =>
+            thread?.issues?.some(
+              (link) => threadIssueKeysEqual(link, key) || (url !== undefined && link.url === url),
+            ) === true,
         ),
       );
 
   const link: ThreadIssueService["Service"]["link"] = Effect.fn("ThreadIssueService.link")(
     function* (input) {
-      if (yield* isLinked(input.threadId, input.ref)) return { alreadyLinked: true };
+      if (yield* isLinked(input.threadId, input.ref, input.url)) return { alreadyLinked: true };
       yield* orchestrator.dispatch({
         type: "thread.issue.link",
         commandId: yield* commandId("link", input.threadId),
@@ -93,6 +112,29 @@ const make = Effect.gen(function* () {
         source: input.source,
       });
       return { alreadyLinked: false };
+    },
+  );
+
+  const linkUrl: ThreadIssueService["Service"]["linkUrl"] = Effect.fn("ThreadIssueService.linkUrl")(
+    function* (input) {
+      const key = threadIssueKeyFromUrl(input.url);
+      if (key === null) {
+        return yield* new IssueOperationError({
+          operation: "link",
+          detail: "Use an HTTP or HTTPS ticket URL without embedded credentials.",
+        });
+      }
+      const ref = { projectId: input.projectId, ...key };
+      const parsed = new URL(key.key);
+      const result = yield* link({
+        threadId: input.threadId,
+        ref,
+        url: parsed.href,
+        displayKey: parsed.pathname.split("/").filter(Boolean).at(-1) ?? parsed.host,
+        title: parsed.href,
+        source: input.source,
+      });
+      return { ...result, ref, url: parsed.href };
     },
   );
 
@@ -115,7 +157,7 @@ const make = Effect.gen(function* () {
   const linkedThreads: ThreadIssueService["Service"]["linkedThreads"] = (key) =>
     listLinkedIssueThreads(key).pipe(Effect.provideService(SqlClient.SqlClient, sql));
 
-  return ThreadIssueService.of({ link, unlink, linkedThreads });
+  return ThreadIssueService.of({ link, linkUrl, unlink, linkedThreads });
 });
 
 export const layer = Layer.effect(ThreadIssueService, make);

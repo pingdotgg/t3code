@@ -43,6 +43,7 @@ import { canMarkThreadUnread } from "@t3tools/client-runtime/state/thread-select
 import { canSnooze, type SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import { shouldRecedeThreadListRow } from "@t3tools/client-runtime/state/thread-status";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
+import { tryOpenWebLink } from "../../lib/openExternalUrl";
 import type { MenuAction } from "@react-native-menu/menu";
 import { StackActions, useNavigation } from "@react-navigation/native";
 import {
@@ -1557,6 +1558,10 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   const navigation = useNavigation();
   const handleOpenIssues = useCallback(() => {
     if (issueCount === 1 && firstIssue) {
+      if (firstIssue.tracker === "url") {
+        void tryOpenWebLink(firstIssue.url);
+        return;
+      }
       navigation.dispatch(
         StackActions.push("Issue", {
           environmentId: String(thread.environmentId),

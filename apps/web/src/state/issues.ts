@@ -55,7 +55,7 @@ export function useLinkedIssueDetail(
   link: ThreadIssueLink | undefined,
   mountScope?: "sidebar" | "thread-details" | "linked-items" | "sidebar-tooltip",
 ) {
-  const mode = useLinkedIssueReadMode(environmentId, link !== undefined);
+  const mode = useLinkedIssueReadMode(environmentId, link !== undefined && link.tracker !== "url");
   return useEnvironmentQueryData(
     link && mode ? linkedIssueQuery(environmentId, link, mode, mountScope) : null,
   );
@@ -71,11 +71,12 @@ export function useSidebarLinkedIssueState(
   const aggregate =
     links?.length && mode
       ? Atom.make((get): IssueState | null => {
-          const states = links.map(
-            (link) =>
-              selectEnvironmentQueryData(
-                get(linkedIssueQuery(environmentId, link, mode, "sidebar")),
-              )?.state,
+          const states = links.map((link) =>
+            link.tracker === "url"
+              ? undefined
+              : selectEnvironmentQueryData(
+                  get(linkedIssueQuery(environmentId, link, mode, "sidebar")),
+                )?.state,
           );
           const open = states.find((state) => state?.category === "open");
           if (open !== undefined) return open;

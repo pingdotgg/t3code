@@ -1,6 +1,7 @@
 import {
   IssueOperationError,
   threadIssueKeysEqual,
+  threadIssueKeyFromUrl,
   type IssueDetail,
   type IssueRef,
   type OrchestrationV2ThreadShell,
@@ -273,17 +274,58 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const thread = yield* requireThread(input.threadId);
         const projectId = input.projectId ?? thread.projectId;
-        const target: ResolvedTarget = yield* resolveTarget({ ...input, projectId });
-        // A project that only lent its tracker to read the issue does not own the link: the
-        // asked-for project's issues would never show it.
-        if (!target.writable && target.projectId !== projectId) {
+        if (input.url !== undefined && threadIssueKeyFromUrl(input.url) === null) {
           return yield* new IssueOperationError({
             operation: "link",
-            detail: `Project ${projectId} has no ${target.host} issue tracker for ${target.scope}.`,
+            detail: "Use an HTTP or HTTPS ticket URL without embedded credentials.",
           });
         }
-        // Reading the issue proves it exists and names it for the thread's row.
-        const issue = target.issue ?? (yield* issues.linkMetadata(refOf(target)));
+        const savedUrl =
+          input.url === undefined ? undefined : threadIssueKeyFromUrl(input.url)?.key;
+        const saved =
+          savedUrl === undefined
+            ? undefined
+            : (thread.issues ?? []).find((link) => link.url === savedUrl);
+        if (saved !== undefined) {
+          return {
+            projectId: saved.projectId,
+            tracker: saved.tracker,
+            host: saved.host,
+            scope: saved.scope,
+            key: saved.key,
+            url: saved.url,
+            alreadyLinked: true,
+          };
+        }
+        const resolved = yield* Effect.gen(function* () {
+          const target: ResolvedTarget = yield* resolveTarget({ ...input, projectId });
+          const issue = target.issue ?? (yield* issues.linkMetadata(refOf(target)));
+          return { target, issue };
+        }).pipe(
+          Effect.catchTags({
+            IssueOperationError: (error) =>
+              input.url === undefined ? Effect.fail(error) : Effect.succeed(null),
+            IssueUnavailableError: (error) =>
+              input.url === undefined ? Effect.fail(error) : Effect.succeed(null),
+          }),
+        );
+        if (resolved === null && input.url !== undefined) {
+          const linked = yield* threadIssues
+            .linkUrl({
+              threadId: thread.id,
+              projectId: thread.projectId,
+              url: input.url,
+              source: "agent",
+            })
+            .pipe(Effect.catchCause(linkFailure));
+          return {
+            ...linked.ref,
+            url: linked.url,
+            alreadyLinked: linked.alreadyLinked,
+          };
+        }
+        if (resolved === null) return yield* new IssueTargetIncompleteError();
+        const { target, issue } = resolved;
         const url = target.url ?? issue.url;
         const { alreadyLinked } = yield* threadIssues
           .link({
@@ -301,10 +343,53 @@ const make = Effect.gen(function* () {
     unlink_issue: writesThread((input) =>
       Effect.gen(function* () {
         const thread = yield* requireThread(input.threadId);
+        // A saved link can be removed after its project tracker or credentials are gone.
+        const canonicalUrl = input.url === undefined ? undefined : URL.parse(input.url)?.href;
+        const saved =
+          input.url === undefined
+            ? undefined
+            : (thread.issues ?? []).find(
+                (link) => link.url === input.url || link.url === canonicalUrl,
+              );
+        if (saved !== undefined) {
+          const result = yield* threadIssues
+            .unlink({ threadId: thread.id, key: saved })
+            .pipe(Effect.catchCause(linkFailure));
+          return {
+            projectId: saved.projectId,
+            tracker: saved.tracker,
+            host: saved.host,
+            scope: saved.scope,
+            key: saved.key,
+            url: saved.url,
+            ...result,
+          };
+        }
         const target = yield* resolveTarget({
           ...input,
           projectId: input.projectId ?? thread.projectId,
-        });
+        }).pipe(
+          Effect.catchTags({
+            IssueOperationError: (error) =>
+              input.url === undefined ? Effect.fail(error) : Effect.succeed(null),
+            IssueUnavailableError: (error) =>
+              input.url === undefined ? Effect.fail(error) : Effect.succeed(null),
+          }),
+        );
+        if (target === null) {
+          const key = input.url === undefined ? null : threadIssueKeyFromUrl(input.url);
+          if (key === null)
+            return yield* new IssueOperationError({
+              operation: "unlink",
+              detail: "Use an HTTP or HTTPS ticket URL without embedded credentials.",
+            });
+          return {
+            projectId: input.projectId ?? thread.projectId,
+            ...key,
+            url: key.key,
+            wasLinked: false,
+          };
+        }
         const existing = (thread.issues ?? []).find((link) => threadIssueKeysEqual(link, target));
         if (existing === undefined) return { ...identityOf(target), wasLinked: false };
         const { wasLinked } = yield* threadIssues

@@ -53,7 +53,9 @@ function LinkedIssueRow({
     (configs) => configs.get(threadRef.environmentId)?.environment.capabilities.issues === true,
   );
   const detail = useLinkedIssueDetail(threadRef.environmentId, link, mountScope);
-  const trackerPresentation = issueTrackerPresentation(link.tracker);
+  const trackerPresentation = issueTrackerPresentation(
+    link.tracker === "url" ? link.host : link.tracker,
+  );
   const state = detail === null ? null : issueStatePresentation(detail.state);
   const Icon = state?.Icon ?? IssueGlyph.issue;
   const title = detail?.title ?? link.title;
@@ -67,7 +69,7 @@ function LinkedIssueRow({
     onClick: (event: MouseEvent<HTMLElement>) => {
       event.stopPropagation();
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-      if (!offersIssues) return;
+      if (!offersIssues || link.tracker === "url") return;
       event.preventDefault();
       useRightPanelStore.getState().openIssue(threadRef, link);
       onOpen?.();
