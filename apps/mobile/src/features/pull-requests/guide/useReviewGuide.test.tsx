@@ -37,8 +37,8 @@ vi.mock("@react-navigation/native", async () => {
   return { NavigationContext, useFocusEffect };
 });
 vi.mock("@effect/atom-react", () => ({
-  useAtomValue: (atom: unknown) =>
-    atom === "settings" ? { reviewGuidesEnabled: mocks.enabled } : true,
+  useAtomValue: (atom: unknown, select: (value: unknown) => unknown = (value) => value) =>
+    select(atom === "settings" ? { reviewGuidesEnabled: mocks.enabled } : true),
 }));
 vi.mock("../../../state/server", () => ({
   serverEnvironment: { settingsValueAtom: () => "settings" },
