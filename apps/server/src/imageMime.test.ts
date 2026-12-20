@@ -19,5 +19,16 @@ describe("imageMime", () => {
       mimeType: "image/png",
       base64: "SGVsbG8h",
     });
+    const chunked = `${"A".repeat(65_538)}==`;
+    expect(parseBase64DataUrl(`data:image/png;base64,${chunked}`)).toEqual({
+      mimeType: "image/png",
+      base64: chunked,
+    });
+    expect(parseBase64DataUrl(`data:image/png;base64,${"A".repeat(65_532)}=AAAAAAA`)).toBeNull();
+    expect(parseBase64DataUrl(`data:image/png;base64,${"A".repeat(65_535)}!AAAA`)).toBeNull();
+    expect(parseBase64DataUrl(`data:image/png;base64,${"A".repeat(65_532)}    AAAA`)).toEqual({
+      mimeType: "image/png",
+      base64: "A".repeat(65_536),
+    });
   });
 });
