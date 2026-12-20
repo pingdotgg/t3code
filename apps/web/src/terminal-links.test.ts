@@ -552,6 +552,17 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
+  it.each([
+    ["mandoc: my dir/ls.1:4:2: ERROR: skipping unknown macro: .BOGUS", "my dir/ls.1:4:2"],
+    ["mandoc: /tmp/my dir/ls.1:4:2: ERROR: skipping unknown macro: .BOGUS", "/tmp/my dir/ls.1:4:2"],
+  ])("opens the spaced document of the mandoc message %j at its line", (line, text) => {
+    expect(
+      extractTerminalLinks(line)
+        .filter((match) => match.start === 8)
+        .map(({ text, start, end }) => ({ text, start, end })),
+    ).toEqual([{ text, start: 8, end: 8 + text.length }]);
+  });
+
   it("links nothing for a troff warning on standard input", () => {
     expect(
       extractTerminalLinks("troff:<standard input>:3: warning: macro 'foo' not defined"),
@@ -652,6 +663,18 @@ describe("extractTerminalLinks", () => {
       "/tmp/my dir/README.rst:4",
     ],
   ])("opens the spaced file of the Docutils or doc8 message %j at its line", (line, text) => {
+    expect(
+      extractTerminalLinks(line)
+        .filter((match) => match.start === 0)
+        .map(({ text, start, end }) => ({ text, start, end })),
+    ).toEqual([{ text, start: 0, end: text.length }]);
+  });
+
+  it.each([
+    ["my dir/bad.py:1 at module level:", "my dir/bad.py:1"],
+    ["my dir/bad.py:1 in public function `f`:", "my dir/bad.py:1"],
+    ["/tmp/my dir/bad.py:1 in public function `f`:", "/tmp/my dir/bad.py:1"],
+  ])("opens the spaced file of the pydocstyle message %j at its line", (line, text) => {
     expect(
       extractTerminalLinks(line)
         .filter((match) => match.start === 0)
