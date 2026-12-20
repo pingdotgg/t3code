@@ -906,6 +906,7 @@ it.live("starts each repository from the base branch where it has one", () =>
       yield* run(api, "checkout", "-b", "release");
       yield* run(api, "commit", "--allow-empty", "-m", "release work");
       yield* run(api, "checkout", "main");
+      yield* run(api, "tag", "release", "main");
       state.workspaceRoot = path.join(tmp, "shop");
       state.trackedFolders = tracked(api, web);
 
@@ -914,7 +915,7 @@ it.live("starts each repository from the base branch where it has one", () =>
       const head = (cwd: string, ref: string) => run(cwd, "rev-parse", ref);
       assert.equal(
         yield* head(path.join(taskFolder.root, "api"), "HEAD"),
-        yield* head(api, "release"),
+        yield* head(api, "refs/heads/release"),
       );
       assert.equal(
         yield* head(path.join(taskFolder.root, "web"), "HEAD"),
@@ -927,7 +928,7 @@ it.live("starts each repository from the base branch where it has one", () =>
       );
       assert.equal(
         yield* head(path.join(requested!.worktree.path, "api"), "HEAD"),
-        yield* head(api, "release"),
+        yield* head(api, "refs/heads/release"),
       );
 
       // `HEAD` is what a client sends for no base: the local default branch, unpushed work and

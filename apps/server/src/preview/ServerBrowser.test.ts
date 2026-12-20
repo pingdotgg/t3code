@@ -2942,6 +2942,35 @@ it.effect("a page download is saved, offered to the controller, and listed for t
   ).pipe(Effect.provide(layer)),
 );
 
+it.effect("a saved download keeps its file extension so clients can open its path", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, broker, tabId } = yield* ready;
+      const page = contexts[0]!.page;
+      const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
+      yield* viewer.input({ type: "takeControl" });
+      yield* Queue.clear(viewer.output);
+      page.emit("download", {
+        failure: async () => null,
+        delete: async () => {},
+        saveAs: (path: string) => NodeFSP.writeFile(path, "%PDF-1.4"),
+        suggestedFilename: () => "document.pdf",
+        url: () => "https://example.test/document.pdf",
+      });
+      let offered = yield* Queue.take(viewer.output);
+      while (offered._tag !== "download") offered = yield* Queue.take(viewer.output);
+      const status = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        tabId,
+        operation: "status",
+        input: {},
+      });
+      const saved = status.downloads?.find((entry) => entry.fileName === "document.pdf");
+      expect(saved?.path).toMatch(/\.pdf$/);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.effect("a tab showing a data: page reports its URL without the content", () =>
   Effect.scoped(
     Effect.gen(function* () {
