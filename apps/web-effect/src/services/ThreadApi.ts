@@ -709,6 +709,8 @@ export class ThreadApi extends Context.Service<
     readonly vcsRefs: (input: {
       readonly cwd: string;
       readonly query: string;
+      /** Where the next page starts, from the previous page's `nextCursor`. */
+      readonly cursor?: number;
     }) => Effect.Effect<VcsListRefsResult, ThreadDetailsData.DetailsActionError>;
     /** Opens a folder in any editor the server detected, or its file manager. */
     readonly openInEditor: (input: {
@@ -2026,11 +2028,12 @@ const make = Effect.gen(function* () {
       // After the thread's earlier changes, as apps/web's thread commands run.
       return Effect.flatMap(refOf(action.threadId), (ref) => queue.serial(ref, operation));
     },
-    vcsRefs: ({ cwd, query }) =>
+    vcsRefs: ({ cwd, query, cursor }) =>
       Effect.flatMap(rpc.client, (client) =>
         client[WS_METHODS.vcsListRefs]({
           cwd,
           limit: 100,
+          ...(cursor === undefined ? {} : { cursor }),
           ...(query.length === 0 ? {} : { query, includeMatchingRemoteRefs: true }),
         }),
       ).pipe(

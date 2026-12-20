@@ -1,9 +1,11 @@
-import { Component, Query, UiSchema } from "effect/ui";
+import { Command, Component, Mount, Query, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { VcsRef } from "@t3tools/contracts";
 import { sanitizeNewRefName } from "@t3tools/shared/git";
 import * as Effect from "effect/Effect";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import { AsyncResult } from "effect/reactivity";
 import { msg, plural, part } from "gt-i18n";
 import { ChevronDown, GitBranch, Plus } from "lucide";
@@ -17,11 +19,19 @@ import { Icons } from "../../Icons.ts";
 import { icon, LABEL, ROW } from "../detailsStyles.ts";
 
 // apps/web BranchToolbarBranchSelector's panel row and BranchPicker: the checkout's refs, searched
-// on the server, with their badges, a "Showing N of M" status, and a new ref from the typed name.
+// on the server, with their badges, a "Showing N of M" status, more as the list scrolls to its
+// end, and a new ref from the typed name.
+
+const RefsPage = Schema.Struct({
+  refs: Schema.Array(VcsRef),
+  totalCount: Schema.Number,
+  /** Where the next page starts; null once every ref is listed. */
+  nextCursor: Schema.NullOr(Schema.Number),
+});
 
 class ListRefs extends Query.Service<ListRefs>()("t3/thread/details/ListRefs", {
   args: { cwd: Schema.String, query: Schema.String },
-  success: Schema.Struct({ refs: Schema.Array(VcsRef), totalCount: Schema.Number }),
+  success: RefsPage,
   error: Schema.String,
   staleTime: "30 seconds",
 }) {
@@ -30,12 +40,52 @@ class ListRefs extends Query.Service<ListRefs>()("t3/thread/details/ListRefs", {
       const api = yield* ThreadApi.ThreadApi;
       return (args) =>
         api.vcsRefs(args).pipe(
-          Effect.map((page) => ({ refs: page.refs, totalCount: page.totalCount })),
+          Effect.map(({ refs, totalCount, nextCursor }) => ({ refs, totalCount, nextCursor })),
           Effect.mapError((error) => error.message),
         );
     }),
   );
 }
+
+/** apps/web BranchPicker's onEndReached: the page after `cursor`, for the same search. */
+export class LoadMoreRefs extends Command.Service<LoadMoreRefs>()(
+  "t3/thread/details/LoadMoreRefs",
+  {
+    args: { cwd: Schema.String, query: Schema.String, cursor: Schema.Number },
+    success: Schema.NullOr(RefsPage),
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* ThreadApi.ThreadApi;
+      return ({ cwd, query, cursor }) =>
+        api.vcsRefs({ cwd, query, cursor }).pipe(
+          Effect.map(({ refs, totalCount, nextCursor }) => ({ refs, totalCount, nextCursor })),
+          Effect.orElseSucceed(() => null),
+        );
+    }),
+  );
+}
+
+/** The list's end scrolled into view. */
+export const ObserveRefsEnd = Mount.makeStream(
+  "ObserveRefsEnd",
+  { args: {} },
+  (node: HTMLElement) =>
+    Stream.callback<void>((queue) =>
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          if (typeof IntersectionObserver === "undefined") return () => {};
+          const observer = new IntersectionObserver((entries) => {
+            if (entries.at(-1)?.isIntersecting === true) Queue.offerUnsafe(queue, undefined);
+          });
+          observer.observe(node);
+          return () => observer.disconnect();
+        }),
+        (cleanup) => Effect.sync(cleanup),
+      ),
+    ),
+);
 
 const CREATE_PREFIX = "\u0000create:";
 
@@ -50,12 +100,33 @@ const BranchMenuProps = Schema.Struct({
   strip: Schema.optional(Schema.Boolean),
 });
 
-const BranchMenuMessage = UiSchema.TaggedEnum({
+export const BranchMenuMessage = UiSchema.TaggedEnum({
   RequestedOpen: {},
   RequestedClose: {},
   UpdatedQuery: { query: Schema.String },
   Picked: { value: Schema.String },
+  ReachedRefsEnd: {},
+  LoadedMoreRefs: { query: Schema.String, page: Schema.NullOr(RefsPage) },
 });
+
+/** Pages loaded past the query's first, for the search they were read for. */
+const MoreRefs = Schema.Struct({
+  query: Schema.String,
+  refs: Schema.Array(VcsRef),
+  nextCursor: Schema.NullOr(Schema.Number),
+  loading: Schema.Boolean,
+});
+type MoreRefs = typeof MoreRefs.Type;
+
+/** The listed refs and where the next page starts: the first page, then the pages loaded after it. */
+const listedRefs = (page: typeof RefsPage.Type | null, more: MoreRefs | null, query: string) => {
+  const extra = more !== null && more.query === query ? more : null;
+  return {
+    refs: [...(page?.refs ?? []), ...(extra?.refs ?? [])],
+    nextCursor: extra === null ? (page?.nextCursor ?? null) : extra.nextCursor,
+    loadingMore: extra?.loading === true,
+  };
+};
 
 export const BranchMenuEvents = UiSchema.TaggedEnum({
   /** The listed ref, whose `worktreePath` says it is checked out elsewhere. */
@@ -78,7 +149,11 @@ function branchName<M>(h: Html.H<M>, name: string) {
 export const BranchMenu = Html.component({
   name: "ThreadDetailsBranchMenu",
   props: BranchMenuProps,
-  model: Schema.Struct({ open: Schema.Boolean, query: Schema.String }),
+  model: Schema.Struct({
+    open: Schema.Boolean,
+    query: Schema.String,
+    more: Schema.NullOr(MoreRefs),
+  }),
   message: BranchMenuMessage,
   events: BranchMenuEvents,
   reads: { i18n: I18n },
@@ -91,16 +166,52 @@ export const BranchMenu = Html.component({
       debounce: "150 millis",
     },
   },
-  restore: (model) => ({ ...model, open: false, query: "" }),
+  restore: (model) => ({ ...model, open: false, query: "", more: null }),
 })
   .make({
-    init: () => ({ open: false, query: "" }),
+    init: () => ({ open: false, query: "", more: null }),
     update: {
       RequestedOpen: ($) => $.evolve({ open: true }),
-      RequestedClose: ($) => $.evolve({ open: false, query: "" }),
-      UpdatedQuery: ($, { query }) => $.evolve({ query }),
+      RequestedClose: ($) => $.evolve({ open: false, query: "", more: null }),
+      UpdatedQuery: ($, { query }) => $.evolve({ query, more: null }),
+      ReachedRefsEnd: ($) => {
+        const result = $.queries.refs;
+        if (!AsyncResult.isSuccess(result)) return $;
+        const query = $.model.query.trim();
+        const listed = listedRefs(result.value, $.model.more, query);
+        if (listed.nextCursor === null || listed.loadingMore) return $;
+        const more = $.model.more?.query === query ? $.model.more : null;
+        return $.evolve({
+          more: {
+            query,
+            refs: more?.refs ?? [],
+            nextCursor: listed.nextCursor,
+            loading: true,
+          },
+        }).run(
+          LoadMoreRefs.make({ cwd: $.props.cwd, query, cursor: listed.nextCursor }).pipe(
+            Command.map((page) => BranchMenuMessage.LoadedMoreRefs({ query, page })),
+          ),
+        );
+      },
+      LoadedMoreRefs: ($, { query, page }) => {
+        const more = $.model.more;
+        if (more === null || more.query !== query) return $;
+        // A failed page leaves the rest unlisted; scrolling back to the end asks again.
+        return $.evolve({
+          more:
+            page === null
+              ? { ...more, loading: false }
+              : {
+                  query,
+                  refs: [...more.refs, ...page.refs],
+                  nextCursor: page.nextCursor,
+                  loading: false,
+                },
+        });
+      },
       Picked: ($, { value }) => {
-        const step = $.evolve({ open: false, query: "" });
+        const step = $.evolve({ open: false, query: "", more: null });
         if (value.startsWith(CREATE_PREFIX)) {
           return step.emit(
             BranchMenuEvents.Created({ refName: value.slice(CREATE_PREFIX.length) }),
@@ -108,7 +219,9 @@ export const BranchMenu = Html.component({
         }
         const result = $.queries.refs;
         const ref = AsyncResult.isSuccess(result)
-          ? result.value.refs.find((entry) => entry.name === value)
+          ? listedRefs(result.value, $.model.more, $.model.query.trim()).refs.find(
+              (entry) => entry.name === value,
+            )
           : undefined;
         return ref === undefined || value === $.props.branch
           ? step
@@ -120,8 +233,8 @@ export const BranchMenu = Html.component({
       const props = h.props;
       const result = h.queries.refs;
       const page = AsyncResult.isSuccess(result) ? result.value : null;
-      const refs = page?.refs ?? [];
       const typed = model.query.trim();
+      const { refs, nextCursor, loadingMore } = listedRefs(page, model.more, typed);
       const newRefName = typed.length === 0 ? "" : sanitizeNewRefName(typed);
       const createValue =
         newRefName.length === 0 || refs.some((ref) => ref.name === newRefName)
@@ -129,11 +242,13 @@ export const BranchMenu = Html.component({
           : `${CREATE_PREFIX}${newRefName}`;
       const status = AsyncResult.isFailure(result)
         ? m(msg("Could not load refs."))
-        : page !== null && page.totalCount > refs.length
-          ? m(
-              msg`${plural({ total: page.totalCount }, { one: part`Showing ${{ shown: refs.length }} of ${{ total: page.totalCount }} refs`, other: part`Showing ${{ shown: refs.length }} of ${{ total: page.totalCount }} refs` })}`,
-            )
-          : null;
+        : loadingMore
+          ? m(msg("Loading more refs..."))
+          : page !== null && nextCursor !== null
+            ? m(
+                msg`${plural({ total: page.totalCount }, { one: part`Showing ${{ shown: refs.length }} of ${{ total: page.totalCount }} refs`, other: part`Showing ${{ shown: refs.length }} of ${{ total: page.totalCount }} refs` })}`,
+              )
+            : null;
       const loadingRefs = page === null && !AsyncResult.isFailure(result);
       // apps/web BranchPickerRefItem's badge.
       const badge = (ref: VcsRef) =>
@@ -223,7 +338,8 @@ export const BranchMenu = Html.component({
                           ),
                       )
                       .value(model.query),
-                    loadingRefs && Spinner(h, { size: 14, tone: "muted", resolve: m }),
+                    (loadingRefs || loadingMore) &&
+                      Spinner(h, { size: 14, tone: "muted", resolve: m }),
                   ),
                 ),
                 (page !== null || loadingRefs) &&
@@ -252,6 +368,17 @@ export const BranchMenu = Html.component({
                               .children(tag),
                         );
                     }),
+                    nextCursor !== null &&
+                      !loadingMore &&
+                      h.div
+                        .key("refs-end")
+                        .attr("aria-hidden", "true")
+                        .class("h-px")
+                        .onMount(
+                          ObserveRefsEnd({}).pipe(
+                            Mount.map(() => BranchMenuMessage.ReachedRefsEnd()),
+                          ),
+                        ),
                     createValue !== null &&
                       Menu.Item(h, menu, { value: createValue })
                         .key("create")
@@ -272,4 +399,4 @@ export const BranchMenu = Html.component({
       });
     },
   })
-  .pipe(Component.provide(ListRefs.layer));
+  .pipe(Component.provide([ListRefs.layer, LoadMoreRefs.layer]));
