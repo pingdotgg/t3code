@@ -11,7 +11,9 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
 import * as ServerConfig from "../config.ts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { routineSpan } from "@t3tools/shared/observability";
+import { restrictToCurrentUser } from "./windowsOwnerOnlyAcl.ts";
 
 const secretStoreErrorContext = {
   resource: Schema.String,
@@ -181,6 +183,24 @@ export const make = Effect.gen(function* () {
         }),
     ),
   );
+  if ((yield* HostProcess.Platform) === "win32") {
+    // Volumes without ACLs (FAT, some network shares) must not stop the server from starting.
+    yield* Effect.try({
+      try: () => restrictToCurrentUser(serverConfig.secretsDir),
+      catch: (cause) =>
+        new SecretStoreSecureError({
+          resource: `secrets directory ${serverConfig.secretsDir}`,
+          cause,
+        }),
+    }).pipe(
+      Effect.catch((error) =>
+        Effect.logWarning("Could not restrict the secrets directory to the current user", {
+          error: error.message,
+          cause: String(error.cause),
+        }),
+      ),
+    );
+  }
 
   // Some names carry text from outside the server; one with a separator would leave the directory.
   const resolveSecretPath = (name: string): Effect.Effect<string, SecretStoreNameError> =>

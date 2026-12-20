@@ -1,3 +1,6 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- reads real Windows ACLs through icacls.exe and whoami.exe.
+import * as NodeChildProcess from "node:child_process";
+
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
@@ -6,8 +9,11 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as PlatformError from "effect/PlatformError";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import { windowsSystem32Path } from "@t3tools/shared/windowsSystem";
 
 import * as ServerConfig from "../config.ts";
 import * as ServerSecretStore from "./ServerSecretStore.ts";
@@ -119,5 +125,57 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerSecretStor
       assert.deepEqual(Array.from(first), Array.from(persistedBytes));
       assert.deepEqual(Array.from(second), Array.from(persistedBytes));
     }).pipe(Effect.provide(layerConcurrentCreateSecretStore())),
+  );
+
+  it.effect.skipIf(HostProcess.Platform.defaultValue() !== "win32")(
+    "leaves only the current user able to open the secrets directory on Windows",
+    () =>
+      Effect.gen(function* () {
+        const { secretsDir } = yield* ServerConfig.ServerConfig;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const { join } = yield* Path.Path;
+        const icacls = (args: ReadonlyArray<string>) =>
+          NodeChildProcess.execFileSync(windowsSystem32Path(process.env, "icacls.exe"), args);
+        // A file from an earlier run that every local account can read.
+        yield* fileSystem.makeDirectory(secretsDir, { recursive: true });
+        yield* fileSystem.writeFileString(join(secretsDir, "earlier.bin"), "earlier");
+        icacls([join(secretsDir, "earlier.bin"), "/grant", "*S-1-5-32-545:(R)"]);
+
+        const secretStore = yield* ServerSecretStore.make;
+        yield* secretStore.set("later", new TextEncoder().encode("later"));
+        yield* fileSystem.makeDirectory(join(secretsDir, "files"));
+        yield* fileSystem.writeFileString(join(secretsDir, "files", "delivered"), "x");
+
+        const userSid = /"(S-[\d-]+)"/.exec(
+          NodeChildProcess.execFileSync(
+            windowsSystem32Path(process.env, "whoami.exe"),
+            ["/user", "/fo", "csv", "/nh"],
+            { encoding: "utf8" },
+          ),
+        )?.[1];
+        // `/save` prints each path's ACL as SDDL, which reads the same in every Windows language.
+        const saved = join(yield* fileSystem.makeTempDirectoryScoped(), "acl.txt");
+        icacls([secretsDir, "/save", saved, "/T"]);
+        const lines = new TextDecoder("utf-16le")
+          .decode(yield* fileSystem.readFile(saved))
+          .split(/\r?\n/);
+        const dacls = new Map<string, string>();
+        for (let index = 0; index + 1 < lines.length; index += 2) {
+          dacls.set(lines[index]!.replace(/^[^\\]+\\?/, ""), lines[index + 1]!);
+        }
+
+        assert.deepEqual([...dacls.keys()].toSorted(), [
+          "",
+          "earlier.bin",
+          "files",
+          "files\\delivered",
+          "later.bin",
+        ]);
+        assert.equal(dacls.get(""), `D:PAI(A;OICI;FA;;;${userSid})`);
+        for (const [name, dacl] of dacls) {
+          if (name !== "") assert.match(dacl, new RegExp(`^D:AI\\(A;[A-Z]*ID;FA;;;${userSid}\\)$`));
+        }
+        assert.equal(yield* fileSystem.readFileString(join(secretsDir, "earlier.bin")), "earlier");
+      }).pipe(Effect.scoped, Effect.provide(layerServerConfig())),
   );
 });
