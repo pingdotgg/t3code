@@ -3,7 +3,7 @@ import {
   classifyCodexManagedError,
   isCodexRejectedAudioInput,
 } from "../provider/CodexManagedErrors.ts";
-import { modelSelectionsEqual } from "@t3tools/shared/model";
+import { DEFAULT_VARIANT_CHOICE_ID, modelSelectionsEqual } from "@t3tools/shared/model";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import {
@@ -3272,11 +3272,19 @@ export const layer: Layer.Layer<
           if (prompt?.type === "user_message" && prompt.modelSwitch !== undefined) {
             const { modelSwitch, ...userItem } = prompt;
             const { from, to } = modelSwitch;
+            const [fromOptions, toOptions] = [from, to].map(({ options }) =>
+              options?.filter(
+                ({ id, value }) => id !== "variant" || value !== DEFAULT_VARIANT_CHOICE_ID,
+              ),
+            );
             if (
               from.model !== to.model &&
               (isSwitch ||
                 (source?.modelSelection.model === from.model &&
-                  modelSelectionsEqual({ ...from, model: to.model }, to)))
+                  modelSelectionsEqual(
+                    { ...from, model: to.model, options: fromOptions ?? [] },
+                    { ...to, options: toOptions ?? [] },
+                  )))
             ) {
               items.push(userItem);
             }
