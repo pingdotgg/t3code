@@ -9277,7 +9277,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             ),
         );
 
-        /** Starts a turn and then activates its paused goal; Stop cancels activation. */
+        /** Starts a turn and then activates its stopped goal; Stop cancels activation. */
         const activateGoal = Effect.fnUntraced(function* (
           turnInput: ProviderAdapter.ProviderAdapterTurnInput,
           threadId: string,
@@ -10023,11 +10023,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               const continuesRestartGoal =
                 nativeThreadId != null && (yield* continuesRestartLoad(turnInput, nativeThreadId));
               const projectedGoal = turnInput.providerThread.goal;
+              const resumesLimitedGoal = turnInput.usageLimitContinuationOfRunId !== undefined;
               if (
                 !continuation &&
                 nativeThreadId != null &&
-                projectedGoal?.status === "paused" &&
-                projectedGoal.resumeOnWake === true &&
+                ((projectedGoal?.status === "paused" && projectedGoal.resumeOnWake === true) ||
+                  (resumesLimitedGoal && projectedGoal?.status === "usage_limited")) &&
                 !goalsByNativeThread.has(nativeThreadId)
               ) {
                 const { goal } = yield* client
@@ -10039,11 +10040,15 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   projectedGoal,
                 );
               }
+              const goalStatus =
+                nativeThreadId == null
+                  ? undefined
+                  : goalsByNativeThread.get(nativeThreadId)?.status;
               if (
                 !continuation &&
                 nativeThreadId != null &&
-                goalsPausedForWake.has(nativeThreadId) &&
-                goalsByNativeThread.get(nativeThreadId)?.status === "paused"
+                ((goalsPausedForWake.has(nativeThreadId) && goalStatus === "paused") ||
+                  (resumesLimitedGoal && goalStatus === "usage_limited"))
               ) {
                 return yield* activateGoal(
                   turnInput,

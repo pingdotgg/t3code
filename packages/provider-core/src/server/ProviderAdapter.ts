@@ -653,6 +653,8 @@ export interface ProviderAdapterTurnInput {
   readonly nativeThreadHasTurns?: boolean;
   readonly providerTurnOrdinal: number;
   readonly restartContinuationOfRunId?: RunId;
+  /** Auto-resume after a usage limit; a goal the limit stopped resumes with this turn. */
+  readonly usageLimitContinuationOfRunId?: RunId;
   readonly resume?: true;
   readonly attemptId: RunAttemptId;
   readonly rootNodeId: NodeId;

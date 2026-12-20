@@ -212,6 +212,7 @@ export interface StartTurnOptions {
   readonly inlineContextLength?: number;
   readonly nativeThreadHasTurns?: boolean;
   readonly restartContinuationOfRunId?: RunId;
+  readonly usageLimitContinuationOfRunId?: RunId;
   readonly carriedSteerMessageIds?: ReadonlyArray<MessageId>;
 }
 
@@ -767,6 +768,9 @@ export const open = Effect.fn("AdapterHarness.open")(function* (
           ...(turnOptions.restartContinuationOfRunId === undefined
             ? {}
             : { restartContinuationOfRunId: turnOptions.restartContinuationOfRunId }),
+          ...(turnOptions.usageLimitContinuationOfRunId === undefined
+            ? {}
+            : { usageLimitContinuationOfRunId: turnOptions.usageLimitContinuationOfRunId }),
         };
         return { input, runOrdinal: ordinal, providerTurnOrdinal };
       };

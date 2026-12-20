@@ -125,6 +125,9 @@ const NativeGoal = Schema.NullOr(
     reason: Schema.optional(Schema.String),
   }),
 );
+// OpenCode pauses a goal when its session fails, such as on a usage limit. Only this reason tells
+// that pause from one the user or the goal reviewer asked for.
+const GOAL_FAILED_REASON = "The session failed: ";
 const decodeGoal = Schema.decodeUnknownEffect(NativeGoal);
 
 const NativeTodoList = Schema.Struct({
@@ -5271,7 +5274,19 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         return yield* client.session.compact({ sessionID, id }).pipe(Effect.asVoid);
       }
       const location = { directory: turnInput.runtimePolicy.cwd ?? host.paths.cwd };
-      const command = bare ? commandOf(text) : undefined;
+      const { goal } = state.providerThread;
+      // Handoff context only reaches OpenCode in a prompt, so a turn that carries some stays one.
+      const resumesLimitedGoal =
+        supportsNativeGoals() &&
+        turnInput.usageLimitContinuationOfRunId !== undefined &&
+        !turnInput.inlineContextLength &&
+        goal?.status === "paused" &&
+        goal.lastCheck?.startsWith(GOAL_FAILED_REASON) === true;
+      const command = resumesLimitedGoal
+        ? { name: "goal", text: "resume" }
+        : bare
+          ? commandOf(text)
+          : undefined;
       if (command !== undefined) {
         const commands = yield* client.command.list({ location }).pipe(
           Effect.timeout(INVENTORY_TIMEOUT),

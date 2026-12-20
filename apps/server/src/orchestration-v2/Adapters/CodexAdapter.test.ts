@@ -6968,19 +6968,23 @@ describe("CodexAdapter native goals", () => {
   );
 
   it.effect.each([
-    { name: "worker wake", resumeOnWake: true, activates: true },
-    { name: "operator pause", resumeOnWake: false, activates: false },
-  ])(
-    "handles a persisted paused goal after adapter restart ($name)",
-    ({ resumeOnWake, activates }) =>
+    { name: "worker wake", status: "paused", resumeOnWake: true, activates: true },
+    { name: "operator pause", status: "paused", activates: false },
+    { name: "limit auto-resume", status: "usage_limited", autoResume: true, activates: true },
+    { name: "message after a limit", status: "usage_limited", activates: false },
+    { name: "auto-resume, operator pause", status: "paused", autoResume: true, activates: false },
+  ] as const)(
+    "handles a persisted stopped goal after adapter restart ($name)",
+    ({ name, status, activates, ...row }) =>
       Effect.gen(function* () {
         const { harness, thread } = yield* openCodexHarness({
-          scenario: `durable-goal-${resumeOnWake}`,
+          scenario: `durable-goal-${name}`,
           client: {
             onRequest: (method, params, ctrl, fallback) => {
               const p = params as { readonly threadId?: string; readonly status?: string };
               if (method === "thread/goal/get") {
-                return Effect.succeed({ goal: codexGoal(p.threadId!, "paused", 10) });
+                const native = status === "usage_limited" ? "usageLimited" : status;
+                return Effect.succeed({ goal: codexGoal(p.threadId!, native, 10) });
               }
               if (method === "thread/goal/set") {
                 return ctrl
@@ -7001,11 +7005,11 @@ describe("CodexAdapter native goals", () => {
           ...thread.currentProviderThread(),
           goal: {
             objective,
-            status: "paused" as const,
+            status,
             tokensUsed: 10,
             tokenBudget: null,
             timeUsedSeconds: 3,
-            ...(resumeOnWake ? { resumeOnWake: true as const } : {}),
+            ...("resumeOnWake" in row ? { resumeOnWake: true as const } : {}),
           },
         };
         const turnInput = (yield* thread.startTurn("Child finished")).input;
@@ -7019,6 +7023,9 @@ describe("CodexAdapter native goals", () => {
           runOrdinal: 2,
           providerTurnOrdinal: 2,
           providerThread,
+          ...("autoResume" in row
+            ? { usageLimitContinuationOfRunId: RunId.make("run-limited-goal") }
+            : {}),
         });
         yield* harness.awaitEventOf("turn.terminal", (e) => e.runOrdinal === 2);
         if (activates) {
