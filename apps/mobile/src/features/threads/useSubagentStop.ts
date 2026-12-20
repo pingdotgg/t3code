@@ -17,7 +17,8 @@ import * as Dialog from "../../components/ui/Dialog";
 import type { TreeRowStop } from "../../components/ui/TreeRow.types";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentScope } from "../../state/session";
-import { threadEnvironment } from "../../state/threads";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { confirmedSnapshotAtom, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { resolveSubagentRowPresentation } from "./threadAgentsPresentation";
 
@@ -60,6 +61,19 @@ export function useSubagentStop(props: {
       ? resolveSubagentRowPresentation(props.subagent, false, messages).title
       : props.childShell?.title?.trim() || gt`Subagent`);
   const stop = async () => {
+    if (props.childThreadId && props.subagent?.origin !== "provider_native") {
+      const snapshot = appAtomRegistry.get(confirmedSnapshotAtom(props.environmentId));
+      const child = snapshot?.threads.find((row) => row.id === props.childThreadId);
+      const expected = props.childShell;
+      if (
+        !snapshot ||
+        child?.activeRunId !== expected?.activeRunId ||
+        child?.latestRunId !== expected?.latestRunId
+      ) {
+        setPhase("idle");
+        return;
+      }
+    }
     setPhase("stopping");
     const result = await (
       target.kind === "workflow"

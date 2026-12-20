@@ -124,7 +124,11 @@ import {
   SYNCING_SHOW_DELAY_MS,
 } from "@t3tools/client-runtime/state/shell";
 import { resolveLatestMergeBackRun } from "@t3tools/client-runtime/state/thread-workflows";
-import { threadEnvironment, unconfirmedEnvironmentAtom } from "../../state/threads";
+import {
+  backgroundTasksAtom,
+  threadEnvironment,
+  unconfirmedEnvironmentAtom,
+} from "../../state/threads";
 import { threadErrorText, type ThreadSyncError } from "@t3tools/client-runtime/state/threads";
 import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
 import { useProjects, useSideChats } from "../../state/entities";
@@ -1536,11 +1540,12 @@ function ThreadRouteContent(
       !syncError);
   const sideChats = useSideChats(selectedThreadDetailRef);
   const pendingSideChats = sideChats.filter(resolveThreadRequest);
-  const tasks = shellLive ? (selectedThread?.pendingBackgroundTasks ?? []) : [];
+  const confirmedTasks = useAtomValue(backgroundTasksAtom(selectedThreadDetailRef));
+  const tasks = shellLive ? confirmedTasks : null;
   const canShowActivity =
     contentPresentation.kind === "ready" && !threadHandoffClosesComposer(selectedThread?.handoff);
   // Work waiting on the user always shows its own line; the toggle is for the rest.
-  const canShowBackground = canShowActivity && tasks.some((task) => task.needsUserAction !== true);
+  const canShowBackground = canShowActivity && tasks?.some((task) => task.needsUserAction !== true);
   const canShowSideChats = canShowActivity && sideChats.length > pendingSideChats.length;
   const [activity, setActivity] = useState<{
     thread: string | null;
@@ -1549,7 +1554,7 @@ function ThreadRouteContent(
   if (
     activity &&
     (activity.thread !== routeThreadIdentity ||
-      (activity.kind === "side-chats" ? !canShowSideChats : !canShowBackground))
+      (activity.kind === "side-chats" ? !canShowSideChats : tasks !== null && !canShowBackground))
   ) {
     setActivity(null);
   }
@@ -1664,7 +1669,7 @@ function ThreadRouteContent(
         contentPresentation={contentPresentation}
         syncing={dimMessages}
         detailLive={detailLive}
-        shellLive={shellLive}
+        backgroundTasks={tasks ?? undefined}
         screenTone={connectionTone(
           routeConnectionState,
           routeEnvironmentRuntime?.connectionAwaitingApproval === true,

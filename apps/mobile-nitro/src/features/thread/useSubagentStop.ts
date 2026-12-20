@@ -18,7 +18,7 @@ import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
-import { threadEnvironment } from "../../state/threads.ts";
+import { confirmedSnapshotAtom, threadEnvironment } from "../../state/threads.ts";
 import type { TreeRowStop } from "../../ui/TreeRow.tsx";
 import { confirmAction, showAlert } from "../../ui/uikit.ts";
 import { resolveSubagentRowPresentation } from "./threadAgentsPresentation.ts";
@@ -67,6 +67,18 @@ export function useSubagentStop(props: {
         destructive: true,
       });
       if (!confirmed) return;
+      if (props.childThreadId && props.subagent?.origin !== "provider_native") {
+        const snapshot = appAtomRegistry.get(confirmedSnapshotAtom(props.environmentId));
+        const child = snapshot?.threads.find((row) => row.id === props.childThreadId);
+        const expected = props.childShell;
+        if (
+          !snapshot ||
+          child?.activeRunId !== expected?.activeRunId ||
+          child?.latestRunId !== expected?.latestRunId
+        ) {
+          return;
+        }
+      }
       const result =
         target.kind === "workflow"
           ? await runAtomCommand(appAtomRegistry, orchestrationEnvironment.stopWorkflow, {

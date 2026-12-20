@@ -1,5 +1,7 @@
 import type {
+  EnvironmentId,
   OrchestrationV2ConversationMessage,
+  OrchestrationV2ShellSnapshot,
   OrchestrationV2ThreadProjection,
   ScopedThreadRef,
 } from "@t3tools/contracts";
@@ -32,6 +34,7 @@ import {
 } from "./threadCheckpoints.ts";
 import type {
   EnvironmentThread,
+  EnvironmentThreadShell,
   EnvironmentThreadStructure,
   ThreadStructure,
   ThreadStructureThread,
@@ -697,6 +700,41 @@ export function makePendingRequestsSelector() {
     }
     return value;
   };
+}
+
+/** Null while checking in, so the UI can distinguish an unconfirmed list from an empty one. */
+export function createConfirmedBackgroundTasksAtom(
+  snapshotAtom: (id: EnvironmentId) => Atom.Atom<OrchestrationV2ShellSnapshot | null>,
+  shellAtom: (ref: ScopedThreadRef) => Atom.Atom<EnvironmentThreadShell | null>,
+  stateAtom: (ref: ScopedThreadRef) => Atom.Atom<EnvironmentThreadState>,
+) {
+  const missing = Atom.make(null);
+  const family = Atom.family((key: string) => {
+    const ref = parseThreadKey(key);
+    return Atom.make((get) => {
+      const snapshot = get(snapshotAtom(ref.environmentId));
+      const shell = get(shellAtom(ref));
+      if (!snapshot || !shell) return null;
+      if (shell.pendingBackgroundTasks.length === 0) return shell.pendingBackgroundTasks;
+      // A thread-wide Stop can hit a newer run before the shell drops the previous tasks.
+      const state = get(stateAtom(ref));
+      if (state.status === "live" && !state.resuming && Option.isSome(state.data)) {
+        const projection = state.data.value;
+        const active = resolveActiveThreadRun(projection);
+        if (active && active.id !== shell.source.activeRunId) return null;
+        const latest = projection.runs.at(-1);
+        if (
+          latest &&
+          latest.id !== shell.source.latestRunId &&
+          state.sequence > snapshot.snapshotSequence
+        ) {
+          return null;
+        }
+      }
+      return shell.pendingBackgroundTasks;
+    }).pipe(Atom.setIdleTTL(0));
+  });
+  return (ref: ScopedThreadRef | null) => (ref === null ? missing : family(threadKey(ref)));
 }
 
 export function createEnvironmentThreadDetailAtoms<E>(

@@ -186,6 +186,7 @@ import {
   threadComposerErrorsAtom,
 } from "../../state/thread-composer-error";
 import {
+  backgroundTasksAtom,
   environmentThreadDetails,
   environmentThreadShells,
   threadEnvironment,
@@ -292,7 +293,7 @@ export interface ThreadDetailScreenProps {
   /** The thread's cached messages are checking in; see `ThreadFeedProps.syncing`. */
   readonly syncing?: boolean;
   readonly detailLive?: boolean;
-  readonly shellLive?: boolean;
+  readonly backgroundTasks?: EnvironmentThreadShell["pendingBackgroundTasks"] | undefined;
   readonly screenTone: StatusTone;
   readonly connectionError: string | null;
   readonly environmentLabel: string | null;
@@ -720,7 +721,7 @@ function ThreadDetailBody(
       ? NO_RUN_STOP_ATOM
       : environmentThreadDetails.runStopAtom(props.selectedThreadDetailRef),
   );
-  const tasks = props.shellLive ? props.selectedThread.pendingBackgroundTasks : [];
+  const tasks = props.backgroundTasks ?? [];
   const stopConfirmed = anyRunStop?.background
     ? props.detailLive && tasks.length > 0
     : props.canStopThread &&
@@ -868,7 +869,9 @@ function ThreadDetailBody(
     setGoalCommandPending(false);
   };
   const stopBackground = useStableCallback((expected: typeof tasks) => {
-    if (tasks === expected && tasks.length > 0) void runStatusAction("stop");
+    if (tasks !== expected || tasks.length === 0 || threadScope.current.signal.aborted) return;
+    const current = appAtomRegistry.get(backgroundTasksAtom(props.selectedThreadDetailRef));
+    if (tasks === current) void runStatusAction("stop");
   });
   const { userAction, background } = splitPendingBackgroundWork(tasks, messages);
   const extensionStatus = props.extensionStatuses?.length
@@ -2248,6 +2251,7 @@ function ThreadDetailBody(
                           providerSubagentProvider?.models,
                           reportedModelSelection,
                         )}
+                        detailLive={props.detailLive === true}
                         status={props.providerSubagentStatus ?? null}
                         inspect={
                           providerSubagentProvider?.driver === "antigravity"

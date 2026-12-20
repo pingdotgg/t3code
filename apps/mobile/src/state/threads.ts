@@ -1,6 +1,7 @@
 import { createChildThreadApprovalsAtom } from "@t3tools/client-runtime/state/thread-requests";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import {
+  createConfirmedBackgroundTasksAtom,
   createEnvironmentThreadDetailAtoms,
   createEnvironmentThreadShellAtoms,
   createEnvironmentThreadStateAtoms,
@@ -100,6 +101,12 @@ export const staleThreadRowEnvironmentIdsAtom = steadyShells.staleRowEnvironment
 export const syncingThreadsEnvironmentIdsAtom = steadyShells.syncingEnvironmentIdsAtom;
 /** The environment's socket has not answered since the app came back. */
 export const unconfirmedEnvironmentAtom = steadyShells.unconfirmedAtom;
+export const confirmedSnapshotAtom = steadyShells.confirmedSnapshotAtom;
+export const backgroundTasksAtom = createConfirmedBackgroundTasksAtom(
+  confirmedSnapshotAtom,
+  environmentThreadShells.threadShellAtom,
+  environmentThreadDetails.stateAtom,
+);
 
 /** Shows every environment's latest rows now, for an action that plans from the list. */
 export function showLatestThreadRows() {

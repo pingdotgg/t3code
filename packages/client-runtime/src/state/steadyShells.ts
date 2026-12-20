@@ -712,5 +712,14 @@ export function createSteadyShellAtoms<E>(input: {
      * a thread it shows can be out of date even though its state reads live.
      */
     unconfirmedAtom,
+    confirmedSnapshotAtom: Atom.family((environmentId: EnvironmentId) =>
+      Atom.make((get) =>
+        get(connectionAtom(environmentId)).phase === "connected" &&
+        !get(unconfirmedAtom(environmentId)) &&
+        get(input.shellStateAtom(environmentId)).status === "live"
+          ? get(input.snapshotAtom(environmentId))
+          : null,
+      ),
+    ),
   };
 }

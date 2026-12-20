@@ -113,6 +113,7 @@ import { resumeThreadRun, stopThread, useThreadRunControls } from "../../state/t
 import { type PendingThreadMessage, threadPendingMessageAtom } from "../../state/threadOutbox.ts";
 import {
   composerSettingsAtom,
+  backgroundTasksAtom,
   environmentProjects,
   environmentThreadDetails,
   environmentThreadShells,
@@ -731,16 +732,17 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
 
   const sideChats = useAtomValue(environmentThreadShells.sideChatsAtom(threadRef));
   const pendingSideChats = sideChats.filter(resolveThreadRequest);
-  const backgroundTasks = sync.shellLive ? (shell?.pendingBackgroundTasks ?? []) : [];
+  const confirmedTasks = useAtomValue(backgroundTasksAtom(threadRef));
+  const backgroundTasks = sync.shellLive ? confirmedTasks : null;
   const hasComposer = !isProviderSubagent && !handoffClosesComposer;
   // Work waiting on the user always shows its own line; the toggle is for the rest.
   const canShowBackground =
-    hasComposer && backgroundTasks.some((task) => task.needsUserAction !== true);
+    hasComposer && backgroundTasks?.some((task) => task.needsUserAction !== true);
   const canShowSideChats = hasComposer && sideChats.length > pendingSideChats.length;
   const [accessory, setAccessory] = useState<"side-chats" | "background" | null>(null);
   if (
     (accessory === "side-chats" && !canShowSideChats) ||
-    (accessory === "background" && !canShowBackground)
+    (accessory === "background" && backgroundTasks !== null && !canShowBackground)
   ) {
     setAccessory(null);
   }
@@ -1298,10 +1300,11 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             onClose={accessory === "side-chats" ? hideAccessory : null}
           />
         ) : null}
-        {backgroundTasks.length > 0 ? (
+        {backgroundTasks && backgroundTasks.length > 0 ? (
           <BackgroundWorkLines
             threadRef={threadRef}
             canOperate={canOperate}
+            tasks={backgroundTasks}
             showBackground={accessory === "background"}
             onClose={accessory === "background" ? hideAccessory : null}
           />
@@ -1327,7 +1330,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     [
       accessory,
       approval,
-      backgroundTasks.length,
+      backgroundTasks,
       canOperate,
       canUseInspectorColumn,
       environmentId,
@@ -1463,6 +1466,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                 shell.modelSelection,
                 providerSubagentProvider?.models,
               )}
+              detailLive={sync.live}
               status={providerSubagentStatus}
               inspect={
                 providerSubagentProvider?.driver === "antigravity"

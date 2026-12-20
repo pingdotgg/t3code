@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
+import { connectionStatusTitle } from "@t3tools/client-runtime/connection";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { subagentCardDetail } from "@t3tools/client-runtime/state/subagent-display";
 import { presentPendingBackgroundWork } from "@t3tools/client-runtime/state/thread-execution";
@@ -24,12 +25,18 @@ import { SheetHeader } from "../../components/ui/SheetHeader";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ScreenContent } from "../../components/ui/ScreenContent";
+import { useAppActive } from "../../lib/appState";
 import { cn } from "../../lib/cn";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
 import { useChildThreadInputs } from "../../state/entities";
 import { useLinkedThreadReach } from "../../state/linkedThread";
 import { useReconciledThreadPullRequests } from "../../state/pull-request-observations";
-import { environmentThreadDetails, environmentThreadShells } from "../../state/threads";
+import { useEnvironmentConnection } from "../../state/presentation";
+import {
+  backgroundTasksAtom,
+  environmentThreadDetails,
+  environmentThreadShells,
+} from "../../state/threads";
 import { PullRequestDiffStats } from "../pull-requests/PullRequestPresentation";
 import { pullRequestListReviewStatus } from "../pull-requests/pullRequestList";
 import {
@@ -63,8 +70,15 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
   const threadRef = scopeThreadRef(target.environmentId, target.threadId);
   const thread = useAtomValue(environmentThreadShells.threadShellAtom(threadRef));
   const detail = useAtomValue(environmentThreadDetails.threadAtom(threadRef));
-  const pendingTasks = thread?.pendingBackgroundTasks ?? [];
-  const turnItems = detail?.projection.turnItems ?? [];
+  const { connection } = useEnvironmentConnection(target.environmentId);
+  const confirmedTasks = useAtomValue(backgroundTasksAtom(threadRef));
+  const checking = !useAppActive() || confirmedTasks === null;
+  const detailLive = useAtomValue(
+    environmentThreadDetails.stateAtom(threadRef),
+    (state) => state.status === "live" && !state.resuming,
+  );
+  const pendingTasks = checking ? [] : confirmedTasks;
+  const turnItems = detailLive ? (detail?.projection.turnItems ?? []) : [];
   const presentation = presentPendingBackgroundWork(pendingTasks, m);
   const requests = useChildThreadInputs(threadRef);
   const streams = useCommandOutputStreaming(target.environmentId);
@@ -141,7 +155,15 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
         >
           {presentation === null ? (
             <Text className="pt-6 text-center text-sm text-foreground-muted">
-              <T>Nothing running in the background.</T>
+              {checking ? (
+                connection && connection.phase !== "connected" ? (
+                  connectionStatusTitle(connection, m)
+                ) : (
+                  gt`Loading…`
+                )
+              ) : (
+                <T>Nothing running in the background.</T>
+              )}
             </Text>
           ) : null}
           {agents.length > 0 ? (

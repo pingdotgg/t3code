@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { connectionStatusTitle } from "@t3tools/client-runtime/connection";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import type {
   EnvironmentThreadShell,
@@ -44,14 +45,17 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
-import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";
+import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { useElapsedClock } from "../../lib/useSecondClock.ts";
+import { useAppForeground } from "../../lib/screenState.ts";
 import type { DetailRoutes } from "../../routes.ts";
+import { environmentPresentations } from "../../state/environments.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
 import { useReconciledThreadPullRequests } from "../../state/pullRequestObservations.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentServerConfigsAtom } from "../../state/threadList.ts";
 import {
+  backgroundTasksAtom,
   environmentThreadDetails,
   environmentThreadShells,
   threadEnvironment,
@@ -86,14 +90,6 @@ const COMMAND_LINES = 4;
 const COMMAND_CHARS = 160;
 const OUTPUT_LINES = 12;
 const OUTPUT_CHARS = 2000;
-
-function usePendingBackgroundWork(threadRef: ScopedThreadRef, resolve: MessageResolver) {
-  const tasks = useAtomValue(
-    environmentThreadShells.threadShellAtom(threadRef),
-    (shell) => shell?.pendingBackgroundTasks,
-  );
-  return { tasks: tasks ?? [], presentation: presentPendingBackgroundWork(tasks ?? [], resolve) };
-}
 
 /** The sheet's three sections: agents (those asking for input first), other work, watched pull requests. */
 function backgroundWorkSections(input: {
@@ -547,7 +543,14 @@ export function ThreadBackgroundWorkScreen() {
   }));
   const { environmentId } = threadRef;
   const shellAtom = environmentThreadShells.threadShellAtom(threadRef);
-  const tasks = useAtomValue(shellAtom, (shell) => shell?.pendingBackgroundTasks) ?? NO_TASKS;
+  const connection = useAtomValue(environmentPresentations.connectionAtom(environmentId));
+  const confirmedTasks = useAtomValue(backgroundTasksAtom(threadRef));
+  const checking = !useAppForeground() || confirmedTasks === null;
+  const tasks = checking ? NO_TASKS : confirmedTasks;
+  const detailLive = useAtomValue(
+    environmentThreadDetails.stateAtom(threadRef),
+    (state) => state.status === "live" && !state.resuming,
+  );
   const projectId = useAtomValue(shellAtom, (shell) => shell?.projectId);
   const links = useReconciledThreadPullRequests(
     environmentId,
@@ -555,9 +558,8 @@ export function ThreadBackgroundWorkScreen() {
   );
   // The quiet thread holds through streamed text, so a reply in progress re-renders nothing here.
   const turnItems =
-    useAtomValue(
-      environmentThreadDetails.quietThreadAtom(threadRef),
-      (thread) => thread?.projection.turnItems,
+    useAtomValue(environmentThreadDetails.quietThreadAtom(threadRef), (thread) =>
+      detailLive ? thread?.projection.turnItems : undefined,
     ) ?? NO_TURN_ITEMS;
   const requests = useAtomValue(environmentThreadShells.childThreadInputsAtom(threadRef));
   const streams = useAtomValue(
@@ -627,7 +629,11 @@ export function ThreadBackgroundWorkScreen() {
             textAlign="center"
             layout={{ paddingTop: 24 }}
           >
-            {m(msg("Nothing running in the background."))}
+            {checking
+              ? connection && connection.phase !== "connected"
+                ? connectionStatusTitle(connection, m)
+                : m(msg("Loading…"))
+              : m(msg("Nothing running in the background."))}
           </Text>
         ) : null}
         {agents.length > 0 ? (
@@ -691,11 +697,12 @@ export function ThreadBackgroundWorkScreen() {
 export function BackgroundWorkLines(props: {
   readonly threadRef: ScopedThreadRef;
   readonly canOperate: boolean;
+  readonly tasks: EnvironmentThreadShell["pendingBackgroundTasks"];
   readonly showBackground: boolean;
   readonly onClose: (() => void) | null;
 }) {
   const m = useMessages();
-  const { tasks } = usePendingBackgroundWork(props.threadRef, m);
+  const { tasks } = props;
   const { userAction, background } = splitPendingBackgroundWork(tasks, m);
   const [stop, setStop] = useState<{
     readonly taskIds: ReadonlyArray<string>;
@@ -721,6 +728,7 @@ export function BackgroundWorkLines(props: {
   }, [tasks]);
   const runStop = async () => {
     if (pending || !props.canOperate || tasks !== activeTasks.current) return;
+    if (appAtomRegistry.get(backgroundTasksAtom(props.threadRef)) !== tasks) return;
     setStop({ taskIds: tasks.map((task) => task.taskId), accepted: false });
     const result = await runAtomCommand(
       appAtomRegistry,
