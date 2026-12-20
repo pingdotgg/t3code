@@ -40,6 +40,45 @@ function logPathHydrationWarning(message: string, error?: unknown): void {
   );
 }
 
+// Claude Code's cloud backends, keyed by the switch that selects each, with the settings that
+// backend reads. Model pins name a cloud deployment or inference profile, so they travel too.
+const CLAUDE_CLOUD_PROVIDER_ENV_NAMES = {
+  CLAUDE_CODE_USE_BEDROCK: [
+    "AWS_REGION",
+    "AWS_PROFILE",
+    "AWS_ACCESS_KEY_ID",
+    "AWS_SECRET_ACCESS_KEY",
+    "AWS_SESSION_TOKEN",
+    "AWS_BEARER_TOKEN_BEDROCK",
+    "ANTHROPIC_BEDROCK_BASE_URL",
+    "CLAUDE_CODE_SKIP_BEDROCK_AUTH",
+  ],
+  CLAUDE_CODE_USE_VERTEX: [
+    "CLOUD_ML_REGION",
+    "ANTHROPIC_VERTEX_PROJECT_ID",
+    "ANTHROPIC_VERTEX_BASE_URL",
+    "GOOGLE_APPLICATION_CREDENTIALS",
+    "CLAUDE_CODE_SKIP_VERTEX_AUTH",
+  ],
+  CLAUDE_CODE_USE_FOUNDRY: [
+    "ANTHROPIC_FOUNDRY_RESOURCE",
+    "ANTHROPIC_FOUNDRY_BASE_URL",
+    "ANTHROPIC_FOUNDRY_API_KEY",
+    "ANTHROPIC_FOUNDRY_AUTH_TOKEN",
+    "CLAUDE_CODE_SKIP_FOUNDRY_AUTH",
+  ],
+} as const;
+const CLAUDE_CLOUD_MODEL_ENV_NAMES = [
+  "ANTHROPIC_MODEL",
+  "ANTHROPIC_DEFAULT_OPUS_MODEL",
+  "ANTHROPIC_DEFAULT_SONNET_MODEL",
+  "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+  "ANTHROPIC_DEFAULT_FABLE_MODEL",
+] as const;
+const CLAUDE_CLOUD_PROVIDER_SWITCHES = Object.keys(CLAUDE_CLOUD_PROVIDER_ENV_NAMES) as Array<
+  keyof typeof CLAUDE_CLOUD_PROVIDER_ENV_NAMES
+>;
+
 // __MISE_DIFF is mise's record of the PATH entries it added. It must travel
 // with the shell's PATH, or `mise x` can rebuild PATH behind a same-named
 // wrapper (`exec mise x claude -- claude`) that then re-runs itself forever.
@@ -49,7 +88,10 @@ const LOGIN_SHELL_ENV_NAMES = [
   "FNM_MULTISHELL_PATH",
   "JAVA_HOME",
   "T3CODE_FEATURE_FLAGS",
-] as const;
+  ...CLAUDE_CLOUD_PROVIDER_SWITCHES,
+  ...Object.values(CLAUDE_CLOUD_PROVIDER_ENV_NAMES).flat(),
+  ...CLAUDE_CLOUD_MODEL_ENV_NAMES,
+];
 const LOGIN_SHELL_TIMEOUT = Duration.seconds(5);
 const SLOW_LOGIN_SHELL_TIMEOUT_MS = 20_000;
 
@@ -114,6 +156,28 @@ function applyLoginShellEnvironment(
   // A headless server (systemd, launchd) reads no profile, yet flags belong where users export them.
   if (env.T3CODE_FEATURE_FLAGS === undefined && shellEnvironment.T3CODE_FEATURE_FLAGS) {
     env.T3CODE_FEATURE_FLAGS = shellEnvironment.T3CODE_FEATURE_FLAGS;
+  }
+  applyClaudeCloudProviderEnvironment(env, shellEnvironment);
+}
+
+// A WSL backend, systemd or launchd reads no profile, so a cloud backend exported there would
+// leave Claude on first-party Anthropic, signed out. Only a backend the profile turns on is
+// copied, so a stray AWS_PROFILE or model pin never reaches anyone else's Claude.
+function applyClaudeCloudProviderEnvironment(
+  env: NodeJS.ProcessEnv,
+  shellEnvironment: Partial<Record<string, string>>,
+): void {
+  if (CLAUDE_CLOUD_PROVIDER_SWITCHES.some((name) => env[name])) return;
+  const selected = CLAUDE_CLOUD_PROVIDER_SWITCHES.filter((name) => shellEnvironment[name]);
+  if (selected.length === 0) return;
+  for (const name of [
+    ...selected,
+    ...selected.flatMap((name) => CLAUDE_CLOUD_PROVIDER_ENV_NAMES[name]),
+    ...CLAUDE_CLOUD_MODEL_ENV_NAMES,
+  ]) {
+    if (env[name] === undefined && shellEnvironment[name] !== undefined) {
+      env[name] = shellEnvironment[name];
+    }
   }
 }
 
