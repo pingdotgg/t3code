@@ -4670,7 +4670,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           if (
             reply === null ||
             reply === context.promptStartReply ||
-            reply.finalAnswer === true ||
             reply.text.trim().length === 0
           ) {
             return;
