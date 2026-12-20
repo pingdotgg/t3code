@@ -403,6 +403,7 @@ const HUB_PROVIDERS = new Map<string, HubProvider>([
           usageLimits: claudeUsageResponseToLimits({
             checkedAt,
             response: { rate_limits_available: true, rate_limits: rateLimits },
+            tokenSource: undefined,
           }).limits,
         };
       }),

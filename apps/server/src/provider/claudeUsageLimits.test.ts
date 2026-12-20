@@ -10,6 +10,7 @@ describe("claudeUsageResponseToLimits", () => {
     expect(
       claudeUsageResponseToLimits({
         checkedAt,
+        tokenSource: undefined,
         response: {
           rate_limits_available: true,
           rate_limits: {
@@ -71,9 +72,10 @@ describe("claudeUsageResponseToLimits", () => {
       claudeUsageResponseToLimits({ checkedAt, response, tokenSource: "CLAUDE_CODE_OAUTH_TOKEN" })
         .limits.unavailable?.reason,
     ).toBe("probeFailed");
-    expect(claudeUsageResponseToLimits({ checkedAt, response }).limits.unavailable?.reason).toBe(
-      "unsupported",
-    );
+    expect(
+      claudeUsageResponseToLimits({ checkedAt, response, tokenSource: "none" }).limits.unavailable
+        ?.reason,
+    ).toBe("unsupported");
   });
 
   const enterpriseResponse = {
@@ -105,12 +107,16 @@ describe("claudeUsageResponseToLimits", () => {
   };
 
   it("maps the captured Enterprise budget precisely, preferring spend beside rolling windows", () => {
-    expect(claudeUsageResponseToLimits({ checkedAt, response: enterpriseResponse }).limits).toEqual(
-      {
+    expect(
+      claudeUsageResponseToLimits({
         checkedAt,
-        windows: [monthlyWindow],
-      },
-    );
+        response: enterpriseResponse,
+        tokenSource: undefined,
+      }).limits,
+    ).toEqual({
+      checkedAt,
+      windows: [monthlyWindow],
+    });
     const response = {
       ...enterpriseResponse,
       rate_limits: {
@@ -123,7 +129,9 @@ describe("claudeUsageResponseToLimits", () => {
         },
       },
     };
-    expect(claudeUsageResponseToLimits({ checkedAt, response }).limits.windows).toEqual([
+    expect(
+      claudeUsageResponseToLimits({ checkedAt, response, tokenSource: undefined }).limits.windows,
+    ).toEqual([
       {
         id: "five_hour",
         kind: "session",
