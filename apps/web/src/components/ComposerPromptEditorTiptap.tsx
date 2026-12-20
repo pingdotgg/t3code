@@ -2580,13 +2580,18 @@ function ComposerPromptEditorTiptapInner(
       },
       readSelectionRange: (purpose) => {
         const { value } = readSnapshot();
-        // A heading prefix has no text position, so mapped offsets can miss the start of the draft.
-        if (
-          purpose === "dictation" &&
-          richText &&
-          editor?.state.selection instanceof AllSelection
-        ) {
-          return { start: 0, end: value.length };
+        if (purpose === "dictation" && richText && editor) {
+          const { doc, selection } = editor.state;
+          // Native Select All selects the text, leaving Markdown prefixes outside mapped offsets.
+          if (
+            selection instanceof AllSelection ||
+            (selection instanceof TextSelection &&
+              !selection.empty &&
+              selection.from === TextSelection.atStart(doc).from &&
+              selection.to === TextSelection.atEnd(doc).to)
+          ) {
+            return { start: 0, end: value.length };
+          }
         }
         return selectionRangeRef.current;
       },
