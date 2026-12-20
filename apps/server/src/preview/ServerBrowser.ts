@@ -3897,6 +3897,8 @@ const make = Effect.gen(function* () {
     const scheduleSettle = () => {
       if (viewerClosed || streamPaused) return;
       if (settleTimer !== null) clearTimeout(settleTimer);
+      // Ambient frames are sampled every Nth paint; a slow animation must not read as idle.
+      const settleMs = SCREENCAST_SETTLE_MS * (ambient ? SCREENCAST_AMBIENT_FRAME_STRIDE : 1);
       settleTimer = setTimeout(() => {
         settleTimer = null;
         if (viewerClosed || streamPaused || (!motion && !ambient && !mayHaveDropped)) return;
@@ -3908,7 +3910,7 @@ const make = Effect.gen(function* () {
           void startScreencast(1);
         }
         void pushStill(true);
-      }, SCREENCAST_SETTLE_MS);
+      }, settleMs);
     };
     const pushStill = async (crispRecovery: boolean) => {
       const requestedGeneration = liveFrameGeneration;

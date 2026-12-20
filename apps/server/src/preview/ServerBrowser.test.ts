@@ -1316,8 +1316,23 @@ it.effect("keeps ambient animation at full resolution with fewer frames until th
         everyNthFrame: 6,
       });
 
+      // A slower animation sampled every sixth paint is still animating, not idle.
+      const ambientStarts = screencastCalls().length;
+      for (let sessionId = 41; sessionId <= 48; sessionId += 1) {
+        session.emit("Page.screencastFrame", {
+          data: Buffer.from(`ambient-${sessionId}`).toString("base64"),
+          sessionId,
+          metadata: {},
+        });
+        yield* Effect.promise(() => vi.advanceTimersByTimeAsync(250));
+      }
+      expect(screencastCalls()).toHaveLength(ambientStarts);
+      expect(session.send.mock.calls.some(([method]) => method === "Page.captureScreenshot")).toBe(
+        false,
+      );
+
       // The animation stops: the stream returns to every frame and sends a crisp still.
-      yield* Effect.promise(() => vi.advanceTimersByTimeAsync(205));
+      yield* Effect.promise(() => vi.advanceTimersByTimeAsync(1205));
       yield* Effect.promise(() => vi.advanceTimersByTimeAsync(1));
       expect(screencastCalls().at(-1)).toEqual({
         format: "jpeg",
