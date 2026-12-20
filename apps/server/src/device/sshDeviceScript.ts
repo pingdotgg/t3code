@@ -88,6 +88,12 @@ const { spawn, spawnSync } = require('node:child_process');
 const t3Dir = path.join(os.homedir(), '.t3');
 const root = path.join(t3Dir, 'device');
 const state = path.join(root, 'hosts', owner);
+const daemonFile = path.join(state, 'daemon.json');
+const mayHaveDaemon = () => {
+  // A missing search bit can hide an existing daemon record until we repair the directory.
+  try { return fs.statSync(daemonFile, { throwIfNoEntry: false }) !== undefined; }
+  catch { return true; }
+};
 const run = (command, args, options = {}) => spawnSync(command, args, { encoding: 'utf8', timeout: 30000, ...options });
 const read = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; } };
 const write = (file, value) => { const tmp = file + '.' + process.pid; fs.writeFileSync(tmp, JSON.stringify(value), { mode: 0o600 }); fs.renameSync(tmp, file); };
@@ -190,7 +196,7 @@ const ensureStateDir = () => {
 };
 const completeToolInstall = (dir, sentinel, file, version) => {
   if (process.platform === 'win32') {
-    return fs.existsSync(file) && fs.existsSync(sentinel) && fs.readFileSync(sentinel, 'utf8').trim() === version;
+    return fs.existsSync(file) && fs.existsSync(sentinel) && readInstalledVersion(sentinel) === version;
   }
   const checkPath = (target, kind) => {
     let info;
@@ -201,24 +207,7 @@ const completeToolInstall = (dir, sentinel, file, version) => {
     if (currentUid !== undefined && info.uid !== currentUid) startFailure('foreign_owner', target);
     return kind === 'dir' ? info.isDirectory() : info.isFile();
   };
-  if (!checkPath(dir, 'dir')) return false;
-  let sentinelFd;
-  try { sentinelFd = fs.openSync(sentinel, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW); }
-  catch (error) {
-    if (error.code === 'ENOENT') return false;
-    if (error.code === 'ELOOP') startFailure('symlink', sentinel);
-    startFailure('permissions', sentinel);
-  }
-  let recordedVersion;
-  try {
-    const info = fs.fstatSync(sentinelFd);
-    if (currentUid !== undefined && info.uid !== currentUid) startFailure('foreign_owner', sentinel);
-    if (!info.isFile()) return false;
-    recordedVersion = fs.readFileSync(sentinelFd, 'utf8').trim();
-  } finally {
-    fs.closeSync(sentinelFd);
-  }
-  if (recordedVersion !== version) return false;
+  if (!checkPath(dir, 'dir') || readInstalledVersion(sentinel) !== version) return false;
   let current = dir;
   const parts = path.relative(dir, file).split(path.sep);
   for (let i = 0; i < parts.length; i++) {
@@ -226,6 +215,23 @@ const completeToolInstall = (dir, sentinel, file, version) => {
     if (!checkPath(current, i === parts.length - 1 ? 'file' : 'dir')) return false;
   }
   return true;
+};
+const readInstalledVersion = sentinel => {
+  if (process.platform === 'win32') return fs.readFileSync(sentinel, 'utf8').trim();
+  let sentinelFd;
+  try { sentinelFd = fs.openSync(sentinel, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK); }
+  catch (error) {
+    if (error.code === 'ENOENT') return null;
+    if (error.code === 'ELOOP') startFailure('symlink', sentinel);
+    startFailure('permissions', sentinel);
+  }
+  try {
+    const info = fs.fstatSync(sentinelFd);
+    if (currentUid !== undefined && info.uid !== currentUid) startFailure('foreign_owner', sentinel);
+    return info.isFile() ? fs.readFileSync(sentinelFd, 'utf8').trim() : null;
+  } finally {
+    fs.closeSync(sentinelFd);
+  }
 };
 const toolVersions = (name, requiredVersion, entry, record) => {
   const directory = path.join(root, 'tools');
@@ -236,7 +242,7 @@ const toolVersions = (name, requiredVersion, entry, record) => {
   const installedVersions = names.filter(name => name.startsWith(prefix)).map(name => name.slice(prefix.length)).filter(version => {
     if (!/^[0-9]+\.[0-9]+\.[0-9]+(?:-[a-zA-Z0-9.-]+)?$/.test(version)) return false;
     const dir = path.join(directory, prefix + version);
-    try { return fs.readFileSync(path.join(dir, '.install-complete'), 'utf8').trim() === version && fs.existsSync(path.join(dir, 'node_modules', name, entry)); } catch (error) { if (error.code !== 'ENOENT') unreadable = true; return false; }
+    try { return readInstalledVersion(path.join(dir, '.install-complete')) === version && fs.existsSync(path.join(dir, 'node_modules', name, entry)); } catch (error) { if (error.code !== 'ENOENT') unreadable = true; return false; }
   }).sort();
   if (unreadable) return null;
   let runningVersion = null;
@@ -252,7 +258,7 @@ const toolVersions = (name, requiredVersion, entry, record) => {
 const versions = () => {
   const result = {
   hub: toolVersions('expo-device-hub', hubVersion, 'dist/server/cli.mjs', read(path.join(state, 'hub.json'))),
-  agent: toolVersions('agent-device', agentVersion, 'bin/agent-device.mjs', { ...read(path.join(state, 'agent.json')), ...read(path.join(state, 'daemon.json')) }),
+  agent: toolVersions('agent-device', agentVersion, 'bin/agent-device.mjs', { ...read(path.join(state, 'agent.json')), ...read(daemonFile) }),
   };
   return result.hub && result.agent ? result : undefined;
 };
@@ -318,7 +324,10 @@ async function install(name, version, entry) {
     if (complete()) return file;
     staging = fs.mkdtempSync(path.join(toolsDir, '.install-'));
     const result = run('npm', ['install', '--prefix', staging, '--no-fund', '--no-audit', name + '@' + version], { timeout: 600000, maxBuffer: 8 * 1024 * 1024 });
-    if (result.status !== 0) throw Error('Installing ' + name + ': ' + (result.error?.message || result.stderr?.slice(-2000)));
+    if (result.status !== 0) {
+      const reason = result.error?.code ?? result.signal ?? 'exit status ' + result.status;
+      throw Error('Installing ' + name + ' failed (' + reason + ').');
+    }
     if (!fs.existsSync(path.join(staging, 'node_modules', name, entry))) throw Error('Missing installed entry for ' + name);
     fs.writeFileSync(path.join(staging, '.install-complete'), version, { mode: 0o600 });
     fs.rmSync(dir, { recursive: true, force: true });
@@ -360,14 +369,13 @@ async function install(name, version, entry) {
     console.log(JSON.stringify({ nodePath: process.execPath, platforms, tools: versions() })); return;
   }
   // agent-device refuses unsafe state directories on stop too, so repair before any command reaches it.
-  if (mode === 'agent-start' || (mode === 'start' && fs.existsSync(path.join(state, 'daemon.json')))) ensureStateDir();
+  if (mode === 'agent-start' || (mode === 'start' && mayHaveDaemon())) ensureStateDir();
   else fs.mkdirSync(state, { recursive: true, mode: 0o700 });
   // Serialize starts and stops for this environment/host owner, including agent startup.
   const hostLock = path.join(state, 'runtime.lock');
   const releaseHost = await acquireLock(hostLock);
   try {
   const hubFile = path.join(state, 'hub.json');
-  const daemonFile = path.join(state, 'daemon.json');
   const agentFile = path.join(state, 'agent.json');
   const stopAgent = () => {
     const entry = read(agentFile)?.entryPath || path.join(root, 'tools', 'agent-device@' + agentVersion, 'node_modules', 'agent-device', 'bin', 'agent-device.mjs');

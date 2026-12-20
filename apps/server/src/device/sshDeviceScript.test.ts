@@ -197,6 +197,17 @@ http.createServer((_request, response) => response.end("ok")).listen(Number(args
         expect(sshStartFailureMessage(refusedEntry.stderr)).toBe(
           `Cannot prepare the device state directory: ${entry} is a symbolic link.`,
         );
+
+        // An installer echoing an earlier diagnostic cannot set the host's failure message.
+        await NodeFSP.unlink(entry);
+        await executable(
+          NodePath.join(home, "bin/npm"),
+          `echo "install failed" >&2; printf %s ${quoteRemoteArg(refusedEntry.stderr)} >&2; exit 1`,
+        );
+        const failedInstall = run("start");
+        expect(failedInstall.status).toBe(1);
+        expect(failedInstall.stderr).toContain("Installing expo-device-hub failed (exit status 1)");
+        expect(sshStartFailureMessage(failedInstall.stderr)).toBeUndefined();
       } finally {
         run("stop");
         await NodeFSP.rm(home, { recursive: true, force: true });
@@ -346,12 +357,12 @@ it.effect(
             },
             encoding: "utf8",
           });
+        const t3Dir = NodePath.join(home, ".t3");
+        const deviceDir = NodePath.join(t3Dir, "device");
+        const hostsDir = NodePath.join(deviceDir, "hosts");
+        const state = NodePath.join(hostsDir, "owner");
         let daemonPid: number | undefined;
         try {
-          const t3Dir = NodePath.join(home, ".t3");
-          const deviceDir = NodePath.join(t3Dir, "device");
-          const hostsDir = NodePath.join(deviceDir, "hosts");
-          const state = NodePath.join(hostsDir, "owner");
           const hubInstall = NodePath.join(
             deviceDir,
             "tools",
@@ -492,9 +503,11 @@ if (args[0] === "--serve-daemon") {
 
           // A hub-only start after a crash stops the leftover daemon, repairing ~/.t3 first so agent-device admits the stop.
           await NodeFSP.chmod(t3Dir, 0o775);
+          await NodeFSP.chmod(state, 0o600);
           const restarted = run("start");
           expect(restarted.status).toBe(0);
           expect(restarted.stderr).toBe("");
+          expect((await NodeFSP.lstat(state)).mode & 0o777).toBe(0o700);
           expect((await NodeFSP.lstat(t3Dir)).mode & 0o777).toBe(0o755);
           await expect(NodeFSP.access(NodePath.join(state, "daemon.json"))).rejects.toThrow();
           daemonPid = undefined;
@@ -524,7 +537,8 @@ if (args[0] === "--serve-daemon") {
               process.kill(daemonPid, "SIGKILL");
             } catch {}
           }
-          await NodeFSP.chmod(NodePath.join(home, ".t3"), 0o700).catch(() => {});
+          await NodeFSP.chmod(t3Dir, 0o700).catch(() => {});
+          await NodeFSP.chmod(state, 0o700).catch(() => {});
           run("stop");
           await NodeFSP.rm(home, { recursive: true, force: true });
         }
