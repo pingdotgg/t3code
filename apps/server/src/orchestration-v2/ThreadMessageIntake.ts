@@ -336,7 +336,8 @@ export const makeAttachmentSender = Effect.gen(function* () {
       input.commandId,
       Effect.gen(function* () {
         const threads = yield* ThreadManagement.ThreadManagementService;
-        if (!(yield* threads.hasReceipt(input.commandId))) return yield* sendToThread(input);
+        if (!(yield* threads.hasAcceptedReceipt(input.commandId)))
+          return yield* sendToThread(input);
         const { runs } = yield* threads.getProjectThreadRecords(input, ["runs"], {
           runForMessageId: input.messageId,
         });

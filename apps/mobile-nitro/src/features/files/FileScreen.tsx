@@ -42,6 +42,7 @@ import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { type MenuItem, NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { useFloatingBottom } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
 import { useTheme } from "../../ui/theme.ts";
@@ -293,7 +294,9 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  const insets = useSafeArea("bottom", "left", "right");
+  const insets = useSafeArea("left", "right");
+  const sourceBarBottom = useFloatingBottom(12);
+  const actionBarBottom = useFloatingBottom(16);
   const { threadRef, cwd, path } = props;
   const [rendered, setRendered] = useState(props.line === undefined);
   const defaultWordWrap = useAtomValue(preferencesAtom, (p) => p.codeWordBreak);
@@ -553,7 +556,7 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
             position: "absolute",
             left: insets.left + 16,
             right: insets.right + 16,
-            bottom: insets.bottom + 12,
+            bottom: sourceBarBottom,
             gap: 10,
             paddingLeft: 14,
             paddingRight: 14,
@@ -627,7 +630,7 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
             position: "absolute",
             left: insets.left + 24,
             right: insets.right + 24,
-            bottom: insets.bottom + 16,
+            bottom: actionBarBottom,
             flexDirection: "row",
             alignItems: "center",
             justifyContent: "center",

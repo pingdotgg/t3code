@@ -33,6 +33,7 @@ import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { fileIconName, Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { useListBottomPadding } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { ListMessage } from "../forge/ForgeUI.tsx";
@@ -223,7 +224,8 @@ function ThreadFilesBrowser(props: {
 }) {
   const theme = useTheme();
   const inspectorPane = useInspectorPane();
-  const insets = useSafeArea("left", "right", "bottom");
+  const insets = useSafeArea("left", "right");
+  const listBottomPadding = useListBottomPadding(16);
   const [threadRef] = useState<ScopedThreadRef>(() => ({
     environmentId: props.environmentId,
     threadId: props.threadId,
@@ -565,7 +567,7 @@ function ThreadFilesBrowser(props: {
             right: insets.right,
             top: 8,
             // Android screens draw under the navigation bar; iOS lists inset themselves.
-            bottom: Platform.OS === "android" ? insets.bottom + 16 : 16,
+            bottom: listBottomPadding,
           }}
           refreshControl={{ refreshing: false, onRefresh: refresh }}
           layout={{ flex: 1 }}
