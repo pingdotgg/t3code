@@ -153,6 +153,7 @@ export function createCsvPreviewDetector({ stripBom = true } = {}) {
       raggedDecimals = true;
       return;
     }
+    if (raggedDecimals && !decimalCommas) return ",";
     if (headerCommas === 0 || recordCommas !== headerCommas) return ";";
   }
 
