@@ -179,6 +179,73 @@ it.effect("times out a stuck availability probe with a typed error", () =>
   }),
 );
 
+it.effect(
+  "reuses a timed-out macOS availability probe and notifies listeners once it resolves",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const available = Promise.withResolvers<boolean>();
+        safeStorage.isAsyncEncryptionAvailable.mockReset().mockReturnValue(available.promise);
+        const storage = yield* ElectronSafeStorage.make.pipe(
+          Effect.provideService(HostProcess.Platform, "darwin"),
+        );
+        let notifications = 0;
+        yield* storage.onEncryptionAvailable!(() => {
+          notifications += 1;
+        });
+
+        const first = yield* storage.isEncryptionAvailable.pipe(
+          Effect.flip,
+          Effect.forkChild({ startImmediately: true }),
+        );
+        yield* TestClock.adjust("5 seconds");
+        assert.instanceOf(
+          yield* Fiber.join(first),
+          ElectronSafeStorage.ElectronSafeStorageAvailabilityError,
+        );
+        assert.equal(safeStorage.isAsyncEncryptionAvailable.mock.calls.length, 1);
+        assert.equal(notifications, 0);
+
+        // Retrying while the Keychain prompt is still open must reuse the in-flight native probe.
+        const second = yield* storage.isEncryptionAvailable.pipe(
+          Effect.flip,
+          Effect.forkChild({ startImmediately: true }),
+        );
+        yield* TestClock.adjust("5 seconds");
+        assert.instanceOf(
+          yield* Fiber.join(second),
+          ElectronSafeStorage.ElectronSafeStorageAvailabilityError,
+        );
+        assert.equal(safeStorage.isAsyncEncryptionAvailable.mock.calls.length, 1);
+        assert.equal(notifications, 0);
+
+        available.resolve(true);
+        yield* Effect.promise(() => Promise.resolve());
+        assert.equal(notifications, 1);
+        assert.isTrue(yield* storage.isEncryptionAvailable);
+        assert.equal(safeStorage.isAsyncEncryptionAvailable.mock.calls.length, 1);
+      }),
+    ),
+);
+
+it.effect("does not notify recovery listeners on a normal successful probe", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      safeStorage.isAsyncEncryptionAvailable.mockReset().mockResolvedValue(true);
+      const storage = yield* ElectronSafeStorage.make.pipe(
+        Effect.provideService(HostProcess.Platform, "darwin"),
+      );
+      let notifications = 0;
+      yield* storage.onEncryptionAvailable!(() => {
+        notifications += 1;
+      });
+      assert.isTrue(yield* storage.isEncryptionAvailable);
+      yield* Effect.promise(() => Promise.resolve());
+      assert.equal(notifications, 0);
+    }),
+  ),
+);
+
 it.effect("keeps async failures typed and allows availability to recover", () =>
   Effect.gen(function* () {
     const cause = new Error("OS keyring unavailable");

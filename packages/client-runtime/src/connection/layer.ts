@@ -132,7 +132,10 @@ const adoptDiscoveredEnvironments = Effect.fn("connection.adoptDiscoveredEnviron
     let listingGeneration: number | undefined;
     let asked = false;
     const scope = yield* Effect.scope;
-    yield* SubscriptionRef.changes(discovery.state).pipe(
+    const catalogLoadedRef = registry.persistedCatalogLoaded;
+    const initiallyLoaded =
+      catalogLoadedRef === undefined || (yield* SubscriptionRef.get(catalogLoadedRef));
+    const discoveryUpdates = SubscriptionRef.changes(discovery.state).pipe(
       // Stamped ahead of the buffer, so a listing that waits behind a slow save keeps the
       // generation it started in and a sign-out cleanup in between still rejects it.
       Stream.mapEffect(
@@ -150,9 +153,29 @@ const adoptDiscoveredEnvironments = Effect.fn("connection.adoptDiscoveredEnviron
         }),
       ),
       Stream.buffer({ capacity: "unbounded" }),
+    );
+    const updates =
+      initiallyLoaded || catalogLoadedRef === undefined
+        ? discoveryUpdates
+        : Stream.merge(
+            discoveryUpdates,
+            SubscriptionRef.changes(catalogLoadedRef).pipe(
+              Stream.filter((loaded) => loaded),
+              Stream.take(1),
+              Stream.mapEffect(() =>
+                SubscriptionRef.get(discovery.state).pipe(
+                  Effect.map((current) => ({ current, generation: listingGeneration })),
+                ),
+              ),
+            ),
+          );
+    yield* updates.pipe(
       Stream.runForEach(
         Effect.fnUntraced(function* ({ current, generation }) {
           if (!current.listed || generation === undefined) return;
+          if (catalogLoadedRef !== undefined && !(yield* SubscriptionRef.get(catalogLoadedRef))) {
+            return;
+          }
           const saved = yield* SubscriptionRef.get(registry.entries);
           for (const { environment, availability, status } of current.environments.values()) {
             const environmentId = environment.environmentId;

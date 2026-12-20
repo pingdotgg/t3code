@@ -8,6 +8,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
 
 import * as Electron from "electron";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -68,10 +69,34 @@ const AVAILABILITY_PROBE_TIMEOUT = Duration.seconds(5);
 // Positive answers hold for the lifetime of the desktop process, even across corrected service
 // rebuilds, so credential reads and writes never pay another blocking Keychain round trip.
 let processEncryptionAvailable = false;
+// Keep a single native macOS Keychain probe across timeouts so retries do not pile up duplicate
+// prompts, and still learn when the user eventually approves it.
+let pendingAsyncProbe: Promise<boolean> | null = null;
+let hadAvailabilityFailure = false;
+const encryptionAvailableListeners = new Set<() => void>();
+
+function markProcessEncryptionAvailable(): boolean {
+  const first = !processEncryptionAvailable;
+  processEncryptionAvailable = true;
+  if (first && hadAvailabilityFailure) {
+    hadAvailabilityFailure = false;
+    for (const listener of encryptionAvailableListeners) {
+      try {
+        listener();
+      } catch {
+        // Ignore individual listener failures so remaining subscribers are still notified.
+      }
+    }
+  }
+  return first;
+}
 
 /** @public */
 export const resetEncryptionAvailabilityCacheForTests = (): void => {
   processEncryptionAvailable = false;
+  pendingAsyncProbe = null;
+  hadAvailabilityFailure = false;
+  encryptionAvailableListeners.clear();
 };
 
 export class ElectronSafeStorage extends Context.Service<
@@ -85,6 +110,9 @@ export class ElectronSafeStorage extends Context.Service<
       value: Uint8Array,
     ) => Effect.Effect<string, ElectronSafeStorageDecryptError>;
     readonly selectedStorageBackend: Effect.Effect<Option.Option<string>>;
+    readonly onEncryptionAvailable?: (
+      listener: () => void,
+    ) => Effect.Effect<void, never, Scope.Scope>;
   }
 >()("@t3tools/desktop/electron/ElectronSafeStorage") {}
 
@@ -98,10 +126,38 @@ export const make = Effect.gen(function* () {
   // life of this service. A negative answer is not cached, so callers recover once the keychain
   // unlocks.
   const probeInFlight = yield* Ref.make(Option.none<AvailabilityProbe>());
+  let currentNativeProbe: Promise<boolean> | null = null;
+  const startOrJoinAsyncProbe = (): Promise<boolean> => {
+    if (pendingAsyncProbe !== null) {
+      return pendingAsyncProbe;
+    }
+    const probe = Electron.safeStorage.isAsyncEncryptionAvailable();
+    pendingAsyncProbe = probe;
+    void probe.then(
+      (available) => {
+        if (pendingAsyncProbe === probe) {
+          pendingAsyncProbe = null;
+        }
+        if (available) {
+          markProcessEncryptionAvailable();
+        }
+      },
+      () => {
+        if (pendingAsyncProbe === probe) {
+          pendingAsyncProbe = null;
+        }
+      },
+    );
+    return probe;
+  };
   const probeEncryptionAvailability = (
     useAsync
       ? Effect.tryPromise({
-          try: () => Electron.safeStorage.isAsyncEncryptionAvailable(),
+          try: () => {
+            const probe = startOrJoinAsyncProbe();
+            currentNativeProbe = probe;
+            return probe;
+          },
           catch: (cause) => new ElectronSafeStorageAvailabilityError({ cause }),
         })
       : Effect.try({
@@ -110,15 +166,19 @@ export const make = Effect.gen(function* () {
         })
   ).pipe(
     Effect.tapError((error) =>
-      Effect.logWarning("Electron safe storage availability probe failed", {
-        platform,
-        cause: error.cause,
+      Effect.gen(function* () {
+        hadAvailabilityFailure = true;
+        yield* Effect.logWarning("Electron safe storage availability probe failed", {
+          platform,
+          cause: error.cause,
+        });
       }),
     ),
     Effect.timeoutOption(AVAILABILITY_PROBE_TIMEOUT),
     Effect.flatMap(
       Option.match({
         onNone: Effect.fn("ElectronSafeStorage.availabilityProbeTimeout")(function* () {
+          hadAvailabilityFailure = true;
           yield* Effect.logWarning("Electron safe storage availability probe timed out", {
             platform,
             timeoutMs: Duration.toMillis(AVAILABILITY_PROBE_TIMEOUT),
@@ -171,8 +231,7 @@ export const make = Effect.gen(function* () {
                 Effect.tap((available) =>
                   Effect.gen(function* () {
                     if (!available) return;
-                    const first = !processEncryptionAvailable;
-                    processEncryptionAvailable = true;
+                    const first = markProcessEncryptionAvailable();
                     if (first) {
                       yield* Effect.logDebug(
                         "Cached Electron safe storage encryption availability",
@@ -188,14 +247,20 @@ export const make = Effect.gen(function* () {
           );
           yield* Ref.set(probeInFlight, Option.none());
           if (Exit.isSuccess(exit)) {
+            currentNativeProbe = null;
             yield* Deferred.succeed(deferred, Option.some(exit.value));
             return exit.value;
           }
           if (Cause.hasInterruptsOnly(exit.cause)) {
+            if (currentNativeProbe !== null && pendingAsyncProbe === currentNativeProbe) {
+              pendingAsyncProbe = null;
+            }
+            currentNativeProbe = null;
             // Tell waiters to retry rather than interrupting callers nobody cancelled.
             yield* Deferred.succeed(deferred, Option.none());
             return yield* exit;
           }
+          currentNativeProbe = null;
           yield* Deferred.failCause(deferred, exit.cause);
           return yield* exit;
         }
@@ -235,6 +300,19 @@ export const make = Effect.gen(function* () {
         return Option.none();
       }
     }),
+    onEncryptionAvailable: Effect.fn("ElectronSafeStorage.onEncryptionAvailable")(
+      function (listener) {
+        return Effect.acquireRelease(
+          Effect.sync(() => {
+            encryptionAvailableListeners.add(listener);
+          }),
+          () =>
+            Effect.sync(() => {
+              encryptionAvailableListeners.delete(listener);
+            }),
+        ).pipe(Effect.asVoid);
+      },
+    ),
   });
 });
 

@@ -18,6 +18,7 @@ export const WEB_LINK_OPEN_CHANNEL = "desktop:web-link-open";
 export const WEB_LINK_READY_CHANNEL = "desktop:web-link-ready";
 export const QUIT_SHORTCUT_CHANNEL = "desktop:quit-shortcut";
 export const SYSTEM_RESUME_CHANNEL = "desktop:system-resume";
+export const SAFE_STORAGE_AVAILABLE_CHANNEL = "desktop:safe-storage-available";
 export const MUSIC_PLAYBACK_CHANNEL = "desktop:music-playback";
 export const TRACKPAD_SCROLL_BEGIN_CHANNEL = "desktop:trackpad-scroll-begin";
 export const TRACKPAD_SCROLL_END_CHANNEL = "desktop:trackpad-scroll-end";

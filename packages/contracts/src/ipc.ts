@@ -1001,6 +1001,7 @@ export interface DesktopBridge {
   setNotificationBadge: (badge: { count: number }) => Promise<void>;
   onNotificationBadgeClear: (listener: () => void) => () => void;
   onSystemResume: (listener: () => void) => () => void;
+  onSafeStorageAvailable?: (listener: () => void) => () => void;
   onTrackpadScrollBegin: (listener: () => void) => () => void;
   onTrackpadScrollEnd: (listener: () => void) => () => void;
   /**

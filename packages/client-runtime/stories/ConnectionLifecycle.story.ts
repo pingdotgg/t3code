@@ -6,7 +6,10 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 
+import * as Persistence from "../src/platform/persistence.ts";
+import { connectionRoutes } from "../src/connection/routes.ts";
 import * as Story from "../testkit/story/Story.ts";
 
 const { Auth, Connection } = Story;
@@ -1234,6 +1237,139 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         Story.advance("3 seconds"),
         Story.settle(6),
         expectLanProbes(2),
+      );
+    },
+  );
+
+  it.effect(
+    "starts platform environments when persisted catalog fails to load, then hydrates saved environments and adopts new relay hosts on recovery",
+    () => {
+      const local = Story.Host.define("env-catalog-recovery-local", {
+        label: "Local Desktop",
+        httpBaseUrl: "http://127.0.0.1:3773",
+      });
+      const savedDirect = Story.Host.define("env-catalog-recovery-saved", {
+        label: "Saved Direct Box",
+        httpBaseUrl: "http://saved-direct.example.test",
+        dpopEnabled: true,
+      });
+      const newCloud = Story.Host.define("env-catalog-recovery-cloud", {
+        label: "New Cloud Box",
+        httpBaseUrl: "https://new-cloud.example.test",
+        dpopEnabled: true,
+      });
+
+      return Story.make({
+        name: "persisted-catalog-failure-does-not-block-startup",
+        initialCloudAccount: { accountId: "account-1" },
+        hosts: [local, savedDirect, newCloud],
+      })(
+        Story.Client.setPlatformPrimary(local, { bearerToken: "local-token" }),
+        Story.Client.registerBearer(savedDirect, { bearerToken: "saved-token" }),
+        Story.Client.awaitConnected(local, { minGeneration: 1 }),
+        Story.Client.awaitConnected(savedDirect, { minGeneration: 1 }),
+        Story.do("pin local environment", (state) =>
+          state.registry().setPinned(local.environmentId, true),
+        ),
+        Story.Relay.linkHost(savedDirect),
+        Story.Relay.linkHost(newCloud),
+
+        // Simulate macOS Keychain prompt timeout during desktop restart.
+        Story.do("lock persisted catalog storage", (state) => {
+          state.storage.beforeTargetList = () =>
+            Effect.fail(
+              new Persistence.ConnectionPersistenceError({
+                operation: "list-targets",
+                message: "Desktop secure storage availability probe timed out.",
+              }),
+            );
+        }),
+        Story.Client.restart(),
+        Story.settle(6),
+
+        // Local platform environment still connects even while persisted catalog is unavailable.
+        Story.Client.awaitConnected(local, { minGeneration: 1 }),
+        Story.do("verify persisted and new cloud hosts wait for catalog hydration", (state) =>
+          Effect.gen(function* () {
+            const registry = state.registry();
+            const entries = yield* SubscriptionRef.get(registry.entries);
+            expect(entries.has(local.environmentId)).toBe(true);
+            expect(entries.has(savedDirect.environmentId)).toBe(false);
+            expect(entries.has(newCloud.environmentId)).toBe(false);
+            expect(yield* SubscriptionRef.get(registry.persistedCatalogLoaded!)).toBe(false);
+          }),
+        ),
+
+        // Keychain unlocks and notifies the renderer: saved environments hydrate without adding
+        // a duplicate relay route, pinned state restores, and brand-new cloud hosts are adopted.
+        Story.do("unlock persisted catalog storage", (state) => {
+          state.storage.beforeTargetList = undefined;
+        }),
+        Story.Network.wakeup("secure-storage-available"),
+        Story.settle(8),
+        Story.Client.awaitConnected(savedDirect, { minGeneration: 1 }),
+        Story.Client.awaitConnected(newCloud, { minGeneration: 1 }),
+        Story.do("verify hydrated entries and preserved direct route", (state) =>
+          Effect.gen(function* () {
+            const registry = state.registry();
+            const entries = yield* SubscriptionRef.get(registry.entries);
+            expect(yield* SubscriptionRef.get(registry.persistedCatalogLoaded!)).toBe(true);
+            expect(entries.get(local.environmentId)?.pinned).toBe(true);
+            const savedEntry = entries.get(savedDirect.environmentId);
+            expect(savedEntry).toBeDefined();
+            expect(savedEntry?.target._tag).toBe("BearerConnectionTarget");
+            expect(
+              connectionRoutes(savedEntry!).every(
+                (route) => route.target._tag !== "RelayConnectionTarget",
+              ),
+            ).toBe(true);
+            expect(entries.get(newCloud.environmentId)?.target._tag).toBe("RelayConnectionTarget");
+          }),
+        ),
+      );
+    },
+  );
+
+  it.effect(
+    "retries persisted catalog hydration on its backoff schedule even without an explicit wakeup",
+    () => {
+      const local = Story.Host.define("env-catalog-backoff-local", {
+        label: "Local Desktop",
+        httpBaseUrl: "http://127.0.0.1:3773",
+      });
+      const savedDirect = Story.Host.define("env-catalog-backoff-saved", {
+        label: "Saved Box",
+        httpBaseUrl: "http://saved-backoff.example.test",
+      });
+
+      return Story.make({
+        name: "persisted-catalog-backoff-retry-without-wakeup",
+        hosts: [local, savedDirect],
+      })(
+        Story.Client.setPlatformPrimary(local, { bearerToken: "local-token" }),
+        Story.Client.registerBearer(savedDirect, { bearerToken: "saved-token" }),
+        Story.Client.awaitConnected(local, { minGeneration: 1 }),
+        Story.Client.awaitConnected(savedDirect, { minGeneration: 1 }),
+
+        Story.do("lock persisted catalog storage", (state) => {
+          state.storage.beforeTargetList = () =>
+            Effect.fail(
+              new Persistence.ConnectionPersistenceError({
+                operation: "list-targets",
+                message: "Desktop secure storage availability probe timed out.",
+              }),
+            );
+        }),
+        Story.Client.restart(),
+        Story.settle(6),
+        Story.Client.awaitConnected(local, { minGeneration: 1 }),
+
+        Story.do("unlock persisted catalog storage without sending a wakeup", (state) => {
+          state.storage.beforeTargetList = undefined;
+        }),
+        Story.advance("5 seconds"),
+        Story.settle(6),
+        Story.Client.awaitConnected(savedDirect, { minGeneration: 1 }),
       );
     },
   );

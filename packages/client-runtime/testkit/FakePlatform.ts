@@ -102,6 +102,9 @@ export interface InMemoryStorage {
         routes: ReadonlyArray<PersistedConnectionTarget>,
       ) => Effect.Effect<void, Persistence.ConnectionPersistenceError>)
     | undefined;
+  beforeTargetList?:
+    | (() => Effect.Effect<void, Persistence.ConnectionPersistenceError>)
+    | undefined;
   beforeRegistrationRemove?:
     | ((
         environmentId: EnvironmentId,
@@ -171,7 +174,10 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
       const targetStore = Layer.succeed(
         Persistence.ConnectionTargetStore,
         Persistence.ConnectionTargetStore.of({
-          list: Effect.sync(() => {
+          list: Effect.gen(function* () {
+            if (storage.beforeTargetList !== undefined) {
+              yield* storage.beforeTargetList();
+            }
             const all: Array<ConnectionTarget> = [];
             for (const routes of targetsByEnv.values()) {
               for (const route of routes) all.push(route);

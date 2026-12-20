@@ -47,9 +47,11 @@ import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
 import * as ElectronMenu from "../electron/ElectronMenu.ts";
 import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
+import * as ElectronSafeStorage from "../electron/ElectronSafeStorage.ts";
 import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as ElectronTheme from "../electron/ElectronTheme.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
+import { SAFE_STORAGE_AVAILABLE_CHANNEL } from "../ipc/channels.ts";
 import * as DesktopServerExposure from "../backend/DesktopServerExposure.ts";
 import * as DesktopWindow from "./DesktopWindow.ts";
 import {
@@ -269,6 +271,7 @@ function layerTest(input: {
   }>;
   readonly primaryPasteEnabled?: boolean;
   readonly previewPasskeyBridgeEnabled?: boolean;
+  readonly onSafeStorageSubscribe?: (listener: () => void) => void;
 }) {
   let desktopSettings = input.desktopSettings ?? DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS;
   const layerDesktopAppSettings = Layer.succeed(DesktopAppSettings.DesktopAppSettings, {
@@ -351,6 +354,16 @@ function layerTest(input: {
         DesktopState.layer,
         layerElectronApp,
         Layer.mock(ElectronPowerMonitor.ElectronPowerMonitor)({ onSimpleEvent: () => Effect.void }),
+        ...(input.onSafeStorageSubscribe === undefined
+          ? []
+          : [
+              Layer.mock(ElectronSafeStorage.ElectronSafeStorage)({
+                onEncryptionAvailable: (listener) =>
+                  Effect.sync(() => {
+                    input.onSafeStorageSubscribe?.(listener);
+                  }),
+              }),
+            ]),
         Layer.succeed(ElectronMenu.ElectronMenu, {
           pasteAndMatchStyle: Effect.void,
           setApplicationMenu: () => Effect.void,
@@ -1495,6 +1508,43 @@ describe("DesktopWindow", () => {
           yield* TestClock.adjust("2 seconds");
           assert.equal(splash.loadURL.mock.calls.length, loadsAtClose);
         }).pipe(Effect.provide(scenario.layer));
+      }),
+  );
+
+  it.effect(
+    "forwards safe storage recovery notifications to the main renderer without revealing the window",
+    () =>
+      Effect.gen(function* () {
+        const fakeWindow = makeFakeBrowserWindow();
+        const createCount = yield* Ref.make(0);
+        const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
+        const reveals: Electron.BrowserWindow[] = [];
+        let notifySafeStorageAvailable: (() => void) | undefined;
+        const sent = yield* Deferred.make<string>();
+        fakeWindow.send.mockImplementation((channel: string) => {
+          Deferred.doneUnsafe(sent, Exit.succeed(channel));
+        });
+
+        const layer = layerTest({
+          window: fakeWindow.window,
+          createCount,
+          mainWindow,
+          onReveal: (window) => reveals.push(window),
+          onSafeStorageSubscribe: (listener) => {
+            notifySafeStorageAvailable = listener;
+          },
+        });
+
+        yield* Effect.gen(function* () {
+          const desktopWindow = yield* DesktopWindow.DesktopWindow;
+          yield* desktopWindow.ensureMain;
+          assert.isDefined(notifySafeStorageAvailable);
+          const revealsBefore = reveals.length;
+
+          notifySafeStorageAvailable?.();
+          assert.equal(yield* Deferred.await(sent), SAFE_STORAGE_AVAILABLE_CHANNEL);
+          assert.equal(reveals.length, revealsBefore);
+        }).pipe(Effect.provide(layer));
       }),
   );
 });
