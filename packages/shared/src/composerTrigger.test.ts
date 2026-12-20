@@ -132,6 +132,24 @@ describe("detectComposerTrigger", () => {
     expect(detectComposerTrigger(text, text.length)).toBeNull();
   });
 
+  it("detects a pull request right after full-width punctuation", () => {
+    for (const [text, query] of [
+      ["请看，#", ""],
+      ["请看，#123", "123"],
+      ["请看，#123，#456", "456"],
+    ] as const) {
+      expect(detectComposerTrigger(text, text.length)).toEqual({
+        kind: "pull-request",
+        query,
+        rangeStart: text.lastIndexOf("#"),
+        rangeEnd: text.length,
+      });
+    }
+    for (const text of ["请看，#123，再看", "color:#fff", "foo#123"]) {
+      expect(detectComposerTrigger(text, text.length)).toBeNull();
+    }
+  });
+
   it.each([
     ["@src/(#1", "path", "src/(#1"],
     ["$review(#1", "skill", "review(#1"],
