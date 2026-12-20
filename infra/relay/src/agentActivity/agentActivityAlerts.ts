@@ -78,7 +78,11 @@ export function attentionTransitionRows(input: TransitionInput) {
   for (const state of input.activeStates ?? []) {
     if (state.waitBeforeRunning === null || !isAttentionPhase(state.phase)) continue;
     const key = rowKey(state);
-    if (previouslyAttention.get(key) === state.waitBeforeRunning) previouslyAttention.delete(key);
+    const deliveredWaitAt = previouslyAttention.get(key);
+    // The device may have missed several wait/run cycles since its last delivery.
+    if (deliveredWaitAt !== undefined && deliveredWaitAt <= state.waitBeforeRunning) {
+      previouslyAttention.delete(key);
+    }
   }
   return input.nextAggregate.activities.filter(
     (row) =>
