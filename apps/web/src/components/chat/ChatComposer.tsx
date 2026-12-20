@@ -765,7 +765,9 @@ function createComposerCitationVoiceDraft(input: {
       const { addedIds } = useComposerDraftStore
         .getState()
         .addFiles(live, [attachment], { appendReference: false });
-      return addedIds.includes(attachment.id) ? attachment : null;
+      if (!addedIds.includes(attachment.id)) return null;
+      saveVoiceRecording(rawFile);
+      return attachment;
     },
     removeStoredAudio: (fileId: string) => {
       const live = resolveLiveComposerDraftTarget(composerDraftTarget);
@@ -2539,8 +2541,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     acceptsAudio,
     fileStagingLimit,
     stageAudio: async (wav) => {
+      const file = recordingFile(wav);
       let staged: ComposerFileAttachment | undefined;
-      await stageComposerAttachments([recordingFile(wav)], {
+      await stageComposerAttachments([file], {
         skipFileInlineReference: true,
         focus: false,
         onStagedFiles: (files) => {
@@ -2548,6 +2551,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         },
       });
       if (!staged) throw new Error(gt`Could not finish voice recording.`);
+      saveVoiceRecording(file);
       return staged;
     },
     waitForSubmission: (signal) => pendingDraftWork.wait(attachmentTargetKey, signal),
