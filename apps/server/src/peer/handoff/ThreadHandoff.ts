@@ -760,17 +760,13 @@ const make = Effect.gen(function* () {
                 Effect.catch(orSentBundle),
               );
       if (packed !== undefined) {
-        const attachmentId = yield* upload(scope, handoff.environmentId, packed).pipe(
-          Effect.catch(orSentBundle),
-        );
-        if (attachmentId !== undefined) {
-          const { branch, tip, snapshot, extras, lfs } = packed;
-          recovery.upload = { bundle: { attachmentId, branch, tip, snapshot }, extras, lfs };
-        }
+        // A failed replacement must retry later. The old bundle may be refused or lack these commits.
+        const attachmentId = yield* upload(scope, handoff.environmentId, packed);
+        const { branch, tip, snapshot, extras, lfs } = packed;
+        recovery.upload = { bundle: { attachmentId, branch, tip, snapshot }, extras, lfs };
       }
       const bundle = recovery.upload?.bundle ?? handoff.sentBundle;
-      const metadata = recovery.upload ?? packed;
-      const extras = metadata?.extras ?? [];
+      const extras = recovery.upload?.extras ?? [];
       const subagentBranches = extras.flatMap(({ branch, commit }) =>
         commit === null ? [] : [{ branch, commit }],
       );
@@ -779,7 +775,7 @@ const make = Effect.gen(function* () {
         (bundle === undefined && scratch === undefined
           ? "This thread was moved here with its conversation. Continue where it left off."
           : DEFAULT_CONTINUATION);
-      const lfsNotice = metadata?.lfs
+      const lfsNotice = recovery.upload?.lfs
         ? ` Git LFS files in this checkout arrived as pointers. ${LFS_DOWNLOAD_GUIDANCE}`
         : extras.some((extra) => extra.commit !== null && extra.lfs)
           ? ` Some moved subagent branches contain Git LFS pointers. ${LFS_DOWNLOAD_GUIDANCE}`
