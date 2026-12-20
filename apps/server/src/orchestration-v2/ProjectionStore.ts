@@ -4557,7 +4557,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           ? (yield* tailWorkStart)[0]
           : undefined;
       const longTurn = tail?.long_turn === 1;
-      const workStart = Math.max(boundary.ordinal, tail?.ordinal ?? 0);
+      const workStart = Math.max(boundary.ordinal, tail?.ordinal ?? boundary.ordinal);
       const turnOmittedItemIds: string[] = [];
       const turnDeferredWorkByAnchorId = new Map<
         string,

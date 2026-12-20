@@ -100,7 +100,7 @@ const ThreadHistoryCursorPayloadSchema = Schema.Struct({
   st: Schema.NonEmptyString,
   si: Schema.NonEmptyString,
   p: NonNegativeInt,
-  o: Schema.optionalKey(NonNegativeInt),
+  o: Schema.optionalKey(Schema.Int),
   inclusive: Schema.optionalKey(Schema.Boolean),
   dt: Schema.optionalKey(Schema.Boolean),
   ds: Schema.optionalKey(Schema.Boolean),
@@ -1380,7 +1380,8 @@ export function computeLatestLocalTurnOrdinal(
       latest = item.ordinal;
     }
   }
-  return latest;
+  // Recovered items sort before the nonnegative live watermark.
+  return latest === null ? null : Math.max(0, latest);
 }
 
 export function boundedTimelineEncodedBytes(input: {

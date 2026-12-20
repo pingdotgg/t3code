@@ -510,6 +510,12 @@ describe("threadHistoryPaging", () => {
     expect(computeLatestLocalTurnOrdinal(full.turnItems)).toBe(40);
   });
 
+  it("keeps the live watermark nonnegative when a thread only has recovered items", () => {
+    expect(computeLatestLocalTurnOrdinal([{ ordinal: -200 }, { ordinal: -100 }])).toBe(0);
+    expect(computeLatestLocalTurnOrdinal([{ ordinal: -200 }, { ordinal: 45 }])).toBe(45);
+    expect(computeLatestLocalTurnOrdinal([])).toBeNull();
+  });
+
   it("charges local row.item duplication when measuring bounded timeline bytes", () => {
     const rows = Array.from({ length: 8 }, (_, index) => makeRow(index, { outputBytes: 2_000 }));
     const full = makeProjection(rows);
@@ -1809,6 +1815,9 @@ describe("threadHistoryPaging", () => {
 
     const encodeRaw = (value: unknown) =>
       Buffer.from(JSON.stringify(value), "utf8").toString("base64url");
+    expect(
+      decodeThreadHistoryCursor(encodeRaw({ v: 1, seq: 1, st: "t", si: "i", p: 0, o: -5 })).o,
+    ).toBe(-5);
     for (const invalid of [
       "",
       "a".repeat(5_000),
@@ -1817,7 +1826,7 @@ describe("threadHistoryPaging", () => {
       encodeRaw({ v: 1, seq: -1, st: "t", si: "i", p: 0 }),
       encodeRaw({ v: 1, seq: 1, st: "", si: "i", p: 0 }),
       encodeRaw({ v: 1, seq: 1, st: "t", si: "i", p: 0, dt: "yes" }),
-      encodeRaw({ v: 1, seq: 1, st: "t", si: "i", p: 0, o: -5 }),
+      encodeRaw({ v: 1, seq: 1, st: "t", si: "i", p: 0, o: -5.5 }),
     ]) {
       expect(() => decodeThreadHistoryCursor(invalid)).toThrow("Invalid thread history cursor.");
     }

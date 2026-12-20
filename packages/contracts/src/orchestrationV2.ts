@@ -2053,7 +2053,8 @@ const OrchestrationV2TurnItemBaseFields = {
   providerTurnId: Schema.NullOr(ProviderTurnId),
   nativeItemRef: Schema.NullOr(OrchestrationV2ProviderRef),
   parentItemId: Schema.NullOr(TurnItemId),
-  ordinal: NonNegativeInt,
+  // Negative positions are reserved for recovered runless history.
+  ordinal: Schema.Int,
   status: OrchestrationV2TurnItemStatus,
   title: Schema.NullOr(Schema.String),
 } as const;

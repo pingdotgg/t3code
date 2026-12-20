@@ -33,6 +33,32 @@ const now = DateTime.makeUnsafe("2026-04-20T00:00:00.000Z");
 
 const decodeOrchestrationV2TurnItemJson = Schema.decodeUnknownSync(OrchestrationV2TurnItemJson);
 const encodeOrchestrationV2TurnItemJson = Schema.encodeSync(OrchestrationV2TurnItemJson);
+
+it("projects a stored recovered message at its original negative ordinal", () => {
+  const stored = {
+    id: "recovered-item",
+    type: "assistant_message",
+    threadId: "original-thread",
+    runId: null,
+    nodeId: null,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: -200,
+    status: "completed",
+    title: null,
+    messageId: "original-thread:recovered:message",
+    text: "Recovered reply",
+    streaming: false,
+    startedAt: null,
+    completedAt: null,
+    updatedAt: "2026-09-09T00:00:00.000Z",
+  };
+
+  const projected = decodeOrchestrationV2TurnItemJson(stored);
+  expect(encodeOrchestrationV2TurnItemJson(projected)).toEqual(stored);
+});
 const decodeOrchestrationV2ProviderThreadJson = Schema.decodeUnknownSync(
   OrchestrationV2ProviderThreadJson,
 );
