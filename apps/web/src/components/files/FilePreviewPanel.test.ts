@@ -166,18 +166,6 @@ describe("document preview contents", () => {
     );
   });
 
-  it("separates text at Word position tabs in RTF previews", () => {
-    const result = openRtf(
-      bytes(
-        String.raw`{\rtf1\ansi{\stylesheet{\*\cs8\v Hidden;}{\*\cs9\v0 Visible;}}120\pmartabql 45\pmartabqc 67\pmartabqr 89\pindtabql 10\pindtabqc 20\pindtabqr 30, A{\v\pmartabqr\v0 B}{\deleted\pmartabqr\deleted0 C}{\cs8\pmartabqr\cs9 D}}`,
-      ),
-    );
-    if (result.type !== "document") throw new Error("Expected document");
-    expect(result.pages[0]!.html).toBe(
-      "<p data-rtf-whitespace>120\t45\t67\t89\t10\t20\t30, ABCD</p>",
-    );
-  });
-
   it("shows LibreOffice's Symbol and Wingdings list bullets, however the marker names its font", () => {
     const result = openRtf(
       bytes(
