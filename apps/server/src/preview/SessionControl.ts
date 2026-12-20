@@ -1,4 +1,4 @@
-import { PreviewAutomationControlReason } from "@t3tools/contracts";
+import { PreviewAutomationControlReason, PreviewAutomationTabHolders } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -13,6 +13,7 @@ export class BrowserControlInterrupted extends Schema.TaggedError<BrowserControl
     reason: PreviewAutomationControlReason.pipe(
       Schema.withConstructorDefault(Effect.succeed("interrupted" as const)),
     ),
+    tabHolders: Schema.optional(PreviewAutomationTabHolders),
   },
 ) {}
 

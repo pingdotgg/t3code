@@ -622,6 +622,7 @@ const READ_OPERATIONS: ReadonlySet<PreviewAutomationRequest["operation"]> = new 
 
 const AGENT_TAB_LIMIT = 8;
 const SERVER_TAB_LIMIT = 32;
+const TAB_HOLDERS_REPORTED = 5;
 const AGENT_TAB_IDLE_MS = 30 * 60 * 1000;
 const IDLE_SWEEP_INTERVAL = "1 minute";
 
@@ -2170,11 +2171,20 @@ const make = Effect.gen(function* () {
     serverAtTabLimit() || agentAtTabLimit(agentSessionId);
 
   const assertTabCapacity = (agentSessionId: string) => {
-    if (atTabLimit(agentSessionId))
-      throw new BrowserControlInterrupted({
-        message: `Too many server browser tabs are open (${AGENT_TAB_LIMIT} per agent session, ${SERVER_TAB_LIMIT} per server). Close one with t3_preview_close or reuse one from preview_status tabs.`,
-        reason: "tabLimit",
-      });
+    if (!atTabLimit(agentSessionId)) return;
+    // A session at its own limit can close its own tabs; a full server needs the user, who
+    // has to be told where the tabs are.
+    const tabHolders = agentAtTabLimit(agentSessionId)
+      ? undefined
+      : [...Map.groupBy(tabs.values(), (tab) => tab.threadId)]
+          .map(([threadId, held]) => ({ threadId, tabs: held.length }))
+          .sort((left, right) => right.tabs - left.tabs)
+          .slice(0, TAB_HOLDERS_REPORTED);
+    throw new BrowserControlInterrupted({
+      message: `Too many server browser tabs are open (${AGENT_TAB_LIMIT} per agent session, ${SERVER_TAB_LIMIT} per server). Close one with t3_preview_close or reuse one from preview_status tabs.`,
+      reason: "tabLimit",
+      ...(tabHolders ? { tabHolders } : {}),
+    });
   };
 
   // The desktop draws its tabs in its own webview, so they never get a streamed viewer.
@@ -2195,7 +2205,12 @@ const make = Effect.gen(function* () {
   const idleTabs = () => {
     const cutoff = Date.now() - AGENT_TAB_IDLE_MS;
     return [...tabs.values()].filter(
-      (tab) => !reclaimingTabs.has(tab) && !isVisible(tab) && lastUsedAt(tab) < cutoff,
+      (tab) =>
+        !reclaimingTabs.has(tab) &&
+        !isVisible(tab) &&
+        lastUsedAt(tab) < cutoff &&
+        // A recording takes no requests while it runs, and closing its tab loses the capture.
+        (tab.control.agentId !== null || (!tab.recording && !tab.recordingStart)),
     );
   };
 

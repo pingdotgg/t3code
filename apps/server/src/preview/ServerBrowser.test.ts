@@ -4046,10 +4046,67 @@ it.effect.each(["headless", "desktop"] as const)(
 
         // With every page left guarding its work, nothing closes and the agent is told so.
         for (const page of pages.slice(2)) page.beforeUnload = "guard";
-        expect(yield* open.pipe(Effect.flip)).toMatchObject({ reason: "tabLimit" });
+        const full = yield* open.pipe(Effect.flip);
+        expect(full).toMatchObject({
+          reason: "tabLimit",
+          tabHolders: [
+            { threadId: otherThreadId, tabs: 31 },
+            { threadId: scope.thread.threadId, tabs: 1 },
+          ],
+        });
+        // The caller has one tab of its own, so the error has to point at the other thread.
+        expect(full.message).toContain(`thread ${otherThreadId} (31)`);
         expect(pages.filter((page) => page.isClosed())).toHaveLength(1);
       }),
     ).pipe(Effect.provide(layer)),
+);
+
+it.effect("a full server leaves a tab no agent owns alone while it is recording", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const broker = yield* Broker.PreviewAutomationBroker;
+      const manager = yield* Manager.PreviewManager;
+      const fs = yield* FileSystem.FileSystem;
+      yield* ServerBrowser.ServerBrowser;
+      yield* Effect.yieldNow;
+      const now = vi.spyOn(Date, "now").mockReturnValue(0);
+      yield* Effect.addFinalizer(() => Effect.sync(() => now.mockRestore()));
+      const opened: Array<PreviewTabId> = [];
+      for (let index = 0; index < 32; index++) {
+        now.mockReturnValue(index);
+        const tab = yield* manager.open({ threadId: scope.thread.threadId, runtime: "server" });
+        opened.push(PreviewTabId.make(tab.tabId));
+        yield* Effect.yieldNow;
+      }
+      // The oldest tab, so the first one a full server would otherwise take back.
+      now.mockReturnValue(0);
+      yield* broker.invoke({ scope, tabId: opened[0]!, operation: "recordingStart", input: {} });
+
+      now.mockReturnValue(31 * 60 * 1000);
+      const competing = yield* broker.invoke<PreviewAutomationStatus>({
+        scope: asSession("agent-new"),
+        operation: "open",
+        input: { reuseExistingTab: false, open: false },
+      });
+      expect(competing.tabId).toBeDefined();
+      expect(contexts[0]!.page.isClosed()).toBe(false);
+      expect(contexts[1]!.page.isClosed()).toBe(true);
+
+      const cdp = contexts[0]!.sessions[0]!;
+      const send = cdp.send.getMockImplementation()!;
+      cdp.send.mockImplementation((method, input) => {
+        if (method !== "Page.captureScreenshot") return send(method, input);
+        return Promise.resolve({ data: Buffer.from("final frame").toString("base64") });
+      });
+      const artifact = yield* broker.invoke<{ path: string }>({
+        scope,
+        tabId: opened[0]!,
+        operation: "recordingStop",
+        input: {},
+      });
+      expect(yield* fs.readFileString(artifact.path)).toBe("final frame");
+    }),
+  ).pipe(Effect.provide(layer)),
 );
 
 it.effect("a desktop tab a person just looked at keeps its slot over an older idle agent tab", () =>

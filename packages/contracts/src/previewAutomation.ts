@@ -826,12 +826,19 @@ export const PreviewAutomationControlReason = Schema.Literals([
 ]);
 export type PreviewAutomationControlReason = typeof PreviewAutomationControlReason.Type;
 
+/** The threads holding the most server browser tabs when the server's budget is full. */
+export const PreviewAutomationTabHolders = Schema.Array(
+  Schema.Struct({ threadId: ThreadId, tabs: Schema.Int }),
+).check(Schema.isMaxLength(5));
+export type PreviewAutomationTabHolders = typeof PreviewAutomationTabHolders.Type;
+
 export class PreviewAutomationControlInterruptedError extends Schema.TaggedError<PreviewAutomationControlInterruptedError>()(
   "PreviewAutomationControlInterruptedError",
   {
     ...PreviewAutomationRequestErrorFields,
     ...PreviewAutomationRemoteDiagnosticFields,
     reason: Schema.optional(PreviewAutomationControlReason),
+    tabHolders: Schema.optional(PreviewAutomationTabHolders),
   },
 ) {
   override get message(): string {
@@ -845,6 +852,10 @@ export class PreviewAutomationControlInterruptedError extends Schema.TaggedError
       return "Multiple browser tabs belong to this session. Pass a tabId from preview_open or from the tabs listed by preview_status.";
     if (this.reason === "dialogPending")
       return "A browser dialog is pending. Read preview_status and resolve it with preview_dialog.";
+    if (this.reason === "tabLimit" && this.tabHolders?.length)
+      return `Too many server browser tabs are open, and none has been unused long enough to take back. Most are in ${this.tabHolders
+        .map((holder) => `thread ${holder.threadId} (${holder.tabs})`)
+        .join(", ")}. Ask the user to close browser tabs in those threads.`;
     if (this.reason === "tabLimit")
       return "Too many server browser tabs are open. Close one with t3_preview_close, or reuse a tabId from preview_status tabs.";
     if (this.reason === "closed") return "This browser tab is closed. Call preview_open.";

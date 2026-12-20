@@ -3,6 +3,7 @@ import {
   PreviewAutomationClientDisconnectedError,
   PreviewAutomationControlInterruptedError,
   PreviewAutomationControlReason,
+  PreviewAutomationTabHolders,
   PreviewAutomationExecutionError,
   SERVER_BROWSER_AUTOMATION_CLIENT_ID,
   PreviewAutomationInvalidSelectorError,
@@ -169,6 +170,9 @@ const hostAssignmentKey = (scope: McpInvocationContext.McpThreadInvocationScope)
 
 const isPreviewTabId = Schema.is(PreviewTabId);
 const decodeControlReason = Schema.decodeUnknownOption(PreviewAutomationControlReason);
+const decodeTabLimitDetail = Schema.decodeUnknownOption(
+  Schema.Struct({ reason: Schema.Literal("tabLimit"), tabHolders: PreviewAutomationTabHolders }),
+);
 
 const readResultTabId = (result: unknown): PreviewTabId | null | undefined => {
   if (typeof result !== "object" || result === null || !("tabId" in result)) return undefined;
@@ -288,10 +292,16 @@ const classifyResponseError = (
     }
     case "PreviewAutomationControlInterruptedError": {
       const reason = decodeControlReason(error.detail);
+      // Only the server's own browser knows every thread's tabs.
+      const tabLimit =
+        context.clientId === SERVER_BROWSER_AUTOMATION_CLIENT_ID
+          ? decodeTabLimitDetail(error.detail)
+          : Option.none();
       return new PreviewAutomationControlInterruptedError({
         ...context,
         ...remoteDiagnostics,
         ...(Option.isSome(reason) ? { reason: reason.value } : {}),
+        ...(Option.isSome(tabLimit) ? tabLimit.value : {}),
       });
     }
     case "PreviewAutomationInvalidSelectorError": {

@@ -59,7 +59,9 @@ export const toOperationError = (
     return new ServerBrowserOperationError({
       tag: "PreviewAutomationControlInterruptedError",
       message: cause.message,
-      detail: cause.reason,
+      detail: cause.tabHolders
+        ? { reason: cause.reason, tabHolders: cause.tabHolders }
+        : cause.reason,
     });
   if (isServerBrowserOperationError(cause)) return cause;
   const message = cause instanceof Error ? cause.message : String(cause);
