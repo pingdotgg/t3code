@@ -70,8 +70,8 @@ export function relayEnvironmentRegistration(
   state: RelayEnvironmentDiscoveryState,
   environmentId: string,
 ): RelayEnvironmentRegistration {
-  if (state.environments.has(environmentId)) return "registered";
-  return state.listed ? "unregistered" : "unknown";
+  if (!state.listed) return "unknown";
+  return state.environments.has(environmentId) ? "registered" : "unregistered";
 }
 
 function validateStatus(
@@ -299,7 +299,11 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* (
             if ((yield* Ref.get(accountGeneration)) !== generation) {
               return;
             }
-            yield* SubscriptionRef.set(state, EMPTY_RELAY_ENVIRONMENT_DISCOVERY_STATE);
+            const offline = (yield* connectivity.status) === "offline";
+            yield* SubscriptionRef.update(state, (current) => ({
+              ...EMPTY_RELAY_ENVIRONMENT_DISCOVERY_STATE,
+              offline: current.offline || offline,
+            }));
             return;
           }
           return yield* failure;
@@ -318,13 +322,33 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* (
           generation = yield* Ref.updateAndGet(accountGeneration, (current) => current + 1);
           yield* Ref.set(refreshGeneration, generation);
         }
-        if (keepRows && !sameAccount) {
-          yield* SubscriptionRef.set(state, {
-            ...EMPTY_RELAY_ENVIRONMENT_DISCOVERY_STATE,
-            refreshing: true,
-          });
-        }
+        const isOffline = Effect.map(
+          Effect.all([connectivity.status, SubscriptionRef.get(state)]),
+          ([networkStatus, current]) => networkStatus === "offline" || current.offline,
+        );
         yield* Ref.set(activeAccountId, accountId);
+        if (keepRows && !sameAccount) {
+          const offline = yield* isOffline;
+          yield* SubscriptionRef.update(state, (current) => ({
+            ...EMPTY_RELAY_ENVIRONMENT_DISCOVERY_STATE,
+            refreshing: !offline && !current.offline,
+            offline: current.offline || offline,
+            ...(listingRelayGeneration === undefined
+              ? {}
+              : { relayGeneration: listingRelayGeneration }),
+          }));
+          if (offline) {
+            return;
+          }
+        }
+        if (yield* isOffline) {
+          yield* SubscriptionRef.update(state, (current) => ({
+            ...current,
+            refreshing: false,
+            offline: true,
+          }));
+          return;
+        }
 
         yield* beginList;
         const environments = yield* relay
@@ -397,7 +421,7 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* (
       }
       const current = yield* SubscriptionRef.get(state);
       if (!current.listed || current.refreshing || Option.isSome(current.error)) {
-        return yield* refresh;
+        return yield* refreshOnOpen;
       }
       const generation = yield* Ref.get(accountGeneration);
       const clerkToken = yield* session.clerkToken;
