@@ -160,6 +160,20 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
         seenState(thread) === entry.seen &&
         input.apply(thread, entry.action, DateTime.nowUnsafe()) !== thread
       ) {
+        let present = false;
+        yield* update(registry, (currentStored) => {
+          const stored = currentStored.find((candidate) => candidate.commandId === entry.commandId);
+          if (stored === undefined) return currentStored;
+          present = true;
+          return stored.attempted === true
+            ? currentStored
+            : currentStored.map((candidate) =>
+                candidate.commandId === entry.commandId
+                  ? { ...candidate, attempted: true }
+                  : candidate,
+              );
+        });
+        if (!present) continue;
         const sent = yield* Effect.exit(input.send(registry, entry));
         if (Exit.isFailure(sent) && isTransient(sent.cause)) continue;
       }
@@ -248,6 +262,12 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
               action,
               queuedAt,
               seen: seenState(thread),
+              attempted: current.some(
+                (entry) =>
+                  sameThread(entry) &&
+                  entry.action.type === action.type &&
+                  entry.attempted !== false,
+              ),
             },
           ];
     });
@@ -299,10 +319,9 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
   }
 
   /**
-   * Undo of a queued change removes it from storage first, so a replay that has not reached it
-   * skips it; storage decides, so the change removed is the one stored now, also by another tab.
-   * Offline that is the whole undo, reported as `cancelledOnDevice`. While the shell is
-   * synchronized the environment is asked too, after any send already in its lane.
+   * Removes matching queued changes from storage first so replay skips them; offline, a change
+   * never attempted on the wire returns `cancelledOnDevice`. Once attempted or while live, the
+   * server is asked too (after any send already in its lane).
    */
   function cancelQueued<I extends { readonly threadId: ThreadId }, CE>(
     command: AtomCommand<Target<I>, { readonly sequence: number }, CE>,
@@ -316,28 +335,28 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
           const { environmentId } = target;
           const { threadId } = target.input;
           const live = registry.get(input.shellStatusAtom(environmentId)) === "live";
-          let removed = false;
+          const isTarget = (entry: PendingThreadTriage) =>
+            entry.environmentId === environmentId &&
+            entry.threadId === threadId &&
+            entry.action.type === cancels;
+          let cancelledOnDevice = false;
           const remove = update(registry, (stored) => {
-            const kept = stored.filter(
-              (entry) =>
-                entry.environmentId !== environmentId ||
-                entry.threadId !== threadId ||
-                entry.action.type !== cancels,
-            );
-            removed = kept.length !== stored.length;
-            return removed ? kept : stored;
+            const matching = stored.filter(isTarget);
+            if (matching.length === 0) return stored;
+            cancelledOnDevice = matching.every((entry) => entry.attempted === false);
+            return stored.filter((entry) => !isTarget(entry));
           }).pipe(provideAtomRuntime(registry, input.runtime));
           const sent = command.run(registry, target).pipe(
             Effect.tap(() =>
               forget(registry, pendingFor(registry, environmentId, threadId)?.commandId),
             ),
-            // The connection dropped before the shell noticed, so nothing was sent.
+            // Only a never-sent entry can be treated as cancelled when the send cannot reach the server.
             Effect.catchIf(isUnavailable, (unavailable) =>
-              removed ? Effect.succeed(cancelled) : Effect.fail(unavailable),
+              cancelledOnDevice ? Effect.succeed(cancelled) : Effect.fail(unavailable),
             ),
           );
           return remove.pipe(
-            Effect.flatMap(() => (removed && !live ? Effect.succeed(cancelled) : sent)),
+            Effect.flatMap(() => (cancelledOnDevice && !live ? Effect.succeed(cancelled) : sent)),
           );
         }),
     };

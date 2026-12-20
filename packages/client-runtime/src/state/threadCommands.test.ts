@@ -919,6 +919,28 @@ describe("settle and snooze while the environment is offline", () => {
     }),
   );
 
+  it.effect("un-settling a settle whose send lost its reply asks the server too", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness({ connected: false });
+      yield* Effect.exit(h.commands.settle.run(h.registry, target));
+      yield* h.reconnect();
+      const settle = yield* Queue.take(h.requests);
+      h.registry.set(h.statusAtom(ENVIRONMENT_ID), "cached");
+      yield* Deferred.fail(
+        settle.reply,
+        new RpcClientError.RpcClientError({ reason: new Socket.SocketCloseError({ code: 1006 }) }),
+      );
+      const undone = yield* Effect.forkChild(h.commands.unsettle.run(h.registry, undo), {
+        startImmediately: true,
+      });
+      const unsettle = yield* Queue.take(h.requests);
+      expect(unsettle.command.type).toBe("thread.unsettle");
+      yield* Deferred.succeed(unsettle.reply, { sequence: 3 });
+      expect(yield* Fiber.join(undone)).toEqual({ sequence: 3 });
+      expect(yield* queued(h)).toEqual([]);
+    }),
+  );
+
   it.effect("waking cancels the snooze stored now, also when another tab replaced it", () =>
     Effect.gen(function* () {
       const storage = { value: null as string | null };
