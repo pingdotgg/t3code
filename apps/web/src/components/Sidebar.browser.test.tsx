@@ -12,6 +12,7 @@ import {
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
+import { sortSettledThreads } from "@t3tools/client-runtime/state/thread-sort";
 import * as shelfHooks from "../state/olderSettledShelf";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
@@ -67,6 +68,7 @@ vi.mock(import("../state/olderSettledShelf"), async (original) => {
   return { ...actual, useOlderSettledShelf: vi.fn(actual.useOlderSettledShelf) };
 });
 vi.mock("../state/assets", { spy: true });
+vi.mock("@t3tools/client-runtime/state/thread-sort", { spy: true });
 vi.mock("../state/entities", { spy: true });
 vi.mock("../state/environments", { spy: true });
 vi.mock("../hooks/useHandleNewThread", { spy: true });
@@ -386,6 +388,55 @@ describe("sidebar render isolation", () => {
     await userEvent.keyboard(`{/${modifier}}`);
     expect(rowRenders()).toBeGreaterThan(beforeRelease);
     expect(jumpLabelsSince(beforeRelease)).toEqual([]);
+  });
+
+  it("reuses the sorted Settled shelf while only an active thread changes", async () => {
+    const activeProject = project("active");
+    const active = threadShell(activeProject.id, 0);
+    const settled = Array.from({ length: 40 }, (_, index) => ({
+      ...threadShell(activeProject.id, index + 1),
+      settledOverride: "settled" as const,
+      settledAt: new Date(Date.UTC(2026, 0, 1, 0, index)).toISOString(),
+    }));
+    vi.mocked(useNowMinute).mockReturnValue("2026-01-01T00:00");
+    vi.mocked(useProjects).mockReturnValue([activeProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([active, ...settled]);
+    await using _restore = {
+      [Symbol.asyncDispose]: async () => {
+        vi.mocked(useNowMinute).mockReset();
+        vi.mocked(useProjects).mockReset();
+        vi.mocked(useQuietThreadShells).mockReset();
+      },
+    };
+    const ui = () => (
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>
+    );
+    await using screen = await render(ui());
+    await expect.element(screen.getByText("Thread 0").first()).toBeInTheDocument();
+
+    const sortsBefore = vi.mocked(sortSettledThreads).mock.calls.length;
+    const readsBefore = vi.mocked(useQuietThreadShells).mock.calls.length;
+    for (let tick = 1; tick <= 5; tick += 1) {
+      vi.mocked(useQuietThreadShells).mockReturnValue([
+        { ...active, runningSubagentCount: tick },
+        ...settled,
+      ]);
+      await screen.rerender(ui());
+    }
+    expect(vi.mocked(useQuietThreadShells).mock.calls.length - readsBefore).toBeGreaterThan(4);
+    expect(
+      vi.mocked(sortSettledThreads).mock.calls.length - sortsBefore,
+      "redundant settled sorts while only an active thread changed",
+    ).toBe(0);
+
+    const resettled = { ...settled[0]!, settledAt: "2026-01-02T00:00:00.000Z" };
+    vi.mocked(useQuietThreadShells).mockReturnValue([active, resettled, ...settled.slice(1)]);
+    await screen.rerender(ui());
+    const resorts = vi.mocked(sortSettledThreads).mock.results.slice(sortsBefore);
+    expect(resorts).toHaveLength(1);
+    expect(resorts[0]?.value[0]).toBe(resettled);
   });
 
   it("virtualizes a large projects menu, isolates thread rows, and defers offscreen and flyby favicons", async () => {
