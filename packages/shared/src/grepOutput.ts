@@ -74,7 +74,12 @@ export function parseGrepOutput(
     }
     if (trimmed === "--" || trimmed === "---" || SUMMARY_LINE.test(trimmed)) continue;
     const heading = FILE_HEADING.exec(trimmed);
-    if (heading) {
+    // A searched file named `File: …` is ripgrep's `-H` name, not a Gemini heading.
+    const namesSearchedFile =
+      options?.searchedFile === true &&
+      (line === root ||
+        (line.startsWith(`${root}:`) && RIPGREP_NUMBERED_LINE.test(line.slice(root.length + 1))));
+    if (heading && !namesSearchedFile) {
       file = heading[1];
       ripgrepFormat = undefined;
       continue;
