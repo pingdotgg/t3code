@@ -140,6 +140,7 @@ import {
   COMPOSER_UNDO_GROUP_DELAY,
   type ComposerChangeKind,
   groupUndoByChangeKind,
+  isPasteTransaction,
   markAsClipboardEdit,
   markAsCompositionReplace,
 } from "@t3tools/client-runtime/composer-editor/undo-grouping";
@@ -1459,6 +1460,7 @@ function attachVoiceLivePreview(
   editor: TiptapEditor,
   container: HTMLDivElement | null,
   ownerKey: string | null,
+  applyingControlledUpdate: RefObject<boolean>,
 ): (() => void) | undefined {
   const clearContainerFlags = () => {
     if (!container) return;
@@ -1573,8 +1575,42 @@ function attachVoiceLivePreview(
     }
   };
 
+  // Mouseup can dispatch the previous selection before the browser reports the
+  // click. Moving the widget then would overwrite the new native caret.
+  const handleSelectionUpdate = ({ transaction }: { transaction: Transaction }) => {
+    const { doc, selection } = editor.state;
+    const widget = voiceLivePreviewPluginKey.getState(editor.state);
+    // Splitting a paragraph moves the words to the new line. Ordinary typing
+    // advances the selection too, but belongs after the spoken words.
+    const newLine =
+      transaction.docChanged &&
+      selection.$head.parentOffset === 0 &&
+      widget?.element === controller.element &&
+      !selection.$head.sameParent(doc.resolve(widget.pos)) &&
+      !isPasteTransaction(transaction) &&
+      !isHistoryTransaction(transaction);
+    if (
+      (!transaction.docChanged || newLine) &&
+      !applyingControlledUpdate.current &&
+      !transaction.getMeta(SILENT_SELECTION_META) &&
+      selection.empty &&
+      editor.view.hasFocus() &&
+      !editor.view.composing
+    ) {
+      const { setAnchor } = readVoicePreview(ownerKey);
+      if (!setAnchor) return;
+      const map = serializeEditorDoc(doc);
+      const offset = flatToMarkdown(map, pmToFlat(map, selection.head));
+      setAnchor({ ownerKey, text: map.value, selection: { start: offset, end: offset } });
+      userEdited = false;
+      sync(false);
+    } else {
+      syncCaret();
+    }
+  };
+
   const handleTransaction = ({ transaction }: { transaction: Transaction }) => {
-    if (!transaction.docChanged) return;
+    if (!transaction.docChanged || applyingControlledUpdate.current) return;
     userEdited = true;
     const widget = voiceLivePreviewPluginKey.getState(editor.state);
     if (widget?.element === controller.element) {
@@ -1600,7 +1636,7 @@ function attachVoiceLivePreview(
 
   const unsubscribe = subscribeVoicePreview(ownerKey, () => sync(true));
   editor.on("transaction", handleTransaction);
-  editor.on("selectionUpdate", syncCaret);
+  editor.on("selectionUpdate", handleSelectionUpdate);
   editor.on("focus", syncCaret);
   editor.on("blur", syncCaret);
   sync(false);
@@ -1608,7 +1644,7 @@ function attachVoiceLivePreview(
   return () => {
     unsubscribe();
     editor.off("transaction", handleTransaction);
-    editor.off("selectionUpdate", syncCaret);
+    editor.off("selectionUpdate", handleSelectionUpdate);
     editor.off("focus", syncCaret);
     editor.off("blur", syncCaret);
     controller.clear();
@@ -2782,7 +2818,12 @@ function ComposerPromptEditorTiptapInner(
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mounts and streams live dictation words directly into one ProseMirror widget with zero React re-renders
   useEffect(() => {
     if (editor)
-      return attachVoiceLivePreview(editor, containerRef.current, voiceLivePreviewOwnerKey);
+      return attachVoiceLivePreview(
+        editor,
+        containerRef.current,
+        voiceLivePreviewOwnerKey,
+        isApplyingControlledUpdateRef,
+      );
   }, [editor, voiceLivePreviewOwnerKey]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- restores ProseMirror focus and caret scroll when the keyed editor remounts, capturing focus on teardown
