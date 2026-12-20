@@ -9559,14 +9559,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const queueIsHeld = projection.runs.some(
         (candidate) => candidate.status === "queued" && candidate.queueHeld === true,
       );
-      // Buffered wakes need a T3 run for output the CLI already started producing.
-      // Stop still holds wakes that arrive before the active run settles.
-      const wakeSkipsHold =
+      // A fresh occurrence must not inherit another message's hold between consecutive failures.
+      // Stop still holds both scheduled runs and buffered wakes.
+      const skipsInheritedHold =
         !worktreeSetupUnresolved &&
         activeRun !== undefined &&
         queueIsHeld &&
-        command.createdBy === "agent" &&
-        command.creationSource === "provider" &&
+        ((command.createdBy === "agent" && command.creationSource === "provider") ||
+          (freshContext &&
+            command.scheduledTaskId !== undefined &&
+            command.scheduledTaskId === scheduledRunTaskId(activeRun, projection.turnItems))) &&
         !(yield* stopReachedRun(command, command.threadId, activeRun.id));
       const existingItem =
         projection.turnItems.find(
@@ -9622,7 +9624,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         steerFollowUpSource?.status === "cancelled" ||
         (heldRunsToRelease.length === 0 &&
           queueIsHeld &&
-          !wakeSkipsHold &&
+          !skipsInheritedHold &&
           queuedRunStop?.skipsHeldQueue !== true)
           ? { queueHeld: true }
           : {}),
