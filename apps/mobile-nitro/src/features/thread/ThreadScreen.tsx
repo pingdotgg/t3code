@@ -1067,7 +1067,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       };
 
   // apps/mobile shows these beside its floating working control; here they are header buttons.
-  const headerActions = [
+  const fixedActions = [
     ...(inspectorPreview?.onBackToAgents === undefined
       ? []
       : [
@@ -1095,6 +1095,8 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             systemImage: "exclamationmark.triangle",
           },
         ]),
+  ];
+  const toolActions = [
     ...(devicePreviewCount > 0 && inspectorPreview === undefined
       ? [
           {
@@ -1190,13 +1192,14 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     inspectorPreview === undefined &&
     contentSides.contentWidth < 600 &&
     threadMenuItems.length > 0;
+  const headerActions = groupActions ? fixedActions : [...fixedActions, ...toolActions];
   const header =
     titleMenu && Platform.OS === "ios" && !posture.startsWith("duo")
       ? iosThreadMenuTitle(
           title,
           subtitle,
           contentSides.contentWidth,
-          (groupActions ? 0 : headerActions.length) +
+          headerActions.length +
             Number(gitMenuItems.length > 0) +
             Number(terminalMenuItems.length > 0) +
             Number(threadMenuItems.length > 0),
@@ -1349,12 +1352,12 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                       ]),
                 ],
               })}
-          {...(headerActions.length === 0
+          {...(fixedActions.length === 0 && toolActions.length === 0
             ? {}
             : {
                 actions: {
                   items: headerActions,
-                  inMenu: groupActions,
+                  menuItems: groupActions ? toolActions : [],
                   onSelect: (id) => {
                     if (id === "back-to-agents") {
                       inspectorPreview?.onBackToAgents?.();
