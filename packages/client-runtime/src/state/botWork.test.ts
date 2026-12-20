@@ -4,10 +4,13 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   BOT_ANSWERS_MARKER,
+  BOT_SETTLED_AGENT_LIMIT,
+  BOT_SETTLED_AGENT_MAX_AGE_MS,
   botAgentGroup,
   botQuestionAnswer,
   botQuestionMessageStep,
   botQuestionsByMessage,
+  botTaskAgent,
   botThreadAgent,
   countBotTodos,
   formatBotQuestionAnswers,
@@ -15,6 +18,7 @@ import {
   parseBotQuestionGroups,
   parseBotTodoRuns,
   parseBotTodoTree,
+  partitionBotSettledAgents,
   visibleBotTodoRows,
   type BotQuestion,
   type BotTodo,
@@ -138,12 +142,19 @@ describe("botAgentGroup", () => {
     const group = (
       status: Parameters<typeof botAgentGroup>[0]["status"],
       openPullRequest = false,
-    ) => botAgentGroup({ status, openPullRequest });
+      settled = false,
+    ) => botAgentGroup({ status, openPullRequest, settled });
     expect(group("approval", true)).toBe("needsYou");
     expect(group("failed")).toBe("needsYou");
     expect(group("working", true)).toBe("running");
     expect(group("ready", true)).toBe("mergeWaiting");
     expect(group("ready")).toBe("finished");
+    expect(group("ready", false, true)).toBe("settled");
+    expect(group("ready", true, true)).toBe("settled");
+    expect(group("failed", false, true)).toBe("settled");
+    expect(group("offline", false, true)).toBe("settled");
+    expect(group("working", false, true)).toBe("running");
+    expect(group("approval", false, true)).toBe("needsYou");
   });
 });
 
@@ -152,7 +163,11 @@ describe("botThreadAgent", () => {
     "API Error: Request rejected (429) · This request would exceed the rate limit.";
   // A launched thread whose first run failed and that the bot resumed with a message. The main
   // pane behind the bot pane records a visit as soon as the resumed run ends.
-  const resumedThread = (status: "failed" | "completed", lastError: string | null) => {
+  const resumedThread = (
+    status: "failed" | "completed",
+    lastError: string | null,
+    settled = false,
+  ) => {
     const endedAt = DateTime.makeUnsafe("2026-12-19T09:48:24.658Z");
     return presentThreadShell(EnvironmentId.make("environment-bot"), {
       ...v2ThreadShell,
@@ -165,6 +180,8 @@ describe("botThreadAgent", () => {
       latestRunCompletedAt: endedAt,
       lastError,
       lastErrorClass: lastError === null ? null : "provider_error",
+      settledOverride: settled ? "settled" : null,
+      settledAt: settled ? endedAt : null,
       updatedAt: DateTime.add(endedAt, { milliseconds: 11 }),
       lastVisitedAt: DateTime.add(endedAt, { milliseconds: 11 }),
     });
@@ -184,6 +201,135 @@ describe("botThreadAgent", () => {
       group: "finished",
       failure: null,
     });
+  });
+
+  it("separates settled threads from unsettled finished and failed threads", () => {
+    expect(botThreadAgent(resumedThread("completed", null, true))).toEqual({
+      status: "ready",
+      group: "settled",
+      failure: null,
+    });
+    expect(botThreadAgent(resumedThread("failed", rateLimited, true))).toEqual({
+      status: "failed",
+      group: "settled",
+      failure: null,
+    });
+  });
+});
+
+describe("botTaskAgent", () => {
+  it("groups delegated tasks by request, activity, and settlement", () => {
+    const settledAt = "2026-12-19T09:48:24.658Z";
+    expect(
+      botTaskAgent({
+        active: true,
+        asksUser: true,
+        settledOverride: "settled",
+        settledAt,
+      }),
+    ).toEqual({ group: "needsYou", settledAt: null });
+    expect(
+      botTaskAgent({
+        active: true,
+        asksUser: false,
+        settledOverride: "settled",
+        settledAt,
+      }),
+    ).toEqual({ group: "running", settledAt: null });
+    expect(
+      botTaskAgent({
+        active: false,
+        asksUser: false,
+        settledOverride: "settled",
+        settledAt,
+      }),
+    ).toEqual({ group: "settled", settledAt });
+    expect(
+      botTaskAgent({
+        active: false,
+        asksUser: false,
+        settledOverride: null,
+        settledAt: null,
+      }),
+    ).toEqual({ group: "finished", settledAt: null });
+  });
+});
+
+describe("partitionBotSettledAgents", () => {
+  const nowMs = Date.parse("2026-12-20T12:00:00.000Z");
+  const dayMs = 24 * 60 * 60 * 1000;
+  const item = (key: string, settledAt: number | null, at = settledAt ?? 0) => ({
+    key,
+    at,
+    settledAt,
+  });
+
+  it("shows at most 20 items within 7 days, newest settled first, and folds the rest", () => {
+    const recent = Array.from({ length: 25 }, (_, index) =>
+      item(`recent-${String(index).padStart(2, "0")}`, nowMs - index * 60_000),
+    );
+    const old = [
+      item("old-1", nowMs - BOT_SETTLED_AGENT_MAX_AGE_MS - 1),
+      item("old-2", nowMs - 10 * dayMs),
+      item("missing-settled-at", null, nowMs - 1_000),
+    ];
+    // Shuffle order to verify sorting by settledAt descending.
+    const partition = partitionBotSettledAgents([...old, ...recent.toReversed()], { nowMs });
+
+    expect(BOT_SETTLED_AGENT_LIMIT).toBe(20);
+    expect(BOT_SETTLED_AGENT_MAX_AGE_MS).toBe(7 * dayMs);
+    expect(partition.visible).toHaveLength(20);
+    expect(partition.hidden).toHaveLength(8);
+    expect(partition.all).toHaveLength(28);
+    expect(partition.visible[0]?.key).toBe("recent-00");
+    expect(partition.visible[19]?.key).toBe("recent-19");
+    expect(partition.hidden.map((entry) => entry.key)).toEqual([
+      "recent-20",
+      "recent-21",
+      "recent-22",
+      "recent-23",
+      "recent-24",
+      "old-1",
+      "old-2",
+      "missing-settled-at",
+    ]);
+    expect(partition.all).toEqual([...partition.visible, ...partition.hidden]);
+  });
+
+  it("enforces the 7-day boundary inclusively and hides items older than 7 days even under 20", () => {
+    const exactBoundary = item("boundary-7d", nowMs - BOT_SETTLED_AGENT_MAX_AGE_MS);
+    const oneMsPast = item("past-7d", nowMs - BOT_SETTLED_AGENT_MAX_AGE_MS - 1);
+    const futureSkew = item("skew", nowMs + 5_000);
+    const oldFinishedRecentSettle = item("settled-today", nowMs - 60_000, nowMs - 30 * dayMs);
+
+    const partition = partitionBotSettledAgents(
+      [oneMsPast, exactBoundary, oldFinishedRecentSettle, futureSkew],
+      { nowMs },
+    );
+
+    expect(partition.visible.map((entry) => entry.key)).toEqual([
+      "skew",
+      "settled-today",
+      "boundary-7d",
+    ]);
+    expect(partition.hidden.map((entry) => entry.key)).toEqual(["past-7d"]);
+  });
+
+  it("returns no hidden items when all settled agents satisfy both criteria, and keeps old-only items folded", () => {
+    const underBoth = partitionBotSettledAgents(
+      [item("a", nowMs - dayMs), item("b", nowMs - 2 * dayMs)],
+      { nowMs },
+    );
+    expect(underBoth.visible.map((entry) => entry.key)).toEqual(["a", "b"]);
+    expect(underBoth.hidden).toEqual([]);
+
+    const oldOnly = partitionBotSettledAgents(
+      [item("old-a", nowMs - 8 * dayMs), item("old-b", nowMs - 9 * dayMs)],
+      { nowMs },
+    );
+    expect(oldOnly.visible).toEqual([]);
+    expect(oldOnly.hidden.map((entry) => entry.key)).toEqual(["old-a", "old-b"]);
+    expect(oldOnly.all.map((entry) => entry.key)).toEqual(["old-a", "old-b"]);
   });
 });
 
