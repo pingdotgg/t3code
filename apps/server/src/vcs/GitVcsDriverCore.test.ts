@@ -10843,9 +10843,10 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         // real wrapper does. When that git is a shim that finds git on PATH, it
         // would otherwise find this wrapper again, and the two would recurse
         // until the machine runs out of processes.
+        const quoted = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
         NodeFS.writeFileSync(
           NodePath.join(bin, "git"),
-          `#!/bin/sh\nPATH='${searchPath}'\nexport PATH\n'${realGit}' --version >/dev/null\nexec '${realGit}' "$@"\n`,
+          `#!/bin/sh\nPATH=${quoted(searchPath)}\nexport PATH\n${quoted(realGit)} --version >/dev/null\nexec ${quoted(realGit)} "$@"\n`,
           { mode: 0o755 },
         );
         const wrappedGit = Effect.provideService(HostProcess.Environment, {
