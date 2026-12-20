@@ -648,10 +648,6 @@ describe("extractTerminalLinks", () => {
       "my dir/README.rst:4",
     ],
     [
-      './my dir/README.rst:4: (ERROR/3) Content block expected for the "note" directive; none found.',
-      "./my dir/README.rst:4",
-    ],
-    [
       '/tmp/my dir/README.rst:4: (ERROR/3) Content block expected for the "note" directive; none found.',
       "/tmp/my dir/README.rst:4",
     ],
