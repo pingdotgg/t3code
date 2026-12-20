@@ -386,9 +386,7 @@ export function transitionThreadHistoryAutoLoad(
         phase: "idle",
         lastScroll: viewport.suppressed ? null : state.lastScroll,
       };
-      return event.type === "scroll" || event.type === "intent-up"
-        ? transitionThreadHistoryAutoLoad(recovered, event)
-        : { state: recovered, effect: null };
+      return transitionThreadHistoryAutoLoad(recovered, event);
     }
     return { state: { ...state, continueDirection, lastScroll: nextScroll }, effect: null };
   }
@@ -440,9 +438,7 @@ export function transitionThreadHistoryAutoLoad(
         phase: "idle",
         lastScroll: viewport.suppressed ? null : state.lastScroll,
       };
-      return event.type === "scroll" || event.type === "intent-up"
-        ? transitionThreadHistoryAutoLoad(recovered, event)
-        : { state: recovered, effect: null };
+      return transitionThreadHistoryAutoLoad(recovered, event);
     }
     if (event.type === "scroll") {
       if (viewport.suppressed) {

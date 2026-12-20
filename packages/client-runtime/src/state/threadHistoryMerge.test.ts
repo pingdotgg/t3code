@@ -2253,4 +2253,73 @@ describe("threadHistoryAutoLoad", () => {
       expect(topRebound.state.continueDirection).toBe("up");
     }
   });
+
+  it("clears stale scroll anchor on timeout sync recovery only when contentSize changed", () => {
+    const gaps = [{ seamItemId: "gap-below", offset: 8_300 }];
+    const enterRequesting = () => {
+      const seeded = transitionThreadHistoryAutoLoad(INITIAL_THREAD_HISTORY_AUTO_LOAD_STATE, {
+        type: "scroll",
+        viewport: viewport({ scrollOffset: 1_200, contentSize: 4_000, timestampMs: 1_000 }),
+        boundary: boundary({ leadingItemId: "item-100", gaps }),
+      }).state;
+      const requesting = transitionThreadHistoryAutoLoad(seeded, {
+        type: "scroll",
+        viewport: viewport({ scrollOffset: 1_000, contentSize: 4_000, timestampMs: 1_050 }),
+        boundary: boundary({ leadingItemId: "item-100", gaps }),
+      });
+      expect(requesting.state.phase).toBe("requesting");
+      return requesting.state;
+    };
+
+    const requesting = enterRequesting();
+    const settling = transitionThreadHistoryAutoLoad(requesting, {
+      type: "sync",
+      viewport: viewport({ scrollOffset: 1_000, contentSize: 4_000, timestampMs: 1_100 }),
+      boundary: boundary({ leadingItemId: "item-80", gaps }),
+    }).state;
+    expect(settling.phase).toBe("settling");
+
+    const cases = [
+      {
+        state: requesting,
+        timeoutMs: 1_050 + THREAD_HISTORY_LOAD_START_TIMEOUT_MS,
+        leadingItemId: "item-100",
+      },
+      {
+        state: settling,
+        timeoutMs: 1_100 + THREAD_HISTORY_SETTLE_TIMEOUT_MS,
+        leadingItemId: "item-80",
+      },
+    ] as const;
+
+    for (const { state, timeoutMs, leadingItemId } of cases) {
+      const unchangedSync = transitionThreadHistoryAutoLoad(state, {
+        type: "sync",
+        viewport: viewport({ scrollOffset: 1_000, contentSize: 4_000, timestampMs: timeoutMs }),
+        boundary: boundary({ leadingItemId, gaps }),
+      });
+      expect(unchangedSync.effect).toBeNull();
+      expect(unchangedSync.state).toEqual({ phase: "idle", lastScroll: state.lastScroll });
+
+      const resizedSync = transitionThreadHistoryAutoLoad(state, {
+        type: "sync",
+        viewport: viewport({ scrollOffset: 1_000, contentSize: 10_000, timestampMs: timeoutMs }),
+        boundary: boundary({ leadingItemId, gaps }),
+      });
+      expect(resizedSync.effect).toBeNull();
+      expect(resizedSync.state).toEqual({ phase: "idle", lastScroll: null });
+
+      const nextScroll = transitionThreadHistoryAutoLoad(resizedSync.state, {
+        type: "scroll",
+        viewport: viewport({
+          scrollOffset: 6_500,
+          contentSize: 10_000,
+          timestampMs: timeoutMs + 50,
+        }),
+        boundary: boundary({ hasMoreHistory: false, leadingItemId, gaps }),
+      });
+      expect(nextScroll.effect).toBeNull();
+      expect(nextScroll.state.phase).toBe("idle");
+    }
+  });
 });
