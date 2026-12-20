@@ -587,11 +587,13 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating, UISearchCon
         pendingDeferredSearch = search
         let pendingSearch = search
         DispatchQueue.main.async { [weak self, weak item] in
-          guard let self, let item, self.window != nil,
-            self.configuredItem === item, self.searchController === pendingSearch,
-            self.pendingDeferredSearch === pendingSearch, self.searchPlaceholder != nil
-          else { return }
+          guard let self else { return }
+          guard self.pendingDeferredSearch === pendingSearch else { return }
           self.pendingDeferredSearch = nil
+          guard let item, self.window != nil,
+            self.configuredItem === item, self.searchController === pendingSearch,
+            self.searchPlaceholder != nil
+          else { return }
           if item.searchController !== pendingSearch {
             item.searchController = pendingSearch
           }
@@ -633,6 +635,7 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating, UISearchCon
         clearBottomSearchToolbar(for: controller)
       }
     } else {
+      pendingDeferredSearch = nil
       if item.searchController === searchController {
         item.searchController = nil
       }
