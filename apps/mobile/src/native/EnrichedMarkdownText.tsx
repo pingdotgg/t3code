@@ -6,6 +6,7 @@ import {
   markdownWithInlineFileLinks,
   markdownWithTableBreaks,
   markdownWithTextDirection,
+  markdownWithWrittenMath,
 } from "../lib/markdownDocument";
 import { useGT } from "gt-react-native";
 import { isValidElement, useMemo, useState, type ReactElement, type ReactNode } from "react";
@@ -237,6 +238,8 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
   const gt = useGT();
   const { themeAppearance, mathRenderingEnabled } = useAppearancePreferences();
   const mathEnabled = mathRenderingEnabled && !props.userMessage;
+  // A sent prompt shows what the composer showed.
+  const writtenMath = !mathRenderingEnabled && !props.userMessage;
   // The library fills in {n}, {content} and {speech} itself when VoiceOver or TalkBack speaks.
   const accessibilityLabels = useMemo<AccessibilityLabels>(
     () => ({
@@ -273,11 +276,15 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
   const { windowsDrivePaths } = props;
   const { markdown, fileHrefs } = useMemo(() => {
     const fileLink = inlineCodeFileLinkRegexFor(windowsDrivePaths);
+    const withMath = (markdown: string) =>
+      writtenMath ? markdownWithWrittenMath(markdown) : markdown;
     if (!fileEmbedLabel) {
       return {
-        markdown: markdownWithTextDirection(
-          markdownForNativeRendering(props.markdown, fileLink),
-          mathEnabled,
+        markdown: withMath(
+          markdownWithTextDirection(
+            markdownForNativeRendering(props.markdown, fileLink),
+            mathEnabled,
+          ),
         ),
         fileHrefs: new Set<string>(),
       };
@@ -286,9 +293,11 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
     const files = markdownWithFileEmbeds(content, fileEmbedLabel);
     return {
       ...files,
-      markdown: markdownWithTextDirection(markdownWithTableBreaks(files.markdown), mathEnabled),
+      markdown: withMath(
+        markdownWithTextDirection(markdownWithTableBreaks(files.markdown), mathEnabled),
+      ),
     };
-  }, [props.markdown, fileEmbedLabel, mathEnabled, windowsDrivePaths]);
+  }, [props.markdown, fileEmbedLabel, mathEnabled, writtenMath, windowsDrivePaths]);
   const [parsedLinkUrls, setParsedLinkUrls] = useState<ReadonlyArray<string>>([]);
   const onLinksChange = (links: MarkdownLinkOccurrence[]) => {
     const urls = [...new Set(links.map((link) => link.url))];

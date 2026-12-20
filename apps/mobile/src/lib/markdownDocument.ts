@@ -16,7 +16,12 @@ import {
   needsOwnAutolinkParse,
 } from "@t3tools/shared/markdownNativeAutolinks";
 import { isWindowsAbsolutePath, isWindowsDrivePath } from "@t3tools/shared/path";
-import { mathKind, mayContainMath, parseMarkdownWithMath } from "@t3tools/shared/markdownMath";
+import {
+  markdownMathRanges,
+  mathKind,
+  mayContainMath,
+  parseMarkdownWithMath,
+} from "@t3tools/shared/markdownMath";
 import { hasRightToLeftLetter, textDirection } from "@t3tools/shared/textDirection";
 
 const parser = unified().use(remarkParse).use(remarkGfm).use(remarkKeepWindowsProsePaths);
@@ -54,6 +59,26 @@ function applyMarkdownEdits(markdown: string, edits: MarkdownEdit[]): string {
   }
   parts.push(source.slice(offset));
   return parts.join("");
+}
+
+/**
+ * With math rendering off the native parser reads a formula's TeX as Markdown: `_` becomes
+ * emphasis and `\\` loses a backslash. Character references keep a `$` formula on one line as
+ * written. Backslash escapes would not: `f:\mathbb` reads as a Windows path, which shows them.
+ */
+export function markdownWithWrittenMath(markdown: string): string {
+  const [, source] = splitLeadingBom(markdown);
+  const edits: MarkdownEdit[] = [];
+  for (const { start, end, source: formula } of markdownMathRanges(source)) {
+    // The native parser may read what holds these as code or a link, not as a formula.
+    if (!formula.startsWith("$") || /[`\n]|\]\(/.test(formula)) continue;
+    const content = formula.replace(
+      /[!-/:-@[-`{-~]/g,
+      (character) => `&#${character.charCodeAt(0)};`,
+    );
+    edits.push({ start, end, content });
+  }
+  return applyMarkdownEdits(markdown, edits);
 }
 
 function decodeCodePoint(codePoint: number, entity: string): string {

@@ -469,11 +469,13 @@ describe("wordsHast", () => {
     expect(wordsHtml(`★ Insight ───\n${formula}\n───`, { insights: true })).toContain(formula);
   });
 
-  it("leaves Markdown that is not a dollar formula alone when math rendering is off", () => {
-    // Escaped brackets are not delimiters without typesetting, and keep their link reference.
+  it("leaves Markdown that is not a formula alone when math rendering is off", () => {
+    // Escaped brackets around a link are prose, which keeps its formatting and its reference.
     expect(
-      wordsHtml("Costs $5 and $10. See \\([docs][link]\\)\n\n[link]: https://example.org"),
-    ).toContain('<a href="https://example.org">docs</a>)');
+      wordsHtml(
+        "Costs $5 and $10. See \\([docs][my-link] **a_b**\\)\n\n[my-link]: https://example.org",
+      ),
+    ).toContain('(<a href="https://example.org">docs</a> <strong>a_b</strong>)');
     const large = "a+".repeat(600);
     expect(wordsHtml(`$x_1$ and \\[${large}b\\]`)).toBe(`<p dir="ltr">$x_1$ and [${large}b]</p>`);
     // Words typesets neither a formula this large nor one whose line is code without math.

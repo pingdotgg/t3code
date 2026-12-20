@@ -1462,16 +1462,33 @@ function writtenMath(text: string, options: RenderOptions): WrittenMath | null {
   find(parse(text, { ...options, math: true, texDelimiters: true }), 0);
   // Words moves footnotes to the end of its tree, wherever the message defines them.
   formulas.sort((a, b) => a.start - b.start);
+  // A reply also writes `\(` and `\[` as escaped brackets around prose. What holds a link or an
+  // image without typesetting is that prose, and stays as it is.
+  if (formulas.some(({ start }) => text[start] === "\\")) {
+    const links: Array<readonly [number, number]> = [];
+    const findLinks = (node: Root | Element) => {
+      for (const child of node.children) {
+        if (child.type !== "element") continue;
+        if ((child.tagName === "a" || child.tagName === "img") && child.position) {
+          links.push([child.position.start.offset!, child.position.end.offset!]);
+        } else findLinks(child);
+      }
+    };
+    findLinks(parse(text, options));
+    formulas = formulas.filter(
+      ({ start, end }) =>
+        text[start] !== "\\" ||
+        !links.some(([linkStart, linkEnd]) => start <= linkStart && linkEnd <= end),
+    );
+  }
   while (formulas.length > 0) {
     // The message offsets of the escaped characters, in order.
     const escaped: number[] = [];
     let source = "";
     let from = 0;
     for (const { start, end, quotes } of formulas) {
-      // `\(` and `\[` stay the escaped brackets they are without typesetting, which a reply
-      // also writes around prose and links, so those keep their brackets and their delimiters.
-      const bracketed = text[start] === "\\";
-      const delimiter = bracketed ? 2 : 0;
+      // `\(` and `\[` stay the escaped brackets they are without typesetting.
+      const delimiter = text[start] === "\\" ? 2 : 0;
       source += text.slice(from, start + delimiter);
       // A quoted formula's later lines start with their quote's `>`, which is not its TeX.
       const marker = new RegExp(String.raw`\n(?:[ \t]*>){0,${quotes}}`, "y");
@@ -1484,7 +1501,7 @@ function writtenMath(text: string, options: RenderOptions): WrittenMath | null {
           index += length - 1;
           continue;
         }
-        if (ASCII_PUNCTUATION.test(character) && !(bracketed && "[]()".includes(character))) {
+        if (ASCII_PUNCTUATION.test(character)) {
           escaped.push(index);
           source += "\\";
         }
