@@ -156,14 +156,20 @@ const refusesArgument = (failure: OrchestratorMcpFailure, name: string) =>
 
 // Older peers returned invalid_request for conflicts that prove the thread already landed.
 const ALREADY_IMPORTED_REFUSAL = /^This handoff was already imported /;
+const NOT_PENDING = "The file must be a pending upload from t3_attachment_prepare_upload.";
 
 const isLegacyWorkspaceRefusal = (message: string) =>
   message === "Only the caller that prepared a pending upload can import it." ||
   message === "The upload was not found. Upload it again." ||
-  message === "The file must be a pending upload from t3_attachment_prepare_upload." ||
+  message === NOT_PENDING ||
   message === "The No project folder could not be unpacked safely." ||
   message ===
     "The destination cannot preserve all file names in this folder. Check for names that differ only by case." ||
+  message ===
+    "This checkout lacks the commits the handoff builds on, even after fetching. Push the branch where it came from, then hand off again." ||
+  message.endsWith(
+    " is checked out in another worktree here and differs. Switch that checkout off it, then hand off again.",
+  ) ||
   message.endsWith(
     " here has commits the handed-off work lacks. Reconcile the branches, then hand off again.",
   );
@@ -820,9 +826,26 @@ const make = Effect.gen(function* () {
           (failure) =>
             handoff.confirmingImport === true &&
             failure.code === "invalid_request" &&
-            isLegacyWorkspaceRefusal(failure.message),
+            !ALREADY_IMPORTED_REFUSAL.test(failure.message),
           (failure) =>
             Effect.gen(function* () {
+              // Git and submodule failures have variable messages. A non-pending id
+              // can confirm an import but cannot prepare a new checkout.
+              if (!isLegacyWorkspaceRefusal(failure.message)) {
+                if (!bundle) return yield* failure;
+                const probe = yield* Effect.result(
+                  importWith({
+                    ...importArgs,
+                    bundle: { ...bundle, attachmentId: "confirm-only" },
+                  }),
+                );
+                if (probe._tag === "Success") return probe.success;
+                if (
+                  probe.failure.code !== "invalid_request" ||
+                  probe.failure.message !== NOT_PENDING
+                )
+                  return yield* failure;
+              }
               const id = yield* importedThreadId(crypto, importArgs.source);
               const read = yield* Effect.result(
                 forwarding.readThread(scope, handoff.environmentId, {
