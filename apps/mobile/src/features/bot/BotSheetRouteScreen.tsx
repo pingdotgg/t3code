@@ -21,7 +21,14 @@ import {
 import { AsyncResult } from "effect/reactivity";
 import { part, plural, useGT, useMessages } from "gt-react-native";
 import { use, useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
-import { Keyboard, Pressable, useWindowDimensions, View } from "react-native";
+import {
+  Keyboard,
+  type LayoutChangeEvent,
+  Platform,
+  Pressable,
+  useWindowDimensions,
+  View,
+} from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, {
   Easing,
@@ -69,7 +76,12 @@ import { ComposerAutoFocusContext } from "../threads/ThreadComposer";
 import { ThreadRouteScreen } from "../threads/ThreadRouteScreen";
 import { ThreadFeedPositionMemoryContext } from "../threads/thread-feed-position-memory";
 import { resolveNewThreadRuntimeMode } from "../threads/thread-settings-options";
-import { deriveBotSheetLayout } from "./botSheetLayout";
+import {
+  type BotSheetLayoutMode,
+  deriveBotSheetLayout,
+  deriveSheetHeaderFadeMetrics,
+  resolveBotFloatingTopInset,
+} from "./botSheetLayout";
 import { BotGlassPillSurface, BotVerticalRail, useBotChromeIndicators } from "./BotVerticalRail";
 import { BotWorkContent, BotWorkPanel, useBotWorkDrawer } from "./BotWorkPanel";
 
@@ -129,6 +141,10 @@ export function BotSheetRouteScreen(props: StaticScreenProps<BotSheetParams>) {
   });
 
   const [dockedOpen, setDockedOpen] = useState(true);
+  const [measuredHeader, setMeasuredHeader] = useState<{
+    readonly mode: BotSheetLayoutMode;
+    readonly height: number;
+  } | null>(null);
   const workDrawer = useBotWorkDrawer({
     width: botLayout.workPaneWidth,
     edge: botLayout.railEdge === "left" ? "left" : "right",
@@ -236,7 +252,7 @@ export function BotSheetRouteScreen(props: StaticScreenProps<BotSheetParams>) {
       : botLayout.fullScreenSheet
         ? Math.max(Math.round(insets.top), 8)
         : 0;
-  const chatTopInset =
+  const estimatedChatTopInset =
     botLayout.mode === "vertical-rail-compact"
       ? (botLayout.usesNativeVerticalBar ? 0 : paneTopInset + 6) + COMPACT_CHIP_HEADER_HEIGHT
       : botLayout.mode === "vertical-rail-docked"
@@ -246,6 +262,27 @@ export function BotSheetRouteScreen(props: StaticScreenProps<BotSheetParams>) {
           : botLayout.fullScreenSheet
             ? headerBarTopPadding + 52
             : FLOATING_HEADER_HEIGHT;
+  const measuredHeaderHeight =
+    measuredHeader !== null && measuredHeader.mode === botLayout.mode
+      ? measuredHeader.height
+      : null;
+  const chatTopInset = resolveBotFloatingTopInset({
+    estimatedTopInset: estimatedChatTopInset,
+    measuredHeaderHeight,
+  });
+  const headerFade = deriveSheetHeaderFadeMetrics({
+    headerHeight: measuredHeaderHeight ?? Math.max(0, estimatedChatTopInset - 8),
+    topInset: chatTopInset,
+  });
+  const handleFloatingHeaderLayout = (event: LayoutChangeEvent) => {
+    const height = Math.round(event.nativeEvent.layout.height);
+    if (height <= 0) return;
+    setMeasuredHeader((current) =>
+      current !== null && current.mode === botLayout.mode && current.height === height
+        ? current
+        : { mode: botLayout.mode, height },
+    );
+  };
   const overlayTopInset =
     botLayout.mode === "horizontal-bar-overlay"
       ? Math.max(Math.round(insets.top), 8)
@@ -283,7 +320,11 @@ export function BotSheetRouteScreen(props: StaticScreenProps<BotSheetParams>) {
           </BotThreadGate>
         </ComposerAutoFocusContext>
       </BotChatContextScope>
-      <SheetHeaderFade colorClassName="accent-screen" height={chatTopInset + 16} />
+      <SheetHeaderFade
+        colorClassName="accent-screen"
+        height={headerFade.totalHeight}
+        solidStopPercent={headerFade.solidStopPercent}
+      />
       {botLayout.railEdge !== null ? (
         <BotMachineCornerHeader
           environmentId={environmentId}
@@ -297,6 +338,7 @@ export function BotSheetRouteScreen(props: StaticScreenProps<BotSheetParams>) {
               : paneTopInset + 14
           }
           leftPadding={chatSafeLeft + 12}
+          onLayout={handleFloatingHeaderLayout}
         />
       ) : (
         <BotFloatingHeader
@@ -309,6 +351,7 @@ export function BotSheetRouteScreen(props: StaticScreenProps<BotSheetParams>) {
           topPadding={headerBarTopPadding}
           horizontalInsetLeft={chatSafeLeft}
           horizontalInsetRight={chatSafeRight}
+          onLayout={handleFloatingHeaderLayout}
         />
       )}
     </View>
@@ -459,11 +502,13 @@ function BotMachineCornerHeader(props: {
   readonly compact: boolean;
   readonly topPadding: number;
   readonly leftPadding: number;
+  readonly onLayout: (event: LayoutChangeEvent) => void;
 }) {
   const gt = useGT();
   return (
     <View
       pointerEvents="box-none"
+      onLayout={props.onLayout}
       className="absolute inset-x-0 top-0 z-10 flex-row items-center"
       style={{ paddingTop: props.topPadding, paddingLeft: props.leftPadding, paddingRight: 12 }}
     >
@@ -516,6 +561,7 @@ function BotFloatingHeader(props: {
   readonly topPadding: number;
   readonly horizontalInsetLeft: number;
   readonly horizontalInsetRight: number;
+  readonly onLayout: (event: LayoutChangeEvent) => void;
 }) {
   const gt = useGT();
   const content = (
@@ -589,6 +635,7 @@ function BotFloatingHeader(props: {
   return (
     <View
       pointerEvents="box-none"
+      onLayout={props.onLayout}
       accessibilityElementsHidden={props.workShown}
       importantForAccessibility={props.workShown ? "no-hide-descendants" : "auto"}
       className="absolute inset-x-0 top-0 z-10"
@@ -670,15 +717,24 @@ function BotWorkButton(props: {
 
 /** Fades scrolled conversation smoothly behind the floating header pills. */
 const SheetHeaderFade = withUniwind(
-  function SheetHeaderFadeView({ color, height }: { color?: string; height: number }) {
+  function SheetHeaderFadeView({
+    color,
+    height,
+    solidStopPercent,
+  }: {
+    color?: string;
+    height: number;
+    solidStopPercent: number;
+  }) {
     if (!color) return null;
+    const midAlpha = Platform.OS === "android" ? 0.96 : 0.85;
     return (
       <View
         pointerEvents="none"
         className="absolute inset-x-0 top-0"
         style={{
           height,
-          experimental_backgroundImage: `linear-gradient(to bottom, ${color} 0%, ${themeColorWithAlpha(color, 0.85)} 45%, ${themeColorWithAlpha(color, 0)} 100%)`,
+          experimental_backgroundImage: `linear-gradient(to bottom, ${color} 0%, ${themeColorWithAlpha(color, midAlpha)} ${solidStopPercent}%, ${themeColorWithAlpha(color, 0)} 100%)`,
         }}
       />
     );

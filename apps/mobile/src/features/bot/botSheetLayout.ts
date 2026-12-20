@@ -61,6 +61,40 @@ const DOCKED_WORK_MIN_WIDTH = 300;
 const DOCKED_WORK_MAX_WIDTH = 460;
 const DOCKED_WORK_FRACTION = 0.45;
 const COMPACT_LANDSCAPE_MAX_HEIGHT = 500;
+const FLOATING_HEADER_BOTTOM_GAP = 8;
+const HEADER_FADE_TAIL = 20;
+
+export interface BotFloatingTopInsetInput {
+  readonly estimatedTopInset: number;
+  readonly measuredHeaderHeight: number | null;
+  readonly bottomGap?: number;
+}
+
+export function resolveBotFloatingTopInset(input: BotFloatingTopInsetInput): number {
+  if (input.measuredHeaderHeight !== null && input.measuredHeaderHeight > 0) {
+    return Math.ceil(input.measuredHeaderHeight) + (input.bottomGap ?? FLOATING_HEADER_BOTTOM_GAP);
+  }
+  return Math.max(0, Math.ceil(input.estimatedTopInset));
+}
+
+export interface SheetHeaderFadeMetrics {
+  readonly totalHeight: number;
+  readonly solidStopPercent: number;
+}
+
+export function deriveSheetHeaderFadeMetrics(input: {
+  readonly headerHeight: number;
+  readonly topInset: number;
+}): SheetHeaderFadeMetrics {
+  const headerHeight = Math.max(0, input.headerHeight);
+  const totalHeight = Math.max(
+    Math.ceil(input.topInset) + HEADER_FADE_TAIL,
+    Math.ceil(headerHeight) + HEADER_FADE_TAIL,
+  );
+  const solidStopPercent =
+    totalHeight > 0 ? clamp(Math.round((headerHeight / totalHeight) * 100), 45, 82) : 45;
+  return { totalHeight, solidStopPercent };
+}
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max);
