@@ -12,12 +12,12 @@ import { afterAll, expect } from "vite-plus/test";
 import * as NodeChildProcess from "node:child_process";
 
 import { ManagedPolicyFileError } from "@t3tools/shared/managedPolicyFile";
+import { buildWslRuntimePruneScript } from "@t3tools/shared/wslRuntimeCache";
 import * as DesktopManagedPolicy from "../app/DesktopManagedPolicy.ts";
 import {
   buildWslRuntimeInstallScript,
   makeIsAvailable,
   makeWslServiceRegistryReader,
-  buildWslRuntimePruneScript,
   buildWslRuntimeProbeScript,
   parseResolvedPath,
   parseWslRuntimeRoot,

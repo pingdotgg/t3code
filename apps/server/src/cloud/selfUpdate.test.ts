@@ -544,6 +544,47 @@ it.layer(NodeServices.layer)("pruning runtimes on start", (it) => {
       }),
   );
 
+  // The prune script needs /proc and flock, as inside WSL.
+  it.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
+    "prunes the desktop's stale WSL runtimes and their orphaned locks",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-prune-wsl-" });
+        const cache = path.join(baseDir, "wsl-runtime");
+        // Only the runtimes' relative ages matter: none carries a selected marker.
+        const now = 1_700_000_000;
+        for (const [name, ageSeconds] of [
+          ["sha256-current", 3600],
+          ["sha256-previous", 60],
+          ["sha256-old", 86400],
+        ] as const) {
+          yield* fs.makeDirectory(path.join(cache, name), { recursive: true });
+          yield* fs.writeFileString(path.join(cache, name, ".t3code-wsl-runtime-ready"), "x\n");
+          yield* fs.writeFileString(path.join(cache, `.${name}.install.lock`), "");
+          yield* fs.utimes(path.join(cache, name), now - ageSeconds, now - ageSeconds);
+        }
+        yield* fs.writeFileString(path.join(cache, ".sha256-gone.install.lock"), "");
+        yield* fs.symlink("sha256-current", path.join(cache, "current"));
+
+        yield* ServerSelfUpdate.pruneWslRuntimeCache(baseDir).pipe(
+          Effect.provide(ProcessRunner.layer),
+        );
+
+        expect((yield* fs.readDirectory(cache)).toSorted()).toEqual(
+          [
+            ".prune.lock",
+            ".sha256-current.install.lock",
+            ".sha256-previous.install.lock",
+            "current",
+            "sha256-current",
+            "sha256-previous",
+          ].toSorted(),
+        );
+      }).pipe(Effect.scoped),
+  );
+
   it.effect("leaves runtimes alone for an unmanaged server started elsewhere", () =>
     Effect.gen(function* () {
       const { removed, remaining } = yield* pruneOnStart({ executable: "elsewhere" });

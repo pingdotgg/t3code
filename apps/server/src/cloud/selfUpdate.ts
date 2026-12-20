@@ -27,6 +27,10 @@ import {
   cliReleaseChannelOf,
   crossesReleaseTrack,
 } from "@t3tools/shared/cliRelease";
+import {
+  WSL_RUNTIME_CURRENT_LINK,
+  buildWslRuntimePruneScript,
+} from "@t3tools/shared/wslRuntimeCache";
 
 import packageJson from "../../package.json" with { type: "json" };
 import { resolveMirrorVersion, resolveNewestVersion } from "../cli/update.ts";
@@ -129,6 +133,36 @@ export const pruneRuntimes = Effect.fn("cloud.server_self_update.prune")(functio
   return removed;
 });
 
+/**
+ * The Windows desktop stages runtimes for its WSL backend in this home and prunes them itself,
+ * but a boot service in WSL may be the only thing that ever starts here again.
+ */
+export const pruneWslRuntimeCache = Effect.fn("cloud.server_self_update.prune_wsl_runtimes")(
+  function* (baseDir: string) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const runner = yield* ProcessRunner.ProcessRunner;
+    // The desktop's link names the runtime it launches; without it there is no cache to prune.
+    const current = yield* fs
+      .readLink(path.join(baseDir, "wsl-runtime", WSL_RUNTIME_CURRENT_LINK))
+      .pipe(Effect.option);
+    if (Option.isNone(current)) return;
+    const result = yield* runner
+      .run({
+        command: "sh",
+        args: ["-s"],
+        stdin: buildWslRuntimePruneScript(path.basename(current.value), baseDir),
+        timeout: "30 seconds",
+      })
+      .pipe(Effect.option);
+    if (Option.isNone(result) || result.value.code !== 0) {
+      yield* Effect.logWarning("Could not prune old WSL runtime caches.", {
+        stderr: Option.isSome(result) ? result.value.stderr.trim().slice(-500) : undefined,
+      });
+    }
+  },
+);
+
 /** The client checks this when planning; the host checks again because its database may have
  * moved on since (another client updated it). Stable and Nightly each build their own commits,
  * so crossing tracks needs the target release to know every migration this database holds. */
@@ -169,6 +203,7 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
   yield* pruneRuntimes({ baseDir: serverConfig.baseDir, managed: launcher.managed }).pipe(
     Effect.forkScoped,
   );
+  yield* pruneWslRuntimeCache(serverConfig.baseDir).pipe(Effect.forkScoped);
 
   const capability: ServerSelfUpdateCapability | null =
     serverConfig.mode === "desktop" ? "desktop-managed" : launcher.managed ? "boot-service" : null;
