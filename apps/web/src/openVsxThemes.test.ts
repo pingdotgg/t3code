@@ -336,6 +336,20 @@ describe("Open VSX themes", () => {
     expect(themeColorToHex(paired.colors.searchMatchBackground)).toBe("#bbddff");
     expect(themeColorToHex(paired.colors.searchMatchForeground)).toBe("#112233");
 
+    expect(themes.find((theme) => theme.id !== paired.id)!.label).toBe("Demo 2");
+    packagedManifest.contributes.themes.push({
+      label: "Demo 2",
+      uiTheme: "vs-dark",
+      path: "./themes/demo.json",
+    });
+    await rebuildPackage();
+    const numberedThemes = await importOpenVsxThemeExtension(extension);
+    expect(numberedThemes.map((theme) => theme.label)).toEqual(["Demo", "Demo 3", "Demo 2"]);
+    expect(numberedThemes.slice(0, 2).map((theme) => theme.id)).toEqual(
+      themes.map((theme) => theme.id),
+    );
+    packagedManifest.contributes.themes.pop();
+
     packagedManifest.contributes.themes[0]!.label = "Renamed Dark";
     packagedManifest.contributes.themes[1]!.label = "Renamed Light";
     packagedManifest.contributes.themes[2]!.label = "Renamed Solo";
