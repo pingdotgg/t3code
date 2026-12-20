@@ -3990,33 +3990,36 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
     (waitingTurn) =>
       Effect.gen(function* () {
         let failuresBeforeWait = waitingTurn === "first turn" ? 0 : 1;
+        const capacityAgain = yield* Deferred.make<void>();
         const release = yield* Deferred.make<void>();
         const { harness, thread } = yield* openCodexHarness({
           scenario: `native-capacity-steer-${waitingTurn}`,
           client: {
-            onTurnStart: ({ threadId, turnId, controller }) =>
-              failuresBeforeWait-- > 0
+            onTurnStart: ({ threadId, turnId, controller }) => {
+              const emitCapacityNotice = controller.emitError({
+                threadId,
+                turnId,
+                willRetry: true,
+                message: "Reconnecting... 1/5",
+                additionalDetails: capacityError.message,
+                codexErrorInfo: "serverOverloaded",
+              });
+              return failuresBeforeWait-- > 0
                 ? controller.completeTurn({
                     threadId,
                     turnId,
                     status: "failed",
                     error: capacityError,
                   })
-                : controller
-                    .emitError({
-                      threadId,
-                      turnId,
-                      willRetry: true,
-                      message: "Reconnecting... 1/5",
-                      additionalDetails: capacityError.message,
-                      codexErrorInfo: "serverOverloaded",
-                    })
-                    .pipe(
-                      Effect.andThen(Deferred.await(release)),
-                      Effect.andThen(
-                        controller.completeTurn({ threadId, turnId, status: "completed" }),
-                      ),
+                : emitCapacityNotice.pipe(
+                    Effect.andThen(Deferred.await(capacityAgain)),
+                    Effect.andThen(emitCapacityNotice),
+                    Effect.andThen(Deferred.await(release)),
+                    Effect.andThen(
+                      controller.completeTurn({ threadId, turnId, status: "completed" }),
                     ),
+                  );
+            },
             onTurnInterrupt: ({ threadId, turnId, controller }) =>
               controller.completeTurn({ threadId, turnId, status: "interrupted" }),
             onRequest: (method, params, controller, fallback) => {
@@ -4058,10 +4061,19 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
         yield* turn.steer("Try again.");
         yield* TestClock.adjust("2 minutes");
         assert.isEmpty(harness.terminals());
-        assert.equal(
-          harness.turnItems().findLast((item) => item.type === "error")?.status,
-          "interrupted",
+        const stopped = harness.turnItems().findLast((item) => item.type === "error");
+        assert.equal(stopped?.status, "interrupted");
+
+        yield* Deferred.succeed(capacityAgain, undefined);
+        yield* harness.awaitEventOf(
+          "turn_item.updated",
+          (event) =>
+            event.turnItem.type === "error" &&
+            event.turnItem.status === "running" &&
+            event.turnItem.id !== stopped?.id,
         );
+        yield* TestClock.adjust("9 minutes");
+        assert.isEmpty(harness.terminals());
         yield* Deferred.succeed(release, undefined);
         assert.equal((yield* turn.awaitTerminal()).status, "completed");
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
