@@ -241,6 +241,8 @@ export function AssistantCitationChip({
   const sourceLinkProps = useCitationSourceLinkProps(citation);
   const commentInputRef = useRef<HTMLTextAreaElement>(null);
   const commentPopupRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const [composerSource, setComposerSource] = useState<AssistantCitationSourceAnchor | null>(null);
   const draftCommentRef = useRef<string | null>(null);
   const editorRef = useRef<AssistantCitationCommentEditorHandle>(null);
   const [voiceSetupOpen, setVoiceSetupOpen] = useState(false);
@@ -278,18 +280,25 @@ export function AssistantCitationChip({
   // The timeline virtualizes rows, so a vanished source is routine; the user may still be typing.
   const onSourceUnavailable = useEffectEvent(() => {
     if (sourceAnchor) setUnavailableSourceAnchor(sourceAnchor);
+    setComposerSource(null);
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observes the cited DOM source while the comment editor is open and reacts when it disappears
   useEffect(() => {
     if (!commentOpen || sourceAnchor === unavailableSourceAnchor) return;
-    const anchor = sourceAnchor ?? findAssistantCitationSourceAnchor(view.document, citation);
+    const anchor =
+      sourceAnchor ?? composerSource ?? findAssistantCitationSourceAnchor(view.document, citation);
     if (!anchor) return;
     const stopObserving = observeAssistantCitationCommentSource({
       anchor,
       citation,
       onUnavailable: onSourceUnavailable,
     });
-    if (!sourceAnchor) return stopObserving;
+    if (!sourceAnchor) {
+      return () => {
+        setComposerSource(null);
+        stopObserving();
+      };
+    }
     // Base UI hides the popup once its anchor scrolls out of view, leaving focus in an unseen editor.
     const { viewport } = sourceAnchor;
     const checkInView = () => {
@@ -303,15 +312,20 @@ export function AssistantCitationChip({
       viewport.removeEventListener("scroll", checkInView, { capture: true });
       stopObserving();
     };
-  }, [citation, commentOpen, sourceAnchor, unavailableSourceAnchor, view]);
-  const popupAnchor = activeSourceAnchor
+  }, [citation, commentOpen, composerSource, sourceAnchor, unavailableSourceAnchor, view]);
+  const source = activeSourceAnchor ?? composerSource;
+  const popupAnchor = source
     ? {
         // Cite can sit in the margin outside the clipped text column. Use the column itself
         // so only its ancestors clip the click point and timeline scrolls still move the popup.
-        contextElement: activeSourceAnchor.clickedAt
-          ? (activeSourceAnchor.source.closest("[data-timeline-root]") ?? activeSourceAnchor.source)
-          : activeSourceAnchor.source,
-        getBoundingClientRect: () => resolveCommentAnchorRect(activeSourceAnchor),
+        contextElement:
+          !activeSourceAnchor || source.clickedAt
+            ? (source.source.closest("[data-timeline-root]") ?? source.source)
+            : source.source,
+        getBoundingClientRect: () =>
+          activeSourceAnchor
+            ? resolveCommentAnchorRect(activeSourceAnchor)
+            : (triggerRef.current?.getBoundingClientRect() ?? new DOMRect()),
       }
     : undefined;
   const label = assistantCitationLabel(citation);
@@ -343,10 +357,12 @@ export function AssistantCitationChip({
               eventDetails.cancel();
               return;
             }
+            if (open) setComposerSource(findAssistantCitationSourceAnchor(view.document, citation));
             commentEditor.onOpenChange(open);
           }}
         >
           <PopoverTrigger
+            ref={triggerRef}
             aria-label={citation.comment ? gt`Edit citation comment` : gt`Add comment to citation`}
             data-citation-comment-trigger="true"
             render={<ContextChipAction />}
@@ -365,24 +381,38 @@ export function AssistantCitationChip({
                   ? () => -(saveOffset(commentPopupRef.current)?.x ?? 0)
                   : undefined
               }
-              sideOffset={
-                activeSourceAnchor?.clickedAt
-                  ? ({ side, positioner }) => {
-                      const click = resolveCommentAnchorRect(activeSourceAnchor);
-                      const quote = activeSourceAnchor.range.getBoundingClientRect();
-                      // A quote can fill the window. Keep the editor usable if neither side fits.
-                      const room = Math.max(quote.top, view.innerHeight - quote.bottom);
-                      if (room < positioner.height + 12) return 4;
-                      if (side === "bottom") return Math.max(4, quote.bottom - click.y + 4);
-                      const offset = saveOffset(commentPopupRef.current);
-                      if (!offset || side !== "top") return 4;
-                      // If the popup would shift sideways, keep the entire row clear of the pointer.
-                      const right = click.right + offset.x;
-                      const shifts = right > view.innerWidth - 8 || right - positioner.width < 8;
-                      return Math.max(shifts ? 4 : -offset.y, click.y - quote.top + 4);
-                    }
-                  : undefined
-              }
+              sideOffset={({ side, positioner }) => {
+                if (!source || !popupAnchor || (side !== "top" && side !== "bottom")) return 4;
+                const quote = source.range.getBoundingClientRect();
+                // Leave the 4px gap and Base UI's 6px collision padding on the preferred side.
+                const needed = positioner.height + 10;
+                // A quote can fill the window. Keep the editor usable if neither side fits.
+                if (Math.max(quote.top, view.innerHeight - quote.bottom) < needed) return 4;
+                const anchor = popupAnchor.getBoundingClientRect();
+                if (!activeSourceAnchor) {
+                  if (side !== "top") return 4;
+                  const viewport = source.viewport.getBoundingClientRect();
+                  const right = Math.max(anchor.right, positioner.width + 5);
+                  if (
+                    quote.bottom <= Math.max(viewport.top, anchor.top - positioner.height - 4) ||
+                    quote.top >= Math.min(viewport.bottom, anchor.top - 4) ||
+                    quote.left >= right ||
+                    quote.right <= right - positioner.width
+                  )
+                    return 4;
+                  return quote.top >= needed
+                    ? anchor.top - quote.top + 4
+                    : anchor.top - quote.bottom - positioner.height - 4;
+                }
+                if (side === "bottom") return Math.max(4, quote.bottom - anchor.bottom + 4);
+                const clearance = anchor.top - quote.top + 4;
+                const offset = source.clickedAt && saveOffset(commentPopupRef.current);
+                if (!offset) return Math.max(4, clearance);
+                // If the popup would shift sideways, keep the entire row clear of the pointer.
+                const right = anchor.right + offset.x;
+                const shifts = right > view.innerWidth - 8 || right - positioner.width < 8;
+                return Math.max(shifts ? 4 : -offset.y, clearance);
+              }}
               anchor={popupAnchor}
               initialFocus={() => {
                 const input = commentInputRef.current;
