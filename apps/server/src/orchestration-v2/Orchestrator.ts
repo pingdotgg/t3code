@@ -8573,6 +8573,48 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
         return;
       }
+      const turn = latestProviderTurnForAttempt(projection.providerTurns, source.activeAttemptId);
+      const prompt = projection.messages.find((message) => message.id === source.userMessageId);
+      if (
+        source.status === "cancelled" &&
+        turn?.status === "cancelled" &&
+        turn.nativeTurnRef?.strength === "weak" &&
+        prompt?.runId === source.id &&
+        prompt.createdBy === "user" &&
+        prompt.scheduledTaskId === undefined &&
+        (yield* providerAdapters.get(source.providerInstanceId).pipe(mapDispatchError(command)))
+          .holdUnconfirmedRestartPrompt
+      ) {
+        const { turnItems } = yield* projectionStore
+          .getThreadRecords(command.threadId, ["turnItems"], { turnItemRunId: source.id })
+          .pipe(mapDispatchError(command));
+        // Without output the agent may or may not have read the prompt. As for an unread
+        // steer, move the original message to the held queue and let the user decide.
+        if (
+          turnItems.every(
+            (item) =>
+              (item.type === "user_message" && item.messageId === prompt.id) ||
+              (item.type === "system_notice" && item.providerTurnId === null),
+          )
+        ) {
+          command = {
+            type: "message.dispatch",
+            commandId: command.commandId,
+            threadId: command.threadId,
+            restartContinuationOfRunId: source.id,
+            steerFollowUpOfRunId: source.id,
+            steerFollowUpAfterRunOrdinal: 0,
+            messageId: prompt.id,
+            text: prompt.text,
+            context: prompt.context,
+            attachments: prompt.attachments,
+            createdBy: prompt.createdBy,
+            creationSource: prompt.creationSource,
+            modelSelection: source.modelSelection,
+            dispatchMode: { type: "queue_after_active" },
+          };
+        }
+      }
     }
 
     // The service checked eligibility on an earlier snapshot. Recheck it here so a Snooze, Settle,

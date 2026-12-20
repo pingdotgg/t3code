@@ -1082,6 +1082,8 @@ export class ProviderAdapter extends Context.Service<
   {
     readonly instanceId: ProviderInstanceId;
     readonly driver: ProviderDriverKind;
+    /** A synthetic turn id alone cannot confirm the provider kept a prompt across restart. */
+    readonly holdUnconfirmedRestartPrompt?: boolean;
     /**
      * Set when `openSession` rates the version the runtime reports at its handshake. The host then
      * skips its own check, which only knows the version from the last status probe.
