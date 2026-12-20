@@ -34,11 +34,8 @@ import { msg } from "gt-i18n";
 import { m as mNow } from "../i18n/messages.ts";
 import { t3Platform } from "../platform/native.ts";
 import { discardAttachmentFiles, SavedDraftAttachment } from "./attachmentCache.ts";
-import {
-  completedDraftUploads,
-  releasePendingUploads,
-  uploadAttachmentsForSend,
-} from "./composerAttachments.ts";
+import { releasePendingUploads, uploadAttachmentsForSend } from "./composerAttachments.ts";
+import { completedDraftUploads } from "./composerDrafts.ts";
 import { environmentShell } from "./environments.ts";
 import { alert } from "../ui/uikit.ts";
 import { appAtomRegistry } from "./registry.ts";

@@ -1,11 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
+  ChatAttachmentId,
   COMPOSER_CONTEXT_MAX_RECORDS,
   type ComposerContextRecord,
   EnvironmentId,
   ModelSelection,
   OrchestrationMessageContext,
   ProjectId,
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   type RunId,
   RuntimeMode,
   ThreadId,
@@ -70,6 +72,11 @@ export function queuedEditDraftKey(threadKey: string, runId: string): string {
 const isEmptyDraft = (draft: ComposerDraft | undefined) =>
   draft === undefined || (draft.text.trim() === "" && draft.records.length === 0);
 
+export const completedDraftUploads = new WeakMap<
+  typeof SavedDraftAttachment.Type,
+  { readonly environmentId: EnvironmentId; readonly id: string }
+>();
+
 const DraftsDocument = Schema.Struct({
   version: Schema.Literal(1),
   drafts: Schema.Record(
@@ -79,6 +86,7 @@ const DraftsDocument = Schema.Struct({
       context: Schema.optional(OrchestrationMessageContext),
       newChat: Schema.optionalKey(NewChat),
       newChatPicks: Schema.optionalKey(NewChatPicks),
+      uploadedAttachmentIds: Schema.optionalKey(Schema.Record(Schema.String, ChatAttachmentId)),
     }),
   ),
 });
@@ -105,6 +113,13 @@ function load() {
       const saved: Record<string, ComposerDraft> = {};
       if (document?._tag === "Some") {
         for (const [key, draft] of Object.entries(document.value.drafts)) {
+          if (draft.newChat && draft.uploadedAttachmentIds) {
+            const { environmentId } = draft.newChat;
+            for (const attachment of draft.newChatPicks?.attachments ?? []) {
+              const id = draft.uploadedAttachmentIds[attachment.id];
+              if (id) completedDraftUploads.set(attachment, { environmentId, id });
+            }
+          }
           saved[key] = {
             text: draft.text,
             records: draft.context?.records ?? [],
@@ -153,7 +168,19 @@ function save() {
                   {
                     text: draft.text,
                     ...(draft.newChat ? { newChat: draft.newChat } : {}),
-                    ...(draft.newChatPicks ? { newChatPicks: draft.newChatPicks } : {}),
+                    ...(draft.newChatPicks && {
+                      newChatPicks: draft.newChatPicks,
+                      uploadedAttachmentIds: Object.fromEntries(
+                        draft.newChatPicks.attachments.flatMap((attachment) => {
+                          const upload = completedDraftUploads.get(attachment);
+                          return attachment.sizeBytes > PROVIDER_SEND_TURN_MAX_FILE_BYTES &&
+                            upload &&
+                            upload.environmentId === draft.newChat?.environmentId
+                            ? [[attachment.id, upload.id]]
+                            : [];
+                        }),
+                      ),
+                    }),
                     ...(draft.records.length > 0
                       ? { context: { version: 1 as const, records: draft.records } }
                       : {}),
@@ -177,8 +204,14 @@ function scheduleSave() {
 }
 
 /** Writes a pending save now, before the OS can suspend the app ahead of its timer. */
-export function flushComposerDrafts(): Promise<void> {
-  if (timer !== undefined) {
+export function flushComposerDrafts(completed?: typeof SavedDraftAttachment.Type): Promise<void> {
+  if (
+    timer !== undefined ||
+    (completed &&
+      Object.values(appAtomRegistry.get(state).drafts).some((draft) =>
+        draft.newChatPicks?.attachments.includes(completed),
+      ))
+  ) {
     clearTimeout(timer);
     timer = undefined;
     save();

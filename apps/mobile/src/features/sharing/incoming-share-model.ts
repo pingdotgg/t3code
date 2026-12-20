@@ -1,6 +1,7 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { fileAttachmentTooLargeMessage } from "@t3tools/client-runtime/state/attachments";
 import {
+  getProviderAttachmentLimitError,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
@@ -154,7 +155,9 @@ export function selectIncomingShareAttachments(
       warnings.push(fileAttachmentTooLargeMessage(attachment.name, maxFileAttachmentBytes, m));
       continue;
     }
-    attachments.push(attachment);
+    const problem = getProviderAttachmentLimitError([attachment]);
+    if (problem) warnings.push(problem);
+    else attachments.push(attachment);
   }
 
   return { attachments, warnings };

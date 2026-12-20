@@ -1,5 +1,9 @@
 import * as Dialog from "../components/ui/Dialog";
 import { useMessages, msg } from "gt-react-native";
+import * as Effect from "effect/Effect";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import type { DraftComposerAttachment } from "../lib/composerImages";
 import { fileAttachmentTooLargeMessage } from "@t3tools/client-runtime/state/attachments";
 
 import { useEnvironmentServerConfig } from "./entities";
@@ -25,12 +29,14 @@ import {
   composerAttachmentUploadsAtom,
   composerAttachmentUploadBlockReason,
   composerAttachmentsStillUploading,
+  uploadComposerAttachmentShared,
 } from "./composer-attachment-uploads";
 import { useAtomValue } from "@effect/atom-react";
 import { useRef, useState } from "react";
 
 import {
   type EnvironmentId,
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   type ProviderApprovalDecision,
   type RuntimeRequestId,
   type ThreadId,
@@ -422,10 +428,7 @@ export function useSelectedThreadRequests() {
       "",
     );
     if (userInputResponsesInFlight.current.has(responseKey)) return;
-    const attachmentsByQuestionId = new Map<
-      string,
-      import("@t3tools/contracts").UserInputAttachments[string]
-    >();
+    const drafts = new Map<string, ReadonlyArray<DraftComposerAttachment>>();
     for (const question of activePendingUserInput.questions) {
       const key = questionAttachmentDraftKey(
         selectedThreadShell.environmentId,
@@ -461,37 +464,62 @@ export function useSelectedThreadRequests() {
         );
         return;
       }
-      attachmentsByQuestionId.set(
-        question.id,
-        attachments.map((attachment) => ({
-          type: attachment.type,
-          id: attachment.uploadedAttachmentId!,
-          name: attachment.name,
-          mimeType: attachment.mimeType,
-          sizeBytes: attachment.sizeBytes,
-        })),
-      );
+      drafts.set(question.id, attachments);
     }
     const threadKey = scopedThreadKey(selectedThreadShell.environmentId, selectedThreadShell.id);
     const pick = appAtomRegistry.get(composerDraftsAtom)[threadKey]?.modelSelection;
     userInputResponsesInFlight.current.add(responseKey);
     setRespondingUserInputId(activePendingUserInput.requestId);
-    const result = await respondToUserInput({
-      environmentId: selectedThreadShell.environmentId,
-      input: {
-        threadId: selectedThreadShell.id,
-        requestId: activePendingUserInput.requestId,
-        answers: activePendingUserInputAnswers,
-        ...questionAnswerModel(activePendingUserInput, selectedThreadShell.modelSelection, pick),
-        ...(attachmentsByQuestionId.size > 0
-          ? { attachmentsByQuestionId: Object.fromEntries(attachmentsByQuestionId) }
-          : {}),
-      },
+    const submitted = await settlePromise(async () => {
+      const attachmentsByQuestionId = new Map<
+        string,
+        import("@t3tools/contracts").UserInputAttachments[string]
+      >();
+      for (const [questionId, attachments] of drafts) {
+        const references = [];
+        for (const attachment of attachments) {
+          const id =
+            attachment.type === "file" && attachment.sizeBytes > PROVIDER_SEND_TURN_MAX_FILE_BYTES
+              ? await Effect.runPromise(
+                  uploadComposerAttachmentShared(selectedThreadShell.environmentId, attachment),
+                )
+              : attachment.uploadedAttachmentId!;
+          references.push({
+            type: attachment.type,
+            id,
+            name: attachment.name,
+            mimeType: attachment.mimeType,
+            sizeBytes: attachment.sizeBytes,
+          });
+        }
+        attachmentsByQuestionId.set(questionId, references);
+      }
+      return respondToUserInput({
+        environmentId: selectedThreadShell.environmentId,
+        input: {
+          threadId: selectedThreadShell.id,
+          requestId: activePendingUserInput.requestId,
+          answers: activePendingUserInputAnswers,
+          ...questionAnswerModel(activePendingUserInput, selectedThreadShell.modelSelection, pick),
+          ...(attachmentsByQuestionId.size > 0
+            ? { attachmentsByQuestionId: Object.fromEntries(attachmentsByQuestionId) }
+            : {}),
+        },
+      });
     });
     userInputResponsesInFlight.current.delete(responseKey);
     setRespondingUserInputId((current) =>
       current === activePendingUserInput.requestId ? null : current,
     );
+    if (submitted._tag === "Failure") {
+      const error = squashAtomCommandFailure(submitted);
+      Dialog.alert(
+        m(msg("Attachments are not ready")),
+        errorDisplayMessage(error, m) ?? m(msg("Try again.")),
+      );
+      return;
+    }
+    const result = submitted.value;
     if (result._tag === "Success") {
       collectAnsweredRequestDrafts(
         selectedThreadShell.environmentId,

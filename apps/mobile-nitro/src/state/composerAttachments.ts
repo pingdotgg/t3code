@@ -24,6 +24,7 @@ import {
   type ChatFileAttachment,
   type ChatImageAttachment,
   type EnvironmentId,
+  getProviderAttachmentLimitError,
   type PastedTextAttachmentSource,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
@@ -45,7 +46,12 @@ import { randomUUID, t3Platform } from "../platform/native.ts";
 import { showAlert, showCameraError } from "../ui/uikit.ts";
 import { discardAttachmentFiles } from "./attachmentCache.ts";
 import { assetEnvironment } from "./assets.ts";
-import { readComposerDraft, setNewChatTarget } from "./composerDrafts.ts";
+import {
+  completedDraftUploads,
+  flushComposerDrafts,
+  readComposerDraft,
+  setNewChatTarget,
+} from "./composerDrafts.ts";
 import { environmentPresentations } from "./environments.ts";
 import { readPreferences } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
@@ -315,17 +321,14 @@ const uploadRequestsAtom = Atom.make((get) =>
       Option.isSome(get(environmentSession.preparedConnectionValueAtom(environmentId)));
     const config = get(serverEnvironment.configValueAtom(environmentId));
     return attachments.map((attachment) => ({
-      startable: connected && canUpload(attachment, config),
+      startable:
+        connected &&
+        canUpload(attachment, config) &&
+        completedDraftUploads.get(attachment)?.environmentId !== environmentId,
       request: { environmentId, attachment },
     }));
   }),
 ).pipe(Atom.withLabel("nitro:composer-attachment-upload-requests"));
-
-// A new chat can take a finished upload while its environment is offline.
-export const completedDraftUploads = new WeakMap<
-  DraftAttachment,
-  { readonly environmentId: EnvironmentId; readonly id: string }
->();
 
 let registry: ReturnType<typeof createRegistry> | null = null;
 function createRegistry() {
@@ -335,8 +338,11 @@ function createRegistry() {
     concurrencyPerEnvironment: 3,
     upload: uploadAttachment,
     onUploaded: ({ environmentId, attachment }, id) =>
-      Effect.sync(() => {
+      Effect.suspend(() => {
         completedDraftUploads.set(attachment, { environmentId, id });
+        return attachment.sizeBytes > PROVIDER_SEND_TURN_MAX_FILE_BYTES
+          ? Effect.promise(() => flushComposerDrafts(attachment))
+          : Effect.void;
       }),
     onChange: (statuses) => appAtomRegistry.set(uploadStatusesAtom, statuses),
   });
@@ -911,7 +917,7 @@ async function importPickedAttachments(
             ? fileAttachmentTooLargeMessage(picked.name, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES, mNow)
             : kind !== "image" && picked.sizeBytes > fileLimit
               ? fileAttachmentTooLargeMessage(picked.name, fileLimit, mNow)
-              : null;
+              : (getProviderAttachmentLimitError([{ ...picked, type: "file" }]) ?? null);
     if (problem === null) {
       accepted.push({ ...picked, kind, id: randomUUID() });
     } else {
@@ -995,7 +1001,7 @@ async function importSharedAttachments(
                 )
               : kind !== "image" && picked.sizeBytes > fileLimit
                 ? fileAttachmentTooLargeMessage(picked.name, fileLimit, mNow)
-                : null;
+                : (getProviderAttachmentLimitError([{ ...picked, type: "file" }]) ?? null);
     if (problem === null) {
       accepted.push({ ...picked, kind, id: randomUUID() });
     } else {

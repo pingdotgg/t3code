@@ -1,6 +1,7 @@
 import { fileAttachmentTooLargeMessage } from "@t3tools/client-runtime/state/attachments";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
+  getProviderAttachmentLimitError,
   isProviderSendTurnSupportedImageMimeType,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
@@ -324,6 +325,10 @@ export async function createComposerFileAttachment(input: {
     if (sizeBytes > input.maxBytes) {
       throw new Error(fileAttachmentTooLargeMessage(input.name, input.maxBytes, m));
     }
+    const problem = getProviderAttachmentLimitError([
+      { type: "file", mimeType: input.mimeType, sizeBytes },
+    ]);
+    if (problem) throw new Error(problem);
     return {
       id: uuidv4(),
       type: "file",
