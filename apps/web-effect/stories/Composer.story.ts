@@ -17,7 +17,7 @@ import {
   ThreadPullRequestLink,
   TurnItemId,
 } from "@t3tools/contracts";
-import { Component, Router } from "effect/ui";
+import { Component, Router, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { HtmlLocator, HtmlPlay, TestFiles, TestMediaQueries } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
@@ -49,10 +49,14 @@ import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { currentPlatform } from "../src/lib/keybindings.ts";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { AppNoDeps } from "../src/components/App.ts";
-import { Composer, ComposerProps } from "../src/components/Composer.ts";
+import { Composer, ComposerEvents, ComposerProps } from "../src/components/Composer.ts";
 import { AppRoute } from "../src/routes.ts";
 import type { PendingQuestion } from "../src/model.ts";
 import { ComposerAsk } from "../src/components/composer/composerState.ts";
+import { reviewCommentContextId } from "../src/components/panel/reviewCommentContext.ts";
+import { ReviewCommentInbox } from "../src/components/composer/reviewComments.ts";
+import { explainPullRequestHandoff } from "../src/components/pullRequest/pullRequestHandoff.ts";
+import { attachmentContextId, attachmentReference } from "../src/domain/composer/composerLogic.ts";
 import { VoiceOwnerIndicator } from "../src/components/composer/VoiceOwnerIndicator.ts";
 import {
   PendingQuestionDrafts,
@@ -95,16 +99,20 @@ import {
   thread,
 } from "../testkit/FakeServer.ts";
 
-// The composer toasts through the Toast owner App puts above it.
+const HostMessage = UiSchema.TaggedEnum({ Forwarded: { event: ComposerEvents } });
+
+// The composer toasts through the Toast owner App puts above it, and tells its parent what it did:
+// the host passes each event on, so a story reads them where a real parent would.
 const HostedComposer = Html.component({
   name: "HostedComposer",
   props: ComposerProps,
   model: Schema.Null,
-  message: Schema.Never,
+  message: HostMessage,
+  events: ComposerEvents,
 })
   .make({
     init: () => null,
-    update: ($) => $.model,
+    update: { Forwarded: ($, { event }) => $.emit(event) },
     view: (h) =>
       I18n(h, {
         props: {},
@@ -113,7 +121,11 @@ const HostedComposer = Html.component({
             children: [
               Toast.ScopedOwner(h, {
                 props: { scope: null },
-                view: () => Composer(h, { props: h.props }),
+                view: () =>
+                  Composer(h, {
+                    props: h.props,
+                    onEmit: (event) => HostMessage.Forwarded({ event }),
+                  }),
               }),
             ],
           }),
@@ -2873,4 +2885,221 @@ it.effect(
       assert.strictEqual(entry?.secretEnvironmentId, PRIMARY_ENVIRONMENT_ID);
     }).pipe(Effect.provide(playComposer()));
   },
+);
+
+it.effect(
+  "a dismissed provider notice stays dismissed for the session, in every composer, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const notice = Locator.text("Codex is unauthenticated");
+      const first = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      yield* first.expect(notice).toExist();
+      yield* first.click(HtmlLocator.role("button", { name: "Dismiss Codex provider error" }));
+      yield* first.expect(notice).toBeAbsent();
+      // Another composer reads the session's dismissals, not a copy of its own.
+      const second = yield* HtmlPlay.make(HostedComposer, {
+        ...threadComposerProps,
+        threadId: ThreadId.make("thread-2"),
+      });
+      yield* second.expect(HtmlLocator.label("Message")).toExist();
+      yield* second.expect(notice).toBeAbsent();
+    }).pipe(
+      Effect.provide(
+        playComposerWithCodex({ status: "error", auth: { status: "unauthenticated" } }),
+      ),
+    ),
+);
+
+it.effect(
+  "a provider Welcome can set up opens Welcome for it on its computer, as apps/web [#49783]",
+  () =>
+    Effect.gen(function* () {
+      const router = yield* Router.Router;
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      yield* play.expect(Locator.text("Codex is not set up on Local")).toExist();
+      yield* play.click(HtmlLocator.role("button", { name: "Set up Codex" }));
+      assert.strictEqual(router.location().url, "/welcome?setup=codex");
+      assert.strictEqual(router.location().hash, `#agents:${PRIMARY_ENVIRONMENT_ID}`);
+    }).pipe(
+      Effect.provide(
+        playComposerWithCodex({
+          installed: false,
+          status: "error",
+          setup: { canInstall: true, canAuthenticate: true },
+        }),
+      ),
+    ),
+);
+
+it.effect("a parent's ask edits the draft once and is acknowledged by its seq", () =>
+  Effect.gen(function* () {
+    const request = { seq: 3, ask: ComposerAsk.Insert({ text: "Review this" }) };
+    const play = yield* HtmlPlay.make(HostedComposer, { ...threadComposerProps, request });
+    yield* TestClock.adjust("300 millis");
+    yield* expectDraft(play, "Review this");
+    assert.deepStrictEqual(
+      play.root.emitted.filter((event) => event._tag === "HandledRequest"),
+      [ComposerEvents.HandledRequest({ seq: 3 })],
+    );
+    // The same ask again, as a parent re-renders before it clears it, edits nothing more.
+    play.root.setProps({ ...threadComposerProps, request });
+    yield* TestClock.adjust("300 millis");
+    yield* expectDraft(play, "Review this");
+  }).pipe(Effect.provide(playComposer())),
+);
+
+it.effect(
+  "Edit from here puts a message's terminal excerpt back under its chip, which goes with the send, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const terminal = terminalContextRecord({
+        id: "t-1",
+        terminalId: "term-1",
+        terminalLabel: "Terminal 1",
+        lineStart: 3,
+        lineEnd: 3,
+        text: "npm ERR!",
+      });
+      const play = yield* HtmlPlay.make(HostedComposer, {
+        ...threadComposerProps,
+        request: {
+          seq: 1,
+          ask: ComposerAsk.Insert({
+            text: `Why ${formatComposerContextReference(terminal)}`,
+            context: [terminal],
+          }),
+        },
+      });
+      yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
+      assert.deepStrictEqual((yield* sentMessages)[0]?.context?.records, [terminal]);
+    }).pipe(Effect.provide(playComposer())),
+);
+
+it.effect("a stash naming an unlinked machine's thread stays put, as apps/web", () =>
+  Effect.gen(function* () {
+    const api = yield* ComposerApi.ComposerApi;
+    yield* api.saveStash({
+      text: "Compare with that thread",
+      attachments: [],
+      context: {
+        annotations: [],
+        threadMentions: [
+          {
+            threadId: ThreadId.make("thread-far"),
+            title: "Far",
+            environmentId: EnvironmentId.make("env-elsewhere"),
+          },
+        ],
+        replyTo: null,
+      },
+    });
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    yield* play.click(HtmlLocator.role("button", { name: "Stashed prompts: 1. Open stash." }));
+    yield* play.click(
+      HtmlLocator.role("button", { name: "Restore stashed prompt: Compare with that thread" }),
+    );
+    yield* play
+      .expect(Locator.text("Stashed thread mentions belong to another environment"))
+      .toExist();
+    yield* expectDraft(play, "");
+    assert.lengthOf(yield* api.listStash, 1);
+  }).pipe(Effect.provide(playComposer())),
+);
+
+it.effect("a template's Use template adds its prompt once at the draft's end, as apps/web", () =>
+  Effect.gen(function* () {
+    const template = {
+      artifactKind: "presentation" as const,
+      displayName: "Q4 deck",
+      skillDirectory: "/skills/deck",
+      skillName: "artifact-template-deck",
+    };
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    yield* play.mounted(MountPromptEditor, edited("Hi"));
+    const prompt = "Hi Create a presentation using the $artifact-template-deck template about…";
+    play.root.setProps({
+      ...threadComposerProps,
+      request: { seq: 4, ask: ComposerAsk.UseArtifactTemplate({ template }) },
+    });
+    yield* TestClock.adjust("300 millis");
+    yield* expectDraft(play, prompt);
+    // Used again, the template is already at the end.
+    play.root.setProps({
+      ...threadComposerProps,
+      request: { seq: 5, ask: ComposerAsk.UseArtifactTemplate({ template }) },
+    });
+    yield* TestClock.adjust("300 millis");
+    yield* expectDraft(play, prompt);
+    assert.deepStrictEqual(
+      play.root.emitted.filter((event) => event._tag === "HandledRequest"),
+      [ComposerEvents.HandledRequest({ seq: 4 }), ComposerEvents.HandledRequest({ seq: 5 })],
+    );
+  }).pipe(Effect.provide(playComposer())),
+);
+
+it.effect(
+  "a pull request panel's ask joins the draft after what is typed, citing its comment, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const handoff = explainPullRequestHandoff({
+        number: 142,
+        title: "Fix the sidebar",
+        url: "https://github.com/pingdotgg/t3code/pull/142",
+        headBranch: "fix/sidebar",
+        baseBranch: "main",
+        state: "open",
+        isDraft: false,
+      });
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      yield* play.mounted(MountPromptEditor, edited("First:"));
+      const inbox = yield* ReviewCommentInbox;
+      yield* inbox.deliver(
+        threadKey({ environmentId: PRIMARY_ENVIRONMENT_ID, threadId: ThreadId.make("thread-1") }),
+        { _tag: "Handoff", handoff },
+      );
+      yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
+      const [sent] = yield* sentMessages;
+      assert.isTrue(sent?.text.startsWith("First:\n\n"));
+      assert.isTrue(sent?.text.endsWith("Explain this pull request."));
+      assert.deepStrictEqual(
+        sent?.context?.records.map((record) => record.contextId),
+        [reviewCommentContextId(handoff.reviewComments[0]?.id ?? "")],
+      );
+    }).pipe(Effect.provide(playComposer())),
+);
+
+it.effect("a rewound file uploads again and goes with the send, not as unavailable context", () =>
+  Effect.gen(function* () {
+    const server = (yield* PlayServers).primary;
+    const sent = {
+      type: "file" as const,
+      id: ChatAttachmentId.make("att-sent"),
+      name: "notes.txt",
+      mimeType: "text/plain",
+      sizeBytes: 5,
+    };
+    const play = yield* HtmlPlay.make(HostedComposer, {
+      ...threadComposerProps,
+      request: {
+        seq: 1,
+        ask: ComposerAsk.Insert({
+          text: `Read ${attachmentReference(sent)}`,
+          restore: [
+            {
+              file: new File(["hello"], "notes.txt", { type: "text/plain" }),
+              replaces: [attachmentContextId(sent)],
+            },
+          ],
+        }),
+      },
+    });
+    yield* play.expect(Locator.text("[notes.txt](t3-context:")).toExist();
+    assert.strictEqual(server.uploads.length, 1);
+    yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
+    const [message] = yield* sentMessages;
+    assert.deepStrictEqual(
+      message?.attachments.map((attachment) => attachment.name),
+      ["notes.txt"],
+    );
+  }).pipe(Effect.provide(playComposer())),
 );

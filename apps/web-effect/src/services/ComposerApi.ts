@@ -2274,7 +2274,9 @@ const make = Effect.gen(function* () {
     Effect.mapError((cause) => new ComposerRequestError({ operation: "uploadFeedback", cause })),
   );
 
-  const canManageProviders = rpc.environmentId.pipe(
+  // The grants are read once the environment's session is up: before that it is not registered.
+  const canManageProviders = rpc.client.pipe(
+    Effect.andThen(rpc.environmentId),
     Effect.flatMap(environments.sessionGrants),
     Effect.map((grants) => grants.scopes.includes(AuthProvidersManageScope)),
     Effect.orElseSucceed(() => false),
