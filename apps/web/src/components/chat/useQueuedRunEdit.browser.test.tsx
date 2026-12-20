@@ -459,8 +459,8 @@ describe("useQueuedRunEdit", () => {
       cleared: 0,
       prompt: "changed",
     },
-    // The edit was cancelled and begun again while the cancel was in flight.
-    { result: "Success", replaced: true, typed: false, moved: true, cleared: 0, prompt: "changed" },
+    // Cancelling the edit or opening it again does nothing while the move is in flight.
+    { result: "Success", replaced: true, typed: false, moved: true, cleared: 1, prompt: undefined },
     // Text typed while the cancel was in flight is not in the stash entry.
     { result: "Success", replaced: false, typed: true, moved: true, cleared: 0, prompt: "newer" },
   ] as const)(
@@ -828,10 +828,16 @@ describe("useQueuedRunEdit", () => {
       errors: ["The earlier edit was saved. Review your newer changes and save again."],
       act: typeMore,
     },
-    { during: "the user cancels the edit", editingRunId: null, threadPrompt: "", act: cancel },
+    {
+      during: "the user cancels the edit",
+      editingRunId: null,
+      threadPrompt: "",
+      errors: [null],
+      act: cancel,
+    },
     {
       during: "the user cancels the edit and the save fails",
-      editingRunId: null,
+      editingRunId: RUN,
       threadPrompt: "",
       reply: "Failure" as const,
       errors: ["Could not save the edited queued message."],
@@ -839,8 +845,9 @@ describe("useQueuedRunEdit", () => {
     },
     {
       during: "the user edits another queued message",
-      editingRunId: RUN_2,
+      editingRunId: null,
       threadPrompt: "",
+      errors: [null],
       act: ({ hook }: MidSave) =>
         act(() =>
           requireHook(hook).beginEdit({
@@ -950,15 +957,16 @@ describe("useQueuedRunEdit", () => {
       expect(revoke).not.toHaveBeenCalled();
       finishSave({ _tag: result });
       await act(() => saved);
-      if (transition === "cancel") {
+      if (transition !== "recover") {
         expect(readAttachmentUpload(image.id)).toBeUndefined();
         expect(revoke).toHaveBeenCalledWith(image.previewUrl);
         expect(useComposerDraftStore.getState().getComposerDraft(target)).toBeNull();
       } else {
         expect(readAttachmentUpload(image.id)).toBeDefined();
         expect(revoke).not.toHaveBeenCalled();
-        const owner = transition === "recover" ? THREAD_A : target;
-        expect(useComposerDraftStore.getState().getComposerDraft(owner)?.images).toEqual([image]);
+        expect(useComposerDraftStore.getState().getComposerDraft(THREAD_A)?.images).toEqual([
+          image,
+        ]);
       }
     },
   );
