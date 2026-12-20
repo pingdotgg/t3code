@@ -1269,6 +1269,7 @@ function xml(
   let formMark: { run: XmlNode; at: number } | undefined;
   let formChoice: { run: XmlNode; at: number } | undefined;
   const odtCheckBoxes = new Map<string, string>();
+  const odtListOptions = new WeakMap<XmlNode, string>();
   // Every control repeats its box's label, so the copies share one budget before output limits apply.
   let odtCheckBoxChars = 0;
   let rootTagName: string | undefined;
@@ -2073,6 +2074,24 @@ function xml(
     ) {
       const mark = (node.attrs["current-state"] ?? node.attrs.state) === "checked" ? "☒" : "☐";
       odtCheckBoxes.set(node.attrs.id, `${mark} ${node.attrs.label ?? ""}`.trimEnd());
+    }
+    if (
+      extension === ".odt" &&
+      (node.name === "option" || node.name === "listbox" || node.name === "combobox") &&
+      namespaceOf(tag.name, [...stack, node]) === ODF_FORM_NS
+    ) {
+      if (node.name === "option" && parent.name === "listbox") {
+        const label = XML_SCHEMA_TRUE.test(node.attrs["current-selected"] ?? "")
+          ? node.attrs.label?.trim()
+          : undefined;
+        const prev = odtListOptions.get(parent);
+        if (label && (prev ? prev.length + label.length + 2 : label.length) <= MAX_OUTPUT)
+          odtListOptions.set(parent, prev ? `${prev}, ${label}` : label);
+      } else if (node.name !== "option" && node.attrs.id) {
+        const choice =
+          node.name === "listbox" ? odtListOptions.get(node) : node.attrs["current-value"]?.trim();
+        if (choice) odtCheckBoxes.set(node.attrs.id, choice);
+      }
     }
     const checkBox = node.name === "control" && odtCheckBoxes.get(node.attrs.control ?? "");
     if (
