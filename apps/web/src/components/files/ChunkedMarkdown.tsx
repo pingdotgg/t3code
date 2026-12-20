@@ -176,7 +176,11 @@ export function renderedMarkdownText(
         text += String(node.properties.alt ?? "") || meta.basename;
         return;
       }
-      if (tag === "code" || tag === "img") {
+      if (tag === "code") {
+        text += plainText(node);
+        return;
+      }
+      if (tag === "img") {
         text += chipLabel(meta);
         return;
       }

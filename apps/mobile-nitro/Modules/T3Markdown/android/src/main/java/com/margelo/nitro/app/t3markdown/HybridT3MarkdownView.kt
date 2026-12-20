@@ -1646,7 +1646,8 @@ private constructor(
           escaped != null -> sb.append(escaped)
           codeText != null -> {
             val variant = context.links.byUrl[codeText]
-            if (variant?.pill != null) {
+            // A file path is a link: a pill, or without one its text behind the icon, which wraps.
+            if (variant != null) {
               appendLink(sb, codeText, codeText, context, variant)
             } else {
               // A background needs room around the code; without one the code sits in the text.
