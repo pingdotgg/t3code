@@ -92,6 +92,7 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ComposerAttachmentButton } from "./ComposerAttachmentButton";
 import { ComposerAddSecretSheet } from "./ComposerAddSecretSheet";
+import { useSecurePastedKeys } from "./useSecurePastedKeys";
 import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
 import {
   ComposerAttachmentStrip,
@@ -478,6 +479,12 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     serverEnvironment.storePastedSecret.permissionAtom(props.environmentId),
   );
   const canAddSecret = props.canOperateThread && mayStorePastedSecret && supportsPastedSecretFiles;
+  const offerToSecurePastedKeys = useSecurePastedKeys({
+    environmentId: props.environmentId,
+    threadId: props.selectedThread.id,
+    draftKey: composerDraftKey,
+    enabled: canAddSecret,
+  });
   const [addingSecret, setAddingSecret] = useState<{
     readonly target: ComposerDraftInsertion;
     readonly takenNames: readonly string[];
@@ -1195,7 +1202,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                       );
                       return;
                     }
+                    const previous = getComposerDraftSnapshot(composerDraftKey).text;
                     props.onChangeDraftMessage(text);
+                    offerToSecurePastedKeys(previous, text);
                   }}
                   onSelectionChange={(selection) => {
                     const accepted = acceptedSuggestionRef.current;

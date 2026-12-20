@@ -163,9 +163,10 @@ import { useTheme } from "../../ui/theme.ts";
 import { androidBottomChromeLine, showAlert } from "../../ui/uikit.ts";
 import { openAttachment } from "../files/openAttachment.ts";
 import { AttachButton, AttachmentStrip, CompactAttachments } from "./AttachmentStrip.tsx";
-import { promptComposerSecret } from "./composerSecret.ts";
+import { promptComposerSecret, securePastedKeys } from "./composerSecret.ts";
 import {
   pastedSecretReferenceFiles,
+  pastedSecretsInEdit,
   secretRequestPrivacyNote,
 } from "@t3tools/client-runtime/secret-request";
 import {
@@ -887,6 +888,28 @@ export const Composer = memo(function Composer(props: {
     };
   });
   const [addSecret] = useState(() => () => latestAddSecret.current());
+  const securingPaste = useRef(false);
+  const offerToSecurePastedKeys = (previous: string, next: string) => {
+    if (!canAddSecret || securingPaste.current) return;
+    const paste = pastedSecretsInEdit(previous, next);
+    if (paste === null) return;
+    securingPaste.current = true;
+    const key = draftKey;
+    void securePastedKeys({
+      environmentId,
+      threadId: props.threadRef.threadId,
+      paste,
+      pasted: next,
+    })
+      .then((result) => {
+        // An edit made while the alert was up leaves the paste as typed.
+        if (result === null || latestDraftKey.current !== key || draftRef.current !== next) return;
+        latestReplaceDraft.current(result.text, result.caret);
+      })
+      .finally(() => {
+        securingPaste.current = false;
+      });
+  };
 
   const keptAttachments = queuedEdit === null ? [] : keptQueuedEditAttachments(queuedEdit, draft);
   const maxAudioBytes = picks.config?.environment.capabilities.fileAttachments?.maxUploadBytes;
@@ -1945,11 +1968,13 @@ export const Composer = memo(function Composer(props: {
                     requestAnimationFrame(() => editor.current?.setSelection(end, end));
                     return;
                   }
+                  const previous = draftRef.current;
                   draftRef.current = state.text;
                   setDraft(state.text);
                   setComposerDraftText(draftKey, state.text);
                   track(state.text, { start: state.selectionStart, end: state.selectionEnd });
                   editor.current?.setChips(state.text, chipsFor(state.text));
+                  offerToSecurePastedKeys(previous, state.text);
                 }}
                 onSelectionChange={(state) =>
                   track(state.text, { start: state.selectionStart, end: state.selectionEnd })

@@ -3,6 +3,7 @@ import {
   pastedSecretNameProblem,
   pastedSecretReference,
   pastedSecretReferenceFiles,
+  type pastedSecretsInEdit,
   secretRequestPrivacyNote,
 } from "@t3tools/client-runtime/secret-request";
 import { isAtomCommandInterrupted, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -73,4 +74,67 @@ export async function promptComposerSecret(input: {
     );
   }
   return null;
+}
+
+/**
+ * Web's pasted-key chips for an editor that reports short pastes only as text changes: asks to
+ * save the keys one edit inserted, and resolves the draft with them replaced by references, or
+ * null to leave the paste as typed.
+ */
+export async function securePastedKeys(input: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly paste: NonNullable<ReturnType<typeof pastedSecretsInEdit>>;
+  readonly pasted: string;
+}): Promise<{ readonly text: string; readonly caret: number } | null> {
+  const { paste, pasted } = input;
+  const names = paste.secrets.map((secret) => secret.name).join(", ");
+  const choice = await showAlert(
+    paste.secrets.length === 1
+      ? mNow(msg("Keep this key out of chat?"))
+      : mNow(msg("Keep these keys out of chat?")),
+    `${mNow(msg`This looks like ${{ names }}.`)} ${secretRequestPrivacyNote({ delivery: "file" }, mNow)}`,
+    [
+      { title: mNow(msg("Paste as text")), style: "cancel" },
+      { title: mNow(msg("Keep out of chat")) },
+    ],
+  );
+  if (choice !== 1) return null;
+  const before = pasted.slice(0, paste.start) + paste.text;
+  const after = pasted.slice(paste.end);
+  const taken = new Set(pastedSecretReferenceFiles(before + after).map((ref) => ref.name));
+  const references: string[] = [];
+  let failed = false;
+  for (const secret of paste.secrets) {
+    const result = await runAtomCommand(
+      appAtomRegistry,
+      serverEnvironment.storePastedSecret,
+      {
+        environmentId: input.environmentId,
+        input: { threadId: input.threadId, value: secret.value },
+      },
+      // Failure causes can contain the key.
+      { reportFailure: false, reportDefect: false },
+    );
+    if (result._tag !== "Success") {
+      failed = true;
+      continue;
+    }
+    let name = secret.name;
+    for (let suffix = 2; taken.has(name); suffix += 1) name = `${secret.name}_${suffix}`;
+    taken.add(name);
+    references.push(pastedSecretReference(name, result.value.file));
+  }
+  if (failed) {
+    void showAlert(
+      mNow(msg("Could not save the secret. Try again.")),
+      mNow(msg("The key was taken out of your draft. Paste it again to retry.")),
+    );
+  }
+  const last = before[before.length - 1];
+  const inserted =
+    references.length === 0
+      ? ""
+      : `${last !== undefined && !/\s/u.test(last) ? " " : ""}${references.join(" ")} `;
+  return { text: before + inserted + after, caret: before.length + inserted.length };
 }

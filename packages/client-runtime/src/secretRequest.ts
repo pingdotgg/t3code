@@ -8,6 +8,11 @@ import {
   type ServerSettings,
 } from "@t3tools/contracts";
 import { builtInSecretProviderDefinitions } from "@t3tools/secret-provider-definitions/registry";
+import {
+  formatComposerContextHref,
+  markdownLinkExclusionRanges,
+  toComposerContextId,
+} from "@t3tools/shared/composerContextReferences";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { mSource, msg, type Msg } from "gt-i18n";
@@ -509,4 +514,45 @@ export function pastedSecretReferenceFiles(text: string) {
     start: match.index,
     end: match.index + match[0].length,
   }));
+}
+
+/**
+ * A sent message's display copy: each saved-key reference becomes a `secret` context link named
+ * by its key, whose id indexes `secrets`. Only display copies change; the prompt keeps the path.
+ */
+export function linkPastedSecretReferences(text: string) {
+  const secrets = pastedSecretReferenceFiles(text);
+  if (secrets.length === 0) return { text, secrets };
+  const excluded = markdownLinkExclusionRanges(text);
+  let linked = text;
+  for (let index = secrets.length - 1; index >= 0; index--) {
+    const { name, start, end } = secrets[index]!;
+    if (excluded.some((range) => range.start <= start && start < range.end)) continue;
+    const href = formatComposerContextHref("secret", toComposerContextId(String(index)));
+    linked = linked.slice(0, start) + `[${name}](${href})` + linked.slice(end);
+  }
+  return { text: linked, secrets };
+}
+
+// The shortest recognized key is longer than this, so typing never pays for detection.
+const PASTED_SECRET_MIN_INSERT = 20;
+
+/**
+ * The recognized keys one edit inserted, for editors that report a paste only as a text change.
+ * `start`/`end` bound the inserted text in `next`; `text` is what stays once the keys come out.
+ */
+export function pastedSecretsInEdit(previous: string, next: string) {
+  if (next.length - previous.length < PASTED_SECRET_MIN_INSERT) return null;
+  let prefix = 0;
+  while (prefix < previous.length && previous[prefix] === next[prefix]) prefix += 1;
+  let suffix = 0;
+  while (
+    suffix < previous.length - prefix &&
+    previous[previous.length - 1 - suffix] === next[next.length - 1 - suffix]
+  ) {
+    suffix += 1;
+  }
+  const end = next.length - suffix;
+  const paste = detectPastedSecrets(next.slice(prefix, end));
+  return paste === null ? null : { start: prefix, end, ...paste };
 }

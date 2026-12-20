@@ -1,0 +1,105 @@
+import {
+  pastedSecretReference,
+  pastedSecretReferenceFiles,
+  pastedSecretsInEdit,
+  secretRequestPrivacyNote,
+} from "@t3tools/client-runtime/secret-request";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { useGT, useMessages } from "gt-react-native";
+import { useRef } from "react";
+
+import * as Dialog from "../../components/ui/Dialog";
+import { serverEnvironment } from "../../state/server";
+import { getComposerDraftSnapshot, insertComposerDraftText } from "../../state/use-composer-drafts";
+import { useAtomCommand } from "../../state/use-atom-command";
+
+type Paste = NonNullable<ReturnType<typeof pastedSecretsInEdit>>;
+
+/**
+ * Web's pasted-key chips for a native editor that reports short pastes only as text changes:
+ * an edit that inserts a recognized key offers to save it out of chat in place of the text.
+ */
+export function useSecurePastedKeys(input: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly draftKey: string;
+  readonly enabled: boolean;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const storeKey = useAtomCommand(serverEnvironment.storePastedSecret, {
+    label: "store pasted secret",
+    // Failure causes can contain the key.
+    reportFailure: false,
+    reportDefect: false,
+  });
+  const offering = useRef(false);
+
+  const secure = async (paste: Paste, pasted: string) => {
+    const { draftKey } = input;
+    // The dialog is modal, so a changed draft means the paste is no longer where it landed.
+    if (getComposerDraftSnapshot(draftKey).text !== pasted) return;
+    insertComposerDraftText(draftKey, paste.text, {
+      text: pasted,
+      start: paste.start,
+      end: paste.end,
+    });
+    const caret = paste.start + paste.text.length;
+    const removed = getComposerDraftSnapshot(draftKey).text;
+    const taken = new Set(pastedSecretReferenceFiles(removed).map((ref) => ref.name));
+    const references: string[] = [];
+    let failed = false;
+    for (const secret of paste.secrets) {
+      const result = await storeKey({
+        environmentId: input.environmentId,
+        input: { threadId: input.threadId, value: secret.value },
+      });
+      if (result._tag !== "Success") {
+        failed = true;
+        continue;
+      }
+      let name = secret.name;
+      for (let suffix = 2; taken.has(name); suffix += 1) name = `${secret.name}_${suffix}`;
+      taken.add(name);
+      references.push(pastedSecretReference(name, result.value.file));
+    }
+    if (references.length > 0) {
+      const before = removed[caret - 1];
+      const prefix = before !== undefined && !/\s/u.test(before) ? " " : "";
+      insertComposerDraftText(draftKey, `${prefix}${references.join(" ")} `, {
+        text: removed,
+        start: caret,
+        end: caret,
+      });
+    }
+    if (failed) {
+      Dialog.alert(
+        gt`Could not save the secret. Try again.`,
+        gt`The key was taken out of your draft. Paste it again to retry.`,
+      );
+    }
+  };
+
+  /** Call after each editor change with the draft text before and after it. */
+  return (previous: string, next: string) => {
+    if (!input.enabled || offering.current) return;
+    const paste = pastedSecretsInEdit(previous, next);
+    if (paste === null) return;
+    offering.current = true;
+    const done = () => {
+      offering.current = false;
+    };
+    const names = paste.secrets.map((secret) => secret.name).join(", ");
+    void Dialog.confirm({
+      title:
+        paste.secrets.length === 1
+          ? gt`Keep this key out of chat?`
+          : gt`Keep these keys out of chat?`,
+      message: `${gt`This looks like ${{ names }}.`} ${secretRequestPrivacyNote({ delivery: "file" }, m)}`,
+      cancelText: gt`Paste as text`,
+      confirmText: gt`Keep out of chat`,
+      onCancel: done,
+      onConfirm: () => void secure(paste, next).finally(done),
+    });
+  };
+}
