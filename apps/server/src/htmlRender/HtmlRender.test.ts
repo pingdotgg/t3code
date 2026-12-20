@@ -204,6 +204,11 @@ describe("HtmlRender", () => {
         `<style>.menu{display:none!important;position:absolute;max-height:55vh;overflow:auto}.menu{display:block!important}</style><div class="menu" style="display:block"></div>`,
         `<style>${".a,.b{".repeat(30)}display:none;position:absolute;max-height:55vh;overflow:auto${"}".repeat(30)}</style>`,
         `<style>${".menu{display:none;position:absolute;max-height:55vh;overflow:auto}".repeat(300)}</style>${'<div class="menu"></div>'.repeat(300)}`,
+        `<div style="display:none&nbsp;;position:absolute;max-height:55vh;overflow:auto"></div>`,
+        `<style>.menu{display:none;position:absolute;max-height:55vh;overflow:auto}[data-state="o\\70 en"]{display:block}</style><div class="menu" data-state="open"></div>`,
+        `<style>.menu{display:none;position:absolute;max-height:55vh;overflow:auto}.menu{overflow:\\76 isible}</style><div class="menu"></div>`,
+        `<style>.menu{display:none;position:absolute;max-height:55vh;overflow:auto}</style><textarea><template></textarea><div class="menu" style="display:block;position:static"></div>`,
+        `<textarea style="height:55vh"></textarea>`,
       ]) {
         const error = yield* htmlRender.prepare(page, true).pipe(Effect.flip);
         expect(error, page).toBeInstanceOf(HtmlRender.HtmlRenderViewportHeightError);
@@ -226,6 +231,18 @@ describe("HtmlRender", () => {
       );
       yield* htmlRender.prepare(
         '<div style="display:none;position:absolute;max-height:55vh;overflow:auto">item</div>',
+        true,
+      );
+      yield* htmlRender.prepare(
+        '<textarea><template></textarea><style>.menu{display:none;position:absolute;max-height:55vh;overflow:auto}</style><div class="menu">item</div>',
+        true,
+      );
+      yield* htmlRender.prepare(
+        '<template><style>.menu{display:block!important}</style></template><style type="text/plain">.menu{display:block!important}</style><div class="menu" style="display:none;position:absolute;max-height:55vh;overflow:auto">item</div>',
+        true,
+      );
+      yield* htmlRender.prepare(
+        '<style>.menu{display:none;position:absolute;max-height:55vh;overflow:auto}[data-state="open"]{display:block}</style><div class="menu" data-state="closed">item</div>',
         true,
       );
       yield* htmlRender.prepare(

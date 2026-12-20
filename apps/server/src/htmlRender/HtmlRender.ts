@@ -116,9 +116,9 @@ export class HtmlRenderViewportHeightError extends Schema.TaggedError<HtmlRender
 // Check stylesheets, style attributes, and scripts (which may write either); skip comments whole.
 // Consume unclosed comments, tags, or quotes through EOF to keep every pattern linear.
 // A start tag's attributes, where a quoted value may hold `>`, as in `media="(width > 400px)"`.
-const TAG_BODY = String.raw`(?:=[\t\n\f\r ]*(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s>]*)|[^>])*`;
+const TAG_BODY = String.raw`(?:=[\t\n\f\r ]*(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^\t\n\f\r >]*)|[^>])*`;
 const HTML_CSS_SOURCE = new RegExp(
-  String.raw`<!--(?:-?>|[\s\S]*?(?:--!?>|$))|<\/template(?=[\s>])[^>]*>|<script(?=[\s/>])(${TAG_BODY})(?:>|$)([\s\S]*?)(?:<\/script\s*>|$)|<style(?=[\s/>])(${TAG_BODY})(?:>|$)([\s\S]*?)(?:<\/style\s*>|$)|<([a-z][^\s/>]*)(${TAG_BODY})`,
+  String.raw`<!--(?:-?>|[\s\S]*?(?:--!?>|$))|<\/template(?=[\t\n\f\r />])[^>]*>|<script(?=[\t\n\f\r />])(${TAG_BODY})(?:>|$)([\s\S]*?)(?:<\/script\s*>|$)|<style(?=[\t\n\f\r />])(${TAG_BODY})(?:>|$)([\s\S]*?)(?:<\/style\s*>|$)|<(textarea|title|xmp|iframe|noembed|noframes|noscript)(?=[\t\n\f\r />])(${TAG_BODY})(?:>|$)[\s\S]*?(?:<\/\5(?=[\t\n\f\r />])[^>]*>|$)|<(plaintext)(?=[\t\n\f\r />])(${TAG_BODY})(?:>|$)[\s\S]*$|<([a-z][^\t\n\f\r />]*)(${TAG_BODY})`,
   "gi",
 );
 // Inside a tag, skip other attributes' quoted values, such as a title that mentions style=.
@@ -158,8 +158,10 @@ const CONDITIONAL_AT = /^(?:media|supports|container|scope)$/;
 const INTERACTIVE_PSEUDO = /^:(?:hover|active|popover-open|modal|fullscreen)$/i;
 const MAX_VIEWPORT_GUARD_CHECKS = 50_000;
 const PSEUDO_ELEMENT = /^(?:::|:(?:before|after|first-line|first-letter)$)/i;
+const CSS_WS = /[\t\n\f\r ]+/g;
+const trimCss = (value: string) => value.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, "");
 const SIMPLE_SEL_TOKEN =
-  /^(?:([a-z][a-z0-9-]*)|\*|#([a-z0-9_-]+)|\.([a-z0-9_-]+)|\[([a-z0-9_-]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s\]"'=<>`]+)))?\]|(::?[a-z0-9_-]+(?:\([^()]*\))?))/i;
+  /^(?:([a-z][a-z0-9-]*)|\*|#([a-z0-9_-]+)|\.([a-z0-9_-]+)|\[([a-z0-9_-]+)(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:"([^"\\]*)"|'([^'\\]*)'|([^\t\n\f\r \]"'=<>`\\]+)))?\]|(::?[a-z0-9_-]+(?:\([^()]*\))?))/i;
 
 type PropVal = { readonly value: string; readonly important: boolean };
 type ResolvedDecls = {
@@ -171,7 +173,7 @@ type ResolvedDecls = {
 type CompoundSel = {
   readonly tag: string | undefined;
   readonly id: string | undefined;
-  readonly classes: ReadonlyArray<string>;
+  readonly classes: ReadonlySet<string>;
   readonly attrs: ReadonlyArray<{ readonly name: string; readonly value: string | undefined }>;
 };
 type ParsedSel = {
@@ -275,11 +277,11 @@ const parseDeclarations = (
     const propFound = findInCss(rawProp);
     if (propFound !== undefined) return { ok: false, found: propFound };
 
-    const prop = stripCssComments(rawProp).trim().toLowerCase();
-    const cleaned = stripCssComments(rawVal).trim();
-    const imp = /\s*!\s*important$/i.exec(cleaned);
+    const prop = trimCss(stripCssComments(rawProp)).toLowerCase();
+    const cleaned = trimCss(stripCssComments(rawVal));
+    const imp = /[\t\n\f\r ]*![\t\n\f\r ]*important$/i.exec(cleaned);
     const important = imp !== null;
-    const val = (imp ? cleaned.slice(0, imp.index) : cleaned).trim();
+    const val = trimCss(imp ? cleaned.slice(0, imp.index) : cleaned);
     const valFound = findInCss(rawVal);
 
     if (valFound !== undefined) {
@@ -315,7 +317,7 @@ const parseDeclarations = (
       }
       continue;
     }
-    const lower = val.toLowerCase().replace(/\s+/g, " ");
+    const lower = val.toLowerCase().replace(CSS_WS, " ");
     if (prop.includes("\\") || prop === "all") {
       display = applyDecl(display, "__reset__", important);
       position = applyDecl(position, "__reset__", important);
@@ -328,12 +330,12 @@ const parseDeclarations = (
       const tokens = lower.split(" ");
       if (tokens.length <= 2 && tokens.every((t) => OVERFLOW_KEYWORD.test(t))) {
         overflowY = applyDecl(overflowY, tokens[tokens.length - 1]!, important);
-      } else if (/\b(?:var|env)\(/i.test(lower)) {
+      } else if (/\b(?:var|env)\(/i.test(lower) || lower.includes("\\")) {
         overflowY = applyDecl(overflowY, "__dynamic__", important);
       }
     } else if (prop === "overflow-y") {
       if (OVERFLOW_KEYWORD.test(lower)) overflowY = applyDecl(overflowY, lower, important);
-      else if (/\b(?:var|env)\(/i.test(lower)) {
+      else if (/\b(?:var|env)\(/i.test(lower) || lower.includes("\\")) {
         overflowY = applyDecl(overflowY, "__dynamic__", important);
       }
     } else if (
@@ -347,10 +349,10 @@ const parseDeclarations = (
 };
 
 const parseCompound = (raw: string) => {
-  const s = raw.trim();
+  const s = trimCss(raw);
   let tag: string | undefined;
   let id: string | undefined;
-  const classes: Array<string> = [];
+  const classes = new Set<string>();
   const attrs: Array<{ readonly name: string; readonly value: string | undefined }> = [];
   let neverInitial = false;
   let exact = true;
@@ -366,7 +368,7 @@ const parseCompound = (raw: string) => {
     else if (m[2] !== undefined) {
       if (id !== undefined && id !== m[2]) neverInitial = true;
       id = m[2];
-    } else if (m[3] !== undefined) classes.push(m[3]);
+    } else if (m[3] !== undefined) classes.add(m[3]);
     else if (m[4] !== undefined)
       attrs.push({ name: m[4].toLowerCase(), value: m[5] ?? m[6] ?? m[7] });
     else if (m[8] !== undefined) {
@@ -388,7 +390,7 @@ const parseCompound = (raw: string) => {
 };
 
 const parseSelector = (raw: string): ParsedSel => {
-  const trimmed = raw.trim();
+  const trimmed = trimCss(raw);
   const parts: Array<string> = [];
   let start = 0;
   let depth = 0;
@@ -398,14 +400,14 @@ const parseSelector = (raw: string): ParsedSel => {
       while (++i < trimmed.length && trimmed[i] !== ch) if (trimmed[i] === "\\") i += 1;
     } else if (ch === "(" || ch === "[") depth += 1;
     else if (ch === ")" || ch === "]") depth = Math.max(0, depth - 1);
-    else if (depth === 0 && /[\s>+~]/.test(ch)) {
-      const seg = trimmed.slice(start, i).trim();
+    else if (depth === 0 && /[\t\n\f\r >+~]/.test(ch)) {
+      const seg = trimCss(trimmed.slice(start, i));
       if (seg) parts.push(seg);
-      while (i + 1 < trimmed.length && /[\s>+~]/.test(trimmed[i + 1]!)) i += 1;
+      while (i + 1 < trimmed.length && /[\t\n\f\r >+~]/.test(trimmed[i + 1]!)) i += 1;
       start = i + 1;
     }
   }
-  const tail = trimmed.slice(start).trim();
+  const tail = trimCss(trimmed.slice(start));
   if (tail) parts.push(tail);
 
   let neverInitial = false;
@@ -433,27 +435,29 @@ const parseSelector = (raw: string): ParsedSel => {
 };
 
 // Compare attribute values case-insensitively so HTML case-insensitive attributes (e.g. `type`) fail closed.
-const matchesCompound = (c: CompoundSel, el: ElementInfo) =>
-  (c.tag === undefined || c.tag === el.tag) &&
-  (c.id === undefined || c.id === el.id) &&
-  c.classes.every((cls) => el.classes.has(cls)) &&
-  c.attrs.every(
+const matchesCompound = (c: CompoundSel, el: ElementInfo) => {
+  if (c.tag !== undefined && c.tag !== el.tag) return false;
+  if (c.id !== undefined && c.id !== el.id) return false;
+  for (const cls of c.classes) if (!el.classes.has(cls)) return false;
+  return c.attrs.every(
     (a) =>
       el.attrs.has(a.name) &&
       (a.value === undefined || el.attrs.get(a.name)!.toLowerCase() === a.value.toLowerCase()),
   );
+};
 
-const compoundSubsumes = (broader: CompoundSel, narrower: CompoundSel) =>
-  (broader.tag === undefined || broader.tag === narrower.tag) &&
-  (broader.id === undefined || broader.id === narrower.id) &&
-  broader.classes.every((cls) => narrower.classes.includes(cls)) &&
-  broader.attrs.every((a) =>
+const compoundSubsumes = (broader: CompoundSel, narrower: CompoundSel) => {
+  if (broader.tag !== undefined && broader.tag !== narrower.tag) return false;
+  if (broader.id !== undefined && broader.id !== narrower.id) return false;
+  for (const cls of broader.classes) if (!narrower.classes.has(cls)) return false;
+  return broader.attrs.every((a) =>
     narrower.attrs.some(
       (n) =>
         n.name === a.name &&
         (a.value === undefined || n.value?.toLowerCase() === a.value.toLowerCase()),
     ),
   );
+};
 
 const parseStylesheet = (
   css: string,
@@ -472,11 +476,11 @@ const parseStylesheet = (
   const pushSegment = (seg: string) => {
     const top = stack[stack.length - 1]!;
     if (top.selectors !== null) {
-      if (seg.trim()) top.decls.push(seg);
+      if (trimCss(seg)) top.decls.push(seg);
       return undefined;
     }
-    const cleanedTop = stripCssComments(seg).replace(/^(?:<!--|-->|\s)+/, "");
-    if (/^@(?:import(?![\w-])|[^\s;{(]*\\)/i.test(cleanedTop)) {
+    const cleanedTop = stripCssComments(seg).replace(/^(?:<!--|-->|[\t\n\f\r ])+/, "");
+    if (/^@(?:import(?![\w-])|[^\t\n\f\r ;{(]*\\)/i.test(cleanedTop)) {
       state.hasExternalStylesheet = true;
     }
     return findInCss(seg);
@@ -508,7 +512,7 @@ const parseStylesheet = (
       const found = findInCss(prelude);
       if (found !== undefined) return found;
       const top = stack[stack.length - 1]!;
-      const cleaned = stripCssComments(prelude).trim();
+      const cleaned = trimCss(stripCssComments(prelude));
       if (cleaned.startsWith("@")) {
         const at = /^@([a-z0-9_-]+)/i.exec(cleaned)?.[1]?.toLowerCase() ?? "";
         const container = CONDITIONAL_AT.test(at) || at === "layer";
@@ -523,7 +527,7 @@ const parseStylesheet = (
         stack.push({ selectors: [""], allowExemptions: false, decls: [] });
       } else {
         const local = splitCssTopLevel(cleaned, ",")
-          .map((sel) => sel.trim())
+          .map((sel) => trimCss(sel))
           .filter(Boolean);
         stack.push({
           selectors: local.length > 0 ? local : [""],
@@ -581,9 +585,21 @@ const verifyBoundedViewportHeights = (html: string): string | undefined => {
   const state = { hasExternalStylesheet: false };
   let templateDepth = 0;
 
-  for (const [full, scriptTag, script, styleTag, sheet, tagName, tagAttrs] of html.matchAll(
-    HTML_CSS_SOURCE,
-  )) {
+  for (const [
+    full,
+    scriptTag,
+    script,
+    styleTag,
+    sheet,
+    rawTextTag,
+    rawTextAttrs,
+    plaintextTag,
+    plaintextAttrs,
+    otherTag,
+    otherAttrs,
+  ] of html.matchAll(HTML_CSS_SOURCE)) {
+    const tagName = rawTextTag ?? plaintextTag ?? otherTag;
+    const tagAttrs = rawTextAttrs ?? plaintextAttrs ?? otherAttrs;
     if (/^<\/template/i.test(full)) {
       if (templateDepth > 0) templateDepth -= 1;
       continue;
@@ -594,11 +610,9 @@ const verifyBoundedViewportHeights = (html: string): string | undefined => {
     } else if (sheet !== undefined) {
       const styleTagFound = findInStyleAttributes(styleTag ?? "");
       if (styleTagFound !== undefined) return styleTagFound;
-      const type =
-        parseTagAttributes(styleTag ?? "")
-          .attrs.get("type")
-          ?.trim()
-          .toLowerCase() ?? "";
+      const type = trimCss(
+        parseTagAttributes(styleTag ?? "").attrs.get("type") ?? "",
+      ).toLowerCase();
       const activeStyle = templateDepth === 0 && (type === "" || type === "text/css");
       if (!activeStyle) {
         const found = findInCss(sheet);
@@ -674,7 +688,7 @@ const verifyBoundedViewportHeights = (html: string): string | undefined => {
   };
 
   let budget = 0;
-  const overBudget = () => ++budget > MAX_VIEWPORT_GUARD_CHECKS;
+  const overBudget = (cost = 1) => (budget += cost) > MAX_VIEWPORT_GUARD_CHECKS;
   const breakerCache = new Map<ElementInfo, Map<string, boolean>>();
 
   const elementBroken = (el: ElementInfo, key: BreakerKey, importantOnly: boolean): boolean => {
@@ -684,9 +698,13 @@ const verifyBoundedViewportHeights = (html: string): string | undefined => {
     if (cached !== undefined) return cached;
     let broken = false;
     for (const breaker of breakers[key]) {
-      if (overBudget()) return true;
-      if (importantOnly && !breaker.important) continue;
-      if (!breaker.sel.target || matchesCompound(breaker.sel.target, el)) {
+      if (importantOnly && !breaker.important) {
+        if (overBudget()) return true;
+        continue;
+      }
+      const target = breaker.sel.target;
+      if (overBudget(target ? 1 + target.classes.size + target.attrs.length : 1)) return true;
+      if (!target || matchesCompound(target, el)) {
         broken = true;
         break;
       }
@@ -752,16 +770,24 @@ const verifyBoundedViewportHeights = (html: string): string | undefined => {
     for (const sel of rule.selectors) {
       if (!sel.exact || sel.neverInitial || !sel.target) return found;
       const matched: Array<ElementInfo> = [];
+      const matchCost = 1 + sel.target.classes.size + sel.target.attrs.length;
       for (const el of elements) {
-        if (overBudget()) return found;
+        if (overBudget(matchCost)) return found;
         if (matchesCompound(sel.target, el)) matched.push(el);
       }
       if (matched.length === 0) {
         if (!selfHidden) return found;
         for (const [key] of checks) {
           for (const breaker of breakers[key]) {
-            if (overBudget()) return found;
-            if (!breaker.sel.target || compoundSubsumes(breaker.sel.target, sel.target)) {
+            const b = breaker.sel.target;
+            if (
+              overBudget(
+                b ? 1 + b.classes.size + b.attrs.length * Math.max(1, sel.target.attrs.length) : 1,
+              )
+            ) {
+              return found;
+            }
+            if (!b || compoundSubsumes(b, sel.target)) {
               return found;
             }
           }
@@ -786,9 +812,21 @@ const verifyBoundedViewportHeights = (html: string): string | undefined => {
 
 const rejectViewportHeight = (html: string) => {
   let hasCssCandidate = false;
-  for (const [, scriptTag, script, styleTag, sheet, tagName, tagAttrs] of html.matchAll(
-    HTML_CSS_SOURCE,
-  )) {
+  for (const [
+    ,
+    scriptTag,
+    script,
+    styleTag,
+    sheet,
+    rawTextTag,
+    rawTextAttrs,
+    plaintextTag,
+    plaintextAttrs,
+    otherTag,
+    otherAttrs,
+  ] of html.matchAll(HTML_CSS_SOURCE)) {
+    const tagName = rawTextTag ?? plaintextTag ?? otherTag;
+    const tagAttrs = rawTextAttrs ?? plaintextAttrs ?? otherAttrs;
     if (script !== undefined) {
       const found = findInStyleAttributes(scriptTag ?? "") ?? findInScript(script);
       if (found !== undefined) return Effect.fail(new HtmlRenderViewportHeightError({ found }));
