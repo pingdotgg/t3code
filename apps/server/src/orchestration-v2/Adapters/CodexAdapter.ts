@@ -2321,7 +2321,12 @@ export const createCodexAdapter = Effect.fn("CodexAdapter.createCodexAdapter")(f
     Pick<CodexAdapterOptions, "viewedIdlePolicy">,
   hooks: Pick<
     CodexAdapterOptions,
-    "onUsageLimits" | "usageLogin" | "resolveRuntime" | "compatibility" | "models"
+    | "onUsageLimits"
+    | "usageLogin"
+    | "accountRevision"
+    | "resolveRuntime"
+    | "compatibility"
+    | "models"
   > = {},
 ) {
   const clientFactory = yield* CodexAppServerClientFactory;
@@ -2387,6 +2392,7 @@ export interface CodexAdapterOptions {
   readonly environment: NodeJS.ProcessEnv;
   readonly clientFactory: CodexAppServerClientFactoryShape;
   readonly onUsageLimits?: ManagedServerProvider["applyUsageLimits"];
+  readonly accountRevision?: () => number;
   readonly usageLogin?: () => { readonly account: string };
   /** The provider's published models, read per turn for catalog defaults. */
   readonly models?: Effect.Effect<ReadonlyArray<ServerProviderModel>>;
@@ -2429,6 +2435,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
     threadId === null ? Effect.undefined : mcpSessions.read(threadId);
   const { clientFactory, digest, fileSystem, idAllocator, serverConfig } = adapterOptions;
   const continuationRequests = adapterOptions.continuationRequests;
+  let lastTurnRevision: number | undefined;
   return ProviderAdapter.ProviderAdapter.of({
     instanceId: adapterOptions.instanceId,
     driver: CODEX_PROVIDER,
@@ -2443,6 +2450,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
     }),
     openSession: Effect.fn("CodexAdapter.openSession")(
       function* (input) {
+        const revision = adapterOptions.accountRevision?.();
         const usageLogin = adapterOptions.usageLogin?.();
         const isUsageLoginCurrent = (retryLogin?: ServerProviderAuth) => {
           const current = adapterOptions.usageLogin?.();
@@ -3337,6 +3345,21 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               completedAt: null,
             },
           });
+          // A stale session can still start work while another thread keeps it alive.
+          if (
+            revision !== undefined &&
+            revision !== lastTurnRevision &&
+            revision === adapterOptions.accountRevision?.()
+          ) {
+            const refreshed = lastTurnRevision !== undefined;
+            lastTurnRevision = revision;
+            if (refreshed) {
+              yield* emitSystemNotice(context, `codex-login-refresh:${providerTurnId}`, {
+                type: "notification",
+                summary: "Automatically refreshed Codex",
+              });
+            }
+          }
           if (continuation !== undefined) {
             yield* watchProviderRetry(context, continuation.retry);
           }
@@ -3845,9 +3868,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         const emitSystemNotice = Effect.fn("CodexAdapter.emitSystemNotice")(function* (
           context: ActiveCodexTurnContext,
           nativeItemId: string,
-          title: string,
-          message: string,
-          level?: "warning",
+          notice:
+            | { type: "notification"; summary: string }
+            | { type: "system_notice"; title: string; message: string; level?: "warning" },
         ) {
           const { ordinal, startedAt } = yield* resolveItemPosition(context, nativeItemId);
           yield* emitProviderEvent({
@@ -3866,11 +3889,15 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               nativeItemRef: { ...codexNativeItemRef(nativeItemId), strength: "weak" },
               parentItemId: null,
               ordinal,
-              type: "system_notice",
               status: "completed",
-              title,
-              message,
-              ...(level === undefined ? {} : { level }),
+              ...(notice.type === "notification"
+                ? {
+                    ...notice,
+                    title: notice.summary,
+                    source: { kind: "system" as const },
+                    outcome: "updated" as const,
+                  }
+                : notice),
               startedAt,
               completedAt: startedAt,
               updatedAt: startedAt,
@@ -6191,7 +6218,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             if (warning) {
               // run.id names the handler, not the run, so a hook firing twice in a turn needs its own item.
               const nativeItemId = `hook-warning:${context.providerTurnId}:${payload.run.id}:${context.itemPositions.size}`;
-              yield* emitSystemNotice(context, nativeItemId, hookLabel, warning);
+              yield* emitSystemNotice(context, nativeItemId, {
+                type: "system_notice",
+                title: hookLabel,
+                message: warning,
+              });
             }
             if (payload.run.status !== "stopped") return;
             const reason = entryText("stop");
@@ -7451,9 +7482,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                       emitSystemNotice(
                         context,
                         `mcp-approval-save-failed:${artifacts.request.id}`,
-                        "Tool approval not saved",
-                        `Approved ${projectApproval.tool} for this call only. T3 Code couldn't save the project approval and will ask again next time.`,
-                        "warning",
+                        {
+                          type: "system_notice",
+                          title: "Tool approval not saved",
+                          message: `Approved ${projectApproval.tool} for this call only. T3 Code couldn't save the project approval and will ask again next time.`,
+                          level: "warning",
+                        },
                       ),
                   }),
                 );

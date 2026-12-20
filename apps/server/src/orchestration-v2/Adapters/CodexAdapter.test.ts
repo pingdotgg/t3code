@@ -654,6 +654,7 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
     readonly windowsShellThreads?: Effect.Effect<ReadonlyArray<string>>;
     readonly compatibility?: CodexAdapter.CodexAdapterOptions["compatibility"];
     readonly onUsageLimits?: CodexAdapter.CodexAdapterOptions["onUsageLimits"];
+    readonly accountRevision?: () => number;
     readonly models?: CodexAdapter.CodexAdapterOptions["models"];
     readonly sampleUsage?: CodexAdapter.CodexAdapterOptions["sampleUsage"];
     readonly promptSuggestions?: Effect.Effect<boolean>;
@@ -689,6 +690,7 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
     },
     ...(options.compatibility === undefined ? {} : { compatibility: options.compatibility }),
     ...(options.onUsageLimits === undefined ? {} : { onUsageLimits: options.onUsageLimits }),
+    ...(options.accountRevision && { accountRevision: options.accountRevision }),
     ...(options.models === undefined ? {} : { models: options.models }),
     digest: yield* Digest.Digest,
     fileSystem: yield* FileSystem.FileSystem,
@@ -745,6 +747,40 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
 });
 
 describe("CodexAdapter session lifecycle & initialize", () => {
+  it.effect("reports a login refresh once on the replacement session's first turn", () =>
+    Effect.gen(function* () {
+      let revision = 0;
+      const first = yield* openCodexHarness({ accountRevision: () => revision });
+      yield* first.thread.turn("before");
+      revision++;
+      yield* first.thread.turn("still on the old session");
+      assert.isEmpty(first.harness.turnItems().filter((item) => item.type === "notification"));
+
+      const next = yield* AdapterHarness.open(first.adapter, {
+        threadId: first.harness.defaultThreadId,
+        providerSessionId: ProviderSessionId.make("replacement"),
+        modelSelection: CODEX_TEST_MODEL_SELECTION,
+        runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+        promptSuggestions: Effect.succeed(false),
+        backgroundCompaction: Effect.succeed(false),
+      });
+      const thread = yield* next.ensureThread({
+        threadId: next.defaultThreadId,
+        modelSelection: CODEX_TEST_MODEL_SELECTION,
+        runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+      });
+      yield* thread.turn("after");
+      const notices = () => next.turnItems().filter((item) => item.type === "notification");
+      assert.deepInclude(notices()[0], {
+        source: { kind: "system" },
+        outcome: "updated",
+        summary: "Automatically refreshed Codex",
+      });
+      yield* thread.turn("again");
+      assert.lengthOf(notices(), 1);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("keeps the shared Windows job alive only while a thread's shell worker remains", () =>
     Effect.gen(function* () {
       const workers = yield* Ref.make<ReadonlyArray<string>>([]);

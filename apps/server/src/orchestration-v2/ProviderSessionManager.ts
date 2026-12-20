@@ -3724,7 +3724,7 @@ export const layerWithOptions = (
               const key = sessionKey(input.providerSessionId);
               let existing = (yield* Ref.get(sessions)).get(key);
               if (existing?.superseded && (yield* Deferred.isDone(existing.superseded))) {
-                // Pins such as a listening dev server must not keep a new turn on a stale catalog.
+                // Pins such as a listening dev server must not keep a new turn on stale provider state.
                 yield* releaseEntry({
                   providerSessionId: input.providerSessionId,
                   reason: "manual_shutdown",
@@ -3783,15 +3783,20 @@ export const layerWithOptions = (
               yield* Scope.addFinalizer(sessionScope, Deferred.done(sessionClosed, Exit.void));
               yield* agentScope.clear(input.threadId);
               const viewedIdlePolicy = adapter.viewedIdlePolicy?.();
+              const sessionSuperseded = viewedIdlePolicy?.superseded;
+              const replaceSession =
+                adapter.superseded && sessionSuperseded
+                  ? Effect.raceFirst(adapter.superseded, sessionSuperseded)
+                  : (adapter.superseded ?? sessionSuperseded);
               const requestIdleRelease =
-                adapter.requiresInstallationWhileRunning || adapter.superseded !== undefined
+                adapter.requiresInstallationWhileRunning || replaceSession !== undefined
                   ? yield* Deferred.make<void>()
                   : undefined;
               const superseded =
-                adapter.superseded === undefined ? undefined : yield* Deferred.make<void>();
-              if (requestIdleRelease && adapter.superseded && superseded) {
-                // A model-list edit lets the running turn finish, then reopens on the new catalog.
-                yield* adapter.superseded.pipe(
+                replaceSession === undefined ? undefined : yield* Deferred.make<void>();
+              if (requestIdleRelease && replaceSession && superseded) {
+                // A login or configuration change must retire the process even before its idle timer fires.
+                yield* replaceSession.pipe(
                   Effect.andThen(Deferred.succeed(superseded, undefined)),
                   Effect.andThen(Deferred.succeed(requestIdleRelease, undefined)),
                   Effect.forkIn(sessionScope),

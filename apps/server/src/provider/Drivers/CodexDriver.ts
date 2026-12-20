@@ -190,6 +190,37 @@ export const CodexHomeParentWatcher = Context.Reference<
   defaultValue: () => watchDirectoryEntry,
 });
 
+export function makeCodexAccountTracker() {
+  let confirmed: { email: string; workspaceId: string | undefined } | undefined;
+  let accountChanged = Deferred.makeUnsafe<void>();
+  let accountRevision = 0;
+  return {
+    get revision() {
+      return accountRevision;
+    },
+    get changed() {
+      return accountChanged;
+    },
+    confirm(email: string, workspaceId?: string) {
+      if (
+        confirmed &&
+        (confirmed.email !== email ||
+          (confirmed.workspaceId && workspaceId && confirmed.workspaceId !== workspaceId))
+      ) {
+        accountRevision++;
+        Deferred.doneUnsafe(accountChanged, Exit.void);
+        accountChanged = Deferred.makeUnsafe<void>();
+      }
+      // The optional usage probe can omit the workspace even for a signed-in account.
+      confirmed = {
+        email,
+        workspaceId:
+          workspaceId ?? (confirmed?.email === email ? confirmed.workspaceId : undefined),
+      };
+    },
+  };
+}
+
 export const CodexDriver: ProviderDriver<
   CodexSettings,
   CodexDriverEnv,
@@ -242,6 +273,7 @@ export const CodexDriver: ProviderDriver<
     const homeLayout = yield* resolveCodexHomeLayout(homeConfig);
     const processEnv = withCodexSqliteHome(homeLayout, instanceEnv);
     let login = { changed: Deferred.makeUnsafe<void>(), account: "" };
+    const account = makeCodexAccountTracker();
     const continuationIdentity = codexContinuationIdentity(homeLayout);
     const stampInstance = withInstanceIdentity({
       instanceId,
@@ -300,7 +332,10 @@ export const CodexDriver: ProviderDriver<
       driver: DRIVER_KIND,
       checksVersionAtHandshake: true,
       requiresInstallationWhileRunning: true,
-      viewedIdlePolicy: () => codexViewedIdlePolicy(Deferred.await(login.changed)),
+      viewedIdlePolicy: () => ({
+        ...codexViewedIdlePolicy(Deferred.await(login.changed)),
+        superseded: Deferred.await(account.changed),
+      }),
       getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
       planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
       loadModule: () => import("../../orchestration-v2/Adapters/CodexAdapter.ts"),
@@ -317,6 +352,7 @@ export const CodexDriver: ProviderDriver<
           {
             onUsageLimits: (update) => snapshot.applyUsageLimits(update),
             usageLogin: () => login,
+            accountRevision: () => account.revision,
             models: Effect.suspend(() => snapshot.getSnapshot).pipe(
               Effect.map((value) => value.models),
             ),
@@ -368,8 +404,9 @@ export const CodexDriver: ProviderDriver<
         const provider = yield* checkProvider;
         const { email, workspaceId } = provider.auth;
         // An auth.json rewrite can renew the same login. Only trust a probe from this generation.
-        if (checked === login && email && workspaceId) {
-          login.account = `${email}\0${workspaceId}`;
+        if (checked === login && email) {
+          account.confirm(email, workspaceId);
+          if (workspaceId) login.account = `${email}\0${workspaceId}`;
         }
         return provider;
       }),

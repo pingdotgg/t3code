@@ -41,7 +41,7 @@ import {
   resolveLatestProviderVersion,
 } from "@t3tools/provider-core/server/maintenanceResolver";
 import { codexAppServerArgs } from "../codexLaunchArgs.ts";
-import { CodexDriver, CodexHomeParentWatcher } from "./CodexDriver.ts";
+import { CodexDriver, CodexHomeParentWatcher, makeCodexAccountTracker } from "./CodexDriver.ts";
 import * as CodexAdapterSupport from "../../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -721,6 +721,25 @@ it.layer(layerTest)("CodexDriver", (it) => {
         canUpdate: false,
       });
       expect(capabilities.update).toBeNull();
+    }),
+  );
+
+  it.effect("only confirmed account or workspace switches supersede live Codex sessions", () =>
+    Effect.gen(function* () {
+      const account = makeCodexAccountTracker();
+      const initial = account.changed;
+      account.confirm("first@example.com", "work");
+      account.confirm("first@example.com");
+      account.confirm("first@example.com", "work");
+      expect(yield* Deferred.isDone(initial)).toBe(false);
+      account.confirm("first@example.com");
+      account.confirm("first@example.com", "personal");
+      expect(yield* Deferred.isDone(initial)).toBe(true);
+      const personal = account.changed;
+      expect(yield* Deferred.isDone(personal)).toBe(false);
+      account.confirm("second@example.com");
+      expect(yield* Deferred.isDone(personal)).toBe(true);
+      expect(account.revision).toBe(2);
     }),
   );
 

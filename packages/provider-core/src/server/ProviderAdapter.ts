@@ -1075,6 +1075,8 @@ export interface ViewedIdlePolicy {
   readonly timeoutMs: number;
   /** Completes when keeping this session warm would reuse stale state. */
   readonly invalidated: Effect.Effect<void>;
+  /** A confirmed change requires a fresh process as soon as active work finishes. */
+  readonly superseded?: Effect.Effect<void>;
 }
 
 export class ProviderAdapter extends Context.Service<

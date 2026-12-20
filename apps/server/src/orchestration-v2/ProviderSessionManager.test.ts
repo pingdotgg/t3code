@@ -711,6 +711,7 @@ function layerTest(input: {
   readonly eventStreamsEnded?: Queue.Queue<ProviderSessionId>;
   readonly retired?: Deferred.Deferred<void>;
   readonly superseded?: Deferred.Deferred<void>;
+  readonly loginChanged?: Effect.Effect<void>;
   readonly releaseRecorded?: Deferred.Deferred<void>;
   readonly pauseReleaseStatusWrite?: {
     readonly paused: Deferred.Deferred<void>;
@@ -792,6 +793,12 @@ function layerTest(input: {
           ...adapter,
           ...(input.retired && { retired: Deferred.await(input.retired) }),
           ...(input.superseded && { superseded: Deferred.await(input.superseded) }),
+          ...(input.loginChanged && {
+            viewedIdlePolicy: () => ({
+              ...codexViewedIdlePolicy(),
+              superseded: input.loginChanged!,
+            }),
+          }),
         }),
       ),
     ),
@@ -1356,9 +1363,14 @@ it.effect("ProviderSessionManagerV2 releases sessions when their provider instan
   }),
 );
 
-it.effect.each([false, true])(
-  "a superseded adapter's session finishes its turn, then the next turn reopens (dev server listening: %s)",
-  (listening) =>
+it.effect.each([
+  { listening: false, change: "configuration" },
+  { listening: true, change: "configuration" },
+  { listening: false, change: "login" },
+  { listening: true, change: "login" },
+])(
+  "a $change change lets the turn finish, then reopens the session (listening: $listening)",
+  ({ listening, change }) =>
     Effect.gen(function* () {
       const state = yield* Ref.make(emptyState);
       const superseded = yield* Deferred.make<void>();
@@ -1395,7 +1407,7 @@ it.effect.each([false, true])(
           assert.equal(yield* Queue.take(eventStreamsEnded), providerSessionId);
           assert.isFalse(yield* manager.isLive(providerSessionId));
         }
-        // A listening dev server pins the session, but the next turn still opens on the new catalog.
+        // A listening dev server pins the session, but the next turn still opens with fresh state.
         assert.notStrictEqual(yield* manager.open(input), runtime);
       }).pipe(
         Effect.provide(
@@ -1403,7 +1415,12 @@ it.effect.each([false, true])(
             state,
             idleTimeoutMs: 60_000,
             eventStreamsEnded,
-            superseded,
+            ...(change === "login"
+              ? {
+                  loginChanged: Deferred.await(superseded),
+                  superseded: yield* Deferred.make<void>(),
+                }
+              : { superseded }),
             ...(listening && {
               portDiscoveryLayer: PortScanner.layerTestWith({
                 hasAgentServerForThreads: () => Effect.succeed(true),
