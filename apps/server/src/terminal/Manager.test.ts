@@ -1913,6 +1913,37 @@ it.layer(
       }),
   );
 
+  it.effect("keeps command output when a C marker follows the last A marker", () =>
+    Effect.gen(function* () {
+      const { manager, ptyAdapter } = yield* createManager();
+      yield* manager.open(openInput());
+      // The second command started but the server closed before another A marker arrived.
+      const secondCommand =
+        "\u001b]133;C\u0007first-command\r\n" +
+        "\u001b]133;A\u0007user@host$ \u001b]133;B\u0007" +
+        "\u001b]133;C\u0007second-command\r\nSECOND_COMMAND_OUTPUT\r\n";
+      ptyAdapter.processes[0]!.emitData(secondCommand);
+      yield* manager.close({ threadId: "thread-1" });
+      expect((yield* manager.open(openInput())).history).toContain(
+        "second-command\r\nSECOND_COMMAND_OUTPUT",
+      );
+    }),
+  );
+
+  it.effect("keeps a draft that starts an earlier command line", () =>
+    Effect.gen(function* () {
+      const { manager, ptyAdapter } = yield* createManager();
+      yield* manager.open(openInput());
+      const earlierCommand = "\u001b[?2004huser@host$ ls -la\r\n\u001b[?2004l\rtotal 0\r\n";
+      const prefixDraft = "\u001b[?2004huser@host$ ls";
+      ptyAdapter.processes[0]!.emitData(`${earlierCommand}${prefixDraft}`);
+      yield* manager.close({ threadId: "thread-1" });
+      expect((yield* manager.open(openInput())).history).toContain(
+        `${earlierCommand}${prefixDraft}\u001b[?1049h`,
+      );
+    }),
+  );
+
   it.effect("handles OSC 133 prompt markers and repeated multi-line bash prompts", () =>
     Effect.gen(function* () {
       const reopenHistory = Effect.fnUntraced(function* (data: string) {
