@@ -88,6 +88,10 @@
       "types": "./src/locales.ts",
       "default": "./src/locales.ts"
     },
+    "./scoped-model-selection": {
+      "types": "./src/scopedModelSelection.ts",
+      "default": "./src/scopedModelSelection.ts"
+    },
     "./model-search": {
       "types": "./src/modelSearch.ts",
       "default": "./src/modelSearch.ts"

@@ -3,18 +3,22 @@ import {
   type ProviderInstanceId,
   type UnifiedSettings,
 } from "@t3tools/contracts";
+import {
+  matchingScopedModel,
+  scopedModelSelectionsAreMixed,
+  usesTextGeneration,
+  type ScopedModelKey,
+} from "@t3tools/client-runtime/scoped-model-selection";
 import { useGT } from "gt-react";
 
 import { mergeEnvironmentSettings } from "../../hooks/useSettings";
 import {
   getCustomModelOptionsByInstance,
   getTextGenerationModelOptionsByInstance,
-  scopedModelSelectionsAreMixed,
 } from "../../modelSelection";
 import {
   applyProviderInstanceSettings,
   deriveProviderInstanceEntries,
-  matchingScopedModel,
   type ProviderInstanceEntry,
 } from "../../providerInstances";
 import {
@@ -22,7 +26,6 @@ import {
   useEnvironments,
 } from "../../state/environments";
 import { useSettingsScope } from "./SettingsScopeContext";
-import type { ScopedModelKey } from "./scopedSettings";
 
 export function useScopedModelMixed(key: ScopedModelKey): boolean {
   const { targets } = useSettingsScope();
@@ -33,7 +36,7 @@ export function useScopedModelMixed(key: ScopedModelKey): boolean {
       providers: byEnvironment.get(target.environmentId) ?? [],
     })),
     (target) => target.settings[key],
-    key !== "fallbackModelSelection" && key !== "defaultModelSelection",
+    usesTextGeneration(key),
   );
 }
 

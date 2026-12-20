@@ -6,7 +6,6 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   type ServerProvider,
-  textGeneratorForSelection,
 } from "@t3tools/contracts";
 import {
   type CustomModelDefinition,
@@ -18,8 +17,11 @@ import {
 import { getComposerProviderState } from "./components/chat/composerProviderState";
 import { type ClientSettings, UnifiedSettings } from "@t3tools/contracts/settings";
 import { resolveModelPreferences } from "@t3tools/shared/serverSettings";
+import {
+  scopedModelSelectionsAreMixed,
+  type ScopedModelTarget,
+} from "@t3tools/client-runtime/scoped-model-selection";
 import * as Arr from "effect/Array";
-import * as Equal from "effect/Equal";
 import * as Result from "effect/Result";
 import {
   getDefaultServerModel,
@@ -31,10 +33,8 @@ import {
 import { ModelEsque } from "./components/chat/providerIconUtils";
 import {
   type ProviderInstanceEntry,
-  type ScopedModelTarget,
   deriveProviderInstanceEntries,
   NO_PROVIDER_MODEL_SELECTION,
-  matchingProviderInstance,
   resolveDefaultProviderModelSelection,
   resolveProjectDefaultProviderModelSelection,
 } from "./providerInstances";
@@ -322,52 +322,6 @@ export function resolveEffectiveDefaultModelSelection(
     { preserveUnavailableSelection: true },
   );
   return model === null || model === selection.model ? selection : { ...selection, model };
-}
-
-/** Compare the model and all options in the destination's instance namespace. */
-function sameScopedModelSelection(
-  selection: ModelSelection | null,
-  from: ScopedModelTarget,
-  other: ModelSelection | null,
-  to: ScopedModelTarget,
-  textGeneration = false,
-): boolean {
-  if (!selection || !other) return Equal.equals(selection, other);
-  if (textGeneration) {
-    const a = textGeneratorForSelection(from.settings, selection.instanceId);
-    const b = textGeneratorForSelection(to.settings, other.instanceId);
-    if (a || b) {
-      return a?.kind === b?.kind && a?.baseUrl === b?.baseUrl && Equal.equals(selection, other);
-    }
-  }
-  // Preserve exact comparisons while provider snapshots are loading.
-  if (
-    !from.providers.some((provider) => provider.instanceId === selection.instanceId) ||
-    !to.providers.some((provider) => provider.instanceId === other.instanceId)
-  ) {
-    return Equal.equals(selection, other);
-  }
-  const local = matchingProviderInstance(selection, from, to);
-  return (
-    local?.instanceId === other.instanceId &&
-    Equal.equals({ ...selection, instanceId: local.instanceId }, other)
-  );
-}
-
-// An exact ID can win one way while the reverse lookup is ambiguous. Check
-// every direction so the displayed environment cannot change the result.
-export function scopedModelSelectionsAreMixed<T extends ScopedModelTarget>(
-  targets: readonly T[],
-  selection: (target: T) => ModelSelection | null,
-  textGeneration = false,
-): boolean {
-  return targets.some((from) =>
-    targets.some(
-      (to) =>
-        from !== to &&
-        !sameScopedModelSelection(selection(from), from, selection(to), to, textGeneration),
-    ),
-  );
 }
 
 export function defaultModelSelectionsAreMixed(

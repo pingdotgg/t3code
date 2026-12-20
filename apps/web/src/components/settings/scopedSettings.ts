@@ -1,4 +1,8 @@
 import { scopedProjectKey } from "@t3tools/client-runtime/environment";
+import {
+  resolveScopedModelPatches,
+  type ScopedModelSource,
+} from "@t3tools/client-runtime/scoped-model-selection";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   ClientSettingsSchema,
@@ -7,14 +11,11 @@ import {
   globalIdleCompaction,
   idleCompactionPatch,
   isNullableProjectSettingsOverride,
-  isProviderCheckoutInvestigationCapable,
-  resolveReportedProviderEnabled,
   readsIdleCompactionModes,
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
   type ProjectId,
   type ProjectScopedServerSettingKey,
   type ProjectSettingsOverrides,
-  type ServerProvider,
   ServerSettings,
   type T3ProjectFile,
   type ServerSettingsPatch,
@@ -33,7 +34,6 @@ import * as Cause from "effect/Cause";
 import { Atom } from "effect/reactivity";
 import { type M, mSource, getMessages, msg } from "gt-react";
 
-import { matchingScopedModel, type ScopedModelTarget } from "../../providerInstances";
 import { resolveVersionMismatch } from "../../versionSkew";
 import type { ResolvedSettingsScope } from "./settingsScope";
 
@@ -52,16 +52,6 @@ interface ScopedSettingsEnvironment {
 const SERVER_KEYS = new Set<string>(Object.keys(ServerSettings.fields));
 const CLIENT_KEYS = new Set<string>(Object.keys(ClientSettingsSchema.fields));
 const PROJECT_SCOPED_KEYS = new Set<string>(PROJECT_SCOPED_SERVER_SETTING_KEYS);
-const MODEL_KEYS = [
-  "defaultModelSelection",
-  "fallbackModelSelection",
-  "textGenerationModelSelection",
-  "sourceControlWriterModelSelection",
-  "reviewGuideModelSelection",
-  "speechPostProcessingModelSelection",
-] as const satisfies readonly (keyof ServerSettings)[];
-export type ScopedModelKey = (typeof MODEL_KEYS)[number];
-
 export function isProjectScopedSettingKey(key: string): key is ProjectScopedServerSettingKey {
   return PROJECT_SCOPED_KEYS.has(key);
 }
@@ -342,9 +332,7 @@ export function planScopedSettingsPatch(
   options?: {
     readonly deviceOnly?: boolean;
     readonly resetTextGenerationModel?: boolean;
-    readonly modelSource?: ScopedModelTarget & {
-      readonly providersFor: (id: EnvironmentId) => readonly ServerProvider[] | undefined;
-    };
+    readonly modelSource?: ScopedModelSource;
   },
   m: M = mSource,
 ) {
@@ -368,62 +356,26 @@ export function planScopedSettingsPatch(
   const clientPatch = Object.fromEntries(
     refusesClientKeys ? [] : Object.entries(patch).filter(([key]) => clientKeys.includes(key)),
   ) as ClientSettingsPatch;
-  // Resolve before planning any writes. A missing or ambiguous account must not leave a partial save.
-  // Checkouts on the same server can enable different instances.
-  const patches = new Map<string, ServerSettingsPatch>();
-  const source = options?.modelSource;
-  if (source && unscopableKeys.length === 0) {
-    for (const key of MODEL_KEYS) {
-      const selection = sharedPatch[key];
-      if (!selection?.instanceId) continue;
-      // Reset restores each server's stock selection, even across different accounts.
-      if (key === "textGenerationModelSelection" && options?.resetTextGenerationModel) continue;
-      const needsTextGeneration =
-        key !== "defaultModelSelection" && key !== "fallbackModelSelection";
-      for (const { environmentId, label, projectId, settings } of resolveScopedSettingsTargets(
-        scope,
-        connectedEnvironments,
-      )) {
-        // Like the picker's availability check, providers that have not loaded yet do not refuse the save.
-        const providers = source.providersFor(environmentId);
-        if (!providers) continue;
-        const local = matchingScopedModel(
-          { instanceId: selection.instanceId, model: selection.model ?? "" },
-          source,
-          { providers, settings, projectId },
-          needsTextGeneration,
-        );
-        if (local === "generator") continue;
-        if (
-          !local ||
-          !resolveReportedProviderEnabled(settings, projectId, local) ||
-          (needsTextGeneration &&
-            (local.supportsTextGeneration === false ||
-              local.models.some(
-                (model) => model.slug === selection.model && model.supportsTextGeneration === false,
-              ))) ||
-          (key === "reviewGuideModelSelection" && !isProviderCheckoutInvestigationCapable(local))
-        ) {
-          return {
-            clientPatch: {},
-            hasClientWrite: false,
-            serverWrites: [],
-            unavailableReason: m(
-              msg`This model is unavailable on ${{ environment: label }}. Select that environment to choose its model separately.`,
-            ),
-          };
-        }
-        if (local.instanceId !== selection.instanceId) {
-          const target =
-            projectId === null ? environmentId : scopedProjectKey({ environmentId, projectId });
-          patches.set(target, {
-            ...(patches.get(target) ?? sharedPatch),
-            [key]: { ...selection, instanceId: local.instanceId },
-          });
-        }
-      }
-    }
+  const modelPlan =
+    options?.modelSource && unscopableKeys.length === 0
+      ? resolveScopedModelPatches(
+          sharedPatch,
+          options.modelSource,
+          () => resolveScopedSettingsTargets(scope, connectedEnvironments),
+          options.resetTextGenerationModel,
+        )
+      : undefined;
+  if (modelPlan?.unavailable) {
+    return {
+      clientPatch: {},
+      hasClientWrite: false,
+      serverWrites: [],
+      unavailableReason: m(
+        msg`This model is unavailable on ${{ environment: modelPlan.unavailable.label }}. Select that environment to choose its model separately.`,
+      ),
+    };
   }
+  const patches = modelPlan?.patches;
   const serverWrites: ScopedServerWrite[] =
     serverKeys.length === 0
       ? []
@@ -433,8 +385,9 @@ export function planScopedSettingsPatch(
           : projectOverrideWrites(scope, environments, (current, settings, member) => {
               const projectId = member.id;
               const serverPatch =
-                patches.get(scopedProjectKey({ environmentId: member.environmentId, projectId })) ??
-                sharedPatch;
+                patches?.get(
+                  scopedProjectKey({ environmentId: member.environmentId, projectId }),
+                ) ?? sharedPatch;
               // Override entries store whole objects; complete partial patches from each target's effective
               // value.
               const effective = resolveProjectSettings(settings, projectId).settings;
@@ -484,7 +437,7 @@ export function planScopedSettingsPatch(
           ? connectedEnvironments.flatMap((environment) => {
               const previous = environment.serverConfig?.settings;
               if (!previous) return [];
-              const serverPatch = patches.get(environment.environmentId) ?? sharedPatch;
+              const serverPatch = patches?.get(environment.environmentId) ?? sharedPatch;
               return [
                 {
                   environmentId: environment.environmentId,
