@@ -198,6 +198,7 @@ import type { ComposerDraftContextRecords } from "./composerContextPresentation"
 import { THREAD_GROUP_CONTEXT_KIND } from "@t3tools/shared/composerContextReferences";
 import {
   ComposerThreadGroupExtension,
+  removeThreadFromGroupChip,
   setComposerThreadGroupResolver,
   syncComposerThreadGroups,
 } from "./composerThreadGroups";
@@ -838,6 +839,10 @@ function ComposerContextReferenceNodeView({ node, editor, getPos, deleteNode }: 
         <ComposerThreadGroupChip
           name={(node.attrs.label as string) ?? ""}
           source={(node.attrs.source as string) ?? ""}
+          onRemoveMember={(threadId) => {
+            const pos = typeof getPos === "function" ? getPos() : null;
+            if (typeof pos === "number") removeThreadFromGroupChip(editor, pos, threadId);
+          }}
         />
       ) : (
         <ComposerContextReferenceChip

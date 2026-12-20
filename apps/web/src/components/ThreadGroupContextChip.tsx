@@ -1,14 +1,16 @@
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import type { ComposerContextId, ThreadContextRecord } from "@t3tools/contracts";
 import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { part, plural, useGT } from "gt-react";
+import { XIcon } from "lucide-react";
 import { use } from "react";
 
-import { useQuietThreadShell } from "~/state/entities";
+import { useQuietThreadShellSelector } from "~/state/entities";
 import { textDirection } from "~/textDirection";
 import { useLinkedEnvironments } from "~/state/peerLinks";
 import { ComposerContextActionsContext } from "./composerContextActions";
 import { ComposerContextRecordsContext } from "./composerContextPresentation";
-import { ContextChip, ContextChipLabel } from "./ContextChip";
+import { ContextChip, ContextChipAction, ContextChipLabel } from "./ContextChip";
 import { ThreadGroupIcon } from "./ProjectFavicon";
 import { ThreadContextChip } from "./ThreadContextChip";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "./ui/popover";
@@ -17,11 +19,15 @@ type GroupMember = Pick<ThreadContextRecord, "environmentId" | "threadId" | "tit
   readonly unreadable?: boolean;
 };
 
+const selectGroupIcon = (shell: EnvironmentThreadShell | null) => shell?.group?.icon;
+
 /** Thread references from one group, shown as one chip that lists them on hover. */
 export function ThreadGroupContextChip(props: {
   name: string;
   members: ReadonlyArray<GroupMember>;
   copyMarkdown?: string;
+  /** In the composer, takes one thread out of the group chip. */
+  onRemoveMember?: (member: GroupMember) => void;
 }) {
   const gt = useGT();
   const members = [
@@ -30,8 +36,9 @@ export function ThreadGroupContextChip(props: {
     ),
   ];
   const first = members[0]?.[1];
-  const shell = useQuietThreadShell(
+  const icon = useQuietThreadShellSelector(
     first ? { environmentId: first.environmentId, threadId: first.threadId } : null,
+    selectGroupIcon,
   );
   const count = members.length;
   const unreadable = members.some(([, member]) => member.unreadable === true);
@@ -54,7 +61,7 @@ export function ThreadGroupContextChip(props: {
         aria-label={gt`Thread group, ${{ name: props.name }}, ${{ countLabel }}`}
         data-markdown-copy={props.copyMarkdown}
       >
-        <ThreadGroupIcon icon={shell?.group?.icon} className="size-[1em] self-center" />
+        <ThreadGroupIcon icon={icon} className="size-[1em] self-center" />
         <ContextChipLabel dir={textDirection(props.name)}>{props.name}</ContextChipLabel>
         <span className="shrink-0 rounded-full bg-(--context-chip-accent)/15 px-1.5 text-xs tabular-nums">
           {count}
@@ -72,8 +79,16 @@ export function ThreadGroupContextChip(props: {
           </div>
           <ul className="grid gap-1 text-sm">
             {members.map(([key, member]) => (
-              <li key={key} className="flex min-w-0">
+              <li key={key} className="flex min-w-0 items-center">
                 <ThreadContextChip record={member} unreadable={member.unreadable === true} />
+                {props.onRemoveMember ? (
+                  <ContextChipAction
+                    aria-label={gt`Remove ${{ name: member.title }}`}
+                    onClick={() => props.onRemoveMember?.(member)}
+                  >
+                    <XIcon aria-hidden="true" />
+                  </ContextChipAction>
+                ) : null}
               </li>
             ))}
           </ul>
@@ -84,7 +99,11 @@ export function ThreadGroupContextChip(props: {
 }
 
 /** The composer's group chip names its members by the references its source keeps. */
-export function ComposerThreadGroupChip(props: { name: string; source: string }) {
+export function ComposerThreadGroupChip(props: {
+  name: string;
+  source: string;
+  onRemoveMember?: (threadId: ThreadContextRecord["threadId"]) => void;
+}) {
   const records = use(ComposerContextRecordsContext);
   const { environmentId } = use(ComposerContextActionsContext);
   const linkedEnvironments = useLinkedEnvironments(environmentId);
@@ -99,5 +118,12 @@ export function ComposerThreadGroupChip(props: { name: string; source: string })
       !linkedEnvironments.has(record.environmentId);
     return [{ ...record, unreadable }];
   });
-  return <ThreadGroupContextChip name={props.name} members={members} />;
+  const { onRemoveMember } = props;
+  return (
+    <ThreadGroupContextChip
+      name={props.name}
+      members={members}
+      {...(onRemoveMember ? { onRemoveMember: (member) => onRemoveMember(member.threadId) } : {})}
+    />
+  );
 }

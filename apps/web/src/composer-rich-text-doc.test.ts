@@ -5,7 +5,7 @@ import { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { EditorState, TextSelection } from "@tiptap/pm/state";
 import { describe, expect, it, onTestFinished } from "vite-plus/test";
 import { collapseExpandedComposerCursor, pastedPathQueryLength } from "./composer-logic";
-import { reconcileThreadGroups } from "./components/composerThreadGroups";
+import { reconcileThreadGroups, removeThreadFromGroup } from "./components/composerThreadGroups";
 
 import {
   buildDocJson,
@@ -844,6 +844,30 @@ describe("thread group chips", () => {
     const split = merged.apply(reconcileThreadGroups(merged, () => null)!);
     expect(chipsOf(split.doc)).toEqual(chipsOf(state.doc));
     expect(serializeEditorDoc(split.doc).value).toBe(value);
+  });
+
+  it("removes one thread from a group chip, and a chip left with one thread splits", () => {
+    const group = () => ({ id: "g1", name: "Agent demo" });
+    const ref3 = `[Ticket a](t3-context://v1/thread/thread_a) [Ticket b](t3-context://v1/thread/thread_b) [Ticket c](t3-context://v1/thread/thread_c)`;
+    const state = stateOf(ref3);
+    let merged = state.apply(reconcileThreadGroups(state, group)!);
+    const chipPos = () => {
+      let found = -1;
+      merged.doc.descendants((node, pos) => {
+        if (node.attrs.kind === "thread-group") found = pos;
+      });
+      return found;
+    };
+    const afterRemove = (threadId: string) => {
+      const removed = merged.apply(removeThreadFromGroup(merged, chipPos(), threadId)!);
+      const tr = reconcileThreadGroups(removed, group);
+      return tr ? removed.apply(tr) : removed;
+    };
+    merged = afterRemove("b");
+    expect(chipsOf(merged.doc)).toEqual([["thread-group", "Agent demo"]]);
+    expect(serializeEditorDoc(merged.doc).value).not.toContain("thread_b");
+    merged = afterRemove("a");
+    expect(chipsOf(merged.doc)).toEqual([["thread", "Ticket c"]]);
   });
 
   it("keeps formatting: a bold run merges bold, mixed marks or code stay apart", () => {

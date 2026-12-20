@@ -5,6 +5,7 @@ import {
   sanitizeComposerContextLabel,
   THREAD_GROUP_CONTEXT_KIND,
   threadGroupReferenceRuns,
+  toKindScopedComposerContextId,
 } from "@t3tools/shared/composerContextReferences";
 import { Mark, type Node as ProseMirrorNode, type NodeType } from "@tiptap/pm/model";
 import type { EditorState, Transaction } from "@tiptap/pm/state";
@@ -205,4 +206,31 @@ export function syncComposerThreadGroups(editor: Editor, groupOf: GroupOf): void
     );
     if (tr) editor.view.dispatch(tr.setMeta("addToHistory", false));
   });
+}
+
+/**
+ * Takes one thread out of the group chip at `pos`. The plugin then turns a chip left with one
+ * thread back into a plain thread chip.
+ */
+export function removeThreadFromGroup(
+  state: EditorState,
+  pos: number,
+  threadId: string,
+): Transaction | null {
+  const node = state.doc.nodeAt(pos);
+  if (node?.attrs.kind !== THREAD_GROUP_CONTEXT_KIND) return null;
+  const contextId = toKindScopedComposerContextId("thread", threadId);
+  const kept = collectComposerContextReferences(String(node.attrs.source)).filter(
+    (reference) => reference.contextId !== contextId,
+  );
+  if (kept.length === 0) return null;
+  return state.tr.setNodeMarkup(pos, undefined, {
+    ...node.attrs,
+    source: kept.map((reference) => reference.source).join(" "),
+  });
+}
+
+export function removeThreadFromGroupChip(editor: Editor, pos: number, threadId: string): void {
+  const tr = removeThreadFromGroup(editor.state, pos, threadId);
+  if (tr) editor.view.dispatch(tr);
 }

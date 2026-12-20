@@ -201,11 +201,13 @@ const FENCE_CLOSER = /^[ \t>]*(`{3,}|~{3,})[ \t]*$/;
 // context. Completion also treats a fence still being typed as code.
 function codeRanges(
   markdown: string,
-  mode: "fences" | "inline" | "completion" | "display" = "fences",
+  mode: "fences" | "inline" | "completion" | "display" | "rendered" = "fences",
 ) {
   const ranges: Array<{ start: number; end: number }> = [];
   const inline = mode !== "fences";
-  if (mode !== "display" && !markdown.includes(inline ? "`" : "```") && !markdown.includes("~~~"))
+  // Display and rendered code include indented blocks, which need no backtick.
+  const parsesAll = mode === "display" || mode === "rendered";
+  if (!parsesAll && !markdown.includes(inline ? "`" : "```") && !markdown.includes("~~~"))
     return ranges;
   // Remark omits the leading BOM from its offsets.
   const sourceOffset = markdown.startsWith("\uFEFF") ? 1 : 0;
@@ -223,7 +225,7 @@ function codeRanges(
       if (position?.start.offset === undefined || position.end.offset === undefined) return;
       const start = position.start.offset + sourceOffset;
       const end = position.end.offset + sourceOffset;
-      if (node.type !== "code" || mode === "display") {
+      if (node.type !== "code" || parsesAll) {
         ranges.push({ start, end });
         return;
       }
@@ -318,30 +320,40 @@ export function threadGroupReferenceRuns<Group extends { readonly id: string }>(
   text: string,
   groupOf: (contextId: ComposerContextId) => Group | null | undefined,
 ): ThreadGroupReferenceRun<Group>[] {
-  const runs: Array<{ start: number; end: number; group: Group; contextIds: ComposerContextId[] }> =
-    [];
-  let previousEnd = -1;
-  // A link in inline code renders as its literal source, so it never joins a group chip.
-  const inlineCode = text.includes("`") ? codeRanges(text, "inline") : [];
-  for (const { kind, image, contextId, start, end } of collectComposerContextReferences(text)) {
-    // Code inside a label (a title with backticks) still lets its link join.
-    const inCode = inlineCode.some((range) => range.start <= start && end <= range.end);
-    const group = kind === "thread" && !image && !inCode ? groupOf(contextId) : null;
-    const last = runs.at(-1);
-    if (
-      group &&
-      last?.end === previousEnd &&
-      last.group.id === group.id &&
-      /^[ \t]*$/.test(text.slice(last.end, start))
-    ) {
-      last.end = end;
-      last.contextIds.push(contextId);
-    } else if (group) {
-      runs.push({ start, end, group, contextIds: [contextId] });
+  const references = collectComposerContextReferences(text);
+  const detect = (inCode: (start: number, end: number) => boolean) => {
+    const runs: Array<{
+      start: number;
+      end: number;
+      group: Group;
+      contextIds: ComposerContextId[];
+    }> = [];
+    let previousEnd = -1;
+    for (const { kind, image, contextId, start, end } of references) {
+      const group = kind === "thread" && !image && !inCode(start, end) ? groupOf(contextId) : null;
+      const last = runs.at(-1);
+      if (
+        group &&
+        last?.end === previousEnd &&
+        last.group.id === group.id &&
+        /^[ \t]*$/.test(text.slice(last.end, start))
+      ) {
+        last.end = end;
+        last.contextIds.push(contextId);
+      } else if (group) {
+        runs.push({ start, end, group, contextIds: [contextId] });
+      }
+      previousEnd = end;
     }
-    previousEnd = end;
-  }
-  return runs.filter((run) => run.contextIds.length > 1);
+    // The same thread twice is not a group of threads.
+    return runs.filter((run) => new Set(run.contextIds).size > 1);
+  };
+  // Parsing Markdown costs more than a timeline row can spend, so only a possible run pays for it.
+  if (detect(() => false).length === 0) return [];
+  // A link in code renders as its literal source, so it never joins a group chip. Code inside a
+  // label (a title with backticks) still lets its link join.
+  const code = codeRanges(text, "rendered");
+  return detect((start, end) => code.some((range) => range.start <= start && end <= range.end));
 }
 
 export const ATTACHMENT_ONLY_BOOTSTRAP_PROMPT =
