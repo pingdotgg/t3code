@@ -10,6 +10,7 @@ import type { createThreadEnvironmentAtoms } from "./threadCommands.ts";
 import { sameData, sameDataIgnoring } from "./sameData.ts";
 
 import {
+  canForkFromRun,
   canForkProjectedAssistantItem,
   deriveThreadQueueWorkflowState,
   getUserQueuedThreadRuns,
@@ -799,6 +800,8 @@ export function createEnvironmentThreadDetailAtoms<E>(
       const capabilities = source?.providerSessions.find(
         (session) => session.id === provider?.providerSessionId,
       )?.capabilities;
+      const run = source?.runs.find((candidate) => candidate.id === item.runId);
+      if (run && !canForkFromRun(run)) return null;
       return canForkProjectedAssistantItem({ projectedItem, capabilities })
         ? { sourceThreadId, runId: projectedItem.item.runId }
         : null;
@@ -942,7 +945,8 @@ export function createEnvironmentThreadDetailAtoms<E>(
     ),
   );
   const errorAtomFamily = Atom.family((key: string) =>
-    Atom.make((get) => Option.getOrNull(get(errorOptionAtomFamily(key)))).pipe(
+    // ThreadSyncError is also an Effect. Atom.make would run it instead of returning it.
+    Atom.readable((get) => Option.getOrNull(get(errorOptionAtomFamily(key)))).pipe(
       Atom.setIdleTTL(0),
       Atom.withLabel(`environment-thread-error:${key}`),
     ),

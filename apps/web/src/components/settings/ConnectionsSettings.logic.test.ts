@@ -7,6 +7,7 @@ import {
   resolveLocalVersionStatusLabel,
   selectQrEndpointOption,
   sortDesktopClientSessions,
+  summarizeAuthorizedClients,
   togglePairingScopeSelection,
 } from "./ConnectionsSettings.logic";
 
@@ -140,5 +141,13 @@ describe("sortDesktopClientSessions", () => {
       session("current", "2025-12-01T00:00:00.000Z", true),
     ]);
     expect(sorted.map((entry) => entry.sessionId)).toEqual(["current", "connected", "new", "old"]);
+  });
+});
+
+describe("summarizeAuthorizedClients", () => {
+  it("shows loading, not zero clients, until the access snapshot arrives", () => {
+    expect(summarizeAuthorizedClients(null, true)).toBe("Loading…");
+    expect(summarizeAuthorizedClients(null, false)).toBeNull();
+    expect(summarizeAuthorizedClients({ sessions: [], links: [] }, false)).toBe("0 clients");
   });
 });
