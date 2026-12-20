@@ -51,7 +51,10 @@ import {
   RICH_TEXT_DELIMITERS,
   type RichTextMark,
 } from "@t3tools/client-runtime/composer-editor/rich-text";
-import { collectInlineContextIds } from "~/lib/composerContextReferences";
+import {
+  collectComposerContextReferences,
+  type ComposerContextReferenceOccurrence,
+} from "@t3tools/shared/composerContextReferences";
 import { composerMathRanges } from "@t3tools/shared/composerInlineTokens";
 import { markdownMathRanges } from "~/markdown/wordsHast";
 
@@ -1248,6 +1251,8 @@ export interface RichDocMap {
   readonly runs: ReadonlyArray<Readonly<RichRun>>;
   readonly docLength: number;
   readonly contextIds: ReadonlyArray<string>;
+  // Collected once from `value`, so cursor mapping can skip reparsing fenced drafts.
+  readonly contextReferences: ReadonlyArray<ComposerContextReferenceOccurrence>;
 }
 
 function readAtomSource(node: ProseMirrorNode): string {
@@ -1933,11 +1938,13 @@ function serializeDoc(doc: ProseMirrorNode): RichDocMap {
     pmBlockStart += block.nodeSize;
   });
 
+  const contextReferences = collectComposerContextReferences(acc.value);
   return {
     value: acc.value,
     runs: acc.runs,
     docLength: acc.flat,
-    contextIds: Array.from(new Set(collectInlineContextIds(acc.value))),
+    contextIds: Array.from(new Set(contextReferences.map((reference) => reference.contextId))),
+    contextReferences,
   };
 }
 
@@ -1978,7 +1985,7 @@ export function skillChipReplacements(
   });
   const map = serializeEditorDoc(doc);
   let end = 0;
-  for (const segment of splitPromptIntoComposerSegments(map.value)) {
+  for (const segment of splitPromptIntoComposerSegments(map.value, map.contextReferences)) {
     const start = end;
     end += segment.type === "text" ? segment.text.length : segment.source.length;
     if (segment.type !== "skill" && segment.type !== "model") continue;

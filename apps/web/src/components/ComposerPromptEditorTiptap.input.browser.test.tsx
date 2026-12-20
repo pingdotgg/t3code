@@ -26,6 +26,7 @@ import {
   encodeComposerContextFragment,
 } from "@t3tools/shared/composerContextClipboard";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
+import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import type { Editor } from "@tiptap/core";
 import { closeHistory, redoDepth, undoDepth } from "@tiptap/pm/history";
 import { AllSelection, NodeSelection, TextSelection } from "@tiptap/pm/state";
@@ -58,6 +59,14 @@ vi.mock(import("../state/server"), async (original) => {
         { key: "mod+arrowdown", command: "thread.next" },
       ]),
     ),
+  };
+});
+
+vi.mock(import("@t3tools/shared/composerContextReferences"), async (original) => {
+  const module = await original();
+  return {
+    ...module,
+    collectComposerContextReferences: vi.fn(module.collectComposerContextReferences),
   };
 });
 
@@ -570,6 +579,34 @@ it.each([
     expect(serializeEditorDoc(editor.state.doc).value).toBe(`\`\`\`\n${expected}\n\`\`\``);
   },
 );
+
+it("collects a typed draft's context references once per keystroke", async () => {
+  const chip = (id: string) => `[${id}](t3-context://v1/thread/${id})`;
+  const value = [
+    "```ts",
+    "const a = 1;",
+    "```",
+    `Compare ${chip("a")} with @src/a.ts and ${chip("b")}`,
+    "~~~",
+    "still code",
+    "~~~",
+    `Then ${chip("c")}`,
+  ].join("\n");
+  await using screen = await mountEditor(value);
+  const { editor } = screen;
+  await act(async () => {
+    editor.commands.focus("end");
+  });
+  const collect = vi.mocked(collectComposerContextReferences);
+  collect.mockClear();
+  await act(async () => {
+    const { from, to } = editor.state.selection;
+    typeText(editor, from, to, "!");
+  });
+  const next = `${value}!`;
+  expect(serializeEditorDoc(editor.state.doc).value).toBe(next);
+  expect(collect.mock.calls.filter(([text]) => text === next)).toHaveLength(1);
+});
 
 it.each([
   { richText: true, composing: true, text: '"', expected: '"' },
