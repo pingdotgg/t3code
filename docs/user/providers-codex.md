@@ -40,16 +40,18 @@ Manually added models and their options are kept when you sync.
 
 ## Use an API key
 
-In **Settings → Providers → Add provider**, choose **Codex → API Key**. Enter the
-service's Responses API base URL, an API key (or a secret reference), and the exact
-model IDs supplied by that service. Keep any path prefix such as `/v1`; do not
-include `/responses`. T3 stores the key as a secret and isolates this connection
-from your CLI and ChatGPT login.
+In **Settings → Providers → Add provider**, choose **Codex → API Key**. Select
+**OpenAI Responses** or **OpenAI Chat Completions**, enter the service's API base URL,
+an API key (or a secret reference), and the exact model IDs supplied by that service.
+Keep any path prefix such as `/v1`; do not include `/responses` or `/chat/completions`.
+In Chat Completions mode, T3 Code runs a local protocol converter on the environment
+automatically so Codex can use Chat Completions-only services. T3 stores the key as a
+secret and isolates this connection from your CLI and ChatGPT login.
 
 **Check connection** requests the model list without generating tokens. A successful
-check does not prove inference access. **Test model** makes a small, billable Responses
-API tool round trip and runs only when you choose it. Services without a model-list
-endpoint can still be configured with manually entered model IDs.
+check does not prove inference access. **Test model** makes a small, billable tool round
+trip using the selected protocol and runs only when you choose it. Services without a
+model-list endpoint can still be configured with manually entered model IDs.
 
 **Connection method** chooses credentials; **Runtime source** chooses the executable.
 Changing only the runtime source keeps the current connection. Instances on the same

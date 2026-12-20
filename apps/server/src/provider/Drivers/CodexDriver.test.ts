@@ -1,4 +1,6 @@
-// oxlint-disable-next-line effecttsgo/node-builtin-import -- fixture paths are joined inline.
+// oxlint-disable effecttsgo/node-builtin-import -- fixture paths and mock HTTP server use Node built-ins.
+import * as NodeEvents from "node:events";
+import * as NodeHttp from "node:http";
 import * as NodePath from "node:path";
 import * as CodexInstallation from "../CodexInstallation.ts";
 import * as CodexManagedTokenBroker from "../CodexManagedTokenBroker.ts";
@@ -32,6 +34,7 @@ import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as ChildProcess from "effect/process/ChildProcess";
@@ -1485,5 +1488,321 @@ it.layer(layerTest)("CodexDriver", (it) => {
       yield* TestClock.adjust("250 millis");
       expect(yield* Queue.take(probes)).toBe(true);
     }),
+  );
+
+  it.effect("routes Chat Completions BYOK traffic and validation through a local proxy", () =>
+    Effect.gen(function* () {
+      const chatRequests: Array<Record<string, unknown>> = [];
+      const upstream = yield* Effect.acquireRelease(
+        Effect.promise(async () => {
+          const server = NodeHttp.createServer(async (request, response) => {
+            expect(request.headers.authorization).toBe("Bearer upstream-secret");
+            if (request.url === "/v1/openai/native/models") {
+              response.setHeader("content-type", "application/json");
+              response.end(JSON.stringify({ data: [{ id: "deepseek-v4.1-flash" }] }));
+              return;
+            }
+            expect(request.url).toBe("/v1/openai/native/chat/completions");
+            const chunks: Buffer[] = [];
+            for await (const chunk of request) chunks.push(Buffer.from(chunk));
+            const body = JSON.parse(Buffer.concat(chunks).toString()) as Record<string, unknown>;
+            chatRequests.push(body);
+            response.setHeader("content-type", "application/json");
+            response.end(
+              JSON.stringify({
+                id: `chat_${chatRequests.length}`,
+                choices: [
+                  chatRequests.length === 1
+                    ? {
+                        finish_reason: "tool_calls",
+                        message: {
+                          content: null,
+                          tool_calls: [
+                            {
+                              id: "call_1",
+                              type: "function",
+                              function: {
+                                name: "t3_check",
+                                arguments: '{"value":"t3-byok"}',
+                              },
+                            },
+                          ],
+                        },
+                      }
+                    : {
+                        finish_reason: "stop",
+                        message: { content: "ok" },
+                      },
+                ],
+              }),
+            );
+          });
+          server.listen(0, "127.0.0.1");
+          await NodeEvents.EventEmitter.once(server, "listening");
+          return server;
+        }),
+        (server) =>
+          Effect.promise(
+            () =>
+              new Promise<void>((resolve) => {
+                server.closeAllConnections();
+                server.close(() => resolve());
+              }),
+          ),
+      );
+      const address = upstream.address();
+      if (!address || typeof address === "string") throw new Error("Missing upstream port");
+      const upstreamBase = `http://127.0.0.1:${address.port}/v1/openai/native/`;
+      const instanceId = ProviderInstanceId.make("codex-chat-byok");
+      const launches: Array<
+        Parameters<CodexAdapterSupport.CodexAppServerClientFactoryShape["open"]>[0]
+      > = [];
+      const driver = yield* CodexDriver.create({
+        instanceId,
+        displayName: "Codex Chat BYOK",
+        enabled: false,
+        environment: [
+          { name: "T3_CODEX_API_FORMAT", value: "chatCompletions", sensitive: false },
+          { name: "T3_CODEX_BASE_URL", value: upstreamBase, sensitive: false },
+          { name: "T3_CODEX_API_KEY", value: "upstream-secret", sensitive: true },
+        ],
+        config: {
+          ...CodexDriver.defaultConfig(),
+          connectionMode: "byok",
+          runtimeSource: "local",
+          binaryPath: "/selected/codex",
+          customModels: ["deepseek-v4.1-flash"],
+        },
+      }).pipe(
+        Effect.provideService(
+          CodexAdapterSupport.CodexAppServerClientFactory,
+          CodexAdapterSupport.CodexAppServerClientFactory.of({
+            open: (launch) =>
+              Effect.sync(() => launches.push(launch)).pipe(
+                Effect.andThen(Effect.die("Stop after launch capture")),
+              ),
+          }),
+        ),
+      );
+
+      expect(driver.continuationIdentity.continuationKey).toContain(":chatCompletions");
+      const native = yield* driver.resolveNativeCli!;
+      expect(native.environment.T3_CODEX_API_KEY).toBeTruthy();
+      expect(native.environment.T3_CODEX_API_KEY).not.toBe("upstream-secret");
+      expect(native.args.join(" ")).toContain("http://127.0.0.1:");
+      expect(native.args.join(" ")).not.toContain("/v1/openai/native");
+      expect(native.args.join(" ")).not.toContain("upstream-secret");
+
+      yield* driver.orchestrationAdapter
+        .openSession({
+          threadId: ThreadId.make("chat-byok-thread"),
+          providerSessionId: ProviderSessionId.make("chat-byok-session"),
+          modelSelection: { instanceId, model: "deepseek-v4.1-flash" },
+          runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy.make({
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            cwd: (yield* ServerConfig.ServerConfig).stateDir,
+          }),
+        })
+        .pipe(Effect.scoped, Effect.exit);
+      expect(launches).toHaveLength(1);
+      expect(launches[0]!.environment.T3_CODEX_API_KEY).not.toBe("upstream-secret");
+      expect(launches[0]!.settings.launchArgs).toContain("http://127.0.0.1:");
+
+      const conn = yield* driver.validateEndpoint!({ instanceId, check: "connection" });
+      expect(conn.authenticated).toBe(true);
+      const modelCheck = yield* driver.validateEndpoint!({
+        instanceId,
+        check: "model",
+        model: "deepseek-v4.1-flash",
+      });
+      expect(modelCheck.authenticated).toBe(true);
+      expect(modelCheck.message).toBe("The model completed a Chat Completions tool round trip.");
+      expect(chatRequests).toHaveLength(2);
+    }).pipe(
+      Effect.provide(FetchHttpClient.layer),
+      Effect.provideService(
+        ChildProcessSpawner.ChildProcessSpawner,
+        ChildProcessSpawner.make(() =>
+          Effect.succeed(
+            ChildProcessSpawner.makeHandle({
+              pid: ChildProcessSpawner.ProcessId(1),
+              exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+              exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) }),
+              isRunning: Effect.succeed(false),
+              kill: () => Effect.void,
+              unref: Effect.succeed(Effect.void),
+              stdin: Sink.drain,
+              stdout: Stream.make(
+                new TextEncoder().encode(
+                  JSON.stringify({
+                    models: [
+                      {
+                        slug: "bundled-model",
+                        supported_in_api: true,
+                        base_instructions: "Fixture instructions",
+                        context_window: 120_000,
+                      },
+                    ],
+                  }),
+                ),
+              ),
+              stderr: Stream.empty,
+              all: Stream.empty,
+              getInputFd: () => Sink.drain,
+              getOutputFd: () => Stream.empty,
+            }),
+          ),
+        ),
+      ),
+    ),
+  );
+
+  it.effect(
+    "reports the upstream origin instead of the local proxy port in Chat Completions snapshots",
+    () =>
+      Effect.gen(function* () {
+        const upstreamOrigin = "https://gateway.example";
+        const decodeRequest = Schema.decodeUnknownEffect(
+          Schema.fromJsonString(
+            Schema.Struct({ id: Schema.optionalKey(Schema.Number), method: Schema.String }),
+          ),
+        );
+        const spawner = ChildProcessSpawner.make((command) => {
+          if (ChildProcess.isStandardCommand(command) && command.args.includes("app-server")) {
+            const proxyBase = command.options.env?.T3_CODEX_BASE_URL ?? "";
+            expect(proxyBase).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/v1$/);
+            return Effect.gen(function* () {
+              const output = yield* Effect.acquireRelease(
+                Queue.unbounded<Uint8Array>(),
+                Queue.shutdown,
+              );
+              return ChildProcessSpawner.makeHandle({
+                pid: ChildProcessSpawner.ProcessId(2),
+                exitCode: Effect.never,
+                exitStatus: Effect.never,
+                isRunning: Effect.succeed(true),
+                kill: () => Effect.void,
+                unref: Effect.succeed(Effect.void),
+                stdin: Sink.forEach((chunk: Uint8Array) =>
+                  Effect.gen(function* () {
+                    const { id, method } = yield* decodeRequest(
+                      new TextDecoder().decode(chunk),
+                    ).pipe(Effect.orDie);
+                    if (id === undefined) return Effect.void;
+                    const result =
+                      method === "initialize"
+                        ? {
+                            userAgent: "codex/0.179.0",
+                            codexHome: "/home",
+                            platformFamily: "unix",
+                            platformOs: "linux",
+                          }
+                        : method === "account/read"
+                          ? { account: null, requiresOpenaiAuth: false }
+                          : method === "config/read"
+                            ? {
+                                config: {
+                                  model_provider: "t3_byok",
+                                  model_providers: {
+                                    t3_byok: {
+                                      base_url: proxyBase,
+                                      env_key: "T3_CODEX_API_KEY",
+                                      model_catalog_url: null,
+                                      http_headers: null,
+                                      env_http_headers: null,
+                                      experimental_bearer_token: null,
+                                    },
+                                  },
+                                },
+                                origins: {},
+                              }
+                            : { data: [] };
+                    return yield* Queue.offer(
+                      output,
+                      new TextEncoder().encode(`${JSON.stringify({ id, result })}\n`),
+                    );
+                  }),
+                ),
+                stdout: Stream.fromQueue(output),
+                stderr: Stream.empty,
+                all: Stream.empty,
+                getInputFd: () => Sink.drain,
+                getOutputFd: () => Stream.empty,
+              });
+            });
+          }
+          return Effect.succeed(
+            ChildProcessSpawner.makeHandle({
+              pid: ChildProcessSpawner.ProcessId(1),
+              exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+              exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) }),
+              isRunning: Effect.succeed(false),
+              kill: () => Effect.void,
+              unref: Effect.succeed(Effect.void),
+              stdin: Sink.drain,
+              stdout: Stream.make(
+                new TextEncoder().encode(
+                  JSON.stringify({
+                    models: [
+                      {
+                        slug: "bundled-model",
+                        supported_in_api: true,
+                        base_instructions: "Fixture instructions",
+                        context_window: 120_000,
+                      },
+                    ],
+                  }),
+                ),
+              ),
+              stderr: Stream.empty,
+              all: Stream.empty,
+              getInputFd: () => Sink.drain,
+              getOutputFd: () => Stream.empty,
+            }),
+          );
+        });
+        const instance = yield* CodexDriver.create({
+          instanceId: ProviderInstanceId.make("codex-chat-origin"),
+          displayName: "Codex Chat Origin",
+          enabled: true,
+          environment: [
+            { name: "T3_CODEX_API_FORMAT", value: "chatCompletions", sensitive: false },
+            {
+              name: "T3_CODEX_BASE_URL",
+              value: `${upstreamOrigin}/v1/openai/native/`,
+              sensitive: false,
+            },
+            { name: "T3_CODEX_API_KEY", value: "upstream-secret", sensitive: true },
+          ],
+          config: {
+            ...CodexDriver.defaultConfig(),
+            connectionMode: "byok",
+            runtimeSource: "local",
+            binaryPath: "/selected/codex",
+            customModels: ["deepseek-v4.1-flash"],
+          },
+        }).pipe(
+          Effect.updateService(ProviderHost.ProviderHost, (host) => ({
+            ...host,
+            awaitServerReady: Effect.never,
+          })),
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Effect.provideService(
+            HttpClient.HttpClient,
+            HttpClient.make((request) =>
+              Effect.succeed(
+                HttpClientResponse.fromWeb(
+                  request,
+                  Response.json({ data: [{ id: "deepseek-v4.1-flash" }] }),
+                ),
+              ),
+            ),
+          ),
+        );
+        const snapshot = yield* instance.snapshot.refresh;
+        expect(snapshot.auth.endpoint).toBe(upstreamOrigin);
+        expect(snapshot.models.some((model) => model.slug === "deepseek-v4.1-flash")).toBe(true);
+      }),
   );
 });
