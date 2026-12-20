@@ -496,6 +496,69 @@ it("says a turn diff cut off at the server's size limit is incomplete", async ()
     .toBeVisible();
 });
 
+it.each([false, true])(
+  "records folds once when revealing an expanded file again with default collapse %s",
+  async (collapsed) => {
+    using context = setup("origin/orphan");
+    state.diffFilesCollapsed = collapsed;
+    state.checkpoints = [
+      {
+        runId: "run",
+        checkpointTurnCount: 1,
+        checkpointRef: "ref",
+        status: "ready",
+        files: [],
+        assistantMessageId: null,
+        completedAt: "2026-01-01T00:00:00Z",
+      },
+    ];
+    const file = (path: string) =>
+      `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -0,0 +1 @@\n+${path} line\n`;
+    state.checkpointDiff = { diff: file("first.txt") + file("second.txt") };
+    const run = RunId.make("run");
+    useDiffPanelStore.getState().selectTurn(context.threadRef, run, "second.txt");
+    let writes = 0;
+    const unsubscribe = useDiffPanelSessionStore.subscribe(() => {
+      writes += 1;
+    });
+    try {
+      await using screen = await render(
+        <RegistryContext.Provider value={context.registry}>
+          <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
+            <DiffPanel
+              threadRef={context.threadRef}
+              composerDraftTarget={context.threadRef}
+              workspaceMutationId={null}
+              visible
+            />
+          </div>
+        </RegistryContext.Provider>,
+      );
+      const secondToggle = screen.getByRole("button", { name: "Collapse second.txt" });
+      await expect.element(secondToggle).toHaveAttribute("aria-expanded", "true");
+      await expect
+        .element(
+          screen.getByRole("button", {
+            name: collapsed ? "Expand first.txt" : "Collapse first.txt",
+          }),
+        )
+        .toBeVisible();
+      expect(writes).toBe(1);
+      for (const path of ["first.txt", "second.txt", "first.txt"]) {
+        await act(() => useDiffPanelStore.getState().selectTurn(context.threadRef, run, path));
+      }
+      await expect.element(screen.getByText("first.txt line", { exact: true })).toBeVisible();
+      await expect
+        .element(screen.getByRole("button", { name: "Collapse first.txt" }))
+        .toHaveAttribute("aria-expanded", "true");
+      // Only expanding the folded first file changes the session.
+      expect(writes).toBe(collapsed ? 2 : 1);
+    } finally {
+      unsubscribe();
+    }
+  },
+);
+
 it("opens a tool call diff expanded and uses the path its agent recorded", async () => {
   using context = setup("origin/orphan");
   state.diffFilesCollapsed = true;
