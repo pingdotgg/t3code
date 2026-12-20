@@ -1,5 +1,8 @@
+import type { ConnectionCatalogEntry } from "@t3tools/client-runtime/connection";
 import { managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
-import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import * as Effect from "effect/Effect";
+import { describe, expect, it } from "@effect/vitest";
+import { afterEach, vi } from "vite-plus/test";
 
 import { appAtomRegistry } from "../../state/atom-registry";
 import {
@@ -14,6 +17,14 @@ import { restoreCloudComposerDrafts } from "../../state/use-composer-drafts";
 vi.mock("@clerk/expo", () => ({
   ClerkProvider: vi.fn(),
   useAuth: vi.fn(),
+}));
+
+const secureItems = new Map<string, string>();
+vi.mock("expo-secure-store", () => ({
+  getItem: (key: string) => secureItems.get(key) ?? null,
+  getItemAsync: async (key: string) => secureItems.get(key) ?? null,
+  setItemAsync: async (key: string, value: string) => void secureItems.set(key, value),
+  deleteItemAsync: async (key: string) => void secureItems.delete(key),
 }));
 
 vi.mock("@clerk/expo/token-cache", () => ({
@@ -75,6 +86,7 @@ function fakeClerk() {
 
 afterEach(() => {
   deactivateCloudRelayAccount();
+  secureItems.clear();
   vi.clearAllMocks();
 });
 
@@ -108,4 +120,44 @@ describe("cloudAccountService", () => {
     // Clerk already had this account on its first emission, so this is not a fresh sign-in.
     expect(vi.mocked(requestConnectOnboarding)).not.toHaveBeenCalled();
   });
+
+  it.effect("ends a launch-restored session when Clerk names another account", () =>
+    Effect.gen(function* () {
+      // A fresh module graph: the restore runs once per launch.
+      vi.resetModules();
+      const [registry, relay, restore, service] = yield* Effect.promise(() =>
+        Promise.all([
+          import("../../state/atom-registry"),
+          import("@t3tools/client-runtime/relay"),
+          import("./relaySessionRestore"),
+          import("./cloudAccountService"),
+        ]),
+      );
+      secureItems.set("t3code.cloud.relay-account", "account-1");
+      const relayEntry = {
+        enabled: true,
+        target: { _tag: "RelayConnectionTarget" },
+      } as unknown as ConnectionCatalogEntry;
+
+      restore.restoreRelaySession([relayEntry]);
+      const restored = registry.appAtomRegistry.get(relay.managedRelaySessionAtom);
+      expect(restored?.accountId).toBe("account-1");
+
+      const { clerk, emit } = fakeClerk();
+      Object.assign(clerk, { session: { getToken: async () => "account-2-token" } });
+      using _detach = { [Symbol.dispose]: service.cloudAccountService.attach(clerk) };
+      emit("account-2");
+
+      // Account 1's environments never get account 2's Clerk token.
+      expect(yield* restored!.readClerkToken()).toBeNull();
+      yield* Effect.promise(() =>
+        vi.waitFor(() => {
+          expect(registry.appAtomRegistry.get(relay.managedRelaySessionAtom)?.accountId).toBe(
+            "account-2",
+          );
+          expect(secureItems.get("t3code.cloud.relay-account")).toBe("account-2");
+        }),
+      );
+    }),
+  );
 });

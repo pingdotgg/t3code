@@ -26,10 +26,17 @@ import {
 import { removeCloudEnvironments } from "./cloud-drafts";
 import { clearConnectOnboardingRequest, requestConnectOnboarding } from "./connectOnboarding";
 import { resolveRelayClerkTokenOptions } from "./publicConfig";
+import {
+  cancelRelaySessionRestore,
+  forgetRelayAccount,
+  handOffRestoredRelaySession,
+  rememberRelayAccount,
+} from "./relaySessionRestore";
 
 type ClerkInstance = ReturnType<typeof getClerkInstance>;
 
 export function deactivateCloudRelayAccount(): void {
+  forgetRelayAccount();
   setAgentAwarenessRelayTokenProvider(null);
   setManagedRelaySession(appAtomRegistry, null);
 }
@@ -39,6 +46,8 @@ export function activateCloudRelayAccount(
   tokenProvider: () => Promise<string | null>,
 ): void {
   setAgentAwarenessRelayTokenProvider(tokenProvider, accountId);
+  rememberRelayAccount(accountId, tokenProvider);
+  // The same account keeps the session restored at launch, so its connects stay authorized.
   setManagedRelaySession(appAtomRegistry, {
     accountId,
     readClerkToken: tokenProvider,
@@ -87,12 +96,15 @@ export const cloudAccountService = createCloudAccountService<ClerkInstance>({
   // lock-screen activities and the persisted registration for the next attach.
   detach: () => {
     releaseAgentAwarenessRelayTokenProvider();
+    cancelRelaySessionRestore();
     setManagedRelaySession(appAtomRegistry, null);
   },
   // A not-yet-presented onboarding request belongs to the account that left.
   onSignOutTransition: clearConnectOnboardingRequest,
   cleanUp: ({ source, accountId, wasActive }) => cleanUpCloudAccount(source, accountId, wasActive),
   prepare: async ({ source, accountId, isCurrent }) => {
+    // Before draft restore, so a launch-restored session reads tokens as soon as Clerk loads.
+    handOffRestoredRelaySession(accountId, clerkTokenReader(source));
     const storedAccount = await getComposerCloudAccountId();
     if (storedAccount !== null && storedAccount !== accountId) {
       await cleanUpCloudAccount(source, storedAccount, false);
