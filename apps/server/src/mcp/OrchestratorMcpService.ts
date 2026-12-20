@@ -186,6 +186,7 @@ const SECRET_REQUEST_STEER_DELIVERY_WAIT_MS = 500;
 const MAX_LISTED_TASKS = 10;
 const DEFAULT_THREAD_LIST_LIMIT = 10;
 const DEFAULT_THREAD_READ_LIMIT = 10;
+const SELF_READ_SCAN_LIMIT = 100;
 const DEFAULT_THREAD_RUN_LIMIT = 1;
 const DEFAULT_THREAD_ITEM_MAX_CHARS = 500;
 const THREAD_READ_TRUNCATED_NOTE =
@@ -4121,37 +4122,43 @@ const make = Effect.gen(function* () {
       const newestFirst = input.beforePosition !== undefined || input.afterPosition === undefined;
       const skipReads =
         view === "activity" && input.itemId === undefined && scope.thread?.threadId === shell.id;
-      let afterPosition = input.afterPosition;
-      let beforePosition = newestFirst
-        ? (input.beforePosition ?? Number.POSITIVE_INFINITY)
-        : undefined;
-      const readPage = () =>
+      const readPage = (pageSize: number) =>
         threadManagement
           .getTimelinePage(shell.id, {
-            ...(afterPosition === undefined ? {} : { afterPosition }),
-            ...(beforePosition === undefined ? {} : { beforePosition }),
-            limit,
+            ...(input.afterPosition === undefined ? {} : { afterPosition: input.afterPosition }),
+            ...(newestFirst
+              ? { beforePosition: input.beforePosition ?? Number.POSITIVE_INFINITY }
+              : {}),
+            limit: pageSize,
             view,
             ...(input.itemId === undefined ? {} : { itemId: input.itemId }),
           })
           .pipe(Effect.mapError(threadManagementFailure));
-      let timeline = yield* readPage();
-      let visibleItems = timeline.items;
-      // Keep original positions and cross read-only pages without returning a dead cursor.
-      while (skipReads) {
-        visibleItems = timeline.items.filter(
+      let timeline = yield* readPage(limit);
+      const visible = (rows: typeof timeline.items) =>
+        rows.filter(
           ({ item }) =>
             item.type !== "dynamic_tool" ||
             item.status !== "completed" ||
             resolveT3McpToolId(item.toolName) !== "t3_thread_read",
         );
-        const edge = newestFirst ? timeline.items[0] : timeline.items.at(-1);
-        if (visibleItems.length || !edge || !(newestFirst ? timeline.hasEarlier : timeline.hasMore))
-          break;
-        if (newestFirst) beforePosition = edge.position;
-        else afterPosition = edge.position;
-        timeline = yield* readPage();
+      let visibleItems = skipReads ? visible(timeline.items) : timeline.items;
+      // Widen once at the original bounds so the opposite cursor still describes this window.
+      if (
+        skipReads &&
+        limit < SELF_READ_SCAN_LIMIT &&
+        timeline.items.length === limit &&
+        !visibleItems.length &&
+        (newestFirst ? timeline.hasEarlier : timeline.hasMore)
+      ) {
+        timeline = yield* readPage(SELF_READ_SCAN_LIMIT);
+        visibleItems = visible(timeline.items);
       }
+      const clipped = visibleItems.length > limit;
+      if (clipped)
+        visibleItems = newestFirst ? visibleItems.slice(-limit) : visibleItems.slice(0, limit);
+      const hasEarlier = timeline.hasEarlier || (newestFirst && clipped);
+      const hasMore = timeline.hasMore || (!newestFirst && clipped);
       const messageIdsByThread = new Map<ThreadId, Array<MessageId>>();
       for (const row of visibleItems) {
         if (row.item.type !== "user_message" && row.item.type !== "assistant_message") continue;
@@ -4196,7 +4203,7 @@ const make = Effect.gen(function* () {
           recentRuns,
           nextPosition: null,
           hasMore: false,
-          ...(timeline.hasEarlier ? { earlierPosition: 0 } : {}),
+          ...(hasEarlier ? { earlierPosition: 0 } : {}),
           note: THREAD_READ_TRUNCATED_NOTE,
         },
         visibleItems.map((row) => ({
@@ -4259,14 +4266,17 @@ const make = Effect.gen(function* () {
         }
       }
       const earlierPosition =
-        timeline.hasEarlier || start > 0 ? (items[0]?.position ?? null) : null;
+        hasEarlier || start > 0
+          ? (items[0]?.position ?? timeline.items[0]?.position ?? null)
+          : null;
       if (!readPastEnd) observe?.(view === "messages" ? "agentMessages" : "agentActivity", page);
       return {
         thread,
         recentRuns,
         items,
-        nextPosition: items.at(-1)?.position ?? null,
-        hasMore: timeline.hasMore || (!newestFirst && items.length < visibleItems.length),
+        nextPosition:
+          items.at(-1)?.position ?? (hasMore ? (timeline.items.at(-1)?.position ?? null) : null),
+        hasMore: hasMore || (!newestFirst && items.length < visibleItems.length),
         ...(earlierPosition === null ? {} : { earlierPosition }),
         ...(items.some((item) => item.textTruncated) ? { note: THREAD_READ_TRUNCATED_NOTE } : {}),
       } satisfies OrchestratorMcpThreadReadResult;

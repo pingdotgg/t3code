@@ -821,29 +821,37 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
       const projection = makeProjection(shell, {
         runs: [makeRun({ id: activeRunId, ordinal: 1, status: "running" })],
       });
-      const rows = [0, 1, 2].map((position) =>
+      const rows = Array.from({ length: 496 }, (_, position) =>
         makeDynamicToolTimelineRow({
           position,
           sourceThreadId: parentThreadId,
           sourceItemId: TurnItemId.make(`read-${position}`),
           runId: activeRunId,
-          toolName: position === 1 ? "other" : "mcp__t3-code__t3_thread_read",
+          toolName: position === 0 || position === 493 ? "other" : "mcp__t3-code__t3_thread_read",
           toolInput: { threadId: parentThreadId },
           toolOutput: {},
         }),
       );
+      let reads = 0;
       const layer = layerService({
         getTimelinePage: (_, options) => {
-          const position = options.itemId
-            ? 0
-            : options.beforePosition === undefined
-              ? (options.afterPosition ?? -1) + 1
-              : Math.min(3, options.beforePosition) - 1;
+          reads++;
+          const after = options.afterPosition ?? -1;
+          const before = options.beforePosition ?? Infinity;
+          const window = rows.filter((row) =>
+            options.itemId
+              ? row.sourceItemId === options.itemId
+              : row.position > after && row.position < before,
+          );
+          const items =
+            options.beforePosition === undefined
+              ? window.slice(0, options.limit)
+              : window.slice(-options.limit);
           return Effect.succeed({
-            items: rows.slice(position, position + 1),
-            totalItems: 3,
-            hasMore: position < 2,
-            hasEarlier: position > 0,
+            items,
+            totalItems: rows.length,
+            hasMore: (items.at(-1)?.position ?? before - 1) < rows.length - 1,
+            hasEarlier: (items[0]?.position ?? after + 1) > 0,
           });
         },
         getThreadRecords: () => Effect.succeed(projection),
@@ -854,15 +862,36 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
       yield* Effect.gen(function* () {
         const service = yield* OrchestratorMcpService.OrchestratorMcpService;
         const read = { threadId: parentThreadId, view: "activity", limit: 1 } as const;
-        const latest = yield* service.readThread(makeScope(), read);
-        expect(latest.earlierPosition).toBe(1);
-        const first = yield* service.readThread(makeScope(), { ...read, afterPosition: -1 });
-        expect(first.nextPosition).toBe(1);
+        const window = yield* service.readThread(makeScope(), {
+          ...read,
+          afterPosition: 0,
+          beforePosition: 3,
+        });
+        expect(window.items).toEqual([]);
+        expect(window.hasMore).toBe(true);
+        expect(window.nextPosition).toBe(2);
+        expect(window.earlierPosition).toBe(1);
+        const end = yield* service.readThread(makeScope(), {
+          ...read,
+          afterPosition: 493,
+          beforePosition: 496,
+        });
+        expect(end.items).toEqual([]);
+        expect(end.hasMore).toBe(false);
+        expect(end.nextPosition).toBeNull();
+        reads = 0;
+        const latest = yield* service.readThread(makeScope(), { ...read, beforePosition: 493 });
+        expect(reads).toBeLessThanOrEqual(2);
+        expect(latest.earlierPosition).toBe(393);
+        const first = yield* service.readThread(makeScope(), { ...read, afterPosition: 0 });
+        expect(first.nextPosition).toBe(100);
+        const resumed = yield* service.readThread(makeScope(), { ...read, afterPosition: 490 });
+        expect(resumed.items.map((item) => item.position)).toEqual([493]);
         const direct = yield* service.readThread(makeScope(), {
           ...read,
-          itemId: TurnItemId.make("read-0"),
+          itemId: TurnItemId.make("read-1"),
         });
-        expect(direct.items[0]?.position).toBe(0);
+        expect(direct.items[0]?.position).toBe(1);
       }).pipe(Effect.provide(layer));
     }),
   );
