@@ -12382,8 +12382,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   ) {
     const parentProjection = yield* loadProjectionForCommand(
       command,
-      ["subagents", "nodes", "turnItems"],
+      ["runs", "subagents", "nodes", "turnItems"],
       {
+        runStatuses: ["queued"],
         subagentIds: [command.taskId],
         turnItemTypes: ["subagent"],
         nodeIds: [command.taskId],
@@ -19687,7 +19688,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (
       command.type === "delegated_task.wake-policy" ||
       (command.type === "delegated_task.remote.complete" &&
-        committed.storedEvents.some(({ event }) => event.type === "run.updated")) ||
+        committed.storedEvents.some(
+          ({ event }) =>
+            event.type === "run.updated" && event.payload.delegatedCompletion?.delivery != null,
+        )) ||
       isUnobservedAcknowledgement(command)
     ) {
       yield* mapDispatchError(command)(offerDelegatedCompletionDeliveries(command.parentThreadId));
