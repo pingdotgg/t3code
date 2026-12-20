@@ -4,6 +4,8 @@ import JSZip from "jszip";
 import { openRtf, openNotebook, openDocument } from "./extendedDocumentPreview";
 import { openEpub } from "./epubPreview";
 import { unlockOpenDocument } from "./openDocumentEncryption";
+import { PreviewError } from "./previewFailure";
+import { readBoundedDocument } from "./readBoundedDocument";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { remapFileCommentAnnotations } from "./fileCommentAnnotations";
@@ -1937,5 +1939,91 @@ describe("unlockOpenDocument", () => {
     await expect(unlockOpenDocument(await load(), "wrong")).rejects.toMatchObject({
       code: "password-incorrect",
     });
+  });
+});
+
+describe("readBoundedDocument", () => {
+  it("maps mid-stream body read failures to document-unavailable", async () => {
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array([1, 2, 3]));
+      },
+      pull(controller) {
+        controller.error(new TypeError("network error"));
+      },
+    });
+    vi.stubGlobal("fetch", async () => new Response(body, { status: 200 }));
+    try {
+      const error = await readBoundedDocument("/doc.pdf", new AbortController().signal, 1024).catch(
+        (cause: unknown) => cause,
+      );
+      expect(error).toBeInstanceOf(PreviewError);
+      expect(error).toMatchObject({ code: "document-unavailable" });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("maps arrayBuffer network failures to document-unavailable when limit is Infinity", async () => {
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array([1, 2, 3]));
+      },
+      pull(controller) {
+        controller.error(new TypeError("network error"));
+      },
+    });
+    vi.stubGlobal("fetch", async () => new Response(body, { status: 200 }));
+    try {
+      const error = await readBoundedDocument(
+        "/doc.pdf",
+        new AbortController().signal,
+        Infinity,
+      ).catch((cause: unknown) => cause);
+      expect(error).toBeInstanceOf(PreviewError);
+      expect(error).toMatchObject({ code: "document-unavailable" });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("rethrows abort errors instead of wrapping them as document-unavailable", async () => {
+    for (const limit of [1024, Infinity]) {
+      const controller = new AbortController();
+      const reason = new DOMException("cancelled", "AbortError");
+      const body = new ReadableStream<Uint8Array>({
+        pull(streamController) {
+          controller.abort(reason);
+          streamController.error(new TypeError("aborted stream"));
+        },
+      });
+      vi.stubGlobal("fetch", async () => new Response(body, { status: 200 }));
+      try {
+        await expect(readBoundedDocument("/doc.pdf", controller.signal, limit)).rejects.toBe(
+          reason,
+        );
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    }
+  });
+
+  it("preserves document-too-large when a stream exceeds limit", async () => {
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array(16));
+        controller.close();
+      },
+    });
+    vi.stubGlobal("fetch", async () => new Response(body, { status: 200 }));
+    try {
+      const error = await readBoundedDocument("/doc.pdf", new AbortController().signal, 8).catch(
+        (cause: unknown) => cause,
+      );
+      expect(error).toBeInstanceOf(PreviewError);
+      expect(error).toMatchObject({ code: "document-too-large" });
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

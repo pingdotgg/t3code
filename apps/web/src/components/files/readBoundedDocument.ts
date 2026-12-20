@@ -1,5 +1,5 @@
 import { filePreviewResponseSize } from "@t3tools/client-runtime/file-preview";
-import { PreviewError } from "./previewFailure";
+import { isPreviewError, PreviewError } from "./previewFailure";
 
 export async function readBoundedDocument(
   src: string,
@@ -9,10 +9,14 @@ export async function readBoundedDocument(
 ) {
   if (options.sizeBytes !== undefined && options.sizeBytes > limit)
     throw new PreviewError({ code: "document-too-large", sizeBytes: options.sizeBytes });
-  const response = await fetch(src, { signal, cache: options.cache ?? "default" }).catch(() => {
+  const unavailable = (cause: unknown): never => {
+    if (isPreviewError(cause)) throw cause;
     signal.throwIfAborted();
     throw new PreviewError({ code: "document-unavailable" });
-  });
+  };
+  const response = await fetch(src, { signal, cache: options.cache ?? "default" }).catch(
+    unavailable,
+  );
   const sizeBytes = filePreviewResponseSize(response) ?? options.sizeBytes;
   if (response.status === 413 || (sizeBytes ?? 0) > limit) {
     void response.body?.cancel().catch(() => undefined);
@@ -22,7 +26,7 @@ export async function readBoundedDocument(
     void response.body?.cancel().catch(() => undefined);
     throw new PreviewError({ code: "document-unavailable" });
   }
-  if (limit === Infinity) return response.arrayBuffer();
+  if (limit === Infinity) return response.arrayBuffer().catch(unavailable);
   const reader = response.body.getReader();
   const chunks: Uint8Array<ArrayBuffer>[] = [];
   let size = 0;
@@ -34,6 +38,8 @@ export async function readBoundedDocument(
       if (size > limit) throw new PreviewError({ code: "document-too-large" });
       chunks.push(value);
     }
+  } catch (cause) {
+    return unavailable(cause);
   } finally {
     await reader.cancel().catch(() => undefined);
   }
