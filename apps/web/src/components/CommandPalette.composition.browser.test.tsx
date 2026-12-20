@@ -130,7 +130,7 @@ vi.mock("../state/environments", async (original) => ({
         entry: { target: { _tag: "PrimaryConnectionTarget" } },
         serverConfig: {
           environment: { platform: { os: "linux" }, capabilities: { projectCloneTracking: true } },
-          settings: { addProjectBaseDirectory: "/workspace/" },
+          settings: { addProjectBaseDirectory: "/workspace/", sourceControlHosts: {} },
           newProjectsRoot: "/workspace/",
         },
       },
@@ -148,6 +148,7 @@ vi.mock("../state/entities", async (original) => ({
   useAnyEnvironmentHiding: () => false,
   useEnvironmentThreadRefs: () => [],
   useServerConfigs: () => new Map(),
+  useProjectOrganizationEnvironmentIds: () => new Set(),
   waitForProject: scopes.waitForProject,
 }));
 vi.mock("../state/queries", async (original) => ({

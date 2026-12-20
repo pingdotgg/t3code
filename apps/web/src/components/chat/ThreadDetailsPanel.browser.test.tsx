@@ -104,6 +104,8 @@ vi.mock(import("~/state/entities"), async (importOriginal) => ({
           issues: state.issues,
         }) as never,
   useThreadIssueLinks: (() => state.issues) as never,
+  useServerConfigEnvironmentIds: () =>
+    new Set(state.configLoaded ? [EnvironmentId.make("environment")] : []),
   useServerConfigs: (() =>
     new Map(
       state.configLoaded
