@@ -4463,7 +4463,7 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
-  // regression: #24115 the thread and live query follow a session refusal fallback
+  // regression: #24115 the thread and live query follow a session refusal fallback or org restriction
   it.effect("follows a session refusal fallback to the model the CLI switched to", () =>
     Effect.gen(function* () {
       const h = yield* makeClaudeHarness();
@@ -4504,6 +4504,57 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
         { model: "claude-opus-4-8" },
         { effortLevel: "high", fastMode: false, ultracode: null },
       ]);
+
+      // An organization restriction moves the session too, but only for the session's own model.
+      const fable: ModelSelection = { ...opus, model: "claude-fable-5-2" };
+      const restriction = (requested: string, effective: string) =>
+        F.raw({
+          type: "system",
+          subtype: "informational",
+          level: "warning",
+          content: `Model "${requested}" is restricted by your organization's settings. Using ${effective} instead.`,
+          model_restriction: {
+            requested_model: requested,
+            effective_model: effective,
+            at: "start",
+          },
+        });
+      const restricted = yield* makeClaudeHarness();
+      yield* restricted.startTurn("Hello.", { modelSelection: fable });
+      yield* restricted.claude.emitAll([
+        F.informational("A warning that names no model."),
+        restriction("claude-sonnet-4-6", "claude-opus-4-8"),
+        restriction(fable.model, opus.model),
+      ]);
+      yield* restricted.finishTurn();
+      assert.deepEqual(
+        restricted.harness.eventsOf("thread_model_selection.updated").map((e) => e.modelChange),
+        [{ from: fable.model, to: opus.model }],
+      );
+
+      // Claude Code rejects a live switch to a restricted model; a new process resumes on the pick.
+      const switching = yield* makeClaudeHarness({
+        query: {
+          onSetModel: (model) =>
+            model === fable.model
+              ? Effect.fail(
+                  new ClaudeAdapter.ClaudeAgentSdkQueryRunnerError({
+                    method: "setModel",
+                    cause: new Error(
+                      `Model "${model}" is restricted by your organization's settings.`,
+                    ),
+                  }),
+                )
+              : Effect.void,
+        },
+      });
+      yield* switching.startTurn("Hello.", { modelSelection: opus });
+      yield* switching.finishTurn();
+      yield* switching.startTurn("Again.", { modelSelection: fable });
+      assert.equal((yield* switching.finishTurn()).status, "completed");
+      assert.equal(switching.claude.processCount(), 2);
+      assert.equal(switching.claude.latestOptions()?.model, fable.model);
+      assert.equal(switching.claude.latestOptions()?.resume, NATIVE_SESSION);
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
