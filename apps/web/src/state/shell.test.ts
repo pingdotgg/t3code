@@ -6,14 +6,16 @@ import {
 } from "@t3tools/client-runtime/connection";
 import type { EnvironmentCatalogState } from "@t3tools/client-runtime/state/connections";
 import { EMPTY_SHELL_STATE, type EnvironmentShellState } from "@t3tools/client-runtime/state/shell";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId, type ServerConfig } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { environmentCatalog } from "../connection/catalog";
+import { serverEnvironment } from "./server";
 import {
   allEnvironmentShellsBootstrappedAtom,
+  allReachableShellsLiveAtom,
   createAllEnvironmentProjectSnapshotsReadyAtom,
   environmentShell,
 } from "./shell";
@@ -183,6 +185,40 @@ describe("all environment shells bootstrapped", () => {
       expect(bootstrapped(catalogState([]))).toBe(true);
     } finally {
       vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe("all reachable shells live", () => {
+  it("does not wait for an often-offline machine while another is connected", () => {
+    const connection = (
+      phase: SupervisorConnectionState["phase"],
+      attempt = 0,
+    ): SupervisorConnectionState => ({
+      ...AVAILABLE_CONNECTION_STATE,
+      desired: true,
+      phase,
+      attempt,
+    });
+    for (const remote of [connection("connecting"), connection("backoff", 1)]) {
+      const registry = AtomRegistry.make({
+        initialValues: [
+          [environmentCatalog.catalogAtom, AsyncResult.success(catalogState([LOCAL, REMOTE]))],
+          [environmentCatalog.stateAtom(LOCAL), AsyncResult.success(connection("connected"))],
+          [environmentShell.stateValueAtom(LOCAL), shellState("live")],
+          [environmentCatalog.stateAtom(REMOTE), AsyncResult.success(remote)],
+          [environmentShell.stateValueAtom(REMOTE), shellState("empty")],
+          [
+            serverEnvironment.configValueAtom(REMOTE),
+            { environment: { alwaysOn: false } } as ServerConfig,
+          ],
+        ],
+      });
+      try {
+        expect(registry.get(allReachableShellsLiveAtom)).toBe(true);
+      } finally {
+        registry.dispose();
+      }
     }
   });
 });
