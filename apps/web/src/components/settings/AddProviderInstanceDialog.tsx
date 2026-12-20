@@ -1,5 +1,5 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-
+import { ProviderIconUrlInput } from "./ProviderIconUrlInput";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 
 import { Radio as RadioPrimitive } from "@base-ui/react/radio";
@@ -225,7 +225,8 @@ export function AddProviderInstanceDialog({
     accentColor: "",
     instanceIdOverride: null,
   };
-  const { label, accentColor, instanceIdOverride } = identityByDriver[driver] ?? defaultIdentity;
+  const { label, accentColor, iconUrl, instanceIdOverride } =
+    identityByDriver[driver] ?? defaultIdentity;
   const instanceId =
     instanceIdOverride ??
     deriveAvailableInstanceId(
@@ -402,6 +403,7 @@ export function AddProviderInstanceDialog({
       enabled: true,
       ...(label.trim().length > 0 ? { displayName: label.trim() } : {}),
       ...(normalizedAccentColor ? { accentColor: normalizedAccentColor } : {}),
+      ...(iconUrl ? { iconUrl } : {}),
       ...(hasConfig ? { config } : {}),
       ...(isLocalAcp && localEnvironment.length > 0 ? { environment: localEnvironment } : {}),
     };
@@ -731,6 +733,18 @@ export function AddProviderInstanceDialog({
                       }}
                       onKeyDown={handleIdentityKeyDown}
                       aria-invalid={showInstanceIdError}
+                    />
+                  }
+                />
+                <SettingsRow
+                  title={gt`Icon`}
+                  description={gt`Optional HTTPS image URL for this instance.`}
+                  control={
+                    <ProviderIconUrlInput
+                      value={iconUrl}
+                      driverKind={driver}
+                      displayName={label || driverOption.label}
+                      onCommit={(value) => setIdentityDraft({ iconUrl: value })}
                     />
                   }
                 />

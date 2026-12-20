@@ -289,7 +289,7 @@ function SubagentAvatar({
           driverKind={driver}
           displayName={displayName ?? driver}
           accentColor={accentColor}
-          acpRegistryIconUrl={iconUrl}
+          iconUrl={iconUrl}
           showBadge={showBadge}
           badgePlacement={plain ? "inline" : "corner"}
           size="compact"
@@ -905,7 +905,7 @@ function HandoffEndpoint(props: {
             displayName={entry?.displayName ?? props.instanceId}
             accentColor={entry?.accentColor}
             acpRegistryAgentId={entry?.acpRegistryAgentId}
-            acpRegistryIconUrl={entry?.acpRegistryIconUrl}
+            iconUrl={entry?.iconUrl}
             showBadge={showBadge}
             size="compact"
             indicatorBackground="var(--background)"

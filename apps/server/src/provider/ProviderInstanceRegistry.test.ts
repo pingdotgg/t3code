@@ -294,7 +294,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("keeps the live instance when only displayName changes", () =>
+  it.effect("keeps the live instance when only displayName or icon changes", () =>
     Effect.gen(function* () {
       let closed = 0;
       const driver: typeof CodexDriver = {
@@ -324,6 +324,15 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       expect(yield* registry.getInstance(instanceId)).toBe(instance);
       yield* PubSub.take(changes);
       expect(yield* instance!.snapshot.getSnapshot).toMatchObject({ displayName: "Renamed" });
+      const iconUrl = "https://example.com/account-a.png";
+      yield* mutator.reconcile({ [instanceId]: { ...entry, displayName: "Renamed", iconUrl } });
+      yield* PubSub.take(changes);
+      expect(closed).toBe(0);
+      expect(yield* registry.getInstance(instanceId)).toBe(instance);
+      expect((yield* instance!.snapshot.getSnapshot).iconUrl).toBe(iconUrl);
+      yield* mutator.reconcile({ [instanceId]: { ...entry, displayName: "Renamed" } });
+      yield* PubSub.take(changes);
+      expect((yield* instance!.snapshot.getSnapshot).iconUrl).toBeUndefined();
     }).pipe(Effect.provide(layerTest)),
   );
 
@@ -930,6 +939,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
           [ghostId]: {
             driver: ProviderDriverKind.make("ghostDriver"),
             displayName: "A fork-only driver we don't ship",
+            iconUrl: "https://example.com/ghost.png",
             enabled: false,
             config: { arbitrary: "payload", preserved: true },
           },
@@ -951,6 +961,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         expect(ghost.driver).toBe("ghostDriver");
         expect(ghost.availability).toBe("unavailable");
         expect(ghost.unavailableReason).toMatch(/ghostDriver/);
+        expect(ghost.iconUrl).toBe("https://example.com/ghost.png");
       }).pipe(Effect.provide(layerTest)),
   );
 });
