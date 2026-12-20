@@ -137,7 +137,7 @@ const SCREENCAST_SETTLE_MS = 200;
 const SCREENCAST_MOTION_FRAMES = 4;
 const SCREENCAST_MOTION_WINDOW_MS = 300;
 const SCREENCAST_MOTION_QUALITY = 50;
-// Motion that outlasts this without a viewer scroll is ambient animation (an animated background,
+// Motion that outlasts this without viewer input is ambient animation (an animated background,
 // a spinner): it keeps full resolution at a reduced frame rate instead of staying downscaled.
 const SCREENCAST_MOTION_MAX_MS = 1000;
 const SCREENCAST_AMBIENT_FRAME_STRIDE = 6;
@@ -471,6 +471,8 @@ interface ViewerState {
   readonly resume: () => Promise<void>;
   paused: boolean;
   scrolledAt: number;
+  // Any viewer's scroll, drag or key press on the tab; ambient animation hands back every frame.
+  readonly interacted: () => void;
 
   requestedSize: { width: number; height: number; order: number } | null;
 }
@@ -3595,6 +3597,13 @@ const make = Effect.gen(function* () {
   ) => {
     const message = asRecord(raw);
     if (!message) return;
+    if (
+      message.type === "wheel" ||
+      (message.type === "key" && message.action !== "up") ||
+      (message.type === "mouse" && (message.action === "down" || num(message.buttons) !== 0))
+    ) {
+      for (const watching of tab.viewers) watching.interacted();
+    }
     const modifiers = modifiersOf(message);
     switch (message.type) {
       case "mouse": {
@@ -3857,6 +3866,7 @@ const make = Effect.gen(function* () {
     let screencastScale = 1;
     let ambient = false;
     let motionStartedAt = 0;
+    let interactedAt = 0;
     let streamPaused = input.paused === true;
     let streamGeneration = 0;
     let settleTimer: ReturnType<typeof setTimeout> | null = null;
@@ -4017,6 +4027,16 @@ const make = Effect.gen(function* () {
       resume: () => startScreencast(screencastScale),
       paused: streamPaused,
       scrolledAt: 0,
+      interacted: () => {
+        interactedAt = Date.now();
+        if (!ambient) return;
+        ambient = false;
+        // Paints between the input and the restart may be skipped by the sampled stream.
+        mayHaveDropped = true;
+        recentFrames.length = 0;
+        void startScreencast(1);
+        scheduleSettle();
+      },
       requestedSize: null,
     };
     yield* Effect.acquireRelease(
@@ -4079,19 +4099,14 @@ const make = Effect.gen(function* () {
       const arrivedAt = Date.now();
       recentFrames.push(arrivedAt);
       while (recentFrames[0]! < arrivedAt - SCREENCAST_MOTION_WINDOW_MS) recentFrames.shift();
-      if (ambient && arrivedAt - viewer.scrolledAt <= SCREENCAST_SETTLE_MS) {
-        // A scroll during ambient animation gets the responsive motion path back.
-        ambient = false;
-        recentFrames.length = 0;
-        void startScreencast(1);
-      } else if (!motion && !ambient && recentFrames.length >= SCREENCAST_MOTION_FRAMES) {
+      if (!motion && !ambient && recentFrames.length >= SCREENCAST_MOTION_FRAMES) {
         motion = true;
         motionStartedAt = arrivedAt;
         void startScreencast(0.5);
       } else if (
         motion &&
         arrivedAt - motionStartedAt >= SCREENCAST_MOTION_MAX_MS &&
-        arrivedAt - viewer.scrolledAt > SCREENCAST_SETTLE_MS
+        arrivedAt - interactedAt > SCREENCAST_SETTLE_MS
       ) {
         motion = false;
         ambient = true;
