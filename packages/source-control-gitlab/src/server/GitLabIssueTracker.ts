@@ -344,8 +344,11 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
           ["per_page", String(PAGE_SIZE)],
           ["page", String(input.page)],
           ["order_by", "created_at"],
-          ["sort", "asc"],
-          ...(input.onlyActivity === true ? [["activity_filter", "only_activity"] as const] : []),
+          ["sort", input.onlyActivity === true ? "asc" : "desc"],
+          [
+            "activity_filter",
+            input.onlyActivity === true ? "only_activity" : "only_comments",
+          ],
         ])}`,
         includeHeaders: true,
         decode: (raw) => {
@@ -357,7 +360,12 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
                   ? null
                   : input.page + 1
                 : nextPage;
-            return { ...notes, nextCursor: next === null ? null : String(next) };
+            return {
+              ...notes,
+              comments:
+                input.onlyActivity === true ? notes.comments : [...notes.comments].reverse(),
+              nextCursor: next === null ? null : String(next),
+            };
           });
         },
       });
