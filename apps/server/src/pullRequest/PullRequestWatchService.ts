@@ -1,6 +1,7 @@
 import {
   CommandId,
   ThreadId,
+  type OrchestrationV2ThreadShell,
   type PullRequestChecksState,
   type PullRequestUnavailableError,
   type PullRequestWatchUntil,
