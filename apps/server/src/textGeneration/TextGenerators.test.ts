@@ -244,3 +244,89 @@ it.effect("accepts null optional model names and content text", () =>
     expect(result).toEqual({ title: "Fix login" });
   }),
 );
+
+it.effect.each([
+  {
+    name: "ignores gemini and minimax substrings in favor of gpt-4o-mini",
+    models: [
+      "claude-sonnet-4",
+      "gemini-2.5-pro",
+      "models/gemini-2.5-pro",
+      "minimax-m2.5",
+      "gpt-4o-mini",
+    ],
+    expected: "gpt-4o-mini",
+  },
+  {
+    name: "matches gpt-5-mini over non-small models",
+    models: ["aaa-pro", "gemini-2.5-pro", "gpt-5-mini"],
+    expected: "gpt-5-mini",
+  },
+  {
+    name: "matches dated gpt-5-mini over gemini-2.5-pro",
+    models: ["gemini-2.5-pro", "gpt-5-mini-2025-08-07"],
+    expected: "gpt-5-mini-2025-08-07",
+  },
+  {
+    name: "matches o3-mini over gemini-2.5-pro and minimax-m2.5",
+    models: ["gemini-2.5-pro", "minimax-m2.5", "o3-mini"],
+    expected: "o3-mini",
+  },
+  {
+    name: "matches o4-mini over gemini-2.5-pro and minimax-m2.5",
+    models: ["gemini-2.5-pro", "minimax-m2.5", "o4-mini"],
+    expected: "o4-mini",
+  },
+  {
+    name: "matches gemini-2.5-flash over gemini-2.5-pro",
+    models: ["gemini-2.5-pro", "gemini-2.5-flash"],
+    expected: "gemini-2.5-flash",
+  },
+  {
+    name: "matches claude-haiku over non-small models",
+    models: ["aaa-pro", "minimax-m2.5", "claude-haiku"],
+    expected: "claude-haiku",
+  },
+  {
+    name: "matches gpt-4.1-nano over gemini-2.5-pro",
+    models: ["gemini-2.5-pro", "gpt-4.1-nano"],
+    expected: "gpt-4.1-nano",
+  },
+  {
+    name: "matches underscore-delimited mini tokens",
+    models: ["claude-sonnet-4", "gpt_4o_mini"],
+    expected: "gpt_4o_mini",
+  },
+  {
+    name: "ignores non-boundary substrings for mini, nano, flash, and haiku",
+    models: ["minicpm-v2", "nanobots", "flashlight", "haikus", "gpt-5-mini"],
+    expected: "gpt-5-mini",
+  },
+  {
+    name: "falls back to the first model when none match a small token",
+    models: ["gemini-2.5-pro", "minimax-m2.5"],
+    expected: "gemini-2.5-pro",
+  },
+])("picks the right automatic test model: $name", ({ models, expected }) =>
+  Effect.gen(function* () {
+    let sentModel: string | undefined;
+    const upstream = vi.fn<typeof fetch>(async (url, init) => {
+      if (String(url).endsWith("/chat/completions")) {
+        sentModel = JSON.parse(String(init?.body)).model;
+        return Response.json({
+          model: sentModel,
+          choices: [{ finish_reason: "stop", message: { content: "OK" } }],
+        });
+      }
+      return Response.json({ data: models.map((id) => ({ id })) });
+    });
+    const generators = yield* TextGenerators.TextGenerators.pipe(
+      Effect.provide(layer({ apiKey: "secret" })),
+    );
+    const tested = yield* generators
+      .listModels({ id: ID, test: true })
+      .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream));
+    expect(tested.testedModel).toBe(expected);
+    expect(sentModel).toBe(expected);
+  }),
+);
