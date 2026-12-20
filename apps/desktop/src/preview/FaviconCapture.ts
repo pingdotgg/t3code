@@ -203,6 +203,14 @@ function decodeInlineFaviconPayload(payload: string): Buffer | null {
   return decoded.subarray(0, outputOffset);
 }
 
+function trimAsciiSpaces(value: string): string {
+  let start = 0;
+  let end = value.length;
+  while (start < end && value.charCodeAt(start) === 0x20) start += 1;
+  while (end > start && value.charCodeAt(end - 1) === 0x20) end -= 1;
+  return start === 0 && end === value.length ? value : value.slice(start, end);
+}
+
 function parseInlineFavicon(
   url: string,
 ): { readonly buffer: Buffer; readonly mime: string } | null {
@@ -213,7 +221,7 @@ function parseInlineFavicon(
   const parameters = match[2]
     ?.split(";")
     .filter(Boolean)
-    .map((parameter) => parameter.replace(/^ +| +$/g, "").toLowerCase());
+    .map((parameter) => trimAsciiSpaces(parameter).toLowerCase());
   const payload = match[3];
   if (!mime || !parameters || !payload) return null;
   const base64 = parameters.at(-1) === "base64";
