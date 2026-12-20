@@ -658,6 +658,17 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    ["my dir/bad.v:3: syntax error", "my dir/bad.v:3"],
+    ["./my dir/bad.v:3: error: Malformed statement", "./my dir/bad.v:3"],
+    ["/tmp/my dir/bad.v:3: syntax error", "/tmp/my dir/bad.v:3"],
+    ["my dir/undecl.sv:2: error: Could not find variable ``y'' in ``t''", "my dir/undecl.sv:2"],
+  ])("opens the spaced Verilog path of the Icarus Verilog error %j at its line", (line, text) => {
+    expect(
+      extractTerminalLinks(line).map(({ text, start, end }) => ({ text, start, end })),
+    ).toEqual([{ text, start: 0, end: text.length }]);
+  });
+
+  it.each([
     ["Error: g.dot: syntax error in line 3 near '->'", "g.dot"],
     ["Error: graphs/g.gv: syntax error in line 3 near '->'", "graphs/g.gv"],
     ["Error: my app/g.dot: syntax error in line 3 near ';'", "my app/g.dot"],
