@@ -348,6 +348,16 @@ export const layer: Layer.Layer<
           providerTurnId,
           retained,
         );
+        return yield* makeCancellationEvents(input, threadId, pending);
+      },
+    );
+
+    const makeCancellationEvents = Effect.fn("ProviderEventIngestor.makeCancellationEvents")(
+      function* (
+        input: ProviderEventIngestInput,
+        threadId: ThreadId,
+        pending: ProjectionStore.ProjectionPendingNativeRequests,
+      ) {
         if (pending.runtimeRequests.length === 0) return [];
         const now = yield* DateTime.now;
         const requests = yield* Effect.forEach(pending.runtimeRequests, (request) =>
@@ -766,6 +776,14 @@ export const layer: Layer.Layer<
                 }),
               ];
             case "runtime_request.updated":
+              if (input.event.cancelWithRequest !== undefined) {
+                const { node, turnItem } = input.event.cancelWithRequest;
+                return yield* makeCancellationEvents(input, node.threadId, {
+                  runtimeRequests: [input.event.runtimeRequest],
+                  nodes: [node],
+                  turnItems: [turnItem],
+                });
+              }
               return [
                 yield* makeDomainEvent(input, {
                   type: "runtime-request.updated",
@@ -950,7 +968,8 @@ export const layer: Layer.Layer<
               input.event.type === "turn.terminal" ||
               input.event.type === "provider_turn.updated" ||
               (input.event.type === "runtime_request.updated" &&
-                input.event.runtimeRequest.kind === "user_input");
+                (input.event.runtimeRequest.kind === "user_input" ||
+                  input.event.cancelWithRequest !== undefined));
             const mapWriteError = (cause: unknown) =>
               new ProviderEventPublishError({
                 providerSessionId: input.providerSessionId,

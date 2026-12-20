@@ -253,6 +253,10 @@ export const ProviderAdapterEvent = Schema.Union([
     driver: ProviderDriverKind,
     threadId: Schema.optional(ThreadId),
     runtimeRequest: OrchestrationV2RuntimeRequest,
+    /** Cancel together so an answer committed before delivery wins for all three records. */
+    cancelWithRequest: Schema.optional(
+      Schema.Struct({ node: OrchestrationV2ExecutionNode, turnItem: OrchestrationV2TurnItem }),
+    ),
   }),
   Schema.Struct({
     type: Schema.Literal("plan.updated"),

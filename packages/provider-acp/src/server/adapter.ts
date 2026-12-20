@@ -3543,7 +3543,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             offered,
           }));
         });
-        const continuationRequested = yield* Ref.make<false | "worker" | "provider">(false);
+        type ContinuationSource = "worker" | "provider" | "request";
+        const continuationRequested = yield* Ref.make<false | ContinuationSource>(false);
         const continuationGeneration = yield* Ref.make(0);
         const continuationPermit = yield* Semaphore.make(1);
         const continuationClosed = yield* Ref.make(false);
@@ -7807,7 +7808,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
 
         const offerContinuationRun = Effect.fnUntraced(function* (
           sessionId: string,
-          source: "worker" | "provider" = "provider",
+          source: ContinuationSource = "provider",
         ) {
           if (continuationRequests === undefined) {
             return false;
@@ -7816,7 +7817,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             Effect.gen(function* () {
               if (yield* Ref.get(continuationClosed)) return Option.none();
               if (yield* Ref.get(stoppedRunQuarantine)) return Option.none();
-              if (yield* Ref.get(continuationRequested)) {
+              const requested = yield* Ref.get(continuationRequested);
+              if (requested) {
+                if (requested === "request" && source !== "request") {
+                  yield* Ref.set(continuationRequested, source);
+                }
                 // This completion piggybacks on the already-offered wake, so attach its ids to it.
                 const unassigned = yield* Ref.getAndSet(
                   unassignedEndedDetachedAwaitedIds,
@@ -8323,7 +8328,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 if ((yield* Ref.get(activeTurn)) !== null) return null;
                 if (openAgentRequests.get(transportRequestId) === "cancelled") return false;
                 const sessionId = yield* Ref.get(activeSessionId);
-                if (sessionId !== null) yield* offerContinuationRun(sessionId);
+                if (sessionId !== null) yield* offerContinuationRun(sessionId, "request");
                 const attached = Deferred.await(turnAttached);
                 if (!openAgentRequests.has(transportRequestId)) return attached;
                 const cancelled = yield* Deferred.make<false>();
@@ -8339,7 +8344,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         });
 
         const holdingAgentRequest =
-          (generation: number) =>
+          (generation: number, transportRequestId: string) =>
           <A, E, R>(effect: Effect.Effect<A, E, R>) =>
             Effect.suspend(() =>
               !followsAgentWorkState &&
@@ -8363,6 +8368,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                           const context = yield* Ref.get(activeTurn);
                           if (context !== null) yield* settleIdleWork(context);
                           if (context !== null && flavor.wakeOnDetachedRequest) {
+                            if (openAgentRequests.get(transportRequestId) === "cancelled") {
+                              return yield* rearmDeferredFinalize(context);
+                            }
                             // The agent goes on with its reply once the request is answered.
                             if (flavor.replyEndsWithUsageUpdate === true) {
                               context.replyOpen = true;
@@ -8491,7 +8499,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               // A reply can end before its continuation run starts; replay its end with its output.
               if (
                 update.sessionUpdate === "usage_update" &&
-                (yield* Ref.get(wakeBuffer)).length > 0
+                notification.sessionId === (yield* Ref.get(activeSessionId)) &&
+                ((yield* Ref.get(wakeBuffer)).length > 0 || (yield* Ref.get(continuationRequested)))
               ) {
                 yield* Ref.update(wakeBuffer, (current) => [...current, notification]);
               }
@@ -9417,25 +9426,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     status: "cancelled",
                     resolvedAt: now,
                   },
-                });
-                yield* emitProviderEvent({
-                  type: "node.updated",
-                  driver,
-                  node: {
-                    ...request.node,
-                    status: "cancelled",
-                    completedAt: now,
-                  },
-                });
-                yield* emitProviderEvent({
-                  type: "turn_item.updated",
-                  driver,
-                  turnItem: {
-                    ...request.turnItem,
-                    status: "cancelled",
-                    completedAt: now,
-                    updatedAt: now,
-                  },
+                  cancelWithRequest: { node: request.node, turnItem: request.turnItem },
                 });
               }),
             { concurrency: 1, discard: true },
@@ -10371,7 +10362,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     cause,
                   }),
               ),
-              holdingAgentRequest(handlerGeneration),
+              holdingAgentRequest(handlerGeneration, requestContext.requestId),
             ),
           );
           yield* targetRuntime.handleElicitation((params, requestContext) =>
@@ -10385,12 +10376,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 const mcpApprovalDisposition = yield* runRuntimeCallbackAtGeneration(
                   handlerGeneration,
                   Effect.gen(function* () {
-                    const context = yield* activeContext;
-                    const disposition = acpMcpToolApprovalElicitationDisposition(
-                      context.input.runtimePolicy,
-                      params,
-                      transportRequestId,
-                    );
+                    const disposition =
+                      openAgentRequests.get(transportRequestId) === "cancelled"
+                        ? ("cancel" as const)
+                        : acpMcpToolApprovalElicitationDisposition(
+                            (yield* activeContext).input.runtimePolicy,
+                            params,
+                            transportRequestId,
+                          );
                     if (disposition === undefined || disposition === "ask") {
                       return disposition;
                     }
@@ -10407,6 +10400,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   }),
                 );
                 if (Option.isNone(mcpApprovalDisposition)) return yield* Effect.never;
+                if (mcpApprovalDisposition.value === "cancel") return { action: "cancel" } as const;
                 if (mcpApprovalDisposition.value === "allow") {
                   return { action: "accept", content: {} } as const;
                 }
@@ -10431,6 +10425,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                       transportRequestId,
                       nativeResponseAcknowledgement,
                     );
+                    if (openAgentRequests.get(transportRequestId) === "cancelled") {
+                      return { action: "cancel" } as const;
+                    }
                     const accepted = yield* (
                       flavor.onUrlElicitation?.({
                         elicitationId,
@@ -10497,7 +10494,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   : form.respond(userInput.answers);
               yield* userInput.acknowledgeNativeResponse;
               return response;
-            }).pipe(holdingAgentRequest(handlerGeneration)),
+            }).pipe(holdingAgentRequest(handlerGeneration, requestContext.requestId)),
           );
           if (flavor.registerExtensions !== undefined) {
             yield* flavor.registerExtensions({
@@ -13381,9 +13378,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               yield* runtimeCallbackPermit.withPermit(reconcileOutlivingSubagents(context));
               if (drainedWakeCount === 0) {
                 if (continuationWasRequested && defersFinalizeForBackgroundWork) {
-                  // A roster wake has no coordinator reply to close with a usage update.
+                  // A request holds the turn itself and opens a reply when answered. It may
+                  // already have been withdrawn by the time this continuation attaches.
                   if (
-                    continuationWasRequested !== "worker" &&
+                    continuationWasRequested === "provider" &&
                     flavor.replyEndsWithUsageUpdate === true
                   ) {
                     context.replyOpen = true;
