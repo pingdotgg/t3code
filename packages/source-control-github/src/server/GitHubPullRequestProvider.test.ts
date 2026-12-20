@@ -958,3 +958,37 @@ describe("listChangeRequestsAcross", () => {
     }),
   );
 });
+
+describe("getChangeRequestArtifacts", () => {
+  it.effect("reads artifacts as the account Settings choose for the repository", () => {
+    const accounts: Array<string | null> = [];
+    return Effect.gen(function* () {
+      const provider = yield* make;
+      expect(provider.getChangeRequestArtifacts).toBeDefined();
+      yield* provider.getChangeRequestArtifacts!({
+        cwd: "/w",
+        host: "github.com",
+        repository: "acme/private-app",
+        number: 7,
+        page: 1,
+      });
+
+      expect(accounts).toEqual(["acme/private-app"]);
+    }).pipe(
+      Effect.provide(
+        Layer.merge(
+          mockGitHubPullRequestApi({
+            getPullRequestArtifacts: () => Effect.succeed({ items: [], hasNextPage: false }),
+          }),
+          Layer.mock(GitHubRequestPolicy.GitHubRequestPolicy)({
+            withRepositoryAccount: (input, effect) =>
+              Effect.suspend(() => {
+                accounts.push(input.repository);
+                return effect;
+              }),
+          }),
+        ),
+      ),
+    );
+  });
+});
