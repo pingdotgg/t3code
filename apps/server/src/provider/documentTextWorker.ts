@@ -7,6 +7,7 @@ import { characterEntities } from "character-entities";
 import { SaxesParser, type SaxesTagPlain } from "saxes";
 import * as Yauzl from "yauzl";
 import { notebookOutputGroups, notebookStreamText } from "@t3tools/shared/notebookOutput";
+import { terminalOutputPlainText } from "@t3tools/shared/terminalOutput";
 
 const MAX_INPUT = 16 * 1024 * 1024;
 const MAX_EXPANDED = 32 * 1024 * 1024;
@@ -2972,10 +2973,13 @@ async function readArchiveParts(zip: Yauzl.ZipFile, extension: string) {
 }
 
 const NOTEBOOK_CELL_TYPES = ["code", "markdown", "raw"];
-// Node leaves the intermediate and final bytes of controls such as CSI Ps SP q (cursor style).
-const NOTEBOOK_INTERMEDIATE_CSI = /(?:\u001b\[|\u009b)[0-?]*[ -/]+[@-~]/gu;
+// Strip ESC sequences as the preview does before Node can consume digits after ESC ( 0.
+// The shared helper only handles 7-bit escapes, so keep the C1 cursor-style fix here.
+const NOTEBOOK_C1_INTERMEDIATE_CSI = /\u009b[0-?]*[ -/]+[@-~]/gu;
 const stripNotebookControls = (text: string) =>
-  NodeUtil.stripVTControlCharacters(text.replace(NOTEBOOK_INTERMEDIATE_CSI, ""));
+  NodeUtil.stripVTControlCharacters(
+    terminalOutputPlainText(text.replace(NOTEBOOK_C1_INTERMEDIATE_CSI, "")),
+  );
 
 function* notebook(source: string): Generator<TextPart, void> {
   const book: unknown = JSON.parse(source.replace(/^\uFEFF/u, ""));

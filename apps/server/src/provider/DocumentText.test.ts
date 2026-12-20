@@ -700,7 +700,7 @@ describe("DocumentText", () => {
     }).pipe(Effect.provide(layer)),
   );
 
-  it.effect("keeps cursor-style codes out of saved notebook text and refreshes old extracts", () =>
+  it.effect("keeps notebook text next to terminal controls and refreshes old extracts", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
       const documents = yield* DocumentText.DocumentText;
@@ -709,6 +709,12 @@ describe("DocumentText", () => {
       const cursorStyle = "\u001b[2 q";
       const outputs = [
         { output_type: "stream", name: "stdout", text: ["\u001b[2", " qBuild passed\n"] },
+        // xterm's smacs and rmacs select and restore the character set.
+        {
+          output_type: "stream",
+          name: "stdout",
+          text: ["Latency: \u001b(", "042.3\u001b(B ms\n"],
+        },
         { output_type: "display_data", data: { "text/plain": "\u009b2 qReport ready\n" } },
         {
           output_type: "error",
@@ -722,11 +728,11 @@ describe("DocumentText", () => {
         path,
         JSON.stringify({ cells: [{ cell_type: "code", source: "build()", outputs }] }),
       );
-      const previous = path + "-v4.txt";
+      const previous = path + "-v8.txt";
       const current = extractedTextPath(path);
-      NodeFS.writeFileSync(previous, " qBuild passed\n qReport ready\n");
+      NodeFS.writeFileSync(previous, "Build passed\nLatency: .3 ms\nReport ready\n");
       const expected =
-        "Output:\nBuild passed\nReport ready\nValueError: bad value\nCheck input\nExisting green text";
+        "Output:\nBuild passed\nLatency: 42.3 ms\nReport ready\nValueError: bad value\nCheck input\nExisting green text";
       expect(yield* Effect.promise(() => extractDocumentText(path, ".ipynb"))).toContain(expected);
       expect(yield* documents.ensure(path)).toBe(current);
       expect(NodeFS.readFileSync(current, "utf8")).toContain(expected);
