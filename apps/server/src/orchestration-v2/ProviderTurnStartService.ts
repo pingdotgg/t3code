@@ -1069,7 +1069,6 @@ export const layer: Layer.Layer<
         )
           ? switchHandoff
           : undefined;
-      let rewoundRunIds: ReadonlySet<RunId> | undefined;
       const firstHandoff =
         rewoundSwitch ??
         (run.freshContext !== true && providerThread !== undefined
@@ -1077,6 +1076,7 @@ export const layer: Layer.Layer<
               if (
                 handoff.delivery !== undefined ||
                 handoff.status !== "ready" ||
+                handoff.history === undefined ||
                 handoff.strategy !== "full_thread_summary" ||
                 handoff.toProviderThreadId !== providerThread.id ||
                 handoff.fromProviderThreadIds.length !== 1 ||
@@ -1084,17 +1084,20 @@ export const layer: Layer.Layer<
                 handoff.coveredRunOrdinals.from < contextBoundary
               )
                 return false;
-              // A queued run can survive a deeper rewind at the end of the covered range.
-              // Check the messages that actually went into this recovery summary.
-              const discarded = (rewoundRunIds ??= new Set(
-                projection.runs
-                  .filter((source) => source.status === "rolled_back")
-                  .map((source) => source.id),
-              ));
+              // Rollback stamps completedAt. Earlier rewinds were already excluded at creation,
+              // but a later one invalidates even the IDs of items omitted for budget.
+              const { from, to } = handoff.coveredRunOrdinals;
               return (
-                discarded.has(handoff.targetRunId) &&
-                handoff.history?.messages.every(
-                  (item) => item.runId === null || !discarded.has(item.runId),
+                projection.runs.some(
+                  (source) => source.id === handoff.targetRunId && source.status === "rolled_back",
+                ) &&
+                !projection.runs.some(
+                  (source) =>
+                    source.status === "rolled_back" &&
+                    source.ordinal >= from &&
+                    source.ordinal <= to &&
+                    source.completedAt !== null &&
+                    DateTime.isGreaterThanOrEqualTo(source.completedAt, handoff.createdAt),
                 )
               );
             })
