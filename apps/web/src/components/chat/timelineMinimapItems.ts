@@ -135,6 +135,9 @@ function markdownNodeText(node: Nodes): string {
   if (node.type === "text") return node.value;
   if (node.type === "element" && node.tagName === "br") return " ";
   if (node.type === "element" && node.tagName === "img") return String(node.properties.alt ?? "");
+  if (node.type === "element" && node.tagName === "input" && node.properties.type === "checkbox") {
+    return node.properties.checked ? "[x]" : "[ ]";
+  }
   if (node.type !== "element" && node.type !== "root") return "";
   // Footnote markers and the footnote list are not part of the message's prose.
   if (
