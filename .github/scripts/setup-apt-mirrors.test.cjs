@@ -15,26 +15,93 @@ function extractActionScript() {
   return match[1].replace(/^        /gm, "");
 }
 
+const MIRRORS = {
+  princeton: "https://mirror.math.princeton.edu/pub/ubuntu",
+  berkeley: "https://mirrors.ocf.berkeley.edu/ubuntu",
+  archive: "https://archive.ubuntu.com/ubuntu",
+  kernel: "https://mirrors.edge.kernel.org/ubuntu",
+};
+
 const mirrorCases = [
   {
-    name: "rewrites direct and mirror+file sources with healthy mirrors",
-    unreachable: "none",
+    name: "ranks healthy mirrors fastest-first using Packages.xz speed",
+    responses: {
+      [MIRRORS.princeton]: { packages: "2500000.500", inRelease: "100000" },
+      [MIRRORS.berkeley]: { packages: "6400000.250", inRelease: "100000" },
+      [MIRRORS.archive]: { packages: "2500000.500", inRelease: "100000" },
+      [MIRRORS.kernel]: { packages: "900000.000", inRelease: "100000" },
+    },
     expectedMirrors:
-      "https://mirrors.edge.kernel.org/ubuntu\tpriority:1\n" +
-      "https://mirror.math.princeton.edu/pub/ubuntu\tpriority:2\n" +
-      "https://archive.ubuntu.com/ubuntu\tpriority:3\n",
+      `${MIRRORS.berkeley}\tpriority:1\n` +
+      `${MIRRORS.princeton}\tpriority:2\n` +
+      `${MIRRORS.archive}\tpriority:3\n` +
+      `${MIRRORS.kernel}\tpriority:4\n`,
+    expectedProbeSuffixes: [
+      "/dists/noble/main/binary-amd64/Packages.xz",
+      "/dists/noble/main/binary-amd64/Packages.xz",
+      "/dists/noble/main/binary-amd64/Packages.xz",
+      "/dists/noble/main/binary-amd64/Packages.xz",
+    ],
   },
   {
-    name: "excludes an unreachable primary mirror from every package download",
-    unreachable: "https://mirrors.edge.kernel.org/ubuntu",
+    name: "excludes a throttled mirror that times out on Packages.xz even if InRelease succeeds",
+    responses: {
+      [MIRRORS.princeton]: { packages: "4100000", inRelease: "400000" },
+      [MIRRORS.berkeley]: { packages: "5200000", inRelease: "400000" },
+      [MIRRORS.archive]: { packages: "3300000", inRelease: "400000" },
+      [MIRRORS.kernel]: { packages: "fail", inRelease: "200000" },
+    },
     expectedMirrors:
-      "https://mirror.math.princeton.edu/pub/ubuntu\tpriority:2\n" +
-      "https://archive.ubuntu.com/ubuntu\tpriority:3\n",
+      `${MIRRORS.berkeley}\tpriority:1\n` +
+      `${MIRRORS.princeton}\tpriority:2\n` +
+      `${MIRRORS.archive}\tpriority:3\n`,
+    expectedProbeSuffixes: [
+      "/dists/noble/main/binary-amd64/Packages.xz",
+      "/dists/noble/main/binary-amd64/Packages.xz",
+      "/dists/noble/main/binary-amd64/Packages.xz",
+      "/dists/noble/main/binary-amd64/Packages.xz",
+    ],
   },
   {
-    name: "fails when no mirror is reachable",
-    unreachable: "all",
+    name: "falls back to InRelease when every mirror misses the Packages.xz probe budget",
+    responses: {
+      [MIRRORS.princeton]: { packages: "fail", inRelease: "180000" },
+      [MIRRORS.berkeley]: { packages: "fail", inRelease: "fail" },
+      [MIRRORS.archive]: { packages: "fail", inRelease: "320000" },
+      [MIRRORS.kernel]: { packages: "fail", inRelease: "fail" },
+    },
+    expectedMirrors: `${MIRRORS.archive}\tpriority:1\n${MIRRORS.princeton}\tpriority:2\n`,
+    expectedProbeSuffixes: [
+      "/dists/noble/main/binary-amd64/Packages.xz",
+      "/dists/noble/main/binary-amd64/Packages.xz",
+      "/dists/noble/main/binary-amd64/Packages.xz",
+      "/dists/noble/main/binary-amd64/Packages.xz",
+      "/dists/noble/InRelease",
+      "/dists/noble/InRelease",
+      "/dists/noble/InRelease",
+      "/dists/noble/InRelease",
+    ],
+  },
+  {
+    name: "fails when no mirror is reachable on Packages.xz or InRelease",
+    responses: {
+      [MIRRORS.princeton]: { packages: "fail", inRelease: "fail" },
+      [MIRRORS.berkeley]: { packages: "fail", inRelease: "fail" },
+      [MIRRORS.archive]: { packages: "fail", inRelease: "fail" },
+      [MIRRORS.kernel]: { packages: "fail", inRelease: "fail" },
+    },
+    expectFailure: true,
     expectedMirrors: "",
+    expectedProbeSuffixes: [
+      "/dists/noble/main/binary-amd64/Packages.xz",
+      "/dists/noble/main/binary-amd64/Packages.xz",
+      "/dists/noble/main/binary-amd64/Packages.xz",
+      "/dists/noble/main/binary-amd64/Packages.xz",
+      "/dists/noble/InRelease",
+      "/dists/noble/InRelease",
+      "/dists/noble/InRelease",
+      "/dists/noble/InRelease",
+    ],
   },
 ];
 
@@ -60,19 +127,40 @@ for (const scenario of mirrorCases) {
       "deb http://security.ubuntu.com/ubuntu/ noble-security main\n",
     );
 
-    // Redirect `/etc/apt` in the action script to our temporary directory and provide a PATH shim
-    // for `sudo` and GNU-compatible `sed -i` so `find -exec` invokes it on both Linux and macOS.
+    const responseLines = Object.entries(scenario.responses).flatMap(([mirror, outcomes]) => [
+      `${mirror}/dists/noble/main/binary-amd64/Packages.xz\t${outcomes.packages}`,
+      `${mirror}/dists/noble/InRelease\t${outcomes.inRelease}`,
+    ]);
+    const responsesFile = join(tempRoot, "curl-responses.tsv");
+    writeFileSync(responsesFile, `${responseLines.join("\n")}\n`);
+
+    // Redirect `/etc/apt` in the action script to our temporary directory and provide PATH shims
+    // for `sudo`, `dpkg`, `curl`, and GNU-compatible `sed -i` so tests are deterministic on Linux
+    // and macOS.
     const binDir = join(tempRoot, "bin");
     mkdirSync(binDir, { recursive: true });
     writeFileSync(join(binDir, "sudo"), '#!/usr/bin/env bash\nexec "$@"\n', { mode: 0o755 });
     writeFileSync(
+      join(binDir, "dpkg"),
+      `#!/usr/bin/env bash
+if [ "\${1:-}" = "--print-architecture" ]; then
+  echo "amd64"
+  exit 0
+fi
+exit 1
+`,
+      { mode: 0o755 },
+    );
+    writeFileSync(
       join(binDir, "curl"),
       `#!/usr/bin/env bash
 printf '%s\\n' "$*" >> "$T3_TEST_CURL_LOG"
-if [ "$T3_TEST_UNREACHABLE_MIRROR" = all ]; then exit 22; fi
-case "\${!#}" in
-  "$T3_TEST_UNREACHABLE_MIRROR"/*) exit 22 ;;
-esac
+url="\${!#}"
+outcome=$(awk -F '\\t' -v u="$url" '$1 == u { print $2; exit }' "$T3_TEST_CURL_RESPONSES")
+if [ -z "$outcome" ] || [ "$outcome" = "fail" ]; then
+  exit 28
+fi
+printf '%s' "$outcome"
 `,
       { mode: 0o755 },
     );
@@ -110,19 +198,23 @@ fi
         env: {
           ...process.env,
           PATH: `${binDir}:${process.env.PATH}`,
-          T3_TEST_UNREACHABLE_MIRROR: scenario.unreachable,
+          T3_TEST_CURL_RESPONSES: responsesFile,
           T3_TEST_CURL_LOG: join(tempRoot, "curl.log"),
         },
       });
       const mirrors = readFileSync(join(etcApt, "t3-ubuntu-mirrors.txt"), "utf8");
       assert.equal(mirrors, scenario.expectedMirrors);
       const probes = readFileSync(join(tempRoot, "curl.log"), "utf8").trim().split("\n");
-      assert.equal(probes.length, 3);
-      for (const probe of probes) {
+      assert.equal(probes.length, scenario.expectedProbeSuffixes.length);
+      for (const [index, probe] of probes.entries()) {
         assert.match(probe, /--connect-timeout 3 --max-time 5/);
-        assert.match(probe, /\/dists\/noble\/InRelease$/);
+        assert.match(probe, /--write-out %\{speed_download\}/);
+        assert.ok(
+          probe.endsWith(scenario.expectedProbeSuffixes[index]),
+          `Expected probe ${index} (${probe}) to end with ${scenario.expectedProbeSuffixes[index]}`,
+        );
       }
-      if (scenario.unreachable === "all") {
+      if (scenario.expectFailure) {
         assert.equal(result.status, 1, result.stderr);
         assert.match(result.stderr, /No reachable Ubuntu package mirror/);
         return;
