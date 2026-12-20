@@ -224,6 +224,15 @@ export interface GhosttyMouseInput {
 // advertises xterm-256color, whose kf15/kf27/... are CSI 1;m R. Terminfo keys only apply in
 // keypad-transmit mode (smkx), so that mode marks a terminfo reader; raw parsers never set it.
 const MODIFIED_F3 = /^\x1b\[13;(\d+)~$/;
+/** Exports and style offsets `readCell` resolves once per core instead of per cell. */
+interface CellReader {
+  readonly getMulti: ReturnType<GhosttyRuntime["fn"]>;
+  readonly get: ReturnType<GhosttyRuntime["fn"]>;
+  readonly styleSize: number;
+  readonly flagsOffset: number;
+  readonly underlineColorOffset: number;
+}
+
 /** Mouse report input: UTF-8 text, or one UTF-16 code unit per byte when `binary`. */
 interface GhosttyMouseReport {
   readonly data: string;
@@ -356,10 +365,19 @@ export class GhosttyTerminalCore {
   private rowColors: Pick<GhosttySnapshot, "foreground" | "background"> | null = null;
   // Shared unstyled ASCII and blank cells by codepoint, valid for the current rowColors.
   private plainCells: GhosttyCell[] = [];
+  private readonly cellReader: CellReader;
   private disposed = false;
 
   private constructor(runtime: GhosttyRuntime) {
     this.runtime = runtime;
+    const { size: styleSize, fields: styleFields } = runtime.layout("GhosttyStyle");
+    this.cellReader = {
+      getMulti: runtime.fn("ghostty_render_state_row_cells_get_multi"),
+      get: runtime.fn("ghostty_render_state_row_cells_get"),
+      styleSize,
+      flagsOffset: styleFields.flags!.offset,
+      underlineColorOffset: styleFields.underline_color!.offset,
+    };
   }
 
   static async create(
@@ -1457,11 +1475,10 @@ export class GhosttyTerminalCore {
     defaultForeground: GhosttyColor,
     defaultBackground: GhosttyColor,
   ): GhosttyCell {
-    const { size: styleSize, fields: styleFields } = this.runtime.layout("GhosttyStyle");
-    const cellsGetMulti = this.runtime.fn("ghostty_render_state_row_cells_get_multi");
-    const cellsGet = this.runtime.fn("ghostty_render_state_row_cells_get");
-    this.runtime.memoryBytes().fill(0, this.style, this.style + styleSize);
-    const result = cellsGetMulti(
+    const reader = this.cellReader;
+    const cellsGet = reader.get;
+    this.runtime.memoryBytes().fill(0, this.style, this.style + reader.styleSize);
+    const result = reader.getMulti(
       cellsIterator,
       5,
       this.cellQuery + CELL_QUERY.keys,
@@ -1516,9 +1533,7 @@ export class GhosttyTerminalCore {
       wide = this.runtime.memoryDataView().getUint32(this.scratch + 8, true);
     }
     // Read the style after allocation and ABI calls, which can grow WASM memory.
-    const flags = this.runtime
-      .memoryDataView()
-      .getUint16(this.style + styleFields.flags!.offset, true);
+    const flags = this.runtime.memoryDataView().getUint16(this.style + reader.flagsOffset, true);
     if ((flags & STYLE_FLAG.inverse) !== 0) {
       [foreground, background] = [background, foreground];
     }
@@ -1527,7 +1542,7 @@ export class GhosttyTerminalCore {
     }
     const underline = (flags & STYLE_FLAG.underline) !== 0;
     const underlineColor = underline
-      ? this.styleColor(this.style + styleFields.underline_color!.offset)
+      ? this.styleColor(this.style + reader.underlineColorOffset)
       : undefined;
     return {
       text,

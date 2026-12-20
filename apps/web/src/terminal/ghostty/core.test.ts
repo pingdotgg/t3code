@@ -356,7 +356,6 @@ describe("GhosttyTerminalCore snapshots", () => {
   });
 
   it("reads unstyled cells in bulk and decodes only styled, wide, erased and selected cells", async () => {
-    const core = await createCore();
     const runtime = await loadGhosttyRuntime();
     const fn = runtime.fn.bind(runtime);
     let decodedCells = 0;
@@ -368,6 +367,7 @@ describe("GhosttyTerminalCore snapshots", () => {
         return call(...args);
       };
     });
+    const core = await createCore();
     core.write("a b\r\n\x1b[31mR\x1b[0m界x\r\n\x1b[44m\x1b[K");
 
     const [plain, mixed, erased] = core.snapshot().rowData;
