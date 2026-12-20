@@ -138,23 +138,37 @@ export function withShownPullRequestStats(
   return changed ? next : entries;
 }
 
-function compareUpdatedAtDesc(left: PullRequestListEntry, right: PullRequestListEntry): number {
-  const rightTime = Date.parse(right.updatedAt);
-  const leftTime = Date.parse(left.updatedAt);
-  return (Number.isNaN(rightTime) ? 0 : rightTime) - (Number.isNaN(leftTime) ? 0 : leftTime);
+function sortByUpdatedAtDesc<T extends Pick<PullRequestListEntry, "updatedAt">>(
+  entries: Array<T>,
+): Array<T> {
+  if (entries.length < 2) return entries;
+  const decorated = new Array<{ readonly entry: T; readonly updatedAtMs: number }>(entries.length);
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i]!;
+    const parsed = Date.parse(entry.updatedAt);
+    decorated[i] = { entry, updatedAtMs: Number.isNaN(parsed) ? 0 : parsed };
+  }
+  decorated.sort((left, right) => right.updatedAtMs - left.updatedAtMs);
+  for (let i = 0; i < entries.length; i += 1) {
+    entries[i] = decorated[i]!.entry;
+  }
+  return entries;
 }
 
 export function mergePullRequestListEntries(
   previous: ReadonlyArray<PullRequestListEntry>,
   incoming: ReadonlyArray<PullRequestListEntry>,
 ): ReadonlyArray<PullRequestListEntry> {
-  const entries = new Map(previous.map((entry) => [pullRequestListKey(entry), entry]));
+  const entries = new Map<string, PullRequestListEntry>();
+  for (const entry of previous) {
+    entries.set(pullRequestListKey(entry), entry);
+  }
   for (const entry of incoming) {
     const key = pullRequestListKey(entry);
     const held = entries.get(key);
     if (!held || (entry.observedAt ?? 0) >= (held.observedAt ?? 0)) entries.set(key, entry);
   }
-  return [...entries.values()].sort(compareUpdatedAtDesc);
+  return sortByUpdatedAtDesc([...entries.values()]);
 }
 
 export interface PullRequestListPages {
@@ -276,7 +290,7 @@ export function mergeEnvironmentPullRequestPages(
     }
   }
   return {
-    entries: entries.sort(compareUpdatedAtDesc),
+    entries: sortByUpdatedAtDesc(entries),
     viewers,
     localSearchHosts,
     errors,
