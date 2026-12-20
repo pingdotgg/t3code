@@ -23,6 +23,7 @@ import {
 } from "./baseSchemas.ts";
 import {
   ScheduledTask,
+  ScheduledTaskClockStatus,
   ScheduledTaskRunStatus,
   ScheduledTaskSchedule,
   ScheduledTaskUpsertSchedule,
@@ -1023,6 +1024,7 @@ export type OrchestratorMcpListScheduledTasksInput =
 
 export const OrchestratorMcpListScheduledTasksResult = Schema.Struct({
   tasks: Schema.Array(OrchestratorMcpScheduledTask),
+  clock: Schema.optional(ScheduledTaskClockStatus),
 });
 export type OrchestratorMcpListScheduledTasksResult =
   typeof OrchestratorMcpListScheduledTasksResult.Type;

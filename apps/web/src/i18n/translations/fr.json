@@ -469,6 +469,49 @@
   "ea21c65daf87e2cb": "Saisissez un nom pour cette vue.",
   "e904762129dd1de6": ["Utilisez ", ["max"], " caractères au maximum."],
   "171d2bd28d10fcc1": "Une vue portant ce nom existe déjà.",
+  "71dc12ebbfbd0093": "Horloge : locale",
+  "f37d6d30aefe5816": "Le planificateur est injoignable. Nouvelle tentative dans quelques secondes.",
+  "6a62db8cfc0241a1": ["Dernière erreur : ", ["lastError"]],
+  "82a9921b4bf30d84": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " minuteur n'est pas encore confirmé par le planificateur."],
+        "other": [["count"], " minuteurs ne sont pas encore confirmés par le planificateur."]
+      }
+    ]
+  ],
+  "3d108e5ef8397e91": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " tâche activée n'a pas de minuteur de planificateur et ne s'exécutera pas."
+        ],
+        "other": [
+          ["count"],
+          " tâches activées n'ont pas de minuteur de planificateur et ne s'exécuteront pas."
+        ]
+      }
+    ]
+  ],
+  "1a7c678fb00af727": [
+    "Horloge : Trogon (",
+    ["owner"],
+    ") · ",
+    [
+      "connection",
+      "select",
+      {
+        "connected": "connectée",
+        "connecting": "connexion",
+        "other": "nouvelle tentative"
+      }
+    ]
+  ],
   "e72bf3694ce42fdd": "est égal à",
   "128f0ff976464016": "est différent de",
   "5b87f053a6eade85": "fait partie de",
@@ -18875,6 +18918,17 @@
   "ffd3cdd328e21c9d": "Copier",
   "8693499e957364d1": "Obtenir plus de tunnels",
   "903d91cbbe864b52": "Aucun environnement distant enregistré",
+  "71fd2f807cabba80": "Horloge des tâches",
+  "636ddb6f064a979e": "Ce qui démarre les tâches planifiées sur ce serveur.",
+  "13d6850857e23c42": "Les tâches s'exécutent avec le minuteur propre à ce serveur.",
+  "72fb6366cf110e95": "Les minuteurs sont synchronisés.",
+  "04927aa3f1bac276": [
+    "Dernière synchronisation ",
+    {
+      "t": "ScheduledRelativeLabel",
+      "i": 1
+    }
+  ],
   "b7ea7dfbb8ca647c": "Di",
   "eaa3e59bdbab5a0c": "Lu",
   "e18b319fd0e2ab91": "Ma",

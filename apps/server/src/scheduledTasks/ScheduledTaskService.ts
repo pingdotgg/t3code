@@ -17,6 +17,7 @@ import {
   type ScheduledTaskRotateWebhookTokenInput,
   type ScheduledTaskWebhookDeliveryOutcome,
   type ScheduledTaskWebhookFilter,
+  type ScheduledTaskClockStatus,
   type ScheduledTaskListResult,
   type ScheduledTaskMutationResult,
   type ScheduledTaskRunNowInput,
@@ -302,6 +303,8 @@ export class ScheduledTaskService extends Context.Service<
       id: ScheduledTaskId,
     ) => Effect.Effect<ScheduledTask | null, ScheduledTaskError>;
     readonly subscribeList: () => Stream.Stream<ScheduledTaskListResult, ScheduledTaskError>;
+    /** Which clock fires tasks and whether it is in sync, current value first. */
+    readonly subscribeClock: () => Stream.Stream<ScheduledTaskClockStatus>;
     readonly upsert: (
       input: ScheduledTaskUpsertInput,
     ) => Effect.Effect<ScheduledTaskMutationResult, ScheduledTaskError>;
@@ -3420,6 +3423,7 @@ export const layer = Layer.effect(
       find: findTask,
       findSettled,
       subscribeList,
+      subscribeClock: () => taskClock.status,
       upsert,
       setEnabled,
       delete: deleteTask,

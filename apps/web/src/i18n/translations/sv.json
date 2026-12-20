@@ -459,6 +459,49 @@
   "ea21c65daf87e2cb": "Ange ett namn för den här vyn.",
   "e904762129dd1de6": ["Använd högst ", ["max"], " tecken."],
   "171d2bd28d10fcc1": "Det finns redan en vy med det här namnet.",
+  "71dc12ebbfbd0093": "Klocka: lokal",
+  "f37d6d30aefe5816": "Det går inte att nå schemaläggaren. Försöker igen om några sekunder.",
+  "6a62db8cfc0241a1": ["Senaste fel: ", ["lastError"]],
+  "82a9921b4bf30d84": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " timer har ännu inte bekräftats av schemaläggaren."],
+        "other": [["count"], " timers har ännu inte bekräftats av schemaläggaren."]
+      }
+    ]
+  ],
+  "3d108e5ef8397e91": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " aktiverad uppgift saknar schemaläggartimer och kommer inte att köras."
+        ],
+        "other": [
+          ["count"],
+          " aktiverade uppgifter saknar schemaläggartimer och kommer inte att köras."
+        ]
+      }
+    ]
+  ],
+  "1a7c678fb00af727": [
+    "Klocka: Trogon (",
+    ["owner"],
+    ") · ",
+    [
+      "connection",
+      "select",
+      {
+        "connected": "ansluten",
+        "connecting": "ansluter",
+        "other": "försöker igen"
+      }
+    ]
+  ],
   "e72bf3694ce42fdd": "är lika med",
   "128f0ff976464016": "är inte lika med",
   "5b87f053a6eade85": "är en av",
@@ -18665,6 +18708,17 @@
   "ffd3cdd328e21c9d": "Kopiera",
   "8693499e957364d1": "Skaffa fler tunnlar",
   "903d91cbbe864b52": "Inga sparade fjärrmiljöer",
+  "71fd2f807cabba80": "Uppgiftsklocka",
+  "636ddb6f064a979e": "Vad som startar schemalagda uppgifter på den här servern.",
+  "13d6850857e23c42": "Uppgifter körs på den här serverns egen timer.",
+  "72fb6366cf110e95": "Timrarna är synkroniserade.",
+  "04927aa3f1bac276": [
+    "Senast synkroniserad ",
+    {
+      "t": "ScheduledRelativeLabel",
+      "i": 1
+    }
+  ],
   "b7ea7dfbb8ca647c": "Sö",
   "eaa3e59bdbab5a0c": "Må",
   "e18b319fd0e2ab91": "Ti",

@@ -4951,6 +4951,49 @@
   "ea21c65daf87e2cb": "Digite um nome para esta visualização.",
   "e904762129dd1de6": ["Use no máximo ", ["max"], " caracteres."],
   "171d2bd28d10fcc1": "Já existe uma visualização com este nome.",
+  "71dc12ebbfbd0093": "Relógio: Local",
+  "f37d6d30aefe5816": "Não foi possível acessar o agendador. Tentando novamente a cada poucos segundos.",
+  "6a62db8cfc0241a1": ["Último erro: ", ["lastError"]],
+  "82a9921b4bf30d84": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " temporizador ainda não foi confirmado pelo agendador."],
+        "other": [["count"], " temporizadores ainda não foram confirmados pelo agendador."]
+      }
+    ]
+  ],
+  "3d108e5ef8397e91": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " tarefa ativada não tem temporizador do agendador e não será executada."
+        ],
+        "other": [
+          ["count"],
+          " tarefas ativadas não têm temporizador do agendador e não serão executadas."
+        ]
+      }
+    ]
+  ],
+  "1a7c678fb00af727": [
+    "Relógio: Trogon (",
+    ["owner"],
+    ") · ",
+    [
+      "connection",
+      "select",
+      {
+        "connected": "conectado",
+        "connecting": "conectando",
+        "other": "tentando novamente"
+      }
+    ]
+  ],
   "e72bf3694ce42fdd": "é igual a",
   "128f0ff976464016": "é diferente de",
   "5b87f053a6eade85": "é um de",

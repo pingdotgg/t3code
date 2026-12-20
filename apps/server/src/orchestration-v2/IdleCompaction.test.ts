@@ -59,6 +59,7 @@ function scheduledTaskLookupLayer(tasks: ReadonlyMap<ScheduledTaskId, ScheduledT
       find: (id) => Effect.succeed(tasks.get(id) ?? null),
       findSettled: (id) => Effect.succeed(tasks.get(id) ?? null),
       subscribeList: () => Stream.empty,
+      subscribeClock: () => Stream.empty,
       upsert: unsupported,
       setEnabled: unsupported,
       delete: unsupported,

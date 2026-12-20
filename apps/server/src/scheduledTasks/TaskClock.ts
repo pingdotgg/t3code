@@ -1,4 +1,8 @@
-import { ScheduledTaskError, type ScheduledTask } from "@t3tools/contracts";
+import {
+  ScheduledTaskError,
+  type ScheduledTask,
+  type ScheduledTaskClockStatus,
+} from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { routineSpan } from "@t3tools/shared/observability";
 import * as Clock from "effect/Clock";
@@ -8,6 +12,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import type * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as SqlError from "effect/sql/SqlError";
 
@@ -53,6 +58,8 @@ export class TaskClock extends Context.Service<
     readonly nextRunAfterRun: typeof Schedule.nextRunAfterRun;
     readonly interruptedRunTiming: typeof Schedule.interruptedRunTiming;
     readonly invalidate: Effect.Effect<void>;
+    /** The current status first, then each change. Never ends. */
+    readonly status: Stream.Stream<ScheduledTaskClockStatus>;
     readonly interruptedDelivery?: (
       task: ScheduledTask,
     ) => Effect.Effect<InterruptedDelivery | undefined, ScheduledTaskError>;
@@ -126,6 +133,9 @@ const makeLocal = Effect.fn("TaskClock.makeLocal")(function* (listDueTasks: List
     nextRunAfterRun: Schedule.nextRunAfterRun,
     interruptedRunTiming: Schedule.interruptedRunTiming,
     invalidate: hint.invalidate,
+    status: Stream.make<[ScheduledTaskClockStatus]>({ kind: "local" }).pipe(
+      Stream.concat(Stream.never),
+    ),
     register: Effect.fn("TaskClock.register")(function* <E, R>(onOccurrence: OnOccurrence<E, R>) {
       const scope = yield* Effect.scope;
       yield* scheduler.register("scheduled-tasks", runDueTasks(scope, onOccurrence));

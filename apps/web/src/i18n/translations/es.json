@@ -464,6 +464,49 @@
   "ea21c65daf87e2cb": "Escribe un nombre para esta vista.",
   "e904762129dd1de6": ["Usa ", ["max"], " caracteres como máximo."],
   "171d2bd28d10fcc1": "Ya existe una vista con este nombre.",
+  "71dc12ebbfbd0093": "Reloj: Local",
+  "f37d6d30aefe5816": "No se puede acceder al planificador. Reintentando en unos segundos.",
+  "6a62db8cfc0241a1": ["Último error: ", ["lastError"]],
+  "82a9921b4bf30d84": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " temporizador aún no está confirmado por el planificador."],
+        "other": [["count"], " temporizadores aún no están confirmados por el planificador."]
+      }
+    ]
+  ],
+  "3d108e5ef8397e91": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " tarea habilitada no tiene temporizador del planificador y no se ejecutará."
+        ],
+        "other": [
+          ["count"],
+          " tareas habilitadas no tienen temporizador del planificador y no se ejecutarán."
+        ]
+      }
+    ]
+  ],
+  "1a7c678fb00af727": [
+    "Reloj: Trogon (",
+    ["owner"],
+    ") · ",
+    [
+      "connection",
+      "select",
+      {
+        "connected": "conectado",
+        "connecting": "conectando",
+        "other": "reintentando"
+      }
+    ]
+  ],
   "e72bf3694ce42fdd": "es igual a",
   "128f0ff976464016": "no es igual a",
   "5b87f053a6eade85": "es uno de",
@@ -18774,6 +18817,17 @@
   "ffd3cdd328e21c9d": "Copiar",
   "8693499e957364d1": "Obtener más túneles",
   "903d91cbbe864b52": "No hay entornos remotos guardados",
+  "71fd2f807cabba80": "Reloj de tareas",
+  "636ddb6f064a979e": "Qué inicia las tareas programadas en este servidor.",
+  "13d6850857e23c42": "Las tareas se ejecutan con el temporizador propio de este servidor.",
+  "72fb6366cf110e95": "Los temporizadores están sincronizados.",
+  "04927aa3f1bac276": [
+    "Última sincronización ",
+    {
+      "t": "ScheduledRelativeLabel",
+      "i": 1
+    }
+  ],
   "b7ea7dfbb8ca647c": "Do",
   "eaa3e59bdbab5a0c": "Lu",
   "e18b319fd0e2ab91": "Ma",

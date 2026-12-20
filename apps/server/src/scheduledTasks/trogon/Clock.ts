@@ -1,9 +1,17 @@
-import { ScheduledTaskError } from "@t3tools/contracts";
+import {
+  ScheduledTaskError,
+  type ScheduledTask,
+  type ScheduledTaskClockStatus,
+} from "@t3tools/contracts";
 import { SecretResolver } from "@t3tools/secret-provider-core/server/SecretResolver";
+import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Schedule from "effect/Schedule";
+import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { forkParked } from "../../serverActivation.ts";
@@ -13,17 +21,30 @@ import { makeReconciler } from "./Reconcile.ts";
 import * as Transport from "./Transport.ts";
 import { makeWire } from "./Wire.ts";
 
-const retry = <A, R>(effect: Effect.Effect<A, ScheduledTaskError, R>) =>
-  effect.pipe(
-    Effect.tapError((error) =>
-      Effect.logWarning("Retrying scheduler operation", {
-        message: error.message,
-        taskId: error.taskId,
-      }),
-    ),
-    // oxlint-disable-next-line t3code/no-unbounded-retry -- the scoped consumer and pending SQLite commands must recover after a broker outage
-    Effect.retry(Schedule.spaced("5 seconds")),
-  );
+type TrogonStatus = Extract<ScheduledTaskClockStatus, { readonly kind: "trogon" }>;
+
+const retry =
+  (onFailure: (error: ScheduledTaskError) => Effect.Effect<void>) =>
+  <A, R>(effect: Effect.Effect<A, ScheduledTaskError, R>) =>
+    effect.pipe(
+      Effect.tapError((error) =>
+        Effect.logWarning("Retrying scheduler operation", {
+          message: error.message,
+          taskId: error.taskId,
+        }).pipe(Effect.andThen(onFailure(error))),
+      ),
+      // oxlint-disable-next-line t3code/no-unbounded-retry -- the scoped consumer and pending SQLite commands must recover after a broker outage
+      Effect.retry(Schedule.spaced("5 seconds")),
+    );
+
+const sameStatus = (a: TrogonStatus, b: TrogonStatus) =>
+  a.connection === b.connection &&
+  a.lastError === b.lastError &&
+  a.lastSyncedAt === b.lastSyncedAt &&
+  a.unconfirmedTimers === b.unconfirmedTimers &&
+  a.unboundTasks === b.unboundTasks;
+
+const PENDING_COMMANDS = new Set(["create", "pause", "resume", "remove"]);
 
 export const layer = Layer.effect(
   TaskClock,
@@ -47,10 +68,45 @@ export const layer = Layer.effect(
     const secrets = yield* SecretResolver;
     const updates = yield* Queue.sliding<void>(1);
     const invalidate = Queue.offer(updates, undefined).pipe(Effect.asVoid);
+    const status = yield* SubscriptionRef.make<TrogonStatus>({
+      kind: "trogon",
+      owner,
+      connection: "connecting",
+      unconfirmedTimers: 0,
+      unboundTasks: 0,
+    });
+    const patch = (change: (current: TrogonStatus) => TrogonStatus) =>
+      SubscriptionRef.update(status, change);
+    const failed = (error: ScheduledTaskError) =>
+      patch((current) => ({ ...current, lastError: error.message }));
+    const measure = Effect.fn("Trogon.measure")(function* (tasks: Tasks) {
+      const bindings = yield* sql<{ task_id: string; state: string; retired: number }>`
+          SELECT task_id, state, retired FROM trogon_task_schedules`;
+      const bound = new Set(bindings.filter((b) => !b.retired).map((b) => b.task_id));
+      const list = yield* tasks.list;
+      yield* patch((current) => ({
+        ...current,
+        unconfirmedTimers: bindings.filter((b) => PENDING_COMMANDS.has(b.state)).length,
+        unboundTasks: list.filter(
+          ({ id, enabled, schedule, nextRunAt }) =>
+            enabled &&
+            schedule.type !== "webhook" &&
+            !(schedule.type === "once" && nextRunAt === null) &&
+            !bound.has(id),
+        ).length,
+      }));
+    });
+    const synced = Effect.gen(function* () {
+      const at = DateTime.formatIso(DateTime.makeUnsafe(yield* Clock.currentTimeMillis));
+      yield* patch(({ lastError: _, ...current }) => ({ ...current, lastSyncedAt: at }));
+    });
     return TaskClock.of({
       ...local,
       interruptedDelivery: recovery,
       invalidate: config ? invalidate : local.invalidate,
+      status: config
+        ? SubscriptionRef.changes(status).pipe(Stream.changesWith(sameStatus))
+        : local.status,
       register: Effect.fn("Trogon.register")(function* <E, R>(
         onOccurrence: OnOccurrence<E, R>,
         tasks: Tasks,
@@ -58,13 +114,19 @@ export const layer = Layer.effect(
         if (!config) yield* local.register(onOccurrence, tasks);
         const run = Effect.gen(function* () {
           const nc = yield* Transport.connect({ owner });
-          const { sync } = makeReconciler({
+          yield* patch((current) => ({ ...current, connection: "connected" }));
+          const { sync: reconcile } = makeReconciler({
             sql,
             owner,
             wire: makeWire(nc, owner),
             changed: tasks.changed,
           });
-          if (!config) return yield* sync([]);
+          const sync = (current: ReadonlyArray<ScheduledTask>) =>
+            reconcile(current).pipe(
+              Effect.tap(() => synced),
+              Effect.ensuring(measure(tasks).pipe(Effect.ignore)),
+            );
+          if (!config) return yield* reconcile([]);
           // SQLite retains both desired tasks and unfinished commands across a lost connection.
           yield* invalidate;
           // Command replies can beat the projection. Re-read current intent on a short retry
@@ -73,14 +135,20 @@ export const layer = Layer.effect(
             Effect.flatMap(sync),
             Effect.retry({ times: 2, schedule: Schedule.exponential("100 millis") }),
           );
-          const reconcile = Queue.take(updates).pipe(
-            Effect.andThen(retry(synchronize)),
+          const resync = Queue.take(updates).pipe(
+            Effect.andThen(retry(failed)(synchronize)),
             Effect.forever,
           );
           return yield* Transport.consume(nc, config, (delivery) =>
             deliver(sql, owner, tasks, onOccurrence, delivery, invalidate),
-          ).pipe(Effect.raceFirst(reconcile));
-        }).pipe(Effect.provideService(SecretResolver, secrets), Effect.scoped, retry);
+          ).pipe(Effect.raceFirst(resync));
+        }).pipe(
+          Effect.provideService(SecretResolver, secrets),
+          Effect.scoped,
+          retry((error) =>
+            patch((current) => ({ ...current, connection: "retrying", lastError: error.message })),
+          ),
+        );
         yield* forkParked(run);
       }),
     });

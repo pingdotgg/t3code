@@ -322,6 +322,27 @@ export const ScheduledTaskListResult = Schema.Struct({
 });
 export type ScheduledTaskListResult = typeof ScheduledTaskListResult.Type;
 
+export const ScheduledTaskClockInput = Schema.Struct({});
+export type ScheduledTaskClockInput = typeof ScheduledTaskClockInput.Type;
+
+/** Which clock fires scheduled tasks, and for an external clock whether its timers are in sync. */
+export const ScheduledTaskClockStatus = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("local") }),
+  Schema.Struct({
+    kind: Schema.Literal("trogon"),
+    owner: TrimmedNonEmptyString,
+    connection: Schema.Literals(["connecting", "connected", "retrying"]),
+    /** Why the latest connect or sync failed. Cleared by the next successful sync. */
+    lastError: Schema.optional(Schema.String),
+    lastSyncedAt: Schema.optional(IsoDateTime),
+    /** Timers whose latest command the scheduler has not confirmed. */
+    unconfirmedTimers: Schema.Int,
+    /** Enabled timed tasks with no timer. */
+    unboundTasks: Schema.Int,
+  }),
+]);
+export type ScheduledTaskClockStatus = typeof ScheduledTaskClockStatus.Type;
+
 export const ScheduledTaskUpsertInput = Schema.Struct({
   id: Schema.optional(ScheduledTaskId),
   requireExisting: Schema.optional(Schema.Boolean).annotate({
