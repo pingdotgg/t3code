@@ -252,7 +252,7 @@ function FileContent(props: {
   readonly threadId: ThreadId | null;
   readonly initialLine: number | null;
   readonly truncated: boolean;
-  /** Renders Markdown in lazily parsed chunks; set for files past the 1 MB preview. */
+  /** Shows the whole file as one selectable text, in place of source rows or rendered Markdown. */
   readonly selectable: boolean;
   readonly selectedRowIds?: ReadonlyArray<string>;
   readonly onPressLine?: (input: {
@@ -260,7 +260,6 @@ function FileContent(props: {
     readonly gesture: "tap" | "longPress";
   }) => void;
   readonly onRefresh?: () => Promise<void> | void;
-  readonly onCopyDocument?: () => void;
 }) {
   const gt = useGT();
   // Reopening a mutable host file must not reuse a poster from an earlier visit.
@@ -355,7 +354,7 @@ function FileContent(props: {
             inputComplete: !props.truncated,
           })}
         />
-      ) : props.activeMode === "preview" && isMarkdown ? (
+      ) : props.activeMode === "preview" && isMarkdown && !props.selectable ? (
         <FileMarkdownPreview
           cwd={props.cwd}
           environmentId={props.environmentId}
@@ -363,7 +362,6 @@ function FileContent(props: {
           relativePath={props.relativePath}
           threadId={props.threadId}
           onRefresh={props.onRefresh}
-          onCopyDocument={props.onCopyDocument}
         />
       ) : (
         <SourceFileSurface
@@ -700,7 +698,10 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
     readonly path: string;
     readonly mode: FileViewMode;
   } | null>(null);
-  const [textSelectionPath, setTextSelectionPath] = useState<string | null>(null);
+  const [textSelection, setTextSelection] = useState<{
+    readonly path: string;
+    readonly mode: FileViewMode;
+  } | null>(null);
   const [previewRevision, setPreviewRevision] = useState(0);
   const previewKey = JSON.stringify([environmentId, cwd, relativePath, previewRevision]);
   const [fullScreenPreview, setFullScreenPreview] = useState<FilePreviewSource | null>(null);
@@ -860,10 +861,7 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
       ? undefined
       : mediaActions.actions.find((action) => action.id === "save");
   const handleCopyContents = async () => {
-    if (
-      fileContents === null ||
-      (await tryCopyTextWithHaptic(fileContents, { verify: Platform.OS === "android" }))
-    ) {
+    if (fileContents === null || (await tryCopyTextWithHaptic(fileContents, { verify: true }))) {
       return;
     }
     if (shareTextAction === undefined || shareTextAction.disabled) {
@@ -899,14 +897,18 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
   const handleRetryPreview = () => {
     void assetPreview.refresh().finally(() => setPreviewRevision((current) => current + 1));
   };
+  // Source rows and rendered Markdown chunks are separate native texts, so a selection cannot
+  // cross them. Select text swaps in one selectable surface for the whole loaded file.
   const canSelectText =
-    resolvedActiveMode === "source" &&
+    relativePath !== null &&
     fileContents !== null &&
-    // One selectable view lays out the whole text; past the 1 MB preview that stalls.
-    fileContents.length <= 1024 * 1024;
-  const selectingText = canSelectText && textSelectionPath === relativePath;
+    (resolvedActiveMode === "source" || isMarkdownPreviewFile(relativePath));
+  const selectingText =
+    canSelectText &&
+    textSelection?.path === relativePath &&
+    textSelection.mode === resolvedActiveMode;
   usePreventRemove(selectingText, ({ data }) => {
-    setTextSelectionPath(null);
+    setTextSelection(null);
     // The re-dispatched action skips this guard, so "Return to chat" still leaves in one tap.
     if (data.action.type !== "GO_BACK" && data.action.type !== "POP") {
       navigation.dispatch(data.action);
@@ -1052,7 +1054,10 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
             title: selectingText ? gt`Done selecting` : gt`Select text`,
             icon: "character.cursor.ibeam",
             inline: false,
-            onPress: () => setTextSelectionPath(selectingText ? null : relativePath),
+            onPress: () =>
+              setTextSelection(
+                selectingText ? null : { path: relativePath, mode: resolvedActiveMode },
+              ),
           } as const)
         : null,
       ...(mediaSource
@@ -1291,7 +1296,6 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
             setFileRefreshCount((count) => count + 1);
             return fileQuery.refresh();
           }}
-          onCopyDocument={() => void handleCopyContents()}
         />
         {canQuoteLines ? (
           <ReviewSelectionActionBar

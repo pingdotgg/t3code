@@ -10724,6 +10724,8 @@
   "5cc512fd5cc02f57": "Le fichier local n’est pas disponible.",
   "42c2b330d1501e1d": "La pièce jointe est indisponible.",
   "155b5572ac312150": "Impossible de partager le fichier",
+  "28d28d8ef1ede997": "Le fichier est trop volumineux pour être partagé",
+  "e364eb3d19a15e4b": "Les fichiers de plus de 50 Mo ne peuvent pas être partagés directement. Vous pouvez partager un lien temporaire à la place (les destinataires doivent pouvoir accéder à ce serveur).",
   "6c987c36a20ce867": "Veuillez réessayer.",
   "fd9d2ae3840573a0": "L’enregistrement et le partage de fichiers ne sont pas disponibles sur cet appareil.",
   "5190febb53736f24": "Impossible d’ouvrir la feuille de partage. Réessayez.",

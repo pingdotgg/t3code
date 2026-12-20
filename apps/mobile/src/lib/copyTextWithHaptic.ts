@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
+import { Platform } from "react-native";
 import { notifyClipboardWriteStart } from "./clipboardWriteObserver";
 
 export class CopyTextClipboardWriteError extends Schema.TaggedError<CopyTextClipboardWriteError>()(
@@ -32,8 +33,8 @@ interface CopyTextWithHapticOptions {
   readonly target?: string;
   readonly feedback?: "light-impact" | "selection";
   /**
-   * Reads the clip back and fails when less than `value` is there. For Android, where a clip
-   * crosses processes in a Binder transaction of about 1 MiB and a large one may not come back.
+   * For a copy that may be large. On Android a clip crosses processes in a Binder transaction of
+   * about 1 MiB, so the clip is read back and the copy fails when less than `value` is there.
    */
   readonly verify?: boolean;
 }
@@ -48,7 +49,11 @@ export async function tryCopyTextWithHaptic(
 
   try {
     await Clipboard.setStringAsync(value);
-    if (options.verify && (await Clipboard.getStringAsync()).length < value.length) {
+    if (
+      options.verify &&
+      Platform.OS === "android" &&
+      (await Clipboard.getStringAsync()).length < value.length
+    ) {
       console.error(`Clipboard kept less of the ${target} than was written.`);
       return false;
     }

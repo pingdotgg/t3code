@@ -10590,6 +10590,8 @@
   "5cc512fd5cc02f57": "Den lokala filen är inte tillgänglig.",
   "42c2b330d1501e1d": "Bilagan är inte tillgänglig.",
   "155b5572ac312150": "Kunde inte dela filen",
+  "28d28d8ef1ede997": "Filen är för stor för att delas",
+  "e364eb3d19a15e4b": "Filer över 50 MB kan inte delas direkt. Du kan dela en tillfällig länk i stället (mottagarna måste kunna nå den här servern).",
   "6c987c36a20ce867": "Försök igen.",
   "fd9d2ae3840573a0": "Att spara och dela filer är inte tillgängligt på den här enheten.",
   "5190febb53736f24": "Kunde inte öppna delningsbladet. Försök igen.",

@@ -10489,6 +10489,8 @@
   "5cc512fd5cc02f57": "The local file is unavailable.",
   "42c2b330d1501e1d": "The attachment is unavailable.",
   "155b5572ac312150": "Could not share file",
+  "28d28d8ef1ede997": "File is too large to share",
+  "e364eb3d19a15e4b": "Files over 50 MB cannot be shared directly. You can share a temporary link instead (recipients must be able to reach this server).",
   "6c987c36a20ce867": "Please try again.",
   "fd9d2ae3840573a0": "Saving and sharing files is unavailable on this device.",
   "5190febb53736f24": "Could not open the share sheet. Try again.",

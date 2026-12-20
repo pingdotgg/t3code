@@ -10679,6 +10679,8 @@
   "5cc512fd5cc02f57": "El archivo local no está disponible.",
   "42c2b330d1501e1d": "El adjunto no está disponible.",
   "155b5572ac312150": "No se pudo compartir el archivo",
+  "28d28d8ef1ede997": "El archivo es demasiado grande para compartirlo",
+  "e364eb3d19a15e4b": "Los archivos de más de 50 MB no se pueden compartir directamente. Puedes compartir un enlace temporal en su lugar (los destinatarios deben poder acceder a este servidor).",
   "6c987c36a20ce867": "Vuelve a intentarlo.",
   "fd9d2ae3840573a0": "Guardar y compartir archivos no está disponible en este dispositivo.",
   "5190febb53736f24": "No se pudo abrir la hoja para compartir. Inténtalo de nuevo.",

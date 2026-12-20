@@ -11463,6 +11463,8 @@
   "5cc512fd5cc02f57": "Lokalny plik jest niedostępny.",
   "42c2b330d1501e1d": "Załącznik jest niedostępny.",
   "155b5572ac312150": "Nie udało się udostępnić pliku",
+  "28d28d8ef1ede997": "Plik jest zbyt duży, aby go udostępnić",
+  "e364eb3d19a15e4b": "Plików większych niż 50 MB nie można udostępniać bezpośrednio. Zamiast tego możesz udostępnić tymczasowy link (odbiorcy muszą mieć dostęp do tego serwera).",
   "6c987c36a20ce867": "Spróbuj ponownie.",
   "fd9d2ae3840573a0": "Zapisywanie i udostępnianie plików jest niedostępne na tym urządzeniu.",
   "5190febb53736f24": "Nie udało się otworzyć arkusza udostępniania. Spróbuj ponownie.",

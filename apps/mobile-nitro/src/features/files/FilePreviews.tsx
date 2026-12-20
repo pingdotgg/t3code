@@ -305,9 +305,22 @@ export async function shareMediaUrl(
   );
 }
 
+async function confirmShareLinkForLargeFile(url: string, resolve: MessageResolver): Promise<void> {
+  const confirmed = await confirmAlert({
+    title: resolve(msg("File is too large to share")),
+    message: resolve(
+      msg(
+        "Files over 50 MB cannot be shared directly. You can share a temporary link instead (recipients must be able to reach this server).",
+      ),
+    ),
+    confirmTitle: resolve(msg("Share link")),
+  });
+  if (confirmed) shareUrl(url);
+}
+
 /**
  * Shares a host file under its own name: `mintUrl` signs its download when the user asks. A file
- * too large to hand over as bytes is shared as its link.
+ * too large to hand over as bytes is not shared; the user is told and may share its link.
  */
 export async function shareHostFile(
   mintUrl: () => Promise<string | null>,
@@ -322,7 +335,9 @@ export async function shareHostFile(
     );
     return;
   }
-  await shareDownloadedFile(url, fileName, resolve, () => shareUrl(url));
+  await shareDownloadedFile(url, fileName, resolve, () =>
+    confirmShareLinkForLargeFile(url, resolve),
+  );
 }
 
 /** The menu items for a file's signed URL, like apps/mobile's media actions. */

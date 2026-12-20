@@ -81,12 +81,6 @@ export interface SelectableMarkdownTextProps {
   readonly onLinkPress?: (href: string) => void;
   readonly onCiteText?: (text: string) => void;
   readonly onCopyThought?: () => void;
-  /**
-   * For a document shown as several of these: called after the system Select All is copied, which
-   * took only the text view it was used in, so the owner can put the whole document on the
-   * clipboard instead. Copies of a narrower selection are not reported.
-   */
-  readonly onSelectAllCopy?: () => void;
   /** Adds Read from here to the selection menu; `start` is where it starts in its block. */
   readonly onReadFromSelection?: (selection: {
     readonly text: string;
