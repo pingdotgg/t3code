@@ -2462,6 +2462,23 @@ export const layer: Layer.Layer<
             const forked = yield* Effect.result(
               session.forkThread({
                 sourceBusy,
+                sourceAdvanced:
+                  sourceProjection.thread.projectId === projection.thread.projectId &&
+                  sourceProjection.thread.worktreePath === projection.thread.worktreePath
+                    ? Effect.succeed(false)
+                    : projectionStore
+                        .getThreadRecords(nativeForkTransfer.sourceThreadId, ["runs"])
+                        .pipe(
+                          Effect.map(({ runs }) =>
+                            runs.some(
+                              (later) =>
+                                later.ordinal > sourceRun.ordinal &&
+                                later.providerThreadId === sourceProviderThread.id &&
+                                later.status !== "rolled_back",
+                            ),
+                          ),
+                          Effect.orElseSucceed(() => true),
+                        ),
                 sourceProviderThread,
                 sourceProviderTurns: sourceProjection.providerTurns.filter(
                   (turn) =>

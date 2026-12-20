@@ -4562,7 +4562,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         driver: OPENCODE_PROVIDER,
         detail: `Cannot ${verb} OpenCode session ${sessionId} while it is still working`,
       });
-      if (sourceBusy) return yield* stillWorking;
+      if (sourceBusy && stopped === undefined) return yield* stillWorking;
       const busyHere =
         state !== undefined &&
         ((stopped === undefined && (state.active !== undefined || busy.has(sessionId))) ||
@@ -4586,6 +4586,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           yield* finishTurn(state, { status: "interrupted" });
         }),
       );
+      if (sourceBusy) return yield* stillWorking;
     });
 
     const cancelStrandedSteers = Effect.fnUntraced(function* (state: ThreadState) {
@@ -5052,7 +5053,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       return turn;
     });
 
-    const replay = Effect.fnUntraced(function* (wake: Wake) {
+    const replay = Effect.fnUntraced(function* (state: ThreadState, wake: Wake) {
+      // A foreground turn taking over this wake inherits its history too.
+      const turn = state.active;
+      if (turn !== undefined && wake.first !== undefined) {
+        turn.providerTurn = { ...turn.providerTurn, nativeTurnRef: ref(wake.first, "weak") };
+        yield* emitProviderTurn(turn, turn.providerTurn);
+      }
       wake.dropped = true;
       replaying = wake;
       yield* Effect.forEach(wake.events, (event) => route(event, sessionOfEvent(event), true), {
@@ -5105,7 +5112,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const wake = state.wakes.at(-1);
       if (wake?.running !== true) return;
       state.wakes.pop();
-      yield* replay(wake);
+      yield* replay(state, wake);
       for (const session of sessionsOf(state).toReversed()) yield* syncRoster(session);
       yield* syncRosterAncestors(state);
     });
@@ -5127,12 +5134,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           const wake = state.wakes.shift()!;
           const turn = state.active;
           if (turn !== undefined && wake.after !== undefined) turn.before = wake.after;
-          // Fork and rollback cut where its history begins.
-          if (turn !== undefined && wake.first !== undefined) {
-            turn.providerTurn = { ...turn.providerTurn, nativeTurnRef: ref(wake.first, "weak") };
-          }
           if (wake.running) state.unsettled = false;
-          yield* replay(wake);
+          yield* replay(state, wake);
           for (const session of sessionsOf(state).toReversed()) yield* syncRoster(session);
           yield* syncRosterAncestors(state);
         }),
@@ -5286,7 +5289,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           const before = newest.data[0]?.id ?? null;
           if (!sending()) return;
           turn.before = before;
-          if (newest.cursor.previous !== undefined || before === null) {
+          if (
+            promptOf(turn.providerTurn) === id &&
+            (newest.cursor.previous !== undefined || before === null)
+          ) {
             turn.providerTurn = {
               ...turn.providerTurn,
               nativeTurnRef: ref(COMMAND_CURSOR + (newest.cursor.previous ?? ""), "weak"),
@@ -6179,6 +6185,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         function* (forkInput) {
           const source = forkInput.sourceProviderThread;
           const sourceId = yield* sessionIdOf(source);
+          const quiet = yield* Effect.cached(ensureQuiet(sourceId, "fork", forkInput.sourceBusy));
+          // Recover a lost Stop even when lookup fails. Only an unbounded fork requires quiet.
+          if (threads.get(sourceId)?.active?.interrupted) yield* quiet.pipe(Effect.ignore);
           const selected =
             forkInput.providerTurnId === undefined
               ? undefined
@@ -6199,12 +6208,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                   selected,
                   "fork",
                 );
-          if (before === null) {
-            yield* ensureQuiet(sourceId, "fork", forkInput.sourceBusy);
-          } else if (threads.get(sourceId)?.active?.interrupted) {
-            // Recover a lost Stop event for the parent's next turn. A bounded fork can proceed even if it is still running.
-            yield* ensureQuiet(sourceId, "fork").pipe(Effect.ignore);
-          }
+          if (before === null) yield* quiet;
           const forked = yield* client.session.fork({
             sessionID: Session.ID.make(sourceId),
             ...(before === null ? {} : { before: SessionMessage.ID.make(before) }),

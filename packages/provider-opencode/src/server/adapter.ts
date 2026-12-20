@@ -382,6 +382,7 @@ interface ActiveOpenCodeTurn {
   readonly providerTurn: OrchestrationV2ProviderTurn;
   nextItemOrdinal: number;
   nativeUserMessageId: string | null;
+  readonly rootPromptId: string | null;
   unsentRootPromptId: string | null;
   admissionMessageId: string | null;
   readonly priorWakePromptIds: Set<string>;
@@ -2773,6 +2774,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
             providerTurn,
             nextItemOrdinal: 1,
             nativeUserMessageId: message.id,
+            rootPromptId: message.id,
             unsentRootPromptId: null,
             admissionMessageId: null,
             priorWakePromptIds: new Set(),
@@ -2966,7 +2968,14 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
             turn !== null &&
             (turn.admissionMessageId === null || turn.admissionMessageId === message.id);
           if (turn !== null && matchesAdmission) turn.usage.promptMessageIds.add(message.id);
-          if (turn !== null && matchesAdmission && turn.nativeUserMessageId === null) {
+          // A steer can replace the pending admission before the first prompt event arrives.
+          if (
+            turn !== null &&
+            turn.nativeUserMessageId === null &&
+            (turn.rootPromptId === null ||
+              turn.rootPromptId === message.id ||
+              turn.priorWakePromptIds.has(message.id))
+          ) {
             turn.nativeUserMessageId = message.id;
             yield* emitProviderTurn(state, turn, "running", null);
           }
@@ -4716,6 +4725,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                 providerTurn,
                 nextItemOrdinal: turnInput.providerTurnOrdinal * 100 + 1,
                 nativeUserMessageId: null,
+                rootPromptId: admissionMessageId,
                 unsentRootPromptId: isCompaction ? null : admissionMessageId,
                 admissionMessageId,
                 priorWakePromptIds: new Set(),
@@ -5323,6 +5333,17 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                 );
               }
               const nativeSession = yield* forkAtBoundary(sourceSessionId, boundaryMessageId);
+              if (
+                boundaryMessageId === undefined &&
+                forkInput.sourceAdvanced &&
+                (yield* forkInput.sourceAdvanced)
+              ) {
+                const params = { sessionID: nativeSession.id };
+                yield* sdkCall("session.delete", params, (signal) =>
+                  client.session.delete(params, { signal }),
+                ).pipe(Effect.ignore({ log: true }));
+                return yield* protocolError("The OpenCode source changed during the fork.");
+              }
               const forkedAt = yield* DateTime.now;
               const providerThread = makeProviderThread({
                 idAllocator,

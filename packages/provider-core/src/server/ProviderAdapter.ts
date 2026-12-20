@@ -757,6 +757,8 @@ export interface ProviderAdapterRollbackThreadInput {
 export interface ProviderAdapterForkThreadInput {
   /** A later run is active, possibly in a different provider session. */
   readonly sourceBusy?: boolean;
+  /** Recheck after copying an unbounded history outside the source's startup lease. */
+  readonly sourceAdvanced?: Effect.Effect<boolean>;
   readonly sourceProviderThread: OrchestrationV2ProviderThread;
   readonly sourceProviderTurns?: ReadonlyArray<OrchestrationV2ProviderTurn>;
   readonly providerTurnId?: ProviderTurnId;
