@@ -201,7 +201,7 @@ const FENCE_CLOSER = /^[ \t>]*(`{3,}|~{3,})[ \t]*$/;
 // context. Completion also treats a fence still being typed as code.
 function codeRanges(
   markdown: string,
-  mode: "fences" | "inline" | "completion" | "display" = "fences",
+  mode: "fences" | "inline" | "code" | "completion" | "display" = "fences",
 ) {
   const ranges: Array<{ start: number; end: number }> = [];
   const inline = mode !== "fences";
@@ -244,9 +244,9 @@ function codeRanges(
         valueLines + 2 <= sourceLines
       ) {
         ranges.push({ start, end });
-      } else if (mode === "completion" && opener !== undefined) {
-        // Include the end offset: the caret sits there while typing in the fence.
-        ranges.push({ start, end: end + 1 });
+      } else if ((mode === "code" || mode === "completion") && opener !== undefined) {
+        // Completion includes the end offset because the caret sits there while typing in the fence.
+        ranges.push({ start, end: mode === "completion" ? end + 1 : end });
       }
     } else if ("children" in node) {
       for (const child of node.children) visit(child);
@@ -258,6 +258,10 @@ function codeRanges(
 
 export function markdownLinkExclusionRanges(markdown: string) {
   return codeRanges(markdown, "display");
+}
+
+export function markdownCodeRanges(markdown: string) {
+  return codeRanges(markdown, "code");
 }
 
 /** Completion stays out of Markdown code, as the web editor's code check does for its rich text. */

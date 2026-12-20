@@ -18,6 +18,7 @@ import {
 } from "./copilotAcp.ts";
 import { prefersHttpMcpTransport } from "./mcpTransport.ts";
 import { defaultInstanceIdForDriver, ProviderDriverKind } from "@t3tools/contracts";
+import { markdownCodeRanges } from "@t3tools/shared/composerContextReferences";
 import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
 import { readCustomModelEntries } from "@t3tools/shared/model";
 import type { AcpRegistrySettings } from "../settings.ts";
@@ -183,8 +184,18 @@ function makeAcpRegistryRuntime(
 
 // ACP agents that advertise skills as unprefixed slash commands expect `/name`; T3 composers insert `$name`.
 function rewriteAcpSlashSkillMentions(text: string, skillNames: ReadonlySet<string>): string {
-  return text.replace(SKILL_MENTION_PATTERN, (match, prefix: string, name: string) =>
-    skillNames.has(name) ? `${prefix}/${name}` : match,
+  let codeRanges: ReadonlyArray<{ readonly start: number; readonly end: number }> | undefined;
+  return text.replace(
+    SKILL_MENTION_PATTERN,
+    (match, prefix: string, name: string, offset: number) => {
+      if (!skillNames.has(name)) return match;
+      codeRanges ??= markdownCodeRanges(text);
+      const mentionStart = offset + prefix.length;
+      if (codeRanges.some(({ start, end }) => start < mentionStart && mentionStart < end)) {
+        return match;
+      }
+      return `${prefix}/${name}`;
+    },
   );
 }
 
@@ -358,7 +369,7 @@ export const makeAcpRegistryAdapter = Effect.fn("makeAcpRegistryAdapter")(functi
       }
       if (runtimeCoordinator === undefined) return Effect.succeed(text);
       return runtimeCoordinator
-        .getSlashSkillNames(options.instanceId)
+        .getProbedSlashSkillNames(options.instanceId)
         .pipe(
           Effect.map((slashSkillNames) =>
             slashSkillNames.length > 0

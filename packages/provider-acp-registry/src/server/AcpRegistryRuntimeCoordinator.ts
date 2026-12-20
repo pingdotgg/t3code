@@ -100,7 +100,7 @@ export class AcpRegistryRuntimeCoordinator extends Context.Service<
     readonly getAvailableCommands: (
       instanceId: ProviderInstanceId,
     ) => Effect.Effect<Option.Option<AcpRegistryAvailableCommands>>;
-    readonly getSlashSkillNames: (
+    readonly getProbedSlashSkillNames: (
       instanceId: ProviderInstanceId,
     ) => Effect.Effect<ReadonlyArray<string>>;
     readonly watchAvailableCommands: (
@@ -288,10 +288,8 @@ const make = Effect.gen(function* () {
       Effect.map(({ entry }) => Option.fromNullishOr(entry?.commands)),
     );
 
-  const getSlashSkillNames: AcpRegistryRuntimeCoordinator["Service"]["getSlashSkillNames"] =
-    Effect.fn("AcpRegistryRuntimeCoordinator.getSlashSkillNames")(function* (instanceId) {
-      const live = (yield* Ref.get(availableCommandsByInstance)).entries.get(instanceId)?.commands;
-      if (live !== undefined) return live.slashSkillNames ?? [];
+  const getProbedSlashSkillNames: AcpRegistryRuntimeCoordinator["Service"]["getProbedSlashSkillNames"] =
+    Effect.fn("AcpRegistryRuntimeCoordinator.getProbedSlashSkillNames")(function* (instanceId) {
       return (yield* Ref.get(probedSlashSkillNamesByInstance)).get(instanceId) ?? [];
     });
 
@@ -514,7 +512,7 @@ const make = Effect.gen(function* () {
     publishAvailableCommands,
     setProbedSlashSkillNames,
     getAvailableCommands,
-    getSlashSkillNames,
+    getProbedSlashSkillNames,
     watchAvailableCommands,
     clearLiveConfiguration,
     clearLiveConfigurationIfRevision,
