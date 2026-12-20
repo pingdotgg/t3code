@@ -101,6 +101,31 @@ function preparedForRenderer(
   };
 }
 
+function prepareBoundedForRenderer(
+  text: string,
+  theme: Theme,
+  variant: MarkdownStyleVariant | undefined,
+  windowsDrivePaths: boolean | undefined,
+  literal: boolean | undefined,
+): {
+  readonly preparedText: string;
+  readonly fileLinks: string;
+  readonly mathJson: string;
+  readonly oversized: boolean;
+} {
+  if (literal) return { preparedText: text, fileLinks: "", mathJson: "", oversized: true };
+  const prepared = preparedForRenderer(text, theme, variant, windowsDrivePaths);
+  if (isNativeMarkdownTooLarge(prepared.preparedText)) {
+    return {
+      preparedText: nativeMarkdownSnippetAsMarkdown(text),
+      fileLinks: "",
+      mathJson: "",
+      oversized: true,
+    };
+  }
+  return { ...prepared, oversized: false };
+}
+
 let prewarmHost: T3MarkdownView | null = null;
 
 /** Pre-parses and pre-lays out non-streaming markdown off the scroll critical path. */
@@ -127,6 +152,7 @@ export function prewarmMarkdown(
       variant,
       windowsDrivePaths,
     );
+    if (isNativeMarkdownTooLarge(preparedText)) return;
     host.prewarm(preparedText, styleJson, fileLinks, width, mathJson);
   };
   if (splitImages) {
@@ -219,6 +245,7 @@ export const Markdown = memo(function Markdown(props: MarkdownProps) {
         variant={props.variant}
         windowsDrivePaths={props.windowsDrivePaths}
         preserveSoftBreaks
+        literal
       />
     );
   }
@@ -294,6 +321,7 @@ const MarkdownText = memo(function MarkdownText(props: {
   readonly variant?: MarkdownStyleVariant | undefined;
   readonly windowsDrivePaths?: boolean | undefined;
   readonly preserveSoftBreaks?: boolean | undefined;
+  readonly literal?: boolean | undefined;
   readonly onImagePress?: ((url: string) => void) | undefined;
   readonly onTaskListItemPress?:
     | ((index: number, checked: boolean, text: string) => void)
@@ -305,23 +333,22 @@ const MarkdownText = memo(function MarkdownText(props: {
   const typography = useAppearanceTypography();
   const m = useMessages();
   const styleJson = markdownStyleJson(theme, m, typography, props.variant, props.windowsDrivePaths);
-  const { preparedText, fileLinks, mathJson } = preparedForRenderer(
+  const { preparedText, fileLinks, mathJson, oversized } = prepareBoundedForRenderer(
     props.text,
     theme,
     props.variant,
     props.windowsDrivePaths,
+    props.literal,
   );
-  const linksJson = joinLinksJson(props.linksJson ?? "", fileLinks);
-  const {
-    citationGroup,
-    partIndex = 0,
-    onCite,
-    onLinkPress,
-    onLinkMenuAction,
-    onImagePress,
-    onTaskListItemPress,
-    onBlockSlotsLayout,
-  } = props;
+  const linksJson = oversized ? "" : joinLinksJson(props.linksJson ?? "", fileLinks);
+  const citationGroup = oversized ? undefined : props.citationGroup;
+  const partIndex = props.partIndex ?? 0;
+  const onCite = oversized ? undefined : props.onCite;
+  const onLinkPress = oversized ? undefined : props.onLinkPress;
+  const onLinkMenuAction = oversized ? undefined : props.onLinkMenuAction;
+  const onImagePress = oversized ? undefined : props.onImagePress;
+  const onTaskListItemPress = oversized ? undefined : props.onTaskListItemPress;
+  const onBlockSlotsLayout = oversized ? undefined : props.onBlockSlotsLayout;
   const imagePress = onImagePress ?? onLinkPress;
   const bind = useCallback(
     (view: T3MarkdownView | null) => {
@@ -381,16 +408,18 @@ const MarkdownText = memo(function MarkdownText(props: {
     <NativeMarkdown
       styleJson={styleJson}
       linksJson={linksJson}
-      linkMenusJson={props.linkMenusJson ?? ""}
+      linkMenusJson={oversized ? "" : (props.linkMenusJson ?? "")}
       hugsContent={props.variant === "userBubble"}
       // apps/mobile's `preserveSoftBreaks`: a line break the user typed stays a line break.
-      preserveSoftBreaks={props.preserveSoftBreaks ?? props.variant === "userBubble"}
+      preserveSoftBreaks={
+        oversized ? true : (props.preserveSoftBreaks ?? props.variant === "userBubble")
+      }
       mathJson={mathJson}
       mathScrollKey={mathJson && props.mathScrollKey ? `${props.mathScrollKey}:${partIndex}` : ""}
       literalMath={props.variant === "userBubble"}
-      blockSlotsJson={props.blockSlotsJson ?? ""}
+      blockSlotsJson={oversized ? "" : (props.blockSlotsJson ?? "")}
       markdown={preparedText}
-      streaming={props.streaming ?? false}
+      streaming={oversized ? false : (props.streaming ?? false)}
       ref={bind}
     />
   );

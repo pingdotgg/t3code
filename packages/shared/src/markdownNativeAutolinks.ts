@@ -82,7 +82,6 @@ export function nativeAutolinkEdit(
   const end = link.position?.end.offset;
   if (
     label?.type !== "text" ||
-    link.url.length > NATIVE_MARKDOWN_URL_LIMIT ||
     label.value !== link.url ||
     !/^https?:\/\/[^\s<>\\]+$/i.test(link.url) ||
     start === undefined ||
@@ -94,6 +93,7 @@ export function nativeAutolinkEdit(
   // Web keeps the `_` and `~` GFM drops from a URL's end (remarkKeepAutolinkSuffixes).
   const suffix = next?.type === "text" ? (/^[_~]+/.exec(next.value)?.[0] ?? "") : "";
   const to = source.startsWith(suffix, end) ? end + suffix.length : end;
+  if (to - start > NATIVE_MARKDOWN_URL_LIMIT) return null;
   return { start, end: to, content: `<${source.slice(start, to)}>` };
 }
 
