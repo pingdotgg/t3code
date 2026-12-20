@@ -14,6 +14,7 @@ import {
 import { createModelCapabilities } from "@t3tools/shared/model";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -235,7 +236,7 @@ interface AntigravityProviderState {
   readonly draft: ServerProviderDraft;
   readonly license: {
     readonly revision: number;
-    readonly email?: string | undefined;
+    readonly accountId?: string;
     readonly error?: string | undefined;
   };
   readonly authRevision: number;
@@ -243,15 +244,10 @@ interface AntigravityProviderState {
 }
 
 // authRevision advances on every session. In-flight turns stay valid across same-account sessions.
-function licenseForAccount(
-  { draft, license }: AntigravityProviderState,
-  email: string | undefined,
-) {
-  if (!email || draft.usageLimits?.needsUsageAccess) return license;
-  if (!license.email) return { ...license, email };
-  return license.email.toLowerCase() === email.toLowerCase()
-    ? license
-    : { revision: license.revision + 1, email };
+function licenseForAccount({ license }: AntigravityProviderState, accountId: string | undefined) {
+  if (!accountId || accountId === license.accountId) return license;
+  if (!license.accountId) return { ...license, accountId };
+  return { revision: license.revision + 1, accountId };
 }
 
 export class AntigravityProbeIncompatibility extends Schema.TaggedError<AntigravityProbeIncompatibility>()(
@@ -409,6 +405,12 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       allowed && options.readAccountEmail ? options.readAccountEmail : Effect.undefined,
     ),
   );
+  // Revoking usage access removes the address. Keep only a digest to recognize the account if access returns.
+  const digest = yield* Digest.Digest;
+  const licenseAccountId = (email: string | undefined) =>
+    email
+      ? digest.digestHex(Digest.sha256, new TextEncoder().encode(email.toLowerCase()))
+      : Effect.undefined;
   let lastUsageReadAt: number | undefined;
   // Session starts whose account change has not yet published its cleared limits. A read that
   // fails before then would keep the previous account's windows, so reads wait for it.
@@ -429,27 +431,30 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     yield* FiberHandle.run(
       usageRead,
       withUsageAccess(usageAccess, options.probeUsage).pipe(
-        Effect.flatMap((result: AntigravityUsageResult) =>
-          SubscriptionRef.update(metadata, (state) => {
+        Effect.flatMap(
+          Effect.fnUntraced(function* (result: AntigravityUsageResult) {
             const { cliEmail, ...probed } = result;
-            const { draft } = state;
-            const cliRead = "cliEmail" in result && draft.auth.status !== "unauthenticated";
-            return {
-              ...state,
-              // An older health check or session must not relabel these windows.
-              authRevision: cliRead ? state.authRevision + 1 : state.authRevision,
-              license: cliRead ? licenseForAccount(state, cliEmail) : state.license,
-              draft: {
-                ...draft,
-                auth: cliRead ? { ...draft.auth, email: cliEmail } : draft.auth,
-                usageLimits: cliRead
-                  ? probed
-                  : resolveUsageLimitsAfterProbe({
-                      published: draft.usageLimits,
-                      probed,
-                    }),
-              },
-            };
+            const accountId = yield* licenseAccountId(cliEmail);
+            yield* SubscriptionRef.update(metadata, (state) => {
+              const { draft } = state;
+              const cliRead = "cliEmail" in result && draft.auth.status !== "unauthenticated";
+              return {
+                ...state,
+                // An older health check or session must not relabel these windows.
+                authRevision: cliRead ? state.authRevision + 1 : state.authRevision,
+                license: cliRead ? licenseForAccount(state, accountId) : state.license,
+                draft: {
+                  ...draft,
+                  auth: cliRead ? { ...draft.auth, email: cliEmail } : draft.auth,
+                  usageLimits: cliRead
+                    ? probed
+                    : resolveUsageLimitsAfterProbe({
+                        published: draft.usageLimits,
+                        probed,
+                      }),
+                },
+              };
+            });
           }),
         ),
         // Enrichment cannot change published limits; a health check publishes them.
@@ -481,11 +486,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       if (state.draft.usageLimits?.needsUsageAccess) return [false, state] as const;
       // The address is read with usage access, so it goes with it.
       const { email: _email, ...auth } = state.draft.auth;
-      const license = { ...state.license, email: undefined };
-      return [
-        true,
-        { ...state, license, draft: { ...state.draft, auth, usageLimits: denied } },
-      ] as const;
+      return [true, { ...state, draft: { ...state.draft, auth, usageLimits: denied } }] as const;
     });
     if (changed) yield* (yield* Deferred.await(applyUsageLimits))(denied);
   });
@@ -519,6 +520,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     const supportsTextGeneration =
       initialized !== undefined ? yield* options.supportsTextGeneration : false;
     const email = yield* readAccountEmail;
+    const accountId = yield* licenseAccountId(email);
     const accountChanged = isOtherAccount(before.draft, email);
     // A read already running belongs to the previous account; stop it before the address changes.
     if (accountChanged) yield* resetUsage;
@@ -539,7 +541,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
             : authUncheckedMessage);
       return {
         ...state,
-        license: licenseForAccount(state, email),
+        license: licenseForAccount(state, accountId),
         draft: {
           ...draft,
           auth: {
@@ -654,17 +656,16 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
     const supportedRuntimeModes = antigravityRuntimeModes(started.sessionSetupResult);
     const sessionEmail = yield* readAccountEmail;
+    const accountId = yield* licenseAccountId(sessionEmail);
     const accountChanged = isOtherAccount(before.draft, sessionEmail);
     if (accountChanged) yield* resetUsage;
     const storeSession = SubscriptionRef.modify(metadata, (state) => {
-      if (
-        state.authRevision !== before.authRevision &&
-        state.draft.auth.status === "unauthenticated"
-      ) {
+      const authUnchanged = state.authRevision === before.authRevision;
+      if (!authUnchanged && state.draft.auth.status === "unauthenticated") {
         return [supportedRuntimeModes, state] as const;
       }
       const { message: _previousMessage, ...draft } = state.draft;
-      const email = state.authRevision === before.authRevision ? sessionEmail : draft.auth.email;
+      const email = authUnchanged ? sessionEmail : draft.auth.email;
       const workspaces = draft.workspaceSnapshots ?? [];
       const workspace = cwd ? workspaces.find((entry) => entry.cwd === cwd) : undefined;
       const skills = cwd ? discoveredSkills.get(cwd) : undefined;
@@ -673,7 +674,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         draft.slashCommands;
       const next = {
         authRevision: state.authRevision + 1,
-        license: licenseForAccount(state, email),
+        license: authUnchanged ? licenseForAccount(state, accountId) : state.license,
         supportsAudioInput,
         draft: {
           ...draft,

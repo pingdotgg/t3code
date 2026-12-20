@@ -139,7 +139,7 @@ const makeLayerTest = (runBackgroundWork: boolean) =>
     Layer.provideMerge(makeBackgroundPolicyLayer(runBackgroundWork)),
     Layer.provideMerge(ServerSettings.layerTest()),
     Layer.provideMerge(ServerSecretStore.layer),
-    Layer.provide(
+    Layer.provideMerge(
       ServerConfig.layerTest(process.cwd(), { prefix: "t3-antigravity-provider-test-" }).pipe(
         Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
       ),
@@ -502,6 +502,50 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       yield* second("Second account denied");
       yield* first(undefined);
       expect((yield* provider.snapshot.getSnapshot).message).toBe("Second account denied");
+    }),
+  );
+
+  it.effect("reconciles a license denial when usage access returns", () =>
+    Effect.gen(function* () {
+      let allowed = true;
+      let email: string | undefined;
+      const harness = yield* makeHarness({
+        usageAccess: Effect.sync(() => allowed),
+        probeUsage: Effect.sync(() => ({
+          checkedAt: "2026-10-09T12:00:00.000Z",
+          cliEmail: email,
+          windows: [{ id: "5h", kind: "session", label: "Session", usedPercent: 10 }],
+        })),
+        readAccountEmail: Effect.sync(() => email),
+      });
+      const { provider } = harness;
+      const initial = yield* harness.nextPublish((s) => !!s.usageLimits);
+      yield* harness.initialize;
+      yield* initial;
+      yield* provider.onSessionStarted(started);
+      const report = yield* provider.watchLicense;
+      yield* report("License required");
+
+      const refresh = provider.snapshot.refreshUsage!;
+      const restore = (address: string) =>
+        Effect.gen(function* () {
+          allowed = false;
+          yield* refresh({ fresh: true });
+          expect((yield* provider.snapshot.getSnapshot).auth.email).toBeUndefined();
+          email = address;
+          allowed = true;
+          const restored = yield* harness.nextPublish(
+            (s) => s.auth.email === address && !!s.usageLimits?.windows.length,
+          );
+          yield* refresh({ fresh: true });
+          return yield* restored;
+        });
+
+      expect((yield* restore("first@example.com")).status).toBe("error");
+      expect((yield* restore("FIRST@example.com")).status).toBe("error");
+      expect((yield* restore("second@example.com")).status).toBe("ready");
+      yield* report("Stale denial");
+      expect((yield* provider.snapshot.getSnapshot).status).toBe("ready");
     }),
   );
 
