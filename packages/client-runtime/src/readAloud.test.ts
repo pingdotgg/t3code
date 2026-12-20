@@ -643,6 +643,28 @@ it("follows the environment's word timings on the audio clock and estimates them
   }
 });
 
+it("reads again from a clicked word that has no timing instead of seeking to a later word", async () => {
+  vi.useFakeTimers();
+  try {
+    const text = "Explainer (crisp narrator): 70cb84b5bf3741029071d2c8242b715a";
+    const hex = text.indexOf("70cb");
+    const timed = createTimedWords({
+      text,
+      load: async () => ({
+        words: [{ start: hex, end: text.length, startSeconds: 4, endSeconds: 6 }],
+        done: true,
+      }),
+      clock: () => ({ seconds: 0, rate: 1, playing: true }),
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(timed.secondsAt(hex)).toBe(4);
+    expect(timed.secondsAt(text.indexOf("Explainer"))).toBeUndefined();
+    timed.stop();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it("toggles a reply's reading: read, cancel while speech is made, stop, and resume", async () => {
   let made = deferred<void>();
   const play = vi.fn(async () => {});
