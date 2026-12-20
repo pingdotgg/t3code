@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { enabledEnvironmentIds } from "@t3tools/client-runtime/state/connections";
 import type { EnvironmentId } from "@t3tools/contracts";
+import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
 
 import { environmentCatalog } from "../../connection/catalog";
@@ -17,7 +18,14 @@ import { environmentStarting } from "./workflowsStartup.logic";
 const workflowEnvironmentIdsAtom = Atom.make((get) => {
   const connectedIds = get(environmentSummaries.connectedEnvironmentIdsAtom);
   const configs = get(environmentPresentations.serverConfigsAtom);
-  return connectedIds.filter((id) => configs.get(id)?.settings.workflowsEnabled === true);
+  const next = connectedIds.filter((id) => configs.get(id)?.settings.workflowsEnabled === true);
+  // Any settings push recomputes this; keep the array so readers skip unrelated changes.
+  const previous = Option.getOrNull(get.self<ReadonlyArray<EnvironmentId>>());
+  return previous !== null &&
+    previous.length === next.length &&
+    next.every((id, index) => id === previous[index])
+    ? previous
+    : next;
 });
 
 const environmentStartingAtom = Atom.family((environmentId: EnvironmentId) =>

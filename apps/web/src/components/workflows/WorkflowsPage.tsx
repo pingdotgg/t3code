@@ -16,7 +16,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import {
   useConnectedEnvironmentIds,
-  useEnvironments,
+  useEnvironmentIdentities,
   usePrimaryEnvironmentId,
 } from "../../state/environments";
 import { useWorkflowEnvironmentIds, useWorkflowsStarting } from "./useWorkflowEnvironmentIds";
@@ -64,7 +64,7 @@ export function WorkflowsPage() {
   const m = useMessages();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const connectedIds = useConnectedEnvironmentIds();
-  const { environments } = useEnvironments();
+  const environments = useEnvironmentIdentities();
   const workflowIds = useWorkflowEnvironmentIds();
   // Only servers with workflows on in Labs can be picked; a connected one with them off says so.
   const connected = environments.filter((environment) =>
