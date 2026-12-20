@@ -143,6 +143,16 @@ describe("chat route commands", () => {
     browser.focus();
 
     expect(pressMod("f").defaultPrevented).toBe(true);
+    expect(actions.splice(0)).toEqual(["find"]);
+
+    _scope.mockReturnValue(false);
+    expect(pressMod("f").defaultPrevented).toBe(false);
+    expect(actions).toEqual([]);
+
+    files.hidden = false;
+    browser.remove();
+    tab.focus();
+    expect(pressMod("f").defaultPrevented).toBe(true);
     expect(actions).toEqual(["find"]);
   });
 

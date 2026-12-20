@@ -220,9 +220,10 @@ export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () 
       "preview.zoomOut": previewCommand("zoom-out"),
       "preview.resetZoom": previewCommand("reset-zoom"),
       "preview.find": (event) => {
-        if (!isPanelFindAvailable()) return false;
+        const browserFocused = isBrowserSurfaceFocused();
+        if (!browserFocused && !isPanelFindAvailable()) return false;
         const environmentId = readRouteEnvironmentId();
-        if (!environmentId || !canOperatePreview(environmentId)) return false;
+        if (!environmentId || (browserFocused && !canOperatePreview(environmentId))) return false;
         claim(event);
         dispatchPreviewAction("find");
       },
