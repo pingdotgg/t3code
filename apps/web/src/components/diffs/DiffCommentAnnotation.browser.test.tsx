@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { createPortal } from "react-dom";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { act, render } from "../../../test/render";
@@ -43,6 +44,50 @@ it.each(["textbox", "button"] as const)(
     expect(onCloseSheet).toHaveBeenCalledOnce();
   },
 );
+
+it("Escape from a diff comment draft in another window cancels the comment", async () => {
+  const iframe = document.createElement("iframe");
+  document.body.append(iframe);
+  using _iframe = { [Symbol.dispose]: () => iframe.remove() };
+  const frameWindow = iframe.contentWindow as typeof window | null;
+  const frameDocument = iframe.contentDocument;
+  if (!frameWindow || !frameDocument) throw new Error("missing iframe document");
+
+  const onCancel = vi.fn();
+  const onParentKeyDown = vi.fn();
+  await using _screen = await render(
+    createPortal(
+      <div onKeyDown={onParentKeyDown}>
+        <DiffCommentAnnotation
+          kind="draft"
+          rangeLabel="3"
+          text=""
+          focusOnMount={false}
+          onCancel={onCancel}
+          onComment={() => {}}
+        />
+      </div>,
+      frameDocument.body,
+    ),
+  );
+  const textarea = frameDocument.querySelector("textarea");
+  if (!textarea) throw new Error("missing draft textarea");
+  expect(textarea).not.toBeInstanceOf(window.Node);
+
+  await act(() => textarea.focus());
+  const event = new frameWindow.KeyboardEvent("keydown", {
+    key: "Escape",
+    bubbles: true,
+    cancelable: true,
+  });
+  await act(() => {
+    textarea.dispatchEvent(event);
+  });
+
+  expect(onCancel).toHaveBeenCalledOnce();
+  expect(event.defaultPrevented).toBe(true);
+  expect(onParentKeyDown).not.toHaveBeenCalled();
+});
 
 const RTL_COMMENT_WITH_CODE = "استخدم `const user = await fetchUser(id)` هنا";
 

@@ -1,6 +1,7 @@
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { T, useGT, useMessages } from "gt-react";
 import { reviewCommentRangeText } from "~/lib/composerContextRecords";
+import { isElementOfAnyWindow } from "~/lib/ownerWindow";
 import { isMacPlatform } from "~/lib/utils";
 import { MessageCircle, Trash2 } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
@@ -138,7 +139,7 @@ export function DiffCommentAnnotation({
         if (
           event.key !== "Escape" ||
           event.defaultPrevented ||
-          !(event.target instanceof Node) ||
+          !isElementOfAnyWindow(event.target) ||
           !event.currentTarget.contains(event.target)
         ) {
           return;
