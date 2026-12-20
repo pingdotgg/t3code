@@ -1,4 +1,8 @@
 {
-  "platforms": ["apple"],
-  "apple": { "modules": ["T3WebSocketModule"] }
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["T3WebSocketModule", "T3StartupNetworkModule"],
+    "appDelegateSubscribers": ["T3StartupPrefetchSubscriber"]
+  },
+  "android": { "modules": ["expo.modules.t3websocket.T3StartupNetworkModule"] }
 }
