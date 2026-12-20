@@ -82,7 +82,9 @@ function readWorkspace() {
   const dirs = patterns.flatMap((pattern) => {
     if (!pattern.endsWith("/*")) return [pattern];
     const parent = pattern.slice(0, -2);
-    return fs.readdirSync(path.join(root, parent)).map((name) => `${parent}/${name}`);
+    const parentDir = path.join(root, parent);
+    if (!fs.existsSync(parentDir)) return [];
+    return fs.readdirSync(parentDir).map((name) => `${parent}/${name}`);
   });
 
   const packages = [];
