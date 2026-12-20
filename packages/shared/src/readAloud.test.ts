@@ -65,6 +65,22 @@ it("never reads diagram source, and reads formulas as the words it is given for 
   expect(readAloudText(markdown, true)).toContain("$\\pi r^2$");
 });
 
+it.each([
+  ["inline", "[app.ts](/home/me/app.ts#L42)", ""],
+  ["reference", "[app.ts][src]", "\n\n[src]: /home/me/app.ts#L42"],
+])("reads the line number from %s file links", (_, link, definitions) => {
+  expect(readAloudText(`See ${link}${definitions}`, true)).toBe("See app.ts line 42.");
+  const speech = readAloudSpeech(`See ${link} on line 42.${definitions}`, true);
+  const cue = (word: string, last = false) => {
+    const at = last ? speech.text.lastIndexOf(word) : speech.text.indexOf(word);
+    return readAloudPosition(speech, at, at + word.length)?.word.cue;
+  };
+  expect(cue("line")).toBeNull();
+  expect(cue("42")).toEqual({ text: "42", occurrence: 0 });
+  expect(cue("line", true)).toEqual({ text: "line", occurrence: 0 });
+  expect(cue("42", true)).toEqual({ text: "42", occurrence: 1 });
+});
+
 it("reads file chips as they show, and bare addresses as a person would say them", () => {
   expect(
     readAloudText(
