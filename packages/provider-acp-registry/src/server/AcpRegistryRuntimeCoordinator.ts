@@ -274,10 +274,10 @@ const make = Effect.gen(function* () {
             yield* onUpdate(current.entry.commands);
           }
           yield* Stream.fromSubscription(subscription).pipe(
-            Stream.filter(
-              (update) => update.instanceId === instanceId && update.revision > lastDelivered,
-            ),
             Stream.runForEach((update) => {
+              if (update.instanceId !== instanceId || update.revision <= lastDelivered) {
+                return Effect.void;
+              }
               lastDelivered = update.revision;
               return update.commands === null ? Effect.void : onUpdate(update.commands);
             }),
@@ -462,10 +462,10 @@ const make = Effect.gen(function* () {
         let lastDelivered = current.entry?.revision ?? current.nextRevision;
         yield* onUpdate(current.entry?.action ?? null);
         yield* Stream.fromSubscription(subscription).pipe(
-          Stream.filter(
-            (update) => update.instanceId === instanceId && update.revision > lastDelivered,
-          ),
           Stream.runForEach((update) => {
+            if (update.instanceId !== instanceId || update.revision <= lastDelivered) {
+              return Effect.void;
+            }
             lastDelivered = update.revision;
             return onUpdate(update.action);
           }),
