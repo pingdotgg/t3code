@@ -572,6 +572,17 @@ describe("document preview contents", () => {
     expect(result.sheets[0]!.rows[0]).toEqual(["10 m²", "H₂O"]);
   });
 
+  it("keeps a raised or lowered ODS number whose span ends in a space", async () => {
+    // LibreOffice Calc keeps a space formatted with the number inside the same span.
+    const archive = new JSZip().file(
+      "content.xml",
+      '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:automatic-styles><style:style style:name="T1" style:family="text"><style:text-properties style:text-position="super 58%"/></style:style><style:style style:name="T2" style:family="text"><style:text-properties style:text-position="sub 58%"/></style:style></office:automatic-styles><office:body><office:spreadsheet><table:table table:name="Units"><table:table-row><table:table-cell office:value-type="string"><text:p>10<text:span text:style-name="T1">6 </text:span>requests, H<text:span text:style-name="T2">2 </text:span>gas</text:p></table:table-cell></table:table-row></table:table></office:spreadsheet></office:body></office:document-content>',
+    );
+    const result = await openDocument(archive, "ods");
+    if (result.type !== "ods") throw new Error("Expected workbook");
+    expect(result.sheets[0]!.rows[0]).toEqual(["10⁶ requests, H₂ gas"]);
+  });
+
   it("keeps raised and lowered ion charges in ODS cells", async () => {
     // LibreOffice Calc saves a raised charge such as the 2+ of Ca²⁺ as one span with a text style.
     const archive = new JSZip().file(
