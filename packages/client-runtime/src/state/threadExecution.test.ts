@@ -15,6 +15,7 @@ import {
   type OrchestrationV2RuntimeRequest,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import { initializeGT, m, setLocale } from "gt-i18n";
 import {
   usageLimitBlockedRun,
   usageLimitNoticeResetAt,
@@ -24,6 +25,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { v2Projection } from "./orchestrationV2TestFixtures.ts";
 import {
   canResumeThread,
+  compactBackgroundWorkLabels,
   deriveLatestThreadRun,
   deriveResumableRunId,
   deriveThreadActivityRun,
@@ -709,5 +711,30 @@ describe("usageLimitNoticeResetAt", () => {
         nowMs: Date.parse(now),
       }),
     ).toBe(expected);
+  });
+});
+
+describe("compactBackgroundWorkLabels", () => {
+  it.each(["ja", "zh"])("joins three pull request watches with %s separators", async (locale) => {
+    initializeGT({
+      defaultLocale: "en",
+      locales: ["en", locale],
+      loadTranslations: async (target: string) =>
+        (
+          await import(`../../../../apps/web/src/i18n/translations/${target}.json`, {
+            with: { type: "json" },
+          })
+        ).default,
+    });
+    await setLocale(locale);
+    const watches = [12, 13, 14].map((number) => ({
+      taskId: `pull-request-watch:github.com/acme/app#${number}`,
+      kind: "monitor" as const,
+      label: `Watching #${number}`,
+    }));
+
+    const [compacted] = compactBackgroundWorkLabels(watches, m);
+    expect(compacted?.label).toMatch(/#12.+#13.+#14/u);
+    expect(compacted?.label).not.toContain(", ");
   });
 });
