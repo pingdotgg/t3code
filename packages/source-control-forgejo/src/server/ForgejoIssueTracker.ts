@@ -111,13 +111,19 @@ const commentKey = (comment: typeof ForgejoComment.Type): CommentKey => ({
 
 const isBefore = (a: CommentKey, b: CommentKey) => a.at < b.at || (a.at === b.at && a.id < b.id);
 
-/** An issue-list cursor is `page:rows-before-it`; a bare page is from before rows were counted. */
+/** `page:rows-before-it` may end with issue keys already returned on this page. A bare page is legacy. */
 function parseIssuesCursor(cursor: string | undefined) {
-  if (cursor === undefined) return { page: 1, seen: 0 };
-  const match = /^([1-9]\d{0,6})(?::(\d{1,9}))?$/.exec(cursor);
+  if (cursor === undefined) return { page: 1, seen: 0, emittedKeys: new Set<string>() };
+  const match = /^([1-9]\d{0,6})(?::(\d{1,9})(?::([1-9]\d{0,14}(?:,[1-9]\d{0,14})*))?)?$/.exec(
+    cursor,
+  );
   if (match === null) return null;
+  const keys = match[3]?.split(",") ?? [];
+  const emittedKeys = new Set(keys);
+  if (keys.length >= PAGE_SIZE || emittedKeys.size !== keys.length) return null;
   const page = Number(match[1]);
-  return { page, seen: match[2] === undefined ? (page - 1) * PAGE_SIZE : Number(match[2]) };
+  const seen = match[2] === undefined ? (page - 1) * PAGE_SIZE : Number(match[2]);
+  return { page, seen, emittedKeys };
 }
 
 function reasonFor(error: ForgejoCli.ForgejoCliError): IssueTrackerError["reason"] {
@@ -524,16 +530,30 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
               ),
           ),
         );
+        const matches = rows
+          .flatMap((issue) => (issue.pull_request ? [] : [forgejoIssue(issue)]))
+          // Forgejo documents `labels` as matching any of them; every one is what was asked.
+          .filter(
+            (issue) =>
+              !cursor.emittedKeys.has(issue.key) &&
+              labels.every((label) => issue.labels.some((carried) => carried.name === label)) &&
+              (alsoAssignedTo === null ||
+                issue.assignees.some((actor) => actor.login.toLowerCase() === alsoAssignedTo)),
+          );
+        const items = matches.slice(0, Math.min(Math.max(input.limit, 1), PAGE_SIZE));
+        if (items.length < matches.length) {
+          const emittedKeys = new Set(items.map((issue) => issue.key));
+          for (const row of rows) {
+            const key = String(row.number);
+            if (cursor.emittedKeys.has(key)) emittedKeys.add(key);
+          }
+          return {
+            items,
+            nextCursor: `${cursor.page}:${cursor.seen}:${[...emittedKeys].join(",")}`,
+          };
+        }
         return {
-          items: rows
-            .flatMap((issue) => (issue.pull_request ? [] : [forgejoIssue(issue)]))
-            // Forgejo documents `labels` as matching any of them; every one is what was asked.
-            .filter(
-              (issue) =>
-                labels.every((label) => issue.labels.some((carried) => carried.name === label)) &&
-                (alsoAssignedTo === null ||
-                  issue.assignees.some((actor) => actor.login.toLowerCase() === alsoAssignedTo)),
-            ),
+          items,
           nextCursor: nextCursor === null ? null : `${nextCursor}:${cursor.seen + rows.length}`,
         };
       }),
@@ -546,23 +566,32 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
                 getIssue(input, "getIssue", path),
                 getRepository(input, "getIssue"),
                 getViewer(input, "getIssue"),
-                readEveryPage(input, "getIssue", `${path}/timeline`, ForgejoTimelineEntry),
+                // Forgejo sends null for an event it cannot render, such as a reference to a deleted issue.
+                readEveryPage(
+                  input,
+                  "getIssue",
+                  `${path}/timeline`,
+                  Schema.NullOr(ForgejoTimelineEntry),
+                ).pipe(Effect.map((rows) => rows.filter((row) => row !== null))),
                 readArray(input, "getIssue", `${path}/reactions`, ForgejoReaction),
               ],
               { concurrency: 3 },
             ),
           ),
           Effect.flatMap(([issue, repository, viewer, timeline, reactions]) =>
-            Effect.all([
-              commentsPage(
-                input,
-                "getIssue",
-                issuePath(input.scope, issue.number),
-                undefined,
-                viewer,
-              ),
-              linkedPullRequests(input, timeline),
-            ]).pipe(
+            Effect.all(
+              [
+                commentsPage(
+                  input,
+                  "getIssue",
+                  issuePath(input.scope, issue.number),
+                  undefined,
+                  viewer,
+                ),
+                linkedPullRequests(input, timeline),
+              ],
+              { concurrency: 2 },
+            ).pipe(
               Effect.map(([conversation, links]) => ({
                 ...forgejoIssue(issue),
                 body: issue.body ?? "",

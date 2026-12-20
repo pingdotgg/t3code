@@ -5,12 +5,14 @@ import {
   extractInlineCodeSpans,
   extractMarkdownLinkHrefs,
   INLINE_CODE_FILE_LINK_REGEX,
-  inlineCodeFilePathCandidate,
+  inlineCodeFileLinkRegexFor,
+  isInlineCodeFileLink,
   maskMultilineCodeSpans,
   normalizeMarkdownLinkDestination,
   parseMarkdownFileLink,
   visitMarkdownLines,
 } from "@t3tools/shared/markdownLinks";
+import { markdownWithNativeAutolinks as wrapNativeAutolinks } from "@t3tools/shared/markdownNativeAutolinks";
 
 // apps/mobile's useEnrichedLinkVariants pill geometry.
 const PILL = { radius: 6, paddingHorizontal: 5, paddingVertical: 2 };
@@ -47,7 +49,8 @@ export function joinLinksJson(first: string, second: string): string {
   if (second === "") return first;
   return `${first.slice(0, -1)},${second.slice(1)}`;
 }
-const SCHEME = /^[a-z][a-z\d+.-]*:/i;
+// A digit after the colon is a line (`Makefile:3`), not a scheme; drive paths (`C:/`) stay out.
+const SCHEME = /^[a-z][a-z\d+.-]*:(?!\d)/i;
 const MAX_CACHED = 256;
 
 /** Memoizes by markdown string: rows rebind the same messages as they scroll. */
@@ -67,19 +70,27 @@ function cached<T>(compute: (markdown: string) => T) {
 // Start only at the beginning of a backtick run; matches multiline code spans including blockquote `>`.
 const INLINE_CODE_SOURCE_CONTINUATION = /(?:\r\n|[\r\n])(?:[ \t]*>[ \t]?)*/g;
 
-function isInlineCodeFileLink(code: string): boolean {
-  return (
-    INLINE_CODE_FILE_LINK_REGEX.test(code) ||
-    (/\s/.test(code) && inlineCodeFilePathCandidate(code) !== null)
-  );
-}
+const multilineFileLinksByPattern = new Map<RegExp, (markdown: string) => string>();
 
 /**
  * Rewrites multiline inline code spans containing file paths (e.g. paths wrapped across lines or
  * inside blockquotes) into explicit Markdown links so native renderers link them whole.
  * Fast-paths single-line or backtick-free strings with zero allocations.
  */
-export const markdownWithMultilineFileLinks = cached((markdown: string): string => {
+export function markdownWithMultilineFileLinks(
+  markdown: string,
+  windowsDrivePaths?: boolean,
+): string {
+  const fileLink = inlineCodeFileLinkRegexFor(windowsDrivePaths);
+  let compute = multilineFileLinksByPattern.get(fileLink);
+  if (compute === undefined) {
+    compute = cached((text) => multilineFileLinks(text, fileLink));
+    multilineFileLinksByPattern.set(fileLink, compute);
+  }
+  return compute(markdown);
+}
+
+function multilineFileLinks(markdown: string, fileLink: RegExp): string {
   if (!markdown.includes("`") || (!markdown.includes("\n") && !markdown.includes("\r"))) {
     return markdown;
   }
@@ -153,7 +164,7 @@ export const markdownWithMultilineFileLinks = cached((markdown: string): string 
     if (/[\r\n]/.test(raw) && !inFence(close)) {
       const code = raw.replace(INLINE_CODE_SOURCE_CONTINUATION, " ").trim();
       if (
-        isInlineCodeFileLink(code) &&
+        isInlineCodeFileLink(code, fileLink) &&
         parseMarkdownFileLink(code) !== null &&
         !/[<>]/.test(code)
       ) {
@@ -166,7 +177,7 @@ export const markdownWithMultilineFileLinks = cached((markdown: string): string 
     pos = spanEnd;
   }
   return cursor === 0 ? markdown : out + markdown.slice(cursor);
-});
+}
 
 /** Destinations and inline code spans the renderer links, as it will see their URLs. */
 function linkUrls(markdown: string): ReadonlySet<string> {
@@ -176,7 +187,7 @@ function linkUrls(markdown: string): ReadonlySet<string> {
     for (const href of extractMarkdownLinkHrefs(prepared)) urls.add(href);
   if (prepared.includes("`")) {
     for (const span of extractInlineCodeSpans(prepared)) {
-      if (isInlineCodeFileLink(span)) urls.add(span);
+      if (isInlineCodeFileLink(span, INLINE_CODE_FILE_LINK_REGEX)) urls.add(span);
     }
   }
   return urls;
@@ -232,6 +243,26 @@ export type MarkdownPart =
       readonly slot?: number;
       readonly image: MarkdownImage;
     };
+
+export function markdownCitationRange(
+  parts: ReadonlyArray<MarkdownPart>,
+  selected: number,
+  rendered: (index: number) => string,
+  start: number,
+  end: number,
+) {
+  let text = "";
+  let offset = 0;
+  for (const [index, part] of parts.entries()) {
+    if (part.kind === "image") continue;
+    const block = rendered(index);
+    if (!block) continue;
+    if (text) text += "\n";
+    if (index === selected) offset = text.length;
+    text += block;
+  }
+  return { text, start: offset + start, end: offset + end };
+}
 
 // A backtick fence's info string can't hold backticks, else the line is an inline code span.
 const FENCE = /^ {0,3}((?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*)(?:(`{3,})(?=[^`]*$)|(~{3,}))/;
@@ -645,6 +676,21 @@ function splitParagraphLineImages(
 
 const mediaScanSource = cached(maskMultilineCodeSpans);
 
+export function markdownWithReadOnlyTasks(markdown: string): string {
+  if (!/\[[ xX]\]/.test(markdown)) return markdown;
+  let result = "";
+  let cursor = 0;
+  visitMarkdownLines(mediaScanSource(markdown), (line, start, code) => {
+    if (code) return;
+    const task = /^(?:[ \t>]*(?:[-+*]|\d{1,9}[.)])[ \t])+[ \t]*\[([ xX])\](?=\s|$)/.exec(line);
+    if (!task) return;
+    const end = start + task[0].length;
+    result += markdown.slice(cursor, end - 3) + (task[1] === " " ? "☐" : "☑");
+    cursor = end;
+  });
+  return result + markdown.slice(cursor);
+}
+
 /**
  * The document split around block & trailing images outside code, the ones apps/mobile draws
  * with its own image renderer (left aligned, at most 480 pt, tappable). One part when none.
@@ -899,6 +945,9 @@ export function inlineVideoLinks<T extends { readonly name: string }>(
     aliases,
   };
 }
+
+/** Every bare URL written as `<url>`, so md4c links it where web does, like apps/mobile. */
+export const markdownWithNativeAutolinks = cached(wrapNativeAutolinks);
 
 /** The document with its inline HTML `<img>` tags as Markdown images. */
 export const markdownWithHtmlImages = cached((markdown: string): string =>

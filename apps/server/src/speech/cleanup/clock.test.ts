@@ -1,0 +1,75 @@
+import { expect, it } from "vite-plus/test";
+
+import { formatClockText } from "./clock.ts";
+import { ProtectedTerms } from "./safety.ts";
+
+const format = (text: string) => formatClockText(text, new ProtectedTerms());
+
+it("formats a dotted clock after meet at when more words follow", () => {
+  expect(format("meet at 2.30")).toBe("meet at 2:30");
+  expect(format("let's meet at 2.30 tomorrow")).toBe("let's meet at 2:30 tomorrow");
+});
+
+it("keeps amounts and ranges after meet at", () => {
+  expect(format("meet at 2.30 GB")).toBe("meet at 2.30 GB");
+  expect(format("meet at 3.10 to 3.11 later")).toBe("meet at 3.10 to 3.11 later");
+});
+
+it("does not leak a sentence-ending version lead into a military time", () => {
+  expect(format("Ship the release. At 1830 UTC.")).toBe("Ship the release. At 18:30 UTC.");
+  expect(format("Ship the release at 1830 UTC.")).toBe("Ship the release at 1830 UTC.");
+});
+
+it("does not leak a sentence-ending version lead into a split range", () => {
+  expect(format("Ship the release. From 18 to 20, 30.")).toBe(
+    "Ship the release. From 18:00 to 20:30.",
+  );
+  expect(format("Ship the release from 18 to 20, 30.")).toBe("Ship the release from 18 to 20, 30.");
+});
+
+it("does not leak meet across a sentence boundary into a dotted clock", () => {
+  expect(format("We should meet. At 2.30 tomorrow")).toBe("We should meet. At 2.30 tomorrow");
+});
+
+it("formats the start of a dotted range whose end carries the meridiem", () => {
+  expect(format("from 2.30 to 3.45 pm")).toBe("from 2:30 to 3:45 pm");
+  expect(format("between 2.30 and 3.45 p.m.")).toBe("between 2:30 and 3:45 p.m.");
+  expect(format("9.00 – 10.30 am")).toBe("9:00 – 10:30 am");
+  expect(format("bump the version from 2.30 to 3.45 pm")).toBe(
+    "bump the version from 2.30 to 3:45 pm",
+  );
+});
+
+it("keeps a number before a deadline that has no range opener", () => {
+  expect(format("keep the price at 2.30 through 5.15 pm")).toBe(
+    "keep the price at 2.30 through 5:15 pm",
+  );
+  expect(format("stay on python 3.11 until 4.30 pm")).toBe("stay on python 3.11 until 4:30 pm");
+  expect(format("install 3.10 and 2.30 pm works")).toBe("install 3.10 and 2:30 pm works");
+  expect(format("pass the constructor 2 arguments and meet at 2.30 tomorrow")).toBe(
+    "pass the constructor 2 arguments and meet at 2:30 tomorrow",
+  );
+});
+
+it("formats dotted clock times and ranges anchored by a timezone or local time", () => {
+  expect(format("2.30 UTC")).toBe("2:30 UTC");
+  expect(format("9.30 local time")).toBe("9:30 local time");
+  expect(format("2.30 my time")).toBe("2:30 my time");
+  expect(format("from 2.30 to 3.45 UTC")).toBe("from 2:30 to 3:45 UTC");
+  expect(format("2.30 to 3.45 your time")).toBe("2:30 to 3:45 your time");
+  expect(format("between 9.00 and 10.30 EST")).toBe("between 9:00 and 10:30 EST");
+});
+
+it("keeps version, amount and punctuated numbers before a timezone", () => {
+  expect(format("version 2.30 UTC")).toBe("version 2.30 UTC");
+  expect(format("port 2.30 UTC")).toBe("port 2.30 UTC");
+  expect(format("priced 2.30 UTC")).toBe("priced 2.30 UTC");
+  expect(format("2.30, UTC")).toBe("2.30, UTC");
+  expect(format("Ship the release at 2.30 UTC.")).toBe("Ship the release at 2.30 UTC.");
+  expect(format("bump the version from 2.30 to 3.45 UTC")).toBe(
+    "bump the version from 2.30 to 3:45 UTC",
+  );
+  expect(format("keep the price at 2.30 through 5.15 UTC")).toBe(
+    "keep the price at 2.30 through 5:15 UTC",
+  );
+});

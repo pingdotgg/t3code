@@ -135,6 +135,16 @@ describe("review comment serialization", () => {
     }
   });
 
+  it("keeps inline triple backticks in a legacy review comment note", () => {
+    const text =
+      '<review_comment sectionId="s" filePath="f.ts" startIndex="1" endIndex="1">\nUse ```ts``` here\n```diff\n+x\n```\n</review_comment>';
+    const comment = { text: "Use ```ts``` here", diff: "+x", fenceLanguage: "diff" };
+    expect(parseReviewCommentMessageSegments(text)).toMatchObject([
+      { kind: "review-comment", comment },
+    ]);
+    expect(parseReviewInlineComments(text)).toMatchObject([comment]);
+  });
+
   it("parses source-language review comments created by the web file viewer", () => {
     const [segment] = parseReviewCommentMessageSegments(
       [

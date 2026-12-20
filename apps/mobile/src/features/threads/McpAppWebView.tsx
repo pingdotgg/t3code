@@ -24,7 +24,7 @@ import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
 import * as Predicate from "effect/Predicate";
 import { AsyncResult } from "effect/reactivity";
 import Constants from "expo-constants";
-import { msg, T, useGT, Var } from "gt-react-native";
+import { type M, msg, T, useGT, Var, useMessages } from "gt-react-native";
 import { useNavigation } from "@react-navigation/native";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Platform, View } from "react-native";
@@ -32,7 +32,6 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
 
 import { AppText as Text } from "../../components/ui/AppText";
-import { m } from "../../i18n/messages";
 import { shareGeneratedAttachment } from "../../lib/attachmentDownload";
 import { mobileHtmlRenderTheme } from "../../lib/htmlRenderTheme";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
@@ -41,12 +40,18 @@ import { uuidv4 } from "../../lib/uuid";
 import { webViewDecelerationRate } from "../../lib/webViewDecelerationRate";
 import { useAssetUrlState } from "../../state/assets";
 import { appAtomRegistry } from "../../state/atom-registry";
-import { resolveThreadLink, useThreadShell } from "../../state/entities";
+import {
+  resolveThreadLink,
+  useEnvironmentPreviewTunnelOff,
+  useThreadShell,
+} from "../../state/entities";
 import { mcpAppEnvironment } from "../../state/mcpApps";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
 import { enqueueThreadOutboxMessage } from "../../state/thread-outbox";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { loopbackUrlForDevice } from "../browser/browserTabs";
+import { useOpenLocalPreview } from "../browser/useOpenLocalPreview";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { mcpAppRelayDocument } from "./mcpAppRelayDocument";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
@@ -65,7 +70,7 @@ const commandFailure = (result: {
   });
 };
 
-const confirm = (title: string, message: string, action: string) =>
+const confirm = (title: string, message: string, action: string, m: M) =>
   new Promise<boolean>((resolve) => {
     Dialog.alert(
       title,
@@ -106,6 +111,7 @@ export function ThreadMcpApp(props: {
   readonly onExitFullscreen?: () => void;
   readonly height?: number;
 }) {
+  const m = useMessages();
   const gt = useGT();
   const [height, setHeight] = useState(MCP_APP_INLINE_MAX_HEIGHT);
   const [documentIdentity, setDocumentIdentity] = useState(() => ({
@@ -133,6 +139,8 @@ export function ThreadMcpApp(props: {
   const fullscreen = props.displayMode === "fullscreen";
   const navigation = useNavigation();
   const openThread = useOpenLinkedThread();
+  const openLocalPreview = useOpenLocalPreview();
+  const previewTunnelOff = useEnvironmentPreviewTunnelOff(props.environmentId);
   const insets = useSafeAreaInsets();
   const [closed, setClosed] = useState(false);
   const [presentedFullscreen, setPresentedFullscreen] = useState(false);
@@ -226,6 +234,8 @@ export function ThreadMcpApp(props: {
     toolDefinition,
     navigation,
     openThread,
+    openLocalPreview,
+    previewTunnelOff,
   };
   const latest = useRef(live);
   // The attached WebView owns its host; state lets the tool-call effect pair
@@ -333,6 +343,7 @@ export function ThreadMcpApp(props: {
             m(msg`Allow ${{ server: app.server }} to run ${{ tool: info.value.title ?? name }}?`),
             JSON.stringify(args, null, 2),
             m(msg({ context: "verb, confirm button" })`Allow`),
+            m,
           ))
         ) {
           throw new McpAppHostRefusal({ message: "Declined by the user." });
@@ -361,12 +372,13 @@ export function ThreadMcpApp(props: {
             m(msg`Open a link from ${{ server: app.server }}?`),
             url,
             m(msg({ context: "verb, opens a link" })`Open`),
+            m,
           ))
         ) {
           throw new McpAppHostRefusal({ message: "Declined by the user." });
         }
         requireCurrentDocument();
-        const { environmentId } = latest.current.props;
+        const { environmentId, conversationThreadId } = latest.current.props;
         const link = parseThreadLinkHref(url);
         if (link !== null && (link.environmentId ?? environmentId) === environmentId) {
           const ref =
@@ -376,6 +388,14 @@ export function ThreadMcpApp(props: {
             environmentId: String(ref.environmentId),
             threadId: String(ref.threadId),
           });
+          return;
+        }
+        const loopback = latest.current.previewTunnelOff ? null : loopbackUrlForDevice(url);
+        if (loopback !== null) {
+          latest.current.openLocalPreview(
+            { environmentId: String(environmentId), threadId: String(conversationThreadId) },
+            loopback,
+          );
           return;
         }
         if (!(await tryOpenExternalUrl(url, "mcp-app"))) {
@@ -388,6 +408,7 @@ export function ThreadMcpApp(props: {
             m(msg`Send this message from ${{ server: app.server }}?`),
             text,
             m(msg({ context: "verb, sends the message" })`Send`),
+            m,
           ))
         ) {
           throw new McpAppHostRefusal({ message: "Declined by the user." });
@@ -461,6 +482,7 @@ export function ThreadMcpApp(props: {
             m(msg`Save a file from ${{ server: app.server }}?`),
             names,
             m(msg({ context: "verb, confirm button" })`Save`),
+            m,
           ))
         ) {
           throw new McpAppHostRefusal({ message: "Declined by the user." });
