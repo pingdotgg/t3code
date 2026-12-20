@@ -1460,6 +1460,46 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
       }),
     );
 
+    it.effect("allows explicit home projects while excluding home at root", () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const nowMs = Date.parse("2026-11-08T12:00:00.000Z");
+        yield* TestClock.setTime(nowMs);
+        const claudeHomePath = yield* makeTempDir("t3code-claude-home-");
+        const codexHomePath = yield* makeTempDir("t3code-codex-home-");
+        const homeDir = yield* makeTempDir("t3code-home-");
+        const rootPath = path.parse(homeDir).root;
+        const sessionId = "11111111-2222-4333-8444-555555555555";
+        const line = (type: string, cwd: string, content: unknown) =>
+          encodeTranscriptRecord({ type, cwd, sessionId, message: { role: type, content } });
+        for (const [index, cwd] of [homeDir, rootPath].entries()) {
+          yield* writeTranscript({
+            filePath: path.join(claudeHomePath, "projects", `-h-${index}`, `${sessionId}.jsonl`),
+            contents: `${line("user", cwd, `m${index}`)}\n${line("assistant", cwd, [{ type: "text", text: "ok" }])}`,
+            mtimeMs: nowMs - 1_000 + index,
+          });
+        }
+        const scanPaths = (roots: ReadonlyArray<string> = [], home = homeDir) =>
+          runScan({ claudeHomePath, codexHomePath, importedWorkspaceRoots: roots }).pipe(
+            Effect.provideService(HostProcess.HomeDirectory, home),
+            Effect.map((r) => r.candidates.map((c) => c.path).toSorted()),
+          );
+        const recentIds = (workspaceRoot: string, home = homeDir) =>
+          runRecentThreads({ claudeHomePath, codexHomePath, workspaceRoot }).pipe(
+            Effect.provideService(HostProcess.HomeDirectory, home),
+            Effect.map((ts) => ts.map((t) => t.providerSessionId)),
+          );
+
+        expect(yield* scanPaths()).toEqual([rootPath]);
+        expect(yield* scanPaths([homeDir])).toEqual([homeDir, rootPath].toSorted());
+        expect(yield* scanPaths(["~"])).toEqual(["~", rootPath].toSorted());
+        expect(yield* recentIds(homeDir)).toEqual([sessionId]);
+        expect(yield* recentIds("~")).toEqual([sessionId]);
+        expect(yield* scanPaths([rootPath], rootPath)).toEqual([homeDir]);
+        expect(yield* recentIds(rootPath, rootPath)).toEqual([]);
+      }),
+    );
+
     it.effect("imports Codex history whose base rollout was archived", () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;
