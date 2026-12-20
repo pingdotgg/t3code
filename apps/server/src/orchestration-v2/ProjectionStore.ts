@@ -7911,7 +7911,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               : yield* sql<PayloadRow & { readonly rowid: number }>`
                   SELECT rowid,
                     -- Handoffs need the tool name and status, never the arguments or result.
-                    CASE WHEN type = 'dynamic_tool'
+                    -- SQLite may reject nesting that the JS decoder can still compact.
+                    CASE WHEN type = 'dynamic_tool' AND json_valid(payload_json)
                       THEN json_set(payload_json, '$.input', NULL, '$.output', NULL)
                       ELSE payload_json END AS payload_json
                   FROM orchestration_v2_projection_turn_items

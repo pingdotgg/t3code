@@ -351,6 +351,7 @@ describe("handoff budget", () => {
     });
     assert.deepEqual(selected.omittedItemIds, [omitted.itemId]);
     assert.include(selected.context, omitted.itemId);
+    assert.include(selected.context, "tool arguments or results");
   });
 
   it("counts JSON escaping and UTF-8 bytes across many messages", () => {
