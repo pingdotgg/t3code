@@ -118,6 +118,10 @@ export function createCsvPreviewDetector({ stripBom = true } = {}) {
   let fieldSeparator: "," | ";" | undefined;
   let quotedDelimiter: "," | ";" | undefined;
   let afterCr = false;
+  let afterDigit = false;
+  let commaAfterDigit = false;
+  let plainComma = false;
+  let raggedDecimals = false;
   let first = true;
   let prefix = "";
 
@@ -125,6 +129,10 @@ export function createCsvPreviewDetector({ stripBom = true } = {}) {
     const content = hasContent;
     const recordCommas = commas;
     const recordSemicolons = semicolons;
+    const decimalCommas = !plainComma && !commaAfterDigit;
+    afterDigit = false;
+    commaAfterDigit = false;
+    plainComma = false;
     hasContent = false;
     commas = 0;
     semicolons = 0;
@@ -136,9 +144,15 @@ export function createCsvPreviewDetector({ stripBom = true } = {}) {
       return headerSemicolons === 0 ? "," : undefined;
     }
     dataRecords++;
-    // Comma-free records that both hold semicolons are a ragged semicolon file, not one column.
-    if (recordSemicolons !== headerSemicolons)
-      return headerCommas === 0 && recordCommas === 0 && recordSemicolons > 0 ? ";" : ",";
+    if (recordSemicolons !== headerSemicolons) {
+      if (headerCommas !== 0 || recordSemicolons === 0 || !decimalCommas) return ",";
+      // Comma-free records that both hold semicolons are a ragged semicolon file, not one column.
+      if (recordCommas === 0) return ";";
+      // Commas between digits are decimal prices or separators between numbers ("101,12;14,12 Main St").
+      // Favor semicolons, but let a later record with a plain comma or no semicolon overrule it.
+      raggedDecimals = true;
+      return;
+    }
     if (headerCommas === 0 || recordCommas !== headerCommas) return ";";
   }
 
@@ -184,6 +198,11 @@ export function createCsvPreviewDetector({ stripBom = true } = {}) {
           fieldSeparator = undefined;
           continue;
         }
+        const code = text.charCodeAt(index);
+        const digit = code >= 48 && code <= 57;
+        if (char === "," ? !afterDigit : commaAfterDigit && !digit) plainComma = true;
+        commaAfterDigit = char === "," && afterDigit;
+        afterDigit = digit;
         const recordStart = !hasContent;
         hasContent = true;
         if (char === '"' && (recordStart || fieldSeparator)) {
@@ -201,7 +220,7 @@ export function createCsvPreviewDetector({ stripBom = true } = {}) {
         const delimiter = endRecord();
         if (delimiter !== undefined) return delimiter;
       }
-      if (dataRecords > 0) return quotedDelimiter ?? ",";
+      if (dataRecords > 0) return quotedDelimiter ?? (raggedDecimals && !plainComma ? ";" : ",");
       if (inHeader) return quotedDelimiter ?? ",";
       if (inputComplete) return quotedDelimiter ?? (headerSemicolons > headerCommas ? ";" : ",");
       // Trust a comma-free header unless the partial record already rules it out.
