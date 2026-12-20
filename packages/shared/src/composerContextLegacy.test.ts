@@ -58,6 +58,36 @@ describe("upgradeLegacyContextMessage", () => {
     );
   });
 
+  it("ignores path, URL, and colon-prefixed neighbors around inline terminal labels", () => {
+    const block = (range: string) =>
+      `\n\n<terminal_context>\n- shell ${range}:\n  okay\n</terminal_context>`;
+    const ref = (range: string) => `[shell ${range}](t3-context://v1/terminal/legacy_terminal_1)`;
+    for (const text of [
+      "src/@shell:4",
+      "C:\\repo\\@shell:4",
+      "https://example.com/@shell:4",
+      "foo:@shell:4",
+      "@shell:4/path",
+      "@shell:4\\path",
+    ]) {
+      expect(upgradeLegacyContextMessage(`${text}${block("line 4")}`).text).toBe(
+        `${text}\n\n${ref("line 4")}`,
+      );
+    }
+    expect(
+      upgradeLegacyContextMessage(`See src/@shell:4 and @shell:4${block("line 4")}`).text,
+    ).toBe(`See src/@shell:4 and ${ref("line 4")}`);
+    for (const [text, range, expected] of [
+      ["See @shell:4: it crashed", "line 4", `See ${ref("line 4")}: it crashed`],
+      ["(@shell:4)", "line 4", `(${ref("line 4")})`],
+      ["Check @shell:4-8, please", "lines 4-8", `Check ${ref("lines 4-8")}, please`],
+      ["Check @shell:4.", "line 4", `Check ${ref("line 4")}.`],
+      ["Check @shell:4;", "line 4", `Check ${ref("line 4")};`],
+    ]) {
+      expect(upgradeLegacyContextMessage(`${text}${block(range!)}`).text).toBe(expected);
+    }
+  });
+
   it("upgrades a trailing element block into element records", () => {
     const text = [
       "fix this",
