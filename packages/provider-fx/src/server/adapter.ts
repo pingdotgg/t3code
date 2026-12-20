@@ -167,8 +167,6 @@ export function extractFxSubagentUpdate(
             ? "failed"
             : "completed";
   return {
-    // Since 0.0.17 even a message with no report can keep working after session/cancel.
-    closeSessionOnStop: request.action === "message",
     nativeTaskId: tool.toolCallId,
     childSessionId: null,
     prompt: request.action === "run" ? request.task : request.message,
@@ -245,7 +243,8 @@ function makeFxAcpAdapterFlavor(options: FxAdapterOptions): AcpAdapterFlavor {
     // fx ends a prompt only once its subagents are quiet, so a child still shown running then
     // sends no report, e.g. under a `never` rule the clipped answer cut off.
     subagentsIdleOnTurnCompletion: true,
-    checkSubagentsAfterCancel: true,
+    // fx's cancel only stops waiting for subagent reports; close stops their work.
+    closeSessionOnStop: true,
     isCancelledToolCall: fxToolCallWasCancelled,
     steersWithPrompt: fxSteersWithPrompt,
     steerPromptMeta: { fx: { steer: true } },

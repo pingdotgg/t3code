@@ -25,6 +25,7 @@ vi.mock("../connection/environmentOwnedData.ts", () => ({
 }));
 
 vi.mock("../platform/native.ts", () => ({
+  randomUUID: () => "00000000-0000-4000-8000-000000000001",
   t3Platform: () => ({
     readCacheFile: async () =>
       JSON.stringify({
@@ -138,13 +139,22 @@ it("drops a removed environment's unsent new chat, picks and files included", as
 vi.mock("../features/notifications/pushRegistration.ts", () => ({}));
 vi.mock("../features/voice/voiceSession.ts", () => ({ globalVoiceSession: { cancel: vi.fn() } }));
 vi.mock("../i18n/messages.ts", () => ({}));
-vi.mock("./environments.ts", () => ({}));
+vi.mock("./environments.ts", () => ({
+  environmentCatalog: {
+    catalogValueAtom: Atom.make({ entries: new Map([["destination", { enabled: true }]]) }),
+  },
+}));
 vi.mock("./composerAttachments.ts", () => ({
+  draftAttachmentKeysAtom: Atom.make([]),
   clearDraftAttachments: vi.fn(),
   moveDraftAttachments: vi.fn(),
   readDraftAttachments: () => [],
 }));
 vi.mock("./threads.ts", () => ({
+  environmentThreadShells: {
+    threadRefsAtom: Atom.make([ref]),
+    quietThreadShellAtom: () => shell,
+  },
   threadEnvironment: { snapshotAtom: () => Atom.make(null) },
   environmentThreadDetails: {
     statusAtom: () => Atom.make("live"),
@@ -180,4 +190,56 @@ it("keeps a queued message's existing mention when the run starts during the edi
   expect(composerDraftKey(target)).toBe(threadKey);
   expect(readComposerDraft(threadKey).text).toBe(revised);
   expect(composerDraftContext(threadKey, revised)).toEqual([record]);
+});
+
+const shell = Atom.make<{ handoff: (typeof ref & { state: "departed" }) | null }>({
+  handoff: null,
+});
+
+it("moves the unsent review note with the draft to the other machine", async () => {
+  const { appAtomRegistry } = await import("./registry.ts");
+  const { installMovedThreadDrafts } = await import("./threadRun.ts");
+  const {
+    addReviewComment,
+    pendingReviewCommentsAtom,
+    takeReviewComments,
+    waitForReviewCommentsLoaded,
+  } = await import("./reviewComments.ts");
+  await Promise.all([waitForComposerDraftsLoaded(), waitForReviewCommentsLoaded()]);
+  const to = { environmentId: EnvironmentId.make("destination"), threadId: ThreadId.make("moved") };
+  const stop = installMovedThreadDrafts();
+  try {
+    setComposerDraftText("env:thread", "Please fix this");
+    const target = {
+      sectionId: "git:working-tree",
+      sectionTitle: "Working tree",
+      filePath: "src/main.ts",
+      startIndex: 0,
+      endIndex: 0,
+      lines: [
+        {
+          change: "add",
+          oldLineNumber: null,
+          newLineNumber: 7,
+          oldPosition: 7,
+          newPosition: 7,
+          content: "return 4;",
+        },
+      ],
+    } as const;
+    expect(addReviewComment(ref, target, "Use the retry limit")).toBe(true);
+    const [note] = appAtomRegistry.get(pendingReviewCommentsAtom(ref));
+    expect(note?.record.text).toBe("Use the retry limit");
+    expect(appAtomRegistry.get(pendingReviewCommentsAtom(to))).toEqual([]);
+
+    appAtomRegistry.set(shell, { handoff: { state: "departed", ...to } });
+    const text = readComposerDraft("destination:moved").text;
+    expect(text).toBe("Please fix this");
+    const message = takeReviewComments(to, text);
+    expect(message.context?.records).toEqual([note!.record]);
+    expect(message.text).toContain(note!.reference);
+    message.commit();
+  } finally {
+    stop();
+  }
 });
