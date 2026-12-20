@@ -1,11 +1,18 @@
 import { useAtomValue } from "@effect/atom-react";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadStructure } from "@t3tools/client-runtime/state/shell";
 import {
+  type AtomCommandResult,
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import type { GuestMessageId } from "@t3tools/contracts/baseSchemas";
+import type {
+  EnvironmentId,
+  GuestMessageId,
+  ProjectId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
@@ -13,15 +20,18 @@ import {
   guestShareAccess,
   type ThreadGuestShare,
 } from "@t3tools/contracts/guestShare";
-import { msg, T, useGT, plural, part } from "gt-react";
+import { msg, T, useGT, plural, part, Var } from "gt-react";
 import { CheckIcon, CopyIcon, UserIcon } from "lucide-react";
 import { useState } from "react";
 import * as Atom from "effect/reactivity/Atom";
 
+import { readLinkState } from "~/cloud/linkEnvironmentAtoms";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { useDeadlinePassed } from "~/hooks/useDeadline";
+import { useEnvironmentQuery } from "~/state/query";
 import { serverEnvironment } from "~/state/server";
 import { useEnvironmentScope } from "~/state/session";
+import { canMoveThreadsAtom, threadHandoffEnvironment } from "~/state/threadHandoff";
 import { environmentThreadDetails, threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { cn } from "~/lib/utils";
@@ -39,12 +49,16 @@ import {
 } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { Radio, RadioGroup } from "../ui/radio-group";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { useAssetUrls } from "~/assets/assetUrls";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { type ChatFileAttachment, isImageAttachment } from "../../types";
 import { buildExpandedImagePreview, type ExpandedImagePreview } from "./ExpandedImagePreview";
 import { GuestMessageAttachments } from "./GuestMessageAttachments";
 import { GuestMessageName, guestBubbleClassName } from "./guestMessageStyle";
+import { canIssueGuestLink, guestLinkDestinations } from "./guestShareAvailability";
 import { guestShareDialog } from "./guestShareDialogState";
+import { useHandoffProject } from "./useHandoffProject";
 
 const NO_THREAD = Atom.make(null);
 const selectGuestShare = (thread: EnvironmentThreadStructure | null) =>
@@ -61,15 +75,23 @@ export function GuestShareDialogHost() {
   const request = useAtomValue(guestShareDialog.atom);
   if (request === null) return null;
   const close = () => guestShareDialog.close(request);
+  const isOpen = () => appAtomRegistry.get(guestShareDialog.atom)?.id === request.id;
   return (
     <DialogWindow key={request.id} onWindowClosed={close}>
-      <GuestShareDialog threadRef={request.threadRef} onClose={close} />
+      <GuestShareDialog
+        threadRef={request.threadRef}
+        onClose={close}
+        isOpen={isOpen}
+        onMovePending={(pending) => guestShareDialog.hold(request, pending)}
+        onMoved={(destination) => guestShareDialog.retain(request, destination)}
+      />
     </DialogWindow>
   );
 }
 
 type CreateState =
   | { readonly status: "idle" }
+  | { readonly status: "moving"; readonly machine: string }
   | { readonly status: "creating" }
   | {
       readonly status: "created";
@@ -79,21 +101,33 @@ type CreateState =
     }
   | { readonly status: "failed"; readonly message: string };
 
+/** The machine picker's value for the machine the thread is on now. */
+const HERE = "here";
+
 function GuestShareDialog({
   threadRef,
   onClose,
+  isOpen,
+  onMovePending,
+  onMoved,
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly onClose: () => void;
+  readonly isOpen?: () => boolean;
+  readonly onMovePending?: (pending: boolean) => void;
+  readonly onMoved?: (destination: ScopedThreadRef) => void;
 }) {
   const gt = useGT();
   const activeShare = useThreadGuestShare(threadRef);
-  const canCreate = useAtomValue(
+  const canCreateHere = useAtomValue(
     serverEnvironment.createGuestShare.permissionAtom(threadRef.environmentId),
   );
+  const canMove = useAtomValue(canMoveThreadsAtom(threadRef.environmentId));
   const createGuestShare = useAtomCommand(serverEnvironment.createGuestShare, {
     reportFailure: false,
   });
+  const readDestination = useAtomCommand(readLinkState, { reportFailure: false });
+  const startHandoff = useAtomCommand(threadHandoffEnvironment.start, { reportFailure: false });
   const { copyToClipboard, isCopied } = useCopyToClipboard({
     target: {
       target: "guest link",
@@ -103,37 +137,159 @@ function GuestShareDialog({
   });
   const [state, setState] = useState<CreateState>({ status: "idle" });
   const [access, setAccess] = useState<GuestShareAccess>("propose");
+  const [machine, setMachine] = useState<string>(HERE);
+  // Where the thread went once a move succeeded, so trying again only makes the link there.
+  const [moved, setMoved] = useState<{
+    readonly environmentId: EnvironmentId;
+    readonly threadId: ThreadId;
+    readonly label: string;
+  } | null>(null);
+  const movedTo = moved?.environmentId ?? threadRef.environmentId;
+  const canIssueMoved = useAtomValue(canIssueGuestLink(movedTo));
+  const canCreate = moved === null ? canCreateHere : canIssueMoved;
+  // Asked only when this client can move the thread; each read asks every linked machine.
+  const targets = useEnvironmentQuery(
+    canMove
+      ? threadHandoffEnvironment.options({
+          environmentId: threadRef.environmentId,
+          input: { threadId: threadRef.threadId },
+        })
+      : null,
+  );
+  const movable = (targets.data?.options ?? []).filter(
+    (option) => option.reason === null || option.projectSelectionRequired === true,
+  );
+  const destinations = useAtomValue(
+    guestLinkDestinations(movable.map((option) => option.environmentId)),
+  );
+  const machines = movable.filter((option) => destinations.has(option.environmentId));
+  const target =
+    machine === HERE ? undefined : machines.find((option) => option.environmentId === machine);
+  // Still named when it stops qualifying (for example, a dropped connection).
+  const picked =
+    target ??
+    (machine === HERE ? undefined : movable.find((option) => option.environmentId === machine));
+  const needsProject = moved === null && target?.projectSelectionRequired === true;
+  const busy = state.status === "moving" || state.status === "creating";
+  const project = useHandoffProject(
+    threadRef,
+    target?.environmentId,
+    needsProject,
+    busy,
+    target?.projectChoices,
+  );
 
-  const create = async () => {
-    setState({ status: "creating" });
-    const result = await createGuestShare({
-      environmentId: threadRef.environmentId,
-      input: { threadId: threadRef.threadId, access },
-    });
-    if (result._tag === "Success") {
-      setState({
-        status: "created",
-        url: result.value.url,
-        olderServer: access === "view" && result.value.share.access !== "view",
-      });
-      return;
-    }
-    if (isAtomCommandInterrupted(result)) {
-      setState({ status: "idle" });
-      return;
-    }
+  /** What a failed command reports, or null when it was interrupted and nothing is shown. */
+  const failureText = (result: AtomCommandResult<unknown, unknown>, fallback: string) => {
+    if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return null;
     const error = squashAtomCommandFailure(result);
+    return error instanceof Error ? error.message : fallback;
+  };
+  const showFailure = (message: string | null) =>
+    setState(message === null ? { status: "idle" } : { status: "failed", message });
+
+  const issueLink = async (environmentId: EnvironmentId, threadId: ThreadId) => {
+    setState({ status: "creating" });
+    const result = await createGuestShare({ environmentId, input: { threadId, access } });
+    if (result._tag !== "Success") return result;
     setState({
-      status: "failed",
-      message: error instanceof Error ? error.message : gt`Could not create a guest link.`,
+      status: "created",
+      url: result.value.url,
+      olderServer: access === "view" && result.value.share.access !== "view",
     });
+    return null;
+  };
+
+  const issueMovedLink = async (destination: NonNullable<typeof moved>) => {
+    const failure = await issueLink(destination.environmentId, destination.threadId);
+    if (failure === null) return;
+    const reason = failureText(failure, gt`Could not create a guest link.`);
+    showFailure(
+      reason === null
+        ? null
+        : gt`The thread moved to ${{ machine: destination.label }}, but no link was made there: ${{ reason }}`,
+    );
+  };
+
+  // A link is made only where the thread ends up: after a move that succeeded, on that machine.
+  // A move that fails or is still under way makes no link, here or there.
+  const create = async (projectId?: ProjectId) => {
+    const couldNotCreate = gt`Could not create a guest link.`;
+    if (moved !== null) {
+      if (!appAtomRegistry.get(canIssueGuestLink(moved.environmentId))) {
+        showFailure(couldNotCreate);
+        return;
+      }
+      await issueMovedLink(moved);
+      return;
+    }
+    if (machine === HERE) {
+      const failure = await issueLink(threadRef.environmentId, threadRef.threadId);
+      if (failure !== null) showFailure(failureText(failure, couldNotCreate));
+      return;
+    }
+    // Checked again now: the move comes first, so a machine that would refuse the link must not
+    // get the thread.
+    if (target === undefined || !appAtomRegistry.get(canIssueGuestLink(target.environmentId))) {
+      showFailure(couldNotCreate);
+      return;
+    }
+    const machineLabel = target.label;
+    setState({ status: "moving", machine: machineLabel });
+    const link = await readDestination({ target: { environmentId: target.environmentId } });
+    if (link._tag !== "Success") {
+      showFailure(failureText(link, couldNotCreate));
+      return;
+    }
+    if (
+      !link.value?.tunnelHostname ||
+      link.value.linkRevoked ||
+      link.value.reachability?.status === "unreachable"
+    ) {
+      showFailure(gt`${{ environment: machineLabel }}'s T3 Connect is offline`);
+      return;
+    }
+    // Moving the thread triggers a route navigation to the destination; hold the dialog open
+    // across the handoff so the owner still sees the one-time link created there.
+    onMovePending?.(true);
+    const handoff = await startHandoff({
+      environmentId: threadRef.environmentId,
+      input: {
+        threadId: threadRef.threadId,
+        environmentId: target.environmentId,
+        ...(projectId === undefined ? {} : { projectId }),
+      },
+    });
+    if (handoff._tag !== "Success") {
+      onMovePending?.(false);
+      showFailure(
+        failureText(handoff, gt`Could not move the thread to ${{ machine: machineLabel }}.`),
+      );
+      return;
+    }
+    if (handoff.value.state !== "departed") {
+      onMovePending?.(false);
+      showFailure(
+        gt`The thread has not finished moving to ${{ machine: machineLabel }}, so no link was made. Share it from there once it arrives.`,
+      );
+      return;
+    }
+    const destination = {
+      environmentId: handoff.value.environmentId,
+      threadId: handoff.value.threadId,
+      label: machineLabel,
+    };
+    onMoved?.(scopeThreadRef(destination.environmentId, destination.threadId));
+    onMovePending?.(false);
+    setMoved(destination);
+    await issueMovedLink(destination);
   };
 
   return (
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open && state.status !== "creating") onClose();
+        if (!open && !busy) onClose();
       }}
     >
       <DialogPopup className="max-w-lg">
@@ -182,11 +338,7 @@ function GuestShareDialog({
                   onValueChange={(value) => setAccess(value as GuestShareAccess)}
                 >
                   <label className="flex items-start gap-2.5 text-sm">
-                    <Radio
-                      className="mt-0.5"
-                      value="propose"
-                      disabled={state.status === "creating"}
-                    />
+                    <Radio className="mt-0.5" value="propose" disabled={busy} />
                     <span className="flex min-w-0 flex-col gap-0.5">
                       <span className="font-medium">
                         <T context="guest link access level">Can propose</T>
@@ -197,7 +349,7 @@ function GuestShareDialog({
                     </span>
                   </label>
                   <label className="flex items-start gap-2.5 text-sm">
-                    <Radio className="mt-0.5" value="view" disabled={state.status === "creating"} />
+                    <Radio className="mt-0.5" value="view" disabled={busy} />
                     <span className="flex min-w-0 flex-col gap-0.5">
                       <span className="font-medium">
                         <T context="guest link access level">Can view</T>
@@ -208,6 +360,47 @@ function GuestShareDialog({
                     </span>
                   </label>
                 </RadioGroup>
+                {machines.length > 0 || machine !== HERE ? (
+                  <div className="flex flex-col gap-1.5">
+                    <span className="text-sm font-medium">
+                      <T context="machine the shared thread runs on">Run on</T>
+                    </span>
+                    <Select
+                      value={machine}
+                      disabled={busy || moved !== null}
+                      onValueChange={(value) => {
+                        if (value) setMachine(value);
+                      }}
+                    >
+                      <SelectTrigger size="sm" aria-label={gt`Machine the thread runs on`}>
+                        <SelectValue>
+                          {machine === HERE ? (
+                            gt`This machine`
+                          ) : (
+                            <Var>{moved?.label ?? picked?.label ?? machine}</Var>
+                          )}
+                        </SelectValue>
+                      </SelectTrigger>
+                      <SelectPopup alignItemWithTrigger={false}>
+                        <SelectItem value={HERE}>{gt`This machine`}</SelectItem>
+                        {machines.map((option) => (
+                          <SelectItem key={option.environmentId} value={option.environmentId}>
+                            <Var>{option.label}</Var>
+                          </SelectItem>
+                        ))}
+                      </SelectPopup>
+                    </Select>
+                    {target !== undefined && moved === null ? (
+                      <p className="text-muted-foreground text-xs">
+                        <T>
+                          The thread moves there first, with its code, and this copy becomes
+                          read-only. The link is made there only once the move succeeds.
+                        </T>
+                      </p>
+                    ) : null}
+                    {moved === null ? project.picker : null}
+                  </div>
+                ) : null}
                 <p className="text-muted-foreground text-sm">
                   {activeShare !== null
                     ? gt`A new link ends the current one.`
@@ -229,20 +422,33 @@ function GuestShareDialog({
             </Button>
           ) : (
             <>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={onClose}
-                disabled={state.status === "creating"}
-              >
+              <Button variant="outline" size="sm" onClick={onClose} disabled={busy}>
                 <T>Cancel</T>
               </Button>
               <Button
                 size="sm"
-                onClick={() => void create()}
-                disabled={!canCreate || state.status === "creating"}
+                onClick={() => {
+                  if (target !== undefined && moved === null && project.clone) {
+                    project.clone((projectId) => {
+                      if (isOpen?.() === false) return;
+                      void create(projectId);
+                    });
+                  } else void create(project.projectId);
+                }}
+                disabled={
+                  !canCreate ||
+                  busy ||
+                  (machine !== HERE && moved === null && !target) ||
+                  (needsProject && !project.projectId && !project.clone)
+                }
               >
-                {state.status === "creating" ? gt`Creating...` : gt`Create link`}
+                {state.status === "moving"
+                  ? gt`Moving to ${{ machine: state.machine }}...`
+                  : state.status === "creating"
+                    ? gt`Creating...`
+                    : machine === HERE || moved !== null
+                      ? gt`Create link`
+                      : gt`Move and create link`}
               </Button>
             </>
           )}
