@@ -353,9 +353,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
         );
         // No saved pull request: `noPullRequestRechecks` schedules it, not the spread.
         const unlinked = makeThread("gitlab-unlinked", { branch: "feature/unlinked" });
-        const selected = yield* Deferred.make<void>();
-        const paused = yield* Deferred.make<void>();
-        let resolvedHost = false;
+        let missNextIdentity = false;
         const sweeps = yield* Queue.unbounded<void>();
         const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
         const refreshed = yield* Deferred.make<void>();
@@ -367,13 +365,11 @@ describe("ThreadPullRequestServiceV2 reads", () => {
           onPullRequestSnapshot: () => Queue.offer(sweeps, undefined).pipe(Effect.asVoid),
           backgroundPolicy: { shouldRunOpportunisticWork: Effect.succeed(true) },
           resolveRepositoryIdentity: () =>
-            Effect.gen(function* () {
-              // Hold every branch after the sweep has checked the host and selected its lookups.
-              if (resolvedHost) {
-                yield* Deferred.succeed(selected, undefined);
-                yield* Deferred.await(paused);
+            Effect.sync(() => {
+              if (missNextIdentity) {
+                missNextIdentity = false;
+                return null;
               }
-              resolvedHost = true;
               return {
                 ...acmeIdentity,
                 canonicalKey: "code.example.test/acme/project",
@@ -412,10 +408,6 @@ describe("ThreadPullRequestServiceV2 reads", () => {
             provider: SourceControlProviderKind.make("gitlab"),
             host: "code.example.test",
           };
-          const service = yield* ThreadPullRequestService.make;
-          yield* service.start();
-          yield* Queue.take(sweeps);
-          yield* Deferred.await(selected);
           const pause = Effect.gen(function* () {
             yield* limits.recordRateLimit({
               ...key,
@@ -428,13 +420,27 @@ describe("ThreadPullRequestServiceV2 reads", () => {
             yield* Queue.take(sweeps);
             yield* service.drain;
           });
-          yield* pause;
-          yield* Deferred.succeed(paused, undefined);
+          // The first check admits the sweep, then another read pauses the host before branch discovery.
+          const pauseAfterFirstCheck = yield* Effect.cached(pause);
+          const service = yield* ThreadPullRequestService.make.pipe(
+            Effect.provideService(SourceControlRateLimit.SourceControlRateLimit, {
+              ...limits,
+              check: (...args) =>
+                limits.check(...args).pipe(Effect.tap(() => pauseAfterFirstCheck)),
+            }),
+          );
+          yield* service.start();
+          yield* Queue.take(sweeps);
           yield* service.drain;
           yield* advanceSweep;
           expect(reads).toEqual([]);
           for (let i = 0; i < 5; i++) {
             const before = reads.length;
+            if (i === 0 || i === 3) {
+              missNextIdentity = true;
+              yield* advanceSweep;
+              expect(reads).toHaveLength(before);
+            }
             if (i === 2) {
               yield* pause;
               yield* advanceSweep;
