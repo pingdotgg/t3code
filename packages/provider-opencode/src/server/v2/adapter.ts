@@ -1093,6 +1093,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     };
 
     const shellInfo = new Map<string, Shell.Info>();
+    // A terminal shell event consumed while inventory is pending must win over the stale snapshot.
+    const retiredShells = new Set<string>();
+    const retireShell = (id: string) => {
+      retiredShells.add(id);
+      if (retiredShells.size > 512) retiredShells.delete(retiredShells.values().next().value!);
+    };
     const shells = new Map<
       string,
       {
@@ -2218,6 +2224,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       yield* emitShell(id, "interrupted");
       shells.delete(id);
       shellInfo.delete(id);
+      retireShell(id);
       yield* syncRosterAncestors(shell.state);
     });
 
@@ -2291,6 +2298,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                     ownerOf(sessionId) ??
                     (jobs?._tag === "Some" ? state : undefined));
               if (owner === undefined || !sessionsOf(state).includes(owner)) continue;
+              if (retiredShells.has(info.id)) continue;
               if (!shells.has(info.id)) {
                 if (state.active === undefined && !hasBackground(state)) {
                   state.sessionScopedBackground = true;
@@ -2351,6 +2359,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                     shell.running = false;
                     yield* emitShell(id, "interrupted");
                     shells.delete(id);
+                    retireShell(id);
                   }),
                 );
                 return;
@@ -2384,6 +2393,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                       info.exit,
                     );
                     shells.delete(id);
+                    retireShell(id);
                   } else {
                     if (shell.published !== true || needsOutputRow(shell))
                       yield* emitShell(id, "running");
@@ -3302,7 +3312,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               ended?.exit ?? known?.exit,
             );
             if (tracked.running) yield* emitShellOutputDelta(shellId, delta, true);
-            if (ended !== undefined) shells.delete(shellId);
+            if (ended !== undefined) {
+              shells.delete(shellId);
+              retireShell(shellId);
+            }
             yield* syncRosterAncestors(state);
             return;
           }
@@ -3624,6 +3637,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           }
           shells.delete(id);
           shellInfo.delete(id);
+          retireShell(id);
         }
         return;
       }
@@ -3759,6 +3773,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         return;
       }
       if (event.type === "shell.exited" || event.type === "shell.deleted") {
+        retireShell(event.data.id);
         const known = shellInfo.get(event.data.id);
         if (known !== undefined)
           shellInfo.set(event.data.id, {

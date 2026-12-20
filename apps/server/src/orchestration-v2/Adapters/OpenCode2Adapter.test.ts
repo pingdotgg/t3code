@@ -2653,6 +2653,105 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  it.effect("does not recreate a shell retired while reconnect inventory was pending", () =>
+    Effect.gen(function* () {
+      const rpcStarted = yield* Deferred.make<void>();
+      const releaseGoal = yield* Deferred.make<void>();
+      const shellListed = yield* Deferred.make<void>();
+      const releaseShellList = yield* Deferred.make<void>();
+      const query = { sessionID: SESSION, kind: "shell", descendants: "true" };
+      let rpcCalls = 0;
+      let jobLists = 0;
+      const { harness, thread, session } = yield* openResumed(
+        [
+          ...promptSeq(),
+          execOk(),
+          { type: "runtime_exit", status: "success" },
+          out("event.subscribe"),
+          ...req("rpc.call", "<any>", { output: null }),
+          ...req("job.list", query, {
+            data: [
+              {
+                kind: "shell",
+                shellID: "sh_retired",
+                sessionID: SESSION,
+                command: "sleep 600",
+                status: "running",
+              },
+              {
+                kind: "shell",
+                shellID: "sh_kept",
+                sessionID: SESSION,
+                command: "sleep 600",
+                status: "running",
+              },
+            ],
+          }),
+          ev("shell.exited", { id: "sh_retired", exit: 0, status: "exited" }),
+          modelSel(SESSION, "retired-marker"),
+          ...req("shell.get", { id: "sh_kept" }, dirResp(shellInfo("sh_kept"))),
+          ...shellOut("", 0, 0, { id: "sh_kept" }),
+          ...shellOut("", 0, 0, { id: "sh_kept" }),
+          ...req("shell.remove", { id: "sh_kept" }),
+        ],
+        {
+          version: "2.2.6",
+          shellRecovery: [...req("job.list", query, { data: [] })],
+          beforeResponse: (path) => {
+            if (path.startsWith("/api/rpc/") && ++rpcCalls === 2) {
+              return Deferred.succeed(rpcStarted, undefined).pipe(
+                Effect.asVoid,
+                Effect.andThen(Deferred.await(releaseGoal)),
+              );
+            }
+            if (path === "/api/experimental/job" && ++jobLists === 2) {
+              return Deferred.succeed(shellListed, undefined).pipe(
+                Effect.asVoid,
+                Effect.andThen(Deferred.await(releaseShellList)),
+              );
+            }
+            return Effect.void;
+          },
+        },
+      );
+      const turn = yield* thread.startTurn("hi");
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      const connecting = yield* harness.awaitEventOf(
+        "provider_session.updated",
+        (e) => e.providerSession.startupPhase === "connecting",
+      );
+      yield* Deferred.await(rpcStarted);
+      yield* TestClock.adjust("4 seconds");
+      yield* Deferred.succeed(releaseGoal, undefined);
+      yield* Deferred.await(shellListed);
+      yield* TestClock.adjust("1 second");
+      const connectIndex = harness.events().indexOf(connecting);
+      yield* harness.awaitEventOf(
+        "provider_session.updated",
+        (e) =>
+          harness.events().indexOf(e) > connectIndex &&
+          e.providerSession.startupPhase === undefined,
+      );
+      yield* harness.awaitEventOf(
+        "provider_thread.updated",
+        (e) => e.providerThread.nativeMetadata?.modelSelection?.model === "opencode/retired-marker",
+      );
+      yield* Deferred.succeed(releaseShellList, undefined);
+      yield* harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.nativeItemRef?.nativeId === "sh_kept" && e.turnItem.status === "running",
+      );
+      assert.isFalse(
+        harness
+          .eventsOf("turn_item.updated")
+          .some((e) => e.turnItem.nativeItemRef?.nativeId === "sh_retired"),
+      );
+      const pt = thread.currentProviderThread();
+      yield* session.stopTask!({ providerThread: pt, taskId: "sh_kept" });
+      assert.isFalse(yield* session.hasPendingBackgroundWorkForThread!(pt));
+    }),
+  );
+
   it.effect("fails the session and active turn when reconnect dies with a defect", () =>
     Effect.gen(function* () {
       let subscriptions = 0;
