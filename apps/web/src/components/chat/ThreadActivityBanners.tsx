@@ -19,6 +19,7 @@ import {
   type RunStopPresentation,
 } from "@t3tools/client-runtime/state/thread-execution";
 import { childThreadInputsTitle } from "@t3tools/client-runtime/state/threads";
+import { subagentCardDetail } from "@t3tools/client-runtime/state/subagent-display";
 import { commandDisplayText } from "@t3tools/client-runtime/work-log/command-label";
 import * as DateTime from "effect/DateTime";
 import { mSource, msg, T, Var } from "gt-react";
@@ -294,7 +295,7 @@ function backgroundWorkNowItem(
         ) : (
           task.label
         ),
-      activity: subagent?.progress?.replace(/\s+/gu, " ").trim() || null,
+      activity: subagentCardDetail(subagent?.progress),
       startedAtMs: item?.startedAt ? DateTime.toEpochMillis(item.startedAt) : null,
       updatedAtMs: subagent ? DateTime.toEpochMillis(subagent.updatedAt) : 0,
     };

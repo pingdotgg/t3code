@@ -2,6 +2,7 @@ import { T, useGT, useMessages } from "gt-react";
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
 import { useAtomValue } from "@effect/atom-react";
+import { subagentCardDetail } from "@t3tools/client-runtime/state/subagent-display";
 import {
   isTerminalSubagentStatus,
   workflowMemberModelSelection,
@@ -122,14 +123,11 @@ function WorkflowMemberRow(props: {
   const { member } = props;
   const threadId = member.childThreadId;
   const failed = member.status === "failed";
-  const detail = (
+  const detail = subagentCardDetail(
     isTerminalSubagentStatus(member.status)
       ? (member.error ?? member.result ?? member.progress)
-      : member.progress
-  )
-    ?.replace(/`/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
+      : member.progress,
+  );
   const className =
     "group/subagent flex w-full min-w-0 items-center gap-2.5 rounded-md px-2 py-1.5 text-left";
   return (
