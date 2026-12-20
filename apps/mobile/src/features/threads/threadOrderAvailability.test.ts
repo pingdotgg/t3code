@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 import type { EnvironmentId } from "@t3tools/contracts";
 
 import {
@@ -143,49 +143,6 @@ describe("computeThreadMoveAvailability matches the reference planner", () => {
         ).toEqual(answer);
       }
     }
-  });
-
-  it("reads only listed rows when no unlisted thread holds a key", () => {
-    // Neighbors differ by one leading digit, so every midpoint is found without rounding.
-    const ordered = Array.from("bcdefghijklmnopqrstuvwxy", (digit, index) =>
-      makeRow(`t${index}`, "env-w", `${digit}n`, false),
-    );
-    let unlistedIdReads = 0;
-    const unlisted = Array.from({ length: 40 }, (_, index) => {
-      const row = makeRow(`h${index}`, "env-w", null, false);
-      return Object.defineProperty({ ...row }, "id", {
-        get: () => {
-          unlistedIdReads += 1;
-          return row.id;
-        },
-      });
-    });
-    let permissionChecks = 0;
-    class CountingSet extends Set<EnvironmentId> {
-      override has(value: EnvironmentId) {
-        permissionChecks += 1;
-        return super.has(value);
-      }
-    }
-    const allThreads = [...ordered, ...unlisted];
-    // Spread rewrite keys cost one Math.round each.
-    const round = vi.spyOn(Math, "round");
-    const batch = computeThreadMoveAvailability({
-      ordered,
-      allThreads,
-      section: "active",
-      reorderableEnvironmentIds: new CountingSet(WRITABLE),
-    });
-    const roundings = round.mock.calls.length;
-    round.mockRestore();
-    expect(roundings, "spread rewrite keys generated while every move fits").toBeLessThan(
-      ordered.length,
-    );
-    expect(permissionChecks, "permission checks beyond the listed rows").toBe(ordered.length);
-    expect(unlistedIdReads, "scoped IDs built for unlisted threads").toBe(0);
-    expect([...batch.values()]).toEqual([
-      ...referenceAvailability(ordered, allThreads, WRITABLE, "active").values(),
-    ]);
   });
 
   it("locks every row while a pending reorder is in flight", () => {

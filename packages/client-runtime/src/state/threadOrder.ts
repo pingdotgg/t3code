@@ -259,11 +259,8 @@ export function computeThreadMoveAvailability(input: {
     if (cached !== undefined) return cached;
     const beforeKey = currentKeys[before] ?? null;
     const afterKey = currentKeys[before + 1] ?? null;
-    let key: string | null = null;
-    if (!afterKey || beforeKey === null || beforeKey < afterKey) {
-      key = pinOrderKeyBetween(beforeKey, afterKey);
-      while (key !== null && reservedKeys.has(key)) key = pinOrderKeyBetween(key, afterKey);
-    }
+    let key = pinOrderKeyBetween(beforeKey, afterKey);
+    while (key !== null && reservedKeys.has(key)) key = pinOrderKeyBetween(key, afterKey);
     midpoints[before + 1] = key;
     return key;
   };
