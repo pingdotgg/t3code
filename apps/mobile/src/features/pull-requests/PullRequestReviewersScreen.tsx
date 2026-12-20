@@ -23,8 +23,9 @@ import {
 } from "@t3tools/client-runtime/pull-request-selection";
 import type { PullRequestReviewerCandidate } from "@t3tools/contracts";
 import { msg, T, useGT, useMessages, select } from "gt-react-native";
-import { useEffect, useRef, useState } from "react";
-import { Pressable, ScrollView, View } from "react-native";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Platform, Pressable, ScrollView, View } from "react-native";
+import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { useContentTopInset, useSearchToolbarInset } from "../../components/ui/useBarInset";
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
@@ -227,180 +228,196 @@ export function PullRequestReviewersScreen({ route }: StaticScreenProps<PullRequ
         closeAccessibilityLabel={gt`Close request review`}
         search={reviewerSearch}
       />
-      {listCandidates ? (
-        <LegendList
-          ref={listRef}
-          data={candidates}
-          keyExtractor={(candidate) => `${candidate.kind}:${candidate.id}`}
-          extraData={{ allowed, draft }}
-          estimatedItemSize={64}
-          recycleItems
-          renderScrollComponent={NativeScrollView}
-          contentInsetAdjustmentBehavior="automatic"
-          automaticallyAdjustKeyboardInsets
-          keyboardDismissMode="on-drag"
-          keyboardShouldPersistTaps="handled"
-          contentContainerStyle={{ paddingBottom: 24 + searchToolbarInset }}
-          ListHeaderComponent={
-            <View className="gap-3 px-4 py-4">
-              <Text className="text-xs text-foreground-muted">
-                <T>
-                  Tap someone to request a review. Tap a requested reviewer to remove the request.
-                  Changes are sent when you close this sheet.
-                </T>
-              </Text>
-              {!allowed ? (
+      <ReviewerSheetBody>
+        {listCandidates ? (
+          <LegendList
+            ref={listRef}
+            data={candidates}
+            keyExtractor={(candidate) => `${candidate.kind}:${candidate.id}`}
+            extraData={{ allowed, draft }}
+            estimatedItemSize={64}
+            recycleItems
+            renderScrollComponent={NativeScrollView}
+            contentInsetAdjustmentBehavior="automatic"
+            automaticallyAdjustKeyboardInsets
+            keyboardDismissMode="on-drag"
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={{ paddingBottom: 24 + searchToolbarInset }}
+            ListHeaderComponent={
+              <View className="gap-3 px-4 py-4">
                 <Text className="text-xs text-foreground-muted">
-                  {gt`Requesting reviews requires write access and an open ${select(
-                    { term },
-                    {
-                      mr: "merge request",
-                      cr: "change request",
-                      other: "pull request",
-                    },
-                  )}.`}
+                  <T>
+                    Tap someone to request a review. Tap a requested reviewer to remove the request.
+                    Changes are sent when you close this sheet.
+                  </T>
                 </Text>
-              ) : null}
-            </View>
-          }
-          renderItem={({ item }) => {
-            const id = `${item.kind}:${item.id}`;
-            const requested = isSelected(draft, id, item.isRequested);
-            return (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={
-                  item.kind === "team"
-                    ? requested
-                      ? gt`Remove review request from ${{ login: item.login }} team`
-                      : gt`Request review from ${{ login: item.login }} team`
-                    : requested
-                      ? gt`Remove review request from ${{ login: item.login }}`
-                      : gt`Request review from ${{ login: item.login }}`
-                }
-                accessibilityState={{ disabled: !allowed }}
-                disabled={!allowed}
-                onPress={() =>
-                  setDraft((current) => toggleSelection(current, id, item, item.isRequested))
-                }
-                className="min-h-16 flex-row items-center gap-3 border-b border-border-subtle px-4 py-3 active:opacity-70"
-              >
-                <PullRequestAvatar actor={item} size={32} />
-                <View className="min-w-0 flex-1 gap-0.5">
-                  <Text className="text-sm font-t3-medium" numberOfLines={1}>
-                    {item.name || item.login}
+                {!allowed ? (
+                  <Text className="text-xs text-foreground-muted">
+                    {gt`Requesting reviews requires write access and an open ${select(
+                      { term },
+                      {
+                        mr: "merge request",
+                        cr: "change request",
+                        other: "pull request",
+                      },
+                    )}.`}
                   </Text>
-                  <Text className="text-xs text-foreground-muted" numberOfLines={1}>
-                    {item.login}
-                    {item.kind === "team" ? ` · ${gt({ context: "reviewer kind" })`Team`}` : ""}
-                  </Text>
-                </View>
-                {requested ? (
-                  <View className="flex-row items-center gap-1.5">
-                    <Text className="text-xs text-foreground-muted">
-                      <T context="reviewer state">Requested</T>
-                    </Text>
-                    <SymbolView name="checkmark" size={14} tintColorClassName="accent-icon" />
-                  </View>
-                ) : (
-                  <SymbolView name="plus" size={16} tintColorClassName="accent-icon-muted" />
-                )}
-              </Pressable>
-            );
-          }}
-          ListEmptyComponent={
-            (result.isPending && !result.data) || view.searchPending ? (
-              <AppActivityIndicator className="my-8" />
-            ) : (
-              <View className="px-4 py-6">
-                <EmptyState
-                  title={
-                    queryError
-                      ? gt`Couldn't load reviewers`
-                      : query.trim()
-                        ? gt`No matching reviewers`
-                        : gt`No reviewers available`
-                  }
-                  detail={queryError ?? gt`Search people and teams with access to this repository.`}
-                  variant="plain"
-                />
-                {queryError ? (
-                  <Button
-                    label={gt`Retry`}
-                    onPress={result.error ? result.refresh : searchResult.refresh}
-                  />
                 ) : null}
               </View>
-            )
-          }
-          ListFooterComponent={
-            view.truncation ? (
-              <Text className="px-4 py-4 text-xs text-foreground-muted">
-                {TRUNCATED_LABELS[view.truncation](view.searchError, m)}
-              </Text>
-            ) : undefined
-          }
-        />
-      ) : (
-        <ScrollView
-          contentInsetAdjustmentBehavior="automatic"
-          automaticallyAdjustKeyboardInsets
-          keyboardShouldPersistTaps="handled"
-          contentContainerStyle={{ padding: 16, gap: 16 }}
-        >
-          {!pr ? (
-            detail.isPending ? (
-              <AppActivityIndicator />
-            ) : (
-              <Text className="text-danger-foreground">
-                {detail.error ??
-                  gt`Couldn't load this ${select(
-                    { term },
-                    {
-                      mr: "merge request",
-                      cr: "change request",
-                      other: "pull request",
-                    },
-                  )}.`}
-              </Text>
-            )
-          ) : (
-            <>
-              <Text className="text-sm text-foreground-muted">
-                <T>This provider accepts a reviewer ID but cannot list candidates.</T>
-              </Text>
-              <TextInput
-                accessibilityLabel={gt`Reviewer ID`}
-                placeholder={gt`Reviewer login or ID`}
-                placeholderTextColorClassName="accent-foreground-muted"
-                value={query}
-                onChangeText={search}
-                autoCapitalize="none"
-                autoCorrect={false}
-                className="min-h-12 rounded-xl bg-grouped-card px-3 text-base"
-              />
-              <Button
-                label={gt`Request review`}
-                fullWidth
-                disabled={!allowed || !query.trim() || pending !== null}
-                onPress={() => void update({ id: query.trim(), kind: "user", isRequested: false })}
-              />
-              <Button
-                label={gt`Remove review request`}
-                fullWidth
-                tone="text"
-                disabled={!allowed || !query.trim() || pending !== null}
-                onPress={() => void update({ id: query.trim(), kind: "user", isRequested: true })}
-              />
-              {error ? (
-                <Text selectable className="text-danger-foreground">
-                  {error}
+            }
+            renderItem={({ item }) => {
+              const id = `${item.kind}:${item.id}`;
+              const requested = isSelected(draft, id, item.isRequested);
+              return (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    item.kind === "team"
+                      ? requested
+                        ? gt`Remove review request from ${{ login: item.login }} team`
+                        : gt`Request review from ${{ login: item.login }} team`
+                      : requested
+                        ? gt`Remove review request from ${{ login: item.login }}`
+                        : gt`Request review from ${{ login: item.login }}`
+                  }
+                  accessibilityState={{ disabled: !allowed }}
+                  disabled={!allowed}
+                  onPress={() =>
+                    setDraft((current) => toggleSelection(current, id, item, item.isRequested))
+                  }
+                  className="min-h-16 flex-row items-center gap-3 border-b border-border-subtle px-4 py-3 active:opacity-70"
+                >
+                  <PullRequestAvatar actor={item} size={32} />
+                  <View className="min-w-0 flex-1 gap-0.5">
+                    <Text className="text-sm font-t3-medium" numberOfLines={1}>
+                      {item.name || item.login}
+                    </Text>
+                    <Text className="text-xs text-foreground-muted" numberOfLines={1}>
+                      {item.login}
+                      {item.kind === "team" ? ` · ${gt({ context: "reviewer kind" })`Team`}` : ""}
+                    </Text>
+                  </View>
+                  {requested ? (
+                    <View className="flex-row items-center gap-1.5">
+                      <Text className="text-xs text-foreground-muted">
+                        <T context="reviewer state">Requested</T>
+                      </Text>
+                      <SymbolView name="checkmark" size={14} tintColorClassName="accent-icon" />
+                    </View>
+                  ) : (
+                    <SymbolView name="plus" size={16} tintColorClassName="accent-icon-muted" />
+                  )}
+                </Pressable>
+              );
+            }}
+            ListEmptyComponent={
+              (result.isPending && !result.data) || view.searchPending ? (
+                <AppActivityIndicator className="my-8" />
+              ) : (
+                <View className="px-4 py-6">
+                  <EmptyState
+                    title={
+                      queryError
+                        ? gt`Couldn't load reviewers`
+                        : query.trim()
+                          ? gt`No matching reviewers`
+                          : gt`No reviewers available`
+                    }
+                    detail={
+                      queryError ?? gt`Search people and teams with access to this repository.`
+                    }
+                    variant="plain"
+                  />
+                  {queryError ? (
+                    <Button
+                      label={gt`Retry`}
+                      onPress={result.error ? result.refresh : searchResult.refresh}
+                    />
+                  ) : null}
+                </View>
+              )
+            }
+            ListFooterComponent={
+              view.truncation ? (
+                <Text className="px-4 py-4 text-xs text-foreground-muted">
+                  {TRUNCATED_LABELS[view.truncation](view.searchError, m)}
                 </Text>
-              ) : null}
-            </>
-          )}
-        </ScrollView>
-      )}
+              ) : undefined
+            }
+          />
+        ) : (
+          <ScrollView
+            contentInsetAdjustmentBehavior="automatic"
+            automaticallyAdjustKeyboardInsets
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={{ padding: 16, gap: 16 }}
+          >
+            {!pr ? (
+              detail.isPending ? (
+                <AppActivityIndicator />
+              ) : (
+                <Text className="text-danger-foreground">
+                  {detail.error ??
+                    gt`Couldn't load this ${select(
+                      { term },
+                      {
+                        mr: "merge request",
+                        cr: "change request",
+                        other: "pull request",
+                      },
+                    )}.`}
+                </Text>
+              )
+            ) : (
+              <>
+                <Text className="text-sm text-foreground-muted">
+                  <T>This provider accepts a reviewer ID but cannot list candidates.</T>
+                </Text>
+                <TextInput
+                  accessibilityLabel={gt`Reviewer ID`}
+                  placeholder={gt`Reviewer login or ID`}
+                  placeholderTextColorClassName="accent-foreground-muted"
+                  value={query}
+                  onChangeText={search}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  className="min-h-12 rounded-xl bg-grouped-card px-3 text-base"
+                />
+                <Button
+                  label={gt`Request review`}
+                  fullWidth
+                  disabled={!allowed || !query.trim() || pending !== null}
+                  onPress={() =>
+                    void update({ id: query.trim(), kind: "user", isRequested: false })
+                  }
+                />
+                <Button
+                  label={gt`Remove review request`}
+                  fullWidth
+                  tone="text"
+                  disabled={!allowed || !query.trim() || pending !== null}
+                  onPress={() => void update({ id: query.trim(), kind: "user", isRequested: true })}
+                />
+                {error ? (
+                  <Text selectable className="text-danger-foreground">
+                    {error}
+                  </Text>
+                ) : null}
+              </>
+            )}
+          </ScrollView>
+        )}
+      </ReviewerSheetBody>
     </View>
+  );
+}
+
+function ReviewerSheetBody(props: { readonly children: ReactNode }) {
+  return Platform.OS === "android" ? (
+    <KeyboardAvoidingView automaticOffset behavior="padding" className="flex-1">
+      {props.children}
+    </KeyboardAvoidingView>
+  ) : (
+    props.children
   );
 }

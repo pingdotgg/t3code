@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { Platform, View, type LayoutChangeEvent } from "react-native";
+import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 
 import { useAdaptiveWorkspaceLayout } from "../../features/layout/adaptive-workspace-context";
 
@@ -19,6 +20,7 @@ export function ScreenContent({
   surface = "sheet",
   insetHorizontal,
   fitToContents = false,
+  avoidsKeyboard = false,
   onLayout,
 }: {
   readonly children: ReactNode;
@@ -26,6 +28,7 @@ export function ScreenContent({
   /** Keeps the card off the window edge. Defaults to on wherever the workspace is split. */
   readonly insetHorizontal?: boolean;
   readonly fitToContents?: boolean;
+  readonly avoidsKeyboard?: boolean;
   readonly onLayout?: (event: LayoutChangeEvent) => void;
 }) {
   const { layout } = useAdaptiveWorkspaceLayout();
@@ -52,7 +55,13 @@ export function ScreenContent({
           marginHorizontal: (insetHorizontal ?? layout.usesSplitView) ? 4 : 0,
         }}
       >
-        {children}
+        {avoidsKeyboard && !fitToContents ? (
+          <KeyboardAvoidingView automaticOffset behavior="padding" className="flex-1">
+            {children}
+          </KeyboardAvoidingView>
+        ) : (
+          children
+        )}
       </View>
     </View>
   );
