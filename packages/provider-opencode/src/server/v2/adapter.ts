@@ -2325,10 +2325,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                   return;
                 }
                 shell.startedAt = DateTime.makeUnsafe(info.time.started);
-                const delta =
-                  next === undefined || shell.cursor !== snapshot.cursor
-                    ? ""
-                    : commitShellOutput(shell, next);
+                let delta = "";
+                if (next !== undefined) {
+                  if (shell.cursor === snapshot.cursor) delta = commitShellOutput(shell, next);
+                  // A poll already streamed part of this range; the final read still holds the rest.
+                  else if (info.status !== "running") commitShellOutput(shell, next);
+                }
                 shell.running = info.status === "running";
                 if (!shell.running) {
                   yield* emitShell(
@@ -4097,41 +4099,32 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     const recoverImages = Effect.fn("OpenCode2Adapter.recoverImages")(function* (
       state: ThreadState,
     ) {
-      const running = () => [...state.imageJobs.values()].some((job) => job.status === "running");
-      if (!running()) return;
-      const reports = yield* OpenCode2Client.paginate(
+      if (![...state.imageJobs.values()].some((job) => job.status === "running")) return;
+      yield* OpenCode2Client.paginate(
         { sessionID: Session.ID.make(state.sessionId), type: "synthetic" as const, limit: 100 },
         client.message.list,
-      ).pipe(Stream.runCollect);
-      yield* lock.withPermit(
-        Effect.forEach(
-          reports,
-          (message) =>
-            message.type === "synthetic" &&
-            stringField(message.metadata, "source") === "experimental_image_generate"
-              ? imageReport(state, message)
-              : Effect.void,
-          { discard: true },
+      ).pipe(
+        Stream.runForEach((message) =>
+          message.type === "synthetic" &&
+          stringField(message.metadata, "source") === "experimental_image_generate"
+            ? imageReport(state, message)
+            : Effect.void,
         ),
       );
-      if (!running() || compareSemverVersions(connection.version, "2.2.6") < 0) return;
+      if (
+        ![...state.imageJobs.values()].some((job) => job.status === "running") ||
+        compareSemverVersions(connection.version, "2.2.6") < 0
+      )
+        return;
       const jobs = yield* connection.imageJobs(state.sessionId);
-      yield* lock.withPermit(
-        Effect.forEach(
-          jobs.filter((job) => job.status !== "running"),
-          (job) =>
-            imageReport(state, {
-              text: `Image generation ${job.status}. Output path: ${job.path} (${job.model}).`,
-              metadata: {
-                source: "experimental_image_generate",
-                jobID: job.id,
-                state: job.status,
-              },
-            }),
-          { discard: true },
-        ),
-      );
-    }, Effect.timeout(INVENTORY_TIMEOUT));
+      for (const job of jobs) {
+        if (job.status === "running") continue;
+        yield* imageReport(state, {
+          text: `Image generation ${job.status}. Output path: ${job.path} (${job.model}).`,
+          metadata: { source: "experimental_image_generate", jobID: job.id, state: job.status },
+        });
+      }
+    });
 
     const recoverScripts = Effect.fn("OpenCode2Adapter.recoverScripts")(function* (
       state: ThreadState,
@@ -4231,16 +4224,17 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         );
       }
       yield* Effect.forEach(
-        [...threads.values()],
-        (state) =>
-          Effect.gen(function* () {
-            if (state.pendingScriptDiscovery !== undefined || state.scriptJobs.size > 0) {
-              yield* recoverScripts(state);
-            }
-            yield* recoverImages(state).pipe(Effect.ignore({ log: true }));
-          }),
+        [...threads.values()].filter(
+          (state) => state.pendingScriptDiscovery !== undefined || state.scriptJobs.size > 0,
+        ),
+        recoverScripts,
         { concurrency: "unbounded", discard: true },
       );
+      for (const state of threads.values()) {
+        yield* lock
+          .withPermit(recoverImages(state).pipe(Effect.timeout(INVENTORY_TIMEOUT)))
+          .pipe(Effect.ignore({ log: true }));
+      }
       yield* lock.withPermit(
         Effect.gen(function* () {
           for (const state of background) {

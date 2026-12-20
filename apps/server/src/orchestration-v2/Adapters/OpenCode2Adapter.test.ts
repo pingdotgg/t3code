@@ -1480,6 +1480,52 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect("keeps a shell's final output when a poll lands during its recovery", () =>
+    Effect.gen(function* () {
+      const id = "sh_background";
+      const launched = shellInfo(id, { command: "echo retained" });
+      const [getting, resume] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+      const { harness, thread } = yield* openResumed(
+        [
+          ...promptSeq(),
+          execStart(),
+          ...toolOk(
+            "call-shell",
+            "shell",
+            { command: "echo retained", background: true },
+            [{ type: "text", text: "Launched" }],
+            { shellID: id },
+          ),
+          ...shellOut("retained\n", 9),
+          execOk(),
+          { type: "runtime_exit", status: "success" },
+          out("event.subscribe"),
+          ...req("shell.list", "<any>", dirResp([launched])),
+          ...req("shell.get", { id }, dirResp({ ...launched, status: "exited", exit: 0 })),
+          ...shellOut("polled\n", 16, 16, { id, cursor: "9" }),
+          ...shellOut("polled\nFINAL DIAGNOSTIC\n", 33, 33, { id, cursor: "9" }),
+        ],
+        {
+          version: "2.2.1",
+          beforeResponse: (p) =>
+            p === `/api/shell/${id}`
+              ? Deferred.succeed(getting, undefined).pipe(Effect.andThen(Deferred.await(resume)))
+              : Effect.void,
+        },
+      );
+      yield* thread.turn("hi");
+      yield* Deferred.await(getting);
+      yield* TestClock.adjust("2 seconds");
+      yield* harness.awaitEventOf("command_output.delta", (e) => e.chunk === "polled\n");
+      yield* Deferred.succeed(resume, undefined);
+      const settled = yield* harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "command_execution" && e.turnItem.status === "completed",
+      );
+      assert.deepInclude(settled.turnItem, { output: "retained\npolled\nFINAL DIAGNOSTIC\n" });
+    }),
+  );
+
   it.effect("fails the session when reconnecting dies", () =>
     Effect.gen(function* () {
       let broken = false;
