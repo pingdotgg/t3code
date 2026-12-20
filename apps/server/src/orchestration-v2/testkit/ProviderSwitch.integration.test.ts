@@ -3276,9 +3276,11 @@ describe("orchestration v2 provider switching", () => {
             if (keptCheckpoint === undefined) {
               return yield* Effect.die("Expected a checkpoint after the first turn.");
             }
+            const outbox = yield* EffectOutbox.EffectOutboxV2;
+            const rollbackCommandId = CommandId.make(`${name}:rollback`);
             yield* orchestrator.dispatch({
               type: "checkpoint.rollback",
-              commandId: CommandId.make(`${name}:rollback`),
+              commandId: rollbackCommandId,
               threadId,
               scopeId: keptCheckpoint.scopeId,
               checkpointId: keptCheckpoint.id,
@@ -3294,6 +3296,11 @@ describe("orchestration v2 provider switching", () => {
                     event.payload.rollbackFailure != null),
               ),
               Stream.runHead,
+            );
+            yield* Effect.forEach(
+              yield* outbox.listByCommandId(rollbackCommandId),
+              (effect) => outbox.awaitSettled(effect.id),
+              { discard: true },
             );
             yield* worker.drain();
             assert.deepEqual(

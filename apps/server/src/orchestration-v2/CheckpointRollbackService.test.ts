@@ -802,6 +802,7 @@ const seedRollbackHistory = Effect.gen(function* () {
   }
 
   const rollbackCounts: number[] = [];
+  const race = { duringProviderRewind: Effect.void as Effect.Effect<void> };
   const restored: CheckpointId[] = [];
   const deletedRefs: CheckpointId[] = [];
   const discardedRepositoryOrdinals: number[] = [];
@@ -849,6 +850,7 @@ const seedRollbackHistory = Effect.gen(function* () {
               rollbackThread: (input: ProviderAdapter.ProviderAdapterV2RollbackThreadInput) =>
                 Effect.gen(function* () {
                   rollbackCounts.push(yield* resolveCodexRollbackTurnCount(input));
+                  yield* race.duringProviderRewind;
                   return { providerThread: input.providerThread };
                 }),
             } as never),
@@ -876,6 +878,8 @@ const seedRollbackHistory = Effect.gen(function* () {
     runId,
     nodeId,
     checkpointId,
+    apply,
+    race,
     rollback,
     rollbackCounts,
     restored,
@@ -961,6 +965,40 @@ it.layer(layerProjections)("rollback history reads", (it) => {
         ["ready", "stale"],
       );
       assert.deepEqual(history.discardedRepositoryOrdinals, [3, 4, 5, 6]);
+    }),
+  );
+
+  it.effect("discards a checkpoint captured while the provider rewinds", () =>
+    Effect.gen(function* () {
+      const history = yield* seedRollbackHistory;
+      const sql = yield* SqlClient.SqlClient;
+      const lateId = CheckpointId.make("rollback-history-late-checkpoint");
+      history.race.duringProviderRewind = history
+        .apply({
+          type: "checkpoint.captured",
+          payload: {
+            id: lateId,
+            threadId: history.threadId,
+            scopeId: history.repositoryScopeId,
+            runId: history.runId(6),
+            nodeId: history.nodeId(6),
+            parentCheckpointId: null,
+            ordinalWithinScope: 6,
+            appRunOrdinal: null,
+            ref: CheckpointRef.make("refs/t3/rollback-history/late"),
+            status: "ready",
+            files: [],
+            capturedAt: history.now,
+          },
+        })
+        .pipe(Effect.orDie, Effect.asVoid);
+
+      yield* history.rollback(2);
+
+      const late = yield* sql<{ status: string }>`
+          SELECT status FROM orchestration_v2_projection_checkpoints
+          WHERE checkpoint_id = ${lateId}`;
+      assert.deepEqual(late, [{ status: "stale" }]);
     }),
   );
 
