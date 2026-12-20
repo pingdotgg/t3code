@@ -2383,6 +2383,85 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect("finishes image recovery after slow script discovery outlives the reconnect gate", () =>
+    Effect.gen(function* () {
+      const scriptStarted = yield* Deferred.make<void>();
+      const query = { sessionID: SESSION, kind: "codemode", status: "running" };
+      const { harness, thread, session } = yield* openResumed(
+        [
+          ...promptSeq(),
+          ...toolOk(
+            "call-image",
+            "experimental_image_generate",
+            { prompt: "A tree" },
+            [{ type: "text", text: "Job launched" }],
+            { jobID: "image_test", path: "/work/opencode2/image", model: "test/image" },
+          ),
+          ...toolOk(
+            "call-script",
+            "execute",
+            { code: "work()" },
+            [{ type: "text", text: "Running" }],
+            { jobID: "cm_slow" },
+          ),
+          execOk(),
+          { type: "runtime_exit", status: "success" },
+          out("event.subscribe"),
+          ...activeSeq({}),
+          ...req("job.list", query, { data: [] }),
+          ...req("job.list", query, { data: [] }),
+          ...req(
+            "message.list",
+            { sessionID: SESSION, type: "synthetic", limit: "100" },
+            {
+              data: [
+                {
+                  id: "msg_image_recovered",
+                  type: "synthetic",
+                  text: "Image outcome retained",
+                  time: { created: 2 },
+                  metadata: {
+                    source: "experimental_image_generate",
+                    jobID: "image_test",
+                    state: "completed",
+                    path: "/work/opencode2/image",
+                  },
+                },
+              ],
+              cursor: {},
+            },
+          ),
+          ...req("job.cancel", { id: "cm_slow" }),
+        ],
+        {
+          beforeResponse: (p) =>
+            p === "/api/experimental/job"
+              ? Deferred.succeed(scriptStarted, undefined).pipe(
+                  Effect.asVoid,
+                  Effect.andThen(Effect.never),
+                )
+              : Effect.void,
+        },
+      );
+      assert.equal((yield* thread.turn("hi")).terminal.status, "completed");
+      yield* Deferred.await(scriptStarted);
+      // The reconnect gate opens at 5s while both script discovery attempts
+      // keep timing out; image recovery must continue and settle in the background.
+      yield* TestClock.adjust("11 seconds");
+      yield* harness.awaitEventOf(
+        "turn_item.updated",
+        (e) =>
+          e.turnItem.nativeItemRef?.nativeId === "call-image" && e.turnItem.status === "completed",
+      );
+      const pt = thread.currentProviderThread();
+      assert.isFalse(
+        (pt.pendingBackgroundTasks ?? []).some((task) => task.taskId === "image_test"),
+      );
+      yield* session.stopTask!({ providerThread: pt, taskId: "cm_slow" });
+      assert.isFalse(yield* session.hasPendingBackgroundWorkForThread!(pt));
+    }),
+  );
+
   it.effect("fails the session and active turn when reconnect dies with a defect", () =>
     Effect.gen(function* () {
       let subscriptions = 0;

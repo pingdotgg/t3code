@@ -634,7 +634,7 @@ const RECONNECT_ATTEMPTS = 5;
 const RECONNECT_DELAY = "2 seconds";
 const RECONCILE_TIMEOUT = "15 seconds";
 const RECONNECT_WAIT = "30 seconds";
-// Reconnect recovery touches every thread on the shared session; bound its fan-out and total time.
+// Reconnect recovery touches every thread on the shared session; bound its fan-out and gate wait.
 const RECOVERY_CONCURRENCY = 8;
 const OWNED_RECONNECT_SCHEDULE = Schedule.exponential(RECONNECT_DELAY).pipe(
   Schedule.modifyDelay(({ duration }) =>
@@ -2224,7 +2224,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         const jobs =
           compareSemverVersions(connection.version, "2.2.6") >= 0 &&
           connection.shellJobs !== undefined
-            ? yield* connection.shellJobs(state.sessionId).pipe(Effect.option)
+            ? yield* connection
+                .shellJobs(state.sessionId)
+                .pipe(Effect.timeout(INVENTORY_TIMEOUT), Effect.option)
             : undefined;
         const data =
           jobs?._tag === "Some"
@@ -2233,10 +2235,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 command: job.command,
                 metadata: { sessionID: job.sessionID },
               }))
-            : (yield* client.shell.list({ location: { directory: state.directory } })).data;
-        // Read the shell inventory outside the shared lock so recovery fans out across threads.
-        yield* lock.withPermit(
-          Effect.gen(function* () {
+            : (yield* client.shell
+                .list({ location: { directory: state.directory } })
+                .pipe(Effect.timeout(INVENTORY_TIMEOUT))).data;
+        // Mutate state under a short lock, but keep every HTTP wait outside it so slow
+        // threads cannot make another thread's recovery expire waiting for the lock.
+        const snapshots = yield* lock.withPermit(
+          Effect.sync(() => {
             for (const info of data) {
               const sessionId = stringField(info.metadata, "sessionID");
               const owner =
@@ -2285,53 +2290,87 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 });
               }
             }
-            for (const [id, shell] of shells) {
-              if (!shell.running || !sessionsOf(state).includes(shell.state)) continue;
-              yield* Effect.gen(function* () {
-                const found = yield* client.shell
-                  .get({ id: Shell.ID.make(id), location: { directory: shell.state.directory } })
-                  .pipe(
-                    Effect.timeout(INVENTORY_TIMEOUT),
-                    Effect.catchTags({ ShellNotFoundError: () => Effect.undefined }),
-                  );
-                if (found === undefined) {
-                  shell.running = false;
-                  yield* emitShell(id, "interrupted");
-                  shells.delete(id);
-                  return;
-                }
-                const info = found.data;
-                shell.startedAt = DateTime.makeUnsafe(info.time.started);
-                const fromStart = shell.cursor === 0;
-                const delta = yield* readShellDelta(id, info.status !== "running");
-                shell.running = info.status === "running";
-                if (!shell.running) {
-                  yield* emitShell(
-                    id,
-                    info.status === "killed"
-                      ? "interrupted"
-                      : info.exit === 0
-                        ? "completed"
-                        : "failed",
-                    info.exit,
-                  );
-                  shells.delete(id);
-                } else {
-                  if (shell.published !== true || needsOutputRow(shell))
-                    yield* emitShell(id, "running");
-                  yield* emitShellOutputDelta(id, delta, fromStart);
-                }
-              }).pipe(
-                Effect.catch((cause) =>
-                  Effect.logWarning("Could not recover an OpenCode shell.", cause).pipe(
-                    Effect.andThen(
-                      shell.published === true ? Effect.void : emitShell(id, "running"),
+            return [...shells]
+              .filter(([, shell]) => shell.running && sessionsOf(state).includes(shell.state))
+              .map(([id, shell]) => ({
+                id,
+                shell,
+                directory: shell.state.directory,
+                cursor: shell.cursor,
+                output: shell.output,
+              }));
+          }),
+        );
+        yield* Effect.forEach(
+          snapshots,
+          ({ id, shell, directory, cursor, output }) =>
+            Effect.gen(function* () {
+              const found = yield* client.shell
+                .get({ id: Shell.ID.make(id), location: { directory } })
+                .pipe(
+                  Effect.timeout(INVENTORY_TIMEOUT),
+                  Effect.catchTags({ ShellNotFoundError: () => Effect.undefined }),
+                );
+              if (found === undefined) {
+                yield* lock.withPermit(
+                  Effect.gen(function* () {
+                    if (shells.get(id) !== shell || !shell.running) return;
+                    shell.running = false;
+                    yield* emitShell(id, "interrupted");
+                    shells.delete(id);
+                  }),
+                );
+                return;
+              }
+              const info = found.data;
+              const settled = info.status !== "running";
+              const next = yield* fetchShellOutput(id, { directory, cursor, output }, settled).pipe(
+                Effect.tapCause((cause) =>
+                  Effect.logDebug("Could not read OpenCode shell output.", cause),
+                ),
+                Effect.orElseSucceed(() => ({ cursor, output, delta: "" })),
+              );
+              yield* lock.withPermit(
+                Effect.gen(function* () {
+                  if (shells.get(id) !== shell || !shell.running) return;
+                  shell.startedAt = DateTime.makeUnsafe(info.time.started);
+                  const fromStart = shell.cursor === 0;
+                  const delta = commitShellOutput(shell, next);
+                  shell.running = !settled;
+                  if (!shell.running) {
+                    yield* emitShell(
+                      id,
+                      info.status === "killed"
+                        ? "interrupted"
+                        : info.exit === 0
+                          ? "completed"
+                          : "failed",
+                      info.exit,
+                    );
+                    shells.delete(id);
+                  } else {
+                    if (shell.published !== true || needsOutputRow(shell))
+                      yield* emitShell(id, "running");
+                    yield* emitShellOutputDelta(id, delta, fromStart);
+                  }
+                }),
+              );
+            }).pipe(
+              Effect.catch((cause) =>
+                Effect.logWarning("Could not recover an OpenCode shell.", cause).pipe(
+                  Effect.andThen(
+                    lock.withPermit(
+                      Effect.suspend(() =>
+                        shells.get(id) === shell && shell.published !== true
+                          ? emitShell(id, "running")
+                          : Effect.void,
+                      ),
                     ),
                   ),
                 ),
-              );
-            }
-          }),
+              ),
+            ),
+          { discard: true },
         );
       },
       (effect, state) =>
@@ -3918,6 +3957,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     // Terminal events are volatile; reconnects lose events and restarted servers cannot end lost executions.
     let streamFailure: string | undefined;
     let reconnected = yield* Deferred.make<void>();
+    const recoveryFibers = new Map<string, Fiber.Fiber<void, never>>();
     const failAll = Effect.fnUntraced(function* (message: string) {
       streamFailure = message;
       yield* Deferred.succeed(reconnected, undefined);
@@ -4139,6 +4179,32 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       );
     });
 
+    const runRecoveryPass = Effect.fn("OpenCode2Adapter.runRecoveryPass")(function* (
+      name: string,
+      effect: Effect.Effect<void>,
+    ) {
+      const previous = recoveryFibers.get(name);
+      if (previous !== undefined) {
+        yield* Fiber.interrupt(previous).pipe(Effect.ignore);
+      }
+      const done = yield* Deferred.make<void>();
+      const fiber = yield* effect.pipe(
+        Effect.catchCause((cause) =>
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.interrupt
+            : Effect.logWarning("OpenCode reconnect recovery failed.", cause).pipe(
+                Effect.annotateLogs({ recovery: name }),
+              ),
+        ),
+        Effect.ensuring(Deferred.succeed(done, undefined).pipe(Effect.asVoid)),
+        Effect.forkIn(sessionScope),
+      );
+      recoveryFibers.set(name, fiber);
+      // Settle fast recoveries before turns resume, but keep the pass running
+      // in the background rather than interrupting unfinished threads.
+      yield* Deferred.await(done).pipe(Effect.timeout(INVENTORY_TIMEOUT), Effect.ignore);
+    });
+
     const reconcile = Effect.fn("OpenCode2Adapter.reconcile")(function* () {
       // Read deepest sessions first; subagent turns end before their waiting parents.
       const running = [...threads]
@@ -4199,20 +4265,23 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           }),
         );
       }
-      yield* Effect.forEach(
-        [...threads.values()],
-        (state) =>
-          Effect.gen(function* () {
-            if (state.pendingScriptDiscovery !== undefined || state.scriptJobs.size > 0) {
-              yield* recoverScripts(state);
-            }
-            yield* recoverImages(state).pipe(
-              Effect.timeout(INVENTORY_TIMEOUT),
-              Effect.ignore({ log: true }),
-            );
-          }),
-        { concurrency: RECOVERY_CONCURRENCY, discard: true },
-      ).pipe(Effect.timeout(INVENTORY_TIMEOUT), Effect.ignore({ log: true }));
+      yield* runRecoveryPass(
+        "threads",
+        Effect.forEach(
+          [...threads.values()],
+          (state) =>
+            Effect.gen(function* () {
+              if (state.pendingScriptDiscovery !== undefined || state.scriptJobs.size > 0) {
+                yield* recoverScripts(state).pipe(Effect.ignore({ log: true }));
+              }
+              yield* recoverImages(state).pipe(
+                Effect.timeout(INVENTORY_TIMEOUT),
+                Effect.ignore({ log: true }),
+              );
+            }),
+          { concurrency: RECOVERY_CONCURRENCY, discard: true },
+        ),
+      );
       yield* lock.withPermit(
         Effect.gen(function* () {
           for (const state of background) {
@@ -4313,18 +4382,27 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         state.goalRevision += 1;
         for (const prompt of state.externalPrompts.values()) prompt.leads = false;
       }
-      if (supportsNativeGoals()) {
-        yield* Effect.forEach(
-          [...threads.values()],
-          (state) => readGoal(state).pipe(Effect.ignore({ log: true })),
-          { concurrency: RECOVERY_CONCURRENCY, discard: true },
-        ).pipe(Effect.timeout(INVENTORY_TIMEOUT), Effect.ignore({ log: true }));
-      }
-      yield* Effect.forEach(
-        [...threads.values()],
-        (state) => recoverShells(state).pipe(Effect.ignore({ log: true })),
-        { concurrency: RECOVERY_CONCURRENCY, discard: true },
-      ).pipe(Effect.timeout(INVENTORY_TIMEOUT), Effect.ignore({ log: true }));
+      yield* runRecoveryPass(
+        "connectivity",
+        Effect.gen(function* () {
+          if (supportsNativeGoals()) {
+            yield* Effect.forEach(
+              [...threads.values()],
+              (state) =>
+                readGoal(state).pipe(
+                  Effect.timeout(INVENTORY_TIMEOUT),
+                  Effect.ignore({ log: true }),
+                ),
+              { concurrency: RECOVERY_CONCURRENCY, discard: true },
+            );
+          }
+          yield* Effect.forEach(
+            [...threads.values()],
+            (state) => recoverShells(state).pipe(Effect.ignore({ log: true })),
+            { concurrency: RECOVERY_CONCURRENCY, discard: true },
+          );
+        }),
+      );
       // An owned process's exit, rather than a read deadline, bounds recovery; the bounded retry
       // below then borrows a restarted server. HTTP waits stay outside the event lock so Stop can still settle.
       yield* next.processExit === undefined
