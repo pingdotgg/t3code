@@ -14468,5 +14468,8 @@
   "35191466396e93e0": ["+", ["percent"], " % nu"],
   "eb1790e015a8b351": ["+", ["percent"], " % Återställs strax"],
   "8e371011c030c973": ["+", ["percent"], " % om ", ["duration"]],
-  "69b9a667f6add019": ["Referens i ", ["source"]]
+  "69b9a667f6add019": ["Referens i ", ["source"]],
+  "34df24a38eed0463": "Paus före sändning",
+  "d32e6ecc0caf09a1": "Hur länge det ska vänta efter att du slutat prata innan meddelandet skickas.",
+  "b29e8a539f3e812e": [["seconds"], " s"]
 }

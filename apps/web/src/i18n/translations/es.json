@@ -23826,5 +23826,9 @@
   "d474542c17ada902": "Añadir anulación",
   "8077d6efcae6cf94": "Cargando issues",
   "cd87cdd348f8dc82": "No se pudieron cargar las issues",
-  "8d152cc8a5489b5d": "Valor"
+  "8d152cc8a5489b5d": "Valor",
+  "34df24a38eed0463": "Pausa antes de enviar",
+  "d32e6ecc0caf09a1": "Cuánto esperar después de dejar de hablar antes de enviar tu mensaje.",
+  "b29e8a539f3e812e": [["seconds"], " s"],
+  "828fdb0a83a8bfb9": "modo de voz silencio pausa retraso espera segundos envío automático"
 }

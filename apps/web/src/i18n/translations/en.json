@@ -23518,5 +23518,9 @@
   "d474542c17ada902": "Add override",
   "8077d6efcae6cf94": "Loading issues",
   "cd87cdd348f8dc82": "Could not load issues",
-  "8d152cc8a5489b5d": "Value"
+  "8d152cc8a5489b5d": "Value",
+  "34df24a38eed0463": "Pause before sending",
+  "d32e6ecc0caf09a1": "How long to wait after you stop speaking before sending your message.",
+  "b29e8a539f3e812e": [["seconds"], " s"],
+  "828fdb0a83a8bfb9": "voice mode silence delay timeout endpointing wait seconds auto send"
 }

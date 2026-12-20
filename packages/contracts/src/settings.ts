@@ -406,6 +406,21 @@ export type ModelPreferences = {
 export const VoiceShortcutMode = Schema.Literals(["auto", "hold", "toggle"]);
 export type VoiceShortcutMode = typeof VoiceShortcutMode.Type;
 
+const MIN_VOICE_MODE_PAUSE_MS = 500;
+const MAX_VOICE_MODE_PAUSE_MS = 5_000;
+export const DEFAULT_VOICE_MODE_PAUSE_MS = 1_500;
+/** Pause durations clients offer before Voice Mode sends an utterance, in milliseconds. */
+export const VOICE_MODE_PAUSE_OPTIONS_MS = [
+  500, 1_000, 1_500, 2_000, 2_500, 3_000, 4_000, 5_000,
+] as const;
+export const VoiceModePauseMs = Schema.Int.check(
+  Schema.isBetween({
+    minimum: MIN_VOICE_MODE_PAUSE_MS,
+    maximum: MAX_VOICE_MODE_PAUSE_MS,
+  }),
+);
+export type VoiceModePauseMs = typeof VoiceModePauseMs.Type;
+
 export const VoiceMicrophoneEntry = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("default") }),
   Schema.Struct({ kind: Schema.Literal("device"), deviceId: Schema.String, label: Schema.String }),
@@ -634,6 +649,10 @@ export const ClientSettingsSchema = Schema.Struct({
   voiceModeLabsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   // Opt-in hands-free turns: each spoken message is sent and its reply read aloud.
   voiceModeEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  // How long silence lasts after speech before Voice Mode sends the utterance.
+  voiceModePauseMs: VoiceModePauseMs.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_VOICE_MODE_PAUSE_MS)),
+  ),
   speechLanguage: SpeechLanguage.pipe(Schema.withDecodingDefault(Effect.succeed("auto"))),
   speechTranslateToEnglish: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   speechCustomWords: SpeechCustomWords.pipe(Schema.withDecodingDefault(Effect.succeed([]))),

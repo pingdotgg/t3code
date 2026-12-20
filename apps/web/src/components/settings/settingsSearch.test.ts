@@ -157,6 +157,7 @@ describe("searchSettings", () => {
       "linked-environments",
       "agent-feedback",
       "voice-mode",
+      "voice-mode-pause",
     ]);
     expect(available.map((item) => item.id).filter((id) => gatedIds.has(id))).toEqual([]);
   });

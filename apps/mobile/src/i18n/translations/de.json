@@ -14656,5 +14656,8 @@
   "35191466396e93e0": ["+", ["percent"], " % jetzt"],
   "eb1790e015a8b351": ["+", ["percent"], " % Wird gleich zurückgesetzt"],
   "8e371011c030c973": ["+", ["percent"], " % in ", ["duration"]],
-  "69b9a667f6add019": ["Referenz in ", ["source"]]
+  "69b9a667f6add019": ["Referenz in ", ["source"]],
+  "34df24a38eed0463": "Pause vor dem Senden",
+  "d32e6ecc0caf09a1": "Wie lange nach dem Sprechen gewartet wird, bevor deine Nachricht gesendet wird.",
+  "b29e8a539f3e812e": [["seconds"], " s"]
 }

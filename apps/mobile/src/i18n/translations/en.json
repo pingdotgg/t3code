@@ -14382,5 +14382,8 @@
   "35191466396e93e0": ["+", ["percent"], "% now"],
   "eb1790e015a8b351": ["+", ["percent"], "% Resets momentarily"],
   "8e371011c030c973": ["+", ["percent"], "% in ", ["duration"]],
-  "69b9a667f6add019": ["Reference in ", ["source"]]
+  "69b9a667f6add019": ["Reference in ", ["source"]],
+  "34df24a38eed0463": "Pause before sending",
+  "d32e6ecc0caf09a1": "How long to wait after you stop speaking before sending your message.",
+  "b29e8a539f3e812e": [["seconds"], " s"]
 }

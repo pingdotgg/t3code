@@ -31,6 +31,7 @@ import {
   type SpeechBenchmarkTier,
   type SpeechCustomWords,
   type SpeechModelUnloadTimeout,
+  VOICE_MODE_PAUSE_OPTIONS_MS,
   type VoiceShortcutMode,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
@@ -1431,6 +1432,8 @@ export function VoiceSettingsPanel() {
   const messages = useMessages();
   const setting = useSearchableSetting();
   const gt = useGT();
+  const locale = useLocale();
+  const pauseFormat = new Intl.NumberFormat(locale);
   const cleanupEnabled = useCleanupGrant() !== null;
   const settings = useClientSettings();
   const settingsScope = useOptionalSettingsScope();
@@ -1569,6 +1572,7 @@ export function VoiceSettingsPanel() {
         "speech-post-processing-model":
           cleanupEnabled && settingsScope ? undefined : "speech-post-processing",
         "speech-correction-word": cleanupEnabled ? undefined : "speech-post-processing",
+        "voice-mode-pause": settings.voiceModeEnabled ? undefined : "voice-mode",
       }}
     >
       <SettingsSection id="voice-transcription" title={gt`Transcription`}>
@@ -2120,6 +2124,35 @@ export function VoiceSettingsPanel() {
               />
             }
           />
+          {settings.voiceModeEnabled ? (
+            <SettingsRow
+              {...setting("voice-mode-pause")}
+              title={gt`Pause before sending`}
+              devicePreference
+              description={gt`How long to wait after you stop speaking before sending your message.`}
+              control={
+                <Select
+                  value={String(settings.voiceModePauseMs)}
+                  onValueChange={(value) => {
+                    if (value) void updateClientSettings({ voiceModePauseMs: Number(value) });
+                  }}
+                >
+                  <SelectTrigger size="sm" aria-label={gt`Pause before sending`}>
+                    <SelectValue>
+                      {gt`${{ seconds: pauseFormat.format(settings.voiceModePauseMs / 1_000) }} s`}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectPopup align="end" alignItemWithTrigger={false}>
+                    {VOICE_MODE_PAUSE_OPTIONS_MS.map((ms) => (
+                      <SelectItem key={ms} value={String(ms)}>
+                        {gt`${{ seconds: pauseFormat.format(ms / 1_000) }} s`}
+                      </SelectItem>
+                    ))}
+                  </SelectPopup>
+                </Select>
+              }
+            />
+          ) : null}
         </SettingsSection>
       ) : null}
     </SettingsPageContainer>

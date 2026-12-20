@@ -1,4 +1,4 @@
-import { DEFAULT_READ_ALOUD_SETTINGS } from "@t3tools/contracts";
+import { DEFAULT_READ_ALOUD_SETTINGS, DEFAULT_VOICE_MODE_PAUSE_MS } from "@t3tools/contracts";
 import { Atom, AsyncResult } from "effect/reactivity";
 
 import { appAtomRegistry } from "../../state/atom-registry";
@@ -24,6 +24,12 @@ export const appVoiceModePlatform: ThreadVoiceModePlatform = {
     return AsyncResult.isSuccess(preferences)
       ? (preferences.value.readAloud ?? DEFAULT_READ_ALOUD_SETTINGS)
       : DEFAULT_READ_ALOUD_SETTINGS;
+  },
+  pauseMs: () => {
+    const preferences = appAtomRegistry.get(mobilePreferencesAtom);
+    return AsyncResult.isSuccess(preferences)
+      ? (preferences.value.voiceModePauseMs ?? DEFAULT_VOICE_MODE_PAUSE_MS)
+      : DEFAULT_VOICE_MODE_PAUSE_MS;
   },
   readThread: (thread) =>
     appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(thread))?.projection ?? null,

@@ -18,6 +18,7 @@ import { readAloudController } from "./readAloud";
 type VoiceModePlatform = {
   readonly player: Pick<typeof readAloudController, "getSnapshot" | "subscribe" | "start" | "stop">;
   readonly readAloudSettings: () => ReadAloudSettings;
+  readonly pauseMs?: () => number;
   readonly readThread: (thread: ScopedThreadRef) => VoiceModeThread | null;
   readonly watchThread: VoiceModeControllerDependencies["watchThread"];
 };
@@ -25,6 +26,7 @@ type VoiceModePlatform = {
 const appPlatform: VoiceModePlatform = {
   player: readAloudController,
   readAloudSettings: () => getClientSettings().readAloud,
+  pauseMs: () => getClientSettings().voiceModePauseMs,
   readThread: (thread) =>
     appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(thread))?.projection ?? null,
   // The live thread, not the quiet one: the reply is read while its text streams.
@@ -64,7 +66,7 @@ export function createComposerVoiceMode(
   composer: ComposerVoiceModeInput & {
     readonly onStateChange: (state: VoiceModeState) => void;
   },
-  { player, readAloudSettings, readThread, watchThread }: VoiceModePlatform = appPlatform,
+  { player, readAloudSettings, pauseMs, readThread, watchThread }: VoiceModePlatform = appPlatform,
 ) {
   /** Something the microphone would hear is playing, or about to. */
   const playerBusy = () => {
@@ -127,6 +129,7 @@ export function createComposerVoiceMode(
       return finished;
     },
     onStateChange: composer.onStateChange,
+    ...(pauseMs ? { endOfSpeechMs: pauseMs } : {}),
   });
 }
 

@@ -147,7 +147,7 @@ const withTurn = (thread: VoiceModeThread, n: number, text: string, reply: strin
   turnItems: [...thread.turnItems, answer(`reply-${n}`, "final_answer")],
 });
 
-function createHarness() {
+function createHarness(options: { readonly endOfSpeechMs?: () => number } = {}) {
   const clock = { now: 0 };
   const requests: Array<{
     readonly signal: AbortSignal;
@@ -195,6 +195,7 @@ function createHarness() {
     },
     speak,
     onStateChange: (state) => states.push(state),
+    ...(options.endOfSpeechMs ? { endOfSpeechMs: options.endOfSpeechMs } : {}),
     now: () => clock.now,
   });
   const emit = (next: VoiceModeThread) => {
@@ -1161,5 +1162,33 @@ describe("VoiceModeController streaming replies", () => {
     await played(harness, 0);
     expect(harness.speak).toHaveBeenCalledOnce();
     expect(harness.requests).toHaveLength(1);
+  });
+
+  it("uses a custom end-of-speech pause duration when configured", async () => {
+    let pauseMs = 3_000;
+    const harness = createHarness({ endOfSpeechMs: () => pauseMs });
+    const start = harness.controller.start(THREAD_A1);
+    const microphone = new FakeMicrophone(harness.clock);
+    harness.requests[0]!.grant(microphone);
+    await start;
+
+    microphone.level(SPEECH, minSpeechMs + LEVEL_INTERVAL_MS);
+    microphone.level(NOISE, endOfSpeechMs + LEVEL_INTERVAL_MS);
+    expect(microphone.finish).not.toHaveBeenCalled();
+
+    microphone.level(NOISE, pauseMs - endOfSpeechMs);
+    expect(microphone.finish).toHaveBeenCalledOnce();
+    expect(harness.controller.state).toMatchObject({ phase: "finalizing" });
+
+    pauseMs = 500;
+    harness.controller.mute();
+    const resume = harness.controller.resume();
+    const nextMic = new FakeMicrophone(harness.clock);
+    harness.requests[1]!.grant(nextMic);
+    await resume;
+
+    nextMic.level(SPEECH, minSpeechMs + LEVEL_INTERVAL_MS);
+    nextMic.level(NOISE, 500);
+    expect(nextMic.finish).toHaveBeenCalledOnce();
   });
 });

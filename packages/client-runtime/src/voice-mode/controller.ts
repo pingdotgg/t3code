@@ -122,6 +122,8 @@ export type VoiceModeControllerDependencies = {
     signal: AbortSignal,
   ) => Promise<boolean>;
   readonly onStateChange: (state: VoiceModeState) => void;
+  /** How long silence lasts after speech before ending the utterance, in milliseconds. */
+  readonly endOfSpeechMs?: () => number;
   readonly now?: () => number;
 };
 
@@ -355,7 +357,10 @@ export class VoiceModeController {
     );
     if (capture.closed) return;
     if (microphone.onLevel) {
-      const ends = createSpeechEndpointer(this.dependencies.now ?? Date.now);
+      const ends = createSpeechEndpointer(
+        this.dependencies.now ?? Date.now,
+        this.dependencies.endOfSpeechMs?.(),
+      );
       capture.own(
         microphone.onLevel((level) => {
           if (!capture.closed && ends(level)) this.finish();

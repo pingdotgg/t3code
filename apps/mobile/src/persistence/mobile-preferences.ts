@@ -26,6 +26,7 @@ import {
   type ProviderInstanceId,
   PullRequestMergeMethod,
   type SidebarProjectGroupingMode,
+  VoiceModePauseMs,
 } from "@t3tools/contracts";
 import { ToolCallVisibility } from "@t3tools/contracts/settings";
 import type { AndroidNavigationStyle } from "../lib/androidNavigationStyle";
@@ -187,6 +188,8 @@ export interface Preferences {
   readonly voiceModeLabsEnabled?: boolean;
   /** Unset means off: Voice Mode is opt-in. */
   readonly voiceModeEnabled?: boolean;
+  /** Silence duration after speech before Voice Mode sends, in milliseconds. */
+  readonly voiceModePauseMs?: VoiceModePauseMs;
   readonly projectGroupingEnabled?: boolean;
   readonly projectGroupingMode?: SidebarProjectGroupingMode;
   readonly toolCallVisibility?: ToolCallVisibility;
@@ -266,6 +269,7 @@ export class MobilePreferencesStore extends Context.Service<
 const isReadAloudSettings = Schema.is(ReadAloudSettings);
 const isToolCallVisibility = Schema.is(ToolCallVisibility);
 const isPullRequestMergeMethod = Schema.is(PullRequestMergeMethod);
+const isVoiceModePauseMs = Schema.is(VoiceModePauseMs);
 
 function sanitizePreferences(parsed: Preferences): Preferences {
   const preferences: {
@@ -311,6 +315,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     rawAudioEnabled?: boolean;
     voiceModeLabsEnabled?: boolean;
     voiceModeEnabled?: boolean;
+    voiceModePauseMs?: VoiceModePauseMs;
     projectGroupingEnabled?: boolean;
     projectGroupingMode?: SidebarProjectGroupingMode;
     toolCallVisibility?: ToolCallVisibility;
@@ -492,6 +497,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (typeof parsed.voiceModeEnabled === "boolean") {
     preferences.voiceModeEnabled = parsed.voiceModeEnabled;
+  }
+  if (isVoiceModePauseMs(parsed.voiceModePauseMs)) {
+    preferences.voiceModePauseMs = parsed.voiceModePauseMs;
   }
   if (Array.isArray(parsed.microphones)) {
     preferences.microphones = parsed.microphones.flatMap((entry): MicrophoneEntry[] => {

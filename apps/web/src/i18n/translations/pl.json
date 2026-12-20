@@ -25531,5 +25531,9 @@
   "d474542c17ada902": "Dodaj nadpisanie",
   "8077d6efcae6cf94": "Wczytywanie zgłoszeń",
   "cd87cdd348f8dc82": "Nie udało się wczytać zgłoszeń",
-  "8d152cc8a5489b5d": "Wartość"
+  "8d152cc8a5489b5d": "Wartość",
+  "34df24a38eed0463": "Pauza przed wysłaniem",
+  "d32e6ecc0caf09a1": "Jak długo czekać po zakończeniu mówienia przed wysłaniem wiadomości.",
+  "b29e8a539f3e812e": [["seconds"], " s"],
+  "828fdb0a83a8bfb9": "tryb głosowy cisza pauza opóźnienie czekaj sekundy automatyczne wysyłanie"
 }

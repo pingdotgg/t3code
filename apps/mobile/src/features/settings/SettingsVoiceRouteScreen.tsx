@@ -25,7 +25,10 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { ListRowLayout } from "../../components/ui/ListRowLayout";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { ListRow } from "../../components/ui/ListRow";
+import { ListSection } from "../../components/ui/ListSection";
+import { Sheet } from "../../components/ui/Sheet";
 import * as Dialog from "../../components/ui/Dialog";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { useEnvironments, type EnvironmentPresentation } from "../../state/environments";
 import {
   chooseVoiceDestination,
@@ -37,7 +40,11 @@ import {
 import { EnvironmentVoiceStatus, LocalModelChoice, VoiceStatusRow } from "./VoiceModelSection";
 import { CloudVoiceChoice, CloudVoiceSheet, CloudVoiceStatus } from "./CloudVoiceSection";
 import type { VoiceGrant } from "../voice-input/voiceGrantStorage";
-import type { EnvironmentId } from "@t3tools/contracts";
+import {
+  DEFAULT_VOICE_MODE_PAUSE_MS,
+  VOICE_MODE_PAUSE_OPTIONS_MS,
+  type EnvironmentId,
+} from "@t3tools/contracts";
 import { ThreadSwipeable } from "../home/thread-swipe-actions";
 import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActionRow";
 import { SettingsDragHandle } from "./components/SettingsDragHandle";
@@ -374,19 +381,6 @@ export function SettingsVoiceRouteScreen() {
             />
           </SettingsSection>
         ) : null}
-        {AsyncResult.isSuccess(preferences) && preferences.value.voiceModeLabsEnabled === true ? (
-          <SettingsSection>
-            <SettingsSwitchRow
-              label={gt`Voice Mode`}
-              subtitle={gt`Adds a waveform button beside the mic. Each message you speak is sent, and its reply is read aloud. Uses your transcription and Read aloud settings.`}
-              value={
-                AsyncResult.isSuccess(preferences) && preferences.value.voiceModeEnabled === true
-              }
-              disabled={!AsyncResult.isSuccess(preferences) || preferences.waiting}
-              onValueChange={(voiceModeEnabled) => void savePreferences({ voiceModeEnabled })}
-            />
-          </SettingsSection>
-        ) : null}
         <SettingsSection>
           <ListRow
             icon="slider.horizontal.3"
@@ -402,10 +396,12 @@ export function SettingsVoiceRouteScreen() {
 
 export function SettingsVoiceAdvancedRouteScreen() {
   const gt = useGT();
+  const pauseFormat = new Intl.NumberFormat(useFormattingLocale());
   const { grant, environments, grantEnvironment } = useGrantEnvironment();
   const insets = useSafeAreaInsets();
   const preferencesResult = useAtomValue(mobilePreferencesAtom);
   const savePreferences = useAtomCommand(saveMobilePreferences);
+  const [pauseSheetOpen, setPauseSheetOpen] = useState(false);
   const ready = AsyncResult.isSuccess(preferencesResult) && !preferencesResult.waiting;
   const entries = deviceMicrophoneOrder(
     AsyncResult.isSuccess(preferencesResult) ? preferencesResult.value.microphones : undefined,
@@ -509,7 +505,60 @@ export function SettingsVoiceAdvancedRouteScreen() {
           })}
         </SettingsSection>
         <ReadAloudSection />
+        {AsyncResult.isSuccess(preferencesResult) &&
+        preferencesResult.value.voiceModeLabsEnabled === true ? (
+          <SettingsSection title={gt`Voice Mode`}>
+            <SettingsSwitchRow
+              label={gt`Voice Mode`}
+              subtitle={gt`Adds a waveform button beside the mic. Each message you speak is sent, and its reply is read aloud. Uses your transcription and Read aloud settings.`}
+              value={preferencesResult.value.voiceModeEnabled === true}
+              disabled={!ready}
+              onValueChange={(voiceModeEnabled) => void savePreferences({ voiceModeEnabled })}
+            />
+            {preferencesResult.value.voiceModeEnabled === true ? (
+              <SettingsActionRow
+                label={gt`Pause before sending`}
+                description={gt`How long to wait after you stop speaking before sending your message.`}
+                detail={gt`${{
+                  seconds: pauseFormat.format(
+                    (preferencesResult.value.voiceModePauseMs ?? DEFAULT_VOICE_MODE_PAUSE_MS) /
+                      1_000,
+                  ),
+                }} s`}
+                disabled={!ready}
+                onPress={() => setPauseSheetOpen(true)}
+              />
+            ) : null}
+          </SettingsSection>
+        ) : null}
       </ScrollView>
+      {pauseSheetOpen ? (
+        <Sheet onClose={() => setPauseSheetOpen(false)} title={gt`Pause before sending`}>
+          <ScrollView
+            contentInsetAdjustmentBehavior="automatic"
+            contentContainerClassName="gap-3 px-5 pt-2 pb-8"
+          >
+            <ListSection>
+              {VOICE_MODE_PAUSE_OPTIONS_MS.map((ms) => {
+                const current = AsyncResult.isSuccess(preferencesResult)
+                  ? (preferencesResult.value.voiceModePauseMs ?? DEFAULT_VOICE_MODE_PAUSE_MS)
+                  : DEFAULT_VOICE_MODE_PAUSE_MS;
+                return (
+                  <ListChoiceRow
+                    key={ms}
+                    label={gt`${{ seconds: pauseFormat.format(ms / 1_000) }} s`}
+                    selected={current === ms}
+                    onPress={() => {
+                      void savePreferences({ voiceModePauseMs: ms });
+                      setPauseSheetOpen(false);
+                    }}
+                  />
+                );
+              })}
+            </ListSection>
+          </ScrollView>
+        </Sheet>
+      ) : null}
     </SettingsScreen>
   );
 }

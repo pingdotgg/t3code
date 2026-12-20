@@ -23659,5 +23659,9 @@
   "d474542c17ada902": "Lägg till åsidosättning",
   "8077d6efcae6cf94": "Läser in ärenden",
   "cd87cdd348f8dc82": "Kunde inte läsa in ärenden",
-  "8d152cc8a5489b5d": "Värde"
+  "8d152cc8a5489b5d": "Värde",
+  "34df24a38eed0463": "Paus före sändning",
+  "d32e6ecc0caf09a1": "Hur länge det ska vänta efter att du slutat prata innan meddelandet skickas.",
+  "b29e8a539f3e812e": [["seconds"], " s"],
+  "828fdb0a83a8bfb9": "röstläge tystnad paus fördröjning vänta sekunder skicka automatiskt"
 }

@@ -23897,5 +23897,9 @@
   "d474542c17ada902": "Überschreibung hinzufügen",
   "8077d6efcae6cf94": "Issues werden geladen",
   "cd87cdd348f8dc82": "Issues konnten nicht geladen werden",
-  "8d152cc8a5489b5d": "Wert"
+  "8d152cc8a5489b5d": "Wert",
+  "34df24a38eed0463": "Pause vor dem Senden",
+  "d32e6ecc0caf09a1": "Wie lange nach dem Sprechen gewartet wird, bevor deine Nachricht gesendet wird.",
+  "b29e8a539f3e812e": [["seconds"], " s"],
+  "828fdb0a83a8bfb9": "Sprachmodus Stille Pause Verzögerung Wartezeit Sekunden automatisch senden"
 }

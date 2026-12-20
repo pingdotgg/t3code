@@ -14603,5 +14603,8 @@
   "35191466396e93e0": ["+", ["percent"], "% agora"],
   "eb1790e015a8b351": ["+", ["percent"], "% Renova em instantes"],
   "8e371011c030c973": ["+", ["percent"], "% em ", ["duration"]],
-  "69b9a667f6add019": ["Referência em ", ["source"]]
+  "69b9a667f6add019": ["Referência em ", ["source"]],
+  "34df24a38eed0463": "Pausa antes de enviar",
+  "d32e6ecc0caf09a1": "Quanto tempo aguardar após parar de falar antes de enviar sua mensagem.",
+  "b29e8a539f3e812e": [["seconds"], " s"]
 }

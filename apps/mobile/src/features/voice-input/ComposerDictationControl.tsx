@@ -159,7 +159,7 @@ export function ComposerDictationLevelPill(props: {
   );
 }
 
-export function VoiceActionButton(props: {
+function VoiceActionButton(props: {
   readonly size?: "regular" | "large";
   readonly accessibilityLabel: string;
   readonly accessibilityHint?: string | undefined;

@@ -14664,5 +14664,8 @@
   "35191466396e93e0": ["+", ["percent"], " % maintenant"],
   "eb1790e015a8b351": ["+", ["percent"], " % Réinitialisation imminente"],
   "8e371011c030c973": ["+", ["percent"], " % dans ", ["duration"]],
-  "69b9a667f6add019": ["Référence dans ", ["source"]]
+  "69b9a667f6add019": ["Référence dans ", ["source"]],
+  "34df24a38eed0463": "Pause avant l’envoi",
+  "d32e6ecc0caf09a1": "Délai d’attente après que vous avez cessé de parler avant d’envoyer votre message.",
+  "b29e8a539f3e812e": [["seconds"], " s"]
 }

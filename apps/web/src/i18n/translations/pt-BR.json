@@ -23835,5 +23835,9 @@
   "d474542c17ada902": "Adicionar substituição",
   "8077d6efcae6cf94": "Carregando issues",
   "cd87cdd348f8dc82": "Não foi possível carregar as issues",
-  "8d152cc8a5489b5d": "Valor"
+  "8d152cc8a5489b5d": "Valor",
+  "34df24a38eed0463": "Pausa antes de enviar",
+  "d32e6ecc0caf09a1": "Quanto tempo aguardar após parar de falar antes de enviar sua mensagem.",
+  "b29e8a539f3e812e": [["seconds"], " s"],
+  "828fdb0a83a8bfb9": "modo de voz silêncio pausa atraso espera segundos envio automático"
 }

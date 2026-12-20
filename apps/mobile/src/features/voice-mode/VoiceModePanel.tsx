@@ -9,10 +9,11 @@ import { AccessibilityInfo, Platform, Pressable, View } from "react-native";
 import type { SharedValue } from "react-native-reanimated";
 
 import { ComposerSurface } from "../../components/ComposerSurface";
+import { ComposerActionButton } from "../../components/ComposerToolbar";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
-import { CompactVoiceWaveform, VoiceActionButton } from "../voice-input/ComposerDictationControl";
+import { CompactVoiceWaveform } from "../voice-input/ComposerDictationControl";
 import {
   voiceModeButtonPress,
   voiceModePanelActions,
@@ -20,7 +21,7 @@ import {
   type VoiceModePanelAction,
 } from "./voiceModePresentation";
 
-/** The opt-in control beside the mic: starts Voice Mode in this thread, or ends it. */
+/** Takes the composer's primary action slot while the draft is empty: starts or ends Voice Mode. */
 export function VoiceModeStartButton(props: {
   readonly size?: "regular" | "large";
   readonly active: boolean;
@@ -32,11 +33,10 @@ export function VoiceModeStartButton(props: {
   const gt = useGT();
   const press = voiceModeButtonPress(props.active, props.unavailableReason);
   return (
-    <VoiceActionButton
+    <ComposerActionButton
       size={props.size}
       accessibilityLabel={props.active ? gt`Exit Voice Mode` : gt`Start Voice Mode`}
-      accessibilityHint={press === "explain" ? (props.unavailableReason ?? undefined) : undefined}
-      selected={props.active}
+      variant={props.active ? "danger" : "primary"}
       icon="waveform"
       onPress={() => {
         if (press === "exit") props.onExit();
@@ -156,37 +156,46 @@ export function VoiceModePanel(props: {
     },
   };
   return (
-    <View accessibilityLabel={gt`Voice Mode`} className="items-center">
+    <View accessibilityLabel={gt`Voice Mode`} className="w-full">
       <ComposerSurface
         animateLayout={false}
-        style={{ borderRadius: 22, borderCurve: "circular", paddingVertical: 4 }}
+        style={{ borderRadius: 20, borderCurve: "circular", paddingVertical: 8 }}
       >
-        <View className="min-w-0 flex-row items-center gap-2 pl-3.5 pr-1">
-          <SymbolView
-            name="waveform"
-            size={15}
-            tintColorClassName="accent-icon-muted"
-            type="monochrome"
-          />
-          <Text
-            accessibilityLiveRegion="polite"
-            className="min-w-0 shrink text-sm text-foreground"
-            numberOfLines={2}
-          >
-            {status}
-          </Text>
-          {state.phase === "listening" ? (
-            <CompactVoiceWaveform audioLevels={props.audioLevels} />
+        <View className="gap-1.5 px-3.5">
+          <View className="min-w-0 flex-row items-center gap-2">
+            <SymbolView
+              name="waveform"
+              size={15}
+              tintColorClassName="accent-icon-muted"
+              type="monochrome"
+            />
+            <Text
+              accessibilityLiveRegion="polite"
+              className="min-w-0 flex-1 text-sm text-foreground"
+              numberOfLines={2}
+            >
+              {status}
+            </Text>
+            {state.phase === "listening" ? (
+              <CompactVoiceWaveform audioLevels={props.audioLevels} />
+            ) : null}
+          </View>
+          {transcript ? (
+            <Text className="text-sm text-foreground-muted" numberOfLines={3} selectable>
+              {transcript}
+            </Text>
           ) : null}
-          <View className="shrink-0 flex-row items-center">
-            {voiceModePanelActions(state).map((action) => (
-              <PanelAction
-                key={action}
-                label={actions[action].label}
-                icon={actions[action].icon}
-                onPress={actions[action].run}
-              />
-            ))}
+          <View className="flex-row items-center justify-between gap-1">
+            <View className="min-w-0 flex-1 flex-row flex-wrap items-center gap-1">
+              {voiceModePanelActions(state).map((action) => (
+                <PanelAction
+                  key={action}
+                  label={actions[action].label}
+                  icon={actions[action].icon}
+                  onPress={actions[action].run}
+                />
+              ))}
+            </View>
             <PanelAction
               label={gt`Exit Voice Mode`}
               icon="xmark"
@@ -195,11 +204,6 @@ export function VoiceModePanel(props: {
             />
           </View>
         </View>
-        {transcript ? (
-          <Text className="px-4 pb-1.5 text-sm text-foreground-muted" numberOfLines={3} selectable>
-            {transcript}
-          </Text>
-        ) : null}
       </ComposerSurface>
     </View>
   );

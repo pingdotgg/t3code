@@ -734,6 +734,13 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "voice-mode-pause",
+    title: msg("Pause before sending"),
+    to: "/settings/voice",
+    voiceModeLabsOnly: true,
+    searchTerms: [msg("voice mode silence delay timeout endpointing wait seconds auto send")],
+  },
+  {
     id: "voice-microphone",
     title: msg("Microphone"),
     to: "/settings/voice",

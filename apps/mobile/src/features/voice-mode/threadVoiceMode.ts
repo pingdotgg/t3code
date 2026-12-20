@@ -16,6 +16,7 @@ export type ThreadVoiceModePlatform = {
     "getSnapshot" | "subscribe" | "start" | "stop"
   >;
   readonly readAloudSettings: () => ReadAloudSettings;
+  readonly pauseMs?: () => number;
   readonly readThread: (thread: ScopedThreadRef) => VoiceModeThread | null;
   readonly readRequests: (thread: ScopedThreadRef) => {
     readonly approvals: ReadonlyArray<unknown>;
@@ -57,7 +58,14 @@ export function suspendForAppState(
  */
 export function createThreadVoiceMode(
   composer: ThreadComposerVoiceMode,
-  { player, readAloudSettings, readThread, readRequests, watchThread }: ThreadVoiceModePlatform,
+  {
+    player,
+    readAloudSettings,
+    pauseMs,
+    readThread,
+    readRequests,
+    watchThread,
+  }: ThreadVoiceModePlatform,
 ): VoiceModeController {
   /** Something the microphone would hear is playing, or about to. */
   const playerBusy = () => {
@@ -136,5 +144,6 @@ export function createThreadVoiceMode(
       return finished;
     },
     onStateChange: composer.onStateChange,
+    ...(pauseMs ? { endOfSpeechMs: pauseMs } : {}),
   });
 }

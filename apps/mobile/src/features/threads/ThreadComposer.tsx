@@ -1464,21 +1464,6 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   {compactControl}
                   {modelControl}
                 </Animated.View>
-                {voiceModeOffered && (voiceModeActive || voiceInput.isAvailable) ? (
-                  <VoiceModeStartButton
-                    size={usesLargeControls ? "large" : "regular"}
-                    active={voiceModeActive}
-                    unavailableReason={voiceModeUnavailableReason}
-                    onStart={() => {
-                      Keyboard.dismiss();
-                      void voiceMode.controller.start({
-                        environmentId: props.environmentId,
-                        threadId: props.selectedThread.id,
-                      });
-                    }}
-                    onExit={() => voiceMode.controller.end()}
-                  />
-                ) : null}
                 {/* Voice Mode records through dictation, so the two take turns. */}
                 {voiceModeActive ? null : (
                   <ComposerDictationButton
@@ -1509,6 +1494,22 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     icon="play"
                     disabled={!props.canOperateThread || resumingQueue}
                     onPress={() => void handleResumeQueue()}
+                  />
+                ) : voiceModeOffered &&
+                  (voiceModeActive || voiceInput.isAvailable) &&
+                  ((!hasContent && !dictationOwnsSend) || voiceModeHoldsDraft) ? (
+                  <VoiceModeStartButton
+                    size={usesLargeControls ? "large" : "regular"}
+                    active={voiceModeActive}
+                    unavailableReason={voiceModeUnavailableReason}
+                    onStart={() => {
+                      Keyboard.dismiss();
+                      void voiceMode.controller.start({
+                        environmentId: props.environmentId,
+                        threadId: props.selectedThread.id,
+                      });
+                    }}
+                    onExit={() => voiceMode.controller.end()}
                   />
                 ) : (
                   <SendActionButton

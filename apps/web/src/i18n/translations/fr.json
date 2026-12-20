@@ -23934,5 +23934,9 @@
   "d474542c17ada902": "Ajouter un remplacement",
   "8077d6efcae6cf94": "Chargement des tickets",
   "cd87cdd348f8dc82": "Impossible de charger les tickets",
-  "8d152cc8a5489b5d": "Valeur"
+  "8d152cc8a5489b5d": "Valeur",
+  "34df24a38eed0463": "Pause avant l’envoi",
+  "d32e6ecc0caf09a1": "Délai d’attente après que vous avez cessé de parler avant d’envoyer votre message.",
+  "b29e8a539f3e812e": [["seconds"], " s"],
+  "828fdb0a83a8bfb9": "mode vocal silence pause délai attente secondes envoi automatique"
 }

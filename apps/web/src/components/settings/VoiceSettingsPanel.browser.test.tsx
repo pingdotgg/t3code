@@ -745,8 +745,11 @@ it("shows the Voice Mode setting only while Labs turns it on, and keeps its valu
     </SettingsScopeProvider>,
   );
   const voiceMode = screen.getByRole("switch", { name: "Voice Mode" });
+  const pauseBeforeSending = screen.getByRole("combobox", { name: "Pause before sending" });
   await expect.element(screen.getByRole("combobox", { name: "Read-aloud provider" })).toBeVisible();
   await expect.element(voiceMode).not.toBeInTheDocument();
+  await expect.element(pauseBeforeSending).not.toBeInTheDocument();
   labs(true);
   await expect.element(voiceMode).toBeChecked();
+  await expect.element(pauseBeforeSending).toHaveTextContent("1.5 s");
 });
