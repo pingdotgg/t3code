@@ -7,6 +7,10 @@ import {
   type OverviewSubagentStopTarget,
   type SubagentShellTimingSource,
 } from "@t3tools/client-runtime/state/thread-subagents";
+import {
+  subagentCardDetail,
+  subagentCardPreview,
+} from "@t3tools/client-runtime/state/subagent-display";
 import { resolveActiveThreadRun } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   isOrchestrationV2WorkActive,
@@ -201,4 +205,32 @@ function subagentChildKey(
   if (subagent.childThreadId !== null) return `thread:${subagent.childThreadId}`;
   const remote = subagent.remoteChild;
   return remote === undefined ? null : `remote:${remote.environmentId}:${remote.threadId}`;
+}
+
+const MODEL_NOTICE =
+  /^Requested model [^;\n]+;\s*the provider reported running [^\n]+?\.(?=\s|$)\s*/i;
+
+function withoutModelNotice(text: string | null | undefined) {
+  if (!text) return text;
+  const rest = text.replace(MODEL_NOTICE, "");
+  return rest.trim().length > 0 ? rest : text;
+}
+
+/** A panel row's one-line preview: the subagent's own detail, else the child's latest reply. */
+export function panelSubagentPreview(
+  subagent: {
+    readonly status: OrchestrationV2TurnItemStatus;
+    readonly result?: string | null | undefined;
+    readonly progress?: string | null | undefined;
+  } | null,
+  latestReply?: string | null,
+): string | null {
+  if (subagent && (subagent.result?.trim() || subagent.progress?.trim())) {
+    return subagentCardPreview({
+      status: subagent.status,
+      result: withoutModelNotice(subagent.result),
+      progress: withoutModelNotice(subagent.progress),
+    });
+  }
+  return subagentCardDetail(withoutModelNotice(latestReply));
 }

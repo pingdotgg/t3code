@@ -18,14 +18,6 @@ describe("subagentDetailPreview", () => {
     expect(subagentDetailPreview({ status: "pending" })).toBeNull();
   });
 
-  it("drops code fences before the lines are joined", () => {
-    const result = "Run this:\n```bash\nnpm test\n```\nAll pass.";
-    expect(subagentDetailPreview({ status: "completed", result })).toBe(
-      "Run this: npm test All pass.",
-    );
-    expect(withoutCodeFences('```python\nprint("_id_")\n```\n')).toBe('print("_id_")\n\n');
-  });
-
   it("cuts long previews without splitting a grapheme", () => {
     const preview = (prefix: string, grapheme: string) =>
       subagentDetailPreview({
@@ -64,6 +56,12 @@ describe("subagent card text", () => {
     fenced("Trying:\n```sh\nls *_test*", "Trying: ls *_test*");
   });
 
+  it("drops fence lines alone for callers that keep the rest as written", () => {
+    expect(withoutCodeFences("Run this:\n```bash\nnpm test\n```\n**All** pass.")).toBe(
+      "Run this:\nnpm test\n\n**All** pass.",
+    );
+  });
+
   it("leaves text that only looks like a fence alone", () => {
     expect(subagentCardDetail("Use ```foo``` inline\nthen `bar`")).toBe("Use foo inline then bar");
     expect(subagentCardDetail("```bash npm test\nthen more")).toBe("bash npm test then more");
@@ -71,6 +69,8 @@ describe("subagent card text", () => {
       "~~~ notes for later second line",
     );
     expect(subagentCardDetail("Keep ~~old~~ and ~10ms")).toBe("Keep ~~old~~ and ~10ms");
+    expect(subagentCardDetail(`\`\`\`${" ".repeat(40)}! a a`)).toBe("! a a");
+    expect(subagentCardDetail("```   \nls\n```")).toBe("ls");
   });
 
   it("keeps characters that are not Markdown syntax", () => {
