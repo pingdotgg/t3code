@@ -658,7 +658,7 @@ export function reconcileDiskSyncedSettings(input: {
     (pending ?? input.settings).deferredSyncedKeys.filter(isSyncedServerSettingKey),
   );
   const baseline = (pending ?? input.settings).settingsSyncLocal;
-  const legacy = new Set(baseline.legacyKeys);
+  const legacy = new Set(baseline.legacyKeys.filter(isSyncedServerSettingKey));
   let entriesChanged = pending !== undefined;
 
   for (const [key, entry] of Object.entries((pending ?? input.settings).syncedSettings)) {

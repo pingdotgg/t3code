@@ -183,6 +183,14 @@ describe("SettingsSync client carrier", () => {
               envA,
               {
                 ...entryA,
+                storageCleanup: {
+                  value: { ...DEFAULT_SERVER_SETTINGS.storageCleanup, worktreeOnDelete: true },
+                  stamp: { ms: 3000, counter: 0, envId: envA },
+                },
+                "host:env-b:storageCleanup": {
+                  value: { ...DEFAULT_SERVER_SETTINGS.storageCleanup, logsAfterDays: 1 },
+                  stamp: { ms: 3000, counter: 1, envId: envA },
+                },
                 "item:mcpServers:local": {
                   value: { enabled: true },
                   stamp: { ms: 555, counter: 0, envId: envA },

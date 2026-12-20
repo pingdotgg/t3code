@@ -998,7 +998,7 @@ describe("synced settings local override planning", () => {
     ]);
   });
 
-  it("leaves effective cleanup rules alone on a pinned host during a bulk edit", () => {
+  it("applies explicit bulk cleanup edits even with a legacy cleanup pin", () => {
     const a = syncedEnv("Laptop");
     const b = syncedEnv("Server");
     const pinned = {
@@ -1020,7 +1020,22 @@ describe("synced settings local override planning", () => {
     const plan = planScopedSettingsPatch(all, [pinned, b], {
       storageCleanup: { worktreeOnDelete: true },
     });
-    expect(plan.serverWrites[0]?.patch).toEqual({ storageCleanup: { worktreeOnDelete: true } });
+    expect(plan.serverWrites.map((write) => write.environmentId)).toEqual([
+      a.environmentId,
+      b.environmentId,
+    ]);
+    for (const write of plan.serverWrites) {
+      expect(write.patch.settingsSyncLocalOverrides).toBeUndefined();
+      expect(
+        resolveWorktreeCleanup(applyServerSettingsPatch(write.previous, write.patch), null)
+          .worktreeOnDelete,
+      ).toBe(true);
+    }
+    const machine = resolveSettingsScope({ machine: a.environmentId }, [], [pinned, b]);
+    const local = planScopedSettingsPatch(machine, [pinned, b], {
+      storageCleanup: { logsAfterDays: 30 },
+    });
+    expect(local.serverWrites[0]?.patch).toEqual({ storageCleanup: { logsAfterDays: 30 } });
   });
 
   it("pins in multi-env machine scope, preserves existing pins in single-env mode, and sends plain writes in all scope", () => {

@@ -463,16 +463,6 @@ export function planScopedSettingsPatch(
               )
                 return [];
               const envPatch = maybeAddLocalOverrides(environment, previous);
-              const cleanupPin =
-                previous.syncedSettings[
-                  hostOverrideEntryKey(environment.environmentId, "storageCleanup")
-                ];
-              const keepCleanup =
-                supported &&
-                previous.syncSettingsEnabled &&
-                cleanupPin !== undefined &&
-                !cleanupPin.cleared &&
-                !envPatch.settingsSyncLocalOverrides?.storageCleanup;
               return [
                 {
                   environmentId: environment.environmentId,
@@ -481,8 +471,7 @@ export function planScopedSettingsPatch(
                   previous,
                   patch: forDestination(
                     previous,
-                    !keepCleanup &&
-                      previous.worktreeCleanup != null &&
+                    previous.worktreeCleanup != null &&
                       envPatch.storageCleanup &&
                       Object.keys(envPatch.storageCleanup).some((key) => key.startsWith("worktree"))
                       ? {
