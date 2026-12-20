@@ -74,7 +74,10 @@ export function parseGrepOutput(
     }
     if (trimmed === "--" || trimmed === "---" || SUMMARY_LINE.test(trimmed)) continue;
     const heading = FILE_HEADING.exec(trimmed);
-    if (heading) {
+    if (
+      heading &&
+      !(options?.searchedFile === true && (line === root || line.startsWith(`${root}:`)))
+    ) {
       file = heading[1];
       ripgrepFormat = undefined;
       continue;
