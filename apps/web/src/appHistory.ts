@@ -2,8 +2,14 @@ import { createHistory, type HistoryLocation, type RouterHistory } from "@tansta
 
 import { withoutAssistantCitationHash } from "./lib/assistantCitationNavigation";
 
+/** Settings and Usage open as modals over the last main-app view. */
 export function isAppModalPage(pathname: string) {
-  return pathname === "/settings" || pathname.startsWith("/settings/") || pathname === "/usage";
+  return (
+    pathname === "/settings" ||
+    pathname.startsWith("/settings/") ||
+    pathname === "/usage" ||
+    pathname === "/usage/"
+  );
 }
 
 /** Modal routes belong to the router, while browser history keeps the underlying page. */
