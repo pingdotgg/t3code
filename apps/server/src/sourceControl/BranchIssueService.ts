@@ -51,11 +51,30 @@ const StoredIssues = Schema.fromJsonString(Schema.Array(BranchIssue));
 const decodeStored = Schema.decodeEffect(StoredIssues);
 const encodeStored = Schema.encodeEffect(StoredIssues);
 
+const hasStandardBranchTrackingFetchRefspec = (stdout: string, remoteName: string): boolean => {
+  const lines = stdout
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+  if (lines.some((line) => line.startsWith("^"))) return false;
+  const standard = `refs/heads/*:refs/remotes/${remoteName}/*`;
+  return lines.some((line) => line === `+${standard}` || line === standard);
+};
+
 const make = Effect.gen(function* () {
   const digester = yield* Digest.Digest;
   const git = yield* GitVcsDriver.GitVcsDriver;
   const providers = yield* Providers.SourceControlProviderRegistry;
   const lock = yield* Semaphore.make(1);
+  const remoteProbeBranches = new Set<string>();
+  const rememberRemoteProbeBranch = (branchKey: string) => {
+    remoteProbeBranches.delete(branchKey);
+    remoteProbeBranches.add(branchKey);
+    if (remoteProbeBranches.size > LIST_CACHE_CAPACITY) {
+      const oldest = remoteProbeBranches.values().next().value;
+      if (oldest !== undefined) remoteProbeBranches.delete(oldest);
+    }
+  };
   const resolve = Effect.fn("BranchIssueService.resolve")(function* (input: BranchIssuesInput) {
     const handle = yield* providers.resolveHandle({ cwd: input.cwd });
     if (!handle.context || !handle.provider.issues)
@@ -75,18 +94,52 @@ const make = Effect.gen(function* () {
   const isPublished = Effect.fn("BranchIssueService.isPublished")(function* (
     input: BranchIssuesInput,
     remoteName: string,
-    options: Pick<GitVcsDriver.ExecuteGitInput, "timeoutMs"> = {},
+    options: Pick<GitVcsDriver.ExecuteGitInput, "timeoutMs"> & {
+      readonly allowRemoteProbe?: boolean;
+    } = {},
   ) {
-    if (yield* git.remoteBranchExists({ cwd: input.cwd, remoteName, refName: input.branch }))
+    const branchKey = `${input.cwd}\0${remoteName}\0${input.branch}`;
+    if (yield* git.remoteBranchExists({ cwd: input.cwd, remoteName, refName: input.branch })) {
+      remoteProbeBranches.delete(branchKey);
       return true;
-    // Narrow fetch refspecs can omit tracking refs even after a successful push.
+    }
+    const timeoutOption = options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs };
+    if (options.allowRemoteProbe === false && !remoteProbeBranches.has(branchKey)) {
+      const [configuredRemote, fetchRefspecs] = yield* Effect.all(
+        [
+          git.readConfigValue(input.cwd, `branch.${input.branch}.remote`),
+          git.execute({
+            cwd: input.cwd,
+            operation: "BranchIssueService.fetchRefspecs",
+            args: ["config", "--get-all", `remote.${remoteName}.fetch`],
+            allowNonZeroExit: true,
+            routine: true,
+            ...timeoutOption,
+          }),
+        ],
+        { concurrency: "unbounded" },
+      );
+      if (
+        configuredRemote !== remoteName &&
+        fetchRefspecs.exitCode === 0 &&
+        hasStandardBranchTrackingFetchRefspec(fetchRefspecs.stdout, remoteName)
+      ) {
+        return false;
+      }
+    }
     const result = yield* git.execute({
       cwd: input.cwd,
       operation: "BranchIssueService.isPublished",
       args: ["ls-remote", "--heads", "--", remoteName, `refs/heads/${input.branch}`],
-      ...options,
+      ...timeoutOption,
     });
-    return result.stdout.trim().length > 0;
+    const published = result.stdout.trim().length > 0;
+    if (published) {
+      rememberRemoteProbeBranch(branchKey);
+    } else {
+      remoteProbeBranches.delete(branchKey);
+    }
+    return published;
   });
   const listUncached = Effect.fn("BranchIssueService.listUncached")(
     function* (input: BranchIssuesInput) {
@@ -95,6 +148,7 @@ const make = Effect.gen(function* () {
         const handle = yield* resolve(input);
         const published = yield* isPublished(input, handle.context.remoteName, {
           timeoutMs: 5_000,
+          allowRemoteProbe: false,
         });
         const branch = { provider: handle.provider.kind, published };
         if (!published) return { ...branch, issues: [] };

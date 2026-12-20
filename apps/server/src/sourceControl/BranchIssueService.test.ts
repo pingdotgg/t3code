@@ -35,16 +35,20 @@ function setup(
     provider?: "github" | "meituan";
     published?: boolean;
     remotePublished?: boolean;
+    fetchRefspecs?: string;
+    fetchRefspecsExitCode?: number;
     remoteProbeStalled?: boolean;
     issueListStalled?: boolean;
     issueReadStalled?: boolean;
     detail?: BranchIssueDetail;
     onRead?: (url: string) => void;
+    onExecute?: (input: Git.ExecuteGitInput) => void;
   } = {},
 ) {
   const kind = SourceControlProviderKind.make(options.provider ?? "github");
   const config = new Map<string, string>();
   const writes: string[] = [];
+  const operations: string[] = [];
   const capability: NonNullable<Provider.SourceControlProvider["Service"]["issues"]> = {
     ...(options.issueListStalled
       ? { list: () => Effect.never }
@@ -89,7 +93,21 @@ function setup(
       Layer.mock(Git.GitVcsDriver)({
         listLocalBranchNames: () => Effect.succeed([target.branch, "unlinked"]),
         remoteBranchExists: () => Effect.succeed(options.published ?? true),
-        execute: ({ cwd, operation, timeoutMs }) => {
+        execute: (input) => {
+          const { cwd, operation, timeoutMs } = input;
+          operations.push(operation);
+          options.onExecute?.(input);
+          if (operation === "BranchIssueService.fetchRefspecs") {
+            return Effect.succeed({
+              stdout: options.fetchRefspecs ?? "",
+              stderr: "",
+              exitCode: ChildProcessSpawner.ExitCode(
+                options.fetchRefspecsExitCode ?? (options.fetchRefspecs === undefined ? 1 : 0),
+              ),
+              stdoutTruncated: false,
+              stderrTruncated: false,
+            });
+          }
           if (options.remoteProbeStalled) {
             return Effect.sleep(timeoutMs ?? 30_000).pipe(
               Effect.andThen(
@@ -140,7 +158,7 @@ function setup(
       }),
     ),
   );
-  return { layer, config, writes };
+  return { layer, config, writes, operations };
 }
 
 describe("branch issue associations", () => {
@@ -388,6 +406,87 @@ describe("branch issue associations", () => {
 
         yield* service.update({ ...target, action: "disassociate", urls: [first] });
         expect((yield* service.list(target)).issues).toEqual([]);
+      }).pipe(Effect.provide(fixture.layer));
+    },
+  );
+
+  it.effect("skips ls-remote on unpublished branches with standard wildcard fetch refspecs", () =>
+    Effect.gen(function* () {
+      for (const fetchRefspecs of [
+        "+refs/heads/*:refs/remotes/origin/*\n",
+        "  refs/heads/*:refs/remotes/origin/*  \n",
+      ]) {
+        const fixture = setup({
+          published: false,
+          remotePublished: true,
+          fetchRefspecs,
+        });
+        const result = yield* Effect.gen(function* () {
+          const service = yield* Service.BranchIssueService;
+          return yield* service.list(target);
+        }).pipe(Effect.provide(fixture.layer));
+        expect(result).toMatchObject({ published: false, issues: [] });
+        expect(fixture.operations).toEqual(["BranchIssueService.fetchRefspecs"]);
+      }
+    }),
+  );
+
+  it.effect(
+    "probes ls-remote when fetch refspecs are negative, narrow, or branch tracks the remote",
+    () =>
+      Effect.gen(function* () {
+        for (const scenario of [
+          { fetchRefspecs: "+refs/heads/*:refs/remotes/origin/*\n^refs/heads/feature/*\n" },
+          { fetchRefspecs: "+refs/heads/main:refs/remotes/origin/main\n" },
+          { fetchRefspecs: "+refs/heads/*:refs/remotes/origin/*\n", branchRemote: "origin" },
+        ]) {
+          const fixture = setup({
+            published: false,
+            remotePublished: true,
+            fetchRefspecs: scenario.fetchRefspecs,
+          });
+          if (scenario.branchRemote) {
+            fixture.config.set(`branch.${target.branch}.remote`, scenario.branchRemote);
+          }
+          const result = yield* Effect.gen(function* () {
+            const service = yield* Service.BranchIssueService;
+            return yield* service.list(target);
+          }).pipe(Effect.provide(fixture.layer));
+          expect(result).toMatchObject({ published: true });
+          expect(fixture.operations).toContain("BranchIssueService.isPublished");
+        }
+      }),
+  );
+
+  it.effect(
+    "keeps probing in list after explicit associate on standard wildcard repos missing a tracking ref",
+    () => {
+      const options: Parameters<typeof setup>[0] = {
+        published: false,
+        remotePublished: true,
+        fetchRefspecs: "+refs/heads/*:refs/remotes/origin/*\n",
+      };
+      const fixture = setup(options);
+      return Effect.gen(function* () {
+        const service = yield* Service.BranchIssueService;
+        yield* service.update({ ...target, action: "associate", urls: [first] });
+        fixture.operations.length = 0;
+
+        const listed = yield* service.list(target);
+        expect(listed).toMatchObject({ published: true });
+        expect(listed.issues.map((issue) => issue.url)).toEqual([first]);
+        expect(fixture.operations).toEqual(["BranchIssueService.isPublished"]);
+
+        options.remotePublished = false;
+        fixture.operations.length = 0;
+        yield* TestClock.adjust("61 seconds");
+        expect(yield* service.list(target)).toMatchObject({ published: false, issues: [] });
+        expect(fixture.operations).toEqual(["BranchIssueService.isPublished"]);
+
+        fixture.operations.length = 0;
+        yield* TestClock.adjust("61 seconds");
+        expect(yield* service.list(target)).toMatchObject({ published: false, issues: [] });
+        expect(fixture.operations).toEqual(["BranchIssueService.fetchRefspecs"]);
       }).pipe(Effect.provide(fixture.layer));
     },
   );
