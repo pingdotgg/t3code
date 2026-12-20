@@ -173,7 +173,12 @@ describe("composer list indentation", () => {
     [
       "999. Plan\n\t1. First\n\t2. Second\n1000. Ship",
       "First",
-      "999. Plan\n1000. First\n      1. Second\n1001. Ship",
+      "999. Plan\n1000. First\n\t  1. Second\n1001. Ship",
+    ],
+    [
+      "10. Root\n\t9. Plan\n\t   1. Review\n\t   2. Test\n\t      - Check",
+      "Review",
+      "10. Root\n\t9. Plan\n\t10. Review\n\t    1. Test\n\t       - Check",
     ],
   ])("renumbers and indents siblings left behind by Shift+Tab in %j", (value, anchor, expected) => {
     const cursor = value.indexOf(anchor);

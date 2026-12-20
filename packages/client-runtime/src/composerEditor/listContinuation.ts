@@ -115,6 +115,11 @@ export function indentWidth(line: string, fromColumn = 0): number {
   return column - fromColumn;
 }
 
+// Growing keeps the literal prefix, since nesting compares indents by prefix, not by width.
+function moveIndent(indent: string, width: number, shift: number): string {
+  return shift > 0 ? indent + " ".repeat(shift) : " ".repeat(Math.max(0, width + shift));
+}
+
 function renumberFollowingItems(
   value: string,
   afterLineEnd: number,
@@ -153,7 +158,7 @@ function renumberFollowingItems(
       const parent = parents.at(-1);
       if (!parent?.shift) continue;
       const indent = line.match(/^[ \t]*/)?.[0] ?? "";
-      const moved = " ".repeat(width + parent.shift);
+      const moved = moveIndent(indent, width, parent.shift);
       parts.push(value.slice(copiedUntil, lineStart), moved);
       copiedUntil = lineStart + indent.length;
       const child = parseListMarker(line);
@@ -176,7 +181,7 @@ function renumberFollowingItems(
       ? String(expected).padStart(current.numberText.length, "0")
       : String(expected);
     if (shift || replacement !== current.numberText) {
-      const indent = shift ? " ".repeat(width + shift) : "";
+      const indent = shift ? moveIndent(current.indent, width, shift) : "";
       parts.push(value.slice(copiedUntil, shift ? lineStart : numberStart), indent + replacement);
       copiedUntil = numberEnd;
       const tail = (indent || current.indent) + replacement + value.slice(numberEnd, lineEnd);
