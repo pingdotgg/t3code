@@ -75,7 +75,11 @@ function FullscreenExitHint() {
 
   if (!visible) return null;
   return (
-    <div className="pointer-events-none fixed inset-x-0 top-16 z-[150] flex justify-center">
+    <div
+      popover="manual"
+      ref={(hint) => hint?.showPopover()}
+      className="pointer-events-none fixed inset-x-0 top-16 bottom-auto mx-auto overflow-visible border-0 bg-transparent p-0"
+    >
       <Alert role="status" surface="glass">
         <AlertTitle>
           {gt`Exit full screen`} <Kbd>F11</Kbd>
