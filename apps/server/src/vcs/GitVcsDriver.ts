@@ -53,7 +53,11 @@ import {
 } from "./GitVcsDriverCore.ts";
 import * as CheckoutCloner from "./CheckoutCloner.ts";
 import * as CheckpointCaptureIndex from "./checkpointCaptureIndex.ts";
-import { indexHasFlaggedEntries } from "./gitIndexStat.ts";
+import {
+  IN_PROCESS_INDEX_MAX_BYTES,
+  indexHasAdditionalEntries,
+  indexHasFlaggedEntries,
+} from "./gitIndexStat.ts";
 import * as VcsDriver from "./VcsDriver.ts";
 import * as VcsProcess from "./VcsProcess.ts";
 
@@ -625,8 +629,6 @@ export class GitVcsDriver extends Context.Service<
 
 const WORKSPACE_FILES_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 const FLAGGED_INDEX_ENTRIES_MAX_BYTES = 1024 * 1024;
-// Indexes are hashed on the event loop; larger ones go to Git instead.
-const IN_PROCESS_INDEX_MAX_BYTES = 16 * 1024 * 1024;
 const CHECKPOINT_RECOVERY_MAX_CANDIDATES = 64;
 const CHECKPOINT_RECOVERY_TIMEOUT = "5 seconds";
 const CHECKPOINT_PREPARATION_TIMEOUT_MS = 5 * 60_000;
@@ -1717,15 +1719,16 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                 indexConfig,
               });
         const previousTree = claimed?.tree;
+        let resolvedUserIndexPath = indexPath;
         if (headExists && previousTree === undefined) {
           const reusedIndex = yield* Effect.gen(function* () {
             const userIndexPath =
-              indexPath ??
-              (yield* execute({
+              resolvedUserIndexPath ??
+              (resolvedUserIndexPath = (yield* execute({
                 operation,
                 cwd: input.cwd,
                 args: ["rev-parse", "--path-format=absolute", "--git-path", "index"],
-              })).stdout.trim();
+              })).stdout.trim());
             const { mtime } = yield* fileSystem.stat(userIndexPath);
             if (Option.isNone(mtime)) return false;
             // Stay below the source timestamp even if Date rounded up, preserving Git's racy check.
@@ -1884,7 +1887,41 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           }
         }
 
-        if (workspaceIgnored) {
+        const ignoreCaseValue = CheckpointCaptureIndex.lastConfigValue(
+          config.stdout,
+          "core.ignorecase",
+        );
+        const ignoreCase =
+          ignoreCaseValue !== undefined && CheckpointCaptureIndex.gitBool(ignoreCaseValue);
+        // Rebuilding or claiming can omit staged-only additions (e.g. git add -f on an ignored
+        // file) that git add -A would skip and git restore --staged would then delete.
+        const needsStagedAdditions = workspaceIgnored
+          ? true
+          : yield* Effect.gen(function* () {
+              const userIndex = resolvedUserIndexPath ?? (yield* resolveDirectIndexPath(input.cwd));
+              if (userIndex === null) return true;
+              const userSize = yield* fileSystem.stat(userIndex).pipe(
+                Effect.map((info): bigint | null => info.size),
+                Effect.catchIf(
+                  (cause) => cause.reason._tag === "NotFound",
+                  () => Effect.succeed(null),
+                ),
+              );
+              if (userSize === null) return false;
+              if (userSize > IN_PROCESS_INDEX_MAX_BYTES) return true;
+              const userBytes = yield* fileSystem.readFile(userIndex);
+              if (!headExists && previousTree === undefined) {
+                return indexHasAdditionalEntries(userBytes, null, { prefix, ignoreCase }) ?? true;
+              }
+              const baseSize = (yield* fileSystem.stat(tempIndexPath)).size;
+              if (baseSize > IN_PROCESS_INDEX_MAX_BYTES) return true;
+              const baseBytes = yield* fileSystem.readFile(tempIndexPath);
+              return (
+                indexHasAdditionalEntries(userBytes, baseBytes, { prefix, ignoreCase }) ?? true
+              );
+            }).pipe(Effect.orElseSucceed(() => true));
+
+        if (needsStagedAdditions) {
           // HEAD omits staged-only paths. Seed just this workspace's additions, keeping
           // unrelated staged changes and the scratch index's sparse flags untouched.
           const additions = yield* execute({
@@ -1907,11 +1944,23 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
               "--diff-filter=A",
               "--",
               ".",
+              ...excludedPathspecs(input.excludePaths),
             ],
+            env: { GIT_OPTIONAL_LOCKS: "0" },
             maxOutputBytes: WORKSPACE_FILES_MAX_OUTPUT_BYTES,
             outputMode: "error",
           });
           if (additions.stdout.length > 0) {
+            // Restore the scratch index's mtime after update-index so Git's racy check stays intact.
+            const indexTime = yield* fileSystem.stat(tempIndexPath).pipe(
+              Effect.map((info) =>
+                Option.match(info.mtime, {
+                  onNone: () => 0,
+                  onSome: (mtime) => Math.floor(mtime.getTime() / 1000),
+                }),
+              ),
+              Effect.orElseSucceed(() => 0),
+            );
             // Git's quoted paths round-trip through index-info, including non-UTF-8 names.
             yield* execute({
               operation,
@@ -1923,7 +1972,12 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
               ),
               env: commitEnv,
             });
+            if (indexTime > 0) {
+              yield* fileSystem.utimes(tempIndexPath, indexTime, indexTime).pipe(Effect.ignore);
+            }
           }
+        }
+        if (workspaceIgnored) {
           const tracked = yield* execute({
             operation,
             cwd: input.cwd,
@@ -2563,6 +2617,8 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           "rev-parse",
           "--path-format=absolute",
           "--git-common-dir",
+          "--git-path",
+          "index",
           "--show-toplevel",
           "--show-prefix",
           `${from}^{commit}`,
@@ -2573,9 +2629,16 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       });
       // Git before 2.31 echoes --path-format, and a path containing a newline spans lines.
       const lines = resolved.stdout.split("\n");
-      if (resolved.exitCode !== 0 || lines.length !== 7) return false;
-      const [gitCommonDir = "", topLevel = "", prefix = "", commit = "", tree = "", head = ""] =
-        lines;
+      if (resolved.exitCode !== 0 || lines.length !== 8) return false;
+      const [
+        gitCommonDir = "",
+        userIndexPath = "",
+        topLevel = "",
+        prefix = "",
+        commit = "",
+        tree = "",
+        head = "",
+      ] = lines;
       // A capture keeps no index for an ignored folder; one left from before must not be read.
       if (yield* isWorkspaceIgnored(input.cwd, prefix)) return false;
       const unchanged = yield* captureIndexes.unchanged({
@@ -2600,6 +2663,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         excludePaths: input.excludePaths ?? [],
         head,
         tree,
+        userIndexPath,
         indexConfig,
       });
       if (!unchanged) return false;

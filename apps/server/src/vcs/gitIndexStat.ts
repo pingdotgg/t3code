@@ -1,5 +1,8 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Pure helpers; the index checksum is SHA-1 over bytes.
+import * as NodeBuffer from "node:buffer";
 import * as NodeCrypto from "node:crypto";
+
+export const IN_PROCESS_INDEX_MAX_BYTES = 16 * 1024 * 1024;
 
 /** What Git compares in an index entry's stat data. Numbers are already truncated to 32 bits. */
 export interface IndexEntryStat {
@@ -23,6 +26,7 @@ export interface ParsedIndex {
 const ENTRY_FIXED_BYTES = 62;
 const SHA1_BYTES = 20;
 const MODE_TYPE_MASK = 0o170000;
+const MODE_DIRECTORY = 0o040000;
 const MODE_REGULAR = 0o100000;
 const MODE_SYMLINK = 0o120000;
 const MODE_GITLINK = 0o160000;
@@ -33,9 +37,12 @@ const FLAG_NAME_LENGTH = 0x0fff;
 const EXTENDED_SKIP_WORKTREE = 0x4000;
 // Extensions that let Git trust an entry without checking the file, or that point at another index.
 const UNSAFE_EXTENSIONS = new Set(["link", "FSMN", "sdir", "UNTR"]);
+// Extensions that omit or collapse tracked paths from the main entry list.
+const ENTRY_LIST_UNSAFE_EXTENSIONS = new Set(["link", "sdir"]);
 
 // A leading U+FEFF in an index path is part of the filename.
 const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
+const encoder = new TextEncoder();
 
 /**
  * Reads a SHA-1 index that T3 wrote itself (versions 2 and 3). Anything else, including
@@ -52,6 +59,113 @@ export function parseIndex(bytes: Uint8Array): ParsedIndex | null {
  */
 export function indexHasFlaggedEntries(bytes: Uint8Array): boolean | null {
   return scanIndex(bytes, false)?.flagged ?? null;
+}
+
+/**
+ * Whether `candidate` has a tracked path that `base` lacks (optionally under `prefix` and
+ * excluding `ignorePaths`). Returns `null` when either index cannot be decoded in-process.
+ */
+export function indexHasAdditionalEntries(
+  candidate: Uint8Array,
+  base: Uint8Array | null,
+  options?: {
+    readonly prefix?: string;
+    readonly ignoreCase?: boolean;
+    readonly ignorePaths?: ReadonlySet<string>;
+  },
+): boolean | null {
+  if (
+    base !== null &&
+    candidate.length === base.length &&
+    NodeBuffer.Buffer.compare(candidate, base) === 0
+  ) {
+    return false;
+  }
+  const candidatePaths = scanIndexPathSlices(candidate);
+  if (candidatePaths === null) return null;
+  const basePaths = base === null ? [] : scanIndexPathSlices(base);
+  if (basePaths === null) return null;
+
+  const prefix = options?.prefix ?? "";
+  const prefixBytes =
+    prefix !== "" && options?.ignoreCase !== true ? encoder.encode(prefix) : undefined;
+  const ignorePaths = options?.ignorePaths;
+
+  let baseIndex = 0;
+  for (const candidatePath of candidatePaths) {
+    if (prefixBytes !== undefined && !startsWithBytes(candidatePath, prefixBytes)) continue;
+    while (
+      baseIndex < basePaths.length &&
+      NodeBuffer.Buffer.compare(basePaths[baseIndex]!, candidatePath) < 0
+    ) {
+      baseIndex++;
+    }
+    if (
+      baseIndex < basePaths.length &&
+      NodeBuffer.Buffer.compare(basePaths[baseIndex]!, candidatePath) === 0
+    ) {
+      baseIndex++;
+      continue;
+    }
+    if (ignorePaths !== undefined && ignorePaths.size > 0) {
+      if (ignorePaths.has(decoder.decode(candidatePath))) continue;
+    }
+    return true;
+  }
+  return false;
+}
+
+function startsWithBytes(value: Uint8Array, prefix: Uint8Array): boolean {
+  if (value.length < prefix.length) return false;
+  for (let index = 0; index < prefix.length; index++) {
+    if (value[index] !== prefix[index]) return false;
+  }
+  return true;
+}
+
+function scanIndexPathSlices(bytes: Uint8Array): ReadonlyArray<Uint8Array> | null {
+  if (bytes.length < 12 + SHA1_BYTES) return null;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (decoder.decode(bytes.subarray(0, 4)) !== "DIRC") return null;
+  const version = view.getUint32(4);
+  if (version !== 2 && version !== 3) return null;
+  const expected = NodeCrypto.createHash("sha1")
+    .update(bytes.subarray(0, bytes.length - SHA1_BYTES))
+    .digest();
+  if (!expected.equals(bytes.subarray(bytes.length - SHA1_BYTES))) return null;
+
+  const count = view.getUint32(8);
+  const paths: Array<Uint8Array> = [];
+  let offset = 12;
+  for (let index = 0; index < count; index++) {
+    if (offset + ENTRY_FIXED_BYTES > bytes.length - SHA1_BYTES) return null;
+    if ((view.getUint32(offset + 24) & MODE_TYPE_MASK) === MODE_DIRECTORY) return null;
+    const flags = view.getUint16(offset + 60);
+    if (flags & FLAG_STAGE) return null;
+    let nameStart = offset + ENTRY_FIXED_BYTES;
+    if (flags & FLAG_EXTENDED) {
+      if (version < 3 || nameStart + 2 > bytes.length - SHA1_BYTES) return null;
+      nameStart += 2;
+    }
+    const nameLength = flags & FLAG_NAME_LENGTH;
+    const nameEnd =
+      nameLength < FLAG_NAME_LENGTH ? nameStart + nameLength : bytes.indexOf(0, nameStart);
+    if (nameEnd < 0 || nameEnd >= bytes.length - SHA1_BYTES || bytes[nameEnd] !== 0) return null;
+    const slice = bytes.subarray(nameStart, nameEnd);
+    const previous = paths.at(-1);
+    if (previous !== undefined && NodeBuffer.Buffer.compare(previous, slice) >= 0) return null;
+    paths.push(slice);
+    offset += (nameEnd - offset + 8) & ~7;
+  }
+
+  while (offset < bytes.length - SHA1_BYTES) {
+    if (offset + 8 > bytes.length - SHA1_BYTES) return null;
+    if (ENTRY_LIST_UNSAFE_EXTENSIONS.has(decoder.decode(bytes.subarray(offset, offset + 4)))) {
+      return null;
+    }
+    offset += 8 + view.getUint32(offset + 4);
+  }
+  return offset === bytes.length - SHA1_BYTES ? paths : null;
 }
 
 function scanIndex(
