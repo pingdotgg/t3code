@@ -356,6 +356,21 @@ export const VoiceNote = Html.component({
               .class("absolute inset-0 m-0 w-full cursor-pointer opacity-0")
               .on("input", ({ value }) =>
                 VoiceNoteMessage.SeekedPlayback({ position: Number(value) }),
+              )
+              // The range's own arrow step is a hundredth of a second; apps/web steps 5 seconds,
+              // from the shown position, so a finished recording steps from its start.
+              .on(
+                "keydown",
+                ({ key, alt, ctrl, meta, shift }) => {
+                  if (alt || ctrl || meta || shift) return undefined;
+                  const delta = key === "ArrowRight" ? 5 : key === "ArrowLeft" ? -5 : 0;
+                  return delta === 0
+                    ? undefined
+                    : VoiceNoteMessage.SeekedPlayback({
+                        position: Math.max(0, Math.min(total, position + delta)),
+                      });
+                },
+                { preventDefault: true },
               ),
           ),
         h.button
