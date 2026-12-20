@@ -10,8 +10,11 @@ import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
-import * as ServerConfig from "../config.ts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { routineSpan } from "@t3tools/shared/observability";
+
+import * as ServerConfig from "../config.ts";
+import { WindowsSecretAcl } from "./windowsSecretAcl.ts";
 
 const secretStoreErrorContext = {
   resource: Schema.String,
@@ -181,6 +184,26 @@ export const make = Effect.gen(function* () {
         }),
     ),
   );
+  // `chmod` only toggles the read-only attribute on Windows, so the directory would keep every
+  // grant it inherits. Files written below it, deliveries under `files/` included, inherit this
+  // list at creation, so no secret byte is ever on disk under a wider one.
+  if (yield* HostProcess.isWindows) {
+    const acl = yield* WindowsSecretAcl;
+    const restricted = yield* Effect.try({
+      try: () => acl.restrictToCurrentUser(serverConfig.secretsDir),
+      catch: (cause) =>
+        new SecretStoreSecureError({
+          resource: `secrets directory ${serverConfig.secretsDir}`,
+          cause,
+        }),
+    });
+    if (!restricted) {
+      yield* Effect.logWarning(
+        "The secrets directory is on a volume without access control lists; other accounts on this machine can read it.",
+        { directory: serverConfig.secretsDir },
+      );
+    }
+  }
 
   // Some names carry text from outside the server; one with a separator would leave the directory.
   const resolveSecretPath = (name: string): Effect.Effect<string, SecretStoreNameError> =>
