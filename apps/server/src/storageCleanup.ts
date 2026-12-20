@@ -2922,74 +2922,92 @@ const make = Effect.gen(function* () {
     const deletedThisSweep = new Set<ThreadId>();
     let removed = 0;
     let firstFailure: string | null = null;
-    for (const thread of ordered) {
-      const currentSettings = yield* settingsService.getSettings;
-      if (currentSettings.storageCleanup.settledSubagentsAfterDays !== days) break;
-      const children = childrenByParent.get(thread.id);
-      if (children !== undefined && [...children].some((childId) => !deletedThisSweep.has(childId)))
-        continue;
-      if (
-        thread.worktreePath !== null &&
-        !resolveWorktreeCleanup(currentSettings, thread.projectId).worktreeOnDelete
-      ) {
-        const parent =
-          thread.lineage.parentThreadId === null
-            ? undefined
-            : byId.get(thread.lineage.parentThreadId);
-        const sharedWithParent =
-          parent?.worktreePath != null &&
-          pathKey(parent.worktreePath) === pathKey(thread.worktreePath);
-        if (!sharedWithParent && (yield* fs.exists(thread.worktreePath))) continue;
+    const removedLabel = (count: number) =>
+      `Removed ${count} ${count === 1 ? "settled subagent thread" : "settled subagent threads"}`;
+    const failedSummary = (reason: string): StorageCleanupSettledSubagentsSummary => ({
+      outcome: "failed",
+      reason: removed > 0 ? `${removedLabel(removed)} before failing: ${reason}` : reason,
+      threads: removed > 0 ? removed : null,
+    });
+    const unexpectedFailure = yield* Effect.gen(function* () {
+      for (const thread of ordered) {
+        const currentSettings = yield* settingsService.getSettings;
+        if (currentSettings.storageCleanup.settledSubagentsAfterDays !== days) break;
+        const children = childrenByParent.get(thread.id);
+        if (
+          children !== undefined &&
+          [...children].some((childId) => !deletedThisSweep.has(childId))
+        )
+          continue;
+        if (
+          thread.worktreePath !== null &&
+          !resolveWorktreeCleanup(currentSettings, thread.projectId).worktreeOnDelete
+        ) {
+          const parent =
+            thread.lineage.parentThreadId === null
+              ? undefined
+              : byId.get(thread.lineage.parentThreadId);
+          const sharedWithParent =
+            parent?.worktreePath != null &&
+            pathKey(parent.worktreePath) === pathKey(thread.worktreePath);
+          if (
+            !sharedWithParent &&
+            (yield* fs.exists(thread.worktreePath).pipe(Effect.orElseSucceed(() => true)))
+          )
+            continue;
+        }
+        // The orchestrator rechecks eligibility, pins, worktree, active work, children, and DB blockers
+        // atomically under its deletion and thread locks before committing `thread.deleted`.
+        const cutoff = DateTime.makeUnsafe(now - days * DAY_MS);
+        selfDeletedSubagents.add(thread.id);
+        const outcome = yield* engine
+          .dispatch({
+            type: "thread.delete",
+            commandId: CommandId.make(`storage-cleanup:settled-subagent:${thread.id}:${now}`),
+            threadId: thread.id,
+            onlyIfSettledSubagentBefore: cutoff,
+          })
+          .pipe(
+            Effect.map((result) =>
+              result.storedEvents.some((stored) => stored.event.type === "thread.deleted")
+                ? ({ kind: "deleted" } as const)
+                : ({ kind: "skipped" } as const),
+            ),
+            Effect.catch((error) =>
+              Effect.succeed({ kind: "failed", reason: cleanupFailureReason(error) } as const),
+            ),
+          );
+        if (outcome.kind === "deleted") {
+          removed++;
+          deletedThisSweep.add(thread.id);
+        } else if (outcome.kind === "skipped") {
+          selfDeletedSubagents.delete(thread.id);
+        } else {
+          selfDeletedSubagents.delete(thread.id);
+          firstFailure ??= outcome.reason;
+          yield* Effect.logWarning("settled subagent cleanup failed", {
+            threadId: thread.id,
+            reason: outcome.reason,
+          });
+        }
+        yield* Effect.yieldNow;
       }
-      // The orchestrator rechecks eligibility, pins, worktree, active work, children, and DB blockers
-      // atomically under its deletion and thread locks before committing `thread.deleted`.
-      const cutoff = DateTime.makeUnsafe(now - days * DAY_MS);
-      selfDeletedSubagents.add(thread.id);
-      const outcome = yield* engine
-        .dispatch({
-          type: "thread.delete",
-          commandId: CommandId.make(`storage-cleanup:settled-subagent:${thread.id}:${now}`),
-          threadId: thread.id,
-          onlyIfSettledSubagentBefore: cutoff,
-        })
-        .pipe(
-          Effect.map((result) =>
-            result.storedEvents.some((stored) => stored.event.type === "thread.deleted")
-              ? ({ kind: "deleted" } as const)
-              : ({ kind: "skipped" } as const),
-          ),
-          Effect.catch((error) =>
-            Effect.succeed({ kind: "failed", reason: cleanupFailureReason(error) } as const),
-          ),
-        );
-      if (outcome.kind === "deleted") {
-        removed++;
-        deletedThisSweep.add(thread.id);
-      } else if (outcome.kind === "skipped") {
-        selfDeletedSubagents.delete(thread.id);
-      } else {
-        selfDeletedSubagents.delete(thread.id);
-        firstFailure ??= outcome.reason;
-        yield* Effect.logWarning("settled subagent cleanup failed", {
-          threadId: thread.id,
-          reason: outcome.reason,
-        });
-      }
-      yield* Effect.yieldNow;
-    }
-    if (firstFailure !== null) {
-      return {
-        outcome: "failed" as const,
-        reason: firstFailure,
-        threads: removed > 0 ? removed : null,
-      } satisfies StorageCleanupSettledSubagentsSummary;
+      return null;
+    }).pipe(
+      Effect.catch((error) =>
+        Effect.gen(function* () {
+          yield* Effect.logWarning("settled subagent cleanup failed", { error });
+          return cleanupFailureReason(error);
+        }),
+      ),
+    );
+    const failureReason = firstFailure ?? unexpectedFailure;
+    if (failureReason !== null) {
+      return failedSummary(failureReason);
     }
     return {
       outcome: removed > 0 ? ("removed" as const) : ("kept" as const),
-      reason:
-        removed === 0
-          ? "No expired settled subagent threads"
-          : `Removed ${removed} ${removed === 1 ? "settled subagent thread" : "settled subagent threads"}`,
+      reason: removed === 0 ? "No expired settled subagent threads" : removedLabel(removed),
       threads: removed > 0 ? removed : null,
     } satisfies StorageCleanupSettledSubagentsSummary;
   });

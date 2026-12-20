@@ -354,8 +354,8 @@ function CleanupResults({
             </span>
           }
           control={
-            settledSubagents.outcome === "removed" &&
-            settledSubagents.threads !== null && (
+            settledSubagents.threads !== null &&
+            settledSubagents.threads > 0 && (
               <span className="text-xs text-muted-foreground">
                 {gt`${plural(
                   { count: settledSubagents.threads },

@@ -130,6 +130,7 @@ export function isSettledSubagentEligibleBefore(
 ): boolean {
   if (
     thread.deletedAt !== null ||
+    thread.archivedAt !== null ||
     thread.lineage.relationshipToParent !== "subagent" ||
     thread.lineage.sideChat === true ||
     thread.pinnedAt != null ||

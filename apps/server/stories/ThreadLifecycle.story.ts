@@ -429,7 +429,7 @@ describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
   );
 
   it.effect(
-    "onlyIfSettledSubagentBefore skips pinned, worktree-bound, or resumed subagents under the lock and deletes once settled past the cutoff",
+    "onlyIfSettledSubagentBefore skips pinned, archived, worktree-bound, or resumed subagents under the lock and deletes once settled past the cutoff",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -458,8 +458,17 @@ describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
             assert.isNotNull(p.thread.pinnedAt);
           }),
 
-          // Unshared live worktree bound after the sweep snapshot keeps the subagent when worktreeOnDelete is off.
+          // Archived subagent is kept untouched under the deletion lock even with an older activity clock.
           Story.when(Thread.unpin(child)),
+          Story.when(Thread.archive(child)),
+          Story.when(Thread.delete(child, { onlyIfSettledSubagentOlderThanMs: SEVEN_DAYS_MS })),
+          Story.projection(child, (p) => {
+            assert.isNull(p.thread.deletedAt);
+            assert.isNotNull(p.thread.archivedAt);
+          }),
+
+          // Unshared live worktree bound after the sweep snapshot keeps the subagent when worktreeOnDelete is off.
+          Story.when(Thread.unarchive(child)),
           Story.when(Thread.updateMetadata(child, { worktreePath: worktreeDir })),
           Story.when(Thread.delete(child, { onlyIfSettledSubagentOlderThanMs: SEVEN_DAYS_MS })),
           Story.projection(child, (p) => {

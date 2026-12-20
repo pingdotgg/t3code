@@ -4069,6 +4069,9 @@ describe("settled subagent history cleanup", () => {
           const pinnedSub = subagentShell("sub-pinned", "parent-1", {
             pinnedAt: at(-20 * DAY_MS),
           });
+          const archivedSub = subagentShell("sub-archived", "parent-1", {
+            archivedAt: at(-1 * DAY_MS),
+          });
           const sideChatSub = subagentShell("sub-side", "parent-1", {
             lineage: {
               rootThreadId: ThreadId.make("parent-1"),
@@ -4105,6 +4108,7 @@ describe("settled subagent history cleanup", () => {
             expiredParentSub,
             expiredLeaf,
             pinnedSub,
+            archivedSub,
             sideChatSub,
             recentSub,
             forkSource,
@@ -4138,7 +4142,8 @@ describe("settled subagent history cleanup", () => {
               interaction_mode: "default",
               created_at: ts,
               updated_at: ts,
-              archived_at: null,
+              archived_at:
+                thread.archivedAt === null ? null : DateTime.formatIso(thread.archivedAt),
               deleted_at: null,
               payload_json: JSON.stringify(thread),
             })}`;

@@ -18760,9 +18760,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             return { events: [], effects: [] };
           }
         }
-        // Checked under the deletion and thread locks: resuming, pinning, unsettled activity,
-        // spawning a child, forking, binding a worktree, or binding a scheduled task since the
-        // sweep looked keeps it.
+        // Checked under the deletion and thread locks: resuming, pinning, archiving, unsettled
+        // activity, spawning a child, forking, binding a worktree, or binding a scheduled task
+        // since the sweep looked keeps it.
         if (command.onlyIfSettledSubagentBefore !== undefined) {
           if (cascadeIds.length > 0) {
             return { events: [], effects: [] };
