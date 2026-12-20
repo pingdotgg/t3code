@@ -144,9 +144,12 @@ export function createNewThreadHandler(router: AnyRouter) {
       setPrompt,
     } = useComposerDraftStore.getState();
     const phone = options?.phoneDraft;
-    // Even an empty desktop composer can own a PR checkout or a multi-model selection.
+    // Empty drafts still carry model selections and workspace choices specific to their device.
     const canReuse = (id: DraftId) =>
-      !phone && !hasPendingKeys(id) && !composerDraftHasUserContent(getComposerDraft(id));
+      !phone &&
+      !getDraftSession(id)?.ignoreWorktreeHistory &&
+      !hasPendingKeys(id) &&
+      !composerDraftHasUserContent(getComposerDraft(id));
     // Never over text the user wrote: a draft can gain some while this awaits.
     const seedPrompt = (draftId: DraftId) => {
       if (options?.prompt !== undefined && canReuse(draftId)) setPrompt(draftId, options.prompt);
