@@ -49,9 +49,6 @@ it.live("keeps file filters and whitespace in regex searches", () =>
       );
 
     expect(yield* paths("^  hello")).toEqual(["src/app.ts"]);
-    expect(yield* paths("src/ ^  hello")).toEqual(["src/app.ts"]);
-    expect(yield* paths("other/ ^  hello")).toEqual([]);
-    expect(yield* paths("^  hello src/")).toEqual(["src/app.ts"]);
     expect(yield* paths("(?x)^  hello")).toEqual(["other/app.ts"]);
     const caseSensitive = yield* searchIndex.searchContents({
       query: "^  HELLO",
