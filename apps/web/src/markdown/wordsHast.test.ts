@@ -406,12 +406,14 @@ describe("wordsHast", () => {
   it("makes a saved file's Markdown inert", () => {
     expect(
       wordsHtml(
-        "[a](https://x.dev) ![b](https://x.dev/i.png) `c` <img src=y>\n\n```mermaid\nA\n```",
+        "[a](https://x.dev) ![b](https://x.dev/i.png) `c` <img src=y> [**d** e](f)\n\n```mermaid\nA\n```",
         {
           extensions: { inert: true },
         },
       ),
-    ).toBe('<p dir="ltr">a b c </p>\n<pre><code class="language-text">A\n</code></pre>');
+    ).toBe(
+      '<p dir="ltr">a b c  <strong>d</strong> e</p>\n<pre><code class="language-text">A\n</code></pre>',
+    );
   });
 
   it("links a change request's references and resolves its root-relative media", () => {
@@ -462,6 +464,17 @@ describe("wordsHast", () => {
     }
   });
 
+  it("keeps a change request's backslash-escaped brackets as text, as its forge does", () => {
+    const changeRequest = { repositoryUrl: "https://github.com/o/r", autolinks: null };
+    const html = wordsHtml("- [T-1](https://x.dev/T-1) - \\[Endpoint MFE\\] text, \\(foo bar\\)", {
+      math: true,
+      extensions: { changeRequest },
+    });
+    expect(html).not.toContain("<svg ");
+    expect(html).toContain("[Endpoint MFE] text, (foo bar)");
+    expect(wordsHtml("$x^2$", { math: true, extensions: { changeRequest } })).toContain("<svg ");
+  });
+
   it.each([
     "Edit [$verify-pr](/skills/verify-pr/SKILL.md:6) and [$fixup-external](/skills/fixup-external/SKILL.md:6).",
     "Pay $5 for [page.ts](src/(app)/$id/page.ts).",
@@ -497,6 +510,14 @@ describe("wordsHast", () => {
     const source = `Pay $5 for [${path}](${path})`;
     expect(wordsHtml(source, { math: true })).toContain(`Pay $5 for <a href="${path}">${path}</a>`);
     expect(markdownMathRanges(source)).toEqual([]);
+  });
+
+  it("still renders math after a paragraph of unclosed TeX delimiters", () => {
+    const unclosed = Array.from({ length: 2000 }, (_, index) => `\\(${index}`).join(" ");
+    const source = `${unclosed}\n\nLater \\(x\\) and \\[y\\] math.`;
+    const html = wordsHtml(source, { math: true });
+    expect(html.slice(html.lastIndexOf("<p"))).toContain("Later <span data-math-start=");
+    expect(html.match(/<svg /g)).toHaveLength(2);
   });
 
   it("preserves linked and adjacent formulas after a price and a file link", () => {

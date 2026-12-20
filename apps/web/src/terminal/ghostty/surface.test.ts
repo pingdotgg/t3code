@@ -381,6 +381,32 @@ describe("GhosttyTerminalSurface visibility", () => {
     expect([input.value, description?.textContent]).toEqual(["", ""]);
   });
 
+  it("announces a recalled line redrawn over several frames, but not a full-screen program", async () => {
+    vi.stubGlobal("navigator", { platform: "Linux x86_64" });
+    const harness = createHarness();
+    const surface = await harness.create({ beforeKey: () => true });
+    const announcement = harness.mount.children.filter((child) => child.className === "sr-only")[1];
+    surface.focus();
+    surface.write("> ");
+    harness.flushFrame();
+
+    // Cursor-home and erase can each land in their own frame before the redraw.
+    key(surface, "ArrowUp", "ArrowUp");
+    surface.write("\x1b[1G");
+    harness.flushFrame();
+    surface.write("\x1b[0J");
+    harness.flushFrame();
+    expect(announcement?.textContent).toBe("");
+    surface.write("> echo hi\x1b[10G");
+    harness.flushFrame();
+    expect(announcement?.textContent).toBe("> echo hi");
+
+    key(surface, "ArrowUp", "ArrowUp");
+    surface.write("\x1b[?1049hvim");
+    harness.flushFrame();
+    expect(announcement?.textContent).toBe("");
+  });
+
   it("preserves shell Ctrl+A and ordinary application navigation", async () => {
     vi.stubGlobal("navigator", { platform: "Linux x86_64" });
     const harness = createHarness();
@@ -1146,6 +1172,22 @@ describe("terminalLinkAtPositionWithRange", () => {
         start: { x: 0, y: 0 },
         end: { x: 12, y: 1 },
       },
+    });
+  });
+
+  it("links the whole spaced document path of an xmllint error", () => {
+    const line = "/tmp/my app/x.xml:5: namespace error : Namespace prefix a is not defined";
+    const rows: GhosttyRow[] = [
+      {
+        cells: Array.from(line, (character) => cell(character)),
+        text: line,
+        isWrapContinuation: false,
+        wrapsToNext: false,
+      },
+    ];
+    expect(terminalLinkAtPositionWithRange(rows, 0, 14, "/work")).toEqual({
+      text: "/tmp/my app/x.xml:5",
+      range: { start: { x: 0, y: 0 }, end: { x: 18, y: 0 } },
     });
   });
 });

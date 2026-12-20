@@ -2,6 +2,8 @@ import * as NodeWS from "@effect/platform-node/NodeWS";
 import {
   AuthOrchestrationReadScope,
   AuthDiagnosticsReadScope,
+  CLIENT_CAPABILITIES_QUERY_PARAM,
+  HTTP_USAGE_LIMIT_SOURCES_CAPABILITY,
   UsageDay,
   ORCHESTRATION_PROTOCOL_QUERY_PARAM,
   ORCHESTRATION_PROTOCOL_VERSION,
@@ -17,6 +19,7 @@ import {
   remainingPercent,
 } from "@t3tools/shared/usageLimits";
 import { collectLimitNotices } from "@t3tools/shared/usageLimitsCopy";
+import { CacheSavings } from "@t3tools/shared/usageMerge";
 import * as Console from "effect/Console";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -108,14 +111,18 @@ function limitsReport(snapshot: ServerConfigSnapshot, readAt: string) {
 }
 
 function usageReport(name: "tokens" | "cost", summary: UsageSummary) {
-  if (name === "cost")
+  if (name === "cost") {
+    const savings = new CacheSavings();
+    for (const bucket of summary.buckets) savings.add(bucket);
     return {
       ...summary,
       costKind: "api-equivalent",
       costUsd: summary.buckets.reduce((sum, bucket) => sum + bucket.costUsd, 0),
-      cacheSavingsUsd: summary.buckets.reduce((sum, bucket) => sum + bucket.cacheSavingsUsd, 0),
+      cacheSavingsUsd: savings.amount,
+      cacheSavingsStatus: savings.status,
       unpricedRecords: summary.buckets.reduce((sum, bucket) => sum + bucket.unpricedRecords, 0),
     };
+  }
   const totals = {
     uncachedInputTokens: 0,
     cachedInputTokens: 0,
@@ -170,6 +177,7 @@ const runUsage = Effect.fn("cli.usage")(
       ORCHESTRATION_PROTOCOL_QUERY_PARAM,
       String(ORCHESTRATION_PROTOCOL_VERSION),
     );
+    url.searchParams.set(CLIENT_CAPABILITIES_QUERY_PARAM, HTTP_USAGE_LIMIT_SOURCES_CAPABILITY);
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
 
     const report = yield* Effect.gen(function* () {

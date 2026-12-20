@@ -5,6 +5,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 import { acquireServiceSelectionLock } from "./cloud/serviceSelectionLock.ts";
@@ -423,7 +424,10 @@ async function copyDatabaseFile(
   source: string,
   destination: string,
   signal?: AbortSignal,
-  fallback: (source: string, destination: string) => Promise<void> = NodeFSP.copyFile,
+  fallback: (source: string, destination: string, signal?: AbortSignal) => Promise<void> = (
+    source,
+    destination,
+  ) => NodeFSP.copyFile(source, destination),
 ): Promise<void> {
   // oxlint-disable-next-line t3code/no-global-process-runtime -- Standalone launcher has no Effect runtime.
   const platform = process.platform;
@@ -439,7 +443,7 @@ async function copyDatabaseFile(
         : undefined;
   if (args !== undefined && (await runCp(args, signal))) return;
   signal?.throwIfAborted();
-  await fallback(source, destination);
+  await fallback(source, destination, signal);
 }
 
 const GIB = 1024 ** 3;
@@ -601,6 +605,7 @@ async function readCloneMetadataSpace(
 export interface BackupSpaceProbe {
   readonly readFreeBytes: (directory: string) => Promise<number>;
   readonly canClone: (dbPath: string, backupRoot: string) => Promise<boolean>;
+  readonly cloneBlocksReads: (dbPath: string) => Promise<boolean>;
   /** Undefined when the filesystem keeps no separate metadata space the check can read. */
   readonly readCloneMetadataSpace: (
     dbPath: string,
@@ -614,6 +619,7 @@ const filesystemBackupSpaceProbe: BackupSpaceProbe = {
     return stats.bavail * stats.bsize;
   },
   canClone: backupCanClone,
+  cloneBlocksReads,
   readCloneMetadataSpace: (dbPath, backupRoot) =>
     readCloneMetadataSpace(dbPath, backupRoot).catch(() => undefined),
 };
@@ -627,6 +633,24 @@ async function removeAbandonedBackupCopies(backupRoot: string): Promise<void> {
       () => undefined,
     );
   }
+}
+
+// The Linux 6.x minor version, by filesystem magic, from which reads of a file run during a clone of
+// it. Before it, XFS holds the file's I/O lock exclusively (fixed in 6.7) and btrfs locks the source
+// range (fixed in 6.10) through the clone, so every read waits for all of it. Kernels with the fix
+// backported (XFS on 6.1.128, RHEL 9) look the same.
+const CLONE_READS_FIXED_IN_MINOR = new Map([
+  [0x58465342, 7], // XFS
+  [0x9123683e, 10], // btrfs
+]);
+
+async function cloneBlocksReads(dbPath: string): Promise<boolean> {
+  const fixedIn = CLONE_READS_FIXED_IN_MINOR.get((await NodeFSP.statfs(dbPath)).type);
+  if (fixedIn === undefined) return false;
+  const [major = 0, minor = 0] = NodeOS.release()
+    .split(".")
+    .map((part) => Number.parseInt(part));
+  return major < 6 || (major === 6 && minor < fixedIn);
 }
 
 /** Check before stopping the server so full disks refuse updates without an outage. */
@@ -671,25 +695,43 @@ export async function databaseBackupBlocker(
 }
 
 // A child-process copy: closing any descriptor this process opens on the database drops the snapshot's POSIX locks.
-async function copyWithoutOpening(source: string, destination: string): Promise<void> {
+async function copyWithoutOpening(
+  source: string,
+  destination: string,
+  signal?: AbortSignal,
+  cpFlags: ReadonlyArray<string> = [],
+): Promise<void> {
   // oxlint-disable-next-line t3code/no-global-process-runtime -- Standalone launcher has no Effect runtime.
   if (process.platform === "win32") return NodeFSP.copyFile(source, destination);
-  if (!(await runCp([source, destination]))) throw new Error(`cp ${source} failed.`);
+  if (!(await runCp([...cpFlags, source, destination], signal))) {
+    throw new Error(`cp ${[...cpFlags, source].join(" ")} failed.`);
+  }
 }
 
-// Copies the main file while the server runs; an open read transaction stops SQLite resetting the WAL,
-// which `finish` copies after the stop and which overrides any page the copy caught mid-checkpoint.
-// Leave out `-shm`: its backfill count could make SQLite trust pages from a partial checkpoint.
+// Copies or reflinks the main file while the server runs; an open read transaction stops SQLite
+// resetting the WAL, which `finish` copies after the stop and which overrides any page the copy
+// caught mid-checkpoint. Leave out `-shm`: its backfill count could make SQLite trust pages from a
+// partial checkpoint.
 async function startOnlineDatabaseBackup(
   baseDir: string,
   pending: PendingServiceUpdate,
+  signal: AbortSignal,
   probe: Partial<BackupSpaceProbe> = {},
 ): Promise<(() => Promise<void>) | undefined> {
   const backupDir = databaseBackupDir(baseDir, pending.id);
   if (await pathExists(backupDir)) return undefined;
-  const { canClone } = { ...filesystemBackupSpaceProbe, ...probe };
-  if (await canClone(pending.dbPath, NodePath.dirname(backupDir)).catch(() => true))
+  const { canClone, cloneBlocksReads } = { ...filesystemBackupSpaceProbe, ...probe };
+  // oxlint-disable-next-line t3code/no-global-process-runtime -- Standalone launcher has no Effect runtime.
+  const platform = process.platform;
+  let clone: boolean;
+  try {
+    clone = await canClone(pending.dbPath, NodePath.dirname(backupDir));
+    // macOS `cp -c` clones a file in one step, so the offline backup clones it after the stop.
+    if (clone && (platform !== "linux" || (await cloneBlocksReads(pending.dbPath))))
+      return undefined;
+  } catch {
     return undefined;
+  }
   const NodeSqlite = await import("node:sqlite").catch(() => undefined);
   if (NodeSqlite === undefined) return undefined;
 
@@ -714,6 +756,8 @@ async function startOnlineDatabaseBackup(
     NodeFSP.rm(stagingDir, { recursive: true, force: true }).catch(() => undefined);
   const fallBack = async (cause: unknown) => {
     await discardStaging();
+    // A stop aborts the copy; the offline backup then sees the abort and leaves the update pending.
+    if (signal.aborted) return undefined;
     process.stderr.write(
       `[service-launcher] Copying the database while the server runs failed; backing it up offline: ${cause instanceof Error ? cause.message : String(cause)}\n`,
     );
@@ -739,8 +783,10 @@ async function startOnlineDatabaseBackup(
     if (mode.toLowerCase() !== "wal") throw new Error(`journal_mode is ${mode}, not wal.`);
     snapshot.exec("BEGIN");
     snapshot.prepare("SELECT count(*) FROM sqlite_schema").get();
+    if (clone) await checkpointUpToSnapshot(NodeSqlite.DatabaseSync, dbPath, signal);
     originalSize = (await NodeFSP.stat(dbPath)).size;
-    await copyWithoutOpening(dbPath, mainCopy);
+    // The space check only covers a clone, so a failed one must not become a full copy here.
+    await copyWithoutOpening(dbPath, mainCopy, signal, clone ? ["--reflink=always"] : []);
     await syncFile(mainCopy);
   } catch (cause) {
     release();
@@ -752,7 +798,7 @@ async function startOnlineDatabaseBackup(
       if (!(await pathExists(wal)))
         throw new Error("the WAL disappeared while the snapshot was open.");
       const walCopy = databaseBackupFile(stagingDir, "-wal");
-      await copyWithoutOpening(wal, walCopy);
+      await copyWithoutOpening(wal, walCopy, signal);
       await syncFile(walCopy);
       release();
       // The WAL can supply both page one and the latest event even if older pages are missing.
@@ -778,6 +824,34 @@ async function startOnlineDatabaseBackup(
       await fallBack(cause);
     }
   };
+}
+
+// No checkpoint can pass the held snapshot, so once one reaches it none writes the main file
+// mid-copy: on XFS one waiting behind the reflink stalls every reader. Best effort, as the WAL
+// overrides pages. A second connection, as SQLite won't checkpoint in a read transaction; closing it
+// while the snapshot is open is safe because SQLite keeps the descriptor for the snapshot's locks.
+async function checkpointUpToSnapshot(
+  DatabaseSync: typeof import("node:sqlite").DatabaseSync,
+  dbPath: string,
+  signal: AbortSignal,
+): Promise<void> {
+  let db: InstanceType<typeof DatabaseSync> | undefined;
+  try {
+    db = new DatabaseSync(dbPath, { timeout: 5_000 });
+    const checkpoint = db.prepare("PRAGMA wal_checkpoint(PASSIVE)");
+    // A reader on an older snapshot or a concurrent checkpoint can stop one short. Under steady
+    // writes, frames past the snapshot keep it from ever reporting done, so it runs all attempts.
+    for (let attempt = 0; attempt < 10 && !signal.aborted; attempt++) {
+      if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 100));
+      const result = checkpoint.get();
+      if (result?.busy === 0 && result.log === result.checkpointed) return;
+    }
+  } catch {
+  } finally {
+    try {
+      db?.close();
+    } catch {}
+  }
 }
 
 // A read transaction stops another process (a `t3` CLI command) closing the database from
@@ -1844,7 +1918,9 @@ export class Launcher {
     // Replies have no request id. A late rejection could reach a subsequent retry.
     const reject = async (reason: string) => {
       if (performance.now() - receivedAt < UPDATE_REPLY_TIMEOUT_MS) {
-        await sendMessage(child.process, { type: "update-rejected", reason });
+        await sendMessage(child.process, { type: "update-rejected", reason }).catch(
+          () => undefined,
+        );
       }
     };
     if (child.role !== "active") {
@@ -1904,7 +1980,9 @@ export class Launcher {
       await reject(error instanceof Error ? error.message : String(error));
       return;
     }
-    await sendMessage(child.process, { type: "update-accepted", updateId: pending.id });
+    await sendMessage(child.process, { type: "update-accepted", updateId: pending.id }).catch(
+      () => undefined,
+    );
     this.#timer = setTimeout(() => this.#enqueue(() => this.#beginTrial(child)), HANDOFF_DELAY_MS);
   }
 
@@ -1918,6 +1996,7 @@ export class Launcher {
     const finishOnlineBackup = await startOnlineDatabaseBackup(
       this.#baseDir,
       pending,
+      this.#stopSignal.signal,
       this.#backupSpaceProbe,
     ).catch(() => undefined);
     this.#child = null;
@@ -1952,7 +2031,9 @@ export class Launcher {
     // The commit is already durable, so answer before the cleanup: the trial waits only
     // 30 seconds for this reply, and dropping the backup can take longer than that.
     try {
-      await sendMessage(child.process, { type: "committed", updateId: committed.id });
+      await sendMessage(child.process, { type: "committed", updateId: committed.id }).catch(
+        () => undefined,
+      );
     } finally {
       await this.#discardDatabaseBackup(committed.id).catch(() => undefined);
       await this.#repointServiceUnit(committed.targetVersion);
