@@ -88,8 +88,8 @@ const readableText = (row: string) =>
 // holds the label as it reads, so search can find the name as typed. As CommonMark allows, a label
 // may hold balanced brackets or nested images, an address balanced or escaped parentheses, or spaces
 // inside <...> (as file citations and image embeds write it), and either address may carry a "title".
-const decodeLinkLabel = (label: string) =>
-  label.replace(
+const decodeEscapes = (text: string) =>
+  text.replace(
     // A drive path like `C:\me\.t3` keeps its escapes, as the thread shows it (remarkKeepWindowsPaths).
     /(?<!\w)[A-Za-z]:(?=[\\/])\S*|\\([!-/:-@[-`{-~])|&#9[13];/g,
     (match, escaped?: string) =>
@@ -118,14 +118,17 @@ const FENCE_OPEN = / {0,3}(`{3,}(?![^`\r\n]*`)|~{3,})/y;
 
 const decodeSearchText = (text: string) => {
   const base = assistantCitationsToPlainText(text);
-  if (!base.includes("\\") && (!base.includes("[") || !base.includes("]("))) {
+  if (
+    !base.includes("\\") &&
+    !base.includes("&#9") &&
+    (!base.includes("[") || !base.includes("]("))
+  ) {
     return { plain: base, stored: base !== text ? base : null };
   }
 
-  // Resolve inline links and images on raw Markdown with a delimiter stack before decoding
-  // escapes, treating matched inline code spans as opaque so nested syntax strips cleanly and
-  // decoded labels are never reparsed.
-  const tokens: Array<{ text: string; isRaw: boolean }> = [];
+  // Scan raw Markdown for delimiters. Decode only the prose we emit so escapes in
+  // code stay literal and decoded brackets never become link syntax.
+  const tokens: string[] = [];
   const stack: Array<{ open: "[" | "!["; tokenIndex: number; active: boolean }> = [];
   const activeLinks: Array<{ active: boolean }> = [];
   const backtickCursors = new Map<number, number>();
@@ -137,7 +140,11 @@ const decodeSearchText = (text: string) => {
   let sliceStart = 0;
 
   const flushRaw = (end: number) => {
-    if (end > sliceStart) tokens.push({ text: base.slice(sliceStart, end), isRaw: true });
+    if (end <= sliceStart) return;
+    const raw = base.slice(sliceStart, end);
+    const decoded = decodeEscapes(raw);
+    if (decoded !== raw) decodedEscape = true;
+    tokens.push(decoded);
   };
 
   const currentLineEnd = (from: number) => {
@@ -167,7 +174,7 @@ const decodeSearchText = (text: string) => {
       const closed = close.exec(base);
       flushRaw(i);
       const end = closed === null ? base.length : closed.index + closed[0].length;
-      tokens.push({ text: base.slice(i, end), isRaw: false });
+      tokens.push(base.slice(i, end));
       i = end;
       sliceStart = i;
       continue;
@@ -205,7 +212,7 @@ const decodeSearchText = (text: string) => {
       if (closeStart !== -1) {
         const closeEnd = closeStart + ticks;
         flushRaw(i);
-        tokens.push({ text: base.slice(i, closeEnd), isRaw: false });
+        tokens.push(base.slice(i, closeEnd));
         i = closeEnd;
         sliceStart = i;
         continue;
@@ -223,7 +230,7 @@ const decodeSearchText = (text: string) => {
       };
       stack.push(frame);
       if (open === "[") activeLinks.push(frame);
-      tokens.push({ text: open, isRaw: true });
+      tokens.push(open);
       i += open.length;
       sliceStart = i;
       continue;
@@ -242,19 +249,7 @@ const decodeSearchText = (text: string) => {
         (base[destination.hrefStart] !== "<" ||
           base.slice(destination.hrefStart, destination.hrefEnd) === "<>")
       ) {
-        let resolved = "";
-        for (let t = frame.tokenIndex + 1; t < tokens.length; t++) {
-          const token = tokens[t]!;
-          if (token.isRaw) {
-            const decoded = decodeLinkLabel(token.text);
-            if (decoded !== token.text) decodedEscape = true;
-            resolved += decoded;
-          } else {
-            resolved += token.text;
-          }
-        }
-        tokens.length = frame.tokenIndex;
-        tokens.push({ text: resolved, isRaw: false });
+        tokens[frame.tokenIndex] = "";
         if (frame.open === "[") {
           for (const ancestor of activeLinks) ancestor.active = false;
           activeLinks.length = 0;
@@ -263,7 +258,7 @@ const decodeSearchText = (text: string) => {
         sliceStart = i;
         continue;
       }
-      tokens.push({ text: "]", isRaw: true });
+      tokens.push("]");
       i += 1;
       sliceStart = i;
       continue;
@@ -272,14 +267,7 @@ const decodeSearchText = (text: string) => {
   }
 
   flushRaw(base.length);
-  // Prose outside links reads with its escapes decoded too, as the thread shows it.
-  const plain = tokens
-    .map((token) => {
-      const decoded = token.isRaw ? decodeLinkLabel(token.text) : token.text;
-      if (decoded !== token.text) decodedEscape = true;
-      return decoded;
-    })
-    .join("");
+  const plain = tokens.join("");
   return { plain, stored: base !== text || decodedEscape ? plain : null };
 };
 

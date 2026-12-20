@@ -1,29 +1,26 @@
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { readableSearchText } from "../../orchestration-v2/messageSearchIndex.ts";
+import { cjkSearchPairs, readableSearchText } from "../../orchestration-v2/messageSearchIndex.ts";
 
-// Prose now reads with its Markdown escapes decoded, so messages stored before keep
-// search_text (and their index entries) that hide names like `__init__.py`. Only settled
-// messages holding a backslash (`\\` in the JSON) or `&#91;`/`&#93;` can read differently;
-// the update trigger re-indexes each row whose search_text changes.
+// Index rebuilds reuse stored search_text. Refresh only settled messages that can
+// contain a Markdown escape (two backslashes in JSON) or a bracket reference.
 export default Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const pageSize = 500;
-  let afterRowid = 0;
+  // Read in table order. A text cursor preserves all 64 bits of SQLite's rowid.
+  let afterRowid: string | undefined;
   while (true) {
-    // rowid order follows how the table and the index are stored; message_id order reads and
-    // re-indexes pages at random, about twice as slow on a million messages.
     const rows = yield* sql<{
-      readonly rowid: number;
+      readonly cursor: string;
       readonly text: string;
       readonly search_text: string | null;
     }>`
-      SELECT rowid, json_extract(payload_json, '$.text') AS text, search_text
+      SELECT CAST(rowid AS TEXT) AS cursor, json_extract(payload_json, '$.text') AS text, search_text
       FROM orchestration_v2_projection_messages
-      WHERE rowid > ${afterRowid}
-        AND streaming = 0
-        AND (instr(payload_json, ${"\\\\"}) > 0 OR instr(payload_json, '&#9') > 0)
+      WHERE streaming = 0
+        ${afterRowid === undefined ? sql`` : sql`AND rowid > ${afterRowid}`}
+        AND (payload_json LIKE '%\\\\%' OR payload_json LIKE '%&#9%')
         AND json_valid(payload_json)
         AND json_type(payload_json, '$.text') = 'text'
       ORDER BY rowid
@@ -34,11 +31,11 @@ export default Effect.gen(function* () {
       if (searchText === row.search_text) continue;
       yield* sql`
         UPDATE orchestration_v2_projection_messages
-        SET search_text = ${searchText}
-        WHERE rowid = ${row.rowid}
+        SET search_text = ${searchText}, cjk_bigrams = ${cjkSearchPairs(searchText ?? row.text)}
+        WHERE rowid = ${row.cursor}
       `;
     }
     if (rows.length < pageSize) break;
-    afterRowid = rows.at(-1)!.rowid;
+    afterRowid = rows.at(-1)!.cursor;
   }
 });
