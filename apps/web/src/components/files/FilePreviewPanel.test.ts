@@ -348,6 +348,12 @@ describe("document preview contents", () => {
                     "text/markdown": " ",
                   },
                 },
+                {
+                  data: {
+                    "text/plain": "<IPython.core.display.Markdown object>",
+                    "text/markdown": "a".repeat(256_001),
+                  },
+                },
                 { data: { "text/plain": "", "text/markdown": "**ready**" } },
                 {
                   data: {
@@ -399,6 +405,7 @@ describe("document preview contents", () => {
             { kind: "text", text: "| a |\n|---|" },
             { kind: "text", text: "plain wins" },
             { kind: "text", text: "**saved markdown**" },
+            { kind: "text", text: "<IPython.core.display.Markdown object>" },
             { kind: "text", text: "<IPython.core.display.Markdown object>" },
             { kind: "text", text: "**ready**" },
             { kind: "text", text: "ANSI fallback" },
