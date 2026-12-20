@@ -1,12 +1,13 @@
 import { pullRequestAuthorPriority } from "@t3tools/client-runtime/thread-pull-requests";
 import { useAtomValue } from "@effect/atom-react";
-import type {
-  EnvironmentId,
-  PullRequestSummary,
-  OrchestrationV2PendingBackgroundTask,
-  PullRequestRef,
-  ScopedThreadRef,
-  ThreadPullRequestLink,
+import {
+  AuthOrchestrationOperateScope,
+  type EnvironmentId,
+  type PullRequestSummary,
+  type OrchestrationV2PendingBackgroundTask,
+  type PullRequestRef,
+  type ScopedThreadRef,
+  type ThreadPullRequestLink,
 } from "@t3tools/contracts";
 import { pullRequestWatchTaskId } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { Atom } from "effect/reactivity";
@@ -16,13 +17,17 @@ import { useState, type MouseEvent } from "react";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { useOpenPrLink } from "~/lib/openPullRequestLink";
+import { useThreadAutoMergeAction } from "~/hooks/useThreadAutoMergeAction";
+import { useUiTranslation } from "~/hooks/useUiTranslation";
 import { useProjects, useQuietThreadShell } from "~/state/entities";
+import { useEnvironmentScope } from "~/state/session";
 import {
   linkedThreadPullRequestReference,
   sharedPullRequestSummaryAtom,
 } from "~/state/pullRequests";
 import { PullRequestChecksPopover } from "../pullRequest/PullRequestChecksPopover";
 import { linkedPullRequestRowDetails } from "../pullRequest/pullRequestList.logic";
+import { PULL_REQUEST_STATE_PRESENTATION } from "../pullRequest/pullRequestIcons";
 import {
   PullRequestDiffStat,
   resolvePullRequestState,
@@ -77,6 +82,7 @@ function WatchedPullRequest({
   pr,
   showRepository,
   onOpen,
+  onCancelAutoMerge,
 }: {
   threadRef: ScopedThreadRef;
   link: ThreadPullRequestLink;
@@ -84,15 +90,22 @@ function WatchedPullRequest({
   pr: ReturnType<typeof watchDetails>;
   showRepository: boolean;
   onOpen: (event: MouseEvent<HTMLElement>) => void;
+  onCancelAutoMerge?: (() => void) | undefined;
 }) {
+  const t = useUiTranslation();
   const gt = useGT();
   const m = useMessages();
   const title = pr.title ?? `${link.repository} #${link.number}`;
   const state = resolvePullRequestState(pr, m);
   const checksState = pr.state === "open" ? pr.checksState : null;
   const review = pr.reviewDecision ? reviewDecisionPresentation(pr.reviewDecision) : null;
+  const isAutoMerge = link.watch?.autoMerge !== undefined;
   const status =
-    pr.state !== "open" ? null : pr.mergeability === "conflicting" && pr.baseBranch ? (
+    pr.state !== "open" ? null : isAutoMerge ? (
+      <span className={PULL_REQUEST_STATE_PRESENTATION.merged.toneClassName}>
+        {t("Auto-merge & settle on pass")}
+      </span>
+    ) : pr.mergeability === "conflicting" && pr.baseBranch ? (
       <span className="text-destructive-foreground">{gt`Conflicts with ${{ baseBranch: pr.baseBranch }}`}</span>
     ) : review ? (
       <span className={review.toneClassName}>{m(review.label)}</span>
@@ -166,6 +179,17 @@ function WatchedPullRequest({
           render={<ThreadDetailsControl part="inlineMeta" />}
         />
       ) : null}
+      {onCancelAutoMerge ? (
+        <ThreadDetailsControl
+          type="button"
+          variant="ghost-muted"
+          size="xs"
+          part="inlineMeta"
+          onClick={onCancelAutoMerge}
+        >
+          {t("Cancel")}
+        </ThreadDetailsControl>
+      ) : null}
     </div>
   );
 }
@@ -186,6 +210,8 @@ export function WatchedPullRequests({
   const thread = useQuietThreadShell(threadRef);
   const projects = useProjects();
   const openLink = useOpenPrLink(threadRef);
+  const canOperate = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
+  const { cancelAutoMerge } = useThreadAutoMergeAction();
   const links = new Map(thread?.pullRequests?.map((link) => [pullRequestWatchTaskId(link), link]));
   const rows = tasks.map((task) => {
     const link = links.get(task.taskId);
@@ -253,6 +279,11 @@ export function WatchedPullRequests({
             onOpen={(event) => {
               if (openLink(event, link.url)) onClose();
             }}
+            onCancelAutoMerge={
+              canOperate && link.watch?.autoMerge !== undefined
+                ? () => void cancelAutoMerge(threadRef, link)
+                : undefined
+            }
           />
         );
       })}

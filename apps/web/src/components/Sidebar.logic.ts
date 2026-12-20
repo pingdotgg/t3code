@@ -15,6 +15,7 @@ import {
   waitsOnlyOnUserAction,
 } from "@t3tools/client-runtime/state/thread-status";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import { hasArmedAutoMergePullRequest } from "@t3tools/shared/threadPullRequests";
 import { threadPullRequestSearchTerms } from "@t3tools/shared/threadPullRequests";
 import * as React from "react";
 import { msg, mSource, type M } from "gt-react";
@@ -919,6 +920,7 @@ type ThreadStatusInput = Pick<
 > & {
   lastVisitedAt?: string | null | undefined;
   pendingBackgroundTasks?: SidebarThreadSummary["pendingBackgroundTasks"] | undefined;
+  pullRequests?: SidebarThreadSummary["pullRequests"] | undefined;
   source?:
     | Pick<SidebarThreadSummary["source"], "pendingRuntimeRequest" | "latestRunQuiet">
     | undefined;
@@ -1390,7 +1392,17 @@ export function resolveThreadStatusPill(input: {
     };
   }
 
-  if (backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? [])) return waiting;
+  if (backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? [])) {
+    if (hasArmedAutoMergePullRequest(thread.pullRequests)) {
+      return {
+        label: msg("Auto-merge"),
+        colorClass: "text-violet-600 dark:text-violet-300/90",
+        dotClass: "bg-violet-500 dark:bg-violet-300/90",
+        pulse: false,
+      };
+    }
+    return waiting;
+  }
 
   const hasPlanReadyPrompt =
     !thread.hasPendingUserInput &&

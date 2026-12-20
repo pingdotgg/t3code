@@ -19,10 +19,15 @@ const ICON_PATHS: Record<string, ReadonlyArray<{ tag: string; attrs: Record<stri
     { tag: "line", attrs: { x1: "12", x2: "15", y1: "14", y2: "11" } },
     { tag: "circle", attrs: { cx: "12", cy: "14", r: "8" } },
   ],
-  "chevron-right": [{ tag: "path", attrs: { d: "m9 19 7-7-7-7" } }],
+  "chevron-right": [{ tag: "path", attrs: { d: "m9 18 6-6-6-6" } }],
   "circle-check": [
     { tag: "circle", attrs: { cx: "12", cy: "12", r: "10" } },
     { tag: "path", attrs: { d: "m9 12 2 2 4-4" } },
+  ],
+  "circle-x": [
+    { tag: "circle", attrs: { cx: "12", cy: "12", r: "10" } },
+    { tag: "path", attrs: { d: "m15 9-6 6" } },
+    { tag: "path", attrs: { d: "m9 9 6 6" } },
   ],
   clock: [
     { tag: "path", attrs: { d: "M12 6v6l4 2" } },
@@ -79,6 +84,11 @@ const ICON_PATHS: Record<string, ReadonlyArray<{ tag: string; attrs: Record<stri
     { tag: "circle", attrs: { cx: "18", cy: "6", r: "3" } },
     { tag: "circle", attrs: { cx: "6", cy: "18", r: "3" } },
     { tag: "path", attrs: { d: "M18 9a9 9 0 0 1-9 9" } },
+  ],
+  "git-merge": [
+    { tag: "circle", attrs: { cx: "18", cy: "18", r: "3" } },
+    { tag: "circle", attrs: { cx: "6", cy: "6", r: "3" } },
+    { tag: "path", attrs: { d: "M6 21V9a9 9 0 0 0 9 9" } },
   ],
   hash: [
     { tag: "line", attrs: { x1: "4", x2: "20", y1: "9", y2: "9" } },
@@ -483,11 +493,11 @@ export function showContextMenuFallback<T extends string>(
     ) => {
       closeMenusFromLevel(level);
 
+      const menuZIndex = 10000 + level;
       const menu = document.createElement("div");
       menu.className =
-        "dropdown-glass fixed z-[10000] min-w-32 max-w-sm overflow-hidden rounded-lg bg-clip-padding text-popover-foreground outline-none [-webkit-app-region:no-drag]";
-      menu.style.cssText =
-        "position:fixed;z-index:10000;min-width:8rem;max-width:24rem;overflow:hidden;border-radius:var(--radius-lg);background-clip:padding-box;color:var(--contrast-popover-foreground);outline:none;pointer-events:auto;";
+        "dropdown-glass isolate fixed min-w-44 max-w-sm overflow-hidden rounded-xl bg-clip-padding text-popover-foreground shadow-[0_12px_32px_-8px_rgb(0_0_0/18%),0_2px_8px_-2px_rgb(0_0_0/8%)] outline-none [-webkit-app-region:no-drag] dark:shadow-[0_18px_44px_-12px_rgb(0_0_0/78%),0_4px_12px_-2px_rgb(0_0_0/45%)]";
+      menu.style.cssText = `position:fixed;z-index:${menuZIndex};isolation:isolate;min-width:11rem;max-width:24rem;overflow:hidden;border-radius:var(--radius-xl);background-clip:padding-box;color:var(--contrast-popover-foreground);outline:none;pointer-events:auto;`;
       menu.style.left = `${preferredLeft}px`;
       menu.style.top = `${preferredTop}px`;
       menu.dataset.level = String(level);
@@ -505,9 +515,9 @@ export function showContextMenuFallback<T extends string>(
       for (const item of entries) {
         if (item.separatorBefore === true && inner.children.length > 0) {
           const separator = document.createElement("div");
-          separator.className = "mx-2 my-1 h-px bg-border";
+          separator.className = "mx-3 my-1 h-px bg-border/55";
           separator.style.cssText =
-            "height:1px;margin:0.25rem 0.5rem;background:var(--contrast-border);";
+            "height:1px;margin:0.25rem 0.75rem;background:color-mix(in srgb,var(--contrast-border) 55%,transparent);";
           separator.dataset.contextMenuSeparator = "true";
           separator.setAttribute("role", "separator");
           inner.appendChild(separator);
@@ -515,7 +525,7 @@ export function showContextMenuFallback<T extends string>(
 
         if (item.header === true) {
           const header = document.createElement("div");
-          header.className = "px-2 py-1.5 font-medium text-muted-foreground text-xs";
+          header.className = "px-3 py-1.5 font-medium text-muted-foreground text-xs";
           header.textContent = item.label;
           inner.appendChild(header);
           continue;
@@ -533,14 +543,14 @@ export function showContextMenuFallback<T extends string>(
         button.setAttribute("role", "menuitem");
         button.setAttribute("aria-disabled", String(isDisabled));
         const rowBase =
-          "flex w-full cursor-default select-none items-center gap-2 rounded-sm px-2 py-1 text-left outline-none transition-colors sm:min-h-7 sm:text-sm min-h-8 text-base";
+          "flex w-full cursor-default select-none items-center gap-2 rounded-lg px-3 py-1 text-left outline-none transition-colors sm:min-h-7 sm:text-sm min-h-8 text-base";
         button.className = isDisabled
           ? `${rowBase} pointer-events-none cursor-not-allowed text-muted-foreground opacity-64`
           : isLeafDestructive
             ? `${rowBase} text-destructive-foreground hover:bg-destructive/10 hover:text-destructive-foreground`
             : `${rowBase} text-foreground hover:bg-accent hover:text-accent-foreground`;
         button.style.cssText =
-          "display:flex;width:100%;min-height:1.75rem;align-items:center;gap:0.5rem;border:0;border-radius:var(--radius-sm);background:transparent;padding:0.25rem 0.5rem;color:var(--contrast-foreground);font-family:var(--font-sans,system-ui,sans-serif);font-size:0.875rem;line-height:1.25rem;text-align:left;cursor:default;";
+          "display:flex;width:100%;min-height:1.75rem;align-items:center;gap:0.5rem;border:0;border-radius:var(--radius-lg);background:transparent;padding:0.25rem 0.75rem;color:var(--contrast-foreground);font-family:var(--font-sans,system-ui,sans-serif);font-size:0.875rem;line-height:1.25rem;text-align:left;cursor:default;";
         if (isLeafDestructive) {
           button.style.color = "var(--destructive-foreground)";
         }
@@ -585,9 +595,13 @@ export function showContextMenuFallback<T extends string>(
           // The comma gives screen readers a pause between label and detail.
           button.setAttribute("aria-label", `${item.label}, ${item.detail}`);
           const detail = document.createElement("span");
-          detail.className = "ms-auto shrink-0 ps-4 text-muted-foreground text-xs";
-          detail.style.cssText =
-            "margin-inline-start:auto;flex-shrink:0;padding-inline-start:1rem;color:var(--contrast-muted-foreground);font-size:0.75rem;";
+          const isShortcutDetail = /[⌘⇧⌥⌃]/.test(item.detail);
+          detail.className = isShortcutDetail
+            ? "ms-auto shrink-0 ps-4 font-sans text-secondary-label text-xs tracking-widest opacity-80"
+            : "ms-auto shrink-0 ps-4 font-sans text-secondary-label text-xs tabular-nums opacity-80";
+          detail.style.cssText = isShortcutDetail
+            ? "margin-inline-start:auto;flex-shrink:0;padding-inline-start:1rem;color:var(--contrast-secondary-label,var(--contrast-muted-foreground));font-size:0.75rem;letter-spacing:0.08em;opacity:0.8;"
+            : "margin-inline-start:auto;flex-shrink:0;padding-inline-start:1rem;color:var(--contrast-secondary-label,var(--contrast-muted-foreground));font-size:0.75rem;font-variant-numeric:tabular-nums;opacity:0.8;";
           detail.textContent = item.detail;
           button.appendChild(detail);
         }
@@ -597,10 +611,13 @@ export function showContextMenuFallback<T extends string>(
           button.setAttribute("aria-expanded", "false");
           const chevron = createIconElement("chevron-right", "neutral");
           if (chevron) {
+            chevron.setAttribute("stroke-width", "1.75");
+            // Optical right offset aligns the chevron tip with trailing shortcut text.
             chevron.setAttribute(
               "class",
-              "-me-0.5 ms-auto size-4.5 shrink-0 text-muted-foreground opacity-80 sm:size-4",
+              "-me-1 ms-auto size-4 shrink-0 text-secondary-label opacity-75 sm:size-3.5",
             );
+            chevron.style.marginInlineEnd = "-0.25rem";
             chevron.setAttribute("aria-hidden", "true");
             chevron.dataset.contextMenuChevron = "true";
             button.appendChild(chevron);
@@ -628,8 +645,9 @@ export function showContextMenuFallback<T extends string>(
           const openSubmenu = (focusFirstItem = false) => {
             if (submenuTriggerStack[level + 1] !== button || !menuStack[level + 1]) {
               const rect = button.getBoundingClientRect();
-              const nextLeft = rect.right + 4;
-              const nextTop = rect.top;
+              const menuRect = menu.getBoundingClientRect();
+              const nextLeft = menuRect.right + 2;
+              const nextTop = rect.top - 5;
               openMenu(item.children!, nextLeft, nextTop, level + 1, button);
               button.setAttribute("aria-expanded", "true");
             }
@@ -790,7 +808,8 @@ export function showContextMenuFallback<T extends string>(
         menu.style.width = "max-content";
         menu.style.maxWidth = "min(24rem, calc(100vw - 0.5rem))";
         const { width } = menu.getBoundingClientRect();
-        const roomLeft = parentTrigger.getBoundingClientRect().left - 4;
+        const parentMenuRect = (menuStack[level - 1] ?? parentTrigger).getBoundingClientRect();
+        const roomLeft = parentMenuRect.left - 2;
         const roomRight = view.innerWidth - preferredLeft;
         const flipLeft = width > roomRight && roomLeft > roomRight;
         clampMenuPosition(menu, flipLeft ? roomLeft - width : preferredLeft, preferredTop, view);

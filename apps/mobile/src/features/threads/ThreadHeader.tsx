@@ -2,8 +2,13 @@ import { useState, type ReactNode } from "react";
 import { Keyboard, Platform, View } from "react-native";
 import { StackActions, useNavigation } from "@react-navigation/native";
 import { useUiTranslation } from "../../lib/useUiTranslation";
-import { useGT } from "gt-react-native";
+import { msg, useGT, useMessages } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   threadTitleActions,
@@ -11,7 +16,12 @@ import {
   threadTitleSnoozes,
 } from "@t3tools/client-runtime/state/thread-list";
 import {
+  resolveThreadAutoMergeMenuState,
+  type ThreadAutoMergeTarget,
+} from "@t3tools/client-runtime/thread-pull-request-compatibility";
+import {
   AuthOrchestrationOperateScope,
+  AuthSourceControlWriteScope,
   effectiveBotName,
   EnvironmentId,
   type BotIconId,
@@ -25,6 +35,7 @@ import { useNowAfter } from "../../lib/clock";
 import { setPreferredBotEnvironmentId } from "../../state/bot";
 import { serverEnvironment } from "../../state/server";
 import { shellEnvironment } from "../../state/shell";
+import { threadEnvironment } from "../../state/threads";
 import {
   readEnvironmentScope,
   useEnvironmentScope,
@@ -34,6 +45,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 
 import { AppBar } from "../../components/ui/AppBar";
 import type { AppBarAction, AppBarMenu, AppBarMenuItem } from "../../components/ui/AppBar.types";
+import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { useThreadListActions } from "../home/useThreadListActions";
 import { CustomSnoozeSheet } from "./CustomSnoozeSheet";
 import { useThreadListNow } from "./use-thread-list-now";
@@ -88,6 +100,7 @@ export function ThreadHeader(props: {
 }) {
   const t = useUiTranslation();
   const gt = useGT();
+  const m = useMessages();
   const goBack = useWorkspaceBackNavigation();
   const { toggleAuxiliaryPane } = useAdaptiveWorkspaceLayout();
   const { panes } = useWorkspacePaneState();
@@ -97,6 +110,11 @@ export function ThreadHeader(props: {
   const environmentId = EnvironmentId.make(String(props.gitControls.environmentId));
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const denied = useEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope);
+  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const canWriteSourceControl = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
+  const setAutoMergeSettle = useAtomCommand(threadEnvironment.setPullRequestAutoMergeSettle, {
+    reportFailure: false,
+  });
   const triageThread =
     !props.draft && props.threadListed !== false && !denied && serverConfig && props.thread
       ? props.thread
@@ -150,8 +168,74 @@ export function ThreadHeader(props: {
             }
           : { title: gt({ context: "verb, thread action" })`Settle`, icon: "checkmark" };
     titleMenu.push({ id, ...action, onPress: () => void triage[id](triageThread) });
+    const autoMerge = resolveThreadAutoMergeMenuState({
+      capabilities: serverConfig.environment.capabilities,
+      thread: triageThread,
+    });
+    if (autoMerge !== null) {
+      const runAutoMerge = async (
+        enabled: boolean,
+        target?: Partial<
+          Pick<
+            ThreadAutoMergeTarget,
+            "url" | "host" | "target" | "repository" | "number" | "projectId"
+          >
+        >,
+      ) => {
+        void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+        const result = await setAutoMergeSettle({
+          environmentId,
+          input: {
+            threadId: triageThread.id,
+            enabled,
+            ...(target?.projectId !== undefined ? { projectId: target.projectId } : {}),
+            ...(target?.url !== undefined ? { url: target.url } : {}),
+            ...(target?.host !== undefined ? { host: target.host } : {}),
+            ...(target?.target !== undefined ? { target: target.target } : {}),
+            ...(target?.repository !== undefined ? { repository: target.repository } : {}),
+            ...(target?.number !== undefined ? { number: target.number } : {}),
+          },
+        });
+        if (AsyncResult.isFailure(result) && !isAtomCommandInterrupted(result)) {
+          Dialog.alert(
+            enabled ? t("Could not enable auto-merge") : t("Could not cancel auto-merge"),
+            errorDisplayMessage(squashAtomCommandFailure(result), m) ??
+              m(msg("An error occurred.")),
+          );
+        }
+      };
+      if (autoMerge.mode === "armed") {
+        titleMenu.push({
+          id: "cancel-auto-merge-settle",
+          title: t("Cancel merge & settle"),
+          icon: "xmark.circle",
+          disabled: !canOperate,
+          onPress: () => void runAutoMerge(false, autoMerge.link),
+        });
+      } else if (autoMerge.targets.length === 1) {
+        const target = autoMerge.targets[0]!;
+        titleMenu.push({
+          id: "auto-merge-settle",
+          title: t("Merge & settle when checks pass"),
+          icon: PullRequestGlyph.merged,
+          disabled: !canOperate || !canWriteSourceControl,
+          onPress: () => void runAutoMerge(true, target),
+        });
+      } else if (autoMerge.targets.length > 1) {
+        titleMenu.push({
+          id: "auto-merge-settle",
+          title: t("Merge & settle when checks pass"),
+          icon: PullRequestGlyph.merged,
+          disabled: !canOperate || !canWriteSourceControl,
+          items: autoMerge.targets.map((target) => ({
+            id: `auto-merge-settle:${target.url}`,
+            title: target.title ? `#${target.number} ${target.title}` : `#${target.number}`,
+            onPress: () => void runAutoMerge(true, target),
+          })),
+        });
+      }
+    }
   }
-  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const canUpdateBotSettings = useAtomValue(
     serverEnvironment.updateSettings.permissionAtom(environmentId),
   );

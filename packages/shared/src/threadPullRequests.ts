@@ -11,6 +11,24 @@ export function visibleThreadPullRequests(
   return links.every(isVisible) ? links : links.filter(isVisible);
 }
 
+export function findArmedAutoMergePullRequest(
+  links: ReadonlyArray<ThreadPullRequestLink> | undefined,
+): ThreadPullRequestLink | null {
+  if (!links) return null;
+  for (const link of links) {
+    if (link.source !== "stack-dismissed" && link.watch?.autoMerge !== undefined) {
+      return link;
+    }
+  }
+  return null;
+}
+
+export function hasArmedAutoMergePullRequest(
+  links: ReadonlyArray<ThreadPullRequestLink> | undefined,
+): boolean {
+  return findArmedAutoMergePullRequest(links) !== null;
+}
+
 export function threadPullRequestUpdatedAtMs(link: ThreadPullRequestLink): number {
   const value = link.snapshot?.updatedAt ?? link.linkedAt;
   const ms = Date.parse(value);

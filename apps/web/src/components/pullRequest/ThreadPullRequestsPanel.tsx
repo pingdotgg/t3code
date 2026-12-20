@@ -36,6 +36,7 @@ import {
   LinkIcon,
   MoreHorizontalIcon,
   PlusIcon,
+  XIcon,
 } from "lucide-react";
 import { LegendList } from "@legendapp/list/react";
 import { msg, T, Var, useGT, useMessages, type Msg } from "gt-react";
@@ -45,6 +46,7 @@ import {
   COMPOSER_PULL_REQUEST_DRAG_TYPE,
   encodePullRequestDragPayload,
 } from "~/components/chat/composerMentionDrag";
+import { useThreadAutoMergeAction } from "~/hooks/useThreadAutoMergeAction";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { findProjectOnChangeRequestHost } from "@t3tools/client-runtime/change-request-links";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
@@ -88,7 +90,7 @@ import {
   PullRequestReviewDecisionGlyph,
   pullRequestChecksStatePresentation,
 } from "./pullRequestPresentation";
-import { PullRequestGlyph } from "./pullRequestIcons";
+import { PULL_REQUEST_STATE_PRESENTATION, PullRequestGlyph } from "./pullRequestIcons";
 import { linkedPullRequestRowDetails, pullRequestQuickActions } from "./pullRequestList.logic";
 import { PullRequestSpeedActions, PullRequestSpeedModeContext } from "./PullRequestSpeedActions";
 
@@ -301,15 +303,30 @@ function LinkRowImpl({
                   <SharedTooltipTrigger
                     render={<span className="inline-flex shrink-0" />}
                     label={
-                      <>
-                        <T>
-                          Watching: the agent wakes when checks finish, someone comments, or the
-                          branch conflicts
-                        </T>
-                      </>
+                      link.watch?.autoMerge !== undefined ? (
+                        t("Auto-merge & settle on pass")
+                      ) : (
+                        <>
+                          <T>
+                            Watching: the agent wakes when checks finish, someone comments, or the
+                            branch conflicts
+                          </T>
+                        </>
+                      )
                     }
                   >
-                    <EyeIcon role="img" aria-label={t("Watching")} className="size-3.5" />
+                    {link.watch?.autoMerge !== undefined ? (
+                      <PullRequestGlyph.merged
+                        role="img"
+                        aria-label={t("Auto-merge")}
+                        className={cn(
+                          "size-3.5",
+                          PULL_REQUEST_STATE_PRESENTATION.merged.toneClassName,
+                        )}
+                      />
+                    ) : (
+                      <EyeIcon role="img" aria-label={t("Watching")} className="size-3.5" />
+                    )}
                   </SharedTooltipTrigger>
                 ) : null}
                 {checksState ? <ChecksGlyph state={checksState} /> : null}
@@ -462,8 +479,18 @@ function LinkRowImpl({
             </MenuItem>
             {onSetWatching !== null ? (
               <MenuItem onClick={() => onSetWatching(link, !watching)}>
-                {watching ? <EyeOffIcon className="size-3.5" /> : <EyeIcon className="size-3.5" />}
-                {watching ? t("Stop watching") : t("Watch for changes")}
+                {link.watch?.autoMerge !== undefined ? (
+                  <XIcon className="size-3.5" />
+                ) : watching ? (
+                  <EyeOffIcon className="size-3.5" />
+                ) : (
+                  <EyeIcon className="size-3.5" />
+                )}
+                {link.watch?.autoMerge !== undefined
+                  ? t("Cancel merge & settle")
+                  : watching
+                    ? t("Stop watching")
+                    : t("Watch for changes")}
               </MenuItem>
             ) : null}
             <MenuItem onClick={() => onUnlink(link)}>
@@ -671,7 +698,12 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
       },
     });
   };
+  const { cancelAutoMerge } = useThreadAutoMergeAction();
   const handleSetWatching = (link: ThreadPullRequestLink, watching: boolean) => {
+    if (!watching && link.watch?.autoMerge !== undefined) {
+      void cancelAutoMerge(threadRef, link);
+      return;
+    }
     if (!canWatch(link)) return;
     void watch({
       environmentId: threadRef.environmentId,

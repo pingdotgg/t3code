@@ -9,9 +9,12 @@ import { assert, describe, it } from "@effect/vitest";
 import { offerablePromptSuggestion } from "@t3tools/provider-core/server/promptSuggestion";
 
 import {
+  PULL_REQUEST_WATCH_NO_CHECKS_MS,
   PULL_REQUEST_WATCH_WAKE_LIMIT,
+  evaluatePullRequestAutoMerge,
   evaluatePullRequestWatch as evaluate,
   pullRequestWatchMessage,
+  resolveAutoMergeMethod,
 } from "./pullRequestWatch.ts";
 
 // These cases read the head once or at one moment, so the no-checks notice never comes due.
@@ -913,6 +916,218 @@ describe("pullRequestWatchMessage", () => {
     assert.equal(
       offerablePromptSuggestion(turn, "Update the PR description too"),
       "Update the PR description too",
+    );
+  });
+});
+
+describe("evaluatePullRequestAutoMerge", () => {
+  const autoMergeDetail = (
+    overrides: Partial<Parameters<typeof evaluatePullRequestAutoMerge>[0]["detail"]> = {},
+  ): Parameters<typeof evaluatePullRequestAutoMerge>[0]["detail"] => ({
+    state: "open",
+    isDraft: false,
+    headSha: "aaaaaaaaaa",
+    checks: [{ name: "ci", status: "success", description: null, url: null }],
+    mergeability: "mergeable",
+    rebaseRequired: false,
+    reviewDecision: null,
+    capabilities: {
+      diff: true,
+      comment: true,
+      actions: ["merge"],
+      mergeMethods: ["merge", "squash", "rebase"],
+      search: false,
+      checksAlwaysReport: true,
+      review: { inlineComment: false, reply: false, resolve: false, verdicts: [] },
+      reviewers: { request: false, listCandidates: false },
+    },
+    viewerPermissions: {
+      actions: ["merge"],
+      comment: true,
+      resolve: true,
+      verdicts: [],
+      requestReviewers: false,
+    },
+    ...overrides,
+  });
+
+  const armedWatch = watch({
+    headSha: "aaaaaaaaaa",
+    until: "merged",
+    autoMerge: {
+      settleOnMerge: true,
+      pinnedHeadSha: "aaaaaaaaaa",
+      armedAt: STARTED,
+    },
+  });
+
+  it("resolves preferred, project default, and repository-allowed merge methods", () => {
+    const capabilities = { mergeMethods: ["merge", "squash", "rebase"] as const };
+    assert.equal(
+      resolveAutoMergeMethod(
+        { capabilities, mergeCapabilities: { merge: false, squash: true, rebase: true } },
+        "merge",
+        "rebase",
+      ),
+      "rebase",
+    );
+    assert.equal(
+      resolveAutoMergeMethod(
+        { capabilities, mergeCapabilities: { merge: false, squash: true, rebase: false } },
+        "merge",
+        "rebase",
+      ),
+      "squash",
+    );
+    assert.equal(
+      resolveAutoMergeMethod(
+        { capabilities, mergeCapabilities: { merge: true, squash: true, rebase: true } },
+        "squash",
+        "merge",
+      ),
+      "squash",
+    );
+  });
+
+  it("waits on pending checks and becomes ready-to-merge once gate checks pass", () => {
+    assert.deepEqual(
+      evaluatePullRequestAutoMerge({
+        watch: armedWatch,
+        detail: autoMergeDetail({
+          checks: [{ name: "ci", status: "pending", description: null, url: null }],
+        }),
+      }),
+      { kind: "wait" },
+    );
+    assert.deepEqual(
+      evaluatePullRequestAutoMerge({
+        watch: armedWatch,
+        detail: autoMergeDetail({
+          mergeQueue: { position: 1, state: "queued" },
+        }),
+      }),
+      { kind: "wait" },
+    );
+    assert.deepEqual(
+      evaluatePullRequestAutoMerge({
+        watch: armedWatch,
+        detail: autoMergeDetail({
+          checks: [
+            {
+              name: "required-ci",
+              status: "success",
+              required: true,
+              description: null,
+              url: null,
+            },
+            { name: "preview", status: "pending", required: false, description: null, url: null },
+          ],
+        }),
+      }),
+      { kind: "ready-to-merge" },
+    );
+  });
+
+  it("blocks on CI failure, conflicts, rebase, changes requested, draft, head change, remarks, and no-checks timeout", () => {
+    assert.deepEqual(
+      evaluatePullRequestAutoMerge({
+        watch: armedWatch,
+        detail: autoMergeDetail({
+          checks: [{ name: "test", status: "failure", description: null, url: null }],
+        }),
+      }),
+      { kind: "blocked", reason: "checks-failed", detail: "test" },
+    );
+    assert.deepEqual(
+      evaluatePullRequestAutoMerge({
+        watch: armedWatch,
+        detail: autoMergeDetail({
+          checks: [{ name: "deploy", status: "action-required", description: null, url: null }],
+        }),
+      }),
+      { kind: "blocked", reason: "checks-awaiting-approval", detail: "deploy" },
+    );
+    assert.deepEqual(
+      evaluatePullRequestAutoMerge({
+        watch: armedWatch,
+        detail: autoMergeDetail({ mergeability: "conflicting" }),
+      }),
+      { kind: "blocked", reason: "conflicting" },
+    );
+    assert.deepEqual(
+      evaluatePullRequestAutoMerge({
+        watch: armedWatch,
+        detail: autoMergeDetail({ rebaseRequired: true }),
+      }),
+      { kind: "blocked", reason: "needs-rebase" },
+    );
+    assert.deepEqual(
+      evaluatePullRequestAutoMerge({
+        watch: armedWatch,
+        detail: autoMergeDetail({ reviewDecision: "changes-requested" }),
+      }),
+      { kind: "blocked", reason: "changes-requested" },
+    );
+    assert.deepEqual(
+      evaluatePullRequestAutoMerge({
+        watch: armedWatch,
+        detail: autoMergeDetail({ isDraft: true }),
+      }),
+      { kind: "blocked", reason: "draft" },
+    );
+    assert.deepEqual(
+      evaluatePullRequestAutoMerge({
+        watch: armedWatch,
+        detail: autoMergeDetail({ headSha: "bbbbbbbbbb" }),
+      }),
+      { kind: "blocked", reason: "head-changed" },
+    );
+    const remarkReport = evaluatePullRequestWatch(armedWatch, detail({ headSha: "aaaaaaaaaa" }), [
+      remark("alice", "2026-10-02T12:05:00.000Z"),
+    ]);
+    assert.deepEqual(
+      evaluatePullRequestAutoMerge({
+        watch: armedWatch,
+        detail: autoMergeDetail(),
+        report: remarkReport,
+      }),
+      { kind: "blocked", reason: "new-comments", detail: "@alice" },
+    );
+    const expiredWatch = watch({
+      ...armedWatch,
+      checksAwaitedSince: STARTED,
+    });
+    const expiredDetail = autoMergeDetail({ checks: [] });
+    const expiredReport = evaluate(
+      expiredWatch,
+      {
+        ...detail({ headSha: "aaaaaaaaaa", checks: [] }),
+        capabilities: expiredDetail.capabilities,
+      },
+      noRemarks,
+      Date.parse(STARTED) + PULL_REQUEST_WATCH_NO_CHECKS_MS + 1,
+    );
+    assert.deepEqual(
+      evaluatePullRequestAutoMerge({
+        watch: expiredWatch,
+        detail: expiredDetail,
+        report: expiredReport,
+      }),
+      { kind: "blocked", reason: "no-checks" },
+    );
+    assert.deepEqual(
+      evaluatePullRequestAutoMerge({
+        watch: armedWatch,
+        detail: autoMergeDetail({ state: "merged" }),
+      }),
+      { kind: "already-merged" },
+    );
+    assert.deepEqual(
+      evaluatePullRequestAutoMerge({
+        watch: armedWatch,
+        detail: autoMergeDetail({ state: "closed" }),
+      }),
+      { kind: "blocked", reason: "closed" },
     );
   });
 });

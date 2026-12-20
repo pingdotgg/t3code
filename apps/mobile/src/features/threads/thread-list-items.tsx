@@ -28,6 +28,7 @@ import { threadArrangementOpenAtom } from "../../state/thread-order";
 import { staleThreadRowEnvironmentIdsAtom, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { DEFAULT_BOT_NAME, effectiveBotName } from "@t3tools/contracts";
+import { hasArmedAutoMergePullRequest } from "@t3tools/shared/threadPullRequests";
 import {
   botNativeIosSfSymbol,
   buildMobileBotSupervisionPatch,
@@ -304,6 +305,12 @@ const DONE_STATUS_LABEL: StatusLabel = {
   className: "text-adaptive-emerald-700-300",
   iconTintClassName: "accent-adaptive-emerald-700-300",
 };
+const AUTO_MERGE_STATUS_LABEL: StatusLabel = {
+  label: msg("Auto-merge"),
+  icon: PullRequestGlyph.merged,
+  className: "text-adaptive-violet-600-400",
+  iconTintClassName: "accent-adaptive-violet-600-400",
+};
 
 // DM Sans has no tabular figures, so a ticking timer in it reflows the row every second.
 const TABULAR_DURATION_STYLE = {
@@ -345,8 +352,15 @@ function ThreadListDuration(props: {
 /** The status a row with `status` shows, or undefined when it shows none. */
 export function threadRowStatusLabel(
   status: ThreadListStatus,
-  options: { readonly goalActive: boolean; readonly unread: boolean },
+  options: {
+    readonly goalActive: boolean;
+    readonly unread: boolean;
+    readonly autoMerge?: boolean | undefined;
+  },
 ): StatusLabel | undefined {
+  if (status === "waiting" && options.autoMerge) {
+    return AUTO_MERGE_STATUS_LABEL;
+  }
   const label = STATUS_LABEL_BY_STATUS[status];
   if (label && status === "working" && options.goalActive) {
     return { ...label, label: msg({ context: "thread status, working toward a goal" })`Goal` };
@@ -1539,6 +1553,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     goalActive: thread.goal?.status === "active",
     // A completion read from rows that are still checking in can be old news.
     unread: isUnread && !syncing,
+    autoMerge: hasArmedAutoMergePullRequest(thread.pullRequests),
   });
   const statusLabel = statusEntry && {
     ...statusEntry,

@@ -49,8 +49,10 @@ import {
   type OrchestrationV2LimitRecoveryUpdate,
   type OrchestrationV2Notification,
   type OrchestrationV2ServerCommand,
+  type ThreadPullRequestAutoMergeOutcome,
   type ThreadPullRequestLink,
   type ThreadPullRequestWatch,
+  type ThreadPullRequestWatchAutoMerge,
   type PullRequestWatchUntil,
   type OrchestrationV2AppThread,
   type OrchestrationV2ContextHandoff,
@@ -1035,14 +1037,42 @@ function hasLiveRun(projection: Pick<OrchestrationV2ThreadProjection, "runs">): 
   return projection.runs.some(isLiveRun);
 }
 
+function withoutAutoMerge(watch: ThreadPullRequestWatch): ThreadPullRequestWatch {
+  if (watch.autoMerge === undefined) return watch;
+  const { autoMerge: _autoMerge, ...rest } = watch;
+  return rest;
+}
+
+function withAutoMerge(
+  watch: ThreadPullRequestWatch,
+  autoMerge: ThreadPullRequestWatchAutoMerge | undefined,
+): ThreadPullRequestWatch {
+  if (autoMerge === undefined) return watch;
+  return watch.autoMerge === autoMerge ? watch : { ...watch, autoMerge };
+}
+
 function withPullRequestWatch(
   link: ThreadPullRequestLink,
   watch: ThreadPullRequestWatch | undefined,
+  autoMergeOutcome?: ThreadPullRequestAutoMergeOutcome,
 ): ThreadPullRequestLink {
-  const { watch: previous, endedWatch, ...rest } = link;
-  if (watch !== undefined) return { ...rest, watch };
+  const { watch: previous, endedWatch, autoMergeOutcome: previousOutcome, ...rest } = link;
+  if (watch !== undefined) {
+    return {
+      ...rest,
+      watch,
+      ...(watch.autoMerge === undefined && previousOutcome !== undefined
+        ? { autoMergeOutcome: previousOutcome }
+        : {}),
+    };
+  }
   const ended = previous ?? endedWatch;
-  return ended === undefined ? rest : { ...rest, endedWatch: ended };
+  const nextOutcome = autoMergeOutcome ?? previousOutcome;
+  return {
+    ...rest,
+    ...(ended !== undefined ? { endedWatch: withoutAutoMerge(ended) } : {}),
+    ...(nextOutcome !== undefined ? { autoMergeOutcome: nextOutcome } : {}),
+  };
 }
 
 function syncedPullRequestWatch(
@@ -1053,8 +1083,12 @@ function syncedPullRequestWatch(
   },
 ): ThreadPullRequestWatch | undefined {
   if (command.watch === null) return undefined;
-  // Only the agent sets `until`, so a read in flight keeps what the watch has now.
-  const watch = withUntil(command.watch, existing?.until ?? "checks");
+  // Only the agent sets `until` and only the auto-merge command sets `autoMerge`, so a read in
+  // flight keeps what the watch has now.
+  const watch = withAutoMerge(
+    withUntil(command.watch, existing?.until ?? "checks"),
+    existing?.autoMerge,
+  );
   // A push cleared the answer while this read was in flight, so its answer is the old head's.
   if (command.checksPendingBefore === undefined || existing?.checksPending !== undefined) {
     return watch;
@@ -6398,62 +6432,88 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 : existing.watch
               : !command.watching
                 ? undefined
-                : withUntil(
-                    existing.watch ?? {
+                : command.autoMerge !== undefined
+                  ? {
                       startedAt,
-                      headSha: null,
+                      headSha: command.headSha ?? command.autoMerge.pinnedHeadSha ?? null,
                       failedChecks: [],
                       passed: false,
                       passedChecks: [],
                       conflicting: false,
-                      // Watching again must not repeat check or conflict news the last watch told.
-                      ...(existing.endedWatch && {
-                        headSha: existing.endedWatch.headSha,
-                        failedChecks: existing.endedWatch.failedChecks,
-                        passed: existing.endedWatch.passed,
-                        passedChecks: existing.endedWatch.passedChecks,
-                        conflicting: existing.endedWatch.conflicting,
-                        rebaseRequired: existing.endedWatch.rebaseRequired,
-                      }),
-                      awaitingBaseline: existing.endedWatch
-                        ? existing.endedWatch.awaitingBaseline
-                        : "all",
-                      ...(existing.endedWatch?.owedChecks !== undefined && {
-                        owedChecks: existing.endedWatch.owedChecks,
-                      }),
-                      ...(existing.endedWatch?.awaitingApproval !== undefined && {
-                        awaitingApproval: existing.endedWatch.awaitingApproval,
-                      }),
-                      ...(existing.endedWatch?.approvalAnnounced !== undefined && {
-                        approvalAnnounced: existing.endedWatch.approvalAnnounced,
-                      }),
-                      // CI pending with no failure yet at the start may fail before the first
-                      // read. A caller's fresh read beats the link's last sync; a finished-checks
-                      // answer kept from the last watch may be an older head's.
-                      ...((command.type === "thread.pull-request.watch" &&
-                      command.checksPending !== undefined
-                        ? command.checksPending
-                        : existing.snapshot?.checksState === "pending" ||
-                          existing.endedWatch?.checksPending === true) && { checksPending: true }),
-                      ...(existing.endedWatch?.checksAwaitedSince !== undefined && {
-                        checksAwaitedSince: existing.endedWatch.checksAwaitedSince,
-                      }),
+                      checksPending: command.checksPending ?? true,
+                      ...(command.checksPending !== false ? { checksAwaitedSince: startedAt } : {}),
                       remarksThrough: startedAt,
                       remarkIds: [],
                       wakes: 0,
-                    },
-                    command.until,
-                  );
+                      until: "merged" as const,
+                      autoMerge: command.autoMerge,
+                    }
+                  : withUntil(
+                      existing.watch ?? {
+                        startedAt,
+                        headSha: null,
+                        failedChecks: [],
+                        passed: false,
+                        passedChecks: [],
+                        conflicting: false,
+                        // Watching again must not repeat check or conflict news the last watch told.
+                        ...(existing.endedWatch && {
+                          headSha: existing.endedWatch.headSha,
+                          failedChecks: existing.endedWatch.failedChecks,
+                          passed: existing.endedWatch.passed,
+                          passedChecks: existing.endedWatch.passedChecks,
+                          conflicting: existing.endedWatch.conflicting,
+                          rebaseRequired: existing.endedWatch.rebaseRequired,
+                        }),
+                        awaitingBaseline: existing.endedWatch
+                          ? existing.endedWatch.awaitingBaseline
+                          : "all",
+                        ...(existing.endedWatch?.owedChecks !== undefined && {
+                          owedChecks: existing.endedWatch.owedChecks,
+                        }),
+                        ...(existing.endedWatch?.awaitingApproval !== undefined && {
+                          awaitingApproval: existing.endedWatch.awaitingApproval,
+                        }),
+                        ...(existing.endedWatch?.approvalAnnounced !== undefined && {
+                          approvalAnnounced: existing.endedWatch.approvalAnnounced,
+                        }),
+                        // CI pending with no failure yet at the start may fail before the first
+                        // read. A caller's fresh read beats the link's last sync; a finished-checks
+                        // answer kept from the last watch may be an older head's.
+                        ...((command.type === "thread.pull-request.watch" &&
+                        command.checksPending !== undefined
+                          ? command.checksPending
+                          : existing.snapshot?.checksState === "pending" ||
+                            existing.endedWatch?.checksPending === true) && {
+                          checksPending: true,
+                        }),
+                        ...(existing.endedWatch?.checksAwaitedSince !== undefined && {
+                          checksAwaitedSince: existing.endedWatch.checksAwaitedSince,
+                        }),
+                        remarksThrough: startedAt,
+                        remarkIds: [],
+                        wakes: 0,
+                      },
+                      command.until,
+                    );
           if (watch === existing.watch && links === linked) return thread;
           const final =
             command.type === "thread.pull-request-watch.sync" && watch === undefined
               ? command.endedWatch
               : undefined;
+          const autoMergeOutcome =
+            command.type === "thread.pull-request-watch.sync" && watch === undefined
+              ? command.autoMergeOutcome
+              : undefined;
           return {
             ...thread,
             pullRequests: links.map((link) =>
               link === existing
-                ? withPullRequestWatch(final ? { ...link, watch: final } : link, watch)
+                ? withPullRequestWatch(
+                    final ? { ...link, watch: final } : link,
+                    watch,
+                    autoMergeOutcome,
+                  )
                 : link,
             ),
             updatedAt: command.type === "thread.pull-request.watch" ? now : thread.updatedAt,

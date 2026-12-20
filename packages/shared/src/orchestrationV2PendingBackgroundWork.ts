@@ -425,13 +425,17 @@ function pullRequestWatchTasks(
             // Links store their normalized identity, and this id only has to be unique within the
             // thread, so it reads those fields instead of parsing the URL.
             taskId: pullRequestWatchTaskId(link),
-            description: `Watching pull request #${link.number}`,
+            description:
+              link.watch.autoMerge !== undefined
+                ? `Merge #${link.number} and settle when checks pass`
+                : `Watching pull request #${link.number}`,
             kind: "monitor" as const,
             // Once every check finished, a person moves the PR next: the watch stays on but holds
             // nothing, unless the agent said it acts on the PR itself. A merged PR's watch holds
             // until its read wakes the agent, so settling on merge waits.
             ...(link.watch.checksPending === false &&
             link.watch.until !== "merged" &&
+            link.watch.autoMerge === undefined &&
             link.snapshot?.state !== "merged"
               ? {}
               : { awaited: true as const }),

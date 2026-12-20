@@ -7,12 +7,14 @@ import {
   NonNegativeInt,
   PositiveInt,
   ProjectId,
+  ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
 import {
   PullRequestActor,
   PullRequestChecksState,
   PullRequestMergeability,
+  PullRequestMergeMethod,
   PullRequestReviewDecision,
   PullRequestState,
   PullRequestWebTarget,
@@ -86,6 +88,64 @@ export const ThreadPullRequestKey = Schema.Struct({
 });
 export type ThreadPullRequestKey = typeof ThreadPullRequestKey.Type;
 
+export const PullRequestAutoMergeStopReason = Schema.Literals([
+  "checks-failed",
+  "checks-awaiting-approval",
+  "no-checks",
+  "conflicting",
+  "needs-rebase",
+  "changes-requested",
+  "new-comments",
+  "head-changed",
+  "draft",
+  "merge-queue-removed",
+  "closed",
+  "merge-failed",
+  "unreadable",
+]);
+export type PullRequestAutoMergeStopReason = typeof PullRequestAutoMergeStopReason.Type;
+
+export const ThreadPullRequestWatchAutoMerge = Schema.Struct({
+  /** Server-managed merge once checks pass, followed by settling the thread with zero LLM turns. */
+  settleOnMerge: Schema.Literal(true),
+  mergeMethod: Schema.optional(PullRequestMergeMethod),
+  /** Head commit SHA pinned when armed; a newer push cancels and notifies the user. */
+  pinnedHeadSha: Schema.optional(TrimmedNonEmptyString),
+  armedAt: IsoDateTime,
+});
+export type ThreadPullRequestWatchAutoMerge = typeof ThreadPullRequestWatchAutoMerge.Type;
+
+export const ThreadPullRequestAutoMergeOutcome = Schema.Struct({
+  status: Schema.Literals(["merged", "cancelled"]),
+  at: IsoDateTime,
+  reason: Schema.optional(PullRequestAutoMergeStopReason),
+  detail: Schema.optional(TrimmedNonEmptyString),
+});
+export type ThreadPullRequestAutoMergeOutcome = typeof ThreadPullRequestAutoMergeOutcome.Type;
+
+export const PullRequestAutoMergeSettleInput = Schema.Struct({
+  threadId: ThreadId,
+  projectId: Schema.optional(ProjectId),
+  url: Schema.optional(TrimmedNonEmptyString),
+  host: Schema.optional(TrimmedNonEmptyString),
+  target: Schema.optional(PullRequestWebTarget),
+  repository: Schema.optional(TrimmedNonEmptyString),
+  number: Schema.optional(PositiveInt),
+  enabled: Schema.Boolean,
+  mergeMethod: Schema.optional(PullRequestMergeMethod),
+});
+export type PullRequestAutoMergeSettleInput = typeof PullRequestAutoMergeSettleInput.Type;
+
+export const PullRequestAutoMergeSettleResult = Schema.Struct({
+  status: Schema.Literals(["armed", "cancelled", "merged", "already-merged"]),
+  host: TrimmedNonEmptyString,
+  repository: TrimmedNonEmptyString,
+  number: PositiveInt,
+  url: TrimmedNonEmptyString,
+  mergeMethod: Schema.optional(PullRequestMergeMethod),
+});
+export type PullRequestAutoMergeSettleResult = typeof PullRequestAutoMergeSettleResult.Type;
+
 export const ThreadPullRequestWatch = Schema.Struct({
   startedAt: IsoDateTime,
   headSha: Schema.NullOr(TrimmedNonEmptyString),
@@ -131,6 +191,8 @@ export const ThreadPullRequestWatch = Schema.Struct({
   pushedAt: Schema.optional(IsoDateTime),
   /** How long the watch holds its thread. Absent means until every check finished. */
   until: Schema.optional(Schema.Literal("merged")),
+  /** When set, the server merges the PR once checks pass and settles the thread without waking an agent. */
+  autoMerge: Schema.optional(ThreadPullRequestWatchAutoMerge),
 });
 export type ThreadPullRequestWatch = typeof ThreadPullRequestWatch.Type;
 
@@ -150,5 +212,7 @@ export const ThreadPullRequestLink = Schema.Struct({
   watch: Schema.optional(ThreadPullRequestWatch),
   /** Resume from the ended watch to avoid duplicate notifications. */
   endedWatch: Schema.optional(ThreadPullRequestWatch),
+  /** Latest outcome from a server-managed merge-and-settle watch, surfaced to user notifications. */
+  autoMergeOutcome: Schema.optional(ThreadPullRequestAutoMergeOutcome),
 });
 export type ThreadPullRequestLink = typeof ThreadPullRequestLink.Type;

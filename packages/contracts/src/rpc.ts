@@ -158,6 +158,10 @@ import {
   TurnItemId,
 } from "./baseSchemas.ts";
 import { SecretSourceCheckResult } from "./settingsSecretValue.ts";
+import {
+  PullRequestAutoMergeSettleInput,
+  PullRequestAutoMergeSettleResult,
+} from "./threadPullRequest.ts";
 import { SecretReference } from "./secretReference.ts";
 import {
   ProviderAuthCancelInput,
@@ -950,6 +954,7 @@ export const WS_METHODS = {
   pullRequestsChangeBreakdown: "pullRequests.changeBreakdown",
   pullRequestsSetFilesViewed: "pullRequests.setFilesViewed",
   pullRequestsRunAction: "pullRequests.runAction",
+  pullRequestsSetAutoMergeSettle: "pullRequests.setAutoMergeSettle",
   pullRequestsUpdate: "pullRequests.update",
   pullRequestsComment: "pullRequests.comment",
   pullRequestsUpdateComment: "pullRequests.updateComment",
@@ -1883,6 +1888,12 @@ const WsPullRequestsRunActionRpc = Rpc.make(WS_METHODS.pullRequestsRunAction, {
   payload: PullRequestActionInput,
   // Undefined unless asked for with replyWithSummary, or when the host's reply lacked it.
   success: Schema.UndefinedOr(PullRequestSummary),
+  error: PullRequestRpcError,
+});
+
+const WsPullRequestsSetAutoMergeSettleRpc = Rpc.make(WS_METHODS.pullRequestsSetAutoMergeSettle, {
+  payload: PullRequestAutoMergeSettleInput,
+  success: PullRequestAutoMergeSettleResult,
   error: PullRequestRpcError,
 });
 
@@ -3576,6 +3587,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsPullRequestsChangeBreakdownRpc,
   WsPullRequestsSetFilesViewedRpc,
   WsPullRequestsRunActionRpc,
+  WsPullRequestsSetAutoMergeSettleRpc,
   WsPullRequestsUpdateRpc,
   WsPullRequestsCommentRpc,
   WsPullRequestsUpdateCommentRpc,

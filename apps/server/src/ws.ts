@@ -7,6 +7,7 @@ import * as DeliverySync from "./work-items/DeliverySyncReactor.ts";
 import * as WechatBridge from "./communication/WechatBridge.ts";
 import * as WorkspaceRecovery from "./workspace/WorkspaceRecovery.ts";
 import * as PullRequestNotifications from "./communication/PullRequestNotificationService.ts";
+import * as PullRequestWatchService from "./pullRequest/PullRequestWatchService.ts";
 import * as DaxiangMessages from "./communication/DaxiangMessageService.ts";
 import * as DaxiangApproval from "./communication/DaxiangApprovalService.ts";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -122,6 +123,7 @@ import {
   ProjectWriteFileError,
   ProjectMutationError,
   ProjectFoldersError,
+  ProjectId,
   ProviderUploadFeedbackError,
   ProviderSetupError,
   RelayClientInstallFailedError,
@@ -3595,6 +3597,7 @@ const layerWsRpc = (
         const secretRequests = yield* SecretRequests.SecretRequests;
         const guestShares = yield* GuestShareService.GuestShareService;
         const pullRequests = yield* PullRequestService.PullRequestService;
+        const pullRequestWatches = yield* PullRequestWatchService.PullRequestWatchService;
         const wechat = yield* WechatBridge.WechatBridge;
         const daxiangApproval = yield* DaxiangApproval.DaxiangApprovalService;
         const pullRequestNotifications =
@@ -4681,6 +4684,22 @@ const layerWsRpc = (
                 ),
               ),
             ),
+          [WS_METHODS.pullRequestsSetAutoMergeSettle]: (input) =>
+            pullRequestWatches.setAutoMergeSettle(input).pipe(
+              Effect.tap((result) => {
+                if (result.status !== "merged" && result.status !== "already-merged") {
+                  return Effect.void;
+                }
+                const key = pullRequestSyncKey({
+                  projectId: input.projectId ?? ProjectId.make("auto-merge"),
+                  host: result.host,
+                  ...(input.target !== undefined ? { target: input.target } : {}),
+                  repository: result.repository,
+                  number: result.number,
+                });
+                return key === null ? Effect.void : pullRequestSync.requestSync(key);
+              }),
+            ),
           [WS_METHODS.pullRequestsUpdate]: (input) =>
             withPullRequestViewer(input, pullRequests.update(input)),
           [WS_METHODS.pullRequestsComment]: (input) =>
@@ -5503,6 +5522,9 @@ export const layer = Layer.unwrap(
       Layer.succeed(ServerSelfUpdate.ServerSelfUpdate, serverSelfUpdate),
       // Share server-lifetime PR caches so WS mutations invalidate every client's HTTP diffs.
       Layer.succeed(PullRequestService.PullRequestService, pullRequests),
+      PullRequestWatchService.layer.pipe(
+        Layer.provide(Layer.succeed(PullRequestService.PullRequestService, pullRequests)),
+      ),
       Layer.succeed(IssueService.IssueService, issues),
       Layer.succeed(ThreadIssueService.ThreadIssueService, threadIssues),
       Layer.succeed(IssueTrackerConnections.IssueTrackerConnections, issueTrackers),

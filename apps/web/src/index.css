@@ -128,6 +128,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --glass-opacity: 80%;
   --glass-saturation: 1.14;
   --workspace-topbar-height: 52px;
+  --desktop-window-controls-inset: 90px;
   --workspace-controls-top: max(env(safe-area-inset-top), 0px);
   --app-viewport-height: calc(100dvh - max(env(safe-area-inset-top), 0px));
   --workspace-titlebar-control-size: 2rem;

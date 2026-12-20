@@ -8,16 +8,24 @@ import {
   type OrchestrationProjectShell,
   type OrchestrationV2AppThread,
   type OrchestrationV2ServerCommand as OrchestrationCommand,
+  type PullRequestAutoMergeSettleInput,
+  type PullRequestCheck,
+  type PullRequestMergeCapabilities,
   type PullRequestSummary,
   type ThreadPullRequestLink,
 } from "@t3tools/contracts";
-import { PullRequestProviderError } from "@t3tools/source-control-core/server/PullRequestProvider";
+import {
+  PullRequestProviderError,
+  type ProviderChangeRequestSummary,
+} from "@t3tools/source-control-core/server/PullRequestProvider";
 import { fakePullRequestProvider } from "@t3tools/source-control-testing/fakeSourceControlDriver";
 import { describe, expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 
@@ -130,6 +138,12 @@ interface HarnessOptions {
   readonly readFailure?: PullRequestProviderError;
   readonly readState?: PullRequestSummary["state"];
   readonly readChecksState?: PullRequestSummary["checksState"];
+  readonly detailChecks?: ReadonlyArray<PullRequestCheck>;
+  readonly detailIsDraft?: boolean;
+  readonly detailMergeCapabilities?: PullRequestMergeCapabilities;
+  readonly detailEntered?: Deferred.Deferred<void>;
+  readonly detailRelease?: Deferred.Deferred<void>;
+  readonly mergeActionSummary?: ProviderChangeRequestSummary;
   readonly snoozedUntil?: string;
 }
 
@@ -174,10 +188,20 @@ const makeHarness = Effect.fn("makePullRequestWatchHarness")(function* (
       ),
   });
 
+  const mergeActions = yield* Ref.make<ReadonlyArray<unknown>>([]);
   const prHarness = yield* makePullRequestServiceHarness({
     projects: [makeProject()],
     providers: [
       fakePullRequestProvider("github", {
+        capabilities: {
+          diff: true,
+          comment: true,
+          actions: ["merge"],
+          mergeMethods: ["merge", "squash", "rebase"],
+          search: false,
+          review: { inlineComment: false, reply: false, resolve: false, verdicts: [] },
+          reviewers: { request: false, listCandidates: false },
+        },
         getChangeRequestSummary: ({ number, repository }) =>
           options.readFailure !== undefined
             ? Effect.fail(options.readFailure)
@@ -186,7 +210,7 @@ const makeHarness = Effect.fn("makePullRequestWatchHarness")(function* (
                 title: "Pull request",
                 url: `https://github.com/${repository}/pull/${number}`,
                 state: options.readState ?? "open",
-                isDraft: false,
+                isDraft: options.detailIsDraft ?? false,
                 headBranch: "feature",
                 baseBranch: "main",
                 author: { login: "julius", name: null, avatarUrl: null },
@@ -197,6 +221,69 @@ const makeHarness = Effect.fn("makePullRequestWatchHarness")(function* (
                   ? {}
                   : { checksState: options.readChecksState }),
               }),
+        getChangeRequest: ({ number, repository }) =>
+          Effect.gen(function* () {
+            if (options.detailEntered !== undefined) {
+              yield* Deferred.succeed(options.detailEntered, undefined);
+            }
+            if (options.detailRelease !== undefined) {
+              yield* Deferred.await(options.detailRelease);
+            }
+            if (options.readFailure !== undefined) {
+              return yield* options.readFailure;
+            }
+            return {
+              number,
+              title: "Pull request",
+              body: "",
+              url: `https://github.com/${repository}/pull/${number}`,
+              state: options.readState ?? "open",
+              isDraft: options.detailIsDraft ?? false,
+              mergeability: "mergeable" as const,
+              headBranch: "feature",
+              headSha: "deadbeef01",
+              baseBranch: "main",
+              author: { login: "julius", name: null, avatarUrl: null },
+              additions: 1,
+              deletions: 0,
+              changedFiles: 1,
+              createdAt: "2026-08-19T00:00:00.000Z",
+              updatedAt: "2026-08-20T00:00:00.000Z",
+              mergedAt: null,
+              closedAt: null,
+              reviewers: [],
+              reviewRequestLogins: [],
+              labels: [],
+              checks: options.detailChecks ?? [
+                { name: "ci", status: "pending", description: null, url: null },
+              ],
+              mergeCapabilities: options.detailMergeCapabilities ?? {
+                merge: true,
+                squash: true,
+                rebase: true,
+              },
+              viewerPermissions: {
+                actions: ["merge"],
+                comment: true,
+                resolve: true,
+                verdicts: [],
+                requestReviewers: false,
+              },
+            };
+          }),
+        getViewerPermissions: () =>
+          Effect.succeed({
+            actions: ["merge"],
+            comment: true,
+            resolve: true,
+            verdicts: [],
+            requestReviewers: false,
+            headSha: "deadbeef01",
+          }),
+        runAction: (input) =>
+          Ref.update(mergeActions, (existing) => [...existing, input]).pipe(
+            Effect.as(options.mergeActionSummary),
+          ),
       }),
     ],
   });
@@ -212,9 +299,12 @@ const makeHarness = Effect.fn("makePullRequestWatchHarness")(function* (
   );
   return {
     commands,
+    mergeActions,
     getThread: () => engine.getThreadShell(THREAD_ID),
     setWatching: (watching: boolean, target: PullRequestTarget) =>
       service.setWatching({ threadId: THREAD_ID, target, watching }),
+    setAutoMergeSettle: (input: Omit<PullRequestAutoMergeSettleInput, "threadId">) =>
+      service.setAutoMergeSettle({ threadId: THREAD_ID, ...input }),
   };
 });
 
@@ -410,6 +500,120 @@ describe("PullRequestWatchService", () => {
           wokeThread: false,
           toldStillSnoozed: false,
         });
+      }),
+    ),
+  );
+
+  it.effect("arms auto-merge while checks are pending and cancels cleanly", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({
+          thread: makeThread([makeLink(5, { headBranch: "feature" })]),
+          detailChecks: [{ name: "ci", status: "pending", description: null, url: null }],
+          detailMergeCapabilities: { merge: false, squash: true, rebase: false },
+        });
+        const armed = yield* harness.setAutoMergeSettle({ enabled: true });
+        expect(armed).toMatchObject({
+          status: "armed",
+          number: 5,
+          mergeMethod: "squash",
+        });
+        const afterArm = yield* harness.getThread();
+        expect(afterArm?.pullRequests?.[0]?.watch?.autoMerge).toMatchObject({
+          settleOnMerge: true,
+          mergeMethod: "squash",
+          pinnedHeadSha: "deadbeef01",
+        });
+
+        const cancelled = yield* harness.setAutoMergeSettle({ enabled: false });
+        expect(cancelled).toMatchObject({ status: "cancelled", number: 5 });
+        const afterCancel = yield* harness.getThread();
+        expect(afterCancel?.pullRequests?.[0]?.watch).toBeUndefined();
+      }),
+    ),
+  );
+
+  it.effect("merges and settles immediately when checks are already green", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({
+          thread: makeThread([makeLink(6, { headBranch: "feature" })]),
+          detailChecks: [{ name: "ci", status: "success", description: null, url: null }],
+        });
+        const merged = yield* harness.setAutoMergeSettle({ enabled: true });
+        expect(merged).toMatchObject({ status: "merged", number: 6, mergeMethod: "merge" });
+        expect(yield* Ref.get(harness.mergeActions)).toHaveLength(1);
+        const after = yield* harness.getThread();
+        expect(after?.settledOverride).toBe("settled");
+      }),
+    ),
+  );
+
+  it.effect("refuses to arm auto-merge on a draft pull request", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({
+          thread: makeThread([makeLink(7, { headBranch: "feature" })]),
+          detailIsDraft: true,
+        });
+        const error = yield* harness.setAutoMergeSettle({ enabled: true }).pipe(Effect.flip);
+        expect(error).toMatchObject({ _tag: "PullRequestOperationError" });
+        expect(yield* Ref.get(harness.commands)).toEqual([]);
+      }),
+    ),
+  );
+
+  it.effect("aborts arming when a concurrent cancel arrives while detail is in flight", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const detailEntered = yield* Deferred.make<void>();
+        const detailRelease = yield* Deferred.make<void>();
+        const harness = yield* makeHarness({
+          thread: makeThread([makeLink(8, { headBranch: "feature" })]),
+          detailChecks: [{ name: "ci", status: "success", description: null, url: null }],
+          detailEntered,
+          detailRelease,
+        });
+        const armFiber = yield* Effect.forkChild(harness.setAutoMergeSettle({ enabled: true }));
+        yield* Deferred.await(detailEntered);
+        const cancelResult = yield* harness.setAutoMergeSettle({ enabled: false });
+        expect(cancelResult).toMatchObject({ status: "cancelled", number: 8 });
+        yield* Deferred.succeed(detailRelease, undefined);
+        const armResult = yield* Fiber.join(armFiber);
+        expect(armResult).toMatchObject({ status: "cancelled", number: 8 });
+        expect(yield* Ref.get(harness.mergeActions)).toHaveLength(0);
+        const after = yield* harness.getThread();
+        expect(after?.settledOverride).not.toBe("settled");
+        expect(after?.pullRequests?.[0]?.watch).toBeUndefined();
+      }),
+    ),
+  );
+
+  it.effect("arms instead of settling when merge enqueues into a merge queue", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({
+          thread: makeThread([makeLink(10, { headBranch: "feature" })]),
+          detailChecks: [{ name: "ci", status: "success", description: null, url: null }],
+          mergeActionSummary: {
+            number: 10,
+            title: "Queued PR",
+            url: "https://github.com/t3tools/t3code/pull/10",
+            state: "open",
+            isDraft: false,
+            headBranch: "feature",
+            baseBranch: "main",
+            author: { login: "julius", name: null, avatarUrl: null },
+            updatedAt: "2026-08-20T00:00:00.000Z",
+            mergeQueue: { position: 1, state: "queued" },
+          },
+        });
+        const result = yield* harness.setAutoMergeSettle({ enabled: true });
+        expect(result).toMatchObject({ status: "armed", number: 10 });
+        expect(yield* Ref.get(harness.mergeActions)).toHaveLength(1);
+        const after = yield* harness.getThread();
+        expect(after?.settledOverride).not.toBe("settled");
+        expect(after?.pullRequests?.[0]?.watch?.autoMerge?.settleOnMerge).toBe(true);
       }),
     ),
   );

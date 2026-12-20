@@ -6,7 +6,7 @@ import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { PullRequestChangeBreakdownRows } from "../pullRequest/PullRequestChangeBreakdownStat";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import { preloadPullRequestDetailPanel } from "./rightPanelSurfacePreload";
-import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
+import { PULL_REQUEST_STATE_PRESENTATION, PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { selectEnvironmentQueryData } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, ProjectId, PullRequestRef } from "@t3tools/contracts";
@@ -17,6 +17,7 @@ import {
   FileDiffIcon,
   GitBranchIcon,
   TriangleAlertIcon,
+  XIcon,
 } from "lucide-react";
 import { AsyncResult } from "effect/reactivity";
 import { useState, type MouseEvent as ReactMouseEvent } from "react";
@@ -102,6 +103,7 @@ export function ThreadDetailsPrRow({
   onOpen,
   onActed,
   onStopWatching,
+  isAutoMergeArmed = false,
   composerTarget,
 }: {
   environmentId: EnvironmentId;
@@ -115,6 +117,7 @@ export function ThreadDetailsPrRow({
   onOpen: (event: ReactMouseEvent<HTMLElement>) => void;
   onActed?: () => void;
   onStopWatching?: (() => void) | undefined;
+  isAutoMergeArmed?: boolean | undefined;
   /** Fix and Resolve write here instead of checking the pull request out in a new thread. */
   composerTarget?: ComposerThreadTarget | undefined;
 }) {
@@ -523,23 +526,58 @@ export function ThreadDetailsPrRow({
             size="sm"
             part={part}
             className="group/watch"
-            aria-label={t("Stop watching #{number}", { number })}
+            aria-label={
+              isAutoMergeArmed
+                ? t("Cancel merge & settle for #{number}", { number })
+                : t("Stop watching #{number}", { number })
+            }
             onClick={onStopWatching}
           />
         }
-        label={t(
-          "Watching: the agent wakes when checks finish, someone comments, or the branch conflicts. Click to stop.",
-        )}
+        label={
+          isAutoMergeArmed
+            ? t(
+                "Auto-merge enabled: merges and settles this thread when checks pass. Click to cancel.",
+              )
+            : t(
+                "Watching: the agent wakes when checks finish, someone comments, or the branch conflicts. Click to stop.",
+              )
+        }
         side="top"
       >
-        <EyeIcon
-          aria-hidden
-          className={cn(part === "icon" ? "size-3.5" : "size-4", "group-hover/watch:hidden")}
-        />
-        <EyeOffIcon
-          aria-hidden
-          className={cn(part === "icon" ? "size-3.5" : "size-4", "hidden group-hover/watch:block")}
-        />
+        {isAutoMergeArmed ? (
+          <>
+            <PullRequestGlyph.merged
+              aria-hidden
+              className={cn(
+                part === "icon" ? "size-3.5" : "size-4",
+                PULL_REQUEST_STATE_PRESENTATION.merged.toneClassName,
+                "group-hover/watch:hidden",
+              )}
+            />
+            <XIcon
+              aria-hidden
+              className={cn(
+                part === "icon" ? "size-3.5" : "size-4",
+                "hidden group-hover/watch:block",
+              )}
+            />
+          </>
+        ) : (
+          <>
+            <EyeIcon
+              aria-hidden
+              className={cn(part === "icon" ? "size-3.5" : "size-4", "group-hover/watch:hidden")}
+            />
+            <EyeOffIcon
+              aria-hidden
+              className={cn(
+                part === "icon" ? "size-3.5" : "size-4",
+                "hidden group-hover/watch:block",
+              )}
+            />
+          </>
+        )}
       </SharedTooltipTrigger>
     ) : null;
 

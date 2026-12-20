@@ -76,6 +76,61 @@ export function useNativeTitlebarHeight(): number {
   return useSyncExternalStore(subscribeTitlebarArea, getNativeTitlebarHeight, () => 0);
 }
 
+const windowFullscreenListeners = new Set<() => void>();
+let windowFullscreenSnapshot: boolean | null = null;
+let unsubscribeWindowFullscreenBridge: (() => void) | null = null;
+
+function macosDesktopBridge() {
+  if (!isElectron || !isMacPlatform(navigator.platform)) return null;
+  return window.desktopBridge ?? null;
+}
+
+function subscribeToWindowFullscreen(onChange: () => void): () => void {
+  const bridge = macosDesktopBridge();
+  if (
+    typeof bridge?.getWindowFullscreenState !== "function" ||
+    typeof bridge.onWindowFullscreenStateChange !== "function"
+  ) {
+    return () => {};
+  }
+  windowFullscreenListeners.add(onChange);
+  if (unsubscribeWindowFullscreenBridge === null) {
+    unsubscribeWindowFullscreenBridge = bridge.onWindowFullscreenStateChange((fullscreen) => {
+      windowFullscreenSnapshot = fullscreen;
+      for (const listener of windowFullscreenListeners) listener();
+    });
+    // The window may have changed state between the first render and this subscription.
+    windowFullscreenSnapshot = bridge.getWindowFullscreenState();
+  }
+  return () => {
+    windowFullscreenListeners.delete(onChange);
+    if (windowFullscreenListeners.size === 0) {
+      unsubscribeWindowFullscreenBridge?.();
+      unsubscribeWindowFullscreenBridge = null;
+      windowFullscreenSnapshot = null;
+    }
+  };
+}
+
+function readWindowFullscreen(): boolean {
+  if (windowFullscreenSnapshot === null) {
+    const getWindowFullscreenState = macosDesktopBridge()?.getWindowFullscreenState;
+    windowFullscreenSnapshot =
+      typeof getWindowFullscreenState === "function" ? getWindowFullscreenState() : false;
+  }
+  return windowFullscreenSnapshot;
+}
+
+export function useMacosWindowControlsVisible(): boolean {
+  const isMacosDesktop = isElectron && isMacPlatform(navigator.platform);
+  const isWindowFullscreen = useSyncExternalStore(
+    subscribeToWindowFullscreen,
+    readWindowFullscreen,
+    () => false,
+  );
+  return isMacosDesktop && !isWindowFullscreen;
+}
+
 export function syncDocumentElectronPlatformClasses(): () => void {
   if (typeof document === "undefined") {
     return () => {};

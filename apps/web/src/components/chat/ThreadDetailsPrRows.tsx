@@ -27,6 +27,7 @@ import { threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { setThreadDetailsExpanded, useThreadDetailsExpanded } from "~/threadDetailsExpandedStore";
 
+import { useThreadAutoMergeAction } from "~/hooks/useThreadAutoMergeAction";
 import { useOpenPrLink } from "../../lib/openPullRequestLink";
 import {
   useLinkedPullRequestStatus,
@@ -90,6 +91,7 @@ function ThreadDetailsPrLinkRow({
       label={`#${link.number}${pr?.title ? `: ${pr.title}` : ""}`}
       onOpen={onOpen}
       onStopWatching={onStopWatching}
+      isAutoMergeArmed={link.watch?.autoMerge !== undefined}
       composerTarget={composerTarget}
       {...(onActed ? { onActed } : {})}
     />
@@ -112,18 +114,21 @@ export function ThreadDetailsPrRows({
 }) {
   const expanded = useThreadDetailsExpanded(threadRef, "pullRequests");
   const watch = useAtomCommand(threadEnvironment.watchPullRequest, { reportFailure: true });
+  const { cancelAutoMerge } = useThreadAutoMergeAction();
   const stopWatching = (link: ThreadPullRequestLink | null) =>
     link?.watch === undefined
       ? undefined
-      : () =>
-          void watch({
-            environmentId: threadRef.environmentId,
-            input: {
-              threadId: threadRef.threadId,
-              ...normalizeThreadPullRequestKey(link),
-              watching: false,
-            },
-          });
+      : link.watch.autoMerge !== undefined
+        ? () => void cancelAutoMerge(threadRef, link)
+        : () =>
+            void watch({
+              environmentId: threadRef.environmentId,
+              input: {
+                threadId: threadRef.threadId,
+                ...normalizeThreadPullRequestKey(link),
+                watching: false,
+              },
+            });
   const currentRow = (
     <ThreadDetailsPrRow
       {...row}
@@ -131,6 +136,7 @@ export function ThreadDetailsPrRows({
         currentLink === null ? (row.reference ?? null) : normalizeThreadPullRequestKey(currentLink)
       }
       onStopWatching={stopWatching(currentLink)}
+      isAutoMergeArmed={currentLink?.watch?.autoMerge !== undefined}
     />
   );
   const mergePreferenceProjectId =

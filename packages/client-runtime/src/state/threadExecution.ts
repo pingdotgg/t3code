@@ -909,14 +909,22 @@ export function presentPendingBackgroundWork(
   const items = tasks
     .map((task): PendingBackgroundWorkItem => {
       const description = task.description?.trim();
+      const autoMergeMatch =
+        task.kind === "monitor" && description !== undefined
+          ? /^Merge #(\d+) and settle when checks pass$/.exec(description)
+          : null;
       const label =
-        description === undefined
-          ? undefined
-          : task.kind === "subagent"
-            ? formatSubagentDisplayTitle(description).trim()
-            : task.kind === "command" || task.kind === "monitor"
-              ? commandDisplayText(description)
-              : description;
+        autoMergeMatch !== null
+          ? t("#{number} will merge and settle when checks pass", {
+              number: Number(autoMergeMatch[1]),
+            })
+          : description === undefined
+            ? undefined
+            : task.kind === "subagent"
+              ? formatSubagentDisplayTitle(description).trim()
+              : task.kind === "command" || task.kind === "monitor"
+                ? commandDisplayText(description)
+                : description;
       return {
         taskId: task.taskId,
         kind: task.kind,

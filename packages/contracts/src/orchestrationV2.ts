@@ -69,12 +69,14 @@ import { ProjectWorkspaceConfig } from "./project.ts";
 import { ThreadIssueKey, ThreadIssueLink, ThreadIssueLinkSource } from "./issue.ts";
 import {
   ThreadLinkedPullRequest,
+  ThreadPullRequestAutoMergeOutcome,
   ThreadPullRequestLink,
   ThreadPullRequestKey,
   ThreadPullRequestLinkSource,
   ThreadPullRequestSnapshot,
   ThreadPullRequestStack,
   ThreadPullRequestWatch,
+  ThreadPullRequestWatchAutoMerge,
   PullRequestWatchUntil,
 } from "./threadPullRequest.ts";
 import {
@@ -3867,6 +3869,10 @@ export const OrchestrationV2Command = Schema.Union([
     watching: Schema.Boolean,
     /** With `watching`, sets how long the watch holds its thread; absent keeps the current one. */
     until: Schema.optional(PullRequestWatchUntil),
+    /** With `watching`, arms server-managed merge once checks pass and thread settlement. */
+    autoMerge: Schema.optional(ThreadPullRequestWatchAutoMerge),
+    /** Optional head commit SHA read when starting an auto-merge watch. */
+    headSha: Schema.optional(TrimmedNonEmptyString),
     /** Whether CI was pending with no failure yet when the watch started, so any failure is news. */
     checksPending: Schema.optional(Schema.Boolean),
     /**
@@ -4271,6 +4277,8 @@ const OrchestrationV2InternalCommand = Schema.Union([
     pushedAtBefore: Schema.optional(IsoDateTime),
     /** With `watch: null`, the state the ended watch keeps instead of its last saved one. */
     endedWatch: Schema.optional(ThreadPullRequestWatch),
+    /** With `watch: null`, outcome recorded when a server-managed merge-and-settle watch ends. */
+    autoMergeOutcome: Schema.optional(ThreadPullRequestAutoMergeOutcome),
     /** More watches of this thread recorded together, which `wake` also reports on. */
     others: Schema.optional(
       Schema.Array(

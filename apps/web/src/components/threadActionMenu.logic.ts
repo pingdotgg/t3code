@@ -8,6 +8,7 @@ import {
   type ThreadGroup,
 } from "@t3tools/contracts";
 import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
+import type { ThreadAutoMergeMenuState } from "@t3tools/client-runtime/thread-pull-request-compatibility";
 import { middleTruncateText } from "./ui/middle-truncate";
 
 export type ThreadActionMenuId =
@@ -20,6 +21,9 @@ export type ThreadActionMenuId =
   | "unpin"
   | "settle"
   | "unsettle"
+  | "auto-merge-settle"
+  | `auto-merge-settle:${string}`
+  | "cancel-auto-merge-settle"
   | "auto-settle"
   | "auto-settle:enabled"
   | "auto-settle:disabled"
@@ -157,6 +161,12 @@ export interface ThreadActionMenuState {
     /** Updating supervision writes server settings; omit to fall back to `canOperate`. */
     readonly canManage?: boolean;
   } | null;
+  /** Server-managed merge-when-checks-pass & settle state for open PRs on this thread. */
+  readonly autoMergeSettle?: {
+    readonly state: ThreadAutoMergeMenuState;
+    readonly canArm: boolean;
+    readonly canCancel: boolean;
+  } | null;
 }
 
 /**
@@ -259,6 +269,52 @@ export function buildGroupMenuItems(
           },
         ]
       : []),
+  ];
+}
+
+function autoMergeSettleItems(
+  state: Pick<ThreadActionMenuState, "autoMergeSettle">,
+  t: UiTranslator,
+  withIcons: boolean,
+): ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> {
+  const autoMerge = state.autoMergeSettle;
+  if (!autoMerge) return [];
+  if (autoMerge.state.mode === "armed") {
+    return [
+      {
+        id: "cancel-auto-merge-settle",
+        label: t("Cancel merge & settle"),
+        ...(withIcons ? { icon: "circle-x" } : {}),
+        disabled: !autoMerge.canCancel,
+      },
+    ];
+  }
+  const { targets } = autoMerge.state;
+  if (targets.length === 0) return [];
+  if (targets.length === 1) {
+    return [
+      {
+        id: "auto-merge-settle",
+        label: t("Merge & settle when checks pass"),
+        ...(withIcons ? { icon: "git-merge" } : {}),
+        disabled: !autoMerge.canArm,
+      },
+    ];
+  }
+  return [
+    {
+      id: "auto-merge-settle",
+      label: t("Merge & settle when checks pass"),
+      ...(withIcons ? { icon: "git-merge" } : {}),
+      disabled: !autoMerge.canArm,
+      children: targets.map((target) => ({
+        id: `auto-merge-settle:${target.url}` as const,
+        label: target.title
+          ? `#${target.number} ${middleTruncateText(target.title, 28)}`
+          : `#${target.number}`,
+        disabled: !autoMerge.canArm,
+      })),
+    },
   ];
 }
 
@@ -451,6 +507,7 @@ export function buildSidebarThreadMenuItems(
               },
         ]
       : []),
+    ...autoMergeSettleItems(state, t, false),
     ...(state.hasCompletedRun && !state.isRunning
       ? [{ id: "mark-unread" as const, label: t("Mark unread") }]
       : []),
@@ -620,6 +677,7 @@ export function buildThreadActionMenuItems(
             : { id: "settle" as const, label: t("Settle thread"), icon: "circle-check" },
         ]
       : []),
+    ...autoMergeSettleItems(state, t, true),
     ...(state.supports.snooze
       ? [
           state.isSnoozed

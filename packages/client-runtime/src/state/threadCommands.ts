@@ -413,6 +413,10 @@ export function createThreadEnvironmentAtoms<R, E>(
       scheduler,
       concurrency,
     }),
+    setPullRequestAutoMergeSettle: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:commands:thread:set-pull-request-auto-merge-settle",
+      tag: WS_METHODS.pullRequestsSetAutoMergeSettle,
+    }),
     setModelSelection: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:set-model-selection",
       execute: withShellReceipt(

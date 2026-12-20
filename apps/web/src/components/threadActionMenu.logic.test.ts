@@ -712,4 +712,115 @@ describe("buildSidebarThreadMenuItems", () => {
     expect(items.some((item) => item.id === "bot:pause")).toBe(true);
     expect(icons).toEqual([]);
   });
+
+  it("translates all sidebar thread menu actions in zh-CN", () => {
+    const zh = translateUi.bind(null, "zh-CN");
+    const items = buildSidebarThreadMenuItems(
+      {
+        ...baseState,
+        grouped: true,
+        branch: "main",
+        canPopout: true,
+        canShareWithGuest: true,
+        canContinueElsewhere: true,
+        canMoveWorkspace: true,
+        confirmsDelete: true,
+      },
+      zh,
+    );
+    const labelOf = (id: string) => {
+      for (const item of items) {
+        if (item.id === id) return item.label;
+        const child = item.children?.find((entry) => entry.id === id);
+        if (child) return child.label;
+      }
+      return undefined;
+    };
+    expect(labelOf("rename")).toBe("重命名…");
+    expect(labelOf("hand-off")).toBe("交接");
+    expect(labelOf("delete")).toBe("删除…");
+    expect(labelOf("group")).toBe("移至分组…");
+    expect(labelOf("ungroup")).toBe("从分组中移除");
+    expect(labelOf("share-guest")).toBe("分享给访客…");
+  });
+
+  it("places merge-and-settle right below Settle and flips to cancel when armed", () => {
+    const zh = translateUi.bind(null, "zh-CN");
+    const available = buildSidebarThreadMenuItems(
+      {
+        ...baseState,
+        confirmsDelete: false,
+        autoMergeSettle: {
+          state: {
+            mode: "available",
+            targets: [
+              {
+                url: "https://github.com/acme/web/pull/42",
+                number: 42,
+                repository: "acme/web",
+                title: "Fix menu",
+              },
+            ],
+          },
+          canArm: true,
+          canCancel: true,
+        },
+      },
+      zh,
+    );
+    const settleIndex = available.findIndex((item) => item.id === "settle");
+    expect(available[settleIndex + 1]).toMatchObject({
+      id: "auto-merge-settle",
+      label: "CI 通过后合并并结束",
+      disabled: false,
+    });
+    expect(available[settleIndex + 1]?.icon).toBeUndefined();
+
+    const armed = buildSidebarThreadMenuItems(
+      {
+        ...baseState,
+        confirmsDelete: false,
+        autoMergeSettle: {
+          state: {
+            mode: "armed",
+            link: {
+              host: "github.com",
+              repository: "acme/web",
+              number: 42,
+              url: "https://github.com/acme/web/pull/42",
+              source: "manual",
+              linkedAt: "2026-12-20T00:00:00.000Z",
+              snapshot: null,
+              stack: null,
+              watch: {
+                startedAt: "2026-12-20T00:00:00.000Z",
+                headSha: "abc123",
+                failedChecks: [],
+                passed: false,
+                passedChecks: [],
+                remarksThrough: "2026-12-20T00:00:00.000Z",
+                remarkIds: [],
+                conflicting: false,
+                wakes: 0,
+                until: "merged",
+                autoMerge: {
+                  settleOnMerge: true,
+                  armedAt: "2026-12-20T00:00:00.000Z",
+                },
+              },
+            },
+          },
+          canArm: true,
+          canCancel: true,
+        },
+      },
+      zh,
+    );
+    const armedSettleIndex = armed.findIndex((item) => item.id === "settle");
+    expect(armed[armedSettleIndex + 1]).toMatchObject({
+      id: "cancel-auto-merge-settle",
+      label: "取消自动合并并结束",
+      disabled: false,
+    });
+  });
 });

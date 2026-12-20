@@ -461,6 +461,13 @@ export function readEnvironmentServerSettings(environmentId: EnvironmentId): Ser
   return appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.settings ?? null;
 }
 
+export function readEnvironmentCapabilities(environmentId: EnvironmentId) {
+  return (
+    appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.environment
+      .capabilities ?? null
+  );
+}
+
 export function readEnvironmentSupportsAutoSettleOptOut(environmentId: EnvironmentId): boolean {
   return (
     appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.environment.capabilities

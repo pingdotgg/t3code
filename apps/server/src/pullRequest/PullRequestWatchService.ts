@@ -1,23 +1,35 @@
 import {
   CommandId,
   ProjectId,
+  PullRequestOperationError,
   ThreadId,
   type OrchestrationProjectShell,
   type OrchestrationV2ThreadShell,
+  type PullRequestAutoMergeSettleInput,
+  type PullRequestAutoMergeSettleResult,
   type PullRequestChecksState,
   type PullRequestUnavailableError,
   type PullRequestWatchUntil,
 } from "@t3tools/contracts";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { findArmedAutoMergePullRequest } from "@t3tools/shared/threadPullRequests";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import {
+  describeAutoMergeBlock,
+  evaluatePullRequestAutoMerge,
+  resolveAutoMergeMethod,
+} from "../orchestration-v2/pullRequestWatch.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as PullRequestService from "./PullRequestService.ts";
 import { ownPullRequestRepositories, pullRequestSyncKey } from "./pullRequestSyncKey.ts";
 import {
@@ -86,6 +98,12 @@ export class PullRequestWatchService extends Context.Service<
       | PullRequestTargetError
       | PullRequestUnavailableError
     >;
+    readonly setAutoMergeSettle: (
+      input: PullRequestAutoMergeSettleInput,
+    ) => Effect.Effect<
+      PullRequestAutoMergeSettleResult,
+      PullRequestOperationError | PullRequestUnavailableError
+    >;
   }
 >()("t3/pullRequest/PullRequestWatchService") {}
 
@@ -109,6 +127,7 @@ const make = Effect.gen(function* () {
   const engine = yield* Orchestrator.OrchestratorV2;
   const projects = yield* ProjectService.ProjectService;
   const pullRequests = yield* PullRequestService.PullRequestService;
+  const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
   const random = yield* SecureRandom.SecureRandom;
   // Calls are ordered as they arrive. A start must not register its watch after a later stop
   // for the same thread and pull request, or it would undo a stop that already returned.
@@ -299,7 +318,383 @@ const make = Effect.gen(function* () {
     };
   }, Effect.scoped);
 
-  return PullRequestWatchService.of({ setWatching });
+  const settleThread = Effect.fn("PullRequestWatchService.settleThread")(function* (
+    threadId: ThreadId,
+  ) {
+    const uuid = yield* random.uuidV4().pipe(Effect.orDie);
+    yield* engine
+      .dispatch({
+        type: "thread.settle",
+        commandId: CommandId.make(`server:pr-auto-merge-settle:${threadId}:${uuid}`),
+        threadId,
+      })
+      .pipe(
+        Effect.mapError(
+          (cause) =>
+            new PullRequestOperationError({
+              operation: "setAutoMergeSettle",
+              detail: "Could not settle the thread after merging the pull request.",
+              cause,
+            }),
+        ),
+      );
+  });
+
+  const setAutoMergeSettle = Effect.fn("PullRequestWatchService.setAutoMergeSettle")(function* (
+    input: PullRequestAutoMergeSettleInput,
+  ) {
+    const call = ++lastCall;
+    inFlight.add(call);
+    let stopping: string | undefined;
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        inFlight.delete(call);
+        if (stopping !== undefined && lastStop.get(stopping)?.call === call) {
+          lastStop.set(stopping, { call, through: lastCall });
+        }
+        const oldest = Math.min(...inFlight);
+        for (const [key, stop] of stoppedBy) if (stop < oldest) stoppedBy.delete(key);
+        for (const [key, stop] of lastStop) if (stop.through < oldest) lastStop.delete(key);
+      }),
+    );
+
+    const thread = yield* engine.getThreadShell(input.threadId).pipe(
+      Effect.mapError(
+        (cause) =>
+          new PullRequestOperationError({
+            operation: "setAutoMergeSettle",
+            detail: "Could not read thread state.",
+            cause,
+          }),
+      ),
+    );
+    if (thread === null || thread.deletedAt !== null) {
+      return yield* new PullRequestOperationError({
+        operation: "setAutoMergeSettle",
+        detail: `Thread ${input.threadId} was not found.`,
+        reason: "not-found",
+      });
+    }
+    if (input.enabled) {
+      if (thread.lineage.relationshipToParent === "subagent") {
+        return yield* new PullRequestOperationError({
+          operation: "setAutoMergeSettle",
+          detail: "Subagent threads cannot arm pull request auto-merge.",
+        });
+      }
+      if (
+        thread.settledOverride === "settled" ||
+        thread.settledAt !== null ||
+        thread.archivedAt !== null
+      ) {
+        return yield* new PullRequestOperationError({
+          operation: "setAutoMergeSettle",
+          detail: "Settled or archived threads cannot arm pull request auto-merge.",
+        });
+      }
+    }
+
+    const visibleLinks = threadPullRequestsOf(thread).filter(
+      (link) => link.source !== "stack-dismissed",
+    );
+    const hasExplicitTarget =
+      input.url !== undefined || input.number !== undefined || input.repository !== undefined;
+    const implicitLink = hasExplicitTarget
+      ? undefined
+      : input.enabled
+        ? (findArmedAutoMergePullRequest(visibleLinks) ??
+          visibleLinks.find((link) => link.snapshot === null || link.snapshot.state === "open"))
+        : (findArmedAutoMergePullRequest(visibleLinks) ??
+          visibleLinks.find((link) => link.watch !== undefined) ??
+          visibleLinks.find((link) => link.snapshot === null || link.snapshot.state === "open"));
+    const fallbackLinked =
+      hasExplicitTarget || implicitLink !== undefined
+        ? null
+        : (thread.branchPullRequest ?? thread.linkedPullRequest ?? null);
+
+    const requestedTarget: PullRequestTarget = hasExplicitTarget
+      ? {
+          ...(input.url !== undefined ? { url: input.url } : {}),
+          ...(input.host !== undefined ? { host: input.host } : {}),
+          ...(input.target !== undefined ? { target: input.target } : {}),
+          ...(input.repository !== undefined ? { repository: input.repository } : {}),
+          ...(input.number !== undefined ? { number: input.number } : {}),
+        }
+      : implicitLink !== undefined
+        ? { url: implicitLink.url }
+        : fallbackLinked !== null
+          ? { url: fallbackLinked.url }
+          : {};
+
+    if (
+      requestedTarget.url === undefined &&
+      requestedTarget.number === undefined &&
+      requestedTarget.repository === undefined
+    ) {
+      return yield* new PullRequestOperationError({
+        operation: "setAutoMergeSettle",
+        detail: input.enabled
+          ? "This thread has no open pull request to merge."
+          : "No auto-merge watch is active on this thread.",
+      });
+    }
+
+    const initialProjectId = input.projectId ?? fallbackLinked?.projectId ?? thread.projectId;
+    const initialProject = yield* pullRequests.addressedProject(initialProjectId).pipe(
+      Effect.mapError(
+        (cause) =>
+          new PullRequestOperationError({
+            operation: "setAutoMergeSettle",
+            detail: "Could not resolve the thread's project.",
+            cause,
+          }),
+      ),
+    );
+    let target: ResolvedTarget;
+    let forgeProjectId: ProjectId = initialProject?.id ?? initialProjectId;
+    const mapTargetError = (cause: PullRequestTargetError) =>
+      new PullRequestOperationError({
+        operation: "setAutoMergeSettle",
+        detail: cause.message,
+        cause,
+      });
+    if (input.projectId !== undefined || initialProject?.repositoryIdentity != null) {
+      target = yield* resolveTarget(requestedTarget, initialProject).pipe(
+        Effect.mapError(mapTargetError),
+      );
+    } else {
+      const known = yield* projects.listShells().pipe(
+        Effect.mapError(
+          (cause) =>
+            new PullRequestOperationError({
+              operation: "setAutoMergeSettle",
+              detail: "Could not inspect projects for this pull request.",
+              cause,
+            }),
+        ),
+      );
+      const urlProject =
+        requestedTarget.url === undefined &&
+        requestedTarget.host !== undefined &&
+        requestedTarget.repository !== undefined
+          ? (known.find((candidate) =>
+              isProjectPullRequest(candidate, {
+                host: requestedTarget.host!,
+                repository: requestedTarget.repository!,
+              }),
+            ) ?? initialProject)
+          : initialProject;
+      target = yield* resolveTarget(requestedTarget, urlProject).pipe(
+        Effect.mapError(mapTargetError),
+      );
+      const matched = known.find((candidate) => isProjectPullRequest(candidate, target));
+      if (matched !== undefined) forgeProjectId = matched.id;
+    }
+
+    const before =
+      visibleLinks.find((link) => threadPullRequestKeysEqual(link, target)) ??
+      visibleLinks.find((link) => {
+        const named = sourceControlDefinitions.parseChangeRequestUrl(link.url)?.link;
+        return named !== undefined && threadPullRequestKeysEqual(named, target);
+      });
+    const key = before ?? target;
+    const callKey = `${thread.id}\u0000${threadPullRequestKeyOf(key)}`;
+
+    if (!input.enabled) {
+      stoppedBy.set(callKey, Math.max(stoppedBy.get(callKey) ?? 0, call));
+      stopping = callKey;
+      lastStop.set(callKey, { call, through: Infinity });
+      if (before?.watch !== undefined) {
+        const uuid = yield* random.uuidV4().pipe(Effect.orDie);
+        yield* engine
+          .dispatch({
+            type: "thread.pull-request.watch",
+            commandId: CommandId.make(`server:pr-auto-merge-cancel:${thread.id}:${uuid}`),
+            threadId: thread.id,
+            host: key.host,
+            target: before.target ?? target.target,
+            repository: key.repository,
+            number: key.number,
+            watching: false,
+          })
+          .pipe(
+            Effect.mapError(
+              (cause) =>
+                new PullRequestOperationError({
+                  operation: "setAutoMergeSettle",
+                  detail: "Could not cancel auto-merge on this pull request.",
+                  cause,
+                }),
+            ),
+          );
+      }
+      return {
+        status: "cancelled" as const,
+        host: key.host,
+        repository: key.repository,
+        number: key.number,
+        url: before?.url ?? target.url,
+      };
+    }
+
+    const reference = {
+      projectId: forgeProjectId,
+      host: target.host,
+      target: target.target,
+      repository: target.repository,
+      number: target.number,
+    };
+    yield* pullRequests.invalidate({ reference }, { notifyReaders: false }).pipe(Effect.ignore);
+    const detail = yield* pullRequests.detail({ ...reference, allowStale: false });
+    const projectDefaultMergeMethod = Option.isSome(serverSettings)
+      ? yield* serverSettings.value.getSettings.pipe(
+          Effect.map(
+            (settings) =>
+              resolveProjectSettings(settings, forgeProjectId).settings.pullRequestMergeMethod,
+          ),
+          Effect.orElseSucceed(() => null),
+        )
+      : null;
+
+    // Abort if a later cancel or thread lifecycle change arrived while reading remote PR state.
+    if ((stoppedBy.get(callKey) ?? 0) > call) {
+      return {
+        status: "cancelled" as const,
+        host: key.host,
+        repository: key.repository,
+        number: key.number,
+        url: before?.url ?? target.url,
+      };
+    }
+    const latestThread = yield* engine.getThreadShell(thread.id).pipe(
+      Effect.mapError(
+        (cause) =>
+          new PullRequestOperationError({
+            operation: "setAutoMergeSettle",
+            detail: "Could not read thread state.",
+            cause,
+          }),
+      ),
+    );
+    if (
+      latestThread === null ||
+      latestThread.deletedAt !== null ||
+      latestThread.archivedAt !== null ||
+      latestThread.settledOverride === "settled" ||
+      latestThread.settledAt !== null ||
+      latestThread.handoff?.state === "departing" ||
+      latestThread.handoff?.state === "departed"
+    ) {
+      return {
+        status: "cancelled" as const,
+        host: key.host,
+        repository: key.repository,
+        number: key.number,
+        url: before?.url ?? target.url,
+      };
+    }
+    const latestLink = threadPullRequestsOf(latestThread).find(
+      (link) => link.source !== "stack-dismissed" && threadPullRequestKeysEqual(link, key),
+    );
+    if (before?.watch?.autoMerge !== undefined && latestLink?.watch?.autoMerge === undefined) {
+      return {
+        status: "cancelled" as const,
+        host: key.host,
+        repository: key.repository,
+        number: key.number,
+        url: before.url,
+      };
+    }
+
+    const mergeMethod = resolveAutoMergeMethod(
+      detail,
+      input.mergeMethod,
+      projectDefaultMergeMethod,
+    );
+    const decision = evaluatePullRequestAutoMerge({ detail, isArmTime: true });
+    if (decision.kind === "already-merged") {
+      yield* settleThread(thread.id);
+      return {
+        status: "already-merged" as const,
+        host: key.host,
+        repository: key.repository,
+        number: key.number,
+        url: target.url,
+      };
+    }
+    if (decision.kind === "blocked") {
+      return yield* new PullRequestOperationError({
+        operation: "setAutoMergeSettle",
+        detail: describeAutoMergeBlock(decision.reason, decision.detail),
+      });
+    }
+    if (decision.kind === "ready-to-merge") {
+      const mergeSummary = yield* pullRequests.runAction({
+        ...reference,
+        action: "merge",
+        replyWithSummary: true,
+        ...(detail.headSha ? { expectedHeadSha: detail.headSha } : {}),
+        ...(mergeMethod !== undefined ? { mergeMethod } : {}),
+      });
+      yield* pullRequests.invalidate({ reference }, { notifyReaders: true }).pipe(Effect.ignore);
+      if (mergeSummary === undefined || mergeSummary.state === "merged") {
+        yield* settleThread(thread.id);
+        return {
+          status: "merged" as const,
+          host: key.host,
+          repository: key.repository,
+          number: key.number,
+          url: target.url,
+          ...(mergeMethod !== undefined ? { mergeMethod } : {}),
+        };
+      }
+      // Enqueueing into a merge queue leaves the PR open; fall through to arm the watch until merged.
+    }
+
+    const nowIso = DateTime.formatIso(yield* DateTime.now);
+    const uuid = yield* random.uuidV4().pipe(Effect.orDie);
+    yield* engine
+      .dispatch({
+        type: "thread.pull-request.watch",
+        commandId: CommandId.make(`server:pr-auto-merge-arm:${thread.id}:${uuid}`),
+        threadId: thread.id,
+        host: key.host,
+        target: before?.target ?? target.target,
+        repository: key.repository,
+        number: key.number,
+        watching: true,
+        until: "merged",
+        checksPending: true,
+        ...(detail.headSha ? { headSha: detail.headSha } : {}),
+        link: { url: target.url, source: "manual" },
+        autoMerge: {
+          settleOnMerge: true,
+          armedAt: nowIso,
+          ...(mergeMethod !== undefined ? { mergeMethod } : {}),
+          ...(detail.headSha ? { pinnedHeadSha: detail.headSha } : {}),
+        },
+      })
+      .pipe(
+        Effect.mapError(
+          (cause) =>
+            new PullRequestOperationError({
+              operation: "setAutoMergeSettle",
+              detail: "Could not arm auto-merge on this pull request.",
+              cause,
+            }),
+        ),
+      );
+    return {
+      status: "armed" as const,
+      host: key.host,
+      repository: key.repository,
+      number: key.number,
+      url: before?.url ?? target.url,
+      ...(mergeMethod !== undefined ? { mergeMethod } : {}),
+    };
+  }, Effect.scoped);
+
+  return PullRequestWatchService.of({ setWatching, setAutoMergeSettle });
 });
 
 export const layer = Layer.effect(PullRequestWatchService, make);

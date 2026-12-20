@@ -1,8 +1,10 @@
 import type {
   OrchestrationV2Notification,
+  PullRequestAutoMergeStopReason,
   PullRequestCheck,
   PullRequestComment,
   PullRequestDetail,
+  PullRequestMergeMethod,
   ThreadPullRequestWatch,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -311,9 +313,191 @@ export function evaluatePullRequestWatch(
       checksAwaitedSince,
       checksPending,
       ...(watch.until !== undefined && { until: watch.until }),
+      ...(watch.autoMerge !== undefined && { autoMerge: watch.autoMerge }),
     },
     exhausted: commentsOnly && wakes >= PULL_REQUEST_WATCH_WAKE_LIMIT,
   };
+}
+
+export type PullRequestAutoMergeDecision =
+  | { readonly kind: "already-merged" }
+  | { readonly kind: "ready-to-merge" }
+  | { readonly kind: "wait" }
+  | {
+      readonly kind: "blocked";
+      readonly reason: PullRequestAutoMergeStopReason;
+      readonly detail?: string;
+    };
+
+export function resolveAutoMergeMethod(
+  detail: {
+    readonly capabilities: Pick<PullRequestDetail["capabilities"], "mergeMethods">;
+    readonly mergeCapabilities: PullRequestDetail["mergeCapabilities"];
+  },
+  preferred?: PullRequestMergeMethod | null,
+  projectDefault?: PullRequestMergeMethod | null,
+): PullRequestMergeMethod | undefined {
+  const allowed = detail.capabilities.mergeMethods.filter(
+    (method) => detail.mergeCapabilities[method],
+  );
+  if (preferred && allowed.includes(preferred)) return preferred;
+  if (projectDefault && allowed.includes(projectDefault)) return projectDefault;
+  return allowed[0];
+}
+
+function summarizeCheckNames(checks: ReadonlyArray<PullRequestCheck>): string | undefined {
+  const names = [...new Set(checks.map((check) => check.name.trim()).filter(Boolean))];
+  if (names.length === 0) return undefined;
+  return names.length <= 3
+    ? names.join(", ")
+    : `${names.slice(0, 3).join(", ")} (+${names.length - 3})`;
+}
+
+function summarizeRemarkAuthors(remarks: ReadonlyArray<PullRequestComment>): string | undefined {
+  const authors = [
+    ...new Set(remarks.map((remark) => remark.author?.login?.trim()).filter(Boolean)),
+  ] as Array<string>;
+  if (authors.length === 0) return undefined;
+  return authors.length <= 3
+    ? authors.map((a) => `@${a}`).join(", ")
+    : `${authors.length} reviewers`;
+}
+
+export function describeAutoMergeBlock(
+  reason: PullRequestAutoMergeStopReason,
+  detail?: string,
+): string {
+  switch (reason) {
+    case "checks-failed":
+      return detail ? `Checks failed: ${detail}.` : "Checks failed.";
+    case "checks-awaiting-approval":
+      return detail
+        ? `Checks are awaiting maintainer approval: ${detail}.`
+        : "Checks are awaiting maintainer approval.";
+    case "no-checks":
+      return "No CI checks reported after waiting.";
+    case "conflicting":
+      return "The branch has merge conflicts.";
+    case "needs-rebase":
+      return "The branch requires a rebase before merging.";
+    case "changes-requested":
+      return "Changes were requested on this pull request.";
+    case "new-comments":
+      return detail ? `New review comments from ${detail}.` : "New review comments arrived.";
+    case "head-changed":
+      return "New commits were pushed after auto-merge was enabled.";
+    case "draft":
+      return "Pull request is a draft. Mark it ready for review first.";
+    case "merge-queue-removed":
+      return detail
+        ? `Removed from merge queue: ${detail}.`
+        : "Pull request was removed from the merge queue.";
+    case "closed":
+      return "Pull request is closed.";
+    case "merge-failed":
+      return detail ?? "Pull request could not be merged.";
+    case "unreadable":
+      return detail ?? "Pull request could not be read from the host.";
+  }
+}
+
+export function evaluatePullRequestAutoMerge(input: {
+  readonly watch?: Pick<ThreadPullRequestWatch, "autoMerge"> | undefined;
+  readonly detail: Pick<
+    PullRequestDetail,
+    | "state"
+    | "isDraft"
+    | "headSha"
+    | "checks"
+    | "mergeability"
+    | "mergeQueue"
+    | "rebaseRequired"
+    | "reviewDecision"
+    | "capabilities"
+    | "viewerPermissions"
+  >;
+  readonly report?: PullRequestWatchReport | undefined;
+  readonly isArmTime?: boolean | undefined;
+}): PullRequestAutoMergeDecision {
+  const { detail, report, watch, isArmTime = false } = input;
+  if (detail.state === "merged") return { kind: "already-merged" };
+  if (detail.state === "closed") return { kind: "blocked", reason: "closed" };
+
+  if (
+    !detail.capabilities.actions.includes("merge") ||
+    !detail.viewerPermissions.actions.includes("merge")
+  ) {
+    return {
+      kind: "blocked",
+      reason: "merge-failed",
+      detail: "You do not have permission to merge this pull request.",
+    };
+  }
+
+  const pinnedHeadSha = watch?.autoMerge?.pinnedHeadSha;
+  if (pinnedHeadSha && detail.headSha != null && detail.headSha !== pinnedHeadSha) {
+    return { kind: "blocked", reason: "head-changed" };
+  }
+  if (detail.isDraft) return { kind: "blocked", reason: "draft" };
+  if (detail.mergeability === "conflicting") return { kind: "blocked", reason: "conflicting" };
+  if (detail.rebaseRequired === true) return { kind: "blocked", reason: "needs-rebase" };
+  if (detail.reviewDecision === "changes-requested") {
+    return { kind: "blocked", reason: "changes-requested" };
+  }
+
+  if (report !== undefined) {
+    const queueRemoval = report.changes.find((change) => change.kind === "merge-queue-removed");
+    if (queueRemoval?.kind === "merge-queue-removed") {
+      return {
+        kind: "blocked",
+        reason: "merge-queue-removed",
+        ...(queueRemoval.reason ? { detail: queueRemoval.reason } : {}),
+      };
+    }
+    const remarksChange = report.changes.find((change) => change.kind === "remarks");
+    if (remarksChange?.kind === "remarks") {
+      const authors = summarizeRemarkAuthors(remarksChange.remarks);
+      return {
+        kind: "blocked",
+        reason: "new-comments",
+        ...(authors ? { detail: authors } : {}),
+      };
+    }
+  }
+
+  if (detail.mergeQueue !== undefined) return { kind: "wait" };
+
+  const unread = detail.checks.some((check) => check.placeholder === true);
+  const checks = detail.checks.filter((check) => check.placeholder !== true);
+  const required = checks.filter((check) => check.required === true);
+  const gate = required.length > 0 ? required : checks;
+  const failedGate = gate.filter(isFailedCheck);
+  if (failedGate.length > 0) {
+    const names = summarizeCheckNames(failedGate);
+    return {
+      kind: "blocked",
+      reason: "checks-failed",
+      ...(names ? { detail: names } : {}),
+    };
+  }
+  const awaiting = checks.filter((check) => check.status === "action-required");
+  if (awaiting.length > 0) {
+    const names = summarizeCheckNames(awaiting);
+    return {
+      kind: "blocked",
+      reason: "checks-awaiting-approval",
+      ...(names ? { detail: names } : {}),
+    };
+  }
+  if (unread) return { kind: "wait" };
+  if (checks.length === 0) {
+    if (!isArmTime && report !== undefined && report.next.checksAwaitedSince === null) {
+      return { kind: "blocked", reason: "no-checks" };
+    }
+    return { kind: "wait" };
+  }
+  if (gate.some((check) => check.status === "pending")) return { kind: "wait" };
+  return { kind: "ready-to-merge" };
 }
 
 // GitHub renders these, so in a remark's prose they are presentation, not what the reviewer said.

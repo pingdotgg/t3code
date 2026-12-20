@@ -3,6 +3,7 @@ import {
   ArchiveIcon,
   CheckIcon,
   CircleCheckIcon,
+  CircleXIcon,
   ClockIcon,
   CompassIcon,
   CopyIcon,
@@ -34,6 +35,7 @@ import {
   type CommandPaletteActionItem,
   type CommandPaletteSubmenuItem,
 } from "./CommandPalette.logic";
+import { PullRequestGlyph } from "./pullRequest/pullRequestIcons";
 import { THREAD_ACTION_SHORTCUTS, type ThreadActionMenuId } from "./threadActionMenu.logic";
 
 const ICONS: Record<string, LucideIcon> = {
@@ -41,6 +43,7 @@ const ICONS: Record<string, LucideIcon> = {
   ungroup: UngroupIcon,
   archive: ArchiveIcon,
   "circle-check": CircleCheckIcon,
+  "circle-x": CircleXIcon,
   clock: ClockIcon,
   compass: CompassIcon,
   copy: CopyIcon,
@@ -48,6 +51,7 @@ const ICONS: Record<string, LucideIcon> = {
   folder: FolderIcon,
   "folder-plus": FolderPlusIcon,
   "git-branch": GitBranchIcon,
+  "git-merge": PullRequestGlyph.merged,
   hash: HashIcon,
   "mail-open": MailOpenIcon,
   "message-square": MessageSquareIcon,
@@ -71,6 +75,8 @@ const SKIPPED: ReadonlySet<ThreadActionMenuId> = new Set([
 
 const SEARCH_TERMS: Partial<Record<ThreadActionMenuId, ReadonlyArray<string>>> = {
   popout: ["popout", "pop out", "detach", "window", "new window", "main window"],
+  "auto-merge-settle": ["merge", "auto merge", "ci", "checks", "settle", "合并", "结束"],
+  "cancel-auto-merge-settle": ["cancel", "merge", "auto merge", "settle", "取消", "合并"],
 };
 
 /** The open thread's menu actions (settle, pin, snooze, archive...) as palette rows. */
