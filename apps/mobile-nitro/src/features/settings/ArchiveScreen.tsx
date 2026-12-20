@@ -13,8 +13,14 @@ import {
   createArchivedThreadSnapshotsAtomFamily,
   makeArchivedThreadsEnvironmentKey,
 } from "@t3tools/client-runtime/state/threads";
+import { threadSearchSubject } from "@t3tools/client-runtime/state/thread-search";
 import { AuthOrchestrationOperateScope, type EnvironmentId } from "@t3tools/contracts";
-import { projectSearchPathTerm } from "@t3tools/shared/paletteSearch";
+import {
+  foldSearchQuery,
+  projectSearchPathTerm,
+  rankSearchItems,
+  scoreThreadSearch,
+} from "@t3tools/shared/paletteSearch";
 import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
 import { Atom } from "effect/reactivity";
@@ -80,6 +86,7 @@ function archivedGroups(input: {
   readonly sortOrder: SortOrder;
 }): ReadonlyArray<ArchivedGroup> {
   const query = input.query.trim().toLocaleLowerCase();
+  const foldedQuery = foldSearchQuery(input.query);
   const matches = (value: string | null | undefined) =>
     value?.toLocaleLowerCase().includes(query) ?? false;
   const timestampOrder = input.sortOrder === "newest" ? Order.flip(Order.Number) : Order.Number;
@@ -103,7 +110,12 @@ function archivedGroups(input: {
         matches(input.labels.get(entry.environmentId));
       const kept = groupMatches
         ? threads
-        : threads.filter((thread) => matches(thread.title) || matches(thread.branch));
+        : rankSearchItems(threads, (thread, options) =>
+            scoreThreadSearch(foldedQuery, threadSearchSubject(thread, null), 0, {
+              ...options,
+              picks: false,
+            }),
+          ).map(({ item }) => item);
       if (kept.length === 0) continue;
       groups.push({
         key: `${project.environmentId}:${project.id}`,

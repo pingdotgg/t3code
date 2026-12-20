@@ -39,6 +39,20 @@ describe("KeybindingsSettings.logic", () => {
     ).toEqual(["chat.new"]);
   });
 
+  it("finds disabled and never-bound shortcuts by their Unassigned label", () => {
+    const rows = buildKeybindingRows(
+      compileResolvedKeybindingsConfig([
+        { command: "commandPalette.toggle", key: "mod+k", when: "false" },
+        { command: "chat.new", key: "mod+shift+o" },
+      ]),
+      "Linux x86_64",
+    );
+    const unassigned = filterKeybindingRows(rows, "unassigned", undefined, "Linux x86_64");
+    expect(unassigned.map((row) => row.command)).toContain("commandPalette.toggle");
+    expect(unassigned.some((row) => row.binding === null)).toBe(true);
+    expect(unassigned.map((row) => row.command)).not.toContain("chat.new");
+  });
+
   it("finds an accented label from an unaccented or decomposed query", () => {
     const rows = buildKeybindingRows(
       compileResolvedKeybindingsConfig([{ command: "chat.new", key: "mod+shift+o" }]),
