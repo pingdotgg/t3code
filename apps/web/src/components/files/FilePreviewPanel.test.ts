@@ -224,6 +224,26 @@ describe("document preview contents", () => {
     );
   });
 
+  it("shows the chosen entry of a drop-down form field whose RTF result is empty", () => {
+    const html = (source: string) => {
+      const result = openRtf(bytes(source));
+      if (result.type !== "document") throw new Error("Expected document");
+      return result.pages[0]!.html;
+    };
+    // LibreOffice writes the choice only as \ffres and the \ffl entries, with an empty \fldrslt.
+    expect(
+      html(
+        String.raw`{\rtf1\ansi Colour }{{\field{\*\fldinst { FORMDROPDOWN {\*\formfield{\fftype2\ffhaslistbox1\ffres1{\*\ffl Red}{\*\ffl Gr\'fcn}}}}}{\fldrslt {}}}}{ end {\v{\field{\*\fldinst { FORMDROPDOWN {\*\formfield{\fftype2\ffres0{\*\ffl secret}}}}}{\fldrslt {}}}}\par}`,
+      ),
+    ).toBe("<p data-rtf-whitespace>Colour Grün end <br></p>");
+    // \ffres25 means the default entry; a cached result is not shown twice.
+    expect(
+      html(
+        String.raw`{\rtf1\ansi Size {\field{\*\fldinst {FORMDROPDOWN }{\*\formfield{\fftype2\ffres25\ffhaslistbox\ffdefres1{\*\ffname D1}{\*\ffl Small}{\*\ffl Large}}}}{\fldrslt Large}}, box {\field{\*\fldinst {FORMCHECKBOX }{\*\formfield{\fftype1\ffres1\ffdefres0}}}{\fldrslt }}.\par}`,
+      ),
+    ).toBe("<p data-rtf-whitespace>Size Large, box .<br></p>");
+  });
+
   it("shows RTF runs that star their character style unless the style hides them", () => {
     const html = (source: string) => {
       const result = openRtf(bytes(source));
