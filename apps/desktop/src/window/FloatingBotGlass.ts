@@ -90,6 +90,11 @@ export function floatingBotContentSize(panel: FloatingBotViewSize): FloatingBotC
   return { width: panel.width - INSET_WIDTH, height: panel.height - INSET_HEIGHT };
 }
 
+// Electron's native int32 conversion rejects JavaScript -0 (`Math.round(-0.3)`).
+function roundScreenPoint(value: number): number {
+  return Math.round(value) + 0;
+}
+
 export function clampFloatingBotPosition(
   position: FloatingBotPoint,
   panelSize: FloatingBotViewSize,
@@ -100,8 +105,8 @@ export function clampFloatingBotPosition(
   const minY = area.y;
   const maxY = Math.max(minY, area.y + area.height - panelSize.height);
   return {
-    x: Math.round(Math.min(Math.max(position.x, minX), maxX)),
-    y: Math.round(Math.min(Math.max(position.y, minY), maxY)),
+    x: roundScreenPoint(Math.min(Math.max(position.x, minX), maxX)),
+    y: roundScreenPoint(Math.min(Math.max(position.y, minY), maxY)),
   };
 }
 
@@ -241,12 +246,14 @@ export function computeFloatingBotResizedBounds(
   return { x: clamped.x, y: clamped.y, width, height };
 }
 
-export function computeFloatingBotDraggedPosition(
-  startCursor: FloatingBotPoint,
-  currentCursor: FloatingBotPoint,
-  startBounds: FloatingBotRect,
+/** Minimum content extent kept inside a display's work area when dragging off-screen. */
+export const FLOATING_BOT_MIN_VISIBLE_EDGE = 64;
+
+function clampFloatingBotInsideAreas(
+  position: FloatingBotPoint,
+  panelSize: FloatingBotViewSize,
   activeArea: FloatingBotRect,
-  allAreas: ReadonlyArray<FloatingBotRect> = [activeArea],
+  allAreas: ReadonlyArray<FloatingBotRect>,
 ): FloatingBotPoint {
   const areas = allAreas.length > 0 ? allAreas : [activeArea];
   let minX = areas[0]!.x;
@@ -256,12 +263,11 @@ export function computeFloatingBotDraggedPosition(
     const right = area.x + area.width;
     if (right > maxRight) maxRight = right;
   }
-  const maxX = Math.max(minX, maxRight - startBounds.width);
-  const rawX = startBounds.x + (currentCursor.x - startCursor.x);
-  const clampedX = Math.round(Math.min(Math.max(rawX, minX), maxX));
+  const maxX = Math.max(minX, maxRight - panelSize.width);
+  const clampedX = roundScreenPoint(Math.min(Math.max(position.x, minX), maxX));
 
   const overlapping = areas.filter(
-    (area) => area.x < clampedX + startBounds.width && area.x + area.width > clampedX,
+    (area) => area.x < clampedX + panelSize.width && area.x + area.width > clampedX,
   );
   const verticalAreas = overlapping.length > 0 ? overlapping : [activeArea];
   let topMostY = verticalAreas[0]!.y;
@@ -272,12 +278,113 @@ export function computeFloatingBotDraggedPosition(
     if (bottom > bottomMostY) bottomMostY = bottom;
   }
   const minY = topMostY;
-  const maxY = Math.max(minY, bottomMostY - startBounds.height);
+  const maxY = Math.max(minY, bottomMostY - panelSize.height);
+  return {
+    x: clampedX,
+    y: roundScreenPoint(Math.min(Math.max(position.y, minY), maxY)),
+  };
+}
+
+/**
+ * Follows the cursor across displays and past outer screen edges, keeping at least
+ * `FLOATING_BOT_MIN_VISIBLE_EDGE` of the shown islands inside a work area so the panel remains
+ * grabbable.
+ */
+export function computeFloatingBotDraggedPosition(
+  startCursor: FloatingBotPoint,
+  currentCursor: FloatingBotPoint,
+  startBounds: FloatingBotRect,
+  activeArea: FloatingBotRect,
+  allAreas: ReadonlyArray<FloatingBotRect> = [activeArea],
+  headroom = 0,
+): FloatingBotPoint {
+  const areas = allAreas.length > 0 ? allAreas : [activeArea];
+  const cut = Math.max(0, -headroom);
+  const shownContentWidth = Math.max(1, startBounds.width - INSET_WIDTH);
+  const shownContentHeight = Math.max(1, startBounds.height - INSET_HEIGHT - cut);
+  const minVisibleX = Math.min(FLOATING_BOT_MIN_VISIBLE_EDGE, shownContentWidth);
+  const minVisibleY = Math.min(FLOATING_BOT_MIN_VISIBLE_EDGE, shownContentHeight);
+
+  let minAreaX = areas[0]!.x;
+  let maxAreaRight = areas[0]!.x + areas[0]!.width;
+  for (const area of areas) {
+    if (area.x < minAreaX) minAreaX = area.x;
+    const right = area.x + area.width;
+    if (right > maxAreaRight) maxAreaRight = right;
+  }
+  const minX = minAreaX + INSET_WIDTH + minVisibleX - startBounds.width;
+  const maxX = Math.max(minX, maxAreaRight - INSET_WIDTH - minVisibleX);
+  const rawX = startBounds.x + (currentCursor.x - startCursor.x);
+  const clampedX = roundScreenPoint(Math.min(Math.max(rawX, minX), maxX));
+
+  const contentLeft = clampedX + FLOATING_BOT_CONTENT_INSETS.left;
+  const contentRight = clampedX + startBounds.width - FLOATING_BOT_CONTENT_INSETS.right;
+  const overlapping = areas.filter(
+    (area) =>
+      area.x + FLOATING_BOT_CONTENT_INSETS.left < contentRight &&
+      area.x + area.width - FLOATING_BOT_CONTENT_INSETS.right > contentLeft,
+  );
+  const verticalAreas = overlapping.length > 0 ? overlapping : [activeArea];
+  let topMostY = verticalAreas[0]!.y;
+  let bottomMostY = verticalAreas[0]!.y + verticalAreas[0]!.height;
+  for (const area of verticalAreas) {
+    if (area.y < topMostY) topMostY = area.y;
+    const bottom = area.y + area.height;
+    if (bottom > bottomMostY) bottomMostY = bottom;
+  }
+  const minY = topMostY + INSET_HEIGHT + minVisibleY - startBounds.height;
+  const maxY = Math.max(minY, bottomMostY - INSET_HEIGHT - cut - minVisibleY);
   const rawY = startBounds.y + (currentCursor.y - startCursor.y);
   return {
     x: clampedX,
-    y: Math.round(Math.min(Math.max(rawY, minY), maxY)),
+    y: roundScreenPoint(Math.min(Math.max(rawY, minY), maxY)),
   };
+}
+
+/** Whether the shown islands keep enough room inside some display's work area to be grabbed. */
+export function isFloatingBotBoxVisibleOnDisplays(
+  box: FloatingBotRect,
+  areas: ReadonlyArray<FloatingBotRect>,
+  headroom = 0,
+): boolean {
+  const cut = Math.max(0, -headroom);
+  const left = box.x + FLOATING_BOT_CONTENT_INSETS.left;
+  const right = box.x + box.width - FLOATING_BOT_CONTENT_INSETS.right;
+  const top = box.y + cut + FLOATING_BOT_CONTENT_INSETS.top;
+  const bottom = box.y + box.height - FLOATING_BOT_CONTENT_INSETS.bottom;
+  const minVisibleX = Math.min(FLOATING_BOT_MIN_VISIBLE_EDGE, Math.max(1, right - left));
+  const minVisibleY = Math.min(FLOATING_BOT_MIN_VISIBLE_EDGE, Math.max(1, bottom - top));
+  return areas.some((area) => {
+    const workLeft = area.x + FLOATING_BOT_CONTENT_INSETS.left;
+    const workRight = area.x + area.width - FLOATING_BOT_CONTENT_INSETS.right;
+    const workTop = area.y + FLOATING_BOT_CONTENT_INSETS.top;
+    const workBottom = area.y + area.height - FLOATING_BOT_CONTENT_INSETS.bottom;
+    const overlapX = Math.min(right, workRight) - Math.max(left, workLeft);
+    const overlapY = Math.min(bottom, workBottom) - Math.max(top, workTop);
+    return overlapX >= minVisibleX && overlapY >= minVisibleY;
+  });
+}
+
+/**
+ * Returns on-screen bounds on `nearestArea` if a display change left the visible panel out of
+ * reach or larger than its display, or `null` when it can stay where it is.
+ */
+export function recoverFloatingBotBoundsForDisplays(input: {
+  readonly box: FloatingBotRect;
+  readonly content: FloatingBotContentSize;
+  readonly nearestArea: FloatingBotRect;
+  readonly allAreas: ReadonlyArray<FloatingBotRect>;
+  readonly headroom?: number;
+}): FloatingBotRect | null {
+  const { box, content, nearestArea, allAreas, headroom = 0 } = input;
+  const areas = allAreas.length > 0 ? allAreas : [nearestArea];
+  const fitsDisplay = box.width <= nearestArea.width && box.height <= nearestArea.height;
+  if (fitsDisplay && isFloatingBotBoxVisibleOnDisplays(box, areas, headroom)) return null;
+  return computeFloatingBotPanelBounds(
+    nearestArea,
+    { x: box.x - nearestArea.x, y: box.y - nearestArea.y },
+    content,
+  );
 }
 
 /**
@@ -351,9 +458,15 @@ const RELEASE_RESTING_MS = 40;
 /** A screen edge stops the cursor while the hand still throws; holding it there longer is a rest. */
 const RELEASE_HELD_BY_EDGE_MS = 150;
 const THROW_PROBE_STEP = 2;
-const THROW_RESPONSE_SECONDS = 0.35;
-/** A flight this close to its end has landed. */
+const THROW_OVERSHOOT_RESPONSE_SECONDS = 0.55;
+const THROW_RETURN_RESPONSE_SECONDS = 0.35;
+const THROW_OVERSHOOT_OMEGA = (2 * Math.PI) / THROW_OVERSHOOT_RESPONSE_SECONDS;
+const THROW_RETURN_OMEGA = (2 * Math.PI) / THROW_RETURN_RESPONSE_SECONDS;
+const THROW_LATERAL_DECAY = 5;
+const THROW_MAX_OVERSHOOT_FACTOR = 1.5;
+/** A flight this close to its resting place and this slow has landed. */
 const THROW_LANDED_POINTS = 1;
+const THROW_LANDED_SPEED = 12;
 
 /** Whether the cursor lies on the outer edge of the screens, where it cannot follow the hand. */
 export function isCursorOnScreenEdge(
@@ -412,44 +525,144 @@ export function computeFloatingBotReleaseVelocity(
   return { x: ((last.x - first.x) / span) * 1000, y: ((last.y - first.y) / span) * 1000 };
 }
 
-/** A thrown panel's flight to the screen edge it heads for, where it shows as a button. */
+type FloatingBotThrowAxis =
+  | {
+      readonly kind: "overshoot";
+      readonly from: number;
+      readonly to: number;
+      readonly v0: number;
+      readonly coastSeconds: number;
+      readonly startOffset: number;
+      readonly outOmega: number;
+      readonly peakAt: number;
+      readonly peakOffset: number;
+    }
+  | {
+      readonly kind: "spring";
+      readonly from: number;
+      readonly to: number;
+      readonly v0: number;
+    }
+  | {
+      readonly kind: "drift";
+      readonly from: number;
+      readonly to: number;
+    };
+
+/**
+ * A thrown panel's flight: it keeps its release velocity past the screen edge it heads for, then
+ * springs back inside the screen to `to`, where it shows as a button against `stash`.
+ */
 export interface FloatingBotThrow {
   readonly from: FloatingBotRect;
-  /** Where the flight turns to slide along the edge it met, or `to` when it does not slide. */
-  readonly via: FloatingBotRect;
   readonly to: FloatingBotRect;
   readonly stash: FloatingBotStash;
   readonly seconds: number;
-  /** The release speed in points per second, which the flight leaves with. */
-  readonly startSpeed: number;
-  /** The path's length in points, through `via`. */
-  readonly distance: number;
+  readonly axisX: FloatingBotThrowAxis;
+  readonly axisY: FloatingBotThrowAxis;
 }
 
-const THROW_OMEGA = (2 * Math.PI) / THROW_RESPONSE_SECONDS;
-
-/**
- * How far along its path a thrown panel is: a critically damped spring toward the path's end that
- * leaves at the release speed. A spring that would pass the end has met the screen's edge there.
- */
-function floatingBotThrowTravel(distance: number, startSpeed: number, t: number): number {
-  const offset =
-    (-distance + (startSpeed - THROW_OMEGA * distance) * t) * Math.exp(-THROW_OMEGA * t);
-  return Math.min(distance, distance + offset);
+function buildOvershootAxis(
+  from: number,
+  to: number,
+  v0: number,
+  panelExtent: number,
+): FloatingBotThrowAxis {
+  const sign = v0 >= 0 ? 1 : -1;
+  const distanceToEdge = sign * (to - from);
+  const coastSeconds = distanceToEdge > 0 ? distanceToEdge / Math.abs(v0) : 0;
+  const startOffset = distanceToEdge > 0 ? 0 : from - to;
+  const maxPeak = panelExtent * THROW_MAX_OVERSHOOT_FACTOR;
+  const outOmega =
+    Math.abs(startOffset) < maxPeak
+      ? Math.max(
+          THROW_OVERSHOOT_OMEGA,
+          Math.abs(v0) / Math.sqrt(maxPeak * maxPeak - startOffset * startOffset),
+        )
+      : Math.max(THROW_OVERSHOOT_OMEGA, Math.abs(v0) / 80);
+  const tauPeak = Math.atan2(Math.abs(v0), outOmega * Math.abs(startOffset)) / outOmega;
+  const peakOffset = sign * Math.hypot(startOffset, v0 / outOmega);
+  return {
+    kind: "overshoot",
+    from,
+    to,
+    v0,
+    coastSeconds,
+    startOffset,
+    outOmega,
+    peakAt: coastSeconds + tauPeak,
+    peakOffset,
+  };
 }
 
-function floatingBotThrowSeconds(distance: number, startSpeed: number): number {
-  let t = 0;
-  while (distance - floatingBotThrowTravel(distance, startSpeed, t) > THROW_LANDED_POINTS) {
+function evaluateThrowAxis(
+  axis: FloatingBotThrowAxis,
+  t: number,
+): { readonly position: number; readonly velocity: number } {
+  if (axis.kind === "overshoot") {
+    if (t <= axis.coastSeconds) {
+      return { position: axis.from + axis.v0 * t, velocity: axis.v0 };
+    }
+    if (t <= axis.peakAt) {
+      const tau = t - axis.coastSeconds;
+      const cos = Math.cos(axis.outOmega * tau);
+      const sin = Math.sin(axis.outOmega * tau);
+      return {
+        position: axis.to + axis.startOffset * cos + (axis.v0 / axis.outOmega) * sin,
+        velocity: -axis.startOffset * axis.outOmega * sin + axis.v0 * cos,
+      };
+    }
+    const tau = t - axis.peakAt;
+    const decay = Math.exp(-THROW_RETURN_OMEGA * tau);
+    return {
+      position: axis.to + axis.peakOffset * (1 + THROW_RETURN_OMEGA * tau) * decay,
+      velocity: -axis.peakOffset * THROW_RETURN_OMEGA * THROW_RETURN_OMEGA * tau * decay,
+    };
+  }
+  if (axis.kind === "spring") {
+    const u0 = axis.from - axis.to;
+    const decay = Math.exp(-THROW_RETURN_OMEGA * t);
+    return {
+      position: axis.to + (u0 + (axis.v0 + THROW_RETURN_OMEGA * u0) * t) * decay,
+      velocity: (axis.v0 - THROW_RETURN_OMEGA * (axis.v0 + THROW_RETURN_OMEGA * u0) * t) * decay,
+    };
+  }
+  const u0 = axis.from - axis.to;
+  const decay = Math.exp(-THROW_LATERAL_DECAY * t);
+  return {
+    position: axis.to + u0 * decay,
+    velocity: -THROW_LATERAL_DECAY * u0 * decay,
+  };
+}
+
+function throwAxisSeconds(axis: FloatingBotThrowAxis): number {
+  let t = axis.kind === "overshoot" ? axis.peakAt : 0;
+  if (axis.kind !== "overshoot") {
+    const initial = evaluateThrowAxis(axis, 0);
+    if (
+      Math.abs(initial.position - axis.to) <= THROW_LANDED_POINTS &&
+      Math.abs(initial.velocity) <= THROW_LANDED_SPEED
+    ) {
+      return 0;
+    }
+  }
+  while (t < 4) {
+    const { position, velocity } = evaluateThrowAxis(axis, t);
+    if (
+      Math.abs(position - axis.to) <= THROW_LANDED_POINTS &&
+      Math.abs(velocity) <= THROW_LANDED_SPEED
+    ) {
+      return t;
+    }
     t += 0.004;
   }
   return t;
 }
 
 /**
- * Where a panel released at `velocity` lands: where the drag's own limits first hold it on its
- * path, across seams to other screens. If its speed along the edge it met is still a throw's, it
- * slides along that edge into the corner. A release below the throw speed is no throw.
+ * Plans a thrown panel's flight from `box` at `velocity`: it flies past the outer display edge it
+ * heads for (crossing seams to other displays), then returns on a critically damped spring to a
+ * fully visible resting place against that edge. A release below the throw speed is no throw.
  */
 export function planFloatingBotThrow(input: {
   readonly box: FloatingBotRect;
@@ -461,19 +674,21 @@ export function planFloatingBotThrow(input: {
   const speed = Math.hypot(velocity.x, velocity.y);
   if (!(speed >= FLOATING_BOT_THROW_SPEED)) return null;
   const areas = input.allAreas.length > 0 ? input.allAreas : [activeArea];
+  const size = { width: box.width, height: box.height };
+  const startInside = { ...box, ...clampFloatingBotInsideAreas(box, size, activeArea, areas) };
   const left = Math.min(...areas.map((area) => area.x));
   const top = Math.min(...areas.map((area) => area.y));
   const right = Math.max(...areas.map((area) => area.x + area.width));
   const bottom = Math.max(...areas.map((area) => area.y + area.height));
   const reach = Math.hypot(right - left, bottom - top) + THROW_PROBE_STEP;
-  const origin = { x: 0, y: 0 };
   const stash: { x: FloatingBotStash["x"]; y: FloatingBotStash["y"] } = { x: null, y: null };
-  // Moves the box from `start` along `direction` until the drag's limits first hold it.
   const flyUntilHeld = (start: FloatingBotRect, direction: FloatingBotPoint) => {
     for (let travel = THROW_PROBE_STEP; travel <= reach; travel += THROW_PROBE_STEP) {
-      const shift = { x: direction.x * travel, y: direction.y * travel };
-      const free = { x: Math.round(start.x + shift.x), y: Math.round(start.y + shift.y) };
-      const held = computeFloatingBotDraggedPosition(origin, shift, start, activeArea, areas);
+      const free = {
+        x: roundScreenPoint(start.x + direction.x * travel),
+        y: roundScreenPoint(start.y + direction.y * travel),
+      };
+      const held = clampFloatingBotInsideAreas(free, size, activeArea, areas);
       if (held.x === free.x && held.y === free.y) continue;
       if (held.x !== free.x) stash.x = held.x < free.x ? "right" : "left";
       if (held.y !== free.y) stash.y = held.y < free.y ? "bottom" : "top";
@@ -481,47 +696,122 @@ export function planFloatingBotThrow(input: {
     }
     return null;
   };
-  const via = flyUntilHeld(box, { x: velocity.x / speed, y: velocity.y / speed });
+  const via = flyUntilHeld(startInside, { x: velocity.x / speed, y: velocity.y / speed });
   if (via === null) return null;
-  let to = via;
-  let slideSpeed = speed;
+  let target = via;
   if (stash.x === null && Math.abs(velocity.x) >= FLOATING_BOT_THROW_SPEED) {
-    to = flyUntilHeld(via, { x: Math.sign(velocity.x), y: 0 }) ?? via;
-    slideSpeed = Math.abs(velocity.x);
+    target = flyUntilHeld(via, { x: Math.sign(velocity.x), y: 0 }) ?? via;
   } else if (stash.y === null && Math.abs(velocity.y) >= FLOATING_BOT_THROW_SPEED) {
-    to = flyUntilHeld(via, { x: 0, y: Math.sign(velocity.y) }) ?? via;
-    slideSpeed = Math.abs(velocity.y);
+    target = flyUntilHeld(via, { x: 0, y: Math.sign(velocity.y) }) ?? via;
   }
-  const toWall = Math.hypot(via.x - box.x, via.y - box.y);
-  const distance = toWall + Math.hypot(to.x - via.x, to.y - via.y);
-  // A panel already against the edge loses the speed into it and slides with the rest. Rounding
-  // can leave a first leg of a few points to that edge.
-  const startSpeed = toWall > 2 * THROW_PROBE_STEP ? speed : slideSpeed;
+
+  const planAxis = <TWall extends "left" | "right" | "top" | "bottom">(
+    coord: "x" | "y",
+    vAxis: number,
+    fromCoord: number,
+    targetCoord: number,
+    wall: TWall | null,
+    panelExtent: number,
+    otherLand: number,
+    minWall: TWall,
+    maxWall: TWall,
+  ): {
+    readonly axis: FloatingBotThrowAxis;
+    readonly land: number;
+    readonly stashWall: TWall | null;
+  } => {
+    if (wall !== null && vAxis !== 0 && (wall === maxWall) === vAxis > 0) {
+      return {
+        axis: buildOvershootAxis(fromCoord, targetCoord, vAxis, panelExtent),
+        land: targetCoord,
+        stashWall: wall,
+      };
+    }
+    if (fromCoord !== targetCoord && (fromCoord - targetCoord) * vAxis > 0) {
+      const outWall = fromCoord > targetCoord ? maxWall : minWall;
+      return {
+        axis: buildOvershootAxis(fromCoord, targetCoord, vAxis, panelExtent),
+        land: targetCoord,
+        stashWall: wall ?? outWall,
+      };
+    }
+    if (wall === null) {
+      const roundedDrift = roundScreenPoint(fromCoord + vAxis / THROW_LATERAL_DECAY);
+      const candidate =
+        coord === "x" ? { x: roundedDrift, y: otherLand } : { x: otherLand, y: roundedDrift };
+      const clampedCoord = clampFloatingBotInsideAreas(candidate, size, activeArea, areas)[coord];
+      if (clampedCoord === roundedDrift) {
+        return {
+          axis: { kind: "drift", from: fromCoord, to: roundedDrift },
+          land: roundedDrift,
+          stashWall: null,
+        };
+      }
+      if (vAxis !== 0 && (roundedDrift - clampedCoord) * vAxis > 0) {
+        const hitWall = clampedCoord < roundedDrift ? maxWall : minWall;
+        return {
+          axis: buildOvershootAxis(fromCoord, clampedCoord, vAxis, panelExtent),
+          land: clampedCoord,
+          stashWall: hitWall,
+        };
+      }
+      return {
+        axis: { kind: "spring", from: fromCoord, to: clampedCoord, v0: vAxis },
+        land: clampedCoord,
+        stashWall: null,
+      };
+    }
+    return {
+      axis: { kind: "spring", from: fromCoord, to: targetCoord, v0: vAxis },
+      land: targetCoord,
+      stashWall: wall,
+    };
+  };
+
+  const plannedX = planAxis(
+    "x",
+    velocity.x,
+    box.x,
+    target.x,
+    stash.x,
+    box.width,
+    target.y,
+    "left",
+    "right",
+  );
+  const plannedY = planAxis(
+    "y",
+    velocity.y,
+    box.y,
+    target.y,
+    stash.y,
+    box.height,
+    plannedX.land,
+    "top",
+    "bottom",
+  );
+  const to = {
+    ...box,
+    ...clampFloatingBotInsideAreas({ x: plannedX.land, y: plannedY.land }, size, activeArea, areas),
+  };
   return {
     from: box,
-    via,
     to,
-    stash,
-    seconds: floatingBotThrowSeconds(distance, startSpeed),
-    startSpeed,
-    distance,
+    stash: { x: plannedX.stashWall, y: plannedY.stashWall },
+    seconds: Math.max(throwAxisSeconds(plannedX.axis), throwAxisSeconds(plannedY.axis)),
+    axisX: plannedX.axis,
+    axisY: plannedY.axis,
   };
 }
 
 /** Where a thrown panel is `elapsed` seconds into its flight. */
 export function floatingBotThrowBoxAt(flight: FloatingBotThrow, elapsed: number): FloatingBotRect {
-  const { from, via, to } = flight;
-  if (!(elapsed < flight.seconds)) return to;
-  const travel = floatingBotThrowTravel(flight.distance, flight.startSpeed, Math.max(0, elapsed));
-  const toWall = Math.hypot(via.x - from.x, via.y - from.y);
-  const [start, end, along] =
-    travel < toWall
-      ? [from, via, travel / toWall]
-      : [via, to, Math.min(1, (travel - toWall) / Math.hypot(to.x - via.x, to.y - via.y))];
+  if (!(elapsed < flight.seconds)) return flight.to;
+  const t = Math.max(0, elapsed);
   return {
-    ...from,
-    x: Math.round(start.x + (end.x - start.x) * along),
-    y: Math.round(start.y + (end.y - start.y) * along),
+    ...flight.from,
+    x: roundScreenPoint(evaluateThrowAxis(flight.axisX, t).position),
+    y: roundScreenPoint(evaluateThrowAxis(flight.axisY, t).position),
   };
 }
 

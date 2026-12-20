@@ -92,6 +92,7 @@ import {
   isPointOverFloatingBotMargin,
   parseFloatingBotGlassFrame,
   planFloatingBotThrow,
+  recoverFloatingBotBoundsForDisplays,
   type FloatingBotCursorSample,
   type FloatingBotNativeGlass,
   type FloatingBotPoint,
@@ -712,6 +713,7 @@ export const make = Effect.gen(function* () {
         gesture.startBox,
         area,
         Electron.screen.getAllDisplays().map((item) => floatingBotPlacementArea(item.workArea)),
+        floatingBotHeadroom,
       );
       next = { ...gesture.startBox, ...position };
     } else {
@@ -844,6 +846,51 @@ export const make = Effect.gen(function* () {
     } catch {
       return null;
     }
+  };
+  const readElectronScreen = (): Electron.Screen | null => {
+    try {
+      return Object.prototype.hasOwnProperty.call(Electron, "screen") ? Electron.screen : null;
+    } catch {
+      return null;
+    }
+  };
+  const recoverFloatingBotForDisplays = (displayRemoved: boolean) => {
+    const panel = floatingBotWindow;
+    const box = floatingBotBox;
+    if (!panel || panel.isDestroyed() || !panel.isVisible() || box === null) return;
+    if (floatingBotGesture !== null) return;
+    let interruptedFlight = false;
+    if (floatingBotGestureFiber !== null) {
+      if (!displayRemoved) return;
+      floatingBotFitHeldForStash = false;
+      stopFloatingBotGesture();
+      interruptedFlight = true;
+    }
+    const screen = readElectronScreen();
+    if (!screen) return;
+    const displays = screen.getAllDisplays();
+    if (displays.length === 0) return;
+    const nearest = screen.getDisplayMatching(box);
+    const nearestArea = floatingBotPlacementArea(nearest.workArea);
+    const recovered = interruptedFlight
+      ? computeFloatingBotPanelBounds(
+          nearestArea,
+          { x: box.x - nearestArea.x, y: box.y - nearestArea.y },
+          floatingBotContentSize(box),
+        )
+      : recoverFloatingBotBoundsForDisplays({
+          box,
+          content: floatingBotContentSize(box),
+          nearestArea,
+          allAreas: displays.map((item) => floatingBotPlacementArea(item.workArea)),
+          headroom: floatingBotHeadroom,
+        });
+    if (recovered === null) return;
+    floatingBotCollapsedYByDisplay.clear();
+    rememberFloatingBotOffset(
+      nearest,
+      placeFloatingBot(panel, recovered, fitFloatingBotHeadroom(recovered)),
+    );
   };
 
   const unregisterFloatingBotShortcut = () => {
@@ -1670,6 +1717,19 @@ export const make = Effect.gen(function* () {
       selfFiber = fiber;
       if (floatingBotGesture !== null) floatingBotGestureFiber = fiber;
     };
+    const onFloatingBotDisplayRemoved = () => recoverFloatingBotForDisplays(true);
+    const onFloatingBotDisplayMetricsChanged = (
+      _event: Electron.Event,
+      _display: Electron.Display,
+      changedMetrics: string[],
+    ) => {
+      if (changedMetrics.includes("bounds") || changedMetrics.includes("workArea")) {
+        recoverFloatingBotForDisplays(false);
+      }
+    };
+    const screen = readElectronScreen();
+    screen?.on?.("display-removed", onFloatingBotDisplayRemoved);
+    screen?.on?.("display-metrics-changed", onFloatingBotDisplayMetricsChanged);
     const ipcMain = readElectronIpcMain();
     ipcMain?.on?.(SET_FLOATING_BOT_FRAME_CHANNEL, onFloatingBotFrame);
     ipcMain?.on?.(SET_FLOATING_BOT_IGNORE_MOUSE_CHANNEL, onFloatingBotIgnoreMouse);
@@ -1967,6 +2027,8 @@ export const make = Effect.gen(function* () {
       ipcMain?.removeListener?.(SET_FLOATING_BOT_FRAME_CHANNEL, onFloatingBotFrame);
       ipcMain?.removeListener?.(SET_FLOATING_BOT_IGNORE_MOUSE_CHANNEL, onFloatingBotIgnoreMouse);
       ipcMain?.removeListener?.(SET_FLOATING_BOT_GESTURE_CHANNEL, onFloatingBotGesture);
+      screen?.removeListener?.("display-removed", onFloatingBotDisplayRemoved);
+      screen?.removeListener?.("display-metrics-changed", onFloatingBotDisplayMetricsChanged);
       if (!backendHasStarted) mainClosedDuringStartup = true;
       clearDevelopmentLoadRetry();
       clearBoundsPersist();
