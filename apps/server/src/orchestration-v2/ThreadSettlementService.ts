@@ -931,15 +931,26 @@ export const make = Effect.gen(function* () {
         return;
       }
       const primary = { at: settledAtMs, pendingWrites: 1, waiting: false };
-      const run = yield* projectScripts.runForThread({
-        threadId,
-        projectId: thread.projectId,
-        worktreePath,
-        trigger: "settle",
-        observeCompletion: {},
-        canWriteCommand: Effect.sync(() => primary.pendingWrites > 0),
-      });
+      // A ready shell can check permission before runForThread returns.
       settleActions.set(threadId, primary);
+      const run = yield* projectScripts
+        .runForThread({
+          threadId,
+          projectId: thread.projectId,
+          worktreePath,
+          trigger: "settle",
+          observeCompletion: {},
+          canWriteCommand: Effect.sync(
+            () => settleActions.get(threadId) === primary && primary.pendingWrites > 0,
+          ),
+        })
+        .pipe(
+          Effect.onError(() =>
+            Effect.sync(() => {
+              if (settleActions.get(threadId) === primary) settleActions.delete(threadId);
+            }),
+          ),
+        );
       // A link can be barred from running a script that another thread may run.
       if (run.status !== "started") {
         primary.pendingWrites = 0;
