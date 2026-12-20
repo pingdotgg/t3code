@@ -14623,5 +14623,20 @@
   "35191466396e93e0": ["+", ["percent"], " % maintenant"],
   "eb1790e015a8b351": ["+", ["percent"], " % Réinitialisation imminente"],
   "8e371011c030c973": ["+", ["percent"], " % dans ", ["duration"]],
-  "69b9a667f6add019": ["Référence dans ", ["source"]]
+  "69b9a667f6add019": ["Référence dans ", ["source"]],
+  "5ec36648cd7787bb": "Les nouveaux éléments arrivent désactivés. Les actions automatiques restent désactivées.",
+  "df1cdf98848e0ada": "Partager",
+  "2d3a512d647f0c39": "Garder différent sur cette machine",
+  "612c713646c80375": "Utiliser la version partagée",
+  "b18e7e8a9ae19556": "Ne plus partager entre environnements",
+  "e504c5cb30c0302f": "Les modèles peuvent contenir des commandes, des arguments et des chemins d’URL. Retirez tout secret avant de les partager. Les champs d’identification et l’état d’activation restent propres à chaque machine.",
+  "b5550427288c7e1b": "Cette connexion n’est pas autorisée à modifier ces paramètres.",
+  "ed81836d4f6594a9": ["Partage d’éléments · ", ["environment"]],
+  "4bbcf45a5431af18": "Serveur MCP",
+  "c1899370994a56c8": "Fournisseur",
+  "b7ed9428405781b8": "Source de données d’utilisation",
+  "c8fa70d919e60f58": "Action par défaut",
+  "c0f53b8949310eea": "Gardé en local",
+  "cc059f86f0920d11": "Partagé",
+  "ff5b5ded874ab25b": "Non partagé"
 }

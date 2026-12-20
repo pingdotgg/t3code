@@ -23874,6 +23874,15 @@
   "8d152cc8a5489b5d": "Valor",
   "2522e39d24c62c30": "Local",
   "012f2f5b52c0cbed": "Compartido",
-  "e6388474cc3f7067": "Usar versión compartida",
-  "aeee02ff2af85317": "Dejar de compartir entre entornos"
+  "df1cdf98848e0ada": "Compartir",
+  "2d3a512d647f0c39": "Mantener diferente en este equipo",
+  "612c713646c80375": "Usar versión compartida",
+  "b18e7e8a9ae19556": "Dejar de compartir entre entornos",
+  "b7ed9428405781b8": "Fuente de uso",
+  "c8fa70d919e60f58": "Acción predeterminada",
+  "c0f53b8949310eea": "Local",
+  "cc059f86f0920d11": "Compartido",
+  "ff5b5ded874ab25b": "Sin compartir",
+  "ed81836d4f6594a9": ["Compartir elementos · ", ["environment"]],
+  "4bbcf45a5431af18": "Servidor MCP"
 }

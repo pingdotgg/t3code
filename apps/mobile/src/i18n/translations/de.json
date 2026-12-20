@@ -14615,5 +14615,20 @@
   "35191466396e93e0": ["+", ["percent"], " % jetzt"],
   "eb1790e015a8b351": ["+", ["percent"], " % Wird gleich zurückgesetzt"],
   "8e371011c030c973": ["+", ["percent"], " % in ", ["duration"]],
-  "69b9a667f6add019": ["Referenz in ", ["source"]]
+  "69b9a667f6add019": ["Referenz in ", ["source"]],
+  "5ec36648cd7787bb": "Neue Einträge sind zunächst deaktiviert. Automatische Aktionen bleiben aus.",
+  "df1cdf98848e0ada": "Teilen",
+  "2d3a512d647f0c39": "Auf diesem Rechner anders behalten",
+  "612c713646c80375": "Geteilte Version verwenden",
+  "b18e7e8a9ae19556": "Teilen auf Umgebungen beenden",
+  "e504c5cb30c0302f": "Vorlagen können Befehle, Argumente und URL-Pfade enthalten. Entferne vor dem Teilen alle geheimen Daten daraus. Anmeldefelder und Aktivierungsstatus bleiben lokal.",
+  "b5550427288c7e1b": "Dieser Verbindung fehlt die Berechtigung, diese Einstellungen zu ändern.",
+  "ed81836d4f6594a9": ["Elemente teilen · ", ["environment"]],
+  "4bbcf45a5431af18": "MCP-Server",
+  "c1899370994a56c8": "Anbieter",
+  "b7ed9428405781b8": "Nutzungsquelle",
+  "c8fa70d919e60f58": "Standardaktion",
+  "c0f53b8949310eea": "Lokal behalten",
+  "cc059f86f0920d11": "Geteilt",
+  "ff5b5ded874ab25b": "Nicht geteilt"
 }

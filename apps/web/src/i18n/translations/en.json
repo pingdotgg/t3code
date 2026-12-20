@@ -23568,6 +23568,15 @@
   "8d152cc8a5489b5d": "Value",
   "2522e39d24c62c30": "Kept local",
   "012f2f5b52c0cbed": "Shared",
-  "e6388474cc3f7067": "Use shared version",
-  "aeee02ff2af85317": "Stop sharing across environments"
+  "df1cdf98848e0ada": "Share",
+  "2d3a512d647f0c39": "Keep different on this machine",
+  "612c713646c80375": "Use shared version",
+  "b18e7e8a9ae19556": "Stop sharing across environments",
+  "b7ed9428405781b8": "Usage source",
+  "c8fa70d919e60f58": "Default action",
+  "c0f53b8949310eea": "Kept local",
+  "cc059f86f0920d11": "Shared",
+  "ff5b5ded874ab25b": "Not shared",
+  "ed81836d4f6594a9": ["Item sharing · ", ["environment"]],
+  "4bbcf45a5431af18": "MCP server"
 }

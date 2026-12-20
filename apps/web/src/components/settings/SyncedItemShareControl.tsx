@@ -1,16 +1,15 @@
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
-  type EnvironmentId,
-  isManagedSettingPath,
-  requiredScopesForServerSettingsPatch,
-  type ServerSettingsPatch,
-  type SyncedItemCollection,
-  syncedItemEntryKey,
-} from "@t3tools/contracts";
-import { getSyncedItemState } from "@t3tools/shared/settingsSync";
+  ITEM_SHARING_WARNING,
+  type SyncedItemAction,
+  syncedItemControl,
+  syncedItemDisabledReason,
+  syncedItemWrite,
+} from "@t3tools/client-runtime/state/synced-items";
+import type { EnvironmentId, SyncedItemCollection } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
-import { T, useGT, useMessages, msg } from "gt-react";
+import { T, useMessages, msg } from "gt-react";
 import { GlobeIcon, PinIcon } from "lucide-react";
 
 import { useEnvironments } from "../../state/environments";
@@ -34,45 +33,28 @@ export function SyncedItemShareControl({
   readonly itemId: string;
   readonly disabled?: boolean;
 }) {
-  const gt = useGT();
   const m = useMessages();
   const { environments } = useEnvironments();
   const persistServer = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
-  const itemKey = syncedItemEntryKey(collection, itemId);
-  const sharePatch = { settingsSyncSharedItems: { [itemKey]: true } };
-  const permitted = useAtomValue(
-    serverEnvironment.updateSettings.permissionAtom(environmentId, { patch: sharePatch }),
-  );
   const env = environments.find((candidate) => candidate.environmentId === environmentId);
-  const config = env?.serverConfig;
-  if (
-    !config ||
-    config.environment.capabilities.settingsSync !== true ||
-    !config.settings.syncSettingsEnabled
-  ) {
-    return null;
-  }
-
-  const state = getSyncedItemState(config.settings, environmentId, collection, itemId);
-  if (environments.length <= 1 && !state.shared) return null;
-  const itemExists =
-    collection === "defaultProjectScripts"
-      ? config.settings.defaultProjectScripts.some((script) => script.id === itemId)
-      : Object.hasOwn(config.settings[collection], itemId);
-  if (!state.shared && !itemExists) return null;
-
-  const path = collection === "defaultProjectScripts" ? collection : `${collection}.${itemId}`;
-  const reason =
-    config.managedPolicy && isManagedSettingPath(config.managedPolicy, path)
-      ? gt`Managed by ${{ organization: config.managedPolicy.organization }}.`
-      : !permitted
-        ? m(msg("This connection lacks permission to change these settings."))
-        : undefined;
-  const sendPatch = (patch: ServerSettingsPatch) => {
-    const missing = requiredScopesForServerSettingsPatch(patch).find(
-      (scope) => !readEnvironmentScope(environmentId, scope),
-    );
-    if (missing !== undefined) {
+  const state = syncedItemControl(
+    environmentId,
+    env?.serverConfig,
+    environments.length,
+    collection,
+    itemId,
+  );
+  const permitted = useAtomValue(
+    serverEnvironment.updateSettings.permissionAtom(
+      environmentId,
+      state ? { patch: state.actions[0].patch } : undefined,
+    ),
+  );
+  if (!state) return null;
+  const reason = syncedItemDisabledReason(state, permitted, m);
+  const send = (action: SyncedItemAction) => {
+    const write = syncedItemWrite(state, action, readEnvironmentScope);
+    if (!write) {
       toastManager.add({
         type: "error",
         title: m(msg("Setting not saved")),
@@ -80,7 +62,7 @@ export function SyncedItemShareControl({
       });
       return;
     }
-    void persistServer({ environmentId, input: { patch } }).then((result) => {
+    void persistServer(write).then((result) => {
       if (result._tag === "Success") return;
       const failure = Cause.squash(result.cause);
       toastManager.add({
@@ -99,13 +81,13 @@ export function SyncedItemShareControl({
           size="xs"
           variant="ghost"
           disabled={disabled || reason !== undefined}
-          onClick={() => sendPatch(sharePatch)}
+          onClick={() => send("share")}
         />
       }
-      label={gt`Templates can include commands, arguments, and URL paths. Remove any secrets from them before sharing. Credential fields and on/off settings stay local.`}
+      label={m(ITEM_SHARING_WARNING)}
     >
       <GlobeIcon aria-hidden className="size-3" />
-      <T>Share</T>
+      {m(state.actions[0].label)}
     </SharedTooltipTrigger>
   ) : (
     <Menu>
@@ -132,18 +114,11 @@ export function SyncedItemShareControl({
         )}
       </MenuTrigger>
       <MenuPopup align="end">
-        {state.localOverride ? (
-          <MenuItem onClick={() => sendPatch({ settingsSyncLocalOverrides: { [itemKey]: false } })}>
-            <T>Use shared version</T>
+        {state.actions.map(({ action, label }) => (
+          <MenuItem key={action} onClick={() => send(action)}>
+            {m(label)}
           </MenuItem>
-        ) : (
-          <MenuItem onClick={() => sendPatch({ settingsSyncLocalOverrides: { [itemKey]: true } })}>
-            <T>Keep different on this machine</T>
-          </MenuItem>
-        )}
-        <MenuItem onClick={() => sendPatch({ settingsSyncSharedItems: { [itemKey]: false } })}>
-          <T>Stop sharing across environments</T>
-        </MenuItem>
+        ))}
       </MenuPopup>
     </Menu>
   );

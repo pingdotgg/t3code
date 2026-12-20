@@ -15694,5 +15694,20 @@
   "35191466396e93e0": ["+", ["percent"], "% teraz"],
   "eb1790e015a8b351": ["+", ["percent"], "% resetuje się za chwilę"],
   "8e371011c030c973": ["+", ["percent"], "% za ", ["duration"]],
-  "69b9a667f6add019": ["Odwołanie w ", ["source"]]
+  "69b9a667f6add019": ["Odwołanie w ", ["source"]],
+  "5ec36648cd7787bb": "Nowe elementy są domyślnie wyłączone. Automatyczne akcje pozostają wyłączone.",
+  "df1cdf98848e0ada": "Udostępnij",
+  "2d3a512d647f0c39": "Zachowaj inną wartość na tym komputerze",
+  "612c713646c80375": "Użyj udostępnionej wersji",
+  "b18e7e8a9ae19556": "Przestań udostępniać między środowiskami",
+  "e504c5cb30c0302f": "Szablony mogą zawierać polecenia, argumenty i ścieżki URL. Przed udostępnieniem usuń z nich wszelkie poufne dane. Pola danych logowania i ustawienia włączania pozostają lokalne.",
+  "b5550427288c7e1b": "To połączenie nie ma uprawnień do zmiany tych ustawień.",
+  "ed81836d4f6594a9": ["Udostępnianie elementów · ", ["environment"]],
+  "4bbcf45a5431af18": "Serwer MCP",
+  "c1899370994a56c8": "Dostawca",
+  "b7ed9428405781b8": "Źródło danych o użyciu",
+  "c8fa70d919e60f58": "Akcja domyślna",
+  "c0f53b8949310eea": "Lokalnie",
+  "cc059f86f0920d11": "Udostępniono",
+  "ff5b5ded874ab25b": "Nieudostępnione"
 }

@@ -23707,6 +23707,15 @@
   "8d152cc8a5489b5d": "Värde",
   "2522e39d24c62c30": "Behålls lokalt",
   "012f2f5b52c0cbed": "Delad",
-  "e6388474cc3f7067": "Använd delad version",
-  "aeee02ff2af85317": "Sluta dela mellan miljöer"
+  "df1cdf98848e0ada": "Dela",
+  "2d3a512d647f0c39": "Behåll annorlunda på den här datorn",
+  "612c713646c80375": "Använd delad version",
+  "b18e7e8a9ae19556": "Sluta dela mellan miljöer",
+  "b7ed9428405781b8": "Användningskälla",
+  "c8fa70d919e60f58": "Standardåtgärd",
+  "c0f53b8949310eea": "Behålls lokalt",
+  "cc059f86f0920d11": "Delad",
+  "ff5b5ded874ab25b": "Delas inte",
+  "ed81836d4f6594a9": ["Objektdelning · ", ["environment"]],
+  "4bbcf45a5431af18": "MCP-server"
 }

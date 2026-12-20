@@ -14562,5 +14562,20 @@
   "35191466396e93e0": ["+", ["percent"], "% agora"],
   "eb1790e015a8b351": ["+", ["percent"], "% Renova em instantes"],
   "8e371011c030c973": ["+", ["percent"], "% em ", ["duration"]],
-  "69b9a667f6add019": ["Referência em ", ["source"]]
+  "69b9a667f6add019": ["Referência em ", ["source"]],
+  "5ec36648cd7787bb": "Novos itens chegam desativados. As ações automáticas continuam desativadas.",
+  "df1cdf98848e0ada": "Compartilhar",
+  "2d3a512d647f0c39": "Manter diferente nesta máquina",
+  "612c713646c80375": "Usar versão compartilhada",
+  "b18e7e8a9ae19556": "Parar de compartilhar entre ambientes",
+  "e504c5cb30c0302f": "Os modelos podem incluir comandos, argumentos e caminhos de URL. Remova deles os dados secretos antes de compartilhar. Os campos de credenciais e o estado de ativação ficam em cada máquina.",
+  "b5550427288c7e1b": "Esta conexão não tem permissão para alterar estas configurações.",
+  "ed81836d4f6594a9": ["Compartilhamento de itens · ", ["environment"]],
+  "4bbcf45a5431af18": "Servidor MCP",
+  "c1899370994a56c8": "Provedor",
+  "b7ed9428405781b8": "Fonte de dados de uso",
+  "c8fa70d919e60f58": "Ação padrão",
+  "c0f53b8949310eea": "Mantido local",
+  "cc059f86f0920d11": "Compartilhado",
+  "ff5b5ded874ab25b": "Não compartilhado"
 }

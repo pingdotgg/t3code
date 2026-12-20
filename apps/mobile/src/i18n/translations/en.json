@@ -14341,5 +14341,20 @@
   "35191466396e93e0": ["+", ["percent"], "% now"],
   "eb1790e015a8b351": ["+", ["percent"], "% Resets momentarily"],
   "8e371011c030c973": ["+", ["percent"], "% in ", ["duration"]],
-  "69b9a667f6add019": ["Reference in ", ["source"]]
+  "69b9a667f6add019": ["Reference in ", ["source"]],
+  "5ec36648cd7787bb": "New items arrive disabled. Automatic actions stay off.",
+  "df1cdf98848e0ada": "Share",
+  "2d3a512d647f0c39": "Keep different on this machine",
+  "612c713646c80375": "Use shared version",
+  "b18e7e8a9ae19556": "Stop sharing across environments",
+  "e504c5cb30c0302f": "Templates can include commands, arguments, and URL paths. Remove any secrets from them before sharing. Credential fields and on/off settings stay local.",
+  "b5550427288c7e1b": "This connection lacks permission to change these settings.",
+  "ed81836d4f6594a9": ["Item sharing · ", ["environment"]],
+  "4bbcf45a5431af18": "MCP server",
+  "c1899370994a56c8": "Provider",
+  "b7ed9428405781b8": "Usage source",
+  "c8fa70d919e60f58": "Default action",
+  "c0f53b8949310eea": "Kept local",
+  "cc059f86f0920d11": "Shared",
+  "ff5b5ded874ab25b": "Not shared"
 }

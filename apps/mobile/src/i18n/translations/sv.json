@@ -14427,5 +14427,20 @@
   "35191466396e93e0": ["+", ["percent"], " % nu"],
   "eb1790e015a8b351": ["+", ["percent"], " % Återställs strax"],
   "8e371011c030c973": ["+", ["percent"], " % om ", ["duration"]],
-  "69b9a667f6add019": ["Referens i ", ["source"]]
+  "69b9a667f6add019": ["Referens i ", ["source"]],
+  "5ec36648cd7787bb": "Nya objekt är inaktiverade när de tas emot. Automatiska åtgärder förblir avstängda.",
+  "df1cdf98848e0ada": "Dela",
+  "2d3a512d647f0c39": "Behåll annorlunda på den här datorn",
+  "612c713646c80375": "Använd delad version",
+  "b18e7e8a9ae19556": "Sluta dela mellan miljöer",
+  "e504c5cb30c0302f": "Mallar kan innehålla kommandon, argument och URL-sökvägar. Ta bort eventuella hemligheter från dem innan du delar. Fält för inloggningsuppgifter och inställningar för aktivering förblir lokala.",
+  "b5550427288c7e1b": "Den här anslutningen saknar behörighet att ändra de här inställningarna.",
+  "ed81836d4f6594a9": ["Objektdelning · ", ["environment"]],
+  "4bbcf45a5431af18": "MCP-server",
+  "c1899370994a56c8": "Leverantör",
+  "b7ed9428405781b8": "Användningskälla",
+  "c8fa70d919e60f58": "Standardåtgärd",
+  "c0f53b8949310eea": "Behålls lokalt",
+  "cc059f86f0920d11": "Delad",
+  "ff5b5ded874ab25b": "Delas inte"
 }

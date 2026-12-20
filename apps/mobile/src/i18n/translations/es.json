@@ -14578,5 +14578,20 @@
   "35191466396e93e0": ["+", ["percent"], " % ahora"],
   "eb1790e015a8b351": ["+", ["percent"], " % Se restablece en un momento"],
   "8e371011c030c973": ["+", ["percent"], " % en ", ["duration"]],
-  "69b9a667f6add019": ["Referencia en ", ["source"]]
+  "69b9a667f6add019": ["Referencia en ", ["source"]],
+  "5ec36648cd7787bb": "Los elementos nuevos llegan desactivados. Las acciones automáticas siguen desactivadas.",
+  "df1cdf98848e0ada": "Compartir",
+  "2d3a512d647f0c39": "Mantener diferente en este equipo",
+  "612c713646c80375": "Usar versión compartida",
+  "b18e7e8a9ae19556": "Dejar de compartir entre entornos",
+  "e504c5cb30c0302f": "Las plantillas pueden incluir comandos, argumentos y rutas de URL. Elimina los secretos que contengan antes de compartirlas. Los campos de credenciales y el estado de activación se mantienen en cada equipo.",
+  "b5550427288c7e1b": "Esta conexión no tiene permiso para cambiar estos ajustes.",
+  "ed81836d4f6594a9": ["Compartir elementos · ", ["environment"]],
+  "4bbcf45a5431af18": "Servidor MCP",
+  "c1899370994a56c8": "Proveedor",
+  "b7ed9428405781b8": "Fuente de uso",
+  "c8fa70d919e60f58": "Acción predeterminada",
+  "c0f53b8949310eea": "Local",
+  "cc059f86f0920d11": "Compartido",
+  "ff5b5ded874ab25b": "Sin compartir"
 }

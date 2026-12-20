@@ -6,13 +6,20 @@ import {
   DEFAULT_SERVER_SETTINGS,
   type AuthSessionState,
   EnvironmentId,
+  hostOverrideEntryKey,
+  McpServerName,
+  ProviderDriverKind,
+  ProviderInstanceId,
   ServerSettingsError,
+  syncedItemEntryKey,
+  UsageLimitSourceId,
   WS_METHODS,
   type ServerSettingsPatch,
   type ServerConfig,
   type SettingsSyncEntries,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
+import { applyLocalPatchToSyncedSettings } from "@t3tools/shared/settingsSync";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -29,10 +36,150 @@ import type { RpcSession } from "../rpc/session.ts";
 import * as EnvironmentServers from "./environmentServers.ts";
 import * as EnvironmentSessions from "./environmentSessions.ts";
 import * as SettingsSync from "./settingsSync.ts";
+import {
+  syncedItemApplied,
+  syncedItemControl,
+  syncedItemRows,
+  syncedItemWrite,
+} from "./syncedItems.ts";
 
 const envA = EnvironmentId.make("env-a");
 const envB = EnvironmentId.make("env-b");
 const envReadOnly = EnvironmentId.make("env-guest");
+
+describe("Per-item settings controls", () => {
+  const config = {
+    environment: { capabilities: { settingsSync: true } },
+    settings: {
+      ...DEFAULT_SERVER_SETTINGS,
+      syncSettingsEnabled: true,
+      mcpServers: {
+        [McpServerName.make("docs")]: {
+          enabled: true,
+          transport: { type: "stdio", command: "example", args: [], env: [] },
+        },
+      },
+      providerInstances: {
+        [ProviderInstanceId.make("work")]: {
+          driver: ProviderDriverKind.make("codex"),
+          displayName: "Work",
+          enabled: true,
+        },
+      },
+      usageLimitSources: {
+        [UsageLimitSourceId.make("quota")]: {
+          kind: "http",
+          url: "https://example.invalid/private",
+          managementKey: "",
+          enabled: false,
+        },
+      },
+      defaultProjectScripts: [
+        { id: "run:1", name: "Run", command: "example", icon: "play", runOnWorktreeCreate: true },
+      ],
+    },
+  } as const;
+
+  it("shares only an item key on the chosen host and rechecks its grants at submission", () => {
+    const rows = syncedItemRows(envA, config, 2);
+    expect(rows.map((row) => row.label)).toEqual(["docs", "Work", "quota", "Run"]);
+    expect(JSON.stringify(rows)).not.toContain("example");
+    for (const row of rows) {
+      const extra =
+        row.collection === "defaultProjectScripts"
+          ? AuthOrchestrationOperateScope
+          : AuthProvidersManageScope;
+      expect(syncedItemWrite(row, "share", (_, scope) => scope !== extra)).toBeNull();
+      expect(
+        syncedItemWrite(row, "share", (_, scope) => scope !== AuthSettingsWriteScope),
+      ).toBeNull();
+      expect(syncedItemWrite(row, "share", (id) => id === envA)).toEqual({
+        environmentId: envA,
+        input: { patch: { settingsSyncSharedItems: { [row.key]: true } } },
+      });
+      expect(syncedItemWrite(row, "rejoin", () => true)).toBeNull();
+    }
+    expect(rows.at(-1)?.key).toBe("item:defaultProjectScripts:run%3A1");
+  });
+
+  it("hides ineligible items and prevents a managed item from being shared", () => {
+    expect(syncedItemRows(envA, config, 1)).toEqual([]);
+    expect(syncedItemRows(envA, { ...config, environment: { capabilities: {} } }, 2)).toEqual([]);
+    expect(
+      syncedItemRows(
+        envA,
+        { ...config, settings: { ...config.settings, syncSettingsEnabled: false } },
+        2,
+      ),
+    ).toEqual([]);
+    expect(syncedItemControl(envA, config, 2, "mcpServers", "missing")).toBeNull();
+    const locked = syncedItemControl(
+      envA,
+      {
+        ...config,
+        managedPolicy: { organization: "Example", lockedSettings: ["mcpServers.docs.transport"] },
+      },
+      2,
+      "mcpServers",
+      "docs",
+    );
+    expect(locked?.managedBy).toBe("Example");
+    expect(syncedItemWrite(locked!, "share", () => true)).toBeNull();
+  });
+
+  it("keeps recovery available on the last host without writing activation or template fields", () => {
+    const key = syncedItemEntryKey("mcpServers", "docs");
+    const stamp = { ms: 1, counter: 0, envId: envB };
+    const following = {
+      [key]: { value: { ...config.settings.mcpServers.docs, enabled: false }, stamp },
+    };
+    const rows = (syncedSettings: SettingsSyncEntries) =>
+      syncedItemRows(
+        envA,
+        {
+          ...config,
+          settings: { ...config.settings, syncedSettings },
+        },
+        1,
+      );
+    const [shared] = rows(following);
+    expect(syncedItemWrite(shared!, "keepLocal", () => true)?.input.patch).toEqual({
+      settingsSyncLocalOverrides: { [key]: true },
+    });
+    const [pinned] = rows({
+      ...following,
+      [hostOverrideEntryKey(envA, key)]: { value: null, stamp },
+    });
+    expect(syncedItemWrite(pinned!, "keepLocal", () => true)).toBeNull();
+    expect(syncedItemWrite(pinned!, "rejoin", () => true)?.input.patch).toEqual({
+      settingsSyncLocalOverrides: { [key]: false },
+    });
+    expect(syncedItemWrite(pinned!, "stop", () => true)?.input.patch).toEqual({
+      settingsSyncSharedItems: { [key]: false },
+    });
+    expect(rows({ [key]: { value: null, stamp, cleared: true } })).toEqual([]);
+
+    const removed = {
+      ...config.settings,
+      mcpServers: {},
+      syncedSettings: { ...following, [hostOverrideEntryKey(envA, key)]: { value: null, stamp } },
+    };
+    const [recover] = syncedItemRows(envA, { ...config, settings: removed }, 1);
+    expect(recover?.key).toBe(key);
+    const write = syncedItemWrite(recover!, "rejoin", () => true)!;
+    const restored = applyLocalPatchToSyncedSettings({
+      selfEnvId: envA,
+      previousSettings: removed,
+      nextSettings: removed,
+      patch: write.input.patch,
+      nowMs: 5,
+    });
+    expect(syncedItemApplied(recover!, "rejoin", removed)).toBe(false);
+    expect(syncedItemApplied(recover!, "rejoin", restored)).toBe(true);
+    expect(restored.mcpServers.docs?.enabled).toBe(false);
+    expect(restored.settingsSyncLocal.pendingMcpServers).toContain("docs");
+  });
+});
 
 describe("SettingsSync client carrier", () => {
   it("requires settings write access for both the eligibility probe and merge", () => {
