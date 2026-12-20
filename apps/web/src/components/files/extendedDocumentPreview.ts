@@ -512,34 +512,70 @@ function withoutOdsDrawings(node: XmlNode): XmlNode | undefined {
   return children ? { ...node, children } : node;
 }
 // Calc saves a raised or lowered run, such as the 2 of m², as a span with a text style.
-// A nested span's own position, including baseline "0%", overrides its parent's.
+// A nested span's own position or display flag overrides its parent's.
 function withOdsScriptNumbers(
   node: XmlNode,
   styles: Map<string, XmlNode>,
   script: "sup" | "sub" | null = null,
-): XmlNode {
+  hidden = false,
+): { readonly node: XmlNode | null; readonly droppedHidden: boolean } {
+  const paragraph = node.name === "text:p" || node.name === "text:h";
+  const childHidden =
+    node.name === "text:span" || paragraph
+      ? (odfStyleHidden(styles, paragraph ? "paragraph" : "text", node.attrs["text:style-name"]) ??
+        hidden)
+      : hidden;
   if (node.name === "#text") {
+    if (hidden) return { node: null, droppedHidden: node.text.length > 0 };
     const value = script && scriptNumber(script, node.text);
-    return value ? { ...node, text: value } : node;
+    return { node: value ? { ...node, text: value } : node, droppedHidden: false };
+  }
+  if (
+    hidden &&
+    (node.name === "text:s" || node.name === "text:tab" || node.name === "text:line-break")
+  ) {
+    return { node: null, droppedHidden: true };
   }
   const own =
     node.name === "text:span"
       ? odfStyleMarks(styles, "text", node.attrs["text:style-name"]).script
       : undefined;
   const childScript = own === undefined ? script : own;
-  const children = node.children.map((child) => withOdsScriptNumbers(child, styles, childScript));
-  return children.some((child, index) => child !== node.children[index])
-    ? { ...node, children }
-    : node;
+  const children: XmlNode[] = [];
+  let changed = false;
+  let droppedHidden = false;
+  for (const child of node.children) {
+    const next = withOdsScriptNumbers(child, styles, childScript, childHidden);
+    if (next.droppedHidden) droppedHidden = true;
+    if (next.node === null) {
+      changed = true;
+      continue;
+    }
+    if (next.node !== child) changed = true;
+    children.push(next.node);
+  }
+  return { node: changed ? { ...node, children } : node, droppedHidden };
 }
-function odsCellText(cell: XmlNode, styles: Map<string, XmlNode>): string {
+function odsCellText(
+  cell: XmlNode,
+  styles: Map<string, XmlNode>,
+): { readonly text: string; readonly droppedHidden: boolean } {
+  let droppedHidden = false;
   const paragraphs = cell.children
     .filter((child) => child.name !== "office:annotation")
     .map(withoutOdsDrawings)
-    .map((child) => child && withOdsScriptNumbers(child, styles))
+    .map((child) => {
+      if (!child) return null;
+      const styled = withOdsScriptNumbers(child, styles);
+      if (styled.droppedHidden) droppedHidden = true;
+      return styled.node;
+    })
     .flatMap((child) => (!child ? [] : child.name === "text:p" ? [child] : find(child, "text:p")))
     .map(text);
-  return paragraphs.some(Boolean) ? paragraphs.join("\n") : "";
+  return {
+    text: paragraphs.some(Boolean) ? paragraphs.join("\n") : "",
+    droppedHidden,
+  };
 }
 function odsColumnRunEnd(node: XmlNode, start: number): number {
   const end = start + repeat(node.attrs["table:number-columns-repeated"], Number.MAX_SAFE_INTEGER);
@@ -569,16 +605,33 @@ export async function openDocument(
     if (!tables.length || tables.length > 100) throw new PreviewError({ code: "ods-sheet-count" });
     const hidden = new Set<string>();
     const textStyles = new Map<string, XmlNode>();
-    for (const style of find(root, "style:style", "office:body")) {
-      const name = style.attrs["style:name"];
-      if (!name) continue;
-      if (style.attrs["style:family"] === "text") textStyles.set(`auto\ntext\n${name}`, style);
-      if (
-        style.attrs["style:family"] === "table" &&
-        find(style, "style:table-properties")[0]?.attrs["table:display"]?.trim() === "false"
-      )
-        hidden.add(name);
+    let named: XmlNode[] = [];
+    const stylesFile = await archive.file("styles.xml")?.async("uint8array");
+    try {
+      if (stylesFile?.length) {
+        const stylesRoot = parseXml(officeXmlDecoder(stylesFile).decode(stylesFile));
+        named = find(stylesRoot, "office:styles");
+      }
+    } catch (cause) {
+      if (!isPreviewError(cause) && !(cause instanceof RangeError)) throw cause;
     }
+    for (const [prefix, part] of [
+      ...named.map((part) => ["common", part] as const),
+      ["auto", root] as const,
+    ])
+      for (const style of find(part, "style:style", "office:body")) {
+        const name = style.attrs["style:name"];
+        const family = style.attrs["style:family"];
+        if (!name) continue;
+        if (family === "text" || family === "paragraph")
+          textStyles.set(`${prefix}\n${family}\n${name}`, style);
+        if (
+          prefix === "auto" &&
+          family === "table" &&
+          find(style, "style:table-properties")[0]?.attrs["table:display"]?.trim() === "false"
+        )
+          hidden.add(name);
+      }
     const visible = tables.filter((table) => !hidden.has(table.attrs["table:style-name"] ?? ""));
     if (!visible.length) throw new PreviewError({ code: "ods-sheet-count" });
     let cellBytes = 0;
@@ -626,12 +679,15 @@ export async function openDocument(
           for (const cell of row.children.filter((child) =>
             ["table:table-cell", "table:covered-table-cell"].includes(child.name),
           )) {
-            const display = odsCellText(cell, textStyles);
+            const cellDisplay = odsCellText(cell, textStyles);
+            const display = cellDisplay.text;
             const value =
               cell.name === "table:covered-table-cell" ||
-              // An empty display paragraph is how Calc stores a value its number format hides.
+              // An empty display paragraph is how Calc stores a value its number format hides,
+              // and stripping hidden text must not fall back to office:value.
               (!display &&
-                cell.children.some((child) => child.name === "text:p" && !child.children.length))
+                (cellDisplay.droppedHidden ||
+                  cell.children.some((child) => child.name === "text:p" && !child.children.length)))
                 ? ""
                 : display ||
                   cell.attrs["office:value"] ||

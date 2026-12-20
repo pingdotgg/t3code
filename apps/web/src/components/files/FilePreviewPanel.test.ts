@@ -597,6 +597,21 @@ describe("document preview contents", () => {
     expect(result.sheets[0]!.rows[0]).toEqual(["漢字(かんじ)の話", "東京"]);
   });
 
+  it("drops hidden text from ODS cells while preserving re-shown spans and numeric values", async () => {
+    const archive = new JSZip()
+      .file(
+        "styles.xml",
+        '<office:document-styles xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:styles><style:style style:name="HiddenBase" style:family="text"><style:text-properties text:display="none"/></style:style><style:style style:name="HiddenPara" style:family="paragraph"><style:text-properties text:display="none"/></style:style></office:styles></office:document-styles>',
+      )
+      .file(
+        "content.xml",
+        '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:automatic-styles><style:style style:name="T_hide" style:family="text"><style:text-properties text:display="none"/></style:style><style:style style:name="T_inherit" style:family="text" style:parent-style-name="HiddenBase"/><style:style style:name="T_show" style:family="text"><style:text-properties text:display="true"/></style:style><style:style style:name="P_hide" style:family="paragraph" style:parent-style-name="HiddenPara"/></office:automatic-styles><office:body><office:spreadsheet><table:table table:name="Sheet1"><table:table-row><table:table-cell office:value-type="string"><text:p><text:span text:style-name="T_hide">INTERNAL</text:span>Public</text:p></table:table-cell><table:table-cell office:value-type="string"><text:p><text:span text:style-name="T_inherit">secret<text:span text:style-name="T_show">Shown</text:span></text:span></text:p></table:table-cell><table:table-cell office:value-type="float" office:value="999"><text:p><text:span text:style-name="T_hide">hidden</text:span></text:p></table:table-cell><table:table-cell office:value-type="float" office:value="888"><text:p text:style-name="P_hide">hidden row</text:p></table:table-cell><table:table-cell office:value-type="float" office:value="42"/></table:table-row></table:table></office:spreadsheet></office:body></office:document-content>',
+      );
+    const result = await openDocument(archive, "ods");
+    if (result.type !== "ods") throw new Error("Expected workbook");
+    expect(result.sheets[0]!.rows[0]).toEqual(["Public", "Shown", "", "", "42"]);
+  });
+
   // LibreOffice writes every index as the templates it was built from, then the built index.
   const indexes = [
     "table-of-content",
