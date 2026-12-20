@@ -137,10 +137,7 @@ import {
   DispatchModeLimit,
   type DispatchModeRefusal,
 } from "../orchestration-v2/DispatchModeLimit.ts";
-import type {
-  ProjectionRecordField,
-  ProjectionRecordFilter,
-} from "../orchestration-v2/ProjectionStore.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import {
   delegatedTaskAwaitsWork,
   delegatedTaskResultRun,
@@ -1701,6 +1698,7 @@ const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const digest = yield* Digest.Digest;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+  const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
   const providerAdapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
   const scheduledTasks = yield* ScheduledTaskService.ScheduledTaskService;
@@ -1751,10 +1749,10 @@ const make = Effect.gen(function* () {
           ),
         );
 
-  const loadThreadRecords = <K extends ProjectionRecordField>(
+  const loadThreadRecords = <K extends ProjectionStore.ProjectionRecordField>(
     threadId: ThreadId,
     fields: ReadonlyArray<K>,
-    filter?: ProjectionRecordFilter,
+    filter?: ProjectionStore.ProjectionRecordFilter,
   ) =>
     threadManagement
       .getThreadRecords(threadId, fields, filter)
@@ -4593,14 +4591,27 @@ const make = Effect.gen(function* () {
         !childRequests.some(
           (request) => request.status === "pending" && request.responseCapability.type === "live",
         );
-      // A usage-limit resume can be armed during the wait, so read the thread again.
+      // `limitRecovery.autoResume` can outlive the failure it was armed for, so ask for the
+      // resumes that the recovery worker will really send.
       const queueHeld =
         result.run?.status === "queued" &&
         result.run.queueHeld === true &&
-        (yield* threadManagement
-          .getThreadRecords(input.threadId, [])
-          .pipe(Effect.mapError(threadManagementFailure))).thread.limitRecovery?.autoResume !==
-          true;
+        (yield* projectionStore
+          .getLimitRecoveryCandidates({
+            threadId: input.threadId,
+            now: yield* DateTime.now,
+            autoResume: false,
+            snooze: false,
+            includePendingResumes: true,
+          })
+          .pipe(
+            Effect.mapError((error) =>
+              failure(
+                "orchestration_error",
+                `Unable to read usage-limit recovery for thread ${input.threadId}: ${errorMessage(error)}`,
+              ),
+            ),
+          )).length === 0;
       return {
         threadId: input.threadId,
         runId: result.run?.id ?? null,
@@ -4770,6 +4781,7 @@ export const layer: Layer.Layer<
   | SecureRandom.SecureRandom
   | Digest.Digest
   | ThreadManagementService.ThreadManagementService
+  | ProjectionStore.ProjectionStoreV2
   | ThreadLaunchService.ThreadLaunchService
   | GitVcsDriver.GitVcsDriver
   | ProviderRegistry.ProviderRegistry
