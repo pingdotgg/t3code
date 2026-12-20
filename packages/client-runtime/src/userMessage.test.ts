@@ -36,6 +36,13 @@ describe("resolveUserMessageFileCards", () => {
     ).toEqual([file]);
   });
 
+  it("shows an M3U playlist as a file card instead of an inline player", () => {
+    const playlist = { ...file, name: "radio.m3u", mimeType: "audio/x-mpegurl" };
+    expect(resolveUserMessageFileCards({ text: "", attachments: [playlist] })).toEqual([playlist]);
+    const song = { ...file, name: "song.mp3", mimeType: "audio/mpeg" };
+    expect(resolveUserMessageFileCards({ text: "", attachments: [song] })).toBeNull();
+  });
+
   it("keeps words and unavailable or non-file references in the bubble", () => {
     for (const text of [
       `read ${reference}`,

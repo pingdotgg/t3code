@@ -1,7 +1,7 @@
 import type { ProviderMentionSkill } from "@t3tools/client-runtime/providerSkills";
 import { copySnapshot as copySnapshotToClipboard } from "./copySnapshot";
 import { InlineAudioPreview } from "../files/InlineAudioPreview";
-import { filePreviewKind } from "@t3tools/shared/filePreview";
+import { filePreviewKind, isM3uPlaylist } from "@t3tools/shared/filePreview";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import type { MarkdownExtensions } from "~/markdown/wordsHast";
 import { part, plural, T, useGT, useMessages, Var } from "gt-react";
@@ -678,7 +678,7 @@ function UserTimelineRow({
   const userAudio = userFiles.filter(
     (file) =>
       voiceMessageDuration(file) !== null ||
-      (file.downloadable !== false && filePreviewKind(file) === "audio"),
+      (file.downloadable !== false && filePreviewKind(file) === "audio" && !isM3uPlaylist(file)),
   );
   const otherUserFiles = userFiles.filter(
     (file) => !isVideoAttachment(file) && !userAudio.includes(file),

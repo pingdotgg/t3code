@@ -66,7 +66,8 @@ export type FilePreviewKind =
 
 /**
  * An M3U list is either an HLS stream or plain text, and only the player can tell which.
- * Clients play it as audio and show its text when playback is unsupported or fails.
+ * Messages show it as a file, not an inline player; file viewers play it and show its text
+ * when playback is unsupported or fails.
  */
 export function isM3uPlaylist(file: { readonly mimeType?: string }) {
   return file.mimeType?.split(";", 1)[0]?.trim().toLowerCase() === "audio/x-mpegurl";

@@ -16,7 +16,7 @@ import {
   isAttachmentOnlyBootstrapPrompt,
   replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
-import { filePreviewKind } from "@t3tools/shared/filePreview";
+import { filePreviewKind, isM3uPlaylist } from "@t3tools/shared/filePreview";
 import { imageMimeType } from "@t3tools/shared/image";
 import { isFileQuoteReviewComment } from "@t3tools/shared/reviewCommentFormat";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
@@ -119,7 +119,7 @@ export function resolveUserMessageFileCards(message: {
       attachment.type === "file" &&
       imageMimeType(attachment) === null &&
       videoMimeType(attachment) === null &&
-      filePreviewKind(attachment) !== "audio",
+      (filePreviewKind(attachment) !== "audio" || isM3uPlaylist(attachment)),
   );
   if (files.length === 0 || files.length !== message.attachments.length) return null;
   const fileIds = new Set(files.map((file) => file.id));
