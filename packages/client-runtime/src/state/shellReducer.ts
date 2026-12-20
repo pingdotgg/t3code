@@ -314,6 +314,12 @@ export type ShellStreamEvent = Extract<
   { readonly sequence: number }
 >;
 
+function hasSingleRowEvent(events: ReadonlyArray<ShellStreamEvent>) {
+  const changesRow = (event: ShellStreamEvent) => event.kind !== "cursor";
+  const first = events.findIndex(changesRow);
+  return first !== -1 && first === events.findLastIndex(changesRow);
+}
+
 /** Apply ordered deltas and report if a patch arrived for a thread absent from the local snapshot. */
 export function applyShellStreamEventsWithStatus(
   snapshot: OrchestrationV2ShellSnapshot,
@@ -322,19 +328,22 @@ export function applyShellStreamEventsWithStatus(
   readonly snapshot: OrchestrationV2ShellSnapshot;
   readonly missingPatchTarget: boolean;
 } {
-  if (events.length === 1) {
-    const event = events[0]!;
-    if (
-      event.kind === "thread.patched" &&
-      event.location === "active" &&
-      event.sequence > snapshot.snapshotSequence
-    ) {
-      const next = applyActiveThreadPatch(snapshot, event);
-      return next === null
-        ? { snapshot, missingPatchTarget: true }
-        : { snapshot: next, missingPatchTarget: false };
+  if (events.length === 1 || hasSingleRowEvent(events)) {
+    let current = snapshot;
+    for (const event of events) {
+      if (
+        event.kind === "thread.patched" &&
+        event.location === "active" &&
+        event.sequence > current.snapshotSequence
+      ) {
+        const next = applyActiveThreadPatch(current, event);
+        if (next === null) return { snapshot: current, missingPatchTarget: true };
+        current = next;
+      } else {
+        current = applyShellStreamEvent(current, event);
+      }
     }
-    return { snapshot: applyShellStreamEvent(snapshot, event), missingPatchTarget: false };
+    return { snapshot: current, missingPatchTarget: false };
   }
   const projects = batchRows(snapshot.projects);
   const threads = batchRows(snapshot.threads);

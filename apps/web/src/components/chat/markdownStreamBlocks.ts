@@ -26,6 +26,11 @@ const ATX_HEADING_PATTERN =
 // Setext headings may span a paragraph and containers, so leave their parsing to the renderer.
 const SETEXT_UNDERLINE_PATTERN =
   /^(?:[ \t]*(?:>|[-*+](?=[ \t])|\d{1,9}[.)](?=[ \t])))*[ \t]*(?:=+|-+)[ \t]*$/;
+// Inline HTML with an id attribute can renumber heading slugs across blocks.
+const HTML_ID_PATTERN =
+  /<[a-z][a-z0-9-]*[\t\n\f\r /](?:"[^"]*"|'[^']*'|[^<>"'])*(?<=[\t\n\f\r "'/])id[\t\n\f\r ]*=/i;
+const HTML_ID_ATTR = /(?:^|[\t\f\r "'/>])id[\t\n\f\r ]*=/i;
+const QUOTE_MARKERS_PATTERN = /^(?:[ \t]*>)+/gm;
 
 // The finished blocks of a streamed reply, so the next chunk only rescans from the last block start.
 interface StreamBlockCheckpoint {
@@ -34,6 +39,7 @@ interface StreamBlockCheckpoint {
   readonly headingKeys: ReadonlySet<string>;
   readonly hadFormattedHeading: boolean;
   readonly mayHaveHtml: boolean;
+  readonly mayHaveHtmlId: boolean;
 }
 
 const MAX_CACHED_STREAMS = 8;
@@ -123,9 +129,13 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
   // Whether a "<" sits outside code fences, where it may be raw HTML.
   let mayHaveHtml = base?.mayHaveHtml ?? false;
   let checkpointMayHaveHtml = mayHaveHtml;
+  let mayHaveHtmlId = base?.mayHaveHtmlId ?? false;
+  let checkpointMayHaveHtmlId = mayHaveHtmlId;
   const keysSinceCheckpoint: Array<string> = [];
 
   const getClonedHeadingKeys = (): Set<string> | null => headingKeys;
+  const hasHtmlId = (value: string) =>
+    HTML_ID_PATTERN.test(stripCodeSpans(value).replace(QUOTE_MARKERS_PATTERN, ""));
 
   const needsWholeHeading = (headingText: string | undefined) => {
     if (headingText === undefined) return false;
@@ -153,6 +163,9 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
   // A code span can wrap lines, so raw HTML a line's spans seem to hide is rechecked per paragraph.
   let paragraphStart = 0;
   let paragraphHasHtml = false;
+  let paragraphHasTag = false;
+  let paragraphHasId = false;
+  let inCode = false;
   let previousLine = "";
   for (const line of source.split("\n")) {
     const match: RegExpExecArray | null =
@@ -177,6 +190,7 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
         const rest = source.slice(lineStart);
         if (HTML_BLOCK_PATTERN.test(rest) || UNCLOSED_HTML_PATTERN.test(rest)) return null;
         mayHaveHtml ||= rest.includes("<");
+        mayHaveHtmlId ||= HTML_ID_PATTERN.test(rest.replace(QUOTE_MARKERS_PATTERN, ""));
         for (const restLine of rest.split("\n")) {
           if (headingNeedsWholeDocument(restLine)) return null;
         }
@@ -206,6 +220,7 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
         keysSinceCheckpoint.length = 0;
         checkpointHadFormattedHeading = hadFormattedHeading;
         checkpointMayHaveHtml = mayHaveHtml;
+        checkpointMayHaveHtmlId = mayHaveHtmlId;
       }
       // A trailing dash below a dash item starts its sibling. Keep the whole document for
       // possible raw HTML, whose ids can change the slugs of earlier headings.
@@ -219,7 +234,7 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
         if (UNCLOSED_HTML_PATTERN.test(stripCodeSpans(line))) return null;
         paragraphHasHtml = true;
       }
-      if (hasFences) {
+      if (hasFences || list || LIST_ITEM_PATTERN.test(line)) {
         // An outdent ends a nested fence, but wrapped prose can still belong
         // to the same item until a blank line separates it from the list.
         if (list && /^ ?[^ \t]/.test(line)) list = afterBlankLine ? null : "item";
@@ -235,24 +250,31 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
       fence = opener ?? null;
       if (opener) fenceIndent = line.indexOf(opener);
     }
+    const startsCode = afterContentLine && !list && insightIndent === null;
+    inCode = startsCode && (inCode || !mayUnderline) && /^(?: {4}| {0,3}\t)/.test(line);
     if (!isFencedCode && line.includes("<")) {
       if (HTML_BLOCK_PATTERN.test(line)) return null;
       mayHaveHtml = true;
+      paragraphHasTag ||= !inCode && /<[a-z]/i.test(line);
     }
-    if (!afterContentLine) {
+    if (!inCode && paragraphHasTag && HTML_ID_ATTR.test(line)) paragraphHasId = true;
+    if (!afterContentLine || inCode) {
       if (
         paragraphHasHtml &&
         UNCLOSED_HTML_PATTERN.test(stripCodeSpans(source.slice(paragraphStart, lineStart)))
       )
         return null;
-      paragraphHasHtml = false;
+      mayHaveHtmlId ||= paragraphHasId && hasHtmlId(source.slice(paragraphStart, lineStart));
+      paragraphHasHtml = paragraphHasTag = paragraphHasId = false;
       paragraphStart = lineStart + line.length + 1;
     }
     lineStart += line.length + 1;
     previousLine = line;
   }
+  mayHaveHtmlId ||= paragraphHasId && hasHtmlId(source.slice(paragraphStart));
   // Raw HTML can supply its own ids, which renumber the slugs the formatted headings were given.
   if (hadFormattedHeading && mayHaveHtml) return null;
+  if (mayHaveHtmlId && (getClonedHeadingKeys()?.size ?? base?.headingKeys.size)) return null;
   const tail = blockStart === 0 ? source : source.slice(blockStart);
 
   if (checkpointStart > 0 && finishedBlocks !== null) {
@@ -269,6 +291,7 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
       headingKeys: clonedHeadingKeys ?? base?.headingKeys ?? EMPTY_HEADING_KEYS,
       hadFormattedHeading: checkpointHadFormattedHeading,
       mayHaveHtml: checkpointMayHaveHtml,
+      mayHaveHtmlId: checkpointMayHaveHtmlId,
     };
     return {
       blocks: { finished: finishedBlocks, finishedLength: newBlockStart, tail },
