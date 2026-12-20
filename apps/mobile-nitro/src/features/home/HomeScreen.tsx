@@ -10,6 +10,7 @@ import {
   resolveOlderSettledScopes,
   THREAD_LIST_SETTLED_INITIAL_COUNT,
   THREAD_LIST_SETTLED_PAGE_COUNT,
+  threadGroupHeadingPermissions,
   threadGroupHeadingsEqual,
   threadListInboxReturns,
   threadListLayoutTime,
@@ -191,6 +192,7 @@ import {
   type ThreadRowContext,
   type ThreadRowData,
 } from "./ThreadListRow.tsx";
+import { useBottomInset, useListBottomPadding } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
 type ShelfKind = "working" | "snoozed" | "settled";
@@ -206,13 +208,7 @@ const NO_HARDWARE_COMMANDS: ReadonlyArray<HardwareKeyboardCommand> = [];
 type Rows = {
   shelfGap: null;
   chips: { readonly groups: ReadonlyArray<FilterGroup | ChipButton> };
-  group: {
-    readonly heading: ThreadListGroupHeading;
-    readonly sharedWakeLabelText: string | undefined;
-    readonly canEdit: boolean;
-    readonly sidebarPane: boolean;
-    readonly onToggle: () => void;
-  };
+  group: Parameters<typeof ThreadGroupHeader>[0] & { readonly sidebarPane: boolean };
   thread: ThreadRowData;
   threadGroup: ThreadRowData;
   threadSlim: ThreadRowData;
@@ -388,6 +384,10 @@ const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]
     threadGroupHeadingsEqual(left.data.heading, right.data.heading) &&
     left.data.sharedWakeLabelText === right.data.sharedWakeLabelText &&
     left.data.canEdit === right.data.canEdit &&
+    left.data.canPin === right.data.canPin &&
+    left.data.canSettle === right.data.canSettle &&
+    left.data.canSnooze === right.data.canSnooze &&
+    left.data.snoozePresetSettings === right.data.snoozePresetSettings &&
     left.data.sidebarPane === right.data.sidebarPane,
   thread: sameThreadRow,
   threadGroup: sameThreadRow,
@@ -1324,26 +1324,18 @@ function ChatsContent() {
 
   const [rows] = useState(() => new ListDataSource<Rows>({ isContentEqualByType: rowContent }));
   const [noticeClearance, setNoticeClearance] = useState(0);
-  // Only subscribe to top/bottom safe area on iOS when rows could fit in one screen (shelf gap),
+  // Only subscribe to the top safe area on iOS when rows could fit in one screen (shelf gap),
   // avoiding re-renders at cold launch and on every navigation-bar collapse frame while scrolling.
   const mightFitShelves =
     items.length * SHELF_MIN_HEIGHT < height &&
     (layout.workingCount > 0 || layout.snoozedCount > 0 || layout.settledCount > 0);
-  const verticalInsets = useSafeArea(
-    ...(Platform.OS === "android"
-      ? (["bottom"] as const)
-      : mightFitShelves
-        ? (["top", "bottom"] as const)
-        : []),
-  );
-  const listBottomPadding = Math.max(
-    noticeClearance,
-    Platform.OS === "android" ? verticalInsets.bottom + 88 : 16,
-  );
+  const topInset = useSafeArea(
+    ...(Platform.OS === "ios" && mightFitShelves ? ["top" as const] : []),
+  ).top;
+  const bottomInset = useBottomInset();
+  const listBottomPadding = useListBottomPadding(16, noticeClearance);
   const listHeight =
-    height -
-    listBottomPadding -
-    (Platform.OS === "ios" ? verticalInsets.top + verticalInsets.bottom : 0);
+    height - listBottomPadding - (Platform.OS === "ios" ? topInset + bottomInset : 0);
   const [shelfGap, setShelfGap] = useState(0);
   const canFit = mightFitShelves && items.length * SHELF_MIN_HEIGHT < listHeight;
   if (!canFit && shelfGap > 0) setShelfGap(0);
@@ -1425,8 +1417,16 @@ function ChatsContent() {
           data: {
             heading: entry.heading,
             sharedWakeLabelText: entry.sharedWakeLabelText,
-            canEdit: entry.heading.environmentIds.every(
-              (id) => operateScopes.get(id)?.canOperate === true,
+            ...threadGroupHeadingPermissions({
+              heading: entry.heading,
+              canOperate: (id) => operateScopes.get(id)?.canOperate === true,
+              canTriage: (id) => operateScopes.get(id)?.denied !== true,
+              pinningEnvironmentIds: listEnvironments.pinningEnvironmentIds,
+              settlementEnvironmentIds,
+              snoozeEnvironmentIds,
+            }),
+            snoozePresetSettings: listEnvironments.snoozePresetsByEnvironmentId.get(
+              entry.heading.environmentIds[0]!,
             ),
             sidebarPane: inSidebar,
             onToggle: () => toggleThreadGroup(entry.heading),
@@ -1564,6 +1564,9 @@ function ChatsContent() {
     machineByEnvironmentId,
     projectIconFallbacksByKey,
     operateScopes,
+    listEnvironments,
+    settlementEnvironmentIds,
+    snoozeEnvironmentIds,
     folderScopeByKey,
     preferredFolderProjectRef,
     toggleProjectFolder,
