@@ -48,7 +48,8 @@ export function useVoiceModels(environmentId: EnvironmentId, label: string) {
   const connection = useAtomValue(voiceConnectionAtom(environmentId));
   const statusAtom = voiceSpeechStatusAtom(environmentId);
   const modelsAtom = voiceSpeechModelsAtom(environmentId);
-  const status = AsyncResult.getOrElse(useAtomValue(statusAtom), () => null);
+  const statusResult = useAtomValue(statusAtom);
+  const status = AsyncResult.getOrElse(statusResult, () => null);
   const modelsResult = useAtomValue(modelsAtom);
   const refreshStatus = useAtomRefresh(statusAtom);
   const refreshModels = useAtomRefresh(modelsAtom);
@@ -124,6 +125,7 @@ export function useVoiceModels(environmentId: EnvironmentId, label: string) {
       );
     },
     refreshStatus,
+    statusWaiting: statusResult.waiting,
     unload: () => {
       if (!ready) return;
       void run(gt`Could not unload the model`, () =>
@@ -367,16 +369,17 @@ export function ModelMemorySection(props: {
   const gt = useGT();
   const voice = useVoiceModels(props.environmentId, props.label);
   const focused = useIsFocused();
-  const { status, refreshStatus } = voice;
+  const { status, refreshStatus, statusWaiting } = voice;
   const disabled = !voice.canManage || voice.busy || voice.downloading;
   const loadState = status?.supported ? status.modelLoadState : undefined;
   const tracked = status?.supported === true && status.modelLoadState !== undefined;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- model memory changes on the environment while this screen is open
   useEffect(() => {
-    if (!tracked || disabled || !focused) return;
-    const timer = setInterval(refreshStatus, 1_000);
-    return () => clearInterval(timer);
-  }, [tracked, disabled, focused, refreshStatus]);
+    if (!tracked || disabled || !focused || statusWaiting) return;
+    // Wait for each request to finish: refreshing cancels a pending one.
+    const timer = setTimeout(refreshStatus, 1_000);
+    return () => clearTimeout(timer);
+  }, [tracked, disabled, focused, statusWaiting, refreshStatus]);
   if (!voice.connection || !tracked) return null;
   return (
     <SettingsSection title={gt`Model memory`}>

@@ -286,7 +286,8 @@ function ModelMemorySection(props: { readonly environmentId: EnvironmentId }) {
   const focused = useIsFocused();
   const connection = useAtomValue(voiceConnectionAtom(props.environmentId));
   const statusAtom = voiceStatusAtom(props.environmentId);
-  const status = AsyncResult.getOrElse(useAtomValue(statusAtom), () => null);
+  const statusResult = useAtomValue(statusAtom);
+  const status = AsyncResult.getOrElse(statusResult, () => null);
   const refreshStatus = useAtomRefresh(statusAtom);
   const models =
     AsyncResult.getOrElse(useAtomValue(voiceModelsAtom(props.environmentId)), () => null)?.models ??
@@ -297,12 +298,13 @@ function ModelMemorySection(props: { readonly environmentId: EnvironmentId }) {
   const loadState = status?.supported ? status.modelLoadState : undefined;
   const tracked = status?.supported === true && status.modelLoadState !== undefined;
 
-  // The environment changes model memory on its own (idle unload, dictation), so poll while shown.
+  // The environment changes model memory on its own (idle unload, dictation), so poll while
+  // shown, one request at a time: refreshing cancels a pending one.
   useEffect(() => {
-    if (!tracked || disabled || !focused) return;
-    const timer = setInterval(refreshStatus, 1_000);
-    return () => clearInterval(timer);
-  }, [tracked, disabled, focused, refreshStatus]);
+    if (!tracked || disabled || !focused || statusResult.waiting) return;
+    const timer = setTimeout(refreshStatus, 1_000);
+    return () => clearTimeout(timer);
+  }, [tracked, disabled, focused, statusResult.waiting, refreshStatus]);
 
   if (connection === null || !tracked) return null;
 
