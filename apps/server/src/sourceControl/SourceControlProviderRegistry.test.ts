@@ -446,6 +446,66 @@ it.effect("asks again once discovery finds a new sign-in, not on every discovery
   }).pipe(Effect.provideService(SpawnExecutableResolution, onPath)),
 );
 
+it.effect("adds the logins a slow listing finds to the next discovery, without waiting", () =>
+  Effect.gen(function* () {
+    const account = (host: string) => ({
+      host,
+      account: "user",
+      active: true,
+      authenticated: true,
+    });
+    const listed = yield* Deferred.make<void>();
+    let listings = 0;
+    let secondLogin = false;
+    const registry = yield* makeRegistry({
+      remotes: [],
+      discovery: [
+        {
+          ...claimingCli("gitlab"),
+          authAccountsArgs: (auth) =>
+            auth.accounts?.length === 1 ? ["auth", "status", "--all"] : undefined,
+          parseAuth: ({ stdout }) => ({
+            status: "authenticated",
+            account: Option.none(),
+            host: Option.none(),
+            detail: Option.none(),
+            accounts: stdout.split(" ").filter(Boolean).map(account),
+          }),
+        },
+      ],
+      run: ({ args }) => {
+        if (args.includes("--hostname")) {
+          return signedIn(secondLogin ? "git.example.internal" : "current.example");
+        }
+        if (!args.includes("--all")) {
+          return Effect.succeed(TestSourceControlHost.processOutput("current.example"));
+        }
+        listings += 1;
+        return Deferred.await(listed).pipe(
+          Effect.as(TestSourceControlHost.processOutput("git.example.internal current.example")),
+        );
+      },
+    });
+    const gitlabAccounts = registry.discover.pipe(
+      Effect.map((items) => items.find((item) => item.kind === "gitlab")?.auth.accounts),
+    );
+
+    assert.deepStrictEqual(yield* gitlabAccounts, [account("current.example")]);
+    assert.strictEqual((yield* resolveUnknown(registry, "a")).provider.kind, "unknown");
+    assert.deepStrictEqual(yield* gitlabAccounts, [account("current.example")]);
+
+    secondLogin = true;
+    yield* Deferred.succeed(listed, undefined);
+    yield* TestClock.adjust(0);
+    assert.strictEqual(listings, 1);
+    assert.deepStrictEqual(yield* gitlabAccounts, [
+      account("current.example"),
+      account("git.example.internal"),
+    ]);
+    assert.strictEqual((yield* resolveUnknown(registry, "b")).provider.kind, "gitlab");
+  }).pipe(Effect.provideService(SpawnExecutableResolution, onPath)),
+);
+
 it.effect("answers discovery without waiting on a hosting API that stalls", () =>
   Effect.gen(function* () {
     const registry = yield* makeRegistry({

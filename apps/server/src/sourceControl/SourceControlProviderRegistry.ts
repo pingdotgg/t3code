@@ -18,6 +18,7 @@ import * as BuiltInDrivers from "./builtInDrivers.ts";
 import { sourceControlDefinitions } from "./sourceControlDefinitions.ts";
 import * as SourceControlProvider from "@t3tools/source-control-core/server/SourceControlProvider";
 import {
+  probeSourceControlAccounts,
   probeSourceControlProvider,
   refineUnknownRemoteProvider,
   type SourceControlProviderDiscoverySpec,
@@ -294,6 +295,48 @@ const makeRegistry = Effect.fn("makeSourceControlProviderRegistry")(function* (i
 
   let lastDiscovery: string | undefined;
 
+  // A probe that lists every login can wait on an unreachable host, so discovery never waits for
+  // it: it runs behind one discovery and its logins join the `accounts` of the next.
+  const scope = yield* Effect.scope;
+  const listedAccounts = new Map<
+    SourceControlProviderKind,
+    NonNullable<SourceControlProviderDiscoveryItem["auth"]["accounts"]>
+  >();
+  const listingAccounts = new Set<SourceControlProviderKind>();
+  const withListedAccounts = (
+    spec: SourceControlProviderDiscoverySpec,
+    item: SourceControlProviderDiscoveryItem,
+  ): Effect.Effect<SourceControlProviderDiscoveryItem> => {
+    const args =
+      spec.type === "cli" && item.auth.status === "authenticated"
+        ? spec.authAccountsArgs?.(item.auth)
+        : undefined;
+    if (spec.type !== "cli" || args === undefined) {
+      listedAccounts.delete(spec.kind);
+      return Effect.succeed(item);
+    }
+    const answered = item.auth.accounts ?? [];
+    const listed = (listedAccounts.get(spec.kind) ?? []).filter(
+      (account) => !answered.some((entry) => entry.host === account.host),
+    );
+    const merged =
+      listed.length > 0
+        ? { ...item, auth: { ...item.auth, accounts: [...answered, ...listed] } }
+        : item;
+    if (listingAccounts.has(spec.kind)) return Effect.succeed(merged);
+    listingAccounts.add(spec.kind);
+    return probeSourceControlAccounts({ spec, process, cwd: config.cwd, args }).pipe(
+      Effect.tap((accounts) =>
+        Effect.sync(() => {
+          if (accounts) listedAccounts.set(spec.kind, accounts);
+        }),
+      ),
+      Effect.ensuring(Effect.sync(() => listingAccounts.delete(spec.kind))),
+      Effect.forkIn(scope),
+      Effect.as(merged),
+    );
+  };
+
   const refineContext = (
     cwd: string,
     context: SourceControlProvider.SourceControlProviderContext | null,
@@ -396,7 +439,7 @@ const makeRegistry = Effect.fn("makeSourceControlProviderRegistry")(function* (i
               spec,
               process,
               cwd: config.cwd,
-            }),
+            }).pipe(Effect.flatMap((item) => withListedAccounts(spec, item))),
           { concurrency: "unbounded" },
         ),
       ),

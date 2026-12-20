@@ -85,6 +85,32 @@ failed.example.com
   }).pipe(Effect.provideService(SpawnExecutableResolution, onPath)),
 );
 
+// glab 1.79+ prints only a signed-in self-hosted current host, so its other logins need --all.
+it.effect("asks for every login only after a lone self-hosted answer", () =>
+  Effect.gen(function* () {
+    const login = (host: string) => `${host}\n  ✓ Logged in to ${host} as alice (/cfg)\n`;
+    const listing = (stdout: string) =>
+      Effect.map(
+        probeSourceControlProvider({
+          spec: GitLabSourceControlProvider.discovery,
+          cwd: "/repo",
+          process: {
+            run: ({ args }) =>
+              Effect.succeed(processOutput(args[0] === "--version" ? "glab 1.128.0\n" : stdout)),
+          },
+        }),
+        (item) => GitLabSourceControlProvider.discovery.authAccountsArgs(item.auth),
+      );
+    assert.deepStrictEqual(yield* listing(login("gitlab.example.com")), [
+      "auth",
+      "status",
+      "--all",
+    ]);
+    assert.isUndefined(yield* listing(login("gitlab.com")));
+    assert.isUndefined(yield* listing(login("gitlab.com") + login("gitlab.example.com")));
+  }).pipe(Effect.provideService(SpawnExecutableResolution, onPath)),
+);
+
 it.effect("sends the environment token only to glab's default host while probing", () =>
   Effect.gen(function* () {
     const withheld = { GITLAB_TOKEN: "", GITLAB_ACCESS_TOKEN: "", OAUTH_TOKEN: "" };

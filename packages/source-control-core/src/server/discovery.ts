@@ -47,6 +47,13 @@ export type SourceControlCliDiscoverySpec = SourceControlDiscoverySpecBase & {
   readonly authArgs: ReadonlyArray<string>;
   /** Asked in order while the answer is signed out; one counts only when it finds a sign-in. */
   readonly authRetryArgs?: (environment: NodeJS.ProcessEnv) => ReadonlyArray<ReadonlyArray<string>>;
+  /**
+   * Names a probe listing the logins a signed-in `authArgs` answer left out. It may wait on every
+   * host, so the caller runs it behind discovery and adds its answer to a later one.
+   */
+  readonly authAccountsArgs?: (
+    auth: SourceControlProviderAuth,
+  ) => ReadonlyArray<string> | undefined;
   /** Environment overrides for one auth or remote probe. */
   readonly probeEnv?: (
     args: ReadonlyArray<string>,
@@ -257,6 +264,47 @@ function probeCli(input: {
     );
 }
 
+function runAuthProbe(input: {
+  readonly spec: SourceControlCliDiscoverySpec;
+  readonly process: SourceControlHost.SourceControlHost["Service"]["process"];
+  readonly cwd: string;
+  readonly args: ReadonlyArray<string>;
+  readonly environment: NodeJS.ProcessEnv;
+}): Effect.Effect<SourceControlProviderAuth> {
+  const { spec, args } = input;
+  return input.process
+    .run({
+      operation: "source-control.discovery.auth",
+      command: spec.executable,
+      args,
+      cwd: input.cwd,
+      ...(spec.probeEnv ? { env: spec.probeEnv(args, input.environment) } : {}),
+      allowNonZeroExit: true,
+      timeoutMs: probeTimeoutMs(spec),
+      maxOutputBytes: 8_000,
+      appendTruncationMarker: true,
+    })
+    .pipe(
+      Effect.map(spec.parseAuth),
+      Effect.catch((cause) =>
+        Effect.succeed(unknownAuth(Option.getOrUndefined(detailFromCause(cause)))),
+      ),
+    );
+}
+
+/** The logins an `authAccountsArgs` probe lists; none when it fails or finds no sign-in. */
+export function probeSourceControlAccounts(input: {
+  readonly spec: SourceControlCliDiscoverySpec;
+  readonly process: SourceControlHost.SourceControlHost["Service"]["process"];
+  readonly cwd: string;
+  readonly args: ReadonlyArray<string>;
+}): Effect.Effect<SourceControlProviderAuth["accounts"]> {
+  return HostProcess.Environment.pipe(
+    Effect.flatMap((environment) => runAuthProbe({ ...input, environment })),
+    Effect.map((auth) => (auth.status === "authenticated" ? auth.accounts : undefined)),
+  );
+}
+
 export function probeSourceControlProvider(input: {
   readonly spec: SourceControlProviderDiscoverySpec;
   readonly process: SourceControlHost.SourceControlHost["Service"]["process"];
@@ -288,24 +336,7 @@ export function probeSourceControlProvider(input: {
 
   const spec = input.spec;
   const runAuth = (args: ReadonlyArray<string>, environment: NodeJS.ProcessEnv) =>
-    input.process
-      .run({
-        operation: "source-control.discovery.auth",
-        command: spec.executable,
-        args,
-        cwd: input.cwd,
-        ...(spec.probeEnv ? { env: spec.probeEnv(args, environment) } : {}),
-        allowNonZeroExit: true,
-        timeoutMs: probeTimeoutMs(spec),
-        maxOutputBytes: 8_000,
-        appendTruncationMarker: true,
-      })
-      .pipe(
-        Effect.map(spec.parseAuth),
-        Effect.catch((cause) =>
-          Effect.succeed(unknownAuth(Option.getOrUndefined(detailFromCause(cause)))),
-        ),
-      );
+    runAuthProbe({ ...input, spec, args, environment });
   const auth = Effect.gen(function* () {
     const environment = yield* HostProcess.Environment;
     const first = yield* runAuth(spec.authArgs, environment);
