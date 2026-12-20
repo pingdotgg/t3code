@@ -367,13 +367,10 @@ describe("AttachmentUpload", () => {
       });
       const disk = yield* Effect.promise(() => NodeFSP.statfs(config.attachmentsDir));
       // One byte short of two uploads: each needs its size twice, on top of the 1 GiB reserve.
-      yield* Effect.acquireRelease(
-        Effect.sync(() =>
-          vi
-            .spyOn(NodeFSP, "statfs")
-            .mockResolvedValue({ ...disk, bavail: sizeBytes * 4 + 1024 ** 3 - 1, bsize: 1 }),
-        ),
-        (statfs) => Effect.sync(() => statfs.mockRestore()),
+      const freeDisk = { ...disk, bavail: sizeBytes * 4 + 1024 ** 3 - 1, bsize: 1 };
+      const statfs = yield* Effect.acquireRelease(
+        Effect.sync(() => vi.spyOn(NodeFSP, "statfs").mockResolvedValue(freeDisk)),
+        (spy) => Effect.sync(() => spy.mockRestore()),
       );
 
       // The first upload keeps its whole claim while its bytes arrive.
@@ -401,6 +398,27 @@ describe("AttachmentUpload", () => {
         ok: false,
         status: 400,
       });
+
+      // An upload finishing while free disk space is sampled still counts against the sample.
+      const sampling = Promise.withResolvers<void>();
+      const resume = Promise.withResolvers<typeof freeDisk>();
+      statfs.mockImplementationOnce(() => {
+        sampling.resolve();
+        return resume.promise;
+      });
+      const paused = yield* storeAttachmentUpload(
+        yield* largeClaims("paused.mp4"),
+        Stream.die("A refused upload must not be read."),
+      ).pipe(Effect.forkChild);
+      yield* Effect.promise(() => sampling.promise);
+      expect(
+        yield* storeAttachmentUpload(
+          yield* largeClaims("racing.mp4"),
+          Stream.make(new Uint8Array(1)),
+        ),
+      ).toMatchObject({ ok: false, status: 400 });
+      resume.resolve(freeDisk);
+      expect(yield* Fiber.join(paused)).toMatchObject({ ok: false, status: 507 });
       expect(NodeFS.readdirSync(config.attachmentsDir)).toEqual([]);
     }).pipe(Effect.provide(layerTest)),
   );
