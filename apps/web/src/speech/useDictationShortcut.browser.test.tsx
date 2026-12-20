@@ -292,3 +292,42 @@ it("routes pop-out Escape to dictation and leaves Enter to the focused editor", 
   expect(field.dispatchEvent(cancel)).toBe(false);
   expect(speech.cancel).toHaveBeenCalledOnce();
 });
+
+it("ignores unfocused Enter when a modal dialog, side chat, or terminal has focus", async () => {
+  const submit = vi.fn();
+  await using screen = await render(
+    <>
+      <Probe speech={actions(true)} onSubmitKey={submit} />
+      <div data-testid="timeline" tabIndex={-1} />
+      <div data-side-chat-pane="true" tabIndex={-1} />
+      <div data-terminal-owner="drawer">
+        <div data-testid="terminal" tabIndex={-1} />
+      </div>
+    </>,
+  );
+  const timeline = screen.getByTestId("timeline").element() as HTMLElement;
+  timeline.focus();
+  timeline.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  expect(submit).toHaveBeenCalledTimes(1);
+
+  const sideChat = document.querySelector('[data-side-chat-pane="true"]') as HTMLElement;
+  sideChat.focus();
+  sideChat.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  expect(submit).toHaveBeenCalledTimes(1);
+
+  const terminal = screen.getByTestId("terminal").element() as HTMLElement;
+  terminal.focus();
+  terminal.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  expect(submit).toHaveBeenCalledTimes(1);
+
+  const dialog = document.createElement("div");
+  dialog.setAttribute("role", "dialog");
+  dialog.setAttribute("aria-modal", "true");
+  document.body.append(dialog);
+  try {
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    expect(submit).toHaveBeenCalledTimes(1);
+  } finally {
+    dialog.remove();
+  }
+});
