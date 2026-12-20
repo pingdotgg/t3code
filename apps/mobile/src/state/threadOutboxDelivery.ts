@@ -1004,19 +1004,16 @@ export function createThreadOutboxDelivery(): {
       settings,
       currentConfig.providers,
     );
-    // Watching a thread nothing has loaded would open a snapshot load and live stream of its own.
-    const startTurn = appAtomRegistry.getNodes().has(
-      environmentThreadDetails.stateAtom({
-        environmentId: queuedMessage.environmentId,
-        threadId: queuedMessage.threadId,
-      }),
-    )
-      ? settleTurnOnRunEnd(threadEnvironment.startTurn, environmentThreadDetails.stateAtom)
-      : threadEnvironment.startTurn;
+    // Recheck after /compact. Its watcher can leave an idle node pending removal.
+    const detail = environmentThreadDetails.stateAtom(queuedMessage);
+    const startTurnCommand = () =>
+      appAtomRegistry.getNodes().get(detail)?.canBeRemoved === false
+        ? settleTurnOnRunEnd(threadEnvironment.startTurn, environmentThreadDetails.stateAtom)
+        : threadEnvironment.startTurn;
     if (queuedMessage.compactBeforeSend === true) {
       if (!hasAccess()) return;
       // Queued, since steering a running turn with a compaction is rejected.
-      const compactionResult = yield* deliveryCommand(startTurn, {
+      const compactionResult = yield* deliveryCommand(startTurnCommand(), {
         environmentId: queuedMessage.environmentId,
         input: {
           commandId: settingsCommandId(queuedMessage, "compact"),
@@ -1051,7 +1048,7 @@ export function createThreadOutboxDelivery(): {
       if (!isQueuedMessagePayloadCurrent(persistedMessage, deliveryRevision)) return;
     }
     if (!hasAccess()) return;
-    const deliveryResult = yield* deliveryCommand(startTurn, {
+    const deliveryResult = yield* deliveryCommand(startTurnCommand(), {
       environmentId: queuedMessage.environmentId,
       input: {
         commandId: queuedMessage.commandId,
