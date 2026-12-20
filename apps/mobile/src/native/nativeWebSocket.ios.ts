@@ -3,6 +3,8 @@ import * as Layer from "effect/Layer";
 import * as Socket from "effect/socket/Socket";
 import { requireOptionalNativeModule } from "expo";
 
+import * as ReactNativeWebSocket from "./reactNativeWebSocket";
+
 type EventType = "open" | "message" | "error" | "close";
 
 interface NativeEvents {
@@ -19,6 +21,11 @@ interface NativeEvents {
 
 export interface NativeModule {
   connect(url: string, protocols: ReadonlyArray<string>): number;
+  connectWithHeaders?(
+    url: string,
+    protocols: ReadonlyArray<string>,
+    headers: Readonly<Record<string, string>>,
+  ): number;
   sendText(id: number, text: string): void;
   sendBinary(id: number, bytes: Uint8Array): void;
   close(id: number, code: number, reason: string): void;
@@ -47,13 +54,24 @@ export class Connection implements Socket.WebSocketLike {
   readonly #sockets: Sockets;
   readonly #listeners = new Map<EventType, Array<Listener>>();
 
-  constructor(sockets: Sockets, url: string, protocols?: string | ReadonlyArray<string>) {
+  constructor(
+    sockets: Sockets,
+    url: string,
+    protocols?: string | ReadonlyArray<string>,
+    headers?: Readonly<Record<string, string>>,
+  ) {
     this.url = url;
     this.#sockets = sockets;
-    this.#id = sockets.native.connect(
-      url,
-      protocols === undefined ? [] : typeof protocols === "string" ? [protocols] : protocols,
-    );
+    const protocolList =
+      protocols === undefined ? [] : typeof protocols === "string" ? [protocols] : protocols;
+    if (headers !== undefined && Object.keys(headers).length > 0) {
+      if (typeof sockets.native.connectWithHeaders !== "function") {
+        throw new TypeError("WebSocket headers are not supported by this native build");
+      }
+      this.#id = sockets.native.connectWithHeaders(url, protocolList, { ...headers });
+    } else {
+      this.#id = sockets.native.connect(url, protocolList);
+    }
     sockets.register(this.#id, this);
   }
 
@@ -168,7 +186,7 @@ export class Sockets {
   }
 }
 
-function layerFromModule(native: NativeModule): Layer.Layer<Socket.WebSocketConstructor> {
+export function layerFromModule(native: NativeModule): Layer.Layer<Socket.WebSocketConstructor> {
   return Layer.effect(
     Socket.WebSocketConstructor,
     Effect.map(
@@ -177,10 +195,10 @@ function layerFromModule(native: NativeModule): Layer.Layer<Socket.WebSocketCons
         (sockets) => Effect.sync(() => sockets.dispose()),
       ),
       (sockets) => (url, options) => {
-        if (options !== undefined && typeof options !== "string" && !Array.isArray(options)) {
-          throw new TypeError("WebSocket client options are not supported by the native WebSocket");
+        if (options === undefined || typeof options === "string" || Array.isArray(options)) {
+          return new Connection(sockets, url, options);
         }
-        return new Connection(sockets, url, options);
+        return new Connection(sockets, url, options.protocols, options.headers);
       },
     ),
   );
@@ -188,6 +206,9 @@ function layerFromModule(native: NativeModule): Layer.Layer<Socket.WebSocketCons
 
 const native = requireOptionalNativeModule<NativeModule>("T3WebSocket");
 
-// A dev client built before this module shipped still has SocketRocket.
+export const supportsHeaders: boolean =
+  native === null ? true : typeof native.connectWithHeaders === "function";
+
+// A dev client built before this module shipped still has SocketRocket, which accepts 3rd-arg headers.
 export const layer: Layer.Layer<Socket.WebSocketConstructor> =
-  native === null ? Socket.layerWebSocketConstructorGlobal : layerFromModule(native);
+  native === null ? ReactNativeWebSocket.layer : layerFromModule(native);
