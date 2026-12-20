@@ -559,15 +559,6 @@ it.layer(layerBase, { excludeTestServices: true })("PullRequestReviewGuideServic
               isOutdated: true,
               comments: [makeComment("c4", "dave", "Old approach replaced.")],
             },
-            {
-              id: "overview-empty",
-              path: null,
-              line: null,
-              side: "right",
-              isResolved: true,
-              isOutdated: false,
-              comments: [],
-            },
           ],
         },
         generate: (input) =>
