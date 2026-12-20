@@ -98,7 +98,7 @@ export function AgentRequestCard(props: {
 }
 
 /** A selectable chip, like apps/mobile's small Chip. */
-function Chip(props: {
+export function Chip(props: {
   readonly label: string;
   readonly selected: boolean;
   readonly disabled: boolean;

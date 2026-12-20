@@ -71,6 +71,7 @@ import {
 import type { EnvironmentConnectionPresentation } from "@t3tools/client-runtime/connection";
 import {
   executeAtomQuery,
+  isAtomCommandInterrupted,
   settlePromise,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
@@ -84,6 +85,8 @@ import {
   detectPastedSecrets,
   pastedSecretReference,
   pastedSecretReferenceFiles,
+  secretRequestFailureMessage,
+  type PastedSecretSource,
 } from "@t3tools/client-runtime/secret-request";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { isTriggerAtPromptStart, serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
@@ -4066,9 +4069,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     try {
       const saved = [];
       for (const key of pending) {
+        const threadId = activeThreadId ?? routeThreadRef.threadId;
         const result = await storeKey({
           environmentId,
-          input: { threadId: activeThreadId ?? routeThreadRef.threadId, value: key.value },
+          input:
+            key.reference === undefined
+              ? { threadId, value: key.value }
+              : { threadId, reference: key.reference },
         });
         if (
           !composerMountedRef.current ||
@@ -4080,7 +4087,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         )
           return;
         if (result._tag !== "Success") {
-          toastManager.add({ type: "error", title: gt`Could not secure all keys. Try again.` });
+          toastManager.add({
+            type: "error",
+            title: gt`Could not secure all keys. Try again.`,
+            // A provider read can fail for a reason the user can fix, like a locked vault.
+            ...(key.reference !== undefined && !isAtomCommandInterrupted(result)
+              ? { description: secretRequestFailureMessage(squashAtomCommandFailure(result), m) }
+              : {}),
+          });
           break;
         }
         saved.push({ key, file: result.value.file });
@@ -4134,9 +4148,18 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     startAddingSecret(readLiveComposerSelection().start),
   );
   // An explicitly added key is secured right away, with any keys already waiting beside it.
-  const addSecret = (name: string, value: string) => {
+  const addSecret = (name: string, secret: PastedSecretSource) => {
     const insertAt = addingSecret?.insertAt;
-    setPendingKeys((current) => appendPendingKeys(current, [{ name, value, text: value }]));
+    const key =
+      "value" in secret
+        ? { name, value: secret.value, text: secret.value }
+        : {
+            name,
+            value: secret.reference.reference,
+            text: secret.reference.reference,
+            reference: secret.reference,
+          };
+    setPendingKeys((current) => appendPendingKeys(current, [key]));
     secureKeys(getPendingKeys(attachmentTargetKey), insertAt);
   };
 
@@ -5519,6 +5542,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       {composerForm}
       {addingSecret ? (
         <AddSecretDialog
+          environmentId={environmentId}
           takenNames={addingSecret.takenNames}
           onAdd={addSecret}
           close={() => setAddingSecret(null)}

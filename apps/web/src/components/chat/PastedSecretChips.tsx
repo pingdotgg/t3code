@@ -2,6 +2,7 @@ import {
   pastedSecretNameProblem,
   secretRequestPrivacyNote,
 } from "@t3tools/client-runtime/secret-request";
+import type { SecretReference } from "@t3tools/contracts";
 import { T, useGT, useMessages } from "gt-react";
 import {
   ChevronDownIcon,
@@ -20,6 +21,8 @@ export type PastedKey = {
   readonly name: string;
   readonly value: string;
   readonly text: string;
+  /** Saved by reading this through a secret provider; `value` then holds the reference text. */
+  readonly reference?: SecretReference;
 };
 
 interface PastedSecretChipsProps {
