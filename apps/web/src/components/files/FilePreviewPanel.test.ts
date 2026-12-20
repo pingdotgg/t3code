@@ -828,6 +828,24 @@ Third}`;
                 { data: { "text/html": ["<b>Results</b>"], "text/plain": ["Results"] } },
                 { output_type: "display_data", data: { "text/markdown": ["| a |\n", "|---|"] } },
                 { data: { "text/plain": "plain wins", "text/markdown": "**markdown**" } },
+                {
+                  data: {
+                    "text/plain": "<IPython.core.display.Markdown object>",
+                    "text/markdown": "**saved markdown**",
+                  },
+                },
+                {
+                  data: {
+                    "text/plain": "<IPython.core.display.Markdown object>",
+                    "text/markdown": " ",
+                  },
+                },
+                {
+                  data: {
+                    "text/plain": "<IPython.core.display.Markdown object>",
+                    "text/markdown": "a".repeat(256_001),
+                  },
+                },
                 { data: { "text/plain": "", "text/markdown": "**ready**" } },
                 { output_type: "stream", name: "stdout", text: "Status: 10%" },
                 { output_type: "stream", name: "stdout", text: ["\r", "Status: Done\n"] },
@@ -858,6 +876,9 @@ Third}`;
             { kind: "html", text: "<b>Results</b>" },
             { kind: "text", text: "| a |\n|---|" },
             { kind: "text", text: "plain wins" },
+            { kind: "text", text: "**saved markdown**" },
+            { kind: "text", text: "<IPython.core.display.Markdown object>" },
+            { kind: "text", text: "<IPython.core.display.Markdown object>" },
             { kind: "text", text: "**ready**" },
             { kind: "text", text: "Status: Done\n" },
             { kind: "text", text: "Diagnostic" },

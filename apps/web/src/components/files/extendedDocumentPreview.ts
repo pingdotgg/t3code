@@ -742,7 +742,8 @@ function record(value: unknown): Record<string, unknown> {
     ? (value as Record<string, unknown>)
     : {};
 }
-function notebookText(value: unknown, limit = 256_000): string {
+const NOTEBOOK_TEXT_LIMIT = 256_000;
+function notebookText(value: unknown, limit = NOTEBOOK_TEXT_LIMIT): string {
   const result =
     typeof value === "string"
       ? value
@@ -811,8 +812,15 @@ export function openNotebook(bytes: ArrayBuffer): OfficeWorkerResult {
         if (html.trim() && htmlImagesFit(html)) return { kind: "html" as const, text: html };
         // Jupyter writes an empty or control-only text/plain beside the Markdown it renders.
         const plain = terminalOutputPlainText(notebookText(data["text/plain"]));
-        const plainIsBlank = !plain.trim();
+        const trimmedPlain = plain.trim();
+        const plainIsBlank = !trimmedPlain;
         if (!plainIsBlank && output.text == null && output.output_type !== "stream") {
+          if (trimmedPlain === "<IPython.core.display.Markdown object>") {
+            // This Markdown is optional; when oversized, keep the label instead of failing the preview.
+            const raw = notebookText(data["text/markdown"], Infinity);
+            const markdown = raw.length > NOTEBOOK_TEXT_LIMIT ? "" : terminalOutputPlainText(raw);
+            if (markdown.trim()) return { kind: "text" as const, text: markdown };
+          }
           return { kind: "text" as const, text: plain };
         }
         const raw = notebookText(
