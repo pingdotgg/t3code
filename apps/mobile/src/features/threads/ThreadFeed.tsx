@@ -42,7 +42,7 @@ import {
 import {
   ThreadHandoffDivider,
   ThreadHandoffRow,
-  ThreadModelSwitchDivider,
+  ThreadModelSwitchNote,
 } from "./thread-handoff-row";
 import { GuestBubbleTint, GuestMessageName } from "./guestMessageStyle";
 import { ThreadGuestPendingMessage, useThreadGuestShare } from "./ThreadGuestShareBar";
@@ -1772,6 +1772,7 @@ function ThreadAutomationMessageRow(props: {
   readonly linkHandlers: MarkdownLinkHandlers;
   readonly renderImage: MarkdownImageRenderer;
   readonly onCancelPendingWorkRowCopy: () => void;
+  readonly note: ReactNode;
 }) {
   const gt = useGT();
   const navigation = useNavigation();
@@ -1847,6 +1848,7 @@ function ThreadAutomationMessageRow(props: {
           </View>
         ) : null}
       </View>
+      {props.note}
       {props.expanded ? (
         <View className="mt-1 flex-row items-center justify-end gap-2 pr-0.5">
           {props.scheduledTaskId ? (
@@ -2523,14 +2525,24 @@ function renderFeedEntry(
       props.terminalAssistantMessageIds.has(message.id) &&
       !assistantTurnStillInProgress &&
       !message.streaming;
+    const modelSwitch =
+      message.projectedItem?.item.type === "user_message"
+        ? message.projectedItem.item.modelSwitch
+        : undefined;
+    const modelSwitchNote = modelSwitch ? (
+      <ThreadModelSwitchNote environmentId={props.environmentId} modelSwitch={modelSwitch} />
+    ) : null;
 
     if (isUser && props.workflowOpening?.messageId === message.id) {
       return (
-        <ThreadWorkflowOpening
-          environmentId={props.environmentId}
-          threadId={props.threadId}
-          opening={props.workflowOpening}
-        />
+        <>
+          <ThreadWorkflowOpening
+            environmentId={props.environmentId}
+            threadId={props.threadId}
+            opening={props.workflowOpening}
+          />
+          {modelSwitchNote ? <View className="items-end">{modelSwitchNote}</View> : null}
+        </>
       );
     }
     if (isCompactionCommandFeedEntry(entry)) {
@@ -2573,6 +2585,7 @@ function renderFeedEntry(
           linkHandlers={props.markdownLinkHandlers}
           renderImage={props.renderMarkdownImage}
           onCancelPendingWorkRowCopy={props.onCancelPendingWorkRowCopy}
+          note={modelSwitchNote}
         />
       );
     }
@@ -2828,6 +2841,7 @@ function renderFeedEntry(
               ) : null}
             </View>
           ) : null}
+          {modelSwitchNote}
           {bubbleBodyVisible ? (
             <View className="mt-1 flex-row items-center justify-end gap-1 pr-0.5">
               {foldRowId !== null && senderRef ? (
@@ -4667,16 +4681,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             <ThreadContextDivider
               label={gt("New session")}
               icon="arrow.clockwise"
-              iconColor={iconSubtleColor}
-            />
-          ) : null}
-          {info.item.type === "message" &&
-          !isCompactionCommandFeedEntry(info.item) &&
-          info.item.message.projectedItem?.item.type === "user_message" &&
-          info.item.message.projectedItem.item.modelSwitch ? (
-            <ThreadModelSwitchDivider
-              environmentId={props.environmentId}
-              modelSwitch={info.item.message.projectedItem.item.modelSwitch}
               iconColor={iconSubtleColor}
             />
           ) : null}
