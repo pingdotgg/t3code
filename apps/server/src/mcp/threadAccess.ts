@@ -174,7 +174,12 @@ export const dispatchFailure = (
             code: "orchestration_error",
             message: Array.from(error.cause).slice(0, 1000).join(""),
           })
-        : unavailable();
+        : error._tag === "OrchestratorCommandPreviouslyRejectedError"
+          ? new OrchestratorMcpFailure({
+              code: "orchestration_error",
+              message: Array.from(error.detail).slice(0, 1000).join(""),
+            })
+          : unavailable();
 
 export interface CallerLimits {
   readonly runtimeMode: RuntimeMode;
