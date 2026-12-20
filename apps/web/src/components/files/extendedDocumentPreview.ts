@@ -1000,8 +1000,13 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   let state = {
     skip: false,
     nestedTableProperties: false,
-    deleted: false,
-    hiddenText: false,
+    deleted: undefined as boolean | undefined,
+    hiddenText: undefined as boolean | undefined,
+    // A character style's flags apply unless the run sets \v or \deleted itself.
+    styleDeleted: false,
+    styleHidden: false,
+    inheritedDeleted: false,
+    inheritedHidden: false,
     inTable: false,
     pageBreakBefore: false,
     bold: false,
@@ -1018,18 +1023,17 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
     definedStyle: undefined as RtfCharacterStyle | undefined,
     decoder: new TextDecoder("windows-1252") as RtfDecoder,
   };
-  // A run that names a character style (\csN) inherits the style's hidden and deleted flags.
   const characterStyles = new Map<number, RtfCharacterStyle>();
   const styleFlag = (id: number, flag: "hiddenText" | "deleted") => {
     const visited = new Set<number>();
     for (let style = characterStyles.get(id); style && !visited.has(id);) {
       if (style[flag] !== undefined) return style[flag];
       visited.add(id);
-      if (style.basedOn === undefined) return false;
+      if (style.basedOn === undefined) return undefined;
       id = style.basedOn;
       style = characterStyles.get(id);
     }
-    return false;
+    return undefined;
   };
   // A font's \cpg, else its \fcharset, encodes the bytes written in that font. A \cpg inside
   // \fontfile encodes the font's file name instead.
@@ -1076,7 +1080,8 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   const endParagraph = () => {
     if (noteDepth === undefined) paragraphStarted = false;
   };
-  const hidden = () => state.skip || state.deleted || state.hiddenText;
+  const hidden = (run = state) =>
+    run.skip || (run.deleted ?? run.styleDeleted) || (run.hiddenText ?? run.styleHidden);
   // A table cell's lines share its column, so the row stays on one line.
   const lineBreak = () => (state.inTable ? " " : "<br>");
   const encoded = new Uint8Array(bytes.byteLength);
@@ -1161,6 +1166,8 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
     if (stack.length > 100) throw new PreviewError({ code: "rtf-too-deep" });
     stack.push({ ...state });
     state.definedStyle = undefined;
+    state.inheritedDeleted = state.styleDeleted;
+    state.inheritedHidden = state.styleHidden;
   };
   for (let i = 0; i < source.length;) {
     const char = source[i++];
@@ -1292,7 +1299,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         // LibreOffice saves a placeholder as a MACROBUTTON field with no result; Word and LibreOffice show its text.
         const button = macroButtonHeader.exec(source.slice(i, i + 4096));
         const field = stack.at(-1);
-        if (button && field && !field.skip && !field.deleted && !field.hiddenText) {
+        if (button && field && !hidden(field)) {
           startParagraph();
           decodeBytes();
           state.skip = false;
@@ -1327,8 +1334,8 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
       } else if (word === "cs" && match[2] !== undefined) {
         if (state.stylesheet) characterStyles.set(arg, (state.definedStyle = {}));
         else {
-          if (styleFlag(arg, "deleted")) state.deleted = true;
-          if (styleFlag(arg, "hiddenText")) state.hiddenText = true;
+          state.styleDeleted = styleFlag(arg, "deleted") ?? state.inheritedDeleted;
+          state.styleHidden = styleFlag(arg, "hiddenText") ?? state.inheritedHidden;
         }
       } else if (word === "sbasedon" && state.definedStyle) state.definedStyle.basedOn = arg;
       else if (word === "mac") state.decoder = new TextDecoder("macintosh");
@@ -1360,8 +1367,12 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
       } else if (word === "plain")
         state = {
           ...state,
-          deleted: false,
-          hiddenText: false,
+          deleted: undefined,
+          hiddenText: undefined,
+          styleDeleted: false,
+          styleHidden: false,
+          inheritedDeleted: false,
+          inheritedHidden: false,
           bold: false,
           italic: false,
           underline: false,
