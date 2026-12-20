@@ -224,7 +224,12 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
       await checkEncoding(value);
       for (let i = 0; i < value.length; i++) {
         // Past the BOM, check the record limit once per run of ordinary bytes.
-        if (!cr && state < 2 && size + i >= 3 && (state === 1 || value[i]! > 13)) {
+        if (
+          !cr &&
+          state < 2 &&
+          size + i >= 3 &&
+          (state === 1 || value[i]! > 13 || value[i] === separator)
+        ) {
           const lastAllowed = at(entries - 1) + MAX_RECORD_BYTES - size;
           if (state === 1) {
             for (;;) {
@@ -239,10 +244,21 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
           } else if (separator === undefined) {
             while (i < value.length && value[i]! > 13) i++;
           } else {
-            const start = i;
-            while (i < value.length && value[i]! > 13 && value[i] !== separator && value[i] !== 34)
-              i++;
-            if (i > start) fieldStart = false;
+            const len = value.length;
+            const sep = separator;
+            for (;;) {
+              const start = i;
+              let b = 0;
+              while (i < len && (b = value[i]!) > 13 && b !== sep && b !== 34) i++;
+              if (i < len && b === sep) {
+                rowColumns++;
+                fieldStart = true;
+                i++;
+                continue;
+              }
+              if (i > start) fieldStart = false;
+              break;
+            }
           }
           if (i - 1 > lastAllowed) throw new PreviewError({ code: "text-line-too-long" });
           if (i === value.length) break;

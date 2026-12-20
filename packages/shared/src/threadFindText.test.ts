@@ -317,6 +317,17 @@ it("matches plain-text paragraph and line-break splitting across user and assist
   ).toEqual(["First", "Second", "Item"]);
 });
 
+it.each([
+  ["Read `x` then\n`y_z` too", ["Read x then", " y_z too"], ["Read x then y_z too"]],
+  ["Use `a``b` here", ["Use a``b here"], ["Use a``b here"]],
+  ["`a`_b_`c`", ["abc"], ["abc"]],
+])("renders identifiers and code spans in %j as chat shows them", (text, user, assistant) => {
+  expect(searchableMessageSegments({ role: "user", text, streaming: false })).toEqual(user);
+  expect(searchableMessageSegments({ role: "assistant", text, streaming: false })).toEqual(
+    assistant,
+  );
+});
+
 it("skips the hidden delimiter row of a one-column table without pipes", () => {
   expect(
     searchableMessageSegments({ role: "assistant", text: "Name\n:-\nAda", streaming: false }),
