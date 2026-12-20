@@ -786,6 +786,7 @@ it.effect("starts a worktree from a branch that shares its name with a tag", () 
         yield* git(worktreePath, ["rev-parse", "HEAD"]),
         yield* git(cwd, ["rev-parse", "refs/heads/release"]),
       );
+      assert.equal(yield* driver.readBranchBase(cwd, "feature"), "release");
     }),
   ).pipe(Effect.provide(layerTest)),
 );
