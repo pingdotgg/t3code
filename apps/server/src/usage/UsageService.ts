@@ -93,6 +93,12 @@ const LITELLM_RATES_API_URL =
 const RATES_TTL_MS = 24 * 60 * 60 * 1000;
 
 const RATES_REFRESH_FLOOR_MS = 60 * 1000;
+// One deadline for both pricing endpoints together.
+const RATES_FETCH_TIMEOUT_MS = 10_000;
+// A stalled raw.githubusercontent.com gets this long before the GitHub API is tried alongside it.
+const RATES_FALLBACK_HEDGE_MS = 2_500;
+// After a failed fetch the endpoints are probably still unreachable, so a retry holds callers this long.
+const RATES_RETRY_WAIT_MS = 2_500;
 
 // mtime slack includes writes just before local midnight on the window's first day.
 const MTIME_SLACK_MS = 36 * 60 * 60 * 1000;
@@ -564,8 +570,10 @@ export const make = Effect.gen(function* () {
   let ratesFetchedAtMs: number | null = null;
   let ratesLastFailedAtMs: number | null = null;
   let ratesStatus: UsagePricing["status"] = "unavailable";
-  let backgroundRatesRefreshRunning = false;
-  const ratesLock = yield* Semaphore.make(1);
+  let ratesFetchInFlight: {
+    readonly done: Deferred.Deferred<void>;
+    readonly waitUntilMs: number;
+  } | null = null;
 
   const pricing = (): UsagePricing => ({
     status: ratesStatus,
@@ -579,15 +587,11 @@ export const make = Effect.gen(function* () {
     httpClient.get(url, { headers: { accept } }).pipe(
       Effect.flatMap(HttpClientResponse.filterStatusOk),
       Effect.flatMap((response) => response.json),
-      Effect.map((document) => {
-        const parsed = parseRateTable(document);
-        return parsed.size > 0 ? { document, parsed } : null;
-      }),
-      Effect.timeout(10_000),
-      Effect.catchCause(() => Effect.succeed(null)),
+      Effect.map((document) => ({ document, parsed: parseRateTable(document) })),
+      Effect.filterOrFail(({ parsed }) => parsed.size > 0),
     );
 
-  // Outside ratesLock, which a slow fetch holds: a provisional answer prices with these.
+  // Never waits for a rates fetch: a provisional answer prices with these.
   const loadSavedRates = yield* Effect.cached(
     fileSystem.readFileString(ratesCachePath).pipe(
       Effect.flatMap((raw) => decodeRatesCache(raw)),
@@ -607,10 +611,20 @@ export const make = Effect.gen(function* () {
 
   const fetchAndSaveRates = Effect.fn("UsageService.fetchAndSaveRates")(function* () {
     const now = yield* Clock.currentTimeMillis;
-    let fetched = yield* fetchRates(LITELLM_RATES_URL);
-    if (fetched === null) {
-      fetched = yield* fetchRates(LITELLM_RATES_API_URL, "application/vnd.github.raw+json");
-    }
+    // The GitHub API fallback starts as soon as raw GitHub fails, or alongside it once it stalls.
+    const primaryFailed = Deferred.makeUnsafe<void>();
+    const fetched = yield* Effect.race(
+      fetchRates(LITELLM_RATES_URL).pipe(
+        Effect.tapCause(() => Deferred.succeed(primaryFailed, undefined)),
+      ),
+      Deferred.await(primaryFailed).pipe(
+        Effect.timeoutOption(RATES_FALLBACK_HEDGE_MS),
+        Effect.andThen(fetchRates(LITELLM_RATES_API_URL, "application/vnd.github.raw+json")),
+      ),
+    ).pipe(
+      Effect.timeout(RATES_FETCH_TIMEOUT_MS),
+      Effect.catchCause(() => Effect.succeed(null)),
+    );
     if (fetched === null) {
       ratesLastFailedAtMs = yield* Clock.currentTimeMillis;
       if (rates.size > 0) ratesStatus = "cached";
@@ -644,62 +658,41 @@ export const make = Effect.gen(function* () {
     if (ratesFetchedAtMs !== null && now - ratesFetchedAtMs < maxAgeMs) return;
     if (ratesLastFailedAtMs !== null && now - ratesLastFailedAtMs < RATES_REFRESH_FLOOR_MS) return;
 
-    // When cached rates are already available, refresh stale tables in the background so a slow
-    // GitHub fetch never stalls Usage tab loads; forced refreshes and cold starts still await.
-    if (!force && rates.size > 0) {
-      ratesStatus = "cached";
-      yield* Effect.uninterruptible(
-        Effect.suspend(() => {
-          if (backgroundRatesRefreshRunning) return Effect.void;
-          backgroundRatesRefreshRunning = true;
-          return ratesLock
-            .withPermit(
-              Effect.gen(function* () {
-                const insideNow = yield* Clock.currentTimeMillis;
-                if (ratesFetchedAtMs !== null && insideNow - ratesFetchedAtMs < RATES_TTL_MS) {
-                  return;
-                }
-                if (
-                  ratesLastFailedAtMs !== null &&
-                  insideNow - ratesLastFailedAtMs < RATES_REFRESH_FLOOR_MS
-                ) {
-                  return;
-                }
-                yield* fetchAndSaveRates();
-              }),
-            )
-            .pipe(
-              Effect.ensuring(
-                Effect.sync(() => {
-                  backgroundRatesRefreshRunning = false;
-                }),
-              ),
-              Effect.forkDetach,
-              Effect.asVoid,
-            );
-        }),
-      );
-      return;
-    }
-
-    yield* ratesLock.withPermit(
-      Effect.gen(function* () {
-        const insideNow = yield* Clock.currentTimeMillis;
-        if (ratesFetchedAtMs !== null && insideNow - ratesFetchedAtMs < maxAgeMs) return;
-        if (
-          ratesLastFailedAtMs !== null &&
-          insideNow - ratesLastFailedAtMs < RATES_REFRESH_FLOOR_MS
-        ) {
-          return;
-        }
-        yield* fetchAndSaveRates();
+    // Every caller shares one fetch that outlives them, so a caller that stops waiting loses nothing.
+    const fetch = yield* Effect.uninterruptible(
+      Effect.suspend(() => {
+        if (ratesFetchInFlight !== null) return Effect.succeed(ratesFetchInFlight);
+        const started = {
+          done: Deferred.makeUnsafe<void>(),
+          waitUntilMs:
+            now + (ratesLastFailedAtMs === null ? RATES_FETCH_TIMEOUT_MS : RATES_RETRY_WAIT_MS),
+        };
+        ratesFetchInFlight = started;
+        return Effect.interruptible(fetchAndSaveRates()).pipe(
+          Effect.ensuring(
+            Effect.suspend(() => {
+              ratesFetchInFlight = null;
+              return Deferred.succeed(started.done, undefined);
+            }),
+          ),
+          Effect.forkIn(serviceScope),
+          Effect.as(started),
+        );
       }),
     );
+
+    // Cached rates already price the answer, so a stale table refreshes without holding the read.
+    if (!force && rates.size > 0) {
+      ratesStatus = "cached";
+      return;
+    }
+    // Counted from the fetch's start, so the reads of one refresh do not each wait in turn.
+    yield* Deferred.await(fetch.done).pipe(Effect.timeoutOption(fetch.waitUntilMs - now));
   });
 
   // Rates are kept for RATES_TTL_MS, so a model released after the table was fetched would stay unpriced
   // that long. A scan that meets a model the table does not list refetches early: once per model against
-  // a fresh table, with loadRates keeping RATES_REFRESH_FLOOR_MS between attempts.
+  // a fresh table, with ensureRates keeping RATES_REFRESH_FLOOR_MS between attempts.
   const checkedUnlistedModels = new Set<string>();
   const refreshForUnlistedModels = Effect.fn("UsageService.refreshForUnlistedModels")(function* (
     models: ReadonlySet<string>,

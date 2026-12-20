@@ -3258,7 +3258,7 @@ describe("UsageService", () => {
         assert.closeTo(stale.buckets[0]?.costUsd ?? -1, 0.00035, 1e-12);
 
         yield* Deferred.await(fetchStarted);
-        // A concurrent read while the background fetch holds ratesLock also answers immediately
+        // A concurrent read while the background fetch is in flight also answers immediately
         // with cached rates instead of blocking on the slow HTTP request.
         const concurrent = yield* first.readSummary({
           ...WINDOW,
@@ -3268,7 +3268,7 @@ describe("UsageService", () => {
         assert.closeTo(concurrent.buckets[0]?.costUsd ?? -1, 0.00035, 1e-12);
 
         yield* Deferred.succeed(releaseFetch, undefined);
-        // Waiting on refreshRates synchronizes on ratesLock without triggering a third HTTP fetch.
+        // refreshRates joins the fetch in flight without triggering a third HTTP fetch.
         const refreshedPricing = yield* first.refreshRates;
         assert.strictEqual(refreshedPricing.status, "fresh");
         assert.strictEqual(fetchCount, 2);
@@ -3276,6 +3276,72 @@ describe("UsageService", () => {
         assert.strictEqual(after.pricing.status, "fresh");
         assert.closeTo(after.buckets[0]?.costUsd ?? -1, 0.0007, 1e-12);
       }),
+  );
+
+  it.effect("unreachable pricing endpoints cost one deadline, then retry without stalling", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-08-02T00:00:00Z"));
+      const { transcript, settings, home } = yield* setup;
+      yield* Effect.promise(() =>
+        NodeFSP.writeFile(transcript, claudeLine(1, 5, "claude-fable-5")),
+      );
+      let online = false;
+      const requests: string[] = [];
+      let primaryStarted = yield* Deferred.make<void>();
+      const fallbackStarted = yield* Deferred.make<void>();
+      const service = yield* UsageService.make.pipe(
+        Effect.provide(
+          layerService({
+            prefix: "usage-service-offline-rates",
+            home,
+            settings,
+            onRatesFetch: (request) => requests.push(request.url),
+            ratesResponse: (request) =>
+              online
+                ? Effect.succeed(
+                    Response.json({
+                      "claude-fable-5": { input_cost_per_token: 1e-5, output_cost_per_token: 5e-5 },
+                    }),
+                  )
+                : Deferred.succeed(
+                    request.url.startsWith("https://api.github.com/")
+                      ? fallbackStarted
+                      : primaryStarted,
+                    undefined,
+                  ).pipe(Effect.andThen(Effect.never)),
+          }),
+        ),
+      );
+
+      // Both endpoints hang. The GitHub API is tried alongside raw GitHub after 2.5s, and the two
+      // share one 10s deadline, after which the read answers with local token totals.
+      const coldFiber = yield* service.readSummary(WINDOW).pipe(Effect.forkChild);
+      yield* Deferred.await(primaryStarted);
+      yield* TestClock.adjust("2500 millis");
+      yield* Deferred.await(fallbackStarted);
+      yield* TestClock.adjust("7500 millis");
+      const cold = yield* Fiber.join(coldFiber);
+      assert.strictEqual(cold.pricing.status, "unavailable");
+      assert.strictEqual(cold.buckets[0]?.totals.outputTokens, 5);
+      assert.strictEqual(requests.length, 2);
+
+      // A retry after that failure holds a manual Refresh for 2.5s only and goes on without it.
+      yield* TestClock.adjust("61 seconds");
+      primaryStarted = yield* Deferred.make<void>();
+      const refreshFiber = yield* service.refreshRates.pipe(Effect.forkChild);
+      yield* Deferred.await(primaryStarted);
+      yield* TestClock.adjust("2500 millis");
+      assert.strictEqual((yield* Fiber.join(refreshFiber)).status, "unavailable");
+      // The read a Refresh makes next joins that retry and does not wait a second time.
+      assert.strictEqual((yield* service.readSummary(WINDOW)).pricing.status, "unavailable");
+
+      // Once the endpoints answer again, the read that starts the next retry is priced.
+      yield* TestClock.adjust("71 seconds");
+      online = true;
+      const priced = yield* service.readSummary(WINDOW);
+      assert.strictEqual(priced.pricing.status, "fresh");
+      assert.closeTo(priced.buckets[0]?.costUsd ?? -1, 0.00035, 1e-12);
+    }),
   );
 
   it.effect(
