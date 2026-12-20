@@ -659,6 +659,8 @@ interface Walk {
   /** Reference definitions for re-rendering `markdown`; its own come first, as the first one wins. */
   readonly definitions: (markdown: string) => string;
   readonly source: string;
+  /** A range of `source` as the message wrote it, where `source` escapes its formulas. */
+  readonly written: ((start: number, end: number) => string) | undefined;
   readonly options: WordsHastOptions;
   readonly mathEnabled: boolean;
   readonly math: Map<string, Element>;
@@ -715,7 +717,14 @@ function codexDirective(node: Element, walk: Walk, inLink: boolean): ElementCont
   const name = node.properties.dataDirective;
   const attributes = directiveAttributes(node);
   const asText = (): ElementContent => {
-    const value: ElementContent = { type: "text", value: sourceOf(node, walk.source) };
+    const { position } = node;
+    const value: ElementContent = {
+      type: "text",
+      value:
+        position && walk.written
+          ? walk.written(position.start.offset!, position.end.offset!)
+          : sourceOf(node, walk.source),
+    };
     return node.tagName === "div"
       ? { type: "element", tagName: "p", properties: {}, children: [value] }
       : value;
@@ -795,7 +804,7 @@ function recoverIndentedCode(
   if (first?.type !== "text" || !first.value.startsWith(INLINE_PREFIX)) return false;
   first.value = first.value.slice(INLINE_PREFIX.length);
   if (first.value === "") block.children.shift();
-  transform(recovered, { ...walk, source }, inLink, inCode);
+  transform(recovered, { ...walk, source, written: undefined }, inLink, inCode);
   transform(item, walk, inLink, inCode);
   let blocks = recovered.children.filter(
     (child) => !(child.type === "text" && child.value.trim() === ""),
@@ -1413,7 +1422,106 @@ function insightSource(text: string, options: RenderOptions): InsightSource | nu
   }
 }
 
-/** Positions that point into an insight's rewritten source, moved back into the message. */
+const ASCII_PUNCTUATION = /[!-/:-@[-`{-~]/;
+const FENCE_LINE = /\n[ \t>]*(?:`{3,}|~{3,})/;
+
+interface WrittenMath {
+  readonly source: string;
+  readonly tree: Root;
+  /** The offset in the message for an offset in `source`. */
+  readonly toOriginal: (offset: number) => number;
+}
+
+/**
+ * With typesetting off, Markdown reads a formula's TeX as its own syntax: `_` and `*` become
+ * emphasis and `\\` loses a backslash. This escapes the punctuation of each `$` formula Words
+ * would typeset, so the formula shows as written and everything around it parses as before.
+ * Null when the message has no such formula.
+ */
+function writtenMath(text: string, options: RenderOptions): WrittenMath | null {
+  if (text.indexOf("$") === text.lastIndexOf("$")) return null;
+  let formulas: Array<{ start: number; end: number; quotes: number }> = [];
+  const find = (node: Root | Element, quotes: number) => {
+    for (const child of node.children) {
+      if (child.type !== "element") continue;
+      if (child.tagName !== "svg")
+        find(child, child.tagName === "blockquote" ? quotes + 1 : quotes);
+      else if (child.position) {
+        const start = child.position.start.offset!;
+        const end = child.position.end.offset!;
+        // Code stays the code it is without typesetting: a `math` block, and one between `$$`.
+        if (text[start] === "$" && !FENCE_LINE.test(text.slice(start, end))) {
+          formulas.push({ start, end, quotes });
+        }
+      }
+    }
+  };
+  // Read as with typesetting on: only with `texDelimiters` does Words tell a formula from the
+  // `$` of a price, a file link or a code span.
+  find(parse(text, { ...options, math: true, texDelimiters: true }), 0);
+  while (formulas.length > 0) {
+    // The message offsets of the escaped characters, in order.
+    const escaped: number[] = [];
+    let source = "";
+    let from = 0;
+    for (const { start, end, quotes } of formulas) {
+      source += text.slice(from, start);
+      // A quoted formula's later lines start with their quote's `>`, which is not its TeX.
+      const marker = new RegExp(String.raw`\n(?:[ \t]*>){0,${quotes}}`, "y");
+      for (let index = start; index < end; index++) {
+        const character = text[index]!;
+        if (character === "\n") {
+          marker.lastIndex = index;
+          const length = marker.exec(text)![0].length;
+          source += text.slice(index, index + length);
+          index += length - 1;
+          continue;
+        }
+        if (ASCII_PUNCTUATION.test(character)) {
+          escaped.push(index);
+          source += "\\";
+        }
+        source += character;
+      }
+      from = end;
+    }
+    source += text.slice(from);
+    const toOriginal = (offset: number) => {
+      // The escape before the nth escaped character sits at `escaped[n] + n` in `source`.
+      let low = 0;
+      let high = escaped.length;
+      while (low < high) {
+        const mid = (low + high) >>> 1;
+        if (escaped[mid]! + mid < offset) low = mid + 1;
+        else high = mid;
+      }
+      return offset - low;
+    };
+    const tree = parse(source, options);
+    // Without math a formula's indented line can be code, which shows an escape as written.
+    const code: Array<readonly [number, number]> = [];
+    const findCode = (node: Root | Element) => {
+      for (const child of node.children) {
+        if (child.type !== "element") continue;
+        if (child.tagName === "pre" && child.position) {
+          code.push([
+            toOriginal(child.position.start.offset!),
+            toOriginal(child.position.end.offset!),
+          ]);
+        } else findCode(child);
+      }
+    };
+    findCode(tree);
+    const shown = formulas.filter(
+      ({ start, end }) => !code.some(([codeStart, codeEnd]) => start < codeEnd && codeStart < end),
+    );
+    if (shown.length === formulas.length) return { source, tree, toOriginal };
+    formulas = shown;
+  }
+  return null;
+}
+
+/** Positions that point into a rewritten source, moved back into the message. */
 function restorePositions(node: Root | Element, toOriginal: (offset: number) => number) {
   for (const child of node.children) {
     if (child.type !== "element") continue;
@@ -1629,9 +1737,18 @@ export function wordsHast(text: string, options: WordsHastOptions): Root {
         ? { skipHtml: true }
         : { escapeHtml: options.escapeHtml }),
   };
-  const insights = options.insights ? insightSource(text, renderOptions) : null;
-  const source = insights?.source ?? text;
-  const tree = insights?.tree ?? parse(source, renderOptions);
+  // Sent prompts show what the composer showed, and change requests what their forge shows.
+  const written =
+    mathEnabled || extensions.userMessage || extensions.changeRequest
+      ? null
+      : writtenMath(text, renderOptions);
+  const insights = options.insights ? insightSource(written?.source ?? text, renderOptions) : null;
+  const source = insights?.source ?? written?.source ?? text;
+  const tree = insights?.tree ?? written?.tree ?? parse(source, renderOptions);
+  const toMessage =
+    written && insights
+      ? (offset: number) => written.toOriginal(insights.toOriginal(offset))
+      : (written ?? insights)?.toOriginal;
   let documentDefinitions: string[] | undefined;
   const walk: Walk = {
     definitions: (markdown) =>
@@ -1647,6 +1764,10 @@ export function wordsHast(text: string, options: WordsHastOptions): Root {
         leadingWhitespace: extensions.leadingWhitespace === true && { indent },
       }),
     source,
+    written:
+      written && toMessage
+        ? (start, end) => text.slice(toMessage(start), toMessage(end))
+        : undefined,
     options,
     mathEnabled,
     math: new Map(),
@@ -1658,10 +1779,10 @@ export function wordsHast(text: string, options: WordsHastOptions): Root {
   preserveImageSourceMeta(tree as never);
   normalizeLocalFileLinks(tree as never);
   const hast = sanitizeChatHast(tree);
-  if (insights) {
-    restorePositions(hast, insights.toOriginal);
+  if (toMessage) {
+    restorePositions(hast, toMessage);
     // Stashed math sits outside the tree, and its wrapper copies the offsets when restored.
-    restorePositions({ type: "root", children: [...walk.math.values()] }, insights.toOriginal);
+    restorePositions({ type: "root", children: [...walk.math.values()] }, toMessage);
   }
   if (walk.math.size > 0) restoreMath(hast, walk.math);
   if (extensions.footnotes) applyFootnoteMode(hast, extensions.footnotes);

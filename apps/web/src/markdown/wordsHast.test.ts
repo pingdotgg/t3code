@@ -435,6 +435,46 @@ describe("wordsHast", () => {
     expect(html).toContain('src="https://forge.dev/api/attachments/1"');
   });
 
+  it("shows a formula's TeX as written when math rendering is off", () => {
+    const formula = String.raw`$\mathcal{L}_{\text{data}} + \lambda \mathcal{L}_{\text{physics}}$`;
+    expect(wordsHtml(`_Loss_ (${formula}) and $a*b*c$, for $5 and $10, \`$x_1$\` too`)).toBe(
+      `<p dir="ltr"><em>Loss</em> (${formula}) and $a*b*c$, for $5 and $10, ` +
+        '<code data-inline-code="" dir="ltr">$x_1$</code> too</p>',
+    );
+    // A display formula's line breaks, list-like lines and table pipes are TeX too.
+    expect(wordsHtml("> $$\n> a_{1} \\\\\n> + b_{1}\n> $$")).toBe(
+      '<blockquote dir="ltr">\n<p>$$\na_{1} \\\\\n+ b_{1}\n$$</p>\n</blockquote>',
+    );
+    expect(wordsHtml("| a |\n|---|\n| $x_1|y_1$ |")).toContain("<td>$x_1|y_1$</td>");
+    expect(wordsHtml("```math\nx_1\n```\n\n$a_1$ $b_1$")).toContain(
+      '<pre><code class="language-math">x_1\n</code></pre>',
+    );
+    // What follows a formula keeps its place in the message, as task edits and copying read it.
+    const linked = `${formula} and [docs](https://example.org)`;
+    const link = wordsHast(linked, ASSISTANT).children.flatMap((child) =>
+      child.type === "element" ? child.children : [],
+    )[1] as Element;
+    expect(linked.slice(link.position?.start.offset, link.position?.end.offset)).toBe(
+      "[docs](https://example.org)",
+    );
+    expect(wordsHtml(`★ Insight ───\n${formula}\n───`, { insights: true })).toContain(formula);
+  });
+
+  it("leaves Markdown that is not a dollar formula alone when math rendering is off", () => {
+    // Escaped brackets are not delimiters without typesetting, and keep their link reference.
+    expect(
+      wordsHtml("Costs $5 and $10. See \\([docs][link]\\)\n\n[link]: https://example.org"),
+    ).toContain('<a href="https://example.org">docs</a>)');
+    const large = "a+".repeat(600);
+    expect(wordsHtml(`$x_1$ and \\[${large}b\\]`)).toBe(`<p dir="ltr">$x_1$ and [${large}b]</p>`);
+    // Words typesets neither a formula this large nor one whose line is code without math.
+    expect(wordsHtml(`$${large}b$ and $x$`)).toBe(`<p dir="ltr">$${large}b$ and $x$</p>`);
+    expect(wordsHtml("$$\na_1\n\n      b_1\n$$")).toBe(
+      '<p dir="ltr">$$\na_1</p>\n<pre><code>  b_1\n</code></pre>\n<p>$$</p>',
+    );
+    expect(wordsHtml("$$\na_1\n```\nb_1\n```\n$$")).toContain("<pre><code>b_1\n</code></pre>");
+  });
+
   it("renders math as SVG, and keeps money as text", () => {
     const html = toHtml(
       wordsHast("Costs $34.58 and $15.00, and $x^2 \\text{ for } n$ is math.\n\n$$\na\n$$", {
