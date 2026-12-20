@@ -73,6 +73,9 @@ export function loadBpe(json: string): Bpe {
   const bytes = byteChars().map(vid);
   if (bytes.slice(0, 0x80).some((id) => id === undefined))
     throw new Error("cleanup tokenizer is missing a byte");
+  // Open-addressed merge table, three slots per entry: pair key, rank + 1 (0 = empty), merged id.
+  // With dense unique ids (`byId`), merged is resolved on first use and stored as id + 1
+  // (0 = unresolved, -1 = not in vocab) so loading skips building every merged string.
   const size = 1 << (32 - Math.clz32(Math.max(model.merges.length * 2 - 1, 0)));
   const table = new Float64Array(size * 3);
   const findSlot = (l: number, r: number, key = pairKey(l, r)) => {
@@ -104,7 +107,8 @@ export function loadBpe(json: string): Bpe {
     if (!byId) table[slot + 2] = merged;
   });
   const addedTokens = file.added_tokens === undefined ? [] : file.added_tokens;
-  if (!Array.isArray(addedTokens) || !addedTokens.every(isAdded)) throw new Error("invalid added");
+  if (!Array.isArray(addedTokens) || !addedTokens.every(isAdded))
+    throw new Error("invalid cleanup tokenizer added tokens");
   const special = (name: string) => {
     const found = addedTokens.find((token) => token.content === name);
     if (!found) throw new Error(`cleanup tokenizer has no ${name}`);
@@ -127,7 +131,8 @@ export function loadBpe(json: string): Bpe {
     for (;;) {
       let best: { rank: number; at: number; merged: number } | undefined;
       for (let at = 0; at + 1 < symbols.length; at += 1) {
-        const [l, r] = [symbols[at]!, symbols[at + 1]!];
+        const l = symbols[at]!;
+        const r = symbols[at + 1]!;
         const slot = findSlot(l, r);
         const rank = table[slot + 1]!;
         if (rank === 0 || (best && rank >= best.rank)) continue;
