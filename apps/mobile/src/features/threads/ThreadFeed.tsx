@@ -357,6 +357,7 @@ import {
   pickCaseInsensitiveLinkMatch,
   pickProjectLinkMatch,
   pickWorkspaceLinkMatch,
+  searchProjectRoots,
   WORKSPACE_BASENAME_LOOKUP_LIMIT,
   workspaceLinkLookupQuery,
 } from "@t3tools/client-runtime/workspace-basename-lookup";
@@ -3853,7 +3854,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               : [],
           );
         if (otherRoots.length > 0) {
-          projectSearches = await Promise.all(otherRoots.map(searchRoot));
+          projectSearches = await searchProjectRoots(otherRoots, searchRoot);
           match = pickProjectLinkMatch(relativePath, [own, ...projectSearches]);
         }
       }
