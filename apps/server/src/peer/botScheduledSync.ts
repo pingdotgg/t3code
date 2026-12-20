@@ -1,7 +1,9 @@
 import {
   botThreadId,
+  CommandId,
   DEFAULT_MODEL,
   IsoDateTime,
+  MessageId,
   ProviderInstanceId,
   ScheduledTaskId,
   scheduledTaskEffectiveSendMode,
@@ -20,6 +22,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import { digest, sensitive } from "./botDocuments.ts";
@@ -73,6 +76,7 @@ export const exportBotScheduledTasks = Effect.fn("BotScheduledSync.export")(func
   readonly id: EnvironmentId;
   readonly stateDir: string;
   readonly isPrimary: boolean;
+  readonly preserveDesiredEnabled?: boolean;
 }) {
   const scheduled = yield* Effect.serviceOption(ScheduledTaskService.ScheduledTaskService);
   if (scheduled._tag === "None") return [] as BotScheduledTaskSyncEntry[];
@@ -91,9 +95,10 @@ export const exportBotScheduledTasks = Effect.fn("BotScheduledSync.export")(func
     if (sensitive(task.prompt)) continue;
     seenIds.add(task.id);
     const existing = ledger[task.id];
-    const desiredEnabled = input.isPrimary
-      ? task.enabled
-      : (existing?.desiredEnabled ?? task.enabled);
+    const desiredEnabled =
+      input.isPrimary && !input.preserveDesiredEnabled
+        ? task.enabled
+        : (existing?.desiredEnabled ?? task.enabled);
     if (
       !existing ||
       existing.desiredEnabled !== desiredEnabled ||
@@ -314,6 +319,135 @@ export const applyBotScheduledTasks = Effect.fn("BotScheduledSync.apply")(functi
   }
 
   yield* saveScheduleLedger(input.stateDir, ledger);
+});
+
+/** Pauses every bot scheduled task on standby or fencing, and resumes desired tasks on promotion. */
+export const setBotScheduledTasksPaused = Effect.fn("BotScheduledSync.setPaused")(
+  function* (input: {
+    readonly id: EnvironmentId;
+    readonly stateDir: string;
+    readonly paused: boolean;
+  }) {
+    const scheduled = yield* Effect.serviceOption(ScheduledTaskService.ScheduledTaskService);
+    if (scheduled._tag === "None") return;
+    const threadId = botThreadId(input.id);
+    const { tasks } = yield* scheduled.value.list();
+    const botTasks = tasks.filter(
+      (task) => task.threadId === threadId && task.schedule.type !== "webhook",
+    );
+    const ledger = { ...(yield* loadScheduleLedger(input.stateDir)) };
+    const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+    let changed = false;
+
+    for (const task of botTasks) {
+      const existing = ledger[task.id];
+      if (input.paused) {
+        if (task.enabled) {
+          ledger[task.id] = {
+            desiredEnabled: true,
+            updatedAt: task.updatedAt,
+            deletedAt: null,
+          };
+          changed = true;
+          yield* scheduled.value.setEnabled({ id: task.id, enabled: false }).pipe(Effect.ignore);
+        } else if (!existing) {
+          ledger[task.id] = {
+            desiredEnabled: false,
+            updatedAt: task.updatedAt,
+            deletedAt: null,
+          };
+          changed = true;
+        }
+      } else {
+        const wantEnabled = existing?.desiredEnabled ?? false;
+        const isPastOnce =
+          task.schedule.type === "once" && Date.parse(task.schedule.runAt) <= nowMs;
+        if (wantEnabled && !task.enabled && !isPastOnce) {
+          yield* scheduled.value.setEnabled({ id: task.id, enabled: true }).pipe(Effect.ignore);
+        }
+      }
+    }
+
+    if (changed) {
+      yield* saveScheduleLedger(input.stateDir, ledger);
+    }
+  },
+);
+
+/** Counts non-webhook scheduled tasks currently bound to this machine's bot thread. */
+export const countBotScheduledTasks = Effect.fn("BotScheduledSync.count")(function* (
+  id: EnvironmentId,
+) {
+  const scheduled = yield* Effect.serviceOption(ScheduledTaskService.ScheduledTaskService);
+  if (scheduled._tag === "None") return 0;
+  const threadId = botThreadId(id);
+  const { tasks } = yield* scheduled.value
+    .list()
+    .pipe(
+      Effect.orElseSucceed(() => ({ tasks: [] as ReadonlyArray<ScheduledTask>, timeZone: "UTC" })),
+    );
+  return tasks.filter((task) => task.threadId === threadId && task.schedule.type !== "webhook")
+    .length;
+});
+
+/**
+ * Re-queues unstarted pending runs mirrored from the failed primary onto the newly promoted bot
+ * using deterministic command/message IDs so a run is never dropped or double-dispatched.
+ */
+export const dispatchFailoverPendingRuns = Effect.fn(
+  "BotScheduledSync.dispatchFailoverPendingRuns",
+)(function* (input: {
+  readonly id: EnvironmentId;
+  readonly pendingRuns: ReadonlyArray<BotPendingRun>;
+  readonly alreadyDispatchedKeys: ReadonlySet<string>;
+  readonly completedMessageTexts: ReadonlySet<string>;
+  readonly ensureThread: Effect.Effect<void, Error>;
+}) {
+  const dispatched: string[] = [];
+  if (input.pendingRuns.length === 0) return dispatched;
+  const threads = yield* Effect.serviceOption(ThreadManagement.ThreadManagementService);
+  const folders = yield* Effect.serviceOption(ManagedProjectFolders.ManagedProjectFolders);
+  if (threads._tag === "None" || folders._tag === "None") return dispatched;
+
+  const threadId = botThreadId(input.id);
+  const { projectId } = yield* folders.value.ensureScratchProject;
+  let ensured = false;
+
+  for (const run of input.pendingRuns) {
+    if (input.alreadyDispatchedKeys.has(run.key)) continue;
+    if (sensitive(run.text) || input.completedMessageTexts.has(run.text)) {
+      dispatched.push(run.key);
+      continue;
+    }
+    if (!ensured) {
+      yield* input.ensureThread;
+      ensured = true;
+    }
+    const sent = yield* threads.value
+      .sendToThread({
+        projectId,
+        commandId: CommandId.make(`bot-failover:queued:${run.key}`),
+        threadId,
+        messageId: MessageId.make(`bot-failover:msg:${run.key}`),
+        ...(run.scheduledTaskId ? { scheduledTaskId: run.scheduledTaskId } : {}),
+        text: run.text,
+        attachments: [],
+        modelSelection: run.modelSelection,
+        mode: "queue",
+        createdBy: run.createdBy,
+        creationSource: run.creationSource,
+      })
+      .pipe(Effect.result);
+    if (sent._tag === "Success") {
+      dispatched.push(run.key);
+    } else {
+      yield* Effect.logWarning("Bot failover could not dispatch mirrored queued run", {
+        runKey: run.key.slice(0, 12),
+        reason: sent.failure._tag,
+      });
+    }
+  }
+  return dispatched;
 });
 
 function pendingRunKey(
