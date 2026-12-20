@@ -368,13 +368,18 @@ export function AssistantCitationChip({
               sideOffset={
                 activeSourceAnchor?.clickedAt
                   ? ({ side, positioner }) => {
+                      const click = resolveCommentAnchorRect(activeSourceAnchor);
+                      const quote = activeSourceAnchor.range.getBoundingClientRect();
+                      // A quote can fill the window. Keep the editor usable if neither side fits.
+                      const room = Math.max(quote.top, view.innerHeight - quote.bottom);
+                      if (room < positioner.height + 12) return 4;
+                      if (side === "bottom") return Math.max(4, quote.bottom - click.y + 4);
                       const offset = saveOffset(commentPopupRef.current);
                       if (!offset || side !== "top") return 4;
                       // If the popup would shift sideways, keep the entire row clear of the pointer.
-                      const right = resolveCommentAnchorRect(activeSourceAnchor).right + offset.x;
-                      return right > view.innerWidth - 8 || right - positioner.width < 8
-                        ? 4
-                        : -offset.y;
+                      const right = click.right + offset.x;
+                      const shifts = right > view.innerWidth - 8 || right - positioner.width < 8;
+                      return Math.max(shifts ? 4 : -offset.y, click.y - quote.top + 4);
                     }
                   : undefined
               }
