@@ -114,6 +114,7 @@ export const runningServiceLauncherVersion = Effect.fn("cloud.service_preflight.
       const probe = yield* runner.run({
         command: program,
         args: ["--version"],
+        env: { FORCE_COLOR: "0" },
         timeout: Duration.seconds(5),
       });
       const version = probe.stdout.trim().replace(/^t3 v/, "");
