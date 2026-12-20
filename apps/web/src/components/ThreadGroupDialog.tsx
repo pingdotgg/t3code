@@ -15,7 +15,11 @@ import { lazy, Suspense, useState } from "react";
 import { create } from "zustand";
 
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { readEnvironmentThreadGroupsEnabled, readThreadShells } from "../state/entities";
+import {
+  readEnvironmentThreadGroupsEnabled,
+  readThreadShell,
+  readThreadShells,
+} from "../state/entities";
 import { environmentThreadShells, threadEnvironment } from "../state/threads";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { textDirection } from "../textDirection";
@@ -137,18 +141,19 @@ const visibleGroupMemberCountAtom = Atom.family((groupId: string) =>
 );
 
 // A partially created group may be settled or still in flight. Respect a subsequent rename.
-const createdGroupAtom = Atom.family((group: ThreadGroup | null) =>
-  Atom.make((get) => {
-    if (!group) return null;
-    const listed = get(environmentThreadShells.listedThreadGroupsAtom).find(
-      (g) => g.id === group.id,
-    );
-    if (listed) return listed;
-    const member = get(environmentThreadShells.threadShellsAtom).find(
-      (thread) => thread.group?.id === group.id,
-    );
-    return member?.group ?? group;
-  }),
+const createdGroupsAtom = Atom.family((created: readonly ThreadGroup[]) =>
+  Atom.make((get) =>
+    created.map((group) => {
+      const listed = get(environmentThreadShells.listedThreadGroupsAtom).find(
+        (g) => g.id === group.id,
+      );
+      if (listed) return listed;
+      const member = get(environmentThreadShells.threadShellsAtom).find(
+        (thread) => thread.group?.id === group.id,
+      );
+      return member?.group ?? group;
+    }),
+  ),
 );
 
 type PendingThread = { thread: Thread; conflict: boolean };
@@ -202,15 +207,15 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
   const pending = useAtomValue(pendingThreadsAtom(failedThreads));
   const pendingThreads =
     pending.length > 0 ? pending.map((entry) => entry.thread) : request.threads;
-  const [created, setCreated] = useState<ThreadGroup | null>(null);
-  const retryGroup = useAtomValue(createdGroupAtom(created));
+  const [created, setCreated] = useState<readonly ThreadGroup[]>([]);
+  const retryGroups = useAtomValue(createdGroupsAtom(created));
   const setGroups = useSetThreadGroups();
   const removing = request.kind === "dissolve";
   const groupName = threadGroupName(name);
-  // Only this dialog's own creation can be retried outside the list of offered groups.
+  // Only groups created by this dialog can be retried outside the list of offered groups.
   const namedGroup =
     groups.find((g) => g.name.toLowerCase() === groupName?.toLowerCase()) ??
-    (retryGroup?.name === groupName ? retryGroup : undefined);
+    retryGroups.find((g) => g.name === groupName);
 
   const apply = async (target: ThreadGroup | null) => {
     setSaving(true);
@@ -219,14 +224,21 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
       request.kind === "add"
         ? pendingThreads
         : readThreadShells().filter((thread) => thread.group?.id === request.group.id);
+    // A thread may move away and back while another server is still saving.
+    const attempt = pendingThreadsAtom(
+      request.kind === "add" ? targets.map((thread) => ({ thread, conflict: true })) : [],
+    );
+    const release = appAtomRegistry.mount(attempt);
     const failed = await setGroups(targets.map((thread) => ({ thread, group: target })));
+    const duringSave = appAtomRegistry.get(attempt);
+    release();
     if (failed.length === 0) {
       close();
       return;
     }
     if (request.kind === "add") {
       if (failed.length < targets.length && target && !groups.some((g) => g.id === target.id)) {
-        setCreated(target);
+        setCreated([target, ...created.filter((g) => g.id !== target.id)]);
       }
       // A retry can fail while the first conflicting membership arrives. Keep that
       // observation even if the thread has already moved again.
@@ -234,7 +246,11 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
       setFailedThreads(
         failed.map((failure) => {
           const observed = latest[failure.index];
-          return observed && observed.thread !== failure.thread ? observed : failure;
+          if (observed && observed.thread !== failure.thread) return observed;
+          if (!failure.conflict || duringSave[failure.index]?.conflict) return failure;
+          const { thread } = failure;
+          const current = readThreadShell(scopeThreadRef(thread.environmentId, thread.id));
+          return { thread: current ?? thread, conflict: false };
         }),
       );
     }
