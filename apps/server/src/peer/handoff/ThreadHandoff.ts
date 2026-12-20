@@ -848,22 +848,28 @@ const make = Effect.gen(function* () {
                 new ThreadHandoffError({ reason: "failed", message: cause.message, cause }),
             ),
           );
+        const missing = reply.failure.code === "thread_not_found";
         if (Option.isSome(replaced)) {
-          uncertain = reply.failure.code !== "thread_not_found";
+          uncertain = !missing;
           return yield* fromRemote(reply.failure);
         }
-        const replacement = yield* Effect.result(uploadScratch);
-        if (replacement._tag === "Failure") {
-          uncertain =
-            handoff.confirmingImport === true && reply.failure.code !== "thread_not_found";
-          return yield* replacement.failure;
-        }
-        scratch = replacement.success;
-        yield* setHandoff(
-          threadId,
-          "departing",
-          { ...handoff, confirmingImport: true, sentScratch: scratch },
-          `replace-scratch:${scratch}`,
+        // Shutdown can cancel the transfer, but must let us record a completed upload.
+        scratch = yield* Effect.uninterruptibleMask((restore) =>
+          restore(uploadScratch).pipe(
+            Effect.tapError(() =>
+              Effect.sync(() => {
+                uncertain = handoff.confirmingImport === true && !missing;
+              }),
+            ),
+            Effect.tap((sentScratch) =>
+              setHandoff(
+                threadId,
+                "departing",
+                { ...handoff, confirmingImport: true, sentScratch },
+                `replace-scratch:${sentScratch}`,
+              ),
+            ),
+          ),
         );
         reply = yield* Effect.result(importThere);
       }
