@@ -1180,13 +1180,13 @@ const ConversationTimeline = memo(function ConversationTimeline({
   };
   // A follow release without a scroll after it would leave the position
   // remembered as following.
-  const rememberReleasedPosition = () => {
+  const rememberReleasedPosition = useStableCallback(() => {
     if (hiddenThread) return;
     const last = lastRememberedRef.current;
     if (last && listRef.current?.getState().data === last.data) {
       rememberTimelinePosition(last.threadKey, last.position, false);
     }
-  };
+  });
 
   const gapSeamsByRow = historyGapSeamsByRow(
     historyControls?.gaps,
