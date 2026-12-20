@@ -7844,6 +7844,7 @@
   "663f4b255cfd45d7": "Settled",
   "d46359963e99038c": "Other tasks",
   "4175c0ccde2c5196": [["machine"], " +", ["count"]],
+  "05fdb2e995bea0e3": "Offline",
   "f2ce694ffd7f5719": "Approval",
   "2f7cee7519630fea": "Input",
   "a7542c6fe9976650": "Running",
@@ -24078,6 +24079,7 @@
     " tokens came from other requests of the same agent, such as compaction and subagents. They have no cache split, so the cost leaves them out."
   ],
   "0d7bc4a6b90d1832": "Threads the bot launched are not counted.",
+  "24efda2659193e63": [["machine"], " is offline. Showing finished turns from the last sync."],
   "dd47d3df97fd884f": "Could not read token usage.",
   "fc54abde6d3c42ba": "No token usage in this window.",
   "197fd42be3cfb3d1": "Other requests",

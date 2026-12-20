@@ -5,13 +5,16 @@ import { makeRun, runEvent } from "../../testkit/PersistenceFixtures.ts";
 import {
   BOT_SQLITE_PATH,
   BOT_SYNC_CANDIDATES_ROUTE,
+  BOT_SYNC_PEER_WORK_ROUTE,
   BOT_SYNC_STATUS_ROUTE,
+  BotSyncPeerWorkResponse,
   DEFAULT_MODEL,
   MessageId,
   ProjectId,
   ProviderInstanceId,
   RunId,
   ScheduledTaskId,
+  ThreadId,
   botThreadId,
   EventId,
   type EnvironmentId,
@@ -31,6 +34,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
@@ -56,6 +60,7 @@ import * as PeerLinks from "./PeerLinks.ts";
 import { descriptorOf, layerLinkingEnvironment, linkTo, servePeer } from "./PeerLinks.testkit.ts";
 
 const encodePolicy = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+const decodePeerWorkResponse = Schema.decodeUnknownEffect(BotSyncPeerWorkResponse);
 const a = descriptorOf("env-a", "Laptop");
 const b = descriptorOf("env-b", "Desktop");
 
@@ -74,7 +79,7 @@ const open = Effect.fn("test.openBot")(function* (
   const context = yield* EventSink.layer.pipe(
     Layer.provideMerge(Layer.merge(EventStore.layer, ProjectionStore.layer)),
     Layer.provideMerge(ThreadCommandExecutor.layer),
-    Layer.provide(Sqlite.layerFromPath(path.join(stateDir, "statev2.sqlite"))),
+    Layer.provideMerge(Sqlite.layerFromPath(path.join(stateDir, "statev2.sqlite"))),
     Layer.build,
   );
   const sink = Context.get(context, EventSink.EventSinkV2);
@@ -1009,6 +1014,7 @@ it.live(
               ? Effect.fail(new BotSync.Refused({ cause: 503 }))
               : serviceA.accept(caller, request),
           getStatus: () => serviceA.getStatus(),
+          getPeerWork: () => serviceA.getPeerWork(),
           listCandidates: () => serviceA.listCandidates(),
           pair: (input) => serviceA.pair(input),
           unpair: () => serviceA.unpair(),
@@ -1306,8 +1312,8 @@ it.live(
       }).pipe(
         Effect.provide(
           Layer.mergeAll(
-            Layer.succeedContext(hostA.context),
             Layer.succeedContext(linksCtxA),
+            Layer.succeedContext(hostA.context),
             schedulesA.layer,
             makeScratchFoldersLayer(scratchA, hostA.root),
             FetchHttpClient.layer,
@@ -1323,8 +1329,8 @@ it.live(
       }).pipe(
         Effect.provide(
           Layer.mergeAll(
-            Layer.succeedContext(hostB.context),
             Layer.succeedContext(linksCtxB),
+            Layer.succeedContext(hostB.context),
             schedulesB.layer,
             makeScratchFoldersLayer(scratchB, hostB.root),
             FetchHttpClient.layer,
@@ -1395,5 +1401,326 @@ it.live(
         dbAAfter.close();
         dbBAfter.close();
       }
+    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.live(
+  "syncs lightweight coding and finished-turn token metadata bidirectionally, skips unchanged hashes, scrubs sensitive titles, and cleans up on unpair",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dirA = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+      const dirB = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+      const scratchA = ProjectId.make("scratch-work-a");
+      const scratchB = ProjectId.make("scratch-work-b");
+      const noopNegotiate: Negotiate = () =>
+        Effect.succeed({ accept: true, summary: "merged", question: "" });
+
+      const hostA = yield* open(dirA, a.environmentId, noopNegotiate, true);
+      const hostB = yield* open(dirB, b.environmentId, noopNegotiate, false);
+      const sqlA = Context.get(hostA.context, SqlClient.SqlClient);
+      const sqlB = Context.get(hostB.context, SqlClient.SqlClient);
+      const sinkA = Context.get(hostA.context, EventSink.EventSinkV2);
+      const sinkB = Context.get(hostB.context, EventSink.EventSinkV2);
+
+      const now = yield* DateTime.now;
+      const nowIso = DateTime.formatIso(now);
+      const finishedHourIso = DateTime.formatIso(DateTime.subtract(now, { hours: 1 }));
+
+      // Give bot A a thread group, a launched thread, a sensitive-titled launched thread,
+      // a delegated child thread, one finished turn, and one still-running turn.
+      const botAThreadId = botThreadId(a.environmentId);
+      const launchedAThreadId = ThreadId.make("thread:launched-a");
+      const secretAThreadId = ThreadId.make("thread:secret-a");
+      const childAThreadId = ThreadId.make("thread:child-a");
+      yield* sqlA`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_set(payload_json, '$.group', json(${encodePolicy({ id: "group-a", name: "Bot A" })}))
+        WHERE thread_id = ${botAThreadId}`;
+
+      const launchedShell = {
+        ...idleThreadProjection(liveThreadShell(launchedAThreadId, { activeRunId: null })).thread,
+        title: "Implement peer work sync",
+        createdBy: "agent" as const,
+        creationSource: "mcp" as const,
+        group: { id: "group-a", name: "Bot A" },
+        updatedAt: now,
+      };
+      const secretShell = {
+        ...idleThreadProjection(liveThreadShell(secretAThreadId, { activeRunId: null })).thread,
+        title: "Rotate key sk-ant-api03-supersecretvalue1234567890",
+        createdBy: "agent" as const,
+        creationSource: "mcp" as const,
+        group: { id: "group-a", name: "Bot A" },
+        updatedAt: now,
+      };
+      const childShell = {
+        ...idleThreadProjection(liveThreadShell(childAThreadId, { activeRunId: null })).thread,
+        title: "Write metadata tests",
+        updatedAt: now,
+      };
+      yield* sinkA.write({
+        events: [
+          {
+            id: EventId.make("evt:launched-a"),
+            type: "thread.created",
+            threadId: launchedAThreadId,
+            occurredAt: now,
+            payload: launchedShell,
+          },
+          {
+            id: EventId.make("evt:secret-a"),
+            type: "thread.created",
+            threadId: secretAThreadId,
+            occurredAt: now,
+            payload: secretShell,
+          },
+          {
+            id: EventId.make("evt:child-a"),
+            type: "thread.created",
+            threadId: childAThreadId,
+            occurredAt: now,
+            payload: childShell,
+          },
+        ],
+      });
+      yield* sqlA`INSERT INTO orchestration_v2_projection_subagents ${sqlA.insert({
+        subagent_id: "sub-a-1",
+        thread_id: botAThreadId,
+        run_id: null,
+        parent_node_id: `node:${botAThreadId}`,
+        provider: "claudeAgent",
+        provider_thread_id: null,
+        child_thread_id: childAThreadId,
+        origin: "app_owned",
+        status: "completed",
+        started_at: finishedHourIso,
+        completed_at: finishedHourIso,
+        updated_at: finishedHourIso,
+        payload_json: encodePolicy({ title: "Write metadata tests", model: "claude-opus-4-6" }),
+      })}`;
+      yield* sqlA`INSERT INTO orchestration_v2_projection_provider_turns ${sqlA.insert({
+        provider_turn_id: "turn-a-finished",
+        thread_id: childAThreadId,
+        provider_thread_id: "provider-a-1",
+        node_id: `node:${childAThreadId}`,
+        run_attempt_id: null,
+        ordinal: 1,
+        status: "completed",
+        started_at: finishedHourIso,
+        completed_at: finishedHourIso,
+        payload_json: encodePolicy({
+          model: "claude-opus-4-6",
+          turnTokenUsage: {
+            usageScope: "main_agent",
+            usageStatus: "complete",
+            hasSubagents: false,
+            inputTokens: 1200,
+            cachedInputTokens: 400,
+            cacheCreationTokens: 100,
+            outputTokens: 300,
+            reasoningTokens: 50,
+          },
+        }),
+      })}`;
+      yield* sqlA`INSERT INTO orchestration_v2_projection_provider_turns ${sqlA.insert({
+        provider_turn_id: "turn-a-running",
+        thread_id: botAThreadId,
+        provider_thread_id: "provider-a-2",
+        node_id: `node:${botAThreadId}`,
+        run_attempt_id: null,
+        ordinal: 2,
+        status: "running",
+        started_at: nowIso,
+        completed_at: null,
+        payload_json: encodePolicy({
+          model: "claude-opus-4-6",
+          turnTokenUsage: {
+            usageScope: "main_agent",
+            usageStatus: "complete",
+            hasSubagents: false,
+            inputTokens: 99999,
+            outputTokens: 99999,
+          },
+        }),
+      })}`;
+
+      // Give bot B one launched thread and one finished main turn.
+      const botBThreadId = botThreadId(b.environmentId);
+      const launchedBThreadId = ThreadId.make("thread:launched-b");
+      yield* sqlB`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_set(payload_json, '$.group', json(${encodePolicy({ id: "group-b", name: "Bot B" })}))
+        WHERE thread_id = ${botBThreadId}`;
+      yield* sinkB.write({
+        events: [
+          {
+            id: EventId.make("evt:launched-b"),
+            type: "thread.created",
+            threadId: launchedBThreadId,
+            occurredAt: now,
+            payload: {
+              ...idleThreadProjection(liveThreadShell(launchedBThreadId, { activeRunId: null }))
+                .thread,
+              title: "Standby coding session",
+              createdBy: "agent" as const,
+              creationSource: "mcp" as const,
+              group: { id: "group-b", name: "Bot B" },
+              updatedAt: now,
+            },
+          },
+        ],
+      });
+      yield* sqlB`INSERT INTO orchestration_v2_projection_provider_turns ${sqlB.insert({
+        provider_turn_id: "turn-b-finished",
+        thread_id: botBThreadId,
+        provider_thread_id: "provider-b-1",
+        node_id: `node:${botBThreadId}`,
+        run_attempt_id: null,
+        ordinal: 1,
+        status: "completed",
+        started_at: finishedHourIso,
+        completed_at: finishedHourIso,
+        payload_json: encodePolicy({
+          model: "gpt-5.4",
+          turnTokenUsage: {
+            usageScope: "main_agent",
+            usageStatus: "complete",
+            hasSubagents: false,
+            inputTokens: 500,
+            outputTokens: 120,
+          },
+        }),
+      })}`;
+
+      const linksCtxA = yield* Layer.build(layerLinkingEnvironment(a));
+      const linksCtxB = yield* Layer.build(layerLinkingEnvironment(b));
+      const linksB = Context.get(linksCtxB, PeerLinks.PeerLinks);
+      const schedulesA = makeInMemoryScheduledTasks();
+      const schedulesB = makeInMemoryScheduledTasks();
+
+      const serviceA = yield* BotSync.make({
+        stateDir: hostA.stateDir,
+        botFolder: Effect.succeedSome(hostA.root),
+        negotiate: noopNegotiate,
+        ensureThread: Effect.void,
+        autoStartMonitor: false,
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            Layer.succeedContext(linksCtxA),
+            Layer.succeedContext(hostA.context),
+            schedulesA.layer,
+            makeScratchFoldersLayer(scratchA, hostA.root),
+            FetchHttpClient.layer,
+          ),
+        ),
+      );
+      const serviceB = yield* BotSync.make({
+        stateDir: hostB.stateDir,
+        botFolder: Effect.succeedSome(hostB.root),
+        negotiate: noopNegotiate,
+        ensureThread: Effect.void,
+        autoStartMonitor: false,
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            Layer.succeedContext(linksCtxB),
+            Layer.succeedContext(hostB.context),
+            schedulesB.layer,
+            makeScratchFoldersLayer(scratchB, hostB.root),
+            FetchHttpClient.layer,
+          ),
+        ),
+      );
+
+      const serverCtxA = yield* Layer.build(Layer.fresh(NodeHttpServer.layerTest));
+      const peerA = yield* servePeer(
+        a,
+        Layer.empty,
+        BotSync.route.pipe(Layer.provide(Layer.succeed(BotSync.BotSync, serviceA))),
+      ).pipe(Effect.provide(serverCtxA));
+      yield* linkTo(linksB, peerA, "full-access");
+      const sessionOnA = (yield* peerA.linkedSessions)[0]!.sessionId;
+
+      yield* fs.writeFileString(
+        path.join(hostB.stateDir, "bot-sync.jsonc"),
+        encodePolicy({
+          folder: hostB.root,
+          outbound: [a.environmentId],
+          inbound: [],
+          preferredPrimary: a.environmentId,
+        }),
+      );
+      yield* fs.writeFileString(
+        path.join(hostA.stateDir, "bot-sync.jsonc"),
+        encodePolicy({
+          folder: hostA.root,
+          outbound: [],
+          inbound: [{ environmentId: b.environmentId, sessionId: sessionOnA }],
+          preferredPrimary: a.environmentId,
+        }),
+      );
+
+      yield* serviceB.syncNow();
+
+      const workOnB = yield* serviceB.getPeerWork();
+      expect(workOnB.snapshots).toHaveLength(1);
+      const snapshotOfA = workOnB.snapshots[0]!;
+      expect(snapshotOfA.sourceEnvironmentId).toBe(a.environmentId);
+      expect(snapshotOfA.sourceMachineLabel).toBe("Laptop");
+      expect(snapshotOfA.agents.map((agent) => agent.title).sort()).toEqual([
+        "Implement peer work sync",
+        "Thread",
+        "Write metadata tests",
+      ]);
+      // Running turn (99999 tokens) is excluded; finished child turn is included.
+      expect(snapshotOfA.tokenBuckets).toHaveLength(1);
+      expect(snapshotOfA.tokenBuckets[0]?.itemKey).toBe(`delegation:${childAThreadId}`);
+      expect(snapshotOfA.tokenBuckets[0]?.totals.uncachedInputTokens).toBe(700);
+      expect(snapshotOfA.tokenBuckets[0]?.totals.outputTokens).toBe(300);
+
+      // Bidirectional: A also received B's snapshot on the same sync pass.
+      const workOnA = yield* serviceA.getPeerWork();
+      expect(workOnA.snapshots).toHaveLength(1);
+      expect(workOnA.snapshots[0]?.sourceEnvironmentId).toBe(b.environmentId);
+      expect(workOnA.snapshots[0]?.sourceMachineLabel).toBe("Desktop");
+      expect(workOnA.snapshots[0]?.agents.map((agent) => agent.title)).toEqual([
+        "Standby coding session",
+      ]);
+      expect(workOnA.snapshots[0]?.tokenBuckets[0]?.totals.uncachedInputTokens).toBe(500);
+
+      // Serialized snapshot stays compact (well under 512 KB cap).
+      const serializedBytes = Buffer.byteLength(JSON.stringify(snapshotOfA));
+      expect(serializedBytes).toBeGreaterThan(200);
+      expect(serializedBytes).toBeLessThan(16 * 1024);
+
+      // HTTP endpoint requires auth and exposes the stored snapshots cleanly.
+      const httpClient = yield* HttpClient.HttpClient.pipe(Effect.provide(FetchHttpClient.layer));
+      const unauthRes = yield* HttpClient.withScope(httpClient).execute(
+        HttpClientRequest.get(`${peerA.url}${BOT_SYNC_PEER_WORK_ROUTE}`),
+      );
+      expect(unauthRes.status).toBe(401);
+      const clientSessionA = yield* peerA.auth.issueSession();
+      const httpResponse = yield* HttpClient.withScope(httpClient).execute(
+        HttpClientRequest.get(`${peerA.url}${BOT_SYNC_PEER_WORK_ROUTE}`).pipe(
+          HttpClientRequest.setHeaders({ authorization: `Bearer ${clientSessionA.token}` }),
+        ),
+      );
+      expect(httpResponse.status).toBe(200);
+      const decodedHttp = yield* decodePeerWorkResponse(yield* httpResponse.json);
+      expect(decodedHttp.snapshots).toHaveLength(1);
+      expect(decodedHttp.snapshots[0]?.sourceEnvironmentId).toBe(b.environmentId);
+
+      // Unchanged sync keeps the exact same contentHash and skips resending `workSnapshot`.
+      const hashBefore = snapshotOfA.contentHash;
+      const capturedBefore = snapshotOfA.capturedAt;
+      yield* serviceB.syncNow();
+      const workOnBAfter = yield* serviceB.getPeerWork();
+      expect(workOnBAfter.snapshots[0]?.contentHash).toBe(hashBefore);
+      expect(workOnBAfter.snapshots[0]?.capturedAt).toBe(capturedBefore);
+
+      // Unpairing clears cached peer snapshots on the local host.
+      yield* serviceB.unpair();
+      expect((yield* serviceB.getPeerWork()).snapshots).toEqual([]);
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );

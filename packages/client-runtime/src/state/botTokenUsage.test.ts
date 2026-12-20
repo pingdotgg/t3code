@@ -1,12 +1,17 @@
 import {
   EnvironmentId,
   ThreadId,
+  type BotPeerWorkSnapshot,
   type BotTokenUsage,
   type BotTokenUsageItem,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { botTokenUsageBars, mergeBotTokenUsages } from "./botTokenUsage.ts";
+import {
+  botTokenUsageBars,
+  botTokenUsageFromPeerSnapshot,
+  mergeBotTokenUsages,
+} from "./botTokenUsage.ts";
 
 const totals = (input: number, cacheRead: number, cacheWrite: number, output: number) => ({
   uncachedInputTokens: input,
@@ -274,5 +279,155 @@ describe("mergeBotTokenUsages", () => {
     const bars = botTokenUsageBars(merged, "UTC");
     expect(bars.find((bar) => bar.key === "2026-12-19T20:00:00.000Z")).toBeUndefined();
     expect(bars.find((bar) => bar.key === "2026-12-20T12:00:00.000Z")?.main).toBe(123);
+  });
+});
+
+describe("botTokenUsageFromPeerSnapshot", () => {
+  const mbp4 = EnvironmentId.make("environment-mbp4");
+  const mbp3 = EnvironmentId.make("environment-mbp3");
+  const delThread = ThreadId.make("thread:del-1");
+
+  const snapshot: BotPeerWorkSnapshot = {
+    version: 1,
+    sourceEnvironmentId: mbp4,
+    sourceMachineLabel: "MBP4",
+    capturedAt: "2026-12-20T15:00:00.000Z",
+    contentHash: "a".repeat(64),
+    agents: [],
+    tokenItems: [
+      {
+        key: "main",
+        source: "main",
+        title: null,
+        threadId: null,
+        status: null,
+        model: "claude-opus-4-6",
+        lastActivityAt: "2026-12-20T14:30:00.000Z",
+      },
+      {
+        key: `delegation:${delThread}`,
+        source: "delegation",
+        title: "Refactor auth",
+        threadId: delThread,
+        status: "completed",
+        model: "gpt-5.4",
+        lastActivityAt: "2026-12-16T10:00:00.000Z",
+      },
+    ],
+    tokenBuckets: [
+      {
+        hourStart: "2026-12-20T14:00:00.000Z",
+        itemKey: "main",
+        source: "main",
+        runs: 2,
+        totals: totals(100, 400, 50, 150),
+        cacheWriteReported: true,
+        costUsd: 1.25,
+        unpricedTurns: 0,
+        unmeasuredTurns: 0,
+        otherTokens: { inputTokens: 10, outputTokens: 5 },
+      },
+      {
+        hourStart: "2026-12-16T10:00:00.000Z",
+        itemKey: `delegation:${delThread}`,
+        source: "delegation",
+        runs: 1,
+        totals: totals(200, 800, 0, 100),
+        cacheWriteReported: false,
+        costUsd: 2.5,
+        unpricedTurns: 0,
+        unmeasuredTurns: 0,
+        otherTokens: null,
+      },
+      {
+        hourStart: "2026-12-01T08:00:00.000Z",
+        itemKey: "main",
+        source: "main",
+        runs: 1,
+        totals: totals(500, 0, 0, 500),
+        cacheWriteReported: false,
+        costUsd: 4.0,
+        unpricedTurns: 0,
+        unmeasuredTurns: 0,
+        otherTokens: null,
+      },
+    ],
+    pricing: "fresh",
+  };
+
+  it("slices 24h, 7d, and 30d rolling windows accurately from synced hourly buckets", () => {
+    const nowIso = "2026-12-20T18:00:00.000Z";
+    const day = botTokenUsageFromPeerSnapshot(snapshot, "24h", nowIso);
+    expect(day.items).toHaveLength(1);
+    expect(day.items[0]).toMatchObject({
+      key: "main",
+      runs: 2,
+      costUsd: 1.25,
+      otherTokens: { inputTokens: 10, outputTokens: 5 },
+      running: [],
+    });
+    expect(day.hours).toEqual([
+      { hourStart: "2026-12-20T14:00:00.000Z", main: 715, routine: 0, delegation: 0 },
+    ]);
+
+    const week = botTokenUsageFromPeerSnapshot(snapshot, "7d", nowIso);
+    expect(week.items.map((entry) => entry.key)).toEqual(["main", `delegation:${delThread}`]);
+    expect(week.items[1]).toMatchObject({
+      title: "Refactor auth",
+      costUsd: 2.5,
+      model: "gpt-5.4",
+    });
+
+    const month = botTokenUsageFromPeerSnapshot(snapshot, "30d", nowIso);
+    expect(month.items[0]?.costUsd).toBe(5.25);
+    expect(month.hours).toHaveLength(3);
+  });
+
+  it("merges offline snapshot usage seamlessly with a live paired machine", () => {
+    const nowIso = "2026-12-20T18:00:00.000Z";
+    const offlineUsage = botTokenUsageFromPeerSnapshot(snapshot, "7d", nowIso);
+    const liveUsage = usage({
+      window: "7d",
+      since: "2026-12-13T18:00:00.000Z",
+      readAt: nowIso,
+      items: [
+        item({
+          key: "main",
+          source: "main",
+          runs: 1,
+          totals: totals(50, 0, 0, 50),
+          costUsd: 0.5,
+        }),
+      ],
+      hours: [{ hourStart: "2026-12-20T17:00:00.000Z", main: 100, routine: 0, delegation: 0 }],
+    });
+
+    const merged = mergeBotTokenUsages(
+      [
+        { environmentId: mbp3, label: "MBP3", usage: liveUsage },
+        {
+          environmentId: mbp4,
+          label: "MBP4",
+          usage: offlineUsage,
+          offline: true,
+          snapshotAt: snapshot.capturedAt,
+        },
+      ],
+      "all",
+    )!;
+    expect(merged.multiMachine).toBe(true);
+    expect(merged.tokens).toBe(100 + 715 + 1100);
+    expect(merged.costUsd).toBe(4.25);
+    expect(
+      merged.machines.map((machine) => ({
+        label: machine.label,
+        offline: machine.offline,
+        snapshotAt: machine.snapshotAt,
+        tokens: machine.tokens,
+      })),
+    ).toEqual([
+      { label: "MBP4", offline: true, snapshotAt: snapshot.capturedAt, tokens: 1815 },
+      { label: "MBP3", offline: false, snapshotAt: null, tokens: 100 },
+    ]);
   });
 });

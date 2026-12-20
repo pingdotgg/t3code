@@ -8045,6 +8045,7 @@
   "663f4b255cfd45d7": "Erledigt",
   "d46359963e99038c": "Weitere Aufgaben",
   "4175c0ccde2c5196": [["machine"], " +", ["count"]],
+  "05fdb2e995bea0e3": "Offline",
   "f2ce694ffd7f5719": "Freigabe",
   "2f7cee7519630fea": "Eingabe",
   "a7542c6fe9976650": "Läuft",
@@ -24452,6 +24453,7 @@
     " Tokens stammen aus sonstigen Anfragen desselben Agenten, etwa Komprimierung und Subagenten. Sie haben keine Cache-Aufteilung, daher bleiben sie bei den Kosten unberücksichtigt."
   ],
   "0d7bc4a6b90d1832": "Threads, die der Bot gestartet hat, werden nicht mitgezählt.",
+  "24efda2659193e63": [["machine"], " is offline. Showing finished turns from the last sync."],
   "dd47d3df97fd884f": "Token-Nutzung konnte nicht gelesen werden.",
   "fc54abde6d3c42ba": "Keine Token-Nutzung in diesem Zeitraum.",
   "197fd42be3cfb3d1": "Sonstige Anfragen",

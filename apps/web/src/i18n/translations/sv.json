@@ -7921,6 +7921,7 @@
   "663f4b255cfd45d7": "Klara",
   "d46359963e99038c": "Andra uppgifter",
   "4175c0ccde2c5196": [["machine"], " +", ["count"]],
+  "05fdb2e995bea0e3": "Offline",
   "f2ce694ffd7f5719": "Godkänn",
   "2f7cee7519630fea": "Inmatning",
   "a7542c6fe9976650": "Kör",
@@ -24223,6 +24224,7 @@
     " token kom från övriga förfrågningar från samma agent, till exempel komprimering och subagenter. De saknar cacheuppdelning, så kostnaden räknar inte med dem."
   ],
   "0d7bc4a6b90d1832": "Trådar som boten startade räknas inte.",
+  "24efda2659193e63": [["machine"], " is offline. Showing finished turns from the last sync."],
   "dd47d3df97fd884f": "Det gick inte att läsa tokenanvändningen.",
   "fc54abde6d3c42ba": "Ingen tokenanvändning under den här perioden.",
   "197fd42be3cfb3d1": "Övriga förfrågningar",

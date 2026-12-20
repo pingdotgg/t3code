@@ -1,6 +1,8 @@
 import {
   repositoryGroupingDisplayNameOf,
   repositoryGroupingKeyOf,
+  type BotPeerWorkSnapshot,
+  type BotSyncedCodingAgent,
   type EnvironmentId,
   type MessageId,
   type NodeId,
@@ -1201,6 +1203,53 @@ export function isBotRemoteDelegatedThread(
   return from != null && pairedBotKeys.has(threadKey(from));
 }
 
+export interface OfflineSyncedAgentEntry {
+  readonly agent: BotSyncedCodingAgent;
+  readonly sourceEnvironmentId: EnvironmentId;
+  readonly sourceMachineLabel: string | null;
+  readonly capturedAt: string;
+}
+
+/**
+ * Picks read-only coding agents from cached BotSync peer snapshots whenever their host machine
+ * is offline and the client has no live row for them yet, keeping newest snapshots first.
+ */
+export function selectOfflineSyncedAgents(input: {
+  readonly snapshots: ReadonlyArray<BotPeerWorkSnapshot>;
+  readonly connectedEnvironmentIds: ReadonlySet<EnvironmentId>;
+  readonly liveThreadKeys: ReadonlySet<string>;
+  readonly liveSubagentIds: ReadonlySet<string>;
+}): ReadonlyArray<OfflineSyncedAgentEntry> {
+  const ordered = [...input.snapshots].sort((left, right) =>
+    right.capturedAt.localeCompare(left.capturedAt),
+  );
+  const seen = new Set<string>();
+  const result: OfflineSyncedAgentEntry[] = [];
+  for (const snapshot of ordered) {
+    const sourceOnline = input.connectedEnvironmentIds.has(snapshot.sourceEnvironmentId);
+    for (const agent of snapshot.agents) {
+      const hostOnline = input.connectedEnvironmentIds.has(agent.environmentId);
+      if (sourceOnline && hostOnline) continue;
+      const targetThreadKey =
+        agent.threadId !== null
+          ? threadKey({ environmentId: agent.environmentId, threadId: agent.threadId })
+          : null;
+      if (targetThreadKey !== null && input.liveThreadKeys.has(targetThreadKey)) continue;
+      if (agent.subagentId !== null && input.liveSubagentIds.has(agent.subagentId)) continue;
+      const dedupeKey = targetThreadKey ?? agent.key;
+      if (seen.has(dedupeKey)) continue;
+      seen.add(dedupeKey);
+      result.push({
+        agent,
+        sourceEnvironmentId: snapshot.sourceEnvironmentId,
+        sourceMachineLabel: snapshot.sourceMachineLabel,
+        capturedAt: snapshot.capturedAt,
+      });
+    }
+  }
+  return result;
+}
+
 export const BOT_CODING_UNGROUPED_REPO_KEY = "__ungrouped";
 
 export type BotCodingRepoProject = Pick<
@@ -1227,16 +1276,31 @@ export interface BotCodingRepoGroup<A, P extends BotCodingRepoProject = Environm
   readonly latestAt: number;
 }
 
-function botCodingRepoKeyOf(project: BotCodingRepoProject | null): string {
-  if (project === null || project.isScratch === true) return BOT_CODING_UNGROUPED_REPO_KEY;
-  const canonical =
-    project.repositoryIdentity != null ? repositoryGroupingKeyOf(project.repositoryIdentity) : null;
-  if (canonical && !canonical.includes("\0")) return `repo:${canonical}`;
-  return `project:${project.environmentId}:${project.id}`;
+function botCodingRepoKeyOf(
+  project: BotCodingRepoProject | null,
+  fallbackRepoName: string | null,
+): string {
+  if (project !== null && project.isScratch !== true) {
+    const canonical =
+      project.repositoryIdentity != null
+        ? repositoryGroupingKeyOf(project.repositoryIdentity)
+        : null;
+    if (canonical && !canonical.includes("\0")) return `repo:${canonical}`;
+    return `project:${project.environmentId}:${project.id}`;
+  }
+  const trimmedFallback = fallbackRepoName?.trim() ?? "";
+  if (trimmedFallback.length > 0) return `offline-repo:${trimmedFallback.toLowerCase()}`;
+  return BOT_CODING_UNGROUPED_REPO_KEY;
 }
 
-function botCodingRepoNameOf(projects: ReadonlyArray<BotCodingRepoProject>): string | null {
-  if (projects.length === 0) return null;
+function botCodingRepoNameOf(
+  projects: ReadonlyArray<BotCodingRepoProject>,
+  fallbackRepoName: string | null,
+): string | null {
+  if (projects.length === 0) {
+    const trimmed = fallbackRepoName?.trim() ?? "";
+    return trimmed.length > 0 ? trimmed : null;
+  }
   const titles = new Set<string>();
   for (const project of projects) {
     const trimmed = project.title.trim();
@@ -1267,6 +1331,7 @@ export function groupBotAgentsByRepository<
   describe: (item: A) => {
     readonly project: P | null;
     readonly machine: string | null;
+    readonly fallbackRepoName?: string | null;
   },
 ): ReadonlyArray<BotCodingRepoGroup<A, P>> {
   const buckets = new Map<
@@ -1277,13 +1342,14 @@ export function groupBotAgentsByRepository<
       readonly projectKeys: Set<string>;
       readonly machines: string[];
       readonly machineSet: Set<string>;
+      fallbackRepoName: string | null;
       latestAt: number;
     }
   >();
 
   for (const item of items) {
-    const { project, machine } = describe(item);
-    const key = botCodingRepoKeyOf(project);
+    const { project, machine, fallbackRepoName = null } = describe(item);
+    const key = botCodingRepoKeyOf(project, fallbackRepoName);
     let bucket = buckets.get(key);
     if (bucket === undefined) {
       bucket = {
@@ -1292,6 +1358,7 @@ export function groupBotAgentsByRepository<
         projectKeys: new Set(),
         machines: [],
         machineSet: new Set(),
+        fallbackRepoName: null,
         latestAt: item.at,
       };
       buckets.set(key, bucket);
@@ -1305,6 +1372,9 @@ export function groupBotAgentsByRepository<
         bucket.projects.push(project);
       }
     }
+    if (bucket.fallbackRepoName === null && fallbackRepoName) {
+      bucket.fallbackRepoName = fallbackRepoName;
+    }
     const trimmedMachine = machine?.trim() ?? "";
     if (trimmedMachine.length > 0 && !bucket.machineSet.has(trimmedMachine)) {
       bucket.machineSet.add(trimmedMachine);
@@ -1314,7 +1384,10 @@ export function groupBotAgentsByRepository<
 
   return Array.from(buckets, ([key, bucket]): BotCodingRepoGroup<A, P> => ({
     key,
-    name: key === BOT_CODING_UNGROUPED_REPO_KEY ? null : botCodingRepoNameOf(bucket.projects),
+    name:
+      key === BOT_CODING_UNGROUPED_REPO_KEY
+        ? null
+        : botCodingRepoNameOf(bucket.projects, bucket.fallbackRepoName),
     project: bucket.projects[0] ?? null,
     fallbackProjects: bucket.projects.slice(1),
     machines: bucket.machines,

@@ -1,4 +1,6 @@
 import type {
+  BotSyncedTokenBucket,
+  BotSyncedTokenItemMeta,
   BotTokenUsage,
   BotTokenUsageHour,
   BotTokenUsageItem,
@@ -9,6 +11,7 @@ import type {
   EnvironmentId,
   GetBotTokenUsageInput,
   ThreadId,
+  UsagePricingStatus,
   UsageTokenTotals,
 } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -429,6 +432,328 @@ export const read = Effect.fn("BotTokenUsage.read")(function* (
       left.hourStart.localeCompare(right.hourStart),
     ),
     remoteDelegations,
+    pricing: priced.status,
+  };
+  return result;
+});
+
+const MAX_SYNCED_TOKEN_ITEMS = 200;
+const MAX_SYNCED_TOKEN_BUCKETS = 1_500;
+
+interface SyncedItemMetaAccumulator {
+  readonly key: string;
+  readonly source: BotTokenUsageSource;
+  title: string | null;
+  readonly threadId: ThreadId | null;
+  readonly status: string | null;
+  lastActivityAt: string | null;
+  readonly tokensByModel: Map<string, number>;
+  totalTokens: number;
+}
+
+interface SyncedBucketAccumulator {
+  readonly hourStart: string;
+  readonly itemKey: string;
+  readonly source: BotTokenUsageSource;
+  readonly totals: Types.Mutable<UsageTokenTotals>;
+  readonly runIds: Set<string>;
+  cacheWriteReported: boolean;
+  costUsd: number | null;
+  unpricedTurns: number;
+  unmeasuredTurns: number;
+  otherTokens: { inputTokens: number; outputTokens: number } | null;
+}
+
+export interface FinishedTokenBucketsResult {
+  readonly items: ReadonlyArray<BotSyncedTokenItemMeta>;
+  readonly buckets: ReadonlyArray<BotSyncedTokenBucket>;
+  readonly pricing: UsagePricingStatus;
+}
+
+/**
+ * Compact finished-turn token summaries rolled up per UTC hour and item over the last 30 days,
+ * suitable for BotSync peer metadata snapshots. Includes only finished turns so running counts
+ * never cause sync churn and peers can accurately slice 24h / 7d / 30d windows while offline.
+ */
+export const readFinishedBuckets = Effect.fn("BotTokenUsage.readFinishedBuckets")(function* (
+  input: {
+    readonly threadId: ThreadId;
+    readonly sanitizeTitle?: (title: string | null, fallback: string) => string | null;
+  },
+  priceTurns: UsageService.UsageService["Service"]["priceTurns"],
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const root = input.threadId;
+  const now = yield* DateTime.now;
+  const since = DateTime.formatIso(DateTime.subtract(now, { hours: WINDOW_HOURS["30d"] }));
+
+  const { rootSubagents, turns } = yield* sql
+    .withTransaction(
+      Effect.gen(function* () {
+        const edges = yield* sql<EdgeRow>`
+          WITH RECURSIVE tree(thread_id) AS (
+            SELECT ${root}
+            UNION
+            SELECT s.child_thread_id
+            FROM orchestration_v2_projection_subagents s
+            JOIN tree ON s.thread_id = tree.thread_id
+            WHERE s.child_thread_id IS NOT NULL
+          )
+          SELECT s.thread_id, s.child_thread_id, s.origin
+          FROM orchestration_v2_projection_subagents s
+          WHERE s.thread_id IN (SELECT thread_id FROM tree) AND s.child_thread_id IS NOT NULL
+          ORDER BY s.started_at, s.subagent_id
+        `;
+        const delegations = delegationsByThread(root, edges);
+        const rootSubagents = yield* sql<RootSubagentRow>`
+          SELECT
+            s.child_thread_id,
+            s.status,
+            s.started_at,
+            s.updated_at,
+            json_extract(s.payload_json, '$.title') AS title,
+            th.title AS thread_title,
+            json_extract(s.payload_json, '$.remoteChild.environmentId') AS remote_environment_id,
+            json_extract(s.payload_json, '$.remoteChild.threadId') AS remote_thread_id,
+            json_extract(s.payload_json, '$.remoteChild.title') AS remote_title
+          FROM orchestration_v2_projection_subagents s
+          LEFT JOIN orchestration_v2_projection_threads th ON th.thread_id = s.child_thread_id
+          WHERE s.thread_id = ${root} AND s.origin = 'app_owned'
+          ORDER BY s.updated_at, s.subagent_id
+        `;
+        const turns = yield* sql<TurnRow>`
+          WITH turns AS (
+            SELECT
+              t.thread_id,
+              delegation.value AS delegation_thread_id,
+              0 AS live,
+              t.started_at,
+              t.completed_at,
+              a.run_id,
+              CASE WHEN t.thread_id = ${root} THEN (
+                SELECT json_extract(m.payload_json, '$.scheduledTaskId')
+                FROM orchestration_v2_projection_messages m
+                WHERE m.run_id = a.run_id AND m.role = 'user'
+                ORDER BY m.created_at, m.message_id
+                LIMIT 1
+              ) END AS scheduled_task_id,
+              json_extract(t.payload_json, '$.turnTokenUsage.inputTokens') AS input_tokens,
+              json_extract(t.payload_json, '$.turnTokenUsage.outputTokens') AS output_tokens,
+              json_extract(t.payload_json, '$.turnTokenUsage.cachedInputTokens') AS cached_input_tokens,
+              json_extract(t.payload_json, '$.turnTokenUsage.cacheCreationTokens') AS cache_creation_tokens,
+              json_extract(t.payload_json, '$.turnTokenUsage.reasoningTokens') AS reasoning_tokens,
+              json_extract(t.payload_json, '$.turnTokenUsage.localCommand') AS local_command,
+              json_extract(t.payload_json, '$.turnTokenUsage.otherUsage.inputTokens') AS other_input_tokens,
+              json_extract(t.payload_json, '$.turnTokenUsage.otherUsage.outputTokens') AS other_output_tokens,
+              json_extract(t.payload_json, '$.turnTokenUsage.models[0]') AS usage_model,
+              json_extract(t.payload_json, '$.model') AS turn_model,
+              json_extract(t.payload_json, '$.tokenUsage.usedTokens') AS used_tokens,
+              json_extract(t.payload_json, '$.tokenUsage.inputTokens') AS request_input_tokens,
+              json_extract(t.payload_json, '$.tokenUsage.promptCacheTtlMs') AS prompt_cache_ttl_ms
+            FROM orchestration_v2_projection_provider_turns t
+            LEFT JOIN orchestration_v2_projection_run_attempts a ON a.attempt_id = t.run_attempt_id
+            JOIN json_each(${encodeDelegations(Object.fromEntries(delegations))}) delegation
+              ON delegation.key = t.thread_id
+            WHERE t.status <> 'pending'
+              AND t.status <> 'running'
+              AND COALESCE(t.completed_at, t.started_at) >= ${since}
+          )
+          SELECT turns.*, st.title AS scheduled_task_title
+          FROM turns
+          LEFT JOIN scheduled_tasks st ON st.task_id = turns.scheduled_task_id
+        `;
+        return { rootSubagents, turns };
+      }),
+    )
+    .pipe(NodeSqliteClient.readOnly);
+
+  const latestByChild = new Map<ThreadId, RootSubagentRow>();
+  for (const row of rootSubagents) {
+    if (row.child_thread_id !== null) latestByChild.set(row.child_thread_id, row);
+  }
+
+  const sanitize = input.sanitizeTitle ?? ((value: string | null) => value);
+  const items = new Map<string, SyncedItemMetaAccumulator>();
+  const itemFor = (
+    key: string,
+    source: BotTokenUsageSource,
+    fields: {
+      readonly title: string | null;
+      readonly threadId: ThreadId | null;
+      readonly status: string | null;
+    },
+  ) => {
+    let entry = items.get(key);
+    if (entry === undefined) {
+      entry = {
+        key,
+        source,
+        title:
+          fields.title === null
+            ? null
+            : sanitize(fields.title, source === "routine" ? "Routine" : "Delegated task"),
+        threadId: fields.threadId,
+        status: fields.status,
+        lastActivityAt: null,
+        tokensByModel: new Map(),
+        totalTokens: 0,
+      };
+      items.set(key, entry);
+    }
+    return entry;
+  };
+  itemFor("main", "main", { title: null, threadId: null, status: null });
+
+  const buckets = new Map<string, SyncedBucketAccumulator>();
+  const toPrice: Array<{
+    readonly turn: PricedTurn;
+    readonly apply: (cost: number | null) => void;
+  }> = [];
+
+  for (const row of turns) {
+    if (row.local_command === 1) continue;
+    const activityAt = row.completed_at ?? row.started_at;
+    if (activityAt === null) continue;
+    const hourStart = `${activityAt.slice(0, 13)}:00:00.000Z`;
+    const delegation = row.delegation_thread_id;
+    const subagent = delegation === null ? undefined : latestByChild.get(delegation);
+    const meta =
+      delegation !== null
+        ? itemFor(`delegation:${delegation}`, "delegation", {
+            title: subagent?.thread_title ?? subagent?.title ?? null,
+            threadId: delegation,
+            status: subagent?.status ?? null,
+          })
+        : row.scheduled_task_id !== null
+          ? itemFor(`routine:${row.scheduled_task_id}`, "routine", {
+              title: row.scheduled_task_title,
+              threadId: null,
+              status: null,
+            })
+          : itemFor("main", "main", { title: null, threadId: null, status: null });
+
+    meta.lastActivityAt = later(meta.lastActivityAt, activityAt);
+
+    const bucketKey = `${hourStart}\u0000${meta.key}`;
+    let bucket = buckets.get(bucketKey);
+    if (bucket === undefined) {
+      bucket = {
+        hourStart,
+        itemKey: meta.key,
+        source: meta.source,
+        totals: emptyTotals(),
+        runIds: new Set(),
+        cacheWriteReported: false,
+        costUsd: null,
+        unpricedTurns: 0,
+        unmeasuredTurns: 0,
+        otherTokens: null,
+      };
+      buckets.set(bucketKey, bucket);
+    }
+    if (row.run_id !== null) bucket.runIds.add(row.run_id);
+
+    if (row.cache_creation_tokens !== null) bucket.cacheWriteReported = true;
+    const otherTokens = (row.other_input_tokens ?? 0) + (row.other_output_tokens ?? 0);
+    if (row.other_input_tokens !== null || row.other_output_tokens !== null) {
+      bucket.otherTokens = {
+        inputTokens: (bucket.otherTokens?.inputTokens ?? 0) + (row.other_input_tokens ?? 0),
+        outputTokens: (bucket.otherTokens?.outputTokens ?? 0) + (row.other_output_tokens ?? 0),
+      };
+    }
+
+    const totals = turnTotals(row);
+    const model = row.usage_model ?? row.turn_model;
+    if (totals === null) {
+      bucket.unmeasuredTurns += 1;
+      meta.totalTokens += otherTokens;
+      continue;
+    }
+
+    const tokens = tokenSum(totals);
+    meta.totalTokens += tokens + otherTokens;
+    bucket.totals.uncachedInputTokens += totals.uncachedInputTokens;
+    bucket.totals.cachedInputTokens += totals.cachedInputTokens;
+    bucket.totals.cacheCreationTokens += totals.cacheCreationTokens;
+    bucket.totals.outputTokens += totals.outputTokens;
+    bucket.totals.reasoningTokens += totals.reasoningTokens;
+    if (model !== null) {
+      meta.tokensByModel.set(model, (meta.tokensByModel.get(model) ?? 0) + tokens);
+    }
+    if (tokens === 0) continue;
+    if (model === null) {
+      bucket.unpricedTurns += 1;
+      continue;
+    }
+    const targetBucket = bucket;
+    toPrice.push({
+      turn: pricedTurn(row, model, totals),
+      apply: (cost) => {
+        if (cost === null) targetBucket.unpricedTurns += 1;
+        else targetBucket.costUsd = (targetBucket.costUsd ?? 0) + cost;
+      },
+    });
+  }
+
+  const priced = yield* priceTurns(toPrice.map(({ turn }) => turn));
+  toPrice.forEach(({ apply }, index) => apply(priced.costsUsd[index] ?? null));
+
+  const sortedItems = [...items.values()]
+    .toSorted((left, right) =>
+      left.key === "main"
+        ? -1
+        : right.key === "main"
+          ? 1
+          : (right.lastActivityAt ?? "").localeCompare(left.lastActivityAt ?? "") ||
+            right.totalTokens - left.totalTokens,
+    )
+    .slice(0, MAX_SYNCED_TOKEN_ITEMS);
+  const keptItemKeys = new Set(sortedItems.map((entry) => entry.key));
+
+  const syncedItems: BotSyncedTokenItemMeta[] = sortedItems.map((entry) => {
+    const model =
+      [...entry.tokensByModel].reduce<[string, number] | null>(
+        (best, candidate) => (best === null || candidate[1] > best[1] ? candidate : best),
+        null,
+      )?.[0] ?? null;
+    return {
+      key: entry.key.slice(0, 160),
+      source: entry.source,
+      title: entry.title === null ? null : entry.title.slice(0, 200),
+      threadId: entry.threadId,
+      status: entry.status === null ? null : entry.status.slice(0, 40),
+      model: model === null ? null : model.slice(0, 120),
+      lastActivityAt: entry.lastActivityAt,
+    };
+  });
+
+  const syncedBuckets: BotSyncedTokenBucket[] = [...buckets.values()]
+    .filter((entry) => keptItemKeys.has(entry.itemKey))
+    .toSorted(
+      (left, right) =>
+        right.hourStart.localeCompare(left.hourStart) || left.itemKey.localeCompare(right.itemKey),
+    )
+    .slice(0, MAX_SYNCED_TOKEN_BUCKETS)
+    .toSorted(
+      (left, right) =>
+        left.hourStart.localeCompare(right.hourStart) || left.itemKey.localeCompare(right.itemKey),
+    )
+    .map((entry) => ({
+      hourStart: entry.hourStart,
+      itemKey: entry.itemKey.slice(0, 160),
+      source: entry.source,
+      runs: entry.runIds.size,
+      totals: entry.totals,
+      cacheWriteReported: entry.cacheWriteReported,
+      costUsd: entry.costUsd,
+      unpricedTurns: entry.unpricedTurns,
+      unmeasuredTurns: entry.unmeasuredTurns,
+      otherTokens: entry.otherTokens,
+    }));
+
+  const result: FinishedTokenBucketsResult = {
+    items: syncedItems,
+    buckets: syncedBuckets,
     pricing: priced.status,
   };
   return result;

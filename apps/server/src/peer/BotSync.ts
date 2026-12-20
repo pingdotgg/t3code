@@ -7,6 +7,7 @@ import {
   BOT_SYNC_CANDIDATES_ROUTE,
   BOT_SYNC_FAILOVER_ROUTE,
   BOT_SYNC_PAIR_ROUTE,
+  BOT_SYNC_PEER_WORK_ROUTE,
   BOT_SYNC_ROUTE,
   BOT_SYNC_STATUS_ROUTE,
   BOT_SYNC_SYNC_NOW_ROUTE,
@@ -14,6 +15,7 @@ import {
   BotSyncCandidatesResult,
   BotSyncFailoverInput,
   BotSyncPairInput,
+  BotSyncPeerWorkResponse,
   BotSyncRequest,
   BotSyncResult,
   BotSyncStatus,
@@ -44,6 +46,7 @@ import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import * as SqlClient from "effect/sql/SqlClient";
 import {
   HttpClient,
   HttpClientRequest,
@@ -68,6 +71,7 @@ import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts
 import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGenerators from "../textGeneration/TextGenerators.ts";
+import * as UsageService from "../usage/UsageService.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import * as Negotiation from "./BotNegotiation.ts";
 import * as Documents from "./botDocuments.ts";
@@ -75,6 +79,7 @@ import * as Failover from "./botFailover.ts";
 import * as GitSync from "./botGitSync.ts";
 import * as ScheduledSync from "./botScheduledSync.ts";
 import * as SqliteSnapshot from "./botSqliteSnapshot.ts";
+import * as WorkSync from "./botWorkSync.ts";
 
 const budget = 8 * 1024 * 1024;
 const FULL_SYNC_INTERVAL_MS = 30_000;
@@ -112,6 +117,7 @@ export class BotSync extends Context.Service<
       request: BotSyncRequest,
     ) => Effect.Effect<BotSyncResult, Refused>;
     readonly getStatus: () => Effect.Effect<BotSyncStatus, Refused>;
+    readonly getPeerWork: () => Effect.Effect<BotSyncPeerWorkResponse, Refused>;
     readonly listCandidates: () => Effect.Effect<BotSyncCandidatesResult, Refused>;
     readonly pair: (input: BotSyncPairInput) => Effect.Effect<BotSyncStatus, Refused>;
     readonly unpair: () => Effect.Effect<BotSyncStatus, Refused>;
@@ -128,6 +134,7 @@ const decodeResponse = Schema.decodeUnknownEffect(BotSyncResult);
 const encodeRequest = Schema.encodeEffect(Schema.fromJsonString(BotSyncRequest));
 const encodeResponse = Schema.encodeEffect(Schema.fromJsonString(BotSyncResult));
 const encodeStatus = Schema.encodeEffect(Schema.fromJsonString(BotSyncStatus));
+const encodePeerWork = Schema.encodeEffect(Schema.fromJsonString(BotSyncPeerWorkResponse));
 const encodeCandidates = Schema.encodeEffect(Schema.fromJsonString(BotSyncCandidatesResult));
 const decodePairInput = Schema.decodeUnknownEffect(BotSyncPairInput);
 const decodeFailoverInput = Schema.decodeUnknownEffect(BotSyncFailoverInput);
@@ -190,6 +197,7 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
   id: EnvironmentId;
   dir: string;
   root: string;
+  label?: string | null;
   ensureThread: Effect.Effect<void, Refused>;
   negotiate: Negotiation.Negotiate;
   isPrimary?: boolean;
@@ -197,6 +205,7 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
   schedulesPaused?: boolean;
 }) {
   const { id, dir, root } = input;
+  const localLabel = input.label ?? null;
   const isPrimary = input.isPrimary ?? true;
   const reconcileMode = input.reconcileMode ?? "three-way";
   const schedulesPaused = input.schedulesPaused ?? false;
@@ -210,9 +219,17 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
   const commands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
   const replicaScheduled = yield* Effect.serviceOption(ScheduledTaskService.ScheduledTaskService);
   const replicaFolders = yield* Effect.serviceOption(ManagedProjectFolders.ManagedProjectFolders);
+  const replicaSql = yield* Effect.serviceOption(SqlClient.SqlClient);
+  const replicaUsage = yield* Effect.serviceOption(UsageService.UsageService);
 
-  const provideReplicaCore = <A, E, R>(effect: Effect.Effect<A, E, R>) => {
-    let out = effect.pipe(
+  const provideReplicaCore = <A, E>(
+    effect: Effect.Effect<
+      A,
+      E,
+      ProjectionStore.ProjectionStoreV2 | FileSystem.FileSystem | Path.Path
+    >,
+  ): Effect.Effect<A, E> => {
+    let out: Effect.Effect<A, E> = effect.pipe(
       Effect.provideService(ProjectionStore.ProjectionStoreV2, store),
       Effect.provideService(FileSystem.FileSystem, fs),
       Effect.provideService(Path.Path, path),
@@ -226,6 +243,12 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
       out = out.pipe(
         Effect.provideService(ManagedProjectFolders.ManagedProjectFolders, replicaFolders.value),
       );
+    }
+    if (Option.isSome(replicaSql)) {
+      out = out.pipe(Effect.provideService(SqlClient.SqlClient, replicaSql.value));
+    }
+    if (Option.isSome(replicaUsage)) {
+      out = out.pipe(Effect.provideService(UsageService.UsageService, replicaUsage.value));
     }
     return out;
   };
@@ -438,6 +461,11 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
           }),
         );
       }
+      if (request.workSnapshot !== undefined && request.workSnapshot !== null) {
+        yield* provideReplicaCore(
+          WorkSync.savePeerWorkSnapshot(dir, request.from, request.workSnapshot),
+        ).pipe(Effect.ignoreCause);
+      }
       return empty;
     }
 
@@ -469,6 +497,14 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
     const { pendingRuns, activeRunNotice } = yield* provideReplicaCore(
       ScheduledSync.readBotPendingRuns(id),
     );
+    const localWork = yield* provideReplicaCore(
+      WorkSync.exportLocalBotWorkSnapshot({ id, label: localLabel }),
+    ).pipe(Effect.orElseSucceed(() => null));
+    const storedPeerWorkHash = yield* provideReplicaCore(
+      WorkSync.getPeerWorkHash(dir, request.from),
+    ).pipe(Effect.orElseSucceed(() => null));
+    const workSnapshotChanged =
+      localWork !== null && localWork.contentHash !== (request.workSnapshotHash ?? null);
     const hashes = new Map(request.files.map((file) => [file.path, file.hash]));
     let remaining = budget / 2;
     if (sqlite?.gzipBase64) {
@@ -497,6 +533,8 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
       scheduledTasks,
       pendingRuns,
       activeRunNotice,
+      workSnapshotHash: storedPeerWorkHash,
+      ...(workSnapshotChanged ? { workSnapshot: localWork } : {}),
       ...(ha ? { ha } : {}),
     };
   });
@@ -571,6 +609,12 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
     const { pendingRuns, activeRunNotice } = yield* provideReplicaCore(
       ScheduledSync.readBotPendingRuns(id),
     );
+    const localWork = yield* provideReplicaCore(
+      WorkSync.exportLocalBotWorkSnapshot({ id, label: localLabel }),
+    ).pipe(Effect.orElseSucceed(() => null));
+    const storedPeerWorkHash = yield* provideReplicaCore(WorkSync.getPeerWorkHash(dir, to)).pipe(
+      Effect.orElseSucceed(() => null),
+    );
 
     const remote = yield* post({
       type: "compare",
@@ -586,8 +630,15 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
       scheduledTasks: localTasks,
       pendingRuns,
       activeRunNotice,
+      workSnapshotHash: storedPeerWorkHash,
       ...(effectiveHa ? { ha: effectiveHa } : {}),
     });
+
+    if (remote.workSnapshot !== undefined && remote.workSnapshot !== null) {
+      yield* provideReplicaCore(WorkSync.savePeerWorkSnapshot(dir, to, remote.workSnapshot)).pipe(
+        Effect.ignoreCause,
+      );
+    }
 
     if (remote.ha && options?.onRemoteHa) {
       const updated = yield* options.onRemoteHa(
@@ -714,6 +765,18 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
         ...(effectiveHa ? { ha: effectiveHa } : {}),
       });
     }
+    if (localWork !== null && localWork.contentHash !== (remote.workSnapshotHash ?? null)) {
+      yield* post({
+        type: "apply",
+        from: id,
+        to,
+        folderId: remote.folderId,
+        messages: [],
+        changes: [],
+        workSnapshot: localWork,
+        ...(effectiveHa ? { ha: effectiveHa } : {}),
+      });
+    }
 
     if (
       plan.pull.length > 0 ||
@@ -819,7 +882,9 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
   const random = yield* SecureRandom.SecureRandom;
   const links = yield* PeerLinks.PeerLinks;
   const httpClient = yield* HttpClient.HttpClient;
-  const id = yield* environment.getEnvironmentId;
+  const descriptor = yield* environment.getDescriptor;
+  const id = descriptor.environmentId;
+  const localLabel = descriptor.label;
 
   const lock = yield* Semaphore.make(1);
   const reviewing = yield* Semaphore.make(1);
@@ -854,6 +919,8 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
   const optionalFolders = yield* Effect.serviceOption(ManagedProjectFolders.ManagedProjectFolders);
   const optionalRunner = yield* Effect.serviceOption(ProcessRunner.ProcessRunner);
   const optionalThreads = yield* Effect.serviceOption(ThreadManagement.ThreadManagementService);
+  const optionalSql = yield* Effect.serviceOption(SqlClient.SqlClient);
+  const optionalUsage = yield* Effect.serviceOption(UsageService.UsageService);
 
   const provideServices = <A, E>(
     effect: Effect.Effect<
@@ -884,6 +951,12 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
       out = out.pipe(
         Effect.provideService(ThreadManagement.ThreadManagementService, optionalThreads.value),
       );
+    }
+    if (Option.isSome(optionalSql)) {
+      out = out.pipe(Effect.provideService(SqlClient.SqlClient, optionalSql.value));
+    }
+    if (Option.isSome(optionalUsage)) {
+      out = out.pipe(Effect.provideService(UsageService.UsageService, optionalUsage.value));
     }
     return out;
   };
@@ -1012,6 +1085,7 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
         id,
         root: validFolder,
         dir: input.stateDir,
+        label: localLabel,
         ensureThread: input.ensureThread,
         negotiate: input.negotiate,
         isPrimary,
@@ -1489,6 +1563,7 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
           yield* fs.remove(policyFile).pipe(Effect.ignore);
         }
         yield* Failover.removeHaState(input.stateDir).pipe(Effect.provide(services));
+        yield* WorkSync.removePeerWorkSnapshots(input.stateDir).pipe(Effect.provide(services));
         return {
           from: id,
           to: request.from,
@@ -2053,6 +2128,7 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
         yield* fs.remove(policyFile).pipe(Effect.ignore);
       }
       yield* Failover.removeHaState(input.stateDir).pipe(Effect.provide(services));
+      yield* WorkSync.removePeerWorkSnapshots(input.stateDir).pipe(Effect.provide(services));
       yield* Ref.set(fencingRef, false);
       yield* Ref.set(consecutiveProbeFailures, 0);
       return yield* getStatus();
@@ -2157,9 +2233,15 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
     );
   }
 
+  const getPeerWork = Effect.fn("BotSync.getPeerWork")(function* () {
+    const snapshots = yield* provideServices(WorkSync.listPeerWorkSnapshots(input.stateDir));
+    return { snapshots } satisfies BotSyncPeerWorkResponse;
+  }, Effect.mapError(refused));
+
   return BotSync.of({
     accept,
     getStatus,
+    getPeerWork,
     listCandidates,
     pair,
     unpair,
@@ -2178,7 +2260,8 @@ export const layer = Layer.effect(
     const threads = yield* ThreadManagement.ThreadManagementService;
     const settings = yield* ServerSettings.ServerSettingsService;
     const environment = yield* ServerEnvironment.ServerEnvironment;
-    const id = yield* environment.getEnvironmentId;
+    const descriptor = yield* environment.getDescriptor;
+    const id = descriptor.environmentId;
     return yield* make({
       stateDir: config.stateDir,
       botFolder: folders.botFolder,
@@ -2302,6 +2385,16 @@ export const route = Layer.unwrap(
       }).pipe(Effect.catch((error) => Effect.succeed(jsonErrorResponse(error)))),
     );
 
+    const peerWorkRoute = HttpRouter.add(
+      "GET",
+      BOT_SYNC_PEER_WORK_ROUTE,
+      Effect.gen(function* () {
+        yield* authenticateClientScope(AuthOrchestrationReadScope);
+        const peerWork = yield* sync.getPeerWork();
+        return jsonOkResponse(yield* encodePeerWork(peerWork));
+      }).pipe(Effect.catch((error) => Effect.succeed(jsonErrorResponse(error)))),
+    );
+
     const candidatesRoute = HttpRouter.add(
       "GET",
       BOT_SYNC_CANDIDATES_ROUTE,
@@ -2365,6 +2458,7 @@ export const route = Layer.unwrap(
     return Layer.mergeAll(
       peerRoute,
       statusRoute,
+      peerWorkRoute,
       candidatesRoute,
       pairRoute,
       unpairRoute,

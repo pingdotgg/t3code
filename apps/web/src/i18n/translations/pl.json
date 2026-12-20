@@ -8759,6 +8759,7 @@
   "663f4b255cfd45d7": "Dokończone",
   "d46359963e99038c": "Inne zadania",
   "4175c0ccde2c5196": [["machine"], " +", ["count"]],
+  "05fdb2e995bea0e3": "Offline",
   "f2ce694ffd7f5719": "Zgoda",
   "2f7cee7519630fea": "Wejście",
   "a7542c6fe9976650": "Działa",
@@ -26110,6 +26111,7 @@
     " tokenów pochodzi z innych żądań tego samego agenta, takich jak kompaktowanie i subagenci. Nie mają podziału na cache, więc koszt ich nie uwzględnia."
   ],
   "0d7bc4a6b90d1832": "Wątki uruchomione przez bota nie są liczone.",
+  "24efda2659193e63": [["machine"], " is offline. Showing finished turns from the last sync."],
   "dd47d3df97fd884f": "Nie udało się odczytać użycia tokenów.",
   "fc54abde6d3c42ba": "Brak użycia tokenów w tym okresie.",
   "197fd42be3cfb3d1": "Inne żądania",

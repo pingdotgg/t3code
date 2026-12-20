@@ -8030,6 +8030,7 @@
   "663f4b255cfd45d7": "Clos",
   "d46359963e99038c": "Autres tâches",
   "4175c0ccde2c5196": [["machine"], " +", ["count"]],
+  "05fdb2e995bea0e3": "Offline",
   "f2ce694ffd7f5719": "Validation",
   "2f7cee7519630fea": "Saisie",
   "a7542c6fe9976650": "En cours",
@@ -24503,6 +24504,7 @@
     " tokens proviennent d’autres requêtes du même agent, comme le compactage et les sous-agents. Ils n’ont pas de répartition du cache, donc le coût ne les inclut pas."
   ],
   "0d7bc4a6b90d1832": "Les fils lancés par le bot ne sont pas comptés.",
+  "24efda2659193e63": [["machine"], " is offline. Showing finished turns from the last sync."],
   "dd47d3df97fd884f": "Impossible de lire l’utilisation des tokens.",
   "fc54abde6d3c42ba": "Aucune utilisation de tokens sur cette période.",
   "197fd42be3cfb3d1": "Autres requêtes",

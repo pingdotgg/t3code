@@ -26,6 +26,7 @@ import {
   parseBotTodoTree,
   partitionBotSettledAgents,
   partitionBotTodoChildren,
+  selectOfflineSyncedAgents,
   toggleCollapsedBotCodingRepo,
   toggleCollapsedBotTodo,
   totalBotTodoCount,
@@ -50,6 +51,7 @@ import { subagentRequest } from "@t3tools/client-runtime/state/threads";
 import { resolveThreadCurrentPullRequestLink } from "@t3tools/client-runtime/thread-pull-requests";
 import {
   AuthOrchestrationOperateScope,
+  type BotSyncedCodingAgent,
   type ContextMenuSource,
   type EnvironmentId,
   type ScopedProjectRef,
@@ -285,6 +287,17 @@ type Agent =
       readonly remoteTitle: string | null;
       readonly sourceBotRef: ScopedThreadRef;
       readonly row: ThreadSubagentOverviewRow;
+    }
+  | {
+      readonly kind: "synced";
+      readonly key: string;
+      readonly group: BotAgentGroup;
+      readonly at: number;
+      readonly settledAt: number | null;
+      readonly settledAtIso: string | null;
+      readonly machineLabel: string | null;
+      readonly capturedAt: string;
+      readonly agent: BotSyncedCodingAgent;
     };
 
 interface TaskRunLookup {
@@ -318,8 +331,12 @@ function useBotAgents(target: BotTarget) {
   const subagentShells = useDescendantSubagentShells(botRef);
   const reopenedRemoteTasks = useReopenedRemoteTasks(botRef);
   const pairedWork = useAtomValue(pairedBotWorkSourcesAtom(target));
-  const { peers, botGroupIds, peerDelegations } = pairedWork;
+  const { peers, botGroupIds, peerDelegations, connectedEnvironmentIds, peerWorkSnapshots } =
+    pairedWork;
   const pairedBotKeys = new Set(peers.map((peer) => threadKey(peer)));
+  const snapshotSources = new Set(
+    peerWorkSnapshots.map((snapshot) => snapshot.sourceEnvironmentId),
+  );
 
   const threadsById = new Map<string, EnvironmentThreadShell>();
   const shellsByScopedKey = new Map<string, EnvironmentThreadShell>();
@@ -334,6 +351,8 @@ function useBotAgents(target: BotTarget) {
   const agents: Agent[] = [];
   const tasksById = new Map<string, TaskRunLookup>();
   const coveredThreadKeys = new Set<string>();
+  const liveThreadKeys = new Set<string>();
+  const liveSubagentIds = new Set<string>();
 
   const addTaskRows = (
     sourceBotRef: ScopedThreadRef,
@@ -341,20 +360,28 @@ function useBotAgents(target: BotTarget) {
   ) => {
     for (const row of rows) {
       if (row.depth !== 0) continue;
-      if (row.subagent !== null && !tasksById.has(row.subagent.id)) {
-        tasksById.set(row.subagent.id, { row, botRef: sourceBotRef });
+      if (row.subagent !== null) {
+        liveSubagentIds.add(row.subagent.id);
+        if (!tasksById.has(row.subagent.id)) {
+          tasksById.set(row.subagent.id, { row, botRef: sourceBotRef });
+        }
       }
       if (row.childThreadId !== null) {
         if (!tasksById.has(row.childThreadId)) {
           tasksById.set(row.childThreadId, { row, botRef: sourceBotRef });
         }
-        coveredThreadKeys.add(
-          threadKey({ environmentId: sourceBotRef.environmentId, threadId: row.childThreadId }),
-        );
+        const localKey = threadKey({
+          environmentId: sourceBotRef.environmentId,
+          threadId: row.childThreadId,
+        });
+        coveredThreadKeys.add(localKey);
+        liveThreadKeys.add(localKey);
       }
       const remote = row.subagent?.remoteChild;
       if (remote !== undefined) {
-        coveredThreadKeys.add(threadKey(remote));
+        const remoteKey = threadKey(remote);
+        coveredThreadKeys.add(remoteKey);
+        liveThreadKeys.add(remoteKey);
       }
       const remoteShell =
         remote === undefined ? undefined : shellsByScopedKey.get(threadKey(remote));
@@ -418,6 +445,12 @@ function useBotAgents(target: BotTarget) {
 
   for (const { peer, shells: peerShells } of peerDelegations) {
     if (peerShells.length === 0) continue;
+    if (
+      !connectedEnvironmentIds.has(peer.environmentId) &&
+      snapshotSources.has(peer.environmentId)
+    ) {
+      continue;
+    }
     const peerOverview = deriveThreadSubagentsOverview({
       currentThreadId: peer.threadId,
       projection: null,
@@ -430,10 +463,18 @@ function useBotAgents(target: BotTarget) {
   for (const shell of shells) {
     const scopedKey = threadKey({ environmentId: shell.environmentId, threadId: shell.id });
     if (coveredThreadKeys.has(scopedKey)) continue;
+    if (
+      shell.connectionPhase !== "connected" &&
+      !connectedEnvironmentIds.has(shell.environmentId) &&
+      snapshotSources.has(shell.environmentId)
+    ) {
+      continue;
+    }
     const isLaunched = isBotLaunchedThread(shell.source, botGroupIds);
     const isRemoteDelegated =
       !isLaunched && isBotRemoteDelegatedThread(shell.source, pairedBotKeys);
     if (!isLaunched && !isRemoteDelegated) continue;
+    liveThreadKeys.add(scopedKey);
     const { group } = botThreadAgent(shell);
     const settledAtIso = group === "settled" ? shell.settledAt : null;
     agents.push({
@@ -453,6 +494,28 @@ function useBotAgents(target: BotTarget) {
       shell,
     });
   }
+  const offlineSynced = selectOfflineSyncedAgents({
+    snapshots: peerWorkSnapshots,
+    connectedEnvironmentIds,
+    liveThreadKeys,
+    liveSubagentIds,
+  });
+  for (const entry of offlineSynced) {
+    const { agent } = entry;
+    const settledAtIso = agent.group === "settled" ? agent.settledAt : null;
+    agents.push({
+      kind: "synced",
+      key: `synced:${entry.sourceEnvironmentId}:${agent.key}`,
+      group: agent.group,
+      at: timeOf(agent.group === "settled" ? (settledAtIso ?? agent.activityAt) : agent.activityAt),
+      settledAt: parsedTimeOf(settledAtIso),
+      settledAtIso,
+      machineLabel: agent.machineLabel ?? entry.sourceMachineLabel,
+      capturedAt: entry.capturedAt,
+      agent,
+    });
+  }
+
   agents.sort((left, right) => right.at - left.at);
   return { botRef, botShell, botGroupIds, peers, agents, threadsById, tasksById };
 }
@@ -482,29 +545,46 @@ function BotWorkBoard({
   );
 
   const projectsByKey = new Map<string, EnvironmentProject>();
+  const projectsByTitle = new Map<string, EnvironmentProject>();
   for (const project of projects) {
     projectsByKey.set(
       scopedProjectKey(scopeProjectRef(project.environmentId, project.id)),
       project,
     );
+    const normalizedTitle = project.title.trim().toLowerCase();
+    if (!project.isScratch && normalizedTitle.length > 0 && !projectsByTitle.has(normalizedTitle)) {
+      projectsByTitle.set(normalizedTitle, project);
+    }
   }
   const machineOf = (environmentId: EnvironmentId) =>
     identities.find((identity) => identity.environmentId === environmentId)?.label ??
     peers.find((peer) => peer.environmentId === environmentId)?.peerLabel ??
     null;
-  const describeAgent = (agent: Agent) => ({
-    project:
-      agent.projectRef === null
-        ? null
-        : (projectsByKey.get(scopedProjectKey(agent.projectRef)) ?? null),
-    machine:
-      agent.kind === "thread"
-        ? machineOf(agent.shell.environmentId)
-        : (agent.row.subagent?.remoteChild?.label ??
-          machineOf(
-            agent.row.subagent?.remoteChild?.environmentId ?? agent.sourceBotRef.environmentId,
-          )),
-  });
+  const describeAgent = (agent: Agent) => {
+    if (agent.kind === "synced") {
+      const normalizedTitle = agent.agent.projectTitle?.trim().toLowerCase() ?? "";
+      const matchedProject =
+        normalizedTitle.length > 0 ? (projectsByTitle.get(normalizedTitle) ?? null) : null;
+      return {
+        project: matchedProject,
+        machine: machineOf(agent.agent.environmentId) ?? agent.machineLabel,
+        fallbackRepoName: matchedProject === null ? agent.agent.projectTitle : null,
+      };
+    }
+    return {
+      project:
+        agent.projectRef === null
+          ? null
+          : (projectsByKey.get(scopedProjectKey(agent.projectRef)) ?? null),
+      machine:
+        agent.kind === "thread"
+          ? machineOf(agent.shell.environmentId)
+          : (agent.row.subagent?.remoteChild?.label ??
+            machineOf(
+              agent.row.subagent?.remoteChild?.environmentId ?? agent.sourceBotRef.environmentId,
+            )),
+    };
+  };
   const agentsIn = (group: BotAgentGroup) => agents.filter((agent) => agent.group === group);
 
   const file = todoFile.data;
@@ -543,12 +623,18 @@ function BotWorkBoard({
         machine={machineOf(agent.shell.environmentId)}
         showMachine={showMachine}
       />
-    ) : (
+    ) : agent.kind === "task" ? (
       <TaskAgentRow
         row={agent.row}
         botRef={agent.sourceBotRef}
         machineOf={machineOf}
         workingStartedAt={agent.workingStartedAt}
+        showMachine={showMachine}
+      />
+    ) : (
+      <SyncedAgentRow
+        agent={agent.agent}
+        machine={machineOf(agent.agent.environmentId) ?? agent.machineLabel}
         showMachine={showMachine}
       />
     );
@@ -560,7 +646,7 @@ function BotWorkBoard({
         machine={showSettledMachine ? machineOf(agent.shell.environmentId) : null}
         settledAt={agent.settledAtIso}
       />
-    ) : (
+    ) : agent.kind === "task" ? (
       <SettledTaskAgentRow
         key={agent.key}
         row={agent.row}
@@ -572,6 +658,13 @@ function BotWorkBoard({
             : null
         }
         remoteTitle={agent.remoteTitle}
+        settledAt={agent.settledAtIso}
+      />
+    ) : (
+      <SettledSyncedAgentRow
+        key={agent.key}
+        agent={agent.agent}
+        machine={machineOf(agent.agent.environmentId) ?? agent.machineLabel}
         settledAt={agent.settledAtIso}
       />
     );
@@ -763,7 +856,7 @@ function BotWorkBoard({
             {settled.length > 0 ? (
               <SettledAgentsSection items={settled} render={renderSettledAgent} />
             ) : null}
-            {botShell === null ? null : botGroupIds.size === 0 ? (
+            {botShell === null ? null : botGroupIds.size === 0 && agents.length === 0 ? (
               <Note>
                 <T>
                   Threads the bot starts are listed here once it has a thread group. Turn on Thread
@@ -986,6 +1079,9 @@ type AgentStatusBadge = {
 };
 
 function AgentTime({ agent }: { readonly agent: Agent }) {
+  if (agent.kind === "synced") {
+    return <RelativeTimeLabel timestamp={agent.agent.activityAt} />;
+  }
   if (agent.kind === "thread") {
     return agent.group === "running" ? (
       <WorkingDuration
@@ -1263,6 +1359,71 @@ function SettledTaskAgentRow({
                 });
               }
       }
+    />
+  );
+}
+
+function SettledSyncedAgentRow({
+  agent,
+  machine,
+  settledAt,
+}: {
+  readonly agent: BotSyncedCodingAgent;
+  readonly machine: string | null;
+  readonly settledAt: string | null;
+}) {
+  const gt = useGT();
+  const offlineLabel = gt({ context: "machine status when disconnected" })`Offline`;
+  const machineLabel = machine === null ? offlineLabel : `${machine} · ${offlineLabel}`;
+  return (
+    <SettledAgentRow
+      title={agent.title}
+      machine={machineLabel}
+      settledAt={settledAt}
+      onOpen={null}
+    />
+  );
+}
+
+function SyncedAgentRow({
+  agent,
+  machine,
+  showMachine,
+}: {
+  readonly agent: BotSyncedCodingAgent;
+  readonly machine: string | null;
+  readonly showMachine: boolean;
+}) {
+  const gt = useGT();
+  return (
+    <AgentRow
+      compact={false}
+      icon={<TopStatusIcon icon="connection" className="text-muted-foreground" />}
+      statusBadge={{
+        label: gt({ context: "compact status pill on a coding tree row" })`Offline`,
+        className: "bg-muted text-muted-foreground",
+      }}
+      dimmed={agent.group === "finished" || agent.group === "settled"}
+      title={agent.title}
+      meta={[showMachine ? machine : null, modelName(agent.model)]}
+      time={<RelativeTimeLabel timestamp={agent.activityAt} />}
+      badge={
+        agent.pullRequest === null ? null : (
+          <span className="flex shrink-0 items-center gap-0.5 text-2xs text-muted-foreground tabular-nums">
+            {agent.pullRequest.state === "open" ||
+            agent.pullRequest.state === "closed" ||
+            agent.pullRequest.state === "merged" ? (
+              <ChangeRequestStatusIcon
+                state={agent.pullRequest.state}
+                isDraft={agent.pullRequest.isDraft}
+                className="size-3"
+              />
+            ) : null}
+            #{agent.pullRequest.number}
+          </span>
+        )
+      }
+      onOpen={null}
     />
   );
 }
