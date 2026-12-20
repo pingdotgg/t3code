@@ -71,19 +71,20 @@ describe("remarkGithubAlerts", () => {
   });
 
   it("starts the alert body where its text is in the source", () => {
-    const cases: ReadonlyArray<[string, string, number, number]> = [
+    const cases: ReadonlyArray<[string, string, number, number, string?]> = [
       ["standard", "> [!NOTE]\n> Hi $x$", 2, 3],
       ["nested", "> > [!NOTE]\n> > Hi $x$", 2, 5],
       ["list", "- item\n\n  > [!NOTE]\n  > Hi $x$", 4, 5],
       ["lazy", "> [!NOTE]\nHi $x$", 2, 1],
       ["crlf", "> [!NOTE]\r\n> Hi $x$", 2, 3],
       ["bom", "\uFEFF> [!NOTE]\n> Hi $x$", 2, 3],
+      ["indented literal >", "> [!NOTE]\n    > Hi $x$", 2, 5, "> Hi"],
     ];
-    for (const [label, markdown, line, column] of cases) {
+    for (const [label, markdown, line, column, body = "Hi"] of cases) {
       expect(alertBodyText(markdown).position?.start, label).toEqual({
         line,
         column,
-        offset: markdown.replace(/^\uFEFF/, "").indexOf("Hi"),
+        offset: markdown.replace(/^\uFEFF/, "").indexOf(body),
       });
     }
   });

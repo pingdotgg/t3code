@@ -34,10 +34,20 @@ function readGithubAlert(node: MarkdownAstNode, source: string): void {
     if (text.position && start?.offset !== undefined) {
       const markerEnd = start.offset + match[0].replace(/[\r\n]+$/, "").length;
       const prefix = ALERT_LINE_PREFIX.exec(source.slice(markerEnd, text.position.end?.offset));
+      const lineStart = markerEnd + (prefix ? prefix[0].length - prefix[1]!.length : 0);
+      let indent = prefix?.[1] ?? "";
+      // An indented lazy line keeps its `>` as text, so that `>` starts the body, not a quote.
+      while (
+        remainder[0] === ">" &&
+        indent.includes(">") &&
+        !">\\&".includes(source[lineStart + indent.length] ?? ">")
+      ) {
+        indent = indent.replace(/>[ \t]*$/, "");
+      }
       text.position.start = {
         line: start.line + 1,
-        column: 1 + (prefix?.[1]?.length ?? 0),
-        offset: prefix ? markerEnd + prefix[0].length : start.offset + match[0].length,
+        column: 1 + indent.length,
+        offset: prefix ? lineStart + indent.length : start.offset + match[0].length,
       };
     }
   } else if (markerEndsItsLine || followedByBreak || paragraph.children?.length === 1) {
