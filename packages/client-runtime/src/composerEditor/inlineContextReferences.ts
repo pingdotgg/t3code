@@ -41,6 +41,8 @@ export function stripInlineContextReferences(prompt: string): string {
 
 const FENCE_LINE = /^[ \t>]*(?:`{3,}|~{3,})[ \t\r]*$/;
 const STYLED_DELIMITER = /[*~`]/;
+// CommonMark punctuation/symbols (U+FFFC stands in for a chip, which reads as a word).
+const BEFORE_OPEN_DELIMITER = /^(?:\s|(?!\uFFFC)[\p{P}\p{S}])$/u;
 
 export function leadingBoundary(prompt: string, start: number): "" | " " | "\n" {
   // Text after a closing fence on its line keeps the code block open and swallows the chip.
@@ -63,8 +65,14 @@ export function leadingBoundary(prompt: string, start: number): "" | " " | "\n" 
       let before = at - 1;
       while (before >= 0 && marks[before] === null) before -= 1;
       const outer = marks[before] ?? [];
+      const beforeChar =
+        before < 0
+          ? " "
+          : (Array.from(
+              prompt.slice(Math.max(lineStart, lineStart + before - 1), lineStart + before + 1),
+            ).at(-1) ?? " ");
       if (
-        /\s/.test(prompt[lineStart + before] ?? " ") &&
+        BEFORE_OPEN_DELIMITER.test(beforeChar) &&
         marks[at].some((mark) => !outer.includes(mark)) &&
         !isInsideMarkdownCode(prompt, lineStart)
       ) {
