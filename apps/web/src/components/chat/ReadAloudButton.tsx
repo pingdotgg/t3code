@@ -15,7 +15,15 @@ export function toastReadAloudError(id: string, title: string) {
     toastManager.add({ type: "error", title, description: result.error });
 }
 
-export function ReadAloudButton({ id, text }: { id: string; text: string }) {
+export function ReadAloudButton({
+  id,
+  text,
+  windowsDrivePaths,
+}: {
+  id: string;
+  text: string;
+  windowsDrivePaths?: boolean | undefined;
+}) {
   const settings = useClientSettings((value) => value.readAloud);
   const state = useSyncExternalStore(
     readAloudController.subscribe,
@@ -45,7 +53,7 @@ export function ReadAloudButton({ id, text }: { id: string; text: string }) {
             aria-label={label}
             aria-pressed={reading}
             onClick={async () => {
-              await readAloudController.toggle(id, text, settings);
+              await readAloudController.toggle(id, text, settings, { windowsDrivePaths });
               toastReadAloudError(id, gt`Could not read aloud`);
             }}
           >

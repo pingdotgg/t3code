@@ -481,6 +481,7 @@ export function createReadAloudController(
     from?: number,
     fromWord = false,
     resumeAt?: number,
+    options?: { readonly windowsDrivePaths?: boolean | undefined },
   ) => {
     const request = ++requests;
     // Only replies with formulas or emoji wait for their words, so others start in the same turn.
@@ -489,6 +490,7 @@ export function createReadAloudController(
     const words: ReadAloudWords = {
       math: pendingMath instanceof Promise ? await pendingMath.catch(() => undefined) : pendingMath,
       emoji: pendingEmoji && (await pendingEmoji.catch(() => undefined)),
+      windowsDrivePaths: options?.windowsDrivePaths,
     };
     if (request !== requests) return;
     const speech = readAloudSpeech(markdown, settings.skipCodeBlocks, words);
@@ -594,6 +596,8 @@ export function createReadAloudController(
     },
     getHighlight: () => highlight,
     getReadingMarkdown: (id: string) => (reading?.id === id ? reading.markdown : undefined),
+    getReadingWindowsDrivePaths: (id: string) =>
+      reading?.id === id ? reading.words.windowsDrivePaths : undefined,
     subscribeHighlight: (listener: () => void) => {
       highlightListeners.add(listener);
       return () => {
@@ -644,11 +648,16 @@ export function createReadAloudController(
     },
     start,
     /** What message `id`'s read-aloud button does; see `readAloudButtonAction`. */
-    async toggle(id: string, markdown: string, settings: ReadAloudSettings) {
+    async toggle(
+      id: string,
+      markdown: string,
+      settings: ReadAloudSettings,
+      options?: { readonly windowsDrivePaths?: boolean | undefined },
+    ) {
       const action = readAloudButtonAction(state, id);
       if (action === "stop" || action === "cancel") stop();
       else if (action === "resume") await controller.resume();
-      else await start(id, markdown, settings);
+      else await start(id, markdown, settings, undefined, false, undefined, options);
     },
     /** Whether message `id` is being read, paused, or made into speech. */
     isReading,
@@ -657,7 +666,11 @@ export function createReadAloudController(
      * settings; null when it is not being read.
      */
     jump(id: string, from: number) {
-      return reading && isReading(id) ? start(id, reading.markdown, reading.settings, from) : null;
+      return reading && isReading(id)
+        ? start(id, reading.markdown, reading.settings, from, false, undefined, {
+            windowsDrivePaths: reading.words.windowsDrivePaths,
+          })
+        : null;
     },
     /**
      * While message `id` is being read, moves to the word at markdown offset `from`: within the
@@ -675,7 +688,9 @@ export function createReadAloudController(
       if (at === undefined) return null;
       if (at >= chunkFrom && at < chunkEnd && playback?.seek?.(at - chunkStart))
         return Promise.resolve();
-      return start(id, reading.markdown, reading.settings, from, true);
+      return start(id, reading.markdown, reading.settings, from, true, undefined, {
+        windowsDrivePaths: reading.words.windowsDrivePaths,
+      });
     },
     /** Reads on at `speed`; players that cannot change rate read again from the current word. */
     setSpeed(speed: number) {
@@ -694,7 +709,9 @@ export function createReadAloudController(
       const from = speech.sources.slice(spokenAt).find((source) => source >= 0);
       return from === undefined
         ? null
-        : start(current.id, current.markdown, reading.settings, from, true, spokenAt);
+        : start(current.id, current.markdown, reading.settings, from, true, spokenAt, {
+            windowsDrivePaths: current.words.windowsDrivePaths,
+          });
     },
     /** How loud the reply being read is, from 0 to 1, while it plays. */
     subscribeLevel(listener: (level: number) => void) {

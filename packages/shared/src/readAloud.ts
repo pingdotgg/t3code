@@ -13,6 +13,7 @@ import {
   parseMarkdownFileLink,
   safeDecodeURIComponent,
 } from "./markdownLinks.ts";
+import { scanRawHtmlAnchors } from "./markdownRawHtmlAnchors.ts";
 import { remarkEndAutolinksAtScriptPunctuation } from "./markdownScriptPunctuationAutolinks.ts";
 import { remarkKeepWindowsPaths } from "./markdownWindowsPaths.ts";
 import { fileBasename } from "./path.ts";
@@ -170,6 +171,7 @@ export type SpeakEmoji = (emoji: string) => string | undefined;
 export interface ReadAloudWords {
   readonly math?: SpeakMath | undefined;
   readonly emoji?: SpeakEmoji | undefined;
+  readonly windowsDrivePaths?: boolean | undefined;
 }
 
 const EMOJI =
@@ -434,7 +436,7 @@ export function readAloudSpeech(
       return {
         text: joined,
         sources: Array.from(
-          joined,
+          { length: joined.length },
           (_, index) =>
             raw.sources[Math.floor((index * raw.sources.length) / Math.max(joined.length, 1))] ??
             ADDED,
@@ -486,7 +488,7 @@ export function readAloudSpeech(
     return words.emoji ? sayAs(keys, EMOJI, words.emoji, named) : keys;
   };
   const sayText = (run: Run, bareFiles: boolean): Run => {
-    const matches = bareFiles ? absoluteFilePathMatches(run.text) : [];
+    const matches = bareFiles ? absoluteFilePathMatches(run.text, words.windowsDrivePaths) : [];
     if (!matches.length) return sayProse(run);
     const parts: Run[] = [];
     let from = 0;
@@ -531,7 +533,8 @@ export function readAloudSpeech(
       const childInLink = inLink || node.type === "link" || node.type === "linkReference";
       return concat(node.children.map((child) => inline(child, childInLink)));
     }
-    if (node.type === "text") return sayText(located(markdown, node.value, node), !inLink);
+    if (node.type === "text")
+      return sayText(located(markdown, node.value, node), !inLink && !insideRawAnchor?.(node));
     if (node.type === "inlineCode")
       return sayAs(located(markdown, node.value, node), KEYS, sayKeys, named);
     return "value" in node ? located(markdown, node.value, node) : added("");
@@ -564,6 +567,9 @@ export function readAloudSpeech(
     used === mathParser ? parseMarkdownWithMath(markdown, mathParser) : parser.parse(markdown);
   used.runSync(tree, { value: markdown });
   remarkGithubAlerts()(tree);
+  const insideRawAnchor = markdown.includes("<")
+    ? scanRawHtmlAnchors("html")(tree).insideAnchor
+    : undefined;
   const footnotes = markdown.includes("[^") ? visibleFootnotes(tree) : undefined;
   block(tree);
   return { text, sources, blocks, formulas, named, escapes };
@@ -827,6 +833,7 @@ function alignWords(spoken: ReadonlyArray<ComparedWord>, shown: ReadonlyArray<Co
 /** How a renderer shows the reply: `math` when it draws formulas rather than their TeX. */
 export interface ReadAloudShownOptions {
   readonly math?: boolean;
+  readonly windowsDrivePaths?: boolean | undefined;
 }
 
 /**
@@ -834,7 +841,9 @@ export interface ReadAloudShownOptions {
  * Formulas drawn as math show no words, so their TeX is left out of the match.
  */
 function alignShown(markdown: string, shown: string, options: ReadAloudShownOptions) {
-  const speech = readAloudSpeech(markdown, false);
+  const speech = readAloudSpeech(markdown, false, {
+    windowsDrivePaths: options.windowsDrivePaths,
+  });
   const formulas = options.math ? markdownMathRanges(markdown) : [];
   const spoken = comparedWords(speech.text).map((word) => {
     const sources = speech.sources.slice(word.start, word.end).filter((at) => at !== ADDED);

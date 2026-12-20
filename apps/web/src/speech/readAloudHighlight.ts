@@ -299,6 +299,7 @@ function blockElementByText(root: HTMLElement, highlight: ReadAloudHighlight, sc
       const shown = spokenText(root);
       const mapping = readAloudShownText(markdown, shown.value, {
         math: root.querySelector(MATH_SELECTOR) !== null,
+        windowsDrivePaths: readAloudController.getReadingWindowsDrivePaths(highlight.id),
       })(highlight);
       const anchor = mapping.word ?? mapping.block;
       const target = anchor && point(shown, anchor.start, false);
@@ -326,7 +327,13 @@ function blockElementByText(root: HTMLElement, highlight: ReadAloudHighlight, sc
  * The point's words are matched to the reply's. Words writes a source range only on some blocks;
  * when a block has one, a match outside it falls back to the block's start.
  */
-export function readAloudSourceAt(id: string, markdown: string, node: Node, offset: number) {
+export function readAloudSourceAt(
+  id: string,
+  markdown: string,
+  node: Node,
+  offset: number,
+  windowsDrivePaths?: boolean,
+) {
   const root = roots.get(id);
   if (!root?.isConnected || !root.contains(node)) return null;
   const element = isElementOfAnyWindow(node) ? node : node.parentElement;
@@ -342,6 +349,7 @@ export function readAloudSourceAt(id: string, markdown: string, node: Node, offs
       ? null
       : readAloudSourceAtShown(markdown, text.value, at, {
           math: root.querySelector(MATH_SELECTOR) !== null,
+          windowsDrivePaths,
         });
   if (!own) return from;
   return from !== null && from >= own.start && from < own.end ? from : own.start;
@@ -424,13 +432,20 @@ export function jumpReadAloudOnClick(id: string, markdown: string, event: MouseE
     return null;
   const target = event.target;
   if (!isElementOfAnyWindow(target) || target.closest(INTERACTIVE_SELECTOR)) return null;
+  const windowsDrivePaths = readAloudController.getReadingWindowsDrivePaths(id);
   const word = wordAtPoint(id, event);
   if (word) {
-    const from = readAloudSourceAt(id, markdown, word.startContainer, word.startOffset);
+    const from = readAloudSourceAt(
+      id,
+      markdown,
+      word.startContainer,
+      word.startOffset,
+      windowsDrivePaths,
+    );
     if (from !== null) return readAloudController.seek(id, from);
   }
   const block = target.closest<HTMLElement>(SPEECH_BLOCK_SELECTOR);
-  const from = block ? readAloudSourceAt(id, markdown, block, 0) : null;
+  const from = block ? readAloudSourceAt(id, markdown, block, 0, windowsDrivePaths) : null;
   return from === null ? null : readAloudController.jump(id, from);
 }
 

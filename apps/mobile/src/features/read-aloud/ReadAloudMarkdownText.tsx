@@ -29,14 +29,25 @@ const locators = new WeakMap<
   {
     readonly markdown: string;
     readonly math: boolean;
+    readonly windowsDrivePaths: boolean | undefined;
     readonly locate: ReturnType<typeof readAloudShownText>;
   }
 >();
-function locator(markdown: string, shown: RenderedTextChangeEvent, math: boolean) {
+function locator(
+  markdown: string,
+  shown: RenderedTextChangeEvent,
+  math: boolean,
+  windowsDrivePaths: boolean | undefined,
+) {
   const cached = locators.get(shown);
-  if (cached?.markdown === markdown && cached.math === math) return cached.locate;
-  const locate = readAloudShownText(markdown, shown.text, { math });
-  locators.set(shown, { markdown, math, locate });
+  if (
+    cached?.markdown === markdown &&
+    cached.math === math &&
+    cached.windowsDrivePaths === windowsDrivePaths
+  )
+    return cached.locate;
+  const locate = readAloudShownText(markdown, shown.text, { math, windowsDrivePaths });
+  locators.set(shown, { markdown, math, windowsDrivePaths, locate });
   return locate;
 }
 
@@ -55,6 +66,7 @@ export function ReadAloudMarkdownText(
   },
 ) {
   const { readAloud, ...markdownProps } = props;
+  const { windowsDrivePaths } = markdownProps;
   const settings = useReadAloudSettings();
   const highlight = useReadAloudHighlight(readAloud.id);
   const reading = useSyncExternalStore(readAloudController.subscribe, () =>
@@ -64,7 +76,10 @@ export function ReadAloudMarkdownText(
   const { themeAppearance, mathRenderingEnabled: math } = useAppearancePreferences();
   const [shown, setShown] = useState<RenderedTextChangeEvent | null>(null);
   const container = useRef<ViewInstance>(null);
-  const ranges = highlight && shown ? locator(readAloud.markdown, shown, math)(highlight) : null;
+  const ranges =
+    highlight && shown
+      ? locator(readAloud.markdown, shown, math, windowsDrivePaths)(highlight)
+      : null;
   // Code blocks and tables are tinted whole, so only the paragraph tint marks them.
   const opaque = shown?.blocks.find(
     (block) =>
@@ -98,7 +113,10 @@ export function ReadAloudMarkdownText(
         onTextPress={
           reading && shown
             ? (tap) => {
-                const place = readAloudTapSource(readAloud.markdown, shown, tap, { math });
+                const place = readAloudTapSource(readAloud.markdown, shown, tap, {
+                  math,
+                  windowsDrivePaths,
+                });
                 const moved = !place
                   ? null
                   : place.word
@@ -113,16 +131,27 @@ export function ReadAloudMarkdownText(
             ? (selection) => {
                 const from = readAloudSelectionSource(readAloud.markdown, shown, selection, {
                   math,
+                  windowsDrivePaths,
                 });
                 void (
                   from === null
-                    ? readAloudController.start(readAloud.id, readAloud.markdown, settings)
+                    ? readAloudController.start(
+                        readAloud.id,
+                        readAloud.markdown,
+                        settings,
+                        undefined,
+                        false,
+                        undefined,
+                        { windowsDrivePaths },
+                      )
                     : readAloudController.start(
                         readAloud.id,
                         readAloud.markdown,
                         settings,
                         from,
                         true,
+                        undefined,
+                        { windowsDrivePaths },
                       )
                 ).then(() => alertReadAloudError(readAloud.id, gt`Could not read aloud`));
               }
