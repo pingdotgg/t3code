@@ -949,7 +949,50 @@ const make = Effect.gen(function* () {
     }
   };
 
+  // An agent row's Stop names its owner's task. On a child another owner shares, the owner-aware
+  // cancel stops only that task's work; otherwise the child stops as a whole, as before.
+  const stopDelegatedTaskChild = Effect.fn("ThreadManagementService.stopDelegatedTaskChild")(
+    function* (
+      command: Extract<OrchestrationV2ServerCommand, { readonly type: "thread.stop" }>,
+      delegatedTask: { readonly parentThreadId: ThreadId; readonly taskId: NodeId },
+    ) {
+      const { subagents } = yield* orchestrator.getThreadRecords(
+        delegatedTask.parentThreadId,
+        ["subagents"],
+        { subagentChildThreadIds: [command.threadId] },
+      );
+      const ownedTaskIds = new Set(
+        subagents.flatMap((task) => (task.origin === "app_owned" ? [task.id] : [])),
+      );
+      if (!ownedTaskIds.has(delegatedTask.taskId)) return yield* dispatch(command);
+      const child = yield* orchestrator.getThreadRecords(
+        command.threadId,
+        ["runs", "messages", "subagents", "providerThreads", "turnItems"],
+        {
+          messageRoles: ["user"],
+          turnItemTypes: ["command_execution", "dynamic_tool", "subagent", "link_request"],
+          turnItemStatuses: ["pending", "running", "waiting"],
+        },
+      );
+      if (
+        !classifyChildWorkForOwner(child, delegatedTask.parentThreadId, ownedTaskIds).hasForeignWork
+      )
+        return yield* dispatch(command);
+      yield* orchestrator.cancelDelegatedTask({
+        parentThreadId: delegatedTask.parentThreadId,
+        taskId: delegatedTask.taskId,
+        command,
+        stopDescendants: () => Effect.void,
+      });
+      return { sequence: 0, storedEvents: [] };
+    },
+  );
+
   const dispatch: ThreadManagementServiceShape["dispatch"] = (command) => {
+    if (command.type === "thread.stop" && command.delegatedTask !== undefined) {
+      const { delegatedTask, ...stop } = command;
+      return stopDelegatedTaskChild(stop, delegatedTask);
+    }
     const result = ensureCommandTranscripts(command).pipe(
       Effect.andThen(assertDispatchTargetEnabled(command)),
       Effect.andThen(orchestrator.dispatch(command)),

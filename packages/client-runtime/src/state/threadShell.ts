@@ -247,8 +247,15 @@ export function pendingSubagentRequestsByThread(
   let byId: ReadonlyMap<ThreadId, OrchestrationV2ThreadShell> | undefined;
   const threadOf = (threadId: ThreadId) =>
     (byId ??= new Map(threads.map((thread) => [thread.id, thread] as const))).get(threadId);
-  const flag = (firstParentId: ThreadId | null, request: RolledUpRequest, seen: Set<ThreadId>) => {
+  const flag = (
+    firstParentId: ThreadId | null,
+    request: RolledUpRequest,
+    seen: Set<ThreadId>,
+    // The task the first parent ran when it started the asking child, not its current one.
+    firstParentOwnerId?: ThreadId,
+  ) => {
     let parentId = firstParentId;
+    let ownerOverride = firstParentOwnerId;
     while (parentId !== null && !seen.has(parentId)) {
       seen.add(parentId);
       const parent = threadOf(parentId);
@@ -257,8 +264,9 @@ export function pendingSubagentRequestsByThread(
       requests.set(parentId, stronger(requests.get(parentId), request));
       parentId =
         parent?.lineage.relationshipToParent === "subagent" || parent?.lineage.sideChat === true
-          ? subagentShellOwnerThreadId(parent)
+          ? (ownerOverride ?? subagentShellOwnerThreadId(parent))
           : null;
+      ownerOverride = undefined;
     }
   };
   for (const child of threads) {
@@ -284,7 +292,12 @@ export function pendingSubagentRequestsByThread(
     ) {
       continue;
     }
-    flag(parentId, request, new Set([child.id]));
+    flag(
+      parentId,
+      request,
+      new Set([child.id]),
+      child.taskOwnerThreadId === undefined ? child.parentTaskOwnerThreadId : undefined,
+    );
   }
   for (const task of delegated) flag(task.parentThreadId, task.request, new Set());
   return requests.size === 0 ? EMPTY_SUBAGENT_REQUESTS : requests;

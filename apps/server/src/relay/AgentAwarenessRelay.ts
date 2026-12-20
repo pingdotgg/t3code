@@ -940,11 +940,19 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
   const findTopLevelThreadId = Effect.fnUntraced(function* (child: AgentAwarenessThread) {
     const seen = new Set<ThreadId>([child.id]);
     let current: AgentAwarenessThread | null = child;
+    // After the parent, follow the task that started this child, not the parent's current one.
+    const parentOwnerId =
+      child.taskOwnerThreadId === undefined ? child.parentTaskOwnerThreadId : undefined;
+    let hops = 0;
     while (
       current?.lineage.relationshipToParent === "subagent" ||
       current?.lineage.sideChat === true
     ) {
-      const parentId = subagentShellOwnerThreadId(current);
+      const parentId: ThreadId | null =
+        hops === 1 && parentOwnerId !== undefined
+          ? parentOwnerId
+          : subagentShellOwnerThreadId(current);
+      hops += 1;
       if (parentId === null || seen.has(parentId)) return null;
       seen.add(parentId);
       current = yield* readAwarenessThread(parentId);

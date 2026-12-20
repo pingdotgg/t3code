@@ -2846,6 +2846,11 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
   /** Thread owning this subagent's active or latest task when different from `lineage.parentThreadId`. */
   taskOwnerThreadId: Schema.optional(ThreadId),
+  /**
+   * On a subagent of a subagent: whose task the parent ran when it started this one. A walk up
+   * from here goes to it after the parent, since the shared parent's current owner can differ.
+   */
+  parentTaskOwnerThreadId: Schema.optional(ThreadId),
   workflowRun: Schema.optional(OrchestrationV2WorkflowOrigin),
   handoff: Schema.optional(OrchestrationV2ThreadHandoff),
   latestRunId: Schema.NullOr(RunId),
@@ -2947,6 +2952,7 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   linkOrigin: OrchestrationV2ThreadShell.fields.linkOrigin,
   delegatedFrom: OrchestrationV2ThreadShell.fields.delegatedFrom,
   taskOwnerThreadId: OrchestrationV2ThreadShell.fields.taskOwnerThreadId,
+  parentTaskOwnerThreadId: OrchestrationV2ThreadShell.fields.parentTaskOwnerThreadId,
   workflowRun: OrchestrationV2ThreadShell.fields.workflowRun,
   handoff: OrchestrationV2ThreadShell.fields.handoff,
   latestRunId: Schema.optionalKey(OrchestrationV2ThreadShell.fields.latestRunId),
@@ -3667,6 +3673,11 @@ export const OrchestrationV2Command = Schema.Union([
      * do under their caller's dispatch limit. Otherwise Stop also stops every task under the thread.
      */
     stopDelegatedTasks: Schema.optional(Schema.Boolean),
+    /**
+     * The owner's task this Stop is for. While another owner has work on the shared child, only
+     * this task's work stops. Older servers drop it and stop the whole child.
+     */
+    delegatedTask: Schema.optional(Schema.Struct({ parentThreadId: ThreadId, taskId: NodeId })),
   }),
   Schema.Struct({
     type: Schema.Literal("thread.create"),

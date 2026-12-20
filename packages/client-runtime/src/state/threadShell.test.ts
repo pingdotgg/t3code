@@ -1493,6 +1493,27 @@ describe("runningSubagentCount", () => {
       "user_input",
     );
 
+    // The shared child now runs the parent's follow-up; the fork's grandchild still asks the fork.
+    registry.set(snapshotAtom(environmentId), {
+      ...v2ShellSnapshot,
+      threads: [
+        parent,
+        fork,
+        { ...child, taskOwnerThreadId: undefined, pendingRuntimeRequest: null },
+        {
+          ...nested,
+          parentTaskOwnerThreadId: fork.id,
+          pendingRuntimeRequest: {
+            id: RuntimeRequestId.make("req-nested-approval"),
+            kind: "command",
+            createdAt: askedAt,
+          },
+        },
+      ],
+    });
+    expect(registry.get(threads.threadShellAtom(parentRef))?.pendingSubagentRequest).toBeNull();
+    expect(registry.get(threads.threadShellAtom(forkRef))?.pendingSubagentRequest).toBe("approval");
+
     // Even after the child settles and ownership returns to parent, the fork still receives the
     // child shell via its family root so settled projected rows never disappear as gone.
     registry.set(snapshotAtom(environmentId), {

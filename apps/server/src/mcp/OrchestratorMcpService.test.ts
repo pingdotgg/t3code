@@ -6354,6 +6354,42 @@ describe("OrchestratorMcpService forked subagent follow-ups", () => {
             runsBeforeStop,
           );
 
+          // An agent row's Stop sends subagent.stop, then the child's thread.stop naming the task.
+          const caseRow = yield* startForkFollowupWithNestedAndForeignRun("row");
+          const nestedRowSettled = yield* watch(
+            (event) =>
+              event.type === "subagent.updated" &&
+              event.threadId === childThreadId &&
+              event.payload.id === caseRow.nestedTaskId &&
+              event.payload.status === "interrupted",
+          );
+          const forkTask = (yield* orchestrator.getThreadProjection(forkThreadId)).subagents.find(
+            (subagent) => subagent.id === caseRow.forkTaskId,
+          )!;
+          yield* threadManagement.dispatch({
+            type: "subagent.stop",
+            commandId: CommandId.make("row-stop-fork-task"),
+            threadId: forkThreadId,
+            runId: forkTask.runId!,
+            subagentId: forkTask.id,
+          });
+          yield* threadManagement.dispatch({
+            type: "thread.stop",
+            commandId: CommandId.make("row-stop-fork-child"),
+            threadId: childThreadId,
+            delegatedTask: { parentThreadId: forkThreadId, taskId: forkTask.id },
+          });
+          yield* worker.drain();
+          yield* Fiber.join(nestedRowSettled);
+          assert.equal(
+            (yield* orchestrator.getThreadProjection(childThreadId)).runs.find(
+              (run) => run.id === caseRow.parentRunId,
+            )?.status,
+            "running",
+          );
+          yield* finishTurn(childThreadId, "PARENT_FOREIGN_ROW_DONE");
+          yield* worker.drain();
+
           // 3. Stopping idle lineage parent when no foreign work runs on child must not recurse
           // into grandchildren spawned by the fork's earlier settled follow-up.
           const grandchildRunning = yield* turnRunning(case2.nestedThreadId);

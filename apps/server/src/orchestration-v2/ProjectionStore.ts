@@ -1870,6 +1870,7 @@ export type AgentAwarenessThread = ProjectThreadAwarenessV2Input["thread"] &
     | "hasActionableProposedPlan"
     | "runningSubagentCount"
     | "taskOwnerThreadId"
+    | "parentTaskOwnerThreadId"
   >;
 
 type ShellThreadRow = {
@@ -1879,6 +1880,7 @@ type ShellThreadRow = {
   readonly inherits_history: number;
   readonly worktree_path: string | null;
   readonly task_owner_thread_id: string | null;
+  readonly parent_task_owner_thread_id: string | null;
   readonly latest_run_id: string | null;
   readonly latest_run_status: string | null;
   readonly latest_run_requested_at: string | null;
@@ -2929,6 +2931,7 @@ function isActivityRunForShell(
 type ShellThreadState = {
   readonly thread: OrchestrationV2ThreadProjection["thread"];
   readonly taskOwnerThreadId?: ThreadId | undefined;
+  readonly parentTaskOwnerThreadId?: ThreadId | undefined;
   readonly latestRunId: RunId | null;
   readonly latestRunStatus: OrchestrationV2ShellThreadStatus;
   readonly latestRunRequestedAt: DateTime.Utc | null;
@@ -3023,6 +3026,9 @@ function shellFromState(input: {
     ...(input.state.taskOwnerThreadId === undefined
       ? {}
       : { taskOwnerThreadId: input.state.taskOwnerThreadId }),
+    ...(input.state.parentTaskOwnerThreadId === undefined
+      ? {}
+      : { parentTaskOwnerThreadId: input.state.parentTaskOwnerThreadId }),
     ...(input.state.thread.workflowRun === undefined
       ? {}
       : { workflowRun: input.state.thread.workflowRun }),
@@ -13288,6 +13294,38 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   LIMIT 1
                 )
               END AS task_owner_thread_id,
+              CASE
+                WHEN ${indexedField("$.lineage.relationshipToParent")} = 'subagent'
+                THEN (
+                  SELECT COALESCE(
+                    (
+                      SELECT owner_task.thread_id
+                      FROM orchestration_v2_projection_runs spawn_run
+                      JOIN orchestration_v2_projection_subagents owner_task
+                        ON owner_task.subagent_id = json_extract(spawn_run.payload_json, '$.delegatedTaskId')
+                      WHERE spawn_run.run_id = spawn.run_id
+                        AND owner_task.origin = 'app_owned'
+                      LIMIT 1
+                    ),
+                    -- An untagged run is the parent's original task, held by its first owner.
+                    (
+                      SELECT original.thread_id
+                      FROM orchestration_v2_projection_subagents original
+                        INDEXED BY orchestration_v2_projection_subagents_child_thread_idx
+                      WHERE original.child_thread_id = spawn.thread_id
+                        AND original.origin = 'app_owned'
+                      ORDER BY original.started_at ASC
+                      LIMIT 1
+                    )
+                  )
+                  FROM orchestration_v2_projection_subagents spawn
+                    INDEXED BY orchestration_v2_projection_subagents_child_thread_idx
+                  WHERE spawn.child_thread_id = t.thread_id
+                    AND spawn.thread_id = ${indexedField("$.lineage.parentThreadId")}
+                  ORDER BY spawn.started_at DESC
+                  LIMIT 1
+                )
+              END AS parent_task_owner_thread_id,
               presented.run_id AS latest_run_id,
               presented.status AS latest_run_status,
               presented.requested_at AS latest_run_requested_at,
@@ -14196,6 +14234,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           ...(row.task_owner_thread_id === null
             ? {}
             : { taskOwnerThreadId: ThreadId.make(row.task_owner_thread_id) }),
+          ...(row.parent_task_owner_thread_id === null
+            ? {}
+            : { parentTaskOwnerThreadId: ThreadId.make(row.parent_task_owner_thread_id) }),
           latestRunId,
           latestRunStatus,
           latestRunRequestedAt,
@@ -14628,6 +14669,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ...(state.taskOwnerThreadId === undefined
                 ? {}
                 : { taskOwnerThreadId: state.taskOwnerThreadId }),
+              ...(state.parentTaskOwnerThreadId === undefined
+                ? {}
+                : { parentTaskOwnerThreadId: state.parentTaskOwnerThreadId }),
               modelSelection: state.thread.modelSelection,
               settledOverride: state.thread.settledOverride,
               updatedAt: state.updatedAt,

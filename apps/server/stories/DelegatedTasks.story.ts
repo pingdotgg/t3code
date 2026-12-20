@@ -1160,6 +1160,10 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
         ),
         Story.turnStarts(grandchild, /grandchild job/),
         Story.emit(Provider.turnCompleted(child)),
+        // Its requests roll up to the fork even when the shared child later runs the parent's work.
+        Story.shell(grandchild, (shell) => {
+          assert.equal(shell.parentTaskOwnerThreadId, fork);
+        }),
 
         // Grandchild finishes -> wakes child with delegatedCompletion carrying fork's task id.
         Story.emit(Provider.assistantMessage(grandchild, "GRANDCHILD_DONE")),
