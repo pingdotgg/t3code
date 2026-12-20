@@ -1,7 +1,7 @@
 import * as NodeSqlite from "node:sqlite";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { expect, it, vi } from "@effect/vitest";
+import { expect, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -9,8 +9,10 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as TestConsole from "effect/testing/TestConsole";
 import { Command } from "effect/cli";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { servicePreflightCommand } from "../cli/servicePreflight.ts";
+import { hostShellWord } from "../cli/invocation.ts";
+import { servicePreflightCommand, trialUnderLauncher } from "../cli/servicePreflight.ts";
 import { databaseMigrationHead } from "../persistence/databaseMigrationHead.ts";
 import {
   BUILD_MIGRATION_HEAD,
@@ -56,6 +58,7 @@ it.each([3, SERVICE_LAUNCHER_PROTOCOL])(
 );
 
 const GiB = 1024 ** 3;
+const noMemory = { cacheBytes: 0, updateCommand: "t3 update --yes" };
 const timedOut = {
   id: "update-1",
   fromVersion: "0.1.16",
@@ -96,7 +99,7 @@ it.each([
   const result = runServicePreflight({
     databasePath: "/missing/state.sqlite",
     launcherProtocol,
-    trial: { cacheBytes: 0, ...trial },
+    trial: { ...noMemory, ...trial },
     version: "9.8.7",
   });
 
@@ -104,7 +107,7 @@ it.each([
   if (result.status === "blocked") expect(result.reason).toContain("`t3 update --yes`");
 });
 
-const makeDatabase = Effect.fn("makeDatabase")(function* (bytes?: number) {
+const makeDatabase = Effect.fn("makeDatabase")(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const databasePath = path.join(
@@ -114,19 +117,10 @@ const makeDatabase = Effect.fn("makeDatabase")(function* (bytes?: number) {
   const db = new NodeSqlite.DatabaseSync(databasePath);
   db.exec("CREATE TABLE effect_sql_migrations (migration_id INTEGER PRIMARY KEY, name TEXT)");
   db.close();
-  if (bytes !== undefined) {
-    // A sparse file whose header claims every page.
-    const file = yield* fs.open(databasePath, { flag: "r+" });
-    const pages = new Uint8Array(4);
-    new DataView(pages.buffer).setUint32(0, bytes / 4096);
-    yield* file.seek(28n, "start");
-    yield* file.writeAll(pages);
-    yield* fs.truncate(databasePath, bytes);
-  }
   return databasePath;
 });
 
-/** The status the real command prints for a caller with this launcher context and environment. */
+/** What the real command prints for a caller with this launcher context and environment. */
 const askPreflight = (
   databasePath: string,
   context: string | undefined,
@@ -139,7 +133,7 @@ const askPreflight = (
       "--launcher-protocol",
       String(SERVICE_LAUNCHER_PROTOCOL),
     ]);
-    return JSON.parse((yield* TestConsole.logLines).join("")).status;
+    return JSON.parse((yield* TestConsole.logLines).join(""));
   }).pipe(
     Effect.provideService(HostProcess.Environment, {
       ...env,
@@ -175,51 +169,81 @@ it.layer(NodeServices.layer)("service preflight database", (it) => {
   ] as const)("an update of a small database asked for by %s is %s", ([, status, context, env]) =>
     Effect.gen(function* () {
       const databasePath = yield* makeDatabase();
-      expect(yield* askPreflight(databasePath, context && JSON.stringify(context), env)).toBe(
-        status,
-      );
+      expect(
+        yield* askPreflight(databasePath, context && JSON.stringify(context), env),
+      ).toMatchObject({ status });
     }),
   );
 
   it.effect.each([
-    ["an older launcher's context", "blocked", JSON.stringify(launcher)],
-    ["a blank context", "ready", ""],
-    ["a malformed context", "ready", '{"protocol":4'],
-  ] as const)("an update of a large database with %s is %s", ([, status, context]) =>
+    ["an older launcher's context", true, JSON.stringify(launcher)],
+    ["a blank context", false, ""],
+    ["a malformed context", false, '{"protocol":4'],
+  ] as const)("a caller with %s asks for a trial: %s", ([, expected, context]) =>
     Effect.gen(function* () {
-      const databasePath = yield* makeDatabase(33 * GiB);
-      expect(yield* askPreflight(databasePath, context, {})).toBe(status);
-    }).pipe(Effect.provideService(HostProcess.AvailableMemoryBytes, () => 0)),
+      const trial = yield* trialUnderLauncher("/missing/statev2.sqlite", SERVICE_LAUNCHER_PROTOCOL);
+      expect(trial !== undefined).toBe(expected);
+    }).pipe(
+      Effect.provideService(HostProcess.Environment, { T3_SERVICE_LAUNCHER_CONTEXT: context }),
+    ),
+  );
+
+  // The steps must back up and update the home the service serves, not the shell's default.
+  it.effect.each([
+    ["a V1 server in the default home", ".t3", "state.sqlite"],
+    ["a V2 server in another home", "t3-work", "statev2.sqlite"],
+  ] as const)("the steps for %s name its database and home", ([, directory, file]) =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const home = path.resolve("/home/me");
+      const baseDir = path.join(home, directory);
+      const databasePath = path.join(baseDir, "userdata", file);
+      const { reason } = yield* askPreflight(
+        databasePath,
+        JSON.stringify({ ...launcher, update: timedOut }),
+        {},
+      ).pipe(Effect.provideService(HostProcess.HomeDirectory, home));
+      const word = hostShellWord(yield* HostProcess.Platform, baseDir);
+      const option = directory === ".t3" ? "" : ` --base-dir ${word}`;
+      expect(reason).toContain(`copy ${databasePath} and any -wal and -shm files`);
+      expect(reason).toContain(`\`t3 update --yes${option}\``);
+    }),
   );
 
   it.effect.each([
-    ["a local update", undefined, "context=[]"],
-    ["the server's request", SERVICE_LAUNCHER_PROTOCOL, "context=[inherited]"],
-  ] as const)("the staged preflight of %s sees the right context", ([, protocol, reason]) =>
+    ["a local update", undefined, { T3_SERVICE_LAUNCHER_CONTEXT: "" }],
+    ["the server's request", SERVICE_LAUNCHER_PROTOCOL, undefined],
+  ] as const)("the staged preflight of %s gets the right context", ([, protocol, expected]) =>
     Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const versionDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-preflight-" });
-      const entryPath = path.join(versionDir, "t3");
-      yield* fs.writeFileString(
-        entryPath,
-        `#!/bin/sh\nprintf '{"status":"blocked","version":"9.8.7","reason":"context=[%s]"}' "$T3_SERVICE_LAUNCHER_CONTEXT"\n`,
-        { mode: 0o755 },
-      );
-      vi.stubEnv("T3_SERVICE_LAUNCHER_CONTEXT", "inherited");
-      const refused = yield* runStagedServicePreflight({
-        runner: yield* ProcessRunner.ProcessRunner,
-        runtime: {
-          versionDir,
-          entryPath,
-          sentinelPath: path.join(versionDir, ".install-complete"),
-        },
+      const environments: Array<NodeJS.ProcessEnv | undefined> = [];
+      yield* runStagedServicePreflight({
+        runner: ProcessRunner.ProcessRunner.of({
+          run: ({ env }) =>
+            Effect.sync(() => {
+              environments.push(env);
+              return {
+                stdout: JSON.stringify({
+                  status: "ready",
+                  version: "9.8.7",
+                  launcherProtocol: SERVICE_LAUNCHER_PROTOCOL,
+                }),
+                stderr: "",
+                code: ChildProcessSpawner.ExitCode(0),
+                timedOut: false,
+                stdoutTruncated: false,
+                stderrTruncated: false,
+                stdoutInvalidUtf8: false,
+                stderrInvalidUtf8: false,
+              };
+            }),
+        }),
+        runtime: { versionDir: "/t3", entryPath: "/t3/t3", sentinelPath: "/t3/.install-complete" },
         targetVersion: "9.8.7",
         databasePath: "/missing/statev2.sqlite",
         ...(protocol === undefined ? {} : { launcherProtocol: protocol }),
-      }).pipe(Effect.flip, Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())));
-      expect(refused).toMatchObject({ reason });
-    }).pipe(Effect.provide(ProcessRunner.layer)),
+      });
+      expect(environments).toEqual([expected]);
+    }),
   );
 
   it.effect("blocks a database that a newer build migrated", () =>
@@ -244,7 +268,7 @@ it.layer(NodeServices.layer)("service preflight database", (it) => {
         runServicePreflight({
           databasePath,
           launcherProtocol: 3,
-          trial: { launcherVersion: "0.0.45", liveBytes: 64 * GiB, cacheBytes: 0 },
+          trial: { ...noMemory, launcherVersion: "0.0.45", liveBytes: 64 * GiB },
         }).status,
       ).toBe("ready");
 
@@ -254,7 +278,7 @@ it.layer(NodeServices.layer)("service preflight database", (it) => {
         return runServicePreflight({
           databasePath,
           launcherProtocol: SERVICE_LAUNCHER_PROTOCOL,
-          trial: { liveBytes: 64 * GiB, cacheBytes: 0 },
+          trial: { ...noMemory, liveBytes: 64 * GiB },
         }).status;
       };
       expect(largeTrial(LATEST_DEADLINE_BREAKING_MIGRATION_ID)).toBe("ready");

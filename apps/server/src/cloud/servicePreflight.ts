@@ -54,6 +54,8 @@ export type ServicePreflightResult =
 /** What a trial risks under a launcher that may have a fixed deadline. Absent for a local
     `t3 update` and under a launcher that says it waits for migrations. */
 export interface ServicePreflightTrial {
+  /** Updates the same T3 home from a shell on the host. */
+  readonly updateCommand: string;
   /** The runtime a protocol-3 launcher was installed from. */
   readonly launcherVersion?: string | undefined;
   /** The outcome of this launcher's last update, from its context. */
@@ -112,7 +114,7 @@ export function runServicePreflight(input: {
   const { launcherVersion, lastUpdate, liveBytes } = trial;
   const runLocally = [
     "Nothing was stopped or changed.",
-    `On the server machine, in a terminal outside T3 Code, stop the service, copy ${input.databasePath} with its -wal and -shm files (this way makes no backup), then run \`t3 update --yes\`.`,
+    `On the server machine, in a terminal outside T3 Code, stop the service, copy ${input.databasePath} and any -wal and -shm files beside it (this way makes no backup), then run \`${trial.updateCommand}\`.`,
     "It has no time limit, and the server is down until the upgrade ends.",
     "It also starts a current launcher, which waits while the database upgrades, so later updates can run from the app.",
   ];
