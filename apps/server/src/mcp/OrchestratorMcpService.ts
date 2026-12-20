@@ -103,6 +103,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
+import { compactDynamicToolOutput } from "@t3tools/shared/toolOutput";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import {
   SUBAGENT_RESULT_TURN_ITEM_TYPES,
@@ -4140,7 +4141,8 @@ const make = Effect.gen(function* () {
           ({ item }) =>
             item.type !== "dynamic_tool" ||
             item.status !== "completed" ||
-            resolveT3McpToolId(item.toolName) !== "t3_thread_read",
+            resolveT3McpToolId(item.toolName) !== "t3_thread_read" ||
+            compactDynamicToolOutput(item.output, item.toolName)?.isError === true,
         );
       let visibleItems = skipReads ? visible(timeline.items) : timeline.items;
       // Widen once at the original bounds so the opposite cursor still describes this window.

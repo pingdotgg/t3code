@@ -827,9 +827,9 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
           sourceThreadId: parentThreadId,
           sourceItemId: TurnItemId.make(`read-${position}`),
           runId: activeRunId,
-          toolName: position === 0 || position === 493 ? "other" : "mcp__t3-code__t3_thread_read",
+          toolName: position === 0 ? "other" : "mcp__t3-code__t3_thread_read",
           toolInput: { threadId: parentThreadId },
-          toolOutput: {},
+          toolOutput: position === 493 ? { isError: true, content: "Access denied" } : {},
         }),
       );
       let reads = 0;
@@ -887,6 +887,7 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
         expect(first.nextPosition).toBe(100);
         const resumed = yield* service.readThread(makeScope(), { ...read, afterPosition: 490 });
         expect(resumed.items.map((item) => item.position)).toEqual([493]);
+        expect(resumed.items[0]?.text).toContain("Access denied");
         const direct = yield* service.readThread(makeScope(), {
           ...read,
           itemId: TurnItemId.make("read-1"),
