@@ -128,6 +128,9 @@ export function scopeSettingsPatch(
 }
 
 export const SETTINGS_SYNC_TITLE = msg("Sync settings across environments");
+export const SETTINGS_SYNC_DESCRIPTION = msg(
+  "Share preferences with other connected environments that have sync turned on.",
+);
 const syncedSettingTitles = {
   responseStreamingMode: msg("Response streaming"),
   continueThreadsAfterServerUpdate: msg("Continue after restart"),
@@ -169,10 +172,7 @@ const syncedSettingTitles = {
   usageModelAliases: msg("Model mappings"),
 } satisfies Record<SyncedServerSettingKey, string>;
 
-export function settingsSyncControls(
-  environmentId: EnvironmentId,
-  config: EnvironmentServerConfig,
-) {
+function settingsSyncControls(environmentId: EnvironmentId, config: EnvironmentServerConfig) {
   if (config.environment.capabilities.settingsSync !== true) return null;
   const { settings, managedPolicy } = config;
   const enabled = settings.syncSettingsEnabled;
@@ -180,9 +180,9 @@ export function settingsSyncControls(
   return {
     enabled,
     managed,
-    description: managed
+    managedNote: managed
       ? msg`Managed by ${{ organization: managedPolicy?.organization }}.`
-      : msg("Share preferences with other connected environments that have sync turned on."),
+      : undefined,
     entries: enabled
       ? SYNCED_SERVER_SETTING_KEYS.flatMap((key) => {
           if (isManagedSettingPath(managedPolicy, key)) return [];
@@ -199,6 +199,19 @@ export function settingsSyncControls(
         })
       : [],
   };
+}
+
+export function settingsSyncTargets(
+  targets: readonly {
+    readonly environmentId: EnvironmentId;
+    readonly label: string;
+    readonly serverConfig: EnvironmentServerConfig;
+  }[],
+) {
+  return targets.flatMap(({ environmentId, label, serverConfig }) => {
+    const sync = settingsSyncControls(environmentId, serverConfig);
+    return sync ? [{ environmentId, label, sync }] : [];
+  });
 }
 
 interface MobileSettingsDestination {

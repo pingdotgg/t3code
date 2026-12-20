@@ -3,7 +3,8 @@ import {
   planMobileScopedSettingsPatch,
   planMobileScopedSettingsClear,
   settingsWriteScope,
-  settingsSyncControls,
+  settingsSyncTargets,
+  SETTINGS_SYNC_DESCRIPTION,
   SETTINGS_SYNC_TITLE,
   alwaysAllowedCount,
   projectToolApprovals,
@@ -51,7 +52,7 @@ import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { prompt } from "../../ui/uikit.ts";
-import { ChoiceRow, Note, SettingsPage, ToggleRow } from "./controls.tsx";
+import { ChoiceRow, Note, SettingsPage, SETTINGS_SECTION_GAP, ToggleRow } from "./controls.tsx";
 import {
   type SettingsTarget,
   useSettingsEnvironmentMenu,
@@ -971,22 +972,20 @@ export function ServerSettingsScreen() {
 
 const footerOf = (footer: string | undefined) => (footer === undefined ? {} : { footer });
 
-function SettingsSyncSection(props: {
-  readonly target: SettingsTarget;
+function SettingsSyncRows(props: {
+  readonly target: ReturnType<typeof settingsSyncTargets>[number];
   readonly pending: boolean;
   readonly onChange: (environmentId: EnvironmentId, patch: ServerSettingsPatch) => void;
 }) {
   const m = useMessages();
-  const { environmentId, label, serverConfig } = props.target;
+  const { environmentId, label, sync } = props.target;
   const writable = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
-  const sync = settingsSyncControls(environmentId, serverConfig);
-  if (!sync) return null;
   const disabled = props.pending || !writable;
   return (
-    <GroupedSection title={label}>
+    <>
       <ToggleRow
-        title={m(SETTINGS_SYNC_TITLE)}
-        description={m(sync.description)}
+        title={label}
+        {...(sync.managedNote ? { description: m(sync.managedNote) } : {})}
         value={sync.enabled}
         disabled={disabled || sync.managed}
         onChange={(syncSettingsEnabled) => props.onChange(environmentId, { syncSettingsEnabled })}
@@ -994,13 +993,14 @@ function SettingsSyncSection(props: {
       {sync.entries.map(({ key, title, detail, patch }) => (
         <GroupedRow
           key={key}
+          icon="arrow.uturn.forward"
           title={m(title)}
-          subtitle={m(detail)}
+          subtitle={[m(detail), label].join(" · ")}
           disabled={disabled || !patch}
           onPress={() => patch && props.onChange(environmentId, patch)}
         />
       ))}
-    </GroupedSection>
+    </>
   );
 }
 
@@ -1020,13 +1020,14 @@ function MaintenanceSections(props: {
   readonly onOpenEnvironment: (environmentId: SettingsTarget["environmentId"]) => void;
 }) {
   const m = useMessages();
+  const syncTargets = props.projectSelected ? [] : settingsSyncTargets(props.targets);
   const feedback = props.projectSelected
     ? []
     : props.targets.filter(
         (entry) => entry.serverConfig.environment.capabilities.agentFeedback === true,
       );
   return (
-    <>
+    <View layout={{ gap: SETTINGS_SECTION_GAP }}>
       {props.projectSelected ? null : (
         <GroupedSection title={m(msg("Manage environments"))}>
           {props.targets.map((target) => (
@@ -1034,22 +1035,25 @@ function MaintenanceSections(props: {
               key={target.environmentId}
               icon="server.rack"
               title={target.label}
-              detail={m(msg("Server and provider updates"))}
+              subtitle={m(msg("Server and provider updates"))}
               chevron
               onPress={() => props.onOpenEnvironment(target.environmentId)}
             />
           ))}
         </GroupedSection>
       )}
-      {!props.projectSelected &&
-        props.targets.map((entry) => (
-          <SettingsSyncSection
-            key={entry.environmentId}
-            target={entry}
-            pending={props.pending}
-            onChange={props.onSyncChange}
-          />
-        ))}
+      {syncTargets.length > 0 ? (
+        <GroupedSection title={m(SETTINGS_SYNC_TITLE)} footer={m(SETTINGS_SYNC_DESCRIPTION)}>
+          {syncTargets.map((entry) => (
+            <SettingsSyncRows
+              key={entry.environmentId}
+              target={entry}
+              pending={props.pending}
+              onChange={props.onSyncChange}
+            />
+          ))}
+        </GroupedSection>
+      ) : null}
       <GroupedSection title={m(msg("Updates"))}>
         {props.toggle(
           "enableProviderUpdateChecks",
@@ -1091,7 +1095,7 @@ function MaintenanceSections(props: {
           )}
         </Note>
       )}
-    </>
+    </View>
   );
 }
 

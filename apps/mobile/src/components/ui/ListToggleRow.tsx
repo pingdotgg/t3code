@@ -13,6 +13,7 @@ import { ThemedSwitch } from "./ThemedSwitch";
 export function ListToggleRow(
   props: Omit<ListRowContentProps, "detail"> & {
     readonly value: boolean | null;
+    readonly rowAccessibilityLabel?: string;
     readonly onValueChange: (value: boolean) => void;
   },
 ) {
@@ -49,7 +50,7 @@ export function ListToggleRow(
           </Pressable>
         ) : (
           <ThemedSwitch
-            accessibilityLabel={props.label}
+            accessibilityLabel={props.rowAccessibilityLabel ?? props.label}
             accessibilityHint={props.description}
             disabled={props.disabled}
             style={{ alignSelf: "center" }}

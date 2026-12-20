@@ -249,7 +249,9 @@ describe("SettingsServerControlsRouteScreen", () => {
     const buttons = (label: string) =>
       [...container.querySelectorAll("button")].filter((button) => button.textContent === label);
     act(() => root.render(<SettingsEnvironmentMaintenanceRouteScreen />));
-    const toggles = buttons("Sync settings across environments");
+    const toggles = [...container.querySelectorAll<HTMLButtonElement>('[role="switch"]')].filter(
+      (button) => ["Studio", "Guest", "Old"].includes(button.textContent ?? ""),
+    );
     expect(toggles).toHaveLength(2);
     expect(toggles[1]?.disabled).toBe(true);
     await act(async () => toggles[0]!.click());
@@ -269,7 +271,7 @@ describe("SettingsServerControlsRouteScreen", () => {
     mocks.targets = [synced, guest, environment("old", "Old")];
     act(() => root.render(<SettingsEnvironmentMaintenanceRouteScreen key="enabled" />));
     expect(container.textContent).toContain("Use synced value");
-    const rejoin = buttons("Automatically pull Use synced value")[0]!;
+    const rejoin = buttons("Automatically pull Use synced value · Studio")[0]!;
     mocks.readOnly.add(id);
     await act(async () => rejoin.click());
     expect(mocks.updateSettings).toHaveBeenCalledOnce();
@@ -281,7 +283,7 @@ describe("SettingsServerControlsRouteScreen", () => {
     });
     mocks.projectSelected = true;
     act(() => root.render(<SettingsEnvironmentMaintenanceRouteScreen key="project" />));
-    expect(buttons("Sync settings across environments")).toHaveLength(0);
+    expect(buttons("Studio")).toHaveLength(0);
   });
 
   it("sends a draft saved during a pending write once that write settles", async () => {
