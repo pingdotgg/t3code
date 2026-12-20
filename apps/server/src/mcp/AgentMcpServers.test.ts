@@ -351,3 +351,88 @@ it.effect("reads managed Codex's own home, not an instance CODEX_HOME it overrid
     assert.deepStrictEqual(names, ["managed-home"]);
   }),
 );
+
+it.effect("expands tilde paths in instance CLAUDE_CONFIG_DIR without expanding host env", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fs.makeTempDirectoryScoped();
+    const home = path.join(root, "home");
+    const writeConfig = (dir: string, serverName: string) =>
+      fs
+        .makeDirectory(dir, { recursive: true })
+        .pipe(
+          Effect.andThen(
+            fs.writeFileString(
+              path.join(dir, ".claude.json"),
+              JSON.stringify({ mcpServers: { [serverName]: { command: "echo" } } }),
+            ),
+          ),
+        );
+    yield* writeConfig(home, "from-bare-tilde");
+    yield* writeConfig(path.join(home, "custom-claude"), "from-tilde-slash");
+    yield* writeConfig(path.join(home, "otheruser"), "from-slash-otheruser");
+    yield* writeConfig(path.join(root, "homeotheruser"), "from-concat-otheruser");
+    yield* writeConfig(path.join(home, "inherited-claude"), "from-inherited");
+
+    const listWith = (
+      claudeInstance: {
+        readonly environment?: ReadonlyArray<{ name: string; value: string; sensitive: boolean }>;
+      },
+      hostEnv: Record<string, string> = {},
+    ) =>
+      AgentMcpServers.AgentMcpServers.pipe(
+        Effect.flatMap((agentServers) => agentServers.list),
+        Effect.provideService(HostProcess.HomeDirectory, home),
+        Effect.provideService(HostProcess.Environment, hostEnv),
+        Effect.provide(
+          AgentMcpServers.layer.pipe(
+            Layer.provide(
+              ServerSettings.ServerSettingsService.layerTest({
+                providerInstances: {
+                  [ProviderInstanceId.make("claudeAgent")]: {
+                    driver: ProviderDriverKind.make("claudeAgent"),
+                    ...claudeInstance,
+                  },
+                  [ProviderInstanceId.make("codex")]: {
+                    driver: ProviderDriverKind.make("codex"),
+                    enabled: false,
+                  },
+                },
+              }),
+            ),
+          ),
+        ),
+      );
+
+    const tildeSlash = yield* listWith({
+      environment: [{ name: "CLAUDE_CONFIG_DIR", value: "~/custom-claude", sensitive: false }],
+    });
+    assert.deepStrictEqual(
+      tildeSlash.servers.map(({ name, sources }) => ({
+        name,
+        files: sources.map(({ file }) => file),
+      })),
+      [{ name: "from-tilde-slash", files: ["~/custom-claude/.claude.json"] }],
+    );
+
+    const bareTilde = yield* listWith({
+      environment: [{ name: "CLAUDE_CONFIG_DIR", value: "~", sensitive: false }],
+    });
+    assert.deepStrictEqual(
+      bareTilde.servers.map(({ name, sources }) => ({
+        name,
+        files: sources.map(({ file }) => file),
+      })),
+      [{ name: "from-bare-tilde", files: ["~/.claude.json"] }],
+    );
+
+    const otherUser = yield* listWith({
+      environment: [{ name: "CLAUDE_CONFIG_DIR", value: "~otheruser", sensitive: false }],
+    });
+    assert.deepStrictEqual(otherUser.servers, []);
+
+    const inherited = yield* listWith({}, { CLAUDE_CONFIG_DIR: "~/inherited-claude" });
+    assert.deepStrictEqual(inherited.servers, []);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
