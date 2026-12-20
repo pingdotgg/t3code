@@ -1466,7 +1466,7 @@ export const PullRequestsView = Html.component({
       ChangedSpeedMode: ($, { on }) => ($.model.speedMode === on ? $ : $.evolve({ speedMode: on })),
       PressedQuickAction: ($, { reference, action, provider }) => {
         const key = pullRequestRefKey(reference);
-        if ($.model.rowActions[key] !== undefined) return $;
+        if (!$.model.speedMode || $.model.rowActions[key] !== undefined) return $;
         return $.evolve({ rowActions: (rows) => ({ ...rows, [key]: action }) }).run(
           RunQuickAction.make({ reference, action, provider }),
         );
@@ -1652,6 +1652,14 @@ export const PullRequestsView = Html.component({
         model.speedMode &&
           HtmlSubscription.onDocument("keyup", (press) =>
             press.shift ? undefined : PullRequestsMessage.ChangedSpeedMode({ on: false }),
+          ),
+        // A missed Shift release would leave immediate actions live until the next key.
+        model.speedMode &&
+          HtmlSubscription.onDocument(
+            "mousedown",
+            (pointer) =>
+              pointer.shift ? undefined : PullRequestsMessage.ChangedSpeedMode({ on: false }),
+            { capture: true },
           ),
         model.speedMode &&
           HtmlSubscription.onWindow("blur", () =>
@@ -2076,8 +2084,8 @@ export const PullRequestsView = Html.component({
                   )
                     .attr("aria-description", stackTooltip)
                     .attr("aria-label", m(quickActionNumbered(action, entry.number)))
-                    .on("pointerdown", ({ button }) =>
-                      action === "close" && button === 0
+                    .on("pointerdown", ({ button, shift, meta, ctrl, alt }) =>
+                      action === "close" && button === 0 && shift && !meta && !ctrl && !alt
                         ? PullRequestsMessage.StartedCloseSweep({ key })
                         : undefined,
                     )
@@ -2447,6 +2455,11 @@ export const PullRequestsView = Html.component({
 
       return h.section
         .class("flex min-h-0 flex-1 overflow-hidden bg-background text-foreground")
+        .on("pointermove", ({ shift }) =>
+          model.speedMode && !shift
+            ? PullRequestsMessage.ChangedSpeedMode({ on: false })
+            : undefined,
+        )
         .children(
           h.div
             .class(

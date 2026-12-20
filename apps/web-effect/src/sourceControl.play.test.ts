@@ -125,6 +125,29 @@ it.effect("pull requests: a stacked row's Merge quick action stays hoverable for
   }).pipe(Effect.provide(testLayer)),
 );
 
+it.effect("pull requests: a missed Shift release hides the immediate quick actions", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(underI18n(PullRequestsView), { theme: "dark" });
+    yield* play.expect(HtmlLocator.role("heading", { name: "Authored" })).toExist();
+
+    yield* play.press("Shift", { shift: true, editable: false });
+    const close = HtmlLocator.role("button", { name: "Close #142" });
+    yield* play.expect(close).toExist();
+    yield* play.fire(HtmlLocator.role("heading", { name: "Authored" }), "pointermove", {
+      button: 0,
+      x: 10,
+      y: 10,
+      pointerId: 1,
+      pointerType: "mouse",
+      shift: false,
+      ctrl: false,
+      alt: false,
+      meta: false,
+    });
+    yield* play.expect(close).toBeAbsent();
+  }).pipe(Effect.provide(testLayer)),
+);
+
 it.effect("pull requests: reactions, replies, guide, checkout, keyboard and stacks", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(underI18n(PullRequestsView), { theme: "dark" });
