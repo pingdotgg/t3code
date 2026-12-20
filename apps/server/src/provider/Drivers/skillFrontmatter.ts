@@ -7,12 +7,10 @@ export function quoteColonPlainScalars(frontmatter: string): string {
     /^([\w-]+:[ \t]+)([^\r\n]*)/gm,
     (line, prefix: string, value: string) => {
       const comment = value.search(/[ \t]#/);
-      let scalarEnd = comment === -1 ? value.length : comment;
-      while (scalarEnd > 0 && (value[scalarEnd - 1] === " " || value[scalarEnd - 1] === "\t")) {
-        scalarEnd -= 1;
-      }
-      const scalar = value.slice(0, scalarEnd);
-      if (!/:[ \t]/.test(scalar) || /^(?:["'[\]{}|>&*!#%@`]|[-?:](?:[ \t]|$))/.test(scalar)) {
+      const raw = comment === -1 ? value : value.slice(0, comment);
+      const scalar = raw.replace(/[ \t]+$/, "");
+      const scalarEnd = scalar.length;
+      if (!/:[ \t]/.test(raw) || /^(?:["'[\]{}|>&*!#%@`]|[-?:](?:[ \t]|$))/.test(scalar)) {
         return line;
       }
       return `${prefix}${JSON.stringify(scalar)}${value.slice(scalarEnd)}`;

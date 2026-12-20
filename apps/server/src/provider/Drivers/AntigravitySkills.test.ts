@@ -309,6 +309,10 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
           path.join(root, "trimmed"),
           "---\nname: my: skill   \ndescription: Demo: detail   \n---\n\nSkill body.\n",
         );
+        const trailingColonPath = yield* writeSkill(
+          path.join(root, "trailing-colon"),
+          "---\nname: trailing-colon\ndescription: Steps:   \nlicense: MIT\n---\n\nSkill body.\n",
+        );
         const colonKeyPath = yield* writeSkill(
           path.join(root, "colon-key"),
           "---\nname: colon-key\ndescription: Run: now\nfoo:bar: [baz]\n---\n\nSkill body.\n",
@@ -326,6 +330,13 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
             name: "my: skill",
             description: "Demo: detail",
             path: trimmedPath,
+            scope: "project",
+            enabled: true,
+          },
+          {
+            name: "trailing-colon",
+            description: "Steps:",
+            path: trailingColonPath,
             scope: "project",
             enabled: true,
           },

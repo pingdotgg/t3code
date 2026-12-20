@@ -631,6 +631,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
         ],
         ['Read C:\\skills\\guide#tag: continue with "quoted".', " # trailing: comment", ""],
         ["Run: now", "   ", "foo:bar: [baz]"],
+        ["Steps:", "   ", ""],
       ] as const) {
         yield* writeSkill(
           path.join(configDir, "skills"),
