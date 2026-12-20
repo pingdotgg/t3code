@@ -380,8 +380,12 @@ function uploads() {
 export function retryAttachmentUpload(environmentId: EnvironmentId, attachmentId: string): void {
   if (
     appAtomRegistry.get(environmentPresentations.connectionPhaseAtom(environmentId)) === "connected"
-  )
+  ) {
     uploads().retry(uploadKey(environmentId, attachmentId));
+  } else {
+    // A transfer held across disconnect can fail after the offline snapshot. Release it for reconnect.
+    appAtomRegistry.refresh(uploadRequestsAtom);
+  }
 }
 
 function setLiveDraft(

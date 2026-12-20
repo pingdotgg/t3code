@@ -5,7 +5,8 @@ import { Atom } from "effect/reactivity";
 
 import { appAtomRegistry } from "./atom-registry";
 import { environmentShell } from "./shell";
-import { threadOutboxManager } from "./thread-outbox";
+import type { MarkedText } from "@t3tools/client-runtime/errors";
+import { threadOutboxManager, type QueuedThreadMessage } from "./thread-outbox";
 
 export const threadOutboxShellStatusesAtom = Atom.make(
   (get): ReadonlyMap<EnvironmentId, EnvironmentShellStatus> => {
@@ -31,10 +32,14 @@ export const dispatchingQueuedMessageIdsAtom = Atom.make<
   Readonly<Partial<Record<MessageId, true>>>
 >({}).pipe(Atom.keepAlive, Atom.withLabel("mobile:thread-outbox:dispatching-message-ids"));
 
+export type QueuedMessageRetry =
+  | true
+  | { readonly message: QueuedThreadMessage; readonly detail: MarkedText };
+
 /** Messages waiting out a retry backoff, which can repeat for as long as the failure lasts. */
-export const retryingQueuedMessageIdsAtom = Atom.make<Readonly<Partial<Record<MessageId, true>>>>(
-  {},
-).pipe(Atom.keepAlive, Atom.withLabel("mobile:thread-outbox:retrying-message-ids"));
+export const retryingQueuedMessageIdsAtom = Atom.make<
+  Readonly<Partial<Record<MessageId, QueuedMessageRetry>>>
+>({}).pipe(Atom.keepAlive, Atom.withLabel("mobile:thread-outbox:retrying-message-ids"));
 
 export function holdEditingQueuedMessage(messageId: MessageId): void {
   const current = appAtomRegistry.get(editingQueuedMessageIdsAtom);

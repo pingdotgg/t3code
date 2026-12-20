@@ -78,13 +78,8 @@ export function useQueuedUploadRetry(message: QueuedThreadMessage | undefined) {
     retryingQueuedMessageIdsAtom,
     (ids) => message && ids[message.messageId],
   );
-  const detail = useAtomValue(composerAttachmentUploadsAtom, (states) => {
-    if (!retrying || !message) return;
-    for (const attachment of message.attachments) {
-      const state = states[composerAttachmentUploadKey(message.environmentId, attachment.id)];
-      if (state?.status === "failed" && state.advice) return state.i18nMessage;
-    }
-  });
+  const detail =
+    retrying && retrying !== true && retrying.message === message ? retrying.detail : null;
   return detail
     ? m(msg`The app will keep retrying automatically. ${{ error: resolveMarkedText(detail, m) }}`)
     : null;
@@ -113,6 +108,7 @@ export function composerAttachmentUploadRequests(input: {
     key: string,
     environmentId: EnvironmentId,
     attachments: ReadonlyArray<DraftComposerAttachment>,
+    queued: boolean,
   ) => void;
   readonly serverConfigs: ReadonlyMap<
     EnvironmentId,
@@ -123,11 +119,12 @@ export function composerAttachmentUploadRequests(input: {
   const uploadable = (
     environmentId: EnvironmentId | null,
     attachments: ReadonlyArray<DraftComposerAttachment>,
-    draftKey?: string,
+    draftKey: string,
+    inOutbox = false,
   ): ReadonlyArray<ComposerAttachmentUploadRequest> => {
     if (environmentId === null || attachments.length === 0) return [];
     if (!input.connectedEnvironmentIds.has(environmentId)) {
-      if (draftKey) input.onOfflineDraft?.(draftKey, environmentId, attachments);
+      input.onOfflineDraft?.(draftKey, environmentId, attachments, inOutbox);
       return [];
     }
     if (!input.operableEnvironmentIds.has(environmentId)) return [];
@@ -156,7 +153,10 @@ export function composerAttachmentUploadRequests(input: {
             message.attachments.filter(
               (attachment) => attachment.uploadedAttachmentId === undefined,
             ),
-            `queued:${message.creation ? restoredNewTaskDraftKey(message.messageId) : scopedThreadKey(message.environmentId, message.threadId)}`,
+            message.creation
+              ? restoredNewTaskDraftKey(message.messageId)
+              : scopedThreadKey(message.environmentId, message.threadId),
+            true,
           ),
     ),
   ];
@@ -230,9 +230,10 @@ const composerAttachmentUploadPlanAtom = Atom.make((get) => {
   const requests = composerAttachmentUploadRequests({
     drafts: get(composerDraftUploadSourcesAtom),
     // Snapshot advice before sync releases the last upload hold. Never hold a transfer offline.
-    onOfflineDraft(key, environmentId, attachments) {
+    onOfflineDraft(key, environmentId, attachments, queued) {
+      const owner = queued ? `queued:${key}` : key;
       const states = get.once(composerAttachmentUploadsAtom);
-      const failures = offline.get(key) ?? new Map<string, Marked>();
+      const failures = offline.get(owner) ?? new Map<string, Marked>();
       for (const attachment of attachments) {
         const id = composerAttachmentUploadKey(environmentId, attachment.id);
         const state = states[id];
@@ -243,7 +244,7 @@ const composerAttachmentUploadPlanAtom = Atom.make((get) => {
           previous?.offline.get(`queued:${key}`)?.get(id);
         if (advice) failures.set(id, advice);
       }
-      if (failures.size) offline.set(key, failures);
+      if (failures.size) offline.set(owner, failures);
     },
     queuedMessagesByThreadKey: get(threadOutboxManager.queuedMessagesByThreadKeyAtom),
     editingQueuedMessageIds: get(editingQueuedMessageIdsAtom),
