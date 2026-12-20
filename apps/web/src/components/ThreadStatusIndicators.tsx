@@ -1,4 +1,3 @@
-import { useAtomValue } from "@effect/atom-react";
 import { changeRequestTermKind, type ChangeRequestTermKind } from "./pullRequest/changeRequestTerm";
 import {
   scopeProjectRef,
@@ -20,7 +19,6 @@ import {
 } from "@t3tools/shared/threadPullRequests";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
-  resolveEnvironmentMachineKind,
   type EnvironmentId,
   type ProjectId,
   type PullRequestSummary,
@@ -32,9 +30,11 @@ import {
 import { mSource, msg, T, useGT, useMessages, Var, plural, part, select } from "gt-react";
 import { FolderGit2Icon, TerminalIcon } from "lucide-react";
 import type { MessageResolver } from "../i18n/messages";
-import { Atom } from "effect/reactivity";
-import { useEnvironmentLabel, usePrimaryEnvironmentId } from "../state/environments";
-import { environmentPresentations } from "../state/presentation";
+import {
+  useEnvironmentLabel,
+  useEnvironmentMachineKind,
+  usePrimaryEnvironmentId,
+} from "../state/environments";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { useProject } from "../state/entities";
 import {
@@ -1368,8 +1368,6 @@ export function ThreadRowLeadingStatus({ thread }: { thread: SidebarThreadSummar
   );
 }
 
-const NO_TRAILING_ENVIRONMENT_PRESENTATION_ATOM = Atom.make<null>(null);
-
 export function ThreadRowTrailingStatus({ thread }: { thread: SidebarThreadSummary }) {
   const gt = useGT();
   const m = useMessages();
@@ -1383,12 +1381,7 @@ export function ThreadRowTrailingStatus({ thread }: { thread: SidebarThreadSumma
   const threadEnvironmentLabel = isRemoteThread
     ? (remoteEnvLabel ?? gt({ context: "machine location" })`Remote`)
     : null;
-  const remoteMachine = useAtomValue(
-    isRemoteThread
-      ? environmentPresentations.presentationAtom(thread.environmentId)
-      : NO_TRAILING_ENVIRONMENT_PRESENTATION_ATOM,
-    (presentation) => resolveEnvironmentMachineKind(presentation?.serverConfig ?? null),
-  );
+  const remoteMachine = useEnvironmentMachineKind(isRemoteThread ? thread.environmentId : null);
   const terminalStatus = terminalStatusFromRunningIds(runningTerminalIds, m);
 
   if (!terminalStatus && !isRemoteThread) {
