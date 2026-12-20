@@ -313,10 +313,14 @@ export function createWorkspaceFocusController(doc: Document) {
     const pane = lost.closest("[data-side-chat-pane]");
     const inSameChat = (element: Element) => element.closest("[data-side-chat-pane]") === pane;
     const label = lost.getAttribute("aria-label");
-    requestAnimationFrame(() => {
+    const attempt = () => {
+      // A requested area is still loading. Focus parked elsewhere would read as the user's
+      // choice, so recovery waits for the request to give up.
+      if (pending) {
+        deferredRecovery = attempt;
+        return;
+      }
       if (
-        // A requested area is still loading. Focus parked elsewhere would read as the user's choice.
-        pending ||
         doc.activeElement !== doc.body ||
         !doc.hasFocus() ||
         // Scrolling swaps these out; focusing elsewhere would pull a screen reader's cursor along.
@@ -342,7 +346,8 @@ export function createWorkspaceFocusController(doc: Document) {
       if (remounted) remounted.focus({ preventScroll: true });
       else if (!recoveryArea || !(paneArea ? focusArea(paneArea) : focus(recoveryArea)))
         focus("content");
-    });
+    };
+    requestAnimationFrame(attempt);
   };
   doc.addEventListener("focusout", recover);
 
@@ -352,9 +357,11 @@ export function createWorkspaceFocusController(doc: Document) {
   let frame = 0;
   let deadline = 0;
   let cancelOnInput = false;
+  let deferredRecovery: (() => void) | undefined;
   const observer = new MutationObserver(() => schedule());
   const cancelRequest = () => {
     pending = undefined;
+    deferredRecovery = undefined;
     cancelOnInput = false;
     observer.disconnect();
     cancelAnimationFrame(frame);
@@ -367,7 +374,9 @@ export function createWorkspaceFocusController(doc: Document) {
     });
   };
   const request = (target: WorkspaceFocusTarget) => {
+    const recovery = deferredRecovery;
     cancelRequest();
+    deferredRecovery = recovery;
     pending = target;
     // The key or click that made the request may still be propagating.
     queueMicrotask(() => {
@@ -379,7 +388,11 @@ export function createWorkspaceFocusController(doc: Document) {
       attributes: true,
       attributeFilter: ["inert", "aria-hidden", "data-workspace-unavailable"],
     });
-    deadline = window.setTimeout(cancelRequest, 2000);
+    deadline = window.setTimeout(() => {
+      const recovery = deferredRecovery;
+      cancelRequest();
+      recovery?.();
+    }, 2000);
     schedule();
   };
   const onUserInput = () => {
