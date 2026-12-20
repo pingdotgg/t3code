@@ -197,6 +197,7 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* (
     let handshake: Message["result"];
     const pages: Record<string, unknown> = {};
     const missing = new Set<string>();
+    const deferred = new Map<string, Message>();
     let learning = save;
     const record = Effect.fn("McpGateway.recordPage")((
       message?: Message,
@@ -264,6 +265,23 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* (
         catch: () => "start" as const,
       }).pipe(
         Effect.timeout(startupMs),
+        Effect.tap((child) =>
+          Effect.gen(function* () {
+            // Only refresh lists Claude requested, on the process started for its first call.
+            for (const [method, request] of deferred) {
+              if (!missing.has(method)) continue;
+              yield* Effect.tryPromise({
+                try: () => child.ask(request),
+                catch: () => "refresh" as const,
+              }).pipe(
+                Effect.flatMap((response) => record(request, response)),
+                Effect.ignore,
+                Effect.forkDetach,
+              );
+            }
+            deferred.clear();
+          }),
+        ),
         Effect.catch(() =>
           Effect.gen(function* () {
             connection?.close();
@@ -366,7 +384,11 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* (
         );
       }
       const page = catalog?.pages[pageKey(message)];
-      if (page && !learning && (!live || live.closed)) return reply(page);
+      if (page && (!live || live.closed)) {
+        // Cursors belong to the old process. Only a complete new list can extend the cache.
+        if (learning && !message.params?.cursor) deferred.set(message.method, message);
+        return reply(page);
+      }
       const init = hello;
       const failure = (messageText: string) => ({
         jsonrpc: "2.0",
@@ -408,11 +430,6 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* (
         ),
       );
       waiting.set(message.id, message);
-      if (page && learning) {
-        // Serve stale lists while this session refreshes them on the same connection.
-        Effect.runForkWith(yield* Effect.context<never>())(result);
-        return reply(page);
-      }
       // Stateless clients have no GET stream. Send progress on the POST that asked for it.
       const meta = message.params?._meta;
       if (stateless && Predicate.isReadonlyObject(meta) && meta.progressToken !== undefined) {

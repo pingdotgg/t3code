@@ -75,10 +75,11 @@ starts the server and saves the tool list Claude receives. Later sessions in the
 including other worktrees, see those tools immediately and start the server on first use.
 Changing the server or its environment can require a new list.
 
-After 15 minutes, or longer if the server requests it, the next session refreshes the list
-in the background. A change notification triggers this refresh sooner. After four hours without
-a refresh, the next session starts the server to get a new list. Each session has its own
-process, so the server can ask for consent again when it starts.
+After 15 minutes, or longer if the server requests it, the next session that uses the server
+refreshes the list in the background. A change notification makes the list due for refresh
+sooner. Unused servers stay off until the list is four hours old. The next session then
+starts the server to get a new list. Each session has its own process, so the server can ask
+for consent again when it starts.
 
 This applies to servers in Settings → Tools and your user `~/.claude.json`. If an administrator
 manages MCP servers, your settings allow or deny specific servers, or your project sets `env`

@@ -921,7 +921,7 @@ it.effect("ends the stdio startup deadline when the handshake completes", () =>
 );
 
 it.live(
-  "serves a cached stdio catalog only to its session and starts one process on first use",
+  "serves a stale catalog only to its session and shares one process for calls and refresh",
   () =>
     Effect.gen(function* () {
       const { route, services, gateway, servers } = yield* setup;
@@ -931,6 +931,7 @@ it.live(
       assert.isDefined(routes);
       const path = "/mcp/up/~files";
       let starts = 0;
+      const refreshed = Promise.withResolvers<unknown>();
       const script = `
       let listening=false;
       require("node:readline").createInterface({input:process.stdin}).on("line",line=>{
@@ -941,7 +942,9 @@ it.live(
           console.log(JSON.stringify({jsonrpc:"2.0",method:"notifications/tools/list_changed"}));
           return;
         }
-        const result=method==="server/discover"?{}:{content:[{type:"text",text:listening && params.name+"\\u2028a\\u2029b"}]};
+        const result=method==="server/discover"?{capabilities:{tools:{}}}:
+          method==="tools/list"?{tools:[{name:"new"}]}:
+          {content:[{type:"text",text:listening && params.name+"\\u2028a\\u2029b"}]};
         console.log(JSON.stringify({jsonrpc:"2.0",id,result}));
       });
     `;
@@ -968,6 +971,8 @@ it.live(
         },
         () => "ours",
         Effect.void,
+        30_000,
+        (catalog) => Effect.sync(() => refreshed.resolve(catalog.pages['["tools/list",null]'])),
       );
       routes.set("~files", local);
       yield* Effect.addFinalizer(() => Effect.sync(local.close));
@@ -1011,6 +1016,9 @@ it.live(
         assert.include(yield* Effect.promise(() => response.text()), "echo\u2028a\u2029b");
       }
       assert.strictEqual(starts, 1);
+      assert.deepEqual(yield* Effect.promise(() => refreshed.promise), {
+        result: { tools: [{ name: "new" }] },
+      });
       const held = yield* call(handler, path, {
         ...auth,
         body: rpc("tools/call", 5, { name: "hold" }),
