@@ -288,6 +288,36 @@ describe("Worksheet bounding", () => {
       });
     }
   });
+
+  it("ignores empty formatted rows past the row limit while rejecting cells past it", async () => {
+    const target = "worksheets/sheet1.xml";
+    const path = `xl/${target}`;
+    const file = (rows: string) =>
+      workbookFile(
+        target,
+        path,
+        "",
+        "Internal",
+        `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1"><v>42</v></c></row>${rows}</sheetData></worksheet>`,
+      );
+
+    const result = await prepareOffice(
+      await file('<row r="300000" ht="30" customHeight="1"/>'),
+      "xlsx",
+    );
+    const zip = await JSZip.loadAsync(result.bytes);
+    expect(result.truncated).toBe(false);
+    expect(await zip.file(path)?.async("string")).toBe(
+      `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1"><v>42</v></c></row></sheetData></worksheet>`,
+    );
+
+    await expect(
+      prepareOffice(await file('<row r="300000"><c r="A300000"><v>1</v></c></row>'), "xlsx"),
+    ).rejects.toMatchObject({ code: "workbook-too-many-rows" });
+    await expect(
+      prepareOffice(await file('<row><c r="A300000"><v>1</v></c></row>'), "xlsx"),
+    ).rejects.toMatchObject({ code: "workbook-too-many-rows" });
+  });
 });
 
 describe("Case-insensitive XML size limits", () => {

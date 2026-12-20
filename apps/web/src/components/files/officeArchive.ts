@@ -361,7 +361,6 @@ function boundedWorksheet(
         .replace(/\/>$/, ">");
       column = 0;
       cells = rows.get(row) ?? new Map<number, string>();
-      if (row > OFFICE_PREVIEW_MAX_ROWS) throw new PreviewError({ code: "workbook-too-many-rows" });
     } else if (depth === 4 && tag.local === "c") {
       const ref = attribute("r");
       const position = ref ? coordinate(ref) : { col: column + 1, line: row };
@@ -369,7 +368,8 @@ function boundedWorksheet(
       column = position.col;
       if (row < 1 || position.line !== row)
         throw new PreviewError({ code: "workbook-inconsistent-rows" });
-      if (row > OFFICE_PREVIEW_MAX_ROWS || column > OFFICE_PREVIEW_MAX_COLUMNS) {
+      if (row > OFFICE_PREVIEW_MAX_ROWS) throw new PreviewError({ code: "workbook-too-many-rows" });
+      if (column > OFFICE_PREVIEW_MAX_COLUMNS) {
         truncated = true;
         return;
       }
