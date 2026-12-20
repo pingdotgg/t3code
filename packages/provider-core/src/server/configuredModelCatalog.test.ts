@@ -14,7 +14,11 @@ import type { ManagedServerProvider } from "./snapshot.ts";
 import { describe, expect, it } from "@effect/vitest";
 import type { ModelCatalogSettings, ServerProviderModel } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
-import { makeModelCatalogResolver, withModelCatalog } from "./configuredModelCatalog.ts";
+import {
+  fetchConfiguredModels,
+  makeModelCatalogResolver,
+  withModelCatalog,
+} from "./configuredModelCatalog.ts";
 
 const testHost = (activeScope: string | null | undefined) =>
   Layer.succeed(
@@ -46,6 +50,10 @@ const settings: ModelCatalogSettings = {
   modelCatalogApiKeyEnv: "",
   modelCatalogAliases: { "harness/stable": "stable" },
 };
+const authenticated = {
+  modelCatalogUrl: "https://gateway.example/v1/models",
+  modelCatalogApiKeyEnv: "CATALOG_TOKEN",
+};
 const models: ReadonlyArray<ServerProviderModel> = [
   {
     slug: "harness/stable",
@@ -59,6 +67,54 @@ const response = (data: unknown) =>
   new Response(JSON.stringify({ data }), { headers: { "Content-Type": "application/json" } });
 
 describe("configured model catalog", () => {
+  it.effect(
+    "preserves model identifiers and distinguishes unknown capabilities from explicit exclusions",
+    () =>
+      Effect.gen(function* () {
+        const rows = yield* fetchConfiguredModels(settings, {}, async () =>
+          response([
+            {
+              id: "org/models/v1",
+              context_length: 32768,
+              supports_chat: true,
+              supports_tools: false,
+            },
+            { id: "fallback", context_length: 0, context_window: 8192 },
+            {
+              id: "unknown",
+              context_length: -1,
+              context_window: 0.5,
+              supports_chat: "false",
+              supports_tools: 1,
+            },
+            { id: "invalid\n" },
+          ]),
+        );
+        expect(rows).toStrictEqual([
+          {
+            id: "org/models/v1",
+            name: "org/models/v1",
+            aliases: [],
+            contextLength: 32768,
+            supportsChat: true,
+            supportsTools: false,
+          },
+          { id: "fallback", name: "fallback", aliases: [], contextLength: 8192 },
+          { id: "unknown", name: "unknown", aliases: [] },
+        ]);
+      }),
+  );
+
+  it.effect("keeps failed discovery distinct from a successful empty catalog", () =>
+    Effect.gen(function* () {
+      expect(yield* fetchConfiguredModels(settings, {}, async () => response([]))).toEqual([]);
+      const failure = yield* Effect.flip(
+        fetchConfiguredModels(settings, {}, async () => response({ unexpected: true })),
+      );
+      expect(failure._tag).toBe("ModelCatalogError");
+    }),
+  );
+
   it.effect(
     "refreshes names across releases without changing selectable models or capabilities",
     () =>
@@ -130,7 +186,7 @@ describe("configured model catalog", () => {
     Effect.gen(function* () {
       let header: HeadersInit | undefined;
       const resolve = makeModelCatalogResolver(
-        { ...settings, modelCatalogApiKeyEnv: "CATALOG_TOKEN" },
+        authenticated,
         { CATALOG_TOKEN: "synthetic", UNRELATED_TOKEN: "must-not-send" },
         async (_url, init) => {
           header = init?.headers;
@@ -139,6 +195,47 @@ describe("configured model catalog", () => {
       );
       yield* resolve(models);
       expect(header).toEqual({ Accept: "application/json", Authorization: "Bearer synthetic" });
+    }),
+  );
+
+  it.effect("rejects insecure or unavailable catalog authentication before fetching", () =>
+    Effect.gen(function* () {
+      let requests = 0;
+      const request: typeof fetch = async () => {
+        requests++;
+        return response([]);
+      };
+      for (const [url, token] of [
+        ["http://gateway.example/v1/models", "synthetic"],
+        ["http://localhost/v1/models", "synthetic"],
+        [authenticated.modelCatalogUrl, undefined],
+        [authenticated.modelCatalogUrl, "invalid\nheader"],
+      ] as const) {
+        const error = yield* Effect.flip(
+          fetchConfiguredModels(
+            { ...authenticated, modelCatalogUrl: url },
+            { CATALOG_TOKEN: token },
+            request,
+          ),
+        );
+        expect(error.authorizationFailed).toBe(true);
+      }
+      expect(requests).toBe(0);
+    }),
+  );
+
+  it.effect("distinguishes denied catalog access from temporary failures", () =>
+    Effect.gen(function* () {
+      for (const status of [401, 403, 429, 503]) {
+        const error = yield* Effect.flip(
+          fetchConfiguredModels(
+            authenticated,
+            { CATALOG_TOKEN: "synthetic" },
+            async () => new Response(null, { status }),
+          ),
+        );
+        expect(error.authorizationFailed === true).toBe(status === 401 || status === 403);
+      }
     }),
   );
 
@@ -151,7 +248,7 @@ describe("configured model catalog", () => {
       };
       const disabled = makeModelCatalogResolver({ ...settings, modelCatalogUrl: "" }, {}, request);
       const missing = makeModelCatalogResolver(
-        { ...settings, modelCatalogApiKeyEnv: "MISSING" },
+        { ...authenticated, modelCatalogApiKeyEnv: "MISSING" },
         {},
         request,
       );

@@ -78,12 +78,17 @@ type CodexRateLimitsProbe =
   | { readonly failure: string };
 
 const CodexRoutingConfig = Schema.Struct({
+  model_catalog_json: Schema.optionalKey(Schema.NullOr(Schema.String)),
   model_provider: Schema.optionalKey(Schema.NullOr(Schema.String)),
   openai_base_url: Schema.optionalKey(Schema.NullOr(Schema.String)),
   model_providers: Schema.optionalKey(
     Schema.Record(
       Schema.String,
-      Schema.Struct({ base_url: Schema.optionalKey(Schema.NullOr(Schema.String)) }),
+      Schema.Struct({
+        base_url: Schema.optionalKey(Schema.NullOr(Schema.String)),
+        env_key: Schema.optionalKey(Schema.NullOr(Schema.String)),
+        requires_openai_auth: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
+      }),
     ),
   ),
 });
@@ -133,6 +138,22 @@ export function codexCustomEndpoint(config: unknown): string | undefined {
     : undefined;
 }
 
+export function codexDiscoveryRoute(config: unknown) {
+  const routing = Option.getOrUndefined(decodeCodexRoutingConfig(config));
+  const id = routing?.model_provider;
+  if (!id || id === "openai" || !codexCustomEndpoint(config)) return undefined;
+  const provider = routing?.model_providers?.[id];
+  if (!provider?.base_url || provider.requires_openai_auth) return undefined;
+  const url = new URL(provider.base_url);
+  if (url.username || url.password || url.search || url.hash) return undefined;
+  url.pathname = url.pathname.replace(/\/+$/u, "") + "/models";
+  return {
+    url: url.href,
+    key: provider.env_key?.trim() || "",
+    pinnedPath: routing?.model_catalog_json || "",
+  };
+}
+
 // A stored login does not mean this provider's traffic spends that login's quota.
 export const codexRoutesSpendNativeQuota = (
   account: CodexSchema.V2GetAccountResponse,
@@ -159,6 +180,7 @@ const CODEX_PRESENTATION = {
 } as const;
 
 export interface CodexAppServerProviderSnapshot {
+  readonly discoveryRoute?: ReturnType<typeof codexDiscoveryRoute>;
   readonly account: CodexSchema.V2GetAccountResponse;
   readonly endpoint?: string | undefined;
   readonly nativeUsage?: boolean;
@@ -858,6 +880,7 @@ const probeCodexAppServerProvider = Effect.fn("probeCodexAppServerProvider")(fun
   return {
     account: accountResponse,
     endpoint: config ? codexCustomEndpoint(config) : undefined,
+    discoveryRoute: codexDiscoveryRoute(config),
     nativeUsage,
     ...(rateLimits ? { rateLimits } : {}),
     version,
@@ -1236,6 +1259,7 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
   > = probeCodexAppServerProvider,
   environment?: NodeJS.ProcessEnv,
   managedAuth?: ServerProvider["auth"],
+  onRoute?: (route: ReturnType<typeof codexDiscoveryRoute>) => void,
 ): Effect.fn.Return<
   ServerProviderDraft,
   ServerSettingsError,
@@ -1336,6 +1360,7 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
   }
 
   const snapshot = probeResult.success.value;
+  onRoute?.(snapshot.discoveryRoute);
   const accountStatus = managedAuth
     ? { status: "ready" as const, auth: managedAuth, message: undefined }
     : accountProbeStatus(

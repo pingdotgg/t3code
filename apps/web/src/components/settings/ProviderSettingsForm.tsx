@@ -20,6 +20,7 @@ import { cn } from "../../lib/utils";
 import { Button, InlineButton } from "../ui/button";
 import { DraftInput } from "../ui/draft-input";
 import { Input } from "../ui/input";
+import { readCodexSetupMode } from "./CodexSetupSection.logic";
 import { SecretInput } from "./SecretInput";
 import { SecretSourceInput, useSecretSources } from "./SecretSourceInput";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
@@ -121,6 +122,21 @@ const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string | Msg> = new Map([
   ["Executable override", msg("Executable override")],
   ["Authentication method", msg("Authentication method")],
   ["Server URL", msg("Server URL")],
+  ["Auto-discover models", msg("Auto-discover models")],
+  [
+    "Discover models from your custom Codex provider by default.",
+    msg("Discover models from your custom Codex provider by default."),
+  ],
+  [
+    "Leave empty to use the provider’s base_url followed by /models.",
+    msg("Leave empty to use the provider’s base_url followed by /models."),
+  ],
+  [
+    "Use the provider’s env_key for its default catalog. For another URL, specify an instance variable. Tokens require HTTPS.",
+    msg(
+      "Use the provider’s env_key for its default catalog. For another URL, specify an instance variable. Tokens require HTTPS.",
+    ),
+  ],
   ["Model catalog URL", msg("Model catalog URL")],
   ["Model catalog API key variable", msg("Model catalog API key variable")],
   [
@@ -309,6 +325,8 @@ export function deriveProviderSettingsFields(
   value?: unknown,
   resolve: MessageResolver = mSource,
 ): ReadonlyArray<ProviderSettingsFieldModel> {
+  const isManagedCodex =
+    definition.driverKind === "codex" && readCodexSetupMode(value) === "managed";
   const isLocalAcp =
     definition.driverKind === "acpRegistry" &&
     readProviderConfigString(value, "source") === "local";
@@ -330,6 +348,8 @@ export function deriveProviderSettingsFields(
       const fieldSchema = definition.settingsSchema.fields[key]!;
       const formAnnotation = readProviderSettingsFormAnnotation(fieldSchema);
       if (formAnnotation.hidden) return [];
+      if (isManagedCodex && (key === "autoDiscoverModels" || key.startsWith("modelCatalog")))
+        return [];
       const visibleWhen = formAnnotation.visibleWhen;
       const controller =
         visibleWhen === undefined ? undefined : definition.settingsSchema.fields[visibleWhen.field];
@@ -396,7 +416,10 @@ export function deriveProviderSettingsFields(
           ...(isSecretSetting(fieldSchema) ? { secret: true } : {}),
           ...(acceptsSecretReference(fieldSchema) ? { acceptsSecretReference: true } : {}),
           ...(formAnnotation.control === "switch"
-            ? { defaultBooleanValue: readFieldBooleanDefault(fieldSchema) }
+            ? {
+                defaultBooleanValue:
+                  formAnnotation.defaultBooleanValue ?? readFieldBooleanDefault(fieldSchema),
+              }
             : {}),
           accepts: fieldAcceptsString(fieldSchema),
           ...(formAnnotation.control === "select" && formAnnotation.options

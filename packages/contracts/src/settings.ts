@@ -44,6 +44,7 @@ import {
   DEFAULT_TEXT_GENERATION_REASONING_EFFORT,
   ProviderOptionSelections,
 } from "./model.ts";
+import { ModelCatalogSettingsFields } from "./modelCatalog.ts";
 import { ModelSelection } from "./modelSelection.ts";
 import { ProjectScript, type ProjectMutation } from "./project.ts";
 import { DEFAULT_RUNTIME_MODE, RuntimeMode } from "./providerPolicy.ts";
@@ -712,6 +713,7 @@ export interface ProviderSettingsFormOption {
 
 export interface ProviderSettingsFormAnnotation {
   readonly control?: ProviderSettingsFormControl | undefined;
+  readonly defaultBooleanValue?: boolean | undefined;
   readonly placeholder?: string | undefined;
   readonly hidden?: boolean | undefined;
   readonly clearWhenEmpty?: "omit" | "persist" | undefined;
@@ -825,6 +827,30 @@ export const CodexSettings = makeProviderSettingsSchema(
       Schema.annotateKey({
         title: "Launch arguments",
         description: "Additional CLI arguments passed to codex app-server on session start.",
+      }),
+    ),
+    autoDiscoverModels: Schema.optionalKey(Schema.Boolean).pipe(
+      Schema.annotateKey({
+        title: "Auto-discover models",
+        description: "Discover models from your custom Codex provider by default.",
+        providerSettingsForm: {
+          control: "switch",
+          defaultBooleanValue: true,
+          clearWhenEmpty: "omit",
+        },
+      }),
+    ),
+    modelCatalogUrl: ModelCatalogSettingsFields.modelCatalogUrl.pipe(
+      Schema.annotateKey({
+        description: "Leave empty to use the provider’s base_url followed by /models.",
+        providerSettingsForm: { placeholder: "Automatic", clearWhenEmpty: "omit" },
+      }),
+    ),
+    modelCatalogApiKeyEnv: ModelCatalogSettingsFields.modelCatalogApiKeyEnv.pipe(
+      Schema.annotateKey({
+        description:
+          "Use the provider’s env_key for its default catalog. For another URL, specify an instance variable. Tokens require HTTPS.",
+        providerSettingsForm: { placeholder: "Automatic", clearWhenEmpty: "omit" },
       }),
     ),
     customModels: Schema.Array(CustomModelSetting).pipe(
