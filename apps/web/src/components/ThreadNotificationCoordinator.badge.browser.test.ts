@@ -1,10 +1,11 @@
 import type { AnyRouter } from "@tanstack/react-router";
-import { EnvironmentId } from "@t3tools/contracts";
+import { botThreadId, EnvironmentId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 
+import { useBotPaneStore } from "../botPane";
 import { fakeTimers, stubGlobal } from "../../test/render";
 import { RELEASED_COMPLETION_GRACE_MS } from "./ThreadNotificationCoordinator.logic";
 
@@ -14,6 +15,9 @@ const state = vi.hoisted(() => ({
   toast: vi.fn(),
   closeToast: vi.fn(),
   shells: null as unknown as { set: (id: string, value: unknown) => void },
+  setBotTarget: null as unknown as (
+    value: { environmentId: EnvironmentId; threadId: string } | null,
+  ) => void,
   navigate: vi.fn(),
   sound: vi.fn(),
   unlock: vi.fn(),
@@ -77,6 +81,19 @@ vi.mock(import("../state/projects"), async (original) => {
         return projectsAtom as never;
       },
     },
+  };
+});
+vi.mock(import("../state/bot"), async (original) => {
+  const actual = await original();
+  const { Atom: ReactivityAtom } = await import("effect/reactivity");
+  const botTargetAtom = ReactivityAtom.make<{
+    environmentId: EnvironmentId;
+    threadId: string;
+  } | null>(null).pipe(ReactivityAtom.keepAlive);
+  state.setBotTarget = (value) => registry.set(botTargetAtom, value);
+  return {
+    ...actual,
+    botTargetAtom: botTargetAtom as never,
   };
 });
 vi.mock(import("../hooks/useSettings"), async (original) => ({
@@ -230,7 +247,10 @@ function setup() {
   state.settingsListeners.clear();
   useUiStateStore.setState({ sidebarProjectScopeKeys: [] });
   stack.defer(() => useUiStateStore.setState({ sidebarProjectScopeKeys: [] }));
+  useBotPaneStore.setState({ open: false, creation: null });
+  stack.defer(() => useBotPaneStore.setState({ open: false, creation: null }));
   registry.set(environmentIdsAtom, ["one", "two"]);
+  state.setBotTarget(null);
   registry.set(noRequestsAtom, new Map());
   state.shells.set("one", shell());
   state.shells.set("two", shell());
@@ -531,4 +551,86 @@ it("notifies like the sidebar when the filtered project has not loaded", async (
   );
   await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
   expect(TestNotification.sent.map(({ title }) => title)).toEqual(["Thread completed"]);
+});
+
+it("shows in-app toasts for a route thread covered by the bot pane and closes them when revealed", async () => {
+  await using app = setup();
+  const botId = botThreadId(EnvironmentId.make("one"));
+  focused = true;
+  state.inApp = true;
+  let toastCount = 0;
+  state.toast.mockImplementation(() => `toast-${++toastCount}`);
+  state.setBotTarget({ environmentId: EnvironmentId.make("one"), threadId: botId });
+  state.shells.set("one", shell({ id: "thread" }, { id: botId, title: "Bot" }));
+  app.openThread("one", "thread");
+  app.start();
+
+  // Bot pane covers the route thread: route thread completion toasts, shown bot completion does not.
+  useBotPaneStore.setState({ open: true });
+  state.shells.set(
+    "one",
+    shell(
+      {
+        id: "thread",
+        latestTurn: { turnId: "turn", state: "completed", completedAt: "2026-09-13T07:00:01.000Z" },
+      },
+      {
+        id: botId,
+        title: "Bot",
+        latestTurn: { turnId: "turn", state: "completed", completedAt: "2026-09-13T07:00:01.000Z" },
+      },
+    ),
+  );
+  await vi.waitFor(() => expect(state.toast).toHaveBeenCalledTimes(1));
+  expect(state.toast.mock.calls[0]?.[0]).toMatchObject({
+    title: "Thread completed",
+    description: "Test thread",
+  });
+
+  // Closing the bot pane reveals the route thread and dismisses its toast.
+  useBotPaneStore.setState({ open: false });
+  expect(state.closeToast).toHaveBeenCalledWith("toast-1");
+
+  // With the bot pane closed, route thread stays silent while the hidden bot toasts until reopened.
+  state.shells.set(
+    "one",
+    shell(
+      { id: "thread", latestTurn: { turnId: "turn-2", state: "running", completedAt: null } },
+      {
+        id: botId,
+        title: "Bot",
+        latestTurn: { turnId: "turn-2", state: "running", completedAt: null },
+      },
+    ),
+  );
+  state.shells.set(
+    "one",
+    shell(
+      {
+        id: "thread",
+        latestTurn: {
+          turnId: "turn-2",
+          state: "completed",
+          completedAt: "2026-09-13T07:00:05.000Z",
+        },
+      },
+      {
+        id: botId,
+        title: "Bot",
+        latestTurn: {
+          turnId: "turn-2",
+          state: "completed",
+          completedAt: "2026-09-13T07:00:05.000Z",
+        },
+      },
+    ),
+  );
+  await vi.waitFor(() => expect(state.toast).toHaveBeenCalledTimes(2));
+  expect(state.toast.mock.calls[1]?.[0]).toMatchObject({
+    title: "Thread completed",
+    description: "Bot",
+  });
+
+  useBotPaneStore.setState({ open: true });
+  expect(state.closeToast).toHaveBeenCalledWith("toast-2");
 });
