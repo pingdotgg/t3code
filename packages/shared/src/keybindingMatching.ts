@@ -163,9 +163,9 @@ export function resolveEventKeys(
   if (bracketKey) keys.add(bracketKey);
   // Named keys (a Neo/Bone navigation layer's arrows on letter keys) keep their own name.
   const typesCharacter = event.key.length === 1 || event.key === "Dead";
-  // Dvorak types "," and "." on KeyW and KeyE: Cmd+, is Settings, not Cmd+W. Other symbols on
-  // letter keys (Hebrew "'" on KeyW) and Option layers keep the fallback.
-  const typesDvorakPunctuation = !event.altKey && (event.key === "," || event.key === ".");
+  // Dvorak types "," "." ";" on KeyW, KeyE, KeyZ: Cmd+, is Settings, not Cmd+W. Hebrew "'" on
+  // KeyW and Option layers keep the fallback, since those layouts have no Latin letter to type.
+  const typesDvorakPunctuation = !event.altKey && /^[,.;]$/.test(event.key);
   const letterCode =
     typesCharacter && !typesDvorakPunctuation ? event.code?.match(/^Key([A-Z])$/)?.[1] : undefined;
   const shortcutKey = shortcutKeyFromEvent(event, keyboardLayoutMap);

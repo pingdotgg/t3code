@@ -88,6 +88,10 @@ describe("matchesKeybindingShortcut", () => {
     expect(
       matchesKeybindingShortcut(dvorakCmdComma, { ...shortcut(","), modKey: true }, "MacIntel"),
     ).toBe(true);
+    const dvorakCmdSemicolon = event(";", { code: "KeyZ", metaKey: true });
+    expect(
+      matchesKeybindingShortcut(dvorakCmdSemicolon, { ...shortcut("z"), modKey: true }, "MacIntel"),
+    ).toBe(false);
   });
 
   it("treats AltGraph text entry as typing, not a Ctrl+Alt chord, off macOS", () => {
