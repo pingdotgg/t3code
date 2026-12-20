@@ -129,10 +129,11 @@ async function install(dir, key) {
 
 const isComplete = (dir) => {
   try {
-    return (
-      fs.readFileSync(path.join(dir, ".install-complete"), "utf8").trim() === version &&
-      fs.statSync(executable(dir)).isFile()
-    );
+    if (fs.readFileSync(path.join(dir, ".install-complete"), "utf8").trim() !== version) {
+      return false;
+    }
+    const stat = fs.statSync(executable(dir));
+    return stat.isFile() && (process.platform === "win32" || (stat.mode & 0o111) !== 0);
   } catch {
     return false;
   }
