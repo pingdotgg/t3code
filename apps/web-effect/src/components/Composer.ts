@@ -4541,6 +4541,7 @@ const snapShotMessages = Stream.unwrap(
                 typeof URL.createObjectURL === "function"
                   ? URL.createObjectURL(arrival.file)
                   : null,
+              source: arrival.source,
             });
           case "Failed":
             return ComposerMessage.FailedSnapShot({
@@ -9642,17 +9643,20 @@ export const ComposerNoDeps = ComposerDef.make({
       $.model.snapShotLandings.some((landing) => landing.id === id)
         ? $.model
         : $.evolve({ snapShotLandings: (list) => [...list, { id, previewUrl: null }] }),
-    ReceivedSnapShot: ($, { id, file, previewUrl, source }) =>
-      $.evolve({
+    ReceivedSnapShot: ($, { id, file, previewUrl, source }) => {
+      const landing = { id, previewUrl, ...(source ? { source } : {}) };
+      // Without animations no Started came, so the capture's landing begins here.
+      return $.evolve({
         uploading: (n) => n + 1,
         uploadError: null,
         snapShotLandings: (list) =>
-          list.map((entry) =>
-            entry.id === id ? { id, previewUrl, ...(source ? { source } : {}) } : entry,
-          ),
+          list.some((entry) => entry.id === id)
+            ? list.map((entry) => (entry.id === id ? landing : entry))
+            : [...list, landing],
       }).run(
         uploadFile($, file, { snapShotId: id, ...(previewUrl === null ? {} : { previewUrl }) }),
-      ),
+      );
+    },
     ExpiredSnapShotLanding: ($, { id }) =>
       $.model.snapShotLandings.some((landing) => landing.id === id && landing.previewUrl === null)
         ? endSnapShotLanding($, id)

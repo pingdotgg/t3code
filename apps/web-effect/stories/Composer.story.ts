@@ -1,6 +1,8 @@
 import {
   type AssistantCitation,
   ChatAttachmentId,
+  type DesktopSnapShot,
+  type DesktopSnapShotEvent,
   EnvironmentId,
   MessageId,
   OrchestrationV2ThreadShell,
@@ -4578,4 +4580,87 @@ it.effect(
         ),
       ),
     ),
+);
+
+const CAPTURE_SOURCE = {
+  kind: "snap-shot" as const,
+  capturedAt: "2026-12-01T12:00:00.000Z",
+  appName: "Safari",
+  windowTitle: "Docs",
+};
+// The desktop app's window captures: it says one started, then that it is ready to read.
+const desktopCaptures = () => {
+  const listeners = new Set<(event: DesktopSnapShotEvent) => void>();
+  const pending: Array<DesktopSnapShot> = [];
+  const emit = (event: DesktopSnapShotEvent) => {
+    for (const listener of listeners) listener(event);
+  };
+  return {
+    desktop: {
+      onSnapShotEvent: (listener: (event: DesktopSnapShotEvent) => void) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+      listPendingSnapShots: async () => pending.map(({ dataUrl: _, ...item }) => item),
+      readSnapShot: async (id: string) => pending.find((capture) => capture.id === id)!,
+      dismissSnapShotAnimation: async () => {},
+      acknowledgeSnapShot: async (id: string) => {
+        pending.splice(
+          pending.findIndex((capture) => capture.id === id),
+          1,
+        );
+      },
+      getLocalEnvironmentEnabled: () => true,
+      getLocalEnvironmentBootstraps: () => [],
+    },
+    capture: (id: string) => {
+      emit({ type: "started", id });
+      pending.push({
+        id,
+        name: "shot.png",
+        mimeType: "image/png",
+        sizeBytes: ONE_PIXEL_PNG.length,
+        source: CAPTURE_SOURCE,
+        dataUrl: `data:image/png;base64,${btoa(String.fromCharCode(...ONE_PIXEL_PNG))}`,
+      });
+      emit({ type: "ready", id });
+    },
+  };
+};
+
+it.effect(
+  "a desktop capture keeps its bytes and window details in the draft and the sent message",
+  () => {
+    const captures = desktopCaptures();
+    return Effect.gen(function* () {
+      const api = yield* ComposerApi.ComposerApi;
+      const server = (yield* PlayServers).primary;
+      const core = yield* SettingsCoreApi.SettingsCoreApi;
+      yield* core.updateClientSettings({
+        snapShotEnabled: true,
+        snapShotAnimations: false,
+        snapShotPlaySound: false,
+      });
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      yield* play.expect(HtmlLocator.label("Message")).toExist();
+      captures.capture("c0ffee01");
+      yield* TestClock.adjust("1 second");
+      yield* play.expect(HtmlLocator.role("button", { name: "Preview shot.png" })).toExist();
+      const saved = Option.getOrThrow(
+        yield* api.loadDraft(
+          threadKey({ environmentId: PRIMARY_ENVIRONMENT_ID, threadId: ThreadId.make("thread-1") }),
+        ),
+      );
+      const [attachment] = saved.attachments;
+      assert.match(saved.imageBytes?.[attachment!.id] ?? "", /^data:image\/png;base64,/);
+      yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
+      const [sent] = server.messages();
+      assert.deepStrictEqual(
+        sent?.attachments.map((sentAttachment) => sentAttachment.id),
+        [attachment!.id],
+      );
+      // The window details go out on the image record, so the sent message keeps them.
+      assert.deepInclude(sent?.context?.records[0], { kind: "image", source: CAPTURE_SOURCE });
+    }).pipe(Effect.provide(composerApp({ url: "/threads/thread-1", desktop: captures.desktop })));
+  },
 );

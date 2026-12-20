@@ -40,7 +40,6 @@ import { HeldSendFailures } from "./composer/heldSends.ts";
 import { DraftUploads } from "../services/AttachmentUploads.ts";
 import { MEMORY_COMPOSER_CATALOG } from "../services/ComposerApi.test-fixtures.ts";
 import type { StoredDraft } from "../domain/composer/composerSchemas.ts";
-import { attachmentContextRecords, attachmentReference } from "../domain/composer/composerLogic.ts";
 import type { PendingQuestion } from "../model.ts";
 
 const props = {
@@ -57,7 +56,7 @@ const props = {
   projectId: ProjectId.make("proj-1"),
 } as const;
 
-it.effect("an image keeps its uploaded bytes when its own read is late, or it is a capture", () =>
+it.effect("a picked image keeps its uploaded bytes when its upload lands before its own read", () =>
   Effect.sync(() => {
     const s = Story.start(ComposerNoDeps, props)
       .shared(DraftReviewComments, [])
@@ -95,73 +94,11 @@ it.effect("an image keeps its uploaded bytes when its own read is late, or it is
         dataUrl,
       }),
     );
-    settle();
-    // A desktop capture, which no read covers.
-    s.send(
-      ComposerMessage.SucceededUploadFile({
-        attachment: image("upload-capture"),
-        previewUrl: null,
-        snapShotId: "capture-1",
-        dataUrl,
-      }),
-    );
     const saved = s.current.pending.findLast(
       (pending) => pending.command.name === "t3/ComposerPersistDraft",
     )?.command.args as { readonly draft: StoredDraft } | undefined;
     settle();
-    assert.deepStrictEqual(saved?.draft.imageBytes, {
-      "upload-picked": dataUrl,
-      "upload-capture": dataUrl,
-    });
-  }),
-);
-
-it.effect("a desktop capture keeps its window details once its upload lands", () =>
-  Effect.sync(() => {
-    const s = Story.start(ComposerNoDeps, props)
-      .shared(DraftReviewComments, [])
-      .shared(DraftPendingKeys, [])
-      .shared(CodexFeedbackSubmissions, [])
-      .shared(HeldSendFailures, [])
-      .shared(DraftUploads, {});
-    for (const pending of s.current.pending) s.keepPending(pending.command);
-    s.keepPending("settings").keepPending("catalog").keepPending("notices");
-    const source = {
-      kind: "snap-shot" as const,
-      capturedAt: "2026-12-01T12:00:00.000Z",
-      appName: "Safari",
-      windowTitle: "Docs",
-    };
-    s.send(ComposerMessage.StartedSnapShot({ id: "cap-1" })).send(
-      ComposerMessage.ReceivedSnapShot({
-        id: "cap-1",
-        file: new File([new Uint8Array(4)], "shot.png", { type: "image/png" }),
-        previewUrl: "blob:shot",
-        source,
-      }),
-    );
-    for (const pending of s.current.pending) s.keepPending(pending.command);
-    const attachment = {
-      type: "image" as const,
-      id: ChatAttachmentId.make("att-shot"),
-      name: "shot.png",
-      mimeType: "image/png",
-      sizeBytes: 4,
-    };
-    s.send(
-      ComposerMessage.SucceededUploadFile({
-        attachment,
-        previewUrl: "blob:shot",
-        snapShotId: "cap-1",
-      }),
-    );
-    const landed = s.current.model.attachments.find((entry) => entry.id === attachment.id);
-    assert.deepStrictEqual(landed?.source, source);
-    // The capture's window details go out on its image record, so the sent message keeps them.
-    assert.deepInclude(attachmentContextRecords(attachmentReference(landed!), [landed!])[0], {
-      kind: "image",
-      source,
-    });
+    assert.deepStrictEqual(saved?.draft.imageBytes, { "upload-picked": dataUrl });
   }),
 );
 
