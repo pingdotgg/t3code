@@ -50,6 +50,11 @@ describe("duration formatters", () => {
     expect(formatDurationSeconds(2.25)).toBe("2,25");
   });
 
+  it("writes whole microseconds in the locale's digits", () => {
+    runtime.formattingLocale = "ar-EG";
+    expect(formatDurationMicros(999.4)).toBe("٩٩٩ µs");
+  });
+
   it("drops whole-number decimals", () => {
     expect(formatDurationMicros(2_000)).toBe("2 ms");
     expect(formatDurationMicros(1_999_999)).toBe("2 s");
