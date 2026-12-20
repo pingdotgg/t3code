@@ -157,6 +157,45 @@ export function resolveMarkdownMediaPreview(
     : { kind, source: { kind, name, ...target, actionsSource } };
 }
 
+type MarkdownMediaPreview = NonNullable<ReturnType<typeof resolveMarkdownMediaPreview>>;
+
+export function retargetMarkdownMediaPreview(
+  preview: MarkdownMediaPreview,
+  path: string,
+  workspaceRoot: string | null | undefined,
+): MarkdownMediaPreview {
+  if (!("resource" in preview.source)) return preview;
+  const resource = preview.source.resource;
+  if (resource._tag !== "media-file" && resource._tag !== "draft-workspace-file") {
+    return preview;
+  }
+  const nextResource = { ...resource, path };
+  const reference = mediaFileReference(path, workspaceRoot);
+  const actionsSource = preview.source.actionsSource;
+  const nextActionsSource: MediaActionsSource | undefined =
+    actionsSource && "resource" in actionsSource
+      ? { ...actionsSource, reference, resource: nextResource }
+      : actionsSource;
+  if (preview.kind === "video") {
+    return {
+      kind: "video",
+      source: {
+        ...preview.source,
+        resource: nextResource,
+        ...(nextActionsSource ? { actionsSource: nextActionsSource } : {}),
+      },
+    };
+  }
+  return {
+    kind: preview.kind,
+    source: {
+      ...preview.source,
+      resource: nextResource,
+      ...(nextActionsSource ? { actionsSource: nextActionsSource } : {}),
+    },
+  };
+}
+
 export function markdownFileEmbedLabel(
   href: string,
   input: Parameters<typeof resolveMarkdownMediaPreview>[1],

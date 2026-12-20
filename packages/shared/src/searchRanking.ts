@@ -7,6 +7,26 @@ export type RankedSearchResult<T> = {
 // A dot is only a prefix as "./" or "../"; ".github" and ".env" name dotfiles.
 export const PATH_QUERY_PREFIX_PATTERN = /^(?:[@/]|\.{1,2}(?=\/|$))+/;
 
+const NON_ASCII = /[^\x00-\x7f]/;
+
+/** Accents dropped, lower case, spaces collapsed: for matching names as typed. */
+export function normalizeSearchText(value: string): string {
+  // ASCII is unchanged by NFKD, mark removal, and the final-sigma fold.
+  if (!NON_ASCII.test(value)) {
+    return value.toLowerCase().replace(/\s+/g, " ").trim();
+  }
+  return (
+    value
+      .normalize("NFKD")
+      // Fold accents, presentation selectors and optional Arabic marks, not vowel signs that distinguish words.
+      .replace(/(?=\p{M})[\p{Diacritic}\p{Variation_Selector}\p{scx=Arabic}]/gu, "")
+      .toLowerCase()
+      .replace(/ς/g, "σ")
+      .replace(/\s+/g, " ")
+      .trim()
+  );
+}
+
 export function normalizeSearchQuery(
   input: string,
   options?: {
@@ -30,12 +50,20 @@ export function scoreSubsequenceMatch(
   if (!query) return 0;
 
   let queryIndex = 0;
-  let queryCodePoint = query.codePointAt(0);
+  let queryCodePoint = query.codePointAt(0)!;
   let firstMatchIndex = -1;
   let previousMatchIndex = -1;
   let gapPenalty = 0;
 
-  for (let valueIndex = 0, valueStep = 1; valueIndex < value.length; valueIndex += valueStep) {
+  // indexOf could land on half of a surrogate pair, so a lone surrogate keeps the full scan.
+  const isLoneSurrogate = queryCodePoint >= 0xd800 && queryCodePoint <= 0xdfff;
+  const scanStart = isLoneSurrogate ? 0 : value.indexOf(String.fromCodePoint(queryCodePoint));
+  if (scanStart === -1) return null;
+  for (
+    let valueIndex = scanStart, valueStep = 1;
+    valueIndex < value.length;
+    valueIndex += valueStep
+  ) {
     const valueCodePoint = value.codePointAt(valueIndex)!;
     valueStep = valueCodePoint > 0xffff ? 2 : 1;
     if (valueCodePoint !== queryCodePoint) {
@@ -59,7 +87,7 @@ export function scoreSubsequenceMatch(
       const lengthPenalty = Math.min(64, value.length - query.length);
       return firstMatchIndex * 2 + gapPenalty * 3 + spanPenalty + lengthPenalty;
     }
-    queryCodePoint = query.codePointAt(queryIndex);
+    queryCodePoint = query.codePointAt(queryIndex)!;
   }
 
   return null;
@@ -119,7 +147,11 @@ export function scoreQueryMatch(input: {
     return input.prefixBase + penalty;
   }
 
-  if (input.boundaryBase !== undefined) {
+  const includesIndex =
+    input.boundaryBase !== undefined || input.includesBase !== undefined
+      ? value.indexOf(query)
+      : -1;
+  if (input.boundaryBase !== undefined && includesIndex !== -1) {
     const boundaryIndex = findBoundaryMatchIndex(
       value,
       query,
@@ -130,11 +162,8 @@ export function scoreQueryMatch(input: {
     }
   }
 
-  if (input.includesBase !== undefined) {
-    const includesIndex = value.indexOf(query);
-    if (includesIndex !== -1) {
-      return input.includesBase + (ignorePosition ? 0 : includesIndex * 2) + penalty;
-    }
+  if (input.includesBase !== undefined && includesIndex !== -1) {
+    return input.includesBase + (ignorePosition ? 0 : includesIndex * 2) + penalty;
   }
 
   if (input.fuzzyBase !== undefined) {
@@ -153,18 +182,20 @@ function compareRankedSearchResults<T>(
 ): number {
   const scoreDelta = left.score - right.score;
   if (scoreDelta !== 0) return scoreDelta;
+  if (left.tieBreaker === right.tieBreaker) return 0;
   return left.tieBreaker.localeCompare(right.tieBreaker);
 }
 
 function findInsertionIndex<T>(
   rankedEntries: RankedSearchResult<T>[],
   candidate: RankedSearchResult<T>,
+  highBound = rankedEntries.length,
 ): number {
   let low = 0;
-  let high = rankedEntries.length;
+  let high = highBound;
 
   while (low < high) {
-    const middle = low + Math.floor((high - low) / 2);
+    const middle = (low + high) >>> 1;
     const current = rankedEntries[middle];
     if (!current) {
       break;
@@ -189,16 +220,30 @@ export function insertRankedSearchResult<T>(
     return;
   }
 
-  const insertionIndex = findInsertionIndex(rankedEntries, candidate);
-  if (rankedEntries.length < limit) {
-    rankedEntries.splice(insertionIndex, 0, candidate);
+  const length = rankedEntries.length;
+  // A full list rejects most candidates with one comparison against its last entry.
+  const last = rankedEntries[limit - 1];
+  if (last !== undefined) {
+    if (compareRankedSearchResults(candidate, last) >= 0) {
+      return;
+    }
+    const insertionIndex = findInsertionIndex(rankedEntries, candidate, limit - 1);
+    for (let index = length - 1; index > insertionIndex; index -= 1) {
+      rankedEntries[index] = rankedEntries[index - 1]!;
+    }
+    rankedEntries[insertionIndex] = candidate;
     return;
   }
 
-  if (insertionIndex >= limit) {
+  if (length === 0 || compareRankedSearchResults(candidate, rankedEntries[length - 1]!) >= 0) {
+    rankedEntries.push(candidate);
     return;
   }
 
-  rankedEntries.splice(insertionIndex, 0, candidate);
-  rankedEntries.pop();
+  const insertionIndex = findInsertionIndex(rankedEntries, candidate, length - 1);
+  rankedEntries.push(rankedEntries[length - 1]!);
+  for (let index = length - 1; index > insertionIndex; index -= 1) {
+    rankedEntries[index] = rankedEntries[index - 1]!;
+  }
+  rankedEntries[insertionIndex] = candidate;
 }
