@@ -103,6 +103,9 @@ function EnvironmentTools(props: {
   const managed = policy && gt`Managed by ${{ organization: policy.organization }}.`;
   const lockedReason = (name: string) =>
     isManagedSettingPath(policy, `mcpServers.${name}`) ? managed : undefined;
+  const agentServersLockedReason = isManagedSettingPath(policy, "disabledAgentMcpServers")
+    ? managed
+    : undefined;
   const titled = (title: string) =>
     props.labelled ? gt`${{ title }} · ${{ label: props.target.label }}` : title;
 
@@ -122,7 +125,10 @@ function EnvironmentTools(props: {
           environmentId={environmentId}
           title={titled(gt`Found in your agents`)}
           settings={settings}
-          canSwitch={canWriteSettings && !props.projectScoped}
+          canSwitch={
+            canWriteSettings && !props.projectScoped && agentServersLockedReason === undefined
+          }
+          lockedReason={agentServersLockedReason}
         />
       ) : null}
     </>
@@ -362,6 +368,8 @@ function AgentMcpServerSection(props: {
   readonly title: string;
   readonly settings: SettingsTarget["serverConfig"]["settings"];
   readonly canSwitch: boolean;
+  /** Why an administrator's policy keeps the agents' servers that are off as they are. */
+  readonly lockedReason: string | undefined;
 }) {
   const gt = useGT();
   const query = useEnvironmentQuery(
@@ -401,7 +409,12 @@ function AgentMcpServerSection(props: {
       onPress={() => turnOn(name)}
     />
   );
-  const footer = gt`Servers from your agents' own configs. Add one to T3 Code from web or desktop.`;
+  const footer = [
+    gt`Servers from your agents' own configs. Add one to T3 Code from web or desktop.`,
+    props.lockedReason,
+  ]
+    .filter((line) => line !== undefined)
+    .join("\n");
 
   if (query.data === null) {
     return (

@@ -181,6 +181,9 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
   const lockedReason = (name: string) =>
     isManagedSettingPath(policy, `mcpServers.${name}`) ? managed : undefined;
   const addLockedReason = policy?.lockedSettings.includes("mcpServers") ? managed : undefined;
+  const agentServersLockedReason = isManagedSettingPath(policy, "disabledAgentMcpServers")
+    ? managed
+    : undefined;
 
   return (
     <SettingsPageContainer>
@@ -340,6 +343,7 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
           canSwitch={canWriteSettings && settings !== null && !projectScoped}
           canAdd={canEdit}
           addLockedReason={addLockedReason}
+          switchLockedReason={agentServersLockedReason}
           editDisabledReason={editDisabledReason}
           onImport={servers.importServer}
         />
@@ -1060,6 +1064,7 @@ function AgentMcpServerRows({
   canSwitch,
   canAdd,
   addLockedReason,
+  switchLockedReason,
   editDisabledReason,
   onImport,
 }: {
@@ -1071,6 +1076,8 @@ function AgentMcpServerRows({
   readonly canSwitch: boolean;
   readonly canAdd: boolean;
   readonly addLockedReason: string | undefined;
+  /** Why an administrator's policy keeps the agents' servers that are off as they are. */
+  readonly switchLockedReason: string | undefined;
   readonly editDisabledReason: string | undefined;
   readonly onImport: (server: AgentMcpServer, name: string) => void;
 }) {
@@ -1096,12 +1103,12 @@ function AgentMcpServerRows({
     );
   // The dimmed row and "Turn on" carry the off state; status text would widen the action column.
   const turnedOff = (name: string) => (
-    <EditControl lockedReason={undefined} disabledReason={editDisabledReason}>
+    <EditControl lockedReason={switchLockedReason} disabledReason={editDisabledReason}>
       <Button
         size="sm"
         variant="outline"
         aria-label={gt`Turn ${{ server: name }} back on for agents in T3 Code`}
-        disabled={!canSwitch}
+        disabled={!canSwitch || switchLockedReason !== undefined}
         onClick={() => {
           if (perServerUpdates) {
             void updateSettings({
