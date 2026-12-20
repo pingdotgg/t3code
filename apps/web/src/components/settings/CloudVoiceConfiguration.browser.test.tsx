@@ -18,31 +18,32 @@ import { SettingsScopeProvider } from "./SettingsScopeContext";
 vi.mock(import("../../state/session"), { spy: true });
 vi.mock("../../state/environments", async (importOriginal) => {
   const presentationById = new Map();
-  return {
-    ...(await importOriginal<typeof import("../../state/environments")>()),
-    useEnvironments: () => ({
-      presentationById,
-      environments: [
-        {
-          environmentId: "voice-host",
-          label: "Laptop",
-          connection: { phase: "available" },
-          serverConfig: {
-            featureFlags: { secretProviders: true },
-            secretReferences: true,
-            settings: {
-              secretProviders: {
-                work: { kind: "one_password", label: "Work vault", config: { account: "work" } },
-              },
-            },
-            environment: {
-              platform: { os: "linux", arch: "x64" },
-              capabilities: { voiceTranscription: true, cloudVoiceTranscription: true },
-            },
+  const environments = [
+    {
+      environmentId: "voice-host",
+      label: "Laptop",
+      connection: { phase: "available" },
+      serverConfig: {
+        featureFlags: { secretProviders: true },
+        secretReferences: true,
+        settings: {
+          secretProviders: {
+            work: { kind: "one_password", label: "Work vault", config: { account: "work" } },
           },
         },
-      ],
-    }),
+        environment: {
+          platform: { os: "linux", arch: "x64" },
+          capabilities: { voiceTranscription: true, cloudVoiceTranscription: true },
+        },
+      },
+    },
+  ];
+  return {
+    ...(await importOriginal<typeof import("../../state/environments")>()),
+    useEnvironments: () => ({ presentationById, environments }),
+    useEnvironmentIdentities: () => environments,
+    useEnvironmentScopeCandidates: () => environments,
+    useSelectedEnvironments: () => environments,
   };
 });
 

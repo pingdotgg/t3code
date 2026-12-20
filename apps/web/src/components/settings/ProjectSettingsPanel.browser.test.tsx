@@ -75,6 +75,10 @@ vi.mock(import("../../state/assets"), async (original) => ({
 vi.mock(import("~/state/environments"), async (original) => ({
   ...(await original()),
   useEnvironments: (() => ({ environments })) as never,
+  useEnvironmentIdentities: (() => environments) as never,
+  useEnvironmentScopeCandidates: (() => environments) as never,
+  useSelectedEnvironments: ((ids: ReadonlyArray<EnvironmentId>) =>
+    environments.filter((environment) => ids.includes(environment.environmentId))) as never,
   readEnvironment: ((id: EnvironmentId) =>
     environments.find((environment) => environment.environmentId === id) ?? null) as never,
   usePrimaryEnvironmentId: () => primaryId,
@@ -83,6 +87,14 @@ vi.mock(import("~/state/entities"), async (original) => ({
   ...(await original()),
   useProjects: (() => state.projects) as never,
   readThreadShells: () => [],
+  useServerConfig: ((
+    environmentId: EnvironmentId | null | undefined,
+    selector: (config: unknown) => unknown,
+  ) =>
+    selector(
+      environments.find((environment) => environment.environmentId === environmentId)
+        ?.serverConfig ?? null,
+    )) as never,
   useServerConfigs: (() =>
     new Map(
       environments.map((environment) => [environment.environmentId, environment.serverConfig]),

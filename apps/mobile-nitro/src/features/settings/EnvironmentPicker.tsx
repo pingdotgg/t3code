@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import type {
   EnvironmentConnectionPhase,
+  EnvironmentPresentation,
   EnvironmentServerConfig,
 } from "@t3tools/client-runtime/connection";
 import { buildProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
@@ -26,19 +27,32 @@ export interface SettingsTarget {
   readonly serverConfig: EnvironmentServerConfig;
 }
 
+/** The environment as a settings target, once it is connected and its server config has arrived. */
+export function settingsTarget(
+  environmentId: EnvironmentId,
+  presentation: EnvironmentPresentation | null,
+): SettingsTarget | null {
+  if (
+    presentation === null ||
+    presentation.connection.phase !== "connected" ||
+    presentation.serverConfig === null
+  ) {
+    return null;
+  }
+  return {
+    environmentId,
+    label: presentation.entry.target.label,
+    connection: presentation.connection,
+    serverConfig: presentation.serverConfig,
+  };
+}
+
 /** Connected environments whose server config has arrived, the ones server settings can show. */
 export const settingsTargetsAtom = Atom.make((get): ReadonlyArray<SettingsTarget> => {
   const targets: SettingsTarget[] = [];
   for (const [environmentId, presentation] of get(environmentPresentations.presentationsAtom)) {
-    if (presentation.connection.phase !== "connected" || presentation.serverConfig === null) {
-      continue;
-    }
-    targets.push({
-      environmentId,
-      label: presentation.entry.target.label,
-      connection: presentation.connection,
-      serverConfig: presentation.serverConfig,
-    });
+    const target = settingsTarget(environmentId, presentation);
+    if (target !== null) targets.push(target);
   }
   return targets;
 }).pipe(Atom.withLabel("nitro:settings-targets"));

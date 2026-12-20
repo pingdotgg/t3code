@@ -193,3 +193,30 @@ describe("connection subscriptions", () => {
     }
   });
 });
+
+describe("selected presentations", () => {
+  it("notifies only when a selected environment changes", () => {
+    const h = harness();
+    const atom = h.full.selectedPresentationsAtom([FIRST]);
+    let notifications = 0;
+    const stop = h.registry.subscribe(atom, () => {
+      notifications += 1;
+    });
+    try {
+      const selected = h.registry.get(atom);
+      expect([...selected.keys()]).toEqual([FIRST]);
+      h.registry.set(h.configs(SECOND), config("/second"));
+      expect(h.registry.get(h.full.presentationsAtom).get(SECOND)?.serverConfig?.cwd).toBe(
+        "/second",
+      );
+      expect(h.registry.get(atom)).toBe(selected);
+      expect(notifications).toBe(0);
+      h.registry.set(h.configs(FIRST), config("/first"));
+      expect(h.registry.get(atom).get(FIRST)?.serverConfig?.cwd).toBe("/first");
+      expect(notifications).toBe(1);
+    } finally {
+      stop();
+      h.registry.dispose();
+    }
+  });
+});

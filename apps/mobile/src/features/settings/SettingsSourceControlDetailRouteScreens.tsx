@@ -21,11 +21,12 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
-import { useEnvironments } from "../../state/environments";
+import { projectEnvironmentPresentation } from "../../state/environments";
 import { issueTrackerEnvironment } from "../../state/issueTrackers";
+import { environmentPresentations } from "../../state/presentation";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
-import { useEnvironmentsWithScope } from "../../state/session";
+import { useEnvironmentScope } from "../../state/session";
 import { sourceControlEnvironment } from "../../state/sourceControl";
 import {
   IssueTrackerCredentialForm,
@@ -42,18 +43,22 @@ import type { SettingsTarget } from "./settings-environment-filter";
 
 /** The environment a detail page edits, once it is connected, and whether this session may. */
 function useDetailEnvironment(environmentId: EnvironmentId) {
-  const { environments } = useEnvironments();
-  const environment = environments.find(
-    (entry): entry is SettingsTarget =>
-      entry.environmentId === environmentId &&
-      entry.connection.phase === "connected" &&
-      entry.serverConfig !== null,
-  );
-  const writable = useEnvironmentsWithScope(
-    environment ? [environment] : [],
+  // Reads this environment alone, so another machine's config push does not render the page again.
+  const presentation = useAtomValue(environmentPresentations.presentationAtom(environmentId));
+  const environment: SettingsTarget | undefined =
+    presentation !== null &&
+    presentation.connection.phase === "connected" &&
+    presentation.serverConfig !== null
+      ? {
+          ...projectEnvironmentPresentation(environmentId, presentation),
+          serverConfig: presentation.serverConfig,
+        }
+      : undefined;
+  const canWrite = useEnvironmentScope(
+    environment === undefined ? null : environmentId,
     AuthSettingsWriteScope,
   );
-  return { environment, canWrite: writable.has(environmentId) };
+  return { environment, canWrite };
 }
 
 function DetailPage(props: { readonly title: string; readonly children: ReactNode }) {

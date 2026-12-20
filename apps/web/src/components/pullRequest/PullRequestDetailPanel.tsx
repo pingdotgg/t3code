@@ -27,7 +27,6 @@ import {
   type PullRequestRef,
   type PullRequestReviewGuideStop,
   type PullRequestSummary,
-  resolveEnvironmentMachineKind,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import {
@@ -75,8 +74,12 @@ import { cn } from "~/lib/utils";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { readLocalApi } from "~/localApi";
 import type { ReviewCommentContext } from "~/reviewCommentContext";
-import { useProjects, useServerConfigs } from "~/state/entities";
-import { useEnvironments } from "~/state/environments";
+import { useProjects, useServerConfig } from "~/state/entities";
+import {
+  useEnvironmentConnected,
+  useEnvironmentIdentities,
+  useEnvironmentMachines,
+} from "~/state/environments";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "~/state/query";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { useLiveRefresh } from "~/hooks/useLiveRefresh";
@@ -455,14 +458,13 @@ export function PullRequestDetailPanel({
   const gt = useGT();
   const resolve = useMessages();
   const formatCount = new Intl.NumberFormat(useFormattingLocale()).format;
-  const environmentConfigs = useServerConfigs();
   const projects = useProjects();
   const project = projects.find(
     (project) =>
       project.id === requestedReference.projectId && project.environmentId === environmentId,
   );
   const repositoryIdentity = project?.repositoryIdentity;
-  const supportsThreadPullRequests = environmentConfigs.get(environmentId) !== undefined;
+  const supportsThreadPullRequests = useServerConfig(environmentId, (config) => config !== null);
   const reference = internPullRequestReference(
     resolvePullRequestReference(requestedReference, repositoryIdentity, supportsThreadPullRequests),
   );
@@ -971,16 +973,16 @@ export function PullRequestDetailPanel({
   const [pendingAction, setPendingAction] = useState<PullRequestAction | null>(null);
   const actionPending = pendingAction !== null;
   const newThread = useNewThreadHandler();
-  const { environments } = useEnvironments();
+  const environmentIdentities = useEnvironmentIdentities();
+  const environmentMachines = useEnvironmentMachines();
   const pickableEnvironments =
     context === "page"
       ? resolvePickableEnvironments(
           { environmentId, projectId: reference.projectId },
           projects,
-          environments.map((environment) => ({
-            environmentId: environment.environmentId,
-            label: environment.label,
-            machine: resolveEnvironmentMachineKind(environment.serverConfig),
+          environmentIdentities.map((identity) => ({
+            ...identity,
+            machine: environmentMachines.get(identity.environmentId) ?? "server",
           })),
         )
       : [];
@@ -1670,10 +1672,7 @@ export function PullRequestDetailPanel({
     ? resolvePullRequestState({ state: detail.state, isDraft: detail.isDraft }, resolve)
     : null;
   const showsDeleteBranch = can("delete-branch");
-  const environmentConnected = environments.some(
-    (environment) =>
-      environment.environmentId === environmentId && environment.connection.phase === "connected",
-  );
+  const environmentConnected = useEnvironmentConnected(environmentId);
   const confirmDeleteBranch = async () => {
     if (detail === null) return;
     const confirmed = await readLocalApi()?.dialogs.confirm(

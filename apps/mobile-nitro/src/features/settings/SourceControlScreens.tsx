@@ -33,7 +33,7 @@ import {
 import * as Option from "effect/Option";
 import { AsyncResult, type Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
-import { type ReactNode, useRef, useState } from "react";
+import { type ReactNode, useMemo, useRef, useState } from "react";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 import { Image, Text, TextInput, View } from "nitro-ui-renderer";
@@ -41,6 +41,7 @@ import { Image, Text, TextInput, View } from "nitro-ui-renderer";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { copyText, openUrl } from "../../platform/native.ts";
 import type { SettingsRoutes } from "../../routes.ts";
+import { environmentPresentations } from "../../state/environments.ts";
 import { commandError, formatQueryError } from "../../state/forge.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
@@ -52,7 +53,7 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { chooseOption, promptSecret, showAlert } from "../../ui/uikit.ts";
 import { Note, SettingsPage, Switch, TextBlock } from "./controls.tsx";
-import { type SettingsTarget, settingsTargetsAtom } from "./EnvironmentPicker.tsx";
+import { type SettingsTarget, settingsTarget } from "./EnvironmentPicker.tsx";
 import { sourceControlMarks } from "./sourceControlIcons/index.ts";
 
 type Navigation = StackNavigationProp<SettingsRoutes>;
@@ -403,8 +404,11 @@ function EnvironmentTrackers(props: { readonly target: SettingsTarget }) {
 
 /** The environment a detail page edits, once it is connected, and whether this session may. */
 function useDetailEnvironment(environmentId: EnvironmentId) {
-  const environment = useAtomValue(settingsTargetsAtom).find(
-    (entry) => entry.environmentId === environmentId,
+  // Reads this environment alone, so another machine's config push does not render the page again.
+  const presentation = useAtomValue(environmentPresentations.presentationAtom(environmentId));
+  const environment = useMemo(
+    () => settingsTarget(environmentId, presentation) ?? undefined,
+    [environmentId, presentation],
   );
   const canWrite = useEnvironmentScope(
     environment === undefined ? null : environmentId,

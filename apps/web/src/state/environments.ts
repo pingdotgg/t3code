@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   connectionCatalogDisplayUrl,
   hasRelayRoute,
+  type EnvironmentConnectionPhase,
   type EnvironmentPresentation as BaseEnvironmentPresentation,
 } from "@t3tools/client-runtime/connection";
 import { Discovery } from "@t3tools/client-runtime/relay";
@@ -60,6 +61,48 @@ export function useEnvironments() {
     environments,
     presentationById,
   };
+}
+
+export interface EnvironmentScopeCandidate {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+  readonly connection: { readonly phase: EnvironmentConnectionPhase };
+}
+
+const environmentScopeCandidatesAtom = Atom.make((get) => {
+  const next: EnvironmentScopeCandidate[] = [];
+  for (const [environmentId, entry] of get(environmentCatalog.catalogValueAtom).entries) {
+    const phase = get(environmentPresentations.connectionPhaseAtom(environmentId));
+    if (phase !== undefined) {
+      next.push({ environmentId, label: entry.target.label, connection: { phase } });
+    }
+  }
+  const previous = Option.getOrNull(get.self<ReadonlyArray<EnvironmentScopeCandidate>>());
+  return previous !== null &&
+    previous.length === next.length &&
+    next.every(
+      (candidate, index) =>
+        candidate.environmentId === previous[index]?.environmentId &&
+        candidate.label === previous[index]?.label &&
+        candidate.connection.phase === previous[index]?.connection.phase,
+    )
+    ? previous
+    : next;
+}).pipe(Atom.withLabel("web-environment-scope-candidates"));
+
+/** Every environment in catalog order, with what choosing among them reads. Config updates do not re-render. */
+export function useEnvironmentScopeCandidates(): ReadonlyArray<EnvironmentScopeCandidate> {
+  return useAtomValue(environmentScopeCandidatesAtom);
+}
+
+/** The listed environments, in the listed order. A change to any other environment does not re-render. */
+export function useSelectedEnvironments(
+  environmentIds: ReadonlyArray<EnvironmentId>,
+): ReadonlyArray<EnvironmentPresentation> {
+  const selected = useAtomValue(environmentPresentations.selectedPresentationsAtom(environmentIds));
+  return [...selected].map(([environmentId, presentation]) =>
+    projectEnvironmentPresentation(environmentId, presentation),
+  );
 }
 
 /** Provider statuses change on every push, so they live apart from the presentations. */

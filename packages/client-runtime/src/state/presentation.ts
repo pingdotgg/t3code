@@ -183,6 +183,27 @@ export function createEnvironmentPresentationAtoms<E>(input: {
     return previous;
   }).pipe(Atom.withLabel("environment-presentations"));
 
+  // Only the listed environments, in the listed order, so a view scoped to some of them is not
+  // woken when another one's config, connection or catalog entry changes.
+  const selectedPresentationsFamily = Atom.family((key: string) => {
+    const environmentIds = JSON.parse(key) as ReadonlyArray<EnvironmentId>;
+    return Atom.make((get) => {
+      const next = new Map<EnvironmentId, EnvironmentPresentation>();
+      for (const environmentId of environmentIds) {
+        const presentation = get(presentationAtom(environmentId));
+        if (presentation !== null) {
+          next.set(environmentId, presentation);
+        }
+      }
+      const previous = Option.getOrNull(
+        get.self<ReadonlyMap<EnvironmentId, EnvironmentPresentation>>(),
+      );
+      return previous !== null && mapsEqual(previous, next) ? previous : next;
+    });
+  });
+  const selectedPresentationsAtom = (environmentIds: ReadonlyArray<EnvironmentId>) =>
+    selectedPresentationsFamily(JSON.stringify(environmentIds));
+
   // Enabled environments only, like the full server-configs map, but without providers, so
   // capability checks on every sidebar row and markdown link skip provider status pushes.
   const serverConfigsAtom = Atom.make((get) => {
@@ -245,6 +266,7 @@ export function createEnvironmentPresentationAtoms<E>(input: {
     connectionAtom,
     connectionPhaseAtom,
     presentationsAtom,
+    selectedPresentationsAtom,
     serverConfigsAtom,
     providersByEnvironmentAtom,
     presentationsWithProvidersAtom,

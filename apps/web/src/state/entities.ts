@@ -4,6 +4,7 @@ import * as Option from "effect/Option";
 import { msg } from "gt-react";
 import { delegatedChildIsWorking } from "@t3tools/client-runtime/state/models";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
+import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import type {
   EnvironmentProject,
   EnvironmentThread,
@@ -122,6 +123,21 @@ export function useProjects(): ReadonlyArray<EnvironmentProject> {
  */
 export function useServerConfigs() {
   return useAtomValue(environmentPresentations.serverConfigsAtom);
+}
+
+const EMPTY_SERVER_CONFIGS_ATOM = Atom.make<ReadonlyMap<EnvironmentId, EnvironmentServerConfig>>(
+  new Map(),
+);
+
+/** Selects from one enabled environment's presentation config; skips unrelated config pushes. */
+export function useServerConfig<T>(
+  environmentId: EnvironmentId | null | undefined,
+  selector: (config: EnvironmentServerConfig | null) => T,
+): T {
+  return useAtomValue(
+    environmentId ? environmentPresentations.serverConfigsAtom : EMPTY_SERVER_CONFIGS_ATOM,
+    (configs) => selector(environmentId ? (configs.get(environmentId) ?? null) : null),
+  );
 }
 
 function sameEnvironmentIdSet(

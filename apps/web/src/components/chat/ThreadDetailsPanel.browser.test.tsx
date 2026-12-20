@@ -103,6 +103,18 @@ vi.mock(import("~/state/entities"), async (importOriginal) => {
     useQuietThreadShell: threadShell as never,
     readThreadShell: threadShell as never,
     useThreadIssueLinks: (() => state.issues) as never,
+    useServerConfig: ((
+      environmentId: EnvironmentId | null | undefined,
+      selector: (config: unknown) => unknown,
+    ) =>
+      selector(
+        state.configLoaded && environmentId === EnvironmentId.make("environment")
+          ? {
+              scratchWorkspaceRoot: SCRATCH_ROOT,
+              environment: { capabilities: { pullRequests: true } },
+            }
+          : null,
+      )) as never,
     useServerConfigs: (() =>
       new Map(
         state.configLoaded
