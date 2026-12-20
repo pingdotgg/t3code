@@ -22,10 +22,11 @@ async function withOutboxLock(signal: AbortSignal, modify: () => void) {
     await new Promise<void>((resolve, reject) => {
       const transaction = database.transaction(KEY, "readwrite");
       transaction.onabort = () => reject(transaction.error);
-      transaction.oncomplete = () => resolve();
       transaction.objectStore(KEY).get(KEY).onsuccess = () => {
         try {
           if (!signal.aborted) modify();
+          // A later transaction abort cannot roll back the localStorage write.
+          resolve();
         } catch (cause) {
           reject(cause);
         }
