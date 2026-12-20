@@ -811,8 +811,31 @@ const make = Effect.gen(function* () {
         artifactOpt.value.asset.size,
       ))
     ) {
-      yield* Ref.set(downloadedArtifactRef, Option.none());
-      yield* updateState(reduceDesktopUpdateStateOnDownloadLost);
+      const cleared = yield* stateMutex.withPermits(1)(
+        Effect.gen(function* () {
+          if (Option.isSome(yield* Ref.get(activeUpdateActionRef))) {
+            return false;
+          }
+          const current = yield* Ref.get(updateStateRef);
+          if (current.downloadedVersion !== retained.downloadedVersion) {
+            return false;
+          }
+          const nextState = reduceDesktopUpdateStateOnDownloadLost(current);
+          yield* Ref.set(updateStateRef, nextState);
+          yield* PubSub.publish(stateChanges, nextState);
+          yield* Ref.set(downloadedArtifactRef, Option.none());
+          return true;
+        }),
+      );
+      if (!cleared) {
+        return {
+          accepted: false,
+          completed: false,
+          failed: false,
+          state: yield* Ref.get(updateStateRef),
+        };
+      }
+      yield* emitState;
       const download = yield* downloadAvailableUpdate(true);
       if (!download.completed) {
         return {
