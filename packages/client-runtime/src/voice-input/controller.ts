@@ -94,7 +94,10 @@ export type VoiceDraftSnapshot = {
   readonly selection: {
     readonly start: number;
     readonly end: number;
-    readonly appendBoundary?: "line" | "mark";
+    readonly appendBoundary?: (
+      text: string,
+      transcript: string,
+    ) => "line" | "mark" | "space" | undefined;
   };
 };
 
@@ -233,11 +236,11 @@ export function resolveTranscriptCommit(
   const language = locale.split(/[-_]/)[0]!.toLowerCase();
   let insertion = replacement;
   const boundary =
-    fullSelection &&
-    end === text.length &&
-    (unchanged ? captured : current).selection.appendBoundary;
+    fullSelection && end === text.length && captured.selection.appendBoundary?.(text, replacement);
   if (boundary === "line") {
     insertion = `\n${replacement}`;
+  } else if (boundary === "space") {
+    insertion = ` ${replacement}`;
   } else if (isEmptySelection && !WORD_SPACELESS_LANGUAGES.has(language)) {
     const auto = language === "auto";
     // Auto has no resolved locale: space known word-separated scripts without changing CJK.

@@ -46,12 +46,14 @@ import { ReplaceStep } from "@tiptap/pm/transform";
 import { splitPromptIntoComposerSegments } from "./mentions.ts";
 import { contentColumn, indentWidth, nextOrderedMarkerText } from "./listContinuation.ts";
 import {
+  inlineMarkdownUnitMarks,
   MARKDOWN_SOURCE_MARK,
   parseInlineMarkdown,
   RICH_TEXT_DELIMITERS,
   type RichTextMark,
 } from "./richText.ts";
 import { collectInlineContextIds } from "./inlineContextReferences.ts";
+import { isInsideMarkdownCode } from "@t3tools/shared/composerContextReferences";
 import { composerMathRanges } from "@t3tools/shared/composerInlineTokens";
 import { markdownMathRanges } from "./markdownMath.ts";
 
@@ -570,7 +572,7 @@ const ComposerHorizontalRuleExtension = HorizontalRule.extend({
   },
 });
 
-export function isTrailingLineAfterRule(doc: ProseMirrorNode, index: number): boolean {
+function isTrailingLineAfterRule(doc: ProseMirrorNode, index: number): boolean {
   const block = doc.child(index);
   return (
     index === doc.childCount - 1 &&
@@ -622,6 +624,27 @@ function parseTaskPrefix(head: string): { prefix: TaskLinePrefix; markerLength: 
     },
     markerLength: match[0].length,
   };
+}
+
+const HORIZONTAL_RULE = /^([-*_])(?:[ \t]*\1){2,}[ \t]*\r?$/;
+
+// The owner may be offscreen or edited since recording started. Use the Markdown that will be rebuilt.
+export function richTextAppendBoundary(
+  text: string,
+  transcript: string,
+): "line" | "mark" | "space" | undefined {
+  const start = text.lastIndexOf("\n") + 1;
+  const line = text.slice(start);
+  const block = parseOpeningFence(line) || HORIZONTAL_RULE.test(line);
+  if (!block && !/[*_~`]$/.test(line)) return;
+  if (start && isInsideMarkdownCode(text, start) && isInsideMarkdownCode(text, text.length)) return;
+  if (block) return "line";
+
+  // The sent message also recognizes underscore emphasis. Only force a space if the mark would break.
+  const underscores = line.endsWith("_");
+  if (inlineMarkdownUnitMarks(line, underscores).at(-1) !== null) return;
+  const joined = inlineMarkdownUnitMarks(line + transcript.slice(0, 2), underscores);
+  return joined[line.length - 1] === null ? "mark" : "space";
 }
 
 export function parseOpeningFence(line: string): { fence: string; language: string } | null {
@@ -1050,7 +1073,7 @@ export function buildTiptapContent(
     }
     const opening = blockSyntax ? parseOpeningFence(line) : null;
     if (!opening) {
-      if (blockSyntax && /^([-*_])(?:[ \t]*\1){2,}[ \t]*\r?$/.test(line)) {
+      if (blockSyntax && HORIZONTAL_RULE.test(line)) {
         entries.push({ rule: line });
         continue;
       }

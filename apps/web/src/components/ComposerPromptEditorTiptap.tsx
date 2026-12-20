@@ -109,10 +109,10 @@ import {
   ComposerTaskListExtension,
   flatToMarkdown,
   flatToPm,
-  isTrailingLineAfterRule,
   markdownToFlat,
   pmToFlat,
   renumberFollowingItems,
+  richTextAppendBoundary,
   serializeEditorDoc,
   serializedMarkdownOffset,
   serializeSelection,
@@ -2592,27 +2592,9 @@ function ComposerPromptEditorTiptapInner(
               !selection.empty &&
               selection.from === range.from &&
               selection.to === range.to);
-          const offsets = fullSelection
-            ? { start: 0, end: value.length }
-            : selectionRangeRef.current;
-          const last = doc.lastChild;
-          if (
-            (last?.type.name === "codeBlock" && (last.attrs.close || !last.content.size)) ||
-            isTrailingLineAfterRule(doc, doc.childCount - 1)
-          ) {
-            return { ...offsets, appendBoundary: "line" };
+          if (fullSelection) {
+            return { start: 0, end: value.length, appendBoundary: richTextAppendBoundary };
           }
-          const tail = range.$to.nodeBefore;
-          if (
-            tail?.marks.some(
-              (mark) =>
-                mark.type.name !== MARKDOWN_SOURCE_MARK ||
-                inlineMarkdownUnitMarks(tail.textContent).at(-1) === null,
-            )
-          ) {
-            return { ...offsets, appendBoundary: "mark" };
-          }
-          return offsets;
         }
         return selectionRangeRef.current;
       },
