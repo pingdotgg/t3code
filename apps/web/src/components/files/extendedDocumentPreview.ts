@@ -727,13 +727,12 @@ export async function openDocument(
       const stylesRoot = parseXml(officeXmlDecoder(styles).decode(styles));
       named = find(stylesRoot, "office:styles");
       fontFaces = find(stylesRoot, "style:font-face");
-      if (kind === "odp")
-        for (const layer of find(stylesRoot, "draw:layer"))
-          if (
-            layer.attrs["draw:name"] &&
-            ["none", "printer"].includes(layer.attrs["draw:display"]?.trim() ?? "")
-          )
-            odfHiddenLayers.add(layer.attrs["draw:name"]);
+      for (const layer of find(stylesRoot, "draw:layer"))
+        if (
+          layer.attrs["draw:name"] &&
+          ["none", "printer"].includes(layer.attrs["draw:display"]?.trim() ?? "")
+        )
+          odfHiddenLayers.add(layer.attrs["draw:name"]);
     }
   } catch (cause) {
     if (!isPreviewError(cause) && !(cause instanceof RangeError)) throw cause;
