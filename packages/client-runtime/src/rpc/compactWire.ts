@@ -1,7 +1,6 @@
 import * as Effect from "effect/Effect";
 
-// The Labs "Compact sync" switch. Each wire opt-in it covers reads this when a socket opens or a
-// subscription starts, so a change applies from the next connection.
+// Capture the setting before publishing a prepared connection to HTTP loaders and the RPC session.
 let enabled = false;
 let savedRead: Promise<void> | undefined;
 

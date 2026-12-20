@@ -9,7 +9,6 @@ import { HttpClient } from "effect/http";
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import type { PreparedConnection } from "../connection/model.ts";
 import * as ManagedRelay from "../relay/managedRelay.ts";
-import { columnsQuery } from "./columnWire.ts";
 import {
   executeAuthenticatedEnvironmentHttpRequest,
   withOrchestrationProtocolHeader,
@@ -37,7 +36,7 @@ export const fetchEnvironmentBoundedThreadSnapshot = Effect.fn(
       compactTurnItems: "1",
       dedupeBodies: "1",
       compactIds: "1",
-      ...columnsQuery(),
+      ...(input.prepared.compactSync ? { columns: "1" } : {}),
       compactItemBodies: "1",
       pruneOffWindowMessages: "1",
       deferWork: "1",

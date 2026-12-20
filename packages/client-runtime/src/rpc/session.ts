@@ -20,6 +20,7 @@ import {
   joinSocketFrameParts,
   SOCKET_ACK_WINDOW_QUERY_PARAM,
   SOCKET_BYTE_WINDOWED_STREAMS,
+  SOCKET_COLUMNS_QUERY_PARAM,
   SOCKET_FRAME_PARTS_QUERY_PARAM,
 } from "@t3tools/shared/socketFrameParts";
 import * as Cause from "effect/Cause";
@@ -586,6 +587,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
       return socket;
     };
     const socketUrl = new URL(connection.socketUrl);
+    if (connection.compactSync) socketUrl.searchParams.set(SOCKET_COLUMNS_QUERY_PARAM, "1");
     socketUrl.searchParams.set(SOCKET_FRAME_PARTS_QUERY_PARAM, "1");
     socketUrl.searchParams.set(SOCKET_ACK_WINDOW_QUERY_PARAM, String(DEFAULT_SOCKET_ACK_WINDOW));
     const layerSocket = Layer.effect(

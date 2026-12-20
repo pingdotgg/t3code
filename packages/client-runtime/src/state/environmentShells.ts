@@ -43,7 +43,6 @@ import {
   subscriptionRetryDelay,
 } from "../rpc/client.ts";
 import type { RpcSession } from "../rpc/session.ts";
-import { acceptColumnsInput } from "./columnWire.ts";
 import * as ShellSnapshotLoader from "./shellSnapshotHttp.ts";
 import type { DeferredShellSnapshot } from "./shellPullRequests.ts";
 import {
@@ -1186,7 +1185,6 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
           ...(omitOlderSettled ? { omitOlderSettled: true as const } : {}),
           compactShell: true as const,
           compactIds: true as const,
-          ...acceptColumnsInput(),
           acceptShellDeltas: true as const,
         };
         if (attemptId === null) {

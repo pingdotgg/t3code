@@ -132,7 +132,6 @@ import {
 // its opt-ins. T3CODE_WIRE_BENCHMARK_COMPACT_SYNC=1 sends them, to measure what they save.
 const COMPACT_SYNC = process.env.T3CODE_WIRE_BENCHMARK_COMPACT_SYNC === "1";
 const COMPACT_SYNC_HTTP = { columns: "1" } as const;
-const COMPACT_SYNC_WS = { acceptColumns: true } as const;
 
 // Keep client opt-ins exhaustive against contracts so newly added wire optimizations fail
 // typecheck here until the benchmark exercises them.
@@ -191,12 +190,8 @@ const CLIENT_THREAD_SUBSCRIPTION = {
   acceptTextDeltas: true,
   acceptPrunedOffWindowMessages: true,
   acceptHistoryGap: true,
-  ...(COMPACT_SYNC ? COMPACT_SYNC_WS : {}),
 } satisfies Required<
-  Omit<
-    OrchestrationV2SubscribeThreadInput,
-    "threadId" | "afterSequence" | keyof typeof COMPACT_SYNC_WS
-  >
+  Omit<OrchestrationV2SubscribeThreadInput, "threadId" | "afterSequence" | "acceptColumns">
 >;
 const CLIENT_SHELL_SUBSCRIPTION = {
   requestCompletionMarker: true,
@@ -205,14 +200,10 @@ const CLIENT_SHELL_SUBSCRIPTION = {
   compactShell: true,
   compactIds: true,
   acceptShellDeltas: true,
-  ...(COMPACT_SYNC ? COMPACT_SYNC_WS : {}),
 } satisfies Required<
   Omit<
     OrchestrationV2SubscribeShellInput,
-    | "afterSequence"
-    | "httpSnapshotFallback"
-    | "knownProjectIdentities"
-    | keyof typeof COMPACT_SYNC_WS
+    "afterSequence" | "httpSnapshotFallback" | "knownProjectIdentities" | "acceptColumns"
   >
 >;
 const CLIENT_SERVER_CONFIG_OPT_INS = {
@@ -1147,7 +1138,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
       const address = Context.get(server, HttpServer.HttpServer).address;
       if (!("port" in address)) return yield* Effect.die("Expected TCP server");
       const base = `http://127.0.0.1:${address.port}`;
-      const wsUrl = `${base.replace("http:", "ws:")}/ws?${ORCHESTRATION_PROTOCOL_QUERY_PARAM}=${ORCHESTRATION_PROTOCOL_VERSION}`;
+      const wsUrl = `${base.replace("http:", "ws:")}/ws?${ORCHESTRATION_PROTOCOL_QUERY_PARAM}=${ORCHESTRATION_PROTOCOL_VERSION}${COMPACT_SYNC ? "&columns=1" : ""}`;
 
       const httpGet = (
         route: string,

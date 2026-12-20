@@ -31,6 +31,7 @@ import {
 } from "./routes.ts";
 import { issueRemoteWebSocketTicket } from "../authorization/remote.ts";
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
+import { compactWireEnabled, savedCompactWireApplied } from "../rpc/compactWire.ts";
 import * as RpcSession from "../rpc/session.ts";
 import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
 
@@ -443,7 +444,10 @@ export const make = Effect.gen(function* () {
       (route) => checkRoute(entry, route),
       Effect.fnUntraced(function* (route) {
         yield* reportProgress({ stage: "preparing" });
-        const prepared = yield* resolver.prepare(routeEntry(entry, route));
+        const resolved = yield* resolver.prepare(routeEntry(entry, route));
+        // The opening progress event can already start HTTP snapshots alongside the socket.
+        yield* savedCompactWireApplied;
+        const prepared = compactWireEnabled() ? { ...resolved, compactSync: true } : resolved;
         const directBearerToken =
           prepared.socketHeaders !== undefined && prepared.httpAuthorization?._tag === "Bearer"
             ? prepared.httpAuthorization.token

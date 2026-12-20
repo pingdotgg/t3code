@@ -168,6 +168,7 @@ export interface DirectDpopConnection {
 }
 
 export interface PreparedConnection {
+  readonly compactSync?: boolean;
   readonly environmentId: EnvironmentId;
   readonly label: string;
   readonly httpBaseUrl: string;
