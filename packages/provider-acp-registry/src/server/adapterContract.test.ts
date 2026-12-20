@@ -4,6 +4,7 @@ import { makeAcpContractDriver, makeFakeAcpRuntime } from "@t3tools/provider-acp
 import * as AdapterContract from "@t3tools/provider-testing/adapterContract";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
 import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -89,4 +90,63 @@ it.effect("reports a turn a restart cut off before the agent kept its prompt as 
     Effect.scoped,
     Effect.provide(acpRegistryLayer.pipe(Layer.provideMerge(AdapterHarness.testLayer()))),
   ),
+);
+
+it.effect(
+  "keeps a Stop the agent answered, and drops an unknown turn only when a restart cut it",
+  () =>
+    Effect.gen(function* () {
+      const cancelled = yield* Deferred.make<void>();
+      const selfInvocation = yield* resolveSelfInvocation();
+      const openAdapter = Effect.fn("openAdapter")(function* (
+        options: Parameters<typeof makeFakeAcpRuntime>[0],
+      ) {
+        const fake = yield* makeFakeAcpRuntime(options);
+        const adapter = yield* makeAcpRegistryAdapter({
+          instanceId: ProviderInstanceId.make("acp-registry-stop"),
+          settings: FIXTURE_SETTINGS,
+          environment: {},
+          selfInvocation,
+          makeRuntime: (input) => Effect.succeed(fake.attach(input)),
+        });
+        return yield* AdapterHarness.open(adapter, { model: "default" });
+      });
+      const harness = yield* openAdapter({
+        onPrompt: (payload, _options, controller) =>
+          payload.prompt.some((block) => block.type === "text" && block.text.includes("STOP ME"))
+            ? controller
+                .emitText("Working...")
+                .pipe(
+                  Effect.andThen(Deferred.await(cancelled)),
+                  Effect.as({ stopReason: "cancelled" as const }),
+                )
+            : controller.emitText("OK").pipe(Effect.as({ stopReason: "end_turn" as const })),
+        onCancel: () => Deferred.succeed(cancelled, undefined).pipe(Effect.asVoid),
+      });
+      const thread = yield* harness.ensureThread();
+      yield* thread.turn("First request.");
+      const stopped = yield* thread.startTurn("STOP ME: a request the agent saves.");
+      const nativeTurnId = (yield* stopped.awaitStarted()).nativeTurnRef?.nativeId;
+      assert.isDefined(nativeTurnId);
+      yield* stopped.interrupt();
+      yield* stopped.awaitTerminal();
+      const providerThread = thread.currentProviderThread();
+      assert.isTrue(
+        yield* harness.session.nativeTurnKept!({ providerThread, nativeTurnId: nativeTurnId! }),
+      );
+
+      // A reopened session never saw the turn: an ordinary send keeps it, a restart continuation does not.
+      const reopened = yield* openAdapter({});
+      const keptAfterReopen = (cutByRestart?: true) =>
+        reopened.session.nativeTurnKept!({
+          providerThread,
+          nativeTurnId: nativeTurnId!,
+          ...(cutByRestart === undefined ? {} : { cutByRestart }),
+        });
+      assert.isTrue(yield* keptAfterReopen());
+      assert.isFalse(yield* keptAfterReopen(true));
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(acpRegistryLayer.pipe(Layer.provideMerge(AdapterHarness.testLayer()))),
+    ),
 );

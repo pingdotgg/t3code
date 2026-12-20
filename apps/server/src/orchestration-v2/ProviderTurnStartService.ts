@@ -1679,7 +1679,13 @@ export const layer: Layer.Layer<
         session.nativeTurnKept !== undefined &&
         !(yield* (
           session
-            .nativeTurnKept({ providerThread, nativeTurnId: candidate.nativeTurnId })
+            .nativeTurnKept({
+              providerThread,
+              nativeTurnId: candidate.nativeTurnId,
+              ...(candidate.run.id === run.restartContinuationOfRunId
+                ? { cutByRestart: true as const }
+                : {}),
+            })
             // As when the turn ends: an unknown answer resends the request rather than losing it.
             .pipe(Effect.orElseSucceed(() => false))
         ));

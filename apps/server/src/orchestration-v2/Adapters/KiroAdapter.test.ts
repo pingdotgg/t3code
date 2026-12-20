@@ -302,6 +302,7 @@ const runKiroScript = Effect.fn("runKiroScript")(function* (input: {
       requestId: RuntimeRequestId,
       decision: ProviderApprovalDecision,
     ) => Effect.Effect<void, ProviderAdapterError>;
+    readonly nativeTurnKept: (nativeTurnId: string) => Effect.Effect<boolean, ProviderAdapterError>;
   }) => Effect.Effect<void, ProviderAdapterError>;
 }) {
   const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -415,6 +416,10 @@ const runKiroScript = Effect.fn("runKiroScript")(function* (input: {
       compact,
       interrupt: (providerTurnId) => session.interruptTurn({ providerThread, providerTurnId }),
       respond: (requestId, decision) => session.respondToRuntimeRequest({ requestId, decision }),
+      nativeTurnKept: (nativeTurnId) =>
+        session.nativeTurnKept === undefined
+          ? Effect.die("Kiro adapter does not offer nativeTurnKept")
+          : session.nativeTurnKept({ providerThread, nativeTurnId }),
     });
   }).pipe(Effect.scoped);
   // Closing the session stops the replay agent; every scripted frame must be used.
@@ -875,7 +880,7 @@ describe("KiroAdapter early Stop", () => {
           ...input.frames,
           ...closeSession,
         ],
-        drive: ({ events, startTurn, interrupt }) =>
+        drive: ({ events, startTurn, interrupt, nativeTurnKept }) =>
           Effect.gen(function* () {
             const running = yield* Deferred.make<ProviderTurnId>();
             const turn = yield* collectTurn(
@@ -898,7 +903,18 @@ describe("KiroAdapter early Stop", () => {
             // Stop decides the run's outcome. A Stop Kiro never acknowledges leaves the
             // turn open, since Kiro may still be working, for the user to Force stop.
             if (Exit.isSuccess(yield* Fiber.join(stop))) {
-              assert.equal(terminalStatus(yield* Fiber.join(turn)), "interrupted");
+              const turnEvents = yield* Fiber.join(turn);
+              assert.equal(terminalStatus(turnEvents), "interrupted");
+              // The next send asks by the id the stopped turn was stored under.
+              const storedTurn = turnEvents.findLast(
+                (event) => event.type === "provider_turn.updated",
+              );
+              const nativeTurnId =
+                storedTurn?.type === "provider_turn.updated"
+                  ? storedTurn.providerTurn.nativeTurnRef?.nativeId
+                  : undefined;
+              assert.isDefined(nativeTurnId);
+              assert.isTrue(yield* nativeTurnKept(nativeTurnId!));
             } else {
               assert.isUndefined(turn.pollUnsafe());
             }

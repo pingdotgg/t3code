@@ -3092,8 +3092,22 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         const lastPromptedTurn = yield* Ref.make<ActiveAcpTurn | null>(null);
         // Foreground completion releases the turn while its prompt RPC can remain open.
         const pendingWirePrompts = new Map<object, ActiveAcpTurn>();
-        // ACP agents need not persist a prompt they never answered, so only these turns are kept.
-        const keptNativeTurnIds = new Set<string>();
+        // ACP agents need not persist a prompt they never answered. Keyed by session and by both
+        // ids a turn can be stored under: false once sent, true once the agent answers it.
+        const promptAnswered = new Map<string, boolean>();
+        const promptAnsweredKey = (sessionId: string, turnId: string) => `${sessionId}\0${turnId}`;
+        const recordPromptAnswered = (context: ActiveAcpTurn, answered: boolean) => {
+          promptAnswered.set(
+            promptAnsweredKey(context.nativeThreadId, context.nativeTurnId),
+            answered,
+          );
+          if (context.nativePromptId !== undefined) {
+            promptAnswered.set(
+              promptAnsweredKey(context.nativeThreadId, context.nativePromptId),
+              answered,
+            );
+          }
+        };
         // Keyed by the agent's steer id; an injection can arrive before its send returns.
         const steerInjections = new Map<string, Deferred.Deferred<void>>();
         const steerInjection = (steerId: string) => {
@@ -9848,7 +9862,15 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               if (nativePromptId !== undefined) {
                 const context = yield* Ref.get(activeTurn);
                 if (context !== null && context.nativeThreadId === rawNotification.sessionId) {
-                  context.nativePromptId ??= nativePromptId;
+                  if (context.nativePromptId === undefined) {
+                    context.nativePromptId = nativePromptId;
+                    recordPromptAnswered(
+                      context,
+                      promptAnswered.get(
+                        promptAnsweredKey(context.nativeThreadId, context.nativeTurnId),
+                      ) ?? false,
+                    );
+                  }
                 }
               }
               const injectedSteerId = flavor.steering?.injectedSteerId?.(rawNotification);
@@ -12653,7 +12675,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   context.promptUsage = addAcpUsage(context.promptUsage, result.usage);
                 }
                 if (superseded()) return Effect.void;
-                keptNativeTurnIds.add(context.nativeTurnId);
+                recordPromptAnswered(context, true);
                 return Deferred.succeed(context.promptWireSettled, undefined).pipe(Effect.asVoid);
               }),
             ),
@@ -13287,7 +13309,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             yield* projectDeferredCarryoverTerminals(rehydratedCarryoverSubagents);
             // Retain projected terminals during wake drain so monotonic guards reject replayed spawns.
             if (isContinuationTurn) {
-              keptNativeTurnIds.add(nativeTurnId);
+              recordPromptAnswered(context, true);
               yield* Ref.set(continuationRequested, false);
               yield* Ref.update(wakeReports, ({ reports, offered }) => ({
                 reports: new Map([...reports].filter(([key]) => !offered.has(key))),
@@ -13381,6 +13403,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               dispatched: context.promptDispatched,
               released: context.foregroundIdle,
             };
+            recordPromptAnswered(context, false);
             context.promptSentAt = yield* Clock.currentTimeMillis;
             if (promptInactivityTimeoutMillis !== undefined) {
               context.lastBackgroundProgressTokens = (yield* readPromptBackgroundActivity(
@@ -14639,7 +14662,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   }),
               ),
             ),
-          nativeTurnKept: ({ nativeTurnId }) => Effect.succeed(keptNativeTurnIds.has(nativeTurnId)),
+          // A turn this process never saw was answered unless a restart cut it off.
+          nativeTurnKept: ({ providerThread, nativeTurnId, cutByRestart }) =>
+            Effect.succeed(
+              promptAnswered.get(
+                promptAnsweredKey(providerThread.nativeThreadRef?.nativeId ?? "", nativeTurnId),
+              ) ?? cutByRestart !== true,
+            ),
           readThreadSnapshot: Effect.fn("AcpAdapter.readThreadSnapshot")(
             function* (snapshotInput) {
               return yield* runtimeTransitionPermit.withPermit(
