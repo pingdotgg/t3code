@@ -450,11 +450,14 @@ it.effect("a tab in the user's browser is recorded here from its live view", () 
         const started = yield* callRecordingTool("preview_recording_start", { title: "Checkout" });
         expect(started).toMatchObject({ tabId: "ext:firefox-mac", recording: true });
         expect(started).toHaveProperty("note");
+        yield* TestClock.adjust("2 seconds");
         yield* callRecordingTool("preview_recording_checkpoint", { title: "Cart shows one item" });
+        yield* TestClock.adjust("1 second");
         // The tab closes: the recording keeps what it has and stops watching.
         yield* hub.endStream(streamId);
         yield* Deferred.await(released);
         expect(viewers).toEqual([1, 0]);
+        yield* TestClock.adjust("10 seconds");
 
         const stopped = yield* callRecordingTool("preview_recording_stop", {});
         expect(stopped).toMatchObject({
@@ -465,7 +468,8 @@ it.effect("a tab in the user's browser is recorded here from its live view", () 
             title: "Checkout",
             width: 640,
             height: 400,
-            checkpoints: [{ title: "Cart shows one item", status: "passed" }],
+            durationMs: 3000,
+            checkpoints: [{ title: "Cart shows one item", status: "passed", offsetMs: 2000 }],
           },
         });
         const frames = NodeFS.readFileSync((stopped as { readonly path: string }).path, "utf8");

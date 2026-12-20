@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as TestClock from "effect/testing/TestClock";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -220,6 +221,42 @@ describe("SurfaceProofRecorder", () => {
           expect(payload).not.toContain("f_00001.png");
         }),
       ),
+    );
+
+    it.effect(
+      "a slow first picture does not shift later pictures away from their checkpoints",
+      () =>
+        withFakeFfmpeg(
+          Effect.gen(function* () {
+            const recorder = yield* SurfaceProofRecorder.SurfaceProofRecorder;
+            const key = "device:slow";
+            let picture: Uint8Array | null = null;
+            yield* recorder.startPolling({
+              key,
+              threadId: ThreadId.make("slow"),
+              surface: "device",
+              intervalMs: 30_000,
+              captureFrame: () => Effect.sync(() => picture),
+            });
+            yield* TestClock.adjust("2 seconds");
+            picture = makeTinyPng(255, 0, 0);
+            yield* recorder.checkpoint({ key, title: "First page" });
+            yield* TestClock.adjust("1 second");
+            picture = makeTinyPng(0, 0, 255);
+            const changed = yield* recorder.checkpoint({ key, title: "Second page" });
+            yield* TestClock.adjust("1 second");
+            const video = yield* recorder.stop({ key });
+            const fs = yield* FileSystem.FileSystem;
+            const manifest = yield* fs.readFileString(video.path);
+            const holds = Array.from(
+              manifest.matchAll(/duration ([\d.]+)/g),
+              ([, seconds]) => Number(seconds) * 1000,
+            );
+            expect(holds).toEqual([3000, 1000]);
+            expect(changed.offsetMs).toBe(holds[0]);
+            expect(video.durationMs).toBe(4000);
+          }),
+        ),
     );
 
     it.effect("polls device frames and cleans up via abortThread", () =>

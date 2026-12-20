@@ -20,6 +20,7 @@ import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -98,7 +99,7 @@ interface ActiveSession {
   readonly threadId: ThreadId;
   readonly surface: RecordingProofSurface;
   readonly startedAt: string;
-  readonly startedAtMs: number;
+  readonly elapsedMs: () => number;
   readonly tempDir: string;
   readonly ffmpeg: string;
   readonly captureLock: Semaphore.Semaphore;
@@ -111,7 +112,7 @@ interface ActiveSession {
   lastFrameBytes: Uint8Array | null;
   frameSeq: number;
   stopped: boolean;
-  captureHalted: boolean;
+  durationMs: number | null;
   cleanupRan: boolean;
   fiber: Fiber.Fiber<void, never> | null;
   watchdogFiber: Fiber.Fiber<void, never> | null;
@@ -157,6 +158,7 @@ function detectImageExt(bytes: Uint8Array, mimeType?: string): "png" | "jpg" {
 function ffmpegArgs(
   concatPath: string,
   outputPath: string,
+  durationMs: number,
   targetDims?: { readonly width: number; readonly height: number },
 ) {
   const vf =
@@ -164,7 +166,7 @@ function ffmpegArgs(
       ? (() => {
           const w = Math.max(2, Math.floor(targetDims.width / 2) * 2);
           const h = Math.max(2, Math.floor(targetDims.height / 2) * 2);
-          return `scale=${w}:${h}:force_original_aspect_ratio=decrease,pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2:color=black,format=yuv420p`;
+          return `scale=${w}:${h}:force_original_aspect_ratio=decrease:eval=frame,pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2:color=black:eval=frame,setsar=1,format=yuv420p`;
         })()
       : "scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p";
 
@@ -178,12 +180,16 @@ function ffmpegArgs(
     "concat",
     "-safe",
     "0",
+    // A resize must not reset the fps filter and discard pictures it still holds.
+    "-reinit_filter",
+    "0",
     "-i",
     concatPath,
+    // Resample sparse pictures by timestamp. Output -r can extend the last picture by seconds.
     "-vf",
-    vf,
-    "-r",
-    "24",
+    `${vf},fps=24`,
+    "-t",
+    String(durationMs / 1000),
     "-c:v",
     "libx264",
     "-preset",
@@ -306,7 +312,7 @@ const make = Effect.fn("SurfaceProofRecorder.make")(function* () {
   const haltCapture = Effect.fn("SurfaceProofRecorder.haltCapture")(function* (
     session: ActiveSession,
   ) {
-    session.captureHalted = true;
+    session.durationMs ??= session.elapsedMs();
     if (session.fiber !== null) {
       const fiber = session.fiber;
       session.fiber = null;
@@ -322,7 +328,7 @@ const make = Effect.fn("SurfaceProofRecorder.make")(function* () {
   ) {
     if (
       session.stopped ||
-      session.captureHalted ||
+      session.durationMs !== null ||
       bytes.byteLength === 0 ||
       session.frames.length >= MAX_RECORDED_FRAMES ||
       session.totalTempBytes + bytes.byteLength > MAX_RECORDING_TEMP_BYTES ||
@@ -340,7 +346,7 @@ const make = Effect.fn("SurfaceProofRecorder.make")(function* () {
     }
     const seq = session.frameSeq++;
     const file = NodePath.join(session.tempDir, `f_${String(seq).padStart(5, "0")}.${ext}`);
-    const atMs = Math.max(0, Math.round(performance.now() - session.startedAtMs));
+    const atMs = session.elapsedMs();
     yield* Effect.uninterruptible(
       Effect.gen(function* () {
         const wrote = yield* Effect.tryPromise({
@@ -364,7 +370,7 @@ const make = Effect.fn("SurfaceProofRecorder.make")(function* () {
     yield* Effect.uninterruptible(
       Effect.gen(function* () {
         session.stopped = true;
-        session.captureHalted = true;
+        session.durationMs ??= session.elapsedMs();
         if (session.watchdogFiber !== null) {
           const watchdog = session.watchdogFiber;
           session.watchdogFiber = null;
@@ -397,6 +403,8 @@ const make = Effect.fn("SurfaceProofRecorder.make")(function* () {
     const ffmpeg = (yield* HostProcess.Environment).SERVE_EMU_FFMPEG?.trim() || "ffmpeg";
     if (!sessions.has(input.key)) yield* checkEncoder(input.key, input.threadId, ffmpeg);
     const startedAt = DateTime.formatIso(yield* DateTime.now);
+    const clock = yield* Clock.Clock;
+    const start = clock.monotonicTimeNanosUnsafe();
     const created = yield* Effect.try({
       try: () => {
         const existing = sessions.get(input.key);
@@ -411,7 +419,11 @@ const make = Effect.fn("SurfaceProofRecorder.make")(function* () {
           surface: input.surface,
           startedAt,
           ffmpeg,
-          startedAtMs: performance.now(),
+          elapsedMs: () =>
+            Math.min(
+              MAX_RECORDING_DURATION_MS,
+              Math.round(Number(clock.monotonicTimeNanosUnsafe() - start) / 1_000_000),
+            ),
           tempDir,
           captureLock: Semaphore.makeUnsafe(1),
           ...(input.title ? { title: input.title } : {}),
@@ -421,7 +433,7 @@ const make = Effect.fn("SurfaceProofRecorder.make")(function* () {
           lastFrameBytes: null,
           frameSeq: 0,
           stopped: false,
-          captureHalted: false,
+          durationMs: null,
           cleanupRan: false,
           fiber: null,
           watchdogFiber: null,
@@ -478,9 +490,9 @@ const make = Effect.fn("SurfaceProofRecorder.make")(function* () {
       Stream.takeUntil(isEnd),
       Stream.runForEach((record) =>
         Effect.gen(function* () {
-          if (session.stopped || session.captureHalted) return;
+          if (session.stopped || session.durationMs !== null) return;
           if (isEnd(record)) {
-            session.captureHalted = true;
+            session.durationMs = session.elapsedMs();
             return;
           }
           if (record.byteLength <= SURFACE_MEDIA_ENVELOPE_HEADER_BYTES) return;
@@ -513,7 +525,7 @@ const make = Effect.fn("SurfaceProofRecorder.make")(function* () {
       Effect.ignore,
       Effect.forkIn(scope, { startImmediately: true }),
     );
-    if (session.stopped || session.captureHalted || sessions.get(input.key) !== session) {
+    if (session.stopped || session.durationMs !== null || sessions.get(input.key) !== session) {
       yield* Fiber.interrupt(fiber).pipe(Effect.ignore);
       return { startedAt: session.startedAt };
     }
@@ -528,10 +540,10 @@ const make = Effect.fn("SurfaceProofRecorder.make")(function* () {
     const captureOnce = (session: ActiveSession) =>
       session.captureLock.withPermits(1)(
         Effect.gen(function* () {
-          if (session.stopped || session.captureHalted) return;
+          if (session.stopped || session.durationMs !== null) return;
           const result = yield* input.captureFrame().pipe(Effect.orElseSucceed(() => null));
           if (result === "stop") {
-            session.captureHalted = true;
+            session.durationMs ??= session.elapsedMs();
             return;
           }
           if (result !== null) {
@@ -553,17 +565,17 @@ const make = Effect.fn("SurfaceProofRecorder.make")(function* () {
     }
     // Seed an initial frame synchronously before returning so even a brief recording has frames.
     yield* captureOnce(session);
-    if (session.stopped || session.captureHalted || sessions.get(input.key) !== session) {
+    if (session.stopped || session.durationMs !== null || sessions.get(input.key) !== session) {
       return { startedAt: session.startedAt };
     }
     const interval = Duration.millis(Math.max(100, input.intervalMs ?? DEFAULT_POLL_INTERVAL_MS));
     const fiber = yield* Effect.whileLoop({
       while: () =>
-        !session.stopped && !session.captureHalted && sessions.get(input.key) === session,
+        !session.stopped && session.durationMs === null && sessions.get(input.key) === session,
       body: () => Effect.sleep(interval).pipe(Effect.andThen(captureOnce(session))),
       step: () => undefined,
     }).pipe(Effect.ignore, Effect.forkIn(scope));
-    if (session.stopped || session.captureHalted || sessions.get(input.key) !== session) {
+    if (session.stopped || session.durationMs !== null || sessions.get(input.key) !== session) {
       yield* Fiber.interrupt(fiber).pipe(Effect.ignore);
       return { startedAt: session.startedAt };
     }
@@ -587,13 +599,16 @@ const make = Effect.fn("SurfaceProofRecorder.make")(function* () {
         message: `A recording supports at most ${RECORDING_PROOF_MAX_CHECKPOINTS} checkpoints.`,
       });
     }
-    if (session.captureNow && !session.captureHalted) {
+    if (session.captureNow && session.durationMs === null) {
       yield* session.captureNow().pipe(Effect.ignore);
     }
-    const offsetMs = Math.max(
-      session.checkpoints.at(-1)?.offsetMs ?? 0,
-      Math.round(performance.now() - session.startedAtMs),
-    );
+    if (session.durationMs !== null || sessions.get(input.key) !== session) {
+      return yield* new SurfaceProofRecordingError({
+        code: "not_active",
+        message: "Capture has ended. Stop the recording to save the video so far.",
+      });
+    }
+    const offsetMs = session.elapsedMs();
     const status = input.status ?? "passed";
     const entry: RecordingProofCheckpoint = {
       title: input.title,
@@ -643,38 +658,41 @@ const make = Effect.fn("SurfaceProofRecorder.make")(function* () {
             }
           }),
         );
-        if (session.captureNow && !session.captureHalted) {
+        if (session.captureNow && session.durationMs === null) {
           yield* session.captureNow().pipe(Effect.ignore);
         }
         yield* Effect.uninterruptible(
           Effect.gen(function* () {
             session.stopped = true;
-            session.captureHalted = true;
+            session.durationMs ??= session.elapsedMs();
             yield* runStopCleanupOnce(session);
           }),
         );
 
-        if (session.frames.length === 0) {
+        const lastFrame = session.frames.at(-1);
+        if (!lastFrame) {
           return yield* new SurfaceProofRecordingError({
             code: "no_frames",
             message: "The recording captured no frames.",
           });
         }
 
-        const totalDurationMs = Math.max(500, Math.round(performance.now() - session.startedAtMs));
+        // Include the final picture's reading time in the duration shown on the proof card.
+        const totalDurationMs = Math.min(
+          MAX_RECORDING_DURATION_MS,
+          Math.max(500, session.durationMs ?? session.elapsedMs(), lastFrame.atMs + 400),
+        );
         const concatLines: string[] = [];
         for (let i = 0; i < session.frames.length; i += 1) {
           const cur = session.frames[i]!;
           const next = session.frames[i + 1];
-          const durMs = next
-            ? Math.max(40, next.atMs - cur.atMs)
-            : Math.max(400, totalDurationMs - cur.atMs);
+          // The first picture fills the wait for it. Later pictures stay at their checkpoint times.
+          const durMs = (next?.atMs ?? totalDurationMs) - (i === 0 ? 0 : cur.atMs);
+          if (durMs <= 0) continue;
           concatLines.push(`file '${cur.file.replaceAll("'", "'\\''")}'`);
           concatLines.push(`duration ${(durMs / 1000).toFixed(4)}`);
         }
-        concatLines.push(
-          `file '${session.frames[session.frames.length - 1]!.file.replaceAll("'", "'\\''")}'`,
-        );
+        concatLines.push(`file '${lastFrame.file.replaceAll("'", "'\\''")}'`);
 
         const concatPath = NodePath.join(session.tempDir, "frames.txt");
         yield* Effect.tryPromise({
@@ -720,7 +738,7 @@ const make = Effect.fn("SurfaceProofRecorder.make")(function* () {
         const result = yield* runner
           .run({
             command: session.ffmpeg,
-            args: ffmpegArgs(concatPath, finalPath, targetDims),
+            args: ffmpegArgs(concatPath, finalPath, totalDurationMs, targetDims),
             timeout: "90 seconds",
             maxOutputBytes: 4096,
             outputMode: "truncate",
