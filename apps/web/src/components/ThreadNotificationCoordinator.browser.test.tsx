@@ -1,6 +1,7 @@
 import type { ClientSettings } from "@t3tools/contracts/settings";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
+import { getMessages } from "gt-react";
 import { act } from "../../test/render";
 import type { AnyRouter } from "@tanstack/react-router";
 import { Atom, AtomRegistry } from "effect/reactivity";
@@ -228,6 +229,8 @@ function setup() {
     } else {
       for (const listener of routes) listener();
     }
+    // Alerts wait for the locale's messages; a later load settles after theirs.
+    await getMessages();
   };
   const complete = async () => {
     state.completedAt = "2026-09-13T10:00:00.000Z";

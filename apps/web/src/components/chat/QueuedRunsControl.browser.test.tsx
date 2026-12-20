@@ -34,10 +34,15 @@ vi.mock(import("../../state/entities"), async (importOriginal) => ({
   ...(await importOriginal()),
   useQuietThreadProjection: (() => state.projection) as never,
   // The linked environment is connected, but its thread is not in the loaded shell.
-  useQuietThreadShell: ((target: { readonly environmentId: string } | null) =>
-    target === null || target.environmentId === "environment:linked"
-      ? null
-      : { title: "Release lead" }) as never,
+  useQuietThreadShellSelector: ((
+    target: { readonly environmentId: string } | null,
+    select: (shell: { readonly title: string } | null) => unknown,
+  ) =>
+    select(
+      target === null || target.environmentId === "environment:linked"
+        ? null
+        : { title: "Release lead" },
+    )) as never,
 }));
 
 vi.mock(import("../../state/environments"), async (importOriginal) => ({
@@ -474,6 +479,7 @@ it("keeps the send shortcut without sending while editing the first queued messa
   state.workflow = {
     activeRun: { id: "run:active" },
     canPromoteToSteer: true,
+    canReorder: true,
     queuedRuns: [
       {
         run: { id: firstRunId, userMessageId: "message:first" },
@@ -501,10 +507,12 @@ it("keeps the send shortcut without sending while editing the first queued messa
     expect(ref.current?.steerNext(false)).toBe(true);
   });
   expect(state.commandCalls).toBe(1);
-  const moveDown = page.getByRole("button", { name: "Move down" });
-  await expect.element(moveDown).toBeEnabled();
+  const reorderGrip = page
+    .getByRole("button", { name: "Reorder queued message (drag, or press the arrow keys)" })
+    .first();
+  await expect.element(reorderGrip).toBeEnabled();
   await screen.rerender(<QueuedRunsControl {...baseProps} canOperateThread={false} />);
-  await expect.element(moveDown).not.toBeInTheDocument();
+  await expect.element(reorderGrip).not.toBeInTheDocument();
 });
 
 it("shows a queued code fragment with its first line's indentation", async () => {

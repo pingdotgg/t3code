@@ -182,6 +182,8 @@ it("a first New worktree send reaches launch while Git status is pending", async
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    // A background start hands the user a fresh draft, so the setup card would show elsewhere.
+    startThreadsInBackground: false,
   });
   const draftId = DraftId.make("draft-git-status-pending");
   useComposerDraftStore

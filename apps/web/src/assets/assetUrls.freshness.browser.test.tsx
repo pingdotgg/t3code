@@ -25,6 +25,9 @@ vi.mock("~/state/session", () => ({
 vi.mock("~/state/filesystem", () => ({
   useFilesystemReadAccess: () => ({ canReadFiles: true, isPending: false }),
 }));
+vi.mock("~/state/presentation", () => ({
+  environmentPresentations: { connectionPhaseAtom: () => Atom.make(undefined) },
+}));
 vi.mock("~/state/use-atom-query-runner", () => ({ useAtomQueryRunner: () => vi.fn() }));
 
 import { useAssetUrlState } from "./assetUrls";
