@@ -137,6 +137,14 @@ const SCREENCAST_SETTLE_MS = 200;
 const SCREENCAST_MOTION_FRAMES = 4;
 const SCREENCAST_MOTION_WINDOW_MS = 300;
 const SCREENCAST_MOTION_QUALITY = 50;
+// Motion nobody has acted on for this long is a page animating at rest. Its frames go back to
+// full size and the acks slow down instead, so the text beside the animation is sharp again.
+// Chromium sends the next paint after an ack, whatever it shows; skipping paints by count
+// (everyNthFrame) can land on one phase of a loop every time.
+const SCREENCAST_AMBIENT_AFTER_MS = 1000;
+const SCREENCAST_AMBIENT_ACK_INTERVAL_MS = 150;
+// Longer than the ack spacing plus the wait for the page's next paint.
+const SCREENCAST_AMBIENT_SETTLE_MS = 500;
 const HOST_RECONNECT_DELAY = "1 second";
 const DESKTOP_ATTACH_TIMEOUT = "10 seconds";
 // A viewer still is best-effort; a capture Chromium never answers must not hold the capture lock.
@@ -467,6 +475,8 @@ interface ViewerState {
   readonly resume: () => Promise<void>;
   paused: boolean;
   scrolledAt: number;
+  /** When this viewer last pressed, released, scrolled or typed. */
+  actedAt: number;
 
   requestedSize: { width: number; height: number; order: number } | null;
 }
@@ -3595,6 +3605,7 @@ const make = Effect.gen(function* () {
     switch (message.type) {
       case "mouse": {
         const action = message.action;
+        if (action === "down" || action === "up") viewer.actedAt = Date.now();
         const left = message.button === "left";
         if (left && action === "down") {
           const stale = viewer.selectPress;
@@ -3648,7 +3659,7 @@ const make = Effect.gen(function* () {
         return;
       }
       case "wheel":
-        viewer.scrolledAt = Date.now();
+        viewer.scrolledAt = viewer.actedAt = Date.now();
         // The offered options sit where the select was; a scroll moves it away from them.
         withdrawSelectMenu(viewer);
         await session.send("Input.dispatchMouseEvent", {
@@ -3661,6 +3672,7 @@ const make = Effect.gen(function* () {
         });
         return;
       case "key": {
+        viewer.actedAt = Date.now();
         const key = typeof message.key === "string" ? message.key : "";
         const code = typeof message.code === "string" ? message.code : "";
         const text = typeof message.text === "string" ? message.text : undefined;
@@ -3838,13 +3850,26 @@ const make = Effect.gen(function* () {
     // Chromium may drop the final frame during a burst; send a still when it settles.
     let framesInFlight = 0;
     let nextAckAt = 0;
-    const ackTurn = () => {
-      const ackAt = Math.max(Date.now(), nextAckAt);
-      nextAckAt = ackAt + SCREENCAST_ACK_INTERVAL_MS;
-      return sleepUntil(ackAt);
-    };
     let mayHaveDropped = false;
     let motion = false;
+    let motionSince = 0;
+    let ambient = false;
+    let lastAckAt = 0;
+    const ackTurn = (repeated: boolean) => {
+      let ackAt: number;
+      if (ambient && repeated) {
+        // Slow acks that match a looping animation's period sample one phase forever. A repeated
+        // frame is acked at once instead, so the next paint, a different phase, follows it.
+        ackAt = Math.max(Date.now(), lastAckAt + SCREENCAST_ACK_INTERVAL_MS);
+        nextAckAt = Math.max(nextAckAt, ackAt + SCREENCAST_ACK_INTERVAL_MS);
+      } else {
+        ackAt = Math.max(Date.now(), nextAckAt);
+        nextAckAt =
+          ackAt + (ambient ? SCREENCAST_AMBIENT_ACK_INTERVAL_MS : SCREENCAST_ACK_INTERVAL_MS);
+      }
+      lastAckAt = ackAt;
+      return sleepUntil(ackAt);
+    };
     const recentFrames: Array<number> = [];
     let lastFrameData: Buffer | null = null;
     const isDuplicateFrame = (data: Buffer) =>
@@ -3890,17 +3915,21 @@ const make = Effect.gen(function* () {
     const scheduleSettle = () => {
       if (viewerClosed || streamPaused) return;
       if (settleTimer !== null) clearTimeout(settleTimer);
-      settleTimer = setTimeout(() => {
-        settleTimer = null;
-        if (viewerClosed || streamPaused || (!motion && !mayHaveDropped)) return;
-        mayHaveDropped = false;
-        if (motion) {
-          motion = false;
-          recentFrames.length = 0;
-          void startScreencast(1);
-        }
-        void pushStill(true);
-      }, SCREENCAST_SETTLE_MS);
+      settleTimer = setTimeout(
+        () => {
+          settleTimer = null;
+          if (viewerClosed || streamPaused || (!motion && !mayHaveDropped)) return;
+          mayHaveDropped = false;
+          if (motion) {
+            motion = false;
+            ambient = false;
+            recentFrames.length = 0;
+            if (screencastScale !== 1) void startScreencast(1);
+          }
+          void pushStill(true);
+        },
+        ambient ? SCREENCAST_AMBIENT_SETTLE_MS : SCREENCAST_SETTLE_MS,
+      );
     };
     const pushStill = async (crispRecovery: boolean) => {
       const requestedGeneration = liveFrameGeneration;
@@ -4007,6 +4036,7 @@ const make = Effect.gen(function* () {
       resume: () => startScreencast(screencastScale),
       paused: streamPaused,
       scrolledAt: 0,
+      actedAt: 0,
       requestedSize: null,
     };
     yield* Effect.acquireRelease(
@@ -4050,8 +4080,9 @@ const make = Effect.gen(function* () {
       const hadInFlight = framesInFlight > 0;
       framesInFlight += 1;
       const data = Buffer.from(frame.data, "base64");
+      const repeated = isDuplicateFrame(data);
       const ack = Effect.promise(() =>
-        ackTurn().then(() => {
+        ackTurn(repeated).then(() => {
           framesInFlight -= 1;
           return session
             .send("Page.screencastFrameAck", { sessionId: frame.sessionId })
@@ -4061,17 +4092,27 @@ const make = Effect.gen(function* () {
       liveFrameGeneration += 1;
       // Set before the duplicate return: Chromium may drop the changed frame behind a duplicate.
       if (hadInFlight) mayHaveDropped = true;
-      if (isDuplicateFrame(data)) {
+      if (repeated) {
         runFork(ack);
-        if (!motion || settleTimer === null) scheduleSettle();
+        // A loop sampled at its own phase repeats a frame; that page is still painting.
+        if (!motion || ambient || settleTimer === null) scheduleSettle();
         return;
       }
       const arrivedAt = Date.now();
       recentFrames.push(arrivedAt);
       while (recentFrames[0]! < arrivedAt - SCREENCAST_MOTION_WINDOW_MS) recentFrames.shift();
+      const acting =
+        viewer.pressedButtons.size > 0 || arrivedAt - viewer.actedAt < SCREENCAST_AMBIENT_AFTER_MS;
       if (!motion && recentFrames.length >= SCREENCAST_MOTION_FRAMES) {
         motion = true;
+        motionSince = arrivedAt;
         void startScreencast(0.5);
+      } else if (ambient) {
+        // Whoever acts on the page wants its response fluid more than its text sharp.
+        if (acting) {
+          ambient = false;
+          void startScreencast(0.5);
+        }
       } else if (
         motion &&
         recentFrames.length <= 2 &&
@@ -4081,6 +4122,9 @@ const make = Effect.gen(function* () {
         // The arriving frame is still downscaled; ensure settle sends a crisp still if idle.
         mayHaveDropped = true;
         recentFrames.length = 0;
+        void startScreencast(1);
+      } else if (motion && !acting && arrivedAt - motionSince >= SCREENCAST_AMBIENT_AFTER_MS) {
+        ambient = true;
         void startScreencast(1);
       }
       if (pushFrame(data, ack) === "dropped") mayHaveDropped = true;
@@ -4110,6 +4154,7 @@ const make = Effect.gen(function* () {
               settleTimer = null;
             }
             motion = false;
+            ambient = false;
             mayHaveDropped = false;
             recentFrames.length = 0;
             screencastScale = 1;

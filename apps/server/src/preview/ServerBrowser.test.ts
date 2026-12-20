@@ -1340,6 +1340,92 @@ it.effect("pushes a crisp still when motion exits on slowdown and the page goes 
   ).pipe(Effect.provide(layer)),
 );
 
+it.effect("sharpens a page that keeps animating untouched without freezing a loop", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, tabId } = yield* ready;
+      const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
+      yield* viewer.input({ type: "takeControl" });
+      const session = contexts[0]!.sessions.at(-1)!;
+      yield* Stream.fromQueue(viewer.output).pipe(
+        Stream.filter((item) => item._tag === "frame"),
+        Stream.runHead,
+      );
+      yield* Queue.clear(viewer.output);
+      session.send.mockClear();
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
+
+      const emitAndAck = Effect.fnUntraced(function* (sessionId: number, advanceMs: number) {
+        session.emit("Page.screencastFrame", {
+          data: Buffer.from(`ambient-${sessionId}`).toString("base64"),
+          sessionId,
+          metadata: {},
+        });
+        const item = yield* Stream.fromQueue(viewer.output).pipe(
+          Stream.filter((entry) => entry._tag === "frame"),
+          Stream.runHead,
+        );
+        if (Option.isSome(item)) yield* Effect.forkScoped(item.value.ack);
+        yield* Effect.promise(() => vi.advanceTimersByTimeAsync(advanceMs));
+      });
+      const screencastCalls = () =>
+        session.send.mock.calls
+          .filter(([method]) => method === "Page.startScreencast")
+          .map(([, params]) => params);
+      const acked = (sessionId: number) =>
+        session.send.mock.calls.some(
+          ([method, params]) =>
+            method === "Page.screencastFrameAck" &&
+            (params as { sessionId: number }).sessionId === sessionId,
+        );
+      const half = { format: "jpeg", quality: 50, maxWidth: 640, maxHeight: 400 };
+      const full = { format: "jpeg", quality: 70, maxWidth: 1280, maxHeight: 800 };
+
+      // Motion starts at the fourth frame, 99 ms in, and is ambient a second later.
+      for (let sessionId = 1; sessionId <= 34; sessionId += 1) yield* emitAndAck(sessionId, 33);
+      expect(screencastCalls().at(-1)).toEqual(half);
+      yield* emitAndAck(35, 33);
+      expect(screencastCalls().at(-1)).toEqual(full);
+
+      // Acks, not a paint count, slow the frames: Chromium sends whatever the page shows next.
+      // Frame 35 took the first slow turn, so frame 36 waits 150 ms from that frame's ack.
+      yield* emitAndAck(36, 116);
+      expect(acked(36)).toBe(false);
+      yield* Effect.promise(() => vi.advanceTimersByTimeAsync(2));
+      expect(acked(36)).toBe(true);
+
+      // A loop as long as the ack spacing repeats a frame. It is released at once so the next
+      // paint follows, and neither it nor the wider spacing counts as the page going idle.
+      const startsBefore = screencastCalls().length;
+      for (const sessionId of [37, 38, 39, 40]) {
+        session.emit("Page.screencastFrame", {
+          data: Buffer.from("ambient-36").toString("base64"),
+          sessionId,
+          metadata: {},
+        });
+        yield* Effect.promise(() => vi.advanceTimersByTimeAsync(34));
+        expect(acked(sessionId)).toBe(true);
+        yield* Effect.promise(() => vi.advanceTimersByTimeAsync(166));
+      }
+      expect(screencastCalls().length).toBe(startsBefore);
+      expect(session.send.mock.calls.some(([method]) => method === "Page.captureScreenshot")).toBe(
+        false,
+      );
+
+      yield* viewer.input({ type: "wheel", x: 10, y: 10, deltaX: 0, deltaY: 120 });
+      yield* emitAndAck(41, 33);
+      expect(screencastCalls().at(-1)).toEqual(half);
+
+      yield* Effect.promise(() => vi.advanceTimersByTimeAsync(205));
+      expect(screencastCalls().at(-1)).toEqual(full);
+      expect(session.send.mock.calls.some(([method]) => method === "Page.captureScreenshot")).toBe(
+        true,
+      );
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.effect("falls back to the unshrunk still when isolated-world shrinking stalls", () =>
   Effect.scoped(
     Effect.gen(function* () {
