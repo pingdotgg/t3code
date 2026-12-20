@@ -306,7 +306,24 @@ export function AssistantCitationChip({
       citation,
       onUnavailable: () => setComposerSource(null),
     });
-    if (anchor !== sourceAnchor) return stopObserving;
+    if (anchor !== sourceAnchor) {
+      if (!source) return stopObserving;
+      // Base UI tracks the timeline's ancestors, but code and tables scroll inside the message.
+      let previous = source.range.getBoundingClientRect();
+      const onScroll = () => {
+        const popup = commentPopupRef.current?.getBoundingClientRect();
+        if (!popup) return;
+        const quote = source.range.getBoundingClientRect();
+        const overlaps = (rect: DOMRect) => rect.left < popup.right && rect.right > popup.left;
+        if (overlaps(quote) !== overlaps(previous)) setComposerSource({ ...source });
+        previous = quote;
+      };
+      source.source.addEventListener("scroll", onScroll, { capture: true, passive: true });
+      return () => {
+        source.source.removeEventListener("scroll", onScroll, { capture: true });
+        stopObserving();
+      };
+    }
     // Base UI hides the popup once its anchor scrolls out of view, leaving focus in an unseen editor.
     const { viewport } = sourceAnchor;
     const checkInView = () => {
