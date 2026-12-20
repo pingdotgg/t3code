@@ -85,7 +85,7 @@ interface RenderablePatchOptions {
 }
 
 // Only what `git diff -w` ignores: Unicode spaces and the byte-order mark are real changes.
-const GIT_IGNORED_WHITESPACE = /[ \t\r\n]/g;
+export const GIT_IGNORED_WHITESPACE = /[ \t\r\n]/g;
 
 // A diff costs lines times edits, so a rewritten file would freeze the app. A line that only one
 // side has never matches: leaving those lines out and putting them back gives the same rows.
