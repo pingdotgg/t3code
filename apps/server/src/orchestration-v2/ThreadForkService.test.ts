@@ -1,5 +1,6 @@
 import { assert, it } from "@effect/vitest";
 import {
+  CommandId,
   ContextTransferId,
   EnvironmentId,
   MessageId,
@@ -21,6 +22,7 @@ import * as ThreadForkService from "./ThreadForkService.ts";
 const sourceThreadId = ThreadId.make("thread:fork-snoozed-source");
 const targetThreadId = ThreadId.make("thread:fork-awake-target");
 const sourceRunId = RunId.make("run:fork-snoozed-source");
+const rollbackRequestId = CommandId.make("rollback:source");
 const providerInstanceId = ProviderInstanceId.make("codex");
 const modelSelection = {
   instanceId: providerInstanceId,
@@ -57,6 +59,12 @@ function makeSourceThread(): OrchestrationV2AppThread {
     settledOverride: null,
     settledAt: null,
     lastVisitedAt: null,
+    rollbackRequestId,
+    limitRecovery: {
+      runId: sourceRunId,
+      resetAt: DateTime.formatIso(snoozedUntil),
+      autoResume: true,
+    },
     snoozedUntil,
     snoozedAt,
     deletedAt: null,
@@ -177,6 +185,10 @@ it.effect("resets a fork's pin, snooze, settle and delegation state but keeps it
       thread: sourceThread,
     });
 
+    assert.equal(sourceThread.rollbackRequestId, rollbackRequestId);
+    assert.isTrue(sourceThread.limitRecovery?.autoResume);
+    assert.isUndefined(result.targetThread.rollbackRequestId);
+    assert.isUndefined(result.targetThread.limitRecovery);
     assert.isNull(result.targetThread.snoozedUntil);
     assert.isNull(result.targetThread.snoozedAt);
     assert.isNull(result.targetThread.lastSnoozeWakeAt);
@@ -228,9 +240,12 @@ it.effect("rejects in-progress and rolled-back fork sources", () =>
 it.effect("marks only requested forks as side chats and inherits parent permissions", () =>
   Effect.gen(function* () {
     const sourceRun = makeSourceRun("completed");
-    const sideChat = yield* planFork(sourceRun, makeSourceProjection(sourceRun), {
-      sideChat: true,
-    });
+    const parent = makeSourceProjection(sourceRun);
+    const sideChat = yield* planFork(sourceRun, parent, { sideChat: true });
+    assert.equal(parent.thread.rollbackRequestId, rollbackRequestId);
+    assert.isTrue(parent.thread.limitRecovery?.autoResume);
+    assert.isUndefined(sideChat.targetThread.rollbackRequestId);
+    assert.isUndefined(sideChat.targetThread.limitRecovery);
     assert.isTrue(sideChat.targetThread.lineage.sideChat);
     assert.equal(sideChat.targetThread.runtimeMode, "full-access");
     for (const runtimeMode of [
