@@ -4,12 +4,14 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Result from "effect/Result";
 import { ChildProcessSpawner } from "effect/process";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import type * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 import * as GitLabCli from "./GitLabCli.ts";
+import { decodeGitLabMergeRequestJson } from "./gitLabMergeRequests.ts";
 
 const mockedRun = vi.fn<SourceControlHost.SourceControlHost["Service"]["process"]["run"]>();
 const layer = it.layer(
@@ -105,6 +107,40 @@ layer("GitLabCli.layer", (it) => {
         ),
         null,
       );
+    }),
+  );
+
+  it.effect.each([
+    { label: "deleted fork (null)", sourceProjectId: null, expected: true },
+    { label: "omitted source_project_id", sourceProjectId: undefined, expected: undefined },
+    { label: "same project", sourceProjectId: 100, expected: false },
+  ])("classifies cross-repository state for $label", ({ sourceProjectId, expected }) =>
+    Effect.gen(function* () {
+      const raw = JSON.stringify({
+        iid: 44,
+        title: "Fix docs",
+        web_url: "https://gitlab.com/pingdotgg/t3code/-/merge_requests/44",
+        target_branch: "main",
+        source_branch: "fix-docs",
+        state: "merged",
+        merged_at: "2026-08-23T12:00:00Z",
+        ...(sourceProjectId === undefined ? {} : { source_project_id: sourceProjectId }),
+        target_project_id: 100,
+      });
+      const decoded = decodeGitLabMergeRequestJson(raw);
+      assert.isTrue(Result.isSuccess(decoded));
+      if (Result.isSuccess(decoded)) {
+        assert.strictEqual(decoded.success.isCrossRepository, expected);
+        assert.strictEqual(decoded.success.unresolvedSourceProjectId, undefined);
+      }
+
+      mockedRun.mockReturnValueOnce(Effect.succeed(processOutput(raw)));
+      const glab = yield* GitLabCli.GitLabCli;
+      const result = yield* glab.getMergeRequest({ cwd: "/repo", reference: "44" });
+      assert.strictEqual(result.isCrossRepository, expected);
+      expect(result).not.toHaveProperty("headRepositoryNameWithOwner");
+      expect(result).not.toHaveProperty("headRepositoryOwnerLogin");
+      expect(mockedRun).toHaveBeenCalledTimes(1);
     }),
   );
 

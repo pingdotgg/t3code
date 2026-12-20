@@ -100,9 +100,10 @@ function normalizeGitLabMergeRequestRecord(
 ): NormalizedGitLabMergeRequestRecord {
   const sourceProjectPath = projectPathWithNamespace(raw.source_project);
   const targetProjectPath = projectPathWithNamespace(raw.target_project);
+  // A deleted fork clears `source_project_id` to null while keeping `target_project_id`.
   const isCrossRepository =
-    typeof raw.source_project_id === "number" && typeof raw.target_project_id === "number"
-      ? raw.source_project_id !== raw.target_project_id
+    typeof raw.target_project_id === "number" && raw.source_project_id !== undefined
+      ? raw.source_project_id === null || raw.source_project_id !== raw.target_project_id
       : sourceProjectPath !== null && targetProjectPath !== null
         ? sourceProjectPath.toLowerCase() !== targetProjectPath.toLowerCase()
         : undefined;
