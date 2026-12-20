@@ -1,7 +1,7 @@
 import { EnvironmentId, MessageId, RunId, type RuntimeMode, ThreadId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 
 import { createThreadRuntimeModeSync, resumeThread } from "./resumeThread.ts";
 
@@ -15,6 +15,11 @@ describe("createThreadRuntimeModeSync", () => {
     // What the client's snapshot shows; the server's acknowledgements can run ahead of it.
     const snapshot = { runtimeMode: "approval-required" as RuntimeMode, sequence: 1 };
     const saveReplies: Array<() => void> = [];
+    const saveStarted: Array<() => void> = [];
+    const waitForSave = () =>
+      saveReplies.length > 0
+        ? Promise.resolve()
+        : new Promise<void>((resolve) => saveStarted.push(resolve));
     let serverSequence = snapshot.sequence;
     const sendWith = createThreadRuntimeModeSync();
     const send = (name: string, runtimeMode: RuntimeMode | undefined, saveFails = false) =>
@@ -25,7 +30,10 @@ describe("createThreadRuntimeModeSync", () => {
         setRuntimeMode: async (mode) => {
           log.push(`save ${mode}`);
           if (saveFails) return AsyncResult.failure(Cause.fail(new Error("not connected")));
-          await new Promise<void>((resolve) => saveReplies.push(resolve));
+          await new Promise<void>((resolve) => {
+            saveReplies.push(resolve);
+            saveStarted.shift()?.();
+          });
           return AsyncResult.success({ sequence: ++serverSequence });
         },
         run: async (mode, sequence) => {
@@ -34,13 +42,13 @@ describe("createThreadRuntimeModeSync", () => {
           return AsyncResult.success(undefined);
         },
       });
-    return { log, sequences, snapshot, saveReplies, send };
+    return { log, sequences, snapshot, saveReplies, waitForSave, send };
   }
 
   it("reports the acknowledged sequence until the snapshot catches up", async () => {
-    const { sequences, snapshot, saveReplies, send } = harness();
+    const { sequences, snapshot, saveReplies, waitForSave, send } = harness();
     const first = send("a", "full-access");
-    await vi.waitFor(() => expect(saveReplies).toHaveLength(1));
+    await waitForSave();
     saveReplies.shift()?.();
     await first;
     await send("b", "full-access");
@@ -59,7 +67,7 @@ describe("createThreadRuntimeModeSync", () => {
   });
 
   it("saves an overlapping send's pick against the mode the earlier send saved", async () => {
-    const { log, saveReplies, send } = harness();
+    const { log, saveReplies, waitForSave, send } = harness();
     const first = send("a", "full-access");
     const second = send("b", "approval-required");
     await Promise.resolve();
@@ -67,7 +75,7 @@ describe("createThreadRuntimeModeSync", () => {
 
     saveReplies.shift()?.();
     await first;
-    await vi.waitFor(() => expect(saveReplies).toHaveLength(1));
+    await waitForSave();
     saveReplies.shift()?.();
     await second;
 
@@ -80,9 +88,9 @@ describe("createThreadRuntimeModeSync", () => {
   });
 
   it("keeps a newer mode from another client when a send has no pick", async () => {
-    const { log, snapshot, saveReplies, send } = harness();
+    const { log, snapshot, saveReplies, waitForSave, send } = harness();
     const first = send("a", "full-access");
-    await vi.waitFor(() => expect(saveReplies).toHaveLength(1));
+    await waitForSave();
     saveReplies.shift()?.();
     await first;
     // Another client downgraded the thread after the save, and the snapshot caught up.
