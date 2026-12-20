@@ -22,6 +22,12 @@ export type PastedKey = {
   readonly text: string;
 };
 
+/** A key name must work as an env var and must not itself look like a key. */
+export function keyNameProblem(name: string, taken: readonly string[]) {
+  if (!/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(name) || detectPastedSecret(name)) return "invalid";
+  return taken.includes(name) ? "taken" : null;
+}
+
 interface PastedSecretChipsProps {
   readonly items: readonly PastedKey[];
   readonly savedNames: readonly string[];
@@ -81,10 +87,7 @@ function KeyDetails(props: PastedSecretChipsProps & { item: PastedKey; duplicate
   const [name, setName] = useState(item.name);
   const canRename =
     name !== item.name &&
-    /^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(name) &&
-    !detectPastedSecret(name) &&
-    !props.savedNames.includes(name) &&
-    !props.items.some((key) => key.name === name);
+    keyNameProblem(name, [...props.savedNames, ...props.items.map((key) => key.name)]) === null;
   if (confirming)
     return (
       <div className="space-y-2 text-xs">

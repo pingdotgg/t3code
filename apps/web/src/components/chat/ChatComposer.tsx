@@ -343,8 +343,15 @@ import {
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { Kbd } from "../ui/kbd";
 import { fillPendingSecretRequest } from "./SecretRequestCard";
-import { appendPendingKeys, hasPendingKeys, isPendingKey, usePendingKeys } from "./pendingKeys";
+import {
+  appendPendingKeys,
+  getPendingKeys,
+  hasPendingKeys,
+  isPendingKey,
+  usePendingKeys,
+} from "./pendingKeys";
 import { PastedSecretChips } from "./PastedSecretChips";
+import { AddSecretDialog } from "./AddSecretDialog";
 import { useAtomValue } from "@effect/atom-react";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -4014,10 +4021,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       if (original && original.id !== id) removeKey(original.id);
     }
   });
-  const saveKeys = async () => {
+  const saveKeys = async (pending: typeof keys) => {
     try {
       const saved = [];
-      for (const key of keys) {
+      for (const key of pending) {
         const result = await storeKey({
           environmentId,
           input: { threadId: activeThreadId ?? routeThreadRef.threadId, value: key.value },
@@ -4056,18 +4063,30 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       toastManager.add({ type: "error", title: gt`Could not secure all keys. Try again.` });
     }
   };
-  const secureKeys = () => {
+  const secureKeys = (pending = keys) => {
     if (!canStorePastedSecrets || duplicateNames || savingRef.current) return;
     savingRef.current = true;
     setSavingKeys(true);
     pendingDraftWork.begin(attachmentTargetKey);
-    void saveKeys().finally(() => {
+    void saveKeys(pending).finally(() => {
       pendingDraftWork.end(attachmentTargetKey);
       savingRef.current = false;
       setSavingKeys(false);
     });
   };
   const secureKeysStable = useStableCallback(secureKeys);
+  const [addSecretNames, setAddSecretNames] = useState<readonly string[] | null>(null);
+  const openAddSecret = useStableCallback(() =>
+    setAddSecretNames([
+      ...pastedSecretReferenceFiles(promptRef.current).map((ref) => ref.name),
+      ...keys.map((key) => key.name),
+    ]),
+  );
+  // An explicitly added key is secured right away, with any keys already waiting beside it.
+  const addSecret = (name: string, value: string) => {
+    setPendingKeys((current) => appendPendingKeys(current, [{ name, value, text: value }]));
+    secureKeys(getPendingKeys(attachmentTargetKey));
+  };
 
   /** Handles files and keys for focused and unfocused pastes; `handled` means nothing is left to insert as text. */
   const routeComposerPaste = (
@@ -4832,6 +4851,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       <ComposerAttachButton
         onOpenPicker={() => composerAttachInputRef.current?.click()}
         onPickFolder={canPickLocalFolder ? pickComposerFolderStable : undefined}
+        onAddSecret={canStorePastedSecrets && !requiresSelections ? openAddSecret : undefined}
       />
     ) : null;
   // Resolved outside the footer's JSX: inline, the prompt becomes a dependency of the whole footer and every typed character rebuilds it.
@@ -5320,7 +5340,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     type="button"
                     size="xs"
                     disabled={duplicateNames || !canStorePastedSecrets || savingKeys}
-                    onClick={secureKeysStable}
+                    onClick={() => secureKeysStable()}
                   >
                     {keys.length === 1
                       ? gt`Secure key`
@@ -5425,6 +5445,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   return (
     <>
       {composerForm}
+      {addSecretNames ? (
+        <AddSecretDialog
+          takenNames={addSecretNames}
+          onAdd={addSecret}
+          close={() => setAddSecretNames(null)}
+        />
+      ) : null}
       {addProviderRequest ? (
         <Suspense fallback={null}>
           <LazyComposerAddProviderDialog
