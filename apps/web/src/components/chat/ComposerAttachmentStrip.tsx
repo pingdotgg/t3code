@@ -633,7 +633,7 @@ export function AttachmentFilePreviewDialog({
     >
       <DialogPopup
         {...composerFloatingLayerProps}
-        className="h-[min(calc((100vh-var(--native-titlebar-height,0px))*0.85),52rem)] max-w-4xl overflow-hidden"
+        className="h-[min(85vh,52rem)] max-w-4xl overflow-hidden"
         showCloseButton={false}
       >
         <DialogTitle className="sr-only">{preview.name}</DialogTitle>

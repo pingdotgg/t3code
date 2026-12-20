@@ -1,5 +1,6 @@
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -79,11 +80,12 @@ import {
   computeFloatingBotResizedBounds,
   DEFAULT_FLOATING_BOT_ACCELERATOR,
   floatingBotContentSize,
+  floatingBotFrameFitsWindow,
   floatingBotPlacementArea,
-  floatingBotShownHeadroom,
   floatingBotThrowBoxAt,
   isCursorOnScreenEdge,
   isPointInsideFloatingBotFrame,
+  isPointOverFloatingBotMargin,
   parseFloatingBotGlassFrame,
   planFloatingBotThrow,
   type FloatingBotCursorSample,
@@ -94,6 +96,10 @@ import {
 } from "./FloatingBotGlass.ts";
 
 const WINDOWS_TITLEBAR_HEIGHT = 40;
+// A moved floating bot window shows again this long after the page drew its new geometry, so the
+// frame has reached the screen; and at the latest after FLOATING_BOT_MASK_TIMEOUT.
+const FLOATING_BOT_REVEAL_DELAY = "17 millis";
+const FLOATING_BOT_MASK_TIMEOUT = "300 millis";
 
 class ContextMenuImageCopyError extends Schema.TaggedError<ContextMenuImageCopyError>()(
   "ContextMenuImageCopyError",
@@ -484,10 +490,13 @@ export const make = Effect.gen(function* () {
   let floatingBotWindow: Electron.BrowserWindow | null = null;
   // The page that draws the panel.
   let floatingBotOwner: Electron.WebContents | null = null;
-  // The islands' box with its margin, in screen points; the window also reaches
-  // `floatingBotHeadroom` above it (see `placeFloatingBot`).
+  // The islands' box with its margin, in screen points; during a top-edge drag the window also
+  // reaches `floatingBotHeadroom` above it (see `placeFloatingBot`).
   let floatingBotBox: FloatingBotRect | null = null;
   let floatingBotHeadroom = 0;
+  // While a moved window waits, transparent, for the page to draw it: the headrooms it has had.
+  let floatingBotMaskHeadrooms: Set<number> | null = null;
+  let floatingBotMaskGeneration = 0;
   let floatingBotGlass: FloatingBotNativeGlass | null = null;
   let floatingBotGlassReady: Promise<FloatingBotNativeGlass> | null = null;
   const floatingBotOffsetByDisplay = new Map<number, FloatingBotPoint>();
@@ -509,6 +518,24 @@ export const make = Effect.gen(function* () {
   // A thrown panel flies in the gesture's fiber slot. Interrupting that fiber takes effect later,
   // so a flight's tick checks this to stop at once when a new gesture or a close stops it.
   let floatingBotFlightGeneration = 0;
+  const revealFloatingBot = () => {
+    if (floatingBotMaskHeadrooms === null) return;
+    floatingBotMaskHeadrooms = null;
+    if (floatingBotWindow && !floatingBotWindow.isDestroyed()) floatingBotWindow.setOpacity(1);
+  };
+  // A later top-edge move takes a new generation, so an earlier wait cannot reveal it.
+  const revealFloatingBotAfter = (delay: Duration.Input) => {
+    const generation = floatingBotMaskGeneration;
+    runFork(
+      Effect.sleep(delay).pipe(
+        Effect.andThen(
+          Effect.sync(() => {
+            if (generation === floatingBotMaskGeneration) revealFloatingBot();
+          }),
+        ),
+      ),
+    );
+  };
   const finishFloatingBotGesture = () => {
     const gesture = floatingBotGesture;
     floatingBotGesture = null;
@@ -519,13 +546,14 @@ export const make = Effect.gen(function* () {
     }
     // The size the user dragged to is the one the next show and resize start from.
     floatingBotTargetSize = floatingBotContentSize(box);
+    // The window gives back the room the drag took above the box, so it fits the box again.
+    if (floatingBotHeadroom > 0) placeFloatingBot(panel, box, 0);
     panel.setResizable(false);
   };
   /**
    * Puts the panel's box at `box`, the window reaching `headroom` above it, and returns where the
-   * box landed. Chromium shows a resized window's previous frame pinned to its top-left until the
-   * new one arrives, which would shake the bubbles anchored to the bottom; so a top-edge resize
-   * changes only the headroom, the page draws the box below it, and the window keeps its size.
+   * box landed. Chromium shows a resized window's previous frame pinned to its top-left, so a shown
+   * window whose top edge moves stays transparent until the page draws the box where it now is.
    */
   const placeFloatingBot = (
     panel: Electron.BrowserWindow,
@@ -535,6 +563,12 @@ export const make = Effect.gen(function* () {
     const next = { x: box.x, y: box.y - headroom, width: box.width, height: box.height + headroom };
     const current = panel.getBounds();
     if (current.width !== next.width || current.height !== next.height) {
+      if (environment.platform === "darwin" && current.y !== next.y && panel.isVisible()) {
+        if (floatingBotMaskHeadrooms === null) panel.setOpacity(0);
+        floatingBotMaskHeadrooms = new Set();
+        floatingBotMaskGeneration += 1;
+        revealFloatingBotAfter(FLOATING_BOT_MASK_TIMEOUT);
+      }
       const resizable = panel.isResizable();
       if (!resizable) panel.setResizable(true);
       panel.setBounds(next, false);
@@ -542,6 +576,7 @@ export const make = Effect.gen(function* () {
     } else if (current.x !== next.x || current.y !== next.y) {
       panel.setPosition(next.x, next.y, false);
     }
+    floatingBotMaskHeadrooms?.add(headroom);
     if (headroom !== floatingBotHeadroom) {
       floatingBotHeadroom = headroom;
       const owner = floatingBotOwner;
@@ -558,9 +593,17 @@ export const make = Effect.gen(function* () {
     floatingBotBox = landed;
     return landed;
   };
-  // The window keeps its top while the box resizes, unless the box's top passes it.
-  const resizedFloatingBotHeadroom = (from: FloatingBotRect, to: FloatingBotRect) =>
-    environment.platform === "darwin" ? Math.max(0, to.y - (from.y - floatingBotHeadroom)) : 0;
+  // An edge drag keeps the window's top, so a moved top edge only moves the box the page draws; a
+  // box that grows past that top takes the room up to the area's top at once.
+  const draggedFloatingBotHeadroom = (
+    from: FloatingBotRect,
+    to: FloatingBotRect,
+    area: FloatingBotRect,
+  ) => {
+    if (environment.platform !== "darwin") return 0;
+    const windowTop = from.y - floatingBotHeadroom;
+    return to.y >= windowTop ? to.y - windowTop : Math.max(0, to.y - area.y);
+  };
   const stopFloatingBotGesture = () => {
     floatingBotFlightGeneration += 1;
     if (floatingBotGestureFiber !== null) {
@@ -671,7 +714,7 @@ export const make = Effect.gen(function* () {
       landed = placeFloatingBot(
         panel,
         next,
-        gesture.kind === "move" ? floatingBotHeadroom : resizedFloatingBotHeadroom(box, next),
+        gesture.kind === "move" ? floatingBotHeadroom : draggedFloatingBotHeadroom(box, next, area),
       );
     }
     rememberFloatingBotOffset(display, landed);
@@ -1323,6 +1366,7 @@ export const make = Effect.gen(function* () {
           concealPendingQuitWindow(popout);
         }
         if (floatingBotWindow && !floatingBotWindow.isDestroyed()) {
+          floatingBotMaskHeadrooms = null;
           concealPendingQuitWindow(floatingBotWindow);
         }
       },
@@ -1343,6 +1387,7 @@ export const make = Effect.gen(function* () {
         floatingBotOwner = window.webContents;
         floatingBotBox = popout.getBounds();
         floatingBotHeadroom = 0;
+        floatingBotMaskHeadrooms = null;
         floatingBotGlass?.dispose();
         floatingBotGlass = null;
         floatingBotCollapsedYByDisplay.clear();
@@ -1397,6 +1442,7 @@ export const make = Effect.gen(function* () {
             floatingBotCollapsedYByDisplay.clear();
             lastFloatingBotFrame = null;
             floatingBotWindow = null;
+            revealFloatingBot();
             floatingBotOwner = null;
             floatingBotBox = null;
             floatingBotHeadroom = 0;
@@ -1465,8 +1511,15 @@ export const make = Effect.gen(function* () {
       const frame = parseFloatingBotGlassFrame(raw);
       if (frame === null) return;
       lastFloatingBotFrame = frame;
+      const viewSize = floatingBotViewSize(floatingBotWindow);
       if (floatingBotGlass) {
-        floatingBotGlass.updateFrame(frame, floatingBotViewSize(floatingBotWindow));
+        floatingBotGlass.updateFrame(frame, viewSize);
+      }
+      if (
+        floatingBotMaskHeadrooms !== null &&
+        floatingBotFrameFitsWindow(frame, viewSize.height, floatingBotMaskHeadrooms)
+      ) {
+        revealFloatingBotAfter(FLOATING_BOT_REVEAL_DELAY);
       }
       if (floatingBotIgnoreMouse && floatingBotGestureFiber === null) {
         const cursor = Electron.screen.getCursorScreenPoint();
@@ -2143,37 +2196,20 @@ export const make = Effect.gen(function* () {
           floatingBotOffsetByDisplay.get(display.id),
           floatingBotTargetSize,
         );
-        // Mirrored displays share their bounds.
-        const otherDisplays = Electron.screen
-          .getAllDisplays()
-          .some(
-            ({ bounds }) =>
-              bounds.x !== display.bounds.x ||
-              bounds.y !== display.bounds.y ||
-              bounds.width !== display.bounds.width ||
-              bounds.height !== display.bounds.height,
-          );
         // A shown panel keeps its window: placing it again would resize it while visible.
         const landed =
           panel.isVisible() && floatingBotBox !== null
             ? floatingBotBox
-            : placeFloatingBot(
-                panel,
-                box,
-                environment.platform === "darwin"
-                  ? floatingBotShownHeadroom(box, area, otherDisplays)
-                  : 0,
-              );
+            : placeFloatingBot(panel, box, 0);
         stopFloatingBotHoverWatch();
-        // A click in the empty headroom must reach the app below before the pointer has moved.
-        const overHeadroom =
-          cursor.y < landed.y && cursor.x >= landed.x && cursor.x < landed.x + landed.width;
-        floatingBotIgnoreMouse = overHeadroom;
-        if (overHeadroom) panel.setIgnoreMouseEvents(true, { forward: true });
+        // A click on the transparent margin must reach the app below before the pointer has moved.
+        const overMargin = isPointOverFloatingBotMargin(cursor, landed);
+        floatingBotIgnoreMouse = overMargin;
+        if (overMargin) panel.setIgnoreMouseEvents(true, { forward: true });
         else panel.setIgnoreMouseEvents(false);
         panel.show();
         panel.focus();
-        if (overHeadroom) startFloatingBotHoverWatch();
+        if (overMargin) startFloatingBotHoverWatch();
       });
       return glass?.kind ?? "none";
     }).pipe(Effect.withSpan("desktop.window.showFloatingBot")),
@@ -2190,6 +2226,7 @@ export const make = Effect.gen(function* () {
         const panel = floatingBotWindow;
         if (!panel || panel.isDestroyed()) return;
         panel.hide();
+        revealFloatingBot();
       });
     }).pipe(Effect.withSpan("desktop.window.hideFloatingBot")),
     resizeFloatingBot: Effect.fn("desktop.window.resizeFloatingBot")(function* (size) {
@@ -2219,10 +2256,7 @@ export const make = Effect.gen(function* () {
         ) {
           return;
         }
-        rememberFloatingBotOffset(
-          display,
-          placeFloatingBot(panel, resized, resizedFloatingBotHeadroom(box, resized)),
-        );
+        rememberFloatingBotOffset(display, placeFloatingBot(panel, resized, 0));
       });
     }),
     floatingBotContentSize: Effect.sync(() => {

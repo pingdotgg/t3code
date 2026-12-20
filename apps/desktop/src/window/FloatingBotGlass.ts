@@ -121,19 +121,39 @@ export function computeFloatingBotPanelBounds(
   return { x: clamped.x, y: clamped.y, width, height };
 }
 
-/**
- * The room a shown panel's window keeps above its box, so the box's top edge can be dragged up to
- * the placement area's top without resizing the window. With another display connected the room
- * is at most the box's height, so the box always fills most of the window wherever it is moved:
- * macOS may draw a window that lies mostly on another display only there.
- */
-export function floatingBotShownHeadroom(
+/** Whether `point` lies in the transparent margin of a window that fits `box`. */
+export function isPointOverFloatingBotMargin(
+  point: FloatingBotPoint,
   box: FloatingBotRect,
-  area: FloatingBotRect,
-  otherDisplays: boolean,
-): number {
-  const room = Math.max(0, box.y - area.y);
-  return otherDisplays ? Math.min(room, box.height) : room;
+): boolean {
+  const insideWindow =
+    point.x >= box.x &&
+    point.x < box.x + box.width &&
+    point.y >= box.y &&
+    point.y < box.y + box.height;
+  const insideIslands =
+    point.x >= box.x + FLOATING_BOT_CONTENT_INSETS.left &&
+    point.x < box.x + box.width - FLOATING_BOT_CONTENT_INSETS.right &&
+    point.y >= box.y + FLOATING_BOT_CONTENT_INSETS.top &&
+    point.y < box.y + box.height - FLOATING_BOT_CONTENT_INSETS.bottom;
+  return insideWindow && !insideIslands;
+}
+
+/**
+ * Whether the page measured the islands' box at the bottom of a window `viewHeight` tall, below
+ * one of `headrooms`: then it has drawn the window's latest geometry.
+ */
+export function floatingBotFrameFitsWindow(
+  frame: Pick<FloatingBotGlassFrame, "interactiveRect">,
+  viewHeight: number,
+  headrooms: ReadonlySet<number>,
+): boolean {
+  const box = frame.interactiveRect;
+  return (
+    box !== null &&
+    Math.abs(box.y + box.height + FLOATING_BOT_CONTENT_INSETS.bottom - viewHeight) < 1 &&
+    headrooms.has(Math.round(box.y - FLOATING_BOT_CONTENT_INSETS.top))
+  );
 }
 
 /**
@@ -650,6 +670,13 @@ interface MacObjcRuntime {
   readonly msgSendPtrDouble: (target: unknown, sel: unknown, arg1: number) => unknown;
   readonly msgSendPtrRect: (target: unknown, sel: unknown, rect: CGRectValue) => unknown;
   readonly msgSendBool: (target: unknown, sel: unknown) => boolean;
+  readonly msgSendBoolPtr: (target: unknown, sel: unknown, arg1: unknown) => boolean;
+  readonly msgSendPtrUInt64UInt64: (
+    target: unknown,
+    sel: unknown,
+    arg1: bigint,
+    arg2: bigint,
+  ) => unknown;
   readonly msgSendUInt64: (target: unknown, sel: unknown) => number | bigint;
   readonly msgSendVoid: (target: unknown, sel: unknown) => void;
   readonly msgSendVoidPtr: (target: unknown, sel: unknown, arg1: unknown) => void;
@@ -666,6 +693,7 @@ interface MacObjcRuntime {
     otherView: unknown,
   ) => void;
   readonly decodeViewPointer: (handle: Buffer) => unknown;
+  readonly setCursorInBackground: ((on: boolean) => void) | null;
 }
 
 const NS_WINDOW_ABOVE = 1;
@@ -683,6 +711,21 @@ const NS_VISUAL_EFFECT_STATE_ACTIVE = 1;
 const NS_GLASS_EFFECT_VIEW_STYLE_REGULAR = 0;
 const FLOATING_BOT_BACKDROP_ALPHA = 0.8;
 const FLOATING_BOT_BACKDROP_FADE_SECONDS = 0.2;
+// Chromium's choices for these `cursor-changed` types (ui/base/cocoa/cursor_utils.mm); others
+// show the arrow. The frame resize cursors exist from macOS 15, with every direction (3).
+const NS_CURSOR_BY_TYPE: Readonly<Record<string, string>> = {
+  hand: "pointingHandCursor",
+  text: "IBeamCursor",
+  grab: "openHandCursor",
+  grabbing: "closedHandCursor",
+};
+const NS_CURSOR_FRAME_RESIZE_POSITION_BY_TYPE: Readonly<Record<string, bigint>> = {
+  "ns-resize": 1n,
+  "ew-resize": 2n,
+  "nwse-resize": 3n,
+  "nesw-resize": 9n,
+};
+const NS_CURSOR_FRAME_RESIZE_DIRECTIONS_ALL = 3n;
 
 let macObjcRuntimePromise: Promise<MacObjcRuntime | null> | undefined;
 
@@ -711,17 +754,59 @@ async function loadMacObjcRuntime(): Promise<MacObjcRuntime | null> {
       };
 
       // Non-variadic typed bindings keep arm64 objc_msgSend register calling convention sound.
+      const msgSendPtr = objc.func("void* objc_msgSend(void* target, void* sel)");
+      const msgSendPtrCStr = objc.func(
+        "void* objc_msgSend(void* target, void* sel, const char* arg1)",
+      );
+
+      // WindowServer drops the cursor an inactive app sets unless the app's connection has this
+      // private property, and while it is on, any cursor this process sets shows over every app.
+      const bindCursorInBackground = () => {
+        try {
+          const coreGraphics = koffi.load(
+            "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics",
+          );
+          const mainConnectionId = coreGraphics.func("int32_t CGSMainConnectionID()");
+          const setConnectionProperty = coreGraphics.func(
+            "int32_t CGSSetConnectionProperty(int32_t connection, int32_t target, void* key, void* value)",
+          );
+          const msgSendPtrBool = objc.func(
+            "void* objc_msgSend(void* target, void* sel, bool arg1)",
+          );
+          const alloc = (className: string) => msgSendPtr(objcGetClass(className), sel("alloc"));
+          // Owned for the life of the process: an autoreleased key is freed once this task ends.
+          const key = msgSendPtrCStr(
+            alloc("NSString"),
+            sel("initWithUTF8String:"),
+            "SetsCursorInBackground",
+          );
+          const on = msgSendPtrBool(alloc("NSNumber"), sel("initWithBool:"), true);
+          const off = msgSendPtrBool(alloc("NSNumber"), sel("initWithBool:"), false);
+          if (!key || !on || !off) return null;
+          const connection = mainConnectionId();
+          return (enabled: boolean) => {
+            setConnectionProperty(connection, connection, key, enabled ? on : off);
+          };
+        } catch {
+          return null;
+        }
+      };
+
       return {
         objcGetClass,
         sel,
-        msgSendPtr: objc.func("void* objc_msgSend(void* target, void* sel)"),
+        msgSendPtr,
         msgSendPtr1: objc.func("void* objc_msgSend(void* target, void* sel, void* arg1)"),
-        msgSendPtrCStr: objc.func("void* objc_msgSend(void* target, void* sel, const char* arg1)"),
+        msgSendPtrCStr,
         msgSendPtrDouble: objc.func("void* objc_msgSend(void* target, void* sel, double arg1)"),
         msgSendPtrRect: objc.func(
           "void* objc_msgSend(void* target, void* sel, T3FloatingBotCGRect rect)",
         ),
         msgSendBool: objc.func("bool objc_msgSend(void* target, void* sel)"),
+        msgSendBoolPtr: objc.func("bool objc_msgSend(void* target, void* sel, void* arg1)"),
+        msgSendPtrUInt64UInt64: objc.func(
+          "void* objc_msgSend(void* target, void* sel, uint64_t arg1, uint64_t arg2)",
+        ),
         msgSendUInt64: objc.func("uint64_t objc_msgSend(void* target, void* sel)"),
         msgSendVoid: objc.func("void objc_msgSend(void* target, void* sel)"),
         msgSendVoidPtr: objc.func("void objc_msgSend(void* target, void* sel, void* arg1)"),
@@ -736,6 +821,7 @@ async function loadMacObjcRuntime(): Promise<MacObjcRuntime | null> {
           "void objc_msgSend(void* target, void* sel, void* view, int64_t place, void* otherView)",
         ),
         decodeViewPointer: (handle: Buffer) => koffi.decode(handle, "void*"),
+        setCursorInBackground: bindCursorInBackground(),
       } satisfies MacObjcRuntime;
     })
     .catch(() => null);
@@ -749,6 +835,81 @@ function makeNoopGlass(kind: FloatingBotNativeGlassKind): FloatingBotNativeGlass
     isPrimaryMouseButtonDown: () => null,
     dispose: () => {},
   };
+}
+
+/**
+ * Chromium sets a cursor only in the key window, so over a panel that is not key the page's
+ * cursor is shown from here. Leaving the panel, its click-through margin, and hiding or closing
+ * it give the cursor back to the app below.
+ */
+function followPanelCursor(window: Electron.BrowserWindow, rt: MacObjcRuntime, nsWindow: unknown) {
+  const setCursorInBackground = rt.setCursorInBackground;
+  const nsCursorClass = rt.objcGetClass("NSCursor");
+  if (!setCursorInBackground || !nsCursorClass) return;
+  const nsCursorFor = (type: string): unknown => {
+    const position = NS_CURSOR_FRAME_RESIZE_POSITION_BY_TYPE[type];
+    if (position !== undefined) {
+      const frameResize = rt.sel("frameResizeCursorFromPosition:inDirections:");
+      return rt.msgSendBoolPtr(nsCursorClass, rt.sel("respondsToSelector:"), frameResize)
+        ? rt.msgSendPtrUInt64UInt64(
+            nsCursorClass,
+            frameResize,
+            position,
+            NS_CURSOR_FRAME_RESIZE_DIRECTIONS_ALL,
+          )
+        : null;
+    }
+    const name = NS_CURSOR_BY_TYPE[type];
+    return name === undefined ? null : rt.msgSendPtr(nsCursorClass, rt.sel(name));
+  };
+  let cursorType: string | null = null;
+  let pointerInside = false;
+  let showing = false;
+  const release = (arrow: boolean) => {
+    if (!showing) return;
+    showing = false;
+    if (arrow) {
+      rt.msgSendVoid(rt.msgSendPtr(nsCursorClass, rt.sel("arrowCursor")), rt.sel("set"));
+    }
+    setCursorInBackground(false);
+  };
+  const sync = () => {
+    if (window.isDestroyed()) return;
+    if (window.isFocused()) {
+      release(false);
+      return;
+    }
+    const cursor = cursorType === null ? null : nsCursorFor(cursorType);
+    if (
+      !cursor ||
+      !pointerInside ||
+      !window.isVisible() ||
+      rt.msgSendBool(nsWindow, rt.sel("ignoresMouseEvents"))
+    ) {
+      release(true);
+      return;
+    }
+    if (!showing) {
+      setCursorInBackground(true);
+      showing = true;
+    }
+    // Set on every event, as Chromium does on every move: the active app may have replaced it.
+    rt.msgSendVoid(cursor, rt.sel("set"));
+  };
+  window.webContents.on("cursor-changed", (_event, type) => {
+    cursorType = type;
+    sync();
+  });
+  // The page asks for a cursor only when it changes, so leaving the panel, or coming back to the
+  // same cursor, asks for none.
+  window.webContents.on("before-mouse-event", (_event, mouse) => {
+    pointerInside = mouse.type !== "mouseLeave";
+    sync();
+  });
+  window.on("focus", sync);
+  window.on("blur", sync);
+  window.on("hide", sync);
+  window.once("closed", () => release(true));
 }
 
 export async function attachFloatingBotNativeGlass(
@@ -767,6 +928,7 @@ export async function attachFloatingBotNativeGlass(
 
     const nsWindow = rt.msgSendPtr(contentView, rt.sel("window"));
     if (!nsWindow) return makeNoopGlass("none");
+    followPanelCursor(window, rt, nsWindow);
 
     const nsColorClass = rt.objcGetClass("NSColor");
     const nsStringClass = rt.objcGetClass("NSString");
