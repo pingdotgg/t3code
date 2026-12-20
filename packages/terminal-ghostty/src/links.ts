@@ -114,8 +114,9 @@ const XSLTPROC_FILE_PATTERN = new RegExp(
   "u",
 );
 // hadolint names a Dockerfile as given, with the rule after the line, e.g. `Dockerfile:2 DL3014 warning: ...`.
+// The path runs to the line, spaces included.
 const HADOLINT_LOCATION_PATTERN = new RegExp(
-  String.raw`^(?!-:)${BARE_CHAR}+:\d+(?= (?:DL|SC)\d{4} )`,
+  String.raw`^(?!-:|\s)(?:${BARE_CHAR}|[ /])+:\d+(?= (?:DL|SC)\d{4} )`,
   "u",
 );
 // codespell names a file as given, with the typo and its fix after the line, e.g. `README.md:1: teh ==> the`.
@@ -123,10 +124,13 @@ const CODESPELL_LOCATION_PATTERN = new RegExp(
   String.raw`^(?!-:)${BARE_CHAR}+:\d+(?=: [^\s:]+ ==> )`,
   "u",
 );
-// groff's troff and tbl and mandoc name a man page or document as given, after the program, e.g.
-// `troff:ls.1:3: warning: ...`, `troff: ls.1:3: warning: ...` (groff 1.22) and `mandoc: ls.1:3:2: ERROR: ...`.
+// groff's troff, tbl, pic, eqn, refer and soelim and mandoc name a man page or document as given,
+// after the program, e.g. `troff:ls.1:3: warning: ...`, `troff: ls.1:3: warning: ...` (groff 1.22),
+// `pic:my dir/p.ms:3: error: ...` and `mandoc: ls.1:3:2: ERROR: ...`.
+// The path runs to the line, spaces included.
+const ROFF_PREFIXES = ["troff:", "tbl:", "pic:", "eqn:", "refer:", "soelim:", "mandoc: "];
 const ROFF_LOCATION_PATTERN = new RegExp(
-  String.raw`(?<=^(?:(?:troff|tbl): ?|mandoc: ))${BARE_CHAR}+:\d+(?::\d+)?(?=: )`,
+  String.raw`(?<=^(?:(?:troff|tbl|pic|eqn|refer|soelim): ?|mandoc: ))(?!\s)(?:${BARE_CHAR}|[ /])+:\d+(?::\d+)?(?=: )`,
   "u",
 );
 // ChkTeX names a LaTeX file as given, after the message number, e.g. `Warning 26 in doc.tex line 3: ...`.
@@ -147,16 +151,17 @@ const C_SOURCE_LOCATION_PATTERN = new RegExp(
   "u",
 );
 // pydocstyle names a Python file as given, with the definition after the line, e.g.
-// `bad.py:1 at module level:` and `bad.py:3 in public function \`f\` (skipping D103):`.
+// `bad.py:1 at module level:` and `bad.py:3 in public function \`f\` (skipping D103):`. The path runs to
+// the line, spaces included.
 const PYDOCSTYLE_LOCATION_PATTERN = new RegExp(
-  String.raw`^${BARE_CHAR}+\.pyi?:\d+(?= (?:at module level|in (?:public|private) [a-z ]+ \x60[^\x60]+\x60(?: \(skipping [^)]+\))?):$)`,
+  String.raw`^(?!\s)(?:${BARE_CHAR}|[ /])+\.pyi?:\d+(?= (?:at module level|in (?:public|private) [a-z ]+ \x60[^\x60]+\x60(?: \(skipping [^)]+\))?):$)`,
   "u",
 );
 // Docutils (rst2html, rstcheck) names a reStructuredText file as given, with the level after the line,
 // e.g. `README.rst:4: (WARNING/2) Inline interpreted text ...`, and doc8 the same with its code,
-// e.g. `README.rst:4: D001 Line too long`.
+// e.g. `README.rst:4: D001 Line too long`. The path runs to the line, spaces included.
 const DOCUTILS_LOCATION_PATTERN = new RegExp(
-  String.raw`^(?!-:)${BARE_CHAR}+:\d+(?=: (?:\((?:DEBUG|INFO|WARNING|ERROR|SEVERE)\/[0-4]\)|D00[0-5]) )`,
+  String.raw`^(?!-:|\s)(?:${BARE_CHAR}|[ /])+:\d+(?=: (?:\((?:DEBUG|INFO|WARNING|ERROR|SEVERE)\/[0-4]\)|D00[0-5]) )`,
   "u",
 );
 // checkbashisms names a shell script as given, e.g. `possible bashism in build.sh line 3 (...):`.
@@ -165,9 +170,10 @@ const CHECKBASHISMS_FILE_PATTERN = new RegExp(
   "u",
 );
 // SWIG names an interface file or header as given, e.g. `m2.i:2: Error: Syntax error in input(1).`
-// and `ex.i:3: Warning 401: Nothing known about base class 'Foo'. Ignored.`.
+// and `ex.i:3: Warning 401: Nothing known about base class 'Foo'. Ignored.`. The path runs to the line,
+// spaces included.
 const SWIG_LOCATION_PATTERN = new RegExp(
-  String.raw`^${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+(?=: (?:Error|Warning \d+): )`,
+  String.raw`^(?!\s)(?:${BARE_CHAR}|[ /])+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+(?=: (?:Error|Warning \d+): )`,
   "u",
 );
 // flawfinder names a C or C++ file as given, with the risk level and category after the line, e.g.
@@ -835,17 +841,23 @@ function extractUnframedLinks(
     ? [{ kind: "path", text: promptPath, start: 3, end: 3 + promptPath.length }]
     : [];
   const separatedLine = separateMarkdownLinkDestinations(line);
+  // Each pattern below runs only when the text holds a literal it cannot match without.
+  const hasScheme = separatedLine.includes("://");
   const schemes = location
     ? [{ 0: line.slice(...location), index: location[0] }]
-    : [...separatedLine.matchAll(SCHEME_URL_PATTERN)];
+    : hasScheme
+      ? [...separatedLine.matchAll(SCHEME_URL_PATTERN)]
+      : [];
   const nonPathRanges = Array.from(
-    [...line.matchAll(REQUEST_ROUTE_PATTERN), ...schemes],
+    [...(line.includes("?") ? line.matchAll(REQUEST_ROUTE_PATTERN) : []), ...schemes],
     (match) => ({ start: match.index, end: match.index + match[0].length }),
   );
-  const remoteTails = Array.from(line.matchAll(SCP_REMOTE_PATTERN), (match) => ({
-    start: match.index + match[0].indexOf(":") + 1,
-    end: match.index + match[0].length,
-  }));
+  const remoteTails = line.includes("@")
+    ? Array.from(line.matchAll(SCP_REMOTE_PATTERN), (match) => ({
+        start: match.index + match[0].indexOf(":") + 1,
+        end: match.index + match[0].length,
+      }))
+    : [];
   const fileMatches = schemes.flatMap(({ 0: scheme, index }): TerminalLinkMatch[] => {
     const raw = scheme.replace(/^[+-]/u, "");
     const start = index + scheme.length - raw.length;
@@ -864,7 +876,7 @@ function extractUnframedLinks(
   const urlMatches = collectMatches(
     line,
     "url",
-    separatedLine.matchAll(URL_PATTERN),
+    hasScheme ? separatedLine.matchAll(URL_PATTERN) : [],
     promptMatches,
   );
   const mergedNonPathRanges = mergeSpans(nonPathRanges);
@@ -878,65 +890,105 @@ function extractUnframedLinks(
   const goFrame = continues || quoted.length > 0 ? undefined : GO_FRAME_PATTERN.exec(line)?.indices;
   const flawfinderFile = FLAWFINDER_LOCATION_PATTERN.exec(separatedLine);
   const cpplintFile = continues ? null : CPPLINT_LOCATION_PATTERN.exec(separatedLine);
+  const docutilsFile = DOCUTILS_LOCATION_PATTERN.exec(separatedLine);
+  const pydocstyleFile = continues ? null : PYDOCSTYLE_LOCATION_PATTERN.exec(separatedLine);
+  const roffFile = ROFF_PREFIXES.some((prefix) => separatedLine.startsWith(prefix))
+    ? ROFF_LOCATION_PATTERN.exec(separatedLine)
+    : null;
+  const swigFile = SWIG_LOCATION_PATTERN.exec(separatedLine);
+  const hadolintFile = HADOLINT_LOCATION_PATTERN.exec(separatedLine);
   const spaced =
     TSC_SPACED_LOCATION_PATTERN.exec(line) ??
-    TSC_SUMMARY_LOCATION_PATTERN.exec(line) ??
-    BASH_SPACED_SCRIPT_PATTERN.exec(line) ??
+    (line.startsWith("Found ") || /^ *\d/u.test(line)
+      ? TSC_SUMMARY_LOCATION_PATTERN.exec(line)
+      : null) ??
+    (line.includes(": line ") ? BASH_SPACED_SCRIPT_PATTERN.exec(line) : null) ??
     IVERILOG_SPACED_LOCATION_PATTERN.exec(line) ??
     CODESPELL_SPACED_LOCATION_PATTERN.exec(line) ??
     (flawfinderFile?.[0].includes(" ") ? flawfinderFile : null) ??
     (cpplintFile?.[0].includes(" ") ? cpplintFile : null) ??
+    (docutilsFile?.[0].includes(" ") ? docutilsFile : null) ??
+    (pydocstyleFile?.[0].includes(" ") ? pydocstyleFile : null) ??
+    (roffFile?.[0].includes(" ") ? roffFile : null) ??
+    (swigFile?.[0].includes(" ") ? swigFile : null) ??
+    (hadolintFile?.[0].includes(" ") ? hadolintFile : null) ??
     (goFrame?.[1] ? { 0: line.slice(...goFrame[1]), index: goFrame[1][0] } : null);
-  // Any space in a tsc, bash, Icarus Verilog, codespell, flawfinder or cpplint path or a Go frame
-  // may instead separate a build prefix or other paths, so its bare paths stay fallbacks.
+  // Any space in a tsc, bash, Icarus Verilog, codespell, flawfinder, cpplint, Docutils, pydocstyle,
+  // roff, SWIG or hadolint path or a Go frame may instead separate a build prefix or other paths, so
+  // its bare paths stay fallbacks.
   const mayIncludeProse = (match: TerminalLinkMatch) =>
     match.start === spaced?.index || QUOTED_PROSE_PATTERN.test(match.text);
   const delimitedMatches = collectMatches(line, "path", spaced ? [spaced, ...quoted] : quoted, [
     ...promptMatches,
     ...urlMatches,
   ]).filter((match) => !mayIncludeProse(match) || isPath(match));
-  const folderMatches =
-    folder !== undefined && /\s/u.test(folder)
-      ? collectMatches(
-          line,
-          "path",
-          spacedFolderCandidates(line, separatedLine, folder),
-          [...promptMatches, ...urlMatches],
-          continues,
-        )
-      : [];
   const goConfigFile = GO_CONFIG_LOCATION_PATTERN.exec(separatedLine);
   // A line cut off by the viewport does not show where its message ends.
   const dashScript = continues ? null : DASH_SCRIPT_NAME_PATTERN.exec(separatedLine);
-  const swiftFile = continues ? null : SWIFT_ERROR_FILE_PATTERN.exec(separatedLine);
-  const rakuFile = continues ? null : RAKU_FRAME_FILE_PATTERN.exec(separatedLine);
+  const swiftFile =
+    continues || !separatedLine.includes(", line ")
+      ? null
+      : SWIFT_ERROR_FILE_PATTERN.exec(separatedLine);
+  const rakuFile =
+    continues || !separatedLine.includes(".raku line ")
+      ? null
+      : RAKU_FRAME_FILE_PATTERN.exec(separatedLine);
   const phpError = continues ? null : PHP_ERROR_PATTERN.exec(separatedLine);
   const phpFile = phpError?.indices?.[1]
     ? { 0: phpError[1] ?? "", index: phpError.indices[1][0] }
     : null;
-  const includeFile = continues ? null : INCLUDE_LOCATION_PATTERN.exec(separatedLine);
-  const gdbFrameFile = continues ? null : GDB_FRAME_LOCATION_PATTERN.exec(separatedLine);
+  const includeFile =
+    continues ||
+    !(
+      separatedLine.startsWith("In file included from ") ||
+      separatedLine.startsWith(`${" ".repeat(17)}from `)
+    )
+      ? null
+      : INCLUDE_LOCATION_PATTERN.exec(separatedLine);
+  const gdbFrameFile =
+    continues || !separatedLine.includes(") at ")
+      ? null
+      : GDB_FRAME_LOCATION_PATTERN.exec(separatedLine);
   const valgrindFrame = continues ? null : VALGRIND_FRAME_LOCATION_PATTERN.exec(separatedLine);
   const valgrindFrameFile = valgrindFrame?.indices?.[1]
     ? { 0: valgrindFrame[1] ?? "", index: valgrindFrame.indices[1][0] }
     : null;
-  const psqlFile = continues ? null : PSQL_LOCATION_PATTERN.exec(separatedLine);
+  const psqlFile =
+    continues || !separatedLine.startsWith("psql:")
+      ? null
+      : PSQL_LOCATION_PATTERN.exec(separatedLine);
   const xmllintFile = continues ? null : XMLLINT_LOCATION_PATTERN.exec(separatedLine);
-  const xsltprocFile = XSLTPROC_FILE_PATTERN.exec(separatedLine);
-  const hadolintFile = HADOLINT_LOCATION_PATTERN.exec(separatedLine);
+  const xsltprocFile =
+    separatedLine.startsWith("compilation error: file ") ||
+    separatedLine.startsWith("runtime error: file ")
+      ? XSLTPROC_FILE_PATTERN.exec(separatedLine)
+      : null;
   const codespellFile = CODESPELL_LOCATION_PATTERN.exec(separatedLine);
-  const roffFile = ROFF_LOCATION_PATTERN.exec(separatedLine);
-  const chktexFile = CHKTEX_FILE_PATTERN.exec(separatedLine);
+  const chktexFile = separatedLine.includes(" line ")
+    ? CHKTEX_FILE_PATTERN.exec(separatedLine)
+    : null;
   const cSourceFile = continues ? null : C_SOURCE_LOCATION_PATTERN.exec(separatedLine);
-  const pydocstyleFile = continues ? null : PYDOCSTYLE_LOCATION_PATTERN.exec(separatedLine);
-  const docutilsFile = DOCUTILS_LOCATION_PATTERN.exec(separatedLine);
-  const checkbashismsFile = CHECKBASHISMS_FILE_PATTERN.exec(separatedLine);
+  const checkbashismsFile = separatedLine.startsWith("possible bashism in ")
+    ? CHECKBASHISMS_FILE_PATTERN.exec(separatedLine)
+    : null;
   const iverilogFile = IVERILOG_LOCATION_PATTERN.exec(separatedLine);
-  const graphvizFile = continues ? null : GRAPHVIZ_FILE_PATTERN.exec(separatedLine);
-  const swigFile = SWIG_LOCATION_PATTERN.exec(separatedLine);
-  const bibtexFile = continues ? null : BIBTEX_FILE_PATTERN.exec(separatedLine);
+  const graphvizFile =
+    continues || !separatedLine.startsWith("Error: ")
+      ? null
+      : GRAPHVIZ_FILE_PATTERN.exec(separatedLine);
+  const bibtexFile =
+    continues || !separatedLine.includes("--line ")
+      ? null
+      : BIBTEX_FILE_PATTERN.exec(separatedLine);
   const groovyFile = continues ? null : GROOVY_FILE_PATTERN.exec(separatedLine);
-  const gitConfigFile = continues ? null : GIT_CONFIG_FILE_PATTERN.exec(separatedLine);
+  const gitConfigFile =
+    continues ||
+    !(
+      separatedLine.startsWith("fatal: bad config line ") ||
+      separatedLine.startsWith("error: bad config line ")
+    )
+      ? null
+      : GIT_CONFIG_FILE_PATTERN.exec(separatedLine);
   const bareMatches = collectMatches(
     line,
     "path",
@@ -952,32 +1004,35 @@ function extractUnframedLinks(
       ...(psqlFile ? [psqlFile] : []),
       ...(xmllintFile ? [xmllintFile] : []),
       ...(xsltprocFile ? [xsltprocFile] : []),
-      ...(hadolintFile ? [hadolintFile] : []),
+      ...(hadolintFile && hadolintFile !== spaced ? [hadolintFile] : []),
       ...(codespellFile ? [codespellFile] : []),
-      ...(roffFile ? [roffFile] : []),
+      ...(roffFile && roffFile !== spaced ? [roffFile] : []),
       ...(chktexFile ? [chktexFile] : []),
       ...(cpplintFile && cpplintFile !== spaced ? [cpplintFile] : []),
       ...(cSourceFile ? [cSourceFile] : []),
-      ...(pydocstyleFile ? [pydocstyleFile] : []),
-      ...(docutilsFile ? [docutilsFile] : []),
+      ...(pydocstyleFile && pydocstyleFile !== spaced ? [pydocstyleFile] : []),
+      ...(docutilsFile && docutilsFile !== spaced ? [docutilsFile] : []),
       ...(checkbashismsFile ? [checkbashismsFile] : []),
       ...(flawfinderFile && flawfinderFile !== spaced ? [flawfinderFile] : []),
       ...(iverilogFile ? [iverilogFile] : []),
       ...(graphvizFile ? [graphvizFile] : []),
-      ...(swigFile ? [swigFile] : []),
+      ...(swigFile && swigFile !== spaced ? [swigFile] : []),
       ...(bibtexFile ? [bibtexFile] : []),
       ...(groovyFile ? [groovyFile] : []),
       ...(gitConfigFile ? [gitConfigFile] : []),
+      ...(folder !== undefined && /\s/u.test(folder)
+        ? spacedFolderCandidates(line, separatedLine, folder)
+        : []),
       ...separatedLine.matchAll(FILE_PATH_PATTERN),
     ],
-    [...promptMatches, ...urlMatches, ...folderMatches],
+    [...promptMatches, ...urlMatches],
     continues,
   );
   const indexedDelimited = delimitedMatches
     .map((match, order) => ({ match, order, start: match.start, end: match.end }))
     .sort((a, b) => a.start - b.start);
   const unquotedMatches: TerminalLinkMatch[] = [];
-  for (const match of [...folderMatches, ...bareMatches]) {
+  for (const match of bareMatches) {
     let delimited: (typeof indexedDelimited)[number] | undefined;
     for (
       let i = firstEndingAfter(indexedDelimited, match.start);

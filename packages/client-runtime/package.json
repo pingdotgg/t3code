@@ -324,6 +324,10 @@
       "types": "./src/clock.ts",
       "default": "./src/clock.ts"
     },
+    "./time-order": {
+      "types": "./src/timeOrder.ts",
+      "default": "./src/timeOrder.ts"
+    },
     "./delayed-status": {
       "types": "./src/delayedStatus.ts",
       "default": "./src/delayedStatus.ts"
@@ -527,6 +531,10 @@
     "./state/workspace": {
       "types": "./src/state/workspace.ts",
       "default": "./src/state/workspace.ts"
+    },
+    "./icon-search": {
+      "types": "./src/iconSearch.ts",
+      "default": "./src/iconSearch.ts"
     },
     "./thread-group-editor": {
       "types": "./src/threadGroupEditor.ts",

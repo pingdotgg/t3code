@@ -740,6 +740,19 @@ export function ServerSettingsScreen() {
               m(msg("Response streaming")),
               streamingChoices(supportsSmoothStreaming),
             )}
+            {projectSelected ? null : (
+              <GroupedSection>
+                {toggle(
+                  "promptSuggestionsEnabled",
+                  m(msg("Suggest next prompt")),
+                  m(
+                    msg(
+                      "Show a predicted next message in the empty composer after a turn, for providers that support it. Tab uses it on web and desktop, Space on mobile. Each is an extra cached request on your plan. Open threads may need a restart to pick up a change.",
+                    ),
+                  ),
+                )}
+              </GroupedSection>
+            )}
             <GroupedSection title={m(msg("Preview browser"))}>
               {toggle(
                 "enableAgentBrowserAccess",

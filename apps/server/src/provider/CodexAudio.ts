@@ -42,28 +42,33 @@ const isAudioMp4 = Effect.fn("CodexAudio.isAudioMp4")(function* (
   let windowStart = 0;
   let chunk = Buffer.alloc(0);
   for (let boxes = 0; at < (movieEnd ?? size) && boxes < 48; boxes++) {
-    if (at + 20 > windowStart + chunk.length) {
+    if (at + 28 > windowStart + chunk.length) {
       const header = yield* file.readAlloc(4096, { position: BigInt(at) });
       if (Option.isNone(header) || header.value.length < 8) return false;
       chunk = Buffer.from(header.value);
       windowStart = at;
     }
     const bytes = chunk.subarray(at - windowStart);
-    const length = bytes.readUInt32BE(0);
+    const size32 = bytes.readUInt32BE(0);
     const type = bytes.toString("latin1", 4, 8);
-    if (length < 8 || at + length > (movieEnd ?? size) || (at === 0 && type !== "ftyp"))
-      return false;
+    const headerLength = size32 === 1 ? 16 : 8;
+    const end = movieEnd ?? size;
+    if (headerLength === 16 && bytes.length < 16) return false;
+    const bigLength = headerLength === 16 ? bytes.readBigUInt64BE(8) : BigInt(size32);
+    if (bigLength < BigInt(headerLength) || bigLength > BigInt(end - at)) return false;
+    const length = Number(bigLength);
+    if (at === 0 && type !== "ftyp") return false;
     if (type === "moov") {
       if (movieEnd !== undefined) return false;
       movieEnd = at + length;
     }
     if (movieEnd !== undefined && type === "hdlr") {
-      if (length < 20 || bytes.length < 20) return false;
-      const handler = bytes.toString("latin1", 16, 20);
+      if (length < headerLength + 12 || bytes.length < headerLength + 12) return false;
+      const handler = bytes.toString("latin1", headerLength + 8, headerLength + 12);
       if (handler === "vide") return false;
       if (handler === "soun") audio = true;
     }
-    at += type === "moov" || type === "trak" || type === "mdia" ? 8 : length;
+    at += type === "moov" || type === "trak" || type === "mdia" ? headerLength : length;
   }
   return at === movieEnd && audio;
 });
