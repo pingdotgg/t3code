@@ -9,6 +9,7 @@ import {
   type EnvironmentId,
   type UsageProviderKind,
   type UsageSummaryInput,
+  UsageDay,
 } from "@t3tools/contracts";
 import { CircleAlertIcon, ChevronDownIcon, InfoIcon, SlidersHorizontalIcon } from "lucide-react";
 import { T, useGT, useLocale, useMessages, Var, plural, part } from "gt-react";
@@ -50,6 +51,9 @@ import type { EnvironmentUsageStatus } from "@t3tools/client-runtime/state/usage
 import { useUsage } from "../../state/usage";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
+  ALL_TIME_DAYS,
+  USAGE_MAX_CHART_PERIODS,
+  downsampleDailyTotals,
   enumerateDays,
   enumerateHourStarts,
   formatCount,
@@ -223,6 +227,7 @@ export function UsagePage() {
   const hiddenProviders = new Set(preferences.hiddenProviders);
   const { days: windowDays, window } = windowSelection;
   const isPast24Hours = windowDays === 1;
+  const isAllTime = windowDays === ALL_TIME_DAYS;
   const {
     merged: answeredUsage,
     environments,
@@ -233,6 +238,24 @@ export function UsagePage() {
   } = useUsage(window, selectedEnvironmentIds, hiddenProviders);
   const merged = shown?.merged ?? answeredUsage;
   const shownWindow = shown?.window ?? window;
+  // All time requests every retained day; the display range starts at the earliest recorded
+  // day instead of the sentinel, and collapses to the last day when nothing was recorded.
+  const earliestDataDay = [
+    ...merged.daily.map((entry) => entry.day),
+    ...merged.hourly.map((entry) => entry.day),
+  ].reduce<string | null>(
+    (earliest, day) => (earliest === null || day < earliest ? day : earliest),
+    null,
+  );
+  const shownWindowAllTime = isAllTime
+    ? {
+        ...shownWindow,
+        sinceDay:
+          earliestDataDay !== null && earliestDataDay < shownWindow.untilDay
+            ? UsageDay.make(earliestDataDay)
+            : shownWindow.untilDay,
+      }
+    : shownWindow;
   const shownHourly = shownWindow.resolution === "hour";
   const refreshingUsage = isRefreshing && !showingLimits;
   const showingKept = shown !== null && shown.window !== window;
@@ -376,7 +399,7 @@ export function UsagePage() {
     if (showingLimits && connectedLimitsEnvironments) autoRefreshLimits();
   }, [showingLimits, connectedLimitsEnvironments]);
 
-  const days = enumerateDays(shownWindow.sinceDay, shownWindow.untilDay);
+  const days = enumerateDays(shownWindowAllTime.sinceDay, shownWindowAllTime.untilDay);
   const hours =
     shownWindow.sinceTime === undefined || shownWindow.untilTime === undefined
       ? []
@@ -390,9 +413,11 @@ export function UsagePage() {
     );
 
   const windowLabel =
-    shownHourly && shownWindow.sinceTime !== undefined && shownWindow.untilTime !== undefined
-      ? gt`${{ start: formatDateTimeShort(shownWindow.sinceTime, shownWindow.timeZone, hour12, locale) }} to ${{ end: formatDateTimeShort(shownWindow.untilTime, shownWindow.timeZone, hour12, locale) }}`
-      : gt`${{ start: formatDayShort(shownWindow.sinceDay, locale) }} to ${{ end: formatDayShort(shownWindow.untilDay, locale) }}`;
+    isAllTime && earliestDataDay === null
+      ? gt`All time`
+      : shownHourly && shownWindow.sinceTime !== undefined && shownWindow.untilTime !== undefined
+        ? gt`${{ start: formatDateTimeShort(shownWindow.sinceTime, shownWindow.timeZone, hour12, locale) }} to ${{ end: formatDateTimeShort(shownWindow.untilTime, shownWindow.timeZone, hour12, locale) }}`
+        : gt`${{ start: formatDayShort(shownWindowAllTime.sinceDay, locale) }} to ${{ end: formatDayShort(shownWindowAllTime.untilDay, locale) }}`;
   const windowOptionLabel = WINDOW_OPTIONS.find((option) => option.days === windowDays)?.label;
   const metricOptionLabel = METRIC_OPTIONS.find((option) => option.value === metric)?.label;
   const topbarContent = (
@@ -580,7 +605,7 @@ export function UsagePage() {
             ) : (
               <UsageOverview
                 merged={merged}
-                shownWindow={shownWindow}
+                shownWindow={shownWindowAllTime}
                 hour12={hour12}
                 days={days}
                 hours={hours}
@@ -685,7 +710,7 @@ function UsageOverview({
     m,
   );
   const breakdownPeriods: readonly (DailyTotals | HourlyTotals)[] = (
-    shownHourly ? merged.hourly : merged.daily
+    shownHourly ? merged.hourly : downsampleDailyTotals(days, merged.daily, USAGE_MAX_CHART_PERIODS)
   ).toReversed();
   const breakdownModels =
     breakdown === "model" && metric === "tokens"

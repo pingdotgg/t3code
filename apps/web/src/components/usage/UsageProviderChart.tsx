@@ -5,6 +5,8 @@ import { useLayoutEffect, useRef, useState } from "react";
 
 import type { DailyTotals, HourlyTotals } from "@t3tools/shared/usageMerge";
 import {
+  USAGE_MAX_CHART_PERIODS,
+  downsampleDailyTotals,
   formatDayShort,
   formatHourShort,
   formatTokens,
@@ -435,11 +437,20 @@ export function UsageProviderChart({
   const m = useMessages();
   const periods = resolution === "hour" ? hours : days;
   const totals: readonly (DailyTotals | HourlyTotals)[] = resolution === "hour" ? hourly : daily;
+  // Long windows collapse consecutive days into at most USAGE_MAX_CHART_PERIODS columns; hourly
+  // views never exceed a day, so they always render one column per hour.
+  const shownTotals: readonly (DailyTotals | HourlyTotals)[] =
+    resolution === "hour"
+      ? totals
+      : downsampleDailyTotals(periods, totals as readonly DailyTotals[], USAGE_MAX_CHART_PERIODS);
+  const shownPeriods = shownTotals.map((entry) =>
+    "hourStart" in entry ? entry.hourStart : entry.day,
+  );
   const byPeriod = new Map(
-    totals.map((entry) => ["hourStart" in entry ? entry.hourStart : entry.day, entry]),
+    shownTotals.map((entry) => ["hourStart" in entry ? entry.hourStart : entry.day, entry]),
   );
   const { columns, scale, paths, stepX } = buildChart(
-    periods,
+    shownPeriods,
     byPeriod,
     metric,
     providers,
@@ -478,7 +489,7 @@ export function UsageProviderChart({
         </div>
 
         <UsageChartPlot
-          periods={periods}
+          periods={shownPeriods}
           columns={columns}
           stepX={stepX}
           providers={providers}
@@ -530,16 +541,16 @@ export function UsageProviderChart({
         aria-hidden
         className="flex justify-between pl-16 text-3xs text-muted-foreground uppercase"
       >
-        <span>{periods[0] === undefined ? "" : formatPeriod(periods[0])}</span>
+        <span>{shownPeriods[0] === undefined ? "" : formatPeriod(shownPeriods[0])}</span>
         <span>
-          {periods[Math.floor(periods.length / 2)] === undefined
+          {shownPeriods[Math.floor(shownPeriods.length / 2)] === undefined
             ? ""
-            : formatPeriod(periods[Math.floor(periods.length / 2)] ?? "")}
+            : formatPeriod(shownPeriods[Math.floor(shownPeriods.length / 2)] ?? "")}
         </span>
         <span>
-          {periods[periods.length - 1] === undefined
+          {shownPeriods[shownPeriods.length - 1] === undefined
             ? ""
-            : formatPeriod(periods[periods.length - 1] ?? "")}
+            : formatPeriod(shownPeriods[shownPeriods.length - 1] ?? "")}
         </span>
       </div>
 
@@ -572,7 +583,7 @@ export function UsageProviderChart({
             </tr>
           </thead>
           <tbody>
-            {periods.map((period, index) => {
+            {shownPeriods.map((period, index) => {
               const column = columns[index];
               return (
                 <tr key={period}>

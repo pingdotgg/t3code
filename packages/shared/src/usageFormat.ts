@@ -1,12 +1,13 @@
 // oxlint-disable effecttsgo/global-date -- Usage windows are calendar days in the viewer's zone, derived from wall-clock "now" via Intl.
 import {
   UsageDay,
+  type UsageProviderKind,
   type UsageResolution,
   type UsageSource,
   type UsageSummaryInput,
 } from "@t3tools/contracts";
 
-import { sourceIdentity } from "./usageMerge.ts";
+import { sourceIdentity, type DailyTotals } from "./usageMerge.ts";
 
 let currencyFormatter: Intl.NumberFormat | undefined;
 let integerFormatter: Intl.NumberFormat | undefined;
@@ -336,6 +337,22 @@ export function formatRelativeHourShort(
   return formatDateTimeShort(hourStart, timeZone, hour12, locale);
 }
 
+/** Window length meaning "every available day"; not a literal day count. */
+export const ALL_TIME_DAYS = 0 as const;
+
+/**
+ * Sentinel start for All time requests. Earlier than any plausible T3 usage record, safely
+ * representable (years 0000-0099 would misparse in JS Date), and clamped to the earliest
+ * recorded day for display, so it is never shown as an arbitrary multi-decade range.
+ */
+export const ALL_TIME_SINCE_DAY = "1999-01-01";
+
+/**
+ * Long daily windows show at most this many chart/breakdown columns; consecutive days are
+ * aggregated into groups keyed by their first day. Totals elsewhere stay per-record exact.
+ */
+export const USAGE_MAX_CHART_PERIODS = 180 as const;
+
 export function makeWindow(
   days: number,
   now = new Date(),
@@ -374,6 +391,15 @@ export function makeWindow(
       untilTime: untilTime.toISOString(),
     };
   }
+  if (days <= 0) {
+    // All time: one request spanning every retained record; retention is a server setting.
+    return {
+      sinceDay: UsageDay.make(ALL_TIME_SINCE_DAY),
+      untilDay: UsageDay.make(untilDay),
+      timeZone,
+      resolution,
+    };
+  }
   // Use calendar arithmetic in UTC; fixed millisecond subtraction crosses DST days incorrectly.
   const [year = 0, month = 1, dayOfMonth = 1] = untilDay
     .split("-")
@@ -385,4 +411,48 @@ export function makeWindow(
     timeZone,
     resolution,
   };
+}
+
+function addDailyTotals(
+  target: {
+    costUsd: number;
+    totalTokens: number;
+    byProvider: Map<UsageProviderKind, { costUsd: number; totalTokens: number }>;
+  },
+  entry: DailyTotals | undefined,
+): void {
+  if (entry === undefined) return;
+  target.costUsd += entry.costUsd;
+  target.totalTokens += entry.totalTokens;
+  for (const [provider, value] of entry.byProvider) {
+    const current = target.byProvider.get(provider);
+    target.byProvider.set(provider, {
+      costUsd: (current?.costUsd ?? 0) + value.costUsd,
+      totalTokens: (current?.totalTokens ?? 0) + value.totalTokens,
+    });
+  }
+}
+
+/**
+ * Aggregates a long daily series into at most `maxPeriods` groups of consecutive days, each
+ * keyed by its first day. Sums once per source day, so totals match the unaggregated series.
+ */
+export function downsampleDailyTotals(
+  periods: readonly string[],
+  daily: readonly DailyTotals[],
+  maxPeriods: number = USAGE_MAX_CHART_PERIODS,
+): readonly DailyTotals[] {
+  if (periods.length <= maxPeriods) return daily;
+  const byDay = new Map(daily.map((entry) => [entry.day, entry]));
+  const groupSize = Math.ceil(periods.length / maxPeriods);
+  const groups: DailyTotals[] = [];
+  for (let start = 0; start < periods.length; start += groupSize) {
+    const day = periods[start]!;
+    const group = { day, costUsd: 0, totalTokens: 0, byProvider: new Map() };
+    for (const period of periods.slice(start, start + groupSize)) {
+      addDailyTotals(group, byDay.get(period));
+    }
+    groups.push(group);
+  }
+  return groups;
 }
