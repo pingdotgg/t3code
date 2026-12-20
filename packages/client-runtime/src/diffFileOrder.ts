@@ -164,15 +164,22 @@ function importedPaths(
     lines: ReadonlyArray<string>,
     hunkStart: "additionLineIndex" | "deletionLineIndex",
   ) => {
+    // Whether a `/*` opened earlier in this hunk is still open after the previous line.
+    let inBlockComment = false;
     lines.forEach((line, index) => {
       const previous = lines[index - 1];
+      const startsHunk = file.hunks?.some((hunk) => hunk[hunkStart] === index) ?? false;
       const continuesImport =
         previous !== undefined &&
+        !startsHunk &&
         QUOTED_LINE_START.test(line) &&
         (DANGLING_IMPORT.test(previous) ||
-          (DANGLING_DYNAMIC_IMPORT.test(previous) && !COMMENT_LINE.test(previous))) &&
-        !file.hunks?.some((hunk) => hunk[hunkStart] === index);
+          (DANGLING_DYNAMIC_IMPORT.test(previous) && !inBlockComment));
       scan(continuesImport ? `import ${line.trimStart()}` : line);
+      const opened = line.lastIndexOf("/*");
+      const closed = line.lastIndexOf("*/");
+      if (opened > closed) inBlockComment = true;
+      else if (closed !== -1 || startsHunk) inBlockComment = false;
     });
   };
   for (const file of files) {

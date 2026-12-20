@@ -201,6 +201,12 @@ describe("orderDiffFilesForReview", () => {
       const unrelated = file("src/a.ts", [previous, '  "./z"', ");"]);
       expect(order([unrelated, file("src/z.ts")])).toEqual(["src/a.ts", "src/z.ts"]);
     }
+    for (const lines of [
+      ["/*", "const z = await import(", '  "./z"', ");", "*/"],
+      ["/**", " * import(", ' "./z"', " */"],
+    ]) {
+      expect(order([file("src/a.ts", lines), file("src/z.ts")])).toEqual(["src/a.ts", "src/z.ts"]);
+    }
   });
 
   it("distinguishes ES module fragments from literal hashes in CommonJS filenames", () => {
