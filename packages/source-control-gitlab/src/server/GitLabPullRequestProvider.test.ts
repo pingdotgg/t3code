@@ -116,7 +116,7 @@ it.effect.each(["merge"] as const)(
       yield* provider.searchRepositoryAuthors(reference);
       yield* provider.runAction({ ...reference, action });
 
-      expect(readHosts).toEqual(Array(action === "merge" ? 14 : 13).fill(selectedHost));
+      expect(readHosts).toEqual(Array(action === "merge" ? 13 : 12).fill(selectedHost));
       expect({ url: detail.url, mutatedHosts: mergedHosts }).toEqual({
         url: `https://${selectedHost}/acme/web/-/merge_requests/7`,
         mutatedHosts: [selectedHost],
@@ -899,7 +899,8 @@ describe("review decisions", () => {
               cursorAdvance: 2,
             }),
           ...overrides,
-          getMergeRequestDetail: () => Effect.succeed(detail),
+          reserve: () => Effect.void,
+          getMergeRequestBase: () => Effect.succeed(detail),
           getListStates,
           listMergeRequestStats: () =>
             Effect.succeed([{ repository: "acme/web", number: 7, additions: 40, deletions: 2 }]),

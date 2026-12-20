@@ -1,3 +1,4 @@
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -21,6 +22,7 @@ import {
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { parseGitRemoteHost } from "@t3tools/source-control-core/shared/definition";
 import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
+import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import {
   decodeGitLabMergeRequestJson,
   decodeGitLabMergeRequestListJson,
@@ -30,6 +32,40 @@ import {
 import * as SourceControlProvider from "@t3tools/source-control-core/server/SourceControlProvider";
 
 const DEFAULT_TIMEOUT_MS = 30_000;
+// GitLab.com's lowest plan allows 100 requests a minute per user, counted across every checkout
+// and anything else using the account. A host that reports its own limit replaces the assumption.
+const ASSUMED_REQUESTS_PER_MINUTE = 100;
+const QUOTA_WINDOW_MS = 60_000;
+// Background reads may start while this share of the limit is unused in the last minute.
+const BACKGROUND_QUOTA_SHARE = 0.5;
+// What a host's reported remainder must keep for a person opening a merge request.
+const INTERACTIVE_QUOTA_SHARE = 0.1;
+const MAX_QUOTA_PAUSE_MS = 60 * 60 * 1_000;
+
+/** Set inside a read whose requests `reserve` already admitted, so they are not counted twice. */
+export const Reserved = Context.Reference<boolean>(
+  "@t3tools/source-control-gitlab/server/GitLabCli/Reserved",
+  { defaultValue: () => false },
+);
+
+interface HostQuota {
+  /** When each request of the last minute started. */
+  starts: Array<number>;
+  outstanding: number;
+  limit: number;
+  pausedUntil: number;
+}
+
+const quotaHeader = (headers: string, name: string) =>
+  Number(new RegExp(`^${name}:[ \\t]*(\\d+)[ \\t]*\\r?$`, "imu").exec(headers)?.[1]);
+
+/** Splits `glab api --include` output. glab prints plain JSON when it has no response to show. */
+function splitResponse(stdout: string) {
+  const end = stdout.startsWith("HTTP/") ? /\r?\n\r?\n/u.exec(stdout) : null;
+  return end === null
+    ? { headers: "", body: stdout }
+    : { headers: stdout.slice(0, end.index), body: stdout.slice(end.index + end[0].length) };
+}
 const isVcsProcessExitError = Schema.is(VcsProcessExitError);
 // GitLab allows ~1M-character descriptions; glab's JSON escaping (`\u003c`) can grow one sixfold.
 const MERGE_REQUEST_LIST_MAX_BYTES = 8_000_000;
@@ -78,7 +114,7 @@ export class GitLabCliAuthenticationError extends Schema.TaggedError<GitLabCliAu
 
 export class GitLabCliRateLimitError extends Schema.TaggedError<GitLabCliRateLimitError>()(
   "GitLabCliRateLimitError",
-  gitLabCliExecutionErrorContext,
+  { ...gitLabCliExecutionErrorContext, retryAt: Schema.optionalKey(Schema.Number) },
 ) {
   get detail(): string {
     return "GitLab API rate limit exceeded.";
@@ -314,7 +350,19 @@ export class GitLabCli extends Context.Service<
       /** Keeps sensitive payloads out of argv. */
       readonly stdin?: string;
       readonly maxOutputBytes?: number;
+      /** For `glab api`: reads the host's quota from the response headers and returns the body. */
+      readonly reportsQuota?: boolean;
     }) => Effect.Effect<SourceControlHost.SourceControlProcessOutput, GitLabCliError>;
+
+    /**
+     * Counts a read's requests before any starts, and refuses a background read that would take
+     * the host's last minute past the background share. Run the read with `Reserved` set.
+     */
+    readonly reserve: (input: {
+      readonly cwd: string;
+      readonly host?: string | undefined;
+      readonly requests: number;
+    }) => Effect.Effect<void, GitLabCliRateLimitError>;
 
     readonly listMergeRequests: (input: {
       readonly cwd: string;
@@ -550,21 +598,91 @@ export const make = Effect.gen(function* () {
         Effect.orElseSucceed(() => true),
       );
 
+  const quotas = new Map<string, HostQuota>();
+  const quotaOf = (host: string | undefined) => {
+    const key = hostOf(host ?? defaultGitLabHost);
+    let quota = quotas.get(key);
+    if (quota === undefined) {
+      quota = { starts: [], outstanding: 0, limit: ASSUMED_REQUESTS_PER_MINUTE, pausedUntil: 0 };
+      quotas.set(key, quota);
+    }
+    return quota;
+  };
+
+  // Counted when a request starts, not when it answers: the host's own count trails every
+  // request still on its way, from every checkout.
+  const count = (quota: HostQuota, now: number, requests: number) => {
+    quota.starts = quota.starts.filter((startedAt) => now - startedAt < QUOTA_WINDOW_MS);
+    for (let request = 0; request < requests; request++) quota.starts.push(now);
+  };
+
+  const reserve: GitLabCli["Service"]["reserve"] = Effect.fnUntraced(function* (input) {
+    const now = yield* Clock.currentTimeMillis;
+    const interactive = yield* SourceControlRateLimit.Interactive;
+    // Checked and counted without yielding, so reads that start together cannot share the room.
+    const quota = quotaOf(input.host);
+    count(quota, now, 0);
+    const { starts } = quota;
+    const over = starts.length + input.requests - Math.floor(quota.limit * BACKGROUND_QUOTA_SHARE);
+    const retryAt = interactive
+      ? undefined
+      : quota.pausedUntil > now
+        ? quota.pausedUntil
+        : over > 0 && starts.length > 0
+          ? starts[Math.min(over, starts.length) - 1]! + QUOTA_WINDOW_MS
+          : undefined;
+    if (retryAt === undefined) return count(quota, now, input.requests);
+    return yield* new GitLabCliRateLimitError({
+      operation: "execute",
+      command: "glab",
+      cwd: input.cwd,
+      cause: "Background GitLab reads are waiting for the host's per-minute quota.",
+      retryAt,
+    });
+  });
+
+  const observeQuota = Effect.fnUntraced(function* (host: string | undefined, headers: string) {
+    if (headers === "") return;
+    const quota = quotaOf(host);
+    const limit = quotaHeader(headers, "ratelimit-limit");
+    // A host that answers without the headers enforces no limit to stay under.
+    quota.limit = Number.isSafeInteger(limit) && limit > 0 ? limit : Number.POSITIVE_INFINITY;
+    if (quota.limit !== limit) return;
+    const now = yield* Clock.currentTimeMillis;
+    const resetAt = quotaHeader(headers, "ratelimit-reset") * 1_000;
+    // Requests still on their way will spend quota this response has not counted.
+    const unspent = quotaHeader(headers, "ratelimit-remaining") - quota.outstanding;
+    if (
+      unspent <= limit * INTERACTIVE_QUOTA_SHARE &&
+      resetAt > now &&
+      resetAt - now <= MAX_QUOTA_PAUSE_MS
+    ) {
+      quota.pausedUntil = Math.max(quota.pausedUntil, resetAt);
+    }
+  });
+
   // Untraced: every caller is a named `GitLabCli.*` span already.
   const run = Effect.fnUntraced(function* (
     input: Parameters<GitLabCli["Service"]["execute"]>[0],
     mapError: (error: VcsError) => GitLabCliError,
   ) {
+    const quotaHost = input.host ?? input.callerNamedHost;
+    const quota =
+      input.args[0] === "api" || input.args[0] === "mr" ? quotaOf(quotaHost) : undefined;
+    if (quota !== undefined && !(yield* Reserved)) {
+      count(quota, yield* Clock.currentTimeMillis, 1);
+    }
     const namedHosts = [input.host, input.callerNamedHost].filter((host) => host !== undefined);
     const withholdToken =
       namedHosts.length > 0
         ? namedHosts.some((host) => hostOf(host) !== defaultGitLabHost)
         : hasEnvironmentToken(environment) && (yield* checkoutHasOtherHost(input.cwd));
-    return yield* process
+    if (quota !== undefined) quota.outstanding += 1;
+    const result = yield* process
       .run({
         operation: "GitLabCli.execute",
         command: "glab",
-        args: input.args,
+        args: input.reportsQuota === true ? [...input.args, "--include"] : input.args,
         cwd: input.cwd,
         env: {
           // glab may otherwise prefer a different checkout remote.
@@ -577,7 +695,18 @@ export const make = Effect.gen(function* () {
         ...(input.stdin === undefined ? {} : { stdin: input.stdin }),
         ...(input.maxOutputBytes === undefined ? {} : { maxOutputBytes: input.maxOutputBytes }),
       })
-      .pipe(Effect.mapError(mapError));
+      .pipe(
+        Effect.mapError(mapError),
+        Effect.ensuring(
+          Effect.sync(() => {
+            if (quota !== undefined) quota.outstanding -= 1;
+          }),
+        ),
+      );
+    if (input.reportsQuota !== true) return result;
+    const { headers, body } = splitResponse(result.stdout);
+    yield* observeQuota(quotaHost, headers);
+    return { ...result, stdout: body };
   });
 
   const execute: GitLabCli["Service"]["execute"] = (input) =>
@@ -641,6 +770,7 @@ export const make = Effect.gen(function* () {
 
   return GitLabCli.of({
     execute,
+    reserve,
     listMergeRequests: Effect.fn("GitLabCli.listMergeRequests")(function* (input) {
       const limit = input.limit ?? 20;
       let pageSize = limit;

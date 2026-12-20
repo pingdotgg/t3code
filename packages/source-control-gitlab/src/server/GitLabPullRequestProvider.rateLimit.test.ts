@@ -1,9 +1,12 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { VcsProcessExitError } from "@t3tools/contracts";
-import { expect, it } from "@effect/vitest";
+import { assert, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as TestClock from "effect/testing/TestClock";
+import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 
 import * as GitLabCli from "./GitLabCli.ts";
@@ -54,5 +57,135 @@ it.effect("reports activity as rate limited when only the reactions endpoint is"
         cause: { _tag: "GitLabCliRateLimitError" },
       },
     });
+  }).pipe(Effect.provide(NodeCrypto.layerDigest)),
+);
+
+const host = "gitlab.example.test";
+
+/** A host whose GraphQL answers arrive after its REST ones, as GitLab.com's do under load. */
+const summariesOn = (remaining: ((answered: number) => number) | null) =>
+  Effect.gen(function* () {
+    const calls = { started: 0, answered: 0 };
+    const provider = yield* GitLabPullRequestProvider.make.pipe(
+      Effect.provide(
+        GitLabPullRequestCli.layer.pipe(
+          Layer.provide(GitLabCli.layer),
+          Layer.provide(
+            TestSourceControlHost.layer({
+              process: {
+                run: (input) => {
+                  calls.started += 1;
+                  const graphql = input.args[1] === "graphql";
+                  const number = Number(/merge_requests\/(\d+)/u.exec(input.args[1] ?? "")?.[1]);
+                  return Effect.sleep(graphql ? "2 seconds" : "1 second").pipe(
+                    Effect.map(() => {
+                      calls.answered += 1;
+                      return TestSourceControlHost.processOutput(
+                        graphql
+                          ? JSON.stringify({ data: { project: { mergeRequests: { nodes: [] } } } })
+                          : `HTTP/2.0 200 OK\n${remaining === null ? "" : `Ratelimit-Limit: 100\nRatelimit-Remaining: ${remaining(calls.answered)}\nRatelimit-Reset: 60\n`}Server: test\n\n${JSON.stringify(
+                              {
+                                iid: number,
+                                title: `Merge request ${number}`,
+                                web_url: `https://${host}/acme/web/-/merge_requests/${number}`,
+                                source_branch: "feature",
+                                target_branch: "main",
+                                created_at: "2026-07-01T00:00:00Z",
+                                updated_at: "2026-07-02T00:00:00Z",
+                              },
+                            )}`,
+                      );
+                    }),
+                  );
+                },
+              },
+            }),
+          ),
+          Layer.provide(FileSystem.layerNoop({})),
+        ),
+      ),
+    );
+    const summary = provider.getChangeRequestSummary;
+    assert.isDefined(summary);
+    const read = (project: number, number: number) =>
+      Effect.result(
+        summary({ cwd: `/repo-${project}`, repository: `acme/p${project}`, host, number }),
+      );
+
+    /** Starts the reads together and waits out the host's answers. */
+    const readTogether = <A>(reads: ReadonlyArray<Effect.Effect<A>>) =>
+      Effect.gen(function* () {
+        const fiber = yield* Effect.all(reads, { concurrency: "unbounded" }).pipe(Effect.forkChild);
+        yield* TestClock.adjust("5 seconds");
+        return yield* Fiber.join(fiber);
+      });
+    const readOne = (project: number, number: number, interactive = false) =>
+      readTogether([
+        read(project, number).pipe(
+          Effect.provideService(SourceControlRateLimit.Interactive, interactive),
+        ),
+      ]).pipe(Effect.map(([result]) => result!));
+    return { calls, read, readOne, readTogether };
+  });
+
+it.effect("starts at most half a minute's quota of background reads across checkouts", () =>
+  Effect.gen(function* () {
+    const { calls, read, readOne, readTogether } = yield* summariesOn((answered) => 100 - answered);
+    // A cold start: 20 projects with two due merge requests each, all read in the same sweep.
+    const due = Array.from({ length: 40 }, (_, index) => read(index % 20, index + 1));
+
+    const first = yield* readTogether(due);
+    // Sixteen summaries of three requests each fit in 50; none is left with its record read and
+    // its GraphQL reads refused.
+    expect(calls.started).toBe(48);
+    const refused = first.filter((result) => result._tag === "Failure");
+    expect(first).toHaveLength(16 + refused.length);
+    for (const result of refused) {
+      expect(result).toMatchObject({ failure: { reason: "rate-limited", retryAt: 60_000 } });
+    }
+
+    // Someone opening a merge request is not held back by the spent background budget.
+    expect((yield* readOne(0, 99, true))._tag).toBe("Success");
+    expect(calls.started).toBe(51);
+
+    // Nothing more goes out before the minute is over (this read starts at 59s). At 64s the
+    // first wave has left the window and the person's three requests, started at 5s, have not.
+    yield* TestClock.adjust("49 seconds");
+    expect((yield* readOne(1, 2))._tag).toBe("Failure");
+    expect(calls.started).toBe(51);
+    const second = yield* readTogether(due.slice(16));
+    expect(second.filter((result) => result._tag === "Success")).toHaveLength(15);
+    expect(calls.started).toBe(51 + 45);
+  }).pipe(Effect.provide(NodeCrypto.layerDigest)),
+);
+
+it.effect(
+  "holds background reads once the host's remainder is spoken for by requests in flight",
+  () =>
+    Effect.gen(function* () {
+      // Another client spent most of the minute: 12 are left when the record answers, and this
+      // read's two GraphQL requests are still on their way.
+      const { calls, readOne } = yield* summariesOn(() => 12);
+      expect((yield* readOne(0, 1))._tag).toBe("Success");
+
+      expect(yield* readOne(1, 2)).toMatchObject({
+        _tag: "Failure",
+        failure: { reason: "rate-limited", retryAt: 60_000 },
+      });
+      expect((yield* readOne(1, 2, true))._tag).toBe("Success");
+      expect(calls.started).toBe(6);
+
+      yield* TestClock.adjust("45 seconds");
+      expect((yield* readOne(1, 2))._tag).toBe("Success");
+    }).pipe(Effect.provide(NodeCrypto.layerDigest)),
+);
+
+it.effect("stops pacing a host that reports no request limit", () =>
+  Effect.gen(function* () {
+    const { calls, read, readOne, readTogether } = yield* summariesOn(null);
+    yield* readOne(0, 1);
+    const all = yield* readTogether(Array.from({ length: 40 }, (_, index) => read(index, 2)));
+    expect(all.every((result) => result._tag === "Success")).toBe(true);
+    expect(calls.started).toBe(3 + 120);
   }).pipe(Effect.provide(NodeCrypto.layerDigest)),
 );

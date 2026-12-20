@@ -422,6 +422,16 @@ export class GitLabPullRequestCli extends Context.Service<
       readonly host?: string | undefined;
     }) => Effect.Effect<boolean, GitLabPullRequestCliError>;
 
+    readonly reserve: GitLabCli.GitLabCli["Service"]["reserve"];
+
+    /** The REST record alone, without the reads for detail-panel actions and pipeline jobs. */
+    readonly getMergeRequestBase: (input: {
+      readonly cwd: string;
+      readonly host?: string | undefined;
+      readonly repository: string;
+      readonly number: number;
+    }) => Effect.Effect<GitLabMergeRequestDetail, GitLabPullRequestCliError>;
+
     readonly getMergeRequestDetail: (input: {
       readonly cwd: string;
       readonly host?: string | undefined;
@@ -1094,12 +1104,14 @@ export const make = Effect.gen(function* () {
     readonly method?: string;
     readonly stdin?: string;
     readonly headers?: ReadonlyArray<string>;
+    readonly reportsQuota?: boolean;
     readonly maxOutputBytes?: number;
     readonly timeoutMs?: number;
   }) =>
     gitlab.execute({
       cwd: input.cwd,
       host: input.host,
+      ...(input.reportsQuota === undefined ? {} : { reportsQuota: input.reportsQuota }),
       args: [
         "api",
         input.path,
@@ -1621,15 +1633,19 @@ export const make = Effect.gen(function* () {
       }),
     );
 
-  const mergeRequestDetail = (input: {
-    readonly cwd: string;
-    readonly host?: string | undefined;
-    readonly repository: string;
-    readonly number: number;
-  }): Effect.Effect<GitLabMergeRequestDetail, GitLabPullRequestCliError> =>
+  const mergeRequestDetail = (
+    input: {
+      readonly cwd: string;
+      readonly host?: string | undefined;
+      readonly repository: string;
+      readonly number: number;
+    },
+    reportsQuota = false,
+  ): Effect.Effect<GitLabMergeRequestDetail, GitLabPullRequestCliError> =>
     api({
       cwd: input.cwd,
       host: input.host,
+      reportsQuota,
       path: `projects/${projectPath(input.repository)}/merge_requests/${input.number}?${query([
         ["include_diverged_commits_count", "true"],
       ])}`,
@@ -2451,6 +2467,12 @@ export const make = Effect.gen(function* () {
         variables: {},
         decode: decodeGraphqlListSupportJson,
       }),
+    ),
+
+    reserve: gitlab.reserve,
+
+    getMergeRequestBase: Effect.fn("GitLabPullRequestCli.getMergeRequestBase")((input) =>
+      mergeRequestDetail(input, true),
     ),
 
     getMergeRequestDetail: Effect.fn("GitLabPullRequestCli.getMergeRequestDetail")(

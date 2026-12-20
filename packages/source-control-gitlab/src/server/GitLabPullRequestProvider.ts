@@ -13,6 +13,7 @@ import type {
   PullRequestViewerPermissions,
 } from "@t3tools/contracts";
 
+import * as GitLabCli from "./GitLabCli.ts";
 import * as GitLabPullRequestCli from "./GitLabPullRequestCli.ts";
 import type { GitLabDiffRefs, GitLabMergeRequestListState } from "./gitLabMergeRequestJson.ts";
 import {
@@ -113,7 +114,9 @@ function gitLabProviderFailure(
 ): PullRequestProviderFailure {
   if (error._tag === "GitLabCliUnavailableError") return { reason: "missing-tool" };
   if (error._tag === "GitLabCliAuthenticationError") return { reason: "unauthenticated" };
-  if (error._tag === "GitLabCliRateLimitError") return { reason: "rate-limited" };
+  if (error._tag === "GitLabCliRateLimitError") {
+    return { reason: "rate-limited", retryAt: error.retryAt };
+  }
   if (error._tag === "GitLabMergeRequestNotFoundError") return { reason: "not-found" };
   if (
     error._tag === "GitLabCliCommandError" &&
@@ -251,7 +254,7 @@ export const make = Effect.gen(function* () {
       cause: error,
     });
 
-  // Optional endpoints may lose part of the activity, but an unusable CLI or account must
+  // Optional endpoints may lose part of the response, but an unusable CLI or account must
   // reach the caller so it can report authentication failures and pause a throttled host.
   const recoverRead = <A>(
     read: Effect.Effect<A, GitLabPullRequestCli.GitLabPullRequestCliError>,
@@ -381,22 +384,28 @@ export const make = Effect.gen(function* () {
         .getMergeRequestDetail({ ...input, maintainerEdits: false })
         .pipe(Effect.mapError(fail("getChangeRequestPreview"))),
 
+    // A summary shows none of what the detail read adds for the panel, so it is three requests:
+    // the record, its line counts, and its approval and pipeline state. They are admitted
+    // together, or a spent budget would refuse the last two after the first went out.
     getChangeRequestSummary: (input) =>
-      Effect.all(
-        [
-          mergeRequestWithStats(
-            input,
-            cli.getMergeRequestDetail({ ...input, maintainerEdits: false }),
-          ),
-          listStates({
-            cwd: input.cwd,
-            host: input.host,
-            repository: input.repository,
-            numbers: [input.number],
-          }),
-        ],
-        { concurrency: 2 },
-      ).pipe(
+      cli.reserve({ cwd: input.cwd, host: input.host, requests: 3 }).pipe(
+        Effect.andThen(
+          Effect.all(
+            [
+              mergeRequestWithStats(input, cli.getMergeRequestBase(input)),
+              recoverRead(
+                cli.getListStates({
+                  cwd: input.cwd,
+                  host: input.host,
+                  repository: input.repository,
+                  numbers: [input.number],
+                }),
+                new Map<number, GitLabMergeRequestListState>(),
+              ),
+            ],
+            { concurrency: 2 },
+          ).pipe(Effect.provideService(GitLabCli.Reserved, true)),
+        ),
         Effect.map(([mergeRequest, states]) => withListState(mergeRequest, states)),
         Effect.mapError(fail("getChangeRequestSummary")),
       ),
