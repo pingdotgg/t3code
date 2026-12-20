@@ -46,15 +46,18 @@ export interface WslRuntimeArchive {
   readonly sha256: string;
 }
 
+export interface WslRuntimeFailure {
+  readonly ok: false;
+  readonly reason: string;
+  readonly timedOut?: boolean;
+}
+
 export type PrepareWslRuntimeResult =
   | {
       readonly ok: true;
       readonly linuxAppRoot: string;
     }
-  | {
-      readonly ok: false;
-      readonly reason: string;
-    };
+  | WslRuntimeFailure;
 
 export type EnsureWslNodePtyResult =
   | {
@@ -76,11 +79,7 @@ export type ProbeWslRuntimeResult =
       readonly resolvedPath: string;
       readonly t3Home: string | null;
     }
-  | {
-      readonly ok: false;
-      readonly reason: string;
-      readonly timedOut?: boolean;
-    };
+  | WslRuntimeFailure;
 
 export class DesktopWslDistroListError extends Schema.TaggedError<DesktopWslDistroListError>()(
   "DesktopWslDistroListError",
@@ -811,9 +810,14 @@ const ensureNodePtyImpl = Effect.fn("DesktopWslEnvironment.ensureNodePtyImpl")(f
   } as const;
 });
 
-type WslRuntimeInstallOutcome =
-  | { readonly ok: true; readonly stdout: string }
-  | { readonly ok: false; readonly reason: string };
+type WslRuntimeInstallOutcome = { readonly ok: true; readonly stdout: string } | WslRuntimeFailure;
+
+const runtimeInstallTimeout = {
+  ok: false,
+  timedOut: true,
+  reason:
+    "WSL runtime installation timed out. Check that the distro has free disk space, then retry.",
+} as const;
 
 const runWslRuntimeInstall = Effect.fn("desktop.wsl.runRuntimeInstall")(function* (
   distro: string | null,
@@ -827,13 +831,12 @@ const runWslRuntimeInstall = Effect.fn("desktop.wsl.runRuntimeInstall")(function
     RUNTIME_INSTALL_TIMEOUT,
     { resolveNode: false },
   );
+  if (install.transportFailure === "timeout") return runtimeInstallTimeout;
   if (install.transportFailure !== null) {
     return {
       ok: false,
       reason:
-        install.transportFailure === "timeout"
-          ? "WSL runtime installation timed out. Check that the distro has free disk space, then retry."
-          : "WSL runtime installation lost communication with wsl.exe. Retry, or check that the distro is healthy.",
+        "WSL runtime installation lost communication with wsl.exe. Retry, or check that the distro is healthy.",
     } as const;
   }
   if (install.exitCode !== 0) {
@@ -898,6 +901,7 @@ const installWslRuntimeFromHostCopy = Effect.fn("desktop.wsl.installRuntimeFromH
           reason: `Could not read the WSL runtime archive at ${archive.windowsPath}: ${failedRead.value.message}`,
         } as const;
       }
+      if (copy.transportFailure === "timeout") return runtimeInstallTimeout;
       if (copy.transportFailure !== null || copy.exitCode !== 0) {
         const trimmedTail = copy.stderr.trim().slice(-500);
         return {

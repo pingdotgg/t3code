@@ -503,23 +503,34 @@ export const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const random = yield* SecureRandom.SecureRandom;
-  const settingsRef = yield* SynchronizedRef.make(environment.defaultDesktopSettings);
+  const settingsRef = yield* SynchronizedRef.make<{
+    readonly settings: DesktopSettings;
+    readonly savedWsl: Pick<DesktopSettings, "wslBackendEnabled" | "wslOnly"> | null;
+  }>({ settings: environment.defaultDesktopSettings, savedWsl: null });
   // Writing over a settings file we could not read would erase the preferences it holds.
   const persistenceEnabled = yield* Ref.make(true);
 
-  const updateInMemory = (update: (settings: DesktopSettings) => DesktopSettings) =>
-    SynchronizedRef.modify(settingsRef, (settings) => {
-      const nextSettings = update(settings);
-      return [settingsChange(nextSettings, nextSettings !== settings), nextSettings] as const;
-    });
+  // A bounds save during a temporary fallback must still write the user's WSL mode.
+  const fallbackForLaunch = SynchronizedRef.modify(settingsRef, (state) => {
+    const { settings } = state;
+    const next = applyWslWindowsFallback(settings);
+    if (next === settings) return [settingsChange(settings, false), state] as const;
+    const { wslBackendEnabled, wslOnly } = settings;
+    return [
+      settingsChange(next, true),
+      { settings: next, savedWsl: { wslBackendEnabled, wslOnly } },
+    ] as const;
+  });
 
   const persist = (
     update: (settings: DesktopSettings) => DesktopSettings,
+    mode: "settings" | "wsl-mode" = "settings",
   ): Effect.Effect<DesktopSettingsChange, DesktopSettingsWriteError> =>
-    SynchronizedRef.modifyEffect(settingsRef, (settings) => {
-      const nextSettings = update(settings);
-      if (nextSettings === settings) {
-        return Effect.succeed([settingsChange(settings, false), settings] as const);
+    SynchronizedRef.modifyEffect(settingsRef, (state) => {
+      const nextSettings = update(state.settings);
+      const savedWsl = mode === "wsl-mode" ? null : state.savedWsl;
+      if (nextSettings === state.settings && savedWsl === state.savedWsl) {
+        return Effect.succeed([settingsChange(state.settings, false), state] as const);
       }
 
       return Ref.get(persistenceEnabled).pipe(
@@ -532,7 +543,7 @@ export const make = Effect.gen(function* () {
                     fileSystem,
                     path,
                     settingsPath: environment.desktopSettingsPath,
-                    settings: nextSettings,
+                    settings: savedWsl ? { ...nextSettings, ...savedWsl } : nextSettings,
                     defaultSettings: environment.defaultDesktopSettings,
                     suffix,
                   }),
@@ -540,12 +551,15 @@ export const make = Effect.gen(function* () {
               )
             : Effect.void,
         ),
-        Effect.as([settingsChange(nextSettings, true), nextSettings] as const),
+        Effect.as([
+          settingsChange(nextSettings, true),
+          { settings: nextSettings, savedWsl },
+        ] as const),
       );
     });
 
   return DesktopAppSettings.of({
-    get: SynchronizedRef.get(settingsRef),
+    get: Effect.map(SynchronizedRef.get(settingsRef), (state) => state.settings),
     load: Effect.gen(function* () {
       const settings = yield* readSettings(
         fileSystem,
@@ -563,7 +577,8 @@ export const make = Effect.gen(function* () {
           ),
         ),
       );
-      return yield* SynchronizedRef.setAndGet(settingsRef, settings);
+      yield* SynchronizedRef.set(settingsRef, { settings, savedWsl: null });
+      return settings;
     }).pipe(Effect.withSpan("desktop.settings.load")),
     setMainWindowBounds: Effect.fn("desktop.settings.setMainWindowBounds")(
       function* (bounds, isMaximized) {
@@ -596,7 +611,7 @@ export const make = Effect.gen(function* () {
     setWslBackendEnabled: Effect.fn("desktop.settings.setWslBackendEnabled")(function* (enabled) {
       yield* Effect.annotateCurrentSpan({ enabled });
 
-      return yield* persist((settings) => setWslBackendEnabled(settings, enabled));
+      return yield* persist((settings) => setWslBackendEnabled(settings, enabled), "wsl-mode");
     }),
     setWslDistro: Effect.fn("desktop.settings.setWslDistro")(function* (distro) {
       yield* Effect.annotateCurrentSpan({ distro: distro ?? null });
@@ -606,7 +621,7 @@ export const make = Effect.gen(function* () {
     setWslOnly: Effect.fn("desktop.settings.setWslOnly")(function* (enabled) {
       yield* Effect.annotateCurrentSpan({ enabled });
 
-      return yield* persist((settings) => setWslOnly(settings, enabled));
+      return yield* persist((settings) => setWslOnly(settings, enabled), "wsl-mode");
     }),
     setCustomFrontend: Effect.fn("desktop.settings.setCustomFrontend")((customFrontend) =>
       persist((settings) => ({ ...settings, customFrontend })),
@@ -618,10 +633,10 @@ export const make = Effect.gen(function* () {
         return yield* persist((settings) => setLocalEnvironmentEnabled(settings, enabled));
       },
     ),
-    applyWslWindowsFallback: persist(applyWslWindowsFallback).pipe(
+    applyWslWindowsFallback: persist(applyWslWindowsFallback, "wsl-mode").pipe(
       Effect.withSpan("desktop.settings.applyWslWindowsFallback"),
     ),
-    applyWslWindowsFallbackInMemory: updateInMemory(applyWslWindowsFallback).pipe(
+    applyWslWindowsFallbackInMemory: fallbackForLaunch.pipe(
       Effect.withSpan("desktop.settings.applyWslWindowsFallbackInMemory"),
     ),
   });

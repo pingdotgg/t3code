@@ -415,12 +415,12 @@ const runWslPreflight = Effect.fn("desktop.backendConfiguration.wslPreflight")(f
     return { ok: false, reason, fatal: false } as const;
   });
 
-  let stagedFailure: { readonly reason: string; readonly timedOut?: boolean } | undefined;
-  const failedStaged = (failure: { readonly reason: string }) =>
+  let stagedFailure: DesktopWslEnvironment.WslRuntimeFailure | undefined;
+  const failedStaged = (failure: DesktopWslEnvironment.WslRuntimeFailure) =>
     ({
       _tag: "Failed",
       reason: `WSL runtime unavailable: ${failure.reason}`,
-      fatal: true,
+      fatal: !failure.timedOut,
     }) as const;
 
   if (input.runtimeArchive !== null) {
@@ -445,7 +445,7 @@ const runWslPreflight = Effect.fn("desktop.backendConfiguration.wslPreflight")(f
           runtimeId: input.runtimeArchive.runtimeId,
         } as const;
       }
-      stagedFailure = { reason: runtime.reason };
+      stagedFailure = runtime;
       yield* Effect.logWarning(
         "Could not stage the WSL runtime; launching from the mounted server tree instead.",
         { reason: runtime.reason },
