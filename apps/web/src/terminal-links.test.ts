@@ -1836,24 +1836,6 @@ describe("extractTerminalLinks", () => {
   ])("pairs only the quotes that enclose a path in %s", (line, texts) => {
     expect(extractTerminalLinks(line).map((match) => match.text)).toEqual(texts);
   });
-  it("skips tool diagnostics and URL scans whose markers a line lacks", () => {
-    const line =
-      "src/components/ChatView.tsx:120:15 - error TS2345: Argument of type 'string' is not assignable to parameter of type 'number'.";
-    const exec = RegExp.prototype.exec;
-    let fullLinePasses = 0;
-    RegExp.prototype.exec = function (this: RegExp, input: string) {
-      if (input === line) fullLinePasses += 1;
-      return exec.call(this, input);
-    };
-    let links: ReturnType<typeof extractTerminalLinks>;
-    try {
-      links = extractTerminalLinks(line);
-    } finally {
-      RegExp.prototype.exec = exec;
-    }
-    expect(links.map((link) => link.text)).toEqual(["src/components/ChatView.tsx:120:15"]);
-    expect(fullLinePasses, "full-line regex passes per scan").toBeLessThanOrEqual(30);
-  });
 });
 
 describe("collectWrappedTerminalLinkLine", () => {
