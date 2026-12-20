@@ -868,8 +868,8 @@ export type OrchestrationV2DelegatedCompletionTaskDeliveryState =
 export const OrchestrationV2DelegatedCompletionTaskDelivery = Schema.Struct({
   state: OrchestrationV2DelegatedCompletionTaskDeliveryState,
   observedByRunId: Schema.NullOr(RunId),
-  /** This task skipped its own delivery because a sibling will deliver the same remote answer. */
-  sharedWithTaskId: Schema.optional(NodeId),
+  /** The answer a sibling is delivering for this task. Its owner can change on cancellation. */
+  sharedRemoteResultRunId: Schema.optional(RunId),
 });
 export type OrchestrationV2DelegatedCompletionTaskDelivery =
   typeof OrchestrationV2DelegatedCompletionTaskDelivery.Type;

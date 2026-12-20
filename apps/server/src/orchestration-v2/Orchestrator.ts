@@ -4681,12 +4681,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const replacements = new Map<NodeId, RunId>();
     if (wakeTaskIds !== undefined && cohort?.disposition === "open") {
       const interrupted = new Set(wakeTaskIds);
-      const siblings = new Map<NodeId, NodeId>();
+      const answerKey = (remote: OrchestrationV2RemoteTaskChild, runId: RunId) =>
+        JSON.stringify([remote.environmentId, remote.threadId, runId]);
+      const siblings = new Map<string, NodeId>();
       for (const task of tasks) {
         if (interrupted.has(task.id)) continue;
         const delivery = task.completionDelivery;
-        if (delivery?.sharedWithTaskId !== undefined) {
-          siblings.set(delivery.sharedWithTaskId, task.id);
+        if (delivery?.sharedRemoteResultRunId !== undefined && task.remoteChild !== undefined) {
+          siblings.set(answerKey(task.remoteChild, delivery.sharedRemoteResultRunId), task.id);
         } else if (
           delivery === undefined ||
           delivery.state === "pending" ||
@@ -4698,14 +4700,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       // One sibling per cancelled answer takes ownership. The wake's terminal
       // event reserves the next delivery for these and any other pending tasks.
       for (const task of tasks) {
-        const siblingId = siblings.get(task.id);
         if (
-          siblingId !== undefined &&
+          task.remoteChild !== undefined &&
           task.remoteResultRunId !== undefined &&
           task.completionDelivery?.state === "claimed" &&
           interrupted.has(task.id)
         ) {
-          replacements.set(siblingId, task.remoteResultRunId);
+          const siblingId = siblings.get(answerKey(task.remoteChild, task.remoteResultRunId));
+          if (siblingId !== undefined) replacements.set(siblingId, task.remoteResultRunId);
         }
       }
     }
@@ -12473,7 +12475,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 state: "disposed" as const,
                 observedByRunId: null,
                 ...(owner.runId === task.runId && task.completionDelivery === undefined
-                  ? { sharedWithTaskId: owner.id }
+                  ? { sharedRemoteResultRunId: owner.remoteResultRunId }
                   : {}),
               },
             },
