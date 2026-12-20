@@ -309,9 +309,13 @@ export class ScheduledTaskService extends Context.Service<
       input: ScheduledTaskUpsertInput,
       options?: { readonly guardActor?: "user" | "agent" | "system" },
     ) => Effect.Effect<ScheduledTaskMutationResult, ScheduledTaskError>;
-    readonly setEnabled: (
+    readonly setEnabled: <E = never>(
       input: ScheduledTaskSetEnabledInput,
-    ) => Effect.Effect<ScheduledTaskMutationResult, ScheduledTaskError>;
+      options?: {
+        readonly guardActor?: "user" | "agent" | "system";
+        readonly authorize?: (task: ScheduledTask) => Effect.Effect<void, E>;
+      },
+    ) => Effect.Effect<ScheduledTaskMutationResult, ScheduledTaskError | E>;
     readonly delete: (
       input: ScheduledTaskDeleteInput,
     ) => Effect.Effect<ScheduledTaskDeleteResult, ScheduledTaskError>;
@@ -2489,7 +2493,13 @@ export const layer = Layer.effect(
 
     const setEnabled: ScheduledTaskService["Service"]["setEnabled"] = Effect.fn(
       "ScheduledTaskService.setEnabled",
-    )(function* (input) {
+    )(function* <E = never>(
+      input: ScheduledTaskSetEnabledInput,
+      options?: {
+        readonly guardActor?: "user" | "agent" | "system";
+        readonly authorize?: (task: ScheduledTask) => Effect.Effect<void, E>;
+      },
+    ) {
       const result = yield* withEnabledCapacityLock(
         input.enabled,
         withTaskLifecycleLock(
@@ -2497,6 +2507,9 @@ export const layer = Layer.effect(
           Effect.gen(function* () {
             const existing = yield* loadTask(input.id);
             const expectedGeneration = ensureTaskGeneration(input.id);
+            if (options?.authorize !== undefined) {
+              yield* options.authorize(existing);
+            }
             if (existing.enabled === input.enabled) return { task: existing, changed: false };
             if (
               input.enabled &&
@@ -2515,8 +2528,12 @@ export const layer = Layer.effect(
             if (input.enabled) {
               const safety = yield* readAgentSafety;
               const enabledCount = yield* countEnabledTasksExcluding(input.id);
+              const guardActor =
+                options?.guardActor === "agent" || existing.createdBy === "agent"
+                  ? "agent"
+                  : existing.createdBy;
               const guardViolation = validateRoutineCreationGuard({
-                createdBy: existing.createdBy,
+                createdBy: guardActor,
                 schedule: existing.schedule,
                 enabled: true,
                 currentEnabledCount: enabledCount,
