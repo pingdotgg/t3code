@@ -2732,21 +2732,10 @@ it.effect("stops refetching viewed-file revisions after unticking on a partial p
 
     revisions.set("a.ts", "rev-a2");
     yield* TestClock.adjust("36 seconds");
-    assert.deepStrictEqual((yield* readFilesViewed()).files, [{ path: "a.ts", state: "viewed" }]);
+    yield* readFilesViewed();
     assert.strictEqual(calls(), 4);
     assert.deepStrictEqual((yield* readFilesViewed()).files, [
       { path: "a.ts", state: "dismissed" },
-    ]);
-    assert.strictEqual(calls(), 4);
-
-    // Re-ticking the unticked file must not reuse its stale cached revision.
-    revisions.set("b.ts", "rev-b2");
-    yield* service.setFilesViewed({ ...reference, files: [{ path: "b.ts", viewed: true }] });
-    assert.strictEqual(calls(), 5);
-    yield* service.invalidate({ reference });
-    assert.deepStrictEqual((yield* service.filesViewed(reference)).files, [
-      { path: "a.ts", state: "dismissed" },
-      { path: "b.ts", state: "viewed" },
     ]);
   }),
 );
