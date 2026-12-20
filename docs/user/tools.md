@@ -77,10 +77,10 @@ Changing the server or its environment can require a new list. Servers that retu
 in multiple pages start with every session because the next page can depend on that process.
 
 After 15 minutes, or longer if the server requests it, the next session that uses the server
-refreshes the list in the background. A change notification makes the list due for refresh
-sooner. Unused servers stay off until the list is four hours old. The next session then
-starts the server to get a new list. Each session has its own process, so the server can ask
-for consent again when it starts.
+refreshes the list in the background. If the tool list is empty, more than four hours old,
+or the server reported a change and never sent a new list, the next session starts the server
+to get a new list. Each session has its own process, so the server can ask for consent again
+when it starts.
 
 This applies to servers in Settings → Tools and your user `~/.claude.json`. If an administrator
 manages MCP servers, your settings allow or deny specific servers, or your project sets `env`

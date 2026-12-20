@@ -306,6 +306,8 @@ export const prepareClaudeStdio = Effect.fn("ClaudeAdapter.prepareStdio")(
         .digest("hex");
       const file = path.join(directory, hash);
       const stale = file + ".stale";
+      const readMarker = fs.readFileString(stale).pipe(Effect.orElseSucceed(() => undefined));
+      let marker = yield* readMarker;
       const readCatalog = fs.readFileString(file).pipe(
         Effect.flatMap(decodeCatalog),
         Effect.orElseSucceed(() => undefined),
@@ -313,9 +315,12 @@ export const prepareClaudeStdio = Effect.fn("ClaudeAdapter.prepareStdio")(
       const saved = yield* readCatalog;
       const age = saved ? now - saved.time : Infinity;
       const catalog =
+        marker === undefined &&
         age < catalogMaxAgeMs &&
         !Object.values(saved?.catalog.pages ?? {}).some(
-          ({ result }) => Predicate.isReadonlyObject(result) && result.nextCursor,
+          ({ result }) =>
+            Predicate.isReadonlyObject(result) &&
+            (result.nextCursor || (Array.isArray(result.tools) && !result.tools.length)),
         )
           ? saved?.catalog
           : undefined;
@@ -356,46 +361,49 @@ export const prepareClaudeStdio = Effect.fn("ClaudeAdapter.prepareStdio")(
       };
       const forget = fs.remove(file).pipe(Effect.ignore);
       const server = { name, transport, fromClaude };
-      const readMarker = fs.readFileString(stale).pipe(Effect.orElseSucceed(() => undefined));
-      const marker = yield* readMarker;
-      const refresh = !catalog || age >= catalogTtl(catalog) || marker !== undefined;
-      const save = Effect.fn("ClaudeAdapter.saveCatalog")(
-        function* (catalog: typeof Catalog.Type) {
-          const time = yield* Clock.currentTimeMillis;
-          const text = stringify({ time, catalog });
-          if (exposesSecret(text, transport, environment, session)) return yield* forget;
-          yield* fs.makeDirectory(directory, { recursive: true, mode: 0o700 });
-          const temp = file + "." + NodeCrypto.randomUUID();
-          yield* fs.writeFileString(temp, text, { mode: 0o600, flag: "wx" });
-          yield* fs.rename(temp, file);
-          // Other sessions may have received a newer list change during this refresh.
-          if (marker !== undefined)
-            yield* markerWrites.withPermits(1)(
-              Effect.gen(function* () {
-                if ((yield* readMarker) === marker) yield* fs.remove(stale, { force: true });
-              }),
-            );
-        },
-        (effect) => Effect.ignore(effect),
-      );
+      const save = Effect.fn("ClaudeAdapter.saveCatalog")(function* (
+        catalog: typeof Catalog.Type,
+        revision: string | undefined,
+      ) {
+        const time = yield* Clock.currentTimeMillis;
+        const text = stringify({ time, catalog });
+        if (exposesSecret(text, transport, environment, session)) {
+          yield* forget;
+          return yield* Effect.fail("sensitive catalog");
+        }
+        yield* fs.makeDirectory(directory, { recursive: true, mode: 0o700 });
+        const temp = file + "." + NodeCrypto.randomUUID();
+        yield* fs.writeFileString(temp, text, { mode: 0o600, flag: "wx" });
+        yield* fs.rename(temp, file);
+        // Other sessions may have received a newer list change during this refresh.
+        if (revision !== undefined)
+          yield* markerWrites.withPermits(1)(
+            Effect.gen(function* () {
+              if ((yield* readMarker) === revision) yield* fs.remove(stale, { force: true });
+            }),
+          );
+      });
       const id = "~" + NodeCrypto.randomUUID();
       const route = yield* makeStdioRoute(
         server,
         (push) =>
           connect((event) => {
-            if (event.method?.endsWith("/list_changed"))
+            if (event.method?.endsWith("/list_changed")) {
+              marker = NodeCrypto.randomUUID();
               runFork(
                 fs
-                  .writeFileString(stale, NodeCrypto.randomUUID(), { mode: 0o600 })
+                  .writeFileString(stale, marker, { mode: 0o600 })
                   .pipe(markerWrites.withPermits(1), Effect.ignore),
               );
+            }
             push(event);
           }),
         catalog,
         () => NodeCrypto.randomUUID(),
         forget,
         startupMs,
-        refresh ? save : undefined,
+        (value) => save(value, marker),
+        !catalog || age >= catalogTtl(catalog),
       );
       owned.set(id, route);
       if (fromClaude) denied.push({ serverCommand: [transport.command, ...transport.args] });

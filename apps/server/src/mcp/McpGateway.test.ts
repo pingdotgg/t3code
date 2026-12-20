@@ -812,6 +812,64 @@ it.live("asks for a sign-in when a routed grant is lost, and recovers without a 
   }).pipe(Effect.scoped),
 );
 
+it.effect("replaces empty and partial tool lists when the server finishes loading", () =>
+  Effect.gen(function* () {
+    for (const initial of [[], [{ name: "early" }]]) {
+      const full = [{ name: "early" }, { name: "late" }];
+      let notify = () => {};
+      let tools = initial;
+      let saved: unknown;
+      const route = yield* makeStdioRoute(
+        {
+          name: "files",
+          transport: { type: "stdio", command: "files-mcp", args: [], env: [] },
+          fromClaude: false,
+        },
+        (push) => {
+          notify = () => push({ method: "notifications/tools/list_changed" });
+          return {
+            closed: false,
+            close: () => {},
+            send: () => {},
+            initialize: async () => ({}),
+            ask: async ({ method }) => ({
+              result: method === "initialize" ? { capabilities: { tools: {} } } : { tools },
+            }),
+          };
+        },
+        undefined,
+        () => "session",
+        Effect.sync(() => {
+          saved = undefined;
+        }),
+        30_000,
+        (catalog) =>
+          Effect.sync(() => {
+            saved = catalog.pages['["tools/list",null]'];
+          }),
+      );
+      const post = (method: string, id: number) =>
+        route.handle(
+          "POST",
+          method === "initialize" ? undefined : "session",
+          new TextEncoder().encode(rpc(method, id)),
+        );
+      yield* post("initialize", 1);
+      yield* post("tools/list", 2);
+      if (!initial.length) assert.isUndefined(saved);
+      notify();
+      tools = full;
+      yield* post("tools/list", 3);
+      assert.deepEqual(saved, { result: { tools: full } });
+      tools = initial;
+      yield* post("initialize", 4);
+      const list = HttpServerResponse.toWeb(yield* post("tools/list", 5));
+      assert.include(yield* Effect.promise(() => list.text()), "late");
+      route.close();
+    }
+  }),
+);
+
 it.effect("drops cancelled and disconnected calls during a shared stdio handshake", () =>
   Effect.gen(function* () {
     const started = Promise.withResolvers<void>();
