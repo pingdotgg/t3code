@@ -4617,6 +4617,9 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
           applyPreparedCompaction,
           discardPreparedCompaction,
           compactionThreshold,
+          // Claude Agent requires a user prompt when the interrupted history ends in a tool result.
+          canResumeTurnAfterUsageLimit: (selection) =>
+            OpenCodeRuntime.parseOpenCodeModelSlug(selection.model)?.providerID !== "claude-agent",
           resumeTurn: (input) => runtimeSession.startTurn(ProviderAdapter.resumeTurnInput(input)),
           startTurn: Effect.fn("OpencodeAdapter.startTurn")(
             function* (turnInput) {
