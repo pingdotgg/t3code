@@ -389,8 +389,11 @@ export function useComposerAttachmentIntake(input: {
           let drop = held === undefined;
           while (held && !drop) {
             compared.add(held.id);
+            // A file restored after a reload has no bytes to compare, so it never counts as a repeat.
             drop =
-              !held.file || !file.file || (await composerFilesHaveSameBytes(held.file, file.file));
+              held.file !== null &&
+              file.file !== null &&
+              (await composerFilesHaveSameBytes(held.file, file.file));
             held = nextHeld();
           }
           if (drop) continue;
