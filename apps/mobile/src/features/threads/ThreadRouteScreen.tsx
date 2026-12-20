@@ -1575,7 +1575,7 @@ function ThreadRouteContent(
     });
   }
   const activityMenu: AppBarMenu | null = activityItems.length
-    ? { title: gt`More actions`, icon: "ellipsis", items: activityItems }
+    ? { title: gt`More actions`, icon: "ellipsis", inlineWhenGrouped: true, items: activityItems }
     : null;
   const inspectorHeader = props.inspectorPresentation ? (
     <ThreadInspectorHeader

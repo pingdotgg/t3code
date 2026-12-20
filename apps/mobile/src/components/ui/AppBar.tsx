@@ -156,7 +156,7 @@ export function AppBar(props: AppBarProps) {
               onPress: action.onPress,
             })),
             ...trailingMenus.flatMap<AppBarMenuItem>((menu) =>
-              menu.icon === "ellipsis"
+              menu.inlineWhenGrouped
                 ? menu.items
                 : {
                     id: menu.title,
