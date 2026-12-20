@@ -1,4 +1,10 @@
-import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  ProjectId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  type ServerProvider,
+} from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import {
   applyProviderInstanceSettings,
@@ -66,17 +72,34 @@ describe("matchingProviderInstance", () => {
       installed: false,
       auth: { status: "unknown" },
     };
-    const project = { providers: [implicit], settings: { providerInstances: {} } };
+    const projectId = ProjectId.make("current");
+    const enabled = { providerInstances: { [implicit.instanceId]: { enabled: true } } };
+    const project = {
+      projectId,
+      providers: [implicit],
+      settings: { ...DEFAULT_SERVER_SETTINGS, projectSettingsOverrides: { [projectId]: enabled } },
+    };
     const remote = {
+      projectId,
       providers: [placeholder, named],
-      settings: { providerInstances: { [named.instanceId]: { driver, enabled: true } } },
+      settings: {
+        ...DEFAULT_SERVER_SETTINGS,
+        providerInstances: { [named.instanceId]: { driver, enabled: true } },
+        projectSettingsOverrides: { [ProjectId.make("other")]: enabled },
+      },
     };
     const selection = { instanceId: named.instanceId, model: slug };
+    const implicitSelection = { instanceId: implicit.instanceId, model: slug };
     expect(matchingProviderInstance(selection, remote, project)).toBe(implicit);
-    expect(
-      matchingProviderInstance({ instanceId: implicit.instanceId, model: slug }, project, remote),
-    ).toBe(named);
-    const ambiguous = { ...remote, providers: [implicit, named] };
+    expect(matchingProviderInstance(implicitSelection, project, remote)).toBe(named);
+    // Another project can keep the implicit Pi running on the server.
+    const probed = { ...remote, providers: [implicit, named] };
+    expect(matchingProviderInstance(selection, probed, project)).toBe(implicit);
+    expect(matchingProviderInstance(implicitSelection, project, probed)).toBe(named);
+    const ambiguous = {
+      ...probed,
+      settings: { ...remote.settings, projectSettingsOverrides: { [projectId]: enabled } },
+    };
     expect(matchingProviderInstance(selection, ambiguous, project)).toBeUndefined();
   });
 
@@ -88,8 +111,12 @@ describe("matchingProviderInstance", () => {
         auth: { status: "unknown" as const },
       };
       return {
+        projectId: null,
         providers: [entry],
-        settings: { providerInstances: { [instanceId]: { driver, config: { agentId, source } } } },
+        settings: {
+          ...DEFAULT_SERVER_SETTINGS,
+          providerInstances: { [instanceId]: { driver, config: { agentId, source } } },
+        },
       };
     };
     const from = target("laptop", "mistral-vibe");
@@ -113,12 +140,12 @@ describe("matchingProviderInstance", () => {
       });
       const source = account("laptop");
       const exact = { ...source, auth: { ...source.auth, workspaceId: "other" } };
-      const settings = { providerInstances: {} };
+      const settings = DEFAULT_SERVER_SETTINGS;
       const match = (other: ServerProvider) =>
         matchingProviderInstance(
           { instanceId: source.instanceId, model: "test" },
-          { settings, providers: [source] },
-          { settings, providers: [other] },
+          { projectId: null, settings, providers: [source] },
+          { projectId: null, settings, providers: [other] },
         );
       expect(match(account("server"))).toBeUndefined();
       expect(match(exact)).toBe(exact);

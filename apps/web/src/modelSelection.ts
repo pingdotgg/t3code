@@ -3,11 +3,9 @@ import {
   DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER,
   defaultInstanceIdForDriver,
   type ModelSelection,
-  type ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   type ServerProvider,
-  type ServerSettings,
   textGeneratorForSelection,
 } from "@t3tools/contracts";
 import {
@@ -356,14 +354,25 @@ export function sameScopedModelSelection(
   );
 }
 
+// An exact ID can win one way while the reverse lookup is ambiguous. Check
+// every direction so the displayed environment cannot change the result.
+export function scopedModelSelectionsAreMixed<T extends ScopedModelTarget>(
+  targets: readonly T[],
+  selection: (target: T) => ModelSelection | null,
+  textGeneration = false,
+): boolean {
+  return targets.some((from) =>
+    targets.some(
+      (to) =>
+        from !== to &&
+        !sameScopedModelSelection(selection(from), from, selection(to), to, textGeneration),
+    ),
+  );
+}
+
 export function defaultModelSelectionsAreMixed(
   clientSettings: ClientSettings,
-  targets: ReadonlyArray<{
-    projectId: ProjectId | null;
-    settings: ServerSettings;
-    providers: ReadonlyArray<ServerProvider>;
-  }>,
-  shownIndex = 0,
+  targets: readonly ScopedModelTarget[],
 ): boolean {
   const selections = targets.map(({ projectId, settings, providers }) => {
     const stored = settings.defaultModelSelection;
@@ -373,6 +382,7 @@ export function defaultModelSelectionsAreMixed(
         : resolveDefaultProviderModelSelection(providers, stored);
     return {
       providers,
+      projectId,
       settings,
       stored,
       effective: selection
@@ -388,15 +398,9 @@ export function defaultModelSelectionsAreMixed(
         : null,
     };
   });
-  // Account matching is directional, so compare from the shown target like the picker and saves do.
-  const first = selections[shownIndex];
   return (
-    first !== undefined &&
-    selections.some(
-      (other) =>
-        !sameScopedModelSelection(first.stored, first, other.stored, other) ||
-        !sameScopedModelSelection(first.effective, first, other.effective, other),
-    )
+    scopedModelSelectionsAreMixed(selections, (target) => target.stored) ||
+    scopedModelSelectionsAreMixed(selections, (target) => target.effective)
   );
 }
 

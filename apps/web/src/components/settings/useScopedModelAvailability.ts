@@ -9,7 +9,7 @@ import { mergeEnvironmentSettings } from "../../hooks/useSettings";
 import {
   getCustomModelOptionsByInstance,
   getTextGenerationModelOptionsByInstance,
-  sameScopedModelSelection,
+  scopedModelSelectionsAreMixed,
 } from "../../modelSelection";
 import {
   applyProviderInstanceSettings,
@@ -25,20 +25,15 @@ import { useSettingsScope } from "./SettingsScopeContext";
 import type { ScopedModelKey } from "./scopedSettings";
 
 export function useScopedModelMixed(key: ScopedModelKey): boolean {
-  const { target, targets } = useSettingsScope();
+  const { targets } = useSettingsScope();
   const byEnvironment = useEnvironmentProvidersIgnoringCheckedAt();
-  return (
-    target !== null &&
-    targets.some(
-      (other) =>
-        !sameScopedModelSelection(
-          target.settings[key],
-          { settings: target.settings, providers: byEnvironment.get(target.environmentId) ?? [] },
-          other.settings[key],
-          { settings: other.settings, providers: byEnvironment.get(other.environmentId) ?? [] },
-          key !== "fallbackModelSelection" && key !== "defaultModelSelection",
-        ),
-    )
+  return scopedModelSelectionsAreMixed(
+    targets.map((target) => ({
+      ...target,
+      providers: byEnvironment.get(target.environmentId) ?? [],
+    })),
+    (target) => target.settings[key],
+    key !== "fallbackModelSelection" && key !== "defaultModelSelection",
   );
 }
 
@@ -53,6 +48,7 @@ export function useScopedModelDisabledReason(
   const { environments } = useEnvironments();
   const providersByEnvironment = useEnvironmentProvidersIgnoringCheckedAt();
   const from = {
+    projectId: target?.projectId ?? null,
     settings,
     providers:
       (target && providersByEnvironment.get(target.environmentId)) ??
@@ -71,10 +67,7 @@ export function useScopedModelDisabledReason(
       const local = matchingScopedModel(
         { instanceId, model },
         from,
-        {
-          settings: candidate.settings,
-          providers,
-        },
+        { ...candidate, providers },
         textGeneration,
       );
       if (local === "generator") continue;

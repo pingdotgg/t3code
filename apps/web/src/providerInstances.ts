@@ -47,12 +47,9 @@ export interface ProviderInstanceEntry {
   readonly models: ReadonlyArray<ServerProviderModel>;
 }
 
-interface ProviderTarget {
+export interface ScopedModelTarget {
+  readonly projectId: ProjectId | null;
   readonly providers: readonly ServerProvider[];
-  readonly settings: Pick<ServerSettings, "providerInstances">;
-}
-
-export interface ScopedModelTarget extends ProviderTarget {
   readonly settings: ServerSettings;
 }
 
@@ -80,7 +77,7 @@ export function matchingScopedModel(
 }
 
 // Registry hydration creates default instances even without a settings entry.
-function isImplicitDefault(provider: ServerProvider, target: ProviderTarget) {
+function isImplicitDefault(provider: ServerProvider, target: ScopedModelTarget) {
   const client = getProviderClient(provider.driver);
   return (
     client !== undefined &&
@@ -90,14 +87,22 @@ function isImplicitDefault(provider: ServerProvider, target: ProviderTarget) {
   );
 }
 
-function sharedModelScope(provider: ServerProvider, target: ProviderTarget, model: string) {
+// The server probes a default if any project enables it. Only the current scope can use it.
+function enabledInScope(provider: ServerProvider, target: ScopedModelTarget) {
+  return (
+    provider.enabled && resolveReportedProviderEnabled(target.settings, target.projectId, provider)
+  );
+}
+
+function sharedModelScope(provider: ServerProvider, target: ScopedModelTarget, model: string) {
   const instance = target.settings.providerInstances[provider.instanceId];
   const { auth } = provider;
   if (auth.endpoint || auth.status === "unauthenticated") return undefined;
   if (auth.workspaceId) {
     if (auth.status !== "authenticated" || !auth.email?.trim() || !auth.type) return undefined;
   } else {
-    if (!instance && !isImplicitDefault(provider, target)) return undefined;
+    if (!instance && (!isImplicitDefault(provider, target) || !enabledInScope(provider, target)))
+      return undefined;
     if (instance?.environment?.length || auth.profileId) return undefined;
   }
   if (instance && instance.driver !== provider.driver) return undefined;
@@ -109,8 +114,8 @@ function sharedModelScope(provider: ServerProvider, target: ProviderTarget, mode
 /** Match a setting, never a session or credentials. */
 export function matchingProviderInstance(
   selection: Pick<ModelSelection, "instanceId" | "model">,
-  from: ProviderTarget,
-  to: ProviderTarget,
+  from: ScopedModelTarget,
+  to: ScopedModelTarget,
 ): ServerProvider | undefined {
   const source = from.providers.find((provider) => provider.instanceId === selection.instanceId);
   if (!source) return undefined;
@@ -130,11 +135,14 @@ export function matchingProviderInstance(
       !sameAccount(exact) &&
       sharedModelScope(exact, to, selection.model) !== undefined;
     const placeholder =
-      source.enabled && !auth.workspaceId && !exact.enabled && isImplicitDefault(exact, to);
+      !auth.workspaceId &&
+      isImplicitDefault(exact, to) &&
+      !enabledInScope(exact, to) &&
+      enabledInScope(source, from);
     if (!differentAccount && !placeholder) return exact;
   }
   if (!scope) return undefined;
-  const candidatesFor = (target: ProviderTarget) =>
+  const candidatesFor = (target: ScopedModelTarget) =>
     target.providers.filter(
       (provider) =>
         provider.driver === source.driver &&

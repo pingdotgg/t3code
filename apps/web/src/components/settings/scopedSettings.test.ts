@@ -952,6 +952,7 @@ describe("model selections across environments", () => {
   ];
   const options = (providers: readonly ServerProvider[]) => ({
     modelSource: {
+      projectId: null,
       settings: localSettings,
       providers: [local],
       providersFor: (id: EnvironmentId) => (id === laptop.environmentId ? [local] : providers),
@@ -1008,31 +1009,41 @@ describe("model selections across environments", () => {
     expect(plan.serverWrites).toEqual([]);
   });
 
+  const modelTarget = (providers: ServerProvider[], choice: typeof selection) => ({
+    projectId: null,
+    providers,
+    settings: {
+      ...DEFAULT_SERVER_SETTINGS,
+      providerInstances: Object.fromEntries(
+        providers.map((p) => [p.instanceId, { driver: p.driver }]),
+      ),
+      defaultModelSelection: choice,
+    },
+  });
+  const laptopChoice = modelTarget([local], selection);
+  const mixed = (...targets: ReturnType<typeof modelTarget>[]) =>
+    defaultModelSelectionsAreMixed(DEFAULT_CLIENT_SETTINGS, targets);
+
   it("compares workspaces and model options consistently from either environment", () => {
-    const mixed = (choice: typeof selection, shown: number) =>
-      defaultModelSelectionsAreMixed(
-        DEFAULT_CLIENT_SETTINGS,
-        [
-          {
-            projectId: null,
-            providers: [local],
-            settings: { ...localSettings, defaultModelSelection: selection },
-          },
-          {
-            projectId: null,
-            providers: [otherWorkspace, remote],
-            settings: { ...remoteSettings, defaultModelSelection: choice },
-          },
-        ],
-        shown,
-      );
-    for (const shown of [0, 1]) {
-      expect(mixed(onServer, shown)).toBe(false);
-      expect(mixed(selection, shown)).toBe(true);
-      expect(
-        mixed({ ...onServer, options: [{ id: "reasoningEffort", value: "high" }] }, shown),
-      ).toBe(true);
-    }
+    const server = (choice: typeof selection) => modelTarget([otherWorkspace, remote], choice);
+    expect(mixed(laptopChoice, server(onServer))).toBe(false);
+    expect(mixed(server(onServer), laptopChoice)).toBe(false);
+    expect(mixed(laptopChoice, server(selection))).toBe(true);
+    const high = { ...onServer, options: [{ id: "reasoningEffort", value: "high" }] };
+    expect(mixed(laptopChoice, server(high))).toBe(true);
+  });
+
+  it("reports conflicting aliases even when the first account matches both other servers", () => {
+    const server = modelTarget([remote], onServer);
+    const both = modelTarget([local, remote], selection);
+    const extra = { ...local, instanceId: ProviderInstanceId.make("extra") };
+    const ambiguous = modelTarget([local, extra], selection);
+    expect(mixed(laptopChoice, both)).toBe(false);
+    expect(mixed(laptopChoice, server, both)).toBe(true);
+    expect(mixed(server, both, laptopChoice)).toBe(true);
+    expect(mixed(both, laptopChoice, server)).toBe(true);
+    expect(mixed(ambiguous, server)).toBe(true);
+    expect(mixed(server, ambiguous)).toBe(true);
   });
 
   it("does not send a queued model choice after the destination account disappears", async () => {

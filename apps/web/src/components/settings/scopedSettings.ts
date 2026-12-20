@@ -388,7 +388,7 @@ export function planScopedSettingsPatch(
         const local = matchingScopedModel(
           { instanceId: selection.instanceId, model: selection.model ?? "" },
           source,
-          { providers, settings },
+          { providers, settings, projectId },
           needsTextGeneration,
         );
         if (local === "generator") continue;
