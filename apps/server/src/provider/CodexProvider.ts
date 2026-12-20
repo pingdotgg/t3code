@@ -742,6 +742,15 @@ export const withCodexAppServerClient = Effect.fn("withCodexAppServerClient")(fu
 // Codex runs git (ssh for ssh URLs) for plugin marketplaces at launch and exits without waiting
 // for it, so stopping a short probe mid-fetch strands ssh in an SSH-agent request.
 const CODEX_STARTUP_WORK_GRACE = Duration.minutes(1);
+const CODEX_STARTUP_WORK_POLL_INITIAL_DELAY = Duration.millis(500);
+const CODEX_STARTUP_WORK_POLL_MAX_DELAY = Duration.seconds(5);
+const CODEX_STARTUP_WORK_POLL_SCHEDULE = Schedule.exponential(
+  CODEX_STARTUP_WORK_POLL_INITIAL_DELAY,
+).pipe(
+  Schedule.modifyDelay(({ duration }) =>
+    Effect.succeed(Duration.min(duration, CODEX_STARTUP_WORK_POLL_MAX_DELAY)),
+  ),
+);
 
 const codexProcessGroupIsBusy = Effect.fn("codexProcessGroupIsBusy")(
   function* (pid: number) {
@@ -756,7 +765,7 @@ const codexProcessGroupIsBusy = Effect.fn("codexProcessGroupIsBusy")(
 
 const stopCodexAfterStartupWork = (pid: number, processScope: Scope.Closeable) =>
   codexProcessGroupIsBusy(pid).pipe(
-    Effect.repeat({ schedule: Schedule.spaced("500 millis"), while: (busy) => busy }),
+    Effect.repeat({ schedule: CODEX_STARTUP_WORK_POLL_SCHEDULE, while: (busy) => busy }),
     Effect.timeoutOption(CODEX_STARTUP_WORK_GRACE),
     Effect.ensuring(Scope.close(processScope, Exit.void)),
   );

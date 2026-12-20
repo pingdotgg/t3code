@@ -81,13 +81,22 @@ function makeTestWorkflowService(
   overrides: Partial<GitWorkflowService.GitWorkflowService["Service"]>,
 ): GitWorkflowService.GitWorkflowService["Service"] {
   const unimplemented = (method: string) => Effect.die(`unexpected GitWorkflowService.${method}`);
+  const repositoryRoot: GitWorkflowService.GitWorkflowService["Service"]["repositoryRoot"] =
+    overrides.repositoryRoot ?? (() => Effect.succeed("/repo"));
+  const currentBranch: GitWorkflowService.GitWorkflowService["Service"]["currentBranch"] =
+    overrides.currentBranch ?? (() => Effect.succeed(null));
   return GitWorkflowService.GitWorkflowService.of({
-    repositoryRoot: () => Effect.succeed("/repo"),
+    repositoryRoot,
     hasCommit: () => unimplemented("hasCommit"),
     hasRefNamed: () => unimplemented("hasRefNamed"),
     status: () => unimplemented("status"),
     localStatus: () => unimplemented("localStatus"),
-    currentBranch: () => Effect.succeed(null),
+    currentBranch,
+    headBranch: Effect.fnUntraced(function* (cwd) {
+      const refName = yield* currentBranch(cwd);
+      const isRepo = refName !== null || (yield* repositoryRoot(cwd)) !== null;
+      return { refName, isRepo };
+    }),
     upstreamDivergence: () => Effect.succeed(null),
     remoteStatus: () => Effect.succeed(null),
     invalidateLocalStatus: () => Effect.void,
