@@ -308,7 +308,9 @@ const layerPeersAndHandoff = Layer.mergeAll(
 
 const layerStorage = Layer.mergeAll(
   Layer.succeed(StorageCleanup.StorageCleanup, {
-    runNow: Effect.die("Storage cleanup does not run here."),
+    // The budget only lists tools; no sweep runs.
+    runNow: Effect.never,
+    runNowAfter: () => Effect.never,
     latestReport: Effect.succeed(null),
     reports: Stream.make(null),
     drain: Effect.void,

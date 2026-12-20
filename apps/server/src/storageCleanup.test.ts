@@ -4067,3 +4067,27 @@ describe("settled worktree rechecks", () => {
       ),
   );
 });
+
+describe("manual sweeps", () => {
+  it.effect("rechecks the caller when its queued sweep starts", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW_MS);
+        const fixture = yield* pausedMeasurementFixture();
+        fixture.setThreads([shell({ branch: "feature", worktreePath: fixture.worktree })]);
+        const first = yield* fixture.service.runNow.pipe(Effect.forkChild);
+        yield* Deferred.await(fixture.measuring);
+        let allowed = true;
+        const queued = yield* fixture.service
+          .runNowAfter(Effect.suspend(() => (allowed ? Effect.void : Effect.fail("revoked"))))
+          .pipe(Effect.flip, Effect.forkChild);
+        yield* Effect.yieldNow;
+        allowed = false;
+        yield* Deferred.succeed(fixture.resume, undefined);
+        const report = yield* Fiber.join(first);
+        expect(yield* Fiber.join(queued)).toBe("revoked");
+        expect(yield* fixture.service.latestReport).toBe(report);
+      }),
+    ),
+  );
+});

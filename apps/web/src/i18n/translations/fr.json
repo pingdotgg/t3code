@@ -1801,6 +1801,38 @@
       }
     ]
   ],
+  "a11459668848bda2": "Le nettoyage a rencontré des erreurs",
+  "0f68f83297f9d8e0": "Rien à nettoyer",
+  "117c8f3bbb0096e6": "Vérifier le stockage",
+  "95f6730279e7a9f1": "Libérer de l’espace disque",
+  "67535bd90f879e9f": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Stockage vérifié",
+        "declined": "Vérification du stockage refusée",
+        "failed": "Échec de la vérification du stockage",
+        "inProgress": "Vérification du stockage",
+        "other": "Vérification du stockage",
+        "stopped": "Vérification du stockage arrêtée"
+      }
+    ]
+  ],
+  "ebdf2449cf4b27ea": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Espace disque libéré",
+        "declined": "Libération d’espace disque refusée",
+        "failed": "Échec de la libération d’espace disque",
+        "inProgress": "Libération d’espace disque",
+        "other": "Libération d’espace disque",
+        "stopped": "Libération d’espace disque arrêtée"
+      }
+    ]
+  ],
   "39bdb466dafd4059": [
     [
       "count",

@@ -2061,6 +2061,38 @@
       }
     ]
   ],
+  "a11459668848bda2": "Czyszczenie zakończyło się błędami",
+  "0f68f83297f9d8e0": "Nic do wyczyszczenia",
+  "117c8f3bbb0096e6": "Sprawdź miejsce na dysku",
+  "95f6730279e7a9f1": "Zwolnij miejsce na dysku",
+  "67535bd90f879e9f": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Sprawdzono miejsce na dysku",
+        "declined": "Odmówiono sprawdzenia miejsca na dysku",
+        "failed": "Nie udało się sprawdzić miejsca na dysku",
+        "inProgress": "Sprawdzanie miejsca na dysku",
+        "other": "Sprawdzanie miejsca na dysku",
+        "stopped": "Przerwano sprawdzanie miejsca na dysku"
+      }
+    ]
+  ],
+  "ebdf2449cf4b27ea": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Zwolniono miejsce na dysku",
+        "declined": "Odmówiono zwolnienia miejsca na dysku",
+        "failed": "Nie udało się zwolnić miejsca na dysku",
+        "inProgress": "Zwalnianie miejsca na dysku",
+        "other": "Zwalnianie miejsca na dysku",
+        "stopped": "Przerwano zwalnianie miejsca na dysku"
+      }
+    ]
+  ],
   "39bdb466dafd4059": [
     [
       "count",

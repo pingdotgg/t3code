@@ -1783,6 +1783,38 @@
       }
     ]
   ],
+  "a11459668848bda2": "Rensningen hade fel",
+  "0f68f83297f9d8e0": "Inget att rensa",
+  "117c8f3bbb0096e6": "Kontrollera lagring",
+  "95f6730279e7a9f1": "Frigör diskutrymme",
+  "67535bd90f879e9f": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Kontrollerade lagring",
+        "declined": "Avböjde att kontrollera lagring",
+        "failed": "Kunde inte kontrollera lagring",
+        "inProgress": "Kontrollerar lagring",
+        "other": "Kontrollerar lagring",
+        "stopped": "Slutade kontrollera lagring"
+      }
+    ]
+  ],
+  "ebdf2449cf4b27ea": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Frigjorde diskutrymme",
+        "declined": "Avböjde att frigöra diskutrymme",
+        "failed": "Kunde inte frigöra diskutrymme",
+        "inProgress": "Frigör diskutrymme",
+        "other": "Frigör diskutrymme",
+        "stopped": "Slutade frigöra diskutrymme"
+      }
+    ]
+  ],
   "39bdb466dafd4059": [
     [
       "count",

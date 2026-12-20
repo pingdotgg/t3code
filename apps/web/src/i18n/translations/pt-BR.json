@@ -1788,6 +1788,38 @@
       }
     ]
   ],
+  "a11459668848bda2": "A limpeza teve erros",
+  "0f68f83297f9d8e0": "Nada para limpar",
+  "117c8f3bbb0096e6": "Verificar armazenamento",
+  "95f6730279e7a9f1": "Liberar espaço em disco",
+  "67535bd90f879e9f": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Armazenamento verificado",
+        "declined": "Recusou verificar o armazenamento",
+        "failed": "Falha ao verificar o armazenamento",
+        "inProgress": "Verificando o armazenamento",
+        "other": "Verificando o armazenamento",
+        "stopped": "Parou de verificar o armazenamento"
+      }
+    ]
+  ],
+  "ebdf2449cf4b27ea": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Espaço em disco liberado",
+        "declined": "Recusou liberar espaço em disco",
+        "failed": "Falha ao liberar espaço em disco",
+        "inProgress": "Liberando espaço em disco",
+        "other": "Liberando espaço em disco",
+        "stopped": "Parou de liberar espaço em disco"
+      }
+    ]
+  ],
   "39bdb466dafd4059": [
     [
       "count",

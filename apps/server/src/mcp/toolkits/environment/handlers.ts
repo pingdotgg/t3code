@@ -403,11 +403,19 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
       };
     }),
   ),
-  t3_storage_cleanup: McpToolAccess.writesEnvironment(() =>
+  t3_storage_cleanup: McpToolAccess.writesEnvironment((_, check) =>
     Effect.gen(function* () {
       yield* access;
       const cleanup = yield* StorageCleanup.StorageCleanup;
-      return yield* cleanup.runNow.pipe(Effect.mapError(unavailable));
+      // A sweep ahead of this one can take minutes; the caller may lose access meanwhile.
+      const services = yield* Effect.context<Effect.Services<typeof check>>();
+      return yield* cleanup
+        .runNowAfter(check.pipe(Effect.asVoid, Effect.provideContext(services)))
+        .pipe(
+          Effect.mapError((error) =>
+            error._tag === "OrchestratorMcpFailure" ? error : unavailable(),
+          ),
+        );
     }),
   ),
 });

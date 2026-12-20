@@ -350,6 +350,10 @@ export class StorageCleanup extends Context.Service<
   StorageCleanup,
   {
     readonly runNow: Effect.Effect<StorageCleanupReport, ServerSettingsError>;
+    /** Runs `check` as the sweep starts, after any sweep ahead of it, and skips the sweep if it fails. */
+    readonly runNowAfter: <E>(
+      check: Effect.Effect<void, E>,
+    ) => Effect.Effect<StorageCleanupReport, ServerSettingsError | E>;
     readonly latestReport: Effect.Effect<StorageCleanupReport | null>;
     readonly reports: Stream.Stream<StorageCleanupReport | null>;
     readonly drain: Effect.Effect<void>;
@@ -3016,31 +3020,35 @@ const make = Effect.gen(function* () {
     return latestReport;
   });
   const automaticSweepQueued = yield* Ref.make(false);
+  // A queued manual sweep arrives as its own job; `undefined` is the automatic sweep.
   const worker = yield* makeDrainableWorker(
-    (completion: Deferred.Deferred<StorageCleanupReport, ServerSettingsError> | undefined) =>
-      (completion === undefined ? Ref.set(automaticSweepQueued, false) : Effect.void).pipe(
-        Effect.andThen(sweep(completion === undefined ? "automatic" : "manual")),
-        Effect.exit,
-        Effect.flatMap((exit) =>
-          completion === undefined
-            ? exit.pipe(
-                Effect.asVoid,
-                Effect.catchCause((cause) =>
-                  Effect.logWarning("storage cleanup failed", { cause }),
-                ),
-              )
-            : Deferred.done(completion, exit).pipe(Effect.asVoid),
-        ),
+    (manual: Effect.Effect<void> | undefined) =>
+      manual ??
+      Ref.set(automaticSweepQueued, false).pipe(
+        Effect.andThen(sweep("automatic")),
+        Effect.asVoid,
+        Effect.catchCause((cause) => Effect.logWarning("storage cleanup failed", { cause })),
       ),
   );
   const requestSweep = Ref.getAndSet(automaticSweepQueued, true).pipe(
     Effect.flatMap((queued) => (queued ? Effect.void : worker.enqueue(undefined))),
   );
-  const runNow = Effect.gen(function* () {
-    const completion = yield* Deferred.make<StorageCleanupReport, ServerSettingsError>();
-    yield* worker.enqueue(completion);
+  const sweepServices = yield* Effect.context<Effect.Services<ReturnType<typeof sweep>>>();
+  const runNowAfter = Effect.fn("StorageCleanup.runNowAfter")(function* <E>(
+    check: Effect.Effect<void, E>,
+  ) {
+    const completion = yield* Deferred.make<StorageCleanupReport, ServerSettingsError | E>();
+    yield* worker.enqueue(
+      check.pipe(
+        Effect.andThen(sweep("manual").pipe(Effect.provideContext(sweepServices))),
+        Effect.exit,
+        Effect.flatMap((exit) => Deferred.done(completion, exit)),
+        Effect.asVoid,
+      ),
+    );
     return yield* Deferred.await(completion);
   });
+  const runNow = runNowAfter(Effect.void);
 
   const start = Effect.fn("StorageCleanup.start")(function* () {
     const changes = yield* settingsService.subscribeChanges;
@@ -3099,6 +3107,7 @@ const make = Effect.gen(function* () {
   yield* start();
   return StorageCleanup.of({
     runNow,
+    runNowAfter,
     latestReport: SubscriptionRef.get(reportRef),
     reports: SubscriptionRef.changes(reportRef),
     drain: worker.drain,

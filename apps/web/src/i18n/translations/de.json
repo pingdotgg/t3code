@@ -1793,6 +1793,38 @@
       }
     ]
   ],
+  "a11459668848bda2": "Bereinigung hatte Fehler",
+  "0f68f83297f9d8e0": "Nichts zu bereinigen",
+  "117c8f3bbb0096e6": "Speicher prüfen",
+  "95f6730279e7a9f1": "Speicherplatz freigeben",
+  "67535bd90f879e9f": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Speicher geprüft",
+        "declined": "Prüfen des Speichers abgelehnt",
+        "failed": "Speicher konnte nicht geprüft werden",
+        "inProgress": "Speicher wird geprüft",
+        "other": "Speicher wird geprüft",
+        "stopped": "Prüfen des Speichers abgebrochen"
+      }
+    ]
+  ],
+  "ebdf2449cf4b27ea": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Speicherplatz freigegeben",
+        "declined": "Freigeben von Speicherplatz abgelehnt",
+        "failed": "Speicherplatz konnte nicht freigegeben werden",
+        "inProgress": "Speicherplatz wird freigegeben",
+        "other": "Speicherplatz wird freigegeben",
+        "stopped": "Freigeben von Speicherplatz abgebrochen"
+      }
+    ]
+  ],
   "39bdb466dafd4059": [
     [
       "count",

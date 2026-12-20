@@ -167,7 +167,7 @@ const storageShared = {
 const StorageReadTool = Tool.make("t3_storage_read", {
   ...storageShared,
   description:
-    "Read this environment's disk use: the last storage cleanup (what it removed or kept, and why) and the database size.",
+    "Read disk use: the last storage cleanup (what it removed or kept, and why) and the database size.",
   parameters: Schema.Struct({ environmentId: OrchestratorMcpEnvironmentTarget }),
   success: Schema.Struct({
     lastCleanup: Schema.NullOr(StorageCleanupReport),
@@ -179,7 +179,7 @@ const StorageReadTool = Tool.make("t3_storage_read", {
 const StorageCleanupTool = Tool.make("t3_storage_cleanup", {
   ...storageShared,
   description:
-    "Free disk space now, as Delete now in Settings does: removes worktrees, browser artifacts and logs only where the user's cleanup rules allow. Report what it kept and why; do not delete that yourself. Live full-access or default caller only.",
+    "Free disk space as Delete now in Settings does: removes worktrees, artifacts and logs the user's cleanup rules allow. Report what it kept and why; do not delete that yourself. Live full-access or default caller only.",
   parameters: Schema.Struct({ environmentId: OrchestratorMcpEnvironmentTarget }),
   success: StorageCleanupReport,
 }).annotate(Tool.Destructive, true);

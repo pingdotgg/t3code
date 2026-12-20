@@ -6208,6 +6208,38 @@
       }
     ]
   ],
+  "a11459668848bda2": "Cleanup had errors",
+  "0f68f83297f9d8e0": "Nothing to clean up",
+  "117c8f3bbb0096e6": "Check storage",
+  "95f6730279e7a9f1": "Free disk space",
+  "67535bd90f879e9f": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Checked storage",
+        "declined": "Declined to check storage",
+        "failed": "Failed to check storage",
+        "inProgress": "Checking storage",
+        "other": "Checking storage",
+        "stopped": "Stopped checking storage"
+      }
+    ]
+  ],
+  "ebdf2449cf4b27ea": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Freed disk space",
+        "declined": "Declined to free disk space",
+        "failed": "Failed to free disk space",
+        "inProgress": "Freeing disk space",
+        "other": "Freeing disk space",
+        "stopped": "Stopped freeing disk space"
+      }
+    ]
+  ],
   "39bdb466dafd4059": [
     [
       "count",
