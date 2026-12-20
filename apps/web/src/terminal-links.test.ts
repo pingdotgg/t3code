@@ -549,6 +549,9 @@ describe("extractTerminalLinks", () => {
       "troff:/tmp/a372/plain/ls.1:3: warning: name 'bogus' not defined [-w mac]",
       "/tmp/a372/plain/ls.1:3",
     ],
+    ["pic:p.ms:3: error: newline in string", "p.ms:3"],
+    ["eqn:e.ms:1: error: syntax error", "e.ms:1"],
+    ["refer:r.ms:2: error: unknown command 'foo'", "r.ms:2"],
   ])("opens the document of the roff diagnostic %j at its line", (line, text) => {
     const start = line.indexOf(text);
     expect(extractTerminalLinks(line)).toEqual([
@@ -574,6 +577,10 @@ describe("extractTerminalLinks", () => {
       "/tmp/a372/my dir/ls.1:3",
     ],
     ["tbl:my dir/t.ms:4: error: unexpected end of input", "my dir/t.ms:4"],
+    [
+      "soelim:./my dir/s.ms:1: error: cannot open 'nosuch.ms': No such file or directory",
+      "./my dir/s.ms:1",
+    ],
   ])("opens the spaced document of the groff message %j at its line", (line, text) => {
     const start = line.indexOf(":") + 1;
     expect(

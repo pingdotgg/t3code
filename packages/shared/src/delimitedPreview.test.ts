@@ -111,6 +111,19 @@ describe("delimited file previews", () => {
     expect(unquoted.push("=;\r")).toBe(";");
     expect(createCsvPreviewDetector().push('"SEP=;"\nItem;Qty')).toBe(";");
   });
+  it("keeps a proven quoted delimiter when a truncated preview ends early", () => {
+    expect(
+      parseDelimitedPreview('Mass, kg;"Notes"\n5;very long truncated cell', ",", {
+        inputComplete: false,
+      }).rows,
+    ).toEqual([
+      ["Mass, kg", "Notes"],
+      ["5", "very long truncated cell"],
+    ]);
+    const truncatedHeader = createCsvPreviewDetector();
+    expect(truncatedHeader.push('a,b;"c;d";still_in_header')).toBeUndefined();
+    expect(truncatedHeader.finish(false)).toBe(";");
+  });
   it("bounds rows, columns and cell length and reports partial content", () => {
     const table = parseDelimitedPreview(
       Array.from({ length: 101 }, () =>
