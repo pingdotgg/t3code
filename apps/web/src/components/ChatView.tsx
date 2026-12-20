@@ -1,6 +1,5 @@
 import { PullRequestGlyph } from "./pullRequest/pullRequestIcons";
 import {
-  ArrowLeftIcon,
   Globe2,
   TerminalSquare,
   Files,
@@ -302,7 +301,6 @@ import { filterNonBotProjects } from "../lib/bot";
 import { BotPetIcon } from "./bot/BotPetIcon";
 import { BotEmptyWelcome } from "./bot/BotEmptyWelcome";
 import { DraftBotSupervisionToggle } from "./bot/DraftBotSupervisionToggle";
-import { useNavigateToMainApp } from "./sidebar/mainAppLocation";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useWorktreeRepositoryChoices } from "../hooks/useWorktreeRepositoryChoices";
@@ -757,7 +755,6 @@ export default function ChatView(props: ChatViewProps) {
     reportFailure: false,
   });
   const canWriteSourceControl = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
-  const navigateToMainApp = useNavigateToMainApp();
   const setThreadRuntimeMode = useOrchestrationCommand(threadEnvironment.setRuntimeMode, {
     reportFailure: false,
   });
@@ -4494,22 +4491,6 @@ export default function ChatView(props: ChatViewProps) {
             {botPage ? (
               <div className="flex min-w-0 flex-1 items-center justify-between gap-3">
                 <div className="flex min-w-0 items-center gap-2">
-                  <SharedTooltipTrigger
-                    render={<span className="flex shrink-0" />}
-                    label={gt`Return from ${{ name: botDisplayName }}`}
-                    side="bottom"
-                  >
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon-sm"
-                      className="shrink-0 [-webkit-app-region:no-drag]"
-                      aria-label={gt`Return from ${{ name: botDisplayName }}`}
-                      onClick={() => void navigateToMainApp()}
-                    >
-                      <ArrowLeftIcon className="size-4" aria-hidden strokeWidth={1.5} />
-                    </Button>
-                  </SharedTooltipTrigger>
                   <BotPetIcon
                     icon={settings.botIcon}
                     status={
