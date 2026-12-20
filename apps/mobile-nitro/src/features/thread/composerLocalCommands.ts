@@ -279,6 +279,7 @@ export async function startSideChat(
     };
   }
   if (!(await waitForThreadShell(targetRef))) {
+    if (reused !== null) unconfirmedForks.clear(input.source, commandId);
     return {
       _tag: "Failed",
       message: mNow(msg("The side chat was created, but it did not reach this device.")),

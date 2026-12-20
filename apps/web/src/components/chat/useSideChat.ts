@@ -148,6 +148,7 @@ export function useSideChat(input: {
       return false;
     }
     if (!(await waitForThreadShell(targetRef))) {
+      if (reused !== null) unconfirmedForks.clear(threadRef, commandId);
       input.onError(m(msg("The side chat was created, but it did not reach this client.")));
       return false;
     }

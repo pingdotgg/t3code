@@ -157,6 +157,7 @@ export function useStartSideChat() {
       return false;
     }
     if (!(await waitForThreadShell(targetRef))) {
+      if (reused !== null) unconfirmedForks.clear(source, commandId);
       Dialog.alert(
         gt`Side chat not started`,
         gt`The side chat was created, but it did not reach this device.`,
