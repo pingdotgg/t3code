@@ -50,6 +50,7 @@ import * as Queue from "effect/Queue";
 import * as TestClock from "effect/testing/TestClock";
 
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
+import * as CommandPolicy from "../CommandPolicy.ts";
 import { openCode2ReplayAdapter } from "./OpenCode2Adapter.testkit.ts";
 
 const SESSION = "ses_f148ca2deffeJcwCnRQtb0YFNX";
@@ -3838,6 +3839,13 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         assert.equal((yield* ft1.awaitTerminal()).status, "interrupted");
         assert.equal(ft2.failure?.message, "second turn failed");
       }),
+  );
+
+  it.effect("forks a running session natively from a finished turn", () =>
+    Effect.gen(function* () {
+      const { harness } = yield* openResumed([]);
+      assert.isTrue(CommandPolicy.canForkBusySourceNatively(harness.capabilities, false));
+    }),
   );
 
   it.effect("replays only its own background reply into a continuation turn", () =>
