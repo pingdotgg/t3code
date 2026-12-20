@@ -13971,6 +13971,8 @@
   "f4b056615cc773a2": "Łączy",
   "e5b800e0d4b49627": "Offline",
   "f99789117147adb3": "Merge",
+  "2efe69857fe01cd0": "Nie udało się zamknąć zadań.",
+  "7e9a39a24c86c620": "Nie udało się zamknąć zadania.",
   "b3f3e50ee53cad55": "Nie udało się usunąć zadania",
   "d5e712feec1f55de": ["Usunąć „", ["title"], "” i jego podzadania?"],
   "55dfd39fbf5fc367": [
@@ -15829,15 +15831,15 @@
   "6f912b1f808787d4": ["Przypnij ", ["name"]],
   "e5e2176f7186dfa4": "Zamknij bota",
   "94b0af4a55f04ff6": "Agenci, pytania i zadania",
-  "91201d6b44643963": [
+  "e5b02fd44e075f0f": [
     [
       "count",
       "plural",
       {
-        "one": ["Agenci, pytania i zadania, ", ["count"], " pytanie czeka"],
-        "few": ["Agenci, pytania i zadania, ", ["count"], " pytania czekają"],
-        "many": ["Agenci, pytania i zadania, ", ["count"], " pytań czeka"],
-        "other": ["Agenci, pytania i zadania, ", ["count"], " pytania czeka"]
+        "one": ["Agenci, pytania i zadania, ", ["count"], " czeka na Ciebie"],
+        "few": ["Agenci, pytania i zadania, ", ["count"], " czekają na Ciebie"],
+        "many": ["Agenci, pytania i zadania, ", ["count"], " czeka na Ciebie"],
+        "other": ["Agenci, pytania i zadania, ", ["count"], " czeka na Ciebie"]
       }
     ]
   ],
@@ -16028,6 +16030,8 @@
   "d73ef1bb42029ae4": ["Wł. (po ", ["seconds"], " s offline)"],
   "8edb8cf13dad54c5": "Zamknij agentów, pytania i zadania",
   "10de1d4b8c7547ac": "Otwarte zadania",
+  "8ad448a6ea27f266": "Oczekuje na sprawdzenie",
+  "3dc4afcb62030dad": "Zamknij wszystko",
   "26ea1bc60a71e117": "Czeka na Twoją odpowiedź",
   "dedfe7bf8e5fe003": "W toku",
   "eda926d112e4fc91": "Typy tokenów",
@@ -16115,15 +16119,15 @@
   "24efda2659193e63": [["machine"], " is offline. Showing finished turns from the last sync."],
   "79b238660725c293": "Ukryj panel pracy",
   "0a99446d8f00c253": "Pokaż panel pracy",
-  "e9fcb15fd7add506": [
+  "596e2c1bca774842": [
     [
       "count",
       "plural",
       {
-        "one": [["label"], ", ", ["count"], " pytanie czeka"],
-        "few": [["label"], ", ", ["count"], " pytania czekają"],
-        "many": [["label"], ", ", ["count"], " pytań czeka"],
-        "other": [["label"], ", ", ["count"], " pytania czeka"]
+        "one": [["label"], ", ", ["count"], " czeka na Ciebie"],
+        "few": [["label"], ", ", ["count"], " czekają na Ciebie"],
+        "many": [["label"], ", ", ["count"], " czeka na Ciebie"],
+        "other": [["label"], ", ", ["count"], " czeka na Ciebie"]
       }
     ]
   ],
@@ -16138,6 +16142,7 @@
   "5ea671b718c8311f": ["Rozwiń ", ["name"]],
   "9af1bc483925f286": ["Zwiń ", ["name"]],
   "9198f59bd6ac1462": "Usuń",
+  "b952fbb801c799b7": "Zamknij",
   "d46359963e99038c": "Inne zadania",
   "4175c0ccde2c5196": [["machine"], " +", ["count"]],
   "1c921624673c6e99": ["Kodowanie · ", ["count"]],
@@ -16155,8 +16160,30 @@
     ]
   ],
   "1834303e11bbbebd": ["Pytania · ", ["count"]],
+  "4972c994dbd3eaec": ["Zadania · ", ["count"]],
   "7bf3de04eeab472b": ["Ukończono: ", ["count"]],
+  "3d4f552f2b9dab67": [
+    "Otwarte poniżej: ",
+    ["open"],
+    " z ",
+    ["total"],
+    ", ",
+    ["review"],
+    " oczekuje na sprawdzenie"
+  ],
   "c1bac2dbf9680051": "Pytania",
+  "994055b2d72e5e7f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Zadania, ", ["count"], " oczekuje na sprawdzenie"],
+        "few": ["Zadania, ", ["count"], " oczekują na sprawdzenie"],
+        "many": ["Zadania, ", ["count"], " oczekuje na sprawdzenie"],
+        "other": ["Zadania, ", ["count"], " oczekuje na sprawdzenie"]
+      }
+    ]
+  ],
   "c10e3d1fe1c22b07": "Nie udało się odczytać listy zadań.",
   "6cb81447c13cf3b0": "W folderze bota nie ma listy zadań.",
   "ce2f21ed64fe7c82": "Lista zadań ma format, którego ta wersja nie potrafi odczytać.",

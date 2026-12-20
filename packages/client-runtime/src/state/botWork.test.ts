@@ -26,6 +26,9 @@ import {
   BOT_DELETED_TODOS_MARKER,
   BOT_SETTLED_AGENT_LIMIT,
   BOT_SETTLED_AGENT_MAX_AGE_MS,
+  BOT_TODOS_MARKER,
+  BOT_TODO_SUMMARY_ORDER,
+  applyPendingBotTodoCloses,
   applyPendingBotTodoDeletes,
   botAgentGroup,
   botQuestionAnswer,
@@ -34,28 +37,41 @@ import {
   botTaskAgent,
   botThreadAgent,
   botTodoOpenDescendantCount,
+  botTodoPendingClosesAtom,
   botTodoPendingDeletesAtom,
+  canCloseBotTodo,
   canDeleteBotTodo,
+  collectBotTodosToClose,
   collectBotTodosToDelete,
+  collectReviewSectionBotTodoIds,
   collectReopenedRemoteTaskIds,
   countBotTodos,
+  countReviewBotTodos,
+  createBotTodoCloser,
   createBotTodoDeleteBatcher,
   formatBotDeletedTodos,
   formatBotQuestionAnswers,
+  formatBotTodoCloseMessage,
   groupBotAgentsByRepository,
   isBotAnswersMessage,
   isBotDeletedTodosMessage,
   isBotHookMessage,
   isBotLaunchedThread,
   isBotRemoteDelegatedThread,
+  isBotTodosMessage,
+  openBotTodoCount,
   parseBotDeletedTodosMessage,
   parseBotQuestionGroups,
+  parseBotTodoCloseMessage,
   selectOfflineSyncedAgents,
   parseBotTodoRuns,
   parseBotTodoTree,
   partitionBotSettledAgents,
   partitionBotTodoChildren,
+  reviewBotTodoCount,
+  reviewBotTodoIds,
   toggleCollapsedBotCodingRepo,
+  totalBotTodoCount,
   visibleBotTodoRows,
   type BotCodingRepoProject,
   type BotTodoRow,
@@ -70,6 +86,7 @@ import { presentThreadShell } from "./models.ts";
 import { v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 import type { AtomCommandResult } from "./runtime.ts";
 import { deriveThreadSubagentsOverview } from "./threadSubagents.ts";
+import { deriveThreadQueueWorkflowState } from "./threadWorkflows.ts";
 
 const todo = (
   id: string,
@@ -135,8 +152,10 @@ describe("parseBotTodoTree", () => {
       open: 1,
       doing: 1,
       waiting: 1,
+      review: 0,
       done: 1,
       cancelled: 0,
+      unknown: 0,
     });
   });
 
@@ -222,6 +241,10 @@ describe("parseBotTodoTree", () => {
           closedAt: "2026-12-21T03:00:00.000Z",
           statusAt: "2026-12-21T02:00:00.000Z",
         }),
+        todo("review-with-times", "review", null, {
+          closedAt: "2026-12-21T03:30:00.000Z",
+          statusAt: "2026-12-21T03:15:00.000Z",
+        }),
         todo("done-explicit", "done", null, {
           closedAt: "2026-12-21T04:15:00.000Z",
           statusAt: "2026-12-20T09:00:00.000Z",
@@ -235,6 +258,9 @@ describe("parseBotTodoTree", () => {
       ]),
     );
     expect(tree?.open.map((item) => [item.id, item.closedAt])).toEqual([["open-with-times", null]]);
+    expect(tree?.review.map((item) => [item.id, item.closedAt])).toEqual([
+      ["review-with-times", null],
+    ]);
     expect(tree?.closed.map((item) => [item.id, item.closedAt])).toEqual([
       ["done-invalid", null],
       ["done-null", null],
@@ -244,11 +270,86 @@ describe("parseBotTodoTree", () => {
     ]);
   });
 
-  it("reports contents it does not know as unreadable, never as an empty list", () => {
+  it("reports unreadable JSON structure as null and keeps unknown status strings in open without breaking", () => {
     expect(parseBotTodoTree("")).toBeNull();
     expect(parseBotTodoTree('{"items":[]}')).toBeNull();
-    expect(parseBotTodoTree(JSON.stringify([todo("todo-a", "blocked")]))).toBeNull();
-    expect(parseBotTodoTree("[]")).toEqual({ open: [], closed: [] });
+    expect(parseBotTodoTree(JSON.stringify([{ id: "todo-a", status: 123 }]))).toBeNull();
+    expect(parseBotTodoTree("[]")).toEqual({ open: [], review: [], closed: [] });
+
+    const withUnknown = parseBotTodoTree(
+      JSON.stringify([
+        todo("todo-a", "blocked", null, { title: "Blocked item" }),
+        todo("todo-b", "review", null, { title: "Check me" }),
+        todo("todo-c", "done", null, { title: "Finished" }),
+      ]),
+    );
+    expect(withUnknown).not.toBeNull();
+    expect(ids(withUnknown!.open)).toEqual(["todo-a"]);
+    expect(withUnknown!.open[0]?.status).toBe("blocked");
+    expect(ids(withUnknown!.review)).toEqual(["todo-b"]);
+    expect(ids(withUnknown!.closed)).toEqual(["todo-c"]);
+    const counts = countBotTodos([
+      ...withUnknown!.open,
+      ...withUnknown!.review,
+      ...withUnknown!.closed,
+    ]);
+    expect(counts).toEqual({
+      open: 0,
+      doing: 0,
+      waiting: 0,
+      review: 1,
+      done: 1,
+      cancelled: 0,
+      unknown: 1,
+    });
+    expect(openBotTodoCount(counts)).toBe(1);
+    expect(reviewBotTodoCount(counts)).toBe(1);
+    expect(totalBotTodoCount(counts)).toBe(3);
+  });
+
+  it("places review to-dos in the review section, detaches review subtrees with parent title, and orders summary statuses", () => {
+    const tree = parseBotTodoTree(
+      JSON.stringify([
+        todo("open-root", "doing", null, { title: "Release prep" }),
+        todo("open-child", "open", "open-root", { title: "Run smoke test" }),
+        todo("detached-review", "review", "open-root", { title: "Update docs" }),
+        todo("detached-review-done", "done", "detached-review", { title: "Draft outline" }),
+        todo("review-root", "review", null, { title: "Review PR" }),
+        todo("review-child", "review", "review-root", { title: "Check mobile" }),
+        todo("review-done-child", "done", "review-root", { title: "Run lint" }),
+        todo("done-parent", "done", null, { title: "Cleanup" }),
+        todo("done-parent-review", "review", "done-parent", { title: "Confirm delete" }),
+        todo("closed-root", "done", null, { title: "Old task" }),
+      ]),
+    )!;
+
+    expect(ids(tree.open)).toEqual(["open-root"]);
+    expect(ids(tree.open[0]!.children)).toEqual(["open-child"]);
+    expect(ids(tree.review)).toEqual(["detached-review", "review-root", "done-parent-review"]);
+    expect(tree.review[0]?.detachedParentTitle).toBe("Release prep");
+    expect(ids(tree.review[0]?.children ?? [])).toEqual(["detached-review-done"]);
+    expect(tree.review[1]?.detachedParentTitle).toBeUndefined();
+    expect(ids(tree.review[1]?.children ?? [])).toEqual(["review-child", "review-done-child"]);
+    expect(tree.review[2]?.detachedParentTitle).toBe("Cleanup");
+    expect(ids(tree.closed)).toEqual(["closed-root", "done-parent"]);
+    expect(countReviewBotTodos(tree)).toBe(4);
+    expect(collectReviewSectionBotTodoIds(tree)).toEqual([
+      "detached-review",
+      "review-root",
+      "review-child",
+      "done-parent-review",
+    ]);
+    expect(collectBotTodosToClose(tree.review[1]!)).toEqual(["review-root", "review-child"]);
+    expect(canCloseBotTodo(tree.review[1]!)).toBe(true);
+    expect(canCloseBotTodo(tree.open[0]!)).toBe(false);
+    expect(BOT_TODO_SUMMARY_ORDER).toEqual([
+      "waiting",
+      "doing",
+      "open",
+      "review",
+      "done",
+      "cancelled",
+    ]);
   });
 });
 
@@ -1108,6 +1209,171 @@ describe("bot to-do deletion", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("bot review to-do closing", () => {
+  it("formats and parses [t3-todos v1] close messages and marks them as bot hook messages", () => {
+    const single = formatBotTodoCloseMessage(["todo-1"]);
+    expect(single).toBe(`${BOT_TODOS_MARKER}\nclose todo-1`);
+    expect(isBotTodosMessage(single)).toBe(true);
+    expect(isBotHookMessage(single)).toBe(true);
+    expect(parseBotTodoCloseMessage(single)).toEqual(["todo-1"]);
+
+    const multi = formatBotTodoCloseMessage(["todo-1", "todo-2", "todo-1"]);
+    expect(multi).toBe(`${BOT_TODOS_MARKER}\nclose todo-1\nclose todo-2`);
+    expect(parseBotTodoCloseMessage(multi)).toEqual(["todo-1", "todo-2"]);
+
+    expect(isBotTodosMessage(`quoted\n${single}`)).toBe(false);
+    expect(isBotTodosMessage(undefined)).toBe(false);
+    expect(parseBotTodoCloseMessage(BOT_TODOS_MARKER)).toBeNull();
+    expect(parseBotTodoCloseMessage(`${BOT_TODOS_MARKER}\nreopen todo-1`)).toBeNull();
+    expect(parseBotTodoCloseMessage(`${BOT_TODOS_MARKER}\nclose   `)).toBeNull();
+
+    // Queued [t3-todos v1] runs start their own turn so the prompt hook always sees them even
+    // while the bot is answering another turn.
+    const queueState = deriveThreadQueueWorkflowState({
+      thread: { id: "thread", activeProviderThreadId: null },
+      turnItems: [],
+      runs: [{ id: "close-todos", status: "queued", userMessageId: "m-close", ordinal: 1 }],
+      messages: [{ id: "m-close", text: multi }],
+      providerThreads: [],
+      providerTurns: [],
+      providerSessions: [],
+    } as never);
+    expect(queueState.queuedRuns[0]?.startsOwnTurn).toBe(true);
+  });
+
+  it("optimistically moves pending-closed review items to closed and supports deleting review items", () => {
+    const tree = parseBotTodoTree(
+      JSON.stringify([
+        todo("open-1", "doing"),
+        todo("rev-1", "review"),
+        todo("rev-2", "review"),
+        todo("rev-2-sub", "review", "rev-2"),
+        todo("done-1", "done"),
+      ]),
+    )!;
+
+    const afterSingle = applyPendingBotTodoCloses(tree, new Set(["rev-1"]));
+    expect(ids(afterSingle.review)).toEqual(["rev-2"]);
+    expect(ids(afterSingle.closed)).toEqual(["rev-1", "done-1"]);
+    expect(afterSingle.closed[0]?.status).toBe("done");
+
+    const afterChildOnly = applyPendingBotTodoCloses(tree, new Set(["rev-2-sub"]));
+    expect(ids(afterChildOnly.review)).toEqual(["rev-1", "rev-2"]);
+    expect(afterChildOnly.review[1]?.children[0]?.status).toBe("done");
+
+    const afterAll = applyPendingBotTodoCloses(tree, new Set(collectReviewSectionBotTodoIds(tree)));
+    expect(afterAll.review).toEqual([]);
+    expect(ids(afterAll.closed)).toEqual(["rev-2", "rev-1", "done-1"]);
+
+    const afterDelete = applyPendingBotTodoDeletes(tree, new Set(["rev-1"]));
+    expect(ids(afterDelete.review)).toEqual(["rev-2"]);
+    expect(afterDelete.closed[0]?.id).toBe("rev-1");
+    expect(afterDelete.closed[0]?.status).toBe("cancelled");
+  });
+
+  it("closes optimistically via queued turns, merges while queued, rolls back on failure, and prunes settled ids", async () => {
+    const environmentId = EnvironmentId.make("environment-bot-close");
+    const botRef = { environmentId, threadId: botThreadId(environmentId) };
+    const shell = presentThreadShell(environmentId, {
+      ...v2ThreadShell,
+      id: botRef.threadId,
+    });
+    const registry = AtomRegistry.make();
+    let queuedRuns: ReadonlyArray<BotQueuedRunCandidate> = [];
+    let nextMsg = 0;
+
+    const startTurn = vi.fn<
+      (args: {
+        readonly environmentId: EnvironmentId;
+        readonly input: {
+          readonly message: { readonly text: string };
+          readonly dispatchMode?: string;
+        };
+      }) => Promise<AtomCommandResult<unknown, unknown>>
+    >(async () => AsyncResult.success({ sequence: 1 }));
+    const editQueuedRun = vi.fn<
+      (args: {
+        readonly environmentId: EnvironmentId;
+        readonly input: { readonly runId: RunId; readonly text: string };
+      }) => Promise<AtomCommandResult<unknown, unknown>>
+    >(async () => AsyncResult.success({ sequence: 2 }));
+
+    const closer = createBotTodoCloser({
+      registry,
+      readShell: () => shell,
+      readQueuedRuns: () => queuedRuns,
+      startTurn: startTurn as never,
+      editQueuedRun: editQueuedRun as never,
+      newMessageId: () => MessageId.make(`close-msg-${++nextMsg}`),
+    });
+
+    // Single close updates pending atom immediately and sends a queued [t3-todos v1] turn.
+    let resolveFirst!: (value: AtomCommandResult<unknown, unknown>) => void;
+    startTurn.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveFirst = resolve;
+        }),
+    );
+    const firstPromise = closer.close({ botRef, todoIds: ["todo-a"] });
+    expect(registry.get(botTodoPendingClosesAtom(environmentId))).toEqual(new Set(["todo-a"]));
+    // Duplicate close of an already-pending id is a noop.
+    expect(await closer.close({ botRef, todoIds: ["todo-a"] })).toEqual({ _tag: "noop" });
+    resolveFirst(AsyncResult.success({ sequence: 1 }));
+    expect(await firstPromise).toEqual({ _tag: "success", closedIds: ["todo-a"] });
+    expect(startTurn).toHaveBeenCalledTimes(1);
+    expect(startTurn.mock.calls[0]![0].input.dispatchMode).toBe("queue");
+    expect(startTurn.mock.calls[0]![0].input.message.text).toBe(
+      `${BOT_TODOS_MARKER}\nclose todo-a`,
+    );
+
+    // While the bot is replying and the previous close run is still queued, another close merges into it.
+    queuedRuns = [
+      {
+        run: { id: RunId.make("run-queued-close-1"), status: "queued" },
+        message: { text: `${BOT_TODOS_MARKER}\nclose todo-a` },
+      },
+    ];
+    expect(await closer.close({ botRef, todoIds: ["todo-b", "todo-c"] })).toEqual({
+      _tag: "success",
+      closedIds: ["todo-b", "todo-c"],
+    });
+    expect(editQueuedRun).toHaveBeenCalledTimes(1);
+    expect(editQueuedRun.mock.calls[0]![0].input.text).toBe(
+      `${BOT_TODOS_MARKER}\nclose todo-a\nclose todo-b\nclose todo-c`,
+    );
+
+    // If editing the queued run loses a race, fall back to a new queued startTurn with only the new batch.
+    editQueuedRun.mockResolvedValueOnce(
+      AsyncResult.failure(Cause.fail(new Error("Run is no longer queued"))),
+    );
+    expect(await closer.close({ botRef, todoIds: ["todo-d"] })).toEqual({
+      _tag: "success",
+      closedIds: ["todo-d"],
+    });
+    expect(startTurn).toHaveBeenCalledTimes(2);
+    expect(startTurn.mock.calls[1]![0].input.message.text).toBe(
+      `${BOT_TODOS_MARKER}\nclose todo-d`,
+    );
+
+    // On failure, only the failed batch rolls back while previous closed ids stay closed.
+    queuedRuns = [];
+    startTurn.mockResolvedValueOnce(AsyncResult.failure(Cause.fail(new Error("Offline"))));
+    const failure = await closer.close({ botRef, todoIds: ["todo-e", "todo-f"] });
+    expect(failure._tag).toBe("failure");
+    expect(registry.get(botTodoPendingClosesAtom(environmentId)).has("todo-e")).toBe(false);
+    expect(registry.get(botTodoPendingClosesAtom(environmentId)).has("todo-f")).toBe(false);
+    expect(registry.get(botTodoPendingClosesAtom(environmentId)).has("todo-a")).toBe(true);
+
+    // Pruning drops ids once the refreshed list file confirms they left review.
+    const refreshedTree = parseBotTodoTree(
+      JSON.stringify([todo("todo-a", "done"), todo("todo-b", "review")]),
+    )!;
+    closer.prune(environmentId, reviewBotTodoIds(refreshedTree));
+    expect(registry.get(botTodoPendingClosesAtom(environmentId))).toEqual(new Set(["todo-b"]));
   });
 });
 

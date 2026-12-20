@@ -12978,6 +12978,8 @@
   "f4b056615cc773a2": "Connexion",
   "e5b800e0d4b49627": "Hors ligne",
   "f99789117147adb3": "Fusion",
+  "2efe69857fe01cd0": "Impossible de fermer les tâches.",
+  "7e9a39a24c86c620": "Impossible de fermer la tâche.",
   "b3f3e50ee53cad55": "Impossible de supprimer la tâche",
   "d5e712feec1f55de": ["Supprimer « ", ["title"], " » et ses sous-tâches ?"],
   "55dfd39fbf5fc367": [
@@ -14754,13 +14756,13 @@
   "6f912b1f808787d4": ["Épingler ", ["name"]],
   "e5e2176f7186dfa4": "Fermer le bot",
   "94b0af4a55f04ff6": "Agents, questions et tâches",
-  "91201d6b44643963": [
+  "e5b02fd44e075f0f": [
     [
       "count",
       "plural",
       {
-        "one": ["Agents, questions et tâches, ", ["count"], " question en attente"],
-        "other": ["Agents, questions et tâches, ", ["count"], " questions en attente"]
+        "one": ["Agents, questions et tâches, ", ["count"], " en attente de votre action"],
+        "other": ["Agents, questions et tâches, ", ["count"], " en attente de votre action"]
       }
     ]
   ],
@@ -14949,6 +14951,8 @@
   "d73ef1bb42029ae4": ["Activée (après ", ["seconds"], " s hors ligne)"],
   "8edb8cf13dad54c5": "Fermer les agents, les questions et les tâches",
   "10de1d4b8c7547ac": "Tâches ouvertes",
+  "8ad448a6ea27f266": "En attente de vérification",
+  "3dc4afcb62030dad": "Tout fermer",
   "26ea1bc60a71e117": "En attente de votre réponse",
   "dedfe7bf8e5fe003": "En cours",
   "eda926d112e4fc91": "Types de tokens",
@@ -15022,13 +15026,13 @@
   "24efda2659193e63": [["machine"], " is offline. Showing finished turns from the last sync."],
   "79b238660725c293": "Masquer le panneau de travail",
   "0a99446d8f00c253": "Afficher le panneau de travail",
-  "e9fcb15fd7add506": [
+  "596e2c1bca774842": [
     [
       "count",
       "plural",
       {
-        "one": [["label"], ", ", ["count"], " question en attente"],
-        "other": [["label"], ", ", ["count"], " questions en attente"]
+        "one": [["label"], ", ", ["count"], " en attente de votre action"],
+        "other": [["label"], ", ", ["count"], " en attente de votre action"]
       }
     ]
   ],
@@ -15043,6 +15047,7 @@
   "5ea671b718c8311f": ["Développer ", ["name"]],
   "9af1bc483925f286": ["Réduire ", ["name"]],
   "9198f59bd6ac1462": "Supprimer",
+  "b952fbb801c799b7": "Fermer",
   "d46359963e99038c": "Autres tâches",
   "4175c0ccde2c5196": [["machine"], " +", ["count"]],
   "1c921624673c6e99": ["Code · ", ["count"]],
@@ -15058,8 +15063,28 @@
     ]
   ],
   "1834303e11bbbebd": ["Questions · ", ["count"]],
+  "4972c994dbd3eaec": ["Tâches · ", ["count"]],
   "7bf3de04eeab472b": [["count"], " terminées"],
+  "3d4f552f2b9dab67": [
+    "Ouvertes dessous : ",
+    ["open"],
+    " sur ",
+    ["total"],
+    ", ",
+    ["review"],
+    " en attente de vérification"
+  ],
   "c1bac2dbf9680051": "Questions",
+  "994055b2d72e5e7f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tâches, ", ["count"], " en attente de vérification"],
+        "other": ["Tâches, ", ["count"], " en attente de vérification"]
+      }
+    ]
+  ],
   "c10e3d1fe1c22b07": "Impossible de lire la liste de tâches.",
   "6cb81447c13cf3b0": "Le dossier du bot ne contient pas de liste de tâches.",
   "ce2f21ed64fe7c82": "La liste de tâches est dans un format que cette version ne peut pas lire.",

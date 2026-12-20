@@ -18,6 +18,7 @@ import { NATIVE_LIQUID_GLASS_SUPPORTED } from "../../native/native-glass";
 import { useQuietThreadShell } from "../../state/entities";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { useBotQuestions } from "./BotQuestions";
+import { useBotTodos } from "./botTodoClose";
 
 const WORKING_DOT_STEP_MS = 750;
 
@@ -58,13 +59,15 @@ export function BotGlassPillSurface(props: {
   );
 }
 
-/** Slow-timer working dot state and waiting-question count for the bot rail and header button. */
+/** Slow-timer working dot state and waiting counts for the bot rail and header button. */
 export function useBotChromeIndicators(environmentId: EnvironmentId) {
   const reducedMotion = useReduceMotionEnabled();
   const appIsActive = useAppActive();
   const screenIsFocused = useIsFocused();
   const botShell = useQuietThreadShell(scopeThreadRef(environmentId, botThreadId(environmentId)));
   const waitingQuestions = useBotQuestions(environmentId, botShell).waiting;
+  const reviewTodos = useBotTodos(environmentId, botShell).reviewCount;
+  const waitingCount = waitingQuestions + reviewTodos;
   const listStatus = botShell === null ? "ready" : resolveThreadListStatus(botShell);
   const working = listStatus === "working" || listStatus === "preparing";
   const stepping = working && !reducedMotion && appIsActive && screenIsFocused;
@@ -79,6 +82,8 @@ export function useBotChromeIndicators(environmentId: EnvironmentId) {
 
   return {
     waitingQuestions,
+    reviewTodos,
+    waitingCount,
     working,
     dotOpacity: !stepping || lit ? 1 : 0.35,
   };
@@ -112,7 +117,8 @@ export function BotVerticalRail(props: {
 }) {
   const gt = useGT();
   const insets = useSafeAreaInsets();
-  const { waitingQuestions, working, dotOpacity } = useBotChromeIndicators(props.environmentId);
+  const { waitingQuestions, reviewTodos, waitingCount, working, dotOpacity } =
+    useBotChromeIndicators(props.environmentId);
 
   const workBaseLabel = props.docked
     ? props.workOpen
@@ -120,13 +126,13 @@ export function BotVerticalRail(props: {
       : gt`Show work panel`
     : gt`Agents, questions, and to-dos`;
   const workCountLabel =
-    waitingQuestions === 0
+    waitingCount === 0
       ? workBaseLabel
       : gt`${plural(
-          { count: waitingQuestions },
+          { count: waitingCount },
           {
-            one: part`${{ label: workBaseLabel }}, ${{ count: waitingQuestions }} question waiting`,
-            other: part`${{ label: workBaseLabel }}, ${{ count: waitingQuestions }} questions waiting`,
+            one: part`${{ label: workBaseLabel }}, ${{ count: waitingCount }} waiting on you`,
+            other: part`${{ label: workBaseLabel }}, ${{ count: waitingCount }} waiting on you`,
           },
         )}`;
   const workAccessibilityLabel = working
@@ -158,7 +164,17 @@ export function BotVerticalRail(props: {
     {
       value: "todos",
       icon: "checklist",
-      label: gt({ context: "tab, the bot's to-do list" })`To-dos`,
+      label:
+        reviewTodos > 0
+          ? gt`${plural(
+              { count: reviewTodos },
+              {
+                one: part`To-dos, ${{ count: reviewTodos }} waiting for review`,
+                other: part`To-dos, ${{ count: reviewTodos }} waiting for review`,
+              },
+            )}`
+          : gt({ context: "tab, the bot's to-do list" })`To-dos`,
+      badgeCount: reviewTodos,
     },
     ...(props.servesTokens
       ? [
@@ -228,7 +244,7 @@ export function BotVerticalRail(props: {
             />
           </Pressable>
         </BotGlassPillSurface>
-        {waitingQuestions > 0 ? (
+        {waitingCount > 0 ? (
           <View
             pointerEvents="none"
             accessibilityElementsHidden
@@ -236,7 +252,7 @@ export function BotVerticalRail(props: {
             className="absolute -right-0.5 -top-0.5 min-w-[18px] items-center justify-center rounded-full bg-warning px-1 py-px"
           >
             <Text className="text-3xs font-t3-bold tabular-nums text-warning-foreground">
-              {waitingQuestions}
+              {waitingCount}
             </Text>
           </View>
         ) : null}

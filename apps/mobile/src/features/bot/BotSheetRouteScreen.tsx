@@ -755,11 +755,7 @@ function BotWorkButton(props: {
   readonly onPress: () => void;
 }) {
   const gt = useGT();
-  const {
-    waitingQuestions: count,
-    working,
-    dotOpacity,
-  } = useBotChromeIndicators(props.environmentId);
+  const { waitingCount: count, working, dotOpacity } = useBotChromeIndicators(props.environmentId);
 
   const baseLabel =
     count === 0
@@ -767,8 +763,8 @@ function BotWorkButton(props: {
       : gt`${plural(
           { count },
           {
-            one: part`Agents, questions, and to-dos, ${{ count }} question waiting`,
-            other: part`Agents, questions, and to-dos, ${{ count }} questions waiting`,
+            one: part`Agents, questions, and to-dos, ${{ count }} waiting on you`,
+            other: part`Agents, questions, and to-dos, ${{ count }} waiting on you`,
           },
         )}`;
   const accessibilityLabel = working ? gt`${{ label: baseLabel }}, working` : baseLabel;

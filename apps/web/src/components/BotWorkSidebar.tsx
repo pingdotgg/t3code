@@ -6,26 +6,27 @@ import {
 } from "@t3tools/client-runtime/environment";
 import type { BotTarget, PairedBotPeer } from "@t3tools/client-runtime/state/bot";
 import {
-  BOT_TODO_FILE,
   BOT_TODO_SUMMARY_ORDER,
-  applyPendingBotTodoDeletes,
   botQuestionKey,
   botTaskAgent,
   botThreadAgent,
-  botTodoPendingDeletesAtom,
   botTodoRunsFile,
+  canCloseBotTodo,
   canDeleteBotTodo,
+  collectBotTodosToClose,
+  collectReviewSectionBotTodoIds,
   countBotTodos,
   groupBotAgentsByRepository,
   isBotLaunchedThread,
   isBotRemoteDelegatedThread,
   isBotTodoClosed,
+  isKnownBotTodoStatus,
   BotWorkTab,
   openBotTodoCount,
   parseBotTodoRuns,
-  parseBotTodoTree,
   partitionBotSettledAgents,
   partitionBotTodoChildren,
+  reviewBotTodoCount,
   selectOfflineSyncedAgents,
   toggleCollapsedBotCodingRepo,
   toggleCollapsedBotTodo,
@@ -34,6 +35,8 @@ import {
   type BotCodingRepoGroup,
   type BotTodo,
   type BotTodoCounts,
+  type BotTodoStatus,
+  type KnownBotTodoStatus,
 } from "@t3tools/client-runtime/state/bot-work";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import {
@@ -64,7 +67,9 @@ import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import { T, useGT, useMessages } from "gt-react";
 import {
+  CheckIcon,
   CircleCheckIcon,
+  CircleDashedIcon,
   CircleDotIcon,
   CircleIcon,
   CirclePauseIcon,
@@ -72,6 +77,7 @@ import {
   ChevronRightIcon,
   CircleXIcon,
   CornerDownRightIcon,
+  EyeIcon,
   FolderCodeIcon,
   PanelRightIcon,
   RefreshCwIcon,
@@ -115,12 +121,12 @@ import {
   PendingQuestionRow,
   SendAnswersButton,
   useBotFileRevision,
-  useBotFolderFile,
   useBotQuestionAnswers,
   useBotQuestionMessageLinks,
   useBotQuestions,
 } from "./botWork/BotQuestions";
 import { BotTokenUsageTab } from "./botWork/BotTokenUsageTab";
+import { closeWebBotTodos, useBotTodos } from "./botWork/BotTodoClose";
 import { openBotTodoContextMenu } from "./botWork/BotTodoDelete";
 import {
   formatBotMessageTimestamp,
@@ -209,7 +215,9 @@ function BotWorkRailButton({
   const gt = useGT();
   const { agents, botRef } = useBotAgents(target);
   const questions = useBotQuestions(botRef);
-  const waiting = agents.filter((agent) => agent.group === "needsYou").length + questions.waiting;
+  const { reviewCount } = useBotTodos(botRef);
+  const waiting =
+    agents.filter((agent) => agent.group === "needsYou").length + questions.waiting + reviewCount;
   return (
     <SharedTooltipTrigger
       label={gt`Agents, questions, and to-dos`}
@@ -541,7 +549,7 @@ function BotWorkBoard({
   const identities = useEnvironmentIdentities();
   const workspaceRoot = useAtomValue(botWorkspaceRootAtom(target.environmentId));
   const revision = useBotFileRevision(botShell);
-  const todoFile = useBotFolderFile(target.environmentId, BOT_TODO_FILE, revision);
+  const { todoFile, file, rawTodos, todos, reviewCount } = useBotTodos(botRef);
   const questions = useBotQuestions(botRef);
   const showSettledMachine = peers.length > 1;
   const remotePeers = peers.filter(
@@ -591,12 +599,16 @@ function BotWorkBoard({
   };
   const agentsIn = (group: BotAgentGroup) => agents.filter((agent) => agent.group === group);
 
-  const file = todoFile.data;
-  const rawTodos = file === null || file.exists === false ? null : parseBotTodoTree(file.contents);
-  const pendingDeletedIds = useAtomValue(botTodoPendingDeletesAtom(target.environmentId));
-  const todos = rawTodos === null ? null : applyPendingBotTodoDeletes(rawTodos, pendingDeletedIds);
   const canOperate = useEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope);
-  const canDeleteTodos = canOperate && botShell !== null;
+  const canOperateTodos = canOperate && botShell !== null;
+  const [todoCloseFailure, setTodoCloseFailure] = useState<string | null>(null);
+  const handleCloseTodoIds = (todoIds: ReadonlyArray<string>) => {
+    if (!canOperateTodos || todoIds.length === 0) return;
+    setTodoCloseFailure(null);
+    void closeWebBotTodos({ botRef, todoIds, rawTodos }).then((failure) => {
+      if (failure !== null) setTodoCloseFailure(failure);
+    });
+  };
   const [collapsedTodoIds, setCollapsedTodoIds] = useLocalStorage(
     `${COLLAPSED_TODOS_STORAGE_KEY}:${target.environmentId}`,
     [],
@@ -689,11 +701,13 @@ function BotWorkBoard({
           botRef,
           todo: targetTodo,
           rawTodos,
-          canDelete: canDeleteTodos,
+          canDelete: canOperateTodos,
           position,
           source,
         })
       }
+      canClose={canOperateTodos}
+      onCloseTodo={(targetTodo) => handleCloseTodoIds(collectBotTodosToClose(targetTodo))}
       runs={
         workspaceRoot === null
           ? null
@@ -760,6 +774,7 @@ function BotWorkBoard({
           </ToggleGroupItem>
           <ToggleGroupItem value="todos">
             {gt({ context: "tab, the bot's to-do list" })`To-dos`}
+            {reviewCount > 0 ? <WaitingCount count={reviewCount} /> : null}
           </ToggleGroupItem>
           {tokensSupported ? (
             <SharedTooltipTrigger
@@ -880,6 +895,11 @@ function BotWorkBoard({
             questions={questions}
           />
           <BoardTab shown={tab === "todos"}>
+            {todoCloseFailure === null ? null : (
+              <p role="alert" className="px-2 py-1 text-2xs text-destructive-foreground">
+                {todoCloseFailure}
+              </p>
+            )}
             {todos !== null && todos.open.length > 0 ? (
               <Section
                 title={gt({
@@ -888,6 +908,26 @@ function BotWorkBoard({
                 count={openBotTodoCount(countBotTodos(todos.open))}
               >
                 {todos.open.map(renderTodoTree)}
+              </Section>
+            ) : null}
+            {todos !== null && todos.review.length > 0 ? (
+              <Section
+                title={gt({
+                  context: "section title, finished to-dos waiting for the user to check and close",
+                })`Waiting for review`}
+                count={reviewBotTodoCount(countBotTodos(todos.review))}
+                action={
+                  <Button
+                    size="micro"
+                    variant="outline"
+                    disabled={!canOperateTodos}
+                    onClick={() => handleCloseTodoIds(collectReviewSectionBotTodoIds(todos))}
+                  >
+                    {gt({ context: "verb, close every to-do waiting for review" })`Close all`}
+                  </Button>
+                }
+              >
+                {todos.review.map(renderTodoTree)}
               </Section>
             ) : null}
             {todos !== null && todos.closed.length > 0 ? (
@@ -899,7 +939,7 @@ function BotWorkBoard({
               />
             ) : null}
             {todos !== null ? (
-              todos.open.length + todos.closed.length === 0 ? (
+              todos.open.length + todos.review.length + todos.closed.length === 0 ? (
                 <Note>
                   <T>The to-do list is empty.</T>
                 </Note>
@@ -979,25 +1019,32 @@ function Note({ children }: { readonly children: ReactNode }) {
 function Section({
   title,
   count,
+  action,
   defaultExpanded = true,
   children,
 }: {
   readonly title: string;
   readonly count: number;
+  readonly action?: ReactNode;
   readonly defaultExpanded?: boolean;
   readonly children: ReactNode;
 }) {
   const [expanded, setExpanded] = useState(defaultExpanded);
   return (
     <section>
-      <CollapsibleSectionHeader
-        expanded={expanded}
-        variant="panel"
-        accessory={<span className="shrink-0 text-2xs tabular-nums">{count}</span>}
-        onClick={() => setExpanded(!expanded)}
-      >
-        {title}
-      </CollapsibleSectionHeader>
+      <div className={cn("flex items-center gap-1", action !== undefined && "pe-2")}>
+        <div className="min-w-0 flex-1">
+          <CollapsibleSectionHeader
+            expanded={expanded}
+            variant="panel"
+            accessory={<span className="shrink-0 text-2xs tabular-nums">{count}</span>}
+            onClick={() => setExpanded(!expanded)}
+          >
+            {title}
+          </CollapsibleSectionHeader>
+        </div>
+        {action}
+      </div>
       {expanded ? <ul className="m-0 flex list-none flex-col p-0">{children}</ul> : null}
     </section>
   );
@@ -1769,21 +1816,42 @@ function TaskAgentRow({
   );
 }
 
-const TODO_ICONS = {
-  open: CircleIcon,
-  doing: CircleDotIcon,
-  waiting: CirclePauseIcon,
-  done: CircleCheckIcon,
-  cancelled: CircleXIcon,
-} as const;
-
-const TODO_TONES = {
+const TODO_TONES: Readonly<Record<KnownBotTodoStatus, string>> = {
   open: "text-muted-foreground/60",
   doing: "text-info-foreground",
   waiting: "text-warning-foreground",
+  review: "text-warning-foreground",
   done: "text-muted-foreground/60",
   cancelled: "text-muted-foreground/60",
-} as const;
+};
+
+const todoToneOf = (status: BotTodoStatus) =>
+  isKnownBotTodoStatus(status) ? TODO_TONES[status] : "text-muted-foreground/60";
+
+function TodoStatusIcon({
+  status,
+  className,
+}: {
+  readonly status: BotTodoStatus;
+  readonly className?: string;
+}) {
+  switch (status) {
+    case "open":
+      return <CircleIcon aria-hidden className={className} />;
+    case "doing":
+      return <CircleDotIcon aria-hidden className={className} />;
+    case "waiting":
+      return <CirclePauseIcon aria-hidden className={className} />;
+    case "review":
+      return <EyeIcon aria-hidden className={className} />;
+    case "done":
+      return <CircleCheckIcon aria-hidden className={className} />;
+    case "cancelled":
+      return <CircleXIcon aria-hidden className={className} />;
+    default:
+      return <CircleDashedIcon aria-hidden className={className} />;
+  }
+}
 
 /** A to-do and, unless it is collapsed, the to-dos under it, at any depth. */
 function TodoTree(props: {
@@ -1799,25 +1867,44 @@ function TodoTree(props: {
     position: { readonly x: number; readonly y: number },
     source: ContextMenuSource,
   ) => void;
+  readonly canClose: boolean;
+  readonly onCloseTodo: (todo: BotTodo) => void;
   /** What open to-dos look their agents up in, or null while the bot folder is unknown. */
   readonly runs: Omit<ComponentProps<typeof TodoRuns>, "todoId"> | null;
 }) {
   const gt = useGT();
-  const { todo, depth, collapsed, expandedClosed, onToggle, onToggleClosed, onContextMenu, runs } =
-    props;
+  const {
+    todo,
+    depth,
+    collapsed,
+    expandedClosed,
+    onToggle,
+    onToggleClosed,
+    onContextMenu,
+    canClose,
+    onCloseTodo,
+    runs,
+  } = props;
   const hasChildren = todo.children.length > 0;
   const expanded = hasChildren && !collapsed.has(todo.id);
   const deletable = canDeleteBotTodo(todo);
+  const closeable = canCloseBotTodo(todo);
   const { active, closed, closedCount } = partitionBotTodoChildren(todo);
   const closedExpanded = expandedClosed.has(todo.id);
   return (
     <li className="list-none">
       <TodoRow
         todo={todo}
-        under={depth > TODO_INDENT_LEVELS ? (props.parent?.title ?? null) : null}
+        under={
+          depth > TODO_INDENT_LEVELS
+            ? (props.parent?.title ?? null)
+            : (todo.detachedParentTitle ?? null)
+        }
         onContextMenu={
           deletable ? (position, source) => onContextMenu(todo, position, source) : undefined
         }
+        canClose={canClose}
+        onClose={closeable ? () => onCloseTodo(todo) : undefined}
         toggle={
           hasChildren ? (
             <Button
@@ -1934,15 +2021,18 @@ function TodoRow(props: {
   readonly toggle: ReactNode;
   /** The statuses under a collapsed to-do. */
   readonly summary: BotTodoCounts | null;
+  readonly canClose: boolean;
+  readonly onClose?: (() => void) | undefined;
   readonly onContextMenu?:
     | ((position: { readonly x: number; readonly y: number }, source: ContextMenuSource) => void)
     | undefined;
   readonly children: ReactNode;
 }) {
-  const { todo, under, summary, onContextMenu } = props;
+  const { todo, under, summary, canClose, onClose, onContextMenu } = props;
+  const gt = useGT();
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const [textOpen, setTextOpen] = useState(false);
-  const Icon = TODO_ICONS[todo.status];
+  const tone = todoToneOf(todo.status);
   const closed = isBotTodoClosed(todo.status);
   const showContent = todo.content !== null && (!closed || textOpen);
   const showDueAt = todo.dueAt !== null && (!closed || textOpen);
@@ -1964,49 +2054,65 @@ function TodoRow(props: {
     >
       <span className="flex size-5 shrink-0 items-center justify-center">{props.toggle}</span>
       <span className="flex h-5 w-3.5 shrink-0 items-center justify-center">
-        <Icon aria-hidden className={cn(closed ? "size-3" : "size-3.5", TODO_TONES[todo.status])} />
+        <TodoStatusIcon status={todo.status} className={cn(closed ? "size-3" : "size-3.5", tone)} />
       </span>
       <span className={cn("flex min-w-0 flex-1 flex-col ps-1", closed ? "gap-0.5" : "gap-1")}>
-        <button
-          type="button"
-          aria-expanded={textOpen}
-          className={cn(
-            "-mx-1 flex min-w-0 cursor-pointer flex-col gap-0.5 rounded-md px-1 text-left transition-colors hover:bg-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
-            closed && "py-0.5 text-muted-foreground/80 hover:text-foreground",
-          )}
-          onClick={() => setTextOpen(!textOpen)}
-          onKeyDown={onContextMenu === undefined ? undefined : openContextMenuFromKeyboard}
-        >
-          <span className={cn("flex min-w-0 gap-2", textOpen ? "items-start" : "items-center")}>
-            <span
-              className={cn(
-                "min-w-0 flex-1",
-                closed ? "text-xs leading-4 font-normal" : "text-sm font-medium text-foreground",
-                textOpen ? "whitespace-pre-wrap wrap-anywhere" : "truncate",
-                closed && textOpen && "text-foreground/90",
-                todo.status === "cancelled" && "line-through",
-              )}
-            >
-              {todo.title}
+        <div className="flex min-w-0 items-start gap-1.5">
+          <button
+            type="button"
+            aria-expanded={textOpen}
+            className={cn(
+              "-mx-1 flex min-w-0 flex-1 cursor-pointer flex-col gap-0.5 rounded-md px-1 text-left transition-colors hover:bg-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
+              closed && "py-0.5 text-muted-foreground/80 hover:text-foreground",
+            )}
+            onClick={() => setTextOpen(!textOpen)}
+            onKeyDown={onContextMenu === undefined ? undefined : openContextMenuFromKeyboard}
+          >
+            <span className={cn("flex min-w-0 gap-2", textOpen ? "items-start" : "items-center")}>
+              <span
+                className={cn(
+                  "min-w-0 flex-1",
+                  closed ? "text-xs leading-4 font-normal" : "text-sm font-medium text-foreground",
+                  textOpen ? "whitespace-pre-wrap wrap-anywhere" : "truncate",
+                  closed && textOpen && "text-foreground/90",
+                  todo.status === "cancelled" && "line-through",
+                )}
+              >
+                {todo.title}
+              </span>
+              {inlineSummary ? (
+                <span className="shrink-0 text-2xs text-muted-foreground">
+                  <TodoSummary counts={summary} />
+                </span>
+              ) : null}
+              {closed && todo.closedAt !== null ? (
+                <ClosedTodoTime closedAt={todo.closedAt} />
+              ) : null}
             </span>
-            {inlineSummary ? (
-              <span className="shrink-0 text-2xs text-muted-foreground">
-                <TodoSummary counts={summary} />
+            {showContent ? (
+              <span
+                className={cn(
+                  "text-xs whitespace-pre-wrap text-muted-foreground wrap-anywhere",
+                  !textOpen && "line-clamp-2",
+                )}
+              >
+                {todo.content}
               </span>
             ) : null}
-            {closed && todo.closedAt !== null ? <ClosedTodoTime closedAt={todo.closedAt} /> : null}
-          </span>
-          {showContent ? (
-            <span
-              className={cn(
-                "text-xs whitespace-pre-wrap text-muted-foreground wrap-anywhere",
-                !textOpen && "line-clamp-2",
-              )}
+          </button>
+          {onClose === undefined ? null : (
+            <Button
+              size="micro"
+              variant="outline"
+              disabled={!canClose}
+              aria-label={gt`Close ${{ title: todo.title }}`}
+              onClick={onClose}
             >
-              {todo.content}
-            </span>
-          ) : null}
-        </button>
+              <CheckIcon aria-hidden />
+              {gt({ context: "verb, close a reviewed to-do as done" })`Close`}
+            </Button>
+          )}
+        </div>
         {showMetaRow ? (
           <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-2xs text-muted-foreground">
             {showUnder ? (
@@ -2056,21 +2162,30 @@ function ClosedTodoTime({ closedAt }: { readonly closedAt: string }) {
 /** How many to-dos of each status a collapsed to-do holds, in the icons its rows use. */
 function TodoSummary({ counts }: { readonly counts: BotTodoCounts }) {
   const gt = useGT();
-  const label = gt`Open below: ${{ open: openBotTodoCount(counts) }} of ${{ total: totalBotTodoCount(counts) }}`;
+  const open = openBotTodoCount(counts);
+  const review = reviewBotTodoCount(counts);
+  const total = totalBotTodoCount(counts);
+  const label =
+    review > 0
+      ? gt`Open below: ${{ open }} of ${{ total }}, ${{ review }} waiting for review`
+      : gt`Open below: ${{ open }} of ${{ total }}`;
   return (
     <SharedTooltipTrigger
       label={label}
       render={<span className="inline-flex items-center gap-2 tabular-nums" />}
     >
-      {BOT_TODO_SUMMARY_ORDER.filter((status) => counts[status] > 0).map((status) => {
-        const Icon = TODO_ICONS[status];
-        return (
-          <span key={status} aria-hidden className="inline-flex items-center gap-0.5">
-            <Icon className={cn("size-3", TODO_TONES[status])} />
-            {counts[status]}
-          </span>
-        );
-      })}
+      {BOT_TODO_SUMMARY_ORDER.filter((status) => counts[status] > 0).map((status) => (
+        <span key={status} aria-hidden className="inline-flex items-center gap-0.5">
+          <TodoStatusIcon status={status} className={cn("size-3", TODO_TONES[status])} />
+          {counts[status]}
+        </span>
+      ))}
+      {counts.unknown > 0 ? (
+        <span aria-hidden className="inline-flex items-center gap-0.5">
+          <CircleDashedIcon className="size-3 text-muted-foreground/60" />
+          {counts.unknown}
+        </span>
+      ) : null}
       <span className="sr-only">{label}</span>
     </SharedTooltipTrigger>
   );

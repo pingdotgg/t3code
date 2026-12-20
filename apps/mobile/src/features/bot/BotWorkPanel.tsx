@@ -14,15 +14,15 @@ import {
   type PairedBotPeer,
 } from "@t3tools/client-runtime/state/bot";
 import {
-  BOT_TODO_FILE,
   BOT_TODO_SUMMARY_ORDER,
-  applyPendingBotTodoDeletes,
   botMessageSourceId,
   botQuestionKey,
-  botTodoPendingDeletesAtom,
   botTaskAgent,
   botThreadAgent,
+  canCloseBotTodo,
   canDeleteBotTodo,
+  collectBotTodosToClose,
+  collectReviewSectionBotTodoIds,
   collectReopenedRemoteTaskIds,
   countBotTodos,
   findBotQuestionMessage,
@@ -30,9 +30,10 @@ import {
   isBotLaunchedThread,
   isBotRemoteDelegatedThread,
   isBotTodoClosed,
+  isKnownBotTodoStatus,
   openBotTodoCount,
-  parseBotTodoTree,
   partitionBotSettledAgents,
+  reviewBotTodoCount,
   selectOfflineSyncedAgents,
   toggleCollapsedBotTodo,
   totalBotTodoCount,
@@ -42,7 +43,9 @@ import {
   type BotQuestion,
   type BotTodo,
   type BotTodoCounts,
+  type BotTodoStatus,
   type BotWorkTab,
+  type KnownBotTodoStatus,
 } from "@t3tools/client-runtime/state/bot-work";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import {
@@ -123,7 +126,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
 import { RelativeTime } from "../../components/RelativeTime";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
-import { SymbolView } from "../../components/ui/AppSymbol";
+import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
 import { LIST_SECTION_RADIUS } from "../../components/ui/ListSection";
@@ -174,11 +177,11 @@ import {
   ClosedBotQuestionRow,
   PendingBotQuestionRow,
   SendBotAnswersButton,
-  useBotFolderFile,
   useBotQuestionAnswers,
   useBotQuestions,
 } from "./BotQuestions";
 import { BotTokenUsagePage } from "./BotTokenUsagePage";
+import { closeMobileBotTodos, useBotTodos } from "./botTodoClose";
 import { requestMobileBotTodoDelete } from "./botTodoDelete";
 
 const OPEN_MS = 280;
@@ -704,7 +707,10 @@ export function BotWorkContent(props: {
   const botShell = useQuietThreadShell(botRef);
   const { agents, botGroupIds, peers } = useBotAgents(props.environmentId, props.threadId);
   const projects = useProjects();
-  const todoFile = useBotFolderFile(props.environmentId, botShell, BOT_TODO_FILE);
+  const { todoFile, file, rawTodos, todos, reviewCount } = useBotTodos(
+    props.environmentId,
+    botShell,
+  );
   const questions = useBotQuestions(props.environmentId, botShell);
   const { environments } = useEnvironments();
   const showSettledMachine = peers.length > 1;
@@ -801,12 +807,16 @@ export function BotWorkContent(props: {
             )),
     };
   };
-  const file = todoFile.data;
-  const rawTodos = file === null || file.exists === false ? null : parseBotTodoTree(file.contents);
-  const pendingDeletedIds = useAtomValue(botTodoPendingDeletesAtom(props.environmentId));
-  const todos = rawTodos === null ? null : applyPendingBotTodoDeletes(rawTodos, pendingDeletedIds);
   const canOperate = useEnvironmentScope(props.environmentId, AuthOrchestrationOperateScope);
-  const canDeleteTodos = canOperate && botShell !== null;
+  const canOperateTodos = canOperate && botShell !== null;
+  const [todoCloseFailure, setTodoCloseFailure] = useState<string | null>(null);
+  const handleCloseTodoIds = (todoIds: ReadonlyArray<string>) => {
+    if (!canOperateTodos || todoIds.length === 0) return;
+    setTodoCloseFailure(null);
+    void closeMobileBotTodos({ botRef, todoIds, rawTodos }).then((failure) => {
+      if (failure !== null) setTodoCloseFailure(failure);
+    });
+  };
   const collapsedKeys = AsyncResult.isSuccess(preferences)
     ? (preferences.value.botCollapsedTodos ?? [])
     : [];
@@ -972,14 +982,24 @@ export function BotWorkContent(props: {
         <TodoRow
           todo={todo}
           depth={depth}
-          under={depth > TODO_INDENT_LEVELS ? (parent?.title ?? null) : null}
+          under={
+            depth > TODO_INDENT_LEVELS
+              ? (parent?.title ?? null)
+              : (todo.detachedParentTitle ?? null)
+          }
           closedTime={closedTime}
           collapsed={todo.children.length === 0 ? null : collapsedTodos.has(todo.id)}
           onToggle={() => toggleTodo(todo.id)}
-          canDelete={canDeleteTodos}
+          canDelete={canOperateTodos}
           onDelete={
             canDeleteBotTodo(todo)
               ? () => requestMobileBotTodoDelete({ botRef, todo, rawTodos })
+              : undefined
+          }
+          canClose={canOperateTodos}
+          onClose={
+            canCloseBotTodo(todo)
+              ? () => handleCloseTodoIds(collectBotTodosToClose(todo))
               : undefined
           }
         />,
@@ -1024,6 +1044,15 @@ export function BotWorkContent(props: {
   const agentsIn = (group: BotAgentGroup) => agents.filter((agent) => agent.group === group);
   const needsYou = agentsIn("needsYou");
 
+  if (todoCloseFailure !== null) {
+    add(
+      todoRows,
+      "todos-close-failure",
+      <Text textRole="label" className="pt-2 text-danger-foreground">
+        {todoCloseFailure}
+      </Text>,
+    );
+  }
   if (todos !== null && todos.open.length > 0) {
     add(
       todoRows,
@@ -1034,6 +1063,37 @@ export function BotWorkContent(props: {
       />,
     );
     addTodoTrees(todos.open);
+  }
+  if (todos !== null && todos.review.length > 0) {
+    add(
+      todoRows,
+      "todos-review",
+      <SectionHeader
+        title={gt({
+          context: "section title, finished to-dos waiting for the user to check and close",
+        })`Waiting for review`}
+        count={reviewBotTodoCount(countBotTodos(todos.review))}
+        action={
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ disabled: !canOperateTodos }}
+            disabled={!canOperateTodos}
+            hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
+            onPress={() => handleCloseTodoIds(collectReviewSectionBotTodoIds(todos))}
+            className={cn(
+              "-mb-1 shrink-0 flex-row items-center gap-1 rounded-full border border-border bg-grouped-card px-2.5 py-1 active:opacity-70",
+              !canOperateTodos && "opacity-50",
+            )}
+          >
+            <SymbolView name="checkmark" size={11} tintColorClassName="accent-foreground" />
+            <Text className="font-t3-medium text-xs text-foreground">
+              {gt({ context: "verb, close every to-do waiting for review" })`Close all`}
+            </Text>
+          </Pressable>
+        }
+      />,
+    );
+    addTodoTrees(todos.review);
   }
   addCappedSection(
     todoRows,
@@ -1067,7 +1127,7 @@ export function BotWorkContent(props: {
           : gt`The to-do list has a format this version cannot read.`}
       </Note>,
     );
-  } else if (todos.open.length + todos.closed.length === 0) {
+  } else if (todos.open.length + todos.review.length + todos.closed.length === 0) {
     add(todoRows, "note:todos", <Note>{gt`The to-do list is empty.`}</Note>);
   }
 
@@ -1186,7 +1246,15 @@ export function BotWorkContent(props: {
                       })`Questions · ${{ count: questions.waiting }}`
                     : gt({ context: "tab, the bot's questions for the user" })`Questions`,
               },
-              { value: "todos", label: gt({ context: "tab, the bot's to-do list" })`To-dos` },
+              {
+                value: "todos",
+                label:
+                  reviewCount > 0
+                    ? gt({
+                        context: "tab, the bot's to-do list, with how many wait for review",
+                      })`To-dos · ${{ count: reviewCount }}`
+                    : gt({ context: "tab, the bot's to-do list" })`To-dos`,
+              },
               ...(servesTokens
                 ? [
                     {
@@ -1309,10 +1377,20 @@ function SectionLabel(props: { readonly title: string; readonly count: number })
   );
 }
 
-function SectionHeader(props: { readonly title: string; readonly count: number }) {
+function SectionHeader(props: {
+  readonly title: string;
+  readonly count: number;
+  readonly action?: ReactNode;
+}) {
   return (
     <View accessibilityRole="header" className={SECTION_HEADER_CLASS}>
-      <SectionLabel {...props} />
+      <SectionLabel title={props.title} count={props.count} />
+      {props.action === undefined ? null : (
+        <>
+          <View className="flex-1" />
+          {props.action}
+        </>
+      )}
     </View>
   );
 }
@@ -1359,13 +1437,17 @@ function ShowMore(props: { readonly count: number; readonly onPress: () => void 
   );
 }
 
-const TODO_ICON = {
+const TODO_ICON: Readonly<Record<KnownBotTodoStatus, readonly [AppSymbolName, string]>> = {
   open: ["circle", "accent-icon-subtle"],
   doing: ["circle.inset.filled", "accent-adaptive-sky-600-400"],
   waiting: ["clock", "accent-adaptive-amber-700-300"],
+  review: ["eye", "accent-adaptive-amber-700-300"],
   done: ["checkmark.circle.fill", "accent-adaptive-emerald-600-400"],
   cancelled: ["slash.circle", "accent-icon-subtle"],
-} as const;
+};
+
+const todoIconOf = (status: BotTodoStatus): readonly [AppSymbolName, string] =>
+  isKnownBotTodoStatus(status) ? TODO_ICON[status] : ["circle.dashed", "accent-icon-subtle"];
 
 function ClosedTodoGroupRow(props: {
   readonly depth: number;
@@ -1450,18 +1532,22 @@ function TodoRow(props: {
   readonly onToggle: () => void;
   readonly canDelete: boolean;
   readonly onDelete?: (() => void) | undefined;
+  readonly canClose: boolean;
+  readonly onClose?: (() => void) | undefined;
 }) {
-  const { todo, under, closedTime, collapsed, canDelete, onDelete } = props;
+  const { todo, under, closedTime, collapsed, canDelete, onDelete, canClose, onClose } = props;
   const gt = useGT();
   const [textOpen, setTextOpen] = useState(false);
-  const [icon, tint] = TODO_ICON[todo.status];
+  const [icon, tint] = todoIconOf(todo.status);
   const closed = isBotTodoClosed(todo.status);
   const levels = Math.min(props.depth, TODO_INDENT_LEVELS);
   const summary = collapsed === true ? countBotTodos(todo.children) : null;
   const summaryLabel =
     summary === null
       ? null
-      : gt`Open below: ${{ open: openBotTodoCount(summary) }} of ${{ total: totalBotTodoCount(summary) }}`;
+      : reviewBotTodoCount(summary) > 0
+        ? gt`Open below: ${{ open: openBotTodoCount(summary) }} of ${{ total: totalBotTodoCount(summary) }}, ${{ review: reviewBotTodoCount(summary) }} waiting for review`
+        : gt`Open below: ${{ open: openBotTodoCount(summary) }} of ${{ total: totalBotTodoCount(summary) }}`;
   const due =
     todo.dueAt === null
       ? null
@@ -1628,6 +1714,27 @@ function TodoRow(props: {
           </Menu>
         )}
       </View>
+      {onClose === undefined ? null : (
+        <View className="shrink-0 pl-2">
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={gt`Close ${{ title: todo.title }}`}
+            accessibilityState={{ disabled: !canClose }}
+            disabled={!canClose}
+            hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
+            onPress={onClose}
+            className={cn(
+              "flex-row items-center gap-1 rounded-full border border-border bg-grouped-card px-2.5 py-1 active:opacity-70",
+              !canClose && "opacity-50",
+            )}
+          >
+            <SymbolView name="checkmark" size={11} tintColorClassName="accent-foreground" />
+            <Text className="font-t3-medium text-xs text-foreground">
+              {gt({ context: "verb, close a reviewed to-do as done" })`Close`}
+            </Text>
+          </Pressable>
+        </View>
+      )}
     </View>
   );
 }
@@ -1647,6 +1754,14 @@ function TodoSummary({ counts }: { readonly counts: BotTodoCounts }) {
           </View>
         );
       })}
+      {counts.unknown > 0 ? (
+        <View className="flex-row items-center gap-1">
+          <SymbolView name="circle.dashed" size={12} tintColorClassName="accent-icon-subtle" />
+          <Text textRole="label" className="tabular-nums text-foreground-muted">
+            {counts.unknown}
+          </Text>
+        </View>
+      ) : null}
     </View>
   );
 }

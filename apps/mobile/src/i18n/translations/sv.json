@@ -12818,6 +12818,8 @@
   "f4b056615cc773a2": "Ansluter",
   "e5b800e0d4b49627": "Offline",
   "f99789117147adb3": "Merge",
+  "2efe69857fe01cd0": "Det gick inte att stänga uppgifterna.",
+  "7e9a39a24c86c620": "Det gick inte att stänga uppgiften.",
   "b3f3e50ee53cad55": "Kunde inte ta bort uppgiften",
   "d5e712feec1f55de": ["Ta bort ”", ["title"], "” och dess underuppgifter?"],
   "55dfd39fbf5fc367": [
@@ -14558,13 +14560,13 @@
   "6f912b1f808787d4": ["Fäst ", ["name"]],
   "e5e2176f7186dfa4": "Stäng boten",
   "94b0af4a55f04ff6": "Agenter, frågor och uppgifter",
-  "91201d6b44643963": [
+  "e5b02fd44e075f0f": [
     [
       "count",
       "plural",
       {
-        "one": ["Agenter, frågor och uppgifter, ", ["count"], " fråga väntar"],
-        "other": ["Agenter, frågor och uppgifter, ", ["count"], " frågor väntar"]
+        "one": ["Agenter, frågor och uppgifter, ", ["count"], " väntar på dig"],
+        "other": ["Agenter, frågor och uppgifter, ", ["count"], " väntar på dig"]
       }
     ]
   ],
@@ -14745,6 +14747,8 @@
   "d73ef1bb42029ae4": ["På (efter ", ["seconds"], " s offline)"],
   "8edb8cf13dad54c5": "Stäng agenter, frågor och uppgifter",
   "10de1d4b8c7547ac": "Öppna uppgifter",
+  "8ad448a6ea27f266": "Väntar på granskning",
+  "3dc4afcb62030dad": "Stäng alla",
   "26ea1bc60a71e117": "Väntar på ditt svar",
   "dedfe7bf8e5fe003": "Körs",
   "eda926d112e4fc91": "Tokentyper",
@@ -14818,13 +14822,13 @@
   "24efda2659193e63": [["machine"], " is offline. Showing finished turns from the last sync."],
   "79b238660725c293": "Dölj arbetspanel",
   "0a99446d8f00c253": "Visa arbetspanel",
-  "e9fcb15fd7add506": [
+  "596e2c1bca774842": [
     [
       "count",
       "plural",
       {
-        "one": [["label"], ", ", ["count"], " fråga väntar"],
-        "other": [["label"], ", ", ["count"], " frågor väntar"]
+        "one": [["label"], ", ", ["count"], " väntar på dig"],
+        "other": [["label"], ", ", ["count"], " väntar på dig"]
       }
     ]
   ],
@@ -14839,6 +14843,7 @@
   "5ea671b718c8311f": ["Fäll ut ", ["name"]],
   "9af1bc483925f286": ["Fäll ihop ", ["name"]],
   "9198f59bd6ac1462": "Ta bort",
+  "b952fbb801c799b7": "Stäng",
   "d46359963e99038c": "Andra uppgifter",
   "4175c0ccde2c5196": [["machine"], " +", ["count"]],
   "1c921624673c6e99": ["Kodning · ", ["count"]],
@@ -14854,8 +14859,28 @@
     ]
   ],
   "1834303e11bbbebd": ["Frågor · ", ["count"]],
+  "4972c994dbd3eaec": ["Uppgifter · ", ["count"]],
   "7bf3de04eeab472b": [["count"], " slutförda"],
+  "3d4f552f2b9dab67": [
+    "Öppna nedan: ",
+    ["open"],
+    " av ",
+    ["total"],
+    ", ",
+    ["review"],
+    " väntar på granskning"
+  ],
   "c1bac2dbf9680051": "Frågor",
+  "994055b2d72e5e7f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Uppgifter, ", ["count"], " väntar på granskning"],
+        "other": ["Uppgifter, ", ["count"], " väntar på granskning"]
+      }
+    ]
+  ],
   "c10e3d1fe1c22b07": "Det gick inte att läsa att göra-listan.",
   "6cb81447c13cf3b0": "Botens mapp har ingen att göra-lista.",
   "ce2f21ed64fe7c82": "Att göra-listan har ett format som den här versionen inte kan läsa.",

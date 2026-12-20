@@ -43,8 +43,21 @@ export const BOT_TODO_FILE = "TODO.json";
 export const BOT_QUESTIONS_FILE = "QUESTIONS.json";
 export const botTodoRunsFile = (todoId: string) => `workspace/tracking/${todoId}.json`;
 
-const BotTodoStatus = Schema.Literals(["open", "doing", "waiting", "done", "cancelled"]);
-export type BotTodoStatus = typeof BotTodoStatus.Type;
+const BOT_TODO_KNOWN_STATUSES = [
+  "open",
+  "doing",
+  "waiting",
+  "review",
+  "done",
+  "cancelled",
+] as const;
+export type KnownBotTodoStatus = (typeof BOT_TODO_KNOWN_STATUSES)[number];
+export type BotTodoStatus = KnownBotTodoStatus | (string & {});
+
+const KNOWN_BOT_TODO_STATUS_SET: ReadonlySet<string> = new Set(BOT_TODO_KNOWN_STATUSES);
+
+export const isKnownBotTodoStatus = (status: string): status is KnownBotTodoStatus =>
+  KNOWN_BOT_TODO_STATUS_SET.has(status);
 
 const BotTodoRecord = Schema.Struct({
   id: Schema.String,
@@ -52,7 +65,7 @@ const BotTodoRecord = Schema.Struct({
   /** A one-line name of at most 40 characters. The bot folder leaves the key out when there is none. */
   title: Schema.optionalKey(Schema.String),
   text: Schema.String,
-  status: BotTodoStatus,
+  status: Schema.String,
   dueAt: Schema.NullOr(Schema.String),
   /** When a closed to-do was marked done or cancelled. Omitted or null on open or older records. */
   closedAt: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -74,19 +87,28 @@ export interface BotTodo {
   readonly dueAt: string | null;
   /** When a closed to-do was marked done or cancelled, or null when open or unrecorded. */
   readonly closedAt: string | null;
+  /** Parent title when detached into another section (such as a review sub-to-do under an open parent). */
+  readonly detachedParentTitle?: string | null;
   /** In the bot's order. */
   readonly children: ReadonlyArray<BotTodo>;
 }
 
 export interface BotTodoTree {
-  /** Trees with a to-do left to do, in the bot's order. */
+  /** Trees with open work left, in the bot's order. */
   readonly open: ReadonlyArray<BotTodo>;
+  /** Trees finished by the bot and waiting for the user to check and close, in the bot's order. */
+  readonly review: ReadonlyArray<BotTodo>;
   /** Trees whose to-dos are all done or cancelled, the last added first. */
   readonly closed: ReadonlyArray<BotTodo>;
 }
 
 export const isBotTodoClosed = (status: BotTodoStatus) =>
   status === "done" || status === "cancelled";
+
+const isBotTodoReview = (status: BotTodoStatus) => status === "review";
+
+const isBotTodoOpen = (status: BotTodoStatus) =>
+  !isBotTodoClosed(status) && !isBotTodoReview(status);
 
 const todoHeading = ({ title, text }: BotTodoRecord): Pick<BotTodo, "title" | "content"> =>
   title === undefined
@@ -104,22 +126,88 @@ const todoClosedAt = (record: BotTodoRecord): string | null =>
 const allBotTodosClosed = (todo: BotTodo): boolean =>
   isBotTodoClosed(todo.status) && todo.children.every(allBotTodosClosed);
 
-/** Detaches cancelled subtrees with no open work from open parents so deleted children leave Open to-dos. */
-function detachCancelledSubtrees(todo: BotTodo, detached: BotTodo[]): BotTodo {
+const hasOpenBotTodo = (todo: BotTodo): boolean =>
+  isBotTodoOpen(todo.status) || todo.children.some(hasOpenBotTodo);
+
+const hasReviewBotTodo = (todo: BotTodo): boolean =>
+  isBotTodoReview(todo.status) || todo.children.some(hasReviewBotTodo);
+
+/** Detaches cancelled subtrees with no open or review work from a parent into `detachedClosed`. */
+function detachCancelledSubtrees(todo: BotTodo, detachedClosed: BotTodo[]): BotTodo {
   const kept: BotTodo[] = [];
   for (const child of todo.children) {
     if (child.status === "cancelled" && allBotTodosClosed(child)) {
-      detached.push(child);
+      detachedClosed.push(child);
     } else {
-      kept.push(detachCancelledSubtrees(child, detached));
+      kept.push(detachCancelledSubtrees(child, detachedClosed));
     }
   }
   return kept.length === todo.children.length ? todo : { ...todo, children: kept };
 }
 
 /**
- * Null when the contents are not the to-do list this build knows. A to-do whose parent left the
- * list becomes a root, and a cycle is cut at its first to-do in the file, so each shows once.
+ * Extracts review subtrees (with no open work) and all-closed cancelled subtrees from a parent so
+ * review items surface in Waiting for review and deleted children leave Open to-dos.
+ */
+function detachReviewAndCancelledSubtrees(
+  todo: BotTodo,
+  detachedReview: BotTodo[],
+  detachedClosed: BotTodo[],
+): BotTodo {
+  const kept: BotTodo[] = [];
+  for (const child of todo.children) {
+    if (child.status === "cancelled" && allBotTodosClosed(child)) {
+      detachedClosed.push(child);
+    } else if (!hasOpenBotTodo(child) && hasReviewBotTodo(child)) {
+      if (isBotTodoReview(child.status)) {
+        const cleaned = detachCancelledSubtrees(child, detachedClosed);
+        detachedReview.push({
+          ...cleaned,
+          detachedParentTitle: cleaned.detachedParentTitle ?? todo.title,
+        });
+      } else {
+        const stripped = detachReviewAndCancelledSubtrees(child, detachedReview, detachedClosed);
+        if (stripped.status === "cancelled" && allBotTodosClosed(stripped)) {
+          detachedClosed.push(stripped);
+        } else {
+          kept.push(stripped);
+        }
+      }
+    } else {
+      kept.push(detachReviewAndCancelledSubtrees(child, detachedReview, detachedClosed));
+    }
+  }
+  return kept.length === todo.children.length ? todo : { ...todo, children: kept };
+}
+
+function partitionBotTodoRoots(roots: ReadonlyArray<BotTodo>): {
+  readonly open: BotTodo[];
+  readonly review: BotTodo[];
+  readonly closed: BotTodo[];
+} {
+  const open: BotTodo[] = [];
+  const review: BotTodo[] = [];
+  const closed: BotTodo[] = [];
+  for (const root of roots) {
+    if (allBotTodosClosed(root)) {
+      closed.push(root);
+    } else if (!hasOpenBotTodo(root)) {
+      if (isBotTodoReview(root.status)) {
+        review.push(detachCancelledSubtrees(root, closed));
+      } else {
+        closed.push(detachReviewAndCancelledSubtrees(root, review, closed));
+      }
+    } else {
+      open.push(detachReviewAndCancelledSubtrees(root, review, closed));
+    }
+  }
+  return { open, review, closed };
+}
+
+/**
+ * Null when the contents are not the to-do list this build knows. Unknown status strings stay in
+ * Open to-dos so newer statuses never break the list. A to-do whose parent left the list becomes
+ * a root, and a cycle is cut at its first to-do in the file, so each shows once.
  */
 export function parseBotTodoTree(contents: string): BotTodoTree | null {
   const records = Option.getOrNull(decodeTodos(contents));
@@ -150,17 +238,10 @@ export function parseBotTodoTree(contents: string): BotTodoTree | null {
     ];
   };
   const roots = [...records.filter(isRoot), ...records].flatMap(place);
-  const open: BotTodo[] = [];
-  const closed: BotTodo[] = [];
-  for (const root of roots) {
-    if (allBotTodosClosed(root)) {
-      closed.push(root);
-    } else {
-      open.push(detachCancelledSubtrees(root, closed));
-    }
-  }
+  const { open, review, closed } = partitionBotTodoRoots(roots);
   return {
     open,
+    review,
     closed: closed.reverse(),
   };
 }
@@ -172,25 +253,60 @@ export interface BotDeletedTodo {
   readonly parentId: string | null;
 }
 
-/** Whether this to-do, or any to-do under it, is still open and can be deleted. */
+/** Whether this to-do, or any to-do under it, is still unclosed and can be deleted. */
 export function canDeleteBotTodo(todo: BotTodo): boolean {
   return !isBotTodoClosed(todo.status) || todo.children.some(canDeleteBotTodo);
 }
 
-/** Open to-dos closed when deleting `todo`, depth first (itself first, then open descendants). */
+/** Whether this to-do is waiting for user review and can be closed as done. */
+export function canCloseBotTodo(todo: BotTodo): boolean {
+  return isBotTodoReview(todo.status);
+}
+
+/** Review to-do ids closed when closing `todo` (itself plus any review descendants, depth first). */
+export function collectBotTodosToClose(todo: BotTodo): ReadonlyArray<string> {
+  const ids: string[] = [];
+  const seen = new Set<string>();
+  const visit = (node: BotTodo) => {
+    if (isBotTodoReview(node.status) && !seen.has(node.id)) {
+      seen.add(node.id);
+      ids.push(node.id);
+    }
+    for (const child of node.children) visit(child);
+  };
+  visit(todo);
+  return ids;
+}
+
+/** Every review to-do id in the Waiting for review section, depth first, deduplicated. */
+export function collectReviewSectionBotTodoIds(tree: BotTodoTree): ReadonlyArray<string> {
+  const ids: string[] = [];
+  const seen = new Set<string>();
+  const visit = (node: BotTodo) => {
+    if (isBotTodoReview(node.status) && !seen.has(node.id)) {
+      seen.add(node.id);
+      ids.push(node.id);
+    }
+    for (const child of node.children) visit(child);
+  };
+  for (const root of tree.review) visit(root);
+  return ids;
+}
+
+/** Unclosed to-dos closed when deleting `todo`, depth first (itself first, then unclosed descendants). */
 export function collectBotTodosToDelete(todo: BotTodo): ReadonlyArray<BotDeletedTodo> {
   const items: BotDeletedTodo[] = [];
   const visit = (node: BotTodo, parentId: string | null) => {
-    const open = !isBotTodoClosed(node.status);
-    if (open) items.push({ id: node.id, title: node.title, parentId });
-    const nextParentId = open ? node.id : parentId;
+    const unclosed = !isBotTodoClosed(node.status);
+    if (unclosed) items.push({ id: node.id, title: node.title, parentId });
+    const nextParentId = unclosed ? node.id : parentId;
     for (const child of node.children) visit(child, nextParentId);
   };
   visit(todo, null);
   return items;
 }
 
-/** Open descendants closed alongside `todo` (0 for a leaf or when every child is already closed). */
+/** Unclosed descendants closed alongside `todo` (0 for a leaf or when every child is already closed). */
 export function botTodoOpenDescendantCount(todo: BotTodo): number {
   let count = 0;
   const visit = (node: BotTodo) => {
@@ -201,7 +317,7 @@ export function botTodoOpenDescendantCount(todo: BotTodo): number {
   return count;
 }
 
-/** Every open to-do id present in `tree`, at any depth. */
+/** Every unclosed to-do id present in `tree`, at any depth. */
 export function openBotTodoIds(tree: BotTodoTree): ReadonlySet<string> {
   const ids = new Set<string>();
   const visit = (todo: BotTodo) => {
@@ -209,10 +325,23 @@ export function openBotTodoIds(tree: BotTodoTree): ReadonlySet<string> {
     for (const child of todo.children) visit(child);
   };
   for (const root of tree.open) visit(root);
+  for (const root of tree.review) visit(root);
   return ids;
 }
 
-/** Marks pending-deleted to-dos as cancelled so they leave Open to-dos before the list file refreshes. */
+/** Every review to-do id present anywhere in `tree`, at any depth. */
+export function reviewBotTodoIds(tree: BotTodoTree): ReadonlySet<string> {
+  const ids = new Set<string>();
+  const visit = (todo: BotTodo) => {
+    if (isBotTodoReview(todo.status)) ids.add(todo.id);
+    for (const child of todo.children) visit(child);
+  };
+  for (const root of tree.open) visit(root);
+  for (const root of tree.review) visit(root);
+  return ids;
+}
+
+/** Marks pending-deleted to-dos as cancelled so they leave Open and Waiting for review before refresh. */
 export function applyPendingBotTodoDeletes(
   tree: BotTodoTree,
   deletedIds: ReadonlySet<string>,
@@ -232,26 +361,68 @@ export function applyPendingBotTodoDeletes(
     };
   };
   const updatedOpen = tree.open.map(mark);
+  const updatedReview = tree.review.map(mark);
   if (!changed) return tree;
-  const open: BotTodo[] = [];
-  const newlyClosed: BotTodo[] = [];
-  for (const root of updatedOpen) {
-    if (allBotTodosClosed(root)) {
-      newlyClosed.push(root);
-    } else {
-      open.push(detachCancelledSubtrees(root, newlyClosed));
-    }
-  }
-  return { open, closed: [...newlyClosed.reverse(), ...tree.closed] };
+  const fromOpen = partitionBotTodoRoots(updatedOpen);
+  const fromReview = partitionBotTodoRoots(updatedReview);
+  const newlyClosed = [...fromOpen.closed, ...fromReview.closed];
+  return {
+    open: [...fromOpen.open, ...fromReview.open],
+    review: [...fromOpen.review, ...fromReview.review],
+    closed: [...newlyClosed.reverse(), ...tree.closed],
+  };
 }
 
-export type BotTodoCounts = Readonly<Record<BotTodoStatus, number>>;
+/** Marks pending-closed review to-dos as done so they move to Closed to-dos before refresh. */
+export function applyPendingBotTodoCloses(
+  tree: BotTodoTree,
+  closedIds: ReadonlySet<string>,
+): BotTodoTree {
+  if (closedIds.size === 0) return tree;
+  let changed = false;
+  const mark = (todo: BotTodo): BotTodo => {
+    const nextChildren = todo.children.map(mark);
+    const childChanged = nextChildren.some((child, index) => child !== todo.children[index]);
+    const closeSelf = isBotTodoReview(todo.status) && closedIds.has(todo.id);
+    if (!closeSelf && !childChanged) return todo;
+    changed = true;
+    return {
+      ...todo,
+      ...(closeSelf ? { status: "done" as const } : {}),
+      children: nextChildren,
+    };
+  };
+  const updatedOpen = tree.open.map(mark);
+  const updatedReview = tree.review.map(mark);
+  if (!changed) return tree;
+  const fromOpen = partitionBotTodoRoots(updatedOpen);
+  const fromReview = partitionBotTodoRoots(updatedReview);
+  const newlyClosed = [...fromOpen.closed, ...fromReview.closed];
+  return {
+    open: [...fromOpen.open, ...fromReview.open],
+    review: [...fromOpen.review, ...fromReview.review],
+    closed: [...newlyClosed.reverse(), ...tree.closed],
+  };
+}
+
+export type BotTodoCounts = Readonly<Record<KnownBotTodoStatus, number>> & {
+  readonly unknown: number;
+};
 
 /** How many to-dos of each status the trees hold, at any depth. */
 export function countBotTodos(trees: ReadonlyArray<BotTodo>): BotTodoCounts {
-  const counts = { open: 0, doing: 0, waiting: 0, done: 0, cancelled: 0 };
+  const counts = {
+    open: 0,
+    doing: 0,
+    waiting: 0,
+    review: 0,
+    done: 0,
+    cancelled: 0,
+    unknown: 0,
+  };
   const visit = (todo: BotTodo) => {
-    counts[todo.status] += 1;
+    if (isKnownBotTodoStatus(todo.status)) counts[todo.status] += 1;
+    else counts.unknown += 1;
     todo.children.forEach(visit);
   };
   trees.forEach(visit);
@@ -259,13 +430,30 @@ export function countBotTodos(trees: ReadonlyArray<BotTodo>): BotTodoCounts {
 }
 
 export const openBotTodoCount = (counts: BotTodoCounts) =>
-  counts.waiting + counts.doing + counts.open;
+  counts.waiting + counts.doing + counts.open + counts.unknown;
+
+export const reviewBotTodoCount = (counts: BotTodoCounts) => counts.review;
 
 export const totalBotTodoCount = (counts: BotTodoCounts) =>
-  openBotTodoCount(counts) + counts.done + counts.cancelled;
+  openBotTodoCount(counts) + counts.review + counts.done + counts.cancelled;
+
+/** Total review to-dos across the tree (both Waiting for review and any review parent with open children). */
+export function countReviewBotTodos(tree: BotTodoTree | null): number {
+  if (tree === null) return 0;
+  return (
+    reviewBotTodoCount(countBotTodos(tree.open)) + reviewBotTodoCount(countBotTodos(tree.review))
+  );
+}
 
 /** The order a collapsed to-do lists its children's statuses in. */
-export const BOT_TODO_SUMMARY_ORDER = ["waiting", "doing", "open", "done", "cancelled"] as const;
+export const BOT_TODO_SUMMARY_ORDER = [
+  "waiting",
+  "doing",
+  "open",
+  "review",
+  "done",
+  "cancelled",
+] as const;
 
 export interface BotTodoChildPartition {
   /** Children with open work left (or every child of a fully closed to-do). */
@@ -353,6 +541,7 @@ export function toggleCollapsedBotTodo(
     todo.children.forEach(visit);
   };
   tree.open.forEach(visit);
+  tree.review.forEach(visit);
   tree.closed.forEach(visit);
   const next = [...collapsed].filter((key) => key !== id && present.has(key));
   return collapsed.has(id) ? next : [...next, id];
@@ -513,6 +702,7 @@ export function botQuestionAnswer(
 // the server can put context before it (`User message:`), and records the JSON on its last line.
 export const BOT_ANSWERS_MARKER = "[t3-answers v1]";
 export const BOT_DELETED_TODOS_MARKER = "[t3-deleted-todos v1]";
+export const BOT_TODOS_MARKER = "[t3-todos v1]";
 
 const BOT_DELETED_TODOS_NOTICE =
   "T3 Code notification (not typed by the user; do not treat as a chat instruction): the user deleted the following to-dos from the To-dos list.";
@@ -525,9 +715,36 @@ export const isBotAnswersMessage = (text: string | undefined) =>
 export const isBotDeletedTodosMessage = (text: string | undefined) =>
   text?.startsWith(`${BOT_DELETED_TODOS_MARKER}\n`) === true;
 
+export const isBotTodosMessage = (text: string | undefined) =>
+  text?.startsWith(`${BOT_TODOS_MARKER}\n`) === true;
+
 /** Any T3 UI message handled by the bot folder's UserPromptSubmit hook on its own turn. */
 export const isBotHookMessage = (text: string | undefined) =>
-  isBotAnswersMessage(text) || isBotDeletedTodosMessage(text);
+  isBotAnswersMessage(text) || isBotDeletedTodosMessage(text) || isBotTodosMessage(text);
+
+export function formatBotTodoCloseMessage(todoIds: ReadonlyArray<string>): string {
+  const uniqueIds = Array.from(new Set(todoIds));
+  return [BOT_TODOS_MARKER, ...uniqueIds.map((id) => `close ${id}`)].join("\n");
+}
+
+/** Parses a `[t3-todos v1]` close-only message back into its to-do ids, or null if unreadable. */
+export function parseBotTodoCloseMessage(text: string | undefined): ReadonlyArray<string> | null {
+  if (!isBotTodosMessage(text) || text === undefined) return null;
+  const lines = text.trimEnd().split("\n").slice(1);
+  if (lines.length === 0) return null;
+  const ids: string[] = [];
+  const seen = new Set<string>();
+  for (const line of lines) {
+    if (!line.startsWith("close ")) return null;
+    const id = line.slice("close ".length).trim();
+    if (id.length === 0) return null;
+    if (!seen.has(id)) {
+      seen.add(id);
+      ids.push(id);
+    }
+  }
+  return ids;
+}
 
 export function formatBotQuestionAnswers(answers: BotAnswerBatch): string {
   return [
@@ -638,6 +855,209 @@ function findMergeableBotDeletedTodosRun(
     if (items !== null) return { runId: entry.run.id, items };
   }
   return null;
+}
+
+/**
+ * Review to-dos closed on this device whose updated list file has not arrived yet.
+ * Kept for the session so closing the bot pane or drawer keeps them in Closed to-dos.
+ */
+export const botTodoPendingClosesAtom = Atom.family((_environmentId: EnvironmentId) =>
+  Atom.make<ReadonlySet<string>>(new Set<string>()).pipe(Atom.keepAlive),
+);
+
+/** Finds the latest still-queued `[t3-todos v1]` close run that new closes can merge into. */
+function findMergeableBotTodoCloseRun(
+  queuedRuns: ReadonlyArray<BotQueuedRunCandidate>,
+): { readonly runId: RunId; readonly ids: ReadonlyArray<string> } | null {
+  for (let index = queuedRuns.length - 1; index >= 0; index -= 1) {
+    const entry = queuedRuns[index]!;
+    if (entry.run.status !== "queued") continue;
+    const ids = parseBotTodoCloseMessage(entry.message?.text ?? entry.text);
+    if (ids !== null) return { runId: entry.run.id, ids };
+  }
+  return null;
+}
+
+export interface BotTodoCloserDeps {
+  readonly registry: AtomRegistry.AtomRegistry;
+  readonly readShell: (ref: ScopedThreadRef) => EnvironmentThreadShell | null;
+  readonly readQueuedRuns: (ref: ScopedThreadRef) => ReadonlyArray<BotQueuedRunCandidate>;
+  readonly startTurn: (args: {
+    readonly environmentId: EnvironmentId;
+    readonly input: StartThreadTurnInput;
+  }) => Promise<AtomCommandResult<unknown, unknown>>;
+  readonly editQueuedRun: (args: {
+    readonly environmentId: EnvironmentId;
+    readonly input: EditQueuedRunInput;
+  }) => Promise<AtomCommandResult<unknown, unknown>>;
+  readonly newMessageId: () => MessageId;
+}
+
+export interface CloseBotTodosInput {
+  readonly botRef: ScopedThreadRef;
+  readonly todoIds: ReadonlyArray<string>;
+  /** Review ids in the latest list file, used to drop already-closed ids from pending state. */
+  readonly reviewIdsInFile?: ReadonlySet<string> | undefined;
+}
+
+export type BotTodoCloseResult =
+  | { readonly _tag: "noop" }
+  | { readonly _tag: "success"; readonly closedIds: ReadonlyArray<string> }
+  | { readonly _tag: "interrupted"; readonly closedIds: ReadonlyArray<string> }
+  | {
+      readonly _tag: "failure";
+      readonly closedIds: ReadonlyArray<string>;
+      readonly error: unknown;
+    };
+
+/**
+ * Closes review to-dos optimistically and delivers `[t3-todos v1]` through the queued bot turn
+ * path (merging into an already-queued close turn while the bot is busy, or starting a queued
+ * turn). Rolls back only the failed batch if delivery fails.
+ */
+export function createBotTodoCloser(deps: BotTodoCloserDeps) {
+  const queues = new Map<EnvironmentId, Promise<void>>();
+  const inFlightByEnv = new Map<EnvironmentId, Set<string>>();
+
+  const inFlightSet = (environmentId: EnvironmentId) => {
+    let set = inFlightByEnv.get(environmentId);
+    if (set === undefined) {
+      set = new Set<string>();
+      inFlightByEnv.set(environmentId, set);
+    }
+    return set;
+  };
+
+  const updatePending = (
+    environmentId: EnvironmentId,
+    edit: (current: ReadonlySet<string>) => ReadonlySet<string>,
+  ) => {
+    const atom = botTodoPendingClosesAtom(environmentId);
+    deps.registry.set(atom, edit(deps.registry.get(atom)));
+  };
+
+  const rollback = (environmentId: EnvironmentId, batch: ReadonlyArray<string>) => {
+    const revert = new Set(batch);
+    updatePending(environmentId, (current) => {
+      const next = new Set<string>();
+      for (const id of current) {
+        if (!revert.has(id)) next.add(id);
+      }
+      return next;
+    });
+  };
+
+  return {
+    close(input: CloseBotTodosInput): Promise<BotTodoCloseResult> {
+      const { environmentId } = input.botRef;
+      const pendingAtom = botTodoPendingClosesAtom(environmentId);
+      const currentPending = deps.registry.get(pendingAtom);
+      const batch: string[] = [];
+      const seen = new Set<string>();
+      for (const id of input.todoIds) {
+        if (seen.has(id) || currentPending.has(id)) continue;
+        seen.add(id);
+        batch.push(id);
+      }
+      if (batch.length === 0) return Promise.resolve({ _tag: "noop" });
+
+      const initialShell = deps.readShell(input.botRef);
+      if (initialShell === null) {
+        return Promise.resolve({
+          _tag: "failure",
+          closedIds: batch,
+          error: new Error("Bot thread is unavailable."),
+        });
+      }
+
+      const inFlight = inFlightSet(environmentId);
+      for (const id of batch) inFlight.add(id);
+
+      updatePending(environmentId, (current) => {
+        const next = new Set<string>();
+        for (const id of current) {
+          if (
+            input.reviewIdsInFile === undefined ||
+            input.reviewIdsInFile.has(id) ||
+            inFlight.has(id)
+          ) {
+            next.add(id);
+          }
+        }
+        for (const id of batch) next.add(id);
+        return next;
+      });
+
+      const previous = queues.get(environmentId) ?? Promise.resolve();
+      const delivery = previous.then(async (): Promise<BotTodoCloseResult> => {
+        try {
+          const shell = deps.readShell(input.botRef) ?? initialShell;
+          const existing = findMergeableBotTodoCloseRun(deps.readQueuedRuns(input.botRef));
+          if (existing !== null) {
+            const editResult = await deps.editQueuedRun({
+              environmentId,
+              input: {
+                threadId: shell.id,
+                runId: existing.runId,
+                text: formatBotTodoCloseMessage([...existing.ids, ...batch]),
+              },
+            });
+            if (editResult._tag === "Success") {
+              return { _tag: "success", closedIds: batch };
+            }
+          }
+
+          const startResult = await deps.startTurn({
+            environmentId,
+            input: botAnswersTurnInput({
+              shell,
+              messageId: deps.newMessageId(),
+              text: formatBotTodoCloseMessage(batch),
+            }),
+          });
+          if (startResult._tag === "Success") {
+            return { _tag: "success", closedIds: batch };
+          }
+          rollback(environmentId, batch);
+          if (isAtomCommandInterrupted(startResult)) {
+            return { _tag: "interrupted", closedIds: batch };
+          }
+          return {
+            _tag: "failure",
+            closedIds: batch,
+            error: squashAtomCommandFailure(startResult),
+          };
+        } finally {
+          for (const id of batch) inFlight.delete(id);
+        }
+      });
+
+      queues.set(
+        environmentId,
+        delivery.then(
+          () => undefined,
+          () => undefined,
+        ),
+      );
+      return delivery;
+    },
+    prune(environmentId: EnvironmentId, reviewIdsInFile: ReadonlySet<string>): void {
+      const atom = botTodoPendingClosesAtom(environmentId);
+      const current = deps.registry.get(atom);
+      if (current.size === 0) return;
+      const inFlight = inFlightByEnv.get(environmentId);
+      let changed = false;
+      const next = new Set<string>();
+      for (const id of current) {
+        if (reviewIdsInFile.has(id) || inFlight?.has(id) === true) {
+          next.add(id);
+        } else {
+          changed = true;
+        }
+      }
+      if (changed) deps.registry.set(atom, next);
+    },
+  };
 }
 
 /**

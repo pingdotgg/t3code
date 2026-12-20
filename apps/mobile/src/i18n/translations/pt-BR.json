@@ -12926,6 +12926,8 @@
   "f4b056615cc773a2": "Conectando",
   "e5b800e0d4b49627": "Offline",
   "f99789117147adb3": "Merge",
+  "2efe69857fe01cd0": "Não foi possível fechar as tarefas.",
+  "7e9a39a24c86c620": "Não foi possível fechar a tarefa.",
   "b3f3e50ee53cad55": "Não foi possível excluir a tarefa",
   "d5e712feec1f55de": ["Excluir “", ["title"], "” e suas subtarefas?"],
   "55dfd39fbf5fc367": [
@@ -14693,13 +14695,13 @@
   "6f912b1f808787d4": ["Fixar ", ["name"]],
   "e5e2176f7186dfa4": "Fechar o bot",
   "94b0af4a55f04ff6": "Agentes, perguntas e tarefas",
-  "91201d6b44643963": [
+  "e5b02fd44e075f0f": [
     [
       "count",
       "plural",
       {
-        "one": ["Agentes, perguntas e tarefas, ", ["count"], " pergunta aguardando"],
-        "other": ["Agentes, perguntas e tarefas, ", ["count"], " perguntas aguardando"]
+        "one": ["Agentes, perguntas e tarefas, ", ["count"], " aguardando você"],
+        "other": ["Agentes, perguntas e tarefas, ", ["count"], " aguardando você"]
       }
     ]
   ],
@@ -14884,6 +14886,8 @@
   "d73ef1bb42029ae4": ["Ativada (após ", ["seconds"], " s offline)"],
   "8edb8cf13dad54c5": "Fechar agentes, perguntas e tarefas",
   "10de1d4b8c7547ac": "Tarefas abertas",
+  "8ad448a6ea27f266": "Aguardando revisão",
+  "3dc4afcb62030dad": "Fechar tudo",
   "26ea1bc60a71e117": "Aguardando sua resposta",
   "dedfe7bf8e5fe003": "Em execução",
   "eda926d112e4fc91": "Tipos de token",
@@ -14954,13 +14958,13 @@
   "24efda2659193e63": [["machine"], " is offline. Showing finished turns from the last sync."],
   "79b238660725c293": "Ocultar painel de trabalho",
   "0a99446d8f00c253": "Mostrar painel de trabalho",
-  "e9fcb15fd7add506": [
+  "596e2c1bca774842": [
     [
       "count",
       "plural",
       {
-        "one": [["label"], ", ", ["count"], " pergunta aguardando"],
-        "other": [["label"], ", ", ["count"], " perguntas aguardando"]
+        "one": [["label"], ", ", ["count"], " aguardando você"],
+        "other": [["label"], ", ", ["count"], " aguardando você"]
       }
     ]
   ],
@@ -14975,6 +14979,7 @@
   "5ea671b718c8311f": ["Expandir ", ["name"]],
   "9af1bc483925f286": ["Recolher ", ["name"]],
   "9198f59bd6ac1462": "Excluir",
+  "b952fbb801c799b7": "Fechar",
   "d46359963e99038c": "Outras tarefas",
   "4175c0ccde2c5196": [["machine"], " +", ["count"]],
   "1c921624673c6e99": ["Código · ", ["count"]],
@@ -14990,8 +14995,28 @@
     ]
   ],
   "1834303e11bbbebd": ["Perguntas · ", ["count"]],
+  "4972c994dbd3eaec": ["Tarefas · ", ["count"]],
   "7bf3de04eeab472b": [["count"], " concluídas"],
+  "3d4f552f2b9dab67": [
+    "Abertas abaixo: ",
+    ["open"],
+    " de ",
+    ["total"],
+    ", ",
+    ["review"],
+    " aguardando revisão"
+  ],
   "c1bac2dbf9680051": "Perguntas",
+  "994055b2d72e5e7f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tarefas, ", ["count"], " aguardando revisão"],
+        "other": ["Tarefas, ", ["count"], " aguardando revisão"]
+      }
+    ]
+  ],
   "c10e3d1fe1c22b07": "Não foi possível ler a lista de tarefas.",
   "6cb81447c13cf3b0": "A pasta do bot não tem lista de tarefas.",
   "ce2f21ed64fe7c82": "A lista de tarefas está em um formato que esta versão não consegue ler.",
