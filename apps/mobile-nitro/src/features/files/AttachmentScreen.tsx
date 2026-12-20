@@ -7,7 +7,6 @@ import { filePreviewDelimiter, parseDelimitedPreview } from "@t3tools/shared/del
 import {
   decodeFilePreviewText,
   FILE_TEXT_PREVIEW_MAX_BYTES,
-  filePreviewKind,
   isFilePreviewDecodeError,
 } from "@t3tools/shared/filePreview";
 import * as Effect from "effect/Effect";
@@ -32,16 +31,22 @@ import { preferencesAtom } from "../../state/preferences.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { ListMessage } from "../forge/ForgeUI.tsx";
 import { Markdown } from "../markdown/Markdown.tsx";
+import { attachmentViewer } from "./attachmentViewer.ts";
 import { AudioFilePreview } from "./AudioFilePreview.tsx";
 import { DelimitedFilePreview } from "./DelimitedFilePreview.tsx";
 import { EpubFilePreview } from "./EpubFilePreview.tsx";
-import { ExternalFilePreview, FittedImage, urlMenuItems } from "./FilePreviews.tsx";
+import {
+  ExternalFilePreview,
+  FittedImage,
+  SystemFilePreview,
+  urlMenuItems,
+} from "./FilePreviews.tsx";
 import { HtmlFilePreview } from "./HtmlFilePreview.tsx";
 import { PdfFilePreview } from "./PdfFilePreview.tsx";
 import { SourceView } from "./SourceView.tsx";
 import { SvgFilePreview } from "./SvgFilePreview.tsx";
 import { VideoFilePreview } from "./VideoFilePreview.tsx";
-import { isZipFile, ZipArchiveView } from "./ZipArchiveView.tsx";
+import { ZipArchiveView } from "./ZipArchiveView.tsx";
 
 class AttachmentTextError extends Schema.TaggedError<AttachmentTextError>()("AttachmentTextError", {
   message: Schema.String,
@@ -182,10 +187,8 @@ function AttachmentContent(props: {
         }
       : null,
   );
-  const kind = filePreviewKind({ name: attachment.name, mimeType: attachment.mimeType });
-  const isSvg = /\.svg$/i.test(attachment.name) || attachment.mimeType === "image/svg+xml";
-  const isZip = isZipFile({ name: attachment.name, mimeType: attachment.mimeType });
-  const textual = kind === "text" || kind === "markdown" || isSvg;
+  const viewer = attachmentViewer(attachment);
+  const textual = viewer === "text" || viewer === "markdown" || viewer === "svg";
   const subtitle =
     attachment.sizeBytes > 0
       ? m(msg`Attachment · ${{ size: formatAttachmentSize(attachment.sizeBytes, m, locale) }}`)
@@ -205,7 +208,7 @@ function AttachmentContent(props: {
             name={attachment.name}
             mimeType={attachment.mimeType}
             subtitle={subtitle}
-            kind={isSvg ? "svg" : kind === "markdown" ? "markdown" : "text"}
+            kind={viewer}
             ranged={attachment.sizeBytes > 0}
           />
         )
@@ -224,30 +227,25 @@ function AttachmentContent(props: {
               }),
             }}
           />
-          {isZip ? (
+          {viewer === "zip" ? (
             <ZipArchiveView name={attachment.name} url={url} sizeBytes={attachment.sizeBytes} />
-          ) : kind === "image" ? (
+          ) : viewer === "image" ? (
             <FittedImage url={url} />
-          ) : kind === "pdf" || /\.pdf$/i.test(attachment.name) ? (
+          ) : viewer === "pdf" ? (
             <PdfFilePreview url={url} />
-          ) : kind === "video" ? (
+          ) : viewer === "video" ? (
             <VideoFilePreview
               url={url}
               media={{ name: attachment.name, mimeType: attachment.mimeType }}
             />
-          ) : kind === "audio" ? (
+          ) : viewer === "audio" ? (
             <AudioFilePreview url={props.localAudioUrl ?? url} />
-          ) : kind === "epub" ? (
+          ) : viewer === "epub" ? (
             <EpubFilePreview url={url} name={attachment.name} />
-          ) : kind === "html" ? (
+          ) : viewer === "html" ? (
             <HtmlFilePreview url={url} />
           ) : (
-            <ExternalFilePreview
-              url={url}
-              icon="doc"
-              title={m(msg("Preview not available here"))}
-              detail={m(msg("Open it in Safari or share it to another app."))}
-            />
+            <SystemFilePreview url={url} name={attachment.name} />
           )}
         </>
       )}
@@ -336,18 +334,16 @@ function AttachmentText(props: {
       />
       {content === null ? (
         result._tag === "Failure" ? (
-          <ExternalFilePreview
-            url={props.url}
-            icon="exclamationmark.triangle"
-            title={m(msg("Couldn't show this file"))}
-            detail={
-              isFilePreviewDecodeError(readError)
-                ? readError.code === "text-binary"
-                  ? m(msg("This file contains binary data and cannot be shown as text."))
-                  : m(msg("Could not read this file."))
-                : formatQueryError(result.cause, m)
-            }
-          />
+          isFilePreviewDecodeError(readError) ? (
+            <SystemFilePreview url={props.url} name={props.name} />
+          ) : (
+            <ExternalFilePreview
+              url={props.url}
+              icon="exclamationmark.triangle"
+              title={m(msg("Couldn't show this file"))}
+              detail={formatQueryError(result.cause, m)}
+            />
+          )
         ) : (
           <ListMessage icon="ellipsis" title={m(msg("Loading file..."))} />
         )
