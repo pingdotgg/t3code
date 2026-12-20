@@ -7,6 +7,7 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   type PullRequestDetail,
   PullRequestListResult,
+  matchesPullRequestAuthorFilter,
   resolvePullRequestAuthorFilter,
 } from "./pullRequest.ts";
 import { WS_METHODS, WsRpcGroup } from "./rpc.ts";
@@ -146,5 +147,93 @@ describe("resolvePullRequestAuthorFilter", () => {
   it("reads me as the signed-in account on the host", () => {
     expect(resolvePullRequestAuthorFilter("me", "bilal")).toBe("bilal");
     expect(resolvePullRequestAuthorFilter(" @Me ", "bilal")).toBe("bilal");
+  });
+});
+
+describe("matchesPullRequestAuthorFilter", () => {
+  it("matches GitHub app aliases only to the corresponding bot login", () => {
+    const actor = { login: "dependabot", name: null, avatarUrl: null };
+    const bot = { ...actor, isBot: true };
+    const legacy = { ...actor, login: "Dependabot[bot]" };
+    expect(
+      matchesPullRequestAuthorFilter(
+        bot,
+        " app/dependabot ",
+        null,
+        SourceControlProviderKind.make("github"),
+      ),
+    ).toBe(true);
+    expect(
+      matchesPullRequestAuthorFilter(
+        legacy,
+        "app/dependabot",
+        null,
+        SourceControlProviderKind.make("github"),
+      ),
+    ).toBe(true);
+    expect(
+      matchesPullRequestAuthorFilter(
+        actor,
+        "app/dependabot",
+        null,
+        SourceControlProviderKind.make("github"),
+      ),
+    ).toBe(false);
+    expect(
+      matchesPullRequestAuthorFilter(
+        actor,
+        "dependabot",
+        null,
+        SourceControlProviderKind.make("github"),
+      ),
+    ).toBe(true);
+    expect(
+      matchesPullRequestAuthorFilter(
+        bot,
+        "dependabot",
+        null,
+        SourceControlProviderKind.make("github"),
+      ),
+    ).toBe(false);
+    expect(
+      matchesPullRequestAuthorFilter(
+        bot,
+        "app/other",
+        null,
+        SourceControlProviderKind.make("github"),
+      ),
+    ).toBe(false);
+    expect(
+      matchesPullRequestAuthorFilter(
+        bot,
+        "app/dependabot",
+        null,
+        SourceControlProviderKind.make("gitlab"),
+      ),
+    ).toBe(false);
+    expect(
+      matchesPullRequestAuthorFilter(
+        legacy,
+        "dependabot[bot]",
+        null,
+        SourceControlProviderKind.make("github"),
+      ),
+    ).toBe(true);
+    expect(
+      matchesPullRequestAuthorFilter(
+        actor,
+        "@me",
+        "dependabot",
+        SourceControlProviderKind.make("github"),
+      ),
+    ).toBe(true);
+    expect(
+      matchesPullRequestAuthorFilter(
+        null,
+        "app/dependabot",
+        null,
+        SourceControlProviderKind.make("github"),
+      ),
+    ).toBe(false);
   });
 });

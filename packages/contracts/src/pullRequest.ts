@@ -1114,6 +1114,26 @@ export function resolvePullRequestAuthorFilter(
   return viewer === null || viewer === undefined || viewer.trim().length === 0 ? trimmed : viewer;
 }
 
+/** GitHub returns app/<slug> as a GraphQL bot login or <slug>[bot]. */
+export function matchesPullRequestAuthorFilter(
+  actor: PullRequestActor | null,
+  author: string,
+  viewer: string | null | undefined,
+  provider: SourceControlProviderKind,
+): boolean {
+  if (!actor) return false;
+  const login = actor.login.toLowerCase();
+  const filter = resolvePullRequestAuthorFilter(author, viewer).toLowerCase();
+  if (login === filter) {
+    return provider !== "github" || actor.isBot !== true || login.endsWith("[bot]");
+  }
+  return (
+    provider === "github" &&
+    (actor.isBot ?? login.endsWith("[bot]")) &&
+    filter === `app/${login.replace(/\[bot\]$/, "")}`
+  );
+}
+
 export class PullRequestUnavailableError extends Schema.TaggedError<PullRequestUnavailableError>()(
   "PullRequestUnavailableError",
   {

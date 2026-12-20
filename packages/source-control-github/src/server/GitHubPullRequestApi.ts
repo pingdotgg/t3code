@@ -28,6 +28,8 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import {
+  matchesPullRequestAuthorFilter,
+  SourceControlProviderKind,
   resolvePullRequestAuthorFilter,
   PositiveInt,
   PullRequestMergeMethod,
@@ -1125,8 +1127,12 @@ function matchesFilters(
     (filters.labels === undefined || filters.labels.every((group) => group.some(holds))) &&
     (filters.excludedLabels === undefined || !filters.excludedLabels.some(holds)) &&
     (filters.author === undefined ||
-      item.author?.login.toLowerCase() ===
-        resolvePullRequestAuthorFilter(filters.author, viewer).toLowerCase())
+      matchesPullRequestAuthorFilter(
+        item.author,
+        filters.author,
+        viewer,
+        SourceControlProviderKind.make("github"),
+      ))
   );
 }
 

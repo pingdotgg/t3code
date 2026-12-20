@@ -1900,6 +1900,54 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
+  it.effect(
+    "matches a GitHub app author after falling back from search to repository listing",
+    () =>
+      Effect.gen(function* () {
+        mockedExecute.mockReturnValueOnce(Effect.succeed(emptySearch()));
+        mockedExecute.mockReturnValueOnce(
+          Effect.succeed(
+            output(
+              listedPullRequests(3, 1, (number) => ({
+                author: [
+                  {
+                    __typename: "Bot",
+                    login: "dependabot",
+                    avatarUrl: "https://example.test/bot",
+                  },
+                  {
+                    __typename: "User",
+                    login: "dependabot",
+                    name: null,
+                    avatarUrl: "https://example.test/user",
+                  },
+                  {
+                    __typename: "Bot",
+                    login: "other[bot]",
+                    avatarUrl: "https://example.test/other",
+                  },
+                ][number - 1],
+              })),
+            ),
+          ),
+        );
+        const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+        const batch = yield* cli.listPullRequests({
+          cwd: "/w",
+          repository: "acme/web",
+          host: "github.com",
+          state: "open",
+          involvement: "all",
+          viewer: "bilal",
+          limit: 10,
+          filters: { author: "app/dependabot" },
+        });
+
+        expect(batch.items.map((item) => item.number)).toEqual([1]);
+        expect(searchOfCall(1)).toBeUndefined();
+      }),
+  );
+
   it.effect("keeps state and involvement filters on the search-free fallback", () =>
     Effect.gen(function* () {
       mockedExecute.mockReturnValueOnce(Effect.succeed(emptySearch()));

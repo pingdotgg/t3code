@@ -2278,6 +2278,36 @@ it.effect("preserves check observation time on cache hits and advances it on ref
   }),
 );
 
+it.effect("keeps the matching GitHub app when a provider returns unfiltered author rows", () =>
+  Effect.gen(function* () {
+    const provider = SourceControlProviderKind.make("github");
+    const service = yield* makeService({
+      projects: [
+        project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web", provider }),
+      ],
+      providers: [
+        fakePullRequestProvider(provider, {
+          listChangeRequests: () =>
+            Effect.succeed({
+              items: ["dependabot[bot]", "dependabot", "other[bot]", "alice"].map((login, i) => ({
+                ...changeRequest(i + 1, "2026-07-04T00:00:00Z"),
+                author: { login, name: null, avatarUrl: null },
+              })),
+              truncated: false,
+              continues: false,
+            }),
+        }),
+      ],
+    });
+
+    const appRows = yield* service.list({ state: "open", filters: { author: "app/dependabot" } });
+    expect(appRows.entries.map((entry) => entry.number)).toEqual([1]);
+
+    const humanRows = yield* service.list({ state: "open", filters: { author: "dependabot" } });
+    expect(humanRows.entries.map((entry) => entry.number)).toEqual([2]);
+  }),
+);
+
 it.effect("keeps a row of a host that ignored the filters if any name of a label group holds", () =>
   Effect.gen(function* () {
     const sized = (number: number, updatedAt: string, ...names: ReadonlyArray<string>) => ({

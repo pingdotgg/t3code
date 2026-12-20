@@ -2,7 +2,7 @@ import {
   PullRequestInvolvement,
   PullRequestListFilters,
   PullRequestListState,
-  resolvePullRequestAuthorFilter,
+  matchesPullRequestAuthorFilter,
   type EnvironmentId,
   type PullRequestListEntry,
   type PullRequestListResult,
@@ -303,10 +303,11 @@ export function filterPullRequestList<
       return false;
     if ((filters.draft === "only" && !entry.isDraft) || (filters.draft === "hide" && entry.isDraft))
       return false;
-    if (filters.author) {
-      const author = resolvePullRequestAuthorFilter(filters.author, viewer);
-      if (normalize(entry.author?.login ?? "") !== normalize(author)) return false;
-    }
+    if (
+      filters.author &&
+      !matchesPullRequestAuthorFilter(entry.author, filters.author, viewer, entry.provider)
+    )
+      return false;
     if (filters.review && entry.reviewDecision && entry.reviewDecision !== filters.review)
       return false;
     if (filters.review === "none" && entry.reviewDecision) return false;

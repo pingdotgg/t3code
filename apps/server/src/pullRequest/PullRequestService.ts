@@ -19,7 +19,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import {
   PullRequestOperationError,
   PullRequestUnavailableError,
-  resolvePullRequestAuthorFilter,
+  matchesPullRequestAuthorFilter,
   type OrchestrationProjectShell,
   type ProjectId,
   type PullRequestAction,
@@ -1712,6 +1712,7 @@ const make = Effect.gen(function* () {
     item: ProviderChangeRequest,
     filters: PullRequestListFilters | undefined,
     viewer: string,
+    provider: SupportedProject["api"]["kind"],
   ): boolean => {
     if (filters === undefined) return true;
     const labels = new Set(item.labels.map((label) => label.name.trim().toLowerCase()));
@@ -1729,8 +1730,7 @@ const make = Effect.gen(function* () {
       (filters.labels === undefined || filters.labels.every((group) => group.some(holds))) &&
       (filters.excludedLabels === undefined || !filters.excludedLabels.some(holds)) &&
       (filters.author === undefined ||
-        item.author?.login.toLowerCase() ===
-          resolvePullRequestAuthorFilter(filters.author, viewer).toLowerCase())
+        matchesPullRequestAuthorFilter(item.author, filters.author, viewer, provider))
     );
   };
 
@@ -1939,7 +1939,9 @@ const make = Effect.gen(function* () {
               return {
                 key,
                 entries: items
-                  .filter((item) => matchesRowFilters(item, input.filters, viewer))
+                  .filter((item) =>
+                    matchesRowFilters(item, input.filters, viewer, project.api.kind),
+                  )
                   .map((item) => toEntry({ project, item, viewer, observedAt })),
                 errors: [],
                 truncated: page.truncated,
@@ -2073,7 +2075,9 @@ const make = Effect.gen(function* () {
               return Effect.succeed({
                 key: project.cursorKey,
                 entries: items
-                  .filter((item) => matchesRowFilters(item, input.filters, viewer))
+                  .filter((item) =>
+                    matchesRowFilters(item, input.filters, viewer, project.api.kind),
+                  )
                   .map((item) => toEntry({ project, item, viewer, observedAt })),
                 errors: [],
                 truncated: page.truncated,
