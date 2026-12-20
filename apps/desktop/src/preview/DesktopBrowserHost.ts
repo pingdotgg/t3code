@@ -78,7 +78,7 @@ const trackFrameSession = (
   },
   method: string,
   params: unknown,
-) => {
+): string | undefined => {
   if (method === "Target.attachedToTarget") {
     const { sessionId, targetInfo } = params as {
       readonly sessionId?: string;
@@ -86,17 +86,19 @@ const trackFrameSession = (
     };
     if (targetInfo?.type === "iframe" && targetInfo.targetId && sessionId) {
       tab.frameSessions.set(targetInfo.targetId, sessionId);
+      return sessionId;
     }
   } else if (method === "Target.detachedFromTarget") {
     const { sessionId } = params as { readonly sessionId?: string };
     for (const [frameId, frameSession] of tab.frameSessions) {
       if (frameSession === sessionId) tab.frameSessions.delete(frameId);
     }
-    if (sessionId === undefined) return;
+    if (sessionId === undefined) return undefined;
     const listeners = tab.frameDetachListeners.get(sessionId);
     tab.frameDetachListeners.delete(sessionId);
     for (const listener of listeners ?? []) listener();
   }
+  return undefined;
 };
 
 /**
@@ -331,21 +333,40 @@ export const make = Effect.gen(function* () {
    * Chromium counts a focus-emulated guest as captured, so a guest the panel hides would
    * never throttle. Without it, a hidden guest paints no frames and focus() fires no focus
    * events, so the guest is emulated focused while the server drives it or streams it.
+   * Cross-site iframes (OOPIFs) run their own FocusController and also need focus emulation
+   * enabled on their CDP sessions so hidden-tab typing activates rich text editors.
    */
-  const setFocusEmulation = (tab: AttachedTab, enabled: boolean) => {
-    if (tab.focusEmulated === enabled) return;
-    tab.focusEmulated = enabled;
+  const queueFocusEmulation = (
+    tab: AttachedTab,
+    sessions: ReadonlyArray<string | undefined>,
+    enabled: boolean,
+  ) => {
+    const previous = tab.focusChange ?? Promise.resolve();
     // A guest that refuses it, or a debugger already gone, behaves as unfocused.
-    const change: Promise<void> = tab.debuggee.debugger
-      .sendCommand("Emulation.setFocusEmulationEnabled", { enabled })
-      .then(
-        () => undefined,
-        () => undefined,
+    const change: Promise<void> = previous
+      .then(() =>
+        Promise.all(
+          sessions.map((sessionId) =>
+            tab.debuggee.debugger
+              .sendCommand("Emulation.setFocusEmulationEnabled", { enabled }, sessionId)
+              .then(
+                () => undefined,
+                () => undefined,
+              ),
+          ),
+        ),
       )
+      .then(() => undefined)
       .finally(() => {
         if (tab.focusChange === change) tab.focusChange = null;
       });
     tab.focusChange = change;
+  };
+
+  const setFocusEmulation = (tab: AttachedTab, enabled: boolean) => {
+    if (tab.focusEmulated === enabled) return;
+    tab.focusEmulated = enabled;
+    queueFocusEmulation(tab, [undefined, ...tab.frameSessions.values()], enabled);
   };
 
   // Emulating the size through the debugger lays the page out but leaves the guest's surface, and
@@ -917,7 +938,10 @@ export const make = Effect.gen(function* () {
             return;
           }
         }
-        trackFrameSession(tab, method, params);
+        const attachedFrameSession = trackFrameSession(tab, method, params);
+        if (attachedFrameSession !== undefined && tab.focusEmulated) {
+          queueFocusEmulation(tab, [attachedFrameSession], true);
+        }
         if (method === "Target.detachedFromTarget") {
           const detached = (params as { readonly sessionId?: unknown } | undefined)?.sessionId;
           if (typeof detached === "string") dropTargetHolds(tab, detached);
