@@ -1026,14 +1026,19 @@ export function AppView(
                     .class("text-sm text-muted-foreground")
                     .children(threadErrorText(loadFailure, m)),
                 ),
-            activeThread !== null &&
-              !unreachable &&
-              loadFailure === null &&
-              poppedOut(activeThread) &&
-              PoppedOutThreadState(h, m, {
-                bringBack: poppedOutMessageOf(activeThread, "bringBack"),
-                show: poppedOutMessageOf(activeThread, "show"),
-              }),
+            ...(activeThread !== null &&
+            !unreachable &&
+            loadFailure === null &&
+            poppedOut(activeThread)
+              ? [
+                  // The page has no header of its own, so the desktop window keeps one to drag by.
+                  isElectron && h.header.class("workspace-titlebar h-[52px] min-h-[52px] shrink-0"),
+                  PoppedOutThreadState(h, m, {
+                    bringBack: poppedOutMessageOf(activeThread, "bringBack"),
+                    show: poppedOutMessageOf(activeThread, "show"),
+                  }),
+                ]
+              : []),
             ThreadViews(h, {
               props: {
                 views: Object.fromEntries(
