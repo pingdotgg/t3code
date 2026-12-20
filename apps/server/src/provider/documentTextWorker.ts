@@ -4126,6 +4126,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
       } catch {}
       if (hasLazyPackage(rootfile)) await loadEpubTextPart(rootfile);
       const packageXml = read(rootfile);
+      const packageDir = NodePath.posix.dirname(rootfile);
       const items = new Map(
         [...all(packageXml, "item")].flatMap((item) => {
           const id = item.attrs.id?.trim();
@@ -4155,16 +4156,22 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
           skip(`chapter ${index}`);
           continue;
         }
-        let decoded: string;
+        const rawPath = href.split(/[?#]/, 1)[0]!;
+        const literal = NodePath.posix.join(packageDir, rawPath);
+        const available = (entry: string) =>
+          has(entry) || (isTextDocument && hasEpubTextPart(entry));
+        let name: string;
         try {
-          decoded = decodeURIComponent(href.split(/[?#]/, 1)[0]!);
+          name = NodePath.posix.join(packageDir, decodeURIComponent(rawPath));
         } catch {
-          skip(`chapter ${index}`);
-          continue;
+          if (!available(literal)) {
+            skip(`chapter ${index}`);
+            continue;
+          }
+          name = literal;
         }
-        const name = NodePath.posix.normalize(
-          NodePath.posix.join(NodePath.posix.dirname(rootfile), decoded),
-        );
+        // Like the preview, prefer decoded paths but allow a literal % in a ZIP entry.
+        if (name !== literal && !available(name) && available(literal)) name = literal;
         if (isTextDocument) await loadEpubTextPart(name);
         const chapter = readText(name);
         yield* separateMathExpressions(paragraphs(chapter));
