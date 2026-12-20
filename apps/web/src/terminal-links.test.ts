@@ -1665,6 +1665,23 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
+  it.each([
+    ['my dir/b.sh: 2: Syntax error: "then" unexpected', "my dir/b.sh", ["dir/b.sh:2"]],
+    ["./my dir/c.sh: 2: foo_not_cmd: not found", "./my dir/c.sh", ["./my", "dir/c.sh:2"]],
+    ["/tmp/my dir/c.sh: 2: foo_not_cmd: not found", "/tmp/my dir/c.sh", ["/tmp/my", "dir/c.sh:2"]],
+  ])(
+    "opens the spaced script of the dash error %j at its line, with its bare paths as fallbacks",
+    (line, path, inner) => {
+      expect(
+        extractTerminalLinks(line).map((link) => [
+          link.text,
+          link.start,
+          (link.inner ?? []).map((match) => match.text),
+        ]),
+      ).toEqual([[`${path}:2`, 0, inner]]);
+    },
+  );
+
   it("leaves a bare name unlinked when the text after it is not a whole dash error", () => {
     expect(extractTerminalLinks("app.log: 3: not found in cache")).toEqual([]);
     expect(extractTerminalLinks("deploy.sh: 3: nosuchcmd: not found", undefined, true)).toEqual([]);
