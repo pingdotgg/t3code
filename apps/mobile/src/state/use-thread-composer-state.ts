@@ -35,6 +35,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   CommandId,
   DEFAULT_PROVIDER_INTERACTION_MODE,
+  getProviderAttachmentLimitError,
   MessageId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   type EnvironmentId,
@@ -715,6 +716,11 @@ export function useThreadComposerState(input: {
       return null;
     }
 
+    const attachmentError = getProviderAttachmentLimitError(attachments);
+    if (attachmentError) {
+      Dialog.alert(resolve(msg("Attachments are not ready")), attachmentError);
+      return null;
+    }
     const contextBlockReason = composerContextSendBlockReason(draft.context, resolve);
     if (contextBlockReason) {
       Dialog.alert(resolve(msg("Too much context")), contextBlockReason);

@@ -1,4 +1,9 @@
 import {
+  getProviderAttachmentLimitError,
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+} from "@t3tools/contracts";
+import { getMessages, msg } from "gt-react-native";
+import {
   pickComposerFiles,
   pickComposerMedia,
   type ComposerMediaSource,
@@ -42,13 +47,22 @@ export function startQuestionImagePreparation(key: string, waitingForSelection =
       const target = currentDestination();
       if (target === null || (target === key && !scope.isActive())) {
         await releaseUnusedComposerAttachmentFiles(result.attachments);
-        return { error: null, rejected: 0 };
+        return null;
       }
-      const rejected =
-        target === key
-          ? scope.append(result.attachments)
-          : appendUnsentQuestionAttachments(target, result.attachments);
-      return { error: result.error, rejected };
+      const other = target === key ? scope.otherAttachments() : [];
+      let problem: string | undefined;
+      const append =
+        target === key ? appendComposerDraftAttachments : appendUnsentQuestionAttachments;
+      const rejected = append(target, result.attachments, {
+        maxAttachments: PROVIDER_SEND_TURN_MAX_ATTACHMENTS - other.length,
+        accept: (next) => {
+          const error = getProviderAttachmentLimitError([...other, ...next]);
+          if (error) problem = error;
+          return !error;
+        },
+      });
+      if (rejected && !problem) problem = (await getMessages())(msg("Too many attachments."));
+      return [result.error, problem].filter(Boolean).join("\n\n") || null;
     },
     finish: () => {
       threadOperation?.finish();
@@ -68,14 +82,14 @@ export function resolveQuestionImagePreparations(key: string, threadKey: string 
 export function appendUnsentQuestionAttachments(
   threadKey: string,
   attachments: Parameters<typeof appendComposerDraftAttachments>[1],
-  allOrNothing = false,
+  options?: Parameters<typeof appendComposerDraftAttachments>[2],
 ): number {
   const { text } = getComposerDraftSnapshot(threadKey);
   // Chips go after the draft's text, never over a selection the user left in it.
   return appendComposerDraftAttachments(threadKey, attachments, {
     appendReference: true,
     insertion: { text, start: text.length, end: text.length },
-    allOrNothing,
+    ...options,
   });
 }
 
@@ -86,14 +100,15 @@ export function appendUnsentQuestionAttachments(
 export function moveQuestionAttachmentsToThread(key: string, threadKey: string): boolean {
   const { attachments } = getComposerDraftSnapshot(key);
   if (attachments.length === 0) return true;
-  if (appendUnsentQuestionAttachments(threadKey, attachments, true) > 0) return false;
+  if (appendUnsentQuestionAttachments(threadKey, attachments, { allOrNothing: true }) > 0)
+    return false;
   clearComposerDraft(key);
   return true;
 }
 
 interface QuestionAttachmentScope {
   readonly isActive: () => boolean;
-  readonly append: (attachments: ReadonlyArray<DraftComposerAttachment>) => number;
+  readonly otherAttachments: () => ReadonlyArray<DraftComposerAttachment>;
 }
 
 export async function pickQuestionAttachments(
@@ -103,7 +118,7 @@ export async function pickQuestionAttachments(
     readonly readMaxUploadBytes: () => number | undefined;
     readonly resizeImages?: boolean;
   },
-): Promise<{ error: string | null; rejected: number }> {
+): Promise<string | null> {
   const preparation = startQuestionImagePreparation(input.key, true);
   try {
     const existingCount = getComposerDraftSnapshot(input.key).attachments.length;

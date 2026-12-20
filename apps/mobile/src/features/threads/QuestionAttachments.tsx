@@ -10,7 +10,7 @@ import {
   type ComposerMediaSource,
 } from "../../lib/composerImages";
 import { loadResizeImageAttachments } from "../../state/preferences";
-import { getProviderAttachmentLimitError, type UserInputQuestion } from "@t3tools/contracts";
+import type { UserInputQuestion } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { View, type TextInputInstance } from "react-native";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
@@ -24,11 +24,7 @@ import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/Fi
 import { VideoPreviewModal, type VideoPreviewSource } from "../../components/ui/VideoPreviewModal";
 import { readFileUploadLimit, useServerConfigs } from "../../state/entities";
 import { appAtomRegistry } from "../../state/atom-registry";
-import {
-  appendComposerDraftAttachments,
-  composerDraftsAtom,
-  removeComposerDraftAttachment,
-} from "../../state/use-composer-drafts";
+import { composerDraftsAtom, removeComposerDraftAttachment } from "../../state/use-composer-drafts";
 import { questionAttachmentDraftKey } from "../../state/question-attachments";
 import {
   pickQuestionAttachments,
@@ -83,23 +79,18 @@ export function QuestionAttachments(props: {
     nativeText.current = "";
     inputRef.current?.clear();
   }, [props.value]);
-  const append = (
-    key: string,
-    attachments: Parameters<typeof appendComposerDraftAttachments>[1],
-  ) => {
-    if (!selectedThread) return 0;
+  const otherAttachments = () => {
+    if (!selectedThread) return [];
     const current = appAtomRegistry.get(composerDraftsAtom);
-    const otherAttachments = props.questions.flatMap((question) => {
+    return props.questions.flatMap((question) => {
+      if (question.id === props.question.id) return [];
       const target = questionAttachmentDraftKey(
         selectedThread.environmentId,
         selectedThread.id,
         props.requestId,
         question.id,
       );
-      return target === key ? [] : (current[target]?.attachments ?? []);
-    });
-    return appendComposerDraftAttachments(key, attachments, {
-      accept: (next) => !getProviderAttachmentLimitError([...otherAttachments, ...next]),
+      return current[target]?.attachments ?? [];
     });
   };
   const paste = useNativePaste((uris) => {
@@ -117,15 +108,11 @@ export function QuestionAttachments(props: {
       .then((result) =>
         preparation.complete(result, {
           isActive: () => scope.active,
-          append: (attachments) => append(key, attachments),
+          otherAttachments,
         }),
       )
-      .then(({ error, rejected }) => {
-        const problems = [
-          ...(error ? [error] : []),
-          ...(rejected > 0 ? [gt`Too many attachments.`] : []),
-        ];
-        if (problems.length) Dialog.alert(gt`Could not paste image`, problems.join("\n\n"));
+      .then((error) => {
+        if (error) Dialog.alert(gt`Could not paste image`, error);
       })
       .catch((error) =>
         Dialog.alert(gt`Could not paste image`, errorDisplayMessage(error, m) ?? gt`Try again.`),
@@ -146,16 +133,15 @@ export function QuestionAttachments(props: {
   const pick = async (kind: ComposerMediaSource | "files") => {
     const scope = pickerScope.current;
     const picked = await settlePromise(async () => {
-      const result = await pickQuestionAttachments({
+      const error = await pickQuestionAttachments({
         key,
         kind,
         readMaxUploadBytes: () => readFileUploadLimit(environmentId),
         resizeImages: await loadResizeImageAttachments(),
         isActive: () => scope.active,
-        append: (attachments) => append(key, attachments),
+        otherAttachments,
       });
-      if (result.error || result.rejected > 0)
-        Dialog.alert(gt`Could not attach file`, result.error ?? gt`Too many attachments.`);
+      if (error) Dialog.alert(gt`Could not attach file`, error);
     });
     if (AsyncResult.isFailure(picked)) {
       const error = squashAtomCommandFailure(picked);
