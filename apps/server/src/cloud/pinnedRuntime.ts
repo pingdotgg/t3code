@@ -29,6 +29,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as HttpObservability from "@t3tools/shared/httpObservability";
 
 import * as ProcessRunner from "../processRunner.ts";
+import { WSL_RUNTIME_PRUNE_SCRIPT } from "@t3tools/shared/wslRuntime";
 import { windowsPowerShellPath } from "@t3tools/shared/windowsSystem";
 import {
   compareExactServiceVersions,
@@ -1220,6 +1221,30 @@ export const prunePinnedRuntimes = Effect.fn("cloud.pinned_runtime.prune")(funct
         Effect.logWarning("Could not remove an unused t3 runtime.", { target, cause }),
       ),
     );
+  }
+  const cache = path.join(input.baseDir, "wsl-runtime");
+  if (
+    (yield* HostProcess.Platform) === "linux" &&
+    (yield* fs.exists(cache).pipe(Effect.orElseSucceed(() => false)))
+  ) {
+    const runner = yield* ProcessRunner.ProcessRunner;
+    const result = yield* runner
+      .run({
+        command: "/bin/sh",
+        args: ["-s", "--", cache],
+        stdin: [
+          "set -eu",
+          'runtime_parent="$1"',
+          'current_runtime=""',
+          '[ ! -L "$runtime_parent" ] || exit 0',
+          WSL_RUNTIME_PRUNE_SCRIPT,
+        ].join("\n"),
+        timeout: Duration.seconds(30),
+      })
+      .pipe(Effect.option);
+    if (Option.isNone(result) || result.value.code !== 0) {
+      yield* Effect.logWarning("Could not prune old WSL runtime caches.");
+    }
   }
   return removed;
 });
