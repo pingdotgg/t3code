@@ -62,7 +62,6 @@ import {
   useQuietThreadProjection,
   useQuietThreadShell,
   useReopenedRemoteTasks,
-  useServerConfigs,
 } from "~/state/entities";
 import {
   useEnvironmentConnected,
@@ -826,17 +825,6 @@ function SubagentRowItem(props: {
 }
 
 export function ThreadSubagentsPanel({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
-  const configs = useServerConfigs();
-  if (configs.get(threadRef.environmentId) === undefined) return null;
-  return (
-    <EnabledThreadSubagentsPanel
-      key={`${threadRef.environmentId}:${threadRef.threadId}`}
-      threadRef={threadRef}
-    />
-  );
-}
-
-function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
   const gt = useGT();
   const m = useMessages();
   const navigate = useNavigate();
@@ -908,6 +896,7 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
     }
   };
 
+  if (hiddenKeys.has(threadKey(threadRef))) return null;
   if (overview.rows.length === 0) {
     const loadingEmpty =
       familyReadState === "pending" ||

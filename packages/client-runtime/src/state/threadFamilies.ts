@@ -88,8 +88,7 @@ export function createThreadFamilyAtoms<R, ER, E>(
     ),
   );
 
-  // The generation is part of the key, so a read from before the latest authoritative snapshot is
-  // never used again, even while a new read is pending or failed.
+  // Read again after both a full snapshot and a cache resume.
   const familyQueryAtom = createEnvironmentQueryAtomFamily(runtime, {
     label: "environment-data:orchestration:thread-family",
     staleTimeMs: Number.POSITIVE_INFINITY,
@@ -150,10 +149,8 @@ export function createThreadFamilyAtoms<R, ER, E>(
 
   const familyRowsAtom = Atom.family((key: string) =>
     Atom.make((get) => {
-      const result = get(familyAtom(key));
-      if (result === AWAITING_AUTHORITATIVE_SHELL) return null;
-      const family = selectEnvironmentQueryData(result);
-      return family === null ? EMPTY_READS : [family];
+      const family = selectEnvironmentQueryData(get(familyAtom(key)));
+      return family === null ? null : [family];
     }).pipe(Atom.withLabel(`environment-thread-family-rows:${key}`)),
   );
 
@@ -278,8 +275,8 @@ export function createThreadFamilyAtoms<R, ER, E>(
       const mounts = get(mountsAtom(environmentId));
       if (snapshot === null || state === null) return null;
       const previous = Option.getOrNull(get.self<FamilySnapshot | null>());
-      // Paused families return null. An empty search result clears its rows.
-      const retained = state.generation === 0 ? previous : null;
+      // A cache resume retains removal history. A full snapshot clears it and invalidates old reads.
+      const retained = state.generation === 0 || state.resumedFromCache ? previous : null;
       // A read from before the latest authoritative snapshot can hold threads removed before it,
       // and that snapshot cleared those removals; such reads (a cached search) wait for new ones.
       const cut = snapshot.olderSettled?.asOfSequence ?? 0;
@@ -289,8 +286,9 @@ export function createThreadFamilyAtoms<R, ER, E>(
           ? EMPTY_READS
           : [...mounts.values()].flatMap(({ rows }) => {
               const current = get(rows) ?? retained?.reads?.get(rows) ?? EMPTY_READS;
-              reads.set(rows, current);
-              return current.filter((read) => read.snapshotSequence >= cut);
+              const valid = current.filter((read) => read.snapshotSequence >= cut);
+              reads.set(rows, valid);
+              return valid;
             });
       // Most shell updates move only the cursor. With the same rows, removals and families, keep
       // the merged rows so thread lists skip their rebuild.

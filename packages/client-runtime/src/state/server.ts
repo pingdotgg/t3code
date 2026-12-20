@@ -1170,8 +1170,14 @@ export function createServerEnvironmentAtoms<R, E>(
   const hiddenThreadTagsAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
       const settings = get(settingsValueAtom(environmentId));
-      // A replacement with no config cache can still be displaying the previous shell.
-      if (settings === null) return Option.getOrNull(get.self<ReadonlyArray<string> | null>());
+      // A replacement's cache can predate the last live filter, even when its shell is current.
+      const previous = Option.getOrNull(get.self<ReadonlyArray<string> | null>());
+      if (settings === null) return previous;
+      if (previous !== null && get(options.initialConfigValueAtom(environmentId)) === null) {
+        const projection = get(configProjectionFamily(environmentId));
+        if (!AsyncResult.isSuccess(projection) || projection.value.source === "cache")
+          return previous;
+      }
       if (!settings.hideTaggedThreads) return null;
       // Tags are trimmed on write; trim hand-edited entries so " private" still matches.
       const tags = settings.hiddenThreadTags.map((tag) => tag.trim()).filter((tag) => tag !== "");

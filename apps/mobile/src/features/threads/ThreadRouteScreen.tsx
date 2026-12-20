@@ -123,7 +123,12 @@ import {
   SYNCING_SHOW_DELAY_MS,
 } from "@t3tools/client-runtime/state/shell";
 import { resolveLatestMergeBackRun } from "@t3tools/client-runtime/state/thread-workflows";
-import { threadEnvironment, unconfirmedEnvironmentAtom } from "../../state/threads";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
+import {
+  environmentThreadShells,
+  threadEnvironment,
+  unconfirmedEnvironmentAtom,
+} from "../../state/threads";
 import { threadErrorText, type ThreadSyncError } from "@t3tools/client-runtime/state/threads";
 import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
 import { useProjects, useSideChats } from "../../state/entities";
@@ -485,7 +490,16 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
   const gt = useGT();
   useAndroidWorkspaceBack();
   const connectionsReady = useConnectionsReady();
-  const { selectedThread, selectedThreadListed } = useThreadSelection();
+  const {
+    selectedThread: selection,
+    selectedThreadRef,
+    selectedThreadListed,
+  } = useThreadSelection();
+  const hidden = useAtomValue(
+    environmentThreadShells.hiddenThreadKeysAtom,
+    (keys) => selectedThreadRef !== null && keys.has(threadKey(selectedThreadRef)),
+  );
+  const selectedThread = hidden ? null : selection;
   const params = props.route.params ?? {};
   const environmentIdRaw = firstRouteParam(params.environmentId);
   const threadIdRaw = firstRouteParam(params.threadId);

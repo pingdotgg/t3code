@@ -1,5 +1,6 @@
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { LegendList } from "@legendapp/list/react-native";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   deriveThreadSubagentsOverview,
@@ -316,10 +317,13 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
     shellsById.set(shell.id, shell);
   }
 
+  const hidden = useAtomValue(environmentThreadShells.hiddenThreadKeysAtom, (keys) =>
+    keys.has(threadKey(target)),
+  );
   const overview = deriveThreadSubagentsOverview({
     currentThreadId: target.threadId,
-    projection: subagentsSource,
-    shells: descendantShells,
+    projection: hidden ? null : subagentsSource,
+    shells: hidden ? [] : descendantShells,
     excludedChildIds,
     resolve: messages,
   });

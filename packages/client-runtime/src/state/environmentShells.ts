@@ -66,6 +66,7 @@ export interface EnvironmentShellState {
    * so they are read again.
    */
   readonly generation: number;
+  readonly resumedFromCache?: boolean;
   readonly commandHistory?: {
     readonly rewind?: {
       readonly generation: number;
@@ -642,6 +643,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
             error: Option.none(),
             // A cache resume that caught up is as current as a snapshot for generation readers.
             generation: next.generation === 0 ? ++lastShellGeneration : next.generation,
+            ...(next.generation === 0 ? { resumedFromCache: true } : {}),
             ...(session !== undefined && session !== next.commandHistory?.synchronizedSession
               ? { commandHistory: { ...next.commandHistory, synchronizedSession: session } }
               : {}),
@@ -709,7 +711,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
           fromHttp && disconnected ? "cached" : waiting || fromHttp ? "synchronizing" : "live",
         error: Option.none(),
         generation,
-        removedAt: authoritative ? EMPTY_REMOVALS : next.removedAt,
+        ...(authoritative ? { resumedFromCache: false, removedAt: EMPTY_REMOVALS } : {}),
       };
     }
     flushDeltas();
