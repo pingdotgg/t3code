@@ -183,7 +183,8 @@ function hydratePosixShell(env: NodeJS.ProcessEnv, resolveShell: () => string | 
   if ((env.SHELL?.trim() ?? "").length > 0) return;
 
   const shell = resolveShell();
-  if (shell) {
+  // Service accounts use nologin/false as a login guard; terminals then fall back to bash.
+  if (shell && !/(?:^|\/)(?:nologin|false)$/.test(shell)) {
     env.SHELL = shell;
   }
 }

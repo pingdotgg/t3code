@@ -129,6 +129,20 @@ it.effect("fills a missing SHELL from the account shell but keeps an explicit on
   }),
 );
 
+it.effect("leaves SHELL unset when the account shell is a disabled login", () =>
+  Effect.gen(function* () {
+    const env: NodeJS.ProcessEnv = { PATH: "/usr/bin" };
+    yield* fixPath({ shellEnvironmentPrepared: true }).pipe(
+      Effect.provideService(HostProcess.Platform, "linux"),
+      Effect.provideService(HostProcess.Environment, env),
+      Effect.provideService(PosixAccountShell, () => "/usr/sbin/nologin"),
+      Effect.provide(NodeServices.layer),
+    );
+
+    assert.equal(env.SHELL, undefined);
+  }),
+);
+
 it.effect("replaces a Path-spelled Windows PATH instead of adding a second key", () =>
   Effect.gen(function* () {
     const env: NodeJS.ProcessEnv = { Path: "C:\\Windows" };
