@@ -9,6 +9,7 @@ import * as DatabaseStorage from "./persistence/DatabaseStorage.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
 import * as PullRequestSyncReactor from "./orchestration-v2/PullRequestSyncReactor.ts";
 import * as PullRequestWatchReactor from "./orchestration-v2/PullRequestWatchReactor.ts";
+import * as ThreadDeliveryStatusPullRequestReactor from "./orchestration-v2/ThreadDeliveryStatusPullRequestReactor.ts";
 import * as DelegatedTaskQuestionReactor from "./orchestration-v2/DelegatedTaskQuestionReactor.ts";
 import * as MilestoneHub from "./milestones/MilestoneHub.ts";
 import * as OrchestrationMilestones from "./milestones/OrchestrationMilestones.ts";
@@ -821,6 +822,16 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     Layer.provideMerge(PullRequestSyncReactor.layer),
     Layer.provide(layerPullRequestService),
     Layer.provide(ProjectionStoreV2.layer),
+  ),
+  Layer.effectDiscard(
+    Effect.gen(function* () {
+      const service =
+        yield* ThreadDeliveryStatusPullRequestReactor.ThreadDeliveryStatusPullRequestReactor;
+      yield* service.start();
+    }),
+  ).pipe(
+    Layer.provide(ThreadDeliveryStatusPullRequestReactor.layer),
+    Layer.provide(Layer.merge(ProjectionStoreV2.layer, RuntimeLayer.layerEventSink)),
   ),
   Layer.effectDiscard(
     Effect.gen(function* () {

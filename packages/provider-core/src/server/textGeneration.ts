@@ -128,10 +128,26 @@ export interface ThreadDeliveryStatusClassificationRule {
   readonly persistAcrossTurns: boolean;
 }
 
+export interface ThreadDeliveryStatusLinkedPullRequest {
+  readonly repository: string;
+  readonly number: number;
+  readonly title?: string | undefined;
+  readonly state: "open" | "closed" | "merged" | "unknown";
+  readonly isDraft?: boolean | undefined;
+  readonly reviewDecision?: "approved" | "changes-requested" | "review-required" | null | undefined;
+  readonly checksState?: "passing" | "failing" | "pending" | null | undefined;
+  readonly mergedAt?: string | null | undefined;
+  readonly closedAt?: string | null | undefined;
+  readonly updatedAt?: string | null | undefined;
+  readonly syncedAt?: string | undefined;
+}
+
 export interface ThreadDeliveryStatusClassificationInput {
   cwd: string;
   assistantMessage: string;
+  assistantMessageAt?: string | undefined;
   userMessage?: string | undefined;
+  linkedPullRequests?: ReadonlyArray<ThreadDeliveryStatusLinkedPullRequest> | undefined;
   rules: ReadonlyArray<ThreadDeliveryStatusClassificationRule>;
   previousMatchedRuleIds?: ReadonlyArray<string> | undefined;
   modelSelection: ModelSelection;

@@ -485,4 +485,255 @@ describe("ThreadDeliveryStatusService", () => {
       assert.isNull((yield* threads.getThreadProjection(threadId)).thread.deliveryStatus ?? null);
     }).pipe(Effect.provide(harness.layer));
   });
+
+  it.effect(
+    "passes visible linked PR states into classification, skips repeated PR states, and updates on merge",
+    () => {
+      const harness = makeHarness({
+        classify: (input) => {
+          const prs = input.linkedPullRequests ?? [];
+          if (prs.length > 0 && prs.every((pr) => pr.state === "merged")) {
+            return Effect.succeed({ matchedRuleIds: ["merged"] });
+          }
+          if (prs.some((pr) => pr.state === "open")) {
+            return Effect.succeed({ matchedRuleIds: ["in-review"] });
+          }
+          return Effect.succeed({ matchedRuleIds: [] });
+        },
+      });
+      return Effect.gen(function* () {
+        const deliveryStatus = yield* ThreadDeliveryStatus.ThreadDeliveryStatusService;
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const threadId = yield* createThread("thread:delivery-status-pr-1");
+        const messageId = yield* recordExchange({
+          threadId,
+          runId: RunId.make("run:pr-1"),
+          ordinal: 1,
+          user: "Open PR",
+          assistant: "Opened PR #42 for review.",
+        });
+
+        yield* threads.dispatch({
+          type: "thread.pull-request.link",
+          commandId: CommandId.make("link:42"),
+          threadId,
+          host: "github.com",
+          repository: "kargnas/t3code",
+          number: 42,
+          url: "https://github.com/kargnas/t3code/pull/42",
+          source: "created",
+        });
+        yield* threads.dispatch({
+          type: "thread.pull-request-link.sync",
+          commandId: CommandId.make("sync:42:open"),
+          threadId,
+          host: "github.com",
+          repository: "kargnas/t3code",
+          number: 42,
+          snapshot: {
+            state: "open",
+            title: "Add feature",
+            headBranch: "feat/add",
+            baseBranch: "main",
+            isDraft: false,
+            updatedAt: "2026-06-20T00:01:00.000Z",
+            syncedAt: "2026-06-20T00:01:05.000Z",
+            closedAt: null,
+            mergedAt: null,
+          },
+          stack: null,
+        });
+
+        yield* deliveryStatus.execute({ threadId, messageId });
+        assert.deepStrictEqual(
+          (yield* threads.getThreadProjection(threadId)).thread.deliveryStatus?.matches.map(
+            (match) => match.id,
+          ),
+          ["in-review"],
+        );
+        assert.strictEqual(harness.classifyThreadDeliveryStatus.mock.calls.length, 1);
+        assert.strictEqual(
+          harness.classifyThreadDeliveryStatus.mock.calls[0]?.[0].linkedPullRequests?.[0]?.state,
+          "open",
+        );
+
+        // Same PR state must not invoke the model again.
+        yield* deliveryStatus.reclassifyForPullRequestChange(threadId);
+        assert.strictEqual(harness.classifyThreadDeliveryStatus.mock.calls.length, 1);
+
+        // Once the PR merges, reclassify updates the badge without a new reply.
+        yield* threads.dispatch({
+          type: "thread.pull-request-link.sync",
+          commandId: CommandId.make("sync:42:merged"),
+          threadId,
+          host: "github.com",
+          repository: "kargnas/t3code",
+          number: 42,
+          snapshot: {
+            state: "merged",
+            title: "Add feature",
+            headBranch: "feat/add",
+            baseBranch: "main",
+            isDraft: false,
+            updatedAt: "2026-06-20T00:05:00.000Z",
+            syncedAt: "2026-06-20T00:05:05.000Z",
+            closedAt: null,
+            mergedAt: "2026-06-20T00:05:00.000Z",
+          },
+          stack: null,
+        });
+
+        yield* deliveryStatus.reclassifyForPullRequestChange(threadId);
+        assert.strictEqual(harness.classifyThreadDeliveryStatus.mock.calls.length, 2);
+        assert.deepStrictEqual(
+          (yield* threads.getThreadProjection(threadId)).thread.deliveryStatus?.matches.map(
+            (match) => match.id,
+          ),
+          ["merged"],
+        );
+
+        // Calling again for the same merged state is a no-op.
+        yield* deliveryStatus.reclassifyForPullRequestChange(threadId);
+        assert.strictEqual(harness.classifyThreadDeliveryStatus.mock.calls.length, 2);
+      }).pipe(Effect.provide(harness.layer));
+    },
+  );
+
+  it.effect(
+    "waits for an in-flight classification and re-runs once if PR state changed meanwhile, and serializes concurrent PR calls",
+    () => {
+      const firstStarted = Deferred.makeUnsafe<void>();
+      const releaseFirst = Deferred.makeUnsafe<void>();
+      let callCount = 0;
+      let active = 0;
+      let maxActive = 0;
+      const harness = makeHarness({
+        classify: (input) =>
+          Effect.gen(function* () {
+            callCount += 1;
+            const currentCall = callCount;
+            active += 1;
+            maxActive = Math.max(maxActive, active);
+            try {
+              if (currentCall === 1) {
+                yield* Deferred.succeed(firstStarted, undefined);
+                yield* Deferred.await(releaseFirst);
+              }
+              const prs = input.linkedPullRequests ?? [];
+              return {
+                matchedRuleIds:
+                  prs.length > 0 && prs.every((pr) => pr.state === "merged")
+                    ? ["merged"]
+                    : ["in-review"],
+              };
+            } finally {
+              active -= 1;
+            }
+          }),
+      });
+      return Effect.gen(function* () {
+        const deliveryStatus = yield* ThreadDeliveryStatus.ThreadDeliveryStatusService;
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const threadA = yield* createThread("thread:delivery-status-pr-a");
+        const threadB = yield* createThread("thread:delivery-status-pr-b");
+        const archivedThread = yield* createThread("thread:delivery-status-pr-archived");
+
+        for (const [index, threadId] of [threadA, threadB, archivedThread].entries()) {
+          yield* recordExchange({
+            threadId,
+            runId: RunId.make(`run:pr-concurrency-${index}`),
+            ordinal: 1,
+            user: "Open PR",
+            assistant: `Opened PR #${index + 1}.`,
+          });
+          yield* threads.dispatch({
+            type: "thread.pull-request.link",
+            commandId: CommandId.make(`link:conc:${index}`),
+            threadId,
+            host: "github.com",
+            repository: "kargnas/t3code",
+            number: index + 1,
+            url: `https://github.com/kargnas/t3code/pull/${index + 1}`,
+            source: "created",
+          });
+          yield* threads.dispatch({
+            type: "thread.pull-request-link.sync",
+            commandId: CommandId.make(`sync:conc:open:${index}`),
+            threadId,
+            host: "github.com",
+            repository: "kargnas/t3code",
+            number: index + 1,
+            snapshot: {
+              state: "open",
+              title: `PR ${index + 1}`,
+              headBranch: `feat/${index + 1}`,
+              baseBranch: "main",
+              isDraft: false,
+              updatedAt: "2026-06-20T00:01:00.000Z",
+              syncedAt: "2026-06-20T00:01:05.000Z",
+              closedAt: null,
+              mergedAt: null,
+            },
+            stack: null,
+          });
+        }
+
+        yield* threads.dispatch({
+          type: "thread.archive",
+          commandId: CommandId.make("archive:pr-test"),
+          threadId: archivedThread,
+        });
+        yield* deliveryStatus.reclassifyForPullRequestChange(archivedThread);
+        assert.strictEqual(harness.classifyThreadDeliveryStatus.mock.calls.length, 0);
+
+        // Start a PR classification on threadA, then merge its PR and also trigger threadB while in flight.
+        const firstA = yield* deliveryStatus
+          .reclassifyForPullRequestChange(threadA)
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(firstStarted);
+
+        yield* threads.dispatch({
+          type: "thread.pull-request-link.sync",
+          commandId: CommandId.make("sync:conc:merged:0"),
+          threadId: threadA,
+          host: "github.com",
+          repository: "kargnas/t3code",
+          number: 1,
+          snapshot: {
+            state: "merged",
+            title: "PR 1",
+            headBranch: "feat/1",
+            baseBranch: "main",
+            isDraft: false,
+            updatedAt: "2026-06-20T00:02:00.000Z",
+            syncedAt: "2026-06-20T00:02:05.000Z",
+            closedAt: null,
+            mergedAt: "2026-06-20T00:02:00.000Z",
+          },
+          stack: null,
+        });
+
+        const secondA = yield* deliveryStatus
+          .reclassifyForPullRequestChange(threadA)
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        const firstB = yield* deliveryStatus
+          .reclassifyForPullRequestChange(threadB)
+          .pipe(Effect.forkChild({ startImmediately: true }));
+
+        yield* Deferred.succeed(releaseFirst, undefined);
+        yield* Fiber.join(firstA);
+        yield* Fiber.join(secondA);
+        yield* Fiber.join(firstB);
+
+        assert.strictEqual(maxActive, 1);
+        assert.strictEqual(harness.classifyThreadDeliveryStatus.mock.calls.length, 3);
+        assert.deepStrictEqual(
+          (yield* threads.getThreadProjection(threadA)).thread.deliveryStatus?.matches.map(
+            (match) => match.id,
+          ),
+          ["merged"],
+        );
+      }).pipe(Effect.provide(harness.layer));
+    },
+  );
 });

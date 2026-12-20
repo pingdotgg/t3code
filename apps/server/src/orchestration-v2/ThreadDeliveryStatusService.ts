@@ -12,6 +12,7 @@ import {
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -20,9 +21,14 @@ import * as Option from "effect/Option";
 import * as Semaphore from "effect/Semaphore";
 
 import * as ServerSettings from "../serverSettings.ts";
+import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import type { OrchestratorV2Error } from "./Orchestrator.ts";
 import * as ProjectStore from "./ProjectStore.ts";
+import {
+  linkedPullRequestsForClassification,
+  resolvedPullRequestStateSignatureOfLinks,
+} from "./threadDeliveryStatusPullRequests.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 
 type ThreadDeliveryStatusClassificationError =
@@ -46,12 +52,23 @@ export class ThreadDeliveryStatusService extends Context.Service<
     readonly refresh: (
       threadId: ThreadId,
     ) => Effect.Effect<void, ThreadDeliveryStatusClassificationError>;
+    /**
+     * Reclassifies an idle, non-archived thread after its linked PR state changes.
+     * Skips when the latest reply was already classified with the same PR state, and serializes
+     * background PR-triggered calls so bursts do not spike concurrent LLM traffic.
+     */
+    readonly reclassifyForPullRequestChange: (
+      threadId: ThreadId,
+    ) => Effect.Effect<void, ThreadDeliveryStatusClassificationError>;
   }
 >()("t3/orchestration-v2/ThreadDeliveryStatusService") {}
 
 const CLASSIFICATION_TIMEOUT = "30 seconds";
 // Each refresh starts a model call, and moving through a thread list opens many threads at once.
 const REFRESH_CONCURRENCY = 2;
+// Background PR state updates never block the UI, so run them one at a time.
+const PULL_REQUEST_RECLASSIFY_CONCURRENCY = 1;
+const MAX_LAST_CLASSIFIED_THREADS = 2_000;
 
 function latestCompletedAssistantIndex(
   messages: ReadonlyArray<OrchestrationV2ConversationMessage>,
@@ -77,13 +94,32 @@ const make = Effect.gen(function* () {
   const textGeneration = yield* TextGeneration.TextGeneration;
   const fileSystem = yield* FileSystem.FileSystem;
   const refreshSlots = yield* Semaphore.make(REFRESH_CONCURRENCY);
+  const pullRequestSlots = yield* Semaphore.make(PULL_REQUEST_RECLASSIFY_CONCURRENCY);
   const running = new Map<ThreadId, Deferred.Deferred<void>>();
+  const lastClassified = new Map<
+    ThreadId,
+    { readonly messageId: MessageId; readonly prSignature: string }
+  >();
   let refreshSequence = 0;
+
+  const rememberClassification = (
+    threadId: ThreadId,
+    messageId: MessageId,
+    prSignature: string,
+  ) => {
+    lastClassified.delete(threadId);
+    lastClassified.set(threadId, { messageId, prSignature });
+    if (lastClassified.size > MAX_LAST_CLASSIFIED_THREADS) {
+      const oldest = lastClassified.keys().next().value;
+      if (oldest !== undefined) lastClassified.delete(oldest);
+    }
+  };
 
   const classify = Effect.fn("ThreadDeliveryStatusService.classify")(function* (input: {
     readonly threadId: ThreadId;
-    /** The reply an effect was queued for. A refresh has none and takes the latest reply. */
+    /** The reply an effect was queued for. Absent on refresh and PR-change passes. */
     readonly messageId?: MessageId;
+    readonly trigger: "effect" | "refresh" | "pull-request";
   }) {
     const projection = yield* threads.getThreadRecords(input.threadId, ["messages"], {
       messageRoles: ["user", "assistant"],
@@ -91,14 +127,30 @@ const make = Effect.gen(function* () {
     if (projection.thread.deletedAt !== null || !isListedThreadLineage(projection.thread.lineage)) {
       return;
     }
+    if (input.trigger === "pull-request" && projection.thread.archivedAt !== null) {
+      return;
+    }
 
     const latestAssistantIndex = latestCompletedAssistantIndex(projection.messages);
     if (latestAssistantIndex === -1) return;
     const latestAssistant = projection.messages[latestAssistantIndex]!;
-    if (input.messageId === undefined) {
+    const prSignature = resolvedPullRequestStateSignatureOfLinks(
+      threadPullRequestsOf(projection.thread),
+    );
+    if (input.trigger !== "effect") {
       // A run classifies its own reply when it completes.
       const shell = yield* threads.getThreadShell(input.threadId);
       if (shell === null || shell.activeRunId !== null) return;
+      if (input.trigger === "pull-request") {
+        const previous = lastClassified.get(input.threadId);
+        if (
+          previous !== undefined &&
+          previous.messageId === latestAssistant.id &&
+          previous.prSignature === prSignature
+        ) {
+          return;
+        }
+      }
     } else if (
       // A newer completed reply has already superseded this effect, or this message was classified.
       latestAssistant.id !== input.messageId ||
@@ -108,9 +160,9 @@ const make = Effect.gen(function* () {
     }
     // A command id runs once, and a refresh sets the status of a reply that may already have one.
     const commandId = CommandId.make(
-      input.messageId === undefined
-        ? `command:thread-delivery-status-refresh:${latestAssistant.id}:${yield* Clock.currentTimeMillis}:${++refreshSequence}`
-        : `command:thread-delivery-status:${input.messageId}`,
+      input.trigger === "effect"
+        ? `command:thread-delivery-status:${latestAssistant.id}`
+        : `command:thread-delivery-status-${input.trigger}:${latestAssistant.id}:${yield* Clock.currentTimeMillis}:${++refreshSequence}`,
     );
 
     let precedingUserText: string | undefined;
@@ -153,6 +205,7 @@ const make = Effect.gen(function* () {
     ).settings;
     const enabledRules = settings.threadDeliveryStatusRules.filter((rule) => rule.enabled);
     if (enabledRules.length === 0) {
+      rememberClassification(input.threadId, latestAssistant.id, prSignature);
       if ((projection.thread.deliveryStatus?.matches.length ?? 0) > 0) {
         yield* threads.dispatch({
           type: "thread.delivery-status.set",
@@ -175,12 +228,15 @@ const make = Effect.gen(function* () {
     const previousMatchedRuleIds = (projection.thread.deliveryStatus?.matches ?? [])
       .map((match) => match.id)
       .filter((id) => persistentRuleIds.has(id));
+    const linkedPullRequests = linkedPullRequestsForClassification(projection.thread);
 
     const result = yield* textGeneration
       .classifyThreadDeliveryStatus({
         cwd: worktreeExists ? worktreePath : project.value.workspaceRoot,
         assistantMessage: latestAssistant.text,
+        assistantMessageAt: DateTime.formatIso(latestAssistant.updatedAt),
         ...(precedingUserText === undefined ? {} : { userMessage: precedingUserText }),
+        ...(linkedPullRequests.length === 0 ? {} : { linkedPullRequests }),
         rules: enabledRules.map((rule) => ({
           id: rule.id,
           label: rule.label,
@@ -208,7 +264,7 @@ const make = Effect.gen(function* () {
 
     const matches = matchesFromThreadDeliveryStatusRuleIds(result.matchedRuleIds, enabledRules);
 
-    if (input.messageId === undefined) {
+    if (input.trigger !== "effect") {
       const current = yield* threads.getThreadRecords(input.threadId, ["messages"], {
         messageRoles: ["assistant"],
       });
@@ -218,6 +274,7 @@ const make = Effect.gen(function* () {
       ) {
         return;
       }
+      rememberClassification(input.threadId, latestAssistant.id, prSignature);
       // The usual answer is the labels the reply already has, which leaves nothing to store.
       const stored = current.thread.deliveryStatus;
       if (
@@ -226,6 +283,8 @@ const make = Effect.gen(function* () {
       ) {
         return;
       }
+    } else {
+      rememberClassification(input.threadId, latestAssistant.id, prSignature);
     }
 
     yield* threads.dispatch({
@@ -237,7 +296,7 @@ const make = Effect.gen(function* () {
     });
   });
 
-  /** Lets a refresh find the classification that is running for the thread. */
+  /** Lets a refresh or PR-change pass find the classification running for the thread. */
   const track = <E>(threadId: ThreadId, classification: Effect.Effect<void, E>) =>
     Effect.suspend(() => {
       const done = Deferred.makeUnsafe<void>();
@@ -253,17 +312,41 @@ const make = Effect.gen(function* () {
     });
 
   const execute: ThreadDeliveryStatusService["Service"]["execute"] = (input) =>
-    track(input.threadId, classify(input));
+    track(input.threadId, classify({ ...input, trigger: "effect" }));
 
   const refresh: ThreadDeliveryStatusService["Service"]["refresh"] = (threadId) =>
     Effect.suspend(() => {
       const ahead = running.get(threadId);
       return ahead === undefined
-        ? track(threadId, refreshSlots.withPermits(1)(classify({ threadId })))
+        ? track(threadId, refreshSlots.withPermits(1)(classify({ threadId, trigger: "refresh" })))
         : Deferred.await(ahead);
     });
 
-  return ThreadDeliveryStatusService.of({ execute, refresh });
+  const reclassifyForPullRequestChange: ThreadDeliveryStatusService["Service"]["reclassifyForPullRequestChange"] =
+    Effect.fn("ThreadDeliveryStatusService.reclassifyForPullRequestChange")(function* (threadId) {
+      while (true) {
+        const ahead = running.get(threadId);
+        if (ahead !== undefined) {
+          yield* Deferred.await(ahead);
+          continue;
+        }
+        const ran = yield* pullRequestSlots.withPermits(1)(
+          Effect.suspend(() => {
+            if (running.has(threadId)) return Effect.succeed(false);
+            return track(threadId, classify({ threadId, trigger: "pull-request" })).pipe(
+              Effect.as(true),
+            );
+          }),
+        );
+        if (ran) return;
+      }
+    });
+
+  return ThreadDeliveryStatusService.of({
+    execute,
+    refresh,
+    reclassifyForPullRequestChange,
+  });
 });
 
 export const layer = Layer.effect(ThreadDeliveryStatusService, make);
