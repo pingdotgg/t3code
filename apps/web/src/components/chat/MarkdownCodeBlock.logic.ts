@@ -18,7 +18,8 @@ export function highlighterLanguageOf(language: string): string {
 
 const FENCE_TITLE_ATTR_REGEX =
   /(?:^|\s)(?:title|file(?:name)?)=(?:"(?!\s*")([^"]+)"|'(?!\s*')([^']+)'|([^\s"']\S*))/i;
-const FENCE_FILENAME_TOKEN_REGEX = /^[\w@][\w@./-]*\.[A-Za-z0-9]+$/;
+const FENCE_FILENAME_TOKEN_REGEX =
+  /^(?:\/|(?:\.{1,2}\/)*)[\p{L}\p{N}_@][\p{L}\p{M}\p{N}_@./-]*\.[A-Za-z0-9]+$/u;
 
 export function extractFenceTitle(meta: string | undefined): string | null {
   if (!meta) return null;
@@ -81,15 +82,16 @@ export function isClosedCodeFence(node: Element | undefined, text: string, code:
   );
 }
 
-export function nodeToPlainText(node: ReactNode): string {
+// Raw HTML code breaks its lines with <br>; only code blocks pass "\n" for it.
+export function nodeToPlainText(node: ReactNode, brText = ""): string {
   if (typeof node === "string" || typeof node === "number") {
     return String(node);
   }
   if (Array.isArray(node)) {
-    return node.map((child) => nodeToPlainText(child)).join("");
+    return node.map((child) => nodeToPlainText(child, brText)).join("");
   }
   if (isValidElement<{ children?: ReactNode }>(node)) {
-    return nodeToPlainText(node.props.children);
+    return node.type === "br" ? brText : nodeToPlainText(node.props.children, brText);
   }
   return "";
 }
@@ -118,7 +120,7 @@ export function extractCodeBlock(
 
   return {
     className: onlyChild.props.className,
-    code: nodeToPlainText(onlyChild.props.children),
+    code: nodeToPlainText(onlyChild.props.children, "\n"),
   };
 }
 

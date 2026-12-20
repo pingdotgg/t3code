@@ -1,9 +1,7 @@
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import {
   AuthOrchestrationOperateScope,
-  type EnvironmentId,
   type ProjectId,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
@@ -35,6 +33,7 @@ import {
   MenuSubPopup,
 } from "../ui/menu";
 import { useClientSettings } from "~/hooks/useSettings";
+import { useCoordinationServerConfigs } from "~/state/entities";
 import { projectEnvironment } from "~/state/projects";
 import { useOrchestrationCommand } from "~/state/use-orchestration-command";
 import { useEnvironmentScope } from "~/state/session";
@@ -59,7 +58,7 @@ export interface SidebarCoordinationProjectModel {
 }
 
 export function sidebarCoordinationProjects(
-  configs: ReadonlyMap<EnvironmentId, EnvironmentServerConfig>,
+  configs: ReturnType<typeof useCoordinationServerConfigs>,
   projectByKey: ReadonlyMap<string, { readonly title: string }>,
   threads: readonly EnvironmentThreadShell[],
   scope: ReadonlySet<string> | null,
@@ -68,7 +67,7 @@ export function sidebarCoordinationProjects(
   const nestedThreads = new Set<string>();
   const tasksByCoordinator = new Map<string, Map<ProjectId, EnvironmentThreadShell[]>>();
   for (const [environmentId, config] of configs) {
-    for (const effort of config.settings.coordinationProjects ?? []) {
+    for (const effort of config.coordinationProjects ?? []) {
       const coordinator = scopeThreadRef(environmentId, effort.coordinatorThreadId);
       const coordinatorKey = scopedThreadKey(coordinator);
       const workspaces: Workspace[] = [];
@@ -88,7 +87,7 @@ export function sidebarCoordinationProjects(
         title: effort.title,
         pinnedAt: effort.pinnedAt ?? null,
         snoozedUntil: effort.snoozedUntil ?? null,
-        supportsActions: config.environment.capabilities.coordinationProjects === true,
+        supportsActions: config.coordinationActions,
         coordinator,
         workspaces,
       });

@@ -6,7 +6,6 @@ import {
   type SecretProviderId,
   type SecretProviderKind,
   type SecretRequestAnswerInput,
-  type ServerConfig,
   type ServerSettings,
 } from "@t3tools/contracts";
 import { builtInSecretProviderDefinitions } from "@t3tools/secret-provider-definitions/registry";
@@ -226,8 +225,6 @@ export interface SecretRequestSource {
   readonly invalidReferenceMessage: string;
 }
 
-const NO_SOURCES: ReadonlyArray<SecretRequestSource> = [];
-
 // Secret provider packages author this text in English; the same English, translatable here.
 const INVALID_REFERENCE_MESSAGES: ReadonlyMap<string, string | Msg> = new Map([
   [
@@ -248,16 +245,7 @@ const decodeConfigByKind = new Map(
   ]),
 );
 
-/** Empty unless the server accepts reference answers; providers this build cannot read are left out. */
-export function secretRequestSources(
-  config: Pick<ServerConfig, "secretRequestReferences"> | null | undefined,
-  providers: ServerSettings["secretProviders"],
-  resolve: M = mSource,
-): ReadonlyArray<SecretRequestSource> {
-  if (config?.secretRequestReferences !== true) return NO_SOURCES;
-  return configuredSecretSources(providers, resolve);
-}
-
+/** Providers this build cannot read are left out. */
 export function configuredSecretSources(
   providers: ServerSettings["secretProviders"],
   resolve: M = mSource,

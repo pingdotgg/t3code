@@ -99,3 +99,7 @@ Each entry uses these sections:
   active
 - **0064** [The update button rebuilds a local build from its checkout](./0064-the-update-button-rebuilds-from-source.md)
   active, [#290](https://github.com/TrogonStack/t3code/pull/290)
+- **0065** [Pull request workflows run without `pull_request_target`](./0065-pull-request-workflows-run-without-pull-request-target.md)
+  active, [#277](https://github.com/TrogonStack/t3code/pull/277)
+- **0066** [Scheduled tasks stay on time across restarts](./0066-scheduled-tasks-stay-on-time-across-restarts.md)
+  active, [#334](https://github.com/TrogonStack/t3code/pull/334)

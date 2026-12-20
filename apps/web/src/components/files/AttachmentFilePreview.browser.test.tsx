@@ -3,6 +3,7 @@ import { act, fakeTimers, render, stubGlobal, type Screen } from "../../../test/
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
+import { isMacPlatform } from "~/lib/utils";
 import "~/index.css";
 
 // Prepare the real worker before tests; Vite's worker transform adds a large inline source map.
@@ -180,6 +181,42 @@ describe("bounded binary previews", () => {
         (span) => span.textContent === "דוח שנתי מפורט לשנה הקודמת.txt",
       );
       expect(heading?.getAttribute("dir")).toBe("rtl");
+    } finally {
+      URL.revokeObjectURL(src);
+    }
+  });
+
+  it("opens archive folders at the top of their list", async () => {
+    const zip = new JSZip();
+    for (let i = 0; i < 60; i++) {
+      zip.file(`root-${String(i).padStart(2, "0")}.txt`, "root");
+      zip.file(`z/inner-${String(i).padStart(2, "0")}.txt`, "inner");
+    }
+    const src = URL.createObjectURL(await zip.generateAsync({ type: "blob" }));
+    try {
+      await using screen = await render(
+        <div className="flex h-[300px] flex-col">
+          <BinaryViewer src={src} name="deep.zip" kind="archive" />
+        </div>,
+      );
+      const list = () => screen.container.querySelector("tbody")!.closest<HTMLElement>("div")!;
+      const button = (name: string) =>
+        [...screen.container.querySelectorAll<HTMLButtonElement>("tbody button")].find(
+          (candidate) => candidate.textContent === name,
+        )!;
+      await vi.waitFor(() => expect(button("z")).toBeDefined(), 10_000);
+      list().scrollTop = list().scrollHeight;
+      expect(list().scrollTop).toBeGreaterThan(0);
+      await act(() => button("z").click());
+      await vi.waitFor(() => expect(button("inner-00.txt")).toBeDefined());
+      expect(list().scrollTop).toBe(0);
+      list().scrollTop = list().scrollHeight;
+      expect(list().scrollTop).toBeGreaterThan(0);
+      await act(() =>
+        screen.container.querySelector<HTMLButtonElement>('[aria-label="Parent folder"]')!.click(),
+      );
+      expect(button("z")).toBeDefined();
+      expect(list().scrollTop).toBe(0);
     } finally {
       URL.revokeObjectURL(src);
     }
@@ -853,6 +890,25 @@ it("copies every indexed line rather than the mounted preview rows", async () =>
   expect(await first).toBe(text);
   expect(await copyContents.current!()).toBe(text);
   expect(screen.container.querySelector('[role="alert"]')).toBeNull();
+});
+
+it("copies offscreen CSV rows with Select All on a non-Latin layout", async () => {
+  const text = "name,count\n" + Array.from({ length: 500 }, (_, i) => `item,${i}`).join("\n");
+  await using screen = await render(<LargeTextViewer name="items.csv" text={text} delimiter="," />);
+  const table = await vi.waitFor(() => {
+    const node = screen.container.querySelector('[role="table"]');
+    expect(node).not.toBeNull();
+    return node!;
+  });
+  const mod = isMacPlatform(navigator.platform) ? { metaKey: true } : { ctrlKey: true };
+  const init = { bubbles: true, cancelable: true, code: "KeyA", ...mod };
+  // On AZERTY this physical key types Q and must not select the file.
+  expect(table.dispatchEvent(new KeyboardEvent("keydown", { ...init, key: "q" }))).toBe(true);
+  table.dispatchEvent(new KeyboardEvent("keydown", { ...init, key: "ф" }));
+  const clipboardData = new DataTransfer();
+  const copy = new ClipboardEvent("copy", { bubbles: true, cancelable: true, clipboardData });
+  expect(table.dispatchEvent(copy)).toBe(false);
+  expect(clipboardData.getData("text/plain")).toBe(text);
 });
 
 it.each([

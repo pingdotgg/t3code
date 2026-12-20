@@ -546,11 +546,16 @@ export function pairVsCodeThemes(
       (!light.css || !dark.css || light.css === dark.css)
     ) {
       try {
+        const generatedId = themeIdFromName(key);
         paired.push({
           order: group.order,
           theme: parseThemeFile({
             version: THEME_FILE_VERSION,
-            ...(options?.pairedId ? { id: options.pairedId(light, dark) } : {}),
+            ...(options?.pairedId
+              ? { id: options.pairedId(light, dark) }
+              : isReservedThemeId(generatedId)
+                ? { id: `${generatedId}-vscode` }
+                : {}),
             name: key,
             appearance: "light",
             colors: light.colors,

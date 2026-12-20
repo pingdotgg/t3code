@@ -111,6 +111,12 @@ it("stamps authoritative provenance on commands that create threads or messages"
     worktreePath: null,
     coordinatorRun: { threadId: ThreadId.make("conversation"), runId: RunId.make("active") },
     // A client cannot claim a linked environment's origin, or a parent there.
+    reviewPullRequest: {
+      host: "github.com",
+      repository: "acme/app",
+      number: 42,
+      url: "https://github.com/acme/app/pull/42",
+    },
     linkOrigin: { sessionId: "forged", label: "Somewhere else" },
     delegatedFrom: {
       environmentId: EnvironmentId.make("environment:elsewhere"),
@@ -136,6 +142,7 @@ it("stamps authoritative provenance on commands that create threads or messages"
   });
   expect(stamped).toMatchObject({ createdBy: "user", creationSource: "web" });
   expect(stamped).not.toHaveProperty("coordinatorRun");
+  expect(stamped).not.toHaveProperty("reviewPullRequest");
   expect(stamped).not.toHaveProperty("linkOrigin");
   expect(stamped).not.toHaveProperty("delegatedFrom");
   expect(stamped).not.toHaveProperty("initialMessage");

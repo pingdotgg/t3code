@@ -299,6 +299,7 @@ export function threadGroupName(raw: string) {
     .replace(/\p{Cc}/gu, " ")
     .trim()
     .slice(0, 80)
+    .replace(/\p{Surrogate}$/u, "")
     .trim();
   return name.length > 0 ? name : null;
 }
