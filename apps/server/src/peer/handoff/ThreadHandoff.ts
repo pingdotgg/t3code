@@ -38,6 +38,7 @@ import { runtimeModeRank } from "../../mcp/delegatedTaskModes.ts";
 import type * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import { AttachmentToolkit } from "../../mcp/toolkits/attachment/tools.ts";
 import { ProjectToolkit } from "../../mcp/toolkits/project/tools.ts";
+import * as CommandReceiptStore from "../../orchestration-v2/CommandReceiptStore.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import { importedThreadId } from "../../orchestration-v2/ThreadImportService.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
@@ -221,6 +222,7 @@ const reportMessages = (summary: string, sections: ReadonlyArray<string>) => {
 const make = Effect.gen(function* () {
   const handoffs = yield* Scope.Scope;
   const threads = yield* ThreadManagement.ThreadManagementService;
+  const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const projects = yield* ProjectService.ProjectService;
   const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
@@ -582,6 +584,7 @@ const make = Effect.gen(function* () {
     packed: Pick<HandoffGit.HandoffPackage, "bundlePath" | "bundleBytes"> & {
       readonly snapshot?: string;
     },
+    beforeSend?: (attachmentId: string) => Effect.Effect<void, ThreadHandoffError>,
   ) {
     const mimeType =
       packed.snapshot === undefined ? "application/x-tar" : "application/x-git-bundle";
@@ -615,6 +618,7 @@ const make = Effect.gen(function* () {
           }),
       ),
     );
+    if (beforeSend) yield* beforeSend(prepared.attachmentId);
     const response = yield* httpClient
       .execute(
         HttpClientRequest.post(`${resolved.url}${prepared.relativeUrl}`).pipe(
@@ -745,7 +749,7 @@ const make = Effect.gen(function* () {
       const saved = replaceBundle || recovery.upload ? undefined : handoff.sentBundle;
       const confirmOnly = saved !== undefined && requested.length > 0;
       let scratch = handoff.sentScratch;
-      if (projectId === undefined && scratch === undefined) {
+      const uploadScratch = Effect.gen(function* () {
         if (!project) {
           return yield* new ThreadHandoffError({
             reason: "refused",
@@ -760,7 +764,24 @@ const make = Effect.gen(function* () {
           Effect.provideService(FileSystem.FileSystem, fileSystem),
           Effect.provideService(Path.Path, path),
         );
-        scratch = yield* upload(scope, handoff.environmentId, archive);
+        // Remember a replacement before POST. Shutdown can lose the reply to a stored archive.
+        return yield* upload(
+          scope,
+          handoff.environmentId,
+          archive,
+          scratch === undefined
+            ? undefined
+            : (sentScratch) =>
+                setHandoff(
+                  threadId,
+                  "departing",
+                  { ...handoff, confirmingImport: true, sentScratch },
+                  `replace-scratch:${sentScratch}`,
+                ).pipe(Effect.uninterruptible),
+        );
+      });
+      if (projectId === undefined && scratch === undefined) {
+        scratch = yield* uploadScratch;
       }
       if (replaceBundle && cwd === undefined) {
         return yield* new ThreadHandoffError({
@@ -830,7 +851,7 @@ const make = Effect.gen(function* () {
           threadId,
           handoffId: handoff.handoffId,
         },
-        ...(scratch === undefined ? { projectId } : { scratch }),
+        ...(scratch === undefined ? { projectId } : {}),
         title: thread.title,
         modelSelection: thread.modelSelection,
         runtimeMode: yield* modeWithinLink(handoff.environmentId, thread.runtimeMode),
@@ -841,7 +862,14 @@ const make = Effect.gen(function* () {
         ...(bundle === undefined ? {} : { bundle }),
       };
       const importWith = (args: typeof importArgs & { readonly group?: ThreadGroup }) =>
-        forwarding.call(scope, ProjectToolkit.tools.t3_thread_import, handoff.environmentId, args);
+        Effect.suspend(() =>
+          forwarding.call(
+            scope,
+            ProjectToolkit.tools.t3_thread_import,
+            handoff.environmentId,
+            scratch === undefined ? args : { ...args, scratch },
+          ),
+        );
       const group = thread.group;
       const sendImport = group
         ? importWith({ ...importArgs, group }).pipe(
@@ -915,7 +943,41 @@ const make = Effect.gen(function* () {
           Effect.uninterruptible,
         );
       }
-      const reply = yield* Effect.result(importThere);
+      let reply = yield* Effect.result(importThere);
+      // The receiver forgets pending upload owners on restart. A lost reply alone
+      // must still confirm the saved upload, even when the source folder is gone.
+      if (
+        scratch !== undefined &&
+        reply._tag === "Failure" &&
+        (reply.failure.code === "invalid_request" || reply.failure.code === "thread_not_found") &&
+        reply.failure.message === UPLOAD_OWNER_REFUSAL
+      ) {
+        // The replacement command is durable even if its import reply never arrived.
+        const replaced = yield* receipts
+          .getByCommandId(
+            CommandId.make(
+              `command:handoff:${threadId}:${handoff.handoffId}:replace-scratch:${scratch}`,
+            ),
+          )
+          .pipe(
+            Effect.mapError(
+              (cause) =>
+                new ThreadHandoffError({ reason: "failed", message: cause.message, cause }),
+            ),
+          );
+        const missing = reply.failure.code === "thread_not_found";
+        if (Option.isSome(replaced)) {
+          uncertain = !missing;
+          return yield* fromRemote(reply.failure);
+        }
+        const replacement = yield* Effect.result(uploadScratch);
+        if (replacement._tag === "Failure") {
+          uncertain = handoff.confirmingImport === true && !missing;
+          return yield* replacement.failure;
+        }
+        scratch = replacement.success;
+        reply = yield* Effect.result(importThere);
+      }
       if (reply._tag === "Success") return reply.success;
       if (
         bundle !== undefined &&
