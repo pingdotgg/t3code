@@ -190,6 +190,19 @@ describe("delimited file previews", () => {
     expect(table.rows[0]).toHaveLength(30);
     expect(table.rows[0]?.[0]).toHaveLength(2000);
     expect(parseDelimitedPreview('a,"unfinished', ",").truncated).toBe(true);
+    // A quote inside a skipped column must not open a quoted field.
+    expect(
+      parseDelimitedPreview('a,b,12","x,""y""\nz",d\ne,f,g', ",", {
+        maxColumns: 2,
+        detectCsv: false,
+      }),
+    ).toEqual({
+      rows: [
+        ["a", "b"],
+        ["e", "f"],
+      ],
+      truncated: true,
+    });
   });
   describe.each([",", "\t"] as const)("Unicode cells with delimiter %j", (delimiter) => {
     it.each([false, true])("does not split surrogate pairs in quoted=%s cells", (quoted) => {
