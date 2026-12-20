@@ -13,7 +13,8 @@ import {
 import { Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 
-const { writeCacheFile, removeCacheFiles, environmentClears } = vi.hoisted(() => ({
+const { writeCacheFile, removeCacheFiles, environmentClears, cache } = vi.hoisted(() => ({
+  cache: { contents: undefined as string | undefined },
   removeCacheFiles: vi.fn(async (_path: string) => {}),
   writeCacheFile: vi.fn(async (_name: string, _contents: string) => {}),
   environmentClears: [] as Array<(environmentId: string) => Promise<void> | void>,
@@ -27,6 +28,7 @@ vi.mock("../connection/environmentOwnedData.ts", () => ({
 vi.mock("../platform/native.ts", () => ({
   t3Platform: () => ({
     readCacheFile: async () =>
+      cache.contents ??
       JSON.stringify({
         version: 1,
         drafts: {
@@ -181,3 +183,34 @@ it("keeps a queued message's existing mention when the run starts during the edi
   expect(readComposerDraft(threadKey).text).toBe(revised);
   expect(composerDraftContext(threadKey, revised)).toEqual([record]);
 });
+
+it.each(["plain text", "a mention"])(
+  "recovers a queued edit after deleting %s from the thread draft",
+  async (content) => {
+    vi.resetModules();
+    cache.contents = undefined;
+    const drafts = await import("./composerDrafts.ts");
+    await drafts.waitForComposerDraftsLoaded();
+    const key = "env:release";
+    const record = threadContextRecord(ref, "Build");
+    if (content === "a mention") drafts.addComposerDraftRecord(key, record);
+    drafts.setComposerDraftText(
+      key,
+      content === "a mention" ? formatComposerContextReference(record) : "Build",
+    );
+    drafts.setComposerDraftText(key, "");
+    expect(drafts.composerDraftContext(key, drafts.readComposerDraft(key).text)).toEqual([]);
+
+    const editKey = drafts.queuedEditDraftKey(key, "queued");
+    drafts.restoreComposerDraft(editKey, "Review", []);
+    drafts.setComposerDraftText(editKey, "Review the failing deployment");
+    await drafts.flushComposerDrafts();
+    cache.contents = writeCacheFile.mock.lastCall?.[1];
+    expect(cache.contents).toContain("Review the failing deployment");
+
+    vi.resetModules();
+    const restored = await import("./composerDrafts.ts");
+    await restored.waitForComposerDraftsLoaded();
+    expect(restored.readComposerDraft(key).text).toBe("Review the failing deployment");
+  },
+);
