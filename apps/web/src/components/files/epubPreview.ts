@@ -285,6 +285,8 @@ const mathGroup = (part: XmlNode[]) => {
   return /^[\p{L}\p{N}.,]*$/u.test(value) ? value : `(${value})`;
 };
 
+const isAriaHidden = (node: XmlNode) => node.attrs["aria-hidden"]?.trim().toLowerCase() === "true";
+
 function navLabelText(node: XmlNode): string {
   if (node.name === "br") return " ";
   if (node.name === "epub:switch")
@@ -294,7 +296,7 @@ function navLabelText(node: XmlNode): string {
   // script, or an SVG's metadata and description, and an aria-hidden icon's ligature text.
   const tag = tagName(node);
   if (omitted.has(tag) || tag === "metadata" || tag === "desc") return "";
-  if (node.attrs["aria-hidden"]?.trim().toLowerCase() === "true") return "";
+  if (isAriaHidden(node)) return "";
   if (node.name === "img")
     return node.attrs.alt?.trim() ? node.attrs.alt : (node.attrs.title ?? "");
   // A plain-text title keeps the 2 of m² and H₂O raised or lowered, as the page shows it.
@@ -333,9 +335,12 @@ function navLinkTitles(root: XmlNode, links: XmlNode[]) {
     const id = node.attrs.id;
     if (id && requested.delete(id)) {
       // A referenced element names itself by its own aria-label before its contents.
+      // An aria-hidden element still names what references it directly; only its descendants hide.
+      const text = isAriaHidden(node)
+        ? node.children.map(navLabelText).join("")
+        : navLabelText(node);
       const title =
-        normalizeTitleSpace(node.attrs["aria-label"] ?? "") ||
-        normalizeTitleSpace(navLabelText(node));
+        normalizeTitleSpace(node.attrs["aria-label"] ?? "") || normalizeTitleSpace(text);
       if (title) titles.set(id, title.slice(0, 122));
     }
     if (requested.size) for (const child of node.children) visit(child);
