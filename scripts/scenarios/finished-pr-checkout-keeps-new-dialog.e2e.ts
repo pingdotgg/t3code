@@ -91,14 +91,14 @@ test(
 
     await t3.open(previous);
     await screen.getByRole("button", "New thread in Destination", { exact: true }).tap();
-    const picker = browser.locator("[data-draft-project-trigger]");
+    const picker = browser.locator("[data-draft-project-trigger]:not([inert] *)");
     await picker.tap();
     await screen.getByRole("option", "Source", { exact: true }).tap();
     await picker.filter({ hasText: "Source" }).waitFor();
 
     const openCheckout = async (project: string, number: number) => {
       await browser
-        .locator('[data-slot="combobox-trigger"][aria-label^="Branch:"]:visible')
+        .locator('[data-slot="combobox-trigger"][aria-label^="Branch:"]:not([inert] *):visible')
         .first()
         .tap();
       await screen.getByPlaceholder("Search refs...").fill(`#${number}`);
@@ -126,7 +126,7 @@ test(
     await app.screenshot("destination-dialog-after-source-checkout");
     await expect(second.getByText("Destination changes", { exact: true })).toBeVisible();
     const branch = await browser
-      .locator('[data-slot="combobox-trigger"][aria-label^="Branch:"]:visible')
+      .locator('[data-slot="combobox-trigger"][aria-label^="Branch:"]:not([inert] *):visible')
       .first()
       .getAttribute("aria-label");
     expect(branch).not.toContain("review-42");

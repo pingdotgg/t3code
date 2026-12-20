@@ -90,7 +90,7 @@ test(
       await screen.getByRole("button", "More actions for Scenario").waitFor();
 
       await app.open("/");
-      const projectPicker = browser.locator("[data-draft-project-trigger]");
+      const projectPicker = browser.locator("[data-draft-project-trigger]:not([inert] *)");
       const dialog = screen.getByRole("dialog", "Add to another machine");
       const openFor = async (name: string) => {
         await projectPicker.tap();
