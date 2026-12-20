@@ -63,7 +63,11 @@ function replacedRow(previous: Filtered, source: Threads): Threads | undefined {
   shareBranchPullRequestLinks(previous.source, source);
   if (previous.threads === previous.source) return source;
   const suppressed = previous.threads[index] !== before;
-  const threads = replaceShellArrayAt(previous.threads, index, suppressed ? released(thread) : thread);
+  const threads = replaceShellArrayAt(
+    previous.threads,
+    index,
+    suppressed ? released(thread) : thread,
+  );
   shareBranchPullRequestLinks(source, threads);
   return threads;
 }
