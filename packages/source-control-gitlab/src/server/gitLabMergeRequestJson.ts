@@ -1931,24 +1931,44 @@ export function decodeGraphqlListSupportJson(raw: string): Result.Result<boolean
 
 const decodeMutationPayloads = decodeJsonResult(
   Schema.Struct({
-    data: Schema.Record(
-      Schema.String,
+    data: Schema.optional(
       Schema.NullOr(
-        Schema.Struct({ errors: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))) }),
+        Schema.Record(
+          Schema.String,
+          Schema.NullOr(
+            Schema.Struct({ errors: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))) }),
+          ),
+        ),
       ),
+    ),
+    errors: Schema.optional(
+      Schema.NullOr(Schema.Array(Schema.Struct({ message: Schema.String }))),
     ),
   }),
 );
 
-/** GitLab answers a refused mutation with HTTP 200 and the reasons in each payload's `errors`. */
+/** GitLab answers a refused mutation with HTTP 200 and the reasons in each payload's `errors` or top-level `errors`. */
 export function decodeMutationErrorsJson(
   raw: string,
 ): Result.Result<ReadonlyArray<string>, DecodeFailure> {
   const decoded = decodeMutationPayloads(raw);
   if (!Result.isSuccess(decoded)) return Result.fail(decoded.failure);
-  return Result.succeed(
-    Object.values(decoded.success.data).flatMap((payload) => payload?.errors ?? []),
-  );
+  const topLevelErrors = (decoded.success.errors ?? []).map((entry) => entry.message);
+  const data = decoded.success.data;
+  if (!data) {
+    return Result.succeed(
+      topLevelErrors.length > 0 ? topLevelErrors : ["GitLab mutation returned null data"],
+    );
+  }
+  const entries = Object.entries(data);
+  const payloadErrors = entries.flatMap(([, payload]) => payload?.errors ?? []);
+  const combined = [...topLevelErrors, ...payloadErrors];
+  if (combined.length > 0) return Result.succeed(combined);
+  const nullFields = entries.filter(([, payload]) => payload === null).map(([field]) => field);
+  if (nullFields.length > 0) {
+    return Result.succeed([`GitLab mutation returned null payload for: ${nullFields.join(", ")}`]);
+  }
+  return Result.succeed([]);
 }
 
 /**
