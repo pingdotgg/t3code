@@ -22,6 +22,54 @@ function renderedFile(topLineNumber: number) {
   };
 }
 
+function splitRow(lineNumber: number, lineType: string, pane: "deletions" | "additions") {
+  return {
+    getAttribute: (name: string) => (name === "data-line" ? String(lineNumber) : lineType),
+    closest: (selector: string) =>
+      selector === (pane === "deletions" ? "[data-deletions]" : "[data-additions]") ? {} : null,
+    getBoundingClientRect: () => rect(33),
+    nextElementSibling: null,
+  };
+}
+
+function splitViewer(hits: Partial<Record<number, ReturnType<typeof splitRow>>>) {
+  const instance = {
+    scrollHeight: 10_000,
+    height: 500,
+    scrollTop: 644,
+    getHeight: () => instance.height,
+    getScrollHeight: () => instance.scrollHeight,
+    getScrollTop: () => instance.scrollTop,
+    getRenderedItems: () => [
+      {
+        id: "notes.txt",
+        element: {
+          getBoundingClientRect: () => rect(-500, 2000),
+          shadowRoot: {
+            elementFromPoint: (x: number) => {
+              const row = hits[x];
+              return row ? { closest: () => row } : { closest: () => null };
+            },
+          },
+        } as unknown as HTMLElement,
+      },
+    ],
+    getTopForItem: (id: string) => (id === "notes.txt" ? 120 : undefined),
+    getContainerElement: () => ({ getBoundingClientRect: () => rect(0) }) as unknown as HTMLElement,
+  };
+  const scrolls: number[] = [];
+  const targets: CodeViewScrollTarget[] = [];
+  return {
+    instance,
+    scrolls,
+    targets,
+    getInstance: () => instance,
+    scrollTo: (target: CodeViewScrollTarget) => {
+      targets.push(target);
+    },
+  };
+}
+
 function viewer(scrollHeight: number, height = 500, topLineNumber: number | null = null) {
   const instance = {
     scrollHeight,
@@ -95,6 +143,45 @@ describe("createCodeViewScrollRestore", () => {
     mount("line-scope", again);
     expect(again.targets).toEqual([
       { type: "line", id: "notes.txt", lineNumber: 18, side: "additions", align: "start" },
+    ]);
+  });
+
+  it("anchors split diff scroll restore to the additions pane when the midpoint hits the gutter", () => {
+    const first = splitViewer({ 450: splitRow(24, "change-addition", "additions") });
+    const left = mount("split-add", first);
+    left.onScroll(644, first.instance);
+    left.leave();
+
+    const again = viewer(10_160);
+    mount("split-add", again);
+    expect(again.targets).toEqual([
+      { type: "line", id: "notes.txt", lineNumber: 24, side: "additions", align: "start" },
+    ]);
+  });
+
+  it("falls back to the deletions pane when midpoint and additions pane miss a line", () => {
+    const first = splitViewer({ 150: splitRow(12, "change-deletion", "deletions") });
+    const left = mount("split-del", first);
+    left.onScroll(644, first.instance);
+    left.leave();
+
+    const again = viewer(10_160);
+    mount("split-del", again);
+    expect(again.targets).toEqual([
+      { type: "line", id: "notes.txt", lineNumber: 12, side: "deletions", align: "start" },
+    ]);
+  });
+
+  it("keeps deletions side for a context row inside the deletions pane", () => {
+    const first = splitViewer({ 150: splitRow(9, "context", "deletions") });
+    const left = mount("split-ctx-del", first);
+    left.onScroll(644, first.instance);
+    left.leave();
+
+    const again = viewer(10_160);
+    mount("split-ctx-del", again);
+    expect(again.targets).toEqual([
+      { type: "line", id: "notes.txt", lineNumber: 9, side: "deletions", align: "start" },
     ]);
   });
 });
