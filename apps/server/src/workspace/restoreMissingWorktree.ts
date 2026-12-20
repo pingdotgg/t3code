@@ -330,7 +330,13 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
     // A task folder can miss one repository's worktree while the thread's own folder is there.
     const taskFolder = yield* taskFolders.find(worktreePath).pipe(Effect.orElseSucceed(() => null));
     if (taskFolder !== null) {
-      const folderRemoved = isRemovedWorktree(fileSystem, path, worktreePath);
+      // An empty plain project folder lost only its repositories, so it counts only when gone.
+      const folderRemoved = taskFolder.projectIsWorktree
+        ? isRemovedWorktree(fileSystem, path, worktreePath)
+        : fileSystem.exists(worktreePath).pipe(
+            Effect.map((exists) => !exists),
+            Effect.orElseSucceed(() => true),
+          );
       // Setup ran in the thread's own folder, so only that folder coming back needs it again.
       const removed = yield* folderRemoved;
       yield* taskFolders
