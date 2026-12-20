@@ -351,7 +351,7 @@ describe("mergeUsage", () => {
     expect(merged.duplicateSources).toHaveLength(0);
   });
 
-  it("counts usage copied to another machine once and keeps each machine's own", () => {
+  it("counts usage copied to another machine once, priced, and keeps each machine's own", () => {
     const mac = { provider: "claude" as const, hostId: "mac", homePath: "/Users/theo/.claude" };
     const linux = { provider: "claude" as const, hostId: "linux", homePath: "/home/theo/.claude" };
     const nextDay = "2026-08-08" as UsageDay;
@@ -370,7 +370,14 @@ describe("mergeUsage", () => {
       environment("linux", {
         ...summary(
           [
-            { ...copied, sourcePath: linux.homePath },
+            {
+              ...copied,
+              sourcePath: linux.homePath,
+              costUsd: 0,
+              cacheSavingsUsd: 0,
+              costSource: "unpriced",
+              unpricedRecords: 5,
+            },
             bucket({ day: nextDay, recordDigest: "0000000b0000000b", costUsd: 4, records: 2 }),
           ],
           [linux],
