@@ -49,7 +49,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { OpenCodeSettings } from "../settings.ts";
 import {
   advanceOpenCodePromptAdmission,
-  makeOpenCodeAdapterV2,
+  makeOpenCodeAdapter,
   makeOpenCodeProtocolLogger,
   openCodeBoundaryAfterProviderTurn,
   openCodeChildPermissionRules,
@@ -120,10 +120,10 @@ function asyncEventStream() {
   };
 }
 
-type Policy = ProviderAdapter.ProviderAdapterV2RuntimePolicy;
+type Policy = ProviderAdapter.ProviderAdapterRuntimePolicy;
 type Rules = ReturnType<typeof openCodePermissionRules>;
 const policyOf = (runtimeMode: Policy["runtimeMode"], ov: Partial<Policy> = {}) =>
-  ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+  ProviderAdapter.ProviderAdapterRuntimePolicy.make({
     runtimeMode,
     interactionMode: "default",
     cwd: null,
@@ -403,7 +403,7 @@ const openHarness = Effect.fn("openHarness")(function* (
     interactionMode: opts.interactionMode ?? "default",
   });
   const baseHost = yield* ProviderHost.ProviderHost;
-  const adapter = yield* makeOpenCodeAdapterV2({
+  const adapter = yield* makeOpenCodeAdapter({
     instanceId,
     settings: TEST_SETTINGS,
     environment: {},
@@ -416,7 +416,7 @@ const openHarness = Effect.fn("openHarness")(function* (
           external: opts.exitCode === undefined,
           exitCode: opts.exitCode ?? null,
         }),
-      createOpenCodeSdkClient: () => client,
+      createOpenCodeSdkClient: () => Effect.succeed(client),
     } as unknown as OpenCodeRuntime.OpenCodeRuntime["Service"]),
     Effect.provideService(ProviderHost.ProviderHost, {
       ...baseHost,
@@ -728,7 +728,7 @@ const openWakeFixture = Effect.fn("openWakeFixture")(function* (
   };
 });
 
-it.layer(testLayer)("OpenCodeAdapterV2", (it) => {
+it.layer(testLayer)("OpenCodeAdapter", (it) => {
   it.effect.each([
     ["empty", "prompt"],
     ["unsupported", "command"],
@@ -793,6 +793,12 @@ it.layer(testLayer)("OpenCodeAdapterV2", (it) => {
       if (kind === "supported" || kind === "unknown" || kind === "failure")
         assert.equal(p.variant, "medium");
       else assert.isFalse(Object.hasOwn(p, "variant"));
+      if (request !== "command") {
+        assert.equal(
+          String(p.system).includes("with medium reasoning effort"),
+          Object.hasOwn(p, "variant"),
+        );
+      }
       if (kind === "unset") assert.equal(invCalls, 0);
     }),
   );
@@ -3119,7 +3125,7 @@ it.live.each([true, false])("opens an authenticated OpenCode session (external=%
       Layer.provideMerge(NodeServices.layer),
     );
     const instanceId = ProviderInstanceId.make("opencode-auth");
-    const adapter = yield* makeOpenCodeAdapterV2({
+    const adapter = yield* makeOpenCodeAdapter({
       instanceId,
       settings: yield* decodeSettings({
         serverUrl: external ? url : "",

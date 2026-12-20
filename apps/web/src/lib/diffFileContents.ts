@@ -1,4 +1,4 @@
-import { msg } from "gt-react";
+import { getMessages, msg } from "gt-react";
 import type { FileDiffContentsLoader, FileDiffMetadata } from "@pierre/diffs";
 import {
   squashAtomCommandFailure,
@@ -14,8 +14,7 @@ import type {
   ReviewDiffPreviewSourceKind,
 } from "@t3tools/contracts";
 
-import { m } from "../i18n/messages";
-import { resolveFileDiffPath } from "./diffRendering";
+import { GIT_IGNORED_WHITESPACE, resolveFileDiffPath } from "./diffRendering";
 
 interface GitDiffFileContentsSource {
   readonly environmentId: EnvironmentId;
@@ -60,7 +59,9 @@ function sameLine(patchLine: string | undefined, fileLine: string | undefined): 
   return (
     patchLine !== undefined &&
     fileLine !== undefined &&
-    patchLine.replace(/\s/g, "") === fileLine.replace(/\s/g, "")
+    (patchLine === fileLine ||
+      patchLine.replace(GIT_IGNORED_WHITESPACE, "") ===
+        fileLine.replace(GIT_IGNORED_WHITESPACE, ""))
   );
 }
 
@@ -137,7 +138,9 @@ function createDiffFileContentsLoader(
     }
     if (!reproducesPatch(fileDiff, contents.oldContents, contents.newContents)) {
       throw new Error(
-        m(msg("This file changed since the diff was loaded. Refresh the diff to expand it.")),
+        (await getMessages())(
+          msg("This file changed since the diff was loaded. Refresh the diff to expand it."),
+        ),
       );
     }
     return {
