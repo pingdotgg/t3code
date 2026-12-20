@@ -247,10 +247,16 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
         failed.map((failure) => {
           const observed = latest[failure.index];
           if (observed && observed.thread !== failure.thread) return observed;
-          if (!failure.conflict || duringSave[failure.index]?.conflict) return failure;
+          const firstMove = duringSave[failure.index];
+          if (!failure.conflict || !firstMove || firstMove.conflict) return failure;
           const { thread } = failure;
           const current = readThreadShell(scopeThreadRef(thread.environmentId, thread.id));
-          return { thread: current ?? thread, conflict: false };
+          // Only a return to the submitted membership supersedes the first move.
+          return current &&
+            current.group?.id === thread.group?.id &&
+            current.group?.name === thread.group?.name
+            ? { thread: current, conflict: false }
+            : firstMove;
         }),
       );
     }
