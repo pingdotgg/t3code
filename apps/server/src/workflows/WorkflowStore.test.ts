@@ -938,10 +938,12 @@ it.effect("lists a subject's runs from the subject while few name it, in start o
       const completed = Effect.fnUntraced(function* (
         subject: string | { readonly kind: string; readonly key: string },
       ) {
-        const statements: Array<readonly [string, ReadonlyArray<unknown>]> = [];
+        const pages: Array<Array<readonly [string, ReadonlyArray<unknown>]>> = [];
         const ids: Array<string> = [];
         let before: string | undefined;
         while (true) {
+          const statements: Array<readonly [string, ReadonlyArray<unknown>]> = [];
+          pages.push(statements);
           const page = yield* store
             .runsWhere({ status: "completed", subject, before, limit: 2 })
             .pipe(
@@ -954,10 +956,19 @@ it.effect("lists a subject's runs from the subject while few name it, in start o
           if (page.length < 2) break;
           before = page.at(-1)!.run_id;
         }
-        const plan = (yield* Effect.forEach(statements, ([query, params]) =>
-          sql.unsafe<{ detail: string }>(`EXPLAIN QUERY PLAN ${query}`, params),
-        )).flatMap((rows) => rows.map((row) => row.detail));
-        return { ids, reads: plan.filter((detail) => /^(SCAN|SEARCH) r( |$)/.test(detail)) };
+        // How each page read the runs it lists from, page by page.
+        const reads = yield* Effect.forEach(pages, (statements) =>
+          Effect.forEach(statements, ([query, params]) =>
+            sql.unsafe<{ detail: string }>(`EXPLAIN QUERY PLAN ${query}`, params),
+          ).pipe(
+            Effect.map((plans) =>
+              plans
+                .flatMap((rows) => rows.map((row) => row.detail))
+                .filter((detail) => /^(SCAN|SEARCH) r( |$)/.test(detail)),
+            ),
+          ),
+        );
+        return { ids, reads };
       });
       const subjects = [pull.url, pull.key, { kind: pull.kind, key: pull.key }];
       for (const subject of subjects) {
@@ -965,14 +976,15 @@ it.effect("lists a subject's runs from the subject while few name it, in start o
         assert.deepStrictEqual(ids, ["latest", "both", "touched", "declared"]);
         // Each run read is one of the subject's, however many other completed runs there are.
         assert.deepStrictEqual(
-          [...new Set(reads)],
+          [...new Set(reads.flat())],
           ["SEARCH r USING INTEGER PRIMARY KEY (rowid=?)"],
           JSON.stringify(subject),
         );
       }
       assert.deepStrictEqual((yield* completed("acme/app#9")).ids, []);
 
-      // Sorting every run of a subject that many name would cost each page all of them.
+      // Sorting every run of a subject that many name would cost each page all of them, so its
+      // page is looked for among the newest runs first.
       const many = Array.from(
         { length: WorkflowStore.SUBJECT_RUNS_SORTED / 2 },
         (_, index) => `many${index}`,
@@ -987,8 +999,32 @@ it.effect("lists a subject's runs from the subject while few name it, in start o
         const { ids, reads } = yield* completed(subject);
         assert.deepStrictEqual(ids, ["latest", "both", "touched", "declared"]);
         assert.isTrue(
-          reads.every((detail) => detail.includes("workflow_runs_status_started")),
+          reads.flat().every((detail) => detail.includes("workflow_runs_status_started")),
           JSON.stringify(reads),
+        );
+      }
+
+      // Its completed runs are older than every run that search reads: the search stops at the
+      // last of those, and the subject's own runs are read instead of the rest of the history.
+      yield* sql`
+        INSERT INTO workflow_runs (run_id, workflow, version, engine_tag, idempotency_key, title,
+          status, started_at, updated_at, ended_at)
+        SELECT 'newer' || value, 'intake', 1, 'intake@1', 'newer' || value, '', 'completed',
+          '2999-01-01T00:00:00.000Z', '2999-01-01T00:00:00.000Z', '2999-01-01T00:00:00.000Z'
+        FROM json_each(${JSON.stringify(Array.from({ length: WorkflowStore.SUBJECT_RUNS_WALKED }, (_, index) => index))})
+      `;
+      for (const subject of subjects) {
+        const { ids, reads } = yield* completed(subject);
+        assert.deepStrictEqual(ids, ["latest", "both", "touched", "declared"]);
+        // The first page: the last of the newest runs, the search down to it, the subject's own.
+        assert.deepStrictEqual(
+          reads[0],
+          [
+            "SEARCH r USING COVERING INDEX workflow_runs_status_started (status=?)",
+            "SEARCH r USING INDEX workflow_runs_status_started (status=? AND started_at>?)",
+            "SEARCH r USING INTEGER PRIMARY KEY (rowid=?)",
+          ],
+          JSON.stringify(subject),
         );
       }
     }),

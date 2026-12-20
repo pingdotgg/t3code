@@ -213,9 +213,11 @@ const stepResultCut = (text: string) => `${cutGraphemes(text, STEP_RESULT_KEPT)}
 export const WAITING_LISTED = 500;
 /**
  * A subject named by at most this many runs and references has all of its runs read and sorted
- * for a list. Past it, a list reads runs in start order until its page is full.
+ * for a list. Past it, a list first looks for its page among the newest runs.
  */
 export const SUBJECT_RUNS_SORTED = 500;
+/** How many of the newest runs a list reads looking for a subject before it reads the subject's own. */
+export const SUBJECT_RUNS_WALKED = 2_000;
 const DETAIL_KEPT = 2_000;
 export const detailCut = (text: string) => cutGraphemes(text, DETAIL_KEPT);
 const SIGNAL_IDS_KEPT = Duration.days(7);
@@ -1861,16 +1863,8 @@ export const make = Effect.gen(function* () {
         filter.tag === undefined
           ? sql`r.run_id IN (SELECT w.run_id FROM workflow_waits w WHERE ${open(kind)})`
           : sql`EXISTS (SELECT 1 FROM workflow_waits w WHERE w.run_id = r.run_id AND ${open(kind)})`;
-      // A list ordered by start reads runs newest first until the page is full, which for a
-      // subject with few runs, or none, is the whole history on every page. Those few are read
-      // from the subject instead. A subject with many fills a page early in start order, where
-      // reading all of its runs to sort them would cost more.
-      const sparseSubject =
-        filter.subject !== undefined && (yield* subjectIsSparse(filter.subject))
-          ? filter.subject
-          : undefined;
       // Only the filters given, so SQLite can use an index for them.
-      const where = sql.and([
+      const others = [
         ...(filter.workflow === undefined ? [] : [sql`workflow = ${filter.workflow}`]),
         ...(filter.status === undefined ? [] : [sql`status = ${filter.status}`]),
         // A range, not LIKE, which would read `%` and `_` in a key as patterns.
@@ -1886,11 +1880,6 @@ export const make = Effect.gen(function* () {
           : [
               sql`EXISTS (SELECT 1 FROM json_each(r.tags_json) WHERE json_each.value = ${filter.tag})`,
             ]),
-        ...(sparseSubject !== undefined
-          ? [sql`r.rowid IN (${subjectRuns(sparseSubject)})`]
-          : filter.subject === undefined
-            ? []
-            : [subjectMatch(filter.subject)]),
         ...(filter.kind === undefined ? [] : [openQuestionOf(filter.kind)]),
         ...(filter.before === undefined
           ? []
@@ -1899,7 +1888,7 @@ export const make = Effect.gen(function* () {
                 SELECT b.started_at, b.rowid FROM workflow_runs b WHERE b.run_id = ${filter.before}
               )`,
             ]),
-      ]);
+      ];
       // SQLite picks workflow_runs_status_started, which reads every run of the status to get at
       // its tags; this index holds the tags itself, so only tagged runs are read.
       const index =
@@ -1911,23 +1900,48 @@ export const make = Effect.gen(function* () {
           : sql``;
       const columns = filter.omitResult ? sql`${runColumns}, NULL AS result_json` : summaryColumns;
       const limit = filter.limit ?? 500;
-      if (sparseSubject !== undefined) {
-        // NOT INDEXED leaves only the lookup by rowid, so no other filter's index is walked
-        // instead. The page is chosen before its results are read, so the sort carries none.
-        return yield* sql<RunSummaryRow>`
-          SELECT ${columns} FROM workflow_runs
-          WHERE rowid IN (
-            SELECT r.rowid FROM workflow_runs r NOT INDEXED
-            WHERE ${where}
-            ORDER BY r.started_at DESC, r.rowid DESC LIMIT ${limit}
-          )
-          ORDER BY started_at DESC, rowid DESC
+      const ordered = (where: typeof others) =>
+        sql<RunSummaryRow>`
+          SELECT ${columns} FROM workflow_runs r ${index}
+          WHERE ${sql.and(where)}
+          ORDER BY started_at DESC, rowid DESC LIMIT ${limit}
         `.pipe(Effect.orDie);
+      const subject = filter.subject;
+      if (subject === undefined) return yield* ordered(others);
+      // Reading runs newest first until the page is full reads the whole history for a subject
+      // with few runs, and sorting a subject's own runs reads all of them for one with many. So
+      // a subject that may have many is looked for among the newest runs only, down to the last
+      // of them, and its own runs are read when that does not fill the page.
+      if (!(yield* subjectIsSparse(subject))) {
+        const last = (yield* sql<{
+          readonly started_at: string;
+          readonly start_order: number | bigint;
+        }>`
+          SELECT r.started_at, r.rowid AS start_order FROM workflow_runs r
+          WHERE ${sql.and(others)}
+          ORDER BY r.started_at DESC, r.rowid DESC
+          LIMIT 1 OFFSET ${Math.max(limit, SUBJECT_RUNS_WALKED) - 1}
+        `.pipe(Effect.orDie))[0];
+        const rows = yield* ordered([
+          ...others,
+          subjectMatch(subject),
+          ...(last === undefined
+            ? []
+            : [sql`(r.started_at, r.rowid) >= (${last.started_at}, ${last.start_order})`]),
+        ]);
+        // With no last run there were fewer than that many, and all of them were read.
+        if (last === undefined || rows.length >= limit) return rows;
       }
+      // NOT INDEXED leaves only the lookup by rowid, so no other filter's index is walked
+      // instead. The page is chosen before its results are read, so the sort carries none.
       return yield* sql<RunSummaryRow>`
-        SELECT ${columns} FROM workflow_runs r ${index}
-        WHERE ${where}
-        ORDER BY started_at DESC, rowid DESC LIMIT ${limit}
+        SELECT ${columns} FROM workflow_runs
+        WHERE rowid IN (
+          SELECT r.rowid FROM workflow_runs r NOT INDEXED
+          WHERE ${sql.and([...others, sql`r.rowid IN (${subjectRuns(subject)})`])}
+          ORDER BY r.started_at DESC, r.rowid DESC LIMIT ${limit}
+        )
+        ORDER BY started_at DESC, rowid DESC
       `.pipe(Effect.orDie);
     }),
     runs: Effect.fn("WorkflowStore.runs")(function* (status, result) {
