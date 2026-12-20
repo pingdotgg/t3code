@@ -59,6 +59,7 @@ import {
 } from "./issueAccess.ts";
 import { issueStatus, issueTimeline } from "./issuePresentation.ts";
 import { WorkflowRunsAbout } from "../workflows/WorkflowRunsAbout.tsx";
+import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
 type IssueAccess = NonNullable<ReturnType<typeof useIssueAccess>>;
@@ -745,7 +746,8 @@ export function IssueScreen() {
 function IssueRoute(props: { readonly params: IssueParams }) {
   const m = useMessages();
   const theme = useTheme();
-  const insets = useSafeArea("bottom", "left", "right");
+  const insets = useSafeArea("left", "right");
+  const bottomInset = useBottomInset();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const { params } = props;
   const target = useMemo(() => issueTarget(params), [params]);
@@ -1043,7 +1045,7 @@ function IssueRoute(props: { readonly params: IssueParams }) {
                   ? m(msg("Leave a comment"))
                   : (access?.blocked ?? m(msg("You cannot comment here.")))
               }
-              bottomInset={insets.bottom}
+              bottomInset={bottomInset}
               onSend={sendComment}
             />
           </KeyboardInset>

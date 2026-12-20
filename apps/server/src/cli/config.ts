@@ -353,7 +353,8 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
     Option.fromUndefinedOr(env.host),
     Option.fromUndefinedOr(bootstrap?.host),
   ).pipe(
-    Option.map((host) => {
+    Option.map((rawHost) => {
+      const host = NetService.unwrapBracketedIpv6Host(rawHost);
       if (isWildcardHost(host)) return normalizeHostname(host);
       // `localhost` resolves to either loopback family, and another OS account can hold this
       // port on the other one. Bind and announce one address so pairing URLs reach this server.
