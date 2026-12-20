@@ -17,7 +17,7 @@ import { ComposerHandleContext, useComposerHandleContext } from "../composerHand
 import { flushSync } from "react-dom";
 import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
 import { setResizePaused } from "../lib/observeResize";
-import { preparedChats } from "../threadSwitch";
+import { keepRecentChats, preparedChats } from "../threadSwitch";
 import { ThreadShowContext } from "../state/useVisibleAtom";
 import { pausableRegistry } from "../state/pausedRegistry";
 import { useComposerDraftStore, type DraftSessionState } from "../composerDraftStore";
@@ -72,7 +72,21 @@ function place(slots: readonly Slot[], chat: Chat, position: number, limit: numb
   return next;
 }
 
-export function ThreadDeck({ background, ...chat }: Chat & { background: boolean }) {
+type ThreadDeckProps = Chat & { background: boolean };
+
+export const ThreadDeck = keepRecentChats ? RecentChats : SingleChat;
+
+function SingleChat({ background, ...chat }: ThreadDeckProps) {
+  return (
+    <BackgroundThreadContext value={background}>
+      <HiddenThreadContext value={background}>
+        <ChatView {...chat} />
+      </HiddenThreadContext>
+    </BackgroundThreadContext>
+  );
+}
+
+function RecentChats({ background, ...chat }: ThreadDeckProps) {
   const [deck] = useState(() =>
     createStore(() => ({
       recent: [] as readonly Slot[],

@@ -1,7 +1,7 @@
 import { createRouter, RouterHistory } from "@tanstack/react-router";
 
 import { observeNavigationBlockers } from "./lib/navigationBlockers";
-import { loadThreadRoute } from "./threadSwitch";
+import { keepRecentChats, loadThreadRoute } from "./threadSwitch";
 import { routeTree } from "./routeTree.gen";
 
 export function getRouter(history: RouterHistory) {
@@ -11,6 +11,7 @@ export function getRouter(history: RouterHistory) {
     context: {},
     defaultPreload: "intent",
   });
+  if (!keepRecentChats) return router;
   // History has accepted the navigation, including Back and Forward. Defer only
   // the router load so blockers still run before we expose the destination.
   const load = router.load;

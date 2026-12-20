@@ -4,6 +4,10 @@ import { create } from "zustand";
 import { dismissChatOverlays } from "./components/chat/threadOverlayRetention";
 import { resolveThreadRouteTarget, type ThreadRouteTarget } from "./threadRoutes";
 
+// In WebKit, resuming a retained timeline and focusing its editor costs more
+// than updating a single chat in place, especially during a run.
+export const keepRecentChats = globalThis.navigator?.vendor !== "Apple Computer, Inc.";
+
 export const usePendingThread = create<ThreadRouteTarget | null>(() => null);
 export const preparedChats = new WeakMap<
   HTMLElement,
@@ -24,7 +28,7 @@ export function focusAfterThreadSwitch(focus: () => void) {
 function finishSwitch() {
   finish?.();
 }
-if (typeof window !== "undefined") {
+if (keepRecentChats && typeof window !== "undefined") {
   window.addEventListener("keydown", finishSwitch, true);
   window.addEventListener("pointerdown", finishSwitch, true);
   window.addEventListener("paste", finishSwitch, true);

@@ -8,6 +8,7 @@ import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
 import { isLoopbackHostname } from "~/environments/primary/target";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentThreadStateAtom } from "~/state/threads";
+import { keepRecentChats } from "~/threadSwitch";
 
 export const useThreadIntent = create<{
   hover: { ref: ScopedThreadRef; startedAt: number } | null;
@@ -44,7 +45,7 @@ export function useThreadIntentPrefetch(threadRef: ScopedThreadRef) {
     clearTimeout(timer.current);
     if (release.current !== null) return;
     const atom = environmentThreadStateAtom(threadRef.environmentId, threadRef.threadId);
-    if (!prepare) {
+    if (!prepare || !keepRecentChats) {
       release.current = appAtomRegistry.mount(atom);
       return;
     }
@@ -81,7 +82,7 @@ export function useThreadIntentPrefetch(threadRef: ScopedThreadRef) {
       timer.current = setTimeout(() => start(true), intentDelay(threadRef));
     },
     onPointerLeave: (event: React.PointerEvent) => {
-      if (event.pointerType === "mouse") return stop();
+      if (keepRecentChats && event.pointerType === "mouse") return stop();
       clearTimeout(timer.current);
       if (release.current !== null) timer.current = setTimeout(stop, RELEASE_DELAY_MS);
     },
