@@ -32,6 +32,35 @@ describe("collectDirectoryPaths", () => {
       "docs/",
     ]);
   });
+
+  it("preserves exact order across repeated, interleaved, and edge-case slashes", () => {
+    expect(
+      collectDirectoryPaths([
+        "",
+        "README.md",
+        "src/lib/a.ts",
+        "src/lib/b.ts",
+        "src/c.ts",
+        "src/lib/deep/d.ts",
+        "/root.ts",
+        "a//b/c.ts",
+        "a//b/d.ts",
+        "docs/",
+        "src/lib/deep/e.ts",
+        "src/other/f.ts",
+      ]),
+    ).toEqual([
+      "src/",
+      "src/lib/",
+      "src/lib/deep/",
+      "/",
+      "a/",
+      "a//",
+      "a//b/",
+      "docs/",
+      "src/other/",
+    ]);
+  });
 });
 
 describe("diffFileTreeModel", () => {
