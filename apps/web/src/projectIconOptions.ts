@@ -1,3 +1,4 @@
+import { searchIconNames } from "@t3tools/client-runtime/icon-search";
 import { ProjectMonogramText } from "@t3tools/contracts";
 import { countProjectMonogramGraphemes } from "@t3tools/shared/projectMonogram";
 import * as Schema from "effect/Schema";
@@ -68,14 +69,7 @@ export const PROJECT_EMOJIS: ReadonlyArray<{ readonly emoji: string; readonly la
 ];
 
 export function filterProjectIconNames(query: string): ReadonlyArray<string> {
-  const normalized = query.trim().toLowerCase().replaceAll(/\s+/g, "-");
-  if (!normalized) return POPULAR_PROJECT_ICONS;
-  const matches: string[] = [];
-  for (const name of lucideIconNames) {
-    if (name.includes(normalized)) matches.push(name);
-    if (matches.length === 60) break;
-  }
-  return matches;
+  return searchIconNames(lucideIconNames, query) ?? POPULAR_PROJECT_ICONS;
 }
 
 // The server also rejects monograms longer than two graphemes (ProjectCommands.ts).

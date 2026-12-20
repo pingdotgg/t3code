@@ -279,6 +279,10 @@
       "types": "./src/state/workspaceUploads.ts",
       "default": "./src/state/workspaceUploads.ts"
     },
+    "./icon-search": {
+      "types": "./src/iconSearch.ts",
+      "default": "./src/iconSearch.ts"
+    },
     "./text-paste": {
       "types": "./src/textPaste.ts",
       "default": "./src/textPaste.ts"
