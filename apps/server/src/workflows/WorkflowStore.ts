@@ -605,16 +605,19 @@ export const make = Effect.gen(function* () {
   const waitColumns = sql`run_id, name, token, schema_json, request_json, watch_json, deadline, opened_at, woke_json`;
   // A run is also about each issue and pull request it touched, such as one it opened.
   const touchedKinds = [WorkflowReferenceKind.issue, WorkflowReferenceKind.pullRequest];
-  const subjectMatch = (subject: { readonly kind: string; readonly key: string } | string) =>
+  type SubjectFilter = { readonly kind: string; readonly key: string } | string;
+  const subjectDeclared = (subject: SubjectFilter) =>
     typeof subject === "string"
-      ? sql`(subject_url = ${subject} OR subject_key = ${subject} OR run_id IN (
-          SELECT run_id FROM workflow_run_references
-          WHERE ${sql.in("kind", touchedKinds)} AND (url = ${subject} OR key = ${subject})
-        ))`
-      : sql`((subject_kind = ${subject.kind} AND subject_key = ${subject.key}) OR run_id IN (
-          SELECT run_id FROM workflow_run_references
-          WHERE ${sql.in("kind", touchedKinds)} AND kind = ${subject.kind} AND key = ${subject.key}
-        ))`;
+      ? sql`(subject_url = ${subject} OR subject_key = ${subject})`
+      : sql`(subject_kind = ${subject.kind} AND subject_key = ${subject.key})`;
+  const subjectTouched = (subject: SubjectFilter) =>
+    typeof subject === "string"
+      ? sql`${sql.in("kind", touchedKinds)} AND (url = ${subject} OR key = ${subject})`
+      : sql`${sql.in("kind", touchedKinds)} AND kind = ${subject.kind} AND key = ${subject.key}`;
+  const subjectMatch = (subject: SubjectFilter) =>
+    sql`(${subjectDeclared(subject)} OR run_id IN (
+      SELECT run_id FROM workflow_run_references WHERE ${subjectTouched(subject)}
+    ))`;
   const runColumns = sql`run_id, workflow, idempotency_key, version, engine_tag, title, status, detail, parent_run_id, parent_wait, pauses, held, tags_json, subject_json, started_at, updated_at, ended_at`;
   const summaryColumns = sql`${runColumns}, result_json`;
   const previewColumns = sql`${runColumns}, COALESCE(
@@ -1834,11 +1837,18 @@ export const make = Effect.gen(function* () {
         filter.status === "completed" &&
         filter.subject !== undefined &&
         filter.workflow === undefined &&
+        // Counted apart: `run_id IN` would list every reference to the subject before any limit.
         (yield* sql<{ readonly runs: number }>`
-          SELECT count(*) AS runs FROM (
-            SELECT 1 FROM workflow_runs r WHERE ${subjectMatch(filter.subject)}
-            LIMIT ${SUBJECT_FIRST_MAX_RUNS}
-          )
+          SELECT max(
+            (SELECT count(*) FROM (
+              SELECT 1 FROM workflow_runs WHERE ${subjectDeclared(filter.subject)}
+              LIMIT ${SUBJECT_FIRST_MAX_RUNS}
+            )),
+            (SELECT count(*) FROM (
+              SELECT 1 FROM workflow_run_references WHERE ${subjectTouched(filter.subject)}
+              LIMIT ${SUBJECT_FIRST_MAX_RUNS}
+            ))
+          ) AS runs
         `)[0]!.runs < SUBJECT_FIRST_MAX_RUNS;
       // Only the filters given, so SQLite can use an index for them.
       const where = sql.and([

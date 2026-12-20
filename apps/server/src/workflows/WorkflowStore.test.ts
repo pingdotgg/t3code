@@ -652,10 +652,16 @@ it.effect("reads that run on every change or sweep do not read every run", () =>
       yield* store.runTags("r2", ["pr"]);
       const pr = { kind: "pullRequest", key: "me/app#1", address: { n: 1 }, title: "Fix" };
       yield* store.runSubject("r2", { ...pr, url: "https://x/pr/1" });
+      // Runs that only touched the subject: a run keeps its references when its subject changes.
       yield* sql`
         WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ${WorkflowStore.SUBJECT_FIRST_MAX_RUNS})
-        INSERT INTO workflow_runs (run_id, workflow, version, engine_tag, idempotency_key, title, status, started_at, updated_at, subject_kind, subject_key, subject_url)
-        SELECT 'busy' || i, 'busy', 1, 'busy@1', 'busy' || i, 'busy', 'completed', '2000-01-01', '2000-01-01', 'pullRequest', 'me/app#2', 'https://x/pr/2' FROM n
+        INSERT INTO workflow_runs (run_id, workflow, version, engine_tag, idempotency_key, title, status, started_at, updated_at)
+        SELECT 'busy' || i, 'busy', 1, 'busy@1', 'busy' || i, 'busy', 'completed', '2000-01-01', '2000-01-01' FROM n
+      `;
+      yield* sql`
+        INSERT INTO workflow_run_references (run_id, kind, key, address_json, title, url, steps_json, origin, noted_at)
+        SELECT run_id, 'pullRequest', 'me/app#2', '{}', 'Busy', 'https://x/pr/2', '[]', 'step', started_at
+        FROM workflow_runs WHERE workflow = 'busy'
       `;
       const reads = {
         list: store.runs(undefined),
@@ -735,6 +741,13 @@ it.effect("reads that run on every change or sweep do not read every run", () =>
         plans.listOfCompletedBusySubject!.some((detail) =>
           detail.includes("workflow_runs_status_started"),
         ),
+        JSON.stringify(plans.listOfCompletedBusySubject),
+      );
+      // Choosing the plan never lists all of a busy subject's references; only the listing does.
+      assert.strictEqual(
+        plans.listOfCompletedBusySubject!.filter((detail) => detail.startsWith("LIST SUBQUERY"))
+          .length,
+        1,
         JSON.stringify(plans.listOfCompletedBusySubject),
       );
       assert.deepStrictEqual(
