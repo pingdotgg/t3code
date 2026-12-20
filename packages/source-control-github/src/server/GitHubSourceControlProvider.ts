@@ -44,6 +44,7 @@ import {
   type NormalizedGitHubPullRequestRecord,
 } from "./gitHubPullRequests.ts";
 import {
+  defaultGitHubHost,
   gitHubApiHostForRemote,
   parseFetchRemotes,
   parseGitHubRepositorySelector,
@@ -632,7 +633,7 @@ export const make = Effect.gen(function* () {
     }) {
       const envRepository = environment.GH_REPO?.trim();
       const hostHint = input.host ?? contextHost(input.context);
-      const defaultHost = (hostHint ?? environment.GH_HOST ?? "github.com").toLowerCase();
+      const defaultHost = hostHint?.toLowerCase() ?? defaultGitHubHost(environment);
       if (envRepository) {
         const locator = parseGitHubRepositorySelector(envRepository, defaultHost);
         if (locator !== null) return locator;
@@ -1293,7 +1294,7 @@ export const make = Effect.gen(function* () {
           input.host ??
           (yield* resolveRepository(input).pipe(
             Effect.map((locator) => locator.host),
-            Effect.orElseSucceed(() => environment.GH_HOST ?? "github.com"),
+            Effect.orElseSucceed(() => defaultGitHubHost(environment)),
           ))
         ).toLowerCase();
         const bareName = input.repository.trim().replace(/\.git$/i, "");
@@ -1341,7 +1342,7 @@ export const make = Effect.gen(function* () {
       function* (input) {
         const locator = parseGitHubRepositorySelector(
           input.repository,
-          (environment.GH_HOST ?? "github.com").toLowerCase(),
+          defaultGitHubHost(environment),
         );
         // An organization's repository is created by the account Settings choose for its owner.
         const asOwner = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
@@ -1351,7 +1352,7 @@ export const make = Effect.gen(function* () {
         const viewer = locator === null ? null : yield* asOwner(readViewerLogin(locator.host));
         const owner = locator?.owner ?? viewer;
         const name = locator?.name ?? input.repository.trim();
-        const host = locator?.host ?? (environment.GH_HOST?.trim().toLowerCase() || "github.com");
+        const host = locator?.host ?? defaultGitHubHost(environment);
         const isViewer = viewer !== null && owner?.toLowerCase() === viewer.toLowerCase();
         const response = yield* asOwner(
           rest(

@@ -11,6 +11,7 @@ import type * as Redacted from "effect/Redacted";
 import * as GitHubClient from "../shared/definition.ts";
 import * as GitHubCredentials from "./GitHubCredentials.ts";
 import {
+  defaultGitHubHost,
   parseGitHubRepositorySelector,
   resolveGitHubRepository,
 } from "./gitHubRepositoryResolution.ts";
@@ -45,7 +46,7 @@ export const make = Effect.gen(function* () {
 
   /** The repository `gh` would act on in `cwd`: GH_REPO, then the remotes. */
   const repositoryOf = Effect.fnUntraced(function* (cwd: string) {
-    const defaultHost = environment.GH_HOST?.trim().toLowerCase() || "github.com";
+    const defaultHost = defaultGitHubHost(environment);
     const override = environment.GH_REPO?.trim();
     const fromEnvironment = override ? parseGitHubRepositorySelector(override, defaultHost) : null;
     if (fromEnvironment !== null) return fromEnvironment;

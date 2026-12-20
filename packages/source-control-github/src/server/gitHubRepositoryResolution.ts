@@ -10,6 +10,11 @@ export interface GitHubRepositoryLocator {
   readonly name: string;
 }
 
+/** The host `gh` uses when nothing names one: `GH_HOST`, where a blank value means github.com. */
+export function defaultGitHubHost(environment: { readonly GH_HOST?: string | undefined }): string {
+  return environment.GH_HOST?.trim().toLowerCase() || "github.com";
+}
+
 export function parseFetchRemotes(
   remotes: string,
 ): ReadonlyArray<{ readonly name: string; readonly url: string }> {

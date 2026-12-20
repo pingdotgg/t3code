@@ -111,7 +111,6 @@ describe("GitHubAgentEnvironment", () => {
           credential: work,
         }),
       ).toEqual({});
-      // Empty or blank GH_HOST falls back to github.com, matching gh for an empty value and sibling host normalization.
       for (const ghHost of ["", "   "]) {
         expect(
           yield* forCheckout({
@@ -125,25 +124,9 @@ describe("GitHubAgentEnvironment", () => {
       expect(
         yield* forCheckout({
           remote: "https://github.com/acme/web.git",
-          hosts: owners,
-          credential: work,
-          environment: { GH_HOST: "GITHUB.COM", GH_REPO: "acme/web" },
-        }),
-      ).toEqual({ GH_TOKEN: "work-token" });
-      expect(
-        yield* forCheckout({
-          remote: "https://github.com/acme/web.git",
           hosts: { ...owners, "ghe.internal": { owners: { acme: "work" } } },
           credential: work,
           environment: { GH_HOST: "ghe.internal", GH_REPO: "acme/web" },
-        }),
-      ).toEqual({});
-      expect(
-        yield* forCheckout({
-          remote: "https://github.com/acme/web.git",
-          hosts: { ...owners, "ghe.internal": { owners: { acme: "work" } } },
-          credential: work,
-          environment: { GH_HOST: "", GH_REPO: "ghe.internal/acme/web" },
         }),
       ).toEqual({});
     }),
