@@ -25,7 +25,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import { repositoryIdentityResolverTestLayer } from "../../testkit/PullRequestFixtures.ts";
-import { linkCreatedPullRequest } from "./linkCreatedPullRequest.ts";
+import { createdPullRequestKey, linkCreatedPullRequest } from "./linkCreatedPullRequest.ts";
 
 const PROJECT_ID = ProjectId.make("project-1");
 const THREAD_ID = ThreadId.make("thread-1");
@@ -162,4 +162,22 @@ describe("linkCreatedPullRequest", () => {
       });
     }).pipe(Effect.provide(makeTestLayer())),
   );
+
+  it("keeps a non-default port in the created pull request's host", () => {
+    expect(
+      createdPullRequestKey(
+        prResult({
+          status: "created",
+          number: 7,
+          url: "http://forge.example:3000/acme/web/pulls/7",
+        }),
+        null,
+      ),
+    ).toEqual({
+      host: "forge.example:3000",
+      repository: "acme/web",
+      number: 7,
+      url: "http://forge.example:3000/acme/web/pulls/7",
+    });
+  });
 });
