@@ -316,6 +316,7 @@ patchedDependencies:
   electron-updater@6.8.9: patches/electron-updater@6.8.9.patch
   # Preserve resume for runs saved before 1.5.4. Report startup phases and keep background
   # shells alive for the host. Refresh model lists on a miss and clone marketplace caches sparsely.
+  # Route native AskQuestion queries to the current local send when it has a listener.
   "@cursor/sdk@1.5.5": patches/@cursor__sdk@1.5.5.patch
   # Android: a marker orient other than "auto" or a number (auto-start-reverse) no longer throws.
   react-native-svg@15.16.1: patches/react-native-svg@15.16.1.patch

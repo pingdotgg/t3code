@@ -37,6 +37,7 @@ import { vi } from "vite-plus/test";
 import { cursorMcpServers, cursorRuntimeAgentPolicy, makeCursorAgentOptions } from "./adapter.ts";
 import * as CursorAgentSdk from "./CursorAgentSdk.ts";
 import * as CursorSdk from "./CursorSdk.ts";
+import { makeCursorAgentSdkProcessRunner } from "./CursorAgentSdkProcessRunner.ts";
 import { CURSOR_TEST_LAYER, cursorRunResult, openCursorHarness } from "./fakeCursorRunner.ts";
 import { cursorWorkspaceMcpServers } from "./workspaceMcpServers.ts";
 
@@ -1497,6 +1498,86 @@ describe("CursorAdapter", () => {
       }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
+  it.live(
+    "round-trips native AskQuestion answers and dismissals through the worker and clears pending input on Stop",
+    () =>
+      Effect.gen(function* () {
+        const { home, backend } = yield* liveCursorEnv("cursor-ask-question-");
+        backend.askQuestions();
+        const command = yield* HostProcess.ExecutablePath;
+        const runner = yield* makeCursorAgentSdkProcessRunner({
+          resolveLaunch: Effect.succeed({
+            command,
+            args: [
+              "--input-type=module",
+              "--eval",
+              `import * as NodeServices from ${JSON.stringify(import.meta.resolve("@effect/platform-node/NodeServices"))};
+             import { runCursorSdkWorker } from ${JSON.stringify(new URL("./CursorAgentSdkWorker.ts", import.meta.url).href)};
+             await runCursorSdkWorker(NodeServices.layer);`,
+            ],
+            env: {
+              HOME: home,
+              USERPROFILE: home,
+              CURSOR_CONFIG_DIR: home,
+              CURSOR_BACKEND_URL: cursorBackendUrl,
+            },
+          }),
+          protocolLoggerFor: () => undefined,
+        });
+        const { harness, thread } = yield* openCursorHarness({
+          cwd: home,
+          model: "composer-2",
+          environment: { CURSOR_API_KEY: "synthetic-cursor-api-key" },
+          open: runner.open,
+        });
+        const turn = yield* thread.startTurn("Ask before continuing.");
+        const first = yield* turn.awaitRequest();
+        assert.equal(first.kind, "user_input");
+        const item = harness
+          .eventsOf("turn_item.updated")
+          .find(({ turnItem }) => turnItem.type === "user_input_request")?.turnItem;
+        assert.equal(item?.type, "user_input_request");
+        if (item?.type !== "user_input_request") return;
+        assert.equal(item.questions[0]?.question, "Which color?");
+        assert.equal(item.questions[0]?.options[0]?.value, "blue");
+        assert.isTrue(
+          Exit.isFailure(
+            yield* Effect.exit(turn.respond({ requestId: first.id, answers: { color: " " } })),
+          ),
+        );
+        yield* turn.respond({ requestId: first.id, answers: { color: "blue" } });
+        const response = yield* Deferred.await(backend.questionAnswer);
+        assert.equal(protoPath(response, [1, 1, 1])?.toString(), "color");
+        assert.equal(protoPath(response, [1, 1, 2])?.toString(), "blue");
+        const pending = (nativeId: string) =>
+          harness.awaitEventOf(
+            "runtime_request.updated",
+            ({ runtimeRequest }) =>
+              runtimeRequest.nativeRequestRef?.nativeId === nativeId &&
+              runtimeRequest.status === "pending",
+          );
+        const second = yield* pending("tool-2");
+        yield* turn.respond({ requestId: second.runtimeRequest.id, decision: "cancel" });
+        const dismissed = yield* Deferred.await(backend.dismissal);
+        assert.isDefined(protoPath(dismissed, [3, 1]));
+        assert.isUndefined(protoGet(dismissed, 1));
+        const next = yield* pending("tool-3");
+        yield* turn.interrupt();
+        yield* turn.awaitTerminal();
+        assert.deepEqual(
+          harness.eventsOf("runtime_request.updated").map((e) => e.runtimeRequest.status),
+          ["pending", "resolved", "pending", "cancelled", "pending", "cancelled"],
+        );
+        assert.isTrue(
+          Exit.isFailure(
+            yield* Effect.exit(
+              turn.respond({ requestId: next.runtimeRequest.id, answers: { color: "blue" } }),
+            ),
+          ),
+        );
+      }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
+  );
+
   it.live("loads ancestor Cursor rules and excludes symlinks to unrelated files", () =>
     Effect.gen(function* () {
       const { fileSystem, path, home, backend } = yield* liveCursorEnv("cursor-ancestor-rules-");
@@ -2064,9 +2145,29 @@ const fakeCursorBackend = Effect.gen(function* () {
     Buffer.concat([Buffer.from([0x08, 0x01]), protoField(15, Buffer.from("ctx")), protoField(10)]),
   );
   const models = ["composer-2"];
-  const runFrame = Buffer.alloc(5 + requestContextExec.length);
-  runFrame.writeUInt32BE(requestContextExec.length, 1);
-  requestContextExec.copy(runFrame, 5);
+  const questionAnswer = yield* Deferred.make<Buffer>();
+  const dismissal = yield* Deferred.make<Buffer>();
+  let asking = false;
+  let stream: NodeHttp.ServerResponse | undefined;
+  const frame = (message: Buffer) => {
+    const data = Buffer.alloc(5 + message.length);
+    data.writeUInt32BE(message.length, 1);
+    message.copy(data, 5);
+    return data;
+  };
+  // AgentServerMessage.interaction_query -> InteractionQuery.ask_question_interaction_query
+  const questionFrame = (id: number) => {
+    const text = (field: number, value: string) => protoField(field, Buffer.from(value));
+    const option = Buffer.concat([text(1, "blue"), text(2, "Blue")]);
+    const question = Buffer.concat([
+      text(1, "color"),
+      text(2, "Which color?"),
+      protoField(3, option),
+    ]);
+    const args = Buffer.concat([text(1, "Color"), protoField(2, question)]);
+    const query = Buffer.concat([protoField(1, args), text(2, `tool-${id}`)]);
+    return frame(protoField(7, Buffer.concat([Buffer.from([0x08, id]), protoField(3, query)])));
+  };
   const server = NodeHttp.createServer((request, response) => {
     const chunks: Array<Buffer> = [];
     request.on("data", (chunk: Buffer) => chunks.push(chunk));
@@ -2082,11 +2183,21 @@ const fakeCursorBackend = Effect.gen(function* () {
           return;
         case "/agent.v1.AgentService/RunSSE":
           response.writeHead(200, { "content-type": "application/connect+proto" });
-          response.write(runFrame);
+          stream = response;
+          response.write(asking ? questionFrame(1) : frame(requestContextExec));
           return;
         case "/aiserver.v1.BidiService/BidiAppend": {
           const appended = protoGet(Buffer.concat(chunks), 1);
-          const success = protoPath(Buffer.from(appended?.toString() ?? "", "hex"), [2, 10, 1]);
+          const message = Buffer.from(appended?.toString() ?? "", "hex");
+          // AgentClientMessage.interaction_response -> AskQuestionInteractionResponse.result
+          const result = protoPath(message, [6, 3, 1]);
+          if (result) {
+            if (Deferred.doneUnsafe(questionAnswer, Effect.succeed(result)))
+              stream?.write(questionFrame(2));
+            else if (Deferred.doneUnsafe(dismissal, Effect.succeed(result)))
+              stream?.write(questionFrame(3));
+          }
+          const success = protoPath(message, [2, 10, 1]);
           if (success !== undefined) {
             const context = protoGet(success, 1);
             Deferred.doneUnsafe(
@@ -2116,7 +2227,15 @@ const fakeCursorBackend = Effect.gen(function* () {
         server.close(() => resume(Effect.void));
       }),
   );
-  return { requestContext, models };
+  return {
+    requestContext,
+    models,
+    questionAnswer,
+    dismissal,
+    askQuestions: () => {
+      asking = true;
+    },
+  };
 });
 
 function protoVarint(value: number): Buffer {

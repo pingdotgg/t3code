@@ -61,7 +61,7 @@ export const CursorProviderCapabilities = {
     emitsPlanUpdated: true,
     emitsTodoList: true,
     emitsProposedPlan: true,
-    supportsStructuredQuestions: false,
+    supportsStructuredQuestions: true,
     planDeltasHaveItemIds: true,
   },
   subagents: {
@@ -93,7 +93,7 @@ export const CursorProviderCapabilities = {
     nativeThreadIds: "strong",
     nativeTurnIds: "strong",
     nativeItemIds: "weak",
-    nativeRequestIds: "none",
+    nativeRequestIds: "weak",
   },
   runtimePolicy: {
     enforcement: "native",

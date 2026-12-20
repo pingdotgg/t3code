@@ -26,6 +26,11 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
 import * as CursorSdk from "./CursorSdk.ts";
+import {
+  makeCursorQuestions,
+  type CursorQuestion,
+  type CursorQuestionResult,
+} from "./cursorQuestions.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 
 export const CURSOR_AGENT_SDK_PROTOCOL = "cursor-agent-sdk.local" as const;
@@ -118,6 +123,7 @@ export interface CursorAgentSdkOpenInput {
 export interface CursorAgentSdkSendInput<Error> {
   readonly message: string | SDKUserMessage;
   readonly options?: Omit<SendOptions, "onDelta">;
+  readonly onQuestion?: (request: CursorQuestion) => Effect.Effect<void>;
   readonly onDelta?: (update: InteractionUpdate) => Effect.Effect<void, Error>;
   /** Runs `agent.summarize()` instead, which takes no message or options. */
   readonly summarize?: boolean;
@@ -155,6 +161,10 @@ export interface CursorAgentSdkRun {
   readonly agentId: string;
   readonly wait: Effect.Effect<RunResult, CursorAgentSdkRunnerError>;
   readonly cancel: Effect.Effect<void, CursorAgentSdkRunnerError>;
+  readonly answerQuestion?: (
+    id: string,
+    result: CursorQuestionResult,
+  ) => Effect.Effect<boolean, CursorAgentSdkRunnerError>;
   /** Absent on test doubles that never steer. The live runner always sets it. */
   readonly steer?: (text: string) => Effect.Effect<SteerAckOutcome, CursorAgentSdkRunnerError>;
 }
@@ -746,6 +756,7 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
         ...(cwd === undefined ? {} : { cwd }),
         ...(effectiveStore === undefined ? {} : { store: effectiveStore }),
       };
+      const questionListeners = new Set<ReturnType<typeof makeCursorQuestions>>();
       let abandonedRunRecoveryAvailable = input.operation === "resume";
       const storeView = async () =>
         storePlatform ??
@@ -811,10 +822,27 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
             return callbackChain;
           };
 
+          const onQuestion = sendInput.onQuestion;
+          const questions =
+            onQuestion === undefined || sendInput.summarize === true
+              ? undefined
+              : makeCursorQuestions((question) =>
+                  Effect.runPromiseWith(context)(onQuestion(question)),
+                );
+          if (questions) questionListeners.add(questions);
+          const closeQuestions = Effect.sync(() => {
+            if (questions) {
+              questions.close();
+              questionListeners.delete(questions);
+            }
+          });
           const startSdkRun = () => {
             if (sendInput.summarize === true) return agent.summarize();
+            // onAskQuestion is a per-send extension in our pinned SDK patch.
+            const local = { ...sendInput.options?.local, onAskQuestion: questions?.onAskQuestion };
             const options: SendOptions = {
               ...sendInput.options,
+              ...(questions === undefined ? {} : { local }),
               onDelta: async ({ update }) => {
                 if (!callbacksReady) {
                   pendingUpdates.push(update);
@@ -891,6 +919,7 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
                   return yield* startRun();
                 }),
             ),
+            Effect.onError(() => closeQuestions),
           );
           abandonedRunRecoveryAvailable = false;
           runId = run.id;
@@ -914,6 +943,12 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
           return {
             runId: run.id,
             agentId: run.agentId,
+            ...(questions === undefined
+              ? {}
+              : {
+                  answerQuestion: (id: string, result: CursorQuestionResult) =>
+                    Effect.sync(() => questions.answer(id, result)),
+                }),
             wait: Effect.tryPromise({
               try: async () => {
                 const result = await run.wait();
@@ -925,6 +960,7 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
               },
               catch: (cause) => runnerError(cause, "run.wait"),
             }).pipe(
+              Effect.ensuring(closeQuestions),
               Effect.tap((result) =>
                 log({
                   direction: "incoming",
@@ -987,6 +1023,7 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
                   catch: (cause) => runnerError(cause, "run.cancel"),
                 }),
               ),
+              Effect.ensuring(closeQuestions),
             ),
           } satisfies CursorAgentSdkRun;
         }),
@@ -1125,6 +1162,8 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
           Effect.andThen(
             Effect.try({
               try: () => {
+                for (const questions of questionListeners) questions.close();
+                questionListeners.clear();
                 // A resumed session may already listen for this agent.
                 if (backgroundShellListeners.get(agent.agentId) === shellListener) {
                   backgroundShellListeners.delete(agent.agentId);

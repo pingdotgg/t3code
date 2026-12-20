@@ -27,6 +27,7 @@ import {
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ProviderTurn,
   type OrchestrationV2Subagent,
+  type OrchestrationV2RuntimeRequest,
   type OrchestrationV2TurnItem,
   mcpServerVariableRecord,
   type ProviderInstanceId,
@@ -46,6 +47,7 @@ import * as Ref from "effect/Ref";
 import * as Scope from "effect/Scope";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as Semaphore from "effect/Semaphore";
 
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
@@ -84,6 +86,7 @@ import {
 } from "@t3tools/provider-core/server/subagentProjection";
 import * as CursorAgentSdk from "./CursorAgentSdk.ts";
 import { isCursorSdkError } from "./sdk.ts";
+import { type CursorQuestion, cursorQuestionResult } from "./cursorQuestions.ts";
 export { cursorSdkModelSelection } from "./sdkModel.ts";
 
 import { CursorProviderCapabilities } from "./capabilities.ts";
@@ -927,7 +930,15 @@ interface ActiveCursorTextStream {
   nextSegment: number;
 }
 
+interface PendingCursorQuestion {
+  readonly nativeId: string;
+  readonly request: OrchestrationV2RuntimeRequest;
+  readonly node: OrchestrationV2ExecutionNode;
+  readonly item: Extract<OrchestrationV2TurnItem, { type: "user_input_request" }>;
+}
+
 interface ActiveCursorTurn {
+  readonly questions: Map<OrchestrationV2RuntimeRequest["id"], PendingCursorQuestion>;
   readonly input: ProviderAdapter.ProviderAdapterTurnInput;
   readonly run: CursorAgentSdk.CursorAgentSdkRun;
   readonly providerTurnId: OrchestrationV2ProviderTurn["id"];
@@ -1251,6 +1262,127 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
             context.itemOrdinals.set(nativeItemId, ordinal);
             return ordinal;
           });
+
+        // A tool can finish the run immediately after the worker receives its answer.
+        // Serialize that acknowledgement with Stop, session close and the terminal event.
+        const questionPermit = yield* Semaphore.make(1);
+        const showQuestion = Effect.fnUntraced(
+          function* (context: ActiveCursorTurn, question: CursorQuestion) {
+            if (context.finalized || context.interrupted) return;
+            const driver = CursorAgentSdk.CURSOR_PROVIDER;
+            const { threadId, runId, rootNodeId, providerThread } = context.input;
+            const { providerTurnId } = context;
+            const requestId = yield* idAllocator.allocate.runtimeRequest({
+              driver,
+              providerTurnId,
+              nativeRequestId: question.id,
+            });
+            const nodeId = idAllocator.derive.approvalNode({ requestId });
+            const createdAt = yield* DateTime.now;
+            const nativeItemRef = { driver, nativeId: question.id, strength: "weak" as const };
+            const base = {
+              threadId,
+              runId,
+              providerThreadId: providerThread.id,
+              providerTurnId,
+              nativeItemRef,
+              status: "waiting" as const,
+              startedAt: createdAt,
+              completedAt: null,
+            };
+            const request: OrchestrationV2RuntimeRequest = {
+              id: requestId,
+              nodeId,
+              providerTurnId,
+              nativeRequestRef: nativeItemRef,
+              kind: "user_input",
+              status: "pending",
+              responseCapability: { type: "live", providerSessionId: input.providerSessionId },
+              createdAt,
+              resolvedAt: null,
+            };
+            const node: OrchestrationV2ExecutionNode = {
+              ...base,
+              id: nodeId,
+              parentNodeId: rootNodeId,
+              rootNodeId,
+              kind: "user_input_request",
+              countsForRun: false,
+              runtimeRequestId: requestId,
+              checkpointScopeId: null,
+            };
+            const item: PendingCursorQuestion["item"] = {
+              ...base,
+              id: idAllocator.derive.approvalTurnItem({ requestId }),
+              nodeId,
+              parentItemId: null,
+              ordinal: yield* resolveItemOrdinal(context, `question:${question.id}`),
+              title: null,
+              updatedAt: createdAt,
+              type: "user_input_request",
+              requestId,
+              questions: question.questions,
+            };
+            context.questions.set(requestId, { nativeId: question.id, request, node, item });
+            // Publish the actionable request last so a fast answer can already find its questions.
+            yield* emitProviderEvent({ type: "node.updated", driver, node });
+            yield* emitProviderEvent({ type: "turn_item.updated", driver, turnItem: item });
+            yield* emitProviderEvent({
+              type: "runtime_request.updated",
+              driver,
+              threadId,
+              runtimeRequest: request,
+            });
+          },
+          (effect, context, question) =>
+            effect.pipe(
+              questionPermit.withPermits(1),
+              Effect.catch(
+                () =>
+                  context.run
+                    .answerQuestion?.(question.id, {
+                      rejected: { reason: "T3 could not open the question." },
+                    })
+                    .pipe(Effect.ignore) ?? Effect.void,
+              ),
+            ),
+        );
+
+        const finishQuestion = Effect.fnUntraced(function* (
+          context: ActiveCursorTurn,
+          pending: PendingCursorQuestion,
+          answers?: ProviderAdapter.ProviderAdapterRuntimeRequestResponseInput["answers"],
+        ) {
+          const { request, node, item } = pending;
+          context.questions.delete(request.id);
+          const driver = CursorAgentSdk.CURSOR_PROVIDER;
+          const completedAt = yield* DateTime.now;
+          const status = answers === undefined ? "cancelled" : "completed";
+          yield* emitProviderEvent({
+            type: "runtime_request.updated",
+            driver,
+            threadId: node.threadId,
+            runtimeRequest: {
+              ...request,
+              status: answers === undefined ? "cancelled" : "resolved",
+              ...(answers === undefined ? {} : { answers }),
+              resolvedAt: completedAt,
+            },
+          });
+          yield* emitProviderEvent({
+            type: "node.updated",
+            driver,
+            node: { ...node, status, completedAt },
+          });
+          yield* emitProviderEvent({
+            type: "turn_item.updated",
+            driver,
+            turnItem: { ...item, status, completedAt, updatedAt: completedAt },
+          });
+        });
+        const cancelQuestions = Effect.fnUntraced(function* (context: ActiveCursorTurn) {
+          for (const pending of context.questions.values()) yield* finishQuestion(context, pending);
+        }, questionPermit.withPermits(1));
 
         const emitNotice = Effect.fnUntraced(function* (context: ActiveCursorTurn, text: string) {
           const nativeItemId = `notice:${context.run.runId}:${context.itemOrdinals.size}`;
@@ -2599,6 +2731,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
             return;
           }
           input.context.finalized = true;
+          yield* cancelQuestions(input.context);
           const completedAt = yield* DateTime.now;
           for (const tool of input.context.tools.values()) {
             yield* emitToolArtifacts({
@@ -3051,6 +3184,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
               });
             }
             const pendingUpdates: Array<InteractionUpdate> = [];
+            const pendingQuestions: Array<CursorQuestion> = [];
             let context: ActiveCursorTurn | null = null;
             let starting = true;
             // The message depends on which servers run, so a retry without blocked servers rebuilds it.
@@ -3111,6 +3245,12 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                       ? {}
                       : { mcpServers: turnMcpServers }),
                   },
+                  onQuestion: (question) =>
+                    context === null
+                      ? Effect.sync(() => {
+                          pendingQuestions.push(question);
+                        })
+                      : showQuestion(context, question),
                   onDelta: (update) => {
                     if (context === null) {
                       return Effect.sync(() => {
@@ -3206,6 +3346,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
               startedAt,
               completed,
               itemOrdinals: new Map(),
+              questions: new Map(),
               tools: new Map(),
               subagents: new Map(),
               assistant: {
@@ -3251,6 +3392,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
               yield* handleInteractionUpdate(context, update);
             }
 
+            for (const question of pendingQuestions) yield* showQuestion(context, question);
             yield* sdkRun.wait.pipe(
               Effect.flatMap((result) =>
                 Effect.gen(function* () {
@@ -3360,6 +3502,11 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
         );
 
         const closeSession = Effect.fnUntraced(function* () {
+          const turn = yield* Ref.get(activeTurn);
+          if (turn !== null) {
+            turn.interrupted = true;
+            yield* cancelQuestions(turn);
+          }
           yield* stopBackgroundShells();
           const existing = yield* Ref.get(liveAgent);
           if (existing !== null) {
@@ -3614,6 +3761,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                 });
               }
               context.interrupted = true;
+              yield* cancelQuestions(context);
               yield* context.run.cancel;
               const stopped = yield* Deferred.await(context.completed).pipe(
                 Effect.timeoutOption("10 seconds"),
@@ -3641,17 +3789,51 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                 ),
               ),
           ),
-          respondToRuntimeRequest: (requestInput) =>
-            Effect.fail(
-              new ProviderAdapter.ProviderAdapterRuntimeRequestResponseError({
-                driver: CursorAgentSdk.CURSOR_PROVIDER,
-                requestId: requestInput.requestId,
-                cause: new ProviderAdapter.ProviderAdapterProtocolError({
+          respondToRuntimeRequest: Effect.fn("CursorAdapter.respondToRuntimeRequest")(
+            function* (requestInput: ProviderAdapter.ProviderAdapterRuntimeRequestResponseInput) {
+              const context = yield* Ref.get(activeTurn);
+              const pending = context?.questions.get(requestInput.requestId);
+              const protocolError = (detail: string) =>
+                new ProviderAdapter.ProviderAdapterProtocolError({
                   driver: CursorAgentSdk.CURSOR_PROVIDER,
-                  detail: "Cursor Agent SDK does not expose interactive approval requests.",
-                }),
-              }),
-            ),
+                  detail,
+                });
+              if (
+                !context ||
+                !pending ||
+                context.interrupted ||
+                context.finalized ||
+                !context.run.answerQuestion
+              ) {
+                return yield* protocolError("This Grok Build question is no longer pending.");
+              }
+              const cancelled =
+                requestInput.decision === "cancel" || requestInput.decision === "decline";
+              const result = cancelled
+                ? { rejected: { reason: "The user dismissed this question." } }
+                : cursorQuestionResult(pending.item.questions, requestInput.answers);
+              if (result === undefined)
+                return yield* protocolError("Answer each question before submitting.");
+              const accepted = yield* context.run.answerQuestion(pending.nativeId, result);
+              if (!accepted) {
+                yield* finishQuestion(context, pending);
+                return yield* protocolError("This Grok Build question has expired.");
+              }
+              yield* finishQuestion(context, pending, cancelled ? undefined : requestInput.answers);
+            },
+            (effect, requestInput) =>
+              effect.pipe(
+                questionPermit.withPermits(1),
+                Effect.mapError(
+                  (cause) =>
+                    new ProviderAdapter.ProviderAdapterRuntimeRequestResponseError({
+                      driver: CursorAgentSdk.CURSOR_PROVIDER,
+                      requestId: requestInput.requestId,
+                      cause,
+                    }),
+                ),
+              ),
+          ),
           readThreadSnapshot: Effect.fn("CursorAdapter.readThreadSnapshot")(
             function* (snapshotInput) {
               const requestedAgentId = nativeThreadId(snapshotInput.providerThread);
@@ -3693,15 +3875,19 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                   ];
                 },
               );
+              const active = yield* Ref.get(activeTurn);
+              const turn =
+                active?.input.providerThread.id === snapshotInput.providerThread.id ? active : null;
               return {
                 providerThread: {
                   ...snapshotInput.providerThread,
                   providerSessionId: input.providerSessionId,
-                  status: "idle" as const,
+                  status: turn === null ? ("idle" as const) : ("active" as const),
                   updatedAt: now,
                 },
                 messages: projectedMessages,
-                runtimeRequests: [],
+                runtimeRequests:
+                  turn === null ? [] : [...turn.questions.values()].map(({ request }) => request),
                 providerPayload: {
                   agentId: requestedAgentId,
                   messages,

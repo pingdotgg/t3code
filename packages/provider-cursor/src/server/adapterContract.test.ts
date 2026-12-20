@@ -1,4 +1,5 @@
 import type { InteractionUpdate } from "@cursor/sdk";
+import { assert } from "@effect/vitest";
 import { ProviderInstanceId } from "@t3tools/contracts";
 import * as AdapterContract from "@t3tools/provider-testing/adapterContract";
 import * as Deferred from "effect/Deferred";
@@ -6,6 +7,7 @@ import * as Effect from "effect/Effect";
 
 import { makeCursorAdapter } from "./adapter.ts";
 import * as CursorAgentSdk from "./CursorAgentSdk.ts";
+import type { CursorQuestionResult } from "./cursorQuestions.ts";
 import {
   CURSOR_PLATFORM_LAYER,
   cursorRunResult,
@@ -48,10 +50,68 @@ AdapterContract.suite("CursorAdapter", {
       });
       return { adapter, awaitTurnStarted: Deferred.await(started) };
     }),
-  runtimeRequest: {
-    unsupported:
-      "CursorAdapter handles tool permissions via SDK workspace policy without interactive runtime requests",
-  },
+  runtimeRequest: () =>
+    Effect.gen(function* () {
+      const received = yield* Deferred.make<CursorQuestionResult>();
+      const { adapter } = yield* makeTestCursorAdapter({
+        onSend: ({ agentId, runId, input }) =>
+          Effect.gen(function* () {
+            yield* input.onQuestion!({
+              id: "native-call",
+              questions: [
+                {
+                  id: "targets",
+                  header: "Targets",
+                  question: "Which environments?",
+                  multiSelect: true,
+                  options: [
+                    { label: "Web", description: "Web", value: "web" },
+                    { label: "Mobile", description: "Mobile", value: "mobile" },
+                  ],
+                },
+                { id: "notes", header: "Notes", question: "Any notes?", options: [] },
+              ],
+            });
+            return {
+              runId,
+              agentId,
+              answerQuestion: (id, result) =>
+                id === "native-call" ? Deferred.succeed(received, result) : Effect.succeed(false),
+              wait: Deferred.await(received).pipe(
+                Effect.as(cursorRunResult("finished", { id: runId })),
+              ),
+              cancel: Effect.void,
+            };
+          }),
+      });
+      return {
+        adapter,
+        responseFor: () => ({
+          answers: { targets: ["web", "mobile"], notes: "Keep the existing UI." },
+        }),
+        assertResponse: () =>
+          Deferred.await(received).pipe(
+            Effect.map((result) =>
+              assert.deepEqual(result, {
+                success: {
+                  answers: [
+                    {
+                      questionId: "targets",
+                      selectedOptionIds: ["web", "mobile"],
+                      freeformText: "",
+                    },
+                    {
+                      questionId: "notes",
+                      selectedOptionIds: [],
+                      freeformText: "Keep the existing UI.",
+                    },
+                  ],
+                },
+              }),
+            ),
+          ),
+      };
+    }),
   turnFailure: () =>
     makeTestCursorAdapter({
       onSend: ({ agentId, runId }) =>

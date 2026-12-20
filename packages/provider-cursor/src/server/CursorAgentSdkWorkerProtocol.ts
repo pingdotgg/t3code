@@ -15,6 +15,7 @@ import type {
   CursorAgentSdkTextGenerateInput,
   CursorContextUsage,
 } from "./CursorAgentSdk.ts";
+import type { CursorQuestion, CursorQuestionResult } from "./cursorQuestions.ts";
 import { type CursorSdkErrorKind, getCursorSdkErrorKind, tagCursorSdkError } from "./sdk.ts";
 
 export type SerializedBackgroundShellEvent =
@@ -85,6 +86,14 @@ export type CursorWorkerRequest =
       readonly summarize?: boolean;
       readonly resume?: boolean;
       readonly listenBackgroundShells?: boolean;
+      readonly listenQuestions?: boolean;
+    }
+  | {
+      readonly id: number;
+      readonly type: "answerQuestion";
+      readonly sendId: number;
+      readonly questionId: string;
+      readonly result: CursorQuestionResult;
     }
   | {
       readonly id: number;
@@ -167,6 +176,11 @@ export type CursorWorkerMessage =
       readonly id: number;
       readonly ok: false;
       readonly error: SerializedRunnerFailure;
+    }
+  | {
+      readonly type: "question";
+      readonly sendId: number;
+      readonly request: CursorQuestion;
     }
   | {
       readonly type: "delta";

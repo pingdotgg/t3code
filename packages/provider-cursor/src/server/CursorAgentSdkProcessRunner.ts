@@ -19,6 +19,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import * as CursorAgentSdk from "./CursorAgentSdk.ts";
+import type { CursorQuestion, CursorQuestionResult } from "./cursorQuestions.ts";
 import {
   type CursorWorkerMessage,
   type CursorWorkerRequest,
@@ -43,6 +44,7 @@ export interface CursorSdkWorkerLaunch {
 }
 
 type RunQueueItem =
+  | { readonly _tag: "question"; readonly request: CursorQuestion }
   | { readonly _tag: "delta"; readonly update: InteractionUpdate }
   | { readonly _tag: "done"; readonly ok: true; readonly result: RunResult }
   | {
@@ -361,10 +363,16 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
                 Effect.asVoid,
               );
             }
+            case "question":
             case "delta": {
               const run = activeRuns.get(parsed.sendId);
               if (run !== undefined && !run.doneEnqueued) {
-                Queue.offerUnsafe(run.queue, { _tag: "delta", update: parsed.update });
+                Queue.offerUnsafe(
+                  run.queue,
+                  parsed.type === "question"
+                    ? { _tag: "question", request: parsed.request }
+                    : { _tag: "delta", update: parsed.update },
+                );
               }
               return Effect.void;
             }
@@ -909,6 +917,7 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
                       ? {}
                       : { summarize: sendInput.summarize }),
                     ...(sendInput.resume === undefined ? {} : { resume: sendInput.resume }),
+                    ...(sendInput.onQuestion === undefined ? {} : { listenQuestions: true }),
                     ...(sendInput.onBackgroundShell === undefined
                       ? {}
                       : { listenBackgroundShells: true }),
@@ -942,6 +951,10 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
                   let callbackFailure: { readonly cause: unknown } | undefined;
                   while (true) {
                     const item = yield* Queue.take(runState.queue);
+                    if (item._tag === "question") {
+                      yield* sendInput.onQuestion?.(item.request) ?? Effect.void;
+                      continue;
+                    }
                     if (item._tag === "delta") {
                       if (callbackFailure !== undefined) continue;
                       const deltaExit = yield* Effect.exit(
@@ -988,6 +1001,13 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
                   runId,
                   agentId: started.agentId,
                   wait: Deferred.await(runState.waitDeferred),
+                  answerQuestion: (questionId: string, result: CursorQuestionResult) =>
+                    worker
+                      .request(
+                        (id) => ({ id, type: "answerQuestion", sendId, questionId, result }),
+                        "run.answerQuestion",
+                      )
+                      .pipe(Effect.map((accepted) => accepted === true)),
                   steer: Effect.fn("CursorAgentSdkRun.steer")((text: string) =>
                     log({
                       direction: "outgoing",

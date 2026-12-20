@@ -220,6 +220,14 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
             ...(req.options === undefined ? {} : { options: req.options }),
             ...(req.summarize === undefined ? {} : { summarize: req.summarize }),
             ...(req.resume === undefined ? {} : { resume: req.resume }),
+            ...(req.listenQuestions
+              ? {
+                  onQuestion: (request) =>
+                    Effect.sync(() => {
+                      writeMessage({ type: "question", sendId: req.id, request });
+                    }),
+                }
+              : {}),
             onDelta: (update) =>
               Effect.sync(() => {
                 if (sessions.has(req.sessionId) && !pendingCancelledSendIds.has(req.id)) {
@@ -334,6 +342,24 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
         backgroundShellStops.delete(key);
         yield* Effect.try({ try: () => stop?.(), catch: () => undefined }).pipe(Effect.ignore);
         writeMessage({ type: "response", id: req.id, ok: true, result: null });
+        return;
+      }
+
+      case "answerQuestion": {
+        const answer = activeRuns.get(req.sendId)?.run.answerQuestion;
+        const exit = yield* Effect.exit(
+          answer?.(req.questionId, req.result) ?? Effect.succeed(false),
+        );
+        writeMessage(
+          Exit.isSuccess(exit)
+            ? { type: "response", id: req.id, ok: true, result: exit.value }
+            : {
+                type: "response",
+                id: req.id,
+                ok: false,
+                error: exitFailure("run.answerQuestion", exit),
+              },
+        );
         return;
       }
 
