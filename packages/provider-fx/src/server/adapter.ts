@@ -242,7 +242,7 @@ function makeFxAcpAdapterFlavor(options: FxAdapterOptions): AcpAdapterFlavor {
     sessionModeForPolicy: fxSessionModeForPolicy,
     permissionDisposition: fxPermissionDisposition,
     promptFailure: (cause) =>
-      isAcpRequestError(cause)
+      isAcpRequestError(cause) && cause.code === -32602
         ? makeProviderFailure({
             class: "provider_error",
             message: cause.errorMessage,
