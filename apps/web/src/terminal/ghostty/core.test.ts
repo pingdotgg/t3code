@@ -355,6 +355,57 @@ describe("GhosttyTerminalCore snapshots", () => {
     });
   });
 
+  it("reads unstyled cells in bulk and decodes only styled, wide, erased and selected cells", async () => {
+    const runtime = await loadGhosttyRuntime();
+    const fn = runtime.fn.bind(runtime);
+    let decodedCells = 0;
+    using _fn = vi.spyOn(runtime, "fn").mockImplementation((name) => {
+      const call = fn(name);
+      if (name !== "ghostty_render_state_row_cells_get_multi") return call;
+      return (...args) => {
+        decodedCells += 1;
+        return call(...args);
+      };
+    });
+    const core = await createCore();
+    core.write("a b\r\n\x1b[31mR\x1b[0m界x\r\n\x1b[44m\x1b[K");
+
+    const [plain, mixed, erased] = core.snapshot().rowData;
+    // R, 界 and its spacer tail, plus the 12 erased blue cells.
+    expect(decodedCells).toBe(15);
+    expect(plain!.text).toBe("a b");
+    expect(plain!.cells.slice(0, 4).map(({ text }) => text)).toEqual(["a", " ", "b", ""]);
+    expect(plain!.cells[3]).toEqual({
+      text: "",
+      wide: 0,
+      foreground: { r: 255, g: 255, b: 255 },
+      background: { r: 0, g: 0, b: 0 },
+      bold: false,
+      italic: false,
+      invisible: false,
+      strikethrough: false,
+      overline: false,
+      underline: false,
+      selected: false,
+    });
+    expect(mixed!.cells.slice(0, 4).map(({ text, wide }) => ({ text, wide }))).toEqual([
+      { text: "R", wide: 0 },
+      { text: "界", wide: 0 },
+      { text: "", wide: GHOSTTY_CELL_WIDE.spacerTail },
+      { text: "x", wide: 0 },
+    ]);
+    expect(mixed!.cells[0]!.foreground).not.toEqual(mixed!.cells[3]!.foreground);
+    expect(new Set(erased!.cells.map(({ background }) => JSON.stringify(background))).size).toBe(1);
+    expect(erased!.cells[0]!.background).not.toEqual({ r: 0, g: 0, b: 0 });
+
+    decodedCells = 0;
+    core.setSelection({ x: 0, y: 0 }, { x: 1, y: 0 });
+    const selected = core.snapshot().rowData[0]!;
+    // The selection redraws every row; only the selected one goes through the iterator.
+    expect(decodedCells).toBe(12 + 15);
+    expect(selected.cells.slice(0, 3).map((cell) => cell.selected)).toEqual([true, true, false]);
+  });
+
   it("rebuilds the grid to the new shape when the terminal grows and shrinks", async () => {
     const core = await createCore();
     core.write("ab\r\ncd");

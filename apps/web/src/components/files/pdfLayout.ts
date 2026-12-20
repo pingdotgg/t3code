@@ -250,7 +250,7 @@ export function pdfFindIncludes(text: string, query: string) {
   return foldPdfFindCharacters(text)
     .replace(/(\p{L})-\n(?=\p{L})/gu, "$1")
     .replace(CJK_WRAP, "$1")
-    .replace(/(\S-)\n/gu, "$1")
+    .replace(/\S-(?:\n-)*\n/gu, (match) => match.replace(/\n/g, ""))
     .replace(/\s+/g, " ")
     .includes(needle);
 }

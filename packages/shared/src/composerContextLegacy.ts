@@ -368,6 +368,22 @@ export function legacyReviewCommentSpans(text: string): Array<{ start: number; e
   return spans;
 }
 
+/** Where `label` first appears not glued to a word, path or address on either side, or -1. */
+export function indexOfStandaloneTerminalLabel(text: string, label: string): number {
+  let at = text.indexOf(label);
+  // Alternation instead of a character class: on Electron 44's V8 (15.2) a class
+  // directly before `$` with the `u` flag never matches a code point outside the
+  // BMP, so `𐐀@build:7` would become a chip.
+  while (
+    at !== -1 &&
+    (/(?:\p{L}|\p{N}|\p{M}|[_@.-])$/u.test(text.slice(Math.max(0, at - 2), at)) ||
+      /^(?:[\p{L}\p{N}\p{M}_-]|[.@]+[\p{L}\p{N}\p{M}_-])/u.test(text.slice(at + label.length)))
+  ) {
+    at = text.indexOf(label, at + 1);
+  }
+  return at;
+}
+
 export function upgradeLegacyContextMessage(text: string): UpgradedLegacyContext {
   if (!LEGACY_MARKERS.test(text)) return { text, records: [] };
 
@@ -462,17 +478,7 @@ export function upgradeLegacyContextMessage(text: string): UpgradedLegacyContext
   for (const record of terminals) {
     if (placedTerminals.has(record)) continue;
     const label = inlineTerminalLabel(record);
-    let at = body.indexOf(label);
-    // Alternation instead of a character class: on Electron 44's V8 (15.2) a class
-    // directly before `$` with the `u` flag never matches a code point outside the
-    // BMP, so `𐐀@build:7` would become a chip.
-    while (
-      at !== -1 &&
-      (/(?:\p{L}|\p{N}|\p{M}|[_@.-])$/u.test(body.slice(0, at)) ||
-        /^(?:[\p{L}\p{N}\p{M}_-]|[.@]+[\p{L}\p{N}\p{M}_-])/u.test(body.slice(at + label.length)))
-    ) {
-      at = body.indexOf(label, at + 1);
-    }
+    const at = indexOfStandaloneTerminalLabel(body, label);
     if (at === -1) continue;
     body = `${body.slice(0, at)}${formatComposerContextReference(record)}${body.slice(at + label.length)}`;
     placedTerminals.add(record);
