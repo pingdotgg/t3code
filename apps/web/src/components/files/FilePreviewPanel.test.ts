@@ -236,12 +236,18 @@ describe("document preview contents", () => {
         String.raw`{\rtf1\ansi Colour }{{\field{\*\fldinst { FORMDROPDOWN {\*\formfield{\fftype2\ffhaslistbox1\ffres1{\*\ffl Red}{\*\ffl Gr\'fcn}}}}}{\fldrslt {}}}}{ end {\v{\field{\*\fldinst { FORMDROPDOWN {\*\formfield{\fftype2\ffres0{\*\ffl secret}}}}}{\fldrslt {}}}}\par}`,
       ),
     ).toBe("<p data-rtf-whitespace>Colour Grün end <br></p>");
-    // \ffres25 means the default entry; a cached result is not shown twice.
+    // \ffres25 means the default entry; Word's cached result keeps its formatting and is shown once.
     expect(
       html(
-        String.raw`{\rtf1\ansi Size {\field{\*\fldinst {FORMDROPDOWN }{\*\formfield{\fftype2\ffres25\ffhaslistbox\ffdefres1{\*\ffname D1}{\*\ffl Small}{\*\ffl Large}}}}{\fldrslt Large}}, box {\field{\*\fldinst {FORMCHECKBOX }{\*\formfield{\fftype1\ffres1\ffdefres0}}}{\fldrslt }}.\par}`,
+        String.raw`{\rtf1\ansi Size {\field{\*\fldinst {FORMDROPDOWN }{\*\formfield{\fftype2\ffres25\ffhaslistbox\ffdefres1{\*\ffname D1}{\*\ffl Small}{\*\ffl Large}}}}{\fldrslt \b Large}}, box {\field{\*\fldinst {FORMCHECKBOX }{\*\formfield{\fftype1\ffres1\ffdefres0}}}{\fldrslt }}.\par}`,
       ),
-    ).toBe("<p data-rtf-whitespace>Size Large, box .<br></p>");
+    ).toBe("<p data-rtf-whitespace>Size <strong>Large</strong>, box .<br></p>");
+    // A drop-down in a skipped header stays hidden, and one nested in an IF keeps the IF's result.
+    expect(
+      html(
+        String.raw`{\rtf1\ansi{\header {\field{\*\fldinst FORMDROPDOWN {\*\formfield{\fftype2\ffres0{\*\ffl SECRET}}}}{\fldrslt }}}Body {\field{\*\fldinst IF {\field{\*\fldinst FORMDROPDOWN {\*\formfield{\fftype2\ffres0{\*\ffl Yes}}}}{\fldrslt }} = "Yes" "Approved" "Denied"}{\fldrslt Approved}}\par}`,
+      ),
+    ).toBe("<p data-rtf-whitespace>Body Approved<br></p>");
   });
 
   it("shows RTF runs that star their character style unless the style hides them", () => {

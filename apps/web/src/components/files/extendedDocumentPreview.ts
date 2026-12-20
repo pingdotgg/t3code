@@ -1063,7 +1063,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   const symbolNamedFonts = new Set<number>();
   // A font entry's own text up to its ";", not its nested {\*\panose} or {\*\falt} groups.
   let fontName: { depth: number; text: string } | undefined;
-  let dropDown: { result: number; default: number; entry: number; shown: boolean } | undefined;
+  let dropDown: { result: number; default: number; entry: number } | undefined;
   const symbolCharacter = (code: number) =>
     symbolNamedFonts.has(state.font) ? symbolGlyph(code) : undefined;
   let defaultFont = 0;
@@ -1181,6 +1181,28 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         return unicodeHeader.test(source) ? unicodeHeader.lastIndex : undefined;
       }
     }
+  };
+  const dropDownHeader = /[\s{]*FORMDROPDOWN(?![A-Za-z])/y;
+  const fieldResultHeader = /\s*\{[\r\n]*\\fldrslt(?![A-Za-z])/y;
+  const groupEnd = (start: number) => {
+    let depth = 1;
+    rtfToken.lastIndex = start;
+    for (let token; depth && (token = rtfToken.exec(source));) {
+      if (token[0] === "{") depth++;
+      else if (token[0] === "}") depth--;
+      else if (token[1]) rtfToken.lastIndex += Number(token[1]);
+    }
+    return depth ? source.length : rtfToken.lastIndex;
+  };
+  // Whether the field whose instruction starts at `instruction` has no cached result text.
+  const fieldResultEmpty = (instruction: number) => {
+    fieldResultHeader.lastIndex = groupEnd(instruction);
+    if (!fieldResultHeader.test(source)) return true;
+    const start = fieldResultHeader.lastIndex;
+    return !source
+      .slice(start, groupEnd(start) - 1)
+      .replace(/\\[a-z]+-?\d* ?|[{}]/gi, "")
+      .trim();
   };
   const enterGroup = () => {
     if (stack.length > 100) throw new PreviewError({ code: "rtf-too-deep" });
@@ -1316,10 +1338,15 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         }
       } else if (word === "fldinst") {
         state.skip = true;
-        dropDown = { result: 25, default: 0, entry: 0, shown: false };
+        const field = stack.at(-1);
+        // LibreOffice saves a drop-down with an empty result; show its chosen entry then.
+        dropDownHeader.lastIndex = i;
+        dropDown =
+          field && !hidden(field) && dropDownHeader.test(source) && fieldResultEmpty(i)
+            ? { result: 25, default: 0, entry: 0 }
+            : undefined;
         // LibreOffice saves a placeholder as a MACROBUTTON field with no result; Word and LibreOffice show its text.
         const button = macroButtonHeader.exec(source.slice(i, i + 4096));
-        const field = stack.at(-1);
         if (button && field && !hidden(field)) {
           startParagraph();
           decodeBytes();
@@ -1362,14 +1389,12 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         }
       } else if (word === "sbasedon" && state.definedStyle) state.definedStyle.basedOn = arg;
       // A drop-down form field keeps its entries in \ffl and its choice in \ffres (25 means \ffdefres).
-      // LibreOffice leaves the result empty, so show the chosen entry, and Word's cached copy only once.
       else if (word === "ffres" && dropDown) dropDown.result = arg;
       else if (word === "ffdefres" && dropDown) dropDown.default = arg;
       else if (word === "ffl" && dropDown) {
         const chosen = dropDown.result === 25 ? dropDown.default : dropDown.result;
-        if (dropDown.entry++ === chosen) state.skip = !(dropDown.shown = true);
-      } else if (word === "fldrslt" && dropDown?.shown) state.skip = true;
-      else if (word === "mac") state.decoder = new TextDecoder("macintosh");
+        if (dropDown.entry++ === chosen) state.skip = false;
+      } else if (word === "mac") state.decoder = new TextDecoder("macintosh");
       else if (word === "pc") state.decoder = RTF_DOS_DECODERS[437]!;
       else if (word === "pca") state.decoder = RTF_DOS_DECODERS[850]!;
       else if (word === "ansicpg") {

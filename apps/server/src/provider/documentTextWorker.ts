@@ -3460,6 +3460,20 @@ function* rtfParts(
   }
   let fallback = 0;
   let verifiedThrough = 0;
+  let dropDown: { result: number; default: number; entry: number } | undefined;
+  const dropDownHeader = /[\s{]*FORMDROPDOWN(?![A-Za-z])/y;
+  const fieldResultHeader = /\s*\{[\r\n]*\\fldrslt(?![A-Za-z])/y;
+  // Whether the field whose instruction starts at `instruction` has no cached result text.
+  const rtfFieldResultEmpty = (instruction: number) => {
+    const outerDepth = stack.length - 1;
+    fieldResultHeader.lastIndex = rtfGroupEnd(source, instruction, outerDepth) ?? source.length;
+    if (!fieldResultHeader.test(source)) return true;
+    const start = fieldResultHeader.lastIndex;
+    return !source
+      .slice(start, (rtfGroupEnd(source, start, outerDepth) ?? source.length) - 1)
+      .replace(/\\[a-z]+-?\d* ?|[{}]/gi, "")
+      .trim();
+  };
   const footnoteStart = /[\r\n]*(?:\\\*[\r\n]*)?\\footnote(?![a-zA-Z]|-?\d) ?/y;
   const shapeInstructions = /\*[\r\n]*\\shpinst(?![a-z])/iy;
   const characterStyle = /\*[\r\n]*\\cs-?\d/y;
@@ -3554,10 +3568,23 @@ function* rtfParts(
               source.slice(i + 1, i + 4097),
             );
           const field = stack.at(-1);
+          // LibreOffice saves a drop-down with an empty result; read its chosen entry then.
+          dropDownHeader.lastIndex = i + 1;
+          dropDown =
+            field && !hidden(field) && dropDownHeader.test(source) && rtfFieldResultEmpty(i + 1)
+              ? { result: 25, default: 0, entry: 0 }
+              : undefined;
           if (button && field && !hidden(field)) {
             state.skip = false;
             i += button[0].length;
           }
+        }
+        // A drop-down form field keeps its entries in \ffl and its choice in \ffres (25 means \ffdefres).
+        if (dropDown && control === "ffres") dropDown.result = value;
+        else if (dropDown && control === "ffdefres") dropDown.default = value;
+        else if (dropDown && control === "ffl") {
+          const chosen = dropDown.result === 25 ? dropDown.default : dropDown.result;
+          if (dropDown.entry++ === chosen) state.skip = false;
         }
         if (control === "stylesheet") state.stylesheet = true;
         else if (control === "cs" && Number.isSafeInteger(value)) {
