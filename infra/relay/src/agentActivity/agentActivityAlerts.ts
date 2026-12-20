@@ -70,20 +70,14 @@ function alertAllowedForPhase(
 // A missing baseline is a replay, not a transition that should buzz the phone.
 export function attentionTransitionRows(input: TransitionInput) {
   if (input.previousAggregate === null) return [];
-  const previouslyAttention = new Map(
+  const cutoffs = new Map(input.activeStates?.map((row) => [rowKey(row), row.waitBeforeRunning]));
+  const previouslyAttention = new Set(
     input.previousAggregate.activities
-      .filter((row) => isAttentionPhase(row.phase))
-      .map((row) => [rowKey(row), row.updatedAt]),
+      .filter(
+        (row) => isAttentionPhase(row.phase) && row.updatedAt > (cutoffs.get(rowKey(row)) ?? ""),
+      )
+      .map(rowKey),
   );
-  for (const state of input.activeStates ?? []) {
-    if (state.waitBeforeRunning === null || !isAttentionPhase(state.phase)) continue;
-    const key = rowKey(state);
-    const deliveredWaitAt = previouslyAttention.get(key);
-    // The device may have missed several wait/run cycles since its last delivery.
-    if (deliveredWaitAt !== undefined && deliveredWaitAt <= state.waitBeforeRunning) {
-      previouslyAttention.delete(key);
-    }
-  }
   return input.nextAggregate.activities.filter(
     (row) =>
       isAttentionPhase(row.phase) &&

@@ -689,6 +689,14 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
               !heartbeatDueByWorkingThread.has(threadId) &&
               !publishedWaitByThread.has(threadId);
             if (heartbeatDue || clearingResult) return Effect.void;
+            // The phone may already have received this wait before the response stalled.
+            if (input.state && isWaitingPhase(input.state.phase)) {
+              const { updatedAt } = input.state;
+              const wait = snapshot.subagentWait;
+              if (wait) wait.child.alert = { requestId: wait.requestId, updatedAt };
+              const identity = waitIdentity(input.state, snapshot.waitRequestId);
+              publishedWaitByThread.set(threadId, { identity, updatedAt });
+            }
             return Ref.update(publishedStateByThreadRef, (publishedStates) =>
               new Map(publishedStates).set(threadId, UNCONFIRMED_PUBLISH_IDENTITY),
             );

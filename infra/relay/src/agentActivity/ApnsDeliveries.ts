@@ -827,6 +827,7 @@ const make = Effect.gen(function* () {
         },
         cause,
       );
+    const currentTarget = yield* currentSignedJobTarget({ ...input, kind: "push_notification" });
     const claim = yield* attempts.claimSourceJob({
       userId: input.target.user_id,
       environmentId: notification.environmentId,
@@ -845,11 +846,6 @@ const make = Effect.gen(function* () {
     if (claim === "in_flight") {
       return yield* new ApnsDeliveryJobClaimInFlight({ sourceJobId: input.sourceJobId });
     }
-    const currentTarget = yield* currentSignedJobTarget({
-      target: input.target,
-      kind: "push_notification",
-      token: input.token,
-    });
     if (!currentTarget) {
       yield* attempts.completeSourceJob({
         sourceJobId: input.sourceJobId,
