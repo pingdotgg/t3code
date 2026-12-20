@@ -129,6 +129,8 @@ interface PanelCtxValue {
   /** Toggles live here so a row the list unmounts off screen keeps them when it scrolls back. */
   readonly expandedByKey: ReadonlyMap<string, boolean>;
   readonly setExpanded: (key: string, expanded: boolean) => void;
+  /** A workflow row's expansion when it first mounted, kept for the panel's lifetime. */
+  readonly initialExpanded: (key: string, expanded: boolean) => boolean;
 }
 
 const PanelCtx = createContext<PanelCtxValue | null>(null);
@@ -450,8 +452,9 @@ function SubagentRowItem(props: {
   const { row } = props;
   const { subagent, rawSubagent, childShell, childThreadId, workflowGroup, status, active } = row;
   const depth = props.depthOverride ?? row.depth;
-  const [initiallyExpanded] = useState(workflowGroup !== null && row.subtreeActive);
-  const workflowExpanded = ctx.expandedByKey.get(row.key) ?? initiallyExpanded;
+  const workflowExpanded =
+    ctx.expandedByKey.get(row.key) ??
+    ctx.initialExpanded(row.key, workflowGroup !== null && row.subtreeActive);
 
   if (subagent?.remoteChild !== undefined) {
     return (
@@ -865,6 +868,7 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
   );
   const [stoppingId, setStoppingId] = useState<string | null>(null);
   const [expandedByKey, setExpandedByKey] = useState<ReadonlyMap<string, boolean>>(() => new Map());
+  const [initialExpandedByKey] = useState(() => new Map<string, boolean>());
   const [scrollElement, setScrollElement] = useState<HTMLDivElement | null>(null);
 
   const currentThread = projection?.thread ?? currentShell?.source ?? null;
@@ -989,6 +993,12 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
           expandedByKey,
           setExpanded: (key, expanded) =>
             setExpandedByKey((current) => new Map(current).set(key, expanded)),
+          initialExpanded: (key, expanded) => {
+            const kept = initialExpandedByKey.get(key);
+            if (kept !== undefined) return kept;
+            initialExpandedByKey.set(key, expanded);
+            return expanded;
+          },
         }}
       >
         <div data-testid="thread-subagents-panel" className="flex h-full min-h-0 flex-col">

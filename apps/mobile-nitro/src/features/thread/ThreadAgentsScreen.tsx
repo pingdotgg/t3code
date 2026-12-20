@@ -540,6 +540,10 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
     navigation.push("Thread", threadParams);
   };
 
+  const [selectedPhaseByWorkflow, setSelectedPhaseByWorkflow] = useState<
+    ReadonlyMap<string, string | null>
+  >(() => new Map());
+
   const tree: AgentTreeContext = {
     environmentId: threadRef.environmentId,
     reach,
@@ -593,6 +597,13 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
                   onOpen={(childThreadId: ThreadId, title: string) =>
                     open({ environmentId: threadRef.environmentId, threadId: childThreadId }, title)
                   }
+                  selection={{
+                    selected: selectedPhaseByWorkflow.get(section.node.row.key) ?? null,
+                    onSelect: (selected) =>
+                      setSelectedPhaseByWorkflow((current) =>
+                        new Map(current).set(section.node.row.key, selected),
+                      ),
+                  }}
                 />
               </View>
             ) : (

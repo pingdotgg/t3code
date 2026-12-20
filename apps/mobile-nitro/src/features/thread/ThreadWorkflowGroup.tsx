@@ -59,13 +59,20 @@ export function ThreadWorkflowGroup(props: {
   readonly memberDescendants?: ReadonlyMap<ThreadId, ReadonlyArray<ThreadSubagentOverviewRow>>;
   /** Renders a member's descendants, flattened parent-first, under the member's row. */
   readonly renderDescendants?: (rows: ReadonlyArray<ThreadSubagentOverviewRow>) => ReactNode;
+  /** Held by a lazy list's owner, since the list remounts this card as it scrolls. */
+  readonly selection?: {
+    readonly selected: string | null;
+    readonly onSelect: (selected: string | null) => void;
+  };
 }) {
   const { group } = props;
   const theme = useTheme();
   const m = useMessages();
   // Members run on the workflow's provider instance.
   const provider = useSubagentProvider(props.environmentId, props.subagent);
-  const [selected, setSelected] = useState<string | null>(null);
+  const [localSelected, setLocalSelected] = useState<string | null>(null);
+  const selected = props.selection === undefined ? localSelected : props.selection.selected;
+  const setSelected = props.selection?.onSelect ?? setLocalSelected;
   const rail = workflowRail(group, m);
   const open = rail.find((item) => item.key === selected);
   const label = group.workflow.workflowName ?? group.workflow.title;
