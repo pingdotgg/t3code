@@ -1820,8 +1820,12 @@ function renderUserMessage(
                     "shrink-0 text-muted-foreground",
                     row.sender && !automation ? "max-w-1/2 truncate" : "",
                   )
+                  .attr("dir", row.sender && !automation ? textDirection(sender) : undefined)
                   .children(sender),
-                h.span.class("min-w-0 flex-1 truncate").children(summary.normalize("NFC")),
+                h.span
+                  .class("min-w-0 flex-1 truncate")
+                  .attr("dir", textDirection(summary))
+                  .children(summary.normalize("NFC")),
                 h.span
                   .class(
                     "flex shrink-0 text-muted-foreground transition-transform",

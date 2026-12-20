@@ -190,6 +190,28 @@ describe("TimelineRow", () => {
       }),
   );
 
+  it.effect(
+    "a right-to-left folded agent message keeps its opening words, as apps/web (#60290)",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(TimelineRow, {
+          ...base,
+          row: ThreadRow.UserMessage({
+            ...steer,
+            intent: "turn_start",
+            unread: false,
+            attribution: "agent",
+            text: "הסקירה הסתיימה\n\nהמיגרציה מוחקת את האינדקס.",
+          }),
+        });
+        s.shared(I18n, { locale: "en" })
+          .expect(Locator.text("הסקירה הסתיימה"))
+          .toHaveAttribute("dir", "rtl");
+        s.expectMount(RevealOnFindMatch({}));
+        s.expectMount(MeasureTallEnoughToFold());
+      }),
+  );
+
   it.effect("marks a steer the agent has not read yet, and only the first of a run", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(TimelineRow, { ...base, row: steer });
