@@ -1126,6 +1126,28 @@ describe("AgentAwarenessRelay", () => {
     }),
   );
 
+  it.effect("alerts for a failure during the snooze that is first published after it expires", () =>
+    Effect.gen(function* () {
+      const { relay, currentShell, publications } = yield* makeTestRelay();
+      yield* Ref.set(
+        currentShell,
+        shell({
+          status: "failed",
+          snoozedAt: DateTime.makeUnsafe(0),
+          snoozedUntil: DateTime.makeUnsafe(60_000),
+          latestRunCompletedAt: DateTime.makeUnsafe(30_000),
+          updatedAt: DateTime.makeUnsafe(30_000),
+        }),
+      );
+      yield* TestClock.adjust("61 seconds");
+      yield* relay.publishThread(THREAD_ID);
+      yield* TestClock.adjust("5 seconds");
+      yield* relay.drain;
+      assert.equal(publications.at(-1)?.state?.phase, "failed");
+      assert.equal(publications.at(-1)?.replay, false);
+    }),
+  );
+
   it.effect("restores a snoozed result at expiry without another domain event or alert", () =>
     Effect.gen(function* () {
       const { relay, currentShell, publications } = yield* makeTestRelay();

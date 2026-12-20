@@ -762,9 +762,15 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
     const snoozedUntil = threadShell?.snoozedUntil?.epochMilliseconds;
     const snoozeExpired =
       snoozedUntil !== undefined && snoozedUntil <= (yield* DateTime.now).epochMilliseconds;
+    const snoozedAt = threadShell?.snoozedAt?.epochMilliseconds;
+    // As in projectThreadAwarenessV2, a failure after snoozing wakes the thread, so it was never hidden.
+    const hiddenBySnooze =
+      snapshot.state?.phase === "completed" ||
+      (snoozedAt !== undefined && completedAt !== undefined && completedAt <= snoozedAt);
     const replay =
       (snapshot.state?.phase === "completed" || snapshot.state?.phase === "failed") &&
       ((snoozeExpired &&
+        hiddenBySnooze &&
         (completedAt === undefined || (snoozedUntil !== undefined && completedAt < snoozedUntil)) &&
         !hasLivePublishedState(publishedStateByThread, threadId)) ||
         (completedAt !== undefined &&
