@@ -56,7 +56,7 @@ import {
   pullRequestOverrideAfterAction,
   reusePullRequestEntries,
   settlePullRequestOverrides,
-  comparePullRequestsByRecency,
+  sortPullRequestsByRecency,
   largestPullRequestReadCount,
   samePullRequestListCursors,
 } from "./pullRequestList.logic";
@@ -647,10 +647,7 @@ export function PullRequestsPage() {
     } else if (sentCursors !== null) {
       const held = new Set(ordered.entries.map(pullRequestEntryKey));
       const arrived = answered.entries.filter((entry) => !held.has(pullRequestEntryKey(entry)));
-      const appended = rankPullRequestMatches(
-        arrived.toSorted(comparePullRequestsByRecency),
-        sentParsed.text,
-      );
+      const appended = rankPullRequestMatches(sortPullRequestsByRecency(arrived), sentParsed.text);
       setOrdered({ key: filterKey, source: answered, entries: [...ordered.entries, ...appended] });
     } else {
       setOrdered({
