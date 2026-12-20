@@ -17,6 +17,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { PullRequestProviderError } from "@t3tools/source-control-core/server/PullRequestProvider";
 import { fakePullRequestProvider } from "@t3tools/source-control-testing/fakeSourceControlDriver";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -702,12 +703,28 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       yield* watch(true, "start");
 
       let remainingStatus: "pending" | "action-required" | "success" = initialStatus;
+      let paused = false;
       const approval = initialStatus === "action-required";
       const runUrl = "https://github.com/pingdotgg/t3code/actions/runs/123";
       const host = Layer.mergeAll(
         NodeServices.layer,
         NodeCrypto.layer,
         layerWatchSource({
+          watchFingerprint: () =>
+            paused
+              ? Effect.fail(
+                  new PullRequestOperationError({
+                    operation: "watchFingerprint",
+                    detail: "Rate limited",
+                    cause: new PullRequestProviderError({
+                      provider: SourceControlProviderKind.make("github"),
+                      operation: "getChangeRequestSummary",
+                      reason: "rate-limited",
+                      detail: "Rate limited",
+                    }),
+                  }),
+                )
+              : Effect.succeed({ status: "unchanged", remarks: "", coversDetail: true }),
           detail: () =>
             Effect.sync(() => ({
               ...watchedPullRequestDetail({
@@ -777,8 +794,12 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         ],
         approval ? [runUrl] : ["test"],
       );
+      paused = true;
       remainingStatus = "success";
-      yield* TestClock.adjust("10 minutes");
+      yield* restarted.sweep;
+      yield* worker.drain();
+      assert.deepEqual(yield* summaries, []);
+      paused = false;
       yield* restarted.sweep;
       yield* worker.drain();
       assert.deepEqual(yield* summaries, ["#12: checks passed"]);

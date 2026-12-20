@@ -134,6 +134,7 @@ interface PendingRemarks {
 }
 
 interface LastRead {
+  readonly refreshRequired?: boolean;
   readonly pending?: PendingRemarks;
   readonly deferredThrough?: number;
   readonly at: number;
@@ -223,7 +224,11 @@ function planRead(
   fingerprint: ProviderChangeRequestWatchFingerprint | null,
   now: number,
 ): ReadPlan {
-  if (last === undefined || group.targets.some((target) => !last.watches.has(watchKey(target)))) {
+  if (
+    last === undefined ||
+    last.refreshRequired ||
+    group.targets.some((target) => !last.watches.has(watchKey(target)))
+  ) {
     return { detail: true, activity: true };
   }
   // Nothing on the host changes when the no-checks deadline passes, or when a push to another
@@ -680,6 +685,11 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     return { projectId: first.thread.projectId, ...identityOf(first.link) };
   };
 
+  const requireRefresh = (group: WatchGroup) => {
+    const last = lastReads.get(group.key);
+    if (last && !last.refreshRequired) lastReads.set(group.key, { ...last, refreshRequired: true });
+  };
+
   const fingerprintOf = (group: WatchGroup) =>
     pullRequests.watchFingerprint(referenceOf(group)).pipe(
       Effect.catchCause(
@@ -687,7 +697,10 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
           Cause.hasInterruptsOnly(cause)
             ? Effect.interrupt
             : providerFailureReason(cause) === "rate-limited"
-              ? Effect.succeed("paused")
+              ? Effect.sync(() => {
+                  requireRefresh(group);
+                  return "paused" as const;
+                })
               : Effect.logDebug("pull request watch fingerprint failed", {
                   pullRequest: group.key,
                   cause,
@@ -735,7 +748,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
         return;
       }
       const reason = providerFailureReason(detailRead.cause);
-      if (reason === "rate-limited") return;
+      if (reason === "rate-limited") return requireRefresh(group);
       // Transport and host failures can outlast the failure limit; keep the watch for recovery.
       if (reason === "failed") {
         readFailures.delete(group.key);
@@ -925,7 +938,11 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     // GitLab's fingerprint sees pipeline changes before its cached detail and checks expire.
     if (last.status !== null) {
       const fingerprint = yield* fingerprintOf(group);
-      if (fingerprint === "paused" || fingerprint?.status === last.status) return;
+      if (
+        fingerprint === "paused" ||
+        (!last.refreshRequired && fingerprint?.status === last.status)
+      )
+        return;
       if (fingerprint !== null) return yield* readGroup(group, fingerprint);
     }
     const reference = referenceOf(group);
