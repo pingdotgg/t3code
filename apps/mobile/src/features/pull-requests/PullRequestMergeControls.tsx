@@ -186,6 +186,7 @@ export function PullRequestMergeControls(props: {
     canPerformPullRequestAction(pr, autoAction);
   const canTriggerAutoMerge = !pr.mergeQueue && method !== undefined && canAutoMerge;
   const primaryAction = preferredPullRequestMergeAction(pr, canTriggerAutoMerge);
+  const primaryTriggersAutoMerge = status === null && primaryAction === "enable-auto-merge";
   const primaryLabel = primaryAction === "enable-auto-merge" ? gt`Enable auto-merge` : label;
   const canTriggerPrimary = primaryAction === "enable-auto-merge" ? canTriggerAutoMerge : canMerge;
 
@@ -392,7 +393,7 @@ export function PullRequestMergeControls(props: {
                   state: id === method ? ("on" as const) : ("off" as const),
                   attributes: { disabled: !canMerge && !canAutoMerge },
                 })),
-                ...(primaryAction === "enable-auto-merge" && canMerge
+                ...(primaryTriggersAutoMerge && canMerge
                   ? [
                       {
                         id: "merge-now",
@@ -401,7 +402,7 @@ export function PullRequestMergeControls(props: {
                       },
                     ]
                   : []),
-                ...(canAutoMerge && primaryAction !== autoAction
+                ...(canAutoMerge && !primaryTriggersAutoMerge
                   ? [
                       {
                         id: autoAction,
