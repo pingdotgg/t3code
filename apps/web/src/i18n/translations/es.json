@@ -3663,10 +3663,6 @@
   "b194c0c461e28712": ["Comentarios enviados a OpenAI.\n\nID del hilo: `", ["feedbackId"], "`"],
   "a1dbcb6bfbe48af8": ["No se pudieron enviar los comentarios a OpenAI.\n\n", ["errorMessage"]],
   "4f6f8b15315d1da7": "Se produjo un error.",
-  "7c3356f5c9b20257": "<1 min",
-  "be0b1613de92e6ea": [["count"], " min"],
-  "2623428ac6566efa": [["count"], " h"],
-  "0494da6b334ce1dc": [["count"], " d"],
   "99176868269d7231": "Más",
   "768276567a03861e": "Resolver",
   "9d8419ae066f8832": "Reordenar",
@@ -19148,6 +19144,7 @@
   "8093a166374c3111": "Animaciones de paneles",
   "4289aa2fe13992f5": "Idioma",
   "3ac964c639e5b2de": "Formato de hora",
+  "652e3e4292197762": "Solo cuando un hilo te necesita",
   "6a994710fa6038b8": "Notificaciones en la app",
   "34e6a30e96e3a25c": "Agrupación de proyectos",
   "c1ad7ceaf68ebad5": "Orden de proyectos",
@@ -19327,6 +19324,7 @@
   "7c0512387c3a42ea": "Estable",
   "3476687eaa175b32": "Nightly",
   "0dde92a0e2d0258a": "Última",
+  "80a5a5cada75eaa6": "Aprobaciones, preguntas y fallos. Los turnos terminados no avisan.",
   "cbf6a6bbc17e75e1": "Muestra un aviso cuando otro hilo termina, falla o necesita una respuesta o aprobación mientras la app está en primer plano.",
   "83ca942c7163904f": "Combina los repositorios coincidentes de distintos entornos.",
   "609da998ca13521e": "Orden de los proyectos en el selector de la barra lateral y en la paleta de comandos.",
@@ -21288,6 +21286,7 @@
   "6481013eafb34fdb": "pull request inactividad resolución automática fusionar cerrar barra lateral",
   "f1c5283ef348ebb4": "hilo tiempo de espera actividad barra lateral",
   "06fc34ffaa476b64": "notificación sonido alerta finalización respuesta aprobación escritorio",
+  "0aa70bdc67e51816": "notificación sonido silencio finalización terminado aprobación respuesta fallo",
   "e53926e46882fb86": "notificación aviso emergente finalización respuesta aprobación error",
   "5ac8ffe5a0115823": "locale traducción english inglés deutsch alemán español spanish français francés português portugués brasil brasileño chino 中文 japonés 日本語 coreano 한국어 ruso русский sueco swedish svenska sprache idioma langue 语言 言語 언어 язык",
   "c07429ef849c64c3": "marca de tiempo reloj configuración regional sistema navegador so 12 horas 24 horas",
@@ -23783,5 +23782,125 @@
   "d474542c17ada902": "Añadir anulación",
   "8077d6efcae6cf94": "Cargando issues",
   "cd87cdd348f8dc82": "No se pudieron cargar las issues",
-  "8d152cc8a5489b5d": "Valor"
+  "8d152cc8a5489b5d": "Valor",
+  "9f42ea1a264a99bd": [
+    "Abierto ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["hace ", ["count"], " h"],
+        "minutes": ["hace ", ["count"], " min"],
+        "now": "ahora mismo",
+        "other": ["hace ", ["count"], " d"]
+      }
+    ]
+  ],
+  "dd64ea6549b72a54": [
+    "Cerrado ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["hace ", ["count"], " h"],
+        "minutes": ["hace ", ["count"], " min"],
+        "now": "ahora mismo",
+        "other": ["hace ", ["count"], " d"]
+      }
+    ]
+  ],
+  "0ae5631a48a3f69f": [
+    "Actualizado ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["hace ", ["count"], " h"],
+        "minutes": ["hace ", ["count"], " min"],
+        "now": "ahora mismo",
+        "other": ["hace ", ["count"], " d"]
+      }
+    ]
+  ],
+  "9da2c420fd6b4f71": [
+    "Solicitado ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["hace ", ["count"], " h"],
+        "minutes": ["hace ", ["count"], " min"],
+        "now": "ahora mismo",
+        "other": ["hace ", ["count"], " d"]
+      }
+    ]
+  ],
+  "6788f89a9d8b676d": [
+    "preguntado ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["hace ", ["count"], " h"],
+        "minutes": ["hace ", ["count"], " min"],
+        "now": "ahora mismo",
+        "other": ["hace ", ["count"], " d"]
+      }
+    ]
+  ],
+  "82db057fe2984d62": [
+    "respondido ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["hace ", ["count"], " h"],
+        "minutes": ["hace ", ["count"], " min"],
+        "now": "ahora mismo",
+        "other": ["hace ", ["count"], " d"]
+      }
+    ]
+  ],
+  "87b26e723e2264c4": [
+    "por ti, ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["hace ", ["count"], " h"],
+        "minutes": ["hace ", ["count"], " min"],
+        "now": "ahora mismo",
+        "other": ["hace ", ["count"], " d"]
+      }
+    ]
+  ],
+  "f1acf6250b2122a1": [
+    "por ",
+    ["who"],
+    ", ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["hace ", ["count"], " h"],
+        "minutes": ["hace ", ["count"], " min"],
+        "now": "ahora mismo",
+        "other": ["hace ", ["count"], " d"]
+      }
+    ]
+  ],
+  "0423fedc1a75d222": [
+    ["workflow"],
+    " · iniciado ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["hace ", ["count"], " h"],
+        "minutes": ["hace ", ["count"], " min"],
+        "now": "ahora mismo",
+        "other": ["hace ", ["count"], " d"]
+      }
+    ]
+  ]
 }
