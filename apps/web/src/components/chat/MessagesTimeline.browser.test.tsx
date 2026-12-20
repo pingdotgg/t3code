@@ -71,6 +71,7 @@ import {
 } from "./TimelineWorkEntryRow.logic";
 import { wordsHast } from "~/markdown/wordsHast";
 import { TimelineRowCtx } from "./timelineRowContext";
+import { buildMessageContext } from "~/lib/composerContextRecords";
 import { searchableMessageSegments } from "@t3tools/shared/threadFindText";
 import { countThreadSearchOccurrences } from "@t3tools/shared/threadSearch";
 import { collectThreadFindRanges } from "./threadFindHighlights";
@@ -4274,6 +4275,75 @@ it("captures rendered opening text when replying to a formatted response in a po
   const citation = replies[0]!.citation;
   expect(citation.text).toBe("Summary\n\n\nFixed clamp in foo.ts.");
   expect(findAssistantCitationSourceAnchor(popoutWindow.document, citation)).not.toBeNull();
+});
+
+it("copies a user message with its context chip from a popped-out panel", async () => {
+  const popoutWindow = window.open("about:blank", "", "popup,width=640,height=480");
+  if (popoutWindow === null) throw new Error("expected pop-out window to open");
+  using _popout = { [Symbol.dispose]: () => popoutWindow.close() };
+
+  const context = buildMessageContext({
+    terminalContexts: [
+      {
+        id: "term-popout-1",
+        threadId: ThreadId.make("thread-1"),
+        createdAt: CREATED_AT,
+        terminalId: "default",
+        terminalLabel: "Terminal 1",
+        lineStart: 1,
+        lineEnd: 2,
+        text: "echo popout-context-ok",
+      },
+    ],
+    reviewComments: [],
+    previewAnnotations: [],
+  })!;
+  const record = context.records[0]!;
+  const text = `Check ${formatComposerContextReference(record)} please`;
+  const timelineEntries = deriveTimelineEntriesFromVisibleTurnItems({
+    visibleTurnItems: [
+      v2Item("user_message", {
+        messageId: MessageId.make("popout-user"),
+        text,
+        context,
+        attachments: [],
+        createdBy: "user",
+        creationSource: "web",
+        updatedAt: DateTime.makeUnsafe(CREATED_AT),
+      }),
+    ],
+    optimisticMessages: [],
+  });
+  await using _screen = await render(
+    createPortal(
+      <PortalContainerProvider value={popoutWindow.document.body}>
+        <div style={{ height: "600px", width: "600px", display: "flex", flexDirection: "column" }}>
+          <MessagesTimeline {...baseProps()} timelineEntries={timelineEntries} />
+        </div>
+      </PortalContainerProvider>,
+      popoutWindow.document.body,
+    ),
+  );
+  const paragraph = await vi.waitFor(() => {
+    const match = [...popoutWindow.document.querySelectorAll("p")].find(
+      (node) => node.textContent?.includes("Check") && node.textContent.includes("please"),
+    );
+    expect(match).toBeDefined();
+    return match!;
+  });
+  const range = popoutWindow.document.createRange();
+  range.selectNodeContents(paragraph);
+  popoutWindow.getSelection()!.removeAllRanges();
+  popoutWindow.getSelection()!.addRange(range);
+  const clipboardData = new DataTransfer();
+  paragraph.dispatchEvent(
+    new ClipboardEvent("copy", { bubbles: true, cancelable: true, clipboardData }),
+  );
+
+  expect(clipboardData.getData("text/plain")).toBe(text);
+  expect(
+    decodeComposerContextFragment(clipboardData.getData(COMPOSER_CONTEXT_CLIPBOARD_MIME))?.records,
+  ).toEqual([record]);
 });
 
 it("focuses the secret input and respects owning-window text selection in a popped-out panel", async () => {
