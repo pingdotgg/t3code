@@ -401,10 +401,15 @@ export function startAttachmentUpload(input: {
     stampDraftFileUpload(input, existing.attachmentId);
     return;
   }
-  if (existing?.status === "failed" && existing.environmentId === input.environmentId) {
+  if (
+    !input.force &&
+    existing?.status === "failed" &&
+    existing.environmentId === input.environmentId
+  ) {
     return;
   }
   if (
+    !input.force &&
     existing &&
     "previous" in existing &&
     existing.previous?.environmentId === input.environmentId
@@ -423,17 +428,21 @@ export function startAttachmentUpload(input: {
     cancelAttachmentUpload(input.image.id);
   }
   const previous = existing?.status === "ready" ? existing : existing?.previous;
+  const persistedAttachmentId =
+    previous?.environmentId === input.environmentId &&
+    readEnvironmentScope(input.environmentId, AuthOrchestrationReadScope)
+      ? previous.attachmentId
+      : !input.force &&
+          input.image.type === "file" &&
+          input.image.uploadEnvironmentId === input.environmentId
+        ? input.image.uploadedAttachmentId
+        : undefined;
   const job: UploadJob = {
     image: input.image,
     environmentId: input.environmentId,
     ...(input.draftTarget !== undefined ? { draftTarget: input.draftTarget } : {}),
     ...(previous ? { previous } : {}),
-    ...(!input.force &&
-    input.image.type === "file" &&
-    input.image.uploadEnvironmentId === input.environmentId &&
-    input.image.uploadedAttachmentId
-      ? { persistedAttachmentId: input.image.uploadedAttachmentId }
-      : {}),
+    ...(persistedAttachmentId ? { persistedAttachmentId } : {}),
   };
 
   setUploadState(input.image.id, {
@@ -553,6 +562,10 @@ export function retryAttachmentUpload(input: {
     deletePendingUpload(previous.environmentId, previous.attachmentId);
   }
   if (previous && "previous" in previous && previous.previous) {
+    if (previous.previous.environmentId === input.environmentId) {
+      startAttachmentUpload({ ...input, force: true });
+      return;
+    }
     setUploadState(input.image.id, previous.previous);
   } else {
     clearUploadState(input.image.id);

@@ -148,7 +148,8 @@ export function composerAttachmentUploadRequests(input: {
     // Sending mid-upload hands the attachment to the outbox; requesting it here keeps that
     // upload running instead of aborting it for the outbox to start over.
     ...queued.flatMap((message) =>
-      input.editingQueuedMessageIds[message.messageId]
+      input.editingQueuedMessageIds[message.messageId] &&
+      input.connectedEnvironmentIds.has(message.environmentId)
         ? []
         : uploadable(
             message.environmentId,

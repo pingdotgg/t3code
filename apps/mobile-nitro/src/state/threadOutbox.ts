@@ -104,11 +104,11 @@ export const threadOutboxAtom = Atom.make<ReadonlyArray<QueuedNewChat>>([]).pipe
 );
 
 /** Chats waiting out a retry backoff after a transient failure, or held while a delete is confirmed. */
-type MessageIdSet = Readonly<Partial<Record<MessageId, true | number>>>;
-export const retryingAtom = Atom.make<MessageIdSet>({}).pipe(Atom.keepAlive);
+type MessageIdSet = Readonly<Partial<Record<MessageId, true>>>;
+const retryingAtom = Atom.make<MessageIdSet>({}).pipe(Atom.keepAlive);
 const heldAtom = Atom.make<MessageIdSet>({}).pipe(Atom.keepAlive);
 
-function toggle(atom: typeof retryingAtom, messageId: MessageId, on: boolean | number) {
+function toggle(atom: typeof retryingAtom, messageId: MessageId, on: boolean) {
   const { [messageId]: _current, ...rest } = appAtomRegistry.get(atom);
   appAtomRegistry.set(atom, on === false ? rest : { ...rest, [messageId]: on });
 }
@@ -152,14 +152,21 @@ export const launchingChatsAtom = Atom.make((get) => {
   );
 }).pipe(Atom.withLabel("nitro:thread-outbox:sending"));
 
-export type PendingTask = QueuedNewChat & { readonly key: string };
+export type PendingTask = QueuedNewChat & {
+  readonly key: string;
+  readonly retryAdvice: QueuedNewChat["uploadAdvice"];
+};
 
 /** apps/mobile's "Unsent" rows: queued chats not being sent, newest first. */
 export const pendingTasksAtom = Atom.make((get): ReadonlyArray<PendingTask> => {
   const sending = new Set(get(launchingChatsAtom).map((chat) => chat.messageId));
   return get(threadOutboxAtom)
     .filter((chat) => !sending.has(chat.messageId))
-    .map((chat) => ({ ...chat, key: `pending-task:${chat.messageId}` }))
+    .map((chat) => ({
+      ...chat,
+      key: `pending-task:${chat.messageId}`,
+      retryAdvice: attempts.get(chat.messageId)?.advice,
+    }))
     .toSorted((left, right) => right.createdAt.localeCompare(left.createdAt));
 }).pipe(Atom.withLabel("nitro:thread-outbox:pending-tasks"));
 
@@ -261,7 +268,7 @@ function settleChats(
   });
 }
 
-const attempts = new Map<MessageId, number>();
+const attempts = new Map<MessageId, { count: number; advice: QueuedNewChat["uploadAdvice"] }>();
 const inFlight = new Set<MessageId>();
 
 /**
@@ -330,14 +337,14 @@ function finish(chat: QueuedNewChat, attachments: DeliveredChat["attachments"] =
   return settleChats((current) => current.messageId === chat.messageId);
 }
 
-function scheduleRetry(chat: QueuedNewChat, status?: number) {
-  const attempt = (attempts.get(chat.messageId) ?? 0) + 1;
-  attempts.set(chat.messageId, attempt);
-  toggle(retryingAtom, chat.messageId, status ?? true);
+function scheduleRetry(chat: QueuedNewChat, advice?: QueuedNewChat["uploadAdvice"]) {
+  const attempt = (attempts.get(chat.messageId)?.count ?? 0) + 1;
+  attempts.set(chat.messageId, { count: attempt, advice });
+  toggle(retryingAtom, chat.messageId, true);
   setTimeout(() => toggle(retryingAtom, chat.messageId, false), threadOutboxRetryDelayMs(attempt));
 }
 
-export function queuedUploadAdvice(advice: string | number, resolve = mNow) {
+export function queuedUploadAdvice(advice: string | number, resolve = mNow, automatic = false) {
   // Unsent chats can only be retried or deleted as a whole.
   if (advice === msg("The local file is unavailable. Attach it again."))
     return resolve(msg("The local file is unavailable."));
@@ -347,7 +354,10 @@ export function queuedUploadAdvice(advice: string | number, resolve = mNow) {
   const reason = attachmentUploadAdvice[advice];
   return reason
     ? resolve(reason)
-    : [resolve(msg("Upload failed. Tap to retry.")), `(HTTP ${advice})`].join(" ");
+    : [
+        resolve(automatic ? msg("Attachment") : msg("Upload failed. Tap to retry.")),
+        `(HTTP ${advice})`,
+      ].join(" ");
 }
 
 /** A refused chat stays listed as Unsent for Retry or Delete; the alert says why it stopped. */
@@ -376,7 +386,7 @@ async function deliver(chat: QueuedNewChat) {
     if (signal.aborted) return;
     if (uploaded._tag === "Failed") {
       if (uploaded.temporary || !readEnvironmentReady(chat.environmentId))
-        scheduleRetry(chat, typeof uploaded.advice === "number" ? uploaded.advice : undefined);
+        scheduleRetry(chat, uploaded.advice);
       else await fail(chat, uploaded.message, uploaded.advice);
       return;
     }

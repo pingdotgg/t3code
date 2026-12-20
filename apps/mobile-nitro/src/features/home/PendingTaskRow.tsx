@@ -14,7 +14,6 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { clearReviewComments } from "../../state/reviewComments.ts";
 import {
   queuedUploadAdvice,
-  retryingAtom,
   holdQueuedChat,
   removeQueuedChat,
   retryQueuedChat,
@@ -172,13 +171,10 @@ export function PendingTaskRow(props: {
     }),
   );
   const isDraft = "draft" in task;
-  const retryStatus = useAtomValue(retryingAtom, (ids) =>
-    isDraft ? undefined : ids[task.messageId],
-  );
   const retryMessage =
-    typeof retryStatus === "number"
+    !isDraft && task.retryAdvice !== undefined
       ? m(
-          msg`The app will keep retrying automatically. ${{ error: [m(msg("Attachment")), `(HTTP ${retryStatus})`].join(" ") }}`,
+          msg`The app will keep retrying automatically. ${{ error: queuedUploadAdvice(task.retryAdvice, m, true) }}`,
         )
       : null;
   const failed = !isDraft && task.failure !== undefined;
