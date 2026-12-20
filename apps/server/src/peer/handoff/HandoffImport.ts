@@ -1,6 +1,7 @@
 import {
   OrchestratorMcpFailure,
   type OrchestratorMcpThreadImportInput,
+  type OrchestratorMcpThreadImportManifest,
   type ProjectId,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -55,6 +56,18 @@ export class HandoffImport extends Context.Service<
       readonly bundle: NonNullable<OrchestratorMcpThreadImportInput["bundle"]>;
       readonly subagentBranches?: OrchestratorMcpThreadImportInput["subagentBranches"];
     }) => Effect.Effect<ThreadImportService.ImportedWorkspace, OrchestratorMcpFailure>;
+    readonly applyManifest: (input: {
+      readonly projectId: ProjectId;
+      readonly repoRoot: string;
+      readonly handoffId: string;
+      readonly uploadOwner: string;
+      readonly fenced: boolean;
+      readonly manifest: OrchestratorMcpThreadImportManifest;
+      readonly destinationTrackedFolders?: ReadonlyArray<{
+        readonly path: string;
+        readonly name: string;
+      }>;
+    }) => Effect.Effect<ThreadImportService.ImportedWorkspace, OrchestratorMcpFailure>;
   }
 >()("t3/peer/handoff/HandoffImport") {}
 
@@ -100,6 +113,27 @@ const make = Effect.gen(function* () {
     );
     return { bundlePath, cleanupPendingUpload };
   });
+
+  const normalizedManifestPath = (raw: string): string | null => {
+    const relative = raw.replaceAll("\\", "/");
+    if (relative === "" || relative.startsWith("/") || /[\x00-\x1f\x7f]/.test(relative)) {
+      return null;
+    }
+    const segments = relative.split("/");
+    if (
+      segments.some(
+        (segment) =>
+          segment === "" ||
+          segment === "." ||
+          segment === ".." ||
+          segment.includes(":") ||
+          segment.replace(/[. ]+$/, "").toLowerCase() === ".git",
+      )
+    ) {
+      return null;
+    }
+    return segments.join("/");
+  };
 
   const destination: HandoffImport["Service"]["destination"] = Effect.fn(
     "HandoffImport.destination",
@@ -234,7 +268,138 @@ const make = Effect.gen(function* () {
     }).pipe(Effect.tapError(() => cleanupPendingUpload));
   });
 
-  return HandoffImport.of({ applyBundle, destination });
+  const applyManifest: HandoffImport["Service"]["applyManifest"] = Effect.fn(
+    "HandoffImport.applyManifest",
+  )(function* (input) {
+    if (input.manifest.repositories.length === 0) {
+      return yield* new OrchestratorMcpFailure({
+        code: "invalid_request",
+        message: "A multi-repository handoff needs at least one repository.",
+      });
+    }
+    const currentSettings = yield* settings.getSettings.pipe(
+      Effect.tapError((error) =>
+        Effect.logWarning("handoff-import.settings-read-failed", { error }),
+      ),
+      Effect.mapError(
+        () =>
+          new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "Could not read server settings for this project. Try moving again.",
+          }),
+      ),
+    );
+    const parent = resolveWorktreesDirectory(
+      currentSettings.worktreesDirectory,
+      config.worktreesDir,
+      path,
+      yield* HostProcess.HomeDirectory,
+    );
+    if (parent === null) {
+      return yield* new OrchestratorMcpFailure({
+        code: "invalid_request",
+        message:
+          "This environment's worktree location is not usable. Fix it in Settings → Storage.",
+      });
+    }
+    const first = input.manifest.repositories[0]!;
+    const branchName = (first.bundle.branch ?? "").replace(/\//g, "-").trim();
+    const name =
+      branchName === "" || branchName === "." ? `handoff-${input.handoffId}` : branchName;
+    const taskRoot = path.join(
+      parent,
+      path.basename(input.repoRoot),
+      `${name}-${input.handoffId.slice(0, 8)}`,
+    );
+    const applied: Array<{ readonly undo: Effect.Effect<void>; readonly attachment: string }> = [];
+    const undo = Effect.gen(function* () {
+      yield* Effect.forEach(applied.toReversed(), (entry) => entry.undo, { discard: true });
+      yield* fileSystem.remove(taskRoot, { recursive: true, force: true }).pipe(Effect.ignore);
+    });
+    const cleanup = Effect.forEach(
+      input.manifest.repositories,
+      ({ bundle }) =>
+        pendingUpload(bundle.attachmentId, input.uploadOwner).pipe(
+          Effect.map((p) => p.cleanupPendingUpload),
+        ),
+      { discard: true },
+    ).pipe(Effect.ignore);
+    yield* Effect.gen(function* () {
+      const normalizedPaths = new Set<string>();
+      const names = new Set<string>();
+      for (const entry of input.manifest.repositories) {
+        const relative = normalizedManifestPath(entry.path);
+        const pathKey = relative?.toLowerCase();
+        const nameKey = entry.name.toLowerCase();
+        if (
+          relative === null ||
+          normalizedPaths.has(pathKey!) ||
+          names.has(nameKey) ||
+          path.relative(taskRoot, path.resolve(taskRoot, relative)).startsWith("..")
+        ) {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: `The multi-repository manifest has an unsafe or duplicate path for ${entry.name}.`,
+          });
+        }
+        normalizedPaths.add(pathKey!);
+        names.add(nameKey);
+      }
+      yield* fileSystem.makeDirectory(taskRoot, { recursive: true }).pipe(
+        Effect.tapError((error) =>
+          Effect.logWarning("handoff-import.worktree-create-failed", { error }),
+        ),
+        Effect.mapError(
+          () =>
+            new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message: "Could not create the multi-repository worktree.",
+            }),
+        ),
+      );
+      for (const [index, entry] of input.manifest.repositories.entries()) {
+        const relative = normalizedManifestPath(entry.path)!;
+        const tracked = input.destinationTrackedFolders?.find(
+          (folder) => folder.name === entry.name,
+        );
+        const repoRoot = tracked?.path ?? path.join(input.repoRoot, relative);
+        if (!(yield* git.canPack(repoRoot))) {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: `The destination repository for ${entry.name} is missing or has no commit.`,
+          });
+        }
+        const prepared = yield* pendingUpload(entry.bundle.attachmentId, input.uploadOwner);
+        const worktreePath = path.join(taskRoot, relative);
+        const appliedRepo = yield* git
+          .apply({
+            repoRoot,
+            worktreePath,
+            handoffId: `${input.handoffId}-${index}`,
+            bundlePath: prepared.bundlePath,
+            branch: entry.bundle.branch,
+            tip: entry.bundle.tip,
+            snapshot: entry.bundle.snapshot,
+            fenced: input.fenced,
+          })
+          .pipe(
+            Effect.mapError(
+              (error) =>
+                new OrchestratorMcpFailure({ code: "invalid_request", message: error.message }),
+            ),
+          );
+        applied.push({ undo: appliedRepo.undo, attachment: entry.bundle.attachmentId });
+      }
+    }).pipe(Effect.onError(() => undo.pipe(Effect.andThen(cleanup.pipe(Effect.ignore)))));
+    return {
+      worktreePath: taskRoot,
+      branch: first.bundle.branch,
+      undo,
+      commit: cleanup,
+    } satisfies ThreadImportService.ImportedWorkspace;
+  });
+
+  return HandoffImport.of({ applyBundle, applyManifest, destination });
 });
 
 export const layer = Layer.effect(HandoffImport, make).pipe(

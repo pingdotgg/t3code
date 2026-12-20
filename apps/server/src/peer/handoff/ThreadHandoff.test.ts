@@ -72,7 +72,7 @@ import * as ThreadHandoff from "./ThreadHandoff.ts";
 // its conversation and its git work, and only one copy stays live.
 
 const laptop = descriptorOf("environment-laptop", "Laptop");
-const box = descriptorOf("environment-box", "Box");
+const box = descriptorOf("environment-box", "Box", { threadImportManifest: true });
 const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
 
 const git = (cwd: string, args: ReadonlyArray<string>) =>
@@ -446,6 +446,7 @@ const createThread = (
   laptopEnv: Effect.Success<ReturnType<typeof makeLaptop>>,
   laptopRepo: string,
   id = threadId,
+  worktreePath: string | null = laptopRepo,
 ) =>
   laptopEnv.orchestrator.dispatch({
     type: "thread.create",
@@ -459,12 +460,16 @@ const createThread = (
     runtimeMode: "full-access",
     interactionMode: "default",
     branch: null,
-    worktreePath: laptopRepo,
+    worktreePath,
   });
 
-const seedThread = (laptopEnv: Effect.Success<ReturnType<typeof makeLaptop>>, laptopRepo: string) =>
+const seedThread = (
+  laptopEnv: Effect.Success<ReturnType<typeof makeLaptop>>,
+  laptopRepo: string,
+  worktreePath: string | null = laptopRepo,
+) =>
   Effect.gen(function* () {
-    yield* createThread(laptopEnv, laptopRepo);
+    yield* createThread(laptopEnv, laptopRepo, threadId, worktreePath);
     yield* laptopEnv.orchestrator.dispatch({
       type: "message.dispatch",
       createdBy: "user",
@@ -938,7 +943,12 @@ const makeLib = (root: string) =>
     yield* git(libSeed, ["push", "--quiet", libOrigin, "main"]);
     yield* git(root, ["clone", "--quiet", libOrigin, laptopLib]);
     yield* git(root, ["clone", "--quiet", libOrigin, boxLib]);
-    return { laptopLib, boxLib };
+    const libForgeUrl = "https://github.com/acme/handoff-lib.git";
+    for (const repo of [laptopLib, boxLib]) {
+      yield* git(repo, ["remote", "set-url", "origin", libForgeUrl]);
+      yield* git(repo, ["config", `url.${libOrigin}.insteadOf`, libForgeUrl]);
+    }
+    return { laptopLib, boxLib, libOrigin, libForgeUrl };
   });
 
 const trackLib = (project: Project, lib: string): Project => ({
@@ -989,6 +999,194 @@ it.live("a thread does not arrive without the edits in its project's tracked rep
         (file) => fileSystem.readFileString(path.join(root, file)),
       );
       expect(carried.some((text) => text.includes("SIBLING_EDIT"))).toBe(true);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("moves a plain multi-repository project as separate packages", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { root, origin, forgeUrl } = yield* makeRepos;
+      const { libOrigin, libForgeUrl } = yield* makeLib(root);
+      const laptopProject = path.join(root, "laptop-project");
+      const boxProject = path.join(root, "box-project");
+      yield* fileSystem.makeDirectory(laptopProject);
+      yield* fileSystem.makeDirectory(boxProject);
+      const laptopApp = path.join(laptopProject, "app");
+      const boxApp = path.join(boxProject, "app");
+      const laptopNestedLib = path.join(laptopProject, "lib");
+      const boxNestedLib = path.join(boxProject, "lib");
+      yield* git(root, ["clone", "--quiet", origin, laptopApp]);
+      yield* git(root, ["clone", "--quiet", origin, boxApp]);
+      yield* git(root, ["clone", "--quiet", libOrigin, laptopNestedLib]);
+      yield* git(root, ["clone", "--quiet", libOrigin, boxNestedLib]);
+      for (const repo of [laptopApp, boxApp]) {
+        yield* git(repo, ["remote", "set-url", "origin", forgeUrl]);
+        yield* git(repo, ["config", `url.${origin}.insteadOf`, forgeUrl]);
+      }
+      for (const repo of [laptopNestedLib, boxNestedLib]) {
+        yield* git(repo, ["remote", "set-url", "origin", libForgeUrl]);
+        yield* git(repo, ["config", `url.${libOrigin}.insteadOf`, libForgeUrl]);
+      }
+      const tracked = (app: string, lib: string): Project => ({
+        ...projectAt("project:laptop", laptopProject),
+        workspaceRoot: laptopProject,
+        trackedFolders: [
+          { path: app, name: "app" },
+          { path: lib, name: "lib" },
+        ],
+      });
+      const destination = {
+        ...projectAt("project:box", boxProject),
+        workspaceRoot: boxProject,
+        trackedFolders: [
+          { path: boxApp, name: "app" },
+          { path: boxNestedLib, name: "lib" },
+        ],
+      };
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxProject, path.join(root, "box-state"), turns, [destination]);
+      const a = yield* makeLaptop(laptopProject, turns, undefined, undefined, undefined, [
+        tracked(laptopApp, laptopNestedLib),
+      ]);
+      yield* fileSystem.writeFileString(
+        path.join(laptopApp, "app.ts"),
+        "export const version = 7;\n",
+      );
+      yield* git(laptopApp, ["add", "app.ts"]);
+      yield* fileSystem.writeFileString(
+        path.join(laptopNestedLib, "lib.ts"),
+        "export const lib = 9;\n",
+      );
+      yield* git(laptopNestedLib, ["add", "lib.ts"]);
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedThread(a, laptopProject, null);
+      expect((yield* a.handoff.options(threadId)).options[0]?.reason).toContain(
+        "Choose the destination project",
+      );
+      const moved = yield* a.handoff.start({
+        threadId,
+        environmentId: box.environmentId,
+        projectId: ProjectId.make("project:box"),
+      });
+      expect(moved.state).toBe("departed");
+      if (moved.state !== "departed") return;
+      const there = yield* idle(b.orchestrator, moved.threadId);
+      const worktree = there.thread.worktreePath!;
+      expect(yield* fileSystem.readFileString(path.join(worktree, "app", "app.ts"))).toContain("7");
+      expect(yield* fileSystem.readFileString(path.join(worktree, "lib", "lib.ts"))).toContain("9");
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("rolls back every repository when a multi-repository import fails", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { root, origin, forgeUrl } = yield* makeRepos;
+      const { libOrigin, libForgeUrl } = yield* makeLib(root);
+      const laptopProject = path.join(root, "laptop-project");
+      const boxProject = path.join(root, "box-project");
+      yield* fileSystem.makeDirectory(laptopProject);
+      yield* fileSystem.makeDirectory(boxProject);
+      const laptopApp = path.join(laptopProject, "app");
+      const boxApp = path.join(boxProject, "app");
+      const laptopLib = path.join(laptopProject, "lib");
+      yield* git(root, ["clone", "--quiet", origin, laptopApp]);
+      yield* git(root, ["clone", "--quiet", origin, boxApp]);
+      yield* git(root, ["clone", "--quiet", libOrigin, laptopLib]);
+      for (const repo of [laptopApp, boxApp]) {
+        yield* git(repo, ["remote", "set-url", "origin", forgeUrl]);
+        yield* git(repo, ["config", `url.${origin}.insteadOf`, forgeUrl]);
+      }
+      yield* git(laptopLib, ["remote", "set-url", "origin", libForgeUrl]);
+      yield* git(laptopLib, ["config", `url.${libOrigin}.insteadOf`, libForgeUrl]);
+      const tracked = (app: string, lib: string): Project => ({
+        ...projectAt("project:laptop", laptopProject),
+        workspaceRoot: laptopProject,
+        trackedFolders: [
+          { path: app, name: "app" },
+          { path: lib, name: "lib" },
+        ],
+      });
+      const destination = {
+        ...projectAt("project:box", boxProject),
+        workspaceRoot: boxProject,
+        trackedFolders: [{ path: boxApp, name: "app" }],
+      };
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const boxState = path.join(root, "box-state");
+      const b = yield* serveBox(boxProject, boxState, turns, [destination]);
+      const a = yield* makeLaptop(laptopProject, turns, undefined, undefined, undefined, [
+        tracked(laptopApp, laptopLib),
+      ]);
+      yield* fileSystem.writeFileString(
+        path.join(laptopApp, "app.ts"),
+        "export const version = 8;\n",
+      );
+      yield* git(laptopApp, ["add", "app.ts"]);
+      yield* fileSystem.writeFileString(path.join(laptopLib, "lib.ts"), "export const lib = 10;\n");
+      yield* git(laptopLib, ["add", "lib.ts"]);
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedThread(a, laptopProject, null);
+
+      const result = yield* Effect.result(
+        a.handoff.start({
+          threadId,
+          environmentId: box.environmentId,
+          projectId: ProjectId.make("project:box"),
+        }),
+      );
+      expect(result._tag).toBe("Failure");
+      expect((yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff?.state).toBe(
+        "failed",
+      );
+      expect(yield* fileSystem.readDirectory(path.join(boxState, "worktrees"))).toEqual([]);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("does not offer multi-repository handoff to an older destination", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { root, origin } = yield* makeRepos;
+      const laptopProject = path.join(root, "laptop-project");
+      const boxProject = path.join(root, "box-project");
+      yield* fileSystem.makeDirectory(laptopProject);
+      yield* fileSystem.makeDirectory(boxProject);
+      const laptopApp = path.join(laptopProject, "app");
+      const laptopLib = path.join(laptopProject, "lib");
+      yield* git(root, ["clone", "--quiet", origin, laptopApp]);
+      yield* git(root, ["clone", "--quiet", origin, laptopLib]);
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const legacyBox = descriptorOf("environment-box", "Box", { threadImportManifest: false });
+      const b = yield* serveBox(
+        boxProject,
+        path.join(root, "box-state"),
+        turns,
+        [projectAt("project:box", boxProject)],
+        legacyBox,
+      );
+      const a = yield* makeLaptop(laptopProject, turns, undefined, undefined, undefined, [
+        {
+          ...projectAt("project:laptop", laptopProject),
+          workspaceRoot: laptopProject,
+          trackedFolders: [
+            { path: laptopApp, name: "app" },
+            { path: laptopLib, name: "lib" },
+          ],
+        },
+      ]);
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedThread(a, laptopProject, null);
+      expect((yield* a.handoff.options(threadId)).options[0]?.reason).toBe(
+        "The destination does not support multi-repository thread handoff.",
+      );
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );

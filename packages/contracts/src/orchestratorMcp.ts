@@ -21,6 +21,7 @@ import {
   TrimmedNonEmptyString,
   TurnItemId,
 } from "./baseSchemas.ts";
+import { PROJECT_TRACKED_FOLDERS_MAX } from "./project.ts";
 import {
   ScheduledTask,
   ScheduledTaskRunStatus,
@@ -787,6 +788,31 @@ export type OrchestratorMcpImportedMessage = typeof OrchestratorMcpImportedMessa
 
 export const MAX_HANDOFF_SUBAGENT_BRANCHES = 500;
 
+export const OrchestratorMcpThreadImportBundle = Schema.Struct({
+  attachmentId: TrimmedNonEmptyString.check(Schema.isMaxLength(256)),
+  branch: Schema.NullOr(GitRefName),
+  tip: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
+  snapshot: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
+});
+export type OrchestratorMcpThreadImportBundle = typeof OrchestratorMcpThreadImportBundle.Type;
+
+export const OrchestratorMcpThreadImportRepository = Schema.Struct({
+  /** Path below the destination project root where this repository is checked out. */
+  path: TrimmedNonEmptyString.check(Schema.isMaxLength(4096)),
+  name: TrimmedNonEmptyString.check(Schema.isMaxLength(128)),
+  bundle: OrchestratorMcpThreadImportBundle,
+});
+export type OrchestratorMcpThreadImportRepository =
+  typeof OrchestratorMcpThreadImportRepository.Type;
+
+export const OrchestratorMcpThreadImportManifest = Schema.Struct({
+  version: Schema.Literal(1),
+  repositories: Schema.Array(OrchestratorMcpThreadImportRepository).check(
+    Schema.isMaxLength(PROJECT_TRACKED_FOLDERS_MAX),
+  ),
+});
+export type OrchestratorMcpThreadImportManifest = typeof OrchestratorMcpThreadImportManifest.Type;
+
 export const OrchestratorMcpThreadImportInput = Schema.Struct({
   group: Schema.optional(ThreadGroup),
   /** Where the conversation comes from; with `handoffId`, this names the import. */
@@ -818,6 +844,8 @@ export const OrchestratorMcpThreadImportInput = Schema.Struct({
       snapshot: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
     }),
   ),
+  /** A plain multi-repository project handoff. Each repository keeps its own Git bundle. */
+  manifest: Schema.optional(OrchestratorMcpThreadImportManifest),
   // Older receivers reject unknown top-level arguments, but silently discard nested fields.
   subagentBranches: Schema.optional(
     Schema.Array(

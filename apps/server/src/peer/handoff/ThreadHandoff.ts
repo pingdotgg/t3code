@@ -10,6 +10,7 @@ import {
   type OrchestrationV2AppThread,
   type OrchestrationV2ThreadHandoff,
   type OrchestratorMcpImportedMessage,
+  type OrchestratorMcpThreadImportManifest,
   type ProjectId,
   type RuntimeMode,
   type ThreadGroup,
@@ -653,7 +654,8 @@ const make = Effect.gen(function* () {
   interface Recovery {
     readonly handoffId: string;
     upload?: {
-      readonly bundle: NonNullable<Departing["sentBundle"]>;
+      readonly bundle?: NonNullable<Departing["sentBundle"]>;
+      readonly manifest?: NonNullable<Departing["sentManifest"]>;
       readonly extras: ReadonlyArray<HandoffGit.HandoffExtra>;
       readonly lfs: boolean;
     };
@@ -747,6 +749,7 @@ const make = Effect.gen(function* () {
       // The saved bundle can outlive its checkout. Only extra branches need commit ids
       // missing from the saved state. Confirm those moves before rebuilding their bundle.
       const saved = replaceBundle || recovery.upload ? undefined : handoff.sentBundle;
+      const savedManifest = replaceBundle || recovery.upload ? undefined : handoff.sentManifest;
       const confirmOnly = saved !== undefined && requested.length > 0;
       let scratch = handoff.sentScratch;
       const uploadScratch = Effect.gen(function* () {
@@ -789,8 +792,20 @@ const make = Effect.gen(function* () {
           message: "The checkout for this move is unavailable.",
         });
       }
+      const multiRepo =
+        projectId !== undefined &&
+        cwd !== undefined &&
+        project !== undefined &&
+        cwd === project.workspaceRoot &&
+        !(yield* git.canPack(cwd)) &&
+        trackedFolders.length > 0;
       const packed =
-        projectId === undefined || cwd === undefined || saved || recovery.upload
+        projectId === undefined ||
+        cwd === undefined ||
+        multiRepo ||
+        saved ||
+        savedManifest ||
+        recovery.upload
           ? undefined
           : yield* git
               .pack({
@@ -806,45 +821,109 @@ const make = Effect.gen(function* () {
                   (error) => new ThreadHandoffError({ reason: "refused", message: error.message }),
                 ),
               );
+      const multiRepoPackages =
+        multiRepo &&
+        saved === undefined &&
+        savedManifest === undefined &&
+        recovery.upload === undefined
+          ? yield* Effect.forEach(
+              trackedFolders,
+              (folder, index) =>
+                git
+                  .pack({
+                    cwd: folder.path,
+                    handoffId: `${handoff.handoffId}-${index}`,
+                    outDir: tempDir,
+                    extras: [],
+                  })
+                  .pipe(
+                    Effect.mapError(
+                      (error) =>
+                        new ThreadHandoffError({ reason: "refused", message: error.message }),
+                    ),
+                    Effect.map((packedRepo) => ({ folder, packed: packedRepo })),
+                  ),
+              { concurrency: 1 },
+            )
+          : undefined;
       if (packed !== undefined) {
         if (replaceBundle) uncertain = true;
         const attachmentId = yield* upload(scope, handoff.environmentId, packed);
         const { branch, tip, snapshot, extras, lfs } = packed;
         recovery.upload = { bundle: { attachmentId, branch, tip, snapshot }, extras, lfs };
       }
+      if (multiRepoPackages !== undefined) {
+        const repositories: Array<OrchestratorMcpThreadImportManifest["repositories"][number]> = [];
+        for (const { folder, packed: repository } of multiRepoPackages) {
+          const relative = path
+            .relative(project!.workspaceRoot, folder.path)
+            .replaceAll(path.sep, "/");
+          const manifestPath =
+            relative === "" || relative.startsWith("../") ? `external/${folder.name}` : relative;
+          const attachmentId = yield* upload(scope, handoff.environmentId, repository);
+          repositories.push({
+            path: manifestPath,
+            name: folder.name,
+            bundle: {
+              attachmentId,
+              branch: repository.branch,
+              tip: repository.tip,
+              snapshot: repository.snapshot,
+            },
+          });
+        }
+        recovery.upload = {
+          manifest: { version: 1, repositories },
+          extras: [],
+          lfs: multiRepoPackages.some(({ packed: repository }) => repository.lfs),
+        };
+      }
       // Save a reusable replacement before import, even on a retry of a failed state write.
       // Bundles with extra branches still need their in-memory snapshot ids.
       if (
         handoff.confirmingImport &&
         recovery.upload?.extras.length === 0 &&
-        recovery.upload.bundle.attachmentId !== handoff.sentBundle?.attachmentId
+        ((recovery.upload.bundle !== undefined &&
+          recovery.upload.bundle.attachmentId !== handoff.sentBundle?.attachmentId) ||
+          (recovery.upload.manifest !== undefined && handoff.sentManifest === undefined))
       ) {
         yield* setHandoff(
           threadId,
           "departing",
-          { ...handoff, sentBundle: recovery.upload.bundle },
-          `replace-bundle:${recovery.upload.bundle.attachmentId}`,
+          {
+            ...handoff,
+            ...(recovery.upload.bundle === undefined && recovery.upload.manifest !== undefined
+              ? { sentManifest: recovery.upload.manifest }
+              : recovery.upload.bundle === undefined
+                ? {}
+                : { sentBundle: recovery.upload.bundle }),
+          },
+          recovery.upload.bundle === undefined
+            ? `replace-manifest:${recovery.upload.manifest?.repositories.length ?? 0}`
+            : `replace-bundle:${recovery.upload.bundle.attachmentId}`,
         ).pipe(Effect.uninterruptible);
       }
       const bundle =
         recovery.upload?.bundle ??
-        (confirmOnly ? { ...saved, attachmentId: "confirm-only" } : saved);
+        (confirmOnly ? (saved ? { ...saved, attachmentId: "confirm-only" } : undefined) : saved);
+      const manifest = recovery.upload?.manifest ?? savedManifest;
       const extras = recovery.upload?.extras ?? [];
       const subagentBranches = extras.flatMap(({ branch, commit }) =>
         commit === null ? [] : [{ branch, commit }],
       );
       const continuation =
         handoff.continuationPrompt ??
-        (bundle === undefined && scratch === undefined
+        (bundle === undefined && manifest === undefined && scratch === undefined
           ? "This thread was moved here with its conversation. Continue where it left off."
           : DEFAULT_CONTINUATION);
-      const lfsNotice = saved
-        ? ` If the moved checkout or its subagent branches contain Git LFS pointers, follow this guidance. ${LFS_DOWNLOAD_GUIDANCE}`
-        : recovery.upload?.lfs
-          ? ` Git LFS files in this checkout arrived as pointers. ${LFS_DOWNLOAD_GUIDANCE}`
-          : extras.some((extra) => extra.commit !== null && extra.lfs)
-            ? ` Some moved subagent branches contain Git LFS pointers. ${LFS_DOWNLOAD_GUIDANCE}`
-            : "";
+      const lfsNotice =
+        saved || savedManifest
+          ? ` If the moved checkout or its subagent branches contain Git LFS pointers, follow this guidance. ${LFS_DOWNLOAD_GUIDANCE}`
+          : recovery.upload?.lfs
+            ? ` Git LFS files in this checkout arrived as pointers. ${LFS_DOWNLOAD_GUIDANCE}`
+            : extras.some((extra) => extra.commit !== null && extra.lfs)
+              ? ` Some moved subagent branches contain Git LFS pointers. ${LFS_DOWNLOAD_GUIDANCE}`
+              : "";
       const importArgs = {
         source: {
           environmentId: hereId,
@@ -860,6 +939,7 @@ const make = Effect.gen(function* () {
         continuationPrompt: continuation.slice(0, 120_000 - lfsNotice.length) + lfsNotice,
         ...(subagentBranches.length === 0 ? {} : { subagentBranches }),
         ...(bundle === undefined ? {} : { bundle }),
+        ...(manifest === undefined ? {} : { manifest }),
       };
       const importWith = (args: typeof importArgs & { readonly group?: ThreadGroup }) =>
         Effect.suspend(() =>
@@ -935,6 +1015,7 @@ const make = Effect.gen(function* () {
             ...handoff,
             confirmingImport: true,
             ...(bundle === undefined ? {} : { sentBundle: bundle }),
+            ...(manifest === undefined ? {} : { sentManifest: manifest }),
             ...(scratch === undefined ? {} : { sentScratch: scratch }),
           },
           "confirming-import",
@@ -980,7 +1061,7 @@ const make = Effect.gen(function* () {
       }
       if (reply._tag === "Success") return reply.success;
       if (
-        bundle !== undefined &&
+        (bundle !== undefined || manifest !== undefined) &&
         (reply.failure.code === "thread_not_found" || reply.failure.code === "invalid_request") &&
         (confirmOnly
           ? reply.failure.message ===
@@ -1033,10 +1114,18 @@ const make = Effect.gen(function* () {
     yield* setHandoff(threadId, "departing", departed, "departed");
     stopRecovering();
     // Either upload may have landed before a reply was lost. Only now can we discard the other.
-    const original = handoff.sentBundle?.attachmentId;
-    const rebuilt = recovery.upload?.bundle.attachmentId;
-    if (original && rebuilt && original !== rebuilt) {
-      for (const attachmentId of result.success.created ? [original] : [original, rebuilt]) {
+    const originalAttachments = [
+      ...(handoff.sentBundle === undefined ? [] : [handoff.sentBundle.attachmentId]),
+      ...(handoff.sentManifest?.repositories.map(({ bundle }) => bundle.attachmentId) ?? []),
+    ];
+    const rebuiltAttachments = [
+      ...(recovery.upload?.bundle === undefined ? [] : [recovery.upload.bundle.attachmentId]),
+      ...(recovery.upload?.manifest?.repositories.map(({ bundle }) => bundle.attachmentId) ?? []),
+    ];
+    if (originalAttachments.length > 0 && rebuiltAttachments.length > 0) {
+      for (const attachmentId of result.success.created
+        ? originalAttachments
+        : [...originalAttachments, ...rebuiltAttachments]) {
         yield* forwarding
           .call(scope, AttachmentToolkit.tools.t3_attachment_discard, handoff.environmentId, {
             attachmentId,
@@ -1107,6 +1196,19 @@ const make = Effect.gen(function* () {
         ));
       // The move would refuse it once accepted, so no destination is offered.
       const notGit = cwd !== undefined && !(yield* git.canPack(cwd));
+      const tracked =
+        cwd !== undefined && records.thread.worktreePath === null
+          ? yield* projects.getById(records.thread.projectId).pipe(
+              Effect.map((project) => Option.getOrUndefined(project)?.trackedFolders ?? []),
+              Effect.orElseSucceed(() => []),
+            )
+          : [];
+      const multiRepo =
+        notGit &&
+        tracked.length > 0 &&
+        (yield* Effect.forEach(tracked, (folder) => git.canPack(folder.path), {
+          concurrency: 4,
+        })).every(Boolean);
       const scratch =
         notGit &&
         records.thread.worktreePath !== null &&
@@ -1129,13 +1231,26 @@ const make = Effect.gen(function* () {
               };
             }
             if (scratch) return { ...destination, projectId: null, reason: null };
-            if (notGit) {
+            if (notGit && !multiRepo) {
               return {
                 ...destination,
                 projectId: null,
                 reason:
                   "This thread's folder is not a Git repository with a commit, so it cannot move.",
               };
+            }
+            if (multiRepo) {
+              const supportsManifest = yield* links.resolve(link.environmentId).pipe(
+                Effect.map((resolved) => resolved.capabilities.threadImportManifest === true),
+                Effect.orElseSucceed(() => false),
+              );
+              if (!supportsManifest) {
+                return {
+                  ...destination,
+                  projectId: null,
+                  reason: "The destination does not support multi-repository thread handoff.",
+                };
+              }
             }
             return yield* inspectRemoteProject(
               scopeFor(records.thread),
@@ -1338,6 +1453,36 @@ const make = Effect.gen(function* () {
       const projectHint =
         input.projectId ??
         (request?.environmentId === input.environmentId ? request.projectId : undefined);
+      const sourceProject = yield* projects.getById(thread.projectId).pipe(
+        Effect.map(Option.getOrUndefined),
+        Effect.orElseSucceed(() => undefined),
+      );
+      const sourceCwd = thread.worktreePath ?? sourceProject?.workspaceRoot ?? undefined;
+      const sourceTracked =
+        sourceProject !== undefined &&
+        thread.worktreePath === null &&
+        sourceCwd === sourceProject.workspaceRoot
+          ? (sourceProject.trackedFolders ?? [])
+          : [];
+      const plainMultiRepo =
+        sourceCwd !== undefined &&
+        !(yield* git.canPack(sourceCwd)) &&
+        sourceTracked.length > 0 &&
+        (yield* Effect.forEach(sourceTracked, (folder) => git.canPack(folder.path), {
+          concurrency: 4,
+        })).every(Boolean);
+      if (plainMultiRepo) {
+        const supportsManifest = yield* links.resolve(input.environmentId).pipe(
+          Effect.map((resolved) => resolved.capabilities.threadImportManifest === true),
+          Effect.orElseSucceed(() => false),
+        );
+        if (!supportsManifest) {
+          return yield* new ThreadHandoffError({
+            reason: "refused",
+            message: "The destination does not support multi-repository thread handoff.",
+          });
+        }
+      }
       // Resolved once and kept, so a restart mid-move lands in the same project.
       const projectId = yield* remoteProject(
         scopeFor(thread),

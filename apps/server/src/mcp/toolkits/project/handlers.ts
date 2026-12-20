@@ -807,6 +807,22 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             code: "invalid_request",
             message: "A bundle lands in a new worktree; omit worktreePath.",
           });
+        if (
+          input.manifest !== undefined &&
+          (input.bundle !== undefined ||
+            input.worktreePath !== undefined ||
+            input.scratch !== undefined)
+        )
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message:
+              "A multi-repository handoff cannot be combined with a single checkout or scratch handoff.",
+          });
+        if (input.manifest !== undefined && input.subagentBranches?.length)
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "A multi-repository handoff cannot carry subagent branches yet.",
+          });
         const worktreePath =
           input.worktreePath === undefined
             ? undefined
@@ -838,19 +854,33 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         });
         const imports = yield* ThreadImportService.ThreadImportService;
         const bundle = input.bundle;
+        const manifest = input.manifest;
         const workspace =
-          bundle === undefined
-            ? scratch
-            : () =>
-                handoffs.applyBundle({
+          manifest !== undefined
+            ? () =>
+                handoffs.applyManifest({
                   projectId,
                   repoRoot: project.workspaceRoot,
                   handoffId: input.source.handoffId,
                   fenced: linkOrigin !== undefined && linkOriginIsFenced(linkOrigin),
-                  bundle,
-                  subagentBranches: input.subagentBranches,
+                  manifest,
+                  ...(project.trackedFolders === undefined
+                    ? {}
+                    : { destinationTrackedFolders: project.trackedFolders }),
                   uploadOwner,
-                });
+                })
+            : bundle === undefined
+              ? scratch
+              : () =>
+                  handoffs.applyBundle({
+                    projectId,
+                    repoRoot: project.workspaceRoot,
+                    handoffId: input.source.handoffId,
+                    fenced: linkOrigin !== undefined && linkOriginIsFenced(linkOrigin),
+                    bundle,
+                    subagentBranches: input.subagentBranches,
+                    uploadOwner,
+                  });
         // A moved thread keeps its group only where Thread groups is on.
         const { group, ...moved } = input;
         return yield* imports

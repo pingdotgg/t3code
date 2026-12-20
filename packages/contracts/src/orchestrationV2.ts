@@ -187,6 +187,16 @@ const OrchestrationV2ThreadHandoffBundle = Schema.Struct({
   tip: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
   snapshot: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
 });
+const OrchestrationV2ThreadHandoffManifest = Schema.Struct({
+  version: Schema.Literal(1),
+  repositories: Schema.Array(
+    Schema.Struct({
+      path: TrimmedNonEmptyString.check(Schema.isMaxLength(4096)),
+      name: TrimmedNonEmptyString.check(Schema.isMaxLength(128)),
+      bundle: OrchestrationV2ThreadHandoffBundle,
+    }),
+  ),
+});
 
 /**
  * A thread moving to a linked environment. `pending` waits for the thread's turn to end;
@@ -212,6 +222,7 @@ export const OrchestrationV2ThreadHandoff = Schema.Union([
     continuationPrompt: Schema.optional(Schema.String),
     confirmingImport: Schema.optionalKey(Schema.Literal(true)),
     sentBundle: Schema.optionalKey(OrchestrationV2ThreadHandoffBundle),
+    sentManifest: Schema.optionalKey(OrchestrationV2ThreadHandoffManifest),
     sentScratch: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(256))),
   }),
   Schema.Struct({
