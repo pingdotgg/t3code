@@ -91,6 +91,7 @@ import {
   ChoiceRow,
   ConfirmRow,
   Note,
+  SETTINGS_SECTION_GAP,
   SettingsPage,
   TextBlock,
   ToggleRow,
@@ -666,8 +667,9 @@ function EnvironmentMethodSections(props: {
   const m = useMessages();
   const cloudUsable = useAtomValue(cloudVoiceConnectionAtom(props.environmentId)) !== null;
 
+  // SettingsPage spaces only its own blocks, and this component is one block.
   return (
-    <>
+    <View layout={{ gap: SETTINGS_SECTION_GAP }}>
       <GroupedSection title={m(msg("Models"))}>
         <LocalModelMethodRow
           environmentId={props.environmentId}
@@ -700,7 +702,7 @@ function EnvironmentMethodSections(props: {
           />
         </GroupedSection>
       ) : null}
-    </>
+    </View>
   );
 }
 
