@@ -57,6 +57,7 @@ import { useAtomCommand } from "../state/use-atom-command";
 import { threadTriagePermitted, useOrchestrationCommand } from "../state/use-orchestration-command";
 import { readEnvironmentScope } from "../state/session";
 import {
+  readEnvironmentCapabilities,
   readEnvironmentServerConfigLoaded,
   readEnvironmentServerSettings,
   readEnvironmentSupportsAutoSettleOptOut,
@@ -78,6 +79,10 @@ import { useCopyToClipboard } from "./useCopyToClipboard";
 import { useNewThreadHandler } from "./useHandleNewThread";
 import { useClientSettings } from "./useSettings";
 import { canTurnThreadIntoProject, useThreadActions } from "./useThreadActions";
+import {
+  buildThreadAutoMergeMenuOption,
+  useThreadAutoMergeAction,
+} from "./useThreadAutoMergeAction";
 
 function failureToast(title: string, error: unknown, m: M) {
   toastManager.add(
@@ -124,6 +129,7 @@ export function useThreadActionMenu(input: {
     markThreadUnread,
     turnThreadIntoProject,
   } = useThreadActions();
+  const { armAutoMerge, cancelAutoMerge } = useThreadAutoMergeAction();
   const setThreadGroups = useSetThreadGroups();
   const regenerateThreadTitle = useOrchestrationCommand(threadEnvironment.regenerateTitle, {
     reportFailure: false,
@@ -168,6 +174,11 @@ export function useThreadActionMenu(input: {
     const isRegeneratingTitle = thread.titleRegeneration != null;
     const snoozePresets = resolveSnoozePresets(now, timestampFormat, threadRef.environmentId);
     const envServerSettings = readEnvironmentServerSettings(threadRef.environmentId);
+    const autoMergeSettle = buildThreadAutoMergeMenuOption({
+      environmentId: threadRef.environmentId,
+      capabilities: readEnvironmentCapabilities(threadRef.environmentId),
+      thread,
+    });
     const botSupervision =
       envServerSettings !== null && isBotSupervisionEligible(thread, envServerSettings)
         ? {
@@ -210,6 +221,7 @@ export function useThreadActionMenu(input: {
           readCanMoveThreadWorkspace(threadRef.environmentId),
         canTurnIntoProject: canTurnThreadIntoProject(threadRef),
         botSupervision,
+        autoMergeSettle,
         ...(shortcutLabel ? { shortcutLabel } : {}),
       },
       t,
@@ -247,6 +259,15 @@ export function useThreadActionMenu(input: {
         if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
           failureToast(m(msg("Failed to snooze thread")), squashAtomCommandFailure(result), m);
         }
+        return;
+      }
+      if (action.startsWith("auto-merge-settle:")) {
+        const targetUrl = action.slice("auto-merge-settle:".length);
+        const target =
+          autoMergeSettle?.state.mode === "available"
+            ? autoMergeSettle.state.targets.find((candidate) => candidate.url === targetUrl)
+            : undefined;
+        await armAutoMerge(threadRef, target ?? { url: targetUrl });
         return;
       }
       if (action.startsWith("group:")) {
@@ -317,6 +338,20 @@ export function useThreadActionMenu(input: {
           if (settleAndAdvance(threadRef)) return;
           await reportFailure(m(msg("Failed to settle thread")), () => settleThread(threadRef));
           return;
+        case "auto-merge-settle": {
+          const target =
+            autoMergeSettle?.state.mode === "available"
+              ? autoMergeSettle.state.targets[0]
+              : undefined;
+          await armAutoMerge(threadRef, target);
+          return;
+        }
+        case "cancel-auto-merge-settle": {
+          const armed =
+            autoMergeSettle?.state.mode === "armed" ? autoMergeSettle.state.link : undefined;
+          await cancelAutoMerge(threadRef, armed);
+          return;
+        }
         case "unsettle":
           await reportFailure(m(msg("Failed to un-settle thread")), () =>
             unsettleThread(threadRef),

@@ -147,6 +147,10 @@ import {
   useMarkThreadVisited,
   useThreadActions,
 } from "../hooks/useThreadActions";
+import {
+  buildThreadAutoMergeMenuOption,
+  useThreadAutoMergeAction,
+} from "../hooks/useThreadAutoMergeAction";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useProjectPin } from "../hooks/useProjectGroupUpdate";
 import { useSidebarProjectGroupViews } from "../hooks/useSidebarProjectGroups";
@@ -1095,6 +1099,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     archiveThread,
     deleteThread,
   } = useThreadActions();
+  const { armAutoMerge, cancelAutoMerge } = useThreadAutoMergeAction();
   const updateThreadMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata, {
     reportFailure: false,
   });
@@ -3473,6 +3478,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           thread.environmentId,
         );
         const envServerSettings = serverConfigs.get(thread.environmentId)?.settings ?? null;
+        const autoMergeSettle = buildThreadAutoMergeMenuOption({
+          environmentId: threadRef.environmentId,
+          capabilities: serverConfigs.get(thread.environmentId)?.environment.capabilities ?? null,
+          thread,
+        });
         const botSupervision =
           envServerSettings !== null && isBotSupervisionEligible(thread, envServerSettings)
             ? {
@@ -3519,6 +3529,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   ? { shortcutLabel: (command) => shortcutLabelForCommand(keybindings, command) }
                   : {}),
                 botSupervision,
+                autoMergeSettle,
                 snoozePresets,
                 supports: {
                   settlement: configLoaded,
@@ -3555,7 +3566,30 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           if (preset) attemptSnooze(threadRef, preset);
           return;
         }
+        if (clicked.value?.startsWith("auto-merge-settle:")) {
+          const targetUrl = clicked.value.slice("auto-merge-settle:".length);
+          const target =
+            autoMergeSettle?.state.mode === "available"
+              ? autoMergeSettle.state.targets.find((candidate) => candidate.url === targetUrl)
+              : undefined;
+          void armAutoMerge(threadRef, target ?? { url: targetUrl });
+          return;
+        }
         switch (clicked.value) {
+          case "auto-merge-settle": {
+            const target =
+              autoMergeSettle?.state.mode === "available"
+                ? autoMergeSettle.state.targets[0]
+                : undefined;
+            void armAutoMerge(threadRef, target);
+            return;
+          }
+          case "cancel-auto-merge-settle": {
+            const armed =
+              autoMergeSettle?.state.mode === "armed" ? autoMergeSettle.state.link : undefined;
+            void cancelAutoMerge(threadRef, armed);
+            return;
+          }
           case "group":
             openThreadGroupDialog({ kind: "add", threads: [thread] });
             return;

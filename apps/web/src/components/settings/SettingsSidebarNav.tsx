@@ -41,6 +41,8 @@ import { useAtomValue } from "@effect/atom-react";
 import { T, useGT, useMessages, part, plural } from "gt-react";
 
 import { useUiTranslation } from "../../hooks/useUiTranslation";
+import { isElectron } from "../../env";
+import { useMacosWindowControlsVisible } from "../../lib/windowControlsOverlay";
 import { BOT_ICON_COMPONENTS } from "../bot/BotPetIcon";
 import { useOptionalSettingsScope } from "./SettingsScopeContext";
 import { mcpFailuresByEnvironmentAtom } from "../../state/presentation";
@@ -167,6 +169,7 @@ export function SettingsSidebarNav({
   const [compactSearchOpen, setCompactSearchOpen] = useState(false);
   const isTwoLevelMobile = mobileOpen !== undefined;
   const isNarrow = useMediaQuery("(width < 48rem)");
+  const reserveMacosWindowControls = useMacosWindowControlsVisible();
   const [activeResultIndex, setActiveResultIndex] = useState(0);
   const [scrollActiveResult, setScrollActiveResult] = useState(true);
   const mcpIssues = useAtomValue(mcpFailuresByEnvironmentAtom);
@@ -392,7 +395,7 @@ export function SettingsSidebarNav({
         }
       }}
       className={cn(
-        "flex w-60 shrink-0 flex-col border-e bg-sidebar text-sidebar-foreground",
+        "flex w-60 shrink-0 flex-col border-e bg-sidebar surface-grain pt-safe text-sidebar-foreground",
         isTwoLevelMobile
           ? mobileOpen
             ? "max-md:w-full max-md:border-e-0"
@@ -405,8 +408,14 @@ export function SettingsSidebarNav({
       )}
     >
       {onBack ? (
-        <div className="flex h-12 shrink-0 items-center border-b border-sidebar-border/70 px-3">
-          <Button type="button" variant="ghost" size="sm" className="-ms-1" onClick={onBack}>
+        <div
+          className={cn(
+            "flex h-(--workspace-topbar-height) shrink-0 items-center border-b border-sidebar-border/70 pr-3",
+            reserveMacosWindowControls ? "pl-(--desktop-window-controls-inset)" : "pl-3",
+            isElectron && "drag-region max-md:wco:pr-(--workspace-native-controls-inset)",
+          )}
+        >
+          <Button type="button" variant="ghost" size="sm" onClick={onBack}>
             <ArrowLeftIcon aria-hidden className="size-4" />
             <span>{t("Back")}</span>
           </Button>

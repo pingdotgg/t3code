@@ -1,7 +1,11 @@
 import { useUiTranslation } from "../../hooks/useUiTranslation";
 import { effectiveBotName } from "@t3tools/contracts";
 import { msg, useMessages } from "gt-react";
-import { cn } from "../../lib/utils";
+import {
+  WorkspaceBreadcrumb,
+  WorkspaceBreadcrumbItem,
+  WorkspaceBreadcrumbSeparator,
+} from "../WorkspaceBreadcrumb";
 import { SETTINGS_SECTION_LABELS } from "./settingsSearch";
 import { useOptionalSettingsScope } from "./SettingsScopeContext";
 
@@ -44,8 +48,21 @@ export function SettingsBreadcrumb({
   const sectionLabel = useBotBreadcrumbLabel(pathname) ?? settingsBreadcrumbLabel(pathname);
 
   return (
-    <h1 className={cn("truncate text-lg font-semibold tracking-tight text-foreground", className)}>
-      {t(m(sectionLabel ?? SETTINGS_LABEL))}
-    </h1>
+    <WorkspaceBreadcrumb
+      ariaLabel={t("Settings breadcrumb")}
+      {...(className !== undefined ? { className } : {})}
+    >
+      {sectionLabel ? (
+        <>
+          <WorkspaceBreadcrumbItem className="max-md:hidden">
+            {t(m(SETTINGS_LABEL))}
+          </WorkspaceBreadcrumbItem>
+          <WorkspaceBreadcrumbSeparator className="max-md:hidden" />
+        </>
+      ) : null}
+      <WorkspaceBreadcrumbItem current className="truncate">
+        {t(m(sectionLabel ?? SETTINGS_LABEL))}
+      </WorkspaceBreadcrumbItem>
+    </WorkspaceBreadcrumb>
   );
 }

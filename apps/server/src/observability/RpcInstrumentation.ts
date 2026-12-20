@@ -198,6 +198,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.pullRequestsComment]: "pull-requests",
   [WS_METHODS.pullRequestsUpdateComment]: "pull-requests",
   [WS_METHODS.pullRequestsSubmitReview]: "pull-requests",
+  [WS_METHODS.pullRequestsSetAutoMergeSettle]: "pull-requests",
   [WS_METHODS.pullRequestsReplyToThread]: "pull-requests",
   [WS_METHODS.pullRequestsSetThreadResolution]: "pull-requests",
   [WS_METHODS.pullRequestsSetReaction]: "pull-requests",

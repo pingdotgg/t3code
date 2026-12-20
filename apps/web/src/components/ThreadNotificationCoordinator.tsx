@@ -58,6 +58,7 @@ import { serverEnvironment } from "../state/server";
 import { readLocalApi } from "../localApi";
 import { translateUi } from "@t3tools/shared/uiLocale";
 import { boundedAdd } from "@t3tools/shared/boundedSet";
+import { formatAutoMergeStopReason } from "../hooks/useThreadAutoMergeAction";
 import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
 import {
   buildSidebarProjectSnapshots,
@@ -80,6 +81,8 @@ interface WatchedEnvironment {
   unsubscribe: () => void;
   previous: Map<ThreadId, NotificationState>;
   reconnecting: boolean;
+  autoMergeOutcomesInitialized: boolean;
+  readonly announcedAutoMergeOutcomes: Set<string>;
   readonly gate: ReturnType<typeof createThreadNotificationGate<ThreadId>>;
 }
 
@@ -381,6 +384,91 @@ export function startThreadNotifications(
     entry.previous = next;
     entry.gate.retain(new Set(next.keys()));
     const now = Date.now();
+    const isInitialAutoMergeSnapshot = !entry.autoMergeOutcomesInitialized;
+    entry.autoMergeOutcomesInitialized = true;
+    const hiddenThreadKeys = registry.get(environmentThreadShells.hiddenThreadKeysAtom);
+    for (const state of next.values()) {
+      const { raw: rawThread, thread } = state;
+      const threadRef = { environmentId, threadId: rawThread.id };
+      const toastKey = threadKey(threadRef);
+      for (const link of rawThread.pullRequests ?? []) {
+        const outcome = link.autoMergeOutcome;
+        if (outcome === undefined) continue;
+        const key = `${rawThread.id}:${link.host}:${link.repository}#${link.number}:${outcome.at}:${outcome.status}`;
+        if (entry.announcedAutoMergeOutcomes.has(key)) continue;
+        boundedAdd(entry.announcedAutoMergeOutcomes, key, 1000);
+        if (isInitialAutoMergeSnapshot) continue;
+        if (!inProjectScope(environmentId, thread) || hiddenThreadKeys.has(toastKey)) continue;
+        const settings = getClientSettings();
+        const t = (text: string, vars?: Readonly<Record<string, string | number>>) =>
+          translateUi(settings.uiLanguage, text, vars);
+        const title =
+          outcome.status === "merged"
+            ? t("Merged #{number} and settled", { number: link.number })
+            : t("Auto-merge cancelled for #{number}", { number: link.number });
+        const reason =
+          outcome.status === "cancelled"
+            ? formatAutoMergeStopReason(outcome.reason, outcome.detail, t)
+            : null;
+        const desktopDescription = reason ? `${thread.title} · ${reason}` : thread.title;
+        const openThread = () => {
+          if (revealThreadPopout(threadRef)) return;
+          void router.navigate({
+            to: "/$environmentId/$threadId",
+            params: { environmentId, threadId: rawThread.id },
+          });
+        };
+        if (hasNotificationSound(settings.notificationMode)) {
+          void playNotificationSound(outcome.status === "merged" ? "completion" : "input", () =>
+            hasNotificationSound(getClientSettings().notificationMode),
+          );
+        }
+        if (settings.inAppNotificationsEnabled && !isThreadPopoutFocused(threadRef)) {
+          const toastId: ToastId = toastManager.add({
+            onRemove: (): void => forgetToast(toastKey, toastId),
+            type: outcome.status === "merged" ? "success" : "warning",
+            title,
+            description: (
+              <>
+                <span data-privacy="title">{thread.title}</span>
+                {reason ? ` · ${reason}` : null}
+              </>
+            ),
+            actionProps: {
+              children: t("Open thread"),
+              onClick: () => {
+                toastManager.close(toastId);
+                openThread();
+              },
+            },
+          });
+          openToasts.set(toastKey, [...(openToasts.get(toastKey) ?? []), toastId]);
+        }
+        if (
+          hasDesktopNotifications(settings.notificationMode) &&
+          typeof Notification !== "undefined" &&
+          Notification.permission === "granted" &&
+          document.visibilityState !== "visible" &&
+          !isThreadPopoutFocused(threadRef)
+        ) {
+          try {
+            const notification = new Notification(title, {
+              body: isPrivacyModeEnabled() ? (reason ?? t("Thread")) : desktopDescription,
+              tag: `auto-merge:${environmentId}:${rawThread.id}:${link.number}`,
+              silent: true,
+            });
+            notification.addEventListener("click", () => {
+              notification.close();
+              window.focus();
+              void window.desktopBridge?.revealWindow().catch(() => undefined);
+              openThread();
+            });
+          } catch {
+            /* Notification delivery can be unavailable in a remote browser. */
+          }
+        }
+      }
+    }
     for (const [prior, state] of changed) {
       entry.gate.observe(state.thread.id, prior, state, {
         archived: state.thread.archivedAt !== null,
@@ -491,6 +579,8 @@ export function startThreadNotifications(
     const entry: WatchedEnvironment = {
       previous: new Map(),
       reconnecting: false,
+      autoMergeOutcomesInitialized: false,
+      announcedAutoMergeOutcomes: new Set(),
       unsubscribe: () => {},
       gate: createThreadNotificationGate<ThreadId>((threadId, kind) => {
         const state = entry.previous.get(threadId);

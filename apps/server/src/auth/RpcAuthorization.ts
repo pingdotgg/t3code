@@ -15,6 +15,7 @@ import {
   ProjectMutation,
   SecretRequestAnswerInput,
   AuthSettingsWriteScope,
+  AuthSourceControlWriteScope,
   AuthProvidersManageScope,
   AuthEnvironmentMaintainScope,
   AuthFilesystemReadScope,
@@ -433,9 +434,22 @@ const requiredScopesForRpcCall = (
   }
   const guarded = clientRpcRequiredScopes(method, payload);
   const scopes = guarded.length > 0 ? guarded : [requiredScopeForRpcMethod(method)];
-  return sendsProviderSignOutPrompt(method, payload)
-    ? [...scopes, AuthProvidersManageScope]
-    : scopes;
+  const extraScopes: Array<AuthEnvironmentScope> = [];
+  if (sendsProviderSignOutPrompt(method, payload)) {
+    extraScopes.push(AuthProvidersManageScope);
+  }
+  if (
+    method === ORCHESTRATION_V2_WS_METHODS.dispatchCommand &&
+    typeof payload === "object" &&
+    payload !== null &&
+    "type" in payload &&
+    payload.type === "thread.pull-request.watch" &&
+    "autoMerge" in payload &&
+    payload.autoMerge !== undefined
+  ) {
+    extraScopes.push(AuthSourceControlWriteScope);
+  }
+  return extraScopes.length > 0 ? [...scopes, ...extraScopes] : scopes;
 };
 
 const rpcMethodsRequiringNoise = new Set<string>([

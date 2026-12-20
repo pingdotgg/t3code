@@ -1575,4 +1575,436 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         );
       }),
   );
+
+  it.effect("merges and settles when checks pass without waking the agent", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const now = DateTime.formatIso(yield* DateTime.now);
+      const projectId = ProjectId.make("project:auto-merge-pass");
+      const threadId = ThreadId.make("thread:auto-merge-pass");
+      const key = {
+        host: "github.com",
+        repository: "pingdotgg/t3code",
+        number: 77,
+      };
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make(`${threadId}-create`),
+        threadId,
+        projectId,
+        title: "Auto-merge pass",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: "feature",
+        worktreePath: "/workspace/watch",
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request.watch",
+        commandId: CommandId.make(`${threadId}-arm`),
+        threadId,
+        ...key,
+        watching: true,
+        until: "merged",
+        checksPending: true,
+        headSha: "abc1234def",
+        link: { url: "https://github.com/pingdotgg/t3code/pull/77", source: "manual" },
+        autoMerge: {
+          settleOnMerge: true,
+          mergeMethod: "squash",
+          pinnedHeadSha: "abc1234def",
+          armedAt: now,
+        },
+      });
+
+      const mergedCalls: Array<unknown> = [];
+      let checksState: "pending" | "success" = "pending";
+      const reactor = yield* PullRequestWatchReactor.PullRequestWatchReactor.pipe(
+        Effect.provide(
+          Layer.effect(
+            PullRequestWatchReactor.PullRequestWatchReactor,
+            PullRequestWatchReactor.makeFromSource,
+          ).pipe(
+            Layer.provide(NodeCrypto.layer),
+            Layer.provide(
+              layerWatchSource({
+                detail: () =>
+                  Effect.succeed({
+                    ...watchedPullRequestDetail({ projectId, number: 77, at: now }),
+                    capabilities: {
+                      ...watchedPullRequestDetail({ projectId, number: 77, at: now }).capabilities,
+                      actions: ["merge"],
+                      mergeMethods: ["merge", "squash", "rebase"],
+                    },
+                    viewerPermissions: {
+                      ...watchedPullRequestDetail({ projectId, number: 77, at: now })
+                        .viewerPermissions,
+                      actions: ["merge"],
+                    },
+                    checks: [{ name: "ci", status: checksState, description: null, url: null }],
+                  }),
+                runAction: (input) =>
+                  Effect.sync(() => {
+                    mergedCalls.push(input);
+                    return undefined;
+                  }),
+              }),
+            ),
+          ),
+        ),
+      );
+
+      yield* reactor.sweep;
+      const whilePending = yield* orchestrator.getThreadProjection(threadId);
+      assert.equal(mergedCalls.length, 0);
+      assert.isNull(whilePending.thread.settledAt);
+      assert.isDefined(whilePending.thread.pullRequests?.[0]?.watch?.autoMerge);
+
+      checksState = "success";
+      yield* reactor.sweep;
+      const afterMerge = yield* orchestrator.getThreadProjection(threadId);
+      assert.equal(mergedCalls.length, 1);
+      assert.deepEqual(mergedCalls[0], {
+        projectId,
+        host: "github.com",
+        repository: "pingdotgg/t3code",
+        number: 77,
+        target: {
+          provider: SourceControlProviderKind.make("github"),
+          origin: "https://github.com",
+        },
+        action: "merge",
+        replyWithSummary: true,
+        expectedHeadSha: "abc1234def",
+        mergeMethod: "squash",
+      });
+      assert.equal(afterMerge.thread.settledOverride, "settled");
+      assert.isUndefined(afterMerge.thread.pullRequests?.[0]?.watch);
+      assert.equal(afterMerge.thread.pullRequests?.[0]?.autoMergeOutcome?.status, "merged");
+      assert.deepEqual(afterMerge.messages, []);
+      assert.deepEqual(afterMerge.runs, []);
+    }),
+  );
+
+  it.effect("cancels auto-merge on CI failure without merging or waking the agent", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const now = DateTime.formatIso(yield* DateTime.now);
+      const projectId = ProjectId.make("project:auto-merge-fail");
+      const threadId = ThreadId.make("thread:auto-merge-fail");
+      const key = {
+        host: "github.com",
+        repository: "pingdotgg/t3code",
+        number: 78,
+      };
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make(`${threadId}-create`),
+        threadId,
+        projectId,
+        title: "Auto-merge fail",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: "feature",
+        worktreePath: "/workspace/watch",
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request.watch",
+        commandId: CommandId.make(`${threadId}-arm`),
+        threadId,
+        ...key,
+        watching: true,
+        until: "merged",
+        checksPending: true,
+        headSha: "abc1234def",
+        link: { url: "https://github.com/pingdotgg/t3code/pull/78", source: "manual" },
+        autoMerge: {
+          settleOnMerge: true,
+          pinnedHeadSha: "abc1234def",
+          armedAt: now,
+        },
+      });
+
+      const mergedCalls: Array<unknown> = [];
+      const reactor = yield* PullRequestWatchReactor.PullRequestWatchReactor.pipe(
+        Effect.provide(
+          Layer.effect(
+            PullRequestWatchReactor.PullRequestWatchReactor,
+            PullRequestWatchReactor.makeFromSource,
+          ).pipe(
+            Layer.provide(NodeCrypto.layer),
+            Layer.provide(
+              layerWatchSource({
+                detail: () =>
+                  Effect.succeed({
+                    ...watchedPullRequestDetail({ projectId, number: 78, at: now }),
+                    capabilities: {
+                      ...watchedPullRequestDetail({ projectId, number: 78, at: now }).capabilities,
+                      actions: ["merge"],
+                      mergeMethods: ["merge", "squash"],
+                    },
+                    viewerPermissions: {
+                      ...watchedPullRequestDetail({ projectId, number: 78, at: now })
+                        .viewerPermissions,
+                      actions: ["merge"],
+                    },
+                    checks: [{ name: "lint", status: "failure", description: null, url: null }],
+                  }),
+                runAction: (input) =>
+                  Effect.sync(() => {
+                    mergedCalls.push(input);
+                    return undefined;
+                  }),
+              }),
+            ),
+          ),
+        ),
+      );
+
+      yield* reactor.sweep;
+      const after = yield* orchestrator.getThreadProjection(threadId);
+      assert.equal(mergedCalls.length, 0);
+      assert.isNull(after.thread.settledAt);
+      assert.isUndefined(after.thread.pullRequests?.[0]?.watch);
+      assert.equal(after.thread.pullRequests?.[0]?.autoMergeOutcome?.status, "cancelled");
+      assert.equal(after.thread.pullRequests?.[0]?.autoMergeOutcome?.reason, "checks-failed");
+      assert.equal(after.thread.pullRequests?.[0]?.autoMergeOutcome?.detail, "lint");
+      assert.deepEqual(after.messages, []);
+      assert.deepEqual(after.runs, []);
+    }),
+  );
+
+  it.effect(
+    "holds off auto-merge while activity read fails and merges once remarks verify cleanly",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const now = DateTime.formatIso(yield* DateTime.now);
+        const projectId = ProjectId.make("project:auto-merge-activity-retry");
+        const threadId = ThreadId.make("thread:auto-merge-activity-retry");
+        const key = {
+          host: "github.com",
+          repository: "pingdotgg/t3code",
+          number: 79,
+        };
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make(`${threadId}-create`),
+          threadId,
+          projectId,
+          title: "Auto-merge activity retry",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: "feature",
+          worktreePath: "/workspace/watch",
+          createdBy: "user",
+          creationSource: "web",
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.pull-request.watch",
+          commandId: CommandId.make(`${threadId}-arm`),
+          threadId,
+          ...key,
+          watching: true,
+          until: "merged",
+          checksPending: true,
+          headSha: "abc1234def",
+          link: { url: "https://github.com/pingdotgg/t3code/pull/79", source: "manual" },
+          autoMerge: {
+            settleOnMerge: true,
+            pinnedHeadSha: "abc1234def",
+            armedAt: now,
+          },
+        });
+
+        let failActivity = true;
+        const mergedCalls: Array<unknown> = [];
+        const reactor = yield* PullRequestWatchReactor.PullRequestWatchReactor.pipe(
+          Effect.provide(
+            Layer.effect(
+              PullRequestWatchReactor.PullRequestWatchReactor,
+              PullRequestWatchReactor.makeFromSource,
+            ).pipe(
+              Layer.provide(NodeCrypto.layer),
+              Layer.provide(
+                layerWatchSource({
+                  detail: () =>
+                    Effect.succeed({
+                      ...watchedPullRequestDetail({ projectId, number: 79, at: now }),
+                      capabilities: {
+                        ...watchedPullRequestDetail({ projectId, number: 79, at: now })
+                          .capabilities,
+                        actions: ["merge"],
+                        mergeMethods: ["merge", "squash"],
+                      },
+                      viewerPermissions: {
+                        ...watchedPullRequestDetail({ projectId, number: 79, at: now })
+                          .viewerPermissions,
+                        actions: ["merge"],
+                      },
+                      checks: [{ name: "ci", status: "success", description: null, url: null }],
+                    }),
+                  activity: () =>
+                    failActivity
+                      ? Effect.fail(
+                          new PullRequestOperationError({
+                            operation: "activity",
+                            detail: "Transient host timeout",
+                          }),
+                        )
+                      : Effect.succeed({
+                          comments: [],
+                          commentCount: 0,
+                          commentsTruncated: false,
+                          reviewThreads: [],
+                          commits: [],
+                        }),
+                  runAction: (input) =>
+                    Effect.sync(() => {
+                      mergedCalls.push(input);
+                      return undefined;
+                    }),
+                }),
+              ),
+            ),
+          ),
+        );
+
+        yield* reactor.sweep;
+        const whileUnverified = yield* orchestrator.getThreadProjection(threadId);
+        assert.equal(mergedCalls.length, 0);
+        assert.isNull(whileUnverified.thread.settledAt);
+        assert.isDefined(whileUnverified.thread.pullRequests?.[0]?.watch?.autoMerge);
+
+        failActivity = false;
+        yield* reactor.sweep;
+        const afterMerge = yield* orchestrator.getThreadProjection(threadId);
+        assert.equal(mergedCalls.length, 1);
+        assert.equal(afterMerge.thread.settledOverride, "settled");
+        assert.equal(afterMerge.thread.pullRequests?.[0]?.autoMergeOutcome?.status, "merged");
+      }),
+  );
+
+  it.effect("keeps watching instead of settling when merge enqueues into a merge queue", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const now = DateTime.formatIso(yield* DateTime.now);
+      const projectId = ProjectId.make("project:auto-merge-queue");
+      const threadId = ThreadId.make("thread:auto-merge-queue");
+      const key = {
+        host: "github.com",
+        repository: "pingdotgg/t3code",
+        number: 80,
+      };
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make(`${threadId}-create`),
+        threadId,
+        projectId,
+        title: "Auto-merge queue",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: "feature",
+        worktreePath: "/workspace/watch",
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request.watch",
+        commandId: CommandId.make(`${threadId}-arm`),
+        threadId,
+        ...key,
+        watching: true,
+        until: "merged",
+        checksPending: true,
+        headSha: "abc1234def",
+        link: { url: "https://github.com/pingdotgg/t3code/pull/80", source: "manual" },
+        autoMerge: {
+          settleOnMerge: true,
+          pinnedHeadSha: "abc1234def",
+          armedAt: now,
+        },
+      });
+
+      let state: "open" | "merged" = "open";
+      let inQueue = false;
+      const mergedCalls: Array<unknown> = [];
+      const reactor = yield* PullRequestWatchReactor.PullRequestWatchReactor.pipe(
+        Effect.provide(
+          Layer.effect(
+            PullRequestWatchReactor.PullRequestWatchReactor,
+            PullRequestWatchReactor.makeFromSource,
+          ).pipe(
+            Layer.provide(NodeCrypto.layer),
+            Layer.provide(
+              layerWatchSource({
+                detail: () =>
+                  Effect.succeed({
+                    ...watchedPullRequestDetail({ projectId, number: 80, at: now }),
+                    state,
+                    ...(inQueue ? { mergeQueue: { position: 1, state: "queued" as const } } : {}),
+                    capabilities: {
+                      ...watchedPullRequestDetail({ projectId, number: 80, at: now }).capabilities,
+                      actions: ["merge"],
+                      mergeMethods: ["merge", "squash"],
+                    },
+                    viewerPermissions: {
+                      ...watchedPullRequestDetail({ projectId, number: 80, at: now })
+                        .viewerPermissions,
+                      actions: ["merge"],
+                    },
+                    checks: [{ name: "ci", status: "success", description: null, url: null }],
+                  }),
+                runAction: (input) =>
+                  Effect.sync(() => {
+                    mergedCalls.push(input);
+                    inQueue = true;
+                    return {
+                      provider: SourceControlProviderKind.make("github"),
+                      projectId,
+                      repository: "pingdotgg/t3code",
+                      number: 80,
+                      title: "Queued PR",
+                      url: "https://github.com/pingdotgg/t3code/pull/80",
+                      state: "open" as const,
+                      isDraft: false,
+                      headBranch: "feature",
+                      baseBranch: "main",
+                      author: { login: "julius", name: null, avatarUrl: null },
+                      updatedAt: now,
+                      labels: [],
+                      mergeQueue: { position: 1, state: "queued" as const },
+                    };
+                  }),
+              }),
+            ),
+          ),
+        ),
+      );
+
+      yield* reactor.sweep;
+      const queued = yield* orchestrator.getThreadProjection(threadId);
+      assert.equal(mergedCalls.length, 1);
+      assert.isNull(queued.thread.settledAt);
+      assert.isDefined(queued.thread.pullRequests?.[0]?.watch?.autoMerge);
+
+      // While in the merge queue, another sweep does not invoke merge again.
+      yield* reactor.sweep;
+      assert.equal(mergedCalls.length, 1);
+
+      state = "merged";
+      inQueue = false;
+      yield* reactor.sweep;
+      const landed = yield* orchestrator.getThreadProjection(threadId);
+      assert.equal(landed.thread.settledOverride, "settled");
+      assert.equal(landed.thread.pullRequests?.[0]?.autoMergeOutcome?.status, "merged");
+    }),
+  );
 });

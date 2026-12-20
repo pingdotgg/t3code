@@ -3,10 +3,12 @@ import {
   isOrchestrationV2WorkActive,
   MessageId,
   type OrchestrationV2Notification,
+  type PullRequestAutoMergeStopReason,
   type PullRequestComment,
   type PullRequestDetail,
   type PullRequestRef,
   type PullRequestThreadCommentsResult,
+  type ThreadPullRequestAutoMergeOutcome,
   type ThreadPullRequestLink,
   type ThreadId,
   type ThreadPullRequestWatch,
@@ -21,12 +23,15 @@ import {
 import {
   normalizeThreadPullRequestKey,
   threadPullRequestKeyOf,
+  threadPullRequestKeysEqual,
+  threadPullRequestsOf,
   visibleThreadPullRequests,
 } from "../sourceControl/threadPullRequests.ts";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FiberMap from "effect/FiberMap";
@@ -52,10 +57,12 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import { isTerminalRunStatus } from "./ThreadManagementService.ts";
 import {
   combinePullRequestWatchWakes,
+  evaluatePullRequestAutoMerge,
   evaluatePullRequestWatch,
   PULL_REQUEST_WATCH_NO_CHECKS_MS,
   pullRequestWatchEndMessage,
   pullRequestWatchMessage,
+  resolveAutoMergeMethod,
 } from "./pullRequestWatch.ts";
 
 /**
@@ -273,7 +280,10 @@ function watchesEqual(left: ThreadPullRequestWatch, right: ThreadPullRequestWatc
     left.awaitingBaseline === right.awaitingBaseline &&
     left.checksAwaitedSince === right.checksAwaitedSince &&
     left.checksPending === right.checksPending &&
-    left.until === right.until
+    left.until === right.until &&
+    left.autoMerge?.armedAt === right.autoMerge?.armedAt &&
+    left.autoMerge?.mergeMethod === right.autoMerge?.mergeMethod &&
+    left.autoMerge?.pinnedHeadSha === right.autoMerge?.pinnedHeadSha
   );
 }
 
@@ -291,7 +301,9 @@ export class PullRequestWatchSource extends Context.Service<
     PullRequestService.PullRequestService["Service"],
     "detail" | "activity" | "threadComments" | "watchFingerprint" | "invalidate" | "changes"
   > &
-    Partial<Pick<PullRequestService.PullRequestService["Service"], "withSharedProjectReads">>
+    Partial<
+      Pick<PullRequestService.PullRequestService["Service"], "withSharedProjectReads" | "runAction">
+    >
 >()("t3/orchestration-v2/PullRequestWatchReactor/PullRequestWatchSource") {}
 
 /** @public */
@@ -390,6 +402,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     next: ThreadPullRequestWatch | null,
     wake?: Wake,
     endedWatch?: ThreadPullRequestWatch,
+    autoMergeOutcome?: ThreadPullRequestAutoMergeOutcome,
   ) {
     const uuid = yield* random.uuidV4();
     yield* engine.dispatch({
@@ -401,11 +414,175 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       watch: next,
       ...checksBeforeOf(target),
       ...(endedWatch === undefined ? {} : { endedWatch }),
+      ...(autoMergeOutcome === undefined ? {} : { autoMergeOutcome }),
       ...(wake === undefined
         ? {}
         : { wake: { ...wake, messageId: MessageId.make(`message:pr-watch:${uuid}`) } }),
     });
   });
+
+  const nowIso = Effect.map(Clock.currentTimeMillis, (ms) =>
+    DateTime.formatIso(DateTime.makeUnsafe(ms)),
+  );
+
+  const markThreadUnreadBestEffort = (threadId: ThreadId) =>
+    Effect.flatMap(random.uuidV4(), (uuid) =>
+      engine
+        .dispatch({
+          type: "thread.mark-unread",
+          commandId: CommandId.make(`server:pr-auto-merge-unread:${threadId}:${uuid}`),
+          threadId,
+        })
+        .pipe(Effect.ignore),
+    );
+
+  const settleThreadAfterMerge = Effect.fn("PullRequestWatchReactor.settleThreadAfterMerge")(
+    function* (threadId: ThreadId) {
+      const uuid = yield* random.uuidV4();
+      yield* engine.dispatch({
+        type: "thread.settle",
+        commandId: CommandId.make(`server:pr-auto-merge-settle:${threadId}:${uuid}`),
+        threadId,
+      });
+    },
+  );
+
+  const completeAutoMergeAndSettle = Effect.fn(
+    "PullRequestWatchReactor.completeAutoMergeAndSettle",
+  )(function* (target: WatchTarget) {
+    const at = yield* nowIso;
+    yield* record(target, null, undefined, undefined, { status: "merged", at });
+    yield* settleThreadAfterMerge(target.thread.id);
+    yield* ended(target, "merged");
+  });
+
+  const cancelAutoMerge = Effect.fn("PullRequestWatchReactor.cancelAutoMerge")(function* (
+    target: WatchTarget,
+    reason: PullRequestAutoMergeStopReason,
+    detail?: string,
+    endedWatch?: ThreadPullRequestWatch,
+  ) {
+    const at = yield* nowIso;
+    const trimmed = detail?.trim();
+    yield* record(target, null, undefined, endedWatch, {
+      status: "cancelled",
+      at,
+      reason,
+      ...(trimmed ? { detail: trimmed } : {}),
+    });
+    yield* markThreadUnreadBestEffort(target.thread.id);
+    yield* ended(
+      target,
+      reason === "closed" ? "closed" : reason === "unreadable" ? "unreadable" : "stopped",
+    );
+  });
+
+  const mergeFailureDetail = (cause: Cause.Cause<PullRequestService.PullRequestError>): string => {
+    const error = Option.getOrUndefined(Cause.findErrorOption(cause));
+    if (error?._tag === "PullRequestOperationError") return error.detail;
+    if (error?._tag === "PullRequestUnavailableError") return error.message;
+    return "Pull request merge failed.";
+  };
+
+  const handleAutoMergeTarget = Effect.fn("PullRequestWatchReactor.handleAutoMergeTarget")(
+    function* (
+      group: WatchGroup,
+      target: WatchTarget,
+      detail: PullRequestDetail,
+      remarks: ReadonlyArray<PullRequestComment> | null,
+      remarksVerified: boolean,
+      now: number,
+    ) {
+      const report = evaluatePullRequestWatch(target.watch, detail, remarks, now);
+      const decision = evaluatePullRequestAutoMerge({ watch: target.watch, detail, report });
+      if (decision.kind === "already-merged") {
+        yield* completeAutoMergeAndSettle(target);
+        return;
+      }
+      if (decision.kind === "blocked") {
+        yield* cancelAutoMerge(target, decision.reason, decision.detail, report.next);
+        return;
+      }
+      if (decision.kind === "wait" || !remarksVerified) {
+        if (!watchesEqual(report.next, target.watch)) {
+          yield* record(target, report.next);
+        }
+        return;
+      }
+
+      // Re-verify under the latest thread state right before invoking a mutating merge.
+      const latestThread = yield* engine.getThreadShell(target.thread.id);
+      if (
+        latestThread === null ||
+        latestThread.deletedAt !== null ||
+        latestThread.archivedAt !== null ||
+        latestThread.settledOverride === "settled" ||
+        latestThread.settledAt !== null ||
+        latestThread.handoff?.state === "departing" ||
+        latestThread.handoff?.state === "departed"
+      ) {
+        return;
+      }
+      const latestLink = threadPullRequestsOf(latestThread).find(
+        (candidate) =>
+          candidate.source !== "stack-dismissed" &&
+          threadPullRequestKeysEqual(candidate, target.link),
+      );
+      if (
+        latestLink?.watch?.startedAt !== target.watch.startedAt ||
+        latestLink.watch.autoMerge === undefined
+      ) {
+        return;
+      }
+      if (pullRequests.runAction === undefined) {
+        yield* cancelAutoMerge(
+          target,
+          "merge-failed",
+          "Server pull request merge runner is unavailable.",
+          report.next,
+        );
+        return;
+      }
+      const mergeMethod = target.watch.autoMerge?.mergeMethod ?? resolveAutoMergeMethod(detail);
+      const pinnedHeadSha = target.watch.autoMerge?.pinnedHeadSha ?? detail.headSha ?? undefined;
+      const reference = {
+        projectId: target.thread.projectId,
+        ...identityOf(target.link),
+      };
+      const mergeExit = yield* Effect.exit(
+        pullRequests.runAction({
+          ...reference,
+          action: "merge",
+          replyWithSummary: true,
+          ...(pinnedHeadSha ? { expectedHeadSha: pinnedHeadSha } : {}),
+          ...(mergeMethod !== undefined ? { mergeMethod } : {}),
+        }),
+      );
+      if (Exit.isFailure(mergeExit)) {
+        if (Cause.hasInterruptsOnly(mergeExit.cause)) {
+          return yield* Effect.failCause(mergeExit.cause);
+        }
+        yield* cancelAutoMerge(
+          target,
+          "merge-failed",
+          mergeFailureDetail(mergeExit.cause),
+          report.next,
+        );
+        return;
+      }
+      // Enqueueing into a merge queue succeeds while leaving the pull request open; keep watching until merged.
+      if (mergeExit.value !== undefined && mergeExit.value.state !== "merged") {
+        lastReads.delete(group.key);
+        if (!watchesEqual(report.next, target.watch)) {
+          yield* record(target, report.next);
+        }
+        return;
+      }
+      lastReads.delete(group.key);
+      yield* pullRequests.invalidate({ reference }, { notifyReaders: true }).pipe(Effect.ignore);
+      yield* completeAutoMergeAndSettle(target);
+    },
+  );
 
   const giveUp = (target: WatchTarget, cause: Cause.Cause<PullRequestService.PullRequestError>) => {
     const error = Option.getOrUndefined(Cause.findErrorOption(cause));
@@ -414,6 +591,13 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       error?._tag === "PullRequestUnavailableError" && error.reason !== "provider-unsupported"
         ? error.message
         : null;
+    if (target.watch.autoMerge !== undefined) {
+      return cancelAutoMerge(
+        target,
+        "unreadable",
+        unusable ?? "Could not read pull request from the host.",
+      ).pipe(Effect.catch(() => record(target, null)));
+    }
     return record(target, null, {
       text:
         unusable === null
@@ -604,6 +788,11 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     detail: Pick<PullRequestDetail, "state" | "baseBranch" | "mergeCommitSha" | "mergedBy">,
   ) => {
     const reason = detail.state === "merged" ? "merged" : "closed";
+    if (target.watch.autoMerge !== undefined) {
+      return detail.state === "merged"
+        ? completeAutoMergeAndSettle(target)
+        : cancelAutoMerge(target, "closed");
+    }
     return endedByAgent(target)
       ? record(target, null).pipe(Effect.tap(() => ended(target, reason)))
       : hold({
@@ -854,7 +1043,8 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       fingerprint: group.fingerprint,
       inFlight:
         detail.mergeability === "unknown" ||
-        detail.checks.some((check) => check.status === "pending"),
+        detail.checks.some((check) => check.status === "pending") ||
+        targets.some(({ watch }) => watch.autoMerge !== undefined),
       remarksComplete: plan.activity
         ? remarks !== null && !reread
         : (last?.remarksComplete ?? false),
@@ -862,7 +1052,18 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       status: fingerprint?.status ?? null,
       remarks: fingerprint?.remarks ?? null,
     });
+    const remarksVerified = plan.activity
+      ? (remarks !== null && !reread) ||
+        (page !== undefined &&
+          !pending &&
+          page.nextRemarks === undefined &&
+          page.commentsTruncated === true &&
+          page.reviewThreadsTruncated === true)
+      : last?.remarksComplete === true;
     yield* eachTarget({ ...group, targets }, (target) => {
+      if (target.watch.autoMerge !== undefined) {
+        return handleAutoMergeTarget(group, target, detail, remarks, remarksVerified, now);
+      }
       const report = evaluatePullRequestWatch(target.watch, detail, remarks, now);
       if (report.changes.length > 0) {
         const wake = {

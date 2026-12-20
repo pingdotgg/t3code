@@ -251,6 +251,50 @@ describe("resolveThreadStatusPill", () => {
     };
     expect(resolveThreadListStatus(blocked)).toBe("waiting");
     expect(resolveThreadStatusPill({ thread: blocked })).toMatchObject({ label: "Waiting" });
+
+    const autoMergeThread = {
+      ...baseThread,
+      runtime: { ...baseThread.runtime, status: "idle" as const, activeRunId: null },
+      pendingBackgroundTasks: [
+        {
+          taskId: "pull-request-watch:github.com/acme/web#42",
+          description: "Merge #42 and settle when checks pass",
+          kind: "monitor" as const,
+          awaited: true as const,
+        },
+      ],
+      pullRequests: [
+        {
+          host: "github.com",
+          repository: "acme/web",
+          number: 42,
+          url: "https://github.com/acme/web/pull/42",
+          source: "manual" as const,
+          linkedAt: "2026-12-20T00:00:00.000Z",
+          snapshot: null,
+          stack: null,
+          watch: {
+            startedAt: "2026-12-20T00:00:00.000Z",
+            headSha: "abc123",
+            failedChecks: [],
+            passed: false,
+            passedChecks: [],
+            remarksThrough: "2026-12-20T00:00:00.000Z",
+            remarkIds: [],
+            conflicting: false,
+            wakes: 0,
+            until: "merged" as const,
+            autoMerge: {
+              settleOnMerge: true as const,
+              armedAt: "2026-12-20T00:00:00.000Z",
+            },
+          },
+        },
+      ],
+    };
+    expect(resolveThreadStatusPill({ thread: autoMergeThread })).toMatchObject({
+      label: "Auto-merge",
+    });
   });
 });
 

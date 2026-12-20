@@ -298,6 +298,7 @@ export const make = Effect.gen(function* () {
       multiRepositoryWorkspaces: true,
       projectConfigurationImport: true,
       threadPullRequestWatch: true,
+      threadPullRequestAutoMerge: true,
       pullRequestStackActions: true,
       threadPullRequestLinking: true,
       serverResolvedCommandContext: true,

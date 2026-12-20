@@ -65,6 +65,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.serverListTextGeneratorModels]: AuthSettingsWriteScope,
   [WS_METHODS.serverRefreshProviders]: AuthOrchestrationReadScope,
   [WS_METHODS.pullRequestsRunAction]: AuthSourceControlWriteScope,
+  [WS_METHODS.pullRequestsSetAutoMergeSettle]: AuthSourceControlWriteScope,
   [WS_METHODS.pullRequestsUpdate]: AuthSourceControlWriteScope,
   [WS_METHODS.pullRequestsComment]: AuthSourceControlWriteScope,
   [WS_METHODS.pullRequestsUpdateComment]: AuthSourceControlWriteScope,
@@ -185,6 +186,17 @@ export function clientRpcRequiredScopes(
       AuthOrchestrationReadScope,
       AuthPreviewOperateScope,
     ];
+  if (method === WS_METHODS.pullRequestsSetAutoMergeSettle) {
+    if (
+      typeof input === "object" &&
+      input !== null &&
+      "enabled" in input &&
+      input.enabled === false
+    ) {
+      return [AuthOrchestrationOperateScope];
+    }
+    return [AuthSourceControlWriteScope, AuthOrchestrationOperateScope];
+  }
   if (
     method === WS_METHODS.workItemsCreateIssue ||
     method === WS_METHODS.workItemsRefreshDelivery ||

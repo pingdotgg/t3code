@@ -202,6 +202,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   multiRepositoryWorkspaces: Schema.optionalKey(Schema.Boolean),
   projectConfigurationImport: Schema.optionalKey(Schema.Boolean),
   threadPullRequestWatch: Schema.optionalKey(Schema.Boolean),
+  /** Server supports arming a pull request watch that merges when checks pass and settles the thread. */
+  threadPullRequestAutoMerge: Schema.optionalKey(Schema.Boolean),
   pullRequestStackActions: Schema.optionalKey(Schema.Boolean),
   serverSelfUpdate: Schema.optionalKey(ServerSelfUpdateCapability),
   /** Server answers server.getNpmRelease using its configured npm registry. */

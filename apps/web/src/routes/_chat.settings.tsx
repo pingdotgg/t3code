@@ -33,6 +33,8 @@ import {
   isSettingsSearchScopeAvailable,
 } from "../components/settings/settingsSearch";
 import { useUiTranslation } from "../hooks/useUiTranslation";
+import { isElectron } from "../env";
+import { useMacosWindowControlsVisible } from "../lib/windowControlsOverlay";
 import { cn } from "../lib/utils";
 
 function SettingsScopeBoundary({ pathname, children }: { pathname: string; children: ReactNode }) {
@@ -115,6 +117,7 @@ function SettingsContentLayout() {
   const gt = useGT();
   const t = useUiTranslation();
   const closeAppModal = useCloseAppModal();
+  const reserveMacosWindowControls = useMacosWindowControlsVisible();
   const contentArea = workspaceAreaProps("settings", 1, gt`Settings content`);
   const navPathname = useLocation({ select: (location) => location.pathname });
   const pathname = useRenderedSettingsPathname();
@@ -153,15 +156,24 @@ function SettingsContentLayout() {
         />
         <div
           {...contentArea}
-          className={cn("flex min-h-0 min-w-0 flex-1 flex-col", mobileMenuOpen && "max-md:hidden")}
+          className={cn(
+            "flex min-h-0 min-w-0 flex-1 flex-col pt-safe",
+            mobileMenuOpen && "max-md:hidden",
+          )}
         >
-          <header className="flex min-h-12 shrink-0 flex-wrap items-center gap-x-4 gap-y-1.5 border-b border-border/70 px-4 py-2 sm:px-6">
+          <header
+            className={cn(
+              "flex min-h-(--workspace-topbar-height) shrink-0 flex-wrap items-center gap-x-4 gap-y-1.5 border-b border-border/70 bg-sidebar/55 px-4 py-2 sm:px-6",
+              isElectron && "drag-region wco:pr-(--workspace-native-controls-inset)",
+              reserveMacosWindowControls && "max-md:pl-(--desktop-window-controls-inset)",
+            )}
+          >
             <div className="flex min-w-0 flex-1 items-center gap-2">
               <Button
                 type="button"
                 variant="ghost"
                 size="sm"
-                className="-ms-2 shrink-0 md:hidden"
+                className={cn("shrink-0 md:hidden", !reserveMacosWindowControls && "-ms-2")}
                 onClick={() => setMobileMenuOpen(true)}
               >
                 <ArrowLeftIcon aria-hidden className="size-4" />

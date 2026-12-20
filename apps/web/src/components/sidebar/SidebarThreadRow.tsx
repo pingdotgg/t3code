@@ -1,4 +1,5 @@
 import { formatModelSlugName } from "@t3tools/shared/model";
+import { hasArmedAutoMergePullRequest } from "@t3tools/shared/threadPullRequests";
 import { useSharedThreadPullRequestBadge } from "~/state/pullRequests";
 import { useUiTranslation } from "../../hooks/useUiTranslation";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
@@ -81,6 +82,7 @@ import { msg, T, useGT, useMessages, plural, part, n } from "gt-react";
 import type { MessageResolver } from "../../i18n/messages";
 
 import { useRightPanelStore } from "../../rightPanelStore";
+import { PULL_REQUEST_STATE_PRESENTATION, PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { useOpenPrLink } from "../../lib/openPullRequestLink";
 import { useUiStateStore } from "../../uiStateStore";
 import { useThreadSelectionStore } from "../../threadSelectionStore";
@@ -703,6 +705,7 @@ const TOP_STATUS_ICONS = {
   connection: UnplugIcon,
   working: CircleDashedIcon,
   waiting: CircleDotDashedIcon,
+  autoMerge: PullRequestGlyph.merged,
   input: CircleHelpFilledIcon,
   action: UserAlertFilledIcon,
   request: UserFilledIcon,
@@ -732,6 +735,7 @@ export function resolveThreadStatusPresentation(
     readonly goal: boolean;
     readonly woke: boolean;
     readonly unread: boolean;
+    readonly autoMerge?: boolean | undefined;
   },
 ) {
   return input.status === "preparing" || input.status === "working"
@@ -746,11 +750,17 @@ export function resolveThreadStatusPresentation(
         className: "text-info-foreground",
       }
     : input.status === "waiting"
-      ? {
-          label: gt({ context: "thread status" })`Waiting`,
-          icon: "waiting" as const,
-          className: "text-muted-foreground",
-        }
+      ? input.autoMerge
+        ? {
+            label: gt`Auto-merge`,
+            icon: "autoMerge" as const,
+            className: PULL_REQUEST_STATE_PRESENTATION.merged.toneClassName,
+          }
+        : {
+            label: gt({ context: "thread status" })`Waiting`,
+            icon: "waiting" as const,
+            className: "text-muted-foreground",
+          }
       : input.status === "approval"
         ? {
             label: gt({ context: "thread status: needs approval" })`Approval`,
@@ -837,6 +847,7 @@ export function resolveSidebarThreadStatus(
           goal: thread.goal?.status === "active",
           woke: isWoke,
           unread: isUnread,
+          autoMerge: hasArmedAutoMergePullRequest(thread.pullRequests),
         });
   return { status, topStatus, isWoke, isUnread };
 }

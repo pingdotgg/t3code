@@ -1,7 +1,12 @@
 import { useUiTranslation } from "../../lib/useUiTranslation";
 import { useAtomValue } from "@effect/atom-react";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import { subagentCardDetail } from "@t3tools/client-runtime/state/subagent-display";
 import { presentPendingBackgroundWork } from "@t3tools/client-runtime/state/thread-execution";
 import {
@@ -10,17 +15,24 @@ import {
 } from "@t3tools/client-runtime/state/thread-subagents";
 import { pullRequestAuthorPriority } from "@t3tools/client-runtime/thread-pull-requests";
 import { commandDisplayText } from "@t3tools/client-runtime/work-log/command-label";
-import type { EnvironmentId, ThreadId, ThreadPullRequestLink } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  type EnvironmentId,
+  type ThreadId,
+  type ThreadPullRequestLink,
+} from "@t3tools/contracts";
 import {
   isPullRequestWatchTask,
   pullRequestWatchTaskId,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import { AsyncResult } from "effect/reactivity";
 import * as Haptics from "expo-haptics";
-import { T, Var, useGT, useMessages, plural, part } from "gt-react-native";
+import { T, Var, msg, useGT, useMessages, plural, part } from "gt-react-native";
 import { useState, type ReactNode } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import * as Dialog from "../../components/ui/Dialog";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -30,7 +42,13 @@ import { useOpenPullRequest } from "../../native/useOpenPullRequest";
 import { useChildThreadInputs } from "../../state/entities";
 import { useLinkedThreadReach } from "../../state/linkedThread";
 import { useReconciledThreadPullRequests } from "../../state/pull-request-observations";
-import { environmentThreadDetails, environmentThreadShells } from "../../state/threads";
+import { useEnvironmentScope } from "../../state/session";
+import {
+  environmentThreadDetails,
+  environmentThreadShells,
+  threadEnvironment,
+} from "../../state/threads";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { PullRequestDiffStats } from "../pull-requests/PullRequestPresentation";
 import { pullRequestListReviewStatus } from "../pull-requests/pullRequestList";
 import {
@@ -72,6 +90,10 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
   const streams = useCommandOutputStreaming(target.environmentId);
   const { themeAppearance } = useAppearancePreferences();
   const openPr = useOpenPullRequest({ replace: true, context: thread ?? undefined });
+  const canOperate = useEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope);
+  const setAutoMergeSettle = useAtomCommand(threadEnvironment.setPullRequestAutoMergeSettle, {
+    reportFailure: false,
+  });
   const links = useReconciledThreadPullRequests(target.environmentId, thread?.pullRequests ?? []);
   const [expanded, setExpanded] = useState(true);
   const byTask = new Map(pendingTasks.map((task) => [task.taskId, task]));
@@ -290,6 +312,36 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
                     link={link}
                     showRepository={showRepository}
                     onOpen={openPr}
+                    onCancelAutoMerge={
+                      canOperate && link.watch?.autoMerge !== undefined
+                        ? () => {
+                            void Haptics.selectionAsync();
+                            void setAutoMergeSettle({
+                              environmentId: target.environmentId,
+                              input: {
+                                threadId: target.threadId,
+                                enabled: false,
+                                url: link.url,
+                                host: link.host,
+                                ...(link.target !== undefined ? { target: link.target } : {}),
+                                repository: link.repository,
+                                number: link.number,
+                              },
+                            }).then((result) => {
+                              if (
+                                AsyncResult.isFailure(result) &&
+                                !isAtomCommandInterrupted(result)
+                              ) {
+                                Dialog.alert(
+                                  t("Could not cancel auto-merge"),
+                                  errorDisplayMessage(squashAtomCommandFailure(result), m) ??
+                                    m(msg("An error occurred.")),
+                                );
+                              }
+                            });
+                          }
+                        : undefined
+                    }
                   />
                 ) : (
                   <Text key={item.taskId} className="py-2 text-sm">
@@ -354,14 +406,18 @@ function WatchRow({
   link,
   showRepository,
   onOpen,
+  onCancelAutoMerge,
 }: {
   link: ThreadPullRequestLink;
   showRepository: boolean;
   onOpen: (url: string) => Promise<boolean>;
+  onCancelAutoMerge?: (() => void) | undefined;
 }) {
+  const t = useUiTranslation();
   const m = useMessages();
   const gt = useGT();
   const pr = link.snapshot;
+  const isAutoMerge = link.watch?.autoMerge !== undefined;
   const state = pr ? pullRequestStatus(pr, m) : null;
   const checks =
     pr?.state === "open" && pr.checksState ? pullRequestChecksStatus(pr.checksState) : null;
@@ -414,7 +470,11 @@ function WatchRow({
               {link.repository}
             </Text>
           ) : null}
-          {conflict || review ? (
+          {isAutoMerge ? (
+            <Text numberOfLines={1} className="shrink text-2xs text-adaptive-violet-600-400">
+              {t("Auto-merge & settle on pass")}
+            </Text>
+          ) : conflict || review ? (
             <Text
               numberOfLines={1}
               className={cn(
@@ -427,6 +487,18 @@ function WatchRow({
           ) : null}
         </View>
       </View>
+      {onCancelAutoMerge ? (
+        <Pressable
+          accessibilityRole="button"
+          onPress={(event) => {
+            event.stopPropagation();
+            onCancelAutoMerge();
+          }}
+          className="min-h-11 justify-center px-2.5 active:opacity-60"
+        >
+          <Text className="text-xs font-t3-medium text-foreground-muted">{t("Cancel")}</Text>
+        </Pressable>
+      ) : null}
       {checks ? <SymbolView name={checks.icon} size={15} tintColorClassName={checks.tint} /> : null}
     </Pressable>
   );
