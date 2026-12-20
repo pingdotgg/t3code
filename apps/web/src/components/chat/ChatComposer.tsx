@@ -807,6 +807,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     [...pendingApprovals.map((request) => request.requestId), ...questionIds],
     composerDraft.prompt.length > 0 ? questionIds : [],
   );
+  const revealPendingQuestions = useStableCallback(() => revealPendingQuestion(questionIds));
   // A layout effect so the timeline never paints a held approval as answerable.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes held requests to the timeline without lifting per-keystroke typing state
   useLayoutEffect(() => {
@@ -4569,7 +4570,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               <ComposerBanner.Root data-chat-composer-top-drawer="true" variant="info">
                 <ComposerPendingUserInputPanel
                   pendingUserInputs={incomingPendingUserInputs}
-                  onReveal={holdingUserInput ? revealPendingQuestion : undefined}
+                  onReveal={holdingUserInput ? revealPendingQuestions : undefined}
                   cwd={gitCwd ?? undefined}
                   threadRef={routeThreadRef}
                   disabled={!canOperateThread}

@@ -44,6 +44,7 @@ export function useComposerTypingGuard(
   const onFocus = () => dispatch({ type: "focus" });
   const onBlur = () => dispatch({ type: "blur" });
   const onSend = () => dispatch({ type: "send" });
+  const onReveal = (ids: readonly string[]) => dispatch({ type: "reveal", requestIds: ids });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- schedules a timer that releases held requests once typing has been idle long enough
   useEffect(() => {
     if (![...state.held].some((id) => !draftQuestionIds.includes(id))) return;
@@ -59,6 +60,6 @@ export function useComposerTypingGuard(
     onFocus,
     onBlur,
     onSend,
-    onReveal: () => dispatch({ type: "reveal" }),
+    onReveal,
   };
 }

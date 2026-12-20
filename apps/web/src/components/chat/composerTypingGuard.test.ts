@@ -9,19 +9,59 @@ function typing() {
 }
 
 describe("composer typing guard", () => {
-  it.each(["send", "blur", "reveal"] as const)(
-    "keeps a focused draft through a pause until %s",
-    (type) => {
+  it.each(["send", "blur"] as const)("keeps a focused draft through a pause until %s", (type) => {
+    let state = updateComposerTypingGuard(typing(), {
+      type: "requests",
+      requestIds: ["question", "approval"],
+      draftQuestionIds: ["question"],
+      now: 1200,
+    });
+    expect([...state.held]).toEqual(["question", "approval"]);
+    state = updateComposerTypingGuard(state, { type: "idle", draftQuestionIds: ["question"] });
+    expect([...state.held]).toEqual(["question"]);
+    state = updateComposerTypingGuard(state, { type });
+    expect([...state.held]).toEqual([]);
+    expect(state.lastTypedAt).toBe(-Infinity);
+    expect(state.focused).toBe(type !== "blur");
+  });
+
+  it("keeps a focused draft through a pause until reveal", () => {
+    let state = updateComposerTypingGuard(typing(), {
+      type: "requests",
+      requestIds: ["question", "approval"],
+      draftQuestionIds: ["question"],
+      now: 1200,
+    });
+    state = updateComposerTypingGuard(state, { type: "idle", draftQuestionIds: ["question"] });
+    expect([...state.held]).toEqual(["question"]);
+    state = updateComposerTypingGuard(state, { type: "reveal", requestIds: ["question"] });
+    expect([...state.held]).toEqual([]);
+  });
+
+  it.each([
+    { label: "nonempty draft", draftQuestionIds: ["question"] },
+    { label: "empty draft", draftQuestionIds: [] },
+  ])(
+    "releases only question ids on reveal before idle ($label) and preserves lastTypedAt",
+    ({ draftQuestionIds }) => {
       let state = updateComposerTypingGuard(typing(), {
         type: "requests",
         requestIds: ["question", "approval"],
-        draftQuestionIds: ["question"],
+        draftQuestionIds,
         now: 1200,
       });
       expect([...state.held]).toEqual(["question", "approval"]);
-      state = updateComposerTypingGuard(state, { type: "idle", draftQuestionIds: ["question"] });
-      expect([...state.held]).toEqual(["question"]);
-      state = updateComposerTypingGuard(state, { type });
+      state = updateComposerTypingGuard(state, { type: "reveal", requestIds: ["question"] });
+      expect([...state.held]).toEqual(["approval"]);
+      expect(state.lastTypedAt).toBe(1000);
+      state = updateComposerTypingGuard(state, {
+        type: "requests",
+        requestIds: ["question", "approval", "later-approval"],
+        draftQuestionIds,
+        now: 1350,
+      });
+      expect([...state.held]).toEqual(["approval", "later-approval"]);
+      state = updateComposerTypingGuard(state, { type: "idle", draftQuestionIds });
       expect([...state.held]).toEqual([]);
     },
   );

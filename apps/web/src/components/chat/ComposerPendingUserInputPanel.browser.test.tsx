@@ -67,7 +67,12 @@ it("keeps a held question collapsed and its shortcuts inactive until opened", as
           }}
         />
         {draft &&
-          panel(toggle, guard.heldRequestIds.has(prompt.requestId) ? guard.onReveal : undefined)}
+          panel(
+            toggle,
+            guard.heldRequestIds.has(prompt.requestId)
+              ? () => guard.onReveal(questions)
+              : undefined,
+          )}
       </>
     );
   }
@@ -81,6 +86,58 @@ it("keeps a held question collapsed and its shortcuts inactive until opened", as
   await expect.element(screen.getByText("Incremental")).not.toBeInTheDocument();
   await userEvent.click(screen.getByText("How should this ship?"));
   await expect.element(screen.getByText("Incremental")).toBeVisible();
+});
+
+it("keeps held and immediately arriving approvals held when revealing a question before idle", async () => {
+  function MixedDraft() {
+    const [draft, setDraft] = useState("");
+    const [extraApproval, setExtraApproval] = useState(false);
+    const questions = draft ? [prompt.requestId] : [];
+    const approvals = draft ? (extraApproval ? ["approval-1", "approval-2"] : ["approval-1"]) : [];
+    const guard = useComposerTypingGuard("thread", [...approvals, ...questions], questions);
+    return (
+      <>
+        <input
+          aria-label="Draft"
+          value={draft}
+          onFocus={guard.onFocus}
+          onBlur={guard.onBlur}
+          onChange={(event) => {
+            guard.onDraftChange();
+            setDraft(event.target.value);
+          }}
+        />
+        <button
+          type="button"
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => setExtraApproval(true)}
+        >
+          Add approval
+        </button>
+        <output data-testid="held">{[...guard.heldRequestIds].join(",")}</output>
+        {draft &&
+          panel(
+            () => true,
+            guard.heldRequestIds.has(prompt.requestId)
+              ? () => guard.onReveal(questions)
+              : undefined,
+          )}
+      </>
+    );
+  }
+  await using screen = await render(<MixedDraft />);
+  const draft = screen.getByLabelText("Draft");
+  await userEvent.click(draft);
+  await userEvent.keyboard("step 1");
+  await expect
+    .element(screen.getByTestId("held"))
+    .toHaveTextContent(`approval-1,${prompt.requestId}`);
+  await userEvent.click(screen.getByText("How should this ship?"));
+  await expect.element(draft).toHaveFocus();
+  await expect.element(screen.getByText("Incremental")).toBeVisible();
+  await expect.element(screen.getByTestId("held")).toHaveTextContent("approval-1");
+  await userEvent.click(screen.getByRole("button", { name: "Add approval" }));
+  await expect.element(screen.getByTestId("held")).toHaveTextContent("approval-1,approval-2");
 });
 
 it.each<{ focus: string; control: ReactNode; toggles: boolean }>([

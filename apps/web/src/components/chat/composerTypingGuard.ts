@@ -18,7 +18,8 @@ type TypingGuardEvent =
     }
   | { type: "type"; now: number }
   | { type: "idle"; draftQuestionIds?: readonly string[] }
-  | { type: "focus" | "blur" | "send" | "reveal" };
+  | { type: "reveal"; requestIds: readonly string[] }
+  | { type: "focus" | "blur" | "send" };
 
 export function updateComposerTypingGuard(
   state: ReturnType<typeof createComposerTypingGuardState>,
@@ -56,9 +57,12 @@ export function updateComposerTypingGuard(
       const held = new Set(event.draftQuestionIds?.filter((id) => state.held.has(id)));
       return { ...state, held: held.size === state.held.size ? state.held : held };
     }
+    case "reveal": {
+      const held = new Set([...state.held].filter((id) => !event.requestIds.includes(id)));
+      return { ...state, held: held.size === state.held.size ? state.held : held };
+    }
     case "blur":
     case "send":
-    case "reveal":
       return {
         ...state,
         held: state.held.size === 0 ? state.held : new Set<string>(),
