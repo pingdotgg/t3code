@@ -181,7 +181,10 @@ function capturedImageBounds(
     sourceBounds.height <= 0 ||
     imageSize.width <= 0 ||
     imageSize.height <= 0 ||
-    ![bounds.x, bounds.y, bounds.width, bounds.height].every(Number.isFinite)
+    ![bounds.x, bounds.y, bounds.width, bounds.height].every(Number.isFinite) ||
+    // Chromium on macOS clips scrolled-out elements to a 1 px strip at the scroll container's edge.
+    bounds.width <= 1 ||
+    bounds.height <= 1
   ) {
     return null;
   }
