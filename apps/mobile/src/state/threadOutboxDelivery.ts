@@ -981,20 +981,26 @@ export function createThreadOutboxDelivery(): {
       serverEnvironment.configValueAtom(queuedMessage.environmentId),
     );
     if (!currentConfig) return yield* retryDelivery;
-    if (isModelSelectionUnavailable(currentConfig, settings.modelSelection, thread.projectId)) {
+    // A provider switch during upload can make the original model unavailable.
+    const inheritsModel = queuedMessage.dispatchMode === "queue" && !queuedMessage.modelSelection;
+    const currentSettings = inheritsModel
+      ? findThread(appAtomRegistry.get(environmentThreadShells.threadShellsAtom), queuedMessage)
+      : settings;
+    if (!currentSettings) return yield* retryDelivery;
+    const sendSettings = resolveQueuedThreadSettings(
+      queuedMessage,
+      currentSettings,
+      currentConfig.providers,
+    );
+    if (isModelSelectionUnavailable(currentConfig, sendSettings.modelSelection, thread.projectId)) {
       const { title, detail } = describeUnavailableModelSelection(
         currentConfig,
-        settings.modelSelection,
+        sendSettings.modelSelection,
         thread.projectId,
         m,
       );
       return yield* restoreQueuedMessage(persistedMessage, `${title}. ${detail}`);
     }
-    const sendSettings = resolveQueuedThreadSettings(
-      queuedMessage,
-      settings,
-      currentConfig.providers,
-    );
     if (queuedMessage.compactBeforeSend === true) {
       if (!hasAccess()) return;
       // Queued, since steering a running turn with a compaction is rejected.
@@ -1052,10 +1058,7 @@ export function createThreadOutboxDelivery(): {
           ),
           attachments: prepared.attachments,
         },
-        // Resolving a model for availability checks must not pin an inherited follow-up.
-        ...(queuedMessage.dispatchMode === "queue" && !queuedMessage.modelSelection
-          ? {}
-          : { modelSelection: sendSettings.modelSelection }),
+        ...(inheritsModel ? {} : { modelSelection: sendSettings.modelSelection }),
         titleSeed: deriveThreadTitleSeed(
           { text: queuedMessage.text, attachments: queuedMessage.attachments },
           m,

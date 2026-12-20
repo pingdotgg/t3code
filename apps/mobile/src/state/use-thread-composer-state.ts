@@ -925,6 +925,7 @@ export function useThreadComposerState(input: {
       followUpDispatchMode === null &&
       appAtomRegistry.get(fullHistoryThreadKeysAtom)[threadKey] !== true &&
       resumeCompactionTokens(modelSelection, text, metadata.createdAt) !== null;
+    const dispatchMode = compactBeforeSend ? "queue" : followUpDispatchMode;
     const messageId = MessageId.make(metadata.messageId);
     onWillEnqueue?.();
     clearThreadComposerError(threadKey);
@@ -936,14 +937,11 @@ export function useThreadComposerState(input: {
       text,
       attachments,
       context: draft.context,
-      ...(followUpDispatchMode === "queue" && !draft.modelSelection ? {} : { modelSelection }),
+      ...(dispatchMode === "queue" && !draft.modelSelection ? {} : { modelSelection }),
       runtimeMode: draft.runtimeMode ?? thread.runtimeMode,
       interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
-      ...(compactBeforeSend
-        ? { compactBeforeSend, dispatchMode: "queue" as const }
-        : followUpDispatchMode === null
-          ? {}
-          : { dispatchMode: followUpDispatchMode }),
+      ...(dispatchMode === null ? {} : { dispatchMode }),
+      ...(compactBeforeSend ? { compactBeforeSend } : {}),
       ...(freshContext ? { freshContext: true } : {}),
       createdAt: metadata.createdAt,
     });
