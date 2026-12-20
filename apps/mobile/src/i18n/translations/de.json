@@ -3510,6 +3510,7 @@
   "dd49d96a064a7fc3": "In Antwort zitieren",
   "9291d0f6e8eeb956": "Fotomediathek",
   "bff221736dc3a885": "Dateien auswählen",
+  "bb79a7ca8beeecaf": "Secret hinzufügen",
   "cfa7bb72203c70a8": "Anhang hinzufügen",
   "d6515e16e908a762": "Foto oder Video aufnehmen",
   "a1aa5adb2216d8b8": ["Genehmigung von ", ["title"]],
@@ -3528,6 +3529,7 @@
   "d373676784a91203": "geschlossen",
   "24b2406e0c651daa": "gemergt",
   "4dd0ee6dfdf759be": "Modell wechseln",
+  "d081e3732b61a373": "Schlüssel oder Passwort hinzufügen, außerhalb des Chats gespeichert",
   "7622fc5f36567f48": "Eine Nebenfrage in einem neuen Nebenchat stellen",
   "fc03ea4f0b8998b7": "Wie /side",
   "18617c48ad63b6fb": "Ab der letzten Antwort forken",
@@ -4012,6 +4014,17 @@
   "e83195b8efce45d6": "Der Nebenchat ist nicht mehr verfügbar.",
   "9f2c6d51d49ab51c": "Der Berechtigungsmodus des Nebenchats konnte nicht festgelegt werden.",
   "ca4a81232e0343af": "Die Nachricht des Nebenchats konnte nicht gesendet werden.",
+  "cc40fa7b1a0a2f5b": "Diesen Schlüssel privat speichern?",
+  "2cb9e12025a5b275": "Diese Schlüssel privat speichern?",
+  "be73d131bed13c80": [
+    ["names"],
+    " sieht wie ein API-Schlüssel aus. Speichere ihn in einer privaten Datei, dann zeigt der Chat nur seinen Namen. Die Befehle des Agenten können ihn 24 Stunden lang lesen."
+  ],
+  "fc14e544fd463669": [
+    ["names"],
+    " sehen wie API-Schlüssel aus. Speichere sie in privaten Dateien, dann zeigt der Chat nur ihre Namen. Die Befehle des Agenten können sie 24 Stunden lang lesen."
+  ],
+  "701a74d85479226f": "Secret hinzufügen",
   "f79e35cb72c72980": "Einreihen",
   "106be1e8dc6f2be8": "Umlenken",
   "c09ec4b564598a2f": "Neu starten",
@@ -4966,6 +4979,14 @@
   "8e204ff0a93b163a": "Nicht im Chat, sondern in einer privaten Datei, die die Befehle dieses Agenten 24 Stunden lang lesen können",
   "a378af4be3c2c500": "Nicht im Chat, sondern in privaten Dateien, die die Befehle dieses Agenten 24 Stunden lang lesen können",
   "a5d0450a81e31cfa": "Geheimnis einfügen",
+  "2006d0a0a9f8ebcb": "Name",
+  "8952c7b5414527c2": "Zur Nachricht hinzufügen",
+  "6ea1dcffff0db492": "Diese Nachricht hat bereits einen Schlüssel mit diesem Namen.",
+  "f5a4f5ff72463432": "Verwende Buchstaben, Ziffern und Unterstriche, beginnend mit einem Buchstaben oder Unterstrich.",
+  "045c9363e47784ef": "Secret konnte nicht gespeichert werden. Versuche es erneut.",
+  "3e18133e696d7e8c": "Als Text einfügen",
+  "f68ff0d3f701cb10": "Privat speichern",
+  "be8d454af1a073e6": "Der Schlüssel wurde aus deinem Entwurf entfernt. Füge ihn erneut ein, um es noch einmal zu versuchen.",
   "5b9acf8a434c232e": "Sicher gespeichert und privat gehalten",
   "383ec0d25615ca90": ["Verwende eine 1Password-Referenz wie ", ["example"], "."],
   "6e0ac92f285866e9": ["Auf diesem Server nicht verfügbar: ", ["hint"]],
@@ -10714,6 +10735,8 @@
   "fd9d2ae3840573a0": "Speichern und Teilen von Dateien ist auf diesem Gerät nicht verfügbar.",
   "5190febb53736f24": "Das Teilen-Menü konnte nicht geöffnet werden. Versuch es erneut.",
   "b90994319a7ac242": "Keine App auf diesem Gerät kann dieses Format anzeigen. Speichere oder teile es, um es anderswo zu öffnen.",
+  "624eea0e74492d5d": "Diese Datei wird im Dateibetrachter geöffnet.",
+  "6d55f7af5d5b5d2c": "Öffnen",
   "cca98c0d56cffc58": "Die Datei konnte nicht geöffnet werden. Prüfe die Verbindung und versuch es erneut.",
   "4d258e6c91caf3af": "Der Anhang konnte nicht heruntergeladen werden. Prüfe die Verbindung und versuch es erneut.",
   "9767cd85f2cdc1fd": "Der Anhang konnte nicht zum Teilen vorbereitet werden.",
@@ -12554,6 +12577,7 @@
   ],
   "43c5fbd02c6f330a": "Weniger anzeigen",
   "918cd5477d0c0e9b": "Vollständige Nachricht anzeigen",
+  "8d152cc8a5489b5d": "Wert",
   "4be158f9c86c2b99": "Keine passenden Erwähnungen.",
   "9202658afc17a39b": "Keine Skills gefunden.",
   "4381c94345c4140e": "Keine passenden Befehle.",
@@ -14590,5 +14614,6 @@
   "1200e62a6d540c14": [["hop"], " · Nicht geprüft"],
   "35191466396e93e0": ["+", ["percent"], " % jetzt"],
   "eb1790e015a8b351": ["+", ["percent"], " % Wird gleich zurückgesetzt"],
-  "8e371011c030c973": ["+", ["percent"], " % in ", ["duration"]]
+  "8e371011c030c973": ["+", ["percent"], " % in ", ["duration"]],
+  "69b9a667f6add019": ["Referenz in ", ["source"]]
 }

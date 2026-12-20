@@ -5212,6 +5212,8 @@ export const OrchestrationV2SearchThreadInput = Schema.Struct({
     ).check(Schema.isMaxLength(1_000)),
   ),
   query: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
+  /** The client's translation of an answered card's "None selected" label; English when omitted. */
+  noneSelectedLabel: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(200))),
   index: Schema.optionalKey(NonNegativeInt),
   offset: Schema.optionalKey(Schema.Int),
   start: Schema.optionalKey(
