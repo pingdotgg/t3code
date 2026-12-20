@@ -1170,6 +1170,35 @@ it.effect("starts snippets a few words before the match so one line shows it", (
       "Press ` then ``` to open the console",
     );
     assert.equal(ThreadSearch.buildSearchSnippet("Run:\n   ```sh\nls -la", 0), "Run: sh ls -la");
+    // A fence holds code across blank lines, until a bare run of its character at least as long.
+    assert.equal(
+      ThreadSearch.buildSearchSnippet("~~~py\nprint('**a**')\n\n**b**\n~~~x\n~~~~\r\n**c**", 0),
+      "py print('**a**') **b** ~~~x c",
+    );
+    assert.equal(
+      ThreadSearch.buildSearchSnippet("````\n```\n\n**a**\n`````\n**b**", 0),
+      "``` **a** b",
+    );
+    assert.equal(ThreadSearch.buildSearchSnippet("~~~\n**a**\n\n**b**", 0), "**a** **b**");
+    // List markers may open a fence, and inside one they are code, as in a diff.
+    assert.equal(
+      ThreadSearch.buildSearchSnippet("- ```py\n  print('**a**')\n\n  ```\n\n**b**", 0),
+      "- py print('**a**') b",
+    );
+    for (const [fence, longer] of [
+      ["```", "````"],
+      ["~~~", "~~~~"],
+    ]) {
+      assert.equal(
+        snippet(`${fence}diff\n- ${longer}\n**needle**\n${fence}\n**after**`, "needle"),
+        `diff - ${longer} **needle** after`,
+      );
+    }
+    // A match deep in a block is still code, though its fence opened paragraphs earlier.
+    assert.equal(
+      snippet(`~~~\n${"word\n\n".repeat(30)}**needle** x\n~~~`, "needle"),
+      "…word word word **needle** x",
+    );
     // A bold span reaching past either end of the excerpt still loses its marks.
     const longBold = `**needle ${"important text ".repeat(40)}end**`;
     assert.match(snippet(longBold, "needle"), /^needle important text /);

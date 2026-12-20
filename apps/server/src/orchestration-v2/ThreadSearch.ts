@@ -262,7 +262,9 @@ function buildMessageSearch(
 
 // Result rows show one line, so the match must sit near the start to be seen.
 const SNIPPET_LEAD = 24;
-const SNIPPET_MARKS = /`+|\*\*|\n[^\S\n]*\n/g;
+const SNIPPET_MARKS = /`+|~{3,}|\*\*|\n[^\S\n]*\n/g;
+// Agents put fences in list items, so list markers may come before the run.
+const FENCE_LINE = /^[ \t]*((?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*)(`{3,}|~{3,})([^\n]*)/gm;
 
 const isLowSurrogate = (code: number) => code >= 0xdc00 && code <= 0xdfff;
 // Marks, joiners, presentation selectors and skin tones draw on the character before them.
@@ -277,29 +279,71 @@ function hasSimpleGraphemesAround(text: string, index: number): boolean {
 }
 
 /**
+ * The fenced code blocks of `text` that open before `before`, from the opening run (`open`) to
+ * the end of the closing run (`end`), which starts at `close`. A block never closed, or still
+ * open at `before`, runs to the end of the text.
+ */
+function fencedBlocks(text: string, before: number) {
+  const blocks: Array<{ open: number; close: number; end: number }> = [];
+  let fence: { open: number; run: string } | undefined;
+  for (const found of text.matchAll(FENCE_LINE)) {
+    if (found.index >= before) break;
+    const [line, markers = "", run = "", rest = ""] = found;
+    const at = found.index + line.length - rest.length - run.length;
+    if (fence === undefined) {
+      // A backtick in the info string makes the line inline code, not a fence.
+      if (!(run.startsWith("`") && rest.includes("`"))) fence = { open: at, run };
+    } else if (
+      // Inside code a list marker is content, as in a diff, so only a bare run closes.
+      markers === "" &&
+      run[0] === fence.run[0] &&
+      run.length >= fence.run.length &&
+      !/\S/.test(rest)
+    ) {
+      blocks.push({ open: fence.open, close: at, end: at + run.length });
+      fence = undefined;
+    }
+  }
+  if (fence !== undefined) blocks.push({ open: fence.open, close: text.length, end: text.length });
+  return blocks;
+}
+
+/**
  * `text` from `start` to `end` without the bold and code marks a thread hides. Stars that are
- * not a bold pair stay: inside a code span, with a space on the wrong side, or unpaired.
+ * not a bold pair stay: inside code, with a space on the wrong side, or unpaired.
  * Marks pair over the whole paragraphs around the range, because the excerpt can hold only
  * one end of a span.
  */
 function sliceWithoutMarks(text: string, start: number, end: number): string {
   // Only delimiters overlapping this slice can remove characters from it.
   const excerpt = text.slice(start, end);
-  if (!excerpt.includes("*") && !excerpt.includes("`")) return excerpt;
+  if (!excerpt.includes("*") && !excerpt.includes("`") && !excerpt.includes("~")) return excerpt;
   // A missed blank line only widens the context; the scan below finds every paragraph break.
   const from = Math.max(0, text.lastIndexOf("\n\n", start), text.lastIndexOf("\n\r\n", start));
   const breaks = [text.indexOf("\n\n", end - 1), text.indexOf("\n\r\n", end - 1)];
   const to = Math.max(end, Math.min(text.length, ...breaks.filter((index) => index !== -1)));
   const context = text.slice(from, to);
-  const marks = Array.from(context.matchAll(SNIPPET_MARKS), (found) => ({
-    at: found.index,
-    mark: found[0],
-  }));
+  // A fenced block can hold blank lines, so its fences are found from the start of the text.
+  const blocks = fencedBlocks(text, to);
+  let block = 0;
+  const marks = Array.from(context.matchAll(SNIPPET_MARKS), (found) => {
+    const at = from + found.index;
+    while (block < blocks.length && blocks[block]!.end <= at) block++;
+    const fenced = blocks[block];
+    const code =
+      fenced === undefined || at < fenced.open
+        ? undefined
+        : at === fenced.open || at === fenced.close
+          ? ("fence" as const)
+          : ("content" as const);
+    return { at: found.index, mark: found[0], code };
+  });
   const codeClosers = new Map<number, number>();
   const laterRuns = new Map<string, number>();
   for (let index = marks.length - 1; index >= 0; index--) {
-    const mark = marks[index]!.mark;
-    if (mark.startsWith("\n")) {
+    const { mark, code } = marks[index]!;
+    // A fenced block ends the paragraph around it, so inline marks never pair across one.
+    if (mark.startsWith("\n") || code !== undefined) {
       laterRuns.clear();
     } else if (mark.startsWith("`")) {
       const closer = laterRuns.get(mark);
@@ -310,21 +354,19 @@ function sliceWithoutMarks(text: string, start: number, end: number): string {
   const hidden = new Set<number>();
   let opener: number | undefined;
   for (let index = 0; index < marks.length; index++) {
-    const { at, mark } = marks[index]!;
-    if (mark.startsWith("\n")) {
+    const { at, mark, code } = marks[index]!;
+    if (mark.startsWith("\n") || code !== undefined) {
       opener = undefined;
+      if (code === "fence") hidden.add(index);
     } else if (mark.startsWith("`")) {
+      // An unmatched inline mark is literal text.
       const closer = codeClosers.get(index);
       if (closer !== undefined) {
         hidden.add(index).add(closer);
         index = closer;
-      } else if (
-        mark.length >= 3 &&
-        /(?:^|\n) {0,3}$/.test(context.slice(Math.max(0, at - 4), at))
-      ) {
-        // A fence may run to the end of a block; an unmatched inline mark is literal text.
-        hidden.add(index);
       }
+    } else if (mark !== "**") {
+      // Tildes outside a fence are literal text.
     } else if (opener !== undefined && /\S/.test(context[at - 1] ?? " ")) {
       hidden.add(opener).add(index);
       opener = undefined;
