@@ -171,9 +171,9 @@ const SWIG_LOCATION_PATTERN = new RegExp(
   "u",
 );
 // flawfinder names a C or C++ file as given, with the risk level and category after the line, e.g.
-// `bad.c:2:  [5] (buffer) gets:`.
+// `bad.c:2:  [5] (buffer) gets:`. The path runs to the line, spaces included.
 const FLAWFINDER_LOCATION_PATTERN = new RegExp(
-  String.raw`^(?!-:)${BARE_CHAR}+:\d+(?=:  \[[0-5]\] \([a-z]+\) )`,
+  String.raw`^(?!-:|\s)(?:${BARE_CHAR}|[ /])+:\d+(?=:  \[[0-5]\] \([a-z]+\) )`,
   "u",
 );
 // Icarus Verilog names a Verilog or SystemVerilog file as given, e.g. `bad.v:3: syntax error`.
