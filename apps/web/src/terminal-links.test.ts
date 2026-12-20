@@ -787,6 +787,35 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
+  it.each([
+    [
+      "possible bashism in my dir/b.sh line 3 ('function' is useless):",
+      "my dir/b.sh",
+      ["dir/b.sh:3"],
+    ],
+    [
+      "possible bashism in ./my dir/b.sh line 3 ($RANDOM):",
+      "./my dir/b.sh",
+      ["./my", "dir/b.sh:3"],
+    ],
+    [
+      "possible bashism in /tmp/my dir/b.sh line 3 ('function' is useless):",
+      "/tmp/my dir/b.sh",
+      ["/tmp/my", "dir/b.sh:3"],
+    ],
+  ])(
+    "opens the spaced script of the checkbashisms warning %j, with its bare paths as fallbacks",
+    (line, path, inner) => {
+      expect(
+        extractTerminalLinks(line).map((link) => [
+          link.text,
+          link.start,
+          (link.inner ?? []).map((match) => match.text),
+        ]),
+      ).toEqual([[`${path}:3`, 20, inner]]);
+    },
+  );
+
   it("opens the source file of a flawfinder hit at its line", () => {
     expect(extractTerminalLinks("bad.c:2:  [5] (buffer) gets:")).toEqual([
       { kind: "path", text: "bad.c:2", start: 0, end: 7 },

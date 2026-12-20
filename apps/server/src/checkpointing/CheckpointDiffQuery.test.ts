@@ -20,7 +20,10 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
-import { checkpointRefForScopeOrdinal } from "../orchestration-v2/CheckpointService.ts";
+import {
+  checkpointRefForScopeOrdinal,
+  turnStartRef,
+} from "../orchestration-v2/CheckpointService.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
@@ -102,6 +105,7 @@ function layerProjectionRuntime() {
 
 function queryLayer(input: {
   readonly diffCheckpoints?: CheckpointStore.CheckpointStore["Service"]["diffCheckpoints"];
+  readonly hasCheckpointRef?: CheckpointStore.CheckpointStore["Service"]["hasCheckpointRef"];
   readonly authoredPaths?: ReadonlySet<string>;
 }) {
   const baseLayer = layerProjectionRuntime();
@@ -113,6 +117,9 @@ function queryLayer(input: {
           baseLayer,
           checkpointStoreTestLayer({
             diffCheckpoints: input.diffCheckpoints ?? (() => Effect.succeed("diff")),
+            ...(input.hasCheckpointRef === undefined
+              ? {}
+              : { hasCheckpointRef: input.hasCheckpointRef }),
             listAuthoredPaths: () => Effect.succeed(input.authoredPaths ?? null),
           }),
         ),
@@ -612,3 +619,74 @@ it.effect("resolves the thread baseline after a second root run replaces scope o
     ),
   );
 });
+
+it.effect(
+  "opens a turn diff from its start ref or materialized predecessor when the previous turn row is not ready",
+  () => {
+    const firstRef = CheckpointRef.make("refs/t3/test/ordinal/1");
+    const nextRef = CheckpointRef.make("refs/t3/test/ordinal/2");
+    const nextStartRef = turnStartRef(nextRef);
+    const calls: Array<CheckpointStore.DiffCheckpointsInput> = [];
+    const availableRefs = new Set<CheckpointRef>([nextStartRef, firstRef]);
+
+    return Effect.gen(function* () {
+      yield* seedCheckpointThread({
+        runs: [
+          makeRun(threadId, firstRunId, NOW, { ordinal: 1, status: "completed" }),
+          makeRun(threadId, secondRunId, NOW, { ordinal: 2, status: "completed" }),
+        ],
+        scopes: [makeCheckpointScope(threadId, firstScopeId, NOW, { runId: secondRunId })],
+        checkpoints: [
+          makeCheckpoint(threadId, firstScopeId, 1, NOW, {
+            runId: firstRunId,
+            appRunOrdinal: 1,
+            status: "missing",
+            ref: firstRef,
+          }),
+          makeCheckpoint(threadId, firstScopeId, 2, NOW, {
+            runId: secondRunId,
+            appRunOrdinal: 2,
+            status: "ready",
+            ref: nextRef,
+          }),
+        ],
+      });
+
+      const query = yield* CheckpointDiffQuery.CheckpointDiffQuery;
+      const fromStart = yield* query.getTurnDiff({ threadId, fromTurnCount: 1, toTurnCount: 2 });
+      assert.strictEqual(fromStart.diff, "recovered diff");
+
+      availableRefs.delete(nextStartRef);
+      const fromParent = yield* query.getTurnDiff({ threadId, fromTurnCount: 1, toTurnCount: 2 });
+      assert.strictEqual(fromParent.diff, "recovered diff");
+      assert.deepEqual(
+        calls.map((input) => ({ from: input.fromCheckpointRef, to: input.toCheckpointRef })),
+        [
+          { from: nextStartRef, to: nextRef },
+          { from: firstRef, to: nextRef },
+        ],
+      );
+
+      availableRefs.delete(firstRef);
+      const error = yield* query
+        .getTurnDiff({ threadId, fromTurnCount: 1, toTurnCount: 2 })
+        .pipe(Effect.flip);
+      assert.instanceOf(error, CheckpointRefUnavailableError);
+      assert.deepEqual(
+        { checkpoint: error.checkpoint, turnCount: error.turnCount },
+        { checkpoint: "from", turnCount: 1 },
+      );
+    }).pipe(
+      Effect.provide(
+        queryLayer({
+          hasCheckpointRef: ({ checkpointRef }) => Effect.succeed(availableRefs.has(checkpointRef)),
+          diffCheckpoints: (input) =>
+            Effect.sync(() => {
+              calls.push(input);
+              return "recovered diff";
+            }),
+        }),
+      ),
+    );
+  },
+);
