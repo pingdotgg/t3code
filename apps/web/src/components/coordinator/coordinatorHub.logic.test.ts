@@ -22,6 +22,7 @@ import {
   buildCoordinatorThreadTitle,
   classifyWorkerKanbanColumn,
   deriveProjectWorkerCards,
+  formatWatchdogSilentMinutes,
   groupWorkerCardsByColumn,
   isCoordinatorProviderEntry,
   isHardReadOnlyCoordinatorProvider,
@@ -36,6 +37,7 @@ import {
   resolveCoordinatorThreadsStatusDot,
   resolveDelegatedCoordinatorDestination,
   resolveProjectCoordinatorThread,
+  resolveShellWatchdogAlert,
   selectAttachableCoordinatorRootThreads,
   sidebarCoordinators,
   stripCoordinatorTitlePrefix,
@@ -1806,5 +1808,54 @@ describe("Coordinator Hub terminal target & capability resolution", () => {
     expect(coordinatorTerminalWorktreeLabel("C:\\Users\\dev\\.worktrees\\feat-a\\")).toBe("feat-a");
     expect(coordinatorTerminalWorktreeLabel("   ")).toBeNull();
     expect(coordinatorTerminalWorktreeLabel(null)).toBeNull();
+  });
+});
+
+describe("watchdog alert derivation", () => {
+  it("surfaces alerted watchdog state on active worker cards and clears once settled", () => {
+    const silentSince = "2026-12-20T10:00:00.000Z";
+    const alertedAt = "2026-12-20T11:00:00.000Z";
+    const activeShell = makeShell({
+      id: "worker-stuck",
+      title: "Stuck worker",
+      runtime: {
+        status: "waiting",
+        activeRunId: null,
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        providerName: null,
+        lastError: null,
+        updatedAt: silentSince,
+      },
+      watchdog: {
+        silentSince: silentSince as never,
+        wakeCount: 3 as never,
+        alertedAt: alertedAt as never,
+        exhausted: true,
+        lastWakeAt: alertedAt as never,
+      },
+    });
+    expect(resolveShellWatchdogAlert(activeShell, true)).toEqual({
+      silentSince,
+      alertedAt,
+      wakeCount: 3,
+      exhausted: true,
+      lastWakeAt: alertedAt,
+    });
+    expect(resolveShellWatchdogAlert(activeShell, false)).toBeNull();
+    expect(
+      resolveShellWatchdogAlert(
+        makeShell({
+          id: "worker-early",
+          watchdog: { silentSince: silentSince as never, wakeCount: 1 as never },
+        }),
+        true,
+      ),
+    ).toBeNull();
+    expect(formatWatchdogSilentMinutes(silentSince, Date.parse("2026-12-20T11:12:30.000Z"))).toBe(
+      72,
+    );
+    expect(formatWatchdogSilentMinutes(silentSince, Date.parse("2026-12-20T10:00:10.000Z"))).toBe(
+      1,
+    );
   });
 });

@@ -23754,6 +23754,16 @@
   ],
   "8a2e151cb9d41617": "Needs input",
   "df20d45c44c1d604": "Respond",
+  "4f0cbf40ac163048": [
+    "Possibly stuck (silent for ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "m)"
+  ],
+  "4d82b54adad6e8b5": "Waking…",
+  "6ee241d4ba122f17": "Wake check",
   "a83f413d7d81390d": [
     "PR ",
     {
@@ -23889,6 +23899,8 @@
   "3cc3183723babc67": "No enabled provider available",
   "fc6f7efdc346bd38": "Enable Antigravity or another provider in Settings → Providers first.",
   "51fbcea8ef449310": "Could not stop worker",
+  "69d0c622a01ba301": "Could not send wake check",
+  "7fd3d93749ababfa": ["Sent wake check to ", ["title"]],
   "6fe83ac412759d8b": [["project"], " Coordinator"],
   "6eb5713247cc96b7": "Project Coordinator",
   "e16d92b0de6985fb": "Running on a dedicated Coordinator provider instance with read-only tool lock.",
@@ -23998,6 +24010,9 @@
   "1c9bc57e93ebe0f7": "Failed to send the command to the terminal.",
   "0d60dd8c3151207c": [["label"], " is offline"],
   "a29376bc587dca64": "Environment is offline",
+  "6f063a10ad91bdf8": "No permission to wake check",
+  "36b73c66c7916f7d": "Send a non-destructive wake check without stopping background processes",
+  "2aaf821404b04d03": ["Wake check ", ["title"]],
   "5e057a28cf79f7ea": "Terminal access is not granted on this environment",
   "d45f0c1d923f75da": "Could not start Coordinator thread",
   "f17f9f3c3e84e557": "Automatic (cheapest available)",

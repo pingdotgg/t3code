@@ -291,6 +291,7 @@ import * as ProjectService from "./project/ProjectService.ts";
 import * as CloudProjectEnvService from "./project/CloudProjectEnvService.ts";
 import * as ProjectContextService from "./project/ProjectContextService.ts";
 import * as CoordinatorRolloverService from "./orchestration-v2/CoordinatorRolloverService.ts";
+import * as WaitingThreadWatchdogService from "./orchestration-v2/WaitingThreadWatchdogService.ts";
 import { threadWorkspaceRoot } from "./project/threadWorkspaceRoot.ts";
 import * as ManagedProjectFolders from "./project/ManagedProjectFolders.ts";
 import * as ThreadWorkspaceService from "./project/ThreadWorkspaceService.ts";
@@ -3404,6 +3405,8 @@ const layerWsRpc = (
         const cloudEnv = yield* CloudProjectEnvService.CloudProjectEnvService;
         const projectContext = yield* ProjectContextService.ProjectContextService;
         const coordinatorRollover = yield* CoordinatorRolloverService.CoordinatorRolloverService;
+        const waitingThreadWatchdog =
+          yield* WaitingThreadWatchdogService.WaitingThreadWatchdogService;
         const guestShares = yield* GuestShareService.GuestShareService;
         const pullRequests = yield* PullRequestService.PullRequestService;
         const issues = yield* IssueService.IssueService;
@@ -3668,6 +3671,8 @@ const layerWsRpc = (
             threadManagement.stopWorkflow(input),
           [ORCHESTRATION_V2_WS_METHODS.forceStopThread]: (input) =>
             threadManagement.forceStopThread(input),
+          [ORCHESTRATION_V2_WS_METHODS.wakeCheckThread]: (input) =>
+            waitingThreadWatchdog.wakeCheck(input),
           [ORCHESTRATION_V2_WS_METHODS.getWorkflowScript]: (input) =>
             readWorkflowScript({ scriptPath: input.scriptPath }),
           [ORCHESTRATION_V2_WS_METHODS.getNativeChildWork]: (input) =>

@@ -88,12 +88,21 @@ export type CoordinatorEntryResolution =
   | { readonly action: "bind"; readonly threadRef: ScopedThreadRef }
   | { readonly action: "create_or_empty" };
 
+export interface CoordinatorWorkerWatchdogAlert {
+  readonly silentSince: string;
+  readonly alertedAt: string;
+  readonly wakeCount: number;
+  readonly exhausted: boolean;
+  readonly lastWakeAt: string | null;
+}
+
 export interface CoordinatorWorkerCardModel {
   readonly id: string;
   readonly threadRef: ScopedThreadRef | null;
   readonly title: string;
   readonly column: WorkerKanbanColumn;
   readonly attentionKind: "approval" | "user_input" | null;
+  readonly watchdogAlert: CoordinatorWorkerWatchdogAlert | null;
   readonly active: boolean;
   readonly isDelegatedByCoordinator: boolean;
   readonly isRemote: boolean;
@@ -625,6 +634,28 @@ export function resolveShellAttention(
   return null;
 }
 
+export function resolveShellWatchdogAlert(
+  shell: Pick<EnvironmentThreadShell | OrchestrationV2ThreadShell, "watchdog"> | null | undefined,
+  active: boolean,
+): CoordinatorWorkerWatchdogAlert | null {
+  if (!active || shell?.watchdog == null || shell.watchdog.alertedAt === undefined) {
+    return null;
+  }
+  return {
+    silentSince: shell.watchdog.silentSince,
+    alertedAt: shell.watchdog.alertedAt,
+    wakeCount: shell.watchdog.wakeCount,
+    exhausted: shell.watchdog.exhausted === true,
+    lastWakeAt: shell.watchdog.lastWakeAt ?? null,
+  };
+}
+
+export function formatWatchdogSilentMinutes(silentSince: string, nowMs: number): number {
+  const sinceMs = Date.parse(silentSince);
+  if (!Number.isFinite(sinceMs)) return 1;
+  return Math.max(1, Math.floor(Math.max(0, nowMs - sinceMs) / 60_000));
+}
+
 export function classifyWorkerKanbanColumn(input: {
   readonly status: string;
   readonly active: boolean;
@@ -873,6 +904,7 @@ export function deriveProjectWorkerCards(input: {
             ? (childShell?.latestRun?.status ?? subagent.status)
             : subagent.status;
       const attentionKind = shellLive ? resolveShellAttention(childShell) : null;
+      const watchdogAlert = resolveShellWatchdogAlert(childShell, active);
       const column = classifyWorkerKanbanColumn({ status, active, attentionKind });
       const title =
         childShell?.title.trim() ||
@@ -904,6 +936,7 @@ export function deriveProjectWorkerCards(input: {
         title,
         column,
         attentionKind,
+        watchdogAlert,
         active,
         isDelegatedByCoordinator: true,
         isRemote: remoteState.isRemote,
@@ -949,12 +982,14 @@ export function deriveProjectWorkerCards(input: {
       const active = shell ? threadRuntimeIsActive(shell.runtime) : isSubagentShellActive(rawShell);
       const status = shell?.runtime?.status ?? rawShell.activityRunStatus ?? rawShell.status;
       const attentionKind = resolveShellAttention(shell);
+      const watchdogAlert = resolveShellWatchdogAlert(shell ?? rawShell, active);
       cardsById.set(key, {
         id: key,
         threadRef: ref,
         title: shell?.title.trim() || rawShell.title.trim() || mSource(msg("Worker")),
         column: classifyWorkerKanbanColumn({ status, active, attentionKind }),
         attentionKind,
+        watchdogAlert,
         active,
         isDelegatedByCoordinator: true,
         isRemote: false,
@@ -1010,12 +1045,14 @@ export function deriveProjectWorkerCards(input: {
         : false;
       const status = thread.runtime?.status ?? thread.latestRun?.status ?? "idle";
       const attentionKind = shellLive ? resolveShellAttention(thread) : null;
+      const watchdogAlert = resolveShellWatchdogAlert(thread, active);
       cardsById.set(key, {
         id: key,
         threadRef: ref,
         title: thread.title.trim() || mSource(msg("Worker")),
         column: classifyWorkerKanbanColumn({ status, active, attentionKind }),
         attentionKind,
+        watchdogAlert,
         active,
         isDelegatedByCoordinator: true,
         isRemote: remoteState.isRemote,
@@ -1070,12 +1107,14 @@ export function deriveProjectWorkerCards(input: {
       : false;
     const status = thread.runtime?.status ?? thread.latestRun?.status ?? "idle";
     const attentionKind = shellLive ? resolveShellAttention(thread) : null;
+    const watchdogAlert = resolveShellWatchdogAlert(thread, active);
     cardsById.set(key, {
       id: key,
       threadRef: ref,
       title: thread.title.trim() || mSource(msg("Task")),
       column: classifyWorkerKanbanColumn({ status, active, attentionKind }),
       attentionKind,
+      watchdogAlert,
       active,
       isDelegatedByCoordinator: isDelegated || delegatedThreadKeys.has(key),
       isRemote: remoteState.isRemote,

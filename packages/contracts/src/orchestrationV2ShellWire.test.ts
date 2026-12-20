@@ -608,4 +608,30 @@ describe("compact shell wire codec", () => {
       expect(decodedUpdated.thread.pullRequests).toBeUndefined();
     }
   });
+
+  it("omits absent watchdog state and round-trips active watchdog state in compact snapshots", () => {
+    const clean = makeFullThreadShell("thread:watchdog-absent");
+    const alerted = makeFullThreadShell("thread:watchdog-alerted", {
+      watchdog: {
+        silentSince: "2026-12-20T10:00:00.000Z" as never,
+        wakeCount: 3 as never,
+        lastWakeAt: "2026-12-20T11:00:00.000Z" as never,
+        alertedAt: "2026-12-20T11:00:00.000Z" as never,
+        exhausted: true,
+      },
+    });
+    const snapshot: OrchestrationV2ShellHttpSnapshot = {
+      schemaVersion: 1,
+      snapshotSequence: 15,
+      projects: [makeProjectShell(projectA)],
+      threads: [clean, alerted],
+      archivedThreads: [],
+    };
+    const compactWire = JSON.parse(
+      JSON.stringify(encodeHttp({ ...snapshot, compactShell: true, idTable: true })),
+    ) as { readonly threads: ReadonlyArray<Record<string, unknown>> };
+    expect("watchdog" in compactWire.threads[0]!).toBe(false);
+    expect(compactWire.threads[1]?.watchdog).toEqual(alerted.watchdog);
+    expect(decodeHttp(compactWire)).toEqual(snapshot);
+  });
 });

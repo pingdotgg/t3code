@@ -849,6 +849,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "link_request.record":
     case "feedback_request.record":
     case "handoff_request.record":
+    case "thread.watchdog.set":
       return command.threadId;
     case "thread.fork":
     case "thread.merge_back":
@@ -13028,6 +13029,43 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     },
   );
 
+  const dispatchThreadWatchdogSet = Effect.fn("orchestrationV2.dispatch.threadWatchdogSet")(
+    function* (
+      command: Extract<OrchestrationV2InternalCommand, { readonly type: "thread.watchdog.set" }>,
+      events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+    ) {
+      const projection = yield* loadProjectionForCommand(command, [], { turnItemTypes: [] });
+      const current = projection.thread.watchdog ?? null;
+      const next = command.watchdog;
+      const unchanged =
+        current === next ||
+        (current !== null &&
+          next !== null &&
+          current.silentSince === next.silentSince &&
+          current.wakeCount === next.wakeCount &&
+          current.lastWakeAt === next.lastWakeAt &&
+          current.alertedAt === next.alertedAt &&
+          current.exhausted === next.exhausted);
+      if (unchanged) {
+        return;
+      }
+      const now = yield* DateTime.now;
+      const { watchdog: _previous, ...withoutWatchdog } = projection.thread;
+      const nextThread: OrchestrationV2AppThread =
+        next === null ? withoutWatchdog : { ...withoutWatchdog, watchdog: next };
+      yield* emit(
+        events,
+        command,
+      )({
+        type: "thread.metadata-updated",
+        threadId: command.threadId,
+        occurredAt: now,
+        cleanup: true,
+        payload: nextThread,
+      });
+    },
+  );
+
   /**
    * Records or updates the card for a link an agent asked the user to make.
    * The pairing code goes straight to the link and never through orchestration.
@@ -19040,6 +19078,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "link_request.record":
         yield* dispatchLinkRequestRecord(command, events, effects);
         break;
+      case "thread.watchdog.set":
+        yield* dispatchThreadWatchdogSet(command, events);
+        break;
       default:
         return yield* dispatchUnsupported(command);
     }
@@ -19192,6 +19233,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.type === "queued-run.reorder" ||
           // A group the thread already has changes nothing; a launch claims its command id this way.
           command.type === "thread.group.set" ||
+          command.type === "thread.watchdog.set" ||
           (command.type === "thread.delete" && command.onlyIfUnused === true),
         (_planned) =>
           new OrchestratorDispatchError({

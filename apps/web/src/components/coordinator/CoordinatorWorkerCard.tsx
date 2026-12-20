@@ -4,14 +4,17 @@ import {
   AlertCircleIcon,
   ArrowRightIcon,
   ArrowUpRightIcon,
+  BellIcon,
   BotIcon,
   CornerLeftUpIcon,
   FileDiffIcon,
   GitBranchIcon,
   ServerIcon,
   SquareIcon,
+  TriangleAlertIcon,
   WifiOffIcon,
 } from "lucide-react";
+import { useSyncExternalStore } from "react";
 
 import { cn } from "~/lib/utils";
 import type { ProviderInstanceEntry } from "~/providerInstances";
@@ -24,7 +27,33 @@ import { Button } from "../ui/button";
 import { MiddleTruncate } from "../ui/middle-truncate";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
-import type { CoordinatorWorkerCardModel } from "./coordinatorHub.logic";
+import {
+  formatWatchdogSilentMinutes,
+  type CoordinatorWorkerCardModel,
+} from "./coordinatorHub.logic";
+
+function useWatchdogSilentMinutes(silentSince: string | null): number | null {
+  const subscribe = (onChange: () => void) => {
+    if (silentSince === null) return () => {};
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const schedule = () => {
+      const sinceMs = Date.parse(silentSince);
+      if (!Number.isFinite(sinceMs)) return;
+      const elapsedMs = Math.max(0, Date.now() - sinceMs);
+      const remainderMs = elapsedMs % 60_000;
+      const delayMs = Math.max(1_000, 60_000 - remainderMs);
+      timer = setTimeout(() => {
+        onChange();
+        schedule();
+      }, delayMs);
+    };
+    schedule();
+    return () => clearTimeout(timer);
+  };
+  const getSnapshot = () =>
+    silentSince === null ? null : formatWatchdogSilentMinutes(silentSince, Date.now());
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
 
 export interface CoordinatorWorkerCardProps {
   readonly card: CoordinatorWorkerCardModel;
@@ -32,19 +61,33 @@ export interface CoordinatorWorkerCardProps {
   readonly selected: boolean;
   readonly stopping: boolean;
   readonly canOperate: boolean;
+  readonly waking?: boolean;
+  readonly canWakeCheck?: boolean;
   readonly remoteOriginLabel?: string | null;
   readonly onInspectDiff: (card: CoordinatorWorkerCardModel) => void;
   readonly onInspectThread: (card: CoordinatorWorkerCardModel) => void;
   readonly onOpenMainView: (card: CoordinatorWorkerCardModel) => void;
   readonly onStop: (card: CoordinatorWorkerCardModel) => void;
+  readonly onWakeCheck?: (card: CoordinatorWorkerCardModel) => void;
 }
 
 export function CoordinatorWorkerCard(props: CoordinatorWorkerCardProps) {
   const { card, providerEntry, selected, stopping, canOperate, remoteOriginLabel } = props;
+  const waking = props.waking === true;
+  const canWakeCheck = props.canWakeCheck ?? canOperate;
   const gt = useGT();
+  const silentMinutes = useWatchdogSilentMinutes(card.watchdogAlert?.silentSince ?? null);
   const modelLabel = card.modelSlug ? formatModelSlugName(card.modelSlug) : null;
   const canInspect = card.threadRef !== null;
   const remoteOffline = card.isRemote && card.remoteConnectionState === "offline";
+  const hasWatchdogAlert = card.watchdogAlert !== null;
+  const wakeCheckDisabled =
+    remoteOffline || !canWakeCheck || waking || props.onWakeCheck === undefined;
+  const wakeCheckTooltip = remoteOffline
+    ? gt`Environment is offline`
+    : !canWakeCheck
+      ? gt`No permission to wake check`
+      : gt`Send a non-destructive wake check without stopping background processes`;
   const liveElapsedAgent =
     card.active && !remoteOffline && card.startedAt !== null
       ? {
@@ -56,7 +99,7 @@ export function CoordinatorWorkerCard(props: CoordinatorWorkerCardProps) {
 
   const statusDotClass = remoteOffline
     ? "bg-muted-foreground"
-    : card.column === "needs_attention"
+    : card.column === "needs_attention" || hasWatchdogAlert
       ? "bg-warning"
       : card.column === "running"
         ? "bg-info animate-status-pulse"
@@ -68,11 +111,12 @@ export function CoordinatorWorkerCard(props: CoordinatorWorkerCardProps) {
     <article
       data-testid="coordinator-worker-card"
       data-worker-column={card.column}
+      data-watchdog-alert={hasWatchdogAlert ? "true" : undefined}
       className={cn(
         "group/worker-card relative flex flex-col gap-2 rounded-lg border bg-card/95 p-3 transition-[border-color,background-color]",
         selected
           ? "border-foreground/25 bg-card ring-1 ring-inset ring-foreground/10"
-          : card.column === "needs_attention"
+          : card.column === "needs_attention" || hasWatchdogAlert
             ? "border-warning/45 bg-warning/4 hover:border-warning/70 hover:bg-warning/7"
             : card.column === "failed"
               ? "border-destructive/35 bg-destructive/4 hover:border-destructive/60"
@@ -183,6 +227,44 @@ export function CoordinatorWorkerCard(props: CoordinatorWorkerCardProps) {
                 <T>Respond</T>
                 <ArrowRightIcon aria-hidden className="size-2.5" />
               </span>
+            </div>
+          ) : null}
+
+          {hasWatchdogAlert && silentMinutes !== null ? (
+            <div
+              data-testid="worker-watchdog-alert"
+              className="mt-1.5 flex items-center justify-between gap-2 rounded-md border border-warning/30 bg-warning/10 px-2 py-1 text-2xs font-medium text-warning-foreground"
+            >
+              <span className="inline-flex min-w-0 items-center gap-1.5">
+                <TriangleAlertIcon aria-hidden className="size-3 shrink-0" />
+                <span className="truncate">
+                  <T>
+                    Possibly stuck (silent for <Var>{silentMinutes}</Var>m)
+                  </T>
+                </span>
+              </span>
+              <div className="relative z-10 shrink-0">
+                <SharedTooltipTrigger
+                  render={
+                    <Button
+                      data-testid="worker-wake-check-button"
+                      size="micro"
+                      variant="outline"
+                      disabled={wakeCheckDisabled}
+                      aria-label={gt`Wake check ${{ title: card.title }}`}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        props.onWakeCheck?.(card);
+                      }}
+                    >
+                      <BellIcon aria-hidden />
+                      {waking ? <T>Waking…</T> : <T>Wake check</T>}
+                    </Button>
+                  }
+                  label={wakeCheckTooltip}
+                  side="top"
+                />
+              </div>
             </div>
           ) : null}
 

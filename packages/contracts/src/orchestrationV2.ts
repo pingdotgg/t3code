@@ -597,6 +597,20 @@ export const sameThreadGroup = (
   b: ThreadGroup | null | undefined,
 ) => a?.id === b?.id && a?.name === b?.name && iconKey(a?.icon) === iconKey(b?.icon);
 
+export const OrchestrationV2ThreadWatchdog = Schema.Struct({
+  /** When the current monitored silent waiting streak started. */
+  silentSince: IsoDateTime,
+  /** How many automatic non-destructive check wakes have been injected in this streak. */
+  wakeCount: NonNegativeInt,
+  /** When the last check wake (automatic or manual) was injected. */
+  lastWakeAt: Schema.optional(IsoDateTime),
+  /** When the silent alert was raised for the parent Coordinator and Hub UI. */
+  alertedAt: Schema.optional(IsoDateTime),
+  /** True once automatic check wakes stopped at the cap without progress. */
+  exhausted: Schema.optional(Schema.Boolean),
+});
+export type OrchestrationV2ThreadWatchdog = typeof OrchestrationV2ThreadWatchdog.Type;
+
 export const OrchestrationV2AppThread = Schema.Struct({
   ...OrchestrationV2CreationFields,
   id: ThreadId,
@@ -647,6 +661,7 @@ export const OrchestrationV2AppThread = Schema.Struct({
   snoozedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   lastSnoozeWakeAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   limitRecovery: Schema.optional(Schema.NullOr(OrchestrationV2LimitRecovery)),
+  watchdog: Schema.optional(Schema.NullOr(OrchestrationV2ThreadWatchdog)),
   guestShare: Schema.optional(Schema.NullOr(ThreadGuestShare)),
   pinnedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   autoSettleDisabledAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
@@ -2843,6 +2858,7 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   snoozedUntil: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   snoozedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   limitRecovery: Schema.optional(Schema.NullOr(OrchestrationV2LimitRecovery)),
+  watchdog: Schema.optional(Schema.NullOr(OrchestrationV2ThreadWatchdog)),
   pinnedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   autoSettleDisabledAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   pinOrderKey: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
@@ -2935,6 +2951,7 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   snoozedUntil: OrchestrationV2ThreadShell.fields.snoozedUntil,
   snoozedAt: OrchestrationV2ThreadShell.fields.snoozedAt,
   limitRecovery: OrchestrationV2ThreadShell.fields.limitRecovery,
+  watchdog: OrchestrationV2ThreadShell.fields.watchdog,
   pinnedAt: OrchestrationV2ThreadShell.fields.pinnedAt,
   autoSettleDisabledAt: OrchestrationV2ThreadShell.fields.autoSettleDisabledAt,
   pinOrderKey: OrchestrationV2ThreadShell.fields.pinOrderKey,
@@ -4490,6 +4507,13 @@ const OrchestrationV2InternalCommand = Schema.Union([
       }),
     ),
   }),
+  /** Updates or clears server-managed watchdog silence state without touching thread activity timestamps. */
+  Schema.Struct({
+    type: Schema.Literal("thread.watchdog.set"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    watchdog: Schema.NullOr(OrchestrationV2ThreadWatchdog),
+  }),
 ]);
 export type OrchestrationV2InternalCommand = typeof OrchestrationV2InternalCommand.Type;
 
@@ -4513,6 +4537,7 @@ export const ORCHESTRATION_V2_WS_METHODS = {
   getNativeChildWork: "orchestration.getNativeChildWork",
   stopWorkflow: "orchestration.stopWorkflow",
   forceStopThread: "orchestration.forceStopThread",
+  wakeCheckThread: "orchestration.wakeCheckThread",
   getTurnItem: "orchestration.getTurnItem",
   launchThread: "orchestration.launchThread",
   subscribeShell: "orchestration.subscribeShell",
@@ -5112,6 +5137,38 @@ export class OrchestrationV2ForceStopThreadError extends Schema.TaggedError<Orch
   }
 }
 
+export const OrchestrationV2WakeCheckThreadInput = Schema.Struct({
+  threadId: ThreadId,
+});
+export type OrchestrationV2WakeCheckThreadInput = typeof OrchestrationV2WakeCheckThreadInput.Type;
+
+export const OrchestrationV2WakeCheckThreadResult = Schema.Struct({
+  threadId: ThreadId,
+  messageId: MessageId,
+  wokenAt: IsoDateTime,
+});
+export type OrchestrationV2WakeCheckThreadResult = typeof OrchestrationV2WakeCheckThreadResult.Type;
+
+export class OrchestrationV2WakeCheckThreadError extends Schema.TaggedError<OrchestrationV2WakeCheckThreadError>()(
+  "OrchestrationV2WakeCheckThreadError",
+  {
+    threadId: ThreadId,
+    reason: Schema.optional(Schema.Literals(["not_found", "archived_or_deleted"])),
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {
+  override get message(): string {
+    switch (this.reason) {
+      case "not_found":
+        return "Thread not found.";
+      case "archived_or_deleted":
+        return "Cannot wake an archived or deleted thread.";
+      default:
+        return "Failed to send wake check to the thread.";
+    }
+  }
+}
+
 export const OrchestrationV2GetWorkflowScriptInput = Schema.Struct({
   threadId: ThreadId,
   scriptPath: TrimmedNonEmptyString,
@@ -5373,6 +5430,10 @@ export const OrchestrationV2RpcSchemas = {
   forceStopThread: {
     input: OrchestrationV2ForceStopThreadInput,
     output: OrchestrationV2ForceStopThreadResult,
+  },
+  wakeCheckThread: {
+    input: OrchestrationV2WakeCheckThreadInput,
+    output: OrchestrationV2WakeCheckThreadResult,
   },
   getWorkflowScript: {
     input: OrchestrationV2GetWorkflowScriptInput,
