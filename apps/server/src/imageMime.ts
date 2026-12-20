@@ -41,13 +41,15 @@ function isBase64Char(code: number): boolean {
   );
 }
 
-const BASE64_CHUNK_CHARS = 65_536;
-const BASE64_SCRATCH = new Uint8Array(49_152);
-
 function isBase64Whitespace(code: number): boolean {
   return code === 0x09 || code === 0x0a || code === 0x0c || code === 0x0d || code === 0x20;
 }
 
+const BASE64_CHUNK_CHARS = 65_536;
+const BASE64_SCRATCH = new Uint8Array((BASE64_CHUNK_CHARS / 4) * 3);
+
+// setFromBase64 skips whitespace and accepts padding at any chunk end, so exact read/written
+// counts are what prove the payload is contiguous base64. Node < 26 lacks it and falls back.
 function isPlainBase64(payload: string): boolean {
   if (typeof BASE64_SCRATCH.setFromBase64 !== "function") return false;
   const len = payload.length;
