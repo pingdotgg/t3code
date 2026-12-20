@@ -175,7 +175,10 @@ it.effect("excludes ready checkpoints from rolled-back runs", () => {
   }).pipe(Effect.provide(queryLayer({})));
 });
 
-function makeStoppedRunSeed(stoppedRunCheckpoint: boolean): SeedCheckpointThreadInput {
+function makeStoppedRunSeed(
+  status: "interrupted" | "failed",
+  stoppedRunCheckpoint: boolean,
+): SeedCheckpointThreadInput {
   const thirdRunId = RunId.make("run:checkpoint-diff-v2:3");
   const checkpoint = (ordinalWithinScope: number, runId: RunId | null) =>
     makeCheckpoint(threadId, firstScopeId, ordinalWithinScope, NOW, {
@@ -186,7 +189,7 @@ function makeStoppedRunSeed(stoppedRunCheckpoint: boolean): SeedCheckpointThread
   return {
     runs: [
       makeRun(threadId, firstRunId, NOW, { ordinal: 1, status: "completed" }),
-      makeRun(threadId, secondRunId, NOW, { ordinal: 2, status: "interrupted" }),
+      makeRun(threadId, secondRunId, NOW, { ordinal: 2, status }),
       makeRun(threadId, thirdRunId, NOW, { ordinal: 3, status: "completed" }),
     ],
     scopes: [
@@ -205,9 +208,13 @@ function makeStoppedRunSeed(stoppedRunCheckpoint: boolean): SeedCheckpointThread
   };
 }
 
-it.effect.each([false, true])(
-  "diffs a stopped run and the turn after it from their checkpoints (stopped run captured: %s)",
-  (stoppedRunCheckpoint) => {
+it.effect.each([
+  { status: "interrupted", stoppedRunCheckpoint: false },
+  { status: "interrupted", stoppedRunCheckpoint: true },
+  { status: "failed", stoppedRunCheckpoint: true },
+] as const)(
+  "diffs a run with status $status and the turn after it from their checkpoints (captured: $stoppedRunCheckpoint)",
+  ({ status, stoppedRunCheckpoint }) => {
     const calls: Array<CheckpointStore.DiffCheckpointsInput> = [];
     const layer = queryLayer({
       diffCheckpoints: (input) =>
@@ -218,7 +225,7 @@ it.effect.each([false, true])(
     });
 
     return Effect.gen(function* () {
-      yield* seedCheckpointThread(makeStoppedRunSeed(stoppedRunCheckpoint));
+      yield* seedCheckpointThread(makeStoppedRunSeed(status, stoppedRunCheckpoint));
       const query = yield* CheckpointDiffQuery.CheckpointDiffQuery;
       const result = yield* query.getTurnDiff({ threadId, fromTurnCount: 2, toTurnCount: 3 });
 
@@ -244,7 +251,7 @@ it.effect.each([false, true])(
       );
       const stoppedTurn = query.getTurnDiff({ threadId, fromTurnCount: 1, toTurnCount: 2 });
       if (stoppedRunCheckpoint) {
-        // The stopped run's own checkpoint makes it a turn with a diff.
+        // The stopped or failed run's own checkpoint makes it a turn with a diff.
         yield* stoppedTurn;
         const stoppedInput = calls.at(-1)!;
         assert.deepEqual(

@@ -358,6 +358,7 @@ const TranscriptLine = Schema.Struct({
   tool_calls: Schema.optional(
     Schema.Array(Schema.Struct({ name: Schema.String, args: Schema.optional(Schema.Unknown) })),
   ),
+  truncated_fields: Schema.optional(Schema.Array(Schema.String)),
 });
 type TranscriptStep = typeof TranscriptLine.Type;
 const decodeTranscriptLine = Schema.decodeUnknownOption(Schema.fromJsonString(TranscriptLine));
@@ -716,6 +717,35 @@ function transcriptToolCallToAcpState(input: {
   };
 }
 
+const TRUNCATION_MARKER = /<truncated \d+ bytes>/;
+const CUT_PROBE_LENGTH = 64;
+// A byte cut can split a multibyte character, so the probes stay clear of the cut edge.
+const CUT_EDGE_SLACK = 4;
+
+/**
+ * Whether a step whose long content the runtime cut in the middle is the envelope around
+ * `launchPrompt`: the text on both sides of the cut marker must come from the prompt.
+ */
+function isCutLaunchEnvelope(step: TranscriptStep, launchPrompt: string): boolean {
+  const content = step.content;
+  if (content === undefined || step.truncated_fields?.includes("content") !== true) return false;
+  const marker = TRUNCATION_MARKER.exec(content);
+  if (marker === null) return false;
+  const head = content.slice(0, marker.index).trimEnd().slice(0, -CUT_EDGE_SLACK);
+  const tail = content
+    .slice(marker.index + marker[0].length)
+    .trimStart()
+    .slice(CUT_EDGE_SLACK);
+  const headProbe = head.slice(-CUT_PROBE_LENGTH);
+  const tailProbe = tail.slice(0, CUT_PROBE_LENGTH);
+  return (
+    headProbe.length === CUT_PROBE_LENGTH &&
+    tailProbe.length === CUT_PROBE_LENGTH &&
+    launchPrompt.includes(headProbe) &&
+    launchPrompt.includes(tailProbe)
+  );
+}
+
 /**
  * Index of the last step of the runtime's opening system messages that end with the launch prompt
  * the view already shows, or -1. A swarm worker's prompt arrives after a board-wake notice, and the
@@ -733,7 +763,8 @@ function openingEnvelopeEnd(steps: ReadonlyArray<TranscriptStep>, launchPrompt: 
     if (step.type === "CHECKPOINT") continue;
     if (step.type !== "SYSTEM_MESSAGE") return -1;
     const content = step.content ?? "";
-    if (parts.every((part) => content.includes(part))) return index;
+    if (parts.every((part) => content.includes(part)) || isCutLaunchEnvelope(step, launchPrompt))
+      return index;
   }
   return -1;
 }
@@ -928,7 +959,7 @@ function transcriptSteps(
         step.step_index === 0 &&
         step.type === "SYSTEM_MESSAGE" &&
         launchPrompt !== "" &&
-        step.content?.includes(launchPrompt) === true
+        (step.content?.includes(launchPrompt) === true || isCutLaunchEnvelope(step, launchPrompt))
           ? []
           : [
               {
@@ -1389,18 +1420,21 @@ function parentInboxReader(profileRoot: string, rootSessionId: string) {
   return () => (inbox ??= readParentInbox(profileRoot, rootSessionId).catch(() => null));
 }
 
-/** A reported child is at work again once the parent writes to it (e.g. `send_message`) after its report. */
+/**
+ * A reported child is at work again once its parent, or any agent above it, writes to it
+ * (e.g. `send_message`) after its report.
+ */
 function instructedSinceReport(
   reported: ReadonlyMap<string | undefined, number>,
   childId: string,
   childInbox: ReadonlyArray<ChildMessage>,
-  rootSessionId: string,
+  ancestorIds: ReadonlyArray<string>,
 ) {
   const lastReport = reported.get(childId);
   if (lastReport === undefined) return true;
   return childInbox.some(
     (message) =>
-      message.sender === rootSessionId &&
+      ancestorIds.includes(message.sender) &&
       messageTime(message, Number.NEGATIVE_INFINITY) > lastReport,
   );
 }
@@ -1413,10 +1447,12 @@ const MAX_DESCENDANT_DEPTH = 4;
  */
 async function hasDescendantAtWork(
   profileRoot: string,
-  parentId: string,
+  ancestorIds: ReadonlyArray<string>,
   depth = 0,
 ): Promise<boolean> {
   if (depth >= MAX_DESCENDANT_DEPTH) return false;
+  const parentId = ancestorIds.at(-1);
+  if (parentId === undefined) return false;
   const childIds = await listDetachedChildIds(profileRoot, parentId);
   if (childIds === undefined || childIds.length === 0) return false;
   let parent: ParentInbox | undefined;
@@ -1428,8 +1464,8 @@ async function hasDescendantAtWork(
     const childInbox = await readInbox(profileRoot, childId).catch(() => undefined);
     if (childInbox === undefined) continue;
     const working =
-      instructedSinceReport(parent.reported, childId, childInbox, parentId) ||
-      (await hasDescendantAtWork(profileRoot, childId, depth + 1));
+      instructedSinceReport(parent.reported, childId, childInbox, ancestorIds) ||
+      (await hasDescendantAtWork(profileRoot, [...ancestorIds, childId], depth + 1));
     if (working && !(await stoppedByNotice(profileRoot, childId, childInbox, parent.stoppedAt))) {
       return true;
     }
@@ -2045,8 +2081,10 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
               continue;
             }
             if (
-              !instructedSinceReport(reported, childId, childMessages, input.rootSessionId) &&
-              !(await hasDescendantAtWork(profileRoot, childId).catch(() => false))
+              !instructedSinceReport(reported, childId, childMessages, [input.rootSessionId]) &&
+              !(await hasDescendantAtWork(profileRoot, [input.rootSessionId, childId]).catch(
+                () => false,
+              ))
             ) {
               continue;
             }
@@ -2146,8 +2184,10 @@ export const readAntigravityDetachedChildrenAtWork = Effect.fn(
         const parent = await getParent();
         if (parent === null) continue;
         if (
-          !instructedSinceReport(parent.reported, childId, childInbox, input.rootSessionId) &&
-          !(await hasDescendantAtWork(profileRoot, childId).catch(() => false))
+          !instructedSinceReport(parent.reported, childId, childInbox, [input.rootSessionId]) &&
+          !(await hasDescendantAtWork(profileRoot, [input.rootSessionId, childId]).catch(
+            () => false,
+          ))
         )
           continue;
         if (await stoppedByNotice(profileRoot, childId, childInbox, parent.stoppedAt)) continue;

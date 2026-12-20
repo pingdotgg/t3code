@@ -1,6 +1,7 @@
 package com.margelo.nitro.app.t3uikit
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
@@ -44,6 +45,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.fragment.app.FragmentActivity
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
@@ -83,6 +86,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.resume
+import kotlin.math.abs
+import kotlin.math.max
 import org.json.JSONObject
 
 class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
@@ -892,7 +897,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
       } ?: return@async null
 
       val pickedLocalDate = Instant.ofEpochMilli(pickedDateUtcMs).atZone(ZoneOffset.UTC).toLocalDate()
-      var chosen = ZonedDateTime.of(
+      val pickedZoned = ZonedDateTime.of(
         pickedLocalDate.year,
         pickedLocalDate.monthValue,
         pickedLocalDate.dayOfMonth,
@@ -901,7 +906,12 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
         0,
         0,
         zone,
-      ).toInstant()
+      )
+      var chosen = pickedZoned.toInstant()
+      // A repeated local time resolves to its first occurrence; use the second once the first has passed.
+      if (minInstant != null && chosen.isBefore(minInstant)) {
+        chosen = pickedZoned.withLaterOffsetAtOverlap().toInstant()
+      }
       if (minInstant != null && chosen.isBefore(minInstant)) {
         chosen = minInstant
       }
@@ -932,9 +942,154 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
         },
       )
       activeSnackbar = snackbar
+      sitOnBottomChrome(snackbar, root)
       snackbar.show()
     }
   }
+
+  // Gmail's snackbar: it sits on the tab bar instead of covering it (staying in the sidebar column
+  // when the bar is there), pushes the compose FAB up while it shows, and swipes away sideways.
+  private fun sitOnBottomChrome(snackbar: Snackbar, root: View) {
+    val view = snackbar.view
+    val density = view.resources.displayMetrics.density
+    // translationX is the sidebar column offset plus the swipe; the preDraw pass owns the sum.
+    var columnX = 0f
+    var dragX = 0f
+    fun place() {
+      val x = columnX + dragX
+      if (view.translationX != x) view.translationX = x
+      view.alpha = (1f - abs(dragX) / view.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+    }
+    swipeToDismiss(snackbar, { dragX }) {
+      dragX = it
+      place()
+    }
+    val bar = AndroidNavigationChrome.bottomBar?.get()?.takeIf { it.isShown } ?: return
+    snackbar.anchorView = bar
+    snackbar.animationMode = Snackbar.ANIMATION_MODE_SLIDE
+    val inColumn = bar.width < root.width
+    val inset = (8 * density).toInt()
+    if (inColumn) {
+      (view.layoutParams as? FrameLayout.LayoutParams)?.let {
+        it.width = bar.width - 2 * inset
+        it.gravity = Gravity.START or Gravity.BOTTOM
+        view.layoutParams = it
+      }
+    }
+    val fab = AndroidNavigationChrome.composeFab?.get()?.takeIf { it.isShown }
+    val gap = 16 * density
+    val at = IntArray(2)
+    val follow = android.view.ViewTreeObserver.OnPreDrawListener {
+      if (inColumn) {
+        bar.getLocationInWindow(at)
+        val barLeft = at[0] + inset
+        view.getLocationInWindow(at)
+        columnX = barLeft - (at[0] - view.translationX)
+        place()
+      }
+      // Material lays the snackbar out invisible before it starts sliding in.
+      if (fab != null && fabLifter === snackbar && view.isLaidOut && view.visibility == View.VISIBLE) {
+        view.getLocationInWindow(at)
+        val snackTop = at[1]
+        fab.getLocationInWindow(at)
+        val fabBottom = at[1] - fab.translationY + fab.height
+        fab.translationY = -(fabBottom + gap - snackTop).coerceAtLeast(0f)
+      }
+      true
+    }
+    val observer = bar.viewTreeObserver
+    observer.addOnPreDrawListener(follow)
+    if (fab != null) fabLifter = snackbar
+    snackbar.addCallback(
+      object : Snackbar.Callback() {
+        override fun onDismissed(transientBottomBar: Snackbar?, event: Int) {
+          if (observer.isAlive) observer.removeOnPreDrawListener(follow)
+          // A replacement that lifts the FAB has taken it over; otherwise put it back.
+          if (fabLifter === transientBottomBar) {
+            fabLifter = null
+            fab?.animate()?.translationY(0f)?.setDuration(150)?.start()
+          }
+        }
+      },
+    )
+  }
+
+  // Material's SwipeDismissBehavior needs a CoordinatorLayout, and the content root is a plain
+  // FrameLayout, so the snackbar tracks the finger itself: past half its width or a fling dismisses.
+  @SuppressLint("ClickableViewAccessibility")
+  private fun swipeToDismiss(snackbar: Snackbar, drag: () -> Float, setDrag: (Float) -> Unit) {
+    val view = snackbar.view
+    val config = android.view.ViewConfiguration.get(view.context)
+    var downX = 0f
+    var dragging = false
+    var settle: android.animation.ValueAnimator? = null
+    var velocity: android.view.VelocityTracker? = null
+    val timeout = snackbar.duration
+    // show() on the current snackbar only resets its timeout: hold it while the finger is down.
+    fun holdTimeout(hold: Boolean) {
+      snackbar.duration = if (hold) Snackbar.LENGTH_INDEFINITE else timeout
+      snackbar.show()
+    }
+    fun animateTo(target: Float, then: () -> Unit) {
+      settle?.cancel()
+      settle = android.animation.ValueAnimator.ofFloat(drag(), target).apply {
+        duration = 200
+        interpolator = android.view.animation.PathInterpolator(0.2f, 0f, 0f, 1f)
+        addUpdateListener { setDrag(it.animatedValue as Float) }
+        addListener(
+          object : android.animation.AnimatorListenerAdapter() {
+            override fun onAnimationEnd(animation: android.animation.Animator) = then()
+          },
+        )
+        start()
+      }
+    }
+    view.setOnTouchListener { _, event ->
+      when (event.actionMasked) {
+        MotionEvent.ACTION_DOWN -> {
+          settle?.cancel()
+          holdTimeout(true)
+          downX = event.rawX - drag()
+          dragging = drag() != 0f
+          velocity = android.view.VelocityTracker.obtain().also { it.addMovement(event) }
+          true
+        }
+        MotionEvent.ACTION_MOVE -> {
+          velocity?.addMovement(event)
+          val dx = event.rawX - downX
+          if (!dragging && abs(dx) > config.scaledTouchSlop) {
+            dragging = true
+            downX += if (dx > 0) config.scaledTouchSlop else -config.scaledTouchSlop
+            view.parent?.requestDisallowInterceptTouchEvent(true)
+          }
+          if (dragging) setDrag(event.rawX - downX)
+          true
+        }
+        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+          val tracker = velocity
+          velocity = null
+          tracker?.addMovement(event)
+          tracker?.computeCurrentVelocity(1000)
+          val vx = tracker?.xVelocity ?: 0f
+          tracker?.recycle()
+          val dx = drag()
+          val flung = event.actionMasked == MotionEvent.ACTION_UP &&
+            abs(vx) > config.scaledMinimumFlingVelocity * 4 && (dx == 0f || vx * dx > 0)
+          if (dragging && (abs(dx) > view.width / 2f || flung)) {
+            val direction = if (dx != 0f) Math.signum(dx) else Math.signum(vx)
+            animateTo(direction * view.width) { snackbar.dismiss() }
+          } else {
+            holdTimeout(false)
+            if (dx != 0f) animateTo(0f) {}
+          }
+          dragging = false
+          true
+        }
+        else -> false
+      }
+    }
+  }
+
 
   override fun hideToast() {
     mainHandler.post {
@@ -1191,8 +1346,9 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
 
   override fun isListScrolling(): Boolean = ListScrollActivity.isScrolling
 
-  override fun androidBottomChromeLine(): Double =
-    AndroidNavigationChrome.bottomChromeLinePx / Resources.getSystem().displayMetrics.density.toDouble()
+  override fun bottomBarLine(): Double? =
+    AndroidNavigationChrome.bottomChromeLinePx.takeIf { it >= 0 }
+      ?.let { it / Resources.getSystem().displayMetrics.density.toDouble() }
 
   override fun waitForScrollIdle(): Promise<Unit> {
     if (!ListScrollActivity.isScrolling) return Promise.resolved(Unit)
@@ -1213,6 +1369,21 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
   ) {
     enabledHardwareCommands = enabledCommands.toSet()
     hardwareCommandCallback = onCommand
+  }
+
+  // Like apps/mobile's dictation pill: 16 dp above a composer's height over the navigation bar, or
+  // above the tab bar and compose button where they reach higher.
+  private fun voicePillBottom(decor: View, dp: (Int) -> Int): Int {
+    val nav =
+      ViewCompat.getRootWindowInsets(decor)?.getInsets(WindowInsetsCompat.Type.navigationBars())?.bottom ?: 0
+    var top = nav + dp(72)
+    val at = IntArray(2)
+    for (chrome in listOfNotNull(AndroidNavigationChrome.bottomBar?.get(), AndroidNavigationChrome.composeFab?.get())) {
+      if (!chrome.isShown) continue
+      chrome.getLocationInWindow(at)
+      top = max(top, decor.height - at[1])
+    }
+    return top + dp(16)
   }
 
   override fun showVoicePill(
@@ -1252,11 +1423,16 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
           ViewGroup.LayoutParams.WRAP_CONTENT,
           dp(36),
           Gravity.END or Gravity.BOTTOM,
-        ).apply {
-          bottomMargin = dp(88)
-        }
+        )
         decor.addView(this, params)
         voicePillView = this
+      }
+      (pill.layoutParams as? FrameLayout.LayoutParams)?.let {
+        val bottom = voicePillBottom(decor, dp)
+        if (it.bottomMargin != bottom) {
+          it.bottomMargin = bottom
+          pill.layoutParams = it
+        }
       }
 
       pill.removeAllViews()
@@ -1264,14 +1440,16 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
       val isRecording = phase == "recording"
       val isError = phase == "error"
 
-      val cancelBtn = TextView(activity).apply {
-        text = "✕"
-        setTextColor(muted)
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-        setPadding(dp(4), dp(4), dp(6), dp(4))
-        setOnClickListener { onCancel.callAndForget() }
+      // The pill's buttons draw Pierre glyphs, like the rest of the native chrome.
+      fun pillButton(icon: String, tint: Int, description: String, onPress: () -> Unit) = ImageView(activity).apply {
+        val id = activity.resources.getIdentifier(icon, "drawable", activity.packageName)
+        if (id != 0) setImageDrawable(activity.resources.getDrawable(id, activity.theme)?.mutate()?.apply { setTint(tint) })
+        contentDescription = description
+        setPadding(dp(5), dp(5), dp(5), dp(5))
+        layoutParams = LinearLayout.LayoutParams(dp(28), dp(28))
+        setOnClickListener { onPress() }
       }
-      pill.addView(cancelBtn)
+      pill.addView(pillButton("ic_pierre_x", muted, activity.getString(android.R.string.cancel)) { onCancel.callAndForget() })
 
       val titleView = TextView(activity).apply {
         text = if (isError) statusLabel else if (isRecording) "$label · $elapsedText" else statusLabel
@@ -1283,23 +1461,9 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
       pill.addView(titleView)
 
       if (isRecording) {
-        val stopBtn = TextView(activity).apply {
-          text = "✓"
-          setTextColor(fg)
-          setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-          setPadding(dp(8), dp(4), dp(4), dp(4))
-          setOnClickListener { onStop.callAndForget() }
-        }
-        pill.addView(stopBtn)
+        pill.addView(pillButton("ic_pierre_check", fg, activity.getString(android.R.string.ok)) { onStop.callAndForget() })
       } else if (isError && retryable) {
-        val retryBtn = TextView(activity).apply {
-          text = "↻"
-          setTextColor(fg)
-          setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-          setPadding(dp(8), dp(4), dp(4), dp(4))
-          setOnClickListener { onRetry.callAndForget() }
-        }
-        pill.addView(retryBtn)
+        pill.addView(pillButton("ic_pierre_arrows_clockwise", fg, statusLabel) { onRetry.callAndForget() })
       }
     }
   }
@@ -1378,6 +1542,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     private var cancelTitle = "Cancel"
     private var okTitle = "OK"
     private var activeSnackbar: Snackbar? = null
+    private var fabLifter: Snackbar? = null
     private var activeSheet: BottomSheetDialog? = null
     private var voicePillView: LinearLayout? = null
     private var enabledHardwareCommands: Set<String> = emptySet()
