@@ -9055,7 +9055,6 @@
     " vers ",
     ["target"]
   ],
-  "59090cf40cf9148a": ["Envoi refusé (", ["status"], ")"],
   "490be4c634be6a14": "Échec de l’envoi",
   "7fe7519ff2e6ca4a": "Délai d’envoi dépassé",
   "4cbdf365af1113ef": "Envoi annulé",

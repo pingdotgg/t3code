@@ -8952,7 +8952,6 @@
     " till ",
     ["target"]
   ],
-  "59090cf40cf9148a": ["Uppladdningen avvisades (", ["status"], ")"],
   "490be4c634be6a14": "Uppladdningen misslyckades",
   "7fe7519ff2e6ca4a": "Uppladdningen fick timeout",
   "4cbdf365af1113ef": "Uppladdningen avbröts",

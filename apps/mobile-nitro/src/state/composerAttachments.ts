@@ -184,6 +184,12 @@ const UPLOAD_STALL_CHECK_MS = 10_000;
 const RETRYABLE_UPLOAD_STATUSES = new Set([408, 429, 500, 502, 503, 504]);
 const isConnectionTransientError = Schema.is(ConnectionTransientError);
 
+class UploadRejected extends Schema.TaggedError<UploadRejected>()("UploadRejected", {
+  message: Schema.String,
+  status: Schema.Number,
+}) {}
+const isUploadRejected = Schema.is(UploadRejected);
+
 /** Streams the cached file to the upload URL natively; aborting the signal cancels it. */
 async function transfer(
   url: string,
@@ -246,7 +252,7 @@ async function transfer(
     const detail = mNow(advice);
     const error = RETRYABLE_UPLOAD_STATUSES.has(status)
       ? new ConnectionTransientError({ reason: "remote-unavailable", httpStatus: status, detail })
-      : new Error(detail);
+      : new UploadRejected({ message: detail, status });
     throw attachmentUploadError(error, advice);
   }
 }
@@ -518,7 +524,12 @@ export async function uploadAttachmentsForSend(
       readonly _tag: "Ready";
       readonly references: ReadonlyArray<ChatImageAttachment | ChatFileAttachment>;
     }
-  | { readonly _tag: "Failed"; readonly message: string; readonly temporary: boolean }
+  | {
+      readonly _tag: "Failed";
+      readonly message: string;
+      readonly temporary: boolean;
+      readonly advice?: number | string | undefined;
+    }
 > {
   if (attachments.length === 0) return { _tag: "Ready", references: [] };
   const config = appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId));
@@ -544,6 +555,11 @@ export async function uploadAttachmentsForSend(
         onFailure: (error) => ({
           _tag: "Failed" as const,
           message: errorDisplayMessage(error, mNow) ?? error.message,
+          advice: isUploadRejected(error.cause)
+            ? error.cause.status
+            : typeof error.advice === "string"
+              ? error.advice
+              : undefined,
           // Only a typed transient failure: native file errors carry the filename in their text.
           temporary: isConnectionTransientError(error.cause),
         }),

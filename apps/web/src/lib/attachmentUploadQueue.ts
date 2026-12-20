@@ -10,7 +10,7 @@ import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 import { translatableError, errorI18nMessage } from "@t3tools/client-runtime/errors";
 import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
 import {
-  attachmentUploadAdvice,
+  attachmentUploadStatusAdvice,
   attachmentUploadError,
   createAttachmentUploadRegistry,
 } from "@t3tools/client-runtime/state/attachment-uploads";
@@ -170,8 +170,7 @@ function uploadBytes(input: {
       if (xhr.status >= 200 && xhr.status < 300) {
         resolve();
       } else {
-        const advice = attachmentUploadAdvice[xhr.status];
-        reject(translatableError(advice ?? msg`Upload rejected (${{ status: xhr.status }})`));
+        reject(translatableError(attachmentUploadStatusAdvice(xhr.status)));
       }
     });
     xhr.addEventListener("error", () => {

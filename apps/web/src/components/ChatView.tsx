@@ -2,7 +2,9 @@ import {
   composerRequiresModifier,
   composerShortcutEmpty,
 } from "@t3tools/client-runtime/composer-shortcut-context";
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { useAttachmentUploadStore } from "../lib/attachmentUploadQueue";
+import { attachmentUploadFailureText } from "../lib/attachmentUploadState";
+import { sanitizeThreadErrorMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { msg, useGT, useMessages, plural, part as gtPart } from "gt-react";
 import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";
@@ -987,10 +989,22 @@ export default function ChatView(props: ChatViewProps) {
     ? scopeProjectRef(draftThread.environmentId, draftThread.projectId)
     : null;
   const fallbackDraftProject = useProject(fallbackDraftProjectRef);
-  const localDraftError = serverThread
-    ? null
-    : ((draftId ? localDraftErrorsByDraftId[draftId]?.message : null) ?? null);
-  const localServerError = localServerErrorsByThreadKey[routeThreadKey]?.message ?? null;
+  const localError = serverThread
+    ? localServerErrorsByThreadKey[routeThreadKey]?.message
+    : draftId
+      ? localDraftErrorsByDraftId[draftId]?.message
+      : null;
+  const uploadError = typeof localError === "object" ? localError : null;
+  const failedUpload = useAttachmentUploadStore((state) => {
+    const upload = uploadError && state.uploadsByImageId[uploadError.attachmentId];
+    return upload?.status === "failed" && upload.environmentId === environmentId ? upload : null;
+  });
+  let localMessage = typeof localError === "string" ? localError : null;
+  if (uploadError && failedUpload) {
+    const reason = attachmentUploadFailureText(failedUpload, messages);
+    localMessage = sanitizeThreadErrorMessage([messages(uploadError.label), reason].join(" "));
+  }
+  const localServerError = serverThread ? localMessage : null;
   const promotedDraftError =
     serverThread && draftId ? localDraftErrorsByDraftId[draftId] : undefined;
   if (promotedDraftError !== undefined && draftId) {
@@ -1251,7 +1265,7 @@ export default function ChatView(props: ChatViewProps) {
   const { threadError, sessionDismissal: threadErrorSessionDismissal } = resolveThreadErrorBanner({
     isServerThread,
     localServerError,
-    localDraftError,
+    localDraftError: localMessage,
     runtimeError: serverRuntime?.lastError ?? null,
     runtimeErrorSource: serverRuntime?.lastErrorSource ?? null,
   });

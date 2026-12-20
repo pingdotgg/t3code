@@ -9032,7 +9032,6 @@
     " para ",
     ["target"]
   ],
-  "59090cf40cf9148a": ["Upload rejeitado (", ["status"], ")"],
   "490be4c634be6a14": "Falha no upload",
   "7fe7519ff2e6ca4a": "O upload atingiu o tempo limite",
   "4cbdf365af1113ef": "Upload cancelado",

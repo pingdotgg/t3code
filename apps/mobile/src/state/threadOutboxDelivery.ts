@@ -1,6 +1,7 @@
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { trimMessageText } from "@t3tools/shared/model";
 import { changeRequestTermKind } from "../lib/changeRequestTerm";
+import { AttachmentUploadError } from "@t3tools/client-runtime/state/attachment-uploads";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import * as Dialog from "../components/ui/Dialog";
 import {
@@ -254,6 +255,7 @@ const storage = <A>(
 export class DeliveryRetry extends Schema.TaggedError<DeliveryRetry>()("DeliveryRetry", {}) {}
 
 const retryDelivery = Effect.fail(new DeliveryRetry());
+const isAttachmentUploadError = Schema.is(AttachmentUploadError);
 
 const isEditingQueuedMessage = (messageId: MessageId): boolean =>
   appAtomRegistry.get(editingQueuedMessageIdsAtom)[messageId] === true;
@@ -471,7 +473,7 @@ export const recoverEditedCreationAfterDelivery = Effect.fn("ThreadOutbox.recove
  * cannot take it yet (attachment cap); "deferred" means an editor or newer write owns it.
  */
 export const restoreRejectedQueuedMessage = Effect.fn("ThreadOutbox.restoreRejectedMessage")(
-  function* (queuedMessage: QueuedThreadMessage, message: string) {
+  function* (queuedMessage: QueuedThreadMessage, message: string, inlineUploadError = false) {
     const draftKey = recoveryDraftKey(queuedMessage);
     const threadKey = scopedThreadKey(queuedMessage.environmentId, queuedMessage.threadId);
     const editing = () => isEditingQueuedMessage(queuedMessage.messageId);
@@ -522,7 +524,9 @@ export const restoreRejectedQueuedMessage = Effect.fn("ThreadOutbox.restoreRejec
           Effect.as("deferred" as const),
         );
       if (!queuedMessage.creation) {
-        setThreadComposerError(threadKey, message, queuedMessage.messageId);
+        // The restored attachment already shows live advice through retry and removal.
+        if (inlineUploadError) clearThreadComposerError(threadKey, queuedMessage.messageId);
+        else setThreadComposerError(threadKey, message, queuedMessage.messageId);
       }
       stampRecoveryDraftProject(queuedMessage, draftKey);
       // The merge publishes even when persisting it fails, so the rollback is captured either way.
@@ -840,8 +844,9 @@ export function createThreadOutboxDelivery(): {
   const restoreQueuedMessage = Effect.fn("ThreadOutbox.restoreQueuedMessage")(function* (
     queuedMessage: QueuedThreadMessage,
     message: string,
+    inlineUploadError = false,
   ) {
-    const result = yield* restoreRejectedQueuedMessage(queuedMessage, message);
+    const result = yield* restoreRejectedQueuedMessage(queuedMessage, message, inlineUploadError);
     if (result === "retry") return yield* retryDelivery;
     if (result !== "blocked" || disposed || blockedRecoveries.has(queuedMessage.messageId)) {
       return;
@@ -964,6 +969,7 @@ export function createThreadOutboxDelivery(): {
         return yield* restoreQueuedMessage(
           queuedMessage,
           errorDisplayMessage(error, m) ?? m(msg("An attachment could not upload.")),
+          isAttachmentUploadError(error) && error.advice !== undefined,
         );
       }
       return yield* retryDelivery;

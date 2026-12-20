@@ -160,6 +160,7 @@ import {
   threadContextsOutsideEnvironment,
 } from "@t3tools/shared/composerContextReferences";
 import {
+  isAttachmentSendError,
   draftFanoutSelectionsAtom,
   draftSendState,
   type MultipleModelTarget,
@@ -791,7 +792,11 @@ export function useComposerSend(input: ComposerSendInput) {
         const error = squashAtomCommandFailure(started);
         setThreadError(
           activeThread.id,
-          error instanceof Error ? error.message : m(msg("Could not start a side chat.")),
+          isAttachmentSendError(error)
+            ? error
+            : error instanceof Error
+              ? error.message
+              : m(msg("Could not start a side chat.")),
         );
       }
       if (sendsDraft) {
@@ -1982,7 +1987,9 @@ export function useComposerSend(input: ComposerSendInput) {
         const error = squashAtomCommandFailure(failure);
         setThreadError(
           threadIdForSend,
-          thrownErrorMessage(error, m) ?? m(msg("Failed to send message.")),
+          isAttachmentSendError(error)
+            ? error
+            : (thrownErrorMessage(error, m) ?? m(msg("Failed to send message."))),
         );
         if (
           draftId &&

@@ -8849,7 +8849,6 @@
     " to ",
     ["target"]
   ],
-  "59090cf40cf9148a": ["Upload rejected (", ["status"], ")"],
   "490be4c634be6a14": "Upload failed",
   "7fe7519ff2e6ca4a": "Upload timed out",
   "4cbdf365af1113ef": "Upload cancelled",

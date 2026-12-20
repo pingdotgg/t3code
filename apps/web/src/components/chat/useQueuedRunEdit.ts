@@ -71,7 +71,11 @@ import {
 } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { stackedThreadToast, toastManager } from "../ui/toast";
-import { prepareTurnAttachments } from "./chatViewSend";
+import {
+  type AttachmentSendError,
+  isAttachmentSendError,
+  prepareTurnAttachments,
+} from "./chatViewSend";
 import type { ChatComposerHandle } from "./ChatComposer";
 import {
   environmentFileAttachmentBytes,
@@ -131,7 +135,7 @@ async function submitQueuedRunEdit(input: {
   readonly modelSelection?: ModelSelection;
   readonly editQueuedRun: ReturnType<typeof useEditQueuedRunCommand>;
   readonly draftChanged: () => boolean;
-}): Promise<string | null> {
+}): Promise<string | AttachmentSendError | null> {
   const m = await getMessages();
   const { environmentId, draftTarget, editing, content } = input;
   const editText = trimMessageText(content.prompt);
@@ -224,6 +228,7 @@ async function submitQueuedRunEdit(input: {
     });
     return result._tag === "Failure" ? m(msg("Could not save the edited queued message.")) : null;
   } catch (error) {
+    if (isAttachmentSendError(error)) return error;
     return thrownErrorMessage(error, m) ?? m(msg("Could not save the edited queued message."));
   }
 }
@@ -609,7 +614,7 @@ export function useQueuedRunEdit(input: {
 
   const saveEdit = async (
     content: QueuedRunEditContent,
-    setThreadError: (threadId: ThreadId, error: string | null) => void,
+    setThreadError: (threadId: ThreadId, error: string | AttachmentSendError | null) => void,
     submission?: {
       readonly dispatchMode: ComposerDispatchMode;
       readonly submissionIntent: ComposerSubmissionIntent;

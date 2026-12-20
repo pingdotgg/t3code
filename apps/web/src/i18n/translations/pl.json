@@ -9966,7 +9966,6 @@
     " do ",
     ["target"]
   ],
-  "59090cf40cf9148a": ["Przesyłanie odrzucone (", ["status"], ")"],
   "490be4c634be6a14": "Przesyłanie nie powiodło się",
   "7fe7519ff2e6ca4a": "Przesyłanie przekroczyło czas oczekiwania",
   "4cbdf365af1113ef": "Przesyłanie anulowane",

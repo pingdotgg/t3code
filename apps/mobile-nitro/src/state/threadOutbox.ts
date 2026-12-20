@@ -1,4 +1,5 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { attachmentUploadAdvice } from "@t3tools/client-runtime/state/attachment-uploads";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
@@ -86,6 +87,7 @@ const QueuedNewChat = Schema.Struct({
   createdAt: Schema.String,
   /** Why the server refused it; it then waits for Retry or Delete. */
   failure: Schema.optional(Schema.String),
+  uploadAdvice: Schema.optional(Schema.Union([Schema.String, Schema.Number])),
 });
 export type QueuedNewChat = typeof QueuedNewChat.Type;
 
@@ -239,14 +241,18 @@ const readOutbox = () => appAtomRegistry.get(threadOutboxAtom);
 
 // Delivery and machine removal are final even if saving fails. The next successful
 // write persists the whole list, so only then can we discard the old file's attachments.
-function settleChats(matches: (chat: QueuedNewChat) => boolean, failure?: string) {
+function settleChats(
+  matches: (chat: QueuedNewChat) => boolean,
+  failure?: string,
+  uploadAdvice?: QueuedNewChat["uploadAdvice"],
+) {
   return runSerialized(async () => {
     const current = readOutbox();
     if (!pendingDiskCleanup && !current.some(matches)) return;
     const chats = current.flatMap((chat) => {
       if (!matches(chat)) return [chat];
       attempts.delete(chat.messageId);
-      if (failure !== undefined) return [{ ...chat, failure }];
+      if (failure !== undefined) return [{ ...chat, failure, uploadAdvice }];
       (pendingDiskCleanup ??= []).push(...chat.attachments);
       return [];
     });
@@ -331,10 +337,24 @@ function scheduleRetry(chat: QueuedNewChat) {
   setTimeout(() => toggle(retryingAtom, chat.messageId, false), threadOutboxRetryDelayMs(attempt));
 }
 
+export function queuedUploadAdvice(advice: string | number, resolve = mNow) {
+  // Unsent chats can only be retried or deleted as a whole.
+  if (advice === msg("The local file is unavailable. Attach it again."))
+    return resolve(msg("The local file is unavailable."));
+  if (typeof advice === "string") return resolve(advice);
+  if (advice === 413)
+    return resolve(msg`${{ description: resolve(msg("Attachment")) }} is too large.`);
+  const reason = attachmentUploadAdvice[advice];
+  return reason
+    ? resolve(reason)
+    : [resolve(msg("Upload failed. Tap to retry.")), `(HTTP ${advice})`].join(" ");
+}
+
 /** A refused chat stays listed as Unsent for Retry or Delete; the alert says why it stopped. */
-function fail(chat: QueuedNewChat, message: string) {
+function fail(chat: QueuedNewChat, message: string, advice?: QueuedNewChat["uploadAdvice"]) {
+  if (advice !== undefined) message = queuedUploadAdvice(advice);
   alert(mNow(msg("Could not start thread")), message);
-  return settleChats((current) => current.messageId === chat.messageId, message);
+  return settleChats((current) => current.messageId === chat.messageId, message, advice);
 }
 
 /**
@@ -356,7 +376,7 @@ async function deliver(chat: QueuedNewChat) {
     if (signal.aborted) return;
     if (uploaded._tag === "Failed") {
       if (uploaded.temporary || !readEnvironmentReady(chat.environmentId)) scheduleRetry(chat);
-      else await fail(chat, uploaded.message);
+      else await fail(chat, uploaded.message, uploaded.advice);
       return;
     }
     const workspace = await pullRequestWorkspace(chat, signal);
@@ -577,7 +597,7 @@ export function retryQueuedChat(messageId: MessageId): Promise<boolean> {
   return runSerialized(async () => {
     const chats = readOutbox().map((chat) => {
       if (chat.messageId !== messageId) return chat;
-      const { failure: _failure, ...retry } = chat;
+      const { failure: _failure, uploadAdvice: _advice, ...retry } = chat;
       return retry;
     });
     try {

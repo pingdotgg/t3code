@@ -2,6 +2,7 @@ import { toServerClock } from "@t3tools/client-runtime/clock";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { mSource, getMessages, msg, plural, part } from "gt-react";
+import type { AttachmentSendError } from "./chat/chatViewSend";
 import type { MessageResolver } from "../i18n/messages";
 import {
   findProviderHandoffAtRewindBoundary,
@@ -1318,7 +1319,7 @@ export function isCompactCommandMessage(message: ChatMessage): boolean {
 // can race around promotion, so each write carries its time to let the latest
 // one win when they collide.
 export type LocalThreadErrorEntry = {
-  readonly message: string | null;
+  readonly message: string | AttachmentSendError | null;
   readonly at: number;
 };
 
@@ -1399,9 +1400,9 @@ export function makeThreadErrorSetter(input: {
     update: SetStateAction<Record<string, LocalThreadErrorEntry>>,
   ) => void;
 }) {
-  return (targetThreadId: ThreadId | null, error: string | null) => {
+  return (targetThreadId: ThreadId | null, error: LocalThreadErrorEntry["message"]) => {
     if (!targetThreadId) return;
-    const nextError = sanitizeThreadErrorMessage(error);
+    const nextError = typeof error === "string" ? sanitizeThreadErrorMessage(error) : error;
     const nextEntry: LocalThreadErrorEntry = { message: nextError, at: Date.now() };
     const { routeThreadRef, serverThreadRef } = input;
     if (

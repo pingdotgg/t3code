@@ -37,6 +37,7 @@ import {
   withMessageContext,
 } from "../ChatView.logic";
 import {
+  isAttachmentSendError,
   draftFanoutSelectionsAtom,
   draftSendState,
   type MultipleModelTarget,
@@ -258,7 +259,12 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
     if (sendResult._tag === "Failure") {
       const error = squashAtomCommandFailure(sendResult);
       failedSelections.push(...selections);
-      setThreadError(threadId, thrownErrorMessage(error, m) ?? m(msg("Failed to send messages.")));
+      setThreadError(
+        threadId,
+        isAttachmentSendError(error)
+          ? error
+          : (thrownErrorMessage(error, m) ?? m(msg("Failed to send messages."))),
+      );
     }
     const restoreFailedDraft = () => {
       appAtomRegistry.set(fanoutSelectionsAtom, failedSelections);

@@ -7,10 +7,12 @@ import {
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
 } from "@t3tools/contracts";
 import {
+  Marked,
   wasBootstrapThreadDeleted,
   wasBootstrapThreadNotCreated,
 } from "@t3tools/client-runtime/errors";
 import { Atom } from "effect/reactivity";
+import * as Schema from "effect/Schema";
 import { type M, getMessages, msg, plural, part } from "gt-react";
 import {
   squashAtomCommandFailure,
@@ -493,6 +495,16 @@ export function resolveMultipleModelTargets(
   });
 }
 
+export class AttachmentSendError extends Schema.TaggedError<AttachmentSendError>()(
+  "AttachmentSendError",
+  {
+    message: Schema.String,
+    attachmentId: Schema.String,
+    label: Marked,
+  },
+) {}
+export const isAttachmentSendError = Schema.is(AttachmentSendError);
+
 /**
  * The attachments a turn sends: the server's upload records when it takes uploads, otherwise
  * images inlined as data URLs. Waits for in-flight uploads; rejects when one cannot go out.
@@ -516,11 +528,15 @@ export function prepareTurnAttachments(input: {
         const uploaded = getUploadedAttachments({ environmentId, images: [attachment] })?.[0];
         if (!uploaded) {
           const upload = readAttachmentUpload(attachment.id);
-          const message = m(msg`Attachment '${{ name: attachment.name }}' failed to upload.`);
+          const label = msg`Attachment '${{ name: attachment.name }}' failed to upload.`;
           if (upload?.status === "failed" && upload.environmentId === environmentId) {
-            throw new Error([message, attachmentUploadFailureText(upload, m)].join(" "));
+            throw new AttachmentSendError({
+              attachmentId: attachment.id,
+              label,
+              message: [m(label), attachmentUploadFailureText(upload, m)].join(" "),
+            });
           }
-          throw new Error(message);
+          throw new Error(m(label));
         }
         return uploaded;
       }

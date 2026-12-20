@@ -12,7 +12,12 @@ import { clearComposerDraft, forgetNewChatTarget } from "../../state/composerDra
 import { newChatDraftAtom, type PendingTask } from "../../state/newChat.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { clearReviewComments } from "../../state/reviewComments.ts";
-import { holdQueuedChat, removeQueuedChat, retryQueuedChat } from "../../state/threadOutbox.ts";
+import {
+  queuedUploadAdvice,
+  holdQueuedChat,
+  removeQueuedChat,
+  retryQueuedChat,
+} from "../../state/threadOutbox.ts";
 import { environmentProjects } from "../../state/threads.ts";
 import { ContextMenu, type MenuEntry } from "../../ui/ContextMenu.tsx";
 import { Icon } from "../../ui/Icon.tsx";
@@ -151,7 +156,10 @@ export function PendingTaskRow(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
-  const { task } = props;
+  const task =
+    "uploadAdvice" in props.task && props.task.uploadAdvice !== undefined
+      ? { ...props.task, failure: queuedUploadAdvice(props.task.uploadAdvice, m) }
+      : props.task;
   const sidebarPane = props.sidebarPane === true;
   const rowStyles = themeRowStyles(theme);
   const tone = sidebarPane ? rowStyles.sidebarTone : rowStyles.screenTone;
