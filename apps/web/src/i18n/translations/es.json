@@ -9003,7 +9003,6 @@
   "a00152beb1dfb9b0": "Tipo de imagen no compatible",
   "945fc37af717d8d2": "El archivo original ya no está disponible",
   "9b2c37550a7641c3": "No se pudo iniciar la subida",
-  "387850e113c7c8fc": [["reason"]],
   "aa7388bbde62cd14": "No se pudo verificar el adjunto subido. Vuelve a adjuntar el archivo.",
   "62fa1bcd43970758": "El adjunto subido caducó. Quítalo y vuelve a adjuntarlo.",
   "e64864f32abc0e2c": "No se pudo verificar el adjunto subido. Vuelve a intentarlo cuando el servidor se reconecte.",

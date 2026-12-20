@@ -220,10 +220,11 @@ async function transfer(
     if (signal.aborted) throw cause;
     onTransportFailure();
     // Native rejections carry the platform's full error dump (NSError userInfo, stack traces).
-    throw new Error(
+    const error = new Error(
       mNow(msg`Could not upload '${{ name: attachment.name }}'. Check the connection and retry.`),
       { cause },
     );
+    throw attachmentUploadError(error, msg("Check the connection and try again."));
   } finally {
     clearTimeout(stallTimer);
     signal.removeEventListener("abort", cancel);

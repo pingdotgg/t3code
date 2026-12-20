@@ -265,19 +265,22 @@ async function uploadFileBytes(
         },
       });
     } catch (cause) {
-      if (signal.aborted || !file.exists) throw cause;
+      if (signal.aborted) throw cause;
+      const unavailable = msg("The local file is unavailable. Attach it again.");
+      if (!file.exists) throw attachmentUploadError(translatableError(unavailable), unavailable);
       // A file that exists but cannot be read fails the same way on every attempt.
       try {
         file.open(FileMode.ReadOnly).close();
       } catch {
-        throw cause;
+        throw attachmentUploadError(translatableError(unavailable), unavailable);
       }
       onTransportFailure?.();
       // Expo reports network failures in localized text. Keep the send at the head of the outbox.
-      throw new ConnectionTransientError({
-        reason: "transport",
-        detail: cause instanceof Error ? cause.message : String(cause),
-      });
+      const advice = msg("Check the connection and try again.");
+      throw attachmentUploadError(
+        new ConnectionTransientError({ reason: "transport", ...translatableDetail(advice) }),
+        advice,
+      );
     } finally {
       clearTimeout(stallTimer);
     }
