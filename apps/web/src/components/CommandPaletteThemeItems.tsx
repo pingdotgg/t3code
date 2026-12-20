@@ -106,7 +106,7 @@ export function useCommandPaletteThemeItems() {
                     key={preview.mode}
                     colors={preview.colors}
                     mode={preview.mode}
-                    className="size-3 border-0"
+                    className="size-3 border border-foreground/20"
                   />
                 ))}
               </span>

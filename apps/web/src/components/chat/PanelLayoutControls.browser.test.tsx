@@ -243,7 +243,9 @@ describe("panel shortcuts floating dock and header controls", () => {
   it("floats pinned panel tools on the right edge on wide columns and keeps only split controls in the header", async () => {
     using _prepare = prepareTest();
     const clicked: string[] = [];
-    const shortcuts = defaultShortcuts({ onClick: (name) => clicked.push(name) });
+    const shortcuts = defaultShortcuts({ onClick: (name) => clicked.push(name) }).map((item) =>
+      item.id === "browser" ? { ...item, active: true } : item,
+    );
 
     await using screen = await render(
       <div>
@@ -253,7 +255,7 @@ describe("panel shortcuts floating dock and header controls", () => {
             showTerminalControl={false}
           />
         </div>
-        <PanelShortcutsFloatingDock shortcuts={shortcuts} activeShortcutId="browser" />
+        <PanelShortcutsFloatingDock shortcuts={shortcuts} />
       </div>,
       { container: chatColumnContainer("40rem") },
     );
@@ -268,7 +270,7 @@ describe("panel shortcuts floating dock and header controls", () => {
 
     const browser = screen.getByRole("button", { name: "Browser" });
     await expect.element(browser).toBeVisible();
-    await expect.element(browser).toHaveAttribute("aria-current", "true");
+    await expect.element(browser).toHaveAttribute("aria-pressed", "true");
     await browser.click();
     expect(clicked).toEqual(["browser"]);
 
@@ -281,6 +283,32 @@ describe("panel shortcuts floating dock and header controls", () => {
     );
     expect(compactTrigger).not.toBeNull();
     expect(getComputedStyle(compactTrigger!.parentElement!).display).toBe("none");
+  });
+
+  it("marks active pinned shortcuts as pressed and keeps pin icon highlighted only while pinned", async () => {
+    using _prepare = prepareTest();
+    const shortcuts = defaultShortcuts().map((item) =>
+      item.id === "browser" ? { ...item, active: true } : item,
+    );
+    await using screen = await render(<PanelShortcutsFloatingDock shortcuts={shortcuts} />, {
+      container: chatColumnContainer("40rem"),
+    });
+
+    await expect
+      .element(screen.getByRole("button", { name: "Browser" }))
+      .toHaveAttribute("aria-pressed", "true");
+    await expect
+      .element(screen.getByRole("button", { name: "Terminal" }))
+      .toHaveAttribute("aria-pressed", "false");
+
+    await screen.getByRole("button", { name: "More panel tools" }).click();
+    const unpinIcon = page
+      .getByRole("button", { name: "Unpin Browser" })
+      .element()
+      .querySelector("svg");
+    const pinIcon = page.getByRole("button", { name: "Pin Files" }).element().querySelector("svg");
+    expect(unpinIcon?.getAttribute("class")).toContain("text-primary");
+    expect(pinIcon?.getAttribute("class")).not.toContain("text-primary");
   });
 
   it("falls back to the compact header overflow menu when the chat column is narrow", async () => {

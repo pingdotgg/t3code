@@ -2,6 +2,7 @@ import { ChevronDownIcon, EllipsisIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 export function ProjectOverflowMenu({
   triggerIcon,
@@ -31,9 +32,14 @@ export function ProjectOverflowMenu({
         onOpenChange(next);
       }}
     >
-      <MenuTrigger render={<Button variant="ghost" size="icon-xs" aria-label={label} />}>
+      <SharedTooltipTrigger
+        label={label}
+        render={
+          <MenuTrigger render={<Button variant="ghost" size="icon-xs" aria-label={label} />} />
+        }
+      >
         {triggerIcon ?? <EllipsisIcon aria-hidden />}
-      </MenuTrigger>
+      </SharedTooltipTrigger>
       <MenuPopup align="end" className="w-60">
         {primary && (
           <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center divide-x divide-border">

@@ -18,11 +18,13 @@ import {
   CircleDashedIcon,
   CircleSlashIcon,
   CircleXIcon,
+  EyeIcon,
   EyeOffIcon,
+  FileEditIcon,
   FolderGit2Icon,
-  LayersIcon,
   ListFilterIcon,
   SearchIcon,
+  ShieldCheckIcon,
   TagIcon,
   UserRoundIcon,
 } from "lucide-react";
@@ -177,7 +179,7 @@ const DRAFT_OPTIONS = [
   {
     value: UNFILTERED_VALUE,
     label: msg({ context: "pull request filter" })`All`,
-    Icon: LayersIcon,
+    Icon: FileEditIcon,
   },
   { value: "only", label: msg("Drafts only"), Icon: PullRequestGlyph.draft },
   { value: "hide", label: msg("Hide drafts"), Icon: EyeOffIcon },
@@ -187,7 +189,7 @@ const REVIEW_OPTIONS = [
   {
     value: UNFILTERED_VALUE,
     label: msg({ context: "pull request filter" })`All`,
-    Icon: LayersIcon,
+    Icon: EyeIcon,
   },
   {
     value: "approved",
@@ -203,7 +205,7 @@ const CHECKS_OPTIONS = [
   {
     value: UNFILTERED_VALUE,
     label: msg({ context: "pull request filter" })`All`,
-    Icon: LayersIcon,
+    Icon: ShieldCheckIcon,
   },
   { value: "passing", label: msg({ context: "checks filter" })`Passing`, Icon: CircleCheckIcon },
   { value: "failing", label: msg({ context: "checks filter" })`Failing`, Icon: CircleXIcon },
@@ -362,7 +364,7 @@ function PullRequestAuthorChoices({
         <MenuRadioGroup value={selected?.actor.login ?? value ?? ""} onValueChange={select}>
           <MenuRadioItem value="">
             <span className="flex min-w-0 items-center gap-2">
-              <LayersIcon aria-hidden className="size-3.5" />
+              <UserRoundIcon aria-hidden className="size-3.5" />
               {t("Anyone")}
             </span>
           </MenuRadioItem>
@@ -624,7 +626,7 @@ export function PullRequestFiltersMenu({
       ? ALL_PROJECTS_VALUE
       : pullRequestProjectKey({ id: projectId, environmentId: projectEnvironmentId });
   const projectOptions: ReadonlyArray<PullRequestFilterOption<string>> = [
-    { value: ALL_PROJECTS_VALUE, label: t("All projects"), Icon: LayersIcon },
+    { value: ALL_PROJECTS_VALUE, label: t("All projects"), Icon: FolderGit2Icon },
     ...projects
       .toSorted(
         (left, right) =>

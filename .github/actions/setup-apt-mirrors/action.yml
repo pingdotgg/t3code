@@ -6,20 +6,42 @@ runs:
     - shell: bash
       run: |
         source /etc/os-release
-        # APT retries an unreachable mirror for every index, so exclude it for this job.
-        printf '%s %s\n' \
-          https://mirrors.edge.kernel.org/ubuntu 1 \
-          https://mirror.math.princeton.edu/pub/ubuntu 2 \
-          https://archive.ubuntu.com/ubuntu 3 \
-          | while read -r mirror priority; do
-              if curl --fail --silent --show-error --location --connect-timeout 3 --max-time 5 \
-                --output /dev/null "${mirror}/dists/${VERSION_CODENAME}/InRelease"; then
-                printf '%s\tpriority:%s\n' "$mirror" "$priority"
-              else
-                echo "::warning::Skipping unreachable APT mirror $mirror" >&2
-              fi
-            done \
-          | sudo tee /etc/apt/t3-ubuntu-mirrors.txt > /dev/null
+        arch=$(dpkg --print-architecture 2>/dev/null || echo amd64)
+        mirrors=(
+          https://mirror.math.princeton.edu/pub/ubuntu
+          https://mirrors.ocf.berkeley.edu/ubuntu
+          https://archive.ubuntu.com/ubuntu
+          https://mirrors.edge.kernel.org/ubuntu
+        )
+
+        # Probe a real package index first so throttled mirrors that only pass a small InRelease
+        # check are excluded, and rank passing mirrors fastest-first. Fall back to InRelease if
+        # every mirror exceeds the bulk probe budget.
+        probe_mirrors() {
+          local path="$1"
+          local index=0
+          for mirror in "${mirrors[@]}"; do
+            index=$((index + 1))
+            if speed=$(curl --fail --silent --show-error --location --connect-timeout 3 --max-time 5 \
+              --write-out '%{speed_download}' --output /dev/null "${mirror}/${path}"); then
+              speed_int=$(awk -v s="${speed:-0}" 'BEGIN { printf "%.0f", s + 0 }')
+              printf '%s\t%s\t%s\n' "$speed_int" "$index" "$mirror"
+            else
+              echo "::warning::Skipping slow or unreachable APT mirror $mirror ($path)" >&2
+            fi
+          done \
+            | LC_ALL=C sort -t $'\t' -k1,1nr -k2,2n \
+            | awk -F '\t' '{ printf "%s\tpriority:%d\n", $3, NR }'
+        }
+
+        probe_mirrors "dists/${VERSION_CODENAME}/main/binary-${arch}/Packages.xz" \
+          | sudo tee /etc/apt/t3-ubuntu-mirrors.txt
+
+        if ! test -s /etc/apt/t3-ubuntu-mirrors.txt; then
+          echo "::warning::No APT mirror passed the Packages.xz speed probe; falling back to InRelease" >&2
+          probe_mirrors "dists/${VERSION_CODENAME}/InRelease" \
+            | sudo tee /etc/apt/t3-ubuntu-mirrors.txt
+        fi
 
         if ! test -s /etc/apt/t3-ubuntu-mirrors.txt; then
           echo "::error::No reachable Ubuntu package mirror" >&2

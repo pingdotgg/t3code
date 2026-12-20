@@ -9,20 +9,13 @@ export function materializeReplayTranscriptRuntimeInstructions(
   const harness =
     runtime.driver === "cursor"
       ? "Cursor"
-      : runtime.driver === "kiro"
-        ? "Kiro"
-        : runtime.driver === "acpRegistry"
-          ? "acpRegistry"
-          : runtime.driver === "fx"
-            ? "fx"
-            : runtime.driver === "muse"
-              ? "Muse Code"
-              : undefined;
+      : runtime.driver === "acpRegistry"
+        ? "acpRegistry"
+        : undefined;
   if (harness === undefined) return transcript;
   const instructions = buildRuntimeInstructions({ harness, model: runtime.model });
   // The notes name the model, so each prompt expects the ones for its session's current model.
   const sessionModels = new Map<unknown, string>();
-  const pendingMuseModels = new Map<unknown, { sessionId: unknown; model: string }>();
   const notesFor = (sessionId: unknown) => {
     const model = sessionModels.get(sessionId) ?? runtime.model;
     return model === runtime.model ? instructions : buildRuntimeInstructions({ harness, model });
@@ -53,7 +46,6 @@ export function materializeReplayTranscriptRuntimeInstructions(
         readonly compactionsAtSend: number;
       }
     | undefined;
-  let pendingKiroCompact: { readonly sessionId: unknown } | undefined;
   const cursorSessionKey = "cursor";
   let cursorAgentId: string | undefined;
   let interruptedCursorNotes:
@@ -75,19 +67,6 @@ export function materializeReplayTranscriptRuntimeInstructions(
     entries: transcript.entries.map((entry) => {
       if (entry.type === "emit_inbound") {
         const frame = asFrame(entry.frame);
-        if (runtime.driver === "muse") {
-          if (frame?.result === undefined && frame?.error === undefined) return entry;
-          const pending = pendingMuseModels.get(frame?.id);
-          pendingMuseModels.delete(frame?.id);
-          if (frame?.error === undefined) {
-            if (pending !== undefined) sessionModels.set(pending.sessionId, pending.model);
-            const session = isRecord(frame?.result) ? frame.result.session : undefined;
-            if (isRecord(session) && typeof session.modelId === "string") {
-              sessionModels.set(session.sessionId, session.modelId);
-            }
-          }
-          return entry;
-        }
         if (runtime.driver === "cursor") {
           if (
             (frame?.type === "agent.opened" || frame?.type === "run.started") &&
@@ -152,17 +131,6 @@ export function materializeReplayTranscriptRuntimeInstructions(
             deliveredNotes.set(pendingPrompt.sessionId, pendingPrompt.notes);
           }
           pendingPrompt = undefined;
-        }
-        if (
-          frame?.kind === "response" &&
-          frame.method === "_kiro/session/compact" &&
-          pendingKiroCompact
-        ) {
-          // Kiro's adapter accepts only `{ success: true }`.
-          if (isRecord(frame.result) && frame.result.success === true) {
-            markCompacted(pendingKiroCompact.sessionId);
-          }
-          pendingKiroCompact = undefined;
         }
         const update =
           frame?.method === "session/update" && isRecord(frame.params)
@@ -256,57 +224,9 @@ export function materializeReplayTranscriptRuntimeInstructions(
         completedCompactionIds.clear();
         openCompactions.clear();
         pendingPrompt = undefined;
-        pendingKiroCompact = undefined;
-        pendingMuseModels.clear();
         return entry;
       }
       const params = "params" in frame && isRecord(frame.params) ? frame.params : undefined;
-      if (runtime.driver === "muse") {
-        if (
-          "method" in frame &&
-          frame.method === "session/setModel" &&
-          "id" in frame &&
-          isRecord(params?.model) &&
-          typeof params.model.modelId === "string"
-        ) {
-          pendingMuseModels.set(frame.id, {
-            sessionId: params.sessionId,
-            model: params.model.modelId,
-          });
-        }
-        if (
-          "method" in frame &&
-          frame.method === "session/start" &&
-          typeof params?.modelId === "string"
-        ) {
-          sessionModels.set(params.sessionId, params.modelId);
-        }
-        if (
-          "method" in frame &&
-          frame.method === "turn/start" &&
-          Array.isArray(params?.input) &&
-          promptPartText(params.input[0])?.startsWith("<runtime_info>") === true
-        ) {
-          // Muse prepends runtime notes on every turn, including the turn's effort setting.
-          const notes = buildRuntimeInstructions({
-            harness,
-            model: sessionModels.get(params.sessionId) ?? runtime.model,
-            reasoningEffort:
-              typeof params.reasoningEffort === "string" ? params.reasoningEffort : undefined,
-          });
-          return {
-            ...entry,
-            frame: {
-              ...frame,
-              params: {
-                ...params,
-                input: [{ type: "text", text: notes }, ...params.input.slice(1)],
-              },
-            },
-          };
-        }
-        return entry;
-      }
       const selectedModel =
         "method" in frame && frame.method === "session/set_config_option"
           ? params?.configId === "model"
@@ -317,18 +237,6 @@ export function materializeReplayTranscriptRuntimeInstructions(
             : undefined;
       if (typeof selectedModel === "string") {
         sessionModels.set(params?.sessionId, selectedModel);
-        return entry;
-      }
-      if (
-        "method" in frame &&
-        frame.method === "_kiro/session/compact" &&
-        "params" in frame &&
-        typeof frame.params === "object" &&
-        frame.params !== null &&
-        "sessionId" in frame.params
-      ) {
-        // Once it succeeds, Kiro's native compaction makes the next prompt resend them.
-        pendingKiroCompact = { sessionId: frame.params.sessionId };
         return entry;
       }
       if (

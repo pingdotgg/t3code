@@ -6,7 +6,6 @@ import {
   MoonIcon,
   PaintbrushIcon,
   PenLineIcon,
-  PlusIcon,
   SunIcon,
   Trash2Icon,
   UploadIcon,
@@ -878,8 +877,8 @@ export function ThemeLibrary({
             {t("Create theme")}
           </Button>
           <Button size="xs" variant="outline" onClick={() => onImportOpenChange(true)}>
-            <PlusIcon />
-            {t("Add theme")}
+            <UploadIcon />
+            {gt`Import theme`}
           </Button>
         </div>
       </div>

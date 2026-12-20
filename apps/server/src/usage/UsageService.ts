@@ -998,7 +998,6 @@ export const make = Effect.gen(function* () {
     "OPENCODE_DATA_DIR",
     "XDG_DATA_HOME",
     "ANTIGRAVITY_DATA_DIR",
-    "MUSE_HOME",
   ]);
 
   const persistedSummarySettings = (settings: ServerSettingsValue) => ({

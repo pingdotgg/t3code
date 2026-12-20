@@ -71,6 +71,8 @@ export interface SettingsSearchItem {
   readonly mcpGatewayOnly?: boolean;
   /** Shown only where some environment has the assistant (Bot) on. */
   readonly botOnly?: boolean;
+  /** Shown only where some environment has Meituan integration on. */
+  readonly meituanIntegrationOnly?: boolean;
   readonly cloudOnly?: boolean;
   readonly environmentOnly?: boolean;
   readonly providerSettingsOnly?: boolean;
@@ -103,6 +105,7 @@ export interface SettingsSearchAvailability {
   readonly hasSecretProvidersEnvironment?: boolean;
   readonly hasMcpGatewayEnvironment?: boolean;
   readonly hasBotEnvironment?: boolean;
+  readonly hasMeituanIntegrationEnvironment?: boolean;
 }
 
 export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
@@ -149,59 +152,18 @@ type SettingsNavGroup = {
   readonly paths: ReadonlyArray<SettingsPath>;
 };
 
-/**
- * Consolidated sub-tab groups: related secondary routes stay directly navigable by URL and search,
- * while sharing one top-level sidebar entry so the primary settings menu stays scannable.
- */
-export const SETTINGS_SUBTAB_GROUPS: ReadonlyArray<{
-  readonly parent: SettingsPath;
-  readonly tabs: ReadonlyArray<SettingsPath>;
-}> = [
-  { parent: "/settings/chat", tabs: ["/settings/chat", "/settings/threads", "/settings/voice"] },
-  {
-    parent: "/settings/scheduled-tasks",
-    tabs: ["/settings/scheduled-tasks", "/settings/browser", "/settings/devices"],
-  },
-  {
-    parent: "/settings/source-control",
-    tabs: [
-      "/settings/source-control",
-      "/settings/diffs",
-      "/settings/worktrees",
-      "/settings/requirements",
-    ],
-  },
-  {
-    parent: "/settings/connections",
-    tabs: ["/settings/connections", "/settings/access", "/settings/meituan"],
-  },
-  {
-    parent: "/settings/maintenance",
-    tabs: ["/settings/maintenance", "/settings/labs", "/settings/about"],
-  },
-];
-
-export const SETTINGS_SUBTAB_PARENT_BY_PATH: Readonly<Record<string, SettingsPath>> =
-  Object.fromEntries(
-    SETTINGS_SUBTAB_GROUPS.flatMap((group) =>
-      group.tabs.filter((tab) => tab !== group.parent).map((tab) => [tab, group.parent] as const),
-    ),
-  );
-
-export function getSettingsSubtabsForPath(pathname: string): ReadonlyArray<SettingsPath> | null {
-  const normalized = pathname.replace(/\/+$/, "") || "/";
-  const group = SETTINGS_SUBTAB_GROUPS.find((candidate) =>
-    candidate.tabs.some((tab) => normalized === tab || normalized.startsWith(`${tab}/`)),
-  );
-  return group ? group.tabs : null;
-}
-
-/** Sidebar order. Consolidated into 13–14 task-oriented entries so the full list stays discoverable. */
+/** Sidebar order. A group with a hidden heading is set apart on screen by space alone. */
 const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
   {
     heading: msg("Preferences"),
     headingHidden: true,
-    paths: ["/settings/general", "/settings/appearance", "/settings/chat", "/settings/keybindings"],
+    paths: [
+      "/settings/general",
+      "/settings/appearance",
+      "/settings/chat",
+      "/settings/keybindings",
+      "/settings/voice",
+    ],
   },
   {
     heading: msg("Agents"),
@@ -211,36 +173,46 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
       "/settings/agents",
       "/settings/skills",
       "/settings/tools",
+      "/settings/threads",
+      "/settings/browser",
+      "/settings/devices",
       "/settings/scheduled-tasks",
     ],
   },
   {
     heading: msg("Code"),
-    paths: ["/settings/projects", "/settings/source-control"],
+    paths: [
+      "/settings/projects",
+      "/settings/requirements",
+      "/settings/source-control",
+      "/settings/diffs",
+      "/settings/worktrees",
+    ],
   },
   {
     heading: msg("Connections"),
-    paths: ["/settings/connections", "/settings/secrets"],
+    paths: ["/settings/connections", "/settings/meituan", "/settings/access", "/settings/secrets"],
   },
   {
     heading: msg("More"),
     headingHidden: true,
-    paths: ["/settings/maintenance"],
+    paths: ["/settings/maintenance", "/settings/labs", "/settings/about"],
   },
 ];
 
 /**
  * Sidebar groups. Bot is always listed so the page can explain and enable the assistant; Secrets
- * shows only when some environment's server enables secret providers, and Tools when an
- * environment has MCP servers to manage or the Labs gateway on.
+ * shows only when some environment's server enables secret providers, Tools when an environment
+ * has MCP servers to manage or the Labs gateway on, and Meituan integration only when enabled.
  */
 export function settingsNavGroups(
   hasSecretProvidersEnvironment: boolean,
   hasMcpGatewayEnvironment: boolean,
   _hasBotEnvironment?: boolean,
+  hasMeituanIntegrationEnvironment = false,
 ) {
   return NAV_GROUPS_BY_AVAILABILITY[
-    `${hasSecretProvidersEnvironment ? 1 : 0}${hasMcpGatewayEnvironment ? 1 : 0}`
+    `${hasSecretProvidersEnvironment ? 1 : 0}${hasMcpGatewayEnvironment ? 1 : 0}${hasMeituanIntegrationEnvironment ? 1 : 0}`
   ]!;
 }
 
@@ -253,20 +225,26 @@ const navGroupsWithout = (hidden: ReadonlySet<string>) =>
 const navGroupsFor = (
   secretProviders: boolean,
   mcpGateway: boolean,
+  meituanIntegration: boolean,
 ): ReturnType<typeof navGroupsWithout> =>
   navGroupsWithout(
     new Set([
       ...(secretProviders ? [] : ["/settings/secrets"]),
       ...(mcpGateway ? [] : ["/settings/tools"]),
+      ...(meituanIntegration ? [] : ["/settings/meituan"]),
     ]),
   );
 
 /** Built once per combination, so the sidebar gets a stable list. */
 const NAV_GROUPS_BY_AVAILABILITY: Readonly<Record<string, ReturnType<typeof navGroupsWithout>>> = {
-  "00": navGroupsFor(false, false),
-  "01": navGroupsFor(false, true),
-  "10": navGroupsFor(true, false),
-  "11": navGroupsFor(true, true),
+  "000": navGroupsFor(false, false, false),
+  "001": navGroupsFor(false, false, true),
+  "010": navGroupsFor(false, true, false),
+  "011": navGroupsFor(false, true, true),
+  "100": navGroupsFor(true, false, false),
+  "101": navGroupsFor(true, false, true),
+  "110": navGroupsFor(true, true, false),
+  "111": navGroupsFor(true, true, true),
 };
 
 export function keybindingSearchAnchorId<Command extends KeybindingCommand>(command: Command) {
@@ -322,6 +300,7 @@ export function sourceControlHostSearchItems(
         ],
         environmentOnly: true,
         scope: "environment-defaults" as const,
+        ...(definition.kind === "meituan" ? { meituanIntegrationOnly: true } : {}),
       },
     ];
   });
@@ -769,6 +748,13 @@ export const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/labs",
     scope: "environment-defaults",
     searchTerms: [msg("beta workflow durable runs automation steps schedule webhook folder")],
+  },
+  {
+    id: "meituan-integration-beta",
+    title: msg("Meituan integration"),
+    to: "/settings/labs",
+    scope: "environment-defaults",
+    searchTerms: ["beta Meituan 美团 MIS MEP ONES MCM mtskills daxiang 大象 oidc cloud sandbox"],
   },
   {
     id: "bot-beta",
@@ -1291,9 +1277,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "provider-update-checks",
     title: msg("Provider update checks"),
     to: "/settings/maintenance",
-    searchTerms: [
-      msg("installed cli versions newer available codex claude cursor grok fx kiro opencode"),
-    ],
+    searchTerms: [msg("installed cli versions newer available codex claude cursor grok opencode")],
     scope: "environment-defaults",
   },
   {
@@ -1550,7 +1534,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [
       msg("ChatGPT account"),
       msg(
-        "agents cli codex claude cursor grok fx kiro opencode antigravity google sign in sign out install subscription instances authentication api key models configuration binary path config directory codex_home shadow home endpoint arguments environment variables display name accent color custom favorite hidden auto compact native sessions import resume",
+        "agents cli codex claude cursor grok opencode antigravity google sign in sign out install subscription instances authentication api key models configuration binary path config directory codex_home shadow home endpoint arguments environment variables display name accent color custom favorite hidden auto compact native sessions import resume",
       ),
     ],
   },
@@ -1606,7 +1590,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     // One entry: Found in your agents is hidden from connections that can't add servers.
     searchTerms: [
       msg("tools mcp server add edit remove sign in sign out oauth gateway connector token revoke"),
-      msg("import mcp servers claude codex grok cursor kiro antigravity config"),
+      msg("import mcp servers claude codex grok cursor antigravity config"),
     ],
   },
   {
@@ -2055,6 +2039,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "meituan-integration",
     title: msg("Meituan integration"),
     to: "/settings/meituan",
+    meituanIntegrationOnly: true,
     searchTerms: [
       "Meituan 美团 MIS MEP ONES MCM mtskills daxiang 大象 client id secret dumbo-web approval approve lion rds dms pr LGTM 审批 自动审批",
     ],
@@ -2263,7 +2248,8 @@ export function filterAvailableSettingsSearchItems(
       (!item.spotlightExclusionOnly || availability.hasSpotlightExclusionEnvironment === true) &&
       (!item.textGeneratorsOnly || availability.hasTextGeneratorsEnvironment === true) &&
       (!item.secretProvidersOnly || availability.hasSecretProvidersEnvironment === true) &&
-      (!item.mcpGatewayOnly || availability.hasMcpGatewayEnvironment === true),
+      (!item.mcpGatewayOnly || availability.hasMcpGatewayEnvironment === true) &&
+      (!item.meituanIntegrationOnly || availability.hasMeituanIntegrationEnvironment === true),
   );
 }
 

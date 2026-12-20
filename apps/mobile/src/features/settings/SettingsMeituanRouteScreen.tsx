@@ -13,7 +13,6 @@ import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
 import { useUiTranslation } from "../../lib/useUiTranslation";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
-import * as Dialog from "../../components/ui/Dialog";
 import { useEnvironmentQuery } from "../../state/query";
 import { useProjects } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
@@ -217,13 +216,6 @@ function EnvironmentIntegration({
             ? daxiangEnabled
             : enabled;
   const disabled = !activeEnabled || (section === "skills" ? !skillsAllowed : !allowed) || busy;
-  const saveEnabled = async (value: boolean) => {
-    setBusy(true);
-    await update({ environmentId, input: { patch: { meituanIntegrationEnabled: value } } });
-    setBusy(false);
-    discovery.refresh();
-    if (value && needsLegacyRescan) void refreshTools({ environmentId, input: {} });
-  };
   const saveService = async (service: "code" | "issues" | "daxiang" | "skills", value: boolean) => {
     if (
       !canToggle ||
@@ -302,54 +294,26 @@ function EnvironmentIntegration({
   };
   return (
     <>
-      {!section ? (
+      {!section && oidcSupported ? (
         <SettingsSection>
-          {canToggle ? (
-            <SettingsSwitchRow
-              label={t("Enable Meituan integration")}
-              value={enabled}
-              disabled={!allowed || busy}
-              onValueChange={(value) => {
-                if (value) void saveEnabled(true);
-                else
-                  Dialog.confirm({
-                    title: t("Meituan integration"),
-                    message: t(
-                      "Pause Meituan integration on this environment? Saved settings and history are retained. WeChat, GitHub and local tasks are unaffected.",
-                    ),
-                    confirmText: t("Disable"),
-                    destructive: true,
-                    onConfirm: () => void saveEnabled(false),
-                  });
-              }}
-            />
-          ) : (
-            <SettingsRow
-              icon="cube"
-              label={t("Meituan integration")}
-              value={t("Server update required")}
-            />
-          )}
-          {oidcSupported ? (
-            <SettingsRow
-              icon="person.crop.circle"
-              label={t("Meituan OIDC authorization")}
-              value={t(
-                oidcQuery.data?.status === "signing_in"
-                  ? "Waiting for OIDC sign-in…"
-                  : oidcQuery.data?.status === "authenticated"
-                    ? "Authenticated (auto-renewal)"
-                    : "Not authenticated · Sign in from Web or Desktop",
-              )}
-              valuePosition="below"
-              disabled={!enabled || !canMutateOidc || busy}
-              onPress={() => {
-                void mutateOidc({ environmentId, input: { action: "refresh" } }).then(() =>
-                  oidcQuery.refresh(),
-                );
-              }}
-            />
-          ) : null}
+          <SettingsRow
+            icon="person.crop.circle"
+            label={t("Meituan OIDC authorization")}
+            value={t(
+              oidcQuery.data?.status === "signing_in"
+                ? "Waiting for OIDC sign-in…"
+                : oidcQuery.data?.status === "authenticated"
+                  ? "Authenticated (auto-renewal)"
+                  : "Not authenticated · Sign in from Web or Desktop",
+            )}
+            valuePosition="below"
+            disabled={!enabled || !canMutateOidc || busy}
+            onPress={() => {
+              void mutateOidc({ environmentId, input: { action: "refresh" } }).then(() =>
+                oidcQuery.refresh(),
+              );
+            }}
+          />
         </SettingsSection>
       ) : null}
       {section && (section === "daxiang" ? canToggleDaxiang : canToggle) ? (
@@ -382,6 +346,15 @@ function EnvironmentIntegration({
                 : "Automatic Meituan activity is paused. Saved settings and history are retained.",
           )}
         </Text>
+      ) : null}
+      {!enabled ? (
+        <SettingsSection>
+          <SettingsRow
+            icon="arrow.clockwise"
+            label={t("Open Maintenance settings")}
+            target="SettingsEnvironmentMaintenance"
+          />
+        </SettingsSection>
       ) : null}
       {!section ? (
         <SettingsSection title={t("Service configuration")}>

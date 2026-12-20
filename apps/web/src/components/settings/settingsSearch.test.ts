@@ -209,6 +209,54 @@ describe("searchSettings", () => {
     ).toBe("/settings/bot");
   });
 
+  it("hides Meituan integration from sidebar nav and /settings/meituan search entries until enabled", () => {
+    const disabledNavPaths = settingsNavGroups(false, false, false, false).flatMap(
+      (group) => group.paths,
+    );
+    const enabledNavPaths = settingsNavGroups(false, false, false, true).flatMap(
+      (group) => group.paths,
+    );
+    expect(disabledNavPaths).not.toContain("/settings/meituan");
+    expect(enabledNavPaths).toContain("/settings/meituan");
+    expect(enabledNavPaths[enabledNavPaths.indexOf("/settings/connections") + 1]).toBe(
+      "/settings/meituan",
+    );
+    expect(enabledNavPaths[enabledNavPaths.indexOf("/settings/meituan") + 1]).toBe(
+      "/settings/access",
+    );
+    expect(disabledNavPaths[disabledNavPaths.indexOf("/settings/connections") + 1]).toBe(
+      "/settings/access",
+    );
+
+    const disabledSearchPaths = searchSettings(
+      "meituan",
+      filterAvailableSettingsSearchItems({
+        hasCloudPublicConfig: false,
+        hasEnvironment: true,
+        hasProviderSettingsEnvironment: true,
+        canManageLocalBackend: false,
+        hasThreadAutoSettlement: false,
+        hasMeituanIntegrationEnvironment: false,
+      }),
+    ).map((item) => item.to);
+    expect(disabledSearchPaths).toContain("/settings/labs");
+    expect(disabledSearchPaths).not.toContain("/settings/meituan");
+
+    const enabledSearchPaths = searchSettings(
+      "meituan",
+      filterAvailableSettingsSearchItems({
+        hasCloudPublicConfig: false,
+        hasEnvironment: true,
+        hasProviderSettingsEnvironment: true,
+        canManageLocalBackend: false,
+        hasThreadAutoSettlement: false,
+        hasMeituanIntegrationEnvironment: true,
+      }),
+    ).map((item) => item.to);
+    expect(enabledSearchPaths).toContain("/settings/labs");
+    expect(enabledSearchPaths).toContain("/settings/meituan");
+  });
+
   it("finds where subagents and side chats open by any of its names", () => {
     for (const query of ["side panel", "subagent", "side chat", "linked thread", "middle click"]) {
       expect(searchSettings(query).map((item) => item.id)).toContain("side-thread-open-target");

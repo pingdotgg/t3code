@@ -188,6 +188,10 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
   const query = useWorkspaceTabsSelector((state) => state.tabs.settings.query) ?? "";
   const overflowRows = useOverflowRows();
   const indexSections = useSettingsIndexSections();
+  const { availableTargets } = useSettingsEnvironmentFilter();
+  const hasMeituanIntegration = availableTargets.some(
+    (target) => target.serverConfig.settings.meituanIntegrationEnabled === true,
+  );
   const sections = filterSettingsSections(
     [
       { rows: overflowRows },
@@ -195,12 +199,16 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
         title: gt`Connections`,
         rows: [
           ...props.connections,
-          {
-            id: "SettingsMeituan",
-            icon: "cube",
-            label: t("Meituan integration"),
-            target: "SettingsMeituan",
-          },
+          ...(hasMeituanIntegration
+            ? [
+                {
+                  id: "SettingsMeituan",
+                  icon: "cube",
+                  label: t("Meituan integration"),
+                  target: "SettingsMeituan",
+                } satisfies SettingsListRow,
+              ]
+            : []),
           {
             id: "SettingsSharingAccess",
             icon: "square.and.arrow.up",

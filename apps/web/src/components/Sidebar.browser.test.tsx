@@ -957,6 +957,8 @@ describe("sidebar render isolation", () => {
     );
     const row = (index: number) =>
       page.elementLocator(screen.container.querySelector(`[data-sidebar-row="${keys[index]}"]`)!);
+    const item = (index: number) =>
+      page.elementLocator(screen.container.querySelector(`[data-thread-item="${keys[index]}"]`)!);
     const unaffectedRowRenders = () =>
       vi.mocked(useThreadRunningTerminalIds).mock.calls.filter(([ref]) => {
         return ref.threadId === threads[2]!.id || ref.threadId === threads[3]!.id;
@@ -977,7 +979,8 @@ describe("sidebar render isolation", () => {
     expect(router.state.location.pathname).toBe("/local/thread-1");
 
     await act(() => selection.clearSelection());
-    await userEvent.click(row(1).getByRole("button", { name: "Settle thread", exact: true }));
+    expect(row(1).element().querySelector("button")).toBeNull();
+    await userEvent.click(item(1).getByRole("button", { name: "Settle thread", exact: true }));
     expect(settle).toHaveBeenCalledExactlyOnceWith({
       environmentId: settledThread.environmentId,
       input: { threadId: settledThread.id },
@@ -1034,8 +1037,11 @@ describe("sidebar settle sweep", () => {
     );
     const rowAt = (index: number) =>
       screen.container.querySelector<HTMLElement>(`[data-sidebar-row="${keys[index]}"]`)!;
+    const itemAt = (index: number) =>
+      screen.container.querySelector<HTMLElement>(`[data-thread-item="${keys[index]}"]`)!;
     await expect.element(page.elementLocator(rowAt(3))).toBeInTheDocument();
-    const button = rowAt(0).querySelector<HTMLElement>('button[aria-label="Settle thread"]')!;
+    expect(rowAt(0).querySelector("button")).toBeNull();
+    const button = itemAt(0).querySelector<HTMLElement>('button[aria-label="Settle thread"]')!;
     const start = button.getBoundingClientRect();
     const outsideX = rowAt(0).getBoundingClientRect().right + 400;
     const pointer = (type: string, x: number, y: number, buttons: number) =>

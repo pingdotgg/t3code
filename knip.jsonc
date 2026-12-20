@@ -15,13 +15,7 @@
     ".": {
       // Keep vendored reference repositories outside the root project.
       "project": ["*.{js,mjs,cjs,ts,mts,cts}", ".github/**/*.cjs"],
-      "entry": [
-        // CodeRabbit loads its configuration by filename.
-        ".coderabbit.config.ts",
-        ".github/scripts/thread-transfer-report.cjs",
-        ".github/scripts/pr-limits.cjs",
-        ".github/scripts/test-delta.cjs",
-      ],
+      "entry": [".github/scripts/thread-transfer-report.cjs"],
       "vite": { "entry": [".github/**/*.test.cjs"] },
       "vitest": { "entry": [".github/**/*.test.cjs"] },
     },
@@ -34,7 +28,7 @@
       // worktree setup (from t3.json) run directly. electron-builder loads the
       // macOS signer and the Linux afterPack hook by path, and mobile-e2e.ts runs
       // agent-device's CLI by path, and mobile-behavior.ts spawns its runner by path.
-      // release-desktop.yml runs the desktop launch check through xvfb-run, which knip
+      // ci.yml runs the desktop launch check through xvfb-run, which knip
       // does not trace.
       "entry": [
         // These fixture scripts are injected into a browser page by path.
@@ -47,6 +41,7 @@
         // e2e loads its config and the scenarios by path, and starts the app script.
         "e2e.config.ts",
         "prove-scenario.ts",
+        "resolve-nightly-release.ts",
         "scenarios/*.ts",
         "setup-worktree.ts",
         "sign-macos.ts",
@@ -125,10 +120,6 @@
       // reports an entire component module when nothing imports it.
       "ignoreIssues": { "src/components/ui/*.tsx": ["exports", "nsExports", "duplicates"] },
     },
-    "apps/marketing": {
-      // `astro check` runs from the typecheck task in vite.config.ts, which knip does not read.
-      "ignoreDependencies": ["@astrojs/check"],
-    },
     "apps/mobile": {
       // Expo loads plugins and the fingerprint config by string; Metro embeds the browser entry in the native WebView.
       "entry": [
@@ -154,22 +145,6 @@
       // React Native codegen discovers component specifications by filename.
       "entry": ["src/*NativeComponent.ts!"],
       "ignoreDependencies": ["@types/react", "@types/react-native"],
-    },
-    "infra/task-cache": {
-      "ignore": ["vendor/**"],
-      // The bootstrap and Vite+ hook are loaded by shell/package configuration.
-      "entry": [
-        "alchemy.run.ts!",
-        "scripts/install.ts",
-        "scripts/install-ci.ts",
-        "src/runHook.ts",
-        "src/nativeRunHook.js",
-        "src/preload.mjs",
-      ],
-    },
-    "infra/relay": {
-      // Alchemy loads src/worker.ts as the Worker entry and reads its default export.
-      "entry": ["alchemy.run.ts!", "src/persistence/schema.ts!", "src/worker.ts!"],
     },
     "packages/*": {
       // These workspace packages are private to this monorepo.

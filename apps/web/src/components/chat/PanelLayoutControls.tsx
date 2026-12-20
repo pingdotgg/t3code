@@ -1,11 +1,10 @@
 import { ForwardCompatibleArray } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import {
-  EllipsisIcon,
+  LayoutGridIcon,
   PanelBottomIcon,
   PanelRightIcon,
   PinIcon,
-  PinOffIcon,
   SquareMenuIcon,
   Maximize2Icon,
   Minimize2Icon,
@@ -79,6 +78,7 @@ export interface PanelShortcutAction {
   readonly label: string;
   readonly icon: ReactNode;
   readonly available: boolean;
+  readonly active?: boolean;
   /** Single-key hint shown in the menu, such as `B` for browser. */
   readonly shortcut?: string;
   readonly onClick: () => void;
@@ -165,7 +165,7 @@ function PanelShortcutsMenu({
           />
         }
       >
-        <EllipsisIcon className="size-4" />
+        <LayoutGridIcon className="size-4" />
       </SharedTooltipTrigger>
       <MenuPopup
         align={popupAlign}
@@ -226,7 +226,12 @@ function PanelShortcutsMenu({
                   />
                 }
               >
-                {pinned ? <PinOffIcon /> : <PinIcon />}
+                <PinIcon
+                  aria-hidden
+                  className={
+                    pinned ? "text-primary opacity-100" : "text-muted-foreground opacity-40"
+                  }
+                />
               </SharedTooltipTrigger>
             </div>
           );
@@ -239,11 +244,9 @@ function PanelShortcutsMenu({
 /** Floating right-edge vertical capsule for pinned thread panel tools on wide chat columns. */
 export const PanelShortcutsFloatingDock = memo(function PanelShortcutsFloatingDock({
   shortcuts,
-  activeShortcutId = null,
   inlineDetailsPanelOpen = false,
 }: {
   readonly shortcuts: readonly PanelShortcutAction[];
-  readonly activeShortcutId?: PanelShortcutId | null | undefined;
   readonly inlineDetailsPanelOpen?: boolean | undefined;
 }) {
   const gt = useGT();
@@ -328,7 +331,7 @@ export const PanelShortcutsFloatingDock = memo(function PanelShortcutsFloatingDo
       current.includes(id) ? current.filter((value) => value !== id) : [...current, id],
     );
   };
-  const engaged = activeShortcutId !== null || shortcutsOpen;
+  const engaged = shortcuts.some((action) => action.active) || shortcutsOpen;
   const activeDetailsOffset =
     detailsTop !== null && detailsRight !== null && detailsWidth !== null ? detailsOffset : null;
   const dockStyle: CSSProperties | undefined =
@@ -354,7 +357,7 @@ export const PanelShortcutsFloatingDock = memo(function PanelShortcutsFloatingDo
       )}
     >
       {pinnedShortcuts.map((action) => {
-        const active = activeShortcutId === action.id;
+        const active = Boolean(action.active);
         return (
           <SharedTooltipTrigger
             key={action.id}
@@ -375,7 +378,7 @@ export const PanelShortcutsFloatingDock = memo(function PanelShortcutsFloatingDo
               className="shrink-0"
               disabled={!action.available}
               aria-label={action.label}
-              aria-current={active ? "true" : undefined}
+              aria-pressed={active}
               data-pressed={active ? "" : undefined}
               data-panel-shortcut={action.id}
               onClick={action.onClick}

@@ -78,12 +78,7 @@ import { AppRouteModal, AppRouteModalClose } from "../AppRouteModal";
 import { Skeleton } from "../ui/skeleton";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
-import {
-  WorkspaceBreadcrumb,
-  WorkspaceBreadcrumbItem,
-  WorkspaceBreadcrumbSeparator,
-  WorkspaceBreadcrumbText,
-} from "../WorkspaceBreadcrumb";
+import { WorkspaceBreadcrumbText } from "../WorkspaceBreadcrumb";
 import { WorkspacePageContainer } from "../WorkspacePageContainer";
 import { UsageAccessQuestion, type UsageAccessPrompt } from "./UsageAccessDialog";
 import { UsageLimitsSection } from "./UsageLimits";
@@ -270,10 +265,12 @@ export function UsagePage() {
       environmentLabel: environment.label,
     })),
   );
+  const awaitingAccess = accessPrompts.length > 0;
 
   const canReadDiagnostics = selectedEnvironments.some(
     (environment) => environment.canReadDiagnostics,
   );
+  const refreshDisabled = isRefreshing || awaitingAccess || (!showingLimits && !canReadDiagnostics);
 
   const updatePreferences = (patch: Partial<UsagePagePreferences>) => {
     const nextPreferences = { ...preferences, ...patch };
@@ -339,7 +336,7 @@ export function UsagePage() {
     event.preventDefault();
     event.stopPropagation();
     if (metricOption) selectMetric(metricOption.value);
-    if (periodOption && !showingLimits) selectWindow(periodOption.days);
+    if (periodOption && !showingLimits && !awaitingAccess) selectWindow(periodOption.days);
   });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window capture keydown listener for usage metric, period, and close shortcuts
@@ -349,7 +346,7 @@ export function UsagePage() {
   }, []);
 
   const refreshWindow = () => {
-    if (refreshingRef.current) return;
+    if (refreshingRef.current || refreshDisabled) return;
 
     if (showingLimits) {
       refreshingRef.current = true;
@@ -413,16 +410,35 @@ export function UsagePage() {
       : gt`${{ start: formatDayShort(shownWindow.sinceDay, locale) }} to ${{ end: formatDayShort(shownWindow.untilDay, locale) }}`;
   const windowOptionLabel = WINDOW_OPTIONS.find((option) => option.days === windowDays)?.label;
   const metricOptionLabel = METRIC_OPTIONS.find((option) => option.value === metric)?.label;
-  const topbarContent = (
-    <div className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 py-2 @4xl/usage-header:flex">
-      <WorkspaceBreadcrumb ariaLabel={gt`Usage breadcrumb`} className="min-w-0">
-        <WorkspaceBreadcrumbItem>
-          <h1>
-            <T>Usage</T>
-          </h1>
-        </WorkspaceBreadcrumbItem>
-        <WorkspaceBreadcrumbSeparator />
-        <WorkspaceBreadcrumbItem className="min-w-10 shrink">
+  const headerContent = (
+    <>
+      <h1 className="truncate py-2.5 ps-4 text-sm font-medium text-foreground sm:shrink-0 sm:py-0 sm:ps-0 sm:text-muted-foreground">
+        <T>Usage</T>
+      </h1>
+      <div className="flex shrink-0 items-center justify-end gap-1 py-1.5 pe-2 sm:order-last sm:py-0 sm:pe-0">
+        {metric === "cost" && !awaitingAccess ? (
+          <Button size="compact" variant="outline" onClick={() => setPriceDialog({})}>
+            <SlidersHorizontalIcon aria-hidden />
+            <span>{t("Model prices")}</span>
+          </Button>
+        ) : null}
+        <Button
+          onClick={refreshWindow}
+          aria-label={showingLimits ? t("Refresh limits") : t("Refresh usage")}
+          aria-busy={isRefreshing}
+          disabled={refreshDisabled}
+          size="icon-sm"
+          variant="ghost"
+        >
+          <RefreshIcon size="sm" refreshing={isRefreshing} />
+        </Button>
+        <AppRouteModalClose />
+      </div>
+      <div className="col-span-2 flex flex-wrap items-center gap-x-2.5 gap-y-1.5 border-t border-border/60 px-4 py-2 sm:contents">
+        <span aria-hidden className="hidden shrink-0 text-sm text-icon-muted sm:inline">
+          /
+        </span>
+        <div className="flex min-w-0 max-w-44 items-center text-sm font-medium text-muted-foreground sm:min-w-10 sm:max-w-none sm:shrink">
           <UsageEnvironmentFilter
             environments={environments}
             selectedEnvironments={selectedEnvironments}
@@ -435,133 +451,119 @@ export function UsagePage() {
             contractMismatches={merged.contractMismatches}
             onOpenModelPrices={() => setPriceDialog({})}
           />
-        </WorkspaceBreadcrumbItem>
-        <WorkspaceBreadcrumbSeparator />
-        <WorkspaceBreadcrumbItem current className="min-w-10">
+        </div>
+        <span aria-hidden className="hidden shrink-0 text-sm text-icon-muted sm:inline">
+          /
+        </span>
+        <div className="flex min-w-0 max-w-44 items-center text-sm font-medium text-foreground sm:min-w-10 sm:max-w-none">
           <UsageProviderFilter
             orderedProviders={orderedProviders}
             hiddenProviders={hiddenProviders}
             onChange={(next) => updatePreferences({ hiddenProviders: next })}
           />
-        </WorkspaceBreadcrumbItem>
-      </WorkspaceBreadcrumb>
-      {!showingLimits ? (
-        <span className="hidden min-w-0 truncate text-xs text-muted-foreground @7xl/usage-header:block">
-          {windowLabel}
-        </span>
-      ) : null}
-      <div className="ms-auto hidden shrink-0 items-center justify-end gap-2 @4xl/usage-header:flex">
-        {/* Limits are always current, so they have no period. The period sits before the metric
-            tabs so dropping it never moves them. */}
-        {showingLimits ? null : (
+        </div>
+        {!showingLimits ? (
+          <span className="hidden min-w-0 truncate text-xs text-muted-foreground @7xl/usage-header:block">
+            {windowLabel}
+          </span>
+        ) : null}
+        <div className="ms-auto hidden shrink-0 items-center justify-end gap-2 @4xl/usage-header:flex">
+          {/* Limits are always current, so they have no period. The period sits before the metric
+              tabs so dropping it never moves them. */}
+          {showingLimits ? null : (
+            <ToggleGroup
+              aria-label={t("Usage period")}
+              variant="segmented"
+              disabled={awaitingAccess}
+              value={[String(windowDays)]}
+              onValueChange={(next) => {
+                const value = next[0];
+                if (value) selectWindow(Number(value));
+              }}
+            >
+              {WINDOW_OPTIONS.map((option) => (
+                <Toggle key={option.days} value={String(option.days)} title={shortcutTitle(option)}>
+                  {m(option.label)}
+                </Toggle>
+              ))}
+            </ToggleGroup>
+          )}
           <ToggleGroup
-            aria-label={t("Usage period")}
+            aria-label={t("Usage metric")}
             variant="segmented"
-            value={[String(windowDays)]}
+            value={[metric]}
             onValueChange={(next) => {
               const value = next[0];
-              if (value) selectWindow(Number(value));
+              if (isUsageMetric(value)) selectMetric(value);
             }}
           >
-            {WINDOW_OPTIONS.map((option) => (
-              <Toggle key={option.days} value={String(option.days)} title={shortcutTitle(option)}>
+            {METRIC_OPTIONS.map((option) => (
+              <Toggle key={option.value} value={option.value} title={shortcutTitle(option)}>
                 {m(option.label)}
               </Toggle>
             ))}
           </ToggleGroup>
-        )}
-        <ToggleGroup
-          aria-label={t("Usage metric")}
-          variant="segmented"
-          value={[metric]}
-          onValueChange={(next) => {
-            const value = next[0];
-            if (isUsageMetric(value)) selectMetric(value);
-          }}
-        >
-          {METRIC_OPTIONS.map((option) => (
-            <Toggle key={option.value} value={option.value} title={shortcutTitle(option)}>
-              {m(option.label)}
-            </Toggle>
-          ))}
-        </ToggleGroup>
-        <Button
-          onClick={refreshWindow}
-          aria-label={showingLimits ? t("Refresh limits") : t("Refresh usage")}
-          aria-busy={isRefreshing}
-          disabled={isRefreshing || (!showingLimits && !canReadDiagnostics)}
-          size="icon-sm"
-          variant="ghost"
-        >
-          <RefreshIcon size="sm" refreshing={isRefreshing} />
-        </Button>
-      </div>
-      <div className="ms-auto flex shrink-0 items-center justify-end gap-1 @4xl/usage-header:hidden">
-        {showingLimits ? null : (
-          <Select value={String(windowDays)} onValueChange={(value) => selectWindow(Number(value))}>
+        </div>
+        <div className="ms-auto flex shrink-0 items-center justify-end gap-1 @4xl/usage-header:hidden">
+          {showingLimits ? null : (
+            <Select
+              disabled={awaitingAccess}
+              value={String(windowDays)}
+              onValueChange={(value) => selectWindow(Number(value))}
+            >
+              <SelectTrigger
+                aria-label={t("Usage period")}
+                size="compact"
+                variant="ghost"
+                className="w-auto min-w-0"
+              >
+                <SelectValue>{windowOptionLabel && m(windowOptionLabel)}</SelectValue>
+              </SelectTrigger>
+              <SelectPopup align="end" alignItemWithTrigger={false}>
+                {WINDOW_OPTIONS.map((option) => (
+                  <SelectItem
+                    key={option.days}
+                    value={String(option.days)}
+                    title={shortcutTitle(option)}
+                  >
+                    {m(option.label)}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+          )}
+          <Select
+            value={metric}
+            onValueChange={(value) => {
+              if (isUsageMetric(value)) selectMetric(value);
+            }}
+          >
             <SelectTrigger
-              aria-label={t("Usage period")}
+              aria-label={t("Usage metric")}
               size="compact"
               variant="ghost"
               className="w-auto min-w-0"
             >
-              <SelectValue>{windowOptionLabel && m(windowOptionLabel)}</SelectValue>
+              <SelectValue>{metricOptionLabel && m(metricOptionLabel)}</SelectValue>
             </SelectTrigger>
             <SelectPopup align="end" alignItemWithTrigger={false}>
-              {WINDOW_OPTIONS.map((option) => (
-                <SelectItem
-                  key={option.days}
-                  value={String(option.days)}
-                  title={shortcutTitle(option)}
-                >
+              {METRIC_OPTIONS.map((option) => (
+                <SelectItem key={option.value} value={option.value} title={shortcutTitle(option)}>
                   {m(option.label)}
                 </SelectItem>
               ))}
             </SelectPopup>
           </Select>
-        )}
-        <Select
-          value={metric}
-          onValueChange={(value) => {
-            if (isUsageMetric(value)) selectMetric(value);
-          }}
-        >
-          <SelectTrigger
-            aria-label={t("Usage metric")}
-            size="compact"
-            variant="ghost"
-            className="w-auto min-w-0"
-          >
-            <SelectValue>{metricOptionLabel && m(metricOptionLabel)}</SelectValue>
-          </SelectTrigger>
-          <SelectPopup align="end" alignItemWithTrigger={false}>
-            {METRIC_OPTIONS.map((option) => (
-              <SelectItem key={option.value} value={option.value} title={shortcutTitle(option)}>
-                {m(option.label)}
-              </SelectItem>
-            ))}
-          </SelectPopup>
-        </Select>
-        <Button
-          onClick={refreshWindow}
-          aria-label={showingLimits ? t("Refresh limits") : t("Refresh usage")}
-          aria-busy={isRefreshing}
-          disabled={isRefreshing || (!showingLimits && !canReadDiagnostics)}
-          size="icon-sm"
-          variant="ghost"
-        >
-          <RefreshIcon size="sm" refreshing={isRefreshing} />
-        </Button>
+        </div>
       </div>
-    </div>
+    </>
   );
 
   return (
     <AppRouteModal label={t("Usage")} actionsRef={modalActionsRef}>
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <header className="@container/usage-header flex min-h-12 shrink-0 items-center gap-1 border-b ps-5 pe-2">
-          {topbarContent}
-          <AppRouteModalClose />
+        <header className="@container/usage-header grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center border-b sm:flex sm:min-h-12 sm:flex-row sm:gap-2 sm:ps-5 sm:pe-2">
+          {headerContent}
         </header>
 
         <ScrollArea className="min-h-0 flex-1" observeContent>

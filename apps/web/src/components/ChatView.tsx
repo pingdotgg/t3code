@@ -1,6 +1,5 @@
 import { PullRequestGlyph } from "./pullRequest/pullRequestIcons";
 import {
-  ArrowLeftIcon,
   Globe2,
   TerminalSquare,
   Files,
@@ -302,7 +301,6 @@ import { filterNonBotProjects } from "../lib/bot";
 import { BotPetIcon } from "./bot/BotPetIcon";
 import { BotEmptyWelcome } from "./bot/BotEmptyWelcome";
 import { DraftBotSupervisionToggle } from "./bot/DraftBotSupervisionToggle";
-import { useNavigateToMainApp } from "./sidebar/mainAppLocation";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useWorktreeRepositoryChoices } from "../hooks/useWorktreeRepositoryChoices";
@@ -412,7 +410,6 @@ import { useOpenFavoriteEditorShortcut } from "./chat/OpenInPickerShortcut";
 import {
   PanelLayoutControls,
   type PanelLayoutControlsProps,
-  type PanelShortcutId,
   PanelShortcutsFloatingDock,
   RightPanelMaximizeControl,
   WorkspaceTitlebarControls,
@@ -528,17 +525,6 @@ const ACTIVE_RUN_STATUSES: ReadonlySet<string> = new Set([
 ]);
 const EMPTY_PROVIDER_MODELS: ServerProvider["models"] = [];
 const EMPTY_USAGE_LIMIT_SOURCES: UsageLimitSourceSnapshots = [];
-const SURFACE_KIND_TO_PANEL_SHORTCUT: Readonly<Record<string, PanelShortcutId>> = {
-  preview: "browser",
-  terminal: "terminal",
-  files: "files",
-  file: "files",
-  diff: "diff",
-  "pull-request": "pull-request",
-  "pull-requests": "linked-items",
-  device: "device",
-  thread: "side-chat",
-};
 import type { CodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplates";
 
 const EMPTY_FEEDBACK_SUBMISSIONS: ReadonlyArray<CodexFeedbackSubmission> = [];
@@ -770,7 +756,6 @@ export default function ChatView(props: ChatViewProps) {
     reportFailure: false,
   });
   const canWriteSourceControl = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
-  const navigateToMainApp = useNavigateToMainApp();
   const setThreadRuntimeMode = useOrchestrationCommand(threadEnvironment.setRuntimeMode, {
     reportFailure: false,
   });
@@ -2631,8 +2616,8 @@ export default function ChatView(props: ChatViewProps) {
   const threadDetailsVisibility = resolveThreadDetailsVisibility(settings);
   const botDetailsVisibility = resolveBotDetailsVisibility(settings);
   const inlineDetailsPanelOpen = threadPanelPresentation === "inline" && threadPanelOpen;
-  const inlineDetailsPanelCoversControls =
-    inlineDetailsPanelOpen &&
+  const detailsPanelCoversControls =
+    threadPanelOpen &&
     (!isGitRepo || threadDetailsVisibility.branch) &&
     (!showComposerEnvironmentIndicator || threadDetailsVisibility.environment);
   const showComposerContextStrip =
@@ -2644,7 +2629,7 @@ export default function ChatView(props: ChatViewProps) {
       hasActiveProject: activeProject !== null && !isProviderSubagent,
       isGitRepo,
       showEnvironmentIndicator: showComposerEnvironmentIndicator,
-      inlineDetailsPanelCoversControls,
+      inlineDetailsPanelCoversControls: detailsPanelCoversControls,
     });
   const supportsThreadPullRequests = serverConfig !== null;
   const visiblePullRequests = visibleThreadPullRequests(
@@ -4301,6 +4286,7 @@ export default function ChatView(props: ChatViewProps) {
         icon: <Globe2 className="size-4" />,
         shortcut: "B",
         available: canOperatePreview && browserAvailable,
+        active: activeRightPanelSurface?.kind === "preview",
         onClick: () => {
           void createBrowserSurface();
         },
@@ -4311,6 +4297,7 @@ export default function ChatView(props: ChatViewProps) {
         icon: <TerminalSquare className="size-4" />,
         shortcut: "T",
         available: activeProject !== null && canOperateTerminal,
+        active: activeRightPanelSurface?.kind === "terminal" || terminalUiState.terminalOpen,
         onClick: addTerminalSurfaceStable,
       },
       {
@@ -4319,6 +4306,8 @@ export default function ChatView(props: ChatViewProps) {
         icon: <Files className="size-4" />,
         shortcut: "F",
         available: activeProject !== null,
+        active:
+          activeRightPanelSurface?.kind === "files" || activeRightPanelSurface?.kind === "file",
         onClick: addFilesSurfaceStable,
       },
       {
@@ -4327,6 +4316,7 @@ export default function ChatView(props: ChatViewProps) {
         icon: <FileDiff className="size-4" />,
         shortcut: "D",
         available: diffAvailable,
+        active: activeRightPanelSurface?.kind === "diff",
         onClick: addDiffSurfaceStable,
       },
       {
@@ -4335,6 +4325,7 @@ export default function ChatView(props: ChatViewProps) {
         icon: <PullRequestGlyph.pullRequest className="size-4" />,
         shortcut: "P",
         available: pullRequestSurfaceAvailable,
+        active: activeRightPanelSurface?.kind === "pull-request",
         onClick: addPullRequestSurfaceStable,
       },
       {
@@ -4343,6 +4334,7 @@ export default function ChatView(props: ChatViewProps) {
         icon: <Link className="size-4" />,
         shortcut: "L",
         available: linkedItemsSurfaceAvailable,
+        active: activeRightPanelSurface?.kind === "pull-requests",
         onClick: addPullRequestsSurfaceStable,
       },
       {
@@ -4351,6 +4343,7 @@ export default function ChatView(props: ChatViewProps) {
         icon: <Smartphone className="size-4" />,
         shortcut: "M",
         available: activeProject !== null && activeThreadRef !== null,
+        active: activeRightPanelSurface?.kind === "device",
         onClick: addDeviceSurfaceStable,
       },
       ...(sideChatsOffered
@@ -4361,6 +4354,7 @@ export default function ChatView(props: ChatViewProps) {
               icon: <MessagesSquare className="size-4" />,
               shortcut: "S",
               available: sideChat.available && !sideChatDisabledReason,
+              active: activeRightPanelSurface?.kind === "thread",
               onClick: openSideChatStable,
             },
           ]
@@ -4383,10 +4377,6 @@ export default function ChatView(props: ChatViewProps) {
   } satisfies PanelLayoutControlsProps;
   // Pinned panel shortcuts float in the right-edge capsule on wide chat columns; the header keeps
   // thread details, split toggle, and a narrow-width overflow menu fallback.
-  const activePanelShortcutId: PanelShortcutId | null =
-    rightPanelOpen && renderedRightPanelSurface !== null
-      ? (SURFACE_KIND_TO_PANEL_SHORTCUT[renderedRightPanelSurface.kind] ?? null)
-      : null;
   const chatHeaderPanelControls = (
     <PanelLayoutControls {...panelToggleControlProps} showTerminalControl={false} />
   );
@@ -4510,22 +4500,6 @@ export default function ChatView(props: ChatViewProps) {
             {botPage ? (
               <div className="flex min-w-0 flex-1 items-center justify-between gap-3">
                 <div className="flex min-w-0 items-center gap-2">
-                  <SharedTooltipTrigger
-                    render={<span className="flex shrink-0" />}
-                    label={gt`Return from ${{ name: botDisplayName }}`}
-                    side="bottom"
-                  >
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon-sm"
-                      className="shrink-0 [-webkit-app-region:no-drag]"
-                      aria-label={gt`Return from ${{ name: botDisplayName }}`}
-                      onClick={() => void navigateToMainApp()}
-                    >
-                      <ArrowLeftIcon className="size-4" aria-hidden strokeWidth={1.5} />
-                    </Button>
-                  </SharedTooltipTrigger>
                   <BotPetIcon
                     icon={settings.botIcon}
                     status={
@@ -4633,7 +4607,6 @@ export default function ChatView(props: ChatViewProps) {
             {!embedded && !botPage ? (
               <PanelShortcutsFloatingDock
                 shortcuts={panelToggleControlProps.shortcuts}
-                activeShortcutId={activePanelShortcutId}
                 inlineDetailsPanelOpen={inlineDetailsPanelOpen}
               />
             ) : null}
@@ -5289,9 +5262,7 @@ export default function ChatView(props: ChatViewProps) {
                   />
                 ) : (
                   <ThreadDetailsPanel
-                    {...(!showComposerContextStrip && inlineDetailsPanelOpen
-                      ? { branchToolbarRef }
-                      : {})}
+                    {...(!showComposerContextStrip && threadPanelOpen ? { branchToolbarRef } : {})}
                     anchor={threadPanelPopoverAnchorRef}
                     handle={threadPanelPopoverHandle}
                     forceNewWorktree={multipleModelSelections !== null || isAdhocGroupDraft}

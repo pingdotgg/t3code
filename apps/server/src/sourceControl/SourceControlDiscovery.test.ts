@@ -5,7 +5,9 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { providerAuth } from "@t3tools/source-control-core/server/discovery";
 import type * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
@@ -176,6 +178,66 @@ it.effect(
       }).pipe(
         Effect.provide(
           SourceControlDiscovery.layer.pipe(Layer.provide(makeLayerDiscovery(countingRun))),
+        ),
+        Effect.provideService(SpawnExecutableResolution, onPath),
+      );
+    }),
+);
+
+it.effect(
+  "keeps the discovery cache across unrelated settings changes and invalidates on discovery settings changes",
+  () =>
+    Effect.gen(function* () {
+      const runs = yield* Ref.make(0);
+      const processed = yield* Queue.unbounded<void>();
+      const countingRun: typeof run = (input) =>
+        Ref.update(runs, (count) => count + 1).pipe(Effect.andThen(run(input)));
+      const baseLayer = makeLayerDiscovery(countingRun);
+      const wrappedSettingsLayer = Layer.effect(
+        ServerSettings.ServerSettingsService,
+        Effect.gen(function* () {
+          const base = yield* ServerSettings.ServerSettingsService;
+          return {
+            ...base,
+            subscribeChanges: base.subscribeChanges.pipe(
+              Effect.map((stream) =>
+                stream.pipe(
+                  Stream.flatMap((next) =>
+                    Stream.concat(
+                      Stream.make(next),
+                      Stream.fromEffectDrain(Queue.offer(processed, undefined)),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          };
+        }),
+      ).pipe(Layer.provide(baseLayer));
+      const serviceLayer = Layer.merge(baseLayer, wrappedSettingsLayer);
+
+      yield* Effect.gen(function* () {
+        const discovery = yield* SourceControlDiscovery.SourceControlDiscovery;
+        const settings = yield* ServerSettings.ServerSettingsService;
+
+        yield* discovery.discover;
+        const initialRuns = yield* Ref.get(runs);
+        assert.isAbove(initialRuns, 0);
+
+        yield* settings.updateSettings({ autoDeleteMergedBranches: true });
+        yield* Queue.take(processed);
+        yield* discovery.discover;
+        assert.equal(yield* Ref.get(runs), initialRuns);
+
+        yield* settings.updateSettings({
+          sourceControlHosts: { github: { hosts: { "github.com": { enabled: false } } } },
+        });
+        yield* Queue.take(processed);
+        yield* discovery.discover;
+        assert.isAbove(yield* Ref.get(runs), initialRuns);
+      }).pipe(
+        Effect.provide(
+          Layer.merge(SourceControlDiscovery.layer.pipe(Layer.provide(serviceLayer)), serviceLayer),
         ),
         Effect.provideService(SpawnExecutableResolution, onPath),
       );

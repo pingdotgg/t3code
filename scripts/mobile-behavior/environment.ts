@@ -1,7 +1,8 @@
 // oxlint-disable effecttsgo/node-builtin-import -- the eval owns a server subprocess and a scratch workspace.
 /**
- * An isolated T3 server for one device run. Its only provider is `evalbot`, an Fx instance
- * backed by `fake-fx.ts`, so every reply is scripted. State lives under the run's `--out`.
+ * An isolated T3 server for one device run. Its only provider is `evalbot`, a local ACP
+ * Registry instance backed by `fake-fx.ts`, so every reply is scripted. State lives under
+ * the run's `--out`.
  */
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
@@ -112,13 +113,6 @@ function writeScratch(baseDir: string) {
   NodeFS.mkdirSync(control, { recursive: true });
   NodeFS.mkdirSync(workspace, { recursive: true });
   NodeFS.writeFileSync(NodePath.join(workspace, "README.md"), "# acme app\n");
-  // The / menu's pickable row; without it, fx finds only skills in folders above `--out`.
-  const skill = NodePath.join(workspace, ".fx/skills/eval-notes");
-  NodeFS.mkdirSync(skill, { recursive: true });
-  NodeFS.writeFileSync(
-    NodePath.join(skill, "SKILL.md"),
-    "---\nname: eval-notes\ndescription: Takes notes for the eval.\n---\nTake notes.\n",
-  );
   const git = (...args: string[]) =>
     NodeChildProcess.execFileSync("git", ["-C", workspace, ...args], { stdio: "ignore" });
   git("init", "-q");
@@ -135,10 +129,10 @@ function writeScratch(baseDir: string) {
     JSON.stringify({
       providerInstances: {
         [EVAL_INSTANCE]: {
-          driver: "fx",
+          driver: "acpRegistry",
           displayName: "Eval Bot",
           environment: [{ name: "T3_EVAL_FX_CONTROL_DIR", value: control }],
-          config: { enabled: true, binaryPath: launcher },
+          config: { enabled: true, source: "local", commandPath: launcher, commandArgs: ["acp"] },
         },
       },
     }),

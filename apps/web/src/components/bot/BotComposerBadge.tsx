@@ -85,13 +85,15 @@ export const BotComposerBadge = memo(function BotComposerBadge(props: {
   readonly hasLeadingShoulder: boolean;
   /** The active thread's environment; scopes the badge to that environment's Bot. */
   readonly environmentId?: EnvironmentId | null;
+  /** Hides the badge when banners, pending questions, or completion menus claim the dock width. */
+  readonly hidden?: boolean;
 }) {
   const pathname = useLocation({ select: (location) => location.pathname });
   const connectedEnvironmentIds = useConnectedEnvironmentIds();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const serverConfigs = useServerConfigs();
 
-  if (pathname === "/bot") return null;
+  if (props.hidden || pathname === "/bot") return null;
 
   const target = resolveBotTarget({
     connectedEnvironmentIds,

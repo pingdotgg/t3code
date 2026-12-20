@@ -392,6 +392,50 @@ describe("TraceDiagnostics", () => {
             "rpc.method": "sourceControl.toolsSubscribe",
           },
         },
+        {
+          name: "ws.rpc.server.getStorageCleanupReport",
+          traceId: "trace-storage-cleanup-stream",
+          spanId: "span-storage-cleanup-stream",
+          startMs: 8_960,
+          durationMs: 2_293,
+          attributes: {
+            "rpc.system.name": "effect_rpc",
+            "rpc.method": "server.getStorageCleanupReport",
+          },
+        },
+        {
+          name: "server.getDatabaseStorage",
+          traceId: "trace-database-storage-stream",
+          spanId: "span-database-storage-stream",
+          startMs: 8_970,
+          durationMs: 2_293,
+          attributes: {
+            "rpc.system": "effect-rpc",
+            "rpc.method": "server.getDatabaseStorage",
+          },
+        },
+        {
+          name: "ws.rpc.terminal.attach",
+          traceId: "trace-terminal-attach-stream",
+          spanId: "span-terminal-attach-stream",
+          startMs: 8_980,
+          durationMs: 5_810,
+          attributes: {
+            "rpc.system.name": "effect_rpc",
+            "rpc.method": "terminal.attach",
+          },
+        },
+        {
+          name: "ws.rpc.workflows.counts",
+          traceId: "trace-workflows-counts-stream",
+          spanId: "span-workflows-counts-stream",
+          startMs: 8_990,
+          durationMs: 42_000,
+          attributes: {
+            "rpc.system": "effect-rpc",
+            "rpc.method": "workflows.counts",
+          },
+        },
       ];
       const diagnostics = aggregateLines([
         ...longLived.map(record),

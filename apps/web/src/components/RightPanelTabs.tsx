@@ -1298,8 +1298,15 @@ function RightPanelTab(
       )}
     </>
   );
+  const tabAccessibleLabel =
+    tabActivityState === null
+      ? title
+      : gt`${{ title }}, ${{ state: messages(SIDE_CHAT_STATE_LABELS[tabActivityState]) }}`;
   return (
     <div
+      role="tab"
+      aria-selected={props.active}
+      aria-label={tabAccessibleLabel}
       data-active-tab={props.active}
       data-selected-tab={props.selected || undefined}
       onClick={(event) => {
@@ -1791,7 +1798,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     >
       <div
         className={cn(
-          "flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] shrink-0 items-center gap-1 pl-2",
+          "flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] shrink-0 items-center gap-1 pl-2 dark:border-b dark:border-border/80",
           props.mode === "inline" && !props.layoutControls
             ? props.maximized
               ? "pr-20"
@@ -1821,61 +1828,67 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             }}
           >
             <div className="flex h-full w-max min-w-full items-center gap-1 in-data-dragging-selection:overflow-x-clip">
-              <SortableTabList
-                key={props.selectionScope}
-                surfaces={props.surfaces}
-                selectedIds={selectedIds}
-                onClearSelection={clearSelection}
-                onMove={props.onMoveSurfaces}
+              <div
+                role="tablist"
+                aria-label={gt`Panel tabs`}
+                className="flex h-full items-center gap-1"
               >
-                {props.surfaces.map((surface) => {
-                  const previewTabId = previewTabIdOf(surface, props.previewSessions);
-                  const favicon = previewFaviconOf(
-                    surface,
-                    props.previewSessions,
-                    props.desktopByTabId,
-                  );
-                  return (
-                    <RightPanelTab
-                      key={surface.id}
-                      surface={surface}
-                      dragDisabled={!props.onMoveSurfaces || renamingDevice === surface.id}
-                      active={surface.id === props.activeSurfaceId}
-                      selected={selectedIds.includes(surface.id)}
-                      tabListRef={tabListRef}
-                      pending={props.pendingSurfaceIds.has(surface.id)}
-                      title={surfaceTitle(
-                        surface,
-                        props.previewSessions,
-                        props.terminalLabelsById,
-                        messages,
-                      )}
-                      audio={tabAudioState(
-                        previewTabId ? (props.desktopByTabId[previewTabId] ?? null) : null,
-                      )}
-                      audioRuntimeTabId={
-                        previewTabId ? (props.previewRuntimeTabId?.(previewTabId) ?? null) : null
-                      }
-                      previewUrl={favicon.url}
-                      previewCapturedUrl={favicon.capturedUrl}
-                      theme={resolvedTheme}
-                      environmentId={props.environmentId}
-                      pullRequestStatusSeed={props.pullRequestStatusSeeds?.[surface.id]}
-                      subagentsStatus={props.subagentsStatus}
-                      renaming={renamingDevice === surface.id}
-                      canRename={props.onRenameDevice !== undefined}
-                      ownsDesktopTitleBar={ownsDesktopTitleBar}
-                      onActivate={onActivateTab}
-                      onKeepFile={onKeepFileTab}
-                      onClose={onCloseTab}
-                      onAuxClick={onTabAuxClick}
-                      onContextMenu={onTabContextMenu}
-                      onStartRename={onStartRenameTab}
-                      onFinishRename={onFinishRenameTab}
-                    />
-                  );
-                })}
-              </SortableTabList>
+                <SortableTabList
+                  key={props.selectionScope}
+                  surfaces={props.surfaces}
+                  selectedIds={selectedIds}
+                  onClearSelection={clearSelection}
+                  onMove={props.onMoveSurfaces}
+                >
+                  {props.surfaces.map((surface) => {
+                    const previewTabId = previewTabIdOf(surface, props.previewSessions);
+                    const favicon = previewFaviconOf(
+                      surface,
+                      props.previewSessions,
+                      props.desktopByTabId,
+                    );
+                    return (
+                      <RightPanelTab
+                        key={surface.id}
+                        surface={surface}
+                        dragDisabled={!props.onMoveSurfaces || renamingDevice === surface.id}
+                        active={surface.id === props.activeSurfaceId}
+                        selected={selectedIds.includes(surface.id)}
+                        tabListRef={tabListRef}
+                        pending={props.pendingSurfaceIds.has(surface.id)}
+                        title={surfaceTitle(
+                          surface,
+                          props.previewSessions,
+                          props.terminalLabelsById,
+                          messages,
+                        )}
+                        audio={tabAudioState(
+                          previewTabId ? (props.desktopByTabId[previewTabId] ?? null) : null,
+                        )}
+                        audioRuntimeTabId={
+                          previewTabId ? (props.previewRuntimeTabId?.(previewTabId) ?? null) : null
+                        }
+                        previewUrl={favicon.url}
+                        previewCapturedUrl={favicon.capturedUrl}
+                        theme={resolvedTheme}
+                        environmentId={props.environmentId}
+                        pullRequestStatusSeed={props.pullRequestStatusSeeds?.[surface.id]}
+                        subagentsStatus={props.subagentsStatus}
+                        renaming={renamingDevice === surface.id}
+                        canRename={props.onRenameDevice !== undefined}
+                        ownsDesktopTitleBar={ownsDesktopTitleBar}
+                        onActivate={onActivateTab}
+                        onKeepFile={onKeepFileTab}
+                        onClose={onCloseTab}
+                        onAuxClick={onTabAuxClick}
+                        onContextMenu={onTabContextMenu}
+                        onStartRename={onStartRenameTab}
+                        onFinishRename={onFinishRenameTab}
+                      />
+                    );
+                  })}
+                </SortableTabList>
+              </div>
               {props.open !== false && canAddSurface ? (
                 <Menu open={addSurfaceMenuOpen} onOpenChange={setAddSurfaceMenuOpen}>
                   <SharedTooltipTrigger

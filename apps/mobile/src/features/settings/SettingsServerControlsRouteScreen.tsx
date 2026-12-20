@@ -3,6 +3,8 @@ import { useNavigation } from "@react-navigation/native";
 import { SettingsRow } from "./components/SettingsRow";
 import { AuthSettingsWriteScope, codexMcpToolApprovalKey } from "@t3tools/contracts";
 import { readEnvironmentScope, useEnvironmentsWithScope } from "../../state/session";
+import { sourceControlEnvironment } from "../../state/sourceControl";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
 import {
@@ -30,6 +32,7 @@ import { BranchNamingSettings } from "./components/BranchNamingSettings";
 import { DatabaseStorageNotice } from "./components/DatabaseStorageNotice";
 import { ListChoiceRow as SettingsChoiceRow } from "../../components/ui/ListChoiceRow";
 import { SymbolView } from "../../components/ui/AppSymbol";
+import * as Dialog from "../../components/ui/Dialog";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { SourceControlProvidersSection } from "./components/SourceControlProvidersSection";
@@ -293,10 +296,13 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
     reference === null ||
     displayTargets.some((entry) => entry.settings[key] !== reference.settings[key]);
   const writeSettings = useSettingsWriter();
+  const refreshTools = useAtomCommand(sourceControlEnvironment.refreshTools, {
+    reportFailure: false,
+  });
   const [approvalsOpen, setApprovalsOpen] = useState(false);
   const rememberedApprovals =
     props.page === "threads" ? projectToolApprovals(targets, projectGroups) : [];
-  const write = (patch: ServerSettingsPatch) => {
+  const write = (patch: ServerSettingsPatch, onSaved?: () => void) => {
     if (writeInFlight.current) {
       const queued = queuedPatch.current;
       queuedPatch.current = {
@@ -317,16 +323,20 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
     writeInFlight.current = true;
     setPendingTargets(targets);
     setPendingWrites((count) => count + 1);
-    void writeSettings(targets, writes).finally(() => {
-      writeInFlight.current = false;
-      setPendingTargets(null);
-      setPendingWrites((count) => count - 1);
-      const queued = queuedPatch.current;
-      queuedPatch.current = null;
-      // These targets may not show this write yet, so send it again with the
-      // queued patch; project overrides are replaced whole.
-      if (queued?.key === targetsKey) write({ ...patch, ...queued.patch });
-    });
+    void writeSettings(targets, writes)
+      .then(() => {
+        onSaved?.();
+      })
+      .finally(() => {
+        writeInFlight.current = false;
+        setPendingTargets(null);
+        setPendingWrites((count) => count - 1);
+        const queued = queuedPatch.current;
+        queuedPatch.current = null;
+        // These targets may not show this write yet, so send it again with the
+        // queued patch; project overrides are replaced whole.
+        if (queued?.key === targetsKey) write({ ...patch, ...queued.patch });
+      });
   };
   const clearProjectOverrides = () => {
     if (
@@ -930,6 +940,76 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                         value={effectiveBotName(reference.settings.botName)}
                         valuePosition="trailing"
                         target="SettingsBot"
+                      />
+                    </View>
+                  ) : null}
+                </SettingsSection>
+                <SettingsSection title={t("Meituan integration")}>
+                  <SettingsSwitchRow
+                    icon="cube"
+                    label={t("Enable Meituan integration")}
+                    subtitle={managedSubtitle(
+                      "meituanIntegrationEnabled",
+                      projectSelected
+                        ? gt`Environment-wide setting. Select All projects to change it.`
+                        : t(
+                            "Connect Meituan Code, MEP ONES / MCM, DaXiang, Meituan Skills, and OIDC. Turning it off hides Meituan integration and pauses automatic activity while retaining saved settings and history.",
+                          ),
+                    )}
+                    value={uniform("meituanIntegrationEnabled")}
+                    disabled={
+                      disabledFor("meituanIntegrationEnabled") ||
+                      !displayTargets.every(
+                        (target) =>
+                          target.environment.serverConfig.environment.capabilities
+                            .meituanIntegration === true,
+                      )
+                    }
+                    onValueChange={(value) => {
+                      if (value) {
+                        const legacyRescanEnvironmentIds = new Set(
+                          displayTargets
+                            .filter((target) => {
+                              const capabilities =
+                                target.environment.serverConfig.environment.capabilities;
+                              return (
+                                capabilities.sourceControlToolMaintenance === true &&
+                                capabilities.toolStatusFollowsSettings !== true
+                              );
+                            })
+                            .map((target) => target.environment.environmentId),
+                        );
+                        write(
+                          { meituanIntegrationEnabled: true },
+                          legacyRescanEnvironmentIds.size > 0
+                            ? () => {
+                                for (const environmentId of legacyRescanEnvironmentIds) {
+                                  void refreshTools({ environmentId, input: {} });
+                                }
+                              }
+                            : undefined,
+                        );
+                        return;
+                      }
+                      Dialog.confirm({
+                        title: t("Meituan integration"),
+                        message: t(
+                          "Pause Meituan integration on this environment? Saved settings and history are retained. WeChat, GitHub and local tasks are unaffected.",
+                        ),
+                        confirmText: t("Disable"),
+                        destructive: true,
+                        onConfirm: () => write({ meituanIntegrationEnabled: false }),
+                      });
+                    }}
+                  />
+                  {displayTargets.some(
+                    (target) => target.settings.meituanIntegrationEnabled === true,
+                  ) ? (
+                    <View className="border-t border-border-subtle">
+                      <SettingsRow
+                        icon="cube"
+                        label={t("Configure Meituan integration")}
+                        target="SettingsMeituan"
                       />
                     </View>
                   ) : null}

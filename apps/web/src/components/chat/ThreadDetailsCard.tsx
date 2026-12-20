@@ -119,12 +119,14 @@ export function ThreadDetailsCard({
     environmentId,
     threadId,
   ]);
+  // Avoid contain-paint and backdrop-filter here so nested glass menus cannot wipe this card in Chromium.
   const card = (
     <div
       className={cn(
-        "dropdown-glass isolate contain-paint grid max-h-full grid-rows-[minmax(0,1fr)] overflow-hidden rounded-2xl",
-        mode === "popover" &&
-          "max-h-[min(calc(100dvh-6.5rem),calc(var(--available-height,100dvh)-1rem))]",
+        "grid max-h-full grid-rows-[minmax(0,1fr)] overflow-hidden rounded-2xl border border-border/80 bg-popover/96 text-popover-foreground",
+        mode === "popover"
+          ? "max-h-[min(calc(100dvh-6.5rem),calc(var(--available-height,100dvh)-1rem))] shadow-lg shadow-black/20 dark:shadow-xl dark:shadow-black/55"
+          : "shadow-xs",
       )}
       style={placement ? { maxHeight: height } : undefined}
       onContextMenu={onContextMenu}

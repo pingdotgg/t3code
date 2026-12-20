@@ -1476,7 +1476,12 @@ function KeybindingsGroups(props: KeybindingsGroupsProps) {
   const m = useMessages();
   const anchorIds = keybindingAnchorIds(groups.flatMap((group) => group.rows));
   return groups.map((group) => (
-    <SettingsSection key={group.id} id={`keybindings-${group.id}`} title={m(group.title)}>
+    <SettingsSection
+      key={group.id}
+      id={`keybindings-${group.id}`}
+      title={m(group.title)}
+      className="scroll-mt-36"
+    >
       {group.rows.map((row) => (
         <KeybindingSettingsRow
           key={row.id}
@@ -1513,8 +1518,9 @@ function BrowserKeybindingNotice() {
       <TooltipTrigger
         delay={200}
         render={
-          <Button size="icon-micro" variant="ghost-muted" aria-label={message}>
-            <TriangleAlertIcon className="size-3.5 text-warning" />
+          <Button size="xs" variant="warning-outline" aria-label={message}>
+            <TriangleAlertIcon aria-hidden />
+            {gt`Browser limits`}
           </Button>
         }
       />
@@ -1728,41 +1734,72 @@ export function KeybindingsSettingsPanel() {
     onRemove: removeKeybinding,
   };
 
+  const jumpToGroup = (groupId: string) => {
+    const prefersReducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    document.getElementById(`keybindings-${groupId}`)?.scrollIntoView({
+      behavior: prefersReducedMotion ? "auto" : "smooth",
+      block: "start",
+    });
+  };
+
   return (
     <SettingsPageContainer>
-      <SettingsSection
-        {...searchableSetting("keybindings")}
-        headerAction={!isElectron ? <BrowserKeybindingNotice /> : null}
-      >
-        <div className="flex flex-wrap items-center gap-2 px-3 py-3 sm:px-4">
-          <KeybindingsSearchInput query={query} onChange={setQuery} inputRef={searchInputRef} />
-          <Button
-            type="button"
-            variant="outline"
-            disabled={isAddingBinding || !canWriteSettings}
-            onClick={() => setIsAddingBinding(true)}
-          >
-            <PlusIcon aria-hidden className="size-4" />
-            {t("Add keybinding")}
-          </Button>
-          <SharedTooltipTrigger
-            render={
+      <div className="sticky top-0 z-10 -mx-2 bg-background/95 px-2 pt-1 pb-2 backdrop-blur-xs">
+        <SettingsSection
+          {...searchableSetting("keybindings")}
+          headerAction={!isElectron ? <BrowserKeybindingNotice /> : null}
+        >
+          <div className="flex flex-col gap-2.5 px-3 py-3 sm:px-4">
+            <div className="flex flex-wrap items-center gap-2">
+              <KeybindingsSearchInput query={query} onChange={setQuery} inputRef={searchInputRef} />
               <Button
                 type="button"
                 variant="outline"
-                size="icon"
-                disabled={!keybindingsConfigPath || !canOpenKeybindingsFile}
-                onClick={openKeybindingsFile}
-                aria-label={t("Open keybindings.json")}
+                disabled={isAddingBinding || !canWriteSettings}
+                onClick={() => setIsAddingBinding(true)}
               >
-                <FileJsonIcon aria-hidden className="size-4" />
+                <PlusIcon aria-hidden className="size-4" />
+                {t("Add keybinding")}
               </Button>
-            }
-            label={t("Open keybindings.json")}
-            side="top"
-          />
-        </div>
-      </SettingsSection>
+              <SharedTooltipTrigger
+                render={
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="icon"
+                    disabled={!keybindingsConfigPath || !canOpenKeybindingsFile}
+                    onClick={openKeybindingsFile}
+                    aria-label={t("Open keybindings.json")}
+                  >
+                    <FileJsonIcon aria-hidden className="size-4" />
+                  </Button>
+                }
+                label={t("Open keybindings.json")}
+                side="top"
+              />
+            </div>
+            {shownGroups && shownGroups.length > 1 ? (
+              <nav
+                aria-label={gt`Jump to keybinding group`}
+                className="flex flex-wrap items-center gap-1.5"
+              >
+                {shownGroups.map((group) => (
+                  <Button
+                    key={group.id}
+                    type="button"
+                    size="xs-pill"
+                    variant="outline"
+                    onClick={() => jumpToGroup(group.id)}
+                  >
+                    <span>{m(group.title)}</span>
+                    <span className="tabular-nums text-muted-foreground">{group.rows.length}</span>
+                  </Button>
+                ))}
+              </nav>
+            ) : null}
+          </div>
+        </SettingsSection>
+      </div>
 
       {!canWriteSettings ? (
         <p className="text-xs text-muted-foreground">

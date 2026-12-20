@@ -30,6 +30,7 @@ import {
   EyeOffIcon,
   MonitorIcon,
 } from "lucide-react";
+import { useGT } from "gt-react";
 import type { ComponentProps, ReactNode } from "react";
 import { memo, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "@tanstack/react-router";
@@ -301,6 +302,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
   onToggleArchived?: (() => void) | undefined;
 }) {
   const t = useUiTranslation();
+  const gt = useGT();
   const privacyModeEnabled = usePrivacyModeEnabled();
   const interfaceFontSize = useClientSettings((settings) => settings.fontSizeInterface);
   const footerRowRef = useRef<HTMLDivElement>(null);
@@ -599,12 +601,12 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
         {overflowShortcuts.length > 0 ? (
           <Menu>
             <SharedTooltipTrigger
-              label={t("Sidebar shortcuts")}
+              label={gt`More sidebar shortcuts`}
               render={
                 <MenuTrigger
                   render={
                     <SidebarMenuButton
-                      aria-label={t("Sidebar shortcuts")}
+                      aria-label={gt`More sidebar shortcuts`}
                       ref={shortcutsMenuButtonRef}
                       size="icon"
                     />

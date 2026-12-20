@@ -8,6 +8,7 @@ import {
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Option from "effect/Option";
 import { afterEach, vi } from "vite-plus/test";
 import {
   ConnectionBlockedError,
@@ -21,6 +22,7 @@ import {
   nextRejectedSecondaryBootstrap,
   prepareDesktopSshEnvironment,
   provisionDesktopSshEnvironment,
+  resolvePrimaryEnvironmentAuthBearerToken,
   secondaryRegistrationsToRetainAfterTopologyRead,
 } from "./platform.ts";
 import { APP_VERSION } from "../branding.ts";
@@ -413,4 +415,56 @@ describe("desktop-local bearer cache across token changes", () => {
     ).toBe(true);
     expect(canReuseCachedPlatformRegistration(cached, "http://b|ws://b", 10_000)).toBe(false);
   });
+});
+
+describe("resolvePrimaryEnvironmentAuthBearerToken", () => {
+  it.effect("returns the desktop bearer token without checking browser session state", () =>
+    Effect.gen(function* () {
+      const checkSession = vi.fn(async () => false);
+      const token = yield* resolvePrimaryEnvironmentAuthBearerToken(
+        async () => "desktop-token",
+        checkSession,
+      );
+
+      expect(token).toEqual(Option.some("desktop-token"));
+      expect(checkSession).not.toHaveBeenCalled();
+    }),
+  );
+
+  it.effect("returns none when a browser session cookie is authenticated", () =>
+    Effect.gen(function* () {
+      const token = yield* resolvePrimaryEnvironmentAuthBearerToken(
+        async () => null,
+        async () => true,
+      );
+
+      expect(token).toEqual(Option.none());
+    }),
+  );
+
+  it.effect("blocks with an authentication error when the browser session is unpaired", () =>
+    Effect.gen(function* () {
+      const error = yield* resolvePrimaryEnvironmentAuthBearerToken(
+        async () => null,
+        async () => false,
+      ).pipe(Effect.flip);
+
+      expect(error).toBeInstanceOf(ConnectionBlockedError);
+      expect(error).toMatchObject({ reason: "authentication" });
+    }),
+  );
+
+  it.effect("treats a failed browser session check as a transient error", () =>
+    Effect.gen(function* () {
+      const error = yield* resolvePrimaryEnvironmentAuthBearerToken(
+        async () => null,
+        async () => {
+          throw new Error("server restarting");
+        },
+      ).pipe(Effect.flip);
+
+      expect(error).toBeInstanceOf(ConnectionTransientError);
+      expect(error).toMatchObject({ reason: "remote-unavailable" });
+    }),
+  );
 });

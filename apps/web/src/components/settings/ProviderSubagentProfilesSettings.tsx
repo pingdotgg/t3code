@@ -38,7 +38,7 @@ import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Textarea } from "../ui/textarea";
-import { SETTINGS_PICKER_TRIGGER_CLASSNAME, SettingsSection } from "./settingsLayout";
+import { SETTINGS_PICKER_TRIGGER_CLASSNAME, SettingsRow, SettingsSection } from "./settingsLayout";
 
 interface TierDraft {
   readonly id: string;
@@ -109,34 +109,41 @@ export function SubagentDelegationModeSettings({
   };
 
   return (
-    <SettingsSection id="subagent-delegation-mode" variant="plain" title={gt`Subagent delegation`}>
-      <div className="grid gap-3 px-3 py-4 sm:px-4">
-        <div className="grid gap-2 sm:grid-cols-[minmax(0,12rem)_minmax(0,1fr)] sm:items-center sm:gap-4">
-          <Label htmlFor={id + "-mode"}>{gt`Delegation mode`}</Label>
-          <Select
-            value={mode}
-            onValueChange={(value) => void handleModeChange(value)}
-            disabled={saving || !permitted}
-          >
-            <SelectTrigger id={id + "-mode"} aria-label={gt`Subagent delegation mode`}>
-              <SelectValue>
-                {mode === "mcp"
-                  ? gt`Unified MCP (delegate_task)`
-                  : gt`Provider native (Codex / Claude)`}
-              </SelectValue>
-            </SelectTrigger>
-            <SelectPopup>
-              <SelectItem value="mcp">{gt`Unified MCP (delegate_task)`}</SelectItem>
-              <SelectItem value="native">{gt`Provider native (Codex / Claude)`}</SelectItem>
-            </SelectPopup>
-          </Select>
-        </div>
-        <p className="text-xs text-muted-foreground">
-          {mode === "mcp"
+    <SettingsSection id="subagent-delegation-mode" title={gt`Subagent delegation`}>
+      <SettingsRow
+        title={<label htmlFor={id + "-mode"}>{gt`Delegation mode`}</label>}
+        description={
+          mode === "mcp"
             ? gt`All providers delegate subagents through MCP delegate_task using the configured subagents below. Codex and Claude native subagent tools are disabled.`
-            : gt`Codex and Claude prefer their built-in native subagents. MCP delegate_task is still used for cross-provider or explicit profile delegation.`}
-        </p>
-      </div>
+            : gt`Codex and Claude prefer their built-in native subagents. MCP delegate_task is still used for cross-provider or explicit profile delegation.`
+        }
+        control={
+          <div className="w-full sm:w-64">
+            <Select
+              value={mode}
+              onValueChange={(value) => void handleModeChange(value)}
+              disabled={saving || !permitted}
+            >
+              <SelectTrigger
+                id={id + "-mode"}
+                size="sm"
+                className="w-full min-w-0"
+                aria-label={gt`Subagent delegation mode`}
+              >
+                <SelectValue>
+                  {mode === "mcp"
+                    ? gt`Unified MCP (delegate_task)`
+                    : gt`Provider native (Codex / Claude)`}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectPopup align="end" alignItemWithTrigger={false}>
+                <SelectItem value="mcp">{gt`Unified MCP (delegate_task)`}</SelectItem>
+                <SelectItem value="native">{gt`Provider native (Codex / Claude)`}</SelectItem>
+              </SelectPopup>
+            </Select>
+          </div>
+        }
+      />
     </SettingsSection>
   );
 }
@@ -155,7 +162,7 @@ export function ProviderSubagentProfilesSettings({
   const enabledEntries = allEntries.filter((entry) => entry.snapshot.enabled);
 
   return (
-    <SettingsSection id="provider-subagent-profiles" variant="plain" title={gt`Provider subagents`}>
+    <SettingsSection id="provider-subagent-profiles" title={gt`Provider subagents`}>
       <div className="divide-y divide-border">
         {enabledEntries.length === 0 ? (
           <p className="px-3 py-6 text-sm text-muted-foreground sm:px-4">

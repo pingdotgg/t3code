@@ -155,7 +155,6 @@ const TEXT_GENERATION_FALLBACK_DRIVERS = [
   "codex",
   "claudeAgent",
   "cursor",
-  "muse",
   "pi",
   "opencode",
   "antigravity",

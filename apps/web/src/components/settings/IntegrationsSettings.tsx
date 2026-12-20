@@ -95,7 +95,6 @@ import {
 } from "../ui/alert-dialog";
 import { Button } from "../ui/button";
 import { DraftInput } from "../ui/draft-input";
-import { NumberField, NumberFieldGroup, NumberFieldInput } from "../ui/number-field";
 import {
   Select,
   SelectGroup,
@@ -123,7 +122,7 @@ import {
 } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 import { AdvancedSettings } from "./AdvancedSettings";
-import { commitNumberFieldOnEnter } from "./commitNumberFieldOnEnter";
+import { SettingsNumberStepper } from "./SettingsNumberStepper";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { BrowserImportWizard, type WizardTarget } from "./BrowserImportWizard";
 import { ZenCookieSyncSettings } from "./ZenCookieSyncSettings";
@@ -174,8 +173,6 @@ function browserProfileRemovalAvailable(
 }
 
 const RESPONSIVE_SEED_SIZE = { width: 1280, height: 800 } as const;
-
-const NO_GROUPING: Intl.NumberFormatOptions = { useGrouping: false };
 
 const APPEARANCE_LABELS: Readonly<Record<PreviewAppearancePreference, string | Msg>> = {
   system: msg({ context: "appearance follows the system" })`System`,
@@ -442,42 +439,25 @@ function BrowserViewportSetting({ disabled }: { readonly disabled: boolean }) {
           </Select>
 
           {sized ? (
-            <div className="flex min-w-0 items-center gap-1">
-              <NumberField
+            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+              <SettingsNumberStepper
                 value={presentedSize.width}
                 min={PREVIEW_VIEWPORT_MIN_DIMENSION}
                 max={PREVIEW_VIEWPORT_MAX_DIMENSION}
                 disabled={disabled}
-                format={NO_GROUPING}
-                size="sm"
-                className="w-20"
+                ariaLabel={t("Default viewport width")}
                 onValueCommitted={(value) => commitDimension("width", value)}
-              >
-                <NumberFieldGroup>
-                  <NumberFieldInput
-                    aria-label={t("Default viewport width")}
-                    onKeyDown={commitNumberFieldOnEnter}
-                  />
-                </NumberFieldGroup>
-              </NumberField>
+              />
               <span className="text-xs text-muted-foreground">×</span>
-              <NumberField
+              <SettingsNumberStepper
                 value={presentedSize.height}
                 min={PREVIEW_VIEWPORT_MIN_DIMENSION}
                 max={PREVIEW_VIEWPORT_MAX_DIMENSION}
                 disabled={disabled}
-                format={NO_GROUPING}
-                size="sm"
-                className="w-20"
+                ariaLabel={t("Default viewport height")}
+                unit="px"
                 onValueCommitted={(value) => commitDimension("height", value)}
-              >
-                <NumberFieldGroup>
-                  <NumberFieldInput
-                    aria-label={t("Default viewport height")}
-                    onKeyDown={commitNumberFieldOnEnter}
-                  />
-                </NumberFieldGroup>
-              </NumberField>
+              />
               <SharedTooltipTrigger
                 render={
                   <Button
@@ -985,14 +965,16 @@ function LocalDeviceSettings({ environmentId }: { environmentId: EnvironmentId |
             key: "localDeviceIdleMinutes",
             setting: searchableSetting("local-device-idle-minutes"),
             description: gt`Close local simulators started by T3 Code after this long without agent use. Enter 0 to turn off idle shutdown.`,
+            unit: gt`min`,
           },
           {
             key: "maxLocalDeviceInstances",
             setting: searchableSetting("max-local-device-instances"),
             description: gt`Limits how many local simulators can run or start at once. Enter 0 for no limit.`,
+            unit: undefined,
           },
         ] as const
-      ).map(({ key, setting, description }) => {
+      ).map(({ key, setting, description, unit }) => {
         const value = settings?.[key] ?? DEFAULT_SERVER_SETTINGS[key];
         return (
           <SettingsRow
@@ -1000,14 +982,13 @@ function LocalDeviceSettings({ environmentId }: { environmentId: EnvironmentId |
             {...setting}
             description={description}
             control={
-              <NumberField
+              <SettingsNumberStepper
                 value={value}
                 min={0}
                 max={Number.MAX_SAFE_INTEGER}
                 disabled={!environmentId || !editable}
-                format={NO_GROUPING}
-                size="sm"
-                className="w-24"
+                ariaLabel={setting.title}
+                unit={unit}
                 onValueCommitted={(next) => {
                   if (
                     !environmentId ||
@@ -1021,14 +1002,7 @@ function LocalDeviceSettings({ environmentId }: { environmentId: EnvironmentId |
                     return;
                   void update({ environmentId, input: { patch: { [key]: next } } });
                 }}
-              >
-                <NumberFieldGroup>
-                  <NumberFieldInput
-                    aria-label={setting.title}
-                    onKeyDown={commitNumberFieldOnEnter}
-                  />
-                </NumberFieldGroup>
-              </NumberField>
+              />
             }
           />
         );

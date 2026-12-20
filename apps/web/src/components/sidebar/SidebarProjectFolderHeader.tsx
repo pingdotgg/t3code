@@ -66,9 +66,8 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
   const gt = useGT();
   const m = useMessages();
   const { group, disambiguator, collapsed, hiddenThreads } = props;
-  const fullDisplayName = disambiguator
-    ? `${group.displayName} · ${disambiguator}`
-    : group.displayName;
+  const displayName = group.isScratch ? gt`No project` : group.displayName;
+  const fullDisplayName = disambiguator ? `${displayName} · ${disambiguator}` : displayName;
   const [dragOver, setDragOver] = useState(false);
   const [cutOffName, setCutOffName] = useState<string | null>(null);
   const canDrop =
@@ -159,7 +158,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
               }}
               className="min-w-0 flex-1 truncate text-sm font-medium text-sidebar-foreground/90"
               data-privacy={group.isScratch ? undefined : "project"}
-              dir={textDirection(group.displayName)}
+              dir={textDirection(displayName)}
             />
           }
           label={
@@ -172,7 +171,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
           align="start"
           disabled={cutOffName !== fullDisplayName}
         >
-          {group.displayName}
+          {displayName}
           {disambiguator ? (
             <span className="font-normal text-sidebar-muted-foreground"> · {disambiguator}</span>
           ) : null}
@@ -219,14 +218,14 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
               data-sidebar-action-for={rowId}
               size="icon-xs"
               variant="ghost-muted"
-              aria-label={gt`New thread in ${{ project: group.displayName }}`}
+              aria-label={gt`New thread in ${{ project: displayName }}`}
               onClick={() => props.onNewThread(group)}
             />
           }
           label={
             <>
               <T>
-                New thread in <Var>{group.displayName}</Var>
+                New thread in <Var>{displayName}</Var>
               </T>
             </>
           }

@@ -2,6 +2,7 @@ import type { NativeSubagentPolicy } from "@t3tools/contracts";
 import * as CodexSampleUsage from "../../usage/CodexSampleUsage.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { codexConnectionMode } from "@t3tools/shared/codexByok";
+import { readForkSubagentSettings } from "./fork/subagentForkPolicy.ts";
 import {
   recordCodexSteers,
   type CodexSteerState,
@@ -2468,23 +2469,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
     threadId === null ? Effect.undefined : mcpSessions.read(threadId);
   const { clientFactory, digest, fileSystem, idAllocator, serverConfig } = adapterOptions;
   const nativeSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
-  const subagentDelegationMode = Option.isSome(nativeSettings)
-    ? nativeSettings.value.getSettings.pipe(
-        Effect.map((settings) => settings.subagentDelegationMode),
-        Effect.orElseSucceed(() => "native" as const),
-      )
-    : Effect.succeed("native" as const);
+  const subagentSettings = readForkSubagentSettings(nativeSettings, adapterOptions.instanceId);
+  const subagentDelegationMode = subagentSettings.pipe(Effect.map((s) => s.delegationMode));
   const nativeSubagentPolicy = (hasT3Mcp: boolean) =>
-    Option.isSome(nativeSettings)
-      ? nativeSettings.value.getSettings.pipe(
-          Effect.map((settings): NativeSubagentPolicy | undefined =>
-            settings.subagentDelegationMode === "mcp" && hasT3Mcp
-              ? { mode: "inherit", enabled: false }
-              : settings.nativeSubagentDefaults[adapterOptions.instanceId],
-          ),
-          Effect.orElseSucceed(() => undefined),
-        )
-      : Effect.undefined;
+    subagentSettings.pipe(
+      Effect.map((s): NativeSubagentPolicy | undefined =>
+        s.delegationMode === "mcp" && hasT3Mcp ? { mode: "inherit", enabled: false } : s.policy,
+      ),
+    );
   const continuationRequests = adapterOptions.continuationRequests;
   const validateConnection = (thread: OrchestrationV2ProviderThread) => {
     const saved = thread.nativeMetadata?.codexConnectionKey;

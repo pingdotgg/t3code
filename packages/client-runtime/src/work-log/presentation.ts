@@ -849,12 +849,29 @@ function toolGroupActionLabel(action: ToolGroupAction, count: number, resolve: M
   }
 }
 
-function joinClauses(items: ReadonlyArray<string>, resolve: M): string {
-  if (items.length < 2) return items[0] ?? "";
-  if (items.length === 2) {
-    return resolve(msg`${{ first: items[0]! }} and ${{ second: items[1]! }}`);
+const clauseListFormatters = new Map<string, Intl.ListFormat>();
+
+function getClauseListFormatter(locale: string | undefined): Intl.ListFormat {
+  const effectiveLocale = locale?.trim() || "en";
+  // Chinese narrow conjunction uses enumeration comma (、) without spaces or awkward "和".
+  const style = /^zh(?:-|$)/i.test(effectiveLocale) ? "narrow" : "long";
+  const cacheKey = `${effectiveLocale}\0${style}`;
+  let formatter = clauseListFormatters.get(cacheKey);
+  if (formatter === undefined) {
+    try {
+      formatter = new Intl.ListFormat(effectiveLocale, { style, type: "conjunction" });
+    } catch {
+      formatter = new Intl.ListFormat("en", { style: "long", type: "conjunction" });
+    }
+    clauseListFormatters.set(cacheKey, formatter);
   }
-  return resolve(msg`${{ items: items.slice(0, -1).join(", ") }}, and ${{ last: items.at(-1)! }}`);
+  return formatter;
+}
+
+function joinClauses(items: ReadonlyArray<string>, locale: string | undefined): string {
+  const trimmed = items.map((item) => item.trim()).filter((item) => item.length > 0);
+  if (trimmed.length < 2) return trimmed[0] ?? "";
+  return getClauseListFormatter(locale).format(trimmed);
 }
 
 function t3ToolSummaryCall(entry: WorkLogPresentationEntry): T3ToolSummaryCall {
@@ -995,7 +1012,7 @@ export function summarizeToolGroup(
   if (sources.size > 0) {
     const sourceValues = [...sources.values()];
     const sourceNames = [...new Set(sourceValues.map((source) => source.name))];
-    const names = joinClauses(sourceNames, resolve);
+    const names = joinClauses(sourceNames, locale);
     const allIntegrations = sourceValues.every((source) => source.kind === "integration");
     labels.unshift(
       allIntegrations
@@ -1041,7 +1058,7 @@ export function summarizeToolGroup(
       ? label
       : label.charAt(0).toLowerCase() + label.slice(1),
   );
-  const summary = joinClauses(sentenceLabels, resolve);
+  const summary = joinClauses(sentenceLabels, locale);
   return { summary, hasFailure: summaries.some((group) => group.failedCount > 0) };
 }
 

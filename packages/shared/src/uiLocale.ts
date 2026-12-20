@@ -2004,6 +2004,13 @@ const zhCN: Readonly<Record<string, string>> = {
   "No hubs configured.": "尚未配置 Hub。",
   "Meituan integration": "美团集成",
   "Enable Meituan integration": "启用美团集成",
+  "Configure Meituan integration": "前往配置美团集成",
+  "Open Labs settings": "打开实验功能设置",
+  "Open Maintenance settings": "打开维护设置",
+  "Connect Meituan Code, MEP ONES / MCM, DaXiang, Meituan Skills, and OIDC.":
+    "接入美团 Code、MEP ONES / MCM、大象、美团 Skills 与 OIDC 授权。",
+  "Connect Meituan Code, MEP ONES / MCM, DaXiang, Meituan Skills, and OIDC. Turning it off hides Meituan integration and pauses automatic activity while retaining saved settings and history.":
+    "接入美团 Code、MEP ONES / MCM、大象、美团 Skills 与 OIDC 授权。关闭后将隐藏美团集成入口并暂停自动活动，已有配置与历史记录保留。",
   "Server update required": "需更新服务器",
   "Back to Meituan integration": "返回美团集成",
   "Requirements and delivery": "需求与交付",

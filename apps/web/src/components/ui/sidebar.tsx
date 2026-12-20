@@ -31,10 +31,12 @@ import * as Schema from "effect/Schema";
 import { announceSidebarVisibility } from "~/lib/accessibilityAnnouncements";
 
 const SIDEBAR_WIDTH = "16rem";
-const SIDEBAR_WIDTH_MOBILE = "calc(100vw - var(--spacing) * 3)";
+const SIDEBAR_WIDTH_MOBILE = "min(20rem, calc(100vw - 3.5rem))";
 const SIDEBAR_WIDTH_ICON = "3rem";
 const SIDEBAR_RESIZE_DEFAULT_MIN_WIDTH = 16 * 16;
 const SIDEBAR_COLLAPSE_DRAG_RATIO = 0.75;
+const SIDEBAR_KEYBOARD_RESIZE_STEP = 16;
+const SIDEBAR_KEYBOARD_RESIZE_LARGE_STEP = 48;
 
 type SidebarContextProps = {
   state: ResponsiveSidebarState;
@@ -431,7 +433,7 @@ function Sidebar({
           {...props}
         >
           <div
-            className="flex h-full w-full flex-col bg-sidebar surface-grain group-data-[variant=floating]:rounded-lg group-data-[variant=floating]:border group-data-[variant=floating]:border-sidebar-border group-data-[variant=floating]:shadow-sm/5"
+            className="flex h-full w-full flex-col bg-sidebar surface-grain pt-safe pb-safe group-data-[variant=floating]:rounded-lg group-data-[variant=floating]:border group-data-[variant=floating]:border-sidebar-border group-data-[variant=floating]:shadow-sm/5"
             data-sidebar="sidebar"
             data-slot="sidebar-inner"
           >
@@ -449,16 +451,18 @@ function Sidebar({
 function SidebarTrigger({ className, onClick, ...props }: React.ComponentProps<typeof Button>) {
   const { toggleSidebar } = useSidebar();
   const isOpen = useSidebarVisibility();
+  const gt = useGT();
 
   return (
     <Button
+      aria-label={gt`Toggle Sidebar`}
+      aria-pressed={isOpen}
       className={cn(
-        "size-[var(--workspace-titlebar-control-size)]! [-webkit-app-region:no-drag]",
+        "size-[var(--workspace-titlebar-control-size)]! [-webkit-app-region:no-drag] max-md:after:absolute max-md:after:size-full max-md:after:min-h-11 max-md:after:min-w-11",
         className,
       )}
       data-sidebar="trigger"
       data-slot="sidebar-trigger"
-      aria-pressed={isOpen}
       onClick={(event) => {
         onClick?.(event);
         toggleSidebar();
@@ -468,9 +472,6 @@ function SidebarTrigger({ className, onClick, ...props }: React.ComponentProps<t
       {...props}
     >
       {isOpen ? <PanelLeftCloseIcon className="size-4" /> : <PanelLeftIcon className="size-4" />}
-      <span className="sr-only">
-        <T>Toggle Sidebar</T>
-      </span>
     </Button>
   );
 }
@@ -586,6 +587,7 @@ function SidebarRestoreHandle({ options }: { options: SidebarResolvedResizableOp
 function SidebarRail({
   className,
   onClick,
+  onKeyDown,
   onPointerCancel,
   onLostPointerCapture,
   onPointerDown,
@@ -712,12 +714,57 @@ function SidebarRail({
     toggleSidebar();
   };
 
+  const handleKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>) => {
+    onKeyDown?.(event);
+    if (event.defaultPrevented || !canResize || !resolvedResizable) return;
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+
+    const rail = event.currentTarget;
+    const wrapper = rail.closest<HTMLElement>("[data-slot='sidebar-wrapper']");
+    const sidebarRoot = rail.closest<HTMLElement>("[data-slot='sidebar']");
+    const sidebarContainer = sidebarRoot?.querySelector<HTMLElement>(
+      "[data-slot='sidebar-container']",
+    );
+    if (!wrapper || !sidebarRoot || !sidebarContainer) return;
+
+    event.preventDefault();
+    const side = sidebarInstance?.side ?? "left";
+    const step = event.shiftKey ? SIDEBAR_KEYBOARD_RESIZE_LARGE_STEP : SIDEBAR_KEYBOARD_RESIZE_STEP;
+    const direction = event.key === "ArrowRight" ? 1 : -1;
+    const delta = (side === "left" ? direction : -direction) * step;
+    const currentWidth = clampSidebarWidth(
+      sidebarContainer.getBoundingClientRect().width,
+      resolvedResizable,
+    );
+    const nextWidth = clampSidebarWidth(currentWidth + delta, resolvedResizable);
+    const accepted =
+      resolvedResizable.shouldAcceptWidth?.({
+        currentWidth,
+        nextWidth,
+        rail,
+        side,
+        sidebarRoot,
+        wrapper,
+      }) ?? true;
+    if (accepted && nextWidth !== currentWidth) {
+      commitSidebarWidth(wrapper, resolvedResizable, nextWidth);
+    }
+  };
+
   const rail = (
     <button
       aria-label={railLabel}
+      aria-orientation="vertical"
+      aria-valuemax={
+        canResize && Number.isFinite(resolvedResizable.maxWidth)
+          ? Math.round(resolvedResizable.maxWidth)
+          : undefined
+      }
+      aria-valuemin={canResize ? Math.round(resolvedResizable.minWidth) : undefined}
       className={cn(
         /* A collapsed offcanvas rail overlaps the native scrollbar on Windows and Linux. */
-        "-translate-x-1/2 group-data-[side=left]:-right-4 absolute inset-y-0 z-20 hidden w-4 after:absolute after:inset-y-0 after:left-1/2 after:w-[2px] hover:after:bg-sidebar-border group-data-[side=right]:left-0 sm:flex [[data-collapsible=offcanvas][data-state=collapsed]_&]:pointer-events-none",
+        "-translate-x-1/2 group-data-[side=left]:-right-4 absolute inset-y-0 z-20 hidden w-4 after:absolute after:inset-y-0 after:left-1/2 after:w-[2px] after:transition-colors hover:after:bg-primary/40 focus-visible:outline-hidden focus-visible:after:bg-primary/60 group-data-[side=right]:left-0 sm:flex [[data-collapsible=offcanvas][data-state=collapsed]_&]:pointer-events-none",
         "[[data-panel-animations=true]_&]:transition-all [[data-panel-animations=true]_&]:[transition-duration:var(--panel-animation-duration)] [[data-panel-animations=true]_&]:ease-out",
         "touch-none",
         canResize
@@ -731,6 +778,7 @@ function SidebarRail({
       data-sidebar="rail"
       data-slot="sidebar-rail"
       onClick={handleClick}
+      onKeyDown={handleKeyDown}
       onLostPointerCapture={(event) => {
         onLostPointerCapture?.(event);
         if (!event.defaultPrevented) resize.onLostPointerCapture(event);
@@ -752,7 +800,8 @@ function SidebarRail({
         if (!event.defaultPrevented) resize.onPointerUp(event);
       }}
       ref={railRef}
-      tabIndex={-1}
+      role="separator"
+      tabIndex={canResize ? 0 : -1}
       type="button"
       {...props}
     />
@@ -895,10 +944,10 @@ const sidebarMenuButtonVariants = cva(
     variants: {
       size: {
         default:
-          "h-8 rounded-[var(--control-radius)] px-[var(--sidebar-row-content-inset)] py-1.5 text-sm",
-        icon: "size-8 justify-center rounded-[var(--control-radius)] p-0",
+          "h-10 rounded-[var(--control-radius)] px-[var(--sidebar-row-content-inset)] py-1.5 text-sm md:h-8 pointer-coarse:h-11",
+        icon: "relative size-8 justify-center overflow-visible rounded-[var(--control-radius)] p-0 max-md:after:absolute max-md:after:inset-1/2 max-md:after:size-11 max-md:after:-translate-x-1/2 max-md:after:-translate-y-1/2 pointer-coarse:after:absolute pointer-coarse:after:inset-1/2 pointer-coarse:after:size-11 pointer-coarse:after:-translate-x-1/2 pointer-coarse:after:-translate-y-1/2",
         lg: "h-12 rounded-[var(--control-radius)] px-[var(--sidebar-row-content-inset)] py-2 text-sm group-data-[collapsible=icon]:p-0!",
-        sm: "h-7 rounded-[var(--control-radius)] px-[var(--sidebar-row-content-inset)] py-2 text-xs",
+        sm: "h-10 rounded-[var(--control-radius)] px-[var(--sidebar-row-content-inset)] py-2 text-xs md:h-7 pointer-coarse:h-11",
       },
       variant: {
         default: "font-medium text-sidebar-muted-foreground/80",
@@ -999,7 +1048,7 @@ function SidebarMenuSubButton({
 }) {
   const defaultProps = {
     className: cn(
-      "-translate-x-px flex h-7 min-w-0 cursor-pointer items-center gap-2 overflow-hidden rounded-lg px-2 text-sidebar-foreground focus-visible:outline-hidden ring-ring hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset active:bg-sidebar-row-active active:text-sidebar-foreground disabled:pointer-events-none disabled:opacity-64 aria-disabled:pointer-events-none aria-disabled:opacity-64 [&>span:last-child]:truncate [&>svg:not([class*='size-'])]:size-4 [&>svg]:shrink-0 [&>svg]:text-sidebar-muted-foreground",
+      "-translate-x-px flex h-10 min-w-0 cursor-pointer items-center gap-2 overflow-hidden rounded-lg px-2 text-sidebar-foreground focus-visible:outline-hidden ring-ring hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset active:bg-sidebar-row-active active:text-sidebar-foreground disabled:pointer-events-none disabled:opacity-64 aria-disabled:pointer-events-none aria-disabled:opacity-64 md:h-7 pointer-coarse:h-11 [&>span:last-child]:truncate [&>svg:not([class*='size-'])]:size-4 [&>svg]:shrink-0 [&>svg]:text-sidebar-muted-foreground",
       "data-[active=true]:bg-sidebar-row-selected data-[active=true]:text-sidebar-foreground",
       size === "sm" && "text-xs",
       size === "md" && "text-sm",

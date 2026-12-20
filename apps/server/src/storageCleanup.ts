@@ -200,9 +200,12 @@ const UNMERGED_BRANCH_PR_CACHE_TTL_MS = 6 * 60 * 60 * 1_000;
 const RECENT_UNMERGED_BRANCH_PR_CACHE_TTL_MS = 15 * 60 * 1_000;
 /** Repository merged-PR listings stay cached across rapid automatic sweeps until TTL, merge, or manual refresh. */
 const MERGED_PR_BRANCHES_CACHE_TTL_MS = 15 * 60 * 1_000;
+/** Remote main/master head SHAs stay cached across rapid automatic sweeps until TTL, merge, or manual refresh. */
+const REMOTE_MAIN_HEADS_CACHE_TTL_MS = 2 * 60 * 1_000;
 const REMOTE_DEFAULT_BRANCH_CACHE_TTL_MS = 6 * 60 * 60 * 1_000;
 const MAX_UNMERGED_BRANCH_PR_CACHE_ENTRIES = 2_048;
 const MAX_MERGED_PR_BRANCHES_CACHE_ENTRIES = 256;
+const MAX_REMOTE_MAIN_HEADS_CACHE_ENTRIES = 256;
 const MAX_AUTOMATIC_BRANCH_PR_LOOKUPS_PER_REPOSITORY = 32;
 const MAX_REMOTE_DEFAULT_BRANCH_CACHE_ENTRIES = 256;
 const MERGED_BRANCH_PROJECT_CONCURRENCY = 4;
@@ -607,6 +610,18 @@ const make = Effect.gen(function* () {
       readonly projectId: ProjectId;
       readonly branches: ReadonlySet<string>;
       readonly truncated: boolean;
+      readonly checkedAt: number;
+      readonly expiresAt: number;
+    }
+  >();
+  // Remote main/master head SHAs per repository/remote reused across rapid automatic sweeps until TTL, merge, or manual run.
+  const remoteMainHeadsCache = new Map<
+    string,
+    {
+      readonly common: string;
+      readonly projectId: ProjectId;
+      readonly defaultHead: string | undefined;
+      readonly remoteHeads: ReadonlyMap<string, string | null>;
       readonly checkedAt: number;
       readonly expiresAt: number;
     }
@@ -4361,32 +4376,62 @@ const make = Effect.gen(function* () {
           }
           const baseRefs: string[] = [];
           if (remote !== null) {
-            const heads = yield* git.execute({
-              operation: "StorageCleanup.mainBranches",
-              cwd,
-              args: [
-                "ls-remote",
-                "--symref",
-                "--",
-                remote,
-                "HEAD",
-                "refs/heads/main",
-                "refs/heads/master",
-              ],
-              timeoutMs: 20_000,
-            });
-            if (heads.stdoutTruncated) return;
-            const defaultHead = /^ref: refs\/heads\/(.+)\tHEAD\r?$/m.exec(heads.stdout)?.[1];
-            if (defaultHead) sweepRemoteHeads.set(`${pathKey(cwd)}\0${remote}`, defaultHead);
-            const remoteHeads = new Map<string, string | null>();
-            for (const line of heads.stdout.split(/\r?\n/)) {
-              for (const name of ["main", "master"] as const) {
-                const suffix = `\trefs/heads/${name}`;
-                if (!line.endsWith(suffix)) continue;
-                const sha = line.slice(0, -suffix.length).trim().toLowerCase();
-                remoteHeads.set(name, /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(sha) ? sha : null);
+            const remoteHeadsKey = `${pathKey(common)}\0${remote}`;
+            const cachedHeads =
+              trigger !== "manual" ? remoteMainHeadsCache.get(remoteHeadsKey) : undefined;
+            let defaultHead: string | undefined;
+            let remoteHeads: ReadonlyMap<string, string | null>;
+            if (
+              cachedHeads !== undefined &&
+              cachedHeads.checkedAt <= now &&
+              now < cachedHeads.expiresAt
+            ) {
+              defaultHead = cachedHeads.defaultHead;
+              remoteHeads = cachedHeads.remoteHeads;
+            } else {
+              const heads = yield* git.execute({
+                operation: "StorageCleanup.mainBranches",
+                cwd,
+                args: [
+                  "ls-remote",
+                  "--symref",
+                  "--",
+                  remote,
+                  "HEAD",
+                  "refs/heads/main",
+                  "refs/heads/master",
+                ],
+                timeoutMs: 20_000,
+              });
+              if (heads.stdoutTruncated) return;
+              defaultHead = /^ref: refs\/heads\/(.+)\tHEAD\r?$/m.exec(heads.stdout)?.[1];
+              const parsedHeads = new Map<string, string | null>();
+              for (const line of heads.stdout.split(/\r?\n/)) {
+                for (const name of ["main", "master"] as const) {
+                  const suffix = `\trefs/heads/${name}`;
+                  if (!line.endsWith(suffix)) continue;
+                  const sha = line.slice(0, -suffix.length).trim().toLowerCase();
+                  parsedHeads.set(name, /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(sha) ? sha : null);
+                }
+              }
+              remoteHeads = parsedHeads;
+              if (trigger !== "manual") {
+                remoteMainHeadsCache.delete(remoteHeadsKey);
+                if (remoteMainHeadsCache.size >= MAX_REMOTE_MAIN_HEADS_CACHE_ENTRIES) {
+                  const oldest = remoteMainHeadsCache.keys().next().value;
+                  if (oldest !== undefined) remoteMainHeadsCache.delete(oldest);
+                }
+                remoteMainHeadsCache.set(remoteHeadsKey, {
+                  common,
+                  projectId: project.id,
+                  defaultHead,
+                  remoteHeads,
+                  checkedAt: now,
+                  expiresAt: now + REMOTE_MAIN_HEADS_CACHE_TTL_MS,
+                });
               }
             }
+            if (defaultHead) sweepRemoteHeads.set(`${pathKey(cwd)}\0${remote}`, defaultHead);
             const recordRefreshedDefaultRef = (
               trackingRef: string,
               refresh: Exit.Exit<void, GitCommandError>,
@@ -5931,6 +5976,7 @@ const make = Effect.gen(function* () {
       unmergedBranchPrCache.clear();
       unmergedCommitPrCache.clear();
       mergedPrBranchesCache.clear();
+      remoteMainHeadsCache.clear();
       remoteDefaultBranchCache.clear();
     }
     for (const [key, entry] of unmergedBranchPrCache)
@@ -5940,6 +5986,8 @@ const make = Effect.gen(function* () {
       if (entry.checkedAt > now || now >= entry.expiresAt) unmergedCommitPrCache.delete(key);
     for (const [key, entry] of mergedPrBranchesCache)
       if (entry.checkedAt > now || now >= entry.expiresAt) mergedPrBranchesCache.delete(key);
+    for (const [key, entry] of remoteMainHeadsCache)
+      if (entry.checkedAt > now || now >= entry.expiresAt) remoteMainHeadsCache.delete(key);
     for (const [key, entry] of remoteDefaultBranchCache)
       if (entry.checkedAt > now || now >= entry.expiresAt) remoteDefaultBranchCache.delete(key);
     const serverSettings = yield* settingsService.getSettings;
@@ -6155,15 +6203,25 @@ const make = Effect.gen(function* () {
       }
     }
     mergedPrBranchesCache.clear();
+    remoteMainHeadsCache.clear();
   };
   // Inner git.execute traces actual repo lookups; avoid empty-cache wrapper spans on PR merges.
   const invalidatePrCachesForMerge = Effect.fnUntraced(
     function* (merge: MergedBase) {
       unmergedCommitPrCache.clear();
-      if (unmergedBranchPrCache.size === 0 && mergedPrBranchesCache.size === 0) return;
+      if (
+        unmergedBranchPrCache.size === 0 &&
+        mergedPrBranchesCache.size === 0 &&
+        remoteMainHeadsCache.size === 0
+      )
+        return;
       const mergedBranch = merge.headBranch?.trim() || null;
-      // Only skip repo lookup when mergedPrBranchesCache is empty and no unmerged branch matches.
-      if (mergedPrBranchesCache.size === 0 && mergedBranch !== null) {
+      // Only skip repo lookup when mergedPrBranchesCache and remoteMainHeadsCache are empty and no unmerged branch matches.
+      if (
+        mergedPrBranchesCache.size === 0 &&
+        remoteMainHeadsCache.size === 0 &&
+        mergedBranch !== null
+      ) {
         let hasMatchingBranch = false;
         for (const entry of unmergedBranchPrCache.values()) {
           if (entry.branch === mergedBranch) {
@@ -6207,6 +6265,11 @@ const make = Effect.gen(function* () {
       for (const [key, entry] of mergedPrBranchesCache) {
         if (pathKey(entry.common) === commonKey || entry.projectId === merge.projectId) {
           mergedPrBranchesCache.delete(key);
+        }
+      }
+      for (const [key, entry] of remoteMainHeadsCache) {
+        if (pathKey(entry.common) === commonKey || entry.projectId === merge.projectId) {
+          remoteMainHeadsCache.delete(key);
         }
       }
     },
@@ -6400,14 +6463,49 @@ const make = Effect.gen(function* () {
     completion?: Deferred.Deferred<StorageCleanupReport, ServerSettingsError>;
     merge?: MergedBase;
   };
+  const handledMerges = new Map<
+    string,
+    {
+      readonly headBranch: string | null;
+      readonly baseBranch: string | null;
+      readonly handledAt: number;
+    }
+  >();
   // Annotated to break the inference cycle: the delayed re-arm below closes over the worker.
   const worker: DrainableWorker<SweepRequest> = yield* makeDrainableWorker(
     ({ completion, merge }: SweepRequest) => {
       if (merge !== undefined) {
-        return invalidatePrCachesForMerge(merge).pipe(
-          Effect.andThen(synchronizeMergedBase(merge)),
-          Effect.andThen(requestProjectSweep(merge.projectId)),
-        );
+        return Effect.gen(function* () {
+          const now = yield* Clock.currentTimeMillis;
+          const mergeKey = `${merge.projectId}\0${GitManager.pullRequestRepositoryKey(merge.url) ?? merge.url}\0${merge.number}`;
+          const headBranch = merge.headBranch?.trim() || null;
+          const baseBranch = merge.baseBranch?.trim() || null;
+          const previous = handledMerges.get(mergeKey);
+          const previousActive =
+            previous !== undefined &&
+            previous.handledAt <= now &&
+            now - previous.handledAt < MERGED_PR_BRANCHES_CACHE_TTL_MS;
+          if (
+            previousActive &&
+            (previous.headBranch === null || previous.headBranch === headBranch) &&
+            (baseBranch === null || previous.baseBranch === baseBranch)
+          ) {
+            return;
+          }
+          handledMerges.delete(mergeKey);
+          if (handledMerges.size >= REPORT_ENTRY_LIMIT) {
+            const oldest = handledMerges.keys().next().value;
+            if (oldest !== undefined) handledMerges.delete(oldest);
+          }
+          handledMerges.set(mergeKey, {
+            headBranch: previousActive && previous.headBranch === null ? null : headBranch,
+            baseBranch: baseBranch ?? (previousActive ? previous.baseBranch : null),
+            handledAt: now,
+          });
+          yield* invalidatePrCachesForMerge(merge);
+          yield* synchronizeMergedBase(merge);
+          yield* requestProjectSweep(merge.projectId);
+        });
       }
       if (completion !== undefined) {
         return sweep("manual").pipe(

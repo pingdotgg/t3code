@@ -252,14 +252,13 @@ function DelegationProfilesEditor(props: {
     <>
       <SettingsSection
         id="delegation-profiles"
-        variant="plain"
         title={
-          <>
-            {gt`Agent profiles`}
-            <span className="text-sm font-normal text-muted-foreground">
+          <span className="inline-flex items-center gap-2">
+            <span>{gt`Agent profiles`}</span>
+            <span className="text-sm font-normal tabular-nums text-muted-foreground">
               {globalProfiles.length}
             </span>
-          </>
+          </span>
         }
         headerAction={
           <SharedTooltipTrigger
@@ -288,13 +287,16 @@ function DelegationProfilesEditor(props: {
         }
       >
         {globalProfiles.length === 0 ? (
-          <p className="px-4 py-6 text-sm text-muted-foreground sm:px-4">
+          <p className="px-3 py-5 text-sm text-muted-foreground sm:px-4">
             {gt`No agent profiles yet.`}
           </p>
         ) : (
-          <ul className="grid gap-6 px-4 py-6">
+          <ul className="divide-y divide-border">
             {globalProfiles.map((profile) => (
-              <li key={profile.id} className="group flex min-w-0 items-center gap-4">
+              <li
+                key={profile.id}
+                className="group flex min-w-0 items-center gap-4 px-3 py-3.5 sm:px-4"
+              >
                 <div className="grid min-w-0 flex-1 gap-2">
                   <div className="flex flex-wrap items-center gap-2">
                     <h3 className="wrap-anywhere text-sm font-medium">{profile.name}</h3>

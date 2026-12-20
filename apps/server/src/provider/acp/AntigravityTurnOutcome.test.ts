@@ -706,7 +706,10 @@ describe("watchAntigravityPromptOutcome", () => {
       const readTurn2 = yield* watchAntigravityRunningOutputTokens(root, sessionId);
       assert.isUndefined(yield* readTurn2);
       insertRow(2, genRow({ output: 325 }));
-      assert.equal(yield* readTurn2, 325);
+      assert.deepEqual(
+        yield* Effect.all([readTurn2, readTurn2], { concurrency: "unbounded" }),
+        [325, 325],
+      );
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 

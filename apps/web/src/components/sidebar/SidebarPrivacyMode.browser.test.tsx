@@ -45,7 +45,7 @@ function cleanup() {
 }
 
 /** Opens the overflow ellipsis menu from the keyboard, as a keyboard-only user would. */
-async function openShortcutsMenu(name = "Sidebar shortcuts", item = "Archived") {
+async function openShortcutsMenu(name = "More sidebar shortcuts", item = "Archived") {
   const trigger = page.getByRole("button", { name });
   trigger.element().focus();
   await userEvent.keyboard("{ArrowDown}");
@@ -64,7 +64,9 @@ it("shows every shortcut directly when they fit, overflows excess shortcuts into
   for (const name of ["Settings", "Pull requests", "Requirements board", "Usage", "Archived"]) {
     await expect.element(wideScreen.getByRole("button", { name })).toBeVisible();
   }
-  expect(wideScreen.container.querySelector('button[aria-label="Sidebar shortcuts"]')).toBeNull();
+  expect(
+    wideScreen.container.querySelector('button[aria-label="More sidebar shortcuts"]'),
+  ).toBeNull();
   expect(
     wideScreen.container.querySelector('button[aria-label="Turn off privacy mode"]'),
   ).toBeNull();
@@ -167,4 +169,26 @@ it("tags the three masked regions, avoids nested double-blur, and leaves them mo
   expect(document.documentElement.dataset.privacyMode).toBeUndefined();
   expect(getComputedStyle(projectName!).filter).toBe("none");
   expect(getComputedStyle(message!).filter).toBe("none");
+});
+
+it("navigates overflow shortcut menu items one row per arrow key", async () => {
+  using _cleanup = { [Symbol.dispose]: cleanup };
+  await using screen = await renderFooter("w-36");
+
+  await expect.element(screen.getByRole("list", { name: "Sidebar shortcuts" })).toBeVisible();
+  await openShortcutsMenu();
+
+  const menuItems = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]'));
+  expect(menuItems.map((el) => el.textContent?.trim())).toEqual([
+    "Requirements board",
+    "Usage",
+    "Archived",
+  ]);
+  expect(document.activeElement).toBe(menuItems[0]);
+
+  await userEvent.keyboard("{ArrowDown}");
+  expect(document.activeElement).toBe(menuItems[1]);
+  await userEvent.keyboard("{ArrowDown}");
+  expect(document.activeElement).toBe(menuItems[2]);
+  await closeMenu();
 });

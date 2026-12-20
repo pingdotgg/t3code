@@ -1,5 +1,6 @@
 import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { parseUrl } from "@t3tools/shared/url";
+import { T } from "gt-react";
 import { Globe, History, RadioTower } from "lucide-react";
 
 import type { BrowserHistoryEntry } from "~/browserHistoryStore";
@@ -15,6 +16,7 @@ import { useDiscoveredLocalServers } from "./useDiscoveredLocalServers";
 interface Props {
   threadRef: ScopedThreadRef;
   environmentId: EnvironmentId;
+  addressBarDisabled?: boolean;
   configuredUrls?: ReadonlyArray<string> | undefined;
   recentEntries: ReadonlyArray<BrowserHistoryEntry>;
   onRemoveRecent: (url: string) => void;
@@ -24,6 +26,7 @@ interface Props {
 export function PreviewEmptyState({
   threadRef,
   environmentId,
+  addressBarDisabled = false,
   configuredUrls,
   recentEntries,
   onRemoveRecent,
@@ -44,8 +47,14 @@ export function PreviewEmptyState({
         </EmptyMedia>
         <EmptyTitle>{t("No preview yet")}</EmptyTitle>
         <EmptyDescription>
-          {t(
-            "Type a URL above, or run a dev script. Local servers this thread starts will show up here automatically.",
+          {addressBarDisabled ? (
+            <T>
+              Run a dev script. Local servers this thread starts will show up here automatically.
+            </T>
+          ) : (
+            t(
+              "Type a URL above, or run a dev script. Local servers this thread starts will show up here automatically.",
+            )
           )}
         </EmptyDescription>
       </Empty>

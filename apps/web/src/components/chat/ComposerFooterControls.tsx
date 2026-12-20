@@ -3,7 +3,10 @@ import type { ModelSelection, ProviderInstanceId, RuntimeMode } from "@t3tools/c
 import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
 import { createModelSelection } from "@t3tools/shared/model";
 import { useMessages } from "gt-react";
-import { type ComponentProps, memo, use, useId, useRef, useState } from "react";
+import { CheckIcon } from "lucide-react";
+import { type ComponentProps, memo, use, useId, useRef } from "react";
+
+import { cn } from "~/lib/utils";
 
 import { Menu as MenuPrimitive } from "@base-ui/react/menu";
 import { Menu, MenuPopup, MenuTrigger } from "../ui/menu";
@@ -100,10 +103,8 @@ export const ComposerFooterModeControls = memo(function ComposerFooterModeContro
 });
 
 /**
- * Permission modes as one horizontal toggle, with the shown mode named below.
- * Each segment is a real menu radio item, so arrow keys reach it from the rest of the menu
- * and a pick closes the menu. Lives inside a Menu: the permissions chip, the model picker,
- * or the overflow menu.
+ * Permission modes as a vertical labeled radio list with per-mode descriptions and checkmark state.
+ * Lives inside a Menu: the permissions chip, the model picker, or the overflow menu.
  */
 export function ComposerPermissionsSection(props: {
   runtimeMode: RuntimeMode;
@@ -111,27 +112,22 @@ export function ComposerPermissionsSection(props: {
   onRuntimeModeChange: (mode: RuntimeMode) => void;
 }) {
   const t = useUiTranslation();
-  const messages = useMessages();
-  // Hover or keyboard focus previews a mode's name and description before a pick.
-  const [previewMode, setPreviewMode] = useState<RuntimeMode | null>(null);
-  const shownMode = previewMode ?? props.runtimeMode;
-  const shown =
-    props.runtimeModeOptions.find((option) => option.mode === shownMode) ??
-    resolveRuntimeModeOption("approval-required", messages);
   const descriptionId = useId();
   // Mounted only while a picker is open, so this asks the server again each time one opens.
   useProviderRuntimeModeLimits(use(RuntimeModeLimitsTargetContext), "picker");
   return (
-    <div data-composer-permissions className="grid w-72 gap-1.5 px-2 py-1.5">
-      <div className="font-medium text-muted-foreground text-xs">{t("Permissions")}</div>
+    <div data-composer-permissions className="grid w-76 max-w-[calc(100vw-2rem)] gap-1 p-1.5">
+      <div className="px-2 pt-0.5 font-medium text-muted-foreground text-xs">
+        {t("Permissions")}
+      </div>
       <MenuPrimitive.RadioGroup
         aria-label={t("Permissions")}
         value={props.runtimeMode}
         onValueChange={(value: RuntimeMode) => {
           if (value !== props.runtimeMode) props.onRuntimeModeChange(value);
         }}
-        className="flex rounded-lg bg-input/40 p-0.5"
-        // Menus navigate with Up/Down only; the row reads horizontally, so Left/Right move too.
+        className="flex flex-col gap-0.5"
+        // Menus navigate with Up/Down; keep Left/Right working for keyboard parity.
         onKeyDown={(event) => {
           if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
           const items = Array.from(
@@ -149,6 +145,7 @@ export function ComposerPermissionsSection(props: {
       >
         {props.runtimeModeOptions.map((option) => {
           const OptionIcon = option.icon;
+          const isFullAccess = option.mode === "full-access";
           return (
             <MenuPrimitive.RadioItem
               key={option.mode}
@@ -158,38 +155,54 @@ export function ComposerPermissionsSection(props: {
               aria-label={option.label}
               aria-describedby={`${descriptionId}-${option.mode}`}
               closeOnClick
-              onPointerEnter={() => setPreviewMode(option.mode)}
-              onPointerLeave={() => setPreviewMode(null)}
-              onFocus={() => setPreviewMode(option.mode)}
-              onBlur={() => setPreviewMode(null)}
-              className="flex h-6 flex-1 cursor-pointer items-center justify-center text-muted-foreground outline-none first:rounded-l-md last:rounded-r-md data-disabled:cursor-not-allowed data-disabled:opacity-40 data-checked:bg-input/72 data-checked:text-foreground data-highlighted:text-foreground not-data-checked:data-highlighted:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset forced-colors:data-checked:outline-2 forced-colors:data-checked:outline-solid forced-colors:data-checked:-outline-offset-2"
+              className={cn(
+                "group flex w-full cursor-pointer items-start gap-2.5 rounded-lg px-2 py-1.5 text-left outline-none transition-colors data-disabled:cursor-not-allowed data-disabled:opacity-45 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset forced-colors:data-checked:outline-2 forced-colors:data-checked:outline-solid forced-colors:data-checked:-outline-offset-2",
+                isFullAccess
+                  ? "data-checked:bg-warning-surface data-highlighted:bg-warning-surface"
+                  : "data-checked:bg-accent/70 data-highlighted:bg-accent",
+              )}
             >
-              <OptionIcon aria-hidden="true" className="size-3.5" />
+              <span
+                className={cn(
+                  "mt-0.5 flex size-4 shrink-0 items-center justify-center",
+                  isFullAccess
+                    ? "text-warning-foreground"
+                    : "text-muted-foreground group-data-checked:text-foreground group-data-highlighted:text-foreground",
+                )}
+              >
+                <OptionIcon aria-hidden="true" className="size-3.5" />
+              </span>
+              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <span
+                  className={cn(
+                    "truncate font-medium text-xs leading-4",
+                    isFullAccess ? "text-warning-foreground" : "text-foreground",
+                  )}
+                >
+                  {option.label}
+                </span>
+                <span
+                  id={`${descriptionId}-${option.mode}`}
+                  className="text-2xs leading-3.5 text-muted-foreground"
+                >
+                  {option.disabledReason ?? option.description}
+                </span>
+              </span>
+              <span className="mt-0.5 flex size-4 shrink-0 items-center justify-center">
+                <MenuPrimitive.RadioItemIndicator>
+                  <CheckIcon
+                    aria-hidden="true"
+                    className={cn(
+                      "size-3.5",
+                      isFullAccess ? "text-warning-foreground" : "text-foreground",
+                    )}
+                  />
+                </MenuPrimitive.RadioItemIndicator>
+              </span>
             </MenuPrimitive.RadioItem>
           );
         })}
       </MenuPrimitive.RadioGroup>
-      {/* Static per-mode descriptions for screen readers; the preview below is visual only. */}
-      {props.runtimeModeOptions.map((option) => (
-        <span key={option.mode} id={`${descriptionId}-${option.mode}`} className="sr-only">
-          {option.disabledReason ?? option.description}
-        </span>
-      ))}
-      <div className="grid gap-0.5" aria-hidden="true">
-        <span
-          className={
-            shownMode === props.runtimeMode
-              ? "text-foreground text-sm"
-              : "text-muted-foreground text-sm"
-          }
-        >
-          {shown.label}
-        </span>
-        {/* Two lines reserved so the menu does not shift while you preview modes. */}
-        <span className="min-h-8 text-muted-foreground text-xs leading-4">
-          {shown.disabledReason ?? shown.description}
-        </span>
-      </div>
     </div>
   );
 }

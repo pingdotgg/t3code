@@ -35,6 +35,8 @@ describe("chat canvas model", () => {
         detailsCardInlineOpen: true,
       }).detailsCardMode;
     expect(resolve(1400)).toBe("inline");
+    expect(resolve(1184)).toBe("inline");
+    expect(resolve(1024)).toBe("popover");
     expect(resolve(900)).toBe("popover");
     expect(resolve(1400, 900)).toBe("popover");
   });
@@ -42,14 +44,14 @@ describe("chat canvas model", () => {
   it("gives a closed card the presentation it opens in beside a dragged preview", () => {
     const resolve = (detailsCardInlineOpen: boolean, fullContentHeight: number | null = 400) =>
       resolveChatCanvasModel({
-        measurements: measurements(1100, 300),
+        measurements: measurements(1184, 300),
         detailsCardMeasurement:
           fullContentHeight === null ? null : { threadRef, width: 280, fullContentHeight },
         threadRef,
         preview: {
           key: "browser:one",
           width: 320,
-          position: { x: 760, y: 150 },
+          position: { x: 844, y: 150 },
           source: { width: 1600, height: 1000 },
         },
         detailsCardInlineOpen,
@@ -64,7 +66,7 @@ describe("chat canvas model", () => {
   });
 
   describe("while a panel transition hides the open card", () => {
-    // Comfortable chat width; the card fits beside the chat from 1012 px.
+    // Comfortable chat width; the card fits beside the chat from 1140 px.
     const settled = (width: number, maxChatWidth = 736): ChatCanvasMeasurements => ({
       ...measurements(width),
       maxChatWidth,
@@ -103,12 +105,12 @@ describe("chat canvas model", () => {
     it("matches the settled layout at both ends and lays out for the live width between", () => {
       for (const maxChatWidth of [736, 1152]) {
         for (const [from, to] of [
-          [1100, 996],
-          [996, 1100],
-          [1116, 576],
-          [576, 1116],
+          [1200, 1096],
+          [1096, 1200],
+          [1160, 620],
+          [620, 1160],
           [1450, 910],
-          [1116, 860],
+          [1184, 860],
           [944, 1200],
         ] as const) {
           const start = settled(from, maxChatWidth);
@@ -143,16 +145,16 @@ describe("chat canvas model", () => {
     });
 
     it("keeps the chat still while the panel slides past it", () => {
-      const opening = transitioning(settled(1116), 576, 936);
-      expect(resolve(opening).chat).toEqual({ left: 56, width: 736, insetStart: 0, insetEnd: 88 });
+      const opening = transitioning(settled(1160), 620, 980);
+      expect(resolve(opening).chat).toEqual({ left: 100, width: 736, insetStart: 0, insetEnd: 44 });
     });
 
     it("carries on from the interrupted frame when a transition is replaced", () => {
       for (const [from, to, interruptedAt] of [
-        [1116, 576, 936],
-        [576, 1116, 936],
-        [1100, 996, 1040],
-        [996, 1100, 1040],
+        [1160, 620, 980],
+        [620, 1160, 980],
+        [1200, 1096, 1140],
+        [1096, 1200, 1140],
       ] as const) {
         const interrupted = transitioning(settled(from), to, interruptedAt);
         const reversed = transitioning(interrupted, from);

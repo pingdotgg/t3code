@@ -1,7 +1,6 @@
 import "vite-plus/test/config";
 import { defineConfig } from "vite-plus";
 import * as NodeURL from "node:url";
-import { remoteCacheUrl } from "./infra/task-cache/src/remoteCache.ts";
 import { cachedTestInclude, cachedTestTasks } from "./scripts/lib/cached-tests.ts";
 import { cliTestFiles } from "./scripts/lib/cli-test-files.ts";
 import forkLegacyMockSoupAllowlist from "./oxlint-plugin-t3code/fork-legacy-mock-soup-allowlist.json" with { type: "json" };
@@ -108,7 +107,7 @@ const RESTRICTED_PULL_REQUEST_GLYPH_IMPORTS = {
 };
 
 // Vite+ supports remote configuration before its published types include it.
-const cacheUrl = remoteCacheUrl(import.meta.dirname);
+const cacheUrl = process.env.VP_REMOTE_CACHE_URL;
 const taskCacheConfig = {
   scripts: false,
   ...(cacheUrl ? { remote: { url: cacheUrl } } : {}),
@@ -352,9 +351,6 @@ export default defineConfig({
   fmt: {
     ignorePatterns: [
       ".repos/**",
-      "infra/task-cache/vendor/**",
-      // Macroscope requires one glob per line; Markdown formatting corrupts it.
-      ".macroscope/ignore.md",
       ".alchemy",
       "dist",
       "dist-electron",
@@ -388,7 +384,6 @@ export default defineConfig({
     ignorePatterns: [
       ".repos",
       ".repos/**",
-      "infra/task-cache/vendor/**",
       "dist",
       "dist-electron",
       "node_modules",
@@ -617,13 +612,8 @@ export default defineConfig({
         rules: { "effecttsgo/global-json-in-effect": "off" },
       },
       {
-        // Plain JavaScript, Astro marketing, the standalone browser extension, and the hot-update worker are outside Effect.
-        files: [
-          "**/*.{js,cjs,mjs,jsx}",
-          "apps/marketing/**",
-          "apps/browser-extension/**",
-          "infra/hot-update/**",
-        ],
+        // Plain JavaScript, the standalone browser extension, and the hot-update worker are outside Effect.
+        files: ["**/*.{js,cjs,mjs,jsx}", "apps/browser-extension/**", "infra/hot-update/**"],
         rules: Object.fromEntries(Object.keys(EFFECT_RULES).map((rule) => [rule, "off" as const])),
       },
       {
@@ -652,12 +642,7 @@ export default defineConfig({
           "**/*.{test,spec,story,testkit}.{ts,tsx,js,jsx,mts,cts,mjs,cjs}",
           "apps/server/testkit/**/*.{ts,tsx}",
         ],
-        // infra/relay/ is skipped from upstream sync; keep its legacy tests untouched.
-        excludeFiles: [
-          "infra/relay/**",
-          ...legacyMockSoupAllowlist,
-          ...Object.keys(forkLegacyMockSoupAllowlist),
-        ],
+        excludeFiles: [...legacyMockSoupAllowlist, ...Object.keys(forkLegacyMockSoupAllowlist)],
         rules: { "t3code/no-mock-soup-in-tests": "error" },
       },
       ...Object.entries(forkLegacyMockSoupAllowlist).map(([file, maxOccurrences]) => ({
@@ -874,8 +859,6 @@ export default defineConfig({
           "**/*.{test,spec,story}.{ts,tsx,js,jsx,mts,cts,mjs,cjs}",
           "**/testkit/**",
           "**/_generated/**",
-          // Real user quotes stay verbatim.
-          "apps/marketing/src/lib/tweets.ts",
         ],
         rules: { "t3code/no-em-dash-copy": "error" },
       },

@@ -53,8 +53,8 @@ function setup() {
 }
 
 it.each(
-  ["codex", "claudeAgent", "cursor", "grok", "opencode", "pi", "muse", "fx", "acpRegistry"].flatMap(
-    (driver) => ["gpt-6-astra", "team-astra"].map((slug) => ({ driver, slug })),
+  ["codex", "claudeAgent", "cursor", "grok", "opencode", "pi", "acpRegistry"].flatMap((driver) =>
+    ["gpt-6-astra", "team-astra"].map((slug) => ({ driver, slug })),
   ),
 )(
   "saves a $driver provider model as an editable override using request ID $slug",
