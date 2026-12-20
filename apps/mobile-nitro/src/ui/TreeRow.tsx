@@ -224,11 +224,30 @@ export function TreeRow(props: TreeRowProps) {
   );
 }
 
-/** apps/mobile's ListSection body: the grouped card a tree's rows sit in. */
-export function TreeCard(props: { readonly children: ReactNode }) {
+/**
+ * apps/mobile's ListSection body: the grouped card a tree's rows sit in. A card split across list
+ * cells passes `first` and `last` so only its ends are rounded.
+ */
+export function TreeCard(props: {
+  readonly children: ReactNode;
+  readonly first?: boolean;
+  readonly last?: boolean;
+}) {
   const theme = useTheme();
+  const first = props.first ?? true;
+  const last = props.last ?? true;
   return (
-    <View layout={CARD_LAYOUT} style={{ background: theme.groupedCard, cornerRadius: 24 }}>
+    <View
+      layout={CARD_LAYOUT}
+      style={{
+        background: theme.groupedCard,
+        cornerRadius: first || last ? 24 : 0,
+        maskedCorners: [
+          ...(first ? (["topLeft", "topRight"] as const) : []),
+          ...(last ? (["bottomLeft", "bottomRight"] as const) : []),
+        ],
+      }}
+    >
       {props.children}
     </View>
   );

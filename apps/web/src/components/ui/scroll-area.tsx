@@ -1,4 +1,5 @@
 import { ScrollArea as ScrollAreaPrimitive } from "@base-ui/react/scroll-area";
+import type { Ref } from "react";
 
 import { cn } from "~/lib/utils";
 
@@ -31,6 +32,7 @@ function ScrollArea({
   radius = "inherit",
   viewportTabIndex,
   focusRing = true,
+  viewportRef,
   ...props
 }: ScrollAreaPrimitive.Root.Props & {
   scrollFade?: boolean;
@@ -47,6 +49,8 @@ function ScrollArea({
    * lands on something it cannot show; a click still focuses it.
    */
   focusRing?: boolean;
+  /** For content that scrolls with the viewport, such as a virtualized list's `scrollElement`. */
+  viewportRef?: Ref<HTMLDivElement>;
 }) {
   return (
     <ScrollAreaPrimitive.Root
@@ -58,6 +62,7 @@ function ScrollArea({
       {...props}
     >
       <ScrollAreaPrimitive.Viewport
+        ref={viewportRef}
         {...(viewportTabIndex === undefined
           ? focusRing
             ? {}

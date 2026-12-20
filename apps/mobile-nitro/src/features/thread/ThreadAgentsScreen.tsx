@@ -28,7 +28,7 @@ import type {
 import * as DateTime from "effect/DateTime";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg, part, plural } from "gt-i18n";
-import { useMemo, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
@@ -84,6 +84,7 @@ const EMPTY_DESCENDANT_SUBAGENTS_ATOM = Atom.make<ReadonlyArray<OrchestrationV2T
 const EMPTY_THREAD_SHELL_ATOM = Atom.make<EnvironmentThreadShell | null>(null);
 const NO_FAMILY_READ_ATOM = Atom.make(AsyncResult.initial());
 const NO_FAMILY_MOUNT_ATOM = Atom.make(null);
+const SECTION_GAP = 16;
 const NO_PRESENTATIONS_ATOM: typeof environmentPresentations.presentationsAtom = Atom.make(
   new Map(),
 );
@@ -564,7 +565,8 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
             : {}),
         }}
       />
-      <ScrollPage gap={16} paddingHorizontal={20} paddingTop={8} paddingBottom={24}>
+      {/* One List cell per top-level agent, so a long history only mounts the rows on screen. */}
+      <ScrollPage lazy gap={0} paddingHorizontal={20} paddingTop={8} paddingBottom={24}>
         {sections.length === 0 ? (
           <Text
             key="empty"
@@ -576,34 +578,41 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
             {m(msg("No agents yet"))}
           </Text>
         ) : (
-          sections.map((section) =>
-            section.kind === "workflow" ? (
-              <ThreadWorkflowGroup
-                key={section.node.row.key}
-                environmentId={threadRef.environmentId}
-                subagent={section.subagent}
-                group={section.group}
-                memberDescendants={overview.workflowMemberDescendants}
-                renderDescendants={(rows) => (
-                  <AgentBranches nodes={nestAgentRows(rows)} level={1} tree={tree} />
-                )}
-                onOpen={(childThreadId: ThreadId, title: string) =>
-                  open({ environmentId: threadRef.environmentId, threadId: childThreadId }, title)
-                }
-              />
+          sections.map((section, sectionIndex) => {
+            const gapBelow = sectionIndex === sections.length - 1 ? 0 : SECTION_GAP;
+            return section.kind === "workflow" ? (
+              <View key={section.node.row.key} layout={{ paddingBottom: gapBelow }}>
+                <ThreadWorkflowGroup
+                  environmentId={threadRef.environmentId}
+                  subagent={section.subagent}
+                  group={section.group}
+                  memberDescendants={overview.workflowMemberDescendants}
+                  renderDescendants={(rows) => (
+                    <AgentBranches nodes={nestAgentRows(rows)} level={1} tree={tree} />
+                  )}
+                  onOpen={(childThreadId: ThreadId, title: string) =>
+                    open({ environmentId: threadRef.environmentId, threadId: childThreadId }, title)
+                  }
+                />
+              </View>
             ) : (
-              <TreeCard key={section.nodes[0]!.row.key}>
-                {section.nodes.map((node, index) => (
-                  <View key={node.row.key}>
-                    {index === 0 ? null : (
-                      <View layout={{ height: 1 }} style={{ background: theme.separator }} />
-                    )}
-                    <AgentSubtree node={node} level={0} branch={null} tree={tree} />
-                  </View>
-                ))}
-              </TreeCard>
-            ),
-          )
+              <Fragment key={section.nodes[0]!.row.key}>
+                {section.nodes.map((node, index) => {
+                  const last = index === section.nodes.length - 1;
+                  return (
+                    <View key={node.row.key} layout={{ paddingBottom: last ? gapBelow : 0 }}>
+                      <TreeCard first={index === 0} last={last}>
+                        {index === 0 ? null : (
+                          <View layout={{ height: 1 }} style={{ background: theme.separator }} />
+                        )}
+                        <AgentSubtree node={node} level={0} branch={null} tree={tree} />
+                      </TreeCard>
+                    </View>
+                  );
+                })}
+              </Fragment>
+            );
+          })
         )}
       </ScrollPage>
     </View>

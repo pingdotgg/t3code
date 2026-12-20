@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { LegendList } from "@legendapp/list/react";
 import { textDirection } from "~/textDirection";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
@@ -125,6 +126,9 @@ interface PanelCtxValue {
   readonly openSideThread: (threadId: ThreadId, intent: SideThreadOpenIntent) => void;
   readonly openInMain: (threadId: ThreadId) => void;
   readonly stopTarget: (stopKey: string, target: PanelSubagentStopTarget) => void;
+  /** Toggles live here so a row the list unmounts off screen keeps them when it scrolls back. */
+  readonly expandedByKey: ReadonlyMap<string, boolean>;
+  readonly setExpanded: (key: string, expanded: boolean) => void;
 }
 
 const PanelCtx = createContext<PanelCtxValue | null>(null);
@@ -446,10 +450,8 @@ function SubagentRowItem(props: {
   const { row } = props;
   const { subagent, rawSubagent, childShell, childThreadId, workflowGroup, status, active } = row;
   const depth = props.depthOverride ?? row.depth;
-  const [workflowExpanded, setWorkflowExpanded] = useState(
-    workflowGroup !== null && row.subtreeActive,
-  );
-  const [phaseOpen, setPhaseOpen] = useState<ReadonlyMap<number, boolean>>(() => new Map());
+  const [initiallyExpanded] = useState(workflowGroup !== null && row.subtreeActive);
+  const workflowExpanded = ctx.expandedByKey.get(row.key) ?? initiallyExpanded;
 
   if (subagent?.remoteChild !== undefined) {
     return (
@@ -734,7 +736,7 @@ function SubagentRowItem(props: {
               }
               onClick={(event) => {
                 event.stopPropagation();
-                setWorkflowExpanded((value) => !value);
+                ctx.setExpanded(row.key, !workflowExpanded);
               }}
             >
               <ChevronDownIcon
@@ -787,15 +789,14 @@ function SubagentRowItem(props: {
       {workflowGroup !== null && workflowExpanded && providerInstanceId ? (
         <div className="flex flex-col">
           {phases.map((phase) => {
-            const isOpen = phaseOpen.get(phase.index) ?? phase.state === "running";
+            const phaseKey = `${row.key}:phase:${phase.index}`;
+            const isOpen = ctx.expandedByKey.get(phaseKey) ?? phase.state === "running";
             return (
               <div key={phase.index} className="flex flex-col">
                 <button
                   type="button"
                   aria-expanded={isOpen}
-                  onClick={() =>
-                    setPhaseOpen((current) => new Map(current).set(phase.index, !isOpen))
-                  }
+                  onClick={() => ctx.setExpanded(phaseKey, !isOpen)}
                   style={{ paddingLeft: `${0.5 + Math.min(depth + 1, 3) * 1.25}rem` }}
                   className="flex h-7 w-full cursor-pointer items-center gap-1.5 rounded-md pr-2 text-left text-2xs font-medium text-muted-foreground hover:bg-accent/50 hover:text-foreground"
                 >
@@ -863,6 +864,8 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
     orchestrationEnvironment.stopWorkflow.permissionAtom(environmentId),
   );
   const [stoppingId, setStoppingId] = useState<string | null>(null);
+  const [expandedByKey, setExpandedByKey] = useState<ReadonlyMap<string, boolean>>(() => new Map());
+  const [scrollElement, setScrollElement] = useState<HTMLDivElement | null>(null);
 
   const currentThread = projection?.thread ?? currentShell?.source ?? null;
   const overview = deriveThreadSubagentsOverview({
@@ -983,16 +986,25 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
           },
           openInMain,
           stopTarget: (stopKey, target) => void stopTarget(stopKey, target),
+          expandedByKey,
+          setExpanded: (key, expanded) =>
+            setExpandedByKey((current) => new Map(current).set(key, expanded)),
         }}
       >
         <div data-testid="thread-subagents-panel" className="flex h-full min-h-0 flex-col">
-          <ScrollArea scrollFade className="min-h-0 flex-1">
+          <ScrollArea scrollFade viewportRef={setScrollElement} className="min-h-0 flex-1">
             <div className="flex flex-col p-1.5">
-              <ul aria-label={gt`Subagents`} className="m-0 flex list-none flex-col p-0">
-                {overview.rows.map((row) => (
-                  <SubagentRowItem key={row.key} row={row} />
-                ))}
-              </ul>
+              {/* A long history mounts thousands of rows; only those near the viewport render. */}
+              <LegendList<ThreadSubagentOverviewRow>
+                role="list"
+                aria-label={gt`Subagents`}
+                className="list-none"
+                scrollElement={scrollElement}
+                data={overview.rows}
+                keyExtractor={(row) => row.key}
+                estimatedItemSize={48}
+                renderItem={({ item }) => <SubagentRowItem row={item} />}
+              />
               {familyReadState === "failed" ? (
                 <div className="mt-2 flex items-center justify-between gap-2 border-t border-border/60 px-2 pt-2 text-xs text-muted-foreground">
                   <span className="min-w-0 truncate">
