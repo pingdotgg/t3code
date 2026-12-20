@@ -930,29 +930,36 @@ export const botMessageSourceId = (item: OrchestrationV2TurnItem): string =>
 export const BotWorkTab = Schema.Literals(["coding", "questions", "todos", "tokens"]);
 export type BotWorkTab = typeof BotWorkTab.Type;
 
-export type BotAgentGroup = "needsYou" | "running" | "mergeWaiting" | "finished";
+export const BOT_SETTLED_AGENT_LIMIT = 20;
+export const BOT_SETTLED_AGENT_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
-/** Where an agent's thread is listed, from its row status and its pull request. */
+export type BotAgentGroup = "needsYou" | "running" | "mergeWaiting" | "finished" | "settled";
+
+/** Where an agent's thread is listed, from its row status, pull request, and settlement. */
 export function botAgentGroup(input: {
   readonly status: ThreadListStatus;
   readonly openPullRequest: boolean;
+  readonly settled?: boolean;
 }): BotAgentGroup {
   switch (input.status) {
     case "approval":
     case "input":
     case "action":
     case "request":
-    case "failed":
-    case "limited":
       return "needsYou";
     case "preparing":
     case "working":
     case "waiting":
+      return "running";
+    case "failed":
+    case "limited":
+      return input.settled ? "settled" : "needsYou";
     case "connecting":
     case "reconnecting":
     case "offline":
-      return "running";
+      return input.settled ? "settled" : "running";
     case "ready":
+      if (input.settled) return "settled";
       return input.openPullRequest ? "mergeWaiting" : "finished";
   }
 }
@@ -971,16 +978,98 @@ export interface BotThreadAgent {
  */
 export function botThreadAgent(shell: EnvironmentThreadShell): BotThreadAgent {
   const status = resolveThreadListStatus(shell);
+  const group = botAgentGroup({
+    status,
+    openPullRequest:
+      resolveThreadCurrentPullRequestLink(shell.pullRequests)?.snapshot?.state === "open",
+    settled: shell.settledOverride === "settled",
+  });
   return {
     status,
-    group: botAgentGroup({
-      status,
-      openPullRequest:
-        resolveThreadCurrentPullRequestLink(shell.pullRequests)?.snapshot?.state === "open",
-    }),
+    group,
     failure:
-      status === "failed" || status === "limited" ? (shell.runtime?.lastError ?? null) : null,
+      group === "needsYou" && (status === "failed" || status === "limited")
+        ? (shell.runtime?.lastError ?? null)
+        : null,
   };
+}
+
+export interface BotTaskAgent {
+  readonly group: BotAgentGroup;
+  /** When the task's thread was settled, or null when unsettled or unrecorded. */
+  readonly settledAt: string | null;
+}
+
+/**
+ * Where a delegated task or provider subagent is listed. A finished task whose local or remote
+ * child thread has settled moves to `settled`; one still active or asking the user stays above.
+ */
+export function botTaskAgent(input: {
+  readonly active: boolean;
+  readonly asksUser: boolean;
+  readonly settledOverride: "settled" | "active" | null | undefined;
+  readonly settledAt: string | null | undefined;
+}): BotTaskAgent {
+  if (input.asksUser) return { group: "needsYou", settledAt: null };
+  if (input.active) return { group: "running", settledAt: null };
+  if (input.settledOverride === "settled") {
+    return { group: "settled", settledAt: input.settledAt ?? null };
+  }
+  return { group: "finished", settledAt: null };
+}
+
+export interface BotSettledPartition<A> {
+  /** Settled within the age window, newest settled first, capped at `limit`. */
+  readonly visible: ReadonlyArray<A>;
+  /** Remaining settled items (beyond `limit` or outside the age window), newest settled first. */
+  readonly hidden: ReadonlyArray<A>;
+  /** All settled items (`visible` followed by `hidden`), newest settled first. */
+  readonly all: ReadonlyArray<A>;
+}
+
+/**
+ * Splits settled coding agents into the initially shown slice (settled within `maxAgeMs` and at
+ * most `limit` items, newest settled first) and the folded remainder behind "Show N more".
+ * Items without a valid `settledAt` timestamp never pass the age window and go to `hidden`.
+ */
+export function partitionBotSettledAgents<
+  A extends {
+    readonly key: string;
+    readonly at: number;
+    readonly settledAt: number | null;
+  },
+>(
+  items: ReadonlyArray<A>,
+  options: {
+    readonly nowMs: number;
+    readonly limit?: number;
+    readonly maxAgeMs?: number;
+  },
+): BotSettledPartition<A> {
+  const limit = options.limit ?? BOT_SETTLED_AGENT_LIMIT;
+  const maxAgeMs = options.maxAgeMs ?? BOT_SETTLED_AGENT_MAX_AGE_MS;
+  const cutoffMs = options.nowMs - maxAgeMs;
+  const sorted = [...items].sort((left, right) => {
+    const leftSettled =
+      left.settledAt !== null && Number.isFinite(left.settledAt) ? left.settledAt : null;
+    const rightSettled =
+      right.settledAt !== null && Number.isFinite(right.settledAt) ? right.settledAt : null;
+    if ((leftSettled !== null) !== (rightSettled !== null)) return leftSettled !== null ? -1 : 1;
+    const leftTime = leftSettled ?? left.at;
+    const rightTime = rightSettled ?? right.at;
+    if (rightTime !== leftTime) return rightTime - leftTime;
+    if (right.at !== left.at) return right.at - left.at;
+    return left.key < right.key ? -1 : left.key > right.key ? 1 : 0;
+  });
+  const visible: A[] = [];
+  const hidden: A[] = [];
+  for (const item of sorted) {
+    const withinWindow =
+      item.settledAt !== null && Number.isFinite(item.settledAt) && item.settledAt >= cutoffMs;
+    if (withinWindow && visible.length < limit) visible.push(item);
+    else hidden.push(item);
+  }
+  return { visible, hidden, all: sorted };
 }
 
 /**

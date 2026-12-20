@@ -26,6 +26,7 @@ import {
   botTodoPendingDeletesAtom,
   withBotAnswersSent,
   withoutBotAnswersSent,
+  botTaskAgent,
   botThreadAgent,
   canDeleteBotTodo,
   countBotTodos,
@@ -35,6 +36,7 @@ import {
   isBotTodoClosed,
   openBotTodoCount,
   parseBotTodoTree,
+  partitionBotSettledAgents,
   toggleCollapsedBotTodo,
   totalBotTodoCount,
   visibleBotTodoRows,
@@ -68,7 +70,10 @@ import {
   snoozeWakeLabel,
   threadWokeAt,
 } from "@t3tools/client-runtime/state/thread-settled";
-import { resolveThreadListStatus } from "@t3tools/client-runtime/state/thread-status";
+import {
+  hasUnseenCompletion,
+  resolveThreadListStatus,
+} from "@t3tools/client-runtime/state/thread-status";
 import {
   deriveThreadSubagentsOverview,
   resolveSubagentPillSegment,
@@ -115,6 +120,7 @@ import Animated, {
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { RelativeTime } from "../../components/RelativeTime";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
@@ -124,6 +130,7 @@ import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { LIST_SECTION_RADIUS } from "../../components/ui/ListSection";
 import { Menu } from "../../components/ui/Menu";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
+import { useNowMinuteMs } from "../../lib/clock";
 import { cn } from "../../lib/cn";
 import { MOBILE_MOTION } from "../../lib/designTokens";
 import { uuidv4 } from "../../lib/uuid";
@@ -343,6 +350,8 @@ type Agent =
       readonly key: string;
       readonly group: BotAgentGroup;
       readonly at: number;
+      readonly settledAt: number | null;
+      readonly settledAtIso: string | null;
       readonly shell: EnvironmentThreadShell;
     }
   | {
@@ -350,13 +359,18 @@ type Agent =
       readonly key: string;
       readonly group: BotAgentGroup;
       readonly at: number;
+      readonly settledAt: number | null;
+      readonly settledAtIso: string | null;
+      readonly remoteTitle: string | null;
       readonly row: ThreadSubagentOverviewRow;
     };
 
-const timeOf = (value: string | null | undefined) => {
-  const ms = value == null ? Number.NaN : Date.parse(value);
-  return Number.isNaN(ms) ? 0 : ms;
+const parsedTimeOf = (value: string | null | undefined): number | null => {
+  if (value == null) return null;
+  const ms = Date.parse(value);
+  return Number.isNaN(ms) ? null : ms;
 };
+const timeOf = (value: string | null | undefined) => parsedTimeOf(value) ?? 0;
 const isoOf = (value: DateTime.Utc | null) => (value === null ? null : DateTime.formatIso(value));
 const modelName = (slug: string | null | undefined) =>
   slug ? formatModelSlugName(slug.slice(slug.lastIndexOf("/") + 1)) : null;
@@ -379,9 +393,12 @@ function useBotAgents(
   const botGroupId = botShell?.group?.id ?? null;
 
   const agents: Agent[] = [];
+  const shellsByScopedKey = new Map<string, EnvironmentThreadShell>();
   for (const shell of shells) {
+    shellsByScopedKey.set(`${shell.environmentId}:${shell.id}`, shell);
     if (!isBotLaunchedThread(shell.source, botGroupId)) continue;
     const { group } = botThreadAgent(shell);
+    const settledAtIso = group === "settled" ? shell.settledAt : null;
     agents.push({
       kind: "thread",
       key: `thread:${shell.environmentId}:${shell.id}`,
@@ -389,8 +406,12 @@ function useBotAgents(
       at: timeOf(
         group === "running"
           ? (resolveThreadWorkingStartedAt(shell) ?? shell.updatedAt)
-          : (shell.latestRun?.completedAt ?? shell.updatedAt),
+          : group === "settled"
+            ? (shell.settledAt ?? shell.latestRun?.completedAt ?? shell.updatedAt)
+            : (shell.latestRun?.completedAt ?? shell.updatedAt),
       ),
+      settledAt: parsedTimeOf(settledAtIso),
+      settledAtIso,
       shell,
     });
   }
@@ -403,12 +424,31 @@ function useBotAgents(
   });
   for (const row of rows) {
     if (row.depth !== 0) continue;
+    const remote = row.subagent?.remoteChild;
+    const remoteShell =
+      remote === undefined
+        ? undefined
+        : shellsByScopedKey.get(`${remote.environmentId}:${remote.threadId}`);
+    const taskShell = row.childShell ?? remoteShell?.source ?? null;
     const asks = row.childShell !== null && subagentRequest(row.childShell) !== null;
+    const taskAgent = botTaskAgent({
+      active: row.active,
+      asksUser: asks,
+      settledOverride: taskShell?.settledOverride,
+      settledAt: isoOf(taskShell?.settledAt ?? null),
+    });
     agents.push({
       kind: "task",
       key: `task:${row.key}`,
-      group: asks ? "needsYou" : row.active ? "running" : "finished",
-      at: timeOf(isoOf(row.active ? row.startedAt : (row.completedAt ?? row.updatedAt))),
+      group: taskAgent.group,
+      at: timeOf(
+        taskAgent.group === "settled"
+          ? (taskAgent.settledAt ?? isoOf(row.completedAt ?? row.updatedAt))
+          : isoOf(row.active ? row.startedAt : (row.completedAt ?? row.updatedAt)),
+      ),
+      settledAt: parsedTimeOf(taskAgent.settledAt),
+      settledAtIso: taskAgent.settledAt,
+      remoteTitle: remoteShell?.title ?? null,
       row,
     });
   }
@@ -488,7 +528,10 @@ function BotWorkContent(props: {
     transform: [{ translateX: -page.value * width }],
   }));
   const [finishedShown, setFinishedShown] = useState(CLOSED_LIST_LIMIT);
+  const [settledExpanded, setSettledExpanded] = useState(true);
+  const [settledShowAll, setSettledShowAll] = useState(false);
   const [closedShown, setClosedShown] = useState(0);
+  const nowMs = useNowMinuteMs(tab === "coding");
   const machineOf = (environmentId: EnvironmentId) =>
     environments.find((environment) => environment.environmentId === environmentId)?.label ?? null;
   const file = todoFile.data;
@@ -540,6 +583,23 @@ function BotWorkContent(props: {
           row={agent.row}
           group={agent.group}
           machine={machineOf(props.environmentId)}
+          environmentId={props.environmentId}
+          threadId={props.threadId}
+          reach={reach}
+        />
+      ),
+    );
+  const addSettledAgent = (agent: Agent) =>
+    add(
+      agentRows,
+      agent.key,
+      agent.kind === "thread" ? (
+        <SettledThreadAgentRow shell={agent.shell} settledAt={agent.settledAtIso} />
+      ) : (
+        <SettledTaskAgentRow
+          row={agent.row}
+          remoteTitle={agent.remoteTitle}
+          settledAt={agent.settledAtIso}
           environmentId={props.environmentId}
           threadId={props.threadId}
           reach={reach}
@@ -681,6 +741,29 @@ function BotWorkContent(props: {
     setFinishedShown,
     addAgent,
   );
+  const settled = partitionBotSettledAgents(agentsIn("settled"), { nowMs });
+  if (settled.all.length > 0) {
+    add(
+      agentRows,
+      "settled",
+      <CollapsibleHeader
+        title={gt({ context: "thread list section" })`Settled`}
+        count={settled.all.length}
+        expanded={settledExpanded}
+        onToggle={() => setSettledExpanded(!settledExpanded)}
+      />,
+    );
+    if (settledExpanded) {
+      (settledShowAll ? settled.all : settled.visible).forEach(addSettledAgent);
+      if (!settledShowAll && settled.hidden.length > 0) {
+        add(
+          agentRows,
+          "settled:more",
+          <ShowMore count={settled.hidden.length} onPress={() => setSettledShowAll(true)} />,
+        );
+      }
+    }
+  }
   if (botShell !== null && botGroupId === null) {
     add(
       agentRows,
@@ -1077,8 +1160,121 @@ const AGENT_DOT_CLASS = {
   running: "bg-adaptive-sky-600-400",
   mergeWaiting: "bg-adaptive-violet-600-400",
   finished: "bg-foreground-muted",
+  done: "bg-adaptive-emerald-600-400",
   failed: "bg-adaptive-rose-600-400",
-} as const satisfies Record<BotAgentGroup | "failed", string>;
+} as const satisfies Record<Exclude<BotAgentGroup, "settled"> | "done" | "failed", string>;
+
+function SettledAgentRow(props: {
+  readonly title: string;
+  readonly settledAt: string | null;
+  readonly hint: string;
+  readonly onOpen: (() => void) | null;
+}) {
+  return (
+    <Pressable
+      accessibilityRole={props.onOpen === null ? undefined : "link"}
+      accessibilityHint={props.hint}
+      disabled={props.onOpen === null}
+      onPress={props.onOpen ?? undefined}
+      className="min-h-11 flex-row items-center gap-2 py-2 active:opacity-70"
+    >
+      <Text numberOfLines={1} className="min-w-0 flex-1 text-sm text-foreground-muted">
+        {props.title}
+      </Text>
+      {props.settledAt === null ? null : (
+        <Text className="shrink-0 text-xs tabular-nums text-foreground-muted">
+          <RelativeTime timestamp={props.settledAt} />
+        </Text>
+      )}
+    </Pressable>
+  );
+}
+
+function SettledThreadAgentRow(props: {
+  readonly shell: EnvironmentThreadShell;
+  readonly settledAt: string | null;
+}) {
+  const { shell } = props;
+  const gt = useGT();
+  const navigation = useNavigation();
+  return (
+    <SettledAgentRow
+      title={shell.title}
+      settledAt={props.settledAt}
+      hint={gt`Opens this agent's thread`}
+      onOpen={() =>
+        navigation.dispatch(
+          StackActions.push("Thread", {
+            environmentId: String(shell.environmentId),
+            threadId: String(shell.id),
+          }),
+        )
+      }
+    />
+  );
+}
+
+function SettledTaskAgentRow(props: {
+  readonly row: ThreadSubagentOverviewRow;
+  readonly remoteTitle: string | null;
+  readonly settledAt: string | null;
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly reach: ReturnType<typeof useLinkedThreadReach>;
+}) {
+  const { row } = props;
+  const { subagent, childShell } = row;
+  const gt = useGT();
+  const navigation = useNavigation();
+  const openLinkedRead = useOpenLinkedThreadRead();
+  const title =
+    childShell?.title.trim() ||
+    props.remoteTitle?.trim() ||
+    subagent?.title?.trim() ||
+    gt`Subagent`;
+  const target: SubagentThreadTarget | null =
+    subagent !== null
+      ? subagentThreadTarget(
+          subagent,
+          props.environmentId,
+          props.reach.ownConnection,
+          props.reach.isLinked,
+        )
+      : row.childThreadId !== null
+        ? { environmentId: props.environmentId, threadId: row.childThreadId }
+        : null;
+  return (
+    <SettledAgentRow
+      title={title}
+      settledAt={props.settledAt}
+      hint={
+        target === null
+          ? gt`Provider-managed agent`
+          : target.linked === undefined
+            ? gt`Opens this agent's thread`
+            : gt`Opens a read-only view of this agent's thread on ${{ label: target.linked.label }}`
+      }
+      onOpen={
+        target === null
+          ? null
+          : () => {
+              if (target.linked !== undefined) {
+                openLinkedRead(target, target.linked, title, {
+                  source: { environmentId: props.environmentId, threadId: props.threadId },
+                });
+                return;
+              }
+              navigation.dispatch(
+                StackActions.push("Thread", {
+                  environmentId: String(target.environmentId),
+                  threadId: String(target.threadId),
+                }),
+              );
+            }
+      }
+    />
+  );
+}
 
 /** One agent, a launched thread or a delegated task alike, as the web sidebar draws both. */
 function AgentRow(props: {
@@ -1151,7 +1347,15 @@ function ThreadAgentRow(props: {
   const agent = botThreadAgent(shell);
   return (
     <AgentRow
-      dot={agent.status === "failed" ? "failed" : agent.group}
+      dot={
+        agent.status === "failed"
+          ? "failed"
+          : agent.group === "finished" && hasUnseenCompletion(shell)
+            ? "done"
+            : agent.group === "settled"
+              ? "finished"
+              : agent.group
+      }
       title={shell.title}
       meta={[project?.title ?? null, props.machine, modelName(shell.modelSelection.model)]}
       time={
@@ -1221,7 +1425,13 @@ function TaskAgentRow(props: {
         : null;
   return (
     <AgentRow
-      dot={props.group === "finished" && row.status === "failed" ? "failed" : props.group}
+      dot={
+        props.group === "finished" && row.status === "failed"
+          ? "failed"
+          : props.group === "settled"
+            ? "finished"
+            : props.group
+      }
       title={title}
       meta={[
         subagent?.remoteChild?.label ?? props.machine,

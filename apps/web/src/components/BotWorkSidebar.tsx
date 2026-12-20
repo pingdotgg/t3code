@@ -6,6 +6,7 @@ import {
   BOT_TODO_SUMMARY_ORDER,
   applyPendingBotTodoDeletes,
   botQuestionKey,
+  botTaskAgent,
   botThreadAgent,
   botTodoPendingDeletesAtom,
   botTodoRunsFile,
@@ -17,6 +18,7 @@ import {
   openBotTodoCount,
   parseBotTodoRuns,
   parseBotTodoTree,
+  partitionBotSettledAgents,
   toggleCollapsedBotTodo,
   totalBotTodoCount,
   type BotAgentGroup,
@@ -66,6 +68,7 @@ import { closeBotPane, useBotPaneStore } from "../botPane";
 import { contextMenuSourceOf, openContextMenuFromKeyboard } from "../contextMenuSource";
 import { isElectron } from "../env";
 import { useLocalStorage, writeLocalStorageValue } from "../hooks/useLocalStorage";
+import { useNowMinute } from "../hooks/useNowMinute";
 import { useRightPanelSheetLayout } from "../hooks/useRightPanelSheetLayout";
 import { useClientSettings } from "../hooks/useSettings";
 import { cn } from "../lib/utils";
@@ -245,6 +248,8 @@ type Agent =
       readonly key: string;
       readonly group: BotAgentGroup;
       readonly at: number;
+      readonly settledAt: number | null;
+      readonly settledAtIso: string | null;
       readonly shell: EnvironmentThreadShell;
     }
   | {
@@ -252,13 +257,18 @@ type Agent =
       readonly key: string;
       readonly group: BotAgentGroup;
       readonly at: number;
+      readonly settledAt: number | null;
+      readonly settledAtIso: string | null;
+      readonly remoteTitle: string | null;
       readonly row: ThreadSubagentOverviewRow;
     };
 
-const timeOf = (value: string | null | undefined) => {
-  const ms = value == null ? Number.NaN : Date.parse(value);
-  return Number.isNaN(ms) ? 0 : ms;
+const parsedTimeOf = (value: string | null | undefined): number | null => {
+  if (value == null) return null;
+  const ms = Date.parse(value);
+  return Number.isNaN(ms) ? null : ms;
 };
+const timeOf = (value: string | null | undefined) => parsedTimeOf(value) ?? 0;
 const isoOf = (value: DateTime.Utc | null) => (value === null ? null : DateTime.formatIso(value));
 const modelName = (slug: string | null | undefined) =>
   slug ? formatModelSlugName(slug.slice(slug.lastIndexOf("/") + 1)) : null;
@@ -274,10 +284,13 @@ function useBotAgents(target: BotTarget) {
   const botGroupId = botShell?.group?.id ?? null;
   const agents: Agent[] = [];
   const threadsById = new Map<string, EnvironmentThreadShell>();
+  const shellsByScopedKey = new Map<string, EnvironmentThreadShell>();
   for (const shell of shells) {
     if (!threadsById.has(shell.id)) threadsById.set(shell.id, shell);
+    shellsByScopedKey.set(`${shell.environmentId}:${shell.id}`, shell);
     if (!isBotLaunchedThread(shell.source, botGroupId)) continue;
     const { group } = botThreadAgent(shell);
+    const settledAtIso = group === "settled" ? shell.settledAt : null;
     agents.push({
       kind: "thread",
       key: `${shell.environmentId}:${shell.id}`,
@@ -285,8 +298,12 @@ function useBotAgents(target: BotTarget) {
       at: timeOf(
         group === "running"
           ? (resolveThreadWorkingStartedAt(shell) ?? shell.updatedAt)
-          : (shell.latestRun?.completedAt ?? shell.updatedAt),
+          : group === "settled"
+            ? (shell.settledAt ?? shell.latestRun?.completedAt ?? shell.updatedAt)
+            : (shell.latestRun?.completedAt ?? shell.updatedAt),
       ),
+      settledAt: parsedTimeOf(settledAtIso),
+      settledAtIso,
       shell,
     });
   }
@@ -301,12 +318,31 @@ function useBotAgents(target: BotTarget) {
     if (row.depth !== 0) continue;
     if (row.subagent !== null) tasksById.set(row.subagent.id, row);
     if (row.childThreadId !== null) tasksById.set(row.childThreadId, row);
+    const remote = row.subagent?.remoteChild;
+    const remoteShell =
+      remote === undefined
+        ? undefined
+        : shellsByScopedKey.get(`${remote.environmentId}:${remote.threadId}`);
+    const taskShell = row.childShell ?? remoteShell?.source ?? null;
     const asks = row.childShell !== null && subagentRequest(row.childShell) !== null;
+    const taskAgent = botTaskAgent({
+      active: row.active,
+      asksUser: asks,
+      settledOverride: taskShell?.settledOverride,
+      settledAt: isoOf(taskShell?.settledAt ?? null),
+    });
     agents.push({
       kind: "task",
       key: row.key,
-      group: asks ? "needsYou" : row.active ? "running" : "finished",
-      at: timeOf(isoOf(row.active ? row.startedAt : (row.completedAt ?? row.updatedAt))),
+      group: taskAgent.group,
+      at: timeOf(
+        taskAgent.group === "settled"
+          ? (taskAgent.settledAt ?? isoOf(row.completedAt ?? row.updatedAt))
+          : isoOf(row.active ? row.startedAt : (row.completedAt ?? row.updatedAt)),
+      ),
+      settledAt: parsedTimeOf(taskAgent.settledAt),
+      settledAtIso: taskAgent.settledAt,
+      remoteTitle: remoteShell?.title ?? null,
       row,
     });
   }
@@ -360,6 +396,18 @@ function BotWorkBoard({
     ) : (
       <TaskAgentRow key={agent.key} row={agent.row} botRef={botRef} machineOf={machineOf} />
     );
+  const renderSettledAgent = (agent: Agent) =>
+    agent.kind === "thread" ? (
+      <SettledThreadAgentRow key={agent.key} shell={agent.shell} settledAt={agent.settledAtIso} />
+    ) : (
+      <SettledTaskAgentRow
+        key={agent.key}
+        row={agent.row}
+        botRef={botRef}
+        remoteTitle={agent.remoteTitle}
+        settledAt={agent.settledAtIso}
+      />
+    );
   const renderTodoTree = (todo: BotTodo) => (
     <TodoTree
       key={todo.id}
@@ -392,6 +440,7 @@ function BotWorkBoard({
   const running = agentsIn("running");
   const mergeWaiting = agentsIn("mergeWaiting");
   const finished = agentsIn("finished");
+  const settled = agentsIn("settled");
 
   return (
     <>
@@ -502,6 +551,9 @@ function BotWorkBoard({
                 render={renderAgent}
                 defaultExpanded
               />
+            ) : null}
+            {settled.length > 0 ? (
+              <SettledAgentsSection items={settled} render={renderSettledAgent} />
             ) : null}
             {botShell === null ? null : botGroupId === null ? (
               <Note>
@@ -678,10 +730,140 @@ function CappedSection<A>({
   );
 }
 
+function SettledAgentsSection({
+  items,
+  render,
+}: {
+  readonly items: ReadonlyArray<Agent>;
+  readonly render: (agent: Agent) => ReactNode;
+}) {
+  const gt = useGT();
+  const nowMinute = useNowMinute();
+  const [showAll, setShowAll] = useState(false);
+  const nowMs = Date.parse(`${nowMinute}:00.000Z`);
+  const settled = partitionBotSettledAgents(items, { nowMs });
+  const shown = showAll ? settled.all : settled.visible;
+  return (
+    <Section
+      title={gt({ context: "sidebar section" })`Settled`}
+      count={settled.all.length}
+      defaultExpanded
+    >
+      {shown.map(render)}
+      {!showAll && settled.hidden.length > 0 ? (
+        <li className="list-none">
+          <button
+            type="button"
+            className="flex w-full min-w-0 cursor-pointer items-center rounded-md px-2 py-1 text-left text-xs text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
+            onClick={() => setShowAll(true)}
+          >
+            {gt`Show ${{ count: settled.hidden.length }} more`}
+          </button>
+        </li>
+      ) : null}
+    </Section>
+  );
+}
+
 const ROW_CLASS =
   "flex w-full min-w-0 cursor-pointer items-start gap-2 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70";
+const SETTLED_ROW_CLASS =
+  "flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-left text-xs font-normal text-muted-foreground/80 transition-colors hover:bg-accent/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70 disabled:cursor-default disabled:hover:bg-transparent disabled:hover:text-muted-foreground/80";
 const CHIP_CLASS =
   "inline-flex max-w-full min-w-0 cursor-pointer items-center gap-1 rounded-md border border-border/70 px-1.5 py-0.5 text-2xs text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70";
+
+function SettledAgentRow(props: {
+  readonly title: string;
+  readonly settledAt: string | null;
+  readonly onOpen: (() => void) | null;
+}) {
+  return (
+    <li className="list-none">
+      <button
+        type="button"
+        className={SETTLED_ROW_CLASS}
+        disabled={props.onOpen === null}
+        onClick={props.onOpen ?? undefined}
+      >
+        <span className="min-w-0 flex-1 truncate">{props.title}</span>
+        {props.settledAt === null ? null : (
+          <span className="shrink-0 text-2xs text-muted-foreground/60 tabular-nums">
+            <RelativeTimeLabel timestamp={props.settledAt} />
+          </span>
+        )}
+      </button>
+    </li>
+  );
+}
+
+function SettledThreadAgentRow({
+  shell,
+  settledAt,
+}: {
+  readonly shell: EnvironmentThreadShell;
+  readonly settledAt: string | null;
+}) {
+  const navigate = useNavigate();
+  return (
+    <SettledAgentRow
+      title={shell.title}
+      settledAt={settledAt}
+      onOpen={() => {
+        closeBotPane();
+        void navigate({
+          to: "/$environmentId/$threadId",
+          params: buildThreadRouteParams(scopeThreadRef(shell.environmentId, shell.id)),
+        });
+      }}
+    />
+  );
+}
+
+function SettledTaskAgentRow({
+  row,
+  botRef,
+  remoteTitle,
+  settledAt,
+}: {
+  readonly row: ThreadSubagentOverviewRow;
+  readonly botRef: ScopedThreadRef;
+  readonly remoteTitle: string | null;
+  readonly settledAt: string | null;
+}) {
+  const gt = useGT();
+  const navigate = useNavigate();
+  const { subagent, childShell, childThreadId } = row;
+  const remote = subagent?.remoteChild;
+  const title =
+    childShell?.title.trim() || remoteTitle?.trim() || subagent?.title?.trim() || gt`Subagent`;
+  const remoteOpener = useLinkedThreadOpener(botRef, remote, title);
+  return (
+    <SettledAgentRow
+      title={title}
+      settledAt={settledAt}
+      onOpen={
+        remote !== undefined
+          ? remoteOpener === null
+            ? null
+            : () => {
+                closeBotPane();
+                remoteOpener.open("main");
+              }
+          : childThreadId === null
+            ? null
+            : () => {
+                closeBotPane();
+                void navigate({
+                  to: "/$environmentId/$threadId",
+                  params: buildThreadRouteParams(
+                    scopeThreadRef(botRef.environmentId, childThreadId),
+                  ),
+                });
+              }
+      }
+    />
+  );
+}
 
 /** One agent, as a row of its group or as a chip under the to-do it was started for. */
 function AgentRow(props: {
