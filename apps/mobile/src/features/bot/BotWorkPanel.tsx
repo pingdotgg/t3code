@@ -9,6 +9,7 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   BOT_QUESTIONS_FILE,
   BOT_TODO_FILE,
+  BOT_TODO_SUMMARY_ORDER,
   botAnswersTurnInput,
   botMessageSourceId,
   botQuestionAnswer,
@@ -19,15 +20,22 @@ import {
   withBotAnswersSent,
   withoutBotAnswersSent,
   botThreadAgent,
+  countBotTodos,
   findBotQuestionMessage,
   formatBotQuestionAnswers,
   isBotLaunchedThread,
-  parseBotTodoGroups,
+  isBotTodoClosed,
+  openBotTodoCount,
+  parseBotTodoTree,
+  toggleCollapsedBotTodo,
+  totalBotTodoCount,
+  visibleBotTodoRows,
   type BotAgentGroup,
   type BotQuestion,
   type BotQuestionDraft,
   type BotQuestionDrafts,
   type BotTodo,
+  type BotTodoCounts,
   type BotWorkTab,
 } from "@t3tools/client-runtime/state/bot-work";
 import {
@@ -121,6 +129,9 @@ const EDGE_WIDTH = 32;
 const DRAWER_MAX_WIDTH = 380;
 const CONVERSATION_PEEK = 56;
 const CLOSED_LIST_LIMIT = 20;
+const TODO_INDENT = 16;
+// Deeper to-dos keep the indent of this level, so a deep tree still fits the drawer.
+const TODO_INDENT_LEVELS = 5;
 const TAB_ORDER: ReadonlyArray<BotWorkTab> = ["coding", "questions", "todos"];
 const SCRIM_COLOR = {
   light: "rgba(0, 0, 0, 0.35)",
@@ -433,7 +444,27 @@ function BotWorkContent(props: {
   const machineOf = (environmentId: EnvironmentId) =>
     environments.find((environment) => environment.environmentId === environmentId)?.label ?? null;
   const file = todoFile.data;
-  const todos = file === null || file.exists === false ? null : parseBotTodoGroups(file.contents);
+  const todos = file === null || file.exists === false ? null : parseBotTodoTree(file.contents);
+  const collapsedKeys = AsyncResult.isSuccess(preferences)
+    ? (preferences.value.botCollapsedTodos ?? [])
+    : [];
+  const collapsedPrefix = `${props.environmentId}:`;
+  const collapsedTodos = new Set(
+    collapsedKeys.flatMap((key) =>
+      key.startsWith(collapsedPrefix) ? [key.slice(collapsedPrefix.length)] : [],
+    ),
+  );
+  const toggleTodo = (id: string) => {
+    if (todos === null) return;
+    void savePreferences({
+      botCollapsedTodos: [
+        ...collapsedKeys.filter((key) => !key.startsWith(collapsedPrefix)),
+        ...toggleCollapsedBotTodo(collapsedTodos, id, todos).map(
+          (todoId) => collapsedPrefix + todoId,
+        ),
+      ],
+    });
+  };
 
   // Every section's rows of a tab are children of that tab's one list, so a row that changes
   // section keeps its element and slides to its new place. Rows are opaque because on Android a
@@ -463,7 +494,21 @@ function BotWorkContent(props: {
         />
       ),
     );
-  const addTodo = (todo: BotTodo) => add(todoRows, `todo:${todo.id}`, <TodoRow todo={todo} />);
+  const addTodoTrees = (trees: ReadonlyArray<BotTodo>) => {
+    for (const { todo, depth, parent } of visibleBotTodoRows(trees, collapsedTodos)) {
+      add(
+        todoRows,
+        `todo:${todo.id}`,
+        <TodoRow
+          todo={todo}
+          depth={depth}
+          under={depth > TODO_INDENT_LEVELS ? (parent?.title ?? null) : null}
+          collapsed={todo.children.length === 0 ? null : collapsedTodos.has(todo.id)}
+          onToggle={() => toggleTodo(todo.id)}
+        />,
+      );
+    }
+  };
   const addSection = <A,>(
     rows: ReactElement[],
     key: string,
@@ -484,6 +529,7 @@ function BotWorkContent(props: {
     shown: number,
     setShown: (shown: number) => void,
     render: (item: A) => void,
+    count?: number,
   ) => {
     if (list.length === 0) return;
     add(
@@ -491,7 +537,7 @@ function BotWorkContent(props: {
       key,
       <CollapsibleHeader
         title={title}
-        count={list.length}
+        count={count ?? list.length}
         expanded={shown > 0}
         onToggle={() => setShown(shown > 0 ? 0 : CLOSED_LIST_LIMIT)}
       />,
@@ -512,8 +558,17 @@ function BotWorkContent(props: {
   const agentsIn = (group: BotAgentGroup) => agents.filter((agent) => agent.group === group);
   const needsYou = agentsIn("needsYou");
 
-  addSection(todoRows, "todos-waiting", gt`Waiting to-dos`, todos?.waiting ?? [], addTodo);
-  addSection(todoRows, "todos-active", gt`To-dos in progress`, todos?.active ?? [], addTodo);
+  if (todos !== null && todos.open.length > 0) {
+    add(
+      todoRows,
+      "todos-open",
+      <SectionHeader
+        title={gt({ context: "section title, the to-dos not done or cancelled yet" })`Open to-dos`}
+        count={openBotTodoCount(countBotTodos(todos.open))}
+      />,
+    );
+    addTodoTrees(todos.open);
+  }
   addCappedSection(
     todoRows,
     "closed",
@@ -521,7 +576,8 @@ function BotWorkContent(props: {
     todos?.closed ?? [],
     closedShown,
     setClosedShown,
-    addTodo,
+    (tree) => addTodoTrees([tree]),
+    totalBotTodoCount(countBotTodos(todos?.closed ?? [])),
   );
   if (file === null) {
     if (todoFile.error !== null) {
@@ -545,7 +601,7 @@ function BotWorkContent(props: {
           : gt`The to-do list has a format this version cannot read.`}
       </Note>,
     );
-  } else if (todos.waiting.length + todos.active.length + todos.closed.length === 0) {
+  } else if (todos.open.length + todos.closed.length === 0) {
     add(todoRows, "note:todos", <Note>{gt`The to-do list is empty.`}</Note>);
   }
 
@@ -771,36 +827,150 @@ const TODO_ICON = {
   cancelled: ["slash.circle", "accent-icon-subtle"],
 } as const;
 
-function TodoRow({ todo }: { readonly todo: BotTodo }) {
+/** One row of the to-do tree. `collapsed` is null for a to-do with nothing under it. */
+function TodoRow(props: {
+  readonly todo: BotTodo;
+  readonly depth: number;
+  /** The parent's title, for a to-do deeper than the indent goes, which sits level with it. */
+  readonly under: string | null;
+  readonly collapsed: boolean | null;
+  readonly onToggle: () => void;
+}) {
+  const { todo, under, collapsed } = props;
+  const gt = useGT();
+  const [textOpen, setTextOpen] = useState(false);
   const [icon, tint] = TODO_ICON[todo.status];
-  const closed = todo.status === "done" || todo.status === "cancelled";
-  return (
-    <View className={cn("flex-row gap-3 py-2.5", todo.depth > 0 && "pl-6")}>
-      <View className="h-5 justify-center">
-        <SymbolView name={icon} size={16} tintColorClassName={tint} />
+  const closed = isBotTodoClosed(todo.status);
+  const levels = Math.min(props.depth, TODO_INDENT_LEVELS);
+  const summary = collapsed === true ? countBotTodos(todo.children) : null;
+  const summaryLabel =
+    summary === null
+      ? null
+      : gt`Open below: ${{ open: openBotTodoCount(summary) }} of ${{ total: totalBotTodoCount(summary) }}`;
+  const due =
+    todo.dueAt === null
+      ? null
+      : new Date(todo.dueAt).toLocaleString(undefined, {
+          month: "short",
+          day: "numeric",
+          hour: "numeric",
+          minute: "2-digit",
+        });
+  const chevronStyle = useAnimatedStyle(() => ({
+    transform: [
+      {
+        rotate: withTiming(collapsed === false ? "90deg" : "0deg", {
+          duration: MOBILE_MOTION.enter,
+        }),
+      },
+    ],
+  }));
+  // A touch past a parent's bounds never reaches the child on Android, so the toggle takes the
+  // whole row height and the status icon's width instead of reaching out of a small slot.
+  const marker = (
+    <View className="h-5 flex-row items-center gap-2">
+      <View className="w-5 items-center">
+        {collapsed === null ? null : (
+          <Animated.View style={chevronStyle}>
+            <SymbolView name="chevron.right" size={12} tintColorClassName="accent-icon-muted" />
+          </Animated.View>
+        )}
       </View>
-      <View className="min-w-0 flex-1 gap-1">
+      <SymbolView name={icon} size={16} tintColorClassName={tint} />
+    </View>
+  );
+  return (
+    <View className="min-h-14 flex-row py-2.5" style={{ paddingLeft: levels * TODO_INDENT }}>
+      {Array.from({ length: levels }, (_, level) => (
+        <View
+          key={level}
+          className="absolute inset-y-0 w-5 items-center"
+          style={{ left: level * TODO_INDENT }}
+        >
+          <View className="h-full w-px bg-border-subtle" />
+        </View>
+      ))}
+      {collapsed === null ? (
+        <View className="pr-2.5">{marker}</View>
+      ) : (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ expanded: !collapsed }}
+          accessibilityLabel={
+            collapsed ? gt`Expand ${{ name: todo.title }}` : gt`Collapse ${{ name: todo.title }}`
+          }
+          onPress={props.onToggle}
+          className="-my-2.5 py-2.5 pr-2.5 active:opacity-60"
+        >
+          {marker}
+        </Pressable>
+      )}
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded: textOpen }}
+        accessibilityLabel={[todo.title, todo.content, due, summaryLabel]
+          .filter((part) => part !== null)
+          .join(", ")}
+        onPress={() => setTextOpen(!textOpen)}
+        className="-my-2.5 min-w-0 flex-1 gap-1 py-2.5 active:opacity-70"
+      >
         <Text
-          numberOfLines={4}
+          numberOfLines={textOpen ? undefined : 1}
           className={cn(
-            "text-sm",
+            "font-t3-medium text-sm",
             closed ? "text-foreground-muted" : "text-foreground",
             todo.status === "cancelled" && "line-through",
           )}
         >
-          {todo.text}
+          {todo.title}
         </Text>
-        {todo.dueAt === null ? null : (
-          <Text textRole="label" className="text-foreground-muted">
-            {new Date(todo.dueAt).toLocaleString(undefined, {
-              month: "short",
-              day: "numeric",
-              hour: "numeric",
-              minute: "2-digit",
-            })}
+        {todo.content === null ? null : (
+          <Text numberOfLines={textOpen ? undefined : 2} className="text-xs text-foreground-muted">
+            {todo.content}
           </Text>
         )}
-      </View>
+        {due === null && summary === null && under === null ? null : (
+          <View className="flex-row flex-wrap items-center gap-x-3 gap-y-1">
+            {under === null ? null : (
+              <View className="min-w-0 max-w-full flex-row items-center gap-1">
+                <SymbolView
+                  name="arrow.turn.down.right"
+                  size={12}
+                  tintColorClassName="accent-icon-subtle"
+                />
+                <Text textRole="label" numberOfLines={1} className="shrink text-foreground-muted">
+                  {under}
+                </Text>
+              </View>
+            )}
+            {due === null ? null : (
+              <Text textRole="label" className="text-foreground-muted">
+                {due}
+              </Text>
+            )}
+            {summary === null ? null : <TodoSummary counts={summary} />}
+          </View>
+        )}
+      </Pressable>
+    </View>
+  );
+}
+
+/** How many to-dos of each status a collapsed to-do holds, in the icons its rows use. */
+function TodoSummary({ counts }: { readonly counts: BotTodoCounts }) {
+  return (
+    <View className="flex-row items-center gap-2.5">
+      {BOT_TODO_SUMMARY_ORDER.filter((status) => counts[status] > 0).map((status) => {
+        const [icon, tint] = TODO_ICON[status];
+        return (
+          <View key={status} className="flex-row items-center gap-1">
+            <SymbolView name={icon} size={12} tintColorClassName={tint} />
+            <Text textRole="label" className="tabular-nums text-foreground-muted">
+              {counts[status]}
+            </Text>
+          </View>
+        );
+      })}
     </View>
   );
 }

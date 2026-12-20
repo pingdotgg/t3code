@@ -26,11 +26,16 @@ export const BOT_TODO_FILE = "TODO.json";
 export const BOT_QUESTIONS_FILE = "QUESTIONS.json";
 export const botTodoRunsFile = (todoId: string) => `workspace/tracking/${todoId}.json`;
 
+const BotTodoStatus = Schema.Literals(["open", "doing", "waiting", "done", "cancelled"]);
+export type BotTodoStatus = typeof BotTodoStatus.Type;
+
 const BotTodoRecord = Schema.Struct({
   id: Schema.String,
   parentId: Schema.NullOr(Schema.String),
+  /** A short one-line name. Lists written before it have none, and the bot can leave it blank. */
+  title: Schema.optionalKey(Schema.NullOr(Schema.String)),
   text: Schema.String,
-  status: Schema.Literals(["open", "doing", "waiting", "done", "cancelled"]),
+  status: BotTodoStatus,
   dueAt: Schema.NullOr(Schema.String),
 });
 type BotTodoRecord = typeof BotTodoRecord.Type;
@@ -38,56 +43,135 @@ type BotTodoRecord = typeof BotTodoRecord.Type;
 const decodeTodos = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(BotTodoRecord)));
 const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
 
-export interface BotTodo extends BotTodoRecord {
-  /** 1 when it is listed right under its parent, which only happens in the parent's group. */
-  readonly depth: 0 | 1;
+export interface BotTodo {
+  readonly id: string;
+  /** The record's title, or the first line of its text when it has none. */
+  readonly title: string;
+  /** The text under the title, or null when the title already shows all of it. */
+  readonly content: string | null;
+  readonly status: BotTodoStatus;
+  readonly dueAt: string | null;
+  /** In the bot's order. */
+  readonly children: ReadonlyArray<BotTodo>;
 }
 
-export interface BotTodoGroups {
-  readonly waiting: ReadonlyArray<BotTodo>;
-  readonly active: ReadonlyArray<BotTodo>;
-  /** Done and cancelled, the last added first. The file records no completion time. */
+export interface BotTodoTree {
+  /** Trees with a to-do left to do, in the bot's order. */
+  readonly open: ReadonlyArray<BotTodo>;
+  /** Trees whose to-dos are all done or cancelled, the last added first. The file records no completion time. */
   readonly closed: ReadonlyArray<BotTodo>;
 }
 
-const todoGroup = (status: BotTodoRecord["status"]): keyof BotTodoGroups =>
-  status === "waiting" ? "waiting" : status === "open" || status === "doing" ? "active" : "closed";
+export const isBotTodoClosed = (status: BotTodoStatus) =>
+  status === "done" || status === "cancelled";
 
-/** Null when the contents are not the to-do list this build knows. */
-export function parseBotTodoGroups(contents: string): BotTodoGroups | null {
+function todoHeading(record: BotTodoRecord): Pick<BotTodo, "title" | "content"> {
+  const text = record.text.trim();
+  const title = record.title?.replace(/\s+/g, " ").trim() ?? "";
+  if (title.length > 0) return { title, content: text.length > 0 && text !== title ? text : null };
+  const lineEnd = text.indexOf("\n");
+  return lineEnd === -1
+    ? { title: text, content: null }
+    : { title: text.slice(0, lineEnd).trim(), content: text.slice(lineEnd + 1).trim() };
+}
+
+/**
+ * Null when the contents are not the to-do list this build knows. A to-do whose parent left the
+ * list becomes a root, and a cycle is cut at its first to-do in the file, so each shows once.
+ */
+export function parseBotTodoTree(contents: string): BotTodoTree | null {
   const records = Option.getOrNull(decodeTodos(contents));
   if (records === null) return null;
-  const groups = {
-    waiting: [] as BotTodo[],
-    active: [] as BotTodo[],
-    closed: [] as BotTodo[],
-  };
-  const childrenOf = new Map<string, BotTodoRecord[]>();
   const ids = new Set(records.map((record) => record.id));
+  const isRoot = (record: BotTodoRecord) => record.parentId === null || !ids.has(record.parentId);
+  const childrenOf = new Map<string, BotTodoRecord[]>();
   for (const record of records) {
-    if (record.parentId === null || !ids.has(record.parentId)) continue;
-    const children = childrenOf.get(record.parentId);
-    if (children) children.push(record);
-    else childrenOf.set(record.parentId, [record]);
+    const { parentId } = record;
+    if (parentId === null || !ids.has(parentId)) continue;
+    const siblings = childrenOf.get(parentId);
+    if (siblings) siblings.push(record);
+    else childrenOf.set(parentId, [record]);
   }
   const placed = new Set<string>();
-  const place = (record: BotTodoRecord, parent: BotTodoRecord | null) => {
-    if (placed.has(record.id)) return;
+  const place = (record: BotTodoRecord): BotTodo[] => {
+    if (placed.has(record.id)) return [];
     placed.add(record.id);
-    const group = todoGroup(record.status);
-    groups[group].push({
-      ...record,
-      depth: parent !== null && todoGroup(parent.status) === group ? 1 : 0,
-    });
-    for (const child of childrenOf.get(record.id) ?? []) place(child, record);
+    return [
+      {
+        id: record.id,
+        ...todoHeading(record),
+        status: record.status,
+        dueAt: record.dueAt,
+        children: (childrenOf.get(record.id) ?? []).flatMap(place),
+      },
+    ];
   };
-  for (const record of records) {
-    if (record.parentId === null || !ids.has(record.parentId)) place(record, null);
-  }
-  // A cycle has no top-level entry; its to-dos still show.
-  for (const record of records) place(record, null);
-  groups.closed.reverse();
-  return groups;
+  const roots = [...records.filter(isRoot), ...records].flatMap(place);
+  const allClosed = (todo: BotTodo): boolean =>
+    isBotTodoClosed(todo.status) && todo.children.every(allClosed);
+  return {
+    open: roots.filter((root) => !allClosed(root)),
+    closed: roots.filter(allClosed).reverse(),
+  };
+}
+
+export type BotTodoCounts = Readonly<Record<BotTodoStatus, number>>;
+
+/** How many to-dos of each status the trees hold, at any depth. */
+export function countBotTodos(trees: ReadonlyArray<BotTodo>): BotTodoCounts {
+  const counts = { open: 0, doing: 0, waiting: 0, done: 0, cancelled: 0 };
+  const visit = (todo: BotTodo) => {
+    counts[todo.status] += 1;
+    todo.children.forEach(visit);
+  };
+  trees.forEach(visit);
+  return counts;
+}
+
+export const openBotTodoCount = (counts: BotTodoCounts) =>
+  counts.waiting + counts.doing + counts.open;
+
+export const totalBotTodoCount = (counts: BotTodoCounts) =>
+  openBotTodoCount(counts) + counts.done + counts.cancelled;
+
+/** The order a collapsed to-do lists its children's statuses in. */
+export const BOT_TODO_SUMMARY_ORDER = ["waiting", "doing", "open", "done", "cancelled"] as const;
+
+export interface BotTodoRow {
+  readonly todo: BotTodo;
+  readonly depth: number;
+  readonly parent: BotTodo | null;
+}
+
+/** The rows the trees show, depth first, without the children of collapsed to-dos. */
+export function visibleBotTodoRows(
+  trees: ReadonlyArray<BotTodo>,
+  collapsed: ReadonlySet<string>,
+): ReadonlyArray<BotTodoRow> {
+  const rows: BotTodoRow[] = [];
+  const visit = (todo: BotTodo, depth: number, parent: BotTodo | null) => {
+    rows.push({ todo, depth, parent });
+    if (!collapsed.has(todo.id)) for (const child of todo.children) visit(child, depth + 1, todo);
+  };
+  for (const tree of trees) visit(tree, 0, null);
+  return rows;
+}
+
+/** The collapsed set after toggling one to-do, without the ids that left the list. */
+export function toggleCollapsedBotTodo(
+  collapsed: ReadonlySet<string>,
+  id: string,
+  tree: BotTodoTree,
+): ReadonlyArray<string> {
+  const present = new Set<string>();
+  const visit = (todo: BotTodo) => {
+    present.add(todo.id);
+    todo.children.forEach(visit);
+  };
+  tree.open.forEach(visit);
+  tree.closed.forEach(visit);
+  const next = [...collapsed].filter((key) => key !== id && present.has(key));
+  return collapsed.has(id) ? next : [...next, id];
 }
 
 export interface BotTodoRun {

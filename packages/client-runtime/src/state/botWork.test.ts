@@ -9,54 +9,106 @@ import {
   botQuestionMessageStep,
   botQuestionsByMessage,
   botThreadAgent,
+  countBotTodos,
   formatBotQuestionAnswers,
   isBotAnswersMessage,
   parseBotQuestionGroups,
-  parseBotTodoGroups,
   parseBotTodoRuns,
+  parseBotTodoTree,
+  visibleBotTodoRows,
   type BotQuestion,
+  type BotTodo,
   withBotAnswersSent,
   withoutBotAnswersSent,
 } from "./botWork.ts";
 import { presentThreadShell } from "./models.ts";
 import { v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 
-const todo = (id: string, status: string, parentId: string | null = null) => ({
-  id,
-  parentId,
-  text: `text of ${id}`,
-  status,
-  dueAt: null,
-});
+const todo = (
+  id: string,
+  status: string,
+  parentId: string | null = null,
+  extra: { readonly title?: string | null; readonly text?: string } = {},
+) => ({ id, parentId, text: `text of ${id}`, status, dueAt: null, ...extra });
 
-describe("parseBotTodoGroups", () => {
-  it("groups to-dos by their own status and keeps a child under a parent of the same group", () => {
-    const groups = parseBotTodoGroups(
+const ids = (trees: ReadonlyArray<BotTodo>) => trees.map((tree) => tree.id);
+
+describe("parseBotTodoTree", () => {
+  it("nests to-dos at any depth and keeps a family with work left out of the closed trees", () => {
+    const tree = parseBotTodoTree(
       JSON.stringify([
-        todo("todo-a", "doing"),
-        todo("todo-b", "waiting"),
-        todo("todo-c", "done"),
-        todo("todo-a-child", "open", "todo-a"),
-        todo("todo-a-blocked", "waiting", "todo-a"),
-        todo("todo-d", "cancelled"),
+        todo("a", "doing"),
+        todo("a-done", "done", "a"),
+        todo("a-wait", "waiting", "a"),
+        todo("a-wait-1", "open", "a-wait"),
+        todo("a-wait-1-1", "doing", "a-wait-1"),
+        todo("b", "done"),
+        todo("b-left", "open", "b"),
+        todo("c", "done"),
+        todo("c-dropped", "cancelled", "c"),
+        todo("d", "cancelled"),
       ]),
     );
-    expect(groups?.active.map((item) => [item.id, item.depth])).toEqual([
-      ["todo-a", 0],
-      ["todo-a-child", 1],
+    expect(ids(tree?.open ?? [])).toEqual(["a", "b"]);
+    expect(ids(tree?.closed ?? [])).toEqual(["d", "c"]);
+    const rows = visibleBotTodoRows(tree?.open ?? [], new Set(["a-wait-1"]));
+    expect(rows.map(({ todo, depth }) => [todo.id, depth])).toEqual([
+      ["a", 0],
+      ["a-done", 1],
+      ["a-wait", 1],
+      ["a-wait-1", 2],
+      ["b", 0],
+      ["b-left", 1],
     ]);
-    expect(groups?.waiting.map((item) => [item.id, item.depth])).toEqual([
-      ["todo-a-blocked", 0],
-      ["todo-b", 0],
-    ]);
-    expect(groups?.closed.map((item) => item.id)).toEqual(["todo-d", "todo-c"]);
+    expect(countBotTodos(tree?.open[0]?.children ?? [])).toEqual({
+      open: 1,
+      doing: 1,
+      waiting: 1,
+      done: 1,
+      cancelled: 0,
+    });
+  });
+
+  it("shows a to-do whose parent left as a root, and a cycle or a self parent once", () => {
+    const tree = parseBotTodoTree(
+      JSON.stringify([
+        todo("orphan", "open", "removed"),
+        todo("x", "doing", "y"),
+        todo("y", "open", "x"),
+        todo("self", "open", "self"),
+      ]),
+    );
+    expect(ids(tree?.open ?? [])).toEqual(["orphan", "x", "self"]);
+    expect(ids(tree?.open[1]?.children ?? [])).toEqual(["y"]);
+    expect(tree?.open[2]?.children).toEqual([]);
+  });
+
+  it("titles a to-do with its title, or with its text's first line when the title is blank", () => {
+    const heading = (extra: Parameters<typeof todo>[3]) => {
+      const first = parseBotTodoTree(JSON.stringify([todo("a", "open", null, extra)]))?.open[0];
+      return { title: first?.title, content: first?.content };
+    };
+    expect(heading({ title: "Ship\nit", text: "The whole plan" })).toEqual({
+      title: "Ship it",
+      content: "The whole plan",
+    });
+    expect(heading({ title: "Same", text: "Same" })).toEqual({ title: "Same", content: null });
+    expect(heading({ text: "One long line" })).toEqual({ title: "One long line", content: null });
+    expect(heading({ title: null, text: "First\nsecond\nthird" })).toEqual({
+      title: "First",
+      content: "second\nthird",
+    });
+    expect(heading({ title: "  ", text: "Only text" })).toEqual({
+      title: "Only text",
+      content: null,
+    });
   });
 
   it("reports contents it does not know as unreadable, never as an empty list", () => {
-    expect(parseBotTodoGroups("")).toBeNull();
-    expect(parseBotTodoGroups('{"items":[]}')).toBeNull();
-    expect(parseBotTodoGroups(JSON.stringify([todo("todo-a", "blocked")]))).toBeNull();
-    expect(parseBotTodoGroups("[]")).toEqual({ waiting: [], active: [], closed: [] });
+    expect(parseBotTodoTree("")).toBeNull();
+    expect(parseBotTodoTree('{"items":[]}')).toBeNull();
+    expect(parseBotTodoTree(JSON.stringify([todo("todo-a", "blocked")]))).toBeNull();
+    expect(parseBotTodoTree("[]")).toEqual({ open: [], closed: [] });
   });
 });
 
