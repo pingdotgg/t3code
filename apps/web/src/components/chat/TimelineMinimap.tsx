@@ -1,5 +1,6 @@
 import { resolveTimelineMinimapPreview, type TimelineMinimapItem } from "./timelineMinimapItems";
 import { useImperativeHandle, useRef, useState, type MouseEvent, type Ref } from "react";
+import { createPortal } from "react-dom";
 import { T, useGT } from "gt-react";
 import { ChevronDownIcon, ChevronUpIcon } from "lucide-react";
 import { Button } from "../ui/button";
@@ -36,13 +37,14 @@ function onMouseButtonsReleased(target: HTMLElement, onRelease: () => void): () 
 
 export function TimelineMinimap({
   ref,
+  scrollNode,
   hasPersistentGutter,
   hitStrip: { left: hitStripLeft, width: hitStripWidth },
   items,
   stripMap,
-  onWheel,
   onSelect,
 }: {
+  scrollNode: HTMLElement;
   hasPersistentGutter: boolean;
   hitStrip: { left: number; width: number };
   ref: Ref<{
@@ -52,7 +54,6 @@ export function TimelineMinimap({
   }>;
   items: ReadonlyArray<TimelineMinimapItem>;
   stripMap: Map<string, HTMLSpanElement>;
-  onWheel: (event: WheelEvent) => void;
   onSelect: (item: TimelineMinimapItem) => void;
 }) {
   const gt = useGT();
@@ -60,11 +61,6 @@ export function TimelineMinimap({
   // Owned here, not by the timeline, so scroll and streaming re-render only the minimap.
   const [currentIndex, setCurrentIndex] = useState<number | null>(null);
   const [atEnd, setAtEnd] = useState(false);
-  const wheelTargetRef = (node: HTMLDivElement | null) => {
-    if (!node) return;
-    node.addEventListener("wheel", onWheel, { passive: false });
-    return () => node.removeEventListener("wheel", onWheel);
-  };
 
   const [railHeight, setRailHeight] = useState(0);
   const railRef = (node: HTMLDivElement | null) => {
@@ -143,17 +139,18 @@ export function TimelineMinimap({
     return null;
   }
 
-  return (
+  const minimap = (
     <div
       className={cn(
-        "group/minimap pointer-events-none absolute bottom-0 left-0 top-[calc(-1*var(--chat-header-height,0px))] z-40 w-18",
+        "group/minimap pointer-events-none absolute bottom-0 h-[calc(100cqh+var(--chat-header-height,0px))] w-18",
+        // Align to the viewport edge even when the scroller's lane insets differ.
+        "left-[calc(50%-50cqw+(var(--chat-lane-inset-end,0px)-var(--chat-lane-inset-start,0px))/2)]",
         hasPersistentGutter
           ? "opacity-100"
           : "hidden opacity-0 transition-opacity duration-150 hover:opacity-100 focus-within:opacity-100 [@media(pointer:fine)]:block",
       )}
       data-testid="timeline-minimap"
       data-persistent-gutter={hasPersistentGutter ? "true" : "false"}
-      ref={wheelTargetRef}
     >
       <div className="relative h-full w-full select-none">
         <div
@@ -225,11 +222,6 @@ export function TimelineMinimap({
               } else if (event.key === "End") {
                 event.preventDefault();
                 setActiveIndex(items.length - 1);
-              } else if (event.key === "Enter" || event.key === " ") {
-                event.preventDefault();
-                if (activeItem) {
-                  onSelect(activeItem);
-                }
               }
             }}
             onMouseLeave={() => setActiveIndex(null)}
@@ -278,31 +270,6 @@ export function TimelineMinimap({
                 />
               );
             })}
-            {activeItem ? (
-              // Display-only: it overlaps the message column, and the strip keeps tracking beneath it.
-              <span
-                className="pointer-events-none absolute left-8 w-80 -translate-y-1/2"
-                style={{ top: `${activeTopPercent}%` }}
-              >
-                <span className="dropdown-glass block rounded-xl p-3 text-left text-popover-foreground shadow-xl shadow-black/25">
-                  <span className="block max-w-full overflow-hidden text-ellipsis whitespace-nowrap text-sm font-medium leading-5">
-                    {activeItem.userText ?? <T>User message</T>}
-                  </span>
-                  {activeItem.assistantText ? (
-                    <span
-                      className="mt-1 max-h-[3.75rem] overflow-hidden text-muted-foreground text-sm leading-5"
-                      style={{
-                        display: "-webkit-box",
-                        WebkitBoxOrient: "vertical",
-                        WebkitLineClamp: 3,
-                      }}
-                    >
-                      {activeItem.assistantText}
-                    </span>
-                  ) : null}
-                </span>
-              </span>
-            ) : null}
           </button>
           <TimelineMinimapNavigationButton
             direction="next"
@@ -315,6 +282,54 @@ export function TimelineMinimap({
         </div>
       </div>
     </div>
+  );
+  return (
+    <>
+      {createPortal(
+        <div className="pointer-events-none visible sticky bottom-0 z-40 h-0">{minimap}</div>,
+        scrollNode,
+      )}
+      {activeItem ? (
+        // Display-only: it overlaps the message column, and the strip keeps tracking beneath it.
+        <div
+          className={cn(
+            "pointer-events-none absolute bottom-0 left-0 top-[calc(-1*var(--chat-header-height,0px))] z-40 select-none",
+            !hasPersistentGutter && "transition-opacity duration-150 starting:opacity-0",
+          )}
+        >
+          <div
+            className="absolute top-1/2 -translate-y-1/2"
+            style={{
+              height: resolveTimelineMinimapHeightStyle(items.length),
+              left: hitStripLeft,
+            }}
+          >
+            <span
+              className="absolute left-8 w-80 -translate-y-1/2"
+              style={{ top: `${activeTopPercent}%` }}
+            >
+              <span className="dropdown-glass block rounded-xl p-3 text-left text-popover-foreground shadow-xl shadow-black/25">
+                <span className="block max-w-full overflow-hidden text-ellipsis whitespace-nowrap text-sm font-medium leading-5">
+                  {activeItem.userText ?? <T>User message</T>}
+                </span>
+                {activeItem.assistantText ? (
+                  <span
+                    className="mt-1 max-h-[3.75rem] overflow-hidden text-muted-foreground text-sm leading-5"
+                    style={{
+                      display: "-webkit-box",
+                      WebkitBoxOrient: "vertical",
+                      WebkitLineClamp: 3,
+                    }}
+                  >
+                    {activeItem.assistantText}
+                  </span>
+                ) : null}
+              </span>
+            </span>
+          </div>
+        </div>
+      ) : null}
+    </>
   );
 }
 

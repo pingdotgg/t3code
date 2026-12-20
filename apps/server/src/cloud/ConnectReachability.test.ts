@@ -144,6 +144,25 @@ const reachabilityLayer = (
   );
 
 describe("ConnectReachability stale connector recovery", () => {
+  it.effect("reports recovery from a brief 530 without a new readiness event", () => {
+    let status = 530;
+    const layer = reachabilityLayer(
+      Effect.sync(() => ({ status, body: { cloudflareError: 1033 } })),
+      () => Effect.die("a brief 530 must not restart the connector"),
+    );
+    return Effect.gen(function* () {
+      const reachability = yield* ConnectReachability.ConnectReachability;
+      expect(yield* reachability.check).toMatchObject({ cause: "no_connector" });
+      status = 200;
+      yield* TestClock.adjust(Duration.seconds(15));
+      const recovered = yield* reachability.tunnelChanges.pipe(
+        Stream.filter((tunnel) => tunnel?.unreachable === false),
+        Stream.runHead,
+      );
+      expect(Option.getOrNull(recovered)?.pid).toBe(connected.pid);
+    }).pipe(Effect.provide(layer));
+  });
+
   it.effect("restarts cloudflared when Cloudflare has no connector but it reports ready", () =>
     Effect.gen(function* () {
       const restarts = yield* Queue.unbounded<number>();

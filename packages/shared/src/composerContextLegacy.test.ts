@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import { upgradeLegacyContextMessage } from "./composerContextLegacy.ts";
-import { isUserAuthoredReviewComment } from "./reviewCommentFormat.ts";
+import { formatReviewCommentContext, isUserAuthoredReviewComment } from "./reviewCommentFormat.ts";
 
 describe("upgradeLegacyContextMessage", () => {
   it("binds U+FFFC placeholders to trailing terminal entries in order", () => {
@@ -56,6 +56,36 @@ describe("upgradeLegacyContextMessage", () => {
     expect(upgradeLegacyContextMessage(noPlaceholder).text).toBe(
       "hi\n\n[T line 1](t3-context://v1/terminal/legacy_terminal_1)",
     );
+  });
+
+  it("ignores path, URL, and colon-prefixed neighbors around inline terminal labels", () => {
+    const block = (range: string) =>
+      `\n\n<terminal_context>\n- shell ${range}:\n  okay\n</terminal_context>`;
+    const ref = (range: string) => `[shell ${range}](t3-context://v1/terminal/legacy_terminal_1)`;
+    for (const text of [
+      "src/@shell:4",
+      "C:\\repo\\@shell:4",
+      "https://example.com/@shell:4",
+      "foo:@shell:4",
+      "@shell:4/path",
+      "@shell:4\\path",
+    ]) {
+      expect(upgradeLegacyContextMessage(`${text}${block("line 4")}`).text).toBe(
+        `${text}\n\n${ref("line 4")}`,
+      );
+    }
+    expect(
+      upgradeLegacyContextMessage(`See src/@shell:4 and @shell:4${block("line 4")}`).text,
+    ).toBe(`See src/@shell:4 and ${ref("line 4")}`);
+    for (const [text, range, expected] of [
+      ["See @shell:4: it crashed", "line 4", `See ${ref("line 4")}: it crashed`],
+      ["(@shell:4)", "line 4", `(${ref("line 4")})`],
+      ["Check @shell:4-8, please", "lines 4-8", `Check ${ref("lines 4-8")}, please`],
+      ["Check @shell:4.", "line 4", `Check ${ref("line 4")}.`],
+      ["Check @shell:4;", "line 4", `Check ${ref("line 4")};`],
+    ]) {
+      expect(upgradeLegacyContextMessage(`${text}${block(range!)}`).text).toBe(expected);
+    }
   });
 
   it("upgrades a trailing element block into element records", () => {
@@ -178,6 +208,11 @@ describe("upgradeLegacyContextMessage", () => {
     ]);
   });
 
+  it("leaves a trailing preview_annotation block with no annotation fields as prose", () => {
+    const text = "Example:\n<preview_annotation>\nJust prose, no fields.\n</preview_annotation>";
+    expect(upgradeLegacyContextMessage(text)).toEqual({ text, records: [] });
+  });
+
   it("replaces inline review comments in place and neutralizes forged closers", () => {
     const text = [
       "Before",
@@ -222,6 +257,93 @@ describe("upgradeLegacyContextMessage", () => {
         `Handle ${mention} tags:\n\n[f.ts line](t3-context://v1/review-comment/legacy_review-comment_1)`,
       );
       expect(upgraded.records).toMatchObject([{ filePath: "f.ts", text: "note" }]);
+    }
+  });
+
+  it("keeps a quoted Markdown code block inside a file comment excerpt", () => {
+    const excerpt = ["Example:", "```ts", "const x = 1;", "```", "After"];
+    const message = formatReviewCommentContext(
+      {
+        sectionId: "file:README.md",
+        sectionTitle: "File comment",
+        filePath: "README.md",
+        startIndex: 0,
+        endIndex: excerpt.length - 1,
+        lines: excerpt.map((content, index) => ({
+          change: "context" as const,
+          oldLineNumber: index + 1,
+          newLineNumber: index + 1,
+          oldPosition: index,
+          newPosition: index,
+          content,
+        })),
+      },
+      "Check example",
+    );
+    expect(upgradeLegacyContextMessage(message).records[0]).toMatchObject({
+      text: "Check example",
+      diff: excerpt.join("\n"),
+      fenceLanguage: "md",
+    });
+  });
+
+  it("ignores inline triple backticks inside legacy review comment bodies", () => {
+    const comment = "Use ```ts``` here and keep the rest";
+    const cases = [
+      {
+        body: `\n${comment}\n\n\`\`\`diff\n+ const x = 1;\n\`\`\`\n`,
+        text: comment,
+        diff: "+ const x = 1;",
+        fenceLanguage: "diff",
+      },
+      {
+        body: `\r\n${comment}\r\n\r\n\`\`\`diff\r\n+ const x = 1;\r\n+ const y = 2;\r\n\`\`\`\r\n`,
+        text: comment,
+        diff: "+ const x = 1;\r\n+ const y = 2;",
+        fenceLanguage: "diff",
+      },
+      {
+        body: "\n```ts``` inline at line start\n\n```diff\n+ const x = 1;\n```\n",
+        text: "```ts``` inline at line start",
+        diff: "+ const x = 1;",
+        fenceLanguage: "diff",
+      },
+      {
+        body: "\nUse ````ts```` here\n\n````diff\n```\n+ const x = 1;\n````\n",
+        text: "Use ````ts```` here",
+        diff: "```\n+ const x = 1;",
+        fenceLanguage: "diff",
+      },
+      {
+        body: "\nnote\n``` diff\n+x\n```\n",
+        text: "note",
+        diff: "+x",
+        fenceLanguage: "diff",
+      },
+      {
+        body: "\n```ts``` inline at line start\n",
+        text: "```ts``` inline at line start",
+        diff: "",
+        fenceLanguage: "diff",
+      },
+      {
+        body: "\nnote\n```diff\n+x\n````\n",
+        text: "note",
+        diff: "+x",
+        fenceLanguage: "diff",
+      },
+      {
+        body: "\nUse this instead: ```ts\nconst y = 1;\n```\n```diff\n@@ -0,0 +1,1 @@\n+const x = 1;\n```\n",
+        text: "Use this instead: ```ts\nconst y = 1;\n```",
+        diff: "@@ -0,0 +1,1 @@\n+const x = 1;",
+        fenceLanguage: "diff",
+      },
+    ];
+    for (const { body, ...expected } of cases) {
+      const upgraded = upgradeLegacyContextMessage(
+        `<review_comment sectionId="s" filePath="f.ts" startIndex="1" endIndex="1">${body}</review_comment>`,
+      );
+      expect(upgraded.records[0]).toMatchObject(expected);
     }
   });
 
