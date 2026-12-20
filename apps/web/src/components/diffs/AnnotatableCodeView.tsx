@@ -10,8 +10,9 @@ import type { CodeViewHandle, CodeViewProps } from "@pierre/diffs/react";
 import type { EnvironmentId, ProjectId, ScopedThreadRef } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { QuoteIcon } from "lucide-react";
-import { useEffect, useState, type ReactNode, type Ref } from "react";
+import { useContext, useEffect, useState, type ReactNode, type Ref } from "react";
 
+import { ComposerReadOnlyContext } from "~/composerHandleContext";
 import { type DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { fnv1a32, resolveFileDiffPath, resolveFileDiffPreviousPath } from "~/lib/diffRendering";
@@ -217,11 +218,14 @@ export function AnnotatableCodeView({
   imagePreviewPath,
   renderImagePreview,
 }: AnnotatableCodeViewProps) {
+  const canComment = !useContext(ComposerReadOnlyContext);
   const addReviewComment = useComposerDraftStore((store) => store.addReviewComment);
   const removeReviewComment = useComposerDraftStore((store) => store.removeReviewComment);
   const setReviewComments = useComposerDraftStore((store) => store.setReviewComments);
-  const reviewComments = useComposerDraftStore(
-    (store) => store.getComposerDraft(composerDraftTarget)?.reviewComments ?? EMPTY_REVIEW_COMMENTS,
+  const reviewComments = useComposerDraftStore((store) =>
+    canComment
+      ? (store.getComposerDraft(composerDraftTarget)?.reviewComments ?? EMPTY_REVIEW_COMMENTS)
+      : EMPTY_REVIEW_COMMENTS,
   );
   const [selectedLines, setSelectedLines] = useState<{
     id: string;
@@ -301,7 +305,7 @@ export function AnnotatableCodeView({
     if (moved) setReviewComments(composerDraftTarget, next);
   }, [composerDraftTarget, files, reviewComments, sectionId, setReviewComments]);
 
-  const draftEntry = draft ? draftAnnotation(draft.comment) : null;
+  const draftEntry = canComment && draft ? draftAnnotation(draft.comment) : null;
   const commentsByFilePath =
     reviewComments.length === 0 ? null : new Map<string, Array<(typeof reviewComments)[number]>>();
   if (commentsByFilePath !== null) {
@@ -385,7 +389,7 @@ export function AnnotatableCodeView({
   const removeEntryStable = useStableCallback(removeEntry);
 
   const submitEntry = (entryId: string, text: string) => {
-    if (draft?.comment.id !== entryId) return;
+    if (!canComment || draft?.comment.id !== entryId) return;
     draftTextStore.clear(entryId);
     addReviewComment(composerDraftTarget, { ...draft.comment, text: text.trim() });
     setSelectedLines(null);
@@ -394,7 +398,7 @@ export function AnnotatableCodeView({
   const submitEntryStable = useStableCallback(submitEntry);
 
   const beginComment = (range: SelectedLineRange | null, context: DiffSelectionContext) => {
-    if (!range) return;
+    if (!canComment || !range) return;
     const item = context.item;
     const file = filesByKey.get(item.id);
     if (item.type !== "diff" || !file) return;
@@ -439,8 +443,8 @@ export function AnnotatableCodeView({
       onSelectedLinesChange={setSelectedLines}
       options={{
         ...options,
-        enableGutterUtility: draft === null,
-        enableLineSelection: draft === null,
+        enableGutterUtility: canComment && draft === null,
+        enableLineSelection: canComment && draft === null,
         onGutterUtilityClick: beginComment,
         onItemCollapsedChange: (_item, nextItem) =>
           onFileCollapsedChange(nextItem.id, nextItem.collapsed === true),

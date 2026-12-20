@@ -454,7 +454,7 @@ import {
   hasCompactableConversation,
 } from "./ChatView.logic";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
-import { useComposerHandleContext } from "../composerHandleContext";
+import { ComposerReadOnlyContext, useComposerHandleContext } from "../composerHandleContext";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { assetEnvironment } from "../state/assets";
 import {
@@ -1741,7 +1741,13 @@ export default function ChatView(props: ChatViewProps) {
   const conversationProviderStatus =
     providerStatuses.find((status) => status.instanceId === activeRuntime?.providerInstanceId) ??
     activeProviderStatus;
+  // Drafts follow a moved thread unless its destination was switched off. Editing here
+  // would put new text on the unreachable continuation as soon as it is pasted.
+  const showMovedThreadNotice =
+    activeThreadShell?.handoff?.state === "departed" &&
+    environmentById.get(activeThreadShell.handoff.environmentId)?.entry.enabled === true;
   const supportsConversationRollback =
+    !showMovedThreadNotice &&
     canOperateThread &&
     conversationProviderStatus !== null &&
     conversationProviderStatus.supportsConversationRollback !== false;
@@ -2211,11 +2217,6 @@ export default function ChatView(props: ChatViewProps) {
     turnDiffSummaries.some((summary) => summary.repositories !== undefined);
   // Provider-native subagents cannot take messages; approvals and questions go to the top-level parent.
   const showProviderSubagentBar = isProviderSubagent;
-  // Drafts follow a moved thread unless its destination was switched off. Editing here
-  // would put new text on the unreachable continuation as soon as it is pasted.
-  const showMovedThreadNotice =
-    activeThreadShell?.handoff?.state === "departed" &&
-    environmentById.get(activeThreadShell.handoff.environmentId)?.entry.enabled === true;
   const composerMounted = !showProviderSubagentBar && !showMovedThreadNotice;
   const providerSubagentModels = selectedProviderEntry?.models ?? EMPTY_PROVIDER_MODELS;
   // Providers can report dated model ids or aliases.
@@ -4297,6 +4298,7 @@ export default function ChatView(props: ChatViewProps) {
                   {...(showMovedThreadNotice
                     ? {}
                     : {
+                        onUseArtifactTemplate: insertArtifactTemplateStable,
                         onCiteAssistantText: citeAssistantTextStable,
                         onReplyToResponse: replyToResponseStable,
                       })}
@@ -4374,7 +4376,6 @@ export default function ChatView(props: ChatViewProps) {
                   threadStartCheckpointAvailable={threadStartCheckpointAvailable}
                   availableRevertTurnCounts={availableRevertTurnCounts}
                   onRevertToTurnCount={onRevertTimelineTurnStable}
-                  onUseArtifactTemplate={insertArtifactTemplateStable}
                   onSendAppMessage={sendAppMessageStable}
                   isRevertingCheckpoint={isRevertingCheckpoint}
                   onImageExpand={onExpandTimelineImageStable}
@@ -4997,7 +4998,7 @@ export default function ChatView(props: ChatViewProps) {
       checkpoints={serverProjection?.checkpoints}
       checkpointScopes={serverProjection?.checkpointScopes}
     >
-      {content}
+      <ComposerReadOnlyContext value={showMovedThreadNotice}>{content}</ComposerReadOnlyContext>
     </FileMetadataThreadProvider>
   );
 }
