@@ -3,6 +3,8 @@ import * as NodeBuffer from "node:buffer";
 import * as NodeCrypto from "node:crypto";
 
 export const IN_PROCESS_INDEX_MAX_BYTES = 16 * 1024 * 1024;
+// Two-index path comparison runs on the event loop; larger pairs fall back to Git.
+export const IN_PROCESS_INDEX_DIFF_MAX_BYTES = 1024 * 1024;
 
 /** What Git compares in an index entry's stat data. Numbers are already truncated to 32 bits. */
 export interface IndexEntryStat {
@@ -81,139 +83,260 @@ export function indexHasAdditionalEntries(
   ) {
     return false;
   }
-  const candidatePaths = scanIndexPathSlices(candidate);
-  if (candidatePaths === null) return null;
-  const basePaths = base === null ? [] : scanIndexPathSlices(base);
-  if (basePaths === null) return null;
+  const candidateCursor = openIndex(candidate);
+  if (candidateCursor === null) return null;
+  const baseCursor = base === null ? null : openIndex(base);
+  if (base !== null && baseCursor === null) return null;
 
   const prefix = options?.prefix ?? "";
   const prefixBytes =
     prefix !== "" && options?.ignoreCase !== true ? encoder.encode(prefix) : undefined;
   const ignorePaths = options?.ignorePaths;
 
-  let baseIndex = 0;
-  for (const candidatePath of candidatePaths) {
-    if (prefixBytes !== undefined && !startsWithBytes(candidatePath, prefixBytes)) continue;
-    while (
-      baseIndex < basePaths.length &&
-      NodeBuffer.Buffer.compare(basePaths[baseIndex]!, candidatePath) < 0
-    ) {
-      baseIndex++;
+  let baseLoaded = false;
+  let basePrevStart = -1;
+  let basePrevEnd = -1;
+  const nextBase = (): boolean | null => {
+    if (baseCursor === null || baseCursor.index >= baseCursor.count) {
+      baseLoaded = false;
+      return false;
     }
+    if (!advanceIndexEntry(baseCursor, true)) return null;
     if (
-      baseIndex < basePaths.length &&
-      NodeBuffer.Buffer.compare(basePaths[baseIndex]!, candidatePath) === 0
+      basePrevStart >= 0 &&
+      compareByteRange(
+        baseCursor.bytes,
+        basePrevStart,
+        basePrevEnd,
+        baseCursor.bytes,
+        baseCursor.nameStart,
+        baseCursor.nameEnd,
+      ) >= 0
     ) {
-      baseIndex++;
+      return null;
+    }
+    basePrevStart = baseCursor.nameStart;
+    basePrevEnd = baseCursor.nameEnd;
+    baseLoaded = true;
+    return true;
+  };
+
+  let hasAdditional = false;
+  let candidatePrevStart = -1;
+  let candidatePrevEnd = -1;
+  while (candidateCursor.index < candidateCursor.count) {
+    if (!advanceIndexEntry(candidateCursor, true)) return null;
+    if (
+      candidatePrevStart >= 0 &&
+      compareByteRange(
+        candidateCursor.bytes,
+        candidatePrevStart,
+        candidatePrevEnd,
+        candidateCursor.bytes,
+        candidateCursor.nameStart,
+        candidateCursor.nameEnd,
+      ) >= 0
+    ) {
+      return null;
+    }
+    candidatePrevStart = candidateCursor.nameStart;
+    candidatePrevEnd = candidateCursor.nameEnd;
+    if (hasAdditional) continue;
+    if (
+      prefixBytes !== undefined &&
+      !startsWithByteRange(
+        candidateCursor.bytes,
+        candidateCursor.nameStart,
+        candidateCursor.nameEnd,
+        prefixBytes,
+      )
+    ) {
       continue;
     }
-    if (ignorePaths !== undefined && ignorePaths.size > 0) {
-      if (ignorePaths.has(decoder.decode(candidatePath))) continue;
+    let matched = false;
+    if (baseCursor !== null) {
+      while (true) {
+        if (!baseLoaded) {
+          const advanced = nextBase();
+          if (advanced === null) return null;
+          if (!advanced) break;
+        }
+        const cmp = compareByteRange(
+          baseCursor.bytes,
+          baseCursor.nameStart,
+          baseCursor.nameEnd,
+          candidateCursor.bytes,
+          candidateCursor.nameStart,
+          candidateCursor.nameEnd,
+        );
+        if (cmp < 0) {
+          baseLoaded = false;
+          continue;
+        }
+        if (cmp === 0) {
+          baseLoaded = false;
+          matched = true;
+        }
+        break;
+      }
     }
-    return true;
+    if (matched) continue;
+    if (
+      ignorePaths !== undefined &&
+      ignorePaths.size > 0 &&
+      ignorePaths.has(
+        decoder.decode(
+          candidateCursor.bytes.subarray(candidateCursor.nameStart, candidateCursor.nameEnd),
+        ),
+      )
+    ) {
+      continue;
+    }
+    hasAdditional = true;
   }
-  return false;
+
+  if (baseCursor !== null) {
+    while (baseCursor.index < baseCursor.count) {
+      if (nextBase() === null) return null;
+    }
+    if (!validateIndexExtensions(baseCursor, ENTRY_LIST_UNSAFE_EXTENSIONS)) return null;
+  }
+  if (!validateIndexExtensions(candidateCursor, ENTRY_LIST_UNSAFE_EXTENSIONS)) return null;
+  return hasAdditional;
 }
 
-function startsWithBytes(value: Uint8Array, prefix: Uint8Array): boolean {
-  if (value.length < prefix.length) return false;
-  for (let index = 0; index < prefix.length; index++) {
-    if (value[index] !== prefix[index]) return false;
+interface IndexCursor {
+  readonly bytes: Uint8Array;
+  readonly view: DataView;
+  readonly version: number;
+  readonly count: number;
+  readonly bodyEnd: number;
+  index: number;
+  offset: number;
+  entryOffset: number;
+  nameStart: number;
+  nameEnd: number;
+  flagged: boolean;
+}
+
+function openIndex(bytes: Uint8Array): IndexCursor | null {
+  if (bytes.length < 12 + SHA1_BYTES) return null;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (bytes[0] !== 0x44 || bytes[1] !== 0x49 || bytes[2] !== 0x52 || bytes[3] !== 0x43) {
+    return null;
   }
+  const version = view.getUint32(4);
+  if (version !== 2 && version !== 3) return null;
+  const bodyEnd = bytes.length - SHA1_BYTES;
+  const expected = NodeCrypto.createHash("sha1").update(bytes.subarray(0, bodyEnd)).digest();
+  if (!expected.equals(bytes.subarray(bodyEnd))) return null;
+  return {
+    bytes,
+    view,
+    version,
+    count: view.getUint32(8),
+    bodyEnd,
+    index: 0,
+    offset: 12,
+    entryOffset: 0,
+    nameStart: 0,
+    nameEnd: 0,
+    flagged: false,
+  };
+}
+
+function advanceIndexEntry(cursor: IndexCursor, rejectDirectory: boolean): boolean {
+  const { bytes, view, version, bodyEnd, offset } = cursor;
+  if (offset + ENTRY_FIXED_BYTES > bodyEnd) return false;
+  if (rejectDirectory && (view.getUint32(offset + 24) & MODE_TYPE_MASK) === MODE_DIRECTORY) {
+    return false;
+  }
+  const flags = view.getUint16(offset + 60);
+  if (flags & FLAG_STAGE) return false;
+  if (flags & FLAG_ASSUME_VALID) cursor.flagged = true;
+  let nameStart = offset + ENTRY_FIXED_BYTES;
+  if (flags & FLAG_EXTENDED) {
+    if (version < 3 || nameStart + 2 > bodyEnd) return false;
+    if (view.getUint16(nameStart) & EXTENDED_SKIP_WORKTREE) cursor.flagged = true;
+    nameStart += 2;
+  }
+  const nameLength = flags & FLAG_NAME_LENGTH;
+  const nameEnd =
+    nameLength < FLAG_NAME_LENGTH ? nameStart + nameLength : bytes.indexOf(0, nameStart);
+  if (nameEnd < 0 || nameEnd >= bodyEnd || bytes[nameEnd] !== 0) return false;
+  cursor.entryOffset = offset;
+  cursor.nameStart = nameStart;
+  cursor.nameEnd = nameEnd;
+  // Entries are NUL-padded to a multiple of eight bytes, with at least one NUL.
+  cursor.offset = offset + ((nameEnd - offset + 8) & ~7);
+  cursor.index++;
   return true;
 }
 
-function scanIndexPathSlices(bytes: Uint8Array): ReadonlyArray<Uint8Array> | null {
-  if (bytes.length < 12 + SHA1_BYTES) return null;
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  if (decoder.decode(bytes.subarray(0, 4)) !== "DIRC") return null;
-  const version = view.getUint32(4);
-  if (version !== 2 && version !== 3) return null;
-  const expected = NodeCrypto.createHash("sha1")
-    .update(bytes.subarray(0, bytes.length - SHA1_BYTES))
-    .digest();
-  if (!expected.equals(bytes.subarray(bytes.length - SHA1_BYTES))) return null;
-
-  const count = view.getUint32(8);
-  const paths: Array<Uint8Array> = [];
-  let offset = 12;
-  for (let index = 0; index < count; index++) {
-    if (offset + ENTRY_FIXED_BYTES > bytes.length - SHA1_BYTES) return null;
-    if ((view.getUint32(offset + 24) & MODE_TYPE_MASK) === MODE_DIRECTORY) return null;
-    const flags = view.getUint16(offset + 60);
-    if (flags & FLAG_STAGE) return null;
-    let nameStart = offset + ENTRY_FIXED_BYTES;
-    if (flags & FLAG_EXTENDED) {
-      if (version < 3 || nameStart + 2 > bytes.length - SHA1_BYTES) return null;
-      nameStart += 2;
-    }
-    const nameLength = flags & FLAG_NAME_LENGTH;
-    const nameEnd =
-      nameLength < FLAG_NAME_LENGTH ? nameStart + nameLength : bytes.indexOf(0, nameStart);
-    if (nameEnd < 0 || nameEnd >= bytes.length - SHA1_BYTES || bytes[nameEnd] !== 0) return null;
-    const slice = bytes.subarray(nameStart, nameEnd);
-    const previous = paths.at(-1);
-    if (previous !== undefined && NodeBuffer.Buffer.compare(previous, slice) >= 0) return null;
-    paths.push(slice);
-    offset += (nameEnd - offset + 8) & ~7;
-  }
-
-  while (offset < bytes.length - SHA1_BYTES) {
-    if (offset + 8 > bytes.length - SHA1_BYTES) return null;
-    if (ENTRY_LIST_UNSAFE_EXTENSIONS.has(decoder.decode(bytes.subarray(offset, offset + 4)))) {
-      return null;
-    }
+function validateIndexExtensions(
+  cursor: IndexCursor,
+  unsafeExtensions: ReadonlySet<string>,
+): boolean {
+  const { bytes, view, bodyEnd } = cursor;
+  let offset = cursor.offset;
+  while (offset < bodyEnd) {
+    if (offset + 8 > bodyEnd) return false;
+    if (unsafeExtensions.has(decoder.decode(bytes.subarray(offset, offset + 4)))) return false;
     offset += 8 + view.getUint32(offset + 4);
   }
-  return offset === bytes.length - SHA1_BYTES ? paths : null;
+  return offset === bodyEnd;
+}
+
+function compareByteRange(
+  left: Uint8Array,
+  leftStart: number,
+  leftEnd: number,
+  right: Uint8Array,
+  rightStart: number,
+  rightEnd: number,
+): number {
+  const leftLen = leftEnd - leftStart;
+  const rightLen = rightEnd - rightStart;
+  const limit = leftLen < rightLen ? leftLen : rightLen;
+  for (let index = 0; index < limit; index++) {
+    const diff = left[leftStart + index]! - right[rightStart + index]!;
+    if (diff !== 0) return diff;
+  }
+  return leftLen - rightLen;
+}
+
+function startsWithByteRange(
+  bytes: Uint8Array,
+  start: number,
+  end: number,
+  prefix: Uint8Array,
+): boolean {
+  if (end - start < prefix.length) return false;
+  for (let index = 0; index < prefix.length; index++) {
+    if (bytes[start + index] !== prefix[index]) return false;
+  }
+  return true;
 }
 
 function scanIndex(
   bytes: Uint8Array,
   withPaths: boolean,
 ): (ParsedIndex & { readonly flagged: boolean }) | null {
-  if (bytes.length < 12 + SHA1_BYTES) return null;
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  if (decoder.decode(bytes.subarray(0, 4)) !== "DIRC") return null;
-  const version = view.getUint32(4);
-  if (version !== 2 && version !== 3) return null;
-  const expected = NodeCrypto.createHash("sha1")
-    .update(bytes.subarray(0, bytes.length - SHA1_BYTES))
-    .digest();
-  if (!expected.equals(bytes.subarray(bytes.length - SHA1_BYTES))) return null;
-
-  const count = view.getUint32(8);
+  const cursor = openIndex(bytes);
+  if (cursor === null) return null;
   const entries: Array<{ offset: number; path: string }> = [];
-  let flagged = false;
-  let offset = 12;
-  for (let index = 0; index < count; index++) {
-    if (offset + ENTRY_FIXED_BYTES > bytes.length - SHA1_BYTES) return null;
-    const flags = view.getUint16(offset + 60);
-    if (flags & FLAG_STAGE) return null;
-    if (flags & FLAG_ASSUME_VALID) flagged = true;
-    let nameStart = offset + ENTRY_FIXED_BYTES;
-    if (flags & FLAG_EXTENDED) {
-      if (version < 3 || nameStart + 2 > bytes.length - SHA1_BYTES) return null;
-      if (view.getUint16(nameStart) & EXTENDED_SKIP_WORKTREE) flagged = true;
-      nameStart += 2;
+  while (cursor.index < cursor.count) {
+    if (!advanceIndexEntry(cursor, false)) return null;
+    if (withPaths) {
+      entries.push({
+        offset: cursor.entryOffset,
+        path: decoder.decode(bytes.subarray(cursor.nameStart, cursor.nameEnd)),
+      });
     }
-    const nameLength = flags & FLAG_NAME_LENGTH;
-    const nameEnd =
-      nameLength < FLAG_NAME_LENGTH ? nameStart + nameLength : bytes.indexOf(0, nameStart);
-    if (nameEnd < 0 || nameEnd >= bytes.length - SHA1_BYTES || bytes[nameEnd] !== 0) return null;
-    if (withPaths)
-      entries.push({ offset, path: decoder.decode(bytes.subarray(nameStart, nameEnd)) });
-    // Entries are NUL-padded to a multiple of eight bytes, with at least one NUL.
-    offset += (nameEnd - offset + 8) & ~7;
   }
-
-  // Extensions follow the entries as a 4-byte signature and a 4-byte length.
-  while (offset < bytes.length - SHA1_BYTES) {
-    if (offset + 8 > bytes.length - SHA1_BYTES) return null;
-    if (UNSAFE_EXTENSIONS.has(decoder.decode(bytes.subarray(offset, offset + 4)))) return null;
-    offset += 8 + view.getUint32(offset + 4);
-  }
-  return offset === bytes.length - SHA1_BYTES ? { bytes, entries, flagged } : null;
+  return validateIndexExtensions(cursor, UNSAFE_EXTENSIONS)
+    ? { bytes, entries, flagged: cursor.flagged }
+    : null;
 }
 
 function kindForMode(mode: number): IndexEntryStat["kind"] {

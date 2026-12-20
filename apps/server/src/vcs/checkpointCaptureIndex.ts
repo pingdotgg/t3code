@@ -6,7 +6,7 @@ import * as Option from "effect/Option";
 import type * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
-import { IN_PROCESS_INDEX_MAX_BYTES, indexHasAdditionalEntries } from "./gitIndexStat.ts";
+import { IN_PROCESS_INDEX_DIFF_MAX_BYTES, indexHasAdditionalEntries } from "./gitIndexStat.ts";
 import type * as VcsDriver from "./VcsDriver.ts";
 import * as VcsProcess from "./VcsProcess.ts";
 
@@ -637,7 +637,10 @@ export const make = (
       if (userSize !== null) {
         const keptSize = (yield* fileSystem.stat(keptIndexPath)).size;
         let needsGitCheck = true;
-        if (userSize <= IN_PROCESS_INDEX_MAX_BYTES && keptSize <= IN_PROCESS_INDEX_MAX_BYTES) {
+        if (
+          userSize <= IN_PROCESS_INDEX_DIFF_MAX_BYTES &&
+          keptSize <= IN_PROCESS_INDEX_DIFF_MAX_BYTES
+        ) {
           const [userBytes, keptBytes] = yield* Effect.all([
             fileSystem.readFile(input.userIndexPath),
             fileSystem.readFile(keptIndexPath),

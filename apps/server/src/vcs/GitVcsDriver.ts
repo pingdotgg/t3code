@@ -44,7 +44,7 @@ import {
 } from "@t3tools/contracts";
 import { isMissingExecutable } from "@t3tools/source-control-core/server/discovery";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
+import { quoteGitPatchPath, unquoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 import { parseGitfileTarget } from "../project/worktreeContainer.ts";
 import {
   makeGitVcsDriverCore,
@@ -54,6 +54,7 @@ import {
 import * as CheckoutCloner from "./CheckoutCloner.ts";
 import * as CheckpointCaptureIndex from "./checkpointCaptureIndex.ts";
 import {
+  IN_PROCESS_INDEX_DIFF_MAX_BYTES,
   IN_PROCESS_INDEX_MAX_BYTES,
   indexHasAdditionalEntries,
   indexHasFlaggedEntries,
@@ -1719,16 +1720,15 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                 indexConfig,
               });
         const previousTree = claimed?.tree;
-        let resolvedUserIndexPath = indexPath;
         if (headExists && previousTree === undefined) {
           const reusedIndex = yield* Effect.gen(function* () {
             const userIndexPath =
-              resolvedUserIndexPath ??
-              (resolvedUserIndexPath = (yield* execute({
+              indexPath ??
+              (yield* execute({
                 operation,
                 cwd: input.cwd,
                 args: ["rev-parse", "--path-format=absolute", "--git-path", "index"],
-              })).stdout.trim());
+              })).stdout.trim();
             const { mtime } = yield* fileSystem.stat(userIndexPath);
             if (Option.isNone(mtime)) return false;
             // Stay below the source timestamp even if Date rounded up, preserving Git's racy check.
@@ -1898,7 +1898,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         const needsStagedAdditions = workspaceIgnored
           ? true
           : yield* Effect.gen(function* () {
-              const userIndex = resolvedUserIndexPath ?? (yield* resolveDirectIndexPath(input.cwd));
+              const userIndex = indexPath ?? (yield* resolveDirectIndexPath(input.cwd));
               if (userIndex === null) return true;
               const userSize = yield* fileSystem.stat(userIndex).pipe(
                 Effect.map((info): bigint | null => info.size),
@@ -1908,13 +1908,13 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                 ),
               );
               if (userSize === null) return false;
-              if (userSize > IN_PROCESS_INDEX_MAX_BYTES) return true;
+              if (userSize > IN_PROCESS_INDEX_DIFF_MAX_BYTES) return true;
               const userBytes = yield* fileSystem.readFile(userIndex);
               if (!headExists && previousTree === undefined) {
                 return indexHasAdditionalEntries(userBytes, null, { prefix, ignoreCase }) ?? true;
               }
               const baseSize = (yield* fileSystem.stat(tempIndexPath)).size;
-              if (baseSize > IN_PROCESS_INDEX_MAX_BYTES) return true;
+              if (baseSize > IN_PROCESS_INDEX_DIFF_MAX_BYTES) return true;
               const baseBytes = yield* fileSystem.readFile(tempIndexPath);
               return (
                 indexHasAdditionalEntries(userBytes, baseBytes, { prefix, ignoreCase }) ?? true
@@ -1922,9 +1922,10 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             }).pipe(Effect.orElseSucceed(() => true));
 
         if (needsStagedAdditions) {
-          // HEAD omits staged-only paths. Seed just this workspace's additions, keeping
-          // unrelated staged changes and the scratch index's sparse flags untouched.
-          const additions = yield* execute({
+          // HEAD omits staged-only paths. Seed just this workspace's additions—only ignored ones
+          // outside ignored workspaces so case-only renames do not collide and sparse indexes
+          // stay collapsed.
+          const diff = yield* execute({
             operation,
             cwd: input.cwd,
             args: [
@@ -1941,7 +1942,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
               "--no-ext-diff",
               "--no-textconv",
               "--ita-visible-in-index",
-              "--diff-filter=A",
+              `--diff-filter=${ignoreCase ? "AD" : "A"}`,
               "--",
               ".",
               ...excludedPathspecs(input.excludePaths),
@@ -1950,30 +1951,97 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             maxOutputBytes: WORKSPACE_FILES_MAX_OUTPUT_BYTES,
             outputMode: "error",
           });
-          if (additions.stdout.length > 0) {
-            // Restore the scratch index's mtime after update-index so Git's racy check stays intact.
-            const indexTime = yield* fileSystem.stat(tempIndexPath).pipe(
-              Effect.map((info) =>
-                Option.match(info.mtime, {
-                  onNone: () => 0,
-                  onSome: (mtime) => Math.floor(mtime.getTime() / 1000),
-                }),
-              ),
-              Effect.orElseSucceed(() => 0),
-            );
-            // Git's quoted paths round-trip through index-info, including non-UTF-8 names.
-            yield* execute({
-              operation,
-              cwd: input.cwd,
-              args: [...indexConfig, "-c", "index.sparse=false", "update-index", "--index-info"],
-              stdin: additions.stdout.replace(
-                /^:000000 ([0-7]{6}) 0+ ([0-9a-f]+) A\t/gm,
-                "$1 $2\t",
-              ),
-              env: commitEnv,
-            });
-            if (indexTime > 0) {
-              yield* fileSystem.utimes(tempIndexPath, indexTime, indexTime).pipe(Effect.ignore);
+          if (diff.stdout.length > 0) {
+            const additions: Array<{
+              readonly mode: string;
+              readonly oid: string;
+              readonly quoted: string;
+              readonly decoded: string | null;
+            }> = [];
+            const deletions: Array<{
+              readonly oid: string;
+              readonly quoted: string;
+              readonly decoded: string | null;
+            }> = [];
+            const decodePath = (quoted: string) => {
+              if (!quoted.startsWith('"')) return quoted;
+              const decoded = unquoteGitPatchPath(quoted);
+              return decoded.includes("\uFFFD") ? null : decoded;
+            };
+            for (const line of diff.stdout.split("\n")) {
+              if (line.length === 0) continue;
+              const added = /^:000000 ([0-7]{6}) 0+ ([0-9a-f]+) A\t(.*)$/.exec(line);
+              if (added !== null) {
+                const [, mode = "", oid = "", quoted = ""] = added;
+                additions.push({ mode, oid, quoted, decoded: decodePath(quoted) });
+                continue;
+              }
+              if (ignoreCase) {
+                const deleted = /^:[0-7]{6} 000000 ([0-9a-f]+) 0+ D\t(.*)$/.exec(line);
+                if (deleted !== null) {
+                  const [, oid = "", quoted = ""] = deleted;
+                  deletions.push({ oid, quoted, decoded: decodePath(quoted) });
+                }
+              }
+            }
+            let seeded = additions;
+            if (!workspaceIgnored && additions.length > 0) {
+              const checkable = additions.flatMap((entry) =>
+                entry.decoded === null ? [] : [entry.decoded],
+              );
+              if (checkable.length > 0) {
+                const repoRoot =
+                  topLevel ??
+                  (prefix === ""
+                    ? input.cwd
+                    : (yield* execute({
+                        operation,
+                        cwd: input.cwd,
+                        args: ["rev-parse", "--show-toplevel"],
+                      })).stdout.replace(/\n$/, ""));
+                const nonIgnored = new Set(yield* filterIgnoredPaths(repoRoot, checkable));
+                seeded = additions.filter(
+                  (entry) => entry.decoded === null || !nonIgnored.has(entry.decoded),
+                );
+              }
+            }
+            if (seeded.length > 0) {
+              const updates: Array<string> = [];
+              if (ignoreCase && deletions.length > 0) {
+                const fold = (value: string) => value.normalize("NFC").toLowerCase();
+                const seededFolded = new Set(
+                  seeded.flatMap((entry) => (entry.decoded === null ? [] : [fold(entry.decoded)])),
+                );
+                for (const entry of deletions) {
+                  if (entry.decoded !== null && seededFolded.has(fold(entry.decoded))) {
+                    updates.push(`0 ${entry.oid}\t${entry.quoted}`);
+                  }
+                }
+              }
+              for (const entry of seeded) {
+                updates.push(`${entry.mode} ${entry.oid}\t${entry.quoted}`);
+              }
+              // Restore the scratch index's mtime after update-index so Git's racy check stays intact.
+              const indexTime = yield* fileSystem.stat(tempIndexPath).pipe(
+                Effect.map((info) =>
+                  Option.match(info.mtime, {
+                    onNone: () => 0,
+                    onSome: (mtime) => Math.floor(mtime.getTime() / 1000),
+                  }),
+                ),
+                Effect.orElseSucceed(() => 0),
+              );
+              // Git's quoted paths round-trip through index-info, including non-UTF-8 names.
+              yield* execute({
+                operation,
+                cwd: input.cwd,
+                args: [...indexConfig, "-c", "index.sparse=false", "update-index", "--index-info"],
+                stdin: `${updates.join("\n")}\n`,
+                env: commitEnv,
+              });
+              if (indexTime > 0) {
+                yield* fileSystem.utimes(tempIndexPath, indexTime, indexTime).pipe(Effect.ignore);
+              }
             }
           }
         }
