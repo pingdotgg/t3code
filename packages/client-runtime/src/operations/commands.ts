@@ -240,11 +240,6 @@ export interface StartThreadTurnInput extends ThreadCommandInput {
   readonly freshContext?: boolean;
   /** Defaults to true. Callers with their own retry queue opt out so a dead socket fails fast. */
   readonly resendAfterSocketLoss?: boolean;
-  /**
-   * Resends a send whose reply was lost on every new socket until the server answers, for a
-   * caller that cannot otherwise learn whether it landed. Stops when the connection stops trying.
-   */
-  readonly resendUntilAnswered?: boolean;
 }
 
 export interface InterruptThreadTurnInput extends ThreadCommandInput {
@@ -386,13 +381,14 @@ const resendAfterSocketLoss = Effect.fn("EnvironmentCommands.resendAfterSocketLo
   A,
   E,
   R,
->(attempt: Effect.Effect<A, E, R>, maxResends = MAX_LOST_TRANSPORT_RESENDS) {
+>(attempt: Effect.Effect<A, E, R>) {
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
   for (let resends = 0; ; resends += 1) {
     const attemptSession = yield* SubscriptionRef.get(supervisor.session);
     const exit = yield* Effect.exit(attempt);
     if (Exit.isSuccess(exit)) return exit.value;
-    if (!isLostTransportCause(exit.cause) || resends >= maxResends) return yield* exit;
+    if (!isLostTransportCause(exit.cause) || resends >= MAX_LOST_TRANSPORT_RESENDS)
+      return yield* exit;
     const replacement = yield* Effect.raceFirst(
       SubscriptionRef.changes(supervisor.session).pipe(
         Stream.filter(
@@ -416,7 +412,6 @@ export { resendAfterSocketLoss };
 const dispatchMessage = Effect.fn("EnvironmentCommands.dispatchMessage")(function* (
   command: Extract<OrchestrationV2Command, { type: "message.dispatch" }>,
   resend: boolean,
-  maxResends?: number,
 ) {
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
   const attempt = dispatch(command).pipe(
@@ -426,6 +421,7 @@ const dispatchMessage = Effect.fn("EnvironmentCommands.dispatchMessage")(functio
         Effect.fail(
           new EnvironmentRpcUnavailableError({
             environmentId: supervisor.target.environmentId,
+            outcomeUnknown: true,
             ...translatableMessage(
               msg`${{ host: supervisor.target.label }} did not confirm the message within 60 seconds.`,
             ),
@@ -433,7 +429,7 @@ const dispatchMessage = Effect.fn("EnvironmentCommands.dispatchMessage")(functio
         ),
     }),
   );
-  return yield* resend ? resendAfterSocketLoss(attempt, maxResends) : attempt;
+  return yield* resend ? resendAfterSocketLoss(attempt) : attempt;
 });
 
 const getProjection = (
@@ -445,6 +441,22 @@ const getProjection = (
     acceptPrunedOffWindowMessages: true,
     ...options,
   });
+
+// A dispatch uses the mode at commit time. Replaying after a lost reply could start a
+// new run under permissions another client raised, so recovery only reads the original run.
+export const confirmSideChatTurn = Effect.fn("EnvironmentCommands.confirmSideChatTurn")(
+  function* (input: { readonly threadId: ThreadId; readonly messageId: MessageId }) {
+    const { thread, runs } = yield* getProjection(input.threadId, { fields: ["runs"] }).pipe(
+      Effect.timeout(2_000),
+    );
+    return (
+      thread.id === input.threadId &&
+      thread.archivedAt === null &&
+      thread.deletedAt === null &&
+      runs.some((run) => run.userMessageId === input.messageId)
+    );
+  },
+);
 
 const persistAttachments = Effect.fn("EnvironmentCommands.persistAttachments")(function* (
   threadId: ThreadId,
@@ -892,7 +904,6 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
     attachments,
   );
   const resend = input.resendAfterSocketLoss ?? true;
-  const maxResends = input.resendUntilAnswered ? Infinity : undefined;
   const bootstrap = input.bootstrap?.createThread;
   const existingThread = input.bootstrap?.existingThread;
   const prepareWorktree = input.bootstrap?.prepareWorktree;
@@ -952,7 +963,7 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
         attachments,
       },
     });
-    return yield* resend ? resendAfterSocketLoss(launch, maxResends) : launch;
+    return yield* resend ? resendAfterSocketLoss(launch) : launch;
   }
 
   const requestedMode = input.dispatchMode ?? "auto";
@@ -988,7 +999,6 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
         dispatchMode: { type: "start_immediately" },
       },
       resend,
-      maxResends,
     );
   }
 
@@ -1020,7 +1030,6 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
       dispatchMode,
     },
     resend,
-    maxResends,
   );
 });
 

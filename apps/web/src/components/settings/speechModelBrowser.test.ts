@@ -1,5 +1,5 @@
 import type { EnvironmentSpeechModel } from "@t3tools/contracts";
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 
 import { filterSpeechModels } from "./speechModelBrowser";
 
@@ -76,4 +76,25 @@ it("combines text, all selected languages, and completed downloads without retai
     filterSpeechModels(models, { ...options, search: "fast" }).map((entry) => entry.id),
   ).toEqual(["fast"]);
   expect(filterSpeechModels(models, { ...options, search: "small" })).toEqual([]);
+});
+
+it("matches ASCII and Turkish capital I queries under a Turkish locale", () => {
+  const localeLower = String.prototype.toLocaleLowerCase;
+  using _turkish = vi.spyOn(String.prototype, "toLocaleLowerCase").mockImplementation(function (
+    this: string,
+  ) {
+    return localeLower.call(this, "tr");
+  });
+  const models = [{ ...model, description: "Fast Italian recognition" }];
+  const options = {
+    languages: [],
+    downloadedOnly: false,
+    sort: "size",
+    accuracyLanguage: "en",
+    benchmarkTier: "accelerated",
+  } as const;
+
+  for (const search of ["ITALIAN", "İtalian"]) {
+    expect(filterSpeechModels(models, { ...options, search })).toEqual(models);
+  }
 });
