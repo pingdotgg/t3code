@@ -3481,31 +3481,62 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         // Detached outliving commands that were still awaited when the turn settled post-reply,
         // each with the clock millis of its latest progress.
         const detachedAwaitedToolIds = yield* Ref.make<ReadonlyMap<string, number>>(new Map());
+        // Session-scoped persistent daemons survive turn end; track them across turns until exit.
+        const runningPersistentToolCallIds = yield* Ref.make<ReadonlySet<string>>(new Set());
+        const runningPersistentToolCallIdLimit = 128;
+        const deleteRunningPersistentToolCallId = (sessionId: string, toolCallId: string) =>
+          Ref.update(runningPersistentToolCallIds, (current) => {
+            const scopedId = sessionScopedId(sessionId, toolCallId);
+            if (!current.has(scopedId)) return current;
+            const next = new Set(current);
+            next.delete(scopedId);
+            return next;
+          });
+        const isToolProgressUpdate = (
+          update: EffectAcpSchema.SessionUpdate,
+        ): update is Extract<
+          EffectAcpSchema.SessionUpdate,
+          { readonly sessionUpdate: "tool_call_update" | "tool_call_content_chunk" }
+        > =>
+          update.sessionUpdate === "tool_call_content_chunk" ||
+          (update.sessionUpdate === "tool_call_update" &&
+            (update.status == null || update.status === "in_progress"));
         const isDetachableOpenPromptCommand = (tool: AcpToolCallState) =>
           toolStatus(tool.status) === "running" &&
           flavor.postSettleCommandHold?.isCommand(tool) === true;
         const isRunningPersistentBackgroundTool = (tool: AcpToolCallState) =>
           toolStatus(tool.status) === "running" &&
           flavor.isPersistentBackgroundTool?.(tool) === true;
+        const isRunningPersistentToolProgress = (
+          context: ActiveAcpTurn | null,
+          sessionId: string,
+          update: EffectAcpSchema.SessionUpdate,
+        ): boolean => {
+          if (!isToolProgressUpdate(update)) return false;
+          const existing =
+            context !== null && context.nativeThreadId === sessionId
+              ? context.tools.get(update.toolCallId)
+              : undefined;
+          if (existing !== undefined) return isRunningPersistentBackgroundTool(existing);
+          return Ref.getUnsafe(runningPersistentToolCallIds).has(
+            sessionScopedId(sessionId, update.toolCallId),
+          );
+        };
         const isSilentBackgroundCommandProgress = (
           context: ActiveAcpTurn | null,
+          sessionId: string,
           update: EffectAcpSchema.SessionUpdate,
-        ) => {
-          if (context === null || context.replyOpen) return false;
-          if (
-            update.sessionUpdate !== "tool_call_update" ||
-            (update.status !== undefined && update.status !== "in_progress")
-          ) {
+        ): boolean => {
+          if (context === null || context.replyOpen || context.nativeThreadId !== sessionId) {
+            return false;
+          }
+          if (!isToolProgressUpdate(update)) return false;
+          if (isRunningPersistentToolProgress(context, sessionId, update)) return true;
+          if (flavor.postSettleCommandHold === undefined || flavor.steersWithPrompt === undefined) {
             return false;
           }
           const existing = context.tools.get(update.toolCallId);
-          if (existing === undefined) return false;
-          if (isRunningPersistentBackgroundTool(existing)) return true;
-          return (
-            flavor.postSettleCommandHold !== undefined &&
-            flavor.steersWithPrompt !== undefined &&
-            isDetachableOpenPromptCommand(existing)
-          );
+          return existing !== undefined && isDetachableOpenPromptCommand(existing);
         };
         const hasRunningDetachedOutlivingCommands = Effect.fnUntraced(function* (
           sessionId: string | null,
@@ -3996,12 +4027,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             }
             if (
               notification !== undefined &&
-              notification.update.sessionUpdate === "tool_call_update" &&
-              (notification.update.status === undefined ||
-                notification.update.status === "in_progress")
+              isRunningPersistentToolProgress(context, notification.sessionId, notification.update)
             ) {
-              const existing = context.tools.get(notification.update.toolCallId);
-              if (existing !== undefined && isRunningPersistentBackgroundTool(existing)) return;
+              return;
             }
             context.lastProgressAt = yield* Clock.currentTimeMillis;
           });
@@ -4050,6 +4078,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               yield* Ref.set(detachedBackgroundCommands, new Map());
               yield* Ref.set(detachedUnawaitedTools, new Map());
               yield* Ref.set(detachedAwaitedToolIds, new Map());
+              yield* Ref.set(runningPersistentToolCallIds, new Set());
               yield* Ref.set(midTurnUnreportedCompletedTaskIds, new Set());
               const carryover = yield* Ref.getAndSet(carryoverSubagents, null);
               if (carryover !== null) {
@@ -7074,6 +7103,29 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               ? toolCall
               : { ...toolCall, backgroundCommandTaskId },
           );
+          if (projectedStatus === undefined && flavor.isPersistentBackgroundTool !== undefined) {
+            if (isRunningPersistentBackgroundTool(toolCall)) {
+              const scopedId = sessionScopedId(context.nativeThreadId, toolCall.toolCallId);
+              yield* Ref.update(runningPersistentToolCallIds, (current) => {
+                if (current.has(scopedId)) return current;
+                const next = new Set(current);
+                next.add(scopedId);
+                if (next.size > runningPersistentToolCallIdLimit) {
+                  const oldest = next.values().next().value;
+                  if (oldest !== undefined) next.delete(oldest);
+                }
+                return next;
+              });
+            } else {
+              const status = toolStatus(toolCall.status);
+              if (status === "completed" || status === "failed") {
+                yield* deleteRunningPersistentToolCallId(
+                  context.nativeThreadId,
+                  toolCall.toolCallId,
+                );
+              }
+            }
+          }
           // A failure racing Stop needs the provider's cancellation signal before relabeling it.
           const previousStatus = previous === undefined ? undefined : toolStatus(previous.status);
           if (
@@ -8509,6 +8561,24 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             }
             return;
           }
+          if (flavor.isPersistentBackgroundTool !== undefined) {
+            if (
+              (update.sessionUpdate === "tool_call" ||
+                update.sessionUpdate === "tool_call_update") &&
+              (update.status === "completed" || update.status === "failed")
+            ) {
+              yield* deleteRunningPersistentToolCallId(notification.sessionId, update.toolCallId);
+            } else if (
+              isToolProgressUpdate(update) &&
+              isRunningPersistentToolProgress(context, notification.sessionId, update) &&
+              (context === null ||
+                context.finalized ||
+                context.nativeThreadId !== notification.sessionId ||
+                !context.tools.has(update.toolCallId))
+            ) {
+              return;
+            }
+          }
           if (flavor.replyEndsWithUsageUpdate === true) {
             if (context === null) {
               // A reply can end before its continuation run starts; replay its end with its output.
@@ -8525,7 +8595,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 yield* rearmDeferredFinalize(context);
                 yield* scheduleUnsettledReplyVerification(context);
               } else if (acpRootSessionUpdateIngestsOutput(notification)) {
-                if (!isSilentBackgroundCommandProgress(context, update)) {
+                if (!isSilentBackgroundCommandProgress(context, notification.sessionId, update)) {
                   context.replyOpen = true;
                   yield* cancelUnsettledReplyVerification(context);
                 }
@@ -9931,6 +10001,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               if (
                 !isSilentBackgroundCommandProgress(
                   Ref.getUnsafe(activeTurn),
+                  rawNotification.sessionId,
                   rawNotification.update,
                 )
               ) {
@@ -10825,6 +10896,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               yield* Ref.set(runningBackgroundTaskIds, new Set());
               yield* Ref.set(detachedBackgroundCommands, new Map());
               yield* Ref.set(detachedUnawaitedTools, new Map());
+              yield* Ref.set(runningPersistentToolCallIds, new Set());
               yield* Ref.set(endedBackgroundTaskIds, new Set());
               yield* Ref.set(midTurnUnreportedCompletedTaskIds, new Set());
               yield* Ref.set(handledBackgroundTaskIdsInActiveTurn, new Set());
@@ -11606,6 +11678,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               yield* Ref.set(detachedBackgroundCommands, new Map());
               yield* Ref.set(detachedUnawaitedTools, new Map());
               yield* Ref.set(detachedAwaitedToolIds, new Map());
+              yield* Ref.set(runningPersistentToolCallIds, new Set());
               yield* Ref.set(midTurnUnreportedCompletedTaskIds, new Set());
               const previousCarryover = yield* Ref.getAndSet(carryoverSubagents, null);
               if (previousCarryover !== null) {

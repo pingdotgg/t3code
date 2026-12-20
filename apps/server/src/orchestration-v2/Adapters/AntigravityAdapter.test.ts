@@ -3360,7 +3360,7 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
                 yield* profile.writePlannerStep(1, { status: 3 });
                 yield* send(AGY_USAGE);
                 yield* Deferred.succeed(turn2UsageSent, undefined);
-                return END_TURN;
+                return undefined;
               }),
           },
         );
@@ -3373,12 +3373,17 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
         yield* profile.writePlannerStep(0, { status: 3 });
         yield* agy.send(AGY_USAGE);
         yield* TestClock.adjust("5 seconds");
-        // Daemon log output during the grace window must not reopen replyOpen or abort verification.
+        // Delta-only daemon logs during the grace window must not reopen replyOpen or abort verification.
         yield* agy.send({
           sessionUpdate: "tool_call_update",
-          ...daemon,
+          toolCallId: daemon.toolCallId,
           status: "in_progress",
           rawOutput: { output: "Listening on http://127.0.0.1:15311" },
+        });
+        yield* agy.send({
+          sessionUpdate: "tool_call_content_chunk",
+          toolCallId: daemon.toolCallId,
+          content: { type: "content", content: { type: "text", text: "ready\n" } },
         });
         yield* TestClock.adjust("6 seconds");
 
@@ -3407,10 +3412,35 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
           ],
         );
 
+        // Idle daemon progress between turns must not buffer into wake state or offer a wake.
+        yield* agy.send({
+          sessionUpdate: "tool_call_update",
+          toolCallId: daemon.toolCallId,
+          status: "in_progress",
+          rawOutput: { output: "GET /health 200" },
+        });
+        assert.lengthOf(agy.offers, 0);
+
         const turn2 = yield* agy.thread.startTurn("turn 2");
         yield* Deferred.await(turn2UsageSent);
-        yield* TestClock.adjust("10 seconds");
+        yield* TestClock.adjust("5 seconds");
+        // Cross-turn daemon logs without rawInput must not create a running ghost tool or block turn 2.
+        yield* agy.send({
+          sessionUpdate: "tool_call_update",
+          toolCallId: daemon.toolCallId,
+          status: "in_progress",
+          rawOutput: { output: "GET /api/ping 200" },
+        });
+        yield* agy.send({
+          sessionUpdate: "tool_call_content_chunk",
+          toolCallId: daemon.toolCallId,
+          content: { type: "content", content: { type: "text", text: "ok\n" } },
+        });
+        yield* TestClock.adjust("6 seconds");
         assert.equal((yield* turn2.awaitTerminal()).status, "completed");
+        assert.isFalse(
+          agy.harness.turnItems(turn2).some((i) => i.nativeItemRef?.nativeId === daemon.toolCallId),
+        );
         assert.equal(agy.spawnCount(), 1);
 
         yield* agy.send(u.cmdDone(build));
@@ -3436,9 +3466,14 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
       yield* TestClock.adjust("10 minutes");
       yield* agy.send({
         sessionUpdate: "tool_call_update",
-        ...agy.command,
+        toolCallId: agy.command.toolCallId,
         status: "in_progress",
         rawOutput: { output: "GET /health 200" },
+      });
+      yield* agy.send({
+        sessionUpdate: "tool_call_content_chunk",
+        toolCallId: agy.command.toolCallId,
+        content: { type: "content", content: { type: "text", text: "heartbeat\n" } },
       });
       yield* TestClock.adjust("5 minutes");
       assert.equal(yield* Queue.take(agy.inactivityChecks), "retired");
