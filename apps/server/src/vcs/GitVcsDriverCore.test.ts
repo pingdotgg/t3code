@@ -4409,11 +4409,12 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             const oldSubSha = yield* git(submoduleRepo, ["rev-parse", "HEAD"]);
 
             const { initialBranch } = yield* initRepoWithCommit(cwd);
-            yield* git(cwd, ["submodule", "add", NodeURL.pathToFileURL(submoduleRepo).href, "sub"]);
+            const sub = "asset.png";
+            yield* git(cwd, ["submodule", "add", NodeURL.pathToFileURL(submoduleRepo).href, sub]);
             yield* git(cwd, ["commit", "-m", "Add submodule"]);
 
             yield* git(cwd, ["checkout", "-b", "feature/submodule-fp"]);
-            const subPath = NodePath.join(cwd, "sub");
+            const subPath = NodePath.join(cwd, sub);
             yield* git(subPath, ["config", "user.email", "test@test.com"]);
             yield* git(subPath, ["config", "user.name", "Test"]);
             yield* writeTextFile(subPath, "sub.txt", "v2\n");
@@ -4423,7 +4424,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
 
             // Stage the bumped gitlink, then dirty the submodule so `git diff --raw HEAD` emits a
             // non-zero submodule OID even though the patch carries a `-dirty` suffix.
-            yield* git(cwd, ["add", "sub"]);
+            yield* git(cwd, ["add", sub]);
             yield* writeTextFile(subPath, "sub.txt", "dirty\n");
 
             const driver = yield* GitVcsDriver.GitVcsDriver;
@@ -4433,7 +4434,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
               metadataOnly: true,
               includeFileFingerprints: true,
             });
-            const wtSub = worktreePreview.sources[0]!.files?.find((file) => file.path === "sub");
+            const wtSub = worktreePreview.sources[0]!.files?.find((file) => file.path === sub);
             assert.isDefined(wtSub);
             assert.isUndefined(wtSub!.fingerprint);
 
@@ -4447,17 +4448,21 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
               metadataOnly: true,
               includeFileFingerprints: true,
             });
-            const brSub = branchPreview.sources[0]!.files?.find((file) => file.path === "sub");
+            const brSub = branchPreview.sources[0]!.files?.find((file) => file.path === sub);
             assert.isDefined(brSub);
             assert.isUndefined(brSub!.fingerprint);
 
+            yield* git(cwd, ["config", "diff.ignoreSubmodules", "all"]);
             const commitPreview = yield* driver.getReviewDiffPreview({
               cwd,
               commitSha: bumpCommitSha,
-              metadataOnly: true,
               includeFileFingerprints: true,
             });
-            const commitSub = commitPreview.sources[0]!.files?.find((file) => file.path === "sub");
+            const source = commitPreview.sources[0]!;
+            const commitSub = source.files?.find((file) => file.path === sub);
+            assert.include(commitSub, { additions: 1, deletions: 1 });
+            assert.include(source.diff, `-Subproject commit ${oldSubSha}`);
+            assert.include(source.diff, `+Subproject commit ${newSubSha}`);
             assert.isDefined(commitSub?.fingerprint);
             const [oldMode, newMode, oldOid, newOidAndConversion, status] =
               commitSub!.fingerprint!.split(":");
