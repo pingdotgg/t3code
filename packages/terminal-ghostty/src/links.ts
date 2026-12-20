@@ -474,8 +474,38 @@ function toPosition(_: string, row: string, column?: string): string {
   return column === undefined ? `:${row}` : `:${row}:${column}`;
 }
 
-function overlaps(a: { start: number; end: number }, b: { start: number; end: number }): boolean {
+type Span = { readonly start: number; readonly end: number };
+
+function overlaps(a: Span, b: Span): boolean {
   return a.start < b.end && b.start < a.end;
+}
+
+function firstEndingAfter(spans: ReadonlyArray<Span>, start: number): number {
+  let low = 0;
+  let high = spans.length;
+  while (low < high) {
+    const middle = (low + high) >>> 1;
+    if (spans[middle]!.end > start) high = middle;
+    else low = middle + 1;
+  }
+  return low;
+}
+
+function mergeSpans(spans: ReadonlyArray<Span>): Span[] {
+  if (spans.length <= 1) return [...spans];
+  const sorted = [...spans].sort((a, b) => a.start - b.start || a.end - b.end);
+  const merged: Array<{ start: number; end: number }> = [];
+  for (const span of sorted) {
+    const last = merged.at(-1);
+    if (last && span.start <= last.end) last.end = Math.max(last.end, span.end);
+    else merged.push({ start: span.start, end: span.end });
+  }
+  return merged;
+}
+
+function findOverlappingSpan<T extends Span>(spans: ReadonlyArray<T>, target: Span): T | undefined {
+  const span = spans[firstEndingAfter(spans, target.start)];
+  return span !== undefined && span.start < target.end ? span : undefined;
 }
 
 function isBlank(character: string): boolean {
@@ -580,20 +610,11 @@ function collectMatches(
   continues = false,
 ): TerminalLinkMatch[] {
   const matches: TerminalLinkMatch[] = [];
-  // Accepted matches never overlap, so sorted by `start` they are sorted by `end`: a candidate can
-  // only collide with a contiguous run, found by binary search. Candidates keep their own order, so
-  // the first one offered still wins.
-  const accepted = [...existing].sort((a, b) => a.start - b.start);
-  const firstOverlapping = (candidate: { start: number; end: number }): number => {
-    let low = 0;
-    let high = accepted.length;
-    while (low < high) {
-      const middle = (low + high) >>> 1;
-      if (accepted[middle]!.end > candidate.start) high = middle;
-      else low = middle + 1;
-    }
-    return low;
-  };
+  // `existing` may overlap itself, so it is merged. Accepted matches never overlap, so sorted by
+  // `start` they are sorted by `end` and a binary search finds the only possible collision.
+  // Candidates keep their own order, so the first one offered still wins.
+  const sortedExisting = mergeSpans(existing);
+  const sortedNew: TerminalLinkMatch[] = [];
 
   for (const rawMatch of candidates) {
     const quotedPath = rawMatch.groups?.path;
@@ -711,20 +732,18 @@ function collectMatches(
       if (candidate.fallback) candidate.fallback.text = unescapeShellPath(candidate.fallback.text);
     }
 
-    const from = firstOverlapping(candidate);
-    let collides = false;
-    for (let index = from; index < accepted.length; index += 1) {
-      const other = accepted[index]!;
-      if (other.start >= candidate.end) break;
-      if (overlaps(candidate, other)) {
-        collides = true;
-        break;
-      }
+    if (findOverlappingSpan(sortedExisting, candidate) !== undefined) continue;
+    const last = sortedNew.at(-1);
+    if (last === undefined || candidate.start >= last.end) {
+      matches.push(candidate);
+      sortedNew.push(candidate);
+      continue;
     }
-    if (collides) continue;
+    const from = firstEndingAfter(sortedNew, candidate.start);
+    if (from < sortedNew.length && sortedNew[from]!.start < candidate.end) continue;
 
     matches.push(candidate);
-    accepted.splice(from, 0, candidate);
+    sortedNew.splice(from, 0, candidate);
   }
 
   return matches;
@@ -838,9 +857,12 @@ function extractUnframedLinks(
     separatedLine.matchAll(URL_PATTERN),
     promptMatches,
   );
-  const isPath = (match: TerminalLinkMatch) =>
-    !nonPathRanges.some((range) => overlaps(match, range)) &&
-    !remoteTails.some((tail) => match.start >= tail.start && match.end <= tail.end);
+  const mergedNonPathRanges = mergeSpans(nonPathRanges);
+  const isPath = (match: TerminalLinkMatch) => {
+    if (findOverlappingSpan(mergedNonPathRanges, match) !== undefined) return false;
+    const tail = remoteTails[firstEndingAfter(remoteTails, match.start)];
+    return tail === undefined || match.start < tail.start || match.end > tail.end;
+  };
   const quoted = [...quotedPathCandidates(line)];
   // A quoted name inside an indented line keeps its own link rather than one Go frame around it.
   const goFrame = continues || quoted.length > 0 ? undefined : GO_FRAME_PATTERN.exec(line)?.indices;
@@ -937,16 +959,29 @@ function extractUnframedLinks(
     [...promptMatches, ...urlMatches, ...folderMatches],
     continues,
   );
+  const indexedDelimited = delimitedMatches
+    .map((match, order) => ({ match, order, start: match.start, end: match.end }))
+    .sort((a, b) => a.start - b.start);
   const unquotedMatches: TerminalLinkMatch[] = [];
   for (const match of [...folderMatches, ...bareMatches]) {
-    const delimited = delimitedMatches.find((other) => overlaps(match, other));
+    let delimited: (typeof indexedDelimited)[number] | undefined;
+    for (
+      let i = firstEndingAfter(indexedDelimited, match.start);
+      i < indexedDelimited.length;
+      i += 1
+    ) {
+      const entry = indexedDelimited[i]!;
+      if (entry.start >= match.end) break;
+      if (delimited === undefined || entry.order < delimited.order) delimited = entry;
+    }
     if (!delimited) unquotedMatches.push(match);
-    else if (mayIncludeProse(delimited) && isPath(match)) (delimited.inner ??= []).push(match);
+    else if (mayIncludeProse(delimited.match) && isPath(match))
+      (delimited.match.inner ??= []).push(match);
   }
   return [...promptMatches, ...urlMatches, ...delimitedMatches, ...unquotedMatches]
     .filter(
       (match) =>
-        (match.kind === "url" && !fileMatches.some((file) => overlaps(match, file))) ||
+        (match.kind === "url" && findOverlappingSpan(fileMatches, match) === undefined) ||
         isPath(match),
     )
     .concat(fileMatches)
