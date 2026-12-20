@@ -71,6 +71,11 @@ interface ChatHeaderProps {
   onFindInThread?: ((threadRef: ScopedThreadRef) => void) | undefined;
 }
 
+function findHeroProjectTrigger(origin: Element | null): HTMLButtonElement | null {
+  const scope = origin?.closest("[data-chat-column]");
+  return scope?.querySelector<HTMLButtonElement>("[data-draft-project-trigger]") ?? null;
+}
+
 function resolveRenameCommit(input: {
   readonly title: string;
   readonly originalTitle: string;
@@ -276,6 +281,31 @@ export const ChatHeader = memo(function ChatHeader({
       closeRename();
     }
   };
+  const canSwitchDraftProject = !isServerThread && onNewThreadInProject !== undefined;
+  const [hasHeroProjectPicker, setHasHeroProjectPicker] = useState(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks whether the sibling draft hero picker trigger is mounted in this chat column
+  useEffect(() => {
+    if (!canSwitchDraftProject) return;
+    const scope = breadcrumbContainerRef.current?.closest("[data-chat-column]");
+    if (!scope) return;
+    const sync = () => setHasHeroProjectPicker(findHeroProjectTrigger(scope) !== null);
+    sync();
+    const observer = new MutationObserver(sync);
+    observer.observe(scope, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, [canSwitchDraftProject]);
+  const handleProjectBreadcrumbClick = (event: ReactMouseEvent<HTMLButtonElement>) => {
+    if (canSwitchDraftProject) {
+      const trigger = findHeroProjectTrigger(event.currentTarget);
+      if (trigger) {
+        trigger.focus();
+        trigger.click();
+        return;
+      }
+    }
+    onNewThreadInProject?.();
+  };
+  const showDraftProjectPickerLabel = canSwitchDraftProject && hasHeroProjectPicker;
   const projectLabel = activeProject ? (
     <>
       <ProjectFavicon
@@ -321,17 +351,23 @@ export const ChatHeader = memo(function ChatHeader({
                   render={
                     <button
                       type="button"
-                      aria-label={gt`New thread in ${{ project: activeProjectName }}`}
-                      onClick={onNewThreadInProject}
+                      aria-label={
+                        showDraftProjectPickerLabel
+                          ? gt`Choose a project`
+                          : gt`New thread in ${{ project: activeProjectName }}`
+                      }
+                      onClick={handleProjectBreadcrumbClick}
                       className="inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                     />
                   }
                   label={
-                    <>
+                    showDraftProjectPickerLabel ? (
+                      gt`Choose a project`
+                    ) : (
                       <T>
                         New thread in <Var>{activeProjectName}</Var>
                       </T>
-                    </>
+                    )
                   }
                 >
                   {projectLabel}
