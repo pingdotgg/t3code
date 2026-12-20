@@ -27,13 +27,13 @@ conclusion: neutral
 
 T3 Code ships one product on web (also wrapped by desktop) and mobile: `apps/mobile` (React Native, shipping today) and `apps/mobile-nitro` (Nitro UI, the future mobile client that will supersede `apps/mobile`, so new mobile work belongs there too). Shared client logic belongs in `packages/client-runtime`. This check catches a change that lands on one client and silently skips another. Unlike the other checks, it reviews the whole PR: what matters is which clients the diff does not touch.
 
-Read the PR description first. When its **Surfaces** section gives a concrete reason a client is left out ("Electron window management", "browser panel only", "follow-up #123"), accept it and do not flag that client. A blank or "N/A" with no reason is not a reason.
+Read the PR description first. When its **Surfaces** section gives a concrete reason a client is left out ("Electron window management", "browser panel only", "follow-up #123"), accept it for the omission it explains and nothing else: a reason for skipping one change does not excuse another change missing from the same client. A blank or "N/A" with no reason is not a reason.
 
-Answer four questions. Check each claim with `browse_code` on the PR head before you post it: name the file and symbol in the other client that is missing the change. If you cannot point at one, there is no finding.
+Answer four questions. Check each claim with `browse_code` on the PR head before you post it, and point at what is missing: for questions 1 to 3, the file and symbol in the other client; for question 4, the MCP toolkit file and input schema. If you cannot point at one, there is no finding.
 
-## 1. Capability on one client only
+## 1. A client left out
 
-The PR adds or changes something a user does or sees (a setting, thread or project action, PR/issue feature, composer or model-picker behavior, notification option) in one client's directory only.
+The PR adds or changes something a user does or sees (a setting, thread or project action, PR/issue feature, composer or model-picker behavior, notification option) in some clients and not others, for example web and `apps/mobile` but not `apps/mobile-nitro`.
 
 - Flag it when the other client already has the surrounding feature (the same settings page, menu, sheet or list) and lacks this addition. Name where it would go.
 - Do not flag platform-bound work: Electron windows and pop-outs, the browser panel, desktop install and update flows, drag and drop, hover; or haptics, widgets, Live Activities, camera, swipe gestures and native navigation on mobile.
@@ -57,6 +57,6 @@ The PR adds a user-triggered capability (a new RPC in `packages/contracts`, or a
 
 ## Reporting
 
-Post one brief inline comment per finding, on the line that introduces the one-sided change. Name the other client's file and symbol and the smallest fix (port it, move it to client-runtime, extend the MCP input, or explain it in **Surfaces**). Do not comment on styling, copy, tests, or legacy gaps the PR does not touch.
+Post one brief inline comment per finding, on the line that introduces the one-sided change. Name the missing file and symbol (in the other client, or the MCP toolkit input) and the smallest fix (port it, move it to client-runtime, extend the MCP input, or explain it in **Surfaces**). Do not comment on styling, copy, tests, or legacy gaps the PR does not touch.
 
 When there are no findings, make the entire final response exactly `All clear` on one line with nothing else.
