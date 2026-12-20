@@ -53,9 +53,11 @@ export const sideChatTurnKey = (message: {
     remapComposerContextAttachments(message.context, message.attachments, message.draftAttachments),
   ]);
 
-// A receipt replay must never raise permissions someone has since lowered on the side chat.
-export const sideChatRuntimeMode = (selected: RuntimeMode, current: RuntimeMode, retry: boolean) =>
-  retry && isRuntimeModeAbove(selected, current) ? current : selected;
+// Another client could lower permissions further between a retry's read and its write.
+export function sideChatRuntimeMode(selected: RuntimeMode, current: RuntimeMode, retry: boolean) {
+  if (!retry) return selected;
+  return isRuntimeModeAbove(current, selected) ? null : current;
+}
 
 /** A fresh family read gives the current permissions even when the local shell is partial or stale. */
 export const readSideChatForRetry = <E>(

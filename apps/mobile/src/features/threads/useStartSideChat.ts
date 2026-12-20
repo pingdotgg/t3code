@@ -149,7 +149,11 @@ export function useStartSideChat() {
       return start(source, message, settings, false);
     }
     const runtimeMode = sideChatRuntimeMode(settings.runtimeMode, sideChat.runtimeMode, retry);
-    if (runtimeMode !== sideChat.runtimeMode) {
+    if (runtimeMode === null) {
+      Dialog.alert(gt`Side chat not started`, gt`Could not set the side chat's permission mode.`);
+      return false;
+    }
+    if (!retry && runtimeMode !== sideChat.runtimeMode) {
       const mode = await setRuntimeMode({
         environmentId: source.environmentId,
         input: {
@@ -160,7 +164,7 @@ export function useStartSideChat() {
       });
       if (mode._tag === "Failure") {
         alertFailure(mode, gt`Could not set the side chat's permission mode.`);
-        if (!retry) discard();
+        discard();
         return false;
       }
     }

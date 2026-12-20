@@ -277,7 +277,10 @@ export async function startSideChat(
     return startSideChat(input, false);
   }
   const runtimeMode = sideChatRuntimeMode(input.runtimeMode, sideChat.runtimeMode, retry);
-  if (runtimeMode !== sideChat.runtimeMode) {
+  if (runtimeMode === null) {
+    return { _tag: "Failed", message: mNow(msg("Could not set the side chat's permission mode.")) };
+  }
+  if (!retry && runtimeMode !== sideChat.runtimeMode) {
     const mode = await runAtomCommand(
       appAtomRegistry,
       threadEnvironment.setRuntimeMode,
@@ -292,7 +295,7 @@ export async function startSideChat(
       { reportFailure: false },
     );
     if (mode._tag === "Failure") {
-      if (!retry) discard();
+      discard();
       return {
         _tag: "Failed",
         message: failureMessage(mode, mNow(msg("Could not set the side chat's permission mode."))),

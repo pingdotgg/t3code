@@ -148,14 +148,18 @@ export function useSideChat(input: {
       return start(threadRef, content, false);
     }
     const runtimeMode = sideChatRuntimeMode(selectedMode, sideChat.runtimeMode, retry);
-    if (runtimeMode !== sideChat.runtimeMode) {
+    if (runtimeMode === null) {
+      input.onError(m(msg("Could not set the side chat's permission mode.")));
+      return false;
+    }
+    if (!retry && runtimeMode !== sideChat.runtimeMode) {
       const mode = await setThreadRuntimeMode({
         environmentId: threadRef.environmentId,
         input: { threadId: targetThreadId, runtimeMode, createdAt: new Date().toISOString() },
       });
       if (mode._tag === "Failure") {
         reportFailure(mode, m(msg("Could not set the side chat's permission mode.")));
-        if (!retry) discard();
+        discard();
         return false;
       }
     }
