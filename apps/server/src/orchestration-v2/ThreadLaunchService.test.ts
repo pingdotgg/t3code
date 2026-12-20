@@ -4603,6 +4603,35 @@ it.effect.each(["origin/master", ":/initial"])(
     }),
 );
 
+it.live("a custom generated branch name that is taken gets a free suffix", () =>
+  withRealGitRepo(({ cwd, worktreePath, command, harness }) =>
+    Effect.gen(function* () {
+      const git = yield* GitVcsDriver.GitVcsDriver;
+      yield* command(cwd, ["commit", "--allow-empty", "-m", "initial"]);
+      yield* command(cwd, ["branch", "generated-branch"]);
+      const { layer } = harness({
+        serverSettings: { branchNamingMode: "custom" },
+        generateBranchName: () => Effect.succeed({ branch: "generated-branch" }),
+        renameBranch: (input) => git.renameBranch({ ...input, cwd: worktreePath }),
+      });
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const launched = yield* launches.launch(
+          launchInput({
+            command: "command:launch:custom-taken",
+            thread: "thread:launch:custom-taken",
+            message: "Start",
+            workspace: { type: "worktree", baseRef: "beta" },
+          }),
+        );
+        const settled = yield* preparationSettled(launched.threadId);
+        assert.equal(settled.runs[0]?.status, "starting");
+        assert.equal(settled.thread.branch, "generated-branch-1");
+      }).pipe(Effect.provide(layer));
+    }),
+  ),
+);
+
 it.effect(
   "gives a worktree child the repositories of its parent's task folder, or refuses none",
   () =>
