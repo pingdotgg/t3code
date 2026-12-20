@@ -4,7 +4,13 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { EventId, ProjectId, type ProjectTrackedFolder } from "@t3tools/contracts";
+import {
+  EventId,
+  ProjectId,
+  type ProjectTrackedFolder,
+  WorkspaceScanFoldersInput,
+  WorkspaceScanFoldersResult,
+} from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -13,6 +19,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
+import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
@@ -28,6 +35,10 @@ const isWithin = (path: Path.Path, root: string, target: string) => {
 };
 
 const projectId = ProjectId.make("project:workspace-folders");
+const encodeScanInput = Schema.encodeEffect(WorkspaceScanFoldersInput);
+const decodeScanInput = Schema.decodeEffect(WorkspaceScanFoldersInput);
+const encodeScanResult = Schema.encodeEffect(WorkspaceScanFoldersResult);
+const decodeScanResult = Schema.decodeEffect(WorkspaceScanFoldersResult);
 
 const layerFor = (project?: {
   readonly workspaceRoot: string;
@@ -724,6 +735,48 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
           { folders: [], extraRoots: [] },
         );
       }).pipe(Effect.provide(layerFor({ workspaceRoot: ctx, trackedFolders })));
+    }),
+  );
+
+  it.effect("preserves trailing spaces when scanning workspace and child repository paths", () =>
+    Effect.gen(function* () {
+      if (yield* HostProcess.isWindows) return;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = path.join(yield* makeTempDir, "ws ");
+      const repo = path.join(root, "my repo ");
+      yield* fs.makeDirectory(path.join(repo, ".git"), { recursive: true });
+      yield* fs.writeFileString(path.join(root, "team.code-workspace"), '{ "folders": [] }');
+      const input = yield* decodeScanInput(yield* encodeScanInput({ workspaceRoot: root }));
+      const scanned = yield* (yield* WorkspaceFolders.WorkspaceFolders).scan(input);
+      const result = yield* decodeScanResult(yield* encodeScanResult(scanned));
+      assert.strictEqual(result.workspaceRoot, root);
+      assert.strictEqual(result.codeWorkspaceFile, path.join(root, "team.code-workspace"));
+      assert.deepEqual(result.folders, [
+        { path: repo, name: "my repo", isGitRepository: true, source: "child" },
+      ]);
+      assert.strictEqual(yield* fs.exists(path.join(result.folders[0]!.path, ".git")), true);
+    }).pipe(Effect.provide(layerFor())),
+  );
+
+  it.effect("discovers repositories inside a trailing-space workspace root beside a sibling", () =>
+    Effect.gen(function* () {
+      if (yield* HostProcess.isWindows) return;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const tmp = yield* makeTempDir;
+      const sibling = path.join(tmp, "ws");
+      const root = path.join(tmp, "ws ");
+      const repo = path.join(root, "padded-repo");
+      yield* fs.makeDirectory(path.join(sibling, "sibling-repo", ".git"), { recursive: true });
+      yield* fs.writeFileString(
+        path.join(sibling, "t3.json"),
+        '{"ignoreRepositories":["padded-repo"]}',
+      );
+      yield* fs.makeDirectory(path.join(repo, ".git"), { recursive: true });
+      assert.deepEqual(yield* WorkspaceFolders.discoverFolders(root), [
+        { path: repo, name: "padded-repo", discovered: true },
+      ]);
     }),
   );
 });
