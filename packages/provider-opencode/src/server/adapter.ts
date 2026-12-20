@@ -53,6 +53,7 @@ import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Random from "effect/Random";
+import * as RcMap from "effect/RcMap";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
@@ -1167,6 +1168,14 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
   const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
   const messageIdClock = yield* Ref.make({ epochMillis: -1, counter: 0 });
 
+  const servers = yield* RcMap.make({
+    lookup: (server: {
+      readonly environmentKey: string;
+      readonly directories: Set<string>;
+      readonly connect: ReturnType<typeof runtime.connectToOpenCodeServer>;
+    }) => server.connect,
+  });
+
   // The user's skill switches ride along, or a turn would drop them. Subagents
   // get their root thread's.
   const parentPermissionRules = Effect.fnUntraced(function* (
@@ -1195,7 +1204,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
         const scope = yield* Effect.scope;
         const cwd = input.runtimePolicy.cwd ?? host.paths.cwd;
         const backgroundCompactionEnabled = input.backgroundCompaction ?? Effect.succeed(false);
-        const connection = yield* runtime.connectToOpenCodeServer({
+        const connect = runtime.connectToOpenCodeServer({
           binaryPath: options.settings.binaryPath,
           directory: cwd,
           serverUrl: options.settings.serverUrl,
@@ -1208,6 +1217,21 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
             ...ProviderAdapter.runtimePolicyEnvironment(input.runtimePolicy),
           },
         });
+        // OpenCode 1.x stores MCP credentials per directory. Only distinct worktrees
+        // with the same process environment may borrow the same server.
+        const directory = options.settings.serverUrl.trim()
+          ? undefined
+          : yield* fileSystem.realPath(cwd).pipe(Effect.orElseSucceed(() => undefined));
+        const environmentKey = ProviderAdapter.runtimePolicyEnvironmentKey(input.runtimePolicy);
+        const server =
+          directory === undefined
+            ? undefined
+            : (Array.from(yield* RcMap.keys(servers)).find(
+                (entry) =>
+                  entry.environmentKey === environmentKey && !entry.directories.has(directory),
+              ) ?? { environmentKey, directories: new Set<string>(), connect });
+        if (server && directory) server.directories.add(directory);
+        const connection = server ? yield* RcMap.get(servers, server) : yield* connect;
         const broken = brokenVersionDetail({
           name: "OpenCode",
           version: connection.version,
@@ -1227,6 +1251,27 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
             ? { serverPassword: connection.serverPassword }
             : {}),
         });
+
+        if (server && directory) {
+          // A sibling can keep the process alive. Never reuse a directory if its
+          // old tools and credentials could still be registered.
+          yield* Scope.addFinalizer(
+            scope,
+            OpenCodeRuntime.runOpenCodeSdk("instance.dispose", (signal) =>
+              client.instance.dispose(undefined, { signal, throwOnError: true }),
+            ).pipe(
+              Effect.interruptible,
+              Effect.timeout("2 seconds"),
+              Effect.tap(({ data }) =>
+                Effect.sync(() => {
+                  if (data === true) server.directories.delete(directory);
+                }),
+              ),
+              Effect.ignore({ log: true }),
+              Effect.when(RcMap.has(servers, server)),
+            ),
+          );
+        }
 
         const mcpSession = yield* mcpSessions.read(input.threadId);
         const hasT3Mcp = mcpSession !== undefined && !connection.external;
@@ -1248,10 +1293,8 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
             }),
           );
         }
-        // A server T3 starts serves this session alone. An external one shares
-        // added servers with every client in the directory, including threads
-        // that switched them off, so it gets none, like T3's own. One that fails
-        // to register must not stop the session.
+        // External servers can have other clients in this directory, so never
+        // register the thread's tools there.
         yield* Effect.forEach(
           connection.external ? [] : (mcpSession?.tools?.servers ?? []),
           (server) =>
@@ -3535,6 +3578,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
 
         if (!connection.external && connection.exitCode !== null) {
           yield* connection.exitCode.pipe(
+            Effect.tap(() => (server ? RcMap.invalidate(servers, server) : Effect.void)),
             Effect.flatMap((code) =>
               abortController.signal.aborted
                 ? Effect.void
