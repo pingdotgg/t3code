@@ -93,6 +93,8 @@ import { appAtomRegistry } from "~/rpc/atomRegistry";
 import {
   ensureClientSettingsHydrated,
   startModelPreferencesMigration,
+  useEnvironmentModelPreferences,
+  useEnvironmentSettings,
   useToggleEnvironmentModelFavorite,
 } from "./useSettings";
 
@@ -224,6 +226,48 @@ describe("environment favorite toggles", () => {
       expect(durable.get(primaryId)!.favorites).toEqual(favorites);
     },
   );
+});
+
+function SecretProvidersReader({ onRender }: { onRender: () => void }) {
+  useEnvironmentSettings(primaryId, (settings) => settings.secretProviders);
+  onRender();
+  return null;
+}
+
+function ModelPreferencesReader({ onRender }: { onRender: () => void }) {
+  useEnvironmentModelPreferences(primaryId);
+  onRender();
+  return null;
+}
+
+describe("settings subscriptions", () => {
+  it("re-render only when the selected value changes", async () => {
+    await using fixture = await setup();
+    const renders = { secretProviders: 0, modelPreferences: 0 };
+    await fixture.show(
+      <>
+        <SecretProvidersReader onRender={() => (renders.secretProviders += 1)} />
+        <ModelPreferencesReader onRender={() => (renders.modelPreferences += 1)} />
+      </>,
+    );
+    const before = { ...renders };
+
+    await act(async () => {
+      fixture.registry.set(settingsAtom(primaryId), {
+        ...initialSettings,
+        workflowSkippedRunsKept: initialSettings.workflowSkippedRunsKept + 1,
+      });
+    });
+    expect(renders).toEqual(before);
+
+    await act(async () => {
+      fixture.registry.set(settingsAtom(primaryId), {
+        ...initialSettings,
+        favorites: [{ provider, model }],
+      });
+    });
+    expect(renders).toEqual({ ...before, modelPreferences: before.modelPreferences + 1 });
+  });
 });
 
 describe("legacy model preferences migration", () => {
