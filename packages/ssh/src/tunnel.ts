@@ -501,6 +501,7 @@ const REMOTE_LOCK_SCRIPT = `t3_claim_guard() {
   fi
 }
 T3_LOCK_HELD=0
+T3_BREAK_HELD=0
 t3_release_lock() {
   if [ "$T3_LOCK_HELD" = 1 ] && [ "$(cat "$1" 2>/dev/null || true)" = "$$" ]; then
     if [ "$T3_GUARDED" = 1 ]; then
@@ -514,6 +515,10 @@ t3_release_lock() {
     fi
   fi
   T3_LOCK_HELD=0
+  if [ "$T3_BREAK_HELD" = 1 ]; then
+    rm -f "$1.break"
+    T3_BREAK_HELD=0
+  fi
   exec 9>&-
 }
 t3_pid_alive() {
@@ -533,10 +538,15 @@ t3_acquire_lock() {
     T3_RC=0
     t3_claim_guard "$1" || T3_RC=$?
     if [ "$T3_RC" -gt 1 ]; then exit 1; fi
-    # Older shells may still be publishing a PID under a .break marker.
-    # Leave that path alone, even when its owner has died.
-    if [ "$T3_RC" = 0 ] && [ -f "$1.break" ] && T3_BREAK_OWNER="$(cat "$1.break")"; then
-      if [ -z "$T3_BREAK_OWNER" ]; then
+    # Older launchers serialize stale removal only on .break. Claim it
+    # before reading the PID, or leave an abandoned marker in place.
+    if [ "$T3_RC" = 0 ] && [ "$T3_BREAK_HELD" = 0 ]; then
+      if (umask 077; set -C; { printf '%s\\n' "$$" || { rm -f "$1.break"; exit 3; }; } >"$1.break") 2>/dev/null; then
+        T3_BREAK_HELD=1
+      elif [ "$?" = 3 ] || ! T3_BREAK_OWNER="$(cat "$1.break" 2>/dev/null)"; then
+        T3_RC=3
+        T3_WRITE_PATH="$1.break"
+      elif [ -z "$T3_BREAK_OWNER" ]; then
         T3_BREAK_UNOWNED=$((T3_BREAK_UNOWNED + 1))
         if [ "$T3_BREAK_UNOWNED" -lt 5 ]; then T3_RC=1; fi
       else
@@ -575,16 +585,27 @@ t3_acquire_lock() {
       fi
       # Desktop also claims the PID file with exclusive create.
       if [ ! -e "$1" ]; then
-        if (umask 077; set -C; { printf '%s\\n' "$$" || { rm -f "$1"; exit 3; }; } >"$1") 2>/dev/null; then
+        if (umask 077; set -C; { printf '%s\\n' "$$" || exit 3; } >"$1") 2>/dev/null; then
           T3_LOCK_HELD=1
           return 0
-        elif [ "$?" = 3 ] || [ ! -e "$1" ]; then
-          T3_WRITE_FAILURES=$((T3_WRITE_FAILURES + 1))
-          if [ "$T3_WRITE_FAILURES" -gt 5 ] || [ "$T3_LOCK_WAITED" -ge "$2" ]; then
-            printf 'Failed to write lock %s.\\n' "$1" >&2
+        elif [ "$?" = 3 ]; then
+          if [ "$T3_GUARDED" = 0 ]; then
+            printf 'Failed to write lock %s. If no %s is running, remove %s and retry.\\n' "$1" "$4" "$1" >&2
             exit 1
           fi
+          rm -f "$1"
+          T3_RC=3
+        elif [ ! -e "$1" ]; then
+          T3_RC=3
         fi
+        T3_WRITE_PATH="$1"
+      fi
+    fi
+    if [ "$T3_RC" = 3 ]; then
+      T3_WRITE_FAILURES=$((T3_WRITE_FAILURES + 1))
+      if [ "$T3_WRITE_FAILURES" -gt 5 ] || [ "$T3_LOCK_WAITED" -ge "$2" ]; then
+        printf 'Failed to write lock %s.\\n' "$T3_WRITE_PATH" >&2
+        exit 1
       fi
     fi
     if [ "$T3_LOCK_WAITED" -ge "$2" ]; then break; fi
