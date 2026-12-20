@@ -446,9 +446,16 @@ export function ThreadArrangementSheet() {
           row.key === (destination.targetId ?? destination.section),
       )
     : -1;
-  // The move targets the pin, but the gap belongs after its last follower.
-  if (destination?.section === "pinned" && destination.placement === "after") {
-    while (rows[gapIndex + 1]?.thread?.pinnedAt === null) gapIndex += 1;
+  // After the last pin and before the next pin are the same slot in the saved order.
+  if (destination?.section === "pinned") {
+    const sourceGroup = sourceRow?.thread?.group?.id;
+    if (destination.placement === "after") {
+      if (rows[gapIndex]?.thread?.group?.id !== sourceGroup) {
+        while (rows[gapIndex + 1]?.thread?.pinnedAt === null) gapIndex += 1;
+      }
+    } else if (rows[gapIndex - 1]?.thread?.group?.id === sourceGroup) {
+      while (rows[gapIndex - 1]?.thread?.pinnedAt === null) gapIndex -= 1;
+    }
   }
   const targetRow = rows[gapIndex];
   const insertionOffset = targetRow
