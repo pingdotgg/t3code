@@ -1,5 +1,5 @@
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
-import { CodexSettings, ProviderDriverKind, type ServerProvider } from "@t3tools/contracts";
+import { CodexSettings, ProviderDriverKind } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -38,6 +38,7 @@ import { ProviderDriverError } from "../Errors.ts";
 import * as ResetCreditCoordinator from "../resetCreditCoordinator.ts";
 import {
   checkCodexProviderStatus,
+  type CodexModelDiscovery,
   makeCodexAppServerHelper,
   makePendingCodexProvider,
   makeCodexSkillsProbe,
@@ -326,9 +327,7 @@ export const CodexDriver: ProviderDriver<
         ),
     });
 
-    const discovery = yield* Ref.make<Pick<ServerProvider, "auth" | "models"> | undefined>(
-      undefined,
-    );
+    const discovery = yield* Ref.make<CodexModelDiscovery | undefined>(undefined);
     // Kick the TTL-gated manifest refresh in the background and classify with the in-memory
     // manifest, so a slow or hung fetch never delays the provider check.
     const checkProvider = modelCatalog.refreshInBackground.pipe(

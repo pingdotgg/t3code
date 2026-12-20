@@ -11,6 +11,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as RcMap from "effect/RcMap";
+import * as Redacted from "effect/Redacted";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -161,10 +162,15 @@ const CODEX_PRESENTATION = {
   reportsContextWindow: true,
 } as const;
 
+export interface CodexModelDiscovery extends Pick<ServerProvider, "auth" | "models"> {
+  readonly route: Redacted.Redacted<string | null> | undefined;
+}
+
 export interface CodexAppServerProviderSnapshot {
   readonly account: CodexSchema.V2GetAccountResponse;
-  // Null means config/read failed. A successful read with no custom endpoint means the default route.
-  readonly endpoint?: string | null | undefined;
+  readonly endpoint?: string | undefined;
+  readonly route?: CodexModelDiscovery["route"];
+  readonly modelListError?: string | undefined;
   readonly nativeUsage?: boolean;
   readonly rateLimits?: CodexRateLimitsProbe;
   readonly version: string | undefined;
@@ -808,17 +814,29 @@ const probeCodexAppServerProvider = Effect.fn("probeCodexAppServerProvider")(fun
 
   // Optional discovery must finish before the outer timeout can discard the account result.
   const deadlineMs = spawnedAtMs + input.probeTimeoutMs - CODEX_DISCOVERY_MARGIN_MS;
+  const readModels = pipe(
+    accountResponse.account?.type === "chatgpt"
+      ? requestCodexChatGptModels({
+          client,
+          codexHome: initialize.codexHome,
+          spawnedAtMs,
+          deadlineMs,
+        })
+      : withCodexDiscoveryDeadline(requestAllCodexModels(client), deadlineMs),
+    Effect.map((models) => ({ models })),
+    // Keep the parallel account/config results when the CLI rejects just model/list.
+    Effect.catchIf(
+      (error) =>
+        !input.skipNativeUsage &&
+        error._tag === "CodexAppServerRequestError" &&
+        error.operation === "receive-response",
+      (error) => Effect.succeed({ models: undefined, modelListError: error.message }),
+    ),
+  );
   const discovery = yield* Effect.all(
     [
       withCodexDiscoveryDeadline(client.request("skills/list", { cwds: [input.cwd] }), deadlineMs),
-      accountResponse.account?.type === "chatgpt"
-        ? requestCodexChatGptModels({
-            client,
-            codexHome: initialize.codexHome,
-            spawnedAtMs,
-            deadlineMs,
-          })
-        : withCodexDiscoveryDeadline(requestAllCodexModels(client), deadlineMs),
+      readModels,
       // The shared catalog must exclude config from the server's launch project.
       withCodexDiscoveryDeadline(
         client.request("config/read", { includeLayers: false }),
@@ -856,16 +874,18 @@ const probeCodexAppServerProvider = Effect.fn("probeCodexAppServerProvider")(fun
     ],
     { concurrency: "unbounded" },
   );
-  const [skillsResponse, models, { config, nativeUsage, rateLimits }, requirements] = discovery;
+  const [skillsResponse, list, { config, nativeUsage, rateLimits }, requirements] = discovery;
 
+  const route = codexRouteBaseUrl(config);
   const cyberAccess = Option.getOrUndefined(decodeCodexCyberAccessConfig(config));
   return {
     account: accountResponse,
-    endpoint: config ? codexCustomEndpoint(config) : null,
+    endpoint: codexCustomEndpoint(config),
+    route: route === undefined ? undefined : Redacted.make(route),
     nativeUsage,
     ...(rateLimits ? { rateLimits } : {}),
     version,
-    models,
+    ...list,
     serviceTier: config?.service_tier ?? undefined,
     daybreakEnabled: config === undefined ? undefined : cyberAccess?.daybreak === true,
     // An unread config cannot rule out an API key with the programs turned off.
@@ -1240,7 +1260,7 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
   > = probeCodexAppServerProvider,
   environment?: NodeJS.ProcessEnv,
   managedAuth?: ServerProvider["auth"],
-  discovery?: Ref.Ref<Pick<ServerProvider, "auth" | "models"> | undefined>,
+  discovery?: Ref.Ref<CodexModelDiscovery | undefined>,
 ): Effect.fn.Return<
   ServerProviderDraft,
   ServerSettingsError,
@@ -1290,8 +1310,7 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
   );
 
   const previous = yield* PreviousModelCatalog;
-  const cached = previous && discovery ? yield* Ref.get(discovery) : undefined;
-  // Usage refreshes can change the current workspace without discovering its models.
+  const cached = discovery ? yield* Ref.get(discovery) : undefined;
   const sameAccount = previous && cached && sameCodexCatalog(cached.auth, previous.auth, null);
 
   if (Result.isFailure(probeResult) || Option.isNone(probeResult.success)) {
@@ -1332,8 +1351,8 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
   }
 
   const snapshot = probeResult.success.value;
-  const accountStatus = managedAuth
-    ? { status: "ready" as const, auth: managedAuth, message: undefined }
+  const accountStatus: ReturnType<typeof accountProbeStatus> = managedAuth
+    ? { status: "ready", auth: managedAuth }
     : accountProbeStatus(
         snapshot,
         codexSettings.homePath
@@ -1343,16 +1362,19 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
   const sameCatalog =
     snapshot.models === undefined &&
     sameAccount &&
-    sameCodexCatalog(cached.auth, accountStatus.auth, snapshot.endpoint) &&
+    (snapshot.route === undefined ||
+      cached.route === undefined ||
+      Equal.equals(snapshot.route, cached.route)) &&
+    sameCodexCatalog(cached.auth, accountStatus.auth, null) &&
     sameCodexCatalog(previous.auth, accountStatus.auth, null);
   const endpoint =
-    sameCatalog && snapshot.endpoint === null ? cached.auth.endpoint : snapshot.endpoint;
+    sameCatalog && snapshot.route === undefined ? cached.auth.endpoint : snapshot.endpoint;
   const auth = endpoint ? { ...accountStatus.auth, endpoint } : accountStatus.auth;
-  // Show a successful list, but only replace the fallback when its route is known.
-  if (discovery && snapshot.models && snapshot.endpoint !== null) {
-    yield* Ref.set(discovery, { auth, models: snapshot.models });
+  // An unread route can seed a cold fallback, but cannot displace a confirmed one.
+  const models = snapshot.models ?? (sameCatalog ? cached.models : undefined);
+  if (discovery && models && (!cached?.route || (snapshot.models && snapshot.route))) {
+    yield* Ref.set(discovery, { auth, models, route: snapshot.route });
   }
-  const models = snapshot.models ?? (sameCatalog ? cached.models : []);
   // Sign-in guidance still applies when Codex itself says it needs an OpenAI login.
   const usageLimits =
     !snapshot.nativeUsage && !accountStatus.message
@@ -1378,7 +1400,7 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
     enabled: codexSettings.enabled,
     checkedAt,
     models: pipe(
-      appendCustomCodexModels(models, codexSettings.customModels),
+      appendCustomCodexModels(models ?? [], codexSettings.customModels),
       applyPreferredCodexDefaultModel,
       (models) => applyConfiguredCodexServiceTier(models, snapshot.serviceTier),
       (models) => applyConfiguredCodexCyberAccess(models, snapshot),
@@ -1388,13 +1410,18 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
     probe: {
       installed: true,
       version: snapshot.version ?? null,
-      status: snapshot.models === undefined ? "warning" : accountStatus.status,
-      auth,
-      ...(accountStatus.message
-        ? { message: accountStatus.message }
+      ...(snapshot.modelListError !== undefined
+        ? {
+            status: "error" as const,
+            message: `Codex app-server provider probe failed: ${snapshot.modelListError}.`,
+          }
         : snapshot.models === undefined
-          ? { message: "Codex did not return its model catalog in time." }
-          : {}),
+          ? {
+              status: "warning" as const,
+              message: "Codex did not return its model catalog in time.",
+            }
+          : accountStatus),
+      auth,
       ...(managedAuth ? {} : { usageLimits }),
     },
   });

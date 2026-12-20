@@ -31,6 +31,8 @@ import {
 import type { ManagedServerProvider } from "./snapshot.ts";
 
 interface ProviderSnapshotState {
+  // A failed probe may report unknown auth while retaining the previous account’s models.
+  readonly retainedAuth?: ServerProvider["auth"] | undefined;
   readonly snapshot: ServerProvider;
   readonly enrichmentGeneration: number;
   // null preserves an explicitly cleared plan across probes and enrichment.
@@ -297,7 +299,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     const settingsChanged =
       options?.forceRefresh === true || input.haveSettingsChanged(previousSettings, nextSettings);
     // Nothing watches credential files, so any settings apply rechecks a failed sign-in.
-    const { snapshot: currentSnapshot } = yield* Ref.get(snapshotStateRef);
+    const { snapshot: currentSnapshot, retainedAuth } = yield* Ref.get(snapshotStateRef);
     const forceRefresh =
       options?.forceRefresh === true ||
       (currentSnapshot.enabled && currentSnapshot.auth.status === "unauthenticated");
@@ -337,12 +339,17 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       Effect.provideService(DeferringFailedCheck, deferFailure ?? false),
       Effect.provideService(
         PreviousModelCatalog,
-        check === "catalog" ? currentSnapshot : undefined,
+        retainedAuth
+          ? { ...currentSnapshot, auth: retainedAuth }
+          : input.modelCatalogMaxAge && currentSnapshot.status === "ready"
+            ? currentSnapshot
+            : undefined,
       ),
     );
     // One failed check over a ready provider is often transient; recheck before showing it.
     if (
       deferFailure &&
+      probedSnapshot.modelsRetained !== false &&
       (probedSnapshot.status === "error" ||
         (check === "catalog" && probedSnapshot.modelsRetained)) &&
       probedSnapshot.auth.status !== "unauthenticated"
@@ -418,6 +425,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
             { snapshot: next, generation: nextGeneration },
             {
               snapshot: next,
+              retainedAuth: next.modelsRetained ? (state.retainedAuth ?? previous) : undefined,
               enrichmentGeneration: nextGeneration,
               usageAuthLabel,
               checked: true,
@@ -568,10 +576,12 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
         differs(state.snapshot.auth.email?.toLowerCase(), before.auth.email?.toLowerCase()) ||
         differs(state.snapshot.auth.workspaceId, before.auth.workspaceId);
       if (concurrentSwitch) return [null, state] as const;
+      const switchedFrom = (auth: ServerProvider["auth"]) =>
+        differs(probedAuth?.email?.toLowerCase(), auth.email?.toLowerCase()) ||
+        differs(probedAuth?.workspaceId, auth.workspaceId);
       const probedSwitched =
-        probedAuth !== undefined &&
-        (differs(probedAuth.email?.toLowerCase(), state.snapshot.auth.email?.toLowerCase()) ||
-          differs(probedAuth.workspaceId, state.snapshot.auth.workspaceId));
+        switchedFrom(state.snapshot.auth) ||
+        (state.retainedAuth !== undefined && switchedFrom(state.retainedAuth));
       const usageLimits = probedSwitched
         ? probed
         : resolveUsageLimitsAfterProbe({
@@ -607,7 +617,16 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
         }
       }
       const snapshot = withUsageLimits(
-        nextAuth === baseAuth ? state.snapshot : { ...state.snapshot, auth: nextAuth },
+        probedSwitched && state.retainedAuth
+          ? {
+              ...state.snapshot,
+              auth: nextAuth,
+              models: state.snapshot.models.filter((model) => model.isCustom),
+              modelsRetained: false,
+            }
+          : nextAuth === baseAuth
+            ? state.snapshot
+            : { ...state.snapshot, auth: nextAuth },
         usageLimits,
       );
       const usageAuthLabel = probedSwitched
@@ -625,7 +644,14 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       const published = state.published || probedSwitched;
       return [
         published ? snapshot : null,
-        { ...state, snapshot, usageAuthLabel, enrichmentGeneration, published },
+        {
+          ...state,
+          snapshot,
+          retainedAuth: probedSwitched ? undefined : state.retainedAuth,
+          usageAuthLabel,
+          enrichmentGeneration,
+          published,
+        },
       ] as const;
     });
     if (next !== null) {
