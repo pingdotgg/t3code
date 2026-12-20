@@ -718,7 +718,7 @@ export async function openDocument(
   odfCheckBoxes = new Map(
     find(root, "form:checkbox").map((box) => [
       box.attrs["xml:id"] ?? box.attrs["form:id"] ?? "",
-      `${box.attrs["form:current-state"] === "checked" ? "\u2612" : "\u2610"} ${box.attrs["form:label"] ?? ""}`.trimEnd(),
+      `${(box.attrs["form:current-state"] ?? box.attrs["form:state"]) === "checked" ? "\u2612" : "\u2610"} ${box.attrs["form:label"] ?? ""}`.trimEnd(),
     ]),
   );
   const styles = await archive.file("styles.xml")?.async("uint8array");
