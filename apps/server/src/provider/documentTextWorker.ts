@@ -1673,10 +1673,11 @@ function xml(
         DRAWINGML_NAMESPACES.has(namespaceOf(tag.name, [...stack, node]) ?? "")
       ) {
         const value = node.children.join("");
+        const number = value.trim();
         // Preserve the printed digits without guessing whether this is a power or a note.
         // A formatting change can split a shifted sign into its own run, as in Fe³⁺.
-        if (/^(?:[+−-]?\d+[+−-]?|[+−-])$/u.test(value))
-          node.children = [scriptNumber(value, parent.pptxScript)];
+        if (/^(?:[+−-]?\d+[+−-]?|[+−-])$/u.test(number))
+          node.children = [value.replace(number, scriptNumber(number, parent.pptxScript))];
       }
     }
     if (extension === ".pptx" && node.name === "cNvPr") {
@@ -2325,12 +2326,20 @@ function normalizeNumberFormatId(value: string | undefined): string | undefined 
 
 function* xstringText(node: XmlNode): Generator<string, void> {
   if (HIDDEN.has(node.name)) return;
-  const script = node.name === "r" && childNamed(childNamed(node, "rPr"), "vertAlign")?.attrs.val;
-  if (script === "superscript" || script === "subscript") {
+  const properties = node.name === "r" ? childNamed(node, "rPr") : undefined;
+  const script = childNamed(properties, "vertAlign")?.attrs.val;
+  const symbol = childNamed(properties, "rFont")?.attrs.val?.trim().toLowerCase() === "symbol";
+  const shifted = script === "superscript" || script === "subscript";
+  if (symbol || shifted) {
+    let value = [...children(node)].flatMap((child) => [...xstringText(child)]).join("");
+    if (symbol)
+      value = value.replace(
+        /[\uf020-\uf0ff]/gu,
+        (char) => wordSymbolText("Symbol", char.charCodeAt(0).toString(16)) ?? char,
+      );
     // Like Word runs, a raised or lowered run keeps its position only when it is a number.
-    const value = [...children(node)].flatMap((child) => [...xstringText(child)]).join("");
     const number = value.trim();
-    yield /^(?:[+−-]?\d+[+−-]?|[+−-])$/u.test(number)
+    yield shifted && /^(?:[+−-]?\d+[+−-]?|[+−-])$/u.test(number)
       ? value.replace(number, scriptNumber(number, script))
       : value;
     return;
@@ -2586,8 +2595,7 @@ function* paragraphs(node: XmlNode): Generator<TextPart, void> {
             : (child.wordOutlineHeadingLevel ??
               style?.wordOutlineHeadingLevel ??
               (Number(style?.attrs.val?.match(/^Heading([1-6])$/i)?.[1]) || 0));
-      if (level && (!xhtmlHeading || hasVisibleText(child)))
-        yield `${"#".repeat(Math.min(6, level))} `;
+      if (level && hasVisibleText(child)) yield `${"#".repeat(Math.min(6, level))} `;
       yield* text(child);
       yield "\n";
     } else if (
@@ -2968,7 +2976,8 @@ function* notebook(source: string): Generator<TextPart, void> {
           "text/plain" in output.data ? output.data["text/plain"] : undefined,
         );
         let text = plain;
-        const markdownPlaceholder = plain === "<IPython.core.display.Markdown object>";
+        const trimmedPlain = plain.trim();
+        const markdownPlaceholder = trimmedPlain === "<IPython.core.display.Markdown object>";
         if (
           "text/markdown" in output.data &&
           (markdownPlaceholder || !NOTEBOOK_OUTPUT_TEXT.test(plain))
@@ -2979,8 +2988,8 @@ function* notebook(source: string): Generator<TextPart, void> {
         if (
           "text/latex" in output.data &&
           (!NOTEBOOK_OUTPUT_TEXT.test(text) ||
-            plain === "<IPython.core.display.Math object>" ||
-            plain === "<IPython.core.display.Latex object>")
+            trimmedPlain === "<IPython.core.display.Math object>" ||
+            trimmedPlain === "<IPython.core.display.Latex object>")
         ) {
           const latex = outputText(output.data["text/latex"]);
           if (NOTEBOOK_OUTPUT_TEXT.test(latex)) text = latex;
@@ -3196,6 +3205,8 @@ const RTF_SYMBOLS = new Map([
 // Word's `{\super\u8722\'2d3}`. Fallback text after \u is skipped by the \uc count in effect.
 const RTF_SCRIPT_TOKEN = /\\([a-z]+)(-?\d+)? ?|\\'([\da-fA-F]{2})|[^\\{}]/y;
 const RTF_SCRIPT_END = /^(?:nosupersub|plain|up0|dn0)$/;
+// \pmartabq* and \pindtabq* are Word's margin- and indent-relative position tabs.
+const RTF_TAB = /^(?:tab|p(?:mar|ind)tabq[lcr])$/;
 const RTF_TEXT_CONTROL = /^(?:par|line|sect|page|column|tab|row|cell|nestcell)$/;
 const RTF_SCRIPT_TEXT = /^(?:[+\u2212-]?\d+[+\u2212-]?|[+\u2212-])$/;
 
@@ -3312,6 +3323,8 @@ function* rtfParts(
   // that font. A \cpg inside \fontfile encodes the font's file name instead.
   const fontCharsets = new Map<number, RtfDecoder>();
   const fontCodePages = new Map<number, RtfDecoder>();
+  // LibreOffice writes Symbol-font text as U+F020 to U+F0FF, as Word and Writer store it.
+  const symbolFonts = new Set<number>();
   let defaultFont = 0;
   const decoder = () =>
     fontCodePages.get(state.font) ?? fontCharsets.get(state.font) ?? state.decoder;
@@ -3463,6 +3476,11 @@ function* rtfParts(
           if (state.fontTable) {
             fontCharsets.delete(value);
             fontCodePages.delete(value);
+            // The entry's name is its own text before ";", outside groups such as {\*\panose}.
+            const entry = /^(?:\{[^{}]*\}|[^{};])*;/.exec(source.slice(i + 1, i + 400))?.[0] ?? "";
+            const name = entry.replaceAll(/\{[^{}]*\}|\\[a-z]+-?\d* ?/gi, "").trim();
+            if (name.toLowerCase() === "symbol;") symbolFonts.add(value);
+            else symbolFonts.delete(value);
           }
         } else if (control === "fcharset" && state.fontTable) {
           const codePage = FONT_CODE_PAGES.get(value);
@@ -3510,12 +3528,14 @@ function* rtfParts(
             throw new Error("Invalid RTF fallback count");
           state.uc = value;
         } else if (control === "u") {
-          if (!hidden()) yield textCharacter(value < 0 ? value + 65536 : value);
+          const code = value < 0 ? value + 65536 : value;
+          const glyph = symbolFonts.has(state.font) && wordSymbolText("Symbol", code.toString(16));
+          if (!hidden()) yield glyph || textCharacter(code);
           fallback = state.uc;
         } else if (!hidden() && ["par", "line", "sect", "page", "column"].includes(control))
           // A cell's paragraphs share its column, as in DOCX and ODT tables.
           yield state.inTable && (control === "par" || control === "line") ? " " : "\n";
-        else if (!hidden() && control === "tab") yield textCharacter(9);
+        else if (!hidden() && RTF_TAB.test(control)) yield textCharacter(9);
         // Table structure survives tracked deletions; only the deleted cell text is dropped.
         else if (!state.skip && control === "row") yield "\n";
         else if (!state.skip && control === "cell") yield { columnGap: 1 };
