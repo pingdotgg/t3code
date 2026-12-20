@@ -210,6 +210,61 @@ describe("composer list indentation", () => {
     expect(result).toBe("8. a\n9. b\n10. c");
     expect(edit.cursorAfter).toBe(result.indexOf("10."));
   });
+
+  it.each([
+    ["1. a\n2. b\n   1. x\n   2. y\n3. c", "1. a\n   1. b\n   2. x\n   3. y\n2. c"],
+    [
+      "1. a\n   1. a1\n2. b\n   1. x\n   2. y\n3. c",
+      "1. a\n   1. a1\n   2. b\n   3. x\n   4. y\n2. c",
+    ],
+    [
+      "1. a\n2. b\n   1. x\n      1. x1\n   2. y\n3. c",
+      "1. a\n   1. b\n   2. x\n      1. x1\n   3. y\n2. c",
+    ],
+    [
+      "1. a\n   8. a1\n2. b\n   1. x\n      - deep\n   2. y\n3. c",
+      "1. a\n   8. a1\n   9. b\n   10. x\n       - deep\n   11. y\n2. c",
+    ],
+    [
+      "1. a\n2. b\n   10. x\n       - deep\n   11. y\n3. c",
+      "1. a\n   1. b\n   2. x\n      - deep\n   3. y\n2. c",
+    ],
+    ["1. a\n2. b\n   - x\n   - [ ] y\n3. c", "1. a\n   1. b\n   - x\n   - [ ] y\n2. c"],
+    ["1. a\n2. b\n   1) x\n   2) y\n3. c", "1. a\n   1. b\n   1) x\n   2) y\n2. c"],
+    [
+      "1. a\n2. b\n   1. x\n   1) y\n   2. z\n3. c",
+      "1. a\n   1. b\n   2. x\n   1) y\n   2. z\n2. c",
+    ],
+    ["1. a\n2. b\n   1. [ ] x\n   2. [x] y\n3. c", "1. a\n   1. b\n   2. [ ] x\n   3. [x] y\n2. c"],
+    [
+      "1. a\n2. b\n   1. x\n      more x\n   2. y\n3. c",
+      "1. a\n   1. b\n   2. x\n      more x\n   3. y\n2. c",
+    ],
+    ["1. a\n2. b\n   1. x\n   2. y\n\n3. c", "1. a\n   1. b\n   2. x\n   3. y\n\n3. c"],
+    ["1. a\n2. b\n   1. x\n   2. y", "1. a\n   1. b\n   2. x\n   3. y"],
+  ])("renumbers former ordered sub-items when Tab indents %j", (value, expected) => {
+    const cursor = value.indexOf("b") + 1;
+    const edit = listIndentForTab(value, cursor, cursor)!;
+    const result = applyEdit(value, edit);
+    expect(result).toBe(expected);
+    expect(edit.cursorAfter).toBe(result.indexOf("b") + 1);
+  });
+
+  it("renumbers unselected former sub-items while moving selected ones with Tab", () => {
+    const value = "1. a\n   1. a1\n2. b\n   1. x\n   2. y\n3. c";
+    const edit = listIndentForTab(value, value.indexOf("b"), value.indexOf("x") + 1)!;
+    const result = applyEdit(value, edit);
+    expect(result).toBe("1. a\n   1. a1\n   2. b\n      1. x\n   3. y\n2. c");
+    expect(edit.cursorAfter).toBe(result.indexOf("x") + 1);
+  });
+
+  it("renumbers former sub-items when a Tab selection ends at the first sub-item line start", () => {
+    const value = "1. a\n2. b\n   1. x\n   2. y\n3. c";
+    const edit = listIndentForTab(value, value.indexOf("b"), value.indexOf("   1. x"))!;
+    const result = applyEdit(value, edit);
+    expect(result).toBe("1. a\n   1. b\n   2. x\n   3. y\n2. c");
+    expect(edit.cursorAfter).toBe(result.indexOf("   2. x"));
+  });
 });
 
 describe("nextOrderedMarkerText", () => {

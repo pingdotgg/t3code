@@ -125,6 +125,8 @@ function renumberFollowingItems(
   // far that column moved, where the selection being lifted ends, and whether the lifted item
   // went on numbering its parent's list.
   lifted = { contentColumn: 0, shift: 0, selectedEnd: 0, continues: true },
+  // Tab skips selected former sub-items because they move deeper instead of staying behind.
+  skipSelected = false,
 ): { end: number; text: string } | null {
   const baseWidth = indentWidth(marker.indent);
   let padding: string | undefined;
@@ -191,6 +193,8 @@ function renumberFollowingItems(
       }
       continue;
     }
+    const selected = lineStart < lifted.selectedEnd;
+    if (selected && skipSelected) continue;
     const parsed = parseListMarker(line);
     if (parsed?.marker.kind !== "ordered" || parsed.marker.delimiter !== marker.delimiter) break;
 
@@ -198,7 +202,6 @@ function renumberFollowingItems(
     const numberEnd = lineStart + current.indent.length + current.numberText.length;
     // A selected sibling is lifted next. It takes no padding, so its own children stay put,
     // and under an item that starts a new list it keeps its number until then.
-    const selected = lineStart < lifted.selectedEnd;
     if (selected && !lifted.continues) break;
     // Markdown reads an item short of the content column above it as a sibling, not a child.
     padding ??= selected ? "" : " ".repeat(Math.max(0, lifted.contentColumn - baseWidth));
@@ -531,7 +534,7 @@ export function listOutdentForTab(
   return outdentListLine(value, start);
 }
 
-function indentListLine(value: string, start: number): ComposerListEdit | null {
+function indentListLine(value: string, start: number, selectedEnd = 0): ComposerListEdit | null {
   const line = currentLine(value, start);
   const parsed = parseListMarker(line.text);
   if (!parsed) return null;
@@ -558,21 +561,37 @@ function indentListLine(value: string, start: number): ComposerListEdit | null {
       start < replacedEnd
         ? line.start + indent.length
         : start - replacedEnd + line.start + replacement.length;
-    const renumbered =
-      marker.kind === "ordered"
-        ? renumberFollowingItems(
-            value,
-            line.end,
-            marker,
-            tokens,
-            Number.parseInt(marker.numberText, 10),
-          )
-        : null;
-    if (renumbered) {
+    let following: { end: number; text: string } | null = null;
+    if (marker.kind === "ordered") {
+      const renumbered = renumberFollowingItems(
+        value,
+        line.end,
+        marker,
+        tokens,
+        Number.parseInt(marker.numberText, 10),
+      );
+      const adopted = renumberFollowingItems(
+        value,
+        line.end,
+        { ...marker, indent, numberText: number.text },
+        tokens,
+        Number.parseInt(number.text, 10) + 1,
+        { contentColumn: 0, shift: 0, selectedEnd, continues: true },
+        true,
+      );
+      following =
+        adopted && renumbered
+          ? {
+              end: renumbered.end,
+              text: adopted.text + renumbered.text.slice(adopted.end - line.end),
+            }
+          : (adopted ?? renumbered);
+    }
+    if (following) {
       return {
         start: line.start,
-        end: renumbered.end,
-        replacement: replacement + value.slice(replacedEnd, line.end) + renumbered.text,
+        end: following.end,
+        replacement: replacement + value.slice(replacedEnd, line.end) + following.text,
         cursorAfter,
       };
     }
