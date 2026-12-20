@@ -1737,6 +1737,26 @@ export const makeVibeAdapter = Effect.fn("makeVibeAdapter")(function* (
           modelSelection: turnInput.modelSelection,
         });
       }
+      const adopted = state.activeTurn;
+      const continuation = turnInput.resume || turnInput.restartContinuationOfRunId !== undefined;
+      if (continuation && adopted && !adopted.run && !state.startingRun) {
+        // Vibe resumes an interrupted turn when its session reopens; the continuation takes it over.
+        state.activeTurn = undefined;
+        state.observedTurns.delete(adopted.nativeTurnId);
+        state.startingRun = {
+          runId: turnInput.runId,
+          runAttemptId: turnInput.attemptId,
+          rootNodeId: turnInput.rootNodeId,
+          ordinal: turnInput.runOrdinal,
+          providerTurnOrdinal: turnInput.providerTurnOrdinal,
+          model: resolveVibeModelId(turnInput.modelSelection.model),
+        };
+        return yield* onNotification(
+          "turn/started",
+          { sessionId: connection.attachedSessionId, turn: { id: adopted.nativeTurnId } },
+          adopted.providerTurn,
+        );
+      }
       if (state.activeTurn || state.startingRun) {
         return yield* adapterError(
           "Wait for the active Vibe turn to finish before starting another.",

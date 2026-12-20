@@ -1799,6 +1799,30 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
     }),
   );
 
+  it.effect("lets a restart continuation take over the turn Vibe resumed on its own", () =>
+    Effect.gen(function* () {
+      const methods: string[] = [];
+      const vibe = yield* openFakeVibe((method) => {
+        methods.push(method);
+        if (method === "session/resume") {
+          return sessionReply({ turns: [nativeTurn("resumed-turn", "in_progress")] });
+        }
+        return undefined;
+      });
+      yield* vibe.runtime.resumeThread({ providerThread: vibe.providerThread });
+      yield* vibe.takeEvent("provider_turn.updated");
+      const input = vibe.turnInput(2);
+      yield* vibe.runtime.startTurn({ ...input, restartContinuationOfRunId: RunId.make("run-1") });
+      expect((yield* vibe.takeEvent("provider_turn.updated")).providerTurn).toMatchObject({
+        nativeTurnRef: { nativeId: "resumed-turn" },
+        nodeId: input.rootNodeId,
+        runAttemptId: input.attemptId,
+        status: "running",
+      });
+      expect(methods).not.toContain("turn/start");
+    }),
+  );
+
   it.effect.each(["missing", "observed"] as const)(
     "reconciles an uncertain turn start or retires the unowned Vibe session (%s)",
     (mode) =>
