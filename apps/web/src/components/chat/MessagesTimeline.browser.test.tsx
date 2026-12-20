@@ -21,6 +21,7 @@ import {
   ScheduledTaskId,
   ThreadId,
   type OrchestrationV2Subagent,
+  type ResponseContextRecord,
   type ServerProvider,
 } from "@t3tools/contracts";
 import { type LegendListRef } from "@legendapp/list/react";
@@ -46,8 +47,10 @@ import { useTimelineFollow } from "./useTimelineFollow";
 import { environmentProjects } from "../../state/projects";
 import { serverEnvironment } from "../../state/server";
 import { environmentThreadDetails, environmentThreadShells } from "../../state/threads";
+import { createPortal } from "react-dom";
 import { act, fakeTimers, render, stubGlobal } from "../../../test/render";
 import { observeResize } from "~/lib/observeResize";
+import { findAssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
 import { RevertConfirmHost, openRevertConfirm } from "./ChatOverlayHosts";
 import { MessagesTimeline } from "./MessagesTimeline";
 import { TimelineMinimap } from "./TimelineMinimap";
@@ -70,6 +73,7 @@ import { TimelineRowCtx } from "./timelineRowContext";
 import { searchableMessageSegments } from "@t3tools/shared/threadFindText";
 import { countThreadSearchOccurrences } from "@t3tools/shared/threadSearch";
 import { collectThreadFindRanges } from "./threadFindHighlights";
+import { PortalContainerProvider } from "../ui/portal-container";
 import { toastManager } from "../ui/toast";
 import { __setClientSettingsForTests } from "../../hooks/useSettings";
 import type { CitedHistory } from "./citationProcedure";
@@ -4212,4 +4216,61 @@ it("keeps the selected minimap turn on assistive activation without pointer coor
     await userEvent.keyboard(key);
     expect(onSelect).toHaveBeenLastCalledWith(items[2]);
   }
+});
+
+it("captures rendered opening text when replying to a formatted response in a popped-out panel", async () => {
+  const popoutWindow = window.open("about:blank", "", "popup,width=640,height=480");
+  if (popoutWindow === null) throw new Error("expected pop-out window to open");
+  using _popout = { [Symbol.dispose]: () => popoutWindow.close() };
+
+  const markdown = "## Summary\n\nFixed **clamp** in [foo.ts](https://example.com).";
+  const at = DateTime.makeUnsafe(CREATED_AT);
+  const timelineEntries = deriveTimelineEntriesFromVisibleTurnItems({
+    visibleTurnItems: [
+      v2Item("assistant_message", {
+        id: "popout-reply",
+        messageId: MessageId.make("popout-reply"),
+        text: markdown,
+        streaming: false,
+        startedAt: at,
+        completedAt: at,
+        updatedAt: at,
+      }),
+    ],
+    optimisticMessages: [],
+  });
+
+  const replies: ResponseContextRecord[] = [];
+  await using _screen = await render(
+    createPortal(
+      <PortalContainerProvider value={popoutWindow.document.body}>
+        <div style={{ height: "600px", width: "600px", display: "flex", flexDirection: "column" }}>
+          <MessagesTimeline
+            {...baseProps()}
+            timelineEntries={timelineEntries}
+            onReplyToResponse={(record) => {
+              replies.push(record);
+              return true;
+            }}
+          />
+        </div>
+      </PortalContainerProvider>,
+      popoutWindow.document.body,
+    ),
+  );
+
+  const replyButton = await vi.waitFor(() => {
+    const button = popoutWindow.document.querySelector<HTMLButtonElement>(
+      'button[aria-label="Reply to this response"]',
+    );
+    expect(button).not.toBeNull();
+    expect(popoutWindow.document.querySelector("[data-assistant-citation-source]")).not.toBeNull();
+    return button!;
+  });
+  await click(replyButton);
+
+  expect(replies).toHaveLength(1);
+  const citation = replies[0]!.citation;
+  expect(citation.text).toBe("Summary\n\n\nFixed clamp in foo.ts.");
+  expect(findAssistantCitationSourceAnchor(popoutWindow.document, citation)).not.toBeNull();
 });
