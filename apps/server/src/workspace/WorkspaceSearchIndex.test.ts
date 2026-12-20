@@ -22,7 +22,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it.live("keeps file filters and whitespace in case-insensitive regex searches", () =>
+it.live("keeps file filters and whitespace in regex searches", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -50,6 +50,14 @@ it.live("keeps file filters and whitespace in case-insensitive regex searches", 
 
     expect(yield* paths("^  hello")).toEqual(["src/app.ts"]);
     expect(yield* paths("(?x)^  hello")).toEqual(["other/app.ts"]);
+    const caseSensitive = yield* searchIndex.searchContents({
+      query: "^  HELLO",
+      limit: 10,
+      caseSensitive: true,
+      wholeWord: false,
+      useRegex: true,
+    });
+    expect(caseSensitive.matches.map((match) => match.path)).toEqual(["src/app.ts"]);
     expect(yield* paths("src/ hello")).toEqual(["src/app.ts"]);
     expect(yield* paths("!other/ hello")).toEqual(["src/app.ts"]);
     expect(yield* paths("*.js hel+o")).toEqual(["other/app.js"]);
