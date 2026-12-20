@@ -10,7 +10,11 @@ import * as Fiber from "effect/Fiber";
 import { AtomRegistry } from "effect/reactivity";
 
 import type { AtomCommand } from "./runtime.ts";
-import { previewFileMimeType, runAttachmentUploadCycle } from "./attachments.ts";
+import {
+  formatAttachmentSize,
+  previewFileMimeType,
+  runAttachmentUploadCycle,
+} from "./attachments.ts";
 
 const environmentId = EnvironmentId.make("environment-1");
 const registry = {} as AtomRegistry.AtomRegistry;
@@ -123,5 +127,13 @@ describe("previewFileMimeType", () => {
     expect(
       previewFileMimeType({ kind: "video", reportedType: "application/octet-stream", head: png }),
     ).toBe("application/octet-stream");
+  });
+});
+
+describe("formatAttachmentSize", () => {
+  it("writes kilobytes and megabytes in the same locale's digits", () => {
+    expect(formatAttachmentSize(512 * 1024, undefined, "fa")).toBe("۵۱۲ KB");
+    expect(formatAttachmentSize(1.5 * 1024 * 1024, undefined, "fa")).toBe("۱٫۵ MB");
+    expect(formatAttachmentSize(1023 * 1024, undefined, "en")).toBe("1023 KB");
   });
 });
