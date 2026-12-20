@@ -264,10 +264,6 @@ async function odfHtml(
     );
     return boundedMarkup(decorate(mark));
   }
-  if (node.name === "draw:control" && !odfSlide) {
-    const box = odfCheckBoxes.get(node.attrs["draw:control"] ?? "");
-    return box && !hidden ? boundedMarkup(escape(box)) : "";
-  }
   if (node.name === "draw:image") {
     const src = await imageData(
       archive,
@@ -300,6 +296,10 @@ async function odfHtml(
     odfHiddenLayers.has(node.attrs["draw:layer"] ?? "")
   )
     return "";
+  if (node.name === "draw:control" && !odfSlide) {
+    const box = odfCheckBoxes.get(node.attrs["draw:control"] ?? "");
+    return box && !hidden ? boundedMarkup(escape(box)) : "";
+  }
   const childImageAlt =
     node.name === "draw:frame"
       ? ["svg:title", "svg:desc"]

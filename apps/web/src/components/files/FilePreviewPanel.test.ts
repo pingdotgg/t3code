@@ -780,16 +780,16 @@ describe("document preview contents", () => {
     // draw:control naming it, as LibreOffice writes for an HTML form saved as ODT.
     const box = (id: string, extra: string) =>
       `<form:checkbox form:name="${id}" xml:id="${id}" form:id="${id}" form:value="on"${extra}><form:properties><form:property form:property-name="DefaultControl" office:value-type="string" office:string-value="com.sun.star.form.control.CheckBox"/></form:properties></form:checkbox>`;
-    const control = (id: string) =>
-      `<draw:control text:anchor-type="as-char" draw:z-index="0" draw:style-name="gr1" svg:width="0.1358in" svg:height="0.1358in" draw:control="${id}"/>`;
+    const control = (id: string, extra = "") =>
+      `<draw:control text:anchor-type="as-char" draw:z-index="0" draw:style-name="gr1" svg:width="0.1358in" svg:height="0.1358in" draw:control="${id}"${extra}/>`;
     const archive = new JSZip().file(
       "content.xml",
-      `<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:form="urn:oasis:names:tc:opendocument:xmlns:form:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:xlink="http://www.w3.org/1999/xlink"><office:body><office:text><office:forms form:automatic-focus="false" form:apply-design-mode="false"><form:form form:apply-filter="true">${box("control1", ' form:state="checked" form:current-state="checked"')}${box("control2", "")}${box("control3", ' form:label="Sent" form:current-state="checked"')}</form:form></office:forms><text:p>Invoice 42</text:p><text:p>${control("control1")}<text:s/>Paid in full</text:p><text:p>Copy ${control("control2")}<text:s/>today</text:p><text:p>Copy ${control("control3")}<text:s/>today</text:p></office:text></office:body></office:document-content>`,
+      `<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:form="urn:oasis:names:tc:opendocument:xmlns:form:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:drawooo="http://openoffice.org/2010/draw"><office:body><office:text><office:forms form:automatic-focus="false" form:apply-design-mode="false"><form:form form:apply-filter="true">${box("control1", ' form:state="checked" form:current-state="checked"')}${box("control2", "")}${box("control3", ' form:label="Sent" form:current-state="checked"')}</form:form></office:forms><text:p>Invoice 42</text:p><text:p>${control("control1")}<text:s/>Paid in full</text:p><text:p>Copy ${control("control2")}<text:s/>today</text:p><text:p>Copy ${control("control3")}<text:s/>today</text:p><text:p>Draft${control("control1", ' drawooo:display="printer"')}</text:p></office:text></office:body></office:document-content>`,
     );
     const result = await openDocument(archive, "odt");
     if (result.type !== "document") throw new Error("Expected document");
     expect(result.pages[0]!.html).toBe(
-      "<p>Invoice 42</p><p>\u2612<span data-odf-whitespace> </span>Paid in full</p><p>Copy \u2610<span data-odf-whitespace> </span>today</p><p>Copy \u2612 Sent<span data-odf-whitespace> </span>today</p>",
+      "<p>Invoice 42</p><p>\u2612<span data-odf-whitespace> </span>Paid in full</p><p>Copy \u2610<span data-odf-whitespace> </span>today</p><p>Copy \u2612 Sent<span data-odf-whitespace> </span>today</p><p>Draft</p>",
     );
   });
 
