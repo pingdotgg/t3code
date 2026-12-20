@@ -55,6 +55,7 @@ import { AgentScope, agentScopeLauncherScript } from "@t3tools/shared/AgentScope
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { appLinkUrl } from "@t3tools/shared/appLinks";
+import { hostPreviewMimeTypeFromExtension } from "@t3tools/shared/filePreview";
 import { normalizePreviewUrl } from "@t3tools/shared/preview";
 import { resolvePreviewViewport } from "@t3tools/shared/previewViewport";
 import * as NodeCrypto from "node:crypto";
@@ -1822,7 +1823,10 @@ const make = Effect.gen(function* () {
 
   const saveDownload = async (tab: ServerTab, download: Download) => {
     const id = NodeCrypto.randomUUID();
-    const path = NodePath.join(downloadDir(tab), id);
+    const fileName = download.suggestedFilename() || "download";
+    const extension = NodePath.extname(fileName);
+    const suffix = hostPreviewMimeTypeFromExtension(extension) ? extension : "";
+    const path = NodePath.join(downloadDir(tab), id + suffix);
     const navigation =
       download.url() === tab.abortedNavigation?.url ? tab.abortedNavigation.generation : null;
     if (navigation !== null) clearAbortedNavigation(tab);
@@ -1842,7 +1846,7 @@ const make = Effect.gen(function* () {
       }
       const saved: ServerDownload = {
         id,
-        fileName: download.suggestedFilename().slice(0, 255) || "download",
+        fileName: fileName.slice(0, 255),
         path,
         sizeBytes: size,
         url: ServerBrowserPage.withoutDataPayload(download.url()).slice(0, 2048),
