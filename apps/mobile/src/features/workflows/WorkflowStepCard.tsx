@@ -160,21 +160,21 @@ export function BeatCard(props: {
             <T>
               by you,{" "}
               <Var>
-                <RelativeTime timestamp={answer.answeredAt} />
+                <RelativeTime timestamp={answer.answeredAt} phrase />
               </Var>
             </T>
           ) : answer.answeredBy === null ? (
             <T>
               answered{" "}
               <Var>
-                <RelativeTime timestamp={answer.answeredAt} />
+                <RelativeTime timestamp={answer.answeredAt} phrase />
               </Var>
             </T>
           ) : (
             <T>
               by <Var>{answer.answeredBy}</Var>,{" "}
               <Var>
-                <RelativeTime timestamp={answer.answeredAt} />
+                <RelativeTime timestamp={answer.answeredAt} phrase />
               </Var>
             </T>
           )}

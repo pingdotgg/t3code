@@ -32,11 +32,8 @@ import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { type M, mSource, getLocale, msg, type Msg } from "gt-react";
 
 import type { MessageResolver } from "../../i18n/messages";
-import {
-  formatDateTimeTimestamp,
-  formatRelativeTime,
-  formatTimeOfDay,
-} from "../../timestampFormat";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
+import { formatDateTimeTimestamp, formatTimeOfDay } from "../../timestampFormat";
 
 import type { ResolvedSettingsScope } from "./settingsScope";
 
@@ -428,7 +425,7 @@ export function defaultScheduledTaskProjectId<
   );
 }
 
-/** formatRelativeTime handles only the past; upcoming runs need future labels. */
+/** formatRelativeTimeLabel handles only the past; upcoming runs need future labels. */
 export function scheduledRelativeLabel(
   value: string | null,
   nowMs: number,
@@ -437,9 +434,7 @@ export function scheduledRelativeLabel(
   if (!value) return resolve(msg("Not scheduled"));
   const diffMs = new Date(value).getTime() - nowMs;
   if (diffMs <= 0) {
-    const relative = formatRelativeTime(value, nowMs, resolve);
-    if (!relative) return resolve(msg("Not scheduled"));
-    return relative.label;
+    return formatRelativeTimeLabel(value, nowMs, resolve) || resolve(msg("Not scheduled"));
   }
   const minutes = Math.ceil(diffMs / 60_000);
   if (minutes < 2) return resolve(msg("in under a minute"));

@@ -7,7 +7,7 @@ import {
   atomCommandFailureMessage,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
-import { relativeTime } from "@t3tools/client-runtime/state/thread-list";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import {
   buildWorkflowFeed,
   buildWorkflowTimeline,
@@ -98,11 +98,6 @@ export function WorkflowChip(props: { readonly name: string }) {
       </Text>
     </View>
   );
-}
-
-/** apps/mobile's RelativeTime as text; the screens re-render with every change to their run. */
-export function timeAgo(timestamp: string, resolve: MessageResolver): string {
-  return relativeTime(timestamp, Date.now(), resolve);
 }
 
 export function Card(props: { readonly tone?: "input" | "failed"; readonly children: ReactNode }) {
@@ -258,10 +253,12 @@ export function BeatCard(props: {
       {answer === null || answeredAt === null ? null : (
         <Text fontSize={12} color={theme.muted}>
           {isOwnWorkflowAnswer(answer, props.sessionId)
-            ? m(msg`by you, ${{ time: timeAgo(answeredAt, m) }}`)
+            ? m(msg`by you, ${{ time: formatRelativeTimeLabel(answeredAt, undefined, m) }}`)
             : answer.answeredBy === null
-              ? m(msg`answered ${{ time: timeAgo(answeredAt, m) }}`)
-              : m(msg`by ${{ who: answer.answeredBy }}, ${{ time: timeAgo(answeredAt, m) }}`)}
+              ? m(msg`answered ${{ time: formatRelativeTimeLabel(answeredAt, undefined, m) }}`)
+              : m(
+                  msg`by ${{ who: answer.answeredBy }}, ${{ time: formatRelativeTimeLabel(answeredAt, undefined, m) }}`,
+                )}
         </Text>
       )}
       {withdrawal === null ? null : (

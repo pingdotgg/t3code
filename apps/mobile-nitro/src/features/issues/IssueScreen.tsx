@@ -47,7 +47,10 @@ import { copyText, shareUrl } from "../../ui/uikit.ts";
 import { ForgeMarkdown } from "../forge/ForgeMarkdown.tsx";
 import { CommentComposer, LabelPills, ListMessage, TextButton } from "../forge/ForgeUI.tsx";
 import { ReactionPills } from "../forge/ReactionPills.tsx";
-import { relativeTime } from "../home/threadRowStatus.ts";
+import {
+  formatCompactRelativeTime,
+  formatRelativeTimeLabel,
+} from "@t3tools/client-runtime/relative-time";
 import { pullRequestStatus, toneColor } from "../pull-requests/pullRequestPresentation.ts";
 import {
   type IssueParams,
@@ -219,8 +222,8 @@ function Identity(props: Rows["identity"]) {
         </Text>
         <Text fontSize={11} color={theme.secondary} numberOfLines={1} iosRenderer="label">
           {detail.closedAt
-            ? m(msg`Closed ${{ time: relativeTime(detail.closedAt, nowMs) }} ago`)
-            : m(msg`Opened ${{ time: relativeTime(detail.createdAt, nowMs) }} ago`)}
+            ? m(msg`Closed ${{ time: formatRelativeTimeLabel(detail.closedAt, nowMs, m) }}`)
+            : m(msg`Opened ${{ time: formatRelativeTimeLabel(detail.createdAt, nowMs, m) }}`)}
         </Text>
       </View>
       {detail.labels.length > 0 || access?.labels === true ? (
@@ -590,7 +593,7 @@ function CommentRow(props: Rows["comment"]) {
             {comment.author?.login ?? m(msg("Unknown author"))}
           </Text>
           <Text fontSize={11} color={theme.tertiary}>
-            {relativeTime(comment.createdAt, props.nowMs)}
+            {formatCompactRelativeTime(comment.createdAt, props.nowMs, m)}
           </Text>
         </View>
         {comment.body.trim() === "" ? null : <ForgeMarkdown text={comment.body} />}
@@ -658,7 +661,7 @@ function EventRow(props: Rows["event"]) {
         <Icon name="arrow.up.right" size={10} color={theme.primaryText} />
       )}
       <Text fontSize={11} color={theme.tertiary}>
-        {relativeTime(event.createdAt, props.nowMs)}
+        {formatCompactRelativeTime(event.createdAt, props.nowMs, m)}
       </Text>
     </View>
   );

@@ -21,7 +21,7 @@ import { renderRoot, Text, View, ViewController } from "nitro-ui-renderer";
 
 import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { copyText } from "../../platform/native.ts";
-import { relativeTime } from "../home/threadRowStatus.ts";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { useNowMinuteMs } from "../usage/UsageLimits.tsx";
 import {
   decideManagedRelayHostRequestCommand,
@@ -176,7 +176,10 @@ function HostRequestRows() {
                 ),
               )}
               {observed ? muted("observed", m(msg`Seen from ${{ observed }}`)) : null}
-              {muted("age", m(msg`Requested ${{ time: relativeTime(request.createdAt, now, m) }}`))}
+              {muted(
+                "age",
+                m(msg`Requested ${{ time: formatRelativeTimeLabel(request.createdAt, now, m) }}`),
+              )}
               {code ? (
                 <>
                   <Text

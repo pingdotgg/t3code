@@ -4,7 +4,7 @@ import { ExternalLinkIcon } from "lucide-react";
 
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
-import { formatRelativeTimeLabel } from "~/timestampFormat";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 
 import { Button } from "../ui/button";
 import { PullRequestDetailTitleRow } from "../pullRequest/PullRequestDetailLayout";

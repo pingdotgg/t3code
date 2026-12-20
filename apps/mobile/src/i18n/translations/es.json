@@ -814,11 +814,6 @@
   "97be0bc26acbaf9b": "No se pudo mover el hilo",
   "81e765a9d8205e0d": "El servidor de este entorno no admite reordenar estos hilos. Actualiza el servidor para organizarlos.",
   "a43197fc01c3931b": "No se pudo mover el hilo.",
-  "2c48d0c6ee3cc9ec": "ahora",
-  "be0b1613de92e6ea": [["count"], " min"],
-  "2623428ac6566efa": [["count"], " h"],
-  "0494da6b334ce1dc": [["count"], " d"],
-  "740d0e527a516259": [["count"], " sem."],
   "b4ccae094c938f64": "Hilo resuelto",
   "a8fc51f0b2663813": "Hilo pospuesto",
   "01d4c303ea0528cd": "Hilo desfijado",
@@ -846,8 +841,8 @@
   "49e9fd60a80f16b4": ["Estado de la issue, ", ["state"]],
   "10970e64555d9978": "Estado de la issue",
   "dba9c00ab2c89e1a": "Autor desconocido",
-  "1f2a1a01291a134d": ["Cerrado hace ", ["time"]],
-  "e6b4b5bdcd6e1fdd": ["Abierto hace ", ["time"]],
+  "514be781dea79088": ["Cerrado ", ["time"]],
+  "00ebbce32729350c": ["Abierto ", ["time"]],
   "da726a0e478a93bd": "Editar",
   "c250e7baa84197cf": "Añadir etiquetas",
   "f44329dc97a47c84": "ninguna",
@@ -1314,7 +1309,7 @@
     " nueva que revierta estos cambios?"
   ],
   "f1a92226021b1db2": "Privado",
-  "635cf59a04929016": ["Actualizado hace ", ["time"]],
+  "2f2ea701220e5166": ["Actualizado ", ["time"]],
   "d87f14c8d9a1e099": "Resumen",
   "bbb056dfb2f5537f": "Artefactos",
   "1fbb9b3b758e0d32": "Guía",
@@ -8191,7 +8186,6 @@
   "dd07bcf545851ad4": "No se pudieron enviar los comentarios a OpenAI",
   "b194c0c461e28712": ["Comentarios enviados a OpenAI.\n\nID del hilo: `", ["feedbackId"], "`"],
   "a1dbcb6bfbe48af8": ["No se pudieron enviar los comentarios a OpenAI.\n\n", ["errorMessage"]],
-  "7c3356f5c9b20257": "<1 min",
   "99176868269d7231": "Más",
   "9d8419ae066f8832": "Reordenar",
   "912fa18b4e5bb780": "Quitar de resueltos",
@@ -11587,16 +11581,16 @@
   "c8d9ad531533cb32": ["Pull request ", ["number"], " ", ["status"], ", ", ["title"]],
   "ef739f0494c3851b": ["Abrir el hilo ", ["title"]],
   "ccb1bd8c7385aa66": "Cargando issue",
-  "dd9fcfe87ea82d44": [
-    "Cerrada hace",
+  "9c6b8031462ae6c4": [
+    "Cerrado",
     " ",
     {
       "i": 1,
       "v": "v"
     }
   ],
-  "a2660cb34c30e67d": [
-    "Abierta hace",
+  "382bab270029ec23": [
+    "Abierto",
     " ",
     {
       "i": 1,
@@ -11918,8 +11912,8 @@
   ],
   "14ef7f4326f2df8f": "Reintentar la carga de los archivos restantes",
   "129a5cce3c991555": "Ninguna actividad coincide con estos filtros.",
-  "eee7d2e73ea2c1eb": [
-    "Actualizado hace",
+  "8d1b5f1831672ff4": [
+    "Actualizado",
     " ",
     {
       "i": 1,
@@ -13912,6 +13906,15 @@
   "e86e515f1ecc08b7": "Esta sesión del entorno fue revocada. Empareja este dispositivo de nuevo para restaurar el acceso.",
   "efe351f7ec99eea8": "No se pudo leer esta respuesta.",
   "15dd6ee655517763": "No se pudo reanudar la lectura.",
+  "e91952ce5869d80c": "ahora",
+  "a97d902d2ae15d65": [["count"], " min"],
+  "0cb3ef0a31d378bd": [["count"], " h"],
+  "1c5bbc27975de5fd": [["count"], " d"],
+  "b14f3ea04823081f": "ahora mismo",
+  "e8218ab1e3f848fe": ["hace ", ["count"], " min"],
+  "2ca22ce96f00d9a1": ["hace ", ["count"], " h"],
+  "fa500368c74b6c98": ["hace ", ["count"], " d"],
+  "72cd46bcad05b934": "atrás",
   "a64fc1719e73c34e": "Leer desde aquí",
   "96596a9c1cf43dcc": "No se pudo leer en voz alta",
   "728880184d08afe6": [["speed"], "×"],

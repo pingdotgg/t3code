@@ -31,7 +31,7 @@ import { useTheme } from "../../ui/theme.ts";
 import { confirmAction, copyText, showAlert } from "../../ui/uikit.ts";
 import { singlePullRequestMergeAllowed } from "@t3tools/client-runtime/pull-request-stack";
 import { labelColor, TextButton } from "../forge/ForgeUI.tsx";
-import { relativeTime } from "../home/threadRowStatus.ts";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { PullRequestBody, PullRequestBodyToggle } from "./PullRequestBody.tsx";
 import {
   changeRequestTermKind,
@@ -245,7 +245,7 @@ export const PullRequestHeader = memo(function PullRequestHeader(props: {
             {pr.author?.login ?? m(msg("Unknown author"))}
           </Text>
           <Text fontSize={11} color={theme.secondary} numberOfLines={1} iosRenderer="core-text">
-            {m(msg`Updated ${{ time: relativeTime(pr.updatedAt, props.nowMs) }} ago`)}
+            {m(msg`Updated ${{ time: formatRelativeTimeLabel(pr.updatedAt, props.nowMs, m) }}`)}
           </Text>
         </View>
         <View layout={{ flexDirection: "row", alignItems: "flex-start", gap: 6 }}>

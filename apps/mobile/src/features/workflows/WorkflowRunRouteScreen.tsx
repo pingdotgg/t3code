@@ -104,7 +104,7 @@ function QuestionCard(props: {
             <T>
               asked{" "}
               <Var>
-                <RelativeTime timestamp={question.askedAt} />
+                <RelativeTime timestamp={question.askedAt} phrase />
               </Var>
             </T>
           </Text>
@@ -329,7 +329,7 @@ function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: 
             <T>
               <Var>{run.workflow}</Var> · started{" "}
               <Var>
-                <RelativeTime timestamp={run.startedAt} />
+                <RelativeTime timestamp={run.startedAt} phrase />
               </Var>
             </T>
           </Text>

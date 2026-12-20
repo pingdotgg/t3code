@@ -821,11 +821,6 @@
   "97be0bc26acbaf9b": "Impossible de déplacer le fil",
   "81e765a9d8205e0d": "Le serveur de cet environnement ne permet pas de réordonner ces fils. Mettez à jour le serveur pour les organiser.",
   "a43197fc01c3931b": "Le fil n’a pas pu être déplacé.",
-  "2c48d0c6ee3cc9ec": "maintenant",
-  "be0b1613de92e6ea": [["count"], " min"],
-  "2623428ac6566efa": [["count"], " h"],
-  "0494da6b334ce1dc": [["count"], " j"],
-  "740d0e527a516259": [["count"], " sem."],
   "b4ccae094c938f64": "Fil clos",
   "a8fc51f0b2663813": "Fil reporté",
   "01d4c303ea0528cd": "Fil désépinglé",
@@ -853,8 +848,8 @@
   "49e9fd60a80f16b4": ["État du ticket, ", ["state"]],
   "10970e64555d9978": "État du ticket",
   "dba9c00ab2c89e1a": "Auteur inconnu",
-  "1f2a1a01291a134d": ["Fermé il y a ", ["time"]],
-  "e6b4b5bdcd6e1fdd": ["Ouvert il y a ", ["time"]],
+  "514be781dea79088": ["Fermé ", ["time"]],
+  "00ebbce32729350c": ["Ouvert ", ["time"]],
   "da726a0e478a93bd": "Modifier",
   "c250e7baa84197cf": "Ajouter des libellés",
   "f44329dc97a47c84": "aucune",
@@ -1327,7 +1322,7 @@
     " qui annule ces modifications ?"
   ],
   "f1a92226021b1db2": "Privé",
-  "635cf59a04929016": ["Mis à jour il y a ", ["time"]],
+  "2f2ea701220e5166": ["Mis à jour ", ["time"]],
   "d87f14c8d9a1e099": "Vue d’ensemble",
   "bbb056dfb2f5537f": "Artefacts",
   "1fbb9b3b758e0d32": "Guide",
@@ -8238,7 +8233,6 @@
   "dd07bcf545851ad4": "Impossible d’envoyer les commentaires à OpenAI",
   "b194c0c461e28712": ["Commentaires envoyés à OpenAI.\n\nID du fil : `", ["feedbackId"], "`"],
   "a1dbcb6bfbe48af8": ["Impossible d’envoyer les commentaires à OpenAI.\n\n", ["errorMessage"]],
-  "7c3356f5c9b20257": "<1 min",
   "99176868269d7231": "Plus",
   "9d8419ae066f8832": "Réordonner",
   "912fa18b4e5bb780": "Rouvrir",
@@ -11637,16 +11631,16 @@
   "c8d9ad531533cb32": ["Pull request ", ["number"], " ", ["status"], ", ", ["title"]],
   "ef739f0494c3851b": ["Ouvrir le fil ", ["title"]],
   "ccb1bd8c7385aa66": "Chargement du ticket",
-  "dd9fcfe87ea82d44": [
-    "Fermé il y a",
+  "9c6b8031462ae6c4": [
+    "Fermé",
     " ",
     {
       "i": 1,
       "v": "v"
     }
   ],
-  "a2660cb34c30e67d": [
-    "Ouvert il y a",
+  "382bab270029ec23": [
+    "Ouvert",
     " ",
     {
       "i": 1,
@@ -11968,8 +11962,8 @@
   ],
   "14ef7f4326f2df8f": "Recharger les fichiers restants",
   "129a5cce3c991555": "Aucune activité ne correspond à ces filtres.",
-  "eee7d2e73ea2c1eb": [
-    "Mis à jour il y a",
+  "8d1b5f1831672ff4": [
+    "Mis à jour",
     " ",
     {
       "i": 1,
@@ -13953,6 +13947,15 @@
   "e86e515f1ecc08b7": "Cette session d’environnement a été révoquée. Appairez cet appareil à nouveau pour rétablir l’accès.",
   "efe351f7ec99eea8": "Impossible de lire cette réponse.",
   "15dd6ee655517763": "Impossible de reprendre la lecture.",
+  "e91952ce5869d80c": "maintenant",
+  "a97d902d2ae15d65": [["count"], " min"],
+  "0cb3ef0a31d378bd": [["count"], " h"],
+  "1c5bbc27975de5fd": [["count"], " j"],
+  "b14f3ea04823081f": "à l’instant",
+  "e8218ab1e3f848fe": ["il y a ", ["count"], " min"],
+  "2ca22ce96f00d9a1": ["il y a ", ["count"], " h"],
+  "fa500368c74b6c98": ["il y a ", ["count"], " j"],
+  "72cd46bcad05b934": "il y a",
   "a64fc1719e73c34e": "Lire à partir d'ici",
   "96596a9c1cf43dcc": "Impossible de lire à voix haute",
   "728880184d08afe6": [["speed"], "×"],

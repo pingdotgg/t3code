@@ -36,7 +36,7 @@ import { ScreenContent } from "../../components/ui/ScreenContent";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { useComposerBottomInset } from "../../components/ComposerSurface";
 import { ANDROID_READING_MAX_WIDTH, CHAT_CONTENT_MAX_WIDTH } from "../../lib/layout";
-import { relativeTime } from "../../lib/time";
+import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
 import { deriveBottomControlInsets, type NativeLayoutMetrics } from "../../lib/reserved-regions";
 import { NativeLayoutObserver } from "../../native/NativeLayoutObserver";
 import { useOpenThread } from "../threads/thread-inspector-navigation";
@@ -181,17 +181,15 @@ function IssueIdentity(props: {
             <T>
               Closed{" "}
               <Var>
-                <RelativeTime timestamp={issue.closedAt} />
-              </Var>{" "}
-              ago
+                <RelativeTime timestamp={issue.closedAt} phrase />
+              </Var>
             </T>
           ) : (
             <T>
               Opened{" "}
               <Var>
-                <RelativeTime timestamp={issue.createdAt} />
-              </Var>{" "}
-              ago
+                <RelativeTime timestamp={issue.createdAt} phrase />
+              </Var>
             </T>
           )}
         </Text>
@@ -394,7 +392,7 @@ function IssueCommentCard(props: {
           </Text>
         ) : null}
         <Text className="text-2xs text-foreground-tertiary">
-          {relativeTime(comment.createdAt, undefined, messages)}
+          {formatCompactRelativeTime(comment.createdAt, undefined, messages)}
         </Text>
       </View>
       <PullRequestMarkdown markdown={comment.body} />
@@ -476,7 +474,7 @@ function IssueEventRow({
         )}
       </Text>
       <Text className="text-2xs text-foreground-tertiary">
-        {relativeTime(event.createdAt, undefined, messages)}
+        {formatCompactRelativeTime(event.createdAt, undefined, messages)}
       </Text>
     </View>
   );

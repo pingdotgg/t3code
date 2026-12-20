@@ -288,9 +288,8 @@ function PullRequestIdentity(props: {
           <T>
             Updated{" "}
             <Var>
-              <RelativeTime timestamp={pr.updatedAt} />
-            </Var>{" "}
-            ago
+              <RelativeTime timestamp={pr.updatedAt} phrase />
+            </Var>
           </T>
         </Text>
       </View>

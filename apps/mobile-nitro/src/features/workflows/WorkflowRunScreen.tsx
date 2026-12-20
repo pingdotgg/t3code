@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   allWorkflowRunNodes,
@@ -36,7 +37,6 @@ import {
   Facts,
   plain,
   reportFailure,
-  timeAgo,
   useWorkflowSessionId,
   useWorkflowThreadTarget,
   workflowQueryError,
@@ -109,7 +109,7 @@ function QuestionCard(props: {
             {m(msg({ context: "workflow run status: it waits on a person" })`Needs you`)}
           </Text>
           <Text fontSize={12} color={theme.muted}>
-            {m(msg`asked ${{ time: timeAgo(question.askedAt, m) }}`)}
+            {m(msg`asked ${{ time: formatRelativeTimeLabel(question.askedAt, undefined, m) }}`)}
           </Text>
         </View>
       )}
@@ -332,7 +332,9 @@ function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: 
             iosRenderer="label"
             layout={{ flexShrink: 1 }}
           >
-            {m(msg`${{ workflow: run.workflow }} · started ${{ time: timeAgo(run.startedAt, m) }}`)}
+            {m(
+              msg`${{ workflow: run.workflow }} · started ${{ time: formatRelativeTimeLabel(run.startedAt, undefined, m) }}`,
+            )}
           </Text>
         </View>
         {run.subject === undefined ? null : (

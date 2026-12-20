@@ -16,7 +16,7 @@ import { Pressable, Text, View } from "react-native";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import * as Dialog from "../../components/ui/Dialog";
 import { useNowMinuteMs } from "../../lib/clock";
-import { relativeTime } from "../../lib/time";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
   decideManagedRelayHostRequestCommand,
@@ -90,7 +90,7 @@ export function HostRequestsSection() {
               </Text>
             ) : null}
             <Text className="text-sm text-clerk-foreground-muted">
-              {gt`Requested ${{ time: relativeTime(request.createdAt, now, m) }}`}
+              {gt`Requested ${{ time: formatRelativeTimeLabel(request.createdAt, now, m) }}`}
             </Text>
             {code ? (
               <>
