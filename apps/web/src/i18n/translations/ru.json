@@ -7981,8 +7981,31 @@
     "» настроен. Сделайте коммит и пуш, чтобы поделиться кодом."
   ],
   "5a73088ccb8d2596": ["vs ", ["ref"]],
+  "c95cfc4a778d278f": "Regeneration is unavailable.",
+  "d79300cc60777217": [
+    "Updated ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ", ["label"], " title and description"],
+        "other": [["count"], " ", ["label"], " titles and descriptions"]
+      }
+    ]
+  ],
+  "a12a3960e84f27a4": [
+    "Updated ",
+    ["updatedCount"],
+    " of ",
+    ["total"],
+    " ",
+    ["label"],
+    " titles and descriptions"
+  ],
+  "47811a278f4a403f": ["Failed to regenerate ", ["label"], " titles and descriptions"],
+  "a124f41dc0f073af": [["label"], " title and description updated"],
+  "52e83e88bc43434e": ["Updated ", ["count"], " ", ["label"], " titles and descriptions"],
   "9ca614fdc51fd59d": "Это подключение не может изменять контроль версий.",
-  "dd20b2bcee55a644": "Это действие сейчас недоступно.",
   "b9fa6a610a905851": "Действие не выполнено",
   "8036f22bc1ae4863": [
     [
@@ -8005,6 +8028,10 @@
   "a2387337845d97a8": "Открытие редактора недоступно.",
   "f82a455291991916": "Не удалось открыть файл",
   "6a79152ed8331ff2": "Не удалось инициализировать Git",
+  "3c1f265227b792c2": "Commit mode",
+  "2be3643e740d9297": ["Regenerate ", ["label"], " title and description"],
+  "136c2ce648f6d61a": ["Regenerating ", ["label"], " title and description..."],
+  "b2538444eb609f0c": ["Regenerate ", ["label"], " title and description..."],
   "77a835a389966652": "Behind upstream. Pull/rebase first.",
   "dd0d376a9100cb49": ["Действия Git для ", ["name"]],
   "2baafdd458681dbe": "Действия Git",
@@ -8014,12 +8041,32 @@
   "303ee22b55e168c0": ["Включить ", ["path"]],
   "89a3fea6475d9385": ["Открыть ", ["path"], " в редакторе"],
   "b8d3d9ed62bb71cf": "Оставьте пустым для автогенерации",
+  "5890725ba2967c91": "Guidance for the generated commit message",
   "b0a2d5197a3da0e6": "Commit on current branch",
   "6f973de755415124": "Create feature branch & commit",
+  "37b85b57320fcf7a": "Commit & push on current branch",
   "f99c4ebfe1ec1793": "Локальная история и история upstream разошлись, поэтому обычная отправка не может обновить эти ветки.",
   "d61fcc5af307f1de": "Push commits",
   "63a7449d504a9ef5": "Выполнить действие в ветке по умолчанию?",
+  "5850a9273c8eaddc": "Push existing commits on a new branch or the current branch.",
+  "0f27a04550719850": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " outgoing commit"],
+        "other": [["count"], " outgoing commits"]
+      }
+    ]
+  ],
   "b6cde2883deb054f": "Push on current branch",
+  "da6c492b948a2c2c": [
+    "Creating a ",
+    ["label"],
+    " requires a feature branch. The current-branch action skips ",
+    ["label"],
+    " creation."
+  ],
   "e7ea26e167758e80": "Push on new branch",
   "a18ad88dc339fecb": "Check out feature branch & continue",
   "2c9f15303f6643dd": "Провайдер",
@@ -8048,10 +8095,13 @@
   "77b5f98f1f9a4ca7": "Далее",
   "5148c9a30e4a5260": "Публикация...",
   "59bb4331e9a8536d": "Опубликовать",
+  "e72fe2903486fa9f": "Single commit",
+  "a28a2b9228f16034": "Logical commits",
   "70a292334d93255f": "Rewrite commits",
   "f22254f79a6d8ae3": "Опубликовать репозиторий...",
   "f1f3d81d2a97f0ed": "Инициализация...",
   "463a465f7da99e88": "Инициализировать Git",
+  "be8786797b732b2e": "Cancel split",
   "52a49c91029053f0": "Папка",
   "49ab62abc64e7594": "Ветка по умолчанию",
   "105f99a4e5b6c362": "Файлы",
@@ -8060,6 +8110,7 @@
   "f780864e3218484a": "нет",
   "df6dad594cd78417": "Исключён",
   "983426d3b3735ae3": "Сообщение коммита (необязательно)",
+  "3d7c9d6830dac664": "Additional context (optional)",
   "519ec66932ac6e85": "Commit",
   "9a47eb394984f1cf": "Принудительный push с lease?",
   "2d786f6466f42ba1": "Прервать",

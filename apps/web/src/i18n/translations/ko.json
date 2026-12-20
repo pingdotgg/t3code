@@ -6827,8 +6827,31 @@
     "\"이(가) 설정되었습니다. 코드를 공유하려면 커밋하고 푸시하세요."
   ],
   "5a73088ccb8d2596": ["vs ", ["ref"]],
+  "c95cfc4a778d278f": "Regeneration is unavailable.",
+  "d79300cc60777217": [
+    "Updated ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ", ["label"], " title and description"],
+        "other": [["count"], " ", ["label"], " titles and descriptions"]
+      }
+    ]
+  ],
+  "a12a3960e84f27a4": [
+    "Updated ",
+    ["updatedCount"],
+    " of ",
+    ["total"],
+    " ",
+    ["label"],
+    " titles and descriptions"
+  ],
+  "47811a278f4a403f": ["Failed to regenerate ", ["label"], " titles and descriptions"],
+  "a124f41dc0f073af": [["label"], " title and description updated"],
+  "52e83e88bc43434e": ["Updated ", ["count"], " ", ["label"], " titles and descriptions"],
   "9ca614fdc51fd59d": "이 연결로는 소스 제어를 변경할 수 없습니다.",
-  "dd20b2bcee55a644": "현재 이 작업을 사용할 수 없습니다.",
   "b9fa6a610a905851": "작업 실패",
   "8036f22bc1ae4863": [
     [
@@ -6852,6 +6875,10 @@
   "a2387337845d97a8": "편집기를 열 수 없습니다.",
   "f82a455291991916": "파일을 열 수 없습니다",
   "6a79152ed8331ff2": "Git 초기화 실패",
+  "3c1f265227b792c2": "Commit mode",
+  "2be3643e740d9297": ["Regenerate ", ["label"], " title and description"],
+  "136c2ce648f6d61a": ["Regenerating ", ["label"], " title and description..."],
+  "b2538444eb609f0c": ["Regenerate ", ["label"], " title and description..."],
   "77a835a389966652": "Behind upstream. Pull/rebase first.",
   "dd0d376a9100cb49": [["name"], "의 Git 작업"],
   "2baafdd458681dbe": "Git 작업",
@@ -6861,12 +6888,32 @@
   "303ee22b55e168c0": [["path"], " 포함"],
   "89a3fea6475d9385": ["편집기에서 ", ["path"], " 열기"],
   "b8d3d9ed62bb71cf": "비워 두면 자동 생성",
+  "5890725ba2967c91": "Guidance for the generated commit message",
   "b0a2d5197a3da0e6": "Commit on current branch",
   "6f973de755415124": "Create feature branch & commit",
+  "37b85b57320fcf7a": "Commit & push on current branch",
   "f99c4ebfe1ec1793": "로컬과 업스트림 기록이 갈라져 일반 푸시로는 이 브랜치들을 업데이트할 수 없습니다.",
   "d61fcc5af307f1de": "Push commits",
   "63a7449d504a9ef5": "기본 브랜치에서 작업을 실행할까요?",
+  "5850a9273c8eaddc": "Push existing commits on a new branch or the current branch.",
+  "0f27a04550719850": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " outgoing commit"],
+        "other": [["count"], " outgoing commits"]
+      }
+    ]
+  ],
   "b6cde2883deb054f": "Push on current branch",
+  "da6c492b948a2c2c": [
+    "Creating a ",
+    ["label"],
+    " requires a feature branch. The current-branch action skips ",
+    ["label"],
+    " creation."
+  ],
   "e7ea26e167758e80": "Push on new branch",
   "a18ad88dc339fecb": "Check out feature branch & continue",
   "2c9f15303f6643dd": "제공자",
@@ -6894,10 +6941,13 @@
   "77b5f98f1f9a4ca7": "다음",
   "5148c9a30e4a5260": "게시하는 중...",
   "59bb4331e9a8536d": "게시",
+  "e72fe2903486fa9f": "Single commit",
+  "a28a2b9228f16034": "Logical commits",
   "70a292334d93255f": "Rewrite commits",
   "f22254f79a6d8ae3": "저장소 게시...",
   "f1f3d81d2a97f0ed": "초기화하는 중...",
   "463a465f7da99e88": "Git 초기화",
+  "be8786797b732b2e": "Cancel split",
   "52a49c91029053f0": "폴더",
   "49ab62abc64e7594": "기본 브랜치",
   "105f99a4e5b6c362": "파일",
@@ -6906,6 +6956,7 @@
   "f780864e3218484a": "없음",
   "df6dad594cd78417": "제외됨",
   "983426d3b3735ae3": "커밋 메시지(선택 사항)",
+  "3d7c9d6830dac664": "Additional context (optional)",
   "519ec66932ac6e85": "Commit",
   "9a47eb394984f1cf": "lease로 강제 푸시할까요?",
   "2d786f6466f42ba1": "중단",
