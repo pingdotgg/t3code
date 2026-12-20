@@ -200,6 +200,10 @@
       "types": "./src/scheduledTaskTimeZone.ts",
       "default": "./src/scheduledTaskTimeZone.ts"
     },
+    "./scheduled-task-model": {
+      "types": "./src/scheduledTaskModel.ts",
+      "default": "./src/scheduledTaskModel.ts"
+    },
     "./scheduled-task-worktree": {
       "types": "./src/scheduledTaskWorktree.ts",
       "default": "./src/scheduledTaskWorktree.ts"
