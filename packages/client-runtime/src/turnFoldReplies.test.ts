@@ -101,6 +101,7 @@ describe("turnFoldReplies", () => {
         };
         expect(retained(report, progress)).toEqual(["answer"]);
         expect(retained(report, edit, progress)).toEqual(["answer"]);
+        expect(retained(report, edit, progress, { kind: "wake" })).toEqual(["answer"]);
         expect(retained(report, edit, progress, edit)).toEqual([]);
         expect(retained(report, { ...progress, text: `${progress.text}\n\n## Findings` })).toEqual([
           "note",

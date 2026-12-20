@@ -118,7 +118,9 @@ export function providerThreadsRetiredByCompaction(
   }
   const retired = new Set<OrchestrationV2ProviderThread["id"]>();
   for (const providerThread of roots) {
-    const lastRunOrdinal = providerThread.lastRunOrdinal;
+    // Imported, forked, and turn-0-rewound roots hold native history; pending reservations do not.
+    const lastRunOrdinal =
+      providerThread.lastRunOrdinal ?? (providerThread.nativeThreadRef === null ? null : 0);
     if (lastRunOrdinal === null) continue;
     for (const [compactedId, ordinal] of compactedAt) {
       if (compactedId !== providerThread.id && ordinal > lastRunOrdinal) {

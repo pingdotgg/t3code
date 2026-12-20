@@ -19,6 +19,7 @@ import {
   getProviderSkillsForSlashMenu,
   getProviderSlashCommandsForSlashMenu,
   isProviderSkillUserInvocable,
+  providerSkillHasFile,
   providerSkillSearchText,
   type ProviderSkillSourceKind,
   resolveProviderSkillSourceKind,
@@ -115,7 +116,7 @@ type CommandItem =
       readonly id: string;
       /** T3's own commands, which the composer runs rather than sends. */
       readonly type: "command";
-      readonly command: "side" | "btw" | "clear" | "usage";
+      readonly command: "side" | "btw" | "clear" | "fork" | "usage" | "secret";
       readonly label: string;
       readonly description: string;
     }
@@ -172,7 +173,11 @@ type CommandItem =
     };
 
 /** Replaces the trigger's range of the draft with `replacement`. */
-export type ComposerMenuEdit = (trigger: ComposerTrigger, replacement: string) => void;
+export type ComposerMenuEdit = (
+  trigger: ComposerTrigger,
+  replacement: string,
+  expectedDraftKey?: string,
+) => boolean;
 /** `:skill-name`: reads the local skill file and puts its instructions in place of the trigger. */
 export type ComposerSkillExpand = (trigger: ComposerTrigger, skillPath: string) => void;
 
@@ -267,6 +272,7 @@ function slashItems(input: {
   readonly cwd: string | null;
   readonly hasThread: boolean;
   readonly local: LocalCommands;
+  readonly offersSecret: boolean;
   readonly resolve: MessageResolver;
 }): CommandItem[] {
   const { resolve } = input;
@@ -284,7 +290,10 @@ function slashItems(input: {
     : [];
   const skills = input.provider ? resolveProviderSkillsForCwd(input.provider, input.cwd) : [];
   const visibleSkills = getProviderSkillsForSlashMenu(skills, true);
-  const local = (command: "side" | "btw" | "clear" | "usage", description: string) => {
+  const local = (
+    command: "side" | "btw" | "clear" | "fork" | "usage" | "secret",
+    description: string,
+  ) => {
     if (command.includes(query)) {
       items.push({
         id: `cmd:${command}`,
@@ -295,10 +304,15 @@ function slashItems(input: {
       });
     }
   };
+  // Like /model, /secret works anywhere in a message.
+  if (input.offersSecret) local("secret", resolve(msg("Add a key or password, kept out of chat")));
   // Providers expand commands only at the start of a message, and T3's own run only there too.
   if (input.atPromptStart && input.local.sideChatUnavailableReason === null) {
     local("side", resolve(msg("Ask a side question in a new side chat")));
     local("btw", resolve(msg("Same as /side")));
+  }
+  if (input.atPromptStart && input.local.forkLatest) {
+    local("fork", resolve(msg("Fork from the last response")));
   }
   if (input.atPromptStart && input.local.offersFreshSession) {
     local("clear", resolve(msg("Start a fresh session")));
@@ -312,6 +326,7 @@ function slashItems(input: {
     for (const command of commands) {
       const name = command.name.toLowerCase();
       if (!name.includes(query) && !name.normalize("NFC").includes(nfcQuery)) continue;
+      if (name === "fork") continue;
       if (command.name === "clear" && input.local.offersFreshSession) continue;
       // Opens the Usage tab; sent as text, the provider would not know it.
       if (command.name === USAGE_LIMITS_COMMAND.name) {
@@ -352,7 +367,7 @@ function skillItems(
     (provider ? resolveProviderSkillsForCwd(provider, cwd) : []).filter(
       isProviderSkillUserInvocable,
     ),
-  ).filter((skill) => !expandsSkillText || !skill.path.startsWith("acp://"));
+  ).filter((skill) => !expandsSkillText || providerSkillHasFile(skill));
   const query = providerSkillSearchText(
     normalizeSearchQuery(trigger.query, { trimLeadingPattern: /^\p{Sc}+/u }),
   );
@@ -719,6 +734,7 @@ function MenuPopover(props: {
   readonly expandsSkillText: boolean;
   readonly onEdit: ComposerMenuEdit;
   readonly onExpandSkill: ComposerSkillExpand;
+  readonly onAddSecret: (() => void) | null;
 }) {
   const theme = useTheme();
   const m = useMessages();
@@ -785,6 +801,7 @@ function MenuPopover(props: {
           cwd: props.cwd,
           hasThread: props.hasThread,
           local: props.local,
+          offersSecret: props.onAddSecret !== null,
           resolve: m,
         })
       : trigger.kind === "skill"
@@ -902,6 +919,14 @@ function MenuPopover(props: {
       default:
         break;
     }
+    if (item.type === "command" && item.command === "fork") {
+      void props.local.forkLatest?.(() => props.onEdit(trigger, "", props.draftKey));
+      return;
+    }
+    if (item.type === "command" && item.command === "secret") {
+      if (props.onEdit(trigger, "")) props.onAddSecret?.();
+      return;
+    }
     props.onEdit(trigger, replacementFor(item));
     if (item.type === "model-picker") openModelPicker(props.threadRef);
     if (item.type === "command" && item.command === "clear") {
@@ -1017,6 +1042,8 @@ export const ComposerCommandMenu = memo(
     readonly onEdit: ComposerMenuEdit;
     /** Must keep its identity across renders. */
     readonly onExpandSkill: ComposerSkillExpand;
+    /** Null where `/secret` is unavailable; otherwise must keep its identity across renders. */
+    readonly onAddSecret: (() => void) | null;
   }) {
     const { picks, local, project, cwd } = props;
     const environmentId = props.threadRef.environmentId;
@@ -1064,6 +1091,7 @@ export const ComposerCommandMenu = memo(
         expandsSkillText={props.expandsSkillText}
         onEdit={props.onEdit}
         onExpandSkill={props.onExpandSkill}
+        onAddSecret={props.onAddSecret}
       />
     );
   },
@@ -1083,6 +1111,7 @@ export const ComposerCommandMenu = memo(
       previous.hasThread === next.hasThread &&
       previous.onEdit === next.onEdit &&
       previous.onExpandSkill === next.onExpandSkill &&
+      previous.onAddSecret === next.onAddSecret &&
       previous.draftKey === next.draftKey &&
       previous.picks === next.picks &&
       previous.local === next.local &&
