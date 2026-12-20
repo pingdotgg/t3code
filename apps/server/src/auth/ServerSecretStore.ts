@@ -184,7 +184,8 @@ export const make = Effect.gen(function* () {
     ),
   );
   if ((yield* HostProcess.Platform) === "win32") {
-    // Volumes without ACLs (FAT, some network shares) must not stop the server from starting.
+    // Hardening only: a volume without ACLs (FAT, some shares) or an entry the user cannot
+    // re-ACL (left by an elevated run) must not keep the server from starting.
     yield* Effect.try({
       try: () => restrictToCurrentUser(serverConfig.secretsDir),
       catch: (cause) =>
