@@ -72,13 +72,68 @@ failed.example.com
         },
       },
     });
-    assert.deepStrictEqual(authCalls, [["auth", "status"]]);
+    assert.deepStrictEqual(authCalls, [["auth", "status", "--all"]]);
     assert.strictEqual(item.auth.status, "authenticated");
     assert.deepStrictEqual(item.auth.host, Option.some("gitlab.com"));
     assert.deepStrictEqual(item.auth.account, Option.some("alice"));
     assert.deepStrictEqual(item.auth.accounts, [
       { host: "gitlab.com", account: "alice", active: true, authenticated: true },
       { host: "git.corp.local:8443", account: "bob", active: true, authenticated: true },
+    ]);
+  }).pipe(Effect.provideService(SpawnExecutableResolution, onPath)),
+);
+
+it.effect.each([
+  {
+    name: "a second login glab 1.79+ only reports with --all",
+    version: "glab 1.128.0\n",
+    calls: [["auth", "status", "--all"]],
+  },
+  {
+    name: "every login from glab before 1.79, which rejects --all",
+    version: "glab 1.53.0\n",
+    calls: [
+      ["auth", "status", "--all"],
+      ["auth", "status"],
+    ],
+  },
+] as const)("lists $name", (scenario) =>
+  Effect.gen(function* () {
+    const bothHosts = `gitlab.com
+  ✓ Logged in to gitlab.com as alice (/cfg)
+gitlab.example.com
+  ✓ Logged in to gitlab.example.com as bob (/cfg)
+`;
+    const modern = scenario.version !== "glab 1.53.0\n";
+    const authCalls: Array<ReadonlyArray<string>> = [];
+    const item = yield* probeSourceControlProvider({
+      spec: GitLabSourceControlProvider.discovery,
+      cwd: "/repo",
+      process: {
+        run: ({ args }) => {
+          if (args[0] === "--version") return Effect.succeed(processOutput(scenario.version));
+          authCalls.push(args);
+          if (!args.includes("--all"))
+            return Effect.succeed(
+              processOutput(
+                modern ? "gitlab.com\n  ✓ Logged in to gitlab.com as alice\n" : bothHosts,
+              ),
+            );
+          return Effect.succeed(
+            modern
+              ? processOutput(bothHosts)
+              : processOutput("", {
+                  stderr: "unknown flag: --all\n",
+                  exitCode: ChildProcessSpawner.ExitCode(1),
+                }),
+          );
+        },
+      },
+    });
+    assert.deepStrictEqual(authCalls, [...scenario.calls]);
+    assert.deepStrictEqual(item.auth.accounts, [
+      { host: "gitlab.com", account: "alice", active: true, authenticated: true },
+      { host: "gitlab.example.com", account: "bob", active: true, authenticated: true },
     ]);
   }).pipe(Effect.provideService(SpawnExecutableResolution, onPath)),
 );
@@ -112,7 +167,7 @@ it.effect("normalizes ANSI, CRLF, mixed-case ports, and duplicate hosts in order
   }).pipe(Effect.provideService(SpawnExecutableResolution, onPath)),
 );
 
-it.effect("drops the trailing host block when glab auth status output is truncated", () =>
+it.effect("drops only the cut-off last line when glab auth status output is truncated", () =>
   Effect.gen(function* () {
     const multiHostTruncated =
       [
@@ -156,6 +211,24 @@ it.effect("drops the trailing host block when glab auth status output is truncat
     });
     assert.strictEqual(singleItem.auth.status, "unknown");
     assert.isUndefined(singleItem.auth.accounts);
+
+    const completeLastBlock = yield* probeSourceControlProvider({
+      spec: GitLabSourceControlProvider.discovery,
+      cwd: "/repo",
+      process: {
+        run: ({ args }) =>
+          Effect.succeed(
+            args[0] === "--version"
+              ? processOutput("glab 1.124.0\n")
+              : processOutput(
+                  "old.example.com\n  x old.example.com: 401 Unauthorized\ngitlab.com\n  ✓ Logged in to gitlab.com as alice (/cfg)\n  ✓ REST API End\n\n[truncated]",
+                  { exitCode: ChildProcessSpawner.ExitCode(1) },
+                ),
+          ),
+      },
+    });
+    assert.strictEqual(completeLastBlock.auth.status, "authenticated");
+    assert.deepStrictEqual(completeLastBlock.auth.account, Option.some("alice"));
   }).pipe(Effect.provideService(SpawnExecutableResolution, onPath)),
 );
 
@@ -189,8 +262,8 @@ it.effect("sends the environment token only to glab's default host while probing
       process,
     });
     assert.deepStrictEqual(probes, [
-      ["auth status", withheld],
       ["auth status --all", withheld],
+      ["auth status", withheld],
       ["auth status --hostname gitlab.com", {}],
       ["auth status --hostname self-hosted.example.test", withheld],
     ]);

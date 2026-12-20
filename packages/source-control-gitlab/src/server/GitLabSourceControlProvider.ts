@@ -66,19 +66,19 @@ function toChangeRequest(summary: GitLabCli.GitLabMergeRequestSummary): ChangeRe
 }
 
 const OUTPUT_TRUNCATED_MARKER = "\n\n[truncated]";
+const UNKNOWN_ALL_FLAG_PATTERN = /unknown flag:?\s+--all\b/iu;
 
-/** A capped stream can stop mid-block, so its last host block may hold a cut-off account name. */
-function parseGitLabAuthHosts(input: SourceControlAuthProbeInput) {
-  const streams = [input.stdout, input.stderr];
-  if (!streams.some((text) => text.endsWith(OUTPUT_TRUNCATED_MARKER))) {
-    return { truncated: false, hosts: parseGitLabAuthStatusHosts(combinedAuthOutput(input)) };
-  }
-  const hosts = streams.flatMap((text) =>
+/** A capped stream can stop mid-line, so its last line may hold a cut-off account name. */
+function completeAuthOutput(input: SourceControlAuthProbeInput) {
+  const complete = (text: string) =>
     text.endsWith(OUTPUT_TRUNCATED_MARKER)
-      ? parseGitLabAuthStatusHosts(text.slice(0, -OUTPUT_TRUNCATED_MARKER.length)).slice(0, -1)
-      : parseGitLabAuthStatusHosts(text),
-  );
-  return { truncated: true, hosts };
+      ? text.slice(0, -OUTPUT_TRUNCATED_MARKER.length).replace(/[^\n]*$/u, "")
+      : text;
+  return combinedAuthOutput({
+    ...input,
+    stdout: complete(input.stdout),
+    stderr: complete(input.stderr),
+  });
 }
 
 function authenticatedGitLabAccounts(hosts: ReadonlyArray<GitLabAuthStatusHost>) {
@@ -95,19 +95,17 @@ function authenticatedGitLabAccounts(hosts: ReadonlyArray<GitLabAuthStatusHost>)
 }
 
 function parseGitLabAuth(input: SourceControlAuthProbeInput) {
-  const output = combinedAuthOutput(input);
-  const { truncated, hosts: parsedHosts } = parseGitLabAuthHosts(input);
+  const output = completeAuthOutput(input);
+  const parsedHosts = parseGitLabAuthStatusHosts(output);
   const accounts = authenticatedGitLabAccounts(parsedHosts);
   const authenticatedHost = findAuthenticatedGitLabHost(parsedHosts);
   const account =
     authenticatedHost?.account ??
-    (parsedHosts.length > 0 || truncated
-      ? undefined
-      : matchFirst(output, [
-          /Logged in to .* as\s+([^\s(]+)/iu,
-          /Logged in to .* account\s+([^\s(]+)/iu,
-          /account:\s*([^\s(]+)/iu,
-        ]));
+    matchFirst(output, [
+      /Logged in to .* as\s+([^\s(]+)/iu,
+      /Logged in to .* account\s+([^\s(]+)/iu,
+      /account:\s*([^\s(]+)/iu,
+    ]);
   const host = authenticatedHost?.host ?? parseCliHost(output);
 
   if (account) {
@@ -121,7 +119,10 @@ function parseGitLabAuth(input: SourceControlAuthProbeInput) {
     return providerAuth({
       status: "unauthenticated",
       host,
-      detail: firstSafeAuthLine(output) ?? "Run `glab auth login` to authenticate GitLab CLI.",
+      // glab before 1.79 rejects --all; the plain retry then speaks for it.
+      detail:
+        (UNKNOWN_ALL_FLAG_PATTERN.test(output) ? undefined : firstSafeAuthLine(output)) ??
+        "Run `glab auth login` to authenticate GitLab CLI.",
     });
   }
 
@@ -189,14 +190,14 @@ export const discovery = {
   label: "GitLab",
   executable: "glab",
   versionArgs: ["--version"],
-  // Without --all, glab 1.79+ checks only the current host unless that is gitlab.com; older
-  // glab lists every host and rejects --all. --all waits on every host, so ask it only after
-  // the current host reports signed out.
-  authArgs: ["auth", "status"],
+  // Without --all, glab 1.79+ checks only the current host unless that is gitlab.com, so a
+  // second login would go unlisted. Older glab lists every host and rejects --all, which reads
+  // as signed out and falls through to the plain retry.
+  authArgs: ["auth", "status", "--all"],
   // A probe that names no host covers every host glab has a login for, so it runs without the
   // environment token; the default host is asked with it last, by name.
   authRetryArgs: (environment) => [
-    ["auth", "status", "--all"],
+    ["auth", "status"],
     ...(GitLabCli.hasEnvironmentToken(environment)
       ? [["auth", "status", "--hostname", GitLabCli.defaultHost(environment)]]
       : []),
@@ -250,7 +251,7 @@ export const make = Effect.gen(function* () {
         const status = yield* process.run({
           operation: "GitLabSourceControlProvider.publishHost.status",
           command: "glab",
-          args: discovery.authArgs,
+          args: ["auth", "status"],
           env: GitLabCli.WITHOUT_ENVIRONMENT_TOKEN,
           allowNonZeroExit: true,
           timeoutMs: 5_000,
