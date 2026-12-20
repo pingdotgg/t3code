@@ -1605,14 +1605,15 @@ function PullRequestCodeTab({
         <PullRequestMetaLine>
           <span className="flex shrink-0 items-center gap-1.5">
             <span className="tabular-nums">
-              {gt`${plural(
-                { count: fileCount },
-                {
-                  one: part`${{ count: fileCount }} file`,
-                  other: part`${{ count: fileCount }} files`,
-                },
-              )}`}
-              {fileCountSuffix}
+              {fileCountSuffix === ""
+                ? gt`${plural(
+                    { count: fileCount },
+                    {
+                      one: part`${{ count: fileCount }} file`,
+                      other: part`${{ count: fileCount }} files`,
+                    },
+                  )}`
+                : gt`${{ count: fileCount }}+ files`}
             </span>
             {hiddenTestFilesLabel !== null && (files.length > 0 || nextCursor !== null) ? (
               <span className="hidden items-center gap-1.5 @2xl:flex">

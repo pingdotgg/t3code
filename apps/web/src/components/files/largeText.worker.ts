@@ -224,9 +224,19 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
       await checkEncoding(value);
       for (let i = 0; i < value.length; i++) {
         // Past the BOM, check the record limit once per run of ordinary bytes.
-        if (!cr && state === 0 && size + i >= 3 && value[i]! > 13) {
+        if (!cr && state < 2 && size + i >= 3 && (state === 1 || value[i]! > 13)) {
           const lastAllowed = at(entries - 1) + MAX_RECORD_BYTES - size;
-          if (separator === undefined) {
+          if (state === 1) {
+            for (;;) {
+              while (i < value.length && value[i] !== 34 && value[i] !== 0) i++;
+              if (i + 2 >= value.length || value[i] !== 34) break;
+              if (value[i + 1] === 34) i += 2;
+              else if (value[i + 1] === separator && value[i + 2] === 34) {
+                rowColumns++;
+                i += 3;
+              } else break;
+            }
+          } else if (separator === undefined) {
             while (i < value.length && value[i]! > 13) i++;
           } else {
             const start = i;

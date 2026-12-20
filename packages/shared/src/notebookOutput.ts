@@ -8,7 +8,7 @@ import {
 export const notebookPlainText = (text: string) => terminalOutputPlainText(stripSavedOsc(text));
 
 const LINE_EDIT =
-  /(?:\u001b\0*\[|\u009b)(?:[\d;\0]*[@CDGKXZ`ab]|[0\0]*J|\0*[su])|\u001b\0*[78]|\u0008/u;
+  /(?:\u001b\0*\[|\u009b)(?:[\d;\0]*[@CDGIKPXZ`ab]|[0\0]*J|\0*[su])|\u001b\0*[78c]|\u0008/u;
 
 const CONTROL_STRING = /\u001b\0*[PX^_]|[\u0090\u0098\u009e\u009f]/u;
 // NEL and ESC E start a new line, as in live command output. A NEL inside a DCS, SOS, PM
@@ -23,7 +23,8 @@ export function notebookStreamText(
   stripControls: (text: string) => string = terminalOutputPlainText,
 ): string {
   text = stripSavedOsc(text).replace(NEXT_LINE, (_match, payload?: string) => payload ?? "\n");
-  if (!LINE_EDIT.test(text)) return terminalOutputCollapseRedraws(stripControls(text));
+  if (!LINE_EDIT.test(text) && !CONTROL_STRING.test(text))
+    return terminalOutputCollapseRedraws(stripControls(text));
 
   // Replay horizontal edits, including cursor restores within a line. Keep each line
   // independent so a saved stream cannot overwrite previous rows.

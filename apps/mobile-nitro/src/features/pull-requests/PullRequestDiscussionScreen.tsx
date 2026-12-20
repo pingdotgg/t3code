@@ -13,6 +13,7 @@ import { commandError, formatQueryError, pullRequests } from "../../state/forge.
 import { appAtomRegistry } from "../../state/registry.ts";
 import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
+import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { CommentComposer, ListMessage, TextButton } from "../forge/ForgeUI.tsx";
@@ -35,7 +36,8 @@ const discussionRenderers: ListRenderers<DiscussionRows> = {
 export function PullRequestDiscussionScreen() {
   const theme = useTheme();
   const m = useMessages();
-  const insets = useSafeArea("left", "right", "bottom");
+  const insets = useSafeArea("left", "right");
+  const bottomInset = useBottomInset();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const params = useRoute().params as DetailRoutes["PullRequestDiscussion"];
   const target = pullRequestTarget(params);
@@ -288,7 +290,7 @@ export function PullRequestDiscussionScreen() {
           {list}
           <CommentComposer
             placeholder={m(msg("Reply…"))}
-            bottomInset={insets.bottom}
+            bottomInset={bottomInset}
             onSend={reply}
           />
         </KeyboardInset>
