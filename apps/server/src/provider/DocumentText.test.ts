@@ -87,7 +87,7 @@ describe("DocumentText", () => {
       const expected = "α = 5±2®";
       expect(yield* Effect.promise(() => extractDocumentText(path, ".docx"))).toBe(expected);
       const sidecar = yield* documents.ensure(path);
-      expect(sidecar).toBe(path + "-v30.txt");
+      expect(sidecar).toBe(path + "-v31.txt");
       expect(NodeFS.readFileSync(sidecar!, "utf8")).toBe(expected);
       expect(attachmentStoragePaths(path)).toContain(stale);
     }).pipe(Effect.provide(layer)),
@@ -139,10 +139,28 @@ describe("DocumentText", () => {
             "<w:r><w:t>Large</w:t></w:r>",
           ) +
           "</w:p>" +
+          '<w:p><w:r><w:t xml:space="preserve">Split:</w:t></w:r>' +
+          field(
+            '<w:ddList><w:result w:val="1"/><w:listEntry w:val="Small"/><w:listEntry w:val="Large"/></w:ddList>',
+            "FORMDROPDOWN",
+            "<w:r>",
+            '<w:r><w:t xml:space="preserve"> </w:t><w:t>Large</w:t></w:r>',
+          ) +
+          "</w:p>" +
           // Hidden text after a check box is not the next text, so the mark keeps its space.
           `<w:p>${box("<w:checked/>")}<w:r><w:rPr><w:vanish/></w:rPr><w:t xml:space="preserve"> Hidden</w:t></w:r><w:r><w:t>Seen</w:t></w:r></w:p>` +
           // Word keeps a space typed after the box; the mark's own space must not double it.
           `<w:p>${box("<w:checked/>")}<w:r><w:t xml:space="preserve"> Late</w:t></w:r></w:p>` +
+          // A hidden field end still closes the drop-down, so later text cannot take its choice.
+          '<w:p><w:r><w:t xml:space="preserve">Hid: </w:t></w:r>' +
+          field(
+            '<w:ddList><w:result w:val="1"/><w:listEntry w:val="Small"/><w:listEntry w:val="Large"/></w:ddList>',
+            "FORMDROPDOWN",
+          ).replace(
+            '<w:r><w:fldChar w:fldCharType="end"/>',
+            '<w:r><w:rPr><w:vanish/></w:rPr><w:fldChar w:fldCharType="end"/>',
+          ) +
+          "</w:p>" +
           '<w:p><w:r><w:t xml:space="preserve">Range: </w:t></w:r>' +
           field(
             '<w:ddList><w:result w:val="5"/><w:listEntry w:val="Small"/></w:ddList>',
@@ -161,13 +179,13 @@ describe("DocumentText", () => {
           "</w:body></w:document>",
       });
       NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
-      const stale = path + "-v29.txt";
+      const stale = path + "-v30.txt";
       NodeFS.writeFileSync(stale, "Paid\nShipped");
       const expected =
-        "☒ Paid\n☐ Shipped\n☒ Signed\n☐ Filed\nSize: Large Red\nSecret\n☐ Open\nWord: Large\n☒ Seen\n☒ Late\nRange: x\nEmpty: x\nKept\nShown\n☒ Inner";
+        "☒ Paid\n☐ Shipped\n☒ Signed\n☐ Filed\nSize: Large Red\nSecret\n☐ Open\nWord: Large\nSplit: Large\n☒ Seen\n☒ Late\nHid: Large\nRange: x\nEmpty: x\nKept\nShown\n☒ Inner";
       expect(yield* Effect.promise(() => extractDocumentText(path, ".docx"))).toBe(expected);
       const sidecar = yield* documents.ensure(path);
-      expect(sidecar).toBe(path + "-v30.txt");
+      expect(sidecar).toBe(path + "-v31.txt");
       expect(NodeFS.readFileSync(sidecar!, "utf8")).toBe(expected);
       expect(attachmentStoragePaths(path)).toContain(stale);
     }).pipe(Effect.provide(layer)),
@@ -894,7 +912,7 @@ describe("DocumentText", () => {
         NodeFS.writeFileSync(stale, "([a+b])^2");
         const expected = (word ? "" : "## Slide 1\n") + cases.map(([, text]) => text).join("\n");
         expect(yield* Effect.promise(() => extractDocumentText(path, extension))).toBe(expected);
-        const current = path + (word ? "-v30.txt" : "-v26.txt");
+        const current = path + (word ? "-v31.txt" : "-v26.txt");
         expect(yield* documents.ensure(path)).toBe(current);
         expect(NodeFS.readFileSync(current, "utf8")).toBe(expected);
         expect(attachmentStoragePaths(path)).toContain(stale);
@@ -1453,7 +1471,7 @@ describe("DocumentText", () => {
             item.ext === "odt"
               ? path + "-v13.txt"
               : item.ext === "docx"
-                ? path + "-v30.txt"
+                ? path + "-v31.txt"
                 : item.ext === "pptx"
                   ? path + "-v26.txt"
                   : item.ext === "epub"
@@ -1659,14 +1677,14 @@ describe("DocumentText", () => {
             "</w:body></w:document>",
         });
         NodeFS.writeFileSync(docxPath, Buffer.concat([...docx.local, ...docx.central, docx.end]));
-        const staleDocx = docxPath + "-v29.txt";
+        const staleDocx = docxPath + "-v30.txt";
         NodeFS.writeFileSync(staleDocx, "# \nVisible body");
         const expectedDocx = "Visible body\n## Report\n## Diagram\nSummary.";
         expect(yield* Effect.promise(() => extractDocumentText(docxPath, ".docx"))).toBe(
           expectedDocx,
         );
         const docxSidecar = yield* documents.ensure(docxPath);
-        expect(docxSidecar).toBe(docxPath + "-v30.txt");
+        expect(docxSidecar).toBe(docxPath + "-v31.txt");
         expect(NodeFS.readFileSync(docxSidecar!, "utf8")).toBe(expectedDocx);
         expect(attachmentStoragePaths(docxPath)).toContain(staleDocx);
 

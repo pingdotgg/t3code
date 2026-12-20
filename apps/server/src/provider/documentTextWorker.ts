@@ -1262,9 +1262,9 @@ function xml(
   const stack = [root];
   const wordMergeTables = new WeakSet<XmlNode>();
   const epubBranches = extension === ".epub" ? new WeakMap<XmlNode, XmlNode>() : undefined;
-  // The runs holding a form field's added check box mark or drop-down choice, until the next text settles them.
-  let formMark: XmlNode | undefined;
-  let formChoice: XmlNode | undefined;
+  // Where a form field's added check box mark or drop-down choice sits, until the next text settles it.
+  let formMark: { run: XmlNode; at: number } | undefined;
+  let formChoice: { run: XmlNode; at: number } | undefined;
   let rootTagName: string | undefined;
   let nodes = 0;
   const openTags: SaxesTagPlain[] = [];
@@ -1842,18 +1842,27 @@ function xml(
       (isCompatibilityChoice && parent.hasSelectedChoice)
     ) {
       parent.children.pop();
-      if (wordRunHidden)
-        parent.children.push(...children(node).filter((c) => c.name === "fldChar"));
+      if (wordRunHidden) {
+        const markers = children(node).filter((c) => c.name === "fldChar");
+        parent.children.push(...markers);
+        if (markers.some((c) => c.attrs.fldCharType === "end")) formChoice = undefined;
+      }
       return;
     }
     // The next visible text settles an open form field: a drop-down result that already holds the
     // choice (Word) replaces the added one, and a space after a check box replaces the mark's own.
     if (extension === ".docx" && node.name === "r" && !stack.some((c) => c.name === "del")) {
-      const shown = children(node).find((c) => c.name === "t")?.children[0];
-      if (typeof shown === "string") {
-        if (formChoice && /\S/.test(shown)) formChoice = void formChoice.children.shift();
+      const shown = children(node)
+        .filter((c) => c.name === "t")
+        .flatMap((c) => c.children)
+        .join("");
+      if (shown) {
+        if (formChoice && /\S/.test(shown))
+          formChoice = void formChoice.run.children.splice(formChoice.at, 1);
         if (formMark && /^\s/.test(shown))
-          formMark.children[0] = (formMark.children[0] as string).trimEnd();
+          formMark.run.children[formMark.at] = (
+            formMark.run.children[formMark.at] as string
+          ).trimEnd();
         formMark = undefined;
       }
       if (children(node).some((c) => c.name === "fldChar" && c.attrs.fldCharType === "end"))
@@ -1874,9 +1883,13 @@ function xml(
         ? (state && wordVanish(state.attrs) ? "☒" : "☐") + " "
         : children(list).filter((c) => c.name === "listEntry")[Number(choice?.attrs.val ?? 0)]
             ?.attrs.val;
-      if (value) node.children.unshift(value);
-      if (box) formMark = node;
-      else if (value) formChoice = node;
+      if (value) {
+        const field = { run: node, at: node.children.indexOf(begin!) };
+        node.children.splice(field.at, 0, value);
+        node.hasText = true;
+        if (box) formMark = field;
+        else formChoice = field;
+      }
     }
     if (
       extension === ".docx" &&
