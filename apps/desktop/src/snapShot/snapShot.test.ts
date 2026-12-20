@@ -104,6 +104,75 @@ describe("accessibleWindowElementTree", () => {
     ]);
   });
 
+  it("keeps thin frames that only match their own wrapper or sit apart on the same line", async () => {
+    const window = { x: 170, y: 30, width: 1_100, height: 780 };
+    const element = (
+      role: string,
+      name: string,
+      bounds: { x: number; y: number; width: number; height: number },
+      children: ReadonlyArray<object> = [],
+    ) => ({ role, name, bounds, children: async () => children });
+    const wrapped = (
+      name: string,
+      bounds: { x: number; y: number; width: number; height: number },
+    ) => element("group", name, bounds, [element("separator", `${name} line`, bounds)]);
+    const tree = await accessibleWindowElementTree(
+      {
+        role: "window",
+        name: "T3 Code (Dev)",
+        bounds: window,
+        children: async () => [
+          wrapped("Upload one", { x: 230, y: 300, width: 200, height: 1 }),
+          wrapped("Upload two", { x: 530, y: 300, width: 200, height: 1 }),
+          wrapped("Divider one", { x: 570, y: 130, width: 1, height: 200 }),
+          wrapped("Divider two", { x: 570, y: 430, width: 1, height: 200 }),
+        ],
+      },
+      window,
+      { width: 2_200, height: 1_560 },
+    );
+
+    const expected = [
+      { x: 120, y: 540, width: 400, height: 2 },
+      { x: 720, y: 540, width: 400, height: 2 },
+      { x: 800, y: 200, width: 2, height: 400 },
+      { x: 800, y: 800, width: 2, height: 400 },
+    ];
+    expect(tree?.root.children.map((child) => child.bounds)).toEqual(expected);
+    expect(tree?.root.children.map((child) => child.children[0]?.bounds)).toEqual(expected);
+  });
+
+  it("omits bounds for the narrower labels inside rows clipped to the same sliver", async () => {
+    const window = { x: 170, y: 30, width: 1_100, height: 780 };
+    const row = (name: string) => ({
+      role: "button",
+      name,
+      bounds: { x: 219, y: 756, width: 223, height: 1 },
+      children: async () => [
+        {
+          role: "text",
+          name: `${name} label`,
+          bounds: { x: 251, y: 756, width: 90, height: 1 },
+          children: async () => [],
+        },
+      ],
+    });
+    const tree = await accessibleWindowElementTree(
+      {
+        role: "window",
+        name: "T3 Code (Dev)",
+        bounds: window,
+        children: async () => [row("Labs"), row("About")],
+      },
+      window,
+      { width: 2_200, height: 1_560 },
+    );
+
+    expect(
+      tree?.root.children.flatMap((child) => [child.bounds, child.children[0]?.bounds]),
+    ).toEqual([null, null, null, null]);
+  });
+
   it("collapses anonymous wrapper chains and removes duplicate text fields", async () => {
     const tree = await accessibleWindowElementTree(
       {
