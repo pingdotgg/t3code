@@ -10,6 +10,7 @@ function renderedFile(topLineNumber: number) {
   const row = {
     getAttribute: (name: string) =>
       name === "data-line" ? String(topLineNumber) : "change-addition",
+    closest: () => null,
     getBoundingClientRect: () => rect(33),
     nextElementSibling: null,
   };
@@ -57,11 +58,9 @@ function splitViewer(hits: Partial<Record<number, ReturnType<typeof splitRow>>>)
     getTopForItem: (id: string) => (id === "notes.txt" ? 120 : undefined),
     getContainerElement: () => ({ getBoundingClientRect: () => rect(0) }) as unknown as HTMLElement,
   };
-  const scrolls: number[] = [];
   const targets: CodeViewScrollTarget[] = [];
   return {
     instance,
-    scrolls,
     targets,
     getInstance: () => instance,
     scrollTo: (target: CodeViewScrollTarget) => {
@@ -105,7 +104,7 @@ function viewer(scrollHeight: number, height = 500, topLineNumber: number | null
 
 function mount(
   scopeKey: string,
-  view: ReturnType<typeof viewer>,
+  view: Parameters<ReturnType<typeof createCodeViewScrollRestore>["attach"]>[0],
   settled = true,
   loadMore: (() => void) | null = null,
 ) {
@@ -159,20 +158,7 @@ describe("createCodeViewScrollRestore", () => {
     ]);
   });
 
-  it("falls back to the deletions pane when midpoint and additions pane miss a line", () => {
-    const first = splitViewer({ 150: splitRow(12, "change-deletion", "deletions") });
-    const left = mount("split-del", first);
-    left.onScroll(644, first.instance);
-    left.leave();
-
-    const again = viewer(10_160);
-    mount("split-del", again);
-    expect(again.targets).toEqual([
-      { type: "line", id: "notes.txt", lineNumber: 12, side: "deletions", align: "start" },
-    ]);
-  });
-
-  it("keeps deletions side for a context row inside the deletions pane", () => {
+  it("falls back to the deletions pane and keeps its side for a context row", () => {
     const first = splitViewer({ 150: splitRow(9, "context", "deletions") });
     const left = mount("split-ctx-del", first);
     left.onScroll(644, first.instance);

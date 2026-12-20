@@ -44,6 +44,7 @@ function topLine(viewer: Viewer): TopLine | null {
     if (!bounds || bounds.top > y || bounds.bottom <= y) continue;
     const shadowRoot = element?.shadowRoot;
     let row: Element | null | undefined;
+    // A split diff's midpoint is the gap between its panes; try the new pane, then the old.
     for (const fraction of [0.5, 0.75, 0.25]) {
       row = shadowRoot
         ?.elementFromPoint(bounds.left + bounds.width * fraction, y)
@@ -59,7 +60,7 @@ function topLine(viewer: Viewer): TopLine | null {
     if (!row || !Number.isInteger(lineNumber)) return null;
     const side =
       row.getAttribute("data-line-type") === "change-deletion" ||
-      row.closest?.("[data-deletions]") != null
+      row.closest("[data-deletions]") != null
         ? "deletions"
         : "additions";
     return { id, lineNumber, side };
