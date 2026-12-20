@@ -331,8 +331,6 @@ async function deliver(chat: QueuedNewChat) {
       else await fail(chat, uploaded.message);
       return;
     }
-    const workspace = await pullRequestWorkspace(chat);
-    if (workspace === null) return;
     let sending = chat;
     if (uploaded.pendingAttachmentIds.length > 0) {
       const pendingAttachmentIds = [
@@ -343,6 +341,8 @@ async function deliver(chat: QueuedNewChat) {
       await replaceChat(chat.messageId, () => sending).catch(() => undefined);
       if (!readOutbox().includes(sending)) return;
     }
+    const workspace = await pullRequestWorkspace(sending);
+    if (workspace === null || !readOutbox().includes(sending)) return;
     const isWorktree = workspace.workspaceMode === "worktree";
     const result = await runAtomCommand(
       appAtomRegistry,
@@ -540,6 +540,8 @@ export async function removeQueuedChat(messageId: MessageId): Promise<boolean> {
     }
     throw error;
   }
+  if (chat.pendingAttachmentIds)
+    releasePendingUploads(chat.environmentId, chat.pendingAttachmentIds);
   discardAttachmentFiles(chat.attachments);
   return true;
 }
