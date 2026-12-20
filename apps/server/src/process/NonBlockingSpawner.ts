@@ -47,8 +47,8 @@ const directoryWaiters = new Map<string, Set<PendingCheck>>();
 const waiting = new Set<PendingCheck>();
 let running = 0;
 
-// The `#!` interpreter of a script, which execve fails on as it would on the script itself.
-const shebangInterpreter = async (path: string, signal: AbortSignal) => {
+// The `#!` interpreter of a script.
+const shebangInterpreter = async (path: string | Buffer, signal: AbortSignal) => {
   const file = await NodeFSP.open(path, "r").catch(() => undefined);
   if (file === undefined) return undefined;
   try {
@@ -62,6 +62,9 @@ const shebangInterpreter = async (path: string, signal: AbortSignal) => {
     while (start < bytesRead && isBlank(buffer[start])) start++;
     let end = start;
     while (end < bytesRead && !isBlank(buffer[end]) && buffer[end] !== 0x0a) end++;
+    // Linux refuses an interpreter cut off by its 256-byte read with ENOEXEC, and execvp then
+    // runs the script with the shell.
+    if (end === buffer.length) return undefined;
     return end === start ? undefined : Buffer.from(buffer.subarray(start, end));
   } catch {
     return undefined;
@@ -78,28 +81,29 @@ const access = async (
   signal: AbortSignal,
 ) => {
   try {
-    await probeAccess(path, mode);
-    if (signal.aborted || mode !== NodeFS.constants.X_OK) return undefined;
-    // X_OK passes on a searchable directory, which Linux execve refuses with EACCES.
-    const stats = await NodeFSP.stat(path);
-    if (signal.aborted) return undefined;
-    if (stats.isDirectory()) {
-      return Object.assign(new Error(`access '${path}'`), { code: "EACCES" });
+    // Follows `#!` interpreters, each of which execve fails on as it would on the script itself.
+    for (let depth = 0, target: string | Buffer = path; ; depth++) {
+      await probeAccess(target, mode);
+      if (signal.aborted || mode !== NodeFS.constants.X_OK) return undefined;
+      const stats = await NodeFSP.stat(target);
+      if (signal.aborted) return undefined;
+      // X_OK passes on a searchable directory, which Linux execve refuses with EACCES.
+      if (stats.isDirectory()) {
+        return Object.assign(new Error(`access '${target.toString()}'`), { code: "EACCES" });
+      }
+      // Opening a FIFO would wait for a writer.
+      if (!stats.isFile()) return undefined;
+      // Linux execve runs at most five scripts before the next file fails with ELOOP.
+      if (depth > 5) {
+        return Object.assign(new Error(`access '${target.toString()}'`), { code: "ELOOP" });
+      }
+      const interpreter = await shebangInterpreter(target, signal);
+      if (signal.aborted || interpreter === undefined) return undefined;
+      target =
+        cwd === undefined || interpreter[0] === 0x2f
+          ? interpreter
+          : Buffer.concat([Buffer.from(`${cwd}/`), interpreter]);
     }
-    // Opening a FIFO would wait for a writer.
-    if (!stats.isFile()) return undefined;
-    const interpreter = await shebangInterpreter(path, signal);
-    if (signal.aborted || interpreter === undefined) return undefined;
-    const resolved =
-      cwd === undefined || interpreter[0] === 0x2f
-        ? interpreter
-        : Buffer.concat([Buffer.from(`${cwd}/`), interpreter]);
-    await probeAccess(resolved, mode);
-    if (signal.aborted) return undefined;
-    if ((await NodeFSP.stat(resolved)).isDirectory()) {
-      return Object.assign(new Error(`access '${resolved.toString()}'`), { code: "EACCES" });
-    }
-    return undefined;
   } catch (error) {
     return error as NodeJS.ErrnoException;
   }
@@ -189,6 +193,21 @@ const spawnFailure = (command: ChildProcess.StandardCommand, code: "ENOENT" | "E
   });
 };
 
+// Node throws ENOTDIR and ELOOP synchronously, without the command, and Effect's spawner maps the throw.
+const thrownSpawnFailure = (command: ChildProcess.StandardCommand, code: "ENOTDIR" | "ELOOP") =>
+  PlatformError.systemError({
+    _tag: "BadResource",
+    module: "ChildProcess",
+    method: "spawn",
+    pathOrDescriptor: CommandLine.display([command.command, ...command.args], { format: "posix" }),
+    syscall: "spawn",
+    cause: Object.assign(new Error(`spawn ${code}`), {
+      errno: code === "ENOTDIR" ? -20 : -40,
+      code,
+      syscall: "spawn",
+    }),
+  });
+
 // The error of the `FileSystem.access(cwd)` Effect's Node spawner runs before it spawns.
 const cwdFailure = (cwd: string, cause: NodeJS.ErrnoException) =>
   PlatformError.systemError({
@@ -233,27 +252,12 @@ const findExecutable = Effect.fnUntraced(function* (
       cwd,
     );
     const code = error?.code;
+    if (code === "ELOOP") return yield* thrownSpawnFailure(command, "ELOOP");
     // Any other errno is left for `env` to report through its exit code.
     if (code !== "ENOENT" && code !== "EACCES" && code !== "ENOTDIR") return;
     if (failure !== "EACCES") failure = code;
   }
-  if (failure === "ENOTDIR") {
-    // Node throws this one synchronously, without the command, and Effect's spawner maps the throw.
-    return yield* PlatformError.systemError({
-      _tag: "BadResource",
-      module: "ChildProcess",
-      method: "spawn",
-      pathOrDescriptor: CommandLine.display([command.command, ...command.args], {
-        format: "posix",
-      }),
-      syscall: "spawn",
-      cause: Object.assign(new Error("spawn ENOTDIR"), {
-        errno: -20,
-        code: "ENOTDIR",
-        syscall: "spawn",
-      }),
-    });
-  }
+  if (failure === "ENOTDIR") return yield* thrownSpawnFailure(command, "ENOTDIR");
   return yield* spawnFailure(command, failure);
 });
 
