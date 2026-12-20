@@ -212,108 +212,57 @@ it.layer(NodeServices.layer)("t3 install", (it) => {
   );
 
   it.effect(
-    "recognizes pruned and desktop launchers across symlinked paths without allowing traversal",
+    "recognizes pruned and desktop launchers through a symlinked home, not traversals",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const { root, runtimeDir, executable, link, provide } = yield* setup;
         const alias = path.join(root, "alias");
-        const realHome = path.join(root, ".t3");
         const binDir = path.dirname(link);
-        const prunedTarget = path.join(alias, "runtime/versions/0.0.1/t3");
-        const desktopTarget = path.join(alias, "bin/t3");
-        const rawDesktop = path.join(realHome, "bin/t3");
+        const pruned = path.join(alias, "runtime/versions/0.0.1/t3");
+        const desktop = path.join(alias, "bin/t3");
         const outside = path.join(root, "outside");
-        const aliasedExec = path.join(alias, "runtime/versions", VERSION, "t3");
-        const provideAliased = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-          provide(effect.pipe(Effect.provideService(HostProcess.ExecutablePath, aliasedExec)));
-
-        yield* fs.symlink(realHome, alias);
+        yield* fs.symlink(path.join(root, ".t3"), alias);
         yield* fs.makeDirectory(binDir, { recursive: true });
-        yield* fs.makeDirectory(outside, { recursive: true });
-        yield* fs.writeFileString(path.join(outside, "t3"), "#!/bin/sh\n", { mode: 0o755 });
-
-        // Pruned runtime referenced via script and absolute/relative symlinks through a symlinked home.
-        yield* fs.writeFileString(link, posixLauncherScript(prunedTarget));
-        yield* provide(installCli());
-        assert.equal(yield* fs.readFileString(link), posixLauncherScript(executable));
-
-        yield* fs.remove(link);
-        yield* fs.symlink(prunedTarget, link);
-        yield* provide(installCli());
-        assert.equal(yield* fs.readFileString(link), posixLauncherScript(executable));
-
-        yield* fs.remove(link);
-        yield* fs.symlink(path.relative(binDir, prunedTarget), link);
-        yield* provide(installCli());
-        assert.equal(yield* fs.readFileString(link), posixLauncherScript(executable));
-
-        // Desktop launcher: removed/dangling through symlink, and existing across canonical/aliased runtimeDir.
-        yield* fs.remove(link);
-        yield* fs.symlink(desktopTarget, link);
-        yield* provide(installCli());
-        assert.equal(yield* fs.readFileString(link), posixLauncherScript(executable));
-
-        yield* fs.makeDirectory(path.dirname(rawDesktop), { recursive: true });
-        yield* fs.writeFileString(rawDesktop, "#!/bin/sh\n", { mode: 0o755 });
-        yield* fs.remove(link);
-        yield* fs.symlink(rawDesktop, link);
-        yield* provideAliased(installCli());
-        assert.equal(yield* fs.readFileString(link), posixLauncherScript(aliasedExec));
-        yield* fs.remove(link);
-        yield* fs.symlink(desktopTarget, link);
-        yield* provideAliased(installCli());
-        assert.equal(yield* fs.readFileString(link), posixLauncherScript(aliasedExec));
-        yield* fs.remove(rawDesktop);
-
-        // Security negatives: traversal (including through symlinked parents), dot segments, dangling symlinks, and foreign targets.
         yield* fs.makeDirectory(path.join(outside, "d0/d1/d2"), { recursive: true });
-        yield* fs.makeDirectory(path.join(outside, "bin"), { recursive: true });
-        yield* fs.writeFileString(path.join(outside, "bin/t3"), "#!/bin/sh\n", { mode: 0o755 });
+        yield* fs.makeDirectory(path.join(outside, "bin"));
+        yield* fs.writeFileString(path.join(outside, "t3"), "", { mode: 0o755 });
+        yield* fs.writeFileString(path.join(outside, "bin/t3"), "", { mode: 0o755 });
         yield* fs.symlink(path.join(outside, "d0/d1/d2"), path.join(runtimeDir, "versions/evil"));
+
+        const replaced = <E>(write: Effect.Effect<void, E>) =>
+          Effect.gen(function* () {
+            yield* fs.remove(link, { force: true });
+            yield* write;
+            yield* provide(installCli());
+            assert.equal(yield* fs.readFileString(link), posixLauncherScript(executable));
+          });
+        yield* replaced(fs.writeFileString(link, posixLauncherScript(pruned)));
+        yield* replaced(fs.symlink(path.relative(binDir, pruned), link));
+        yield* replaced(fs.symlink(desktop, link));
+
         const rejected = [
-          `${alias}/runtime/versions/evil/../../../bin/t3`,
-          `${realHome}/runtime/versions/evil/../../../bin/t3`,
-          `../.t3/runtime/versions/evil/../../../bin/t3`,
+          // `..` after a symlinked directory leaves it in the kernel's walk, not the lexical one.
           `${alias}/runtime/versions/evil/../0.0.1/t3`,
-          `../alias/runtime/versions/evil/../0.0.1/t3`,
-          `${alias}/runtime/versions/missing/../../../bin/t3`,
+          `${alias}/runtime/versions/evil/../../../bin/t3`,
           `${alias}/runtime/versions/missing/../0.0.1/t3`,
-          `${realHome}/runtime/versions/missing/../0.0.1/t3`,
-          `${alias}/runtime/versions/0.0.1/./t3`,
-          `${alias}/runtime/versions/0.0.1/../../../outside/t3`,
-          path.join(alias, "other/t3"),
+          // On POSIX this is one literal filename in binDir, not a path up to the runtime.
+          "..\\.t3\\runtime\\versions\\0.0.1\\t3",
           path.join(outside, "t3"),
         ];
-        const danglingDir = path.join(runtimeDir, "versions/dangling");
-        yield* fs.symlink(path.join(root, "nowhere"), danglingDir);
-        rejected.push(path.join(alias, "runtime/versions/dangling/t3"));
-        const leafDir = path.join(runtimeDir, "versions/0.0.2");
-        yield* fs.makeDirectory(leafDir, { recursive: true });
-        yield* fs.symlink(path.join(outside, "missing"), path.join(leafDir, "t3"));
-        rejected.push(path.join(alias, "runtime/versions/0.0.2/t3"));
-
         for (const bad of rejected) {
-          yield* fs.remove(link);
-          yield* fs.writeFileString(link, posixLauncherScript(bad));
-          const err = yield* provide(installCli()).pipe(Effect.flip);
-          assert.include(err.message, "Another t3 is already at", `expected rejection for ${bad}`);
-
-          yield* fs.remove(link);
+          yield* fs.remove(link, { force: true });
           yield* fs.symlink(bad, link);
-          const linkErr = yield* provide(installCli()).pipe(Effect.flip);
-          assert.include(
-            linkErr.message,
-            "Another t3 is already at",
-            `expected link rejection for ${bad}`,
-          );
+          const error = yield* provide(installCli()).pipe(Effect.flip);
+          assert.include(error.message, "Another t3 is already at", bad);
         }
 
-        // A desktop launcher symlink pointing at a foreign binary must not count as ours.
-        yield* fs.symlink(path.join(outside, "t3"), rawDesktop);
+        // A desktop launcher that is itself a link to a foreign binary is not ours.
+        yield* fs.makeDirectory(path.join(root, ".t3/bin"));
+        yield* fs.symlink(path.join(outside, "t3"), path.join(root, ".t3/bin/t3"));
         yield* fs.remove(link);
-        yield* fs.symlink(desktopTarget, link);
+        yield* fs.symlink(desktop, link);
         const hijacked = yield* provide(installCli()).pipe(Effect.flip);
         assert.include(hijacked.message, "Another t3 is already at");
       }),

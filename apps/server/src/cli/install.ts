@@ -93,7 +93,8 @@ export const installCli = Effect.fn("cli.install.install")(function* () {
     from?: string,
   ) {
     if (target === undefined) return undefined;
-    const raw = target.split(/[\\/]/);
+    // A backslash is an ordinary filename character on POSIX.
+    const raw = target.split(windows ? /[\\/]/ : "/");
     let base: string | undefined;
     let rest = raw;
     if (from !== undefined && !path.isAbsolute(target)) {
