@@ -2325,12 +2325,20 @@ function normalizeNumberFormatId(value: string | undefined): string | undefined 
 
 function* xstringText(node: XmlNode): Generator<string, void> {
   if (HIDDEN.has(node.name)) return;
-  const script = node.name === "r" && childNamed(childNamed(node, "rPr"), "vertAlign")?.attrs.val;
-  if (script === "superscript" || script === "subscript") {
+  const properties = node.name === "r" ? childNamed(node, "rPr") : undefined;
+  const script = childNamed(properties, "vertAlign")?.attrs.val;
+  const symbol = childNamed(properties, "rFont")?.attrs.val?.trim().toLowerCase() === "symbol";
+  const shifted = script === "superscript" || script === "subscript";
+  if (symbol || shifted) {
+    let value = [...children(node)].flatMap((child) => [...xstringText(child)]).join("");
+    if (symbol)
+      value = value.replace(
+        /[\uf020-\uf0ff]/gu,
+        (char) => wordSymbolText("Symbol", char.charCodeAt(0).toString(16)) ?? char,
+      );
     // Like Word runs, a raised or lowered run keeps its position only when it is a number.
-    const value = [...children(node)].flatMap((child) => [...xstringText(child)]).join("");
     const number = value.trim();
-    yield /^(?:[+−-]?\d+[+−-]?|[+−-])$/u.test(number)
+    yield shifted && /^(?:[+−-]?\d+[+−-]?|[+−-])$/u.test(number)
       ? value.replace(number, scriptNumber(number, script))
       : value;
     return;
