@@ -2162,6 +2162,7 @@ interface ActiveAcpTurn {
   finalizedStatus: "completed" | "interrupted" | "failed" | "cancelled" | null;
   promptSettled: boolean;
   promptSettledStatus: "completed" | "interrupted" | "failed" | "cancelled" | null;
+  stopCloseFailure?: OrchestrationV2ProviderFailure;
   workAccepted: boolean;
   /** Settles with the turn's latest prompt; a prompt-steer replaces a settled one. */
   promptWireSettled: Deferred.Deferred<void, never>;
@@ -12851,6 +12852,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     context.promptSettledStatus = status;
                     // A cancelled prompt says nothing about the children. Let session/close settle Stop.
                     if (pendingStopCloseTurn === context) return;
+                    if (context.stopCloseFailure !== undefined) {
+                      yield* terminalizeOpenForegroundTools(context, "failed");
+                      return yield* finalizeTurn(context, "failed", context.stopCloseFailure);
+                    }
                     // Nobody stopped this turn; if the agent exits now, its exit fails the turn.
                     const generation = context.backgroundFinalizeGeneration;
                     yield* Effect.sleep(ACP_UNREQUESTED_CANCEL_EXIT_GRACE).pipe(
@@ -14483,19 +14488,16 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                         return runtimeCallbackPermit.withPermit(
                           Effect.gen(function* () {
                             yield* requireRuntimeRestart;
-                            if (closing.finalized || closing.promptSettledStatus !== "cancelled")
-                              return;
+                            if (closing.finalized) return;
+                            closing.stopCloseFailure = makeProviderFailure({
+                              class: "provider_error",
+                              message:
+                                "The agent did not confirm that it stopped. Background work may still be running.",
+                              cause: Cause.squash(exit.cause),
+                            });
+                            if (closing.promptSettledStatus !== "cancelled") return;
                             yield* terminalizeOpenForegroundTools(closing, "failed");
-                            yield* finalizeTurn(
-                              closing,
-                              "failed",
-                              makeProviderFailure({
-                                class: "provider_error",
-                                message:
-                                  "The agent did not confirm that it stopped. Background work may still be running.",
-                                cause: Cause.squash(exit.cause),
-                              }),
-                            );
+                            yield* finalizeTurn(closing, "failed", closing.stopCloseFailure);
                           }),
                         );
                       }),
