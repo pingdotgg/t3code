@@ -10,7 +10,10 @@ import {
   collectComposerContextReferences,
   replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
-import { legacyReviewCommentSpans } from "@t3tools/shared/composerContextLegacy";
+import {
+  indexOfStandaloneTerminalLabel,
+  legacyReviewCommentSpans,
+} from "@t3tools/shared/composerContextLegacy";
 import { restoreTrailingTokenSpace } from "@t3tools/shared/composerInlineTokens";
 import { trimMessageText } from "@t3tools/shared/model";
 import { Schema } from "effect";
@@ -99,24 +102,13 @@ function trailingLegacyContext(text: string, end: number) {
   return null;
 }
 
-// Alternation avoids an Electron 44 V8 (15.2) bug with `/[...]/u` right before `$` on non-BMP chars.
-const INLINE_TERMINAL_LABEL_BEFORE = /(?:\p{L}|\p{N}|\p{M}|[_@.-])$/u;
-const INLINE_TERMINAL_LABEL_AFTER = /^(?:[\p{L}\p{N}\p{M}_-]|[.@]+[\p{L}\p{N}\p{M}_-])/u;
-
 function stripInlineTerminalLabels(prompt: string, headers: ReadonlyArray<string>): string {
   let result = prompt;
   for (const header of headers) {
     const match = /^(.+?) lines? (\d+(?:-\d+)?)$/.exec(header);
     if (!match) continue;
     const label = `@${match[1]!.trim().toLowerCase().replace(/\s+/g, "-")}:${match[2]}`;
-    let index = result.indexOf(label);
-    while (
-      index !== -1 &&
-      (INLINE_TERMINAL_LABEL_BEFORE.test(result.slice(Math.max(0, index - 2), index)) ||
-        INLINE_TERMINAL_LABEL_AFTER.test(result.slice(index + label.length)))
-    ) {
-      index = result.indexOf(label, index + 1);
-    }
+    const index = indexOfStandaloneTerminalLabel(result, label);
     if (index < 0) continue;
     let end = index + label.length;
     let start = index;
