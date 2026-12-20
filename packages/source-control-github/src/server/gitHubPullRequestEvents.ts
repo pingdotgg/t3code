@@ -66,7 +66,7 @@ export interface PullRequestEventsInput {
  */
 export const make = Effect.gen(function* () {
   const rest = yield* GitHubRest.GitHubRest;
-  const httpClient = yield* HttpClient.HttpClient;
+  const httpClient = HttpClient.withScope(yield* HttpClient.HttpClient);
   /**
    * Keyed by host for account-wide refusals, and by pull request for one it cannot read, each per
    * account: repositories on one host can be read as different logins.

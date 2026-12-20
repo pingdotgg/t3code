@@ -1,5 +1,7 @@
 import { assert, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
@@ -193,5 +195,61 @@ it.effect("leaves users without the app sign-in, other hosts, and refusals to po
     assert.equal(missing.posts.length, 1, "a pull request it cannot see is not asked again");
     assert.equal(yield* Stream.runCount(missingEvents({ ...target, number: 16 })), 0);
     assert.equal(missing.posts.length, 2, "other pull requests on the host still subscribe");
+  }),
+);
+
+it.effect("aborts non-200 responses immediately while keeping live 200 streams open", () =>
+  Effect.gen(function* () {
+    const { rest } = fakeRest(subscription);
+    const signals: Array<AbortSignal> = [];
+    const abortedBeforeNext: Array<boolean> = [];
+    const opened = yield* Deferred.make<void>();
+    let emitDelayed!: () => void;
+    const encoder = new TextEncoder();
+    const answers: Array<() => Response> = [
+      () => new Response(new ReadableStream(), { status: 404 }),
+      () => new Response(new ReadableStream(), { status: 503 }),
+      () =>
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.enqueue(
+                encoder.encode(sse(["com.github.pull_request.head.changed.v1", "{}"])),
+              );
+              Deferred.doneUnsafe(opened, Exit.void);
+              emitDelayed = () => {
+                controller.enqueue(
+                  encoder.encode(
+                    sse(
+                      ["com.github.pull_request.review.submitted.v1", "{}"],
+                      ["github.stream.end", '{"outcome":"reconnect","reason":"shutdown"}'],
+                    ),
+                  ),
+                );
+                controller.close();
+              };
+            },
+          }),
+        ),
+    ];
+    const httpClient = HttpClient.make((request, _url, signal) =>
+      Effect.sync(() => {
+        if (signals.length > 0) abortedBeforeNext.push(signals.at(-1)!.aborted);
+        signals.push(signal);
+        return HttpClientResponse.fromWeb(request, answers[signals.length - 1]!());
+      }),
+    );
+
+    const events = yield* eventsOf(rest, httpClient);
+    const fiber = yield* events(target).pipe(Stream.take(3), Stream.runCount, Effect.forkChild);
+    yield* TestClock.adjust("2 seconds");
+    yield* Deferred.await(opened);
+    assert.deepEqual(abortedBeforeNext, [true, true]);
+    assert.equal(signals[2]!.aborted, false);
+    yield* TestClock.adjust("20 seconds");
+    assert.equal(signals[2]!.aborted, false);
+    emitDelayed();
+    assert.equal(yield* Fiber.join(fiber), 3);
+    assert.equal(signals[2]!.aborted, true);
   }),
 );
