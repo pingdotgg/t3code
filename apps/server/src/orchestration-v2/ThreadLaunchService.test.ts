@@ -1979,6 +1979,45 @@ it.effect("does not release a prepared run after the project disables its provid
   });
 });
 
+it.effect("stops the branch rename when preparation fails after the workspace is ready", () =>
+  Effect.gen(function* () {
+    const namingStarted = yield* Deferred.make<void>();
+    const namingStopped = yield* Deferred.make<void>();
+    const harness = makeHarness({
+      generateBranchName: () =>
+        Deferred.succeed(namingStarted, undefined).pipe(
+          Effect.andThen(Effect.never),
+          Effect.onInterrupt(() => Deferred.succeed(namingStopped, undefined)),
+        ),
+      dispatch: (command, dispatch) =>
+        command.type === "prepared-run.progress" && command.phase === "setup"
+          ? Deferred.await(namingStarted).pipe(
+              Effect.andThen(
+                Effect.fail(
+                  new Orchestrator.OrchestratorProjectionError({ threadId: command.threadId }),
+                ),
+              ),
+            )
+          : dispatch(command),
+    });
+    yield* Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const launched = yield* launches.launch(
+        launchInput({
+          command: "command:launch:rename-orphan",
+          thread: "thread:launch:rename-orphan",
+          message: "Prepare a worktree",
+          workspace: { type: "worktree", baseRef: "main" },
+        }),
+      );
+      const projection = yield* preparationSettled(launched.threadId);
+      assert.equal(projection.runs[0]?.status, "failed");
+      assert.isTrue(yield* Deferred.isDone(namingStopped));
+      assert.lengthOf(harness.renameBranch.mock.calls, 0);
+    }).pipe(Effect.provide(harness.layer));
+  }),
+);
+
 it.effect.each(["fails", "is interrupted", "is stopped again during retry"] as const)(
   "holds the queue until retry when workspace preparation %s",
   (ending) =>
