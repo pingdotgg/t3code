@@ -240,11 +240,19 @@ export async function downloadAttachmentForPreview(input: {
       cached.preview.dispose();
       return null;
     }
-    const inline = input.allowInlineImage && /^data:image\/([^,]+),([^#]*)/i.exec(input.url);
+    const inline = input.allowInlineImage && /^data:image\/([^,]+),(.*)/is.exec(input.url);
     if (inline) {
-      const [, header = "", payload = ""] = inline;
+      const [, header = "", content = ""] = inline;
+      const base64 = /;\s*base64\s*$/i.test(header);
+      // Inside SVG markup a hash can be a color or a reference.
+      const markupEnd =
+        !base64 && /^svg\+xml(?:;|$)/i.test(header)
+          ? Math.max(content.lastIndexOf(">"), content.toLowerCase().lastIndexOf("%3e"))
+          : 0;
+      const fragment = content.indexOf("#", markupEnd);
+      const payload = fragment === -1 ? content : content.slice(0, fragment);
       cached.file.create();
-      if (/;\s*base64\s*$/i.test(header)) {
+      if (base64) {
         await cached.file.write(decodeURIComponent(payload), { encoding: "base64" });
       } else {
         const encoder = new TextEncoder();
