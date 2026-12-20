@@ -486,7 +486,7 @@ function ThreadDetailBody(
   const openLinkedThread = useOpenLinkedThread();
   const openInspector = useOpenThreadInspector();
   const voice = useGlobalVoiceInput();
-  const voiceInputSession = voice.session;
+  const { session: voiceInputSession, pendingSendOwnerKey } = voice;
   const reportedModelSelection = useThreadReportedModelSelection(props.selectedThreadDetailRef);
   const deviceSupportEnabled =
     !props.draftMode && props.serverConfig?.settings.enableDeviceSupport === true;
@@ -1541,7 +1541,7 @@ function ThreadDetailBody(
     !composerSlotHidden &&
     !props.isSavingQueuedEdit &&
     !props.draftMode?.interactionLocked &&
-    voice.pendingSendOwnerKey !== props.composerDraftKey;
+    pendingSendOwnerKey !== props.composerDraftKey;
   const handleCiteAssistantText = (citation: AssistantCitation) => {
     if (!canCiteAssistantText || props.composerDraftKey === null) return;
     const target = captureComposerDraftInsertion(props.composerDraftKey);
