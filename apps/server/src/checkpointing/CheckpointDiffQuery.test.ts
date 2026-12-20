@@ -114,7 +114,10 @@ it.effect("excludes ready checkpoints from rolled-back runs", () => {
   }).pipe(Effect.provide(layer));
 });
 
-function makeProjectionAfterStoppedRun(stoppedRunCheckpoint: boolean) {
+function makeProjectionAfterStoppedRun(
+  status: "interrupted" | "failed",
+  stoppedRunCheckpoint: boolean,
+) {
   const thirdRunId = RunId.make("run:checkpoint-diff-v2:3");
   const checkpoint = (
     ordinalWithinScope: number,
@@ -130,7 +133,7 @@ function makeProjectionAfterStoppedRun(stoppedRunCheckpoint: boolean) {
   return {
     runs: [
       { id: firstRunId, ordinal: 1, status: "completed" },
-      { id: secondRunId, ordinal: 2, status: "interrupted" },
+      { id: secondRunId, ordinal: 2, status },
       { id: thirdRunId, ordinal: 3, status: "completed" },
     ],
     checkpointScopes: [
@@ -151,14 +154,18 @@ function makeProjectionAfterStoppedRun(stoppedRunCheckpoint: boolean) {
   } satisfies ProjectionCheckpointContext;
 }
 
-it.effect.each([false, true])(
-  "diffs a stopped run and the turn after it from their checkpoints (stopped run captured: %s)",
-  (stoppedRunCheckpoint) => {
+it.effect.each([
+  { status: "interrupted", stoppedRunCheckpoint: false },
+  { status: "interrupted", stoppedRunCheckpoint: true },
+  { status: "failed", stoppedRunCheckpoint: true },
+] as const)(
+  "diffs a run with status $status and the turn after it from their checkpoints (captured: $stoppedRunCheckpoint)",
+  ({ status, stoppedRunCheckpoint }) => {
     const diffCheckpoints = vi.fn((_input: CheckpointStore.DiffCheckpointsInput) =>
       Effect.succeed("diff --git a/file b/file"),
     );
     const layer = layerFor({
-      projection: Effect.succeed(makeProjectionAfterStoppedRun(stoppedRunCheckpoint)),
+      projection: Effect.succeed(makeProjectionAfterStoppedRun(status, stoppedRunCheckpoint)),
       diffCheckpoints,
     });
 
@@ -188,7 +195,7 @@ it.effect.each([false, true])(
       );
       const stoppedTurn = query.getTurnDiff({ threadId, fromTurnCount: 1, toTurnCount: 2 });
       if (stoppedRunCheckpoint) {
-        // The stopped run's own checkpoint makes it a turn with a diff.
+        // The stopped or failed run's own checkpoint makes it a turn with a diff.
         yield* stoppedTurn;
         const [stoppedInput] = diffCheckpoints.mock.calls.at(-1)!;
         assert.deepEqual(
