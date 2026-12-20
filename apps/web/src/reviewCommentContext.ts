@@ -528,7 +528,7 @@ interface RelocationRecord {
 }
 
 // Keyed by the hunks array because diff views rewrap the same parsed file on every fold. Pierre's
-// in-place hydration swaps the line arrays and `isPartial` instead, so every hit checks them too.
+// in-place hydration can keep the hunks while swapping the line arrays and `isPartial`.
 const relocationCache = new WeakMap<
   FileDiffMetadata["hunks"],
   WeakMap<ReviewCommentContext, RelocationRecord>

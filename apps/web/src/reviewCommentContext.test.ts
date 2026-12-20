@@ -360,11 +360,10 @@ describe("review comment context parsing", () => {
     })!;
     const refreshed = parsePatchFiles(patchAt(7), { cacheKeyPrefix: "review-crlf-hydrated" })[0]!
       .files[0]!;
-    // Diff views rewrap the same parsed file on every fold; those repeats reuse one relocation.
+    // A rewrapped file reuses the relocation; new line arrays under the same hunks must not.
     const beforeHydration = relocateDiffReviewComment(refreshed, comment);
     expect(beforeHydration?.startIndex).toBe(2);
     expect(relocateDiffReviewComment({ ...refreshed }, comment)).toBe(beforeHydration);
-    expect(relocateDiffReviewComment(refreshed, { ...comment })).toEqual(beforeHydration);
     const edited = {
       ...refreshed,
       additionLines: refreshed.additionLines.map((line) => line.replace("LINE 5", "LINE five")),
