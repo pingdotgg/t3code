@@ -4,7 +4,6 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   CommandId,
   EventId,
-  type ExecutionEnvironmentDescriptor,
   MessageId,
   NodeId,
   OrchestratorMcpFailure,
@@ -1076,19 +1075,6 @@ it.effect("a link ends older cards that asked for the same machine by hint, id o
   ),
 );
 
-const serveApart = (descriptor: ExecutionEnvironmentDescriptor) =>
-  Layer.build(Layer.fresh(NodeHttpServer.layerTest)).pipe(
-    Effect.flatMap((server) =>
-      servePeer(
-        descriptor,
-        McpHttpServer.toolkitRegistration(
-          NoTools,
-          McpToolAccess.toLayer(NoTools, { noop: McpToolAccess.reads(() => Effect.succeed({})) }),
-        ),
-      ).pipe(Effect.provideContext(server)),
-    ),
-  );
-
 const serveRaw = <E, R>(
   handle: (
     request: HttpServerRequest.HttpServerRequest,
@@ -1129,19 +1115,18 @@ const forwardTo = (
     });
   }).pipe(Effect.orDie);
 
-const gateFirstDecision = (target: ServedPeer) =>
+/** Serves `target` from another origin; `onDecision` runs before each OAuth decision is forwarded. */
+const proxyTo = <E, R>(
+  target: ServedPeer,
+  onDecision: () => Effect.Effect<HttpServerResponse.HttpServerResponse | undefined, E, R>,
+) =>
   Effect.gen(function* () {
-    const entered = yield* Deferred.make<void>();
-    const release = yield* Deferred.make<void>();
-    const gated = yield* Ref.make(false);
     const originRef = yield* Ref.make("");
     const url = yield* serveRaw((request) =>
       Effect.gen(function* () {
         if (request.url.startsWith("/oauth/mcp/decision")) {
-          if (yield* Ref.modify(gated, (seen) => [!seen, true])) {
-            yield* Deferred.succeed(entered, undefined);
-            yield* Deferred.await(release);
-          }
+          const answered = yield* onDecision();
+          if (answered !== undefined) return answered;
         }
         const proxyOrigin = yield* Ref.get(originRef);
         return yield* forwardTo(target, request, (body) =>
@@ -1152,6 +1137,23 @@ const gateFirstDecision = (target: ServedPeer) =>
       }),
     );
     yield* Ref.set(originRef, url);
+    return url;
+  });
+
+const gateFirstDecision = (target: ServedPeer) =>
+  Effect.gen(function* () {
+    const entered = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    const gated = yield* Ref.make(false);
+    const url = yield* proxyTo(target, () =>
+      Effect.gen(function* () {
+        if (yield* Ref.modify(gated, (seen) => [!seen, true])) {
+          yield* Deferred.succeed(entered, undefined);
+          yield* Deferred.await(release);
+        }
+        return undefined;
+      }),
+    );
     yield* Effect.addFinalizer(() => Deferred.succeed(release, undefined));
     return { url, entered, release };
   });
@@ -1160,24 +1162,27 @@ it.effect("a link refused for another reason than the code still closes the card
   withBoth((a, b) =>
     Effect.gen(function* () {
       yield* seedThread(a);
-
-      // Refused as pairing_rejected, but not because of the code.
-      yield* linkTo(a.links, b, "auto");
-      const moved = yield* serveApart(box);
-      const movedCard = yield* ask(a, { url: moved.url, clientRequestId: "moved-box" });
+      // What a peer answers when it could not check the code, e.g. its pairing store failed.
+      const unchecked = yield* proxyTo(b, () =>
+        Effect.succeed(
+          HttpServerResponse.text(
+            JSON.stringify({
+              _tag: "AuthMcpApprovalError",
+              message: "The code could not be checked. Try again.",
+            }),
+            { status: 400, contentType: "application/json" },
+          ),
+        ),
+      );
+      const card = yield* ask(a, { url: unchecked, clientRequestId: "unchecked" });
       yield* a.requests.answer({
         threadId,
-        turnItemId: movedCard.id,
-        answer: {
-          type: "link",
-          urls: [moved.url],
-          access: "auto",
-          pairingCode: "unused-code",
-        },
+        turnItemId: card.id,
+        answer: { type: "link", urls: [unchecked], access: "auto", pairingCode: "unchecked-code" },
       });
-      const failedMoved = (yield* linkCards(a)).find((card) => card.id === movedCard.id);
-      expect(failedMoved).toMatchObject({ status: "failed", linkStatus: "failed" });
-      expect(failedMoved?.failure).toContain("already linked at another address");
+      const failed = (yield* linkCards(a)).find((candidate) => candidate.id === card.id);
+      expect(failed).toMatchObject({ status: "failed", linkStatus: "failed" });
+      expect(failed?.failure).toContain("could not be checked");
 
       const { messages } = yield* outcomeMessages(a);
       expect(messages).toHaveLength(1);

@@ -401,7 +401,7 @@ const make = Effect.gen(function* () {
                 new PeerLinkError({
                   reason: "pairing_rejected",
                   message: error.message,
-                  codeRejected: true,
+                  ...(error.codeRejected === true ? { codeRejected: true } : {}),
                   cause: error,
                 }),
               ),

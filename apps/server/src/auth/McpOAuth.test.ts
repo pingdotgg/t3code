@@ -145,7 +145,7 @@ const decide = (
 ) =>
   handler(postJson("/oauth/mcp/decision", { authorization, decision }, cookie)).pipe(
     Effect.flatMap((response) =>
-      json<{ redirectTo?: string; message?: string }>(response).pipe(
+      json<{ redirectTo?: string; message?: string; codeRejected?: boolean }>(response).pipe(
         Effect.map((payload) => ({ status: response.status, ...payload })),
       ),
     ),
@@ -348,6 +348,7 @@ it.effect("signs in with a pairing code and issues a token only /mcp accepts", (
       });
       expect(wrongCode.status).toBe(400);
       expect(wrongCode.message).toContain("unknown, expired, or already used");
+      expect(wrongCode).toMatchObject({ codeRejected: true });
 
       const approved = yield* decide(handler, params, {
         _tag: "pairing-code",
@@ -812,6 +813,8 @@ it.effect("one-click approves only access the browser session holds the scopes f
       );
       expect(forged.status).toBe(400);
       expect(forged.message).toContain("Enter a pairing code instead");
+      // A refusal that is not about the code (here, the session) never blames the code.
+      expect(forged).not.toHaveProperty("codeRejected");
 
       const reader = yield* browserCookie(["access:write", "orchestration:read"]);
       const readerDetails = yield* details(reader);

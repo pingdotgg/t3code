@@ -665,7 +665,11 @@ export type AuthMcpApprovalDecisionRequest = typeof AuthMcpApprovalDecisionReque
 
 export class AuthMcpApprovalError extends Schema.TaggedError<AuthMcpApprovalError>()(
   "AuthMcpApprovalError",
-  { message: Schema.String },
+  {
+    message: Schema.String,
+    /** The code itself was refused (unknown, used, wrong kind, or short of the access asked for). */
+    codeRejected: Schema.optionalKey(Schema.Boolean),
+  },
   { httpApiStatus: 400 },
 ) {}
 
