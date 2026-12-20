@@ -88,37 +88,12 @@
       ]
     },
     {
-      "driver": "kiro",
-      "t3CodeRange": ">=0.0.46",
-      "recommendedRange": ">=2.27.0",
-      "ranges": [{ "range": ">=2.27.0", "status": "supported" }]
-    },
-    {
       "driver": "pi",
       "t3CodeRange": ">=0.0.46",
       "recommendedRange": ">=1.0.0",
       "ranges": [
         { "range": ">=0.84.3", "status": "supported" },
         { "range": "<0.84.3", "status": "broken" }
-      ]
-    },
-    {
-      "driver": "muse",
-      "t3CodeRange": ">=0.0.46",
-      "versionPattern": "^(\\d+\\.\\d+\\.\\d+)-R\\d+(?:\\.\\d+)?$",
-      "recommendedRange": ">=1.4.2",
-      "ranges": [
-        { "range": ">=1.4.2", "status": "supported" },
-        { "range": "<1.4.2", "status": "unknown" }
-      ]
-    },
-    {
-      "driver": "fx",
-      "t3CodeRange": ">=0.0.46",
-      "recommendedRange": ">=0.0.13",
-      "ranges": [
-        { "range": ">=0.0.13", "status": "supported" },
-        { "range": "<0.0.13", "status": "unsupported" }
       ]
     }
   ],

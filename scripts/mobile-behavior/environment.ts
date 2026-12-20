@@ -135,10 +135,10 @@ function writeScratch(baseDir: string) {
     JSON.stringify({
       providerInstances: {
         [EVAL_INSTANCE]: {
-          driver: "fx",
+          driver: "acpRegistry",
           displayName: "Eval Bot",
           environment: [{ name: "T3_EVAL_FX_CONTROL_DIR", value: control }],
-          config: { enabled: true, binaryPath: launcher },
+          config: { enabled: true, source: "local", commandPath: launcher },
         },
       },
     }),

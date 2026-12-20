@@ -306,8 +306,6 @@ patchedDependencies:
   expo-modules-core@58.1.0: patches/expo-modules-core@58.1.0.patch
   # Swift 6.2 pointer capture failure: https://github.com/expo/expo/issues/52754
   expo-modules-jsi@58.0.23: patches/expo-modules-jsi@58.0.23.patch
-  # Observe the owned host exit independently of descendants retaining its stdio.
-  "@muse-code/sdk@1.4.6": patches/@muse-code__sdk@1.4.6.patch
   # Injects the fork launcher for POSIX cleanup and descriptor routing.
   "@effect/platform-node-shared@4.2.0": patches/@effect__platform-node-shared@4.2.0.patch
   # Electron net requests never emit "socket", so upstream's idle timeout never fires and a

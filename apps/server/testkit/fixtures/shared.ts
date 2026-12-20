@@ -22,7 +22,6 @@ import {
 } from "@t3tools/contracts";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Predicate from "effect/Predicate";
 
 import type {
   OrchestratorV2ScenarioResult,
@@ -102,8 +101,6 @@ export const OPENCODE2_COMMAND_PROMPT = "/hello WORLD";
 export const OPENCODE2_SKILL_PROMPT = "Use $greet to say hi in three words.";
 export const TURN_INTERRUPT_PROMPT =
   "Do not answer immediately. First run the local shell command `sleep 30`, then respond with exactly: interrupt fixture should not finish naturally.";
-export const FX_SUBAGENT_STOP_PROMPT =
-  "Use exactly one subagent to create a file named stopped.txt containing STOP. Do not create the file yourself. Wait for the subagent, then reply DONE.";
 export const TURN_INTERRUPT_MID_TOOL_PROMPT =
   "Run this exact local command: `node -e \"console.log('interrupt fixture tool started'); setTimeout(() => {}, 30000)\"`. Do not answer until it completes, then respond exactly: interrupt fixture should not finish naturally.";
 const COMMAND_OUTPUT_STREAMING_COMMAND =
@@ -328,23 +325,6 @@ export const CLAUDE_MODEL_SELECTION = {
 export const CURSOR_MODEL_SELECTION = {
   instanceId: ProviderInstanceId.make("cursor"),
   model: "composer-2.5",
-} satisfies ModelSelection;
-
-export const MUSE_MODEL_SELECTION = {
-  instanceId: ProviderInstanceId.make("muse"),
-  model: "muse-spark-1.3-contributor",
-} satisfies ModelSelection;
-
-/** fx fixtures run on fx's Default; the replay adapter has no probed model, so it writes none. */
-export const FX_MODEL_SELECTION = {
-  instanceId: ProviderInstanceId.make("fx"),
-  model: "default",
-} satisfies ModelSelection;
-
-/** Kiro's cheapest listed model, so recordings stay cheap and do not depend on "auto" routing. */
-export const KIRO_MODEL_SELECTION = {
-  instanceId: ProviderInstanceId.make("kiro"),
-  model: "claude-haiku-4.5",
 } satisfies ModelSelection;
 
 export const OPENCODE_MODEL_SELECTION = {
@@ -971,11 +951,6 @@ export function materializeFixtureInput(input: {
         forkThreadId === undefined ? [ids.threadId] : [ids.threadId, forkThreadId],
     };
   });
-}
-
-/** Reads `key` from a recorded frame or payload of unknown shape. */
-export function field(value: unknown, key: string): unknown {
-  return Predicate.hasProperty(value, key) ? value[key] : undefined;
 }
 
 export function projectionFor(
