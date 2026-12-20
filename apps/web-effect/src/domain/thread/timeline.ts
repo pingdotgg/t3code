@@ -193,6 +193,7 @@ import {
   userInputQuestionOf,
 } from "../../model.ts";
 import { countDiffLines } from "../../lib/diffStats.ts";
+import { loneFileOperationPatch } from "../patch.ts";
 import { WorkflowOpening } from "./workflowOpening.ts";
 import {
   countLiveSubagentTurnItems,
@@ -1772,7 +1773,7 @@ function workEntryFor(
         })),
       };
     case "file_change": {
-      const diffStr = item.diffStr ?? "";
+      const diffStr = loneFileOperationPatch(item.diffStr ?? "", item.operation, item.changes);
       const oldStr = item.oldStr ?? "";
       const newStr = item.newStr ?? "";
       const counts =

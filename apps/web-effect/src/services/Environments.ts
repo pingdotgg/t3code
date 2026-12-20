@@ -81,6 +81,7 @@ import { desktopBridge, isElectron } from "../lib/desktop.ts";
 import { hostEnvironmentId } from "./connection/desktop.ts";
 import * as DocumentViewing from "./DocumentViewing.ts";
 import * as BackgroundActivityReporter from "./connection/backgroundActivityReporter.ts";
+import * as IdleThreadPages from "./connection/idleThreadPages.ts";
 import * as ConnectionPlatform from "./connection/platform.ts";
 import type * as T3Rpc from "./T3Rpc.ts";
 import { sparseSettingsReply } from "./serverSettingsWire.ts";
@@ -1064,8 +1065,10 @@ export const serverConfigOptions = {
 
 export const layer = Layer.merge(
   Layer.effect(Environments, make),
-  ThreadVisits.layer.pipe(
-    Layer.provide(DocumentViewing.layer),
+  Layer.merge(
+    ThreadVisits.layer.pipe(Layer.provide(DocumentViewing.layer)),
+    IdleThreadPages.layer,
+  ).pipe(
     Layer.provideMerge(
       Layer.mergeAll(
         ClientState.layer(serverConfigOptions),

@@ -1490,6 +1490,19 @@ export const DiffPanelNoDeps = Html.component({
     ObservedTurns: ($, { turns }) => {
       const placed = placePendingRun({ ...$.model, turns });
       const step = $.evolve(withTurnOnlyScope($, placed));
+      // apps/web: a turn a revert discarded, with no turns left, goes back to the branch.
+      if (turns.length === 0 && (placed.pendingRun !== null || placed.scope.startsWith("turn:"))) {
+        const left = { scope: "branch", pendingRun: null, repository: "" };
+        return step
+          .evolve({
+            ...left,
+            error: null,
+            commentDraft: null,
+            patchLimit: INITIAL_PATCH_COUNT,
+            jump: anchorJump(placed, left.scope),
+          })
+          .run(persistSelection($.props, { ...placed, ...left }));
+      }
       return placed.pendingRun === $.model.pendingRun
         ? step
         : step.run(
@@ -2038,7 +2051,8 @@ export const DiffPanelNoDeps = Html.component({
             { value: "branch", label: m(msg("Changes")) },
             { value: "unstaged", label: m(msg("Uncommitted")) },
           ]),
-      { value: LATEST_TURN_ITEM, label: m(msg("Latest turn")) },
+      // apps/web: there is no latest turn to pick before one completes.
+      ...(latestTurn >= 1 ? [{ value: LATEST_TURN_ITEM, label: m(msg("Latest turn")) }] : []),
     ];
     const scopeItems = [
       ...topItems.map((item) => ({
@@ -2357,7 +2371,9 @@ export const DiffPanelNoDeps = Html.component({
                     .attr("type", "button")
                     .attr("tabindex", "-1")
                     .attr("aria-hidden", "true")
-                    .class("hidden cursor-default outline-none @max-[20rem]/diff-refs:inline")
+                    .class(
+                      "hidden cursor-default whitespace-nowrap outline-none @max-[20rem]/diff-refs:inline",
+                    )
                     .children(m(msg("vs"))),
               }),
               Popover.Root(h, {
@@ -2378,7 +2394,7 @@ export const DiffPanelNoDeps = Html.component({
                         "aria-label",
                         m(msg`Change comparison target. Currently ${{ base: baseLabel }}`),
                       )
-                      .class("min-w-9 max-w-48 shrink-0")
+                      .class("min-w-9 max-w-48 shrink-0 @max-[20rem]/diff-refs:shrink")
                       .children(
                         h.span.class("min-w-0 truncate").children(baseLabel),
                         lucideIcon(h, ChevronDown, "size-3.5 shrink-0 opacity-70"),
