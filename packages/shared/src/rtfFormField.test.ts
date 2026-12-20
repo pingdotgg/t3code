@@ -21,7 +21,14 @@ describe("RTF drop-down form fields", () => {
 
   it("leaves a field alone when it caches result text", () => {
     expect(shown(String.raw`\ffres1`, String.raw`{\b  }{\*\bkmkstart colour}`)).toBe("Green");
-    for (const result of ["Green", String.raw`{\b \'fc}`, String.raw`\u252?`, String.raw`\~`])
+    for (const result of [
+      "Green",
+      String.raw`{\b \'fc}`,
+      String.raw`\u252?`,
+      String.raw`\~`,
+      String.raw`\emdash`,
+      String.raw`{\*\cs7 Green}`,
+    ])
       expect(shown(String.raw`\ffres1`, result)).toBeUndefined();
   });
 
