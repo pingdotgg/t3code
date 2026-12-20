@@ -819,26 +819,32 @@ describe("DesktopBrowserHost", () => {
   );
 
   it.effect(
-    "enables focus emulation on a cross-site frame that attaches while focus is already emulated",
+    "emulates focus in a late cross-site frame without holding the page behind its reply",
     () =>
       Effect.gen(function* () {
         const host = yield* makeDrawnHost;
-        const debuggee = makeDebuggee();
+        const debuggee = makeDebuggee({ deferFocus: true });
         host.attach(key, debuggee.tab);
 
         yield* command(host, 1, "DOM.enable");
+        yield* settle;
+        debuggee.settleFocus();
         yield* settle;
 
         debuggee.emit("Target.attachedToTarget", {
           sessionId: "LATE-FRAME-SESSION",
           targetInfo: { targetId: "LATE-FRAME", type: "iframe" },
         });
+        debuggee.emit("Target.detachedFromTarget", { sessionId: "LATE-FRAME-SESSION" });
+        yield* settle;
+        yield* command(host, 2, "DOM.getDocument");
         yield* settle;
 
         expect(debuggee.focusEmulationCalls).toContainEqual({
           enabled: true,
           sessionId: "LATE-FRAME-SESSION",
         });
+        expect(debuggee.sent).toContain(2);
       }).pipe(Effect.scoped),
   );
 

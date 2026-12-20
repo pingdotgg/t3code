@@ -1085,6 +1085,10 @@ const focusFrameChain = async (page: Page, frame: Frame, remaining: () => number
   }
 };
 
+// A frame still loading has no context to answer from, and one that does not answer at once is
+// not where the agent is typing; it must not hold the key back for the whole deadline.
+const FRAME_FOCUS_PROBE_MS = 500;
+
 const activeTagName = (frame: Frame, remaining: () => number) =>
   pageAnswer(
     frame.evaluate(
@@ -1095,7 +1099,7 @@ const activeTagName = (frame: Frame, remaining: () => number) =>
           }
         ).document.activeElement?.tagName ?? null,
     ),
-    remaining(),
+    Math.min(remaining(), FRAME_FOCUS_PROBE_MS),
   ).catch(() => null);
 
 const holdsFocus = (tagName: string | null) =>

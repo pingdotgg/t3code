@@ -329,34 +329,12 @@ export const make = Effect.gen(function* () {
       }
     });
 
-  // Cross-site frames run their own FocusController, so each frame session needs the emulation
-  // too, or a hidden tab's rich text editors never activate.
-  const queueFocusEmulation = (
-    tab: AttachedTab,
-    sessions: ReadonlyArray<string | undefined>,
-    enabled: boolean,
-  ) => {
-    const previous = tab.focusChange ?? Promise.resolve();
-    // A guest that refuses it, or a debugger already gone, behaves as unfocused.
-    const change: Promise<void> = previous
-      .then(() =>
-        Promise.all(
-          sessions.map((sessionId) =>
-            tab.debuggee.debugger
-              .sendCommand("Emulation.setFocusEmulationEnabled", { enabled }, sessionId)
-              .then(
-                () => undefined,
-                () => undefined,
-              ),
-          ),
-        ),
-      )
-      .then(() => undefined)
-      .finally(() => {
-        if (tab.focusChange === change) tab.focusChange = null;
-      });
-    tab.focusChange = change;
-  };
+  // Cross-site frames run their own FocusController and need the emulation too. A frame can detach
+  // without answering, so its reply must not gate the relay; its session keeps the order anyway.
+  const emulateFrameFocus = (tab: AttachedTab, sessionId: string, enabled: boolean) =>
+    void tab.debuggee.debugger
+      .sendCommand("Emulation.setFocusEmulationEnabled", { enabled }, sessionId)
+      .catch(() => undefined);
 
   /**
    * Chromium counts a focus-emulated guest as captured, so a guest the panel hides would
@@ -366,7 +344,18 @@ export const make = Effect.gen(function* () {
   const setFocusEmulation = (tab: AttachedTab, enabled: boolean) => {
     if (tab.focusEmulated === enabled) return;
     tab.focusEmulated = enabled;
-    queueFocusEmulation(tab, [undefined, ...tab.frameSessions.values()], enabled);
+    for (const sessionId of tab.frameSessions.values()) emulateFrameFocus(tab, sessionId, enabled);
+    // A guest that refuses it, or a debugger already gone, behaves as unfocused.
+    const change: Promise<void> = tab.debuggee.debugger
+      .sendCommand("Emulation.setFocusEmulationEnabled", { enabled })
+      .then(
+        () => undefined,
+        () => undefined,
+      )
+      .finally(() => {
+        if (tab.focusChange === change) tab.focusChange = null;
+      });
+    tab.focusChange = change;
   };
 
   // Emulating the size through the debugger lays the page out but leaves the guest's surface, and
@@ -940,7 +929,7 @@ export const make = Effect.gen(function* () {
         }
         const attachedFrameSession = trackFrameSession(tab, method, params);
         if (attachedFrameSession !== undefined && tab.focusEmulated) {
-          queueFocusEmulation(tab, [attachedFrameSession], true);
+          emulateFrameFocus(tab, attachedFrameSession, true);
         }
         if (method === "Target.detachedFromTarget") {
           const detached = (params as { readonly sessionId?: unknown } | undefined)?.sessionId;
