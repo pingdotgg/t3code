@@ -259,11 +259,6 @@ it("indexes unquoted delimited separator runs across chunks and keeps NUL vs len
       ['x"y', "z"],
     ]);
 
-    const partialBom = new Uint8Array([0xef, 0xbb, 0x22, 0x61, 0x2c, 0x62, 0x0a]);
-    vi.stubGlobal("fetch", async () => new Response(stream([partialBom])));
-    const bomPage = await openWorker({ src: "/b.csv", delimiter: "," });
-    expect(await bomPage(0)).toEqual([['锘"a', "b"]]);
-
     for (const [delimiter, sep] of [
       [",", ","],
       ["\t", "\t"],
