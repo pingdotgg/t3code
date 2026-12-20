@@ -64,6 +64,8 @@ export class AgentActivityRowListPersistenceError extends Schema.TaggedError<Age
   }
 }
 
+export type ActivityRow = RelayAgentActivityState & { readonly waitBeforeRunning: string | null };
+
 export class AgentActivityRows extends Context.Service<
   AgentActivityRows,
   {
@@ -80,10 +82,7 @@ export class AgentActivityRows extends Context.Service<
     }) => Effect.Effect<void, AgentActivityRowDeletePersistenceError>;
     readonly listForUser: (input: {
       readonly userId: string;
-    }) => Effect.Effect<
-      ReadonlyArray<RelayAgentActivityState>,
-      AgentActivityRowListPersistenceError
-    >;
+    }) => Effect.Effect<ReadonlyArray<ActivityRow>, AgentActivityRowListPersistenceError>;
     readonly getForUserThread: (input: {
       readonly userId: string;
       readonly environmentId: string;
@@ -139,7 +138,18 @@ const make = Effect.gen(function* () {
             relayAgentActivityRows.threadId,
           ],
           set: {
-            stateJson,
+            // A queue can skip the running update between waits. Remember which wait
+            // it ended across heartbeats, retries and renames of the next wait.
+            stateJson: sql`excluded.state_json || case
+              when excluded.state_json ->> 'phase' in ('starting', 'running')
+                and ${relayAgentActivityRows.stateJson} ->> 'phase' in ('waiting_for_approval', 'waiting_for_input')
+                then jsonb_build_object('waitBeforeRunning', ${relayAgentActivityRows.updatedAt})
+              when ${relayAgentActivityRows.stateJson} ? 'waitBeforeRunning'
+                and (excluded.state_json ->> 'phase' in ('starting', 'running')
+                  or (excluded.state_json ->> 'phase' in ('waiting_for_approval', 'waiting_for_input')
+                    and excluded.updated_at > ${relayAgentActivityRows.stateJson} ->> 'waitBeforeRunning'))
+                then jsonb_build_object('waitBeforeRunning', ${relayAgentActivityRows.stateJson} ->> 'waitBeforeRunning')
+              else '{}'::jsonb end`,
             updatedAt: input.state.updatedAt,
           },
         })
@@ -211,7 +221,12 @@ const make = Effect.gen(function* () {
 
     listForUser: Effect.fn("relay.agent_activity_rows.list_for_user")(function* (input) {
       return yield* db
-        .select({ stateJson: relayAgentActivityRows.stateJson })
+        .select({
+          stateJson: relayAgentActivityRows.stateJson,
+          waitBeforeRunning: sql<string | null>`
+            case when ${relayEnvironmentLinks.notificationsEnabled}
+            then ${relayAgentActivityRows.stateJson} ->> 'waitBeforeRunning' end`,
+        })
         .from(relayAgentActivityRows)
         .innerJoin(
           relayEnvironmentLinks,
@@ -233,7 +248,12 @@ const make = Effect.gen(function* () {
         .orderBy(desc(relayAgentActivityRows.updatedAt))
         .pipe(
           Effect.map((rows) =>
-            rows.flatMap((row) => Option.toArray(decodeRelayAgentActivityState(row.stateJson))),
+            rows.flatMap((row) => {
+              const decoded = decodeRelayAgentActivityState(row.stateJson);
+              return Option.isSome(decoded)
+                ? [{ ...decoded.value, waitBeforeRunning: row.waitBeforeRunning }]
+                : [];
+            }),
           ),
           Effect.mapError(
             (cause) =>
