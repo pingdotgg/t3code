@@ -31,6 +31,11 @@ export class CopyTextHapticFeedbackError extends Schema.TaggedError<CopyTextHapt
 interface CopyTextWithHapticOptions {
   readonly target?: string;
   readonly feedback?: "light-impact" | "selection";
+  /**
+   * Reads the clip back and fails when less than `value` is there. For Android, where a clip
+   * crosses processes in a Binder transaction of about 1 MiB and a large one may not come back.
+   */
+  readonly verify?: boolean;
 }
 
 export async function tryCopyTextWithHaptic(
@@ -43,6 +48,10 @@ export async function tryCopyTextWithHaptic(
 
   try {
     await Clipboard.setStringAsync(value);
+    if (options.verify && (await Clipboard.getStringAsync()).length < value.length) {
+      console.error(`Clipboard kept less of the ${target} than was written.`);
+      return false;
+    }
   } catch (cause) {
     const error = new CopyTextClipboardWriteError({ target, cause });
     console.error(error.message, { _tag: error._tag, target, stack: error.stack });

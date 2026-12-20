@@ -32,7 +32,7 @@ import {
 } from "../../navigation/splitView.ts";
 import { copyText } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { useAssetUrl } from "../../state/assets.ts";
+import { refreshAssetUrl, useAssetUrl } from "../../state/assets.ts";
 import { useFilesystemReadAccess } from "../../state/filesystem.ts";
 import { formatQueryError } from "../../state/forge.ts";
 import { projectEnvironment } from "../../state/projects.ts";
@@ -56,7 +56,7 @@ import { MessageMarkdown } from "../thread/MessageMarkdown.tsx";
 import { AudioFilePreview } from "./AudioFilePreview.tsx";
 import { DelimitedFilePreview } from "./DelimitedFilePreview.tsx";
 import { EpubFilePreview } from "./EpubFilePreview.tsx";
-import { FittedImage, urlMenuItems } from "./FilePreviews.tsx";
+import { FittedImage, shareHostFile, urlMenuItems } from "./FilePreviews.tsx";
 import { HtmlFilePreview } from "./HtmlFilePreview.tsx";
 import { ThreadFilesInspectorPane } from "./FilesScreen.tsx";
 import { PdfFilePreview } from "./PdfFilePreview.tsx";
@@ -470,6 +470,25 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
             title: file.truncated ? m(msg("Copy preview")) : m(msg("Copy contents")),
             icon: "doc.on.doc",
             onPress: () => copyText(file.contents),
+          },
+          // The original file, whatever the 1 MB preview and the clipboard hold.
+          {
+            id: "share",
+            title: m(msg("Save or share")),
+            icon: "square.and.arrow.up",
+            onPress: () => {
+              void shareHostFile(
+                () =>
+                  refreshAssetUrl(threadRef.environmentId, {
+                    _tag: "media-file",
+                    threadId: threadRef.threadId,
+                    path: absolutePath,
+                    disposition: "attachment",
+                  }),
+                props.title,
+                m,
+              );
+            },
           },
         ]),
   ];

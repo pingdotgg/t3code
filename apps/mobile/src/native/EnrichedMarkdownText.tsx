@@ -8,7 +8,14 @@ import {
   markdownWithTextDirection,
 } from "../lib/markdownDocument";
 import { useGT } from "gt-react-native";
-import { isValidElement, useMemo, useState, type ReactElement, type ReactNode } from "react";
+import {
+  isValidElement,
+  useMemo,
+  useRef,
+  useState,
+  type ReactElement,
+  type ReactNode,
+} from "react";
 import { Platform, Share, StyleSheet, useWindowDimensions, View } from "react-native";
 import {
   EnrichedMarkdownText,
@@ -17,6 +24,7 @@ import {
   type MarkdownImageBlock,
   type MarkdownLinkOccurrence,
   type MarkdownStyle,
+  type RenderedTextChangeEvent,
   type SelectionCopyEvent,
   type TextSelectionMenuConfig,
 } from "react-native-enriched-markdown";
@@ -33,6 +41,7 @@ import { useRetryingImageSource } from "./useRetryingImageSource";
 import * as Dialog from "../components/ui/Dialog";
 import { attachComposerContextClipboard } from "../lib/composerContextClipboard";
 import { notifyClipboardWriteStart } from "../lib/clipboardWriteObserver";
+import { isSelectAllCopy } from "./selectAllCopy";
 import { writeCopiedSelectionComposerContext } from "./selectionCopyComposerContext";
 import { copyTextWithHaptic } from "../lib/copyTextWithHaptic";
 import type { HighlightScheme } from "../lib/highlights";
@@ -375,8 +384,18 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
     () => decodeComposerContextFragment(props.contextClipboardFragment),
     [props.contextClipboardFragment],
   );
+  const { onSelectAllCopy, onRenderedTextChange } = props;
+  const renderedText = useRef<RenderedTextChangeEvent | null>(null);
+  const onRenderedText = (event: RenderedTextChangeEvent) => {
+    renderedText.current = event;
+    onRenderedTextChange?.(event);
+  };
   const onSelectionCopy = (event: SelectionCopyEvent) => {
     notifyClipboardWriteStart();
+    if (onSelectAllCopy && isSelectAllCopy(event, renderedText.current)) {
+      onSelectAllCopy();
+      return;
+    }
     if (contextClipboardFragment) {
       writeCopiedSelectionComposerContext(
         event,
@@ -524,7 +543,7 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
           accessibilityLabels={accessibilityLabels}
           onTextPress={props.onTextPress}
           highlights={props.highlights}
-          onRenderedTextChange={props.onRenderedTextChange}
+          onRenderedTextChange={onSelectAllCopy ? onRenderedText : onRenderedTextChange}
           onHighlightLayout={props.onHighlightLayout}
         />
       </View>

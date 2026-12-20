@@ -251,17 +251,13 @@ async function readBoundedResponseBytes(
   return bytes.byteLength > maxBytes ? null : bytes;
 }
 
-export async function shareMediaUrl(
+/** Downloads `url` and hands it to the share sheet as a file named `fileName`. */
+async function shareDownloadedFile(
   url: string,
-  media: UrlMediaInfo | undefined,
+  fileName: string,
   resolve: MessageResolver,
+  onTooLarge: () => void | Promise<void>,
 ): Promise<void> {
-  if (media === undefined) {
-    shareUrl(url);
-    return;
-  }
-  const mimeType = inferMediaMimeType(media.name, url, media.mimeType);
-  const fileName = fileNameWithExtension(media.name, mimeType);
   const controller = new AbortController();
   try {
     const response = await platformFetch(url, { signal: controller.signal });
@@ -271,14 +267,14 @@ export async function shareMediaUrl(
     if (Number.isFinite(contentLength) && contentLength > SHARE_FILE_MAX_BYTES) {
       controller.abort();
       void response.body?.cancel?.().catch(() => {});
-      await confirmShareLinkForLargeVideo(url, resolve);
+      await onTooLarge();
       return;
     }
     const bytes = await readBoundedResponseBytes(response, SHARE_FILE_MAX_BYTES, () =>
       controller.abort(),
     );
     if (bytes === null) {
-      await confirmShareLinkForLargeVideo(url, resolve);
+      await onTooLarge();
       return;
     }
     const shared = await shareFile(bytes, shareFileNameForPlatform(fileName));
@@ -292,6 +288,41 @@ export async function shareMediaUrl(
       error instanceof Error ? error.message : resolve(msg("Try again.")),
     );
   }
+}
+
+export async function shareMediaUrl(
+  url: string,
+  media: UrlMediaInfo | undefined,
+  resolve: MessageResolver,
+): Promise<void> {
+  if (media === undefined) {
+    shareUrl(url);
+    return;
+  }
+  const mimeType = inferMediaMimeType(media.name, url, media.mimeType);
+  await shareDownloadedFile(url, fileNameWithExtension(media.name, mimeType), resolve, () =>
+    confirmShareLinkForLargeVideo(url, resolve),
+  );
+}
+
+/**
+ * Shares a host file under its own name: `mintUrl` signs its download when the user asks. A file
+ * too large to hand over as bytes is shared as its link.
+ */
+export async function shareHostFile(
+  mintUrl: () => Promise<string | null>,
+  fileName: string,
+  resolve: MessageResolver,
+): Promise<void> {
+  const url = await mintUrl();
+  if (url === null) {
+    alert(
+      resolve(msg("Could not share file")),
+      resolve(msg("The file could not be loaded. Reconnect and try again.")),
+    );
+    return;
+  }
+  await shareDownloadedFile(url, fileName, resolve, () => shareUrl(url));
 }
 
 /** The menu items for a file's signed URL, like apps/mobile's media actions. */
