@@ -3484,6 +3484,29 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         const isDetachableOpenPromptCommand = (tool: AcpToolCallState) =>
           toolStatus(tool.status) === "running" &&
           flavor.postSettleCommandHold?.isCommand(tool) === true;
+        const isRunningPersistentBackgroundTool = (tool: AcpToolCallState) =>
+          toolStatus(tool.status) === "running" &&
+          flavor.isPersistentBackgroundTool?.(tool) === true;
+        const isSilentBackgroundCommandProgress = (
+          context: ActiveAcpTurn | null,
+          update: EffectAcpSchema.SessionUpdate,
+        ) => {
+          if (context === null || context.replyOpen) return false;
+          if (
+            update.sessionUpdate !== "tool_call_update" ||
+            (update.status !== undefined && update.status !== "in_progress")
+          ) {
+            return false;
+          }
+          const existing = context.tools.get(update.toolCallId);
+          if (existing === undefined) return false;
+          if (isRunningPersistentBackgroundTool(existing)) return true;
+          return (
+            flavor.postSettleCommandHold !== undefined &&
+            flavor.steersWithPrompt !== undefined &&
+            isDetachableOpenPromptCommand(existing)
+          );
+        };
         const hasRunningDetachedOutlivingCommands = Effect.fnUntraced(function* (
           sessionId: string | null,
         ) {
@@ -3970,6 +3993,15 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 !context.subagentsBySessionId.has(notification.sessionId))
             ) {
               return;
+            }
+            if (
+              notification !== undefined &&
+              notification.update.sessionUpdate === "tool_call_update" &&
+              (notification.update.status === undefined ||
+                notification.update.status === "in_progress")
+            ) {
+              const existing = context.tools.get(notification.update.toolCallId);
+              if (existing !== undefined && isRunningPersistentBackgroundTool(existing)) return;
             }
             context.lastProgressAt = yield* Clock.currentTimeMillis;
           });
@@ -8493,17 +8525,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 yield* rearmDeferredFinalize(context);
                 yield* scheduleUnsettledReplyVerification(context);
               } else if (acpRootSessionUpdateIngestsOutput(notification)) {
-                const isRunningCommandProgress =
-                  !context.replyOpen &&
-                  flavor.postSettleCommandHold !== undefined &&
-                  flavor.steersWithPrompt !== undefined &&
-                  update.sessionUpdate === "tool_call_update" &&
-                  (update.status === undefined || update.status === "in_progress") &&
-                  (() => {
-                    const existing = context.tools.get(update.toolCallId);
-                    return existing !== undefined && isDetachableOpenPromptCommand(existing);
-                  })();
-                if (!isRunningCommandProgress) {
+                if (!isSilentBackgroundCommandProgress(context, update)) {
                   context.replyOpen = true;
                   yield* cancelUnsettledReplyVerification(context);
                 }
@@ -9906,20 +9928,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         ) =>
           Effect.suspend(() => {
             if (ACP_PROMPT_ACTIVITY_UPDATES.has(rawNotification.update.sessionUpdate)) {
-              const currentTurn = Ref.getUnsafe(activeTurn);
-              const update = rawNotification.update;
-              const isSilentBackgroundCommandProgress =
-                currentTurn !== null &&
-                !currentTurn.replyOpen &&
-                flavor.postSettleCommandHold !== undefined &&
-                flavor.steersWithPrompt !== undefined &&
-                update.sessionUpdate === "tool_call_update" &&
-                (update.status === undefined || update.status === "in_progress") &&
-                (() => {
-                  const existing = currentTurn.tools.get(update.toolCallId);
-                  return existing !== undefined && isDetachableOpenPromptCommand(existing);
-                })();
-              if (!isSilentBackgroundCommandProgress) {
+              if (
+                !isSilentBackgroundCommandProgress(
+                  Ref.getUnsafe(activeTurn),
+                  rawNotification.update,
+                )
+              ) {
                 promptActivitySeq += 1;
               }
             }
@@ -12272,7 +12286,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           if (openAgentRequests.size > 0) return true;
           if ((yield* Ref.get(pendingRuntimeRequests)).size > 0) return true;
           for (const tool of context.tools.values()) {
-            if (ignoreTool?.(tool) === true) continue;
+            if (ignoreTool?.(tool) === true || isRunningPersistentBackgroundTool(tool)) continue;
             const status = toolStatus(tool.status);
             if (status === "pending" || status === "running" || status === "waiting") return true;
           }

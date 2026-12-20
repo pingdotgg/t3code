@@ -3325,6 +3325,129 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
       }).pipe(Effect.provide(layerSession)),
   );
 
+  it.effect(
+    "detaches a running non-daemon command after reply end even while a daemon command stays running",
+    () =>
+      Effect.gen(function* () {
+        const profile = yield* makeAgyProfile("t3-agy-daemon-detach-");
+        const daemon = {
+          toolCallId: "call_daemon",
+          kind: "execute",
+          title: "vp run dev",
+          rawInput: { CommandLine: "vp run dev", IsDaemon: true },
+        } as const;
+        const build = {
+          toolCallId: "call_build",
+          kind: "execute",
+          title: "vp run mobile:install",
+          rawInput: { CommandLine: "vp run mobile:install", WaitMsBeforeAsync: 10000 },
+        } as const;
+        const turn2UsageSent = yield* Deferred.make<void>();
+        const agy = yield* openRunningCommand(
+          {},
+          {
+            profileDirectory: profile.dir,
+            agentVersion: "1.5.29",
+            holdsFirstPrompt: true,
+            skipInitialUsage: true,
+            initialToolCalls: [
+              { sessionUpdate: "tool_call", ...daemon, status: "in_progress" },
+              { sessionUpdate: "tool_call", ...build, status: "in_progress" },
+            ],
+            onFollowUpPrompt: ({ send }) =>
+              Effect.gen(function* () {
+                yield* send(u.msg("Queued turn answered."));
+                yield* profile.writePlannerStep(1, { status: 3 });
+                yield* send(AGY_USAGE);
+                yield* Deferred.succeed(turn2UsageSent, undefined);
+                return END_TURN;
+              }),
+          },
+        );
+
+        const turn1 = yield* agy.thread.startTurn("turn 1");
+        yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "assistant_message",
+        );
+        yield* profile.writePlannerStep(0, { status: 3 });
+        yield* agy.send(AGY_USAGE);
+        yield* TestClock.adjust("5 seconds");
+        // Daemon log output during the grace window must not reopen replyOpen or abort verification.
+        yield* agy.send({
+          sessionUpdate: "tool_call_update",
+          ...daemon,
+          status: "in_progress",
+          rawOutput: { output: "Listening on http://127.0.0.1:15311" },
+        });
+        yield* TestClock.adjust("6 seconds");
+
+        assert.equal((yield* turn1.awaitTerminal()).status, "completed");
+        assert.equal(agy.controller().cancels(), 0);
+        assert.equal(
+          agy.harness.turnItems(turn1).find((i) => i.nativeItemRef?.nativeId === daemon.toolCallId)
+            ?.status,
+          "completed",
+        );
+        assert.equal(
+          agy.harness.turnItems(turn1).find((i) => i.nativeItemRef?.nativeId === build.toolCallId)
+            ?.status,
+          "running",
+        );
+        assert.deepEqual(
+          agy.harness.eventsOf("provider_thread.updated").at(-1)?.providerThread
+            .pendingBackgroundTasks,
+          [
+            {
+              taskId: build.toolCallId,
+              kind: "command",
+              description: build.title,
+              awaited: true,
+            },
+          ],
+        );
+
+        const turn2 = yield* agy.thread.startTurn("turn 2");
+        yield* Deferred.await(turn2UsageSent);
+        yield* TestClock.adjust("10 seconds");
+        assert.equal((yield* turn2.awaitTerminal()).status, "completed");
+        assert.equal(agy.spawnCount(), 1);
+
+        yield* agy.send(u.cmdDone(build));
+        assert.lengthOf(agy.offers, 1);
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect("does not let a running daemon pause the inactivity watchdog", () =>
+    Effect.gen(function* () {
+      const agy = yield* openRunningCommand(
+        { IsDaemon: true, WaitMsBeforeAsync: 500 },
+        {
+          holdsFirstPrompt: true,
+          skipInitialReply: true,
+          skipInitialUsage: true,
+        },
+      );
+      const turn = yield* agy.thread.startTurn("daemon hang");
+      yield* agy.harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.nativeItemRef?.nativeId === agy.command.toolCallId,
+      );
+      yield* TestClock.adjust("10 minutes");
+      yield* agy.send({
+        sessionUpdate: "tool_call_update",
+        ...agy.command,
+        status: "in_progress",
+        rawOutput: { output: "GET /health 200" },
+      });
+      yield* TestClock.adjust("5 minutes");
+      assert.equal(yield* Queue.take(agy.inactivityChecks), "retired");
+      const failed = yield* turn.awaitTerminal();
+      assert.equal(failed.status, "failed");
+      assert.include(failed.failure?.message ?? "", "15 minutes");
+    }).pipe(Effect.provide(layerSession)),
+  );
+
   it.effect("keeps an open prompt running when PLANNER_RESPONSE still has pending tool calls", () =>
     Effect.gen(function* () {
       const profile = yield* makeAgyProfile("t3-agy-toolcall-");
