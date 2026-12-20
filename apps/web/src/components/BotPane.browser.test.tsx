@@ -60,10 +60,14 @@ describe("BotPaneView", () => {
     await page.viewport(1280, 800);
     useBotPaneStore.setState({ open: false, creation: null });
     const sidebarPress = vi.fn();
+    const pagePress = vi.fn();
     await using screen = await render(
       <SidebarProvider>
         <SidebarEscapeFixture onSidebarPress={sidebarPress} />
         <main className="relative flex-1">
+          <button type="button" className="mt-40" onClick={pagePress}>
+            Page behind
+          </button>
           <CommandDialog>
             <BotPaneView target={target} />
           </CommandDialog>
@@ -134,6 +138,9 @@ describe("BotPaneView", () => {
 
     expect(useBotPaneStore.getState().open).toBe(false);
     expect(screen.router!.state.location.href).toBe("/pull-requests?state=open");
+    // The closed pane stays mounted for its next open, and nothing of it covers the page.
+    await page.getByRole("button", { name: "Page behind" }).click();
+    expect(pagePress).toHaveBeenCalledOnce();
   });
 
   it("leaves an Esc the composer used to the composer, and closes on any other Esc there", async () => {

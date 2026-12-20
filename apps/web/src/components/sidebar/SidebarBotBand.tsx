@@ -57,7 +57,14 @@ function useBotPaneJoined() {
 /** The joined pane's left edge, drawn over the sidebar's border in the bridge's line color. */
 export function SidebarBotPaneEdge() {
   const joined = useBotPaneJoined();
-  return <div aria-hidden data-slot="sidebar-bot-pane-edge" data-open={joined || undefined} />;
+  return (
+    <div
+      aria-hidden
+      data-slot="sidebar-bot-pane-edge"
+      data-open={joined || undefined}
+      className="peer/bot-pane-edge"
+    />
+  );
 }
 
 /** The blob under the capsule takes its width, which follows the capsule's live text. */
