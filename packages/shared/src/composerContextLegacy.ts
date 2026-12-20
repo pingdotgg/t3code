@@ -368,6 +368,34 @@ export function legacyReviewCommentSpans(text: string): Array<{ start: number; e
   return spans;
 }
 
+function isInsideUrl(text: string, at: number): boolean {
+  let start = at;
+  while (start > 0 && !/\s/.test(text[start - 1]!)) start -= 1;
+  const prefix = text.slice(start, at);
+  const sep = prefix.lastIndexOf("://");
+  if (sep <= 0) return false;
+  const schemeMatch = /(?:^|[^a-z\d+.-])[a-z][a-z\d+.-]*$/i.exec(prefix.slice(0, sep));
+  if (!schemeMatch) return false;
+  const quotedWithSingle = schemeMatch[0]![0] === "'";
+  let parens = 0;
+  let brackets = 0;
+  for (const ch of prefix.slice(sep + 3)) {
+    if (ch === "<" || ch === ">" || ch === '"' || ch === "`" || (quotedWithSingle && ch === "'")) {
+      return false;
+    }
+    if (ch === "(") parens += 1;
+    else if (ch === ")") {
+      parens -= 1;
+      if (parens < 0) return false;
+    } else if (ch === "[") brackets += 1;
+    else if (ch === "]") {
+      brackets -= 1;
+      if (brackets < 0) return false;
+    }
+  }
+  return true;
+}
+
 /** Where `label` first appears not glued to a word, path or address on either side, or -1. */
 export function indexOfStandaloneTerminalLabel(text: string, label: string): number {
   let at = text.indexOf(label);
@@ -376,8 +404,11 @@ export function indexOfStandaloneTerminalLabel(text: string, label: string): num
   // BMP, so `𐐀@build:7` would become a chip.
   while (
     at !== -1 &&
-    (/(?:\p{L}|\p{N}|\p{M}|[_@.:/\\-])$/u.test(text.slice(Math.max(0, at - 2), at)) ||
-      /^(?:[\p{L}\p{N}\p{M}_/\\-]|[.@]+[\p{L}\p{N}\p{M}_-])/u.test(text.slice(at + label.length)))
+    (/(?:\p{L}|\p{N}|\p{M}|[_@.:/\\?=#&+-])$/u.test(text.slice(Math.max(0, at - 2), at)) ||
+      /^(?:[\p{L}\p{N}\p{M}_/\\=&-]|[.@?#:+]+[\p{L}\p{N}\p{M}_@/%~-])/u.test(
+        text.slice(at + label.length),
+      ) ||
+      isInsideUrl(text, at))
   ) {
     at = text.indexOf(label, at + 1);
   }
