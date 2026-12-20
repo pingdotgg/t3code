@@ -28,7 +28,7 @@ const todo = (
   id: string,
   status: string,
   parentId: string | null = null,
-  extra: { readonly title?: string | null; readonly text?: string } = {},
+  extra: { readonly title?: string; readonly text?: string } = {},
 ) => ({ id, parentId, text: `text of ${id}`, status, dueAt: null, ...extra });
 
 const ids = (trees: ReadonlyArray<BotTodo>) => trees.map((tree) => tree.id);
@@ -83,25 +83,17 @@ describe("parseBotTodoTree", () => {
     expect(tree?.open[2]?.children).toEqual([]);
   });
 
-  it("titles a to-do with its title, or with its text's first line when the title is blank", () => {
+  it("titles a to-do with its title over its text, or with its text when it has no title", () => {
     const heading = (extra: Parameters<typeof todo>[3]) => {
       const first = parseBotTodoTree(JSON.stringify([todo("a", "open", null, extra)]))?.open[0];
       return { title: first?.title, content: first?.content };
     };
-    expect(heading({ title: "Ship\nit", text: "The whole plan" })).toEqual({
+    expect(heading({ title: "Ship it", text: "The whole plan" })).toEqual({
       title: "Ship it",
       content: "The whole plan",
     });
     expect(heading({ title: "Same", text: "Same" })).toEqual({ title: "Same", content: null });
-    expect(heading({ text: "One long line" })).toEqual({ title: "One long line", content: null });
-    expect(heading({ title: null, text: "First\nsecond\nthird" })).toEqual({
-      title: "First",
-      content: "second\nthird",
-    });
-    expect(heading({ title: "  ", text: "Only text" })).toEqual({
-      title: "Only text",
-      content: null,
-    });
+    expect(heading({ text: "First\nsecond" })).toEqual({ title: "First\nsecond", content: null });
   });
 
   it("reports contents it does not know as unreadable, never as an empty list", () => {

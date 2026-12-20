@@ -971,7 +971,7 @@ function TodoRow(props: {
           <span
             className={cn(
               "text-sm font-medium",
-              textOpen ? "wrap-anywhere" : "truncate",
+              textOpen ? "whitespace-pre-wrap wrap-anywhere" : "truncate",
               closed ? "text-muted-foreground" : "text-foreground",
               todo.status === "cancelled" && "line-through",
             )}
