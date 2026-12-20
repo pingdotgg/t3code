@@ -67,6 +67,7 @@ import {
   type ReactNode,
   type Ref,
   type RefObject,
+  use,
   useEffect,
   useEffectEvent,
   useImperativeHandle,
@@ -75,6 +76,7 @@ import {
   useState,
 } from "react";
 
+import { HiddenThreadContext } from "./chat/backgroundThread";
 import { isElectron } from "~/env";
 import type { DesktopPreviewOverlay } from "~/previewStateStore";
 import { linkedThreadTitle } from "~/linkedThreadSurface";
@@ -506,10 +508,11 @@ function RightPanelEmptyState(props: {
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes a capture-phase window keydown listener for surface shortcuts while the menu is mounted
   useEffect(() => {
+    if (!props.open) return;
     const handler = (event: KeyboardEvent) => handleShortcut(event);
     view.addEventListener("keydown", handler, true);
     return () => view.removeEventListener("keydown", handler, true);
-  }, [view]);
+  }, [props.open, view]);
 
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
@@ -1457,7 +1460,9 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
   ] as const;
   const canAddSurface = addSurfaceActions.some((action) => action.available);
 
-  if ((props.open === false || !canAddSurface) && addSurfaceMenuOpen) setAddSurfaceMenuOpen(false);
+  const hidden = use(HiddenThreadContext);
+  const active = props.open !== false && !hidden;
+  if ((!active || !canAddSurface) && addSurfaceMenuOpen) setAddSurfaceMenuOpen(false);
 
   // The panel is open whenever this button shows, so the label resolves the binding as open.
   const addSurfaceShortcutLabel = shortcutLabelForCommand(props.keybindings, "rightPanel.new", {
@@ -1492,7 +1497,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes document keydown and the desktop menu action (forwarded from a focused browser page) for the new surface shortcut while the panel is open and can add a surface
   useEffect(() => {
-    if (props.open === false || !canAddSurface) return;
+    if (!active || !canAddSurface) return;
     view.document.addEventListener("keydown", onNewSurfaceKeyDown, true);
     // The browser page that forwards the action is in the main window.
     const unsubscribe =
@@ -1501,7 +1506,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       view.document.removeEventListener("keydown", onNewSurfaceKeyDown, true);
       unsubscribe?.();
     };
-  }, [props.open, canAddSurface, view]);
+  }, [active, canAddSurface, view]);
 
   const handleAddSurfaceMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     const action = surfaceShortcutActionForKey(addSurfaceActions, event.nativeEvent);
@@ -1989,7 +1994,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       <div className="relative flex min-h-0 flex-1 flex-col" data-right-panel-surface-content>
         {props.activeSurfaceId === null ? (
           <RightPanelEmptyState
-            open={props.open ?? true}
+            open={active}
             onAddBrowser={props.onAddBrowser}
             onAddBrowserInProfile={props.onAddBrowserInProfile}
             browserProfiles={browserProfiles}

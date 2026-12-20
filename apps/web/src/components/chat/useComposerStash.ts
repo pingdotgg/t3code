@@ -191,6 +191,7 @@ export function useComposerStash(input: {
   const setComposerDraftEnvironmentContexts = useComposerDraftStore(
     (store) => store.setEnvironmentContexts,
   );
+  const hiddenThread = use(HiddenThreadContext);
   const [openMenuAnchor, setOpenMenuAnchor] = useState<{
     readonly prompt: string;
     readonly composerMenuOpen: boolean;
@@ -199,7 +200,7 @@ export function useComposerStash(input: {
   const toggleOpen = () =>
     setOpenMenuAnchor((current) => (current === null ? { prompt, composerMenuOpen } : null));
   if (openMenuAnchor !== null) {
-    if (openMenuAnchor.prompt !== prompt) {
+    if (hiddenThread || openMenuAnchor.prompt !== prompt) {
       setOpenMenuAnchor(null);
     } else if (openMenuAnchor.composerMenuOpen !== composerMenuOpen) {
       setOpenMenuAnchor(composerMenuOpen ? null : { prompt, composerMenuOpen });
@@ -964,7 +965,6 @@ export function useComposerStash(input: {
   });
   // Capture phase while the composer is mounted, so Mod+S never reaches the browser's save
   // dialog even when a focused widget (the model picker search) stops the key.
-  const hiddenThread = use(HiddenThreadContext);
   const readShortcutContext = useStableCallback(() => ({
     terminalOpen: Boolean(
       selectThreadTerminalUiState(

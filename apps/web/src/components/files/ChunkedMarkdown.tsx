@@ -639,8 +639,10 @@ export function ChunkedMarkdown(props: {
         if (!node) return;
         // Native Select All selects the whole page, so the copy event fires outside the preview.
         const { ownerDocument } = node;
-        const copyWholeFile = (event: ClipboardEvent) =>
-          copyEnclosedMarkdown(event, node, joinMarkdownChunks(chunks));
+        const copyWholeFile = (event: ClipboardEvent) => {
+          if (!node.closest("[inert]"))
+            copyEnclosedMarkdown(event, node, joinMarkdownChunks(chunks));
+        };
         ownerDocument.addEventListener("copy", copyWholeFile);
         return () => ownerDocument.removeEventListener("copy", copyWholeFile);
       }}

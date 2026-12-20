@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { use, useEffect, useRef, useState } from "react";
 import { isElementOfAnyWindow, useOwnerWindow } from "../../lib/ownerWindow";
 import { isInSideChatPane } from "../../lib/sideChatPane";
 import type { AssistantCitationRequest, AssistantCitationTarget } from "./AssistantCitationSource";
+import { HiddenThreadContext } from "./backgroundThread";
 import type { CitationPhase } from "./citationProcedure";
 
 const CITATION_SCROLL_KEYS = new Set([
@@ -146,7 +147,7 @@ export function useAssistantCitationTarget({
   }, [current]);
   const settled = current !== null && settlement?.target === current.target ? settlement : null;
   const phaseFailed = phase?._tag === "failed";
-  const canDismiss = !phaseFailed && settled?.dismissed !== true;
+  const canDismiss = !use(HiddenThreadContext) && !phaseFailed && settled?.dismissed !== true;
   // Escape and pointerdown dismiss before the viewport mounts; the viewport
   // listeners join once it exists.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes document and viewport listeners that dismiss the pending citation scroll
