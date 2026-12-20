@@ -415,4 +415,23 @@ describe("resolveInitialServerAuthGateState", () => {
     await expect(pending).resolves.toEqual({ status: "authenticated" });
     expect(testApi.calls.browserSession).toEqual([{ credential: "delayed-desktop-token" }]);
   });
+
+  it("does not wait when desktopBridge reports no primary local environment entry", async () => {
+    const testApi = await installAuthApi({
+      session: () => unauthenticatedSession(DESKTOP_AUTH),
+    });
+
+    const testWindow = installTestBrowser("http://localhost/");
+    testWindow.desktopBridge = {
+      getLocalEnvironmentBootstraps: () => [],
+    } as unknown as DesktopBridge;
+
+    const { resolveInitialServerAuthGateState } = await import("./environments/primary");
+
+    await expect(resolveInitialServerAuthGateState()).resolves.toEqual({
+      status: "requires-auth",
+      auth: DESKTOP_AUTH,
+    });
+    expect(testApi.calls.browserSession).toEqual([]);
+  });
 });

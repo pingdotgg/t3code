@@ -1,5 +1,5 @@
 import { useGT } from "gt-react";
-import { ArrowLeftIcon, BookMarkedIcon, PanelRightIcon, SettingsIcon } from "lucide-react";
+import { ArrowLeftIcon, PanelRightIcon } from "lucide-react";
 import type { RefObject } from "react";
 
 import { cn } from "../../lib/utils";
@@ -88,19 +88,11 @@ export function BotRouterHeaderAddon({
 }
 
 export function BotRouterHeaderTrailing({
-  memoryActive = false,
-  onOpenMemory,
-  settingsActive = false,
-  onOpenSettings,
   missionPanelOpen = true,
   pendingCount = 0,
   hasDanger = false,
   onToggleMissionPanel,
 }: {
-  readonly memoryActive?: boolean | undefined;
-  readonly onOpenMemory?: () => void;
-  readonly settingsActive?: boolean | undefined;
-  readonly onOpenSettings?: (() => void) | undefined;
   readonly missionPanelOpen?: boolean | undefined;
   readonly pendingCount?: number | undefined;
   readonly hasDanger?: boolean | undefined;
@@ -110,35 +102,6 @@ export function BotRouterHeaderTrailing({
   const collapsedCount = !missionPanelOpen ? pendingCount : 0;
   return (
     <span className="flex min-w-0 shrink-0 items-center gap-1 [-webkit-app-region:no-drag]">
-      {onOpenMemory && (
-        <Button
-          type="button"
-          variant={memoryActive ? "secondary" : "ghost"}
-          size="xs"
-          aria-pressed={memoryActive}
-          data-bot-details-trigger
-          className="shrink-0 [-webkit-app-region:no-drag]"
-          aria-label={gt`Memory & instructions`}
-          onClick={onOpenMemory}
-        >
-          <BookMarkedIcon className="size-4" aria-hidden strokeWidth={1.5} />
-          <span className="max-sm:sr-only">{gt`Memory & instructions`}</span>
-        </Button>
-      )}
-      {onOpenSettings === undefined ? null : (
-        <Button
-          type="button"
-          variant={settingsActive ? "secondary" : "ghost"}
-          size="icon-sm"
-          aria-pressed={settingsActive}
-          data-bot-details-trigger
-          className="shrink-0 [-webkit-app-region:no-drag]"
-          aria-label={gt`Bot settings`}
-          onClick={onOpenSettings}
-        >
-          <SettingsIcon className="size-4" aria-hidden strokeWidth={1.5} />
-        </Button>
-      )}
       {onToggleMissionPanel === undefined ? null : (
         <Button
           type="button"

@@ -88,21 +88,24 @@ export function useShownImageAssetUrlState(
   return state._tag === "Success" ? state : (next?.state ?? state);
 }
 
+function resolveLiveAssetUrl(environmentId: EnvironmentId, relativeUrl: string): string | null {
+  const connection = readPreparedConnection(environmentId);
+  return connection === null ? null : resolveAssetUrl(connection.httpBaseUrl, relativeUrl);
+}
+
 export function useAssetUrlRefresh(
   environmentId: EnvironmentId | null,
   resource: AssetResource | null,
 ): () => Promise<string | null> {
-  const connection = usePreparedConnection(environmentId);
-  const httpBaseUrl = connection._tag === "Some" ? connection.value.httpBaseUrl : null;
   const refresh = useAtomQueryRunner(assetEnvironment.createUrl, {
     reportFailure: false,
     refresh: true,
   });
   return async () => {
-    if (environmentId === null || resource === null || httpBaseUrl === null) return null;
+    if (environmentId === null || resource === null) return null;
     const result = await refresh({ environmentId, input: { resource } });
     if (result._tag === "Failure") throw squashAtomCommandFailure(result);
-    return resolveAssetUrl(httpBaseUrl, result.value.relativeUrl);
+    return resolveLiveAssetUrl(environmentId, result.value.relativeUrl);
   };
 }
 
@@ -117,9 +120,7 @@ export function useAssetResourceRefresher(
   return async (resource) => {
     const result = await refresh({ environmentId, input: { resource } });
     if (result._tag !== "Success") return null;
-    const connection = readPreparedConnection(environmentId);
-    if (connection === null) return null;
-    return resolveAssetUrl(connection.httpBaseUrl, result.value.relativeUrl);
+    return resolveLiveAssetUrl(environmentId, result.value.relativeUrl);
   };
 }
 

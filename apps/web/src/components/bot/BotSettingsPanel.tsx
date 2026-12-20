@@ -30,16 +30,12 @@ import {
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Switch } from "../ui/switch";
 import { stackedThreadToast, toastManager } from "../ui/toast";
-import { BotMemoryInstructionsPanel, type BotMemoryTab } from "./BotMemoryInstructionsPanel";
 import { BotPetIcon } from "./BotPetIcon";
 
 export function BotSettingsPanel({
   environmentId,
   botName,
   botIcon,
-  memoryTab,
-  onMemoryTabChange,
-  collapsible = false,
   forceExpanded = false,
   onExpandedChange,
   onOpenMemory,
@@ -48,13 +44,10 @@ export function BotSettingsPanel({
   readonly environmentId: EnvironmentId;
   readonly botName: string;
   readonly botIcon?: BotIconId | null | undefined;
-  readonly memoryTab: BotMemoryTab;
-  readonly onMemoryTabChange: (tab: BotMemoryTab) => void;
-  readonly collapsible?: boolean | undefined;
   readonly forceExpanded?: boolean | undefined;
   readonly onExpandedChange?: ((expanded: boolean) => void) | undefined;
-  readonly onOpenMemory?: (() => void) | undefined;
-  readonly onOpenWatchdog?: (() => void) | undefined;
+  readonly onOpenMemory: () => void;
+  readonly onOpenWatchdog: () => void;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -67,15 +60,14 @@ export function BotSettingsPanel({
   );
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
   const [savingSupervision, setSavingSupervision] = useState(false);
-  const [memoryOpen, setMemoryOpen] = useState(false);
   const [storedExpanded, setStoredExpanded] = useLocalStorage(
     `bot-details-config-expanded:${environmentId}`,
     false,
     Schema.Boolean,
   );
-  const expanded = !collapsible || forceExpanded || storedExpanded;
+  const expanded = forceExpanded || storedExpanded;
   const watchdogQuery = useEnvironmentQuery(
-    !memoryOpen ? serverEnvironment.botWatchdogSnapshot({ environmentId, input: {} }) : null,
+    serverEnvironment.botWatchdogSnapshot({ environmentId, input: {} }),
   );
   const watchdog = watchdogQuery.data ?? null;
   const watchdogTargets = withBotTarget(watchdog?.botTarget, watchdog?.targets ?? []);
@@ -148,96 +140,60 @@ export function BotSettingsPanel({
     onExpandedChange?.(next);
   };
 
-  const openMemory = () => {
-    if (onOpenMemory !== undefined) {
-      onOpenMemory();
-      return;
-    }
-    setMemoryOpen(true);
-  };
-
-  if (memoryOpen) {
-    return (
-      <BotMemoryInstructionsPanel
-        environmentId={environmentId}
-        activeTab={memoryTab}
-        onTabChange={onMemoryTabChange}
-        onBack={() => setMemoryOpen(false)}
-      />
-    );
-  }
-
   return (
     <div data-bot-settings-panel className="flex min-w-0 flex-col px-2 pt-2 pb-2">
       <div className="flex min-w-0 items-center gap-0.5">
-        {collapsible ? (
-          <ThreadDetailsControl
-            part="row"
-            aria-expanded={expanded}
-            onClick={toggleExpanded}
-            className="min-w-0 flex-1"
+        <ThreadDetailsControl
+          part="row"
+          aria-expanded={expanded}
+          onClick={toggleExpanded}
+          className="min-w-0 flex-1"
+        >
+          <BotPetIcon icon={resolvedIcon} />
+          <span
+            data-privacy="title"
+            className={cn(
+              THREAD_DETAILS_PANEL_LABEL_CLASS,
+              "min-w-0 truncate text-sm font-semibold text-foreground",
+            )}
           >
-            <BotPetIcon icon={resolvedIcon} />
+            {botName}
+          </span>
+          {!expanded && watchdogHasAlert ? (
             <span
-              data-privacy="title"
-              className={cn(
-                THREAD_DETAILS_PANEL_LABEL_CLASS,
-                "min-w-0 truncate text-sm font-semibold text-foreground",
-              )}
-            >
-              {botName}
-            </span>
-            {!expanded && watchdogHasAlert ? (
-              <span
-                aria-hidden
-                className={cn(
-                  "size-1.5 shrink-0 rounded-full",
-                  openCircuits > 0 ? "bg-destructive" : "bg-warning",
-                )}
-              />
-            ) : null}
-            <ChevronDownIcon
               aria-hidden
-              strokeWidth={1.5}
               className={cn(
-                "size-3.5 shrink-0 text-muted-foreground transition-transform",
-                expanded && "rotate-180",
+                "size-1.5 shrink-0 rounded-full",
+                openCircuits > 0 ? "bg-destructive" : "bg-warning",
               )}
             />
-          </ThreadDetailsControl>
-        ) : (
-          <div className="flex h-8 min-w-0 flex-1 items-center gap-2 px-2.5">
-            <BotPetIcon icon={resolvedIcon} />
-            <span
-              data-privacy="title"
-              className={cn(
-                THREAD_DETAILS_PANEL_LABEL_CLASS,
-                "min-w-0 flex-1 truncate text-sm font-semibold text-foreground",
-              )}
-            >
-              {botName}
-            </span>
-          </div>
-        )}
-        <div className="flex shrink-0 items-center gap-0.5 pe-0.5">
-          {collapsible ? (
-            <SharedTooltipTrigger
-              label={gt`Memory & instructions`}
-              render={<span className="flex" />}
-            >
-              <ThreadDetailsControl
-                part="icon"
-                aria-label={gt`Memory & instructions`}
-                onClick={openMemory}
-              >
-                <BookMarkedIcon
-                  className={THREAD_DETAILS_PANEL_ICON_CLASS}
-                  aria-hidden
-                  strokeWidth={1.5}
-                />
-              </ThreadDetailsControl>
-            </SharedTooltipTrigger>
           ) : null}
+          <ChevronDownIcon
+            aria-hidden
+            strokeWidth={1.5}
+            className={cn(
+              "size-3.5 shrink-0 text-muted-foreground transition-transform",
+              expanded && "rotate-180",
+            )}
+          />
+        </ThreadDetailsControl>
+        <div className="flex shrink-0 items-center gap-0.5 pe-0.5">
+          <SharedTooltipTrigger
+            label={gt`Memory & instructions`}
+            render={<span className="flex" />}
+          >
+            <ThreadDetailsControl
+              part="icon"
+              aria-label={gt`Memory & instructions`}
+              onClick={onOpenMemory}
+            >
+              <BookMarkedIcon
+                className={THREAD_DETAILS_PANEL_ICON_CLASS}
+                aria-hidden
+                strokeWidth={1.5}
+              />
+            </ThreadDetailsControl>
+          </SharedTooltipTrigger>
           <SharedTooltipTrigger label={gt`Open full settings`} render={<span className="flex" />}>
             <ThreadDetailsControl
               part="icon"
@@ -272,72 +228,32 @@ export function BotSettingsPanel({
             />
           </div>
 
-          {onOpenWatchdog !== undefined ? (
-            <SharedTooltipTrigger
-              render={
-                <ThreadDetailsControl
-                  part="row"
-                  onClick={onOpenWatchdog}
-                  className="justify-between"
-                />
-              }
-              label={watchdogTooltip}
-            >
-              <span className="min-w-0 truncate text-xs text-foreground/85">
-                {gt`Background watchdog`}
-              </span>
-              <span className="flex shrink-0 items-center gap-1.5">
-                <span
-                  aria-hidden
-                  className={cn("size-1.5 shrink-0 rounded-full", watchdogDotClass)}
-                />
-                <span className={cn("text-2xs font-medium", watchdogTextClass)}>
-                  {watchdogLabel}
-                </span>
-                <ChevronRightIcon
-                  className="size-3.5 shrink-0 text-muted-foreground"
-                  aria-hidden
-                  strokeWidth={1.5}
-                />
-              </span>
-            </SharedTooltipTrigger>
-          ) : (
-            <SharedTooltipTrigger
-              render={
-                <div className="flex h-8 min-w-0 items-center justify-between gap-2 rounded-lg px-2.5 text-xs" />
-              }
-              label={watchdogTooltip}
-            >
-              <span className="min-w-0 truncate text-foreground/85">{gt`Background watchdog`}</span>
-              <span className="flex shrink-0 items-center gap-1.5">
-                <span
-                  aria-hidden
-                  className={cn("size-1.5 shrink-0 rounded-full", watchdogDotClass)}
-                />
-                <span className={cn("text-2xs font-medium", watchdogTextClass)}>
-                  {watchdogLabel}
-                </span>
-              </span>
-            </SharedTooltipTrigger>
-          )}
-
-          {!collapsible ? (
-            <ThreadDetailsControl part="row" onClick={openMemory} className="justify-between">
-              <span className="flex min-w-0 items-center gap-2 text-xs text-foreground/85">
-                <BookMarkedIcon
-                  className={THREAD_DETAILS_PANEL_ICON_CLASS}
-                  aria-hidden
-                  strokeWidth={1.5}
-                />
-                <span className="truncate">{gt`Memory & instructions`}</span>
-              </span>
+          <SharedTooltipTrigger
+            render={
+              <ThreadDetailsControl
+                part="row"
+                onClick={onOpenWatchdog}
+                className="justify-between"
+              />
+            }
+            label={watchdogTooltip}
+          >
+            <span className="min-w-0 truncate text-xs text-foreground/85">
+              {gt`Background watchdog`}
+            </span>
+            <span className="flex shrink-0 items-center gap-1.5">
+              <span
+                aria-hidden
+                className={cn("size-1.5 shrink-0 rounded-full", watchdogDotClass)}
+              />
+              <span className={cn("text-2xs font-medium", watchdogTextClass)}>{watchdogLabel}</span>
               <ChevronRightIcon
                 className="size-3.5 shrink-0 text-muted-foreground"
                 aria-hidden
                 strokeWidth={1.5}
               />
-            </ThreadDetailsControl>
-          ) : null}
+            </span>
+          </SharedTooltipTrigger>
         </div>
       ) : null}
     </div>

@@ -290,6 +290,7 @@ async function waitForAuthenticatedSessionAfterBootstrap(): Promise<AuthSessionS
 const TRANSIENT_BOOTSTRAP_STATUS_CODES = new Set([502, 503, 504]);
 const BOOTSTRAP_RETRY_TIMEOUT_MS = 15_000;
 const DESKTOP_BOOTSTRAP_RETRY_TIMEOUT_MS = 90_000;
+const DESKTOP_BOOTSTRAP_TOKEN_WAIT_TIMEOUT_MS = 10_000;
 const BOOTSTRAP_RETRY_STEP_MS = 500;
 
 function resolveBootstrapRetryTimeoutMs(): number {
@@ -318,17 +319,32 @@ async function retryTransientBootstrap<T>(operation: () => Promise<T>): Promise<
   }
 }
 
+function hasPendingDesktopPrimaryBootstrap(): boolean {
+  const bootstraps = window.desktopBridge?.getLocalEnvironmentBootstraps() ?? [];
+  const primary = bootstraps.find((entry) => entry.id === PRIMARY_LOCAL_ENVIRONMENT_ID);
+  return (
+    primary !== undefined &&
+    !(typeof primary.bootstrapToken === "string" && primary.bootstrapToken.length > 0)
+  );
+}
+
 async function waitForDesktopBootstrapCredential(): Promise<string | null> {
   const initial = getDesktopBootstrapCredential();
   if (initial !== null || typeof window === "undefined" || window.desktopBridge === undefined) {
     return initial;
   }
+  if (!hasPendingDesktopPrimaryBootstrap()) {
+    return null;
+  }
   const startedAt = Date.now();
-  while (Date.now() - startedAt < DESKTOP_BOOTSTRAP_RETRY_TIMEOUT_MS) {
+  while (Date.now() - startedAt < DESKTOP_BOOTSTRAP_TOKEN_WAIT_TIMEOUT_MS) {
     await waitForBootstrapRetry(BOOTSTRAP_RETRY_STEP_MS);
     const credential = getDesktopBootstrapCredential();
     if (credential !== null) {
       return credential;
+    }
+    if (!hasPendingDesktopPrimaryBootstrap()) {
+      return null;
     }
   }
   return null;

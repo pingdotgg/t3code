@@ -3966,6 +3966,7 @@ const zhCN: Readonly<Record<string, string>> = {
   "Could not load older threads. Retry": "无法加载更早的会话，请重试",
   "No projects yet": "暂无项目",
   "All projects": "全部项目",
+  "{project} ({count})": "{project} 等{count}个",
   "Thread action unavailable": "会话操作不可用",
   "This connection cannot change one or more selected threads.":
     "此连接无权修改一个或多个所选会话。",

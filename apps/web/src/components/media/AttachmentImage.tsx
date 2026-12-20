@@ -58,8 +58,32 @@ export function AttachmentImage({
       {...(onDecodeError ? { onDecodeError } : {})}
     />
   ) : (
-    <RetryingImage key={props.src ?? ""} {...props} onRefreshSrc={onRefreshSrc} />
+    <RetryingImage {...props} onRefreshSrc={onRefreshSrc} />
   );
+}
+
+type RetryImageState = {
+  /** Latest parent `src` prop observed by this retry cycle. */
+  readonly propSrc: string | undefined;
+  /** Current `src` rendered on the underlying `<img>`. */
+  readonly displaySrc: string | undefined;
+  /** URL most recently returned by `onRefreshSrc`, so a matching parent update keeps `attempt`. */
+  readonly refreshedSrc: string | null;
+  /** True while an `onRefreshSrc` call is in flight and may trigger a parent `src` update. */
+  readonly refreshing: boolean;
+  readonly attempt: number;
+  readonly failed: boolean;
+};
+
+function initialRetryState(src: string | undefined): RetryImageState {
+  return {
+    propSrc: src,
+    displaySrc: src,
+    refreshedSrc: null,
+    refreshing: false,
+    attempt: 0,
+    failed: false,
+  };
 }
 
 function RetryingImage({
@@ -71,33 +95,61 @@ function RetryingImage({
 }: ComponentProps<"img"> & {
   readonly onRefreshSrc?: (() => Promise<string | null>) | undefined;
 }) {
-  const [state, setState] = useState<{
-    readonly src: string | undefined;
-    readonly attempt: number;
-    readonly failed: boolean;
-  }>({ src, attempt: 0, failed: false });
+  const [state, setState] = useState<RetryImageState>(() => initialRetryState(src));
   const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mountedRef = useRef(true);
 
-  const retryOnOnline = useEffectEvent(() => {
-    if (!state.failed || !isRetryableNetworkImageSrc(src)) return;
-    const nextAttempt = state.attempt + 1;
-    const currentSrc = state.src;
-    void Promise.resolve(onRefreshSrc ? onRefreshSrc().catch(() => null) : null).then(
-      (refreshedUrl) => {
-        if (!mountedRef.current) return;
-        const base = refreshedUrl && isRetryableNetworkImageSrc(refreshedUrl) ? refreshedUrl : src;
-        setState({
-          src: base !== currentSrc ? base : appendRetryParam(base, nextAttempt),
+  if (src !== state.propSrc) {
+    if (src !== undefined && src === state.refreshedSrc) {
+      setState({ ...state, propSrc: src });
+    } else if (state.refreshing) {
+      setState({
+        propSrc: src,
+        displaySrc: src,
+        refreshedSrc: src ?? null,
+        refreshing: false,
+        attempt: state.attempt + 1,
+        failed: false,
+      });
+    } else {
+      setState(initialRetryState(src));
+    }
+  }
+
+  const runRetry = (
+    baseSrc: string,
+    currentDisplaySrc: string | undefined,
+    nextAttempt: number,
+  ) => {
+    setState((current) => ({ ...current, refreshing: true }));
+    const refresh = onRefreshSrc;
+    void Promise.resolve(refresh ? refresh().catch(() => null) : null).then((refreshedUrl) => {
+      if (!mountedRef.current) return;
+      const freshUrl =
+        refreshedUrl && isRetryableNetworkImageSrc(refreshedUrl) ? refreshedUrl : null;
+      setState((current) => {
+        if (!current.refreshing || current.propSrc !== baseSrc) return current;
+        const base = freshUrl ?? baseSrc;
+        return {
+          propSrc: current.propSrc,
+          displaySrc: base !== currentDisplaySrc ? base : appendRetryParam(base, nextAttempt),
+          refreshedSrc: freshUrl,
+          refreshing: false,
           attempt: nextAttempt,
           failed: false,
-        });
-      },
-    );
+        };
+      });
+    });
+  };
+
+  const retryOnOnline = useEffectEvent(() => {
+    if (!state.failed || !isRetryableNetworkImageSrc(src)) return;
+    runRetry(src, state.displaySrc, state.attempt + 1);
   });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels pending retry timers on unmount and retries failed loads when browser connectivity returns
   useEffect(() => {
+    if (!isRetryableNetworkImageSrc(src)) return;
     mountedRef.current = true;
     const handleOnline = () => retryOnOnline();
     window.addEventListener("online", handleOnline);
@@ -109,15 +161,15 @@ function RetryingImage({
         retryTimerRef.current = null;
       }
     };
-  }, []);
+  }, [src]);
 
   const handleLoad = (event: SyntheticEvent<HTMLImageElement>) => {
     if (retryTimerRef.current !== null) {
       clearTimeout(retryTimerRef.current);
       retryTimerRef.current = null;
     }
-    if (state.failed) {
-      setState((current) => ({ ...current, failed: false }));
+    if (state.failed || state.refreshing) {
+      setState((current) => ({ ...current, failed: false, refreshing: false }));
     }
     onLoad?.(event);
   };
@@ -125,7 +177,11 @@ function RetryingImage({
   const handleError = (event: SyntheticEvent<HTMLImageElement>) => {
     const delayMs = TRANSIENT_RETRY_DELAYS_MS[state.attempt];
     if (delayMs === undefined || !isRetryableNetworkImageSrc(src)) {
-      setState((current) => (current.failed ? current : { ...current, failed: true }));
+      setState((current) =>
+        current.failed && !current.refreshing
+          ? current
+          : { ...current, failed: true, refreshing: false },
+      );
       onError?.(event);
       return;
     }
@@ -133,23 +189,14 @@ function RetryingImage({
       clearTimeout(retryTimerRef.current);
     }
     const nextAttempt = state.attempt + 1;
-    const currentSrc = state.src;
-    const refresh = onRefreshSrc;
+    const currentDisplaySrc = state.displaySrc;
     retryTimerRef.current = setTimeout(() => {
       retryTimerRef.current = null;
-      void Promise.resolve(refresh ? refresh().catch(() => null) : null).then((refreshedUrl) => {
-        if (!mountedRef.current) return;
-        const base = refreshedUrl && isRetryableNetworkImageSrc(refreshedUrl) ? refreshedUrl : src;
-        setState({
-          src: base !== currentSrc ? base : appendRetryParam(base, nextAttempt),
-          attempt: nextAttempt,
-          failed: false,
-        });
-      });
+      runRetry(src, currentDisplaySrc, nextAttempt);
     }, delayMs);
   };
 
-  return <img {...props} src={state.src} onLoad={handleLoad} onError={handleError} />;
+  return <img {...props} src={state.displaySrc} onLoad={handleLoad} onError={handleError} />;
 }
 
 type DecodeAttempt = { readonly controller: AbortController; objectUrl?: string };

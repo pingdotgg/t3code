@@ -51,9 +51,6 @@ function BotMissionDetailsBody({
         environmentId={environmentId}
         botName={details.runtime.botName}
         botIcon={details.runtime.botIcon}
-        memoryTab={details.memoryTab}
-        onMemoryTabChange={details.onMemoryTabChange}
-        collapsible
         forceExpanded={details.view === "settings"}
         onExpandedChange={(expanded) => {
           if (!expanded && details.view === "settings") {

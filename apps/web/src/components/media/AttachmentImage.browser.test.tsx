@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { act, fakeTimers, render, type Screen } from "../../../test/render";
 import { expect, it, vi } from "vite-plus/test";
 import { AttachmentImage } from "./AttachmentImage";
@@ -57,11 +58,14 @@ it.each([
   },
 );
 
-it("retries transient network image errors with a refreshed signed URL", async () => {
+it.each([
+  ["fresh", "fresh/image.png"],
+  ["stale", "stale/image.png?_t3r=1"],
+])("retries transient network image errors with a %s signed URL", async (token, expected) => {
   using _timers = fakeTimers();
   const onRefreshSrc = vi
     .fn<() => Promise<string | null>>()
-    .mockResolvedValueOnce("https://environment.test/api/assets/fresh/image.png");
+    .mockResolvedValueOnce(`https://environment.test/api/assets/${token}/image.png`);
   await using screen = await render(
     <AttachmentImage
       src="https://environment.test/api/assets/stale/image.png"
@@ -82,9 +86,7 @@ it("retries transient network image errors with a refreshed signed URL", async (
   });
 
   expect(onRefreshSrc).toHaveBeenCalledTimes(1);
-  expect(image(screen).getAttribute("src")).toBe(
-    "https://environment.test/api/assets/fresh/image.png",
-  );
+  expect(image(screen).getAttribute("src")).toBe(`https://environment.test/api/assets/${expected}`);
 });
 
 it("does not retry non-network blob URLs on error", async () => {
@@ -108,4 +110,76 @@ it("does not retry non-network blob URLs on error", async () => {
   expect(onRefreshSrc).not.toHaveBeenCalled();
   expect(onError).toHaveBeenCalled();
   expect(image(screen).getAttribute("src")).toBe("blob:https://environment.test/revoked");
+});
+
+it("caps retries at three attempts even when onRefreshSrc updates the parent src prop", async () => {
+  using _timers = fakeTimers();
+  const onError = vi.fn();
+  let mintCount = 0;
+
+  function StatefulHost() {
+    const [src, setSrc] = useState("https://environment.test/api/assets/tok-0/image.png");
+    return (
+      <AttachmentImage
+        src={src}
+        name="image.png"
+        mimeType="image/png"
+        onError={onError}
+        onRefreshSrc={async () => {
+          mintCount += 1;
+          const next = `https://environment.test/api/assets/tok-${mintCount}/image.png`;
+          setSrc(next);
+          return next;
+        }}
+      />
+    );
+  }
+
+  await using screen = await render(<StatefulHost />);
+
+  // Attempt 0 -> 800ms -> tok-1
+  await act(() => {
+    image(screen).dispatchEvent(new Event("error"));
+  });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(900);
+  });
+  expect(mintCount).toBe(1);
+  expect(image(screen).getAttribute("src")).toBe(
+    "https://environment.test/api/assets/tok-1/image.png",
+  );
+
+  // Attempt 1 -> 2500ms -> tok-2
+  await act(() => {
+    image(screen).dispatchEvent(new Event("error"));
+  });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(2_600);
+  });
+  expect(mintCount).toBe(2);
+  expect(image(screen).getAttribute("src")).toBe(
+    "https://environment.test/api/assets/tok-2/image.png",
+  );
+
+  // Attempt 2 -> 5000ms -> tok-3
+  await act(() => {
+    image(screen).dispatchEvent(new Event("error"));
+  });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(5_100);
+  });
+  expect(mintCount).toBe(3);
+  expect(image(screen).getAttribute("src")).toBe(
+    "https://environment.test/api/assets/tok-3/image.png",
+  );
+
+  // Attempt 3 fails -> retries exhausted, onError fires and no further refresh occurs.
+  await act(() => {
+    image(screen).dispatchEvent(new Event("error"));
+  });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(15_000);
+  });
+  expect(mintCount).toBe(3);
+  expect(onError).toHaveBeenCalledTimes(1);
 });

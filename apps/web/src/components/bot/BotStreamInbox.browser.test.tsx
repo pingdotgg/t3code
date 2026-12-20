@@ -338,7 +338,7 @@ function Harness({
           state.onOpenMissionPanel(tab === "queue" && decisionCount === 0 ? "fleet" : tab)
         }
       />
-      <BotRouterHeaderTrailing onOpenMemory={() => state.onOpenMemory()} />
+      <BotRouterHeaderTrailing onToggleMissionPanel={() => state.onOpenMemory()} />
     </>
   );
 }
@@ -807,8 +807,8 @@ it("shows a calm status pill and mission controls without redundant topbar count
   await userEvent.click(statusPill);
   expect(state.onOpenMissionPanel).toHaveBeenCalledWith("queue");
 
-  await expect.element(page.getByRole("button", { name: "Memory & instructions" })).toBeVisible();
-  await userEvent.click(page.getByRole("button", { name: "Memory & instructions" }));
+  await expect.element(page.getByRole("button", { name: "Toggle mission panel" })).toBeVisible();
+  await userEvent.click(page.getByRole("button", { name: "Toggle mission panel" }));
   expect(state.onOpenMemory).toHaveBeenCalledTimes(1);
 
   expect(page.getByRole("button", { name: "Watchdog" }).query()).toBeNull();

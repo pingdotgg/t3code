@@ -170,6 +170,42 @@ it("uses the header project picker when searching threads", async () => {
   await expect.element(allProjects).toBeVisible();
 });
 
+it.each([
+  { uiLanguage: "zh-CN" as const, expected: "T3code 等3个" },
+  { uiLanguage: "en" as const, expected: "T3code (3)" },
+])(
+  "shows the first project and total selected count when multiple projects are scoped ($uiLanguage)",
+  async ({ uiLanguage, expected }) => {
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    const ui = useUiStateStore.getState();
+    const previousScopeKeys = ui.sidebarProjectScopeKeys;
+    stack.defer(() => {
+      __setClientSettingsForTests(previousSettings);
+      useUiStateStore.getState().setSidebarProjectScopeKeys(previousScopeKeys);
+    });
+    const first = project("T3code");
+    const second = project("Backend");
+    const third = project("Mobile");
+    vi.mocked(useProjects).mockReturnValue([first, second, third]);
+    ui.setSidebarProjectScopeKeys([
+      `${first.environmentId}:${first.workspaceRoot}`,
+      `${second.environmentId}:${second.workspaceRoot}`,
+      `${third.environmentId}:${third.workspaceRoot}`,
+    ]);
+
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, uiLanguage });
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+
+    const scopeTrigger = screen.getByRole("combobox", { name: /T3code, Backend, Mobile/ });
+    await expect.element(scopeTrigger).toHaveTextContent(expected);
+  },
+);
+
 describe("sidebar header new thread", () => {
   it.each([
     { mode: "normal", count: 2, shift: false, picker: true },
