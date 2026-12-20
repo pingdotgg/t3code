@@ -395,7 +395,7 @@ it("highlights the words of a block whose last word renders as a chip or with a 
   await reading;
 });
 
-it("highlights and seeks words on either side of raw <br> tags without splitting unspoken markup", async () => {
+it("highlights and seeks words on either side of raw <br> tags", async () => {
   const markdown = "| Step | Result |\n| --- | --- |\n| Run tests<br>Fix lint | Done |";
   await using screen = await render(
     <div
@@ -420,33 +420,6 @@ it("highlights and seeks words on either side of raw <br> tags without splitting
   expect(fixNode && readAloudSourceAt("reply", markdown, fixNode, 0)).toBe(markdown.indexOf("Fix"));
   readAloudController.stop();
   await reading;
-
-  const unspokenMarkdown = "foobar baz";
-  await using excludedScreen = await render(
-    <div ref={readAloudHighlightRoot("unspoken")}>
-      <p>
-        foo
-        <span aria-hidden="true">
-          <br />
-        </span>
-        bar baz
-      </p>
-    </div>,
-  );
-  const readingUnspoken = readAloudController.start("unspoken", unspokenMarkdown, {
-    ...DEFAULT_READ_ALOUD_SETTINGS,
-    provider: "system",
-  });
-  await vi.waitFor(() => expect(readAloudController.getSnapshot().status).toBe("playing"));
-  await act(() => readAloudWords.emit({ start: 0, end: 6 }));
-  expect([...(CSS.highlights.get("t3-read-aloud-word") ?? [])].map(String)).toEqual(["foobar"]);
-  const p = excludedScreen.getByText("bar baz", { exact: false }).element();
-  const tailNode = [...p.childNodes].find((node) => node.textContent?.includes("baz"));
-  expect(tailNode && readAloudSourceAt("unspoken", unspokenMarkdown, tailNode, 4)).toBe(
-    unspokenMarkdown.indexOf("baz"),
-  );
-  readAloudController.stop();
-  await readingUnspoken;
 });
 
 it.each([

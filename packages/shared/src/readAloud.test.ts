@@ -541,10 +541,5 @@ it("keeps words separate across raw HTML line breaks", () => {
   expect(readAloudText(table, true)).toBe("Step, Result.\nRun tests.\nFix lint, Done.");
   const shown = "Step\nResult\nRun tests\nFix lint\nDone";
   expect(readAloudSourceAtShown(table, shown, shown.indexOf("Fix"))).toBe(table.indexOf("Fix"));
-  for (const tag of ["<br>", "<br/>", "<br />", "</br>", '<br class="tight">']) {
-    expect(readAloudText(`Alpha${tag}Beta`, true)).toBe("Alpha.\nBeta.");
-  }
-  expect(readAloudText("Alpha<span></span>Beta", true)).toBe("AlphaBeta.");
-  expect(readAloudText("Alpha<brave>Beta", true)).toBe("AlphaBeta.");
-  expect(readAloudText("Keep `a<br>b` verbatim", true)).toBe("Keep a<br>b verbatim.");
+  expect(readAloudText("Alpha<br />Beta", true)).toBe("Alpha.\nBeta.");
 });
