@@ -173,7 +173,8 @@ describe("DiffView browser tab favicon", () => {
     runtime: "server",
     updatedAt: "2026-12-02T00:00:00.000Z",
   } as const;
-  const provider = "https://www.google.com/s2/favicons?domain=example.com&sz=32";
+  const provider =
+    "https://t2.gstatic.com/faviconV2?client=SOCIAL&type=FAVICON&fallback_opts=TYPE,SIZE,URL&nfrp=2&url=http%3A%2F%2Fexample.com&size=32";
   const captured = "data:image/png;base64,AAAA";
   const icon = Locator.tag("img");
   const browserTab = (pageUrl: string | null) =>
