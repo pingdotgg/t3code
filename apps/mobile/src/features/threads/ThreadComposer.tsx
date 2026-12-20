@@ -483,7 +483,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     environmentId: props.environmentId,
     threadId: props.selectedThread.id,
     draftKey: composerDraftKey,
-    enabled: canAddSecret,
+    canStore: canAddSecret,
+    canFill: props.canOperateThread,
   });
   const [addingSecret, setAddingSecret] = useState<{
     readonly target: ComposerDraftInsertion;

@@ -163,7 +163,9 @@ import { useTheme } from "../../ui/theme.ts";
 import { androidBottomChromeLine, showAlert } from "../../ui/uikit.ts";
 import { openAttachment } from "../files/openAttachment.ts";
 import { AttachButton, AttachmentStrip, CompactAttachments } from "./AttachmentStrip.tsx";
-import { promptComposerSecret, securePastedKeys } from "./composerSecret.ts";
+import { securePastedKeys } from "./composerSecret.ts";
+import { openComposerSecretSheet } from "./ComposerSecretSheet.tsx";
+import { fillPendingSecretRequest } from "./AgentRequestCards.tsx";
 import {
   pastedSecretReferenceFiles,
   pastedSecretsInEdit,
@@ -856,23 +858,19 @@ export const Composer = memo(function Composer(props: {
   useLayoutEffect(() => {
     latestDraftKey.current = draftKey;
   });
-  const addingSecret = useRef(false);
   const latestAddSecret = useRef(() => {});
   useLayoutEffect(() => {
-    // The prompt is async; the reference goes where the caret was if the draft is unchanged.
+    // The sheet is async; the reference goes where the caret was if the draft is unchanged.
     latestAddSecret.current = () => {
-      if (addingSecret.current) return;
-      addingSecret.current = true;
       const key = draftKey;
       const captured = draftRef.current;
       const at = Math.min(selection.current?.start ?? captured.length, captured.length);
-      void promptComposerSecret({
+      openComposerSecretSheet({
         environmentId,
         threadId: props.threadRef.threadId,
-        draft: captured,
-      })
-        .then((reference) => {
-          if (reference === null || latestDraftKey.current !== key) return;
+        takenNames: pastedSecretReferenceFiles(captured).map((ref) => ref.name),
+        onAdded: (reference) => {
+          if (latestDraftKey.current !== key) return;
           const current = draftRef.current;
           const position = current === captured ? at : current.length;
           const before = current[position - 1];
@@ -881,18 +879,29 @@ export const Composer = memo(function Composer(props: {
             current.slice(0, position) + text + current.slice(position),
             position + text.length,
           );
-        })
-        .finally(() => {
-          addingSecret.current = false;
-        });
+        },
+      });
     };
   });
   const [addSecret] = useState(() => () => latestAddSecret.current());
   const securingPaste = useRef(false);
   const offerToSecurePastedKeys = (previous: string, next: string) => {
-    if (!canAddSecret || securingPaste.current) return;
+    if ((!canAddSecret && !canOperate) || securingPaste.current) return;
     const paste = pastedSecretsInEdit(previous, next);
     if (paste === null) return;
+    const [only] = paste.secrets;
+    // A lone key answers the agent's pending request, as on web, and leaves the draft as it was.
+    if (
+      canOperate &&
+      only !== undefined &&
+      paste.secrets.length === 1 &&
+      paste.text === "" &&
+      fillPendingSecretRequest(environmentId, props.threadRef.threadId, only.value)
+    ) {
+      latestReplaceDraft.current(next.slice(0, paste.start) + next.slice(paste.end), paste.start);
+      return;
+    }
+    if (!canAddSecret) return;
     securingPaste.current = true;
     const key = draftKey;
     void securePastedKeys({

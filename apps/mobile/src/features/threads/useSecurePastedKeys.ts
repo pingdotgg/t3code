@@ -2,16 +2,16 @@ import {
   pastedSecretReference,
   pastedSecretReferenceFiles,
   pastedSecretsInEdit,
-  secretRequestPrivacyNote,
 } from "@t3tools/client-runtime/secret-request";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { useGT, useMessages } from "gt-react-native";
+import { useGT } from "gt-react-native";
 import { useRef } from "react";
 
 import * as Dialog from "../../components/ui/Dialog";
 import { serverEnvironment } from "../../state/server";
 import { getComposerDraftSnapshot, insertComposerDraftText } from "../../state/use-composer-drafts";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { fillPendingSecretRequest } from "./SecretRequestCard";
 
 type Paste = NonNullable<ReturnType<typeof pastedSecretsInEdit>>;
 
@@ -23,10 +23,12 @@ export function useSecurePastedKeys(input: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly draftKey: string;
-  readonly enabled: boolean;
+  /** The environment can keep a key out of chat. */
+  readonly canStore: boolean;
+  /** The user can answer this thread's secret requests. */
+  readonly canFill: boolean;
 }) {
   const gt = useGT();
-  const m = useMessages();
   const storeKey = useAtomCommand(serverEnvironment.storePastedSecret, {
     label: "store pasted secret",
     // Failure causes can contain the key.
@@ -82,22 +84,39 @@ export function useSecurePastedKeys(input: {
 
   /** Call after each editor change with the draft text before and after it. */
   return (previous: string, next: string) => {
-    if (!input.enabled || offering.current) return;
+    if ((!input.canStore && !input.canFill) || offering.current) return;
     const paste = pastedSecretsInEdit(previous, next);
     if (paste === null) return;
+    const [only] = paste.secrets;
+    // A lone key answers the agent's pending request, as on web, and leaves the draft as it was.
+    if (
+      input.canFill &&
+      only !== undefined &&
+      paste.secrets.length === 1 &&
+      paste.text === "" &&
+      fillPendingSecretRequest(input.environmentId, input.threadId, only.value)
+    ) {
+      insertComposerDraftText(input.draftKey, "", {
+        text: next,
+        start: paste.start,
+        end: paste.end,
+      });
+      return;
+    }
+    if (!input.canStore) return;
     offering.current = true;
     const done = () => {
       offering.current = false;
     };
     const names = paste.secrets.map((secret) => secret.name).join(", ");
+    const single = paste.secrets.length === 1;
     void Dialog.confirm({
-      title:
-        paste.secrets.length === 1
-          ? gt`Keep this key out of chat?`
-          : gt`Keep these keys out of chat?`,
-      message: `${gt`This looks like ${{ names }}.`} ${secretRequestPrivacyNote({ delivery: "file" }, m)}`,
+      title: single ? gt`Save this key privately?` : gt`Save these keys privately?`,
+      message: single
+        ? gt`${{ names }} looks like an API key. Save it to a private file and the chat shows only its name. The agent's commands can read it for 24 hours.`
+        : gt`${{ names }} look like API keys. Save them to private files and the chat shows only their names. The agent's commands can read them for 24 hours.`,
       cancelText: gt`Paste as text`,
-      confirmText: gt`Keep out of chat`,
+      confirmText: gt`Save privately`,
       onCancel: done,
       onConfirm: () => void secure(paste, next).finally(done),
     });
