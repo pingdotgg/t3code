@@ -954,6 +954,23 @@ export const layer = Layer.effect(
         ),
       );
 
+    // Recover a first binding before releasing an unedited launch. The queued snapshot
+    // predates the mode chosen at dispatch, and a later edit may have unbound the thread.
+    const recoveredWebhookThread = sql`
+      CASE WHEN last_run_status = 'running' AND thread_id IS NULL AND thread_mode != 'new_thread'
+        AND enabled = 1 AND updated_at = last_run_at AND last_run_webhook_delivery_id IS NOT NULL
+      THEN (
+        SELECT t.thread_id FROM scheduled_task_webhook_pending p
+        JOIN orchestration_command_receipts r
+          ON r.command_id = 'scheduled-task:' || p.task_id || ':webhook:' || p.delivery_id
+        JOIN orchestration_v2_projection_threads t ON t.thread_id = r.aggregate_id
+        WHERE p.delivery_id = scheduled_tasks.last_run_webhook_delivery_id
+          AND p.task_id = scheduled_tasks.task_id AND p.state = 'running'
+          AND r.status = 'accepted' AND r.command_type = 'thread.create'
+          AND t.project_id = scheduled_tasks.project_id AND t.deleted_at IS NULL
+      ) ELSE thread_id END
+    `;
+
     // A failure between markRunning and markCompleted must still write a terminal record:
     // runDueTasks skips 'running' rows forever, and the dispatch may already have gone out,
     // so next_run_at must advance. Pending webhook attempts count only with their completion.
@@ -973,6 +990,7 @@ export const layer = Layer.effect(
           UPDATE scheduled_tasks
           SET last_run_status = 'failed',
               last_run_error = ${message},
+              thread_id = ${recoveredWebhookThread},
               next_run_at = ${nextRunAfterRun({ ...source, lastRunAt: startedAtIso }, now, keepCadence ? source.nextRunAt : null)},
               updated_at = ${iso(now)},
               run_count = run_count + CASE WHEN EXISTS (
@@ -1935,20 +1953,7 @@ export const layer = Layer.effect(
                 UPDATE scheduled_tasks
                 SET last_run_status = 'failed',
                     last_run_error = 'Run was interrupted by a server restart.',
-                    -- Only a still-running, unedited launch can be missing its first binding.
-                    -- The queued snapshot predates the mode chosen at dispatch.
-                    thread_id = CASE WHEN thread_id IS NULL AND thread_mode != 'new_thread'
-                      AND enabled = 1 AND updated_at = last_run_at AND last_run_webhook_delivery_id IS NOT NULL
-                    THEN (
-                      SELECT t.thread_id FROM scheduled_task_webhook_pending p
-                      JOIN orchestration_command_receipts r
-                        ON r.command_id = 'scheduled-task:' || p.task_id || ':webhook:' || p.delivery_id
-                      JOIN orchestration_v2_projection_threads t ON t.thread_id = r.aggregate_id
-                      WHERE p.delivery_id = scheduled_tasks.last_run_webhook_delivery_id
-                        AND p.task_id = scheduled_tasks.task_id AND p.state = 'running'
-                        AND r.status = 'accepted' AND r.command_type = 'thread.create'
-                        AND t.project_id = scheduled_tasks.project_id AND t.deleted_at IS NULL
-                    ) ELSE thread_id END,
+                    thread_id = ${recoveredWebhookThread},
                     next_run_at = ${retry ? iso(retryAt.value) : keepCadence ? nextRunAfterRun(task, now, task.nextRunAt) : next},
                     updated_at = ${iso(now)},
                     run_count = run_count + CASE WHEN ${retry ? 1 : 0} = 1 THEN 0 WHEN EXISTS (
@@ -3237,20 +3242,30 @@ export const layer = Layer.effect(
                   const messageId = MessageId.make(`scheduled-task-message:${fireKey}`);
                   const [recorded] = yield* sql.withTransaction(
                     Effect.gen(function* () {
+                      // Count each running window once, even when a newer run owns the outcome.
+                      const counted = yield* sql`
+                        UPDATE scheduled_tasks SET run_count = run_count + 1
+                        WHERE task_id = ${taskId} AND EXISTS (
+                          SELECT 1 FROM scheduled_task_webhook_pending
+                          WHERE delivery_id = ${entry.delivery_id} AND state = 'running'
+                        ) RETURNING task_id
+                      `;
+                      if (counted.length === 0) return [];
                       yield* sql`UPDATE scheduled_task_webhook_deliveries SET outcome = 'accepted', error = NULL
                       WHERE delivery_id = ${entry.delivery_id}`;
-                      yield* remove;
-                      return yield* sql<{ last_run_at: string }>`
+                      const latest = yield* sql<{ last_run_at: string }>`
                         UPDATE scheduled_tasks SET last_run_status = 'succeeded', last_run_error = NULL,
-                          run_count = run_count + 1, pending_outcome_thread_id = ${threadId},
+                          thread_id = ${recoveredWebhookThread}, pending_outcome_thread_id = ${threadId},
                           pending_outcome_message_id = ${messageId}
                         WHERE task_id = ${taskId} AND last_run_webhook_delivery_id = ${entry.delivery_id}
                         RETURNING last_run_at
                       `;
+                      yield* remove;
+                      return latest;
                     }),
                   );
+                  yield* notifyChanged;
                   if (recorded !== undefined) {
-                    yield* notifyChanged;
                     yield* watchRunOutcome(taskId, recorded.last_run_at, threadId, messageId);
                   }
                   continue;
