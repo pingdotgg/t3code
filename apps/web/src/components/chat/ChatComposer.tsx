@@ -4020,7 +4020,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       for (const key of keys) {
         const result = await storeKey({
           environmentId,
-          input: { threadId: activeThreadId ?? routeThreadRef.threadId, value: key.value },
+          input: {
+            threadId: activeThreadId ?? routeThreadRef.threadId,
+            value: key.value,
+            requestId: key.requestId,
+          },
         });
         if (
           !composerMountedRef.current ||

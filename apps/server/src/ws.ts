@@ -4011,7 +4011,11 @@ const layerWsRpc = (
             ),
           [WS_METHODS.secretsStorePasted]: (input) =>
             Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
-              Effect.andThen(random.uuidV4().pipe(Effect.orDie)),
+              Effect.andThen(
+                input.requestId === undefined
+                  ? random.uuidV4().pipe(Effect.orDie)
+                  : Effect.succeed(input.requestId),
+              ),
               Effect.flatMap((requestKey) =>
                 secretRequests.savePasted({
                   threadId: input.threadId,
