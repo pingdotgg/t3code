@@ -340,8 +340,6 @@ const SIGNIFICANT_REGEX_WHITESPACE = /^ | $|  |\t/;
 function preserveRegexWhitespace(query: string): string {
   if (!SIGNIFICANT_REGEX_WHITESPACE.test(query) || !query.trim()) return query;
   if (/\(\?[A-Za-z-]*x|\\[ \t]|\{[^{}]*[ \t]/.test(query)) return query;
-  const words = [...query.matchAll(/\S+/g)];
-  if (words.every(([word]) => isGrepFilterWord(word))) return query;
 
   let result = "";
   let index = 0;
@@ -349,7 +347,6 @@ function preserveRegexWhitespace(query: string): string {
   let hasFilterEscape = false;
 
   const flushRun = (end: number) => {
-    if (runStart < 0) return;
     const raw = query.slice(runStart, end);
     if (hasFilterEscape || !SIGNIFICANT_REGEX_WHITESPACE.test(raw)) {
       result += raw;
@@ -361,14 +358,14 @@ function preserveRegexWhitespace(query: string): string {
     hasFilterEscape = false;
   };
 
-  for (const match of words) {
+  for (const match of query.matchAll(/\S+/g)) {
     const word = match[0];
     const wordStart = match.index;
     const wordEnd = wordStart + word.length;
     if (isGrepFilterWord(word)) {
       if (runStart >= 0) {
         // Keep one whitespace char adjacent to a filter as fff's token separator.
-        const separatorStart = Math.max(index, wordStart - 1);
+        const separatorStart = wordStart - 1;
         flushRun(separatorStart);
         result += query.slice(separatorStart, wordEnd);
       } else {
@@ -378,7 +375,7 @@ function preserveRegexWhitespace(query: string): string {
       continue;
     }
     if (runStart < 0) {
-      const separatorEnd = index > 0 ? Math.min(wordStart, index + 1) : 0;
+      const separatorEnd = index > 0 ? index + 1 : 0;
       result += query.slice(index, separatorEnd);
       runStart = separatorEnd;
     }
