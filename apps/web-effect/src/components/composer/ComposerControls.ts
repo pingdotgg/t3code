@@ -327,6 +327,30 @@ const HighlightedDescription = (h: H, id: string, description: string, hovered: 
 /** The model picker rail's selected provider, which Left or Shift+Tab in the search focuses. */
 export const ModelPickerRailRef = Html.ref("ComposerModelPickerRail", "button");
 
+/**
+ * apps/web ComposerCommandMenu: a press outside the drawer and the composer around it closes the
+ * drawer, as Escape does. The drawer's parent is the composer surface, which holds the prompt.
+ */
+export const DismissOnOutsidePointer = Mount.makeStream(
+  "DismissOnOutsidePointer",
+  { args: {} },
+  (node: HTMLElement) =>
+    Stream.callback<void>((queue) =>
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          const owner = node.ownerDocument;
+          const surface = node.parentElement ?? node;
+          const onPointerDown = (event: PointerEvent) => {
+            if (!event.composedPath().includes(surface)) Queue.offerUnsafe(queue, undefined);
+          };
+          owner.addEventListener("pointerdown", onPointerDown, true);
+          return () => owner.removeEventListener("pointerdown", onPointerDown, true);
+        }),
+        (release) => Effect.sync(release),
+      ).pipe(Effect.andThen(Effect.never)),
+    ),
+);
+
 export const SuggestionDrawer = (
   h: H,
   options: {
