@@ -436,6 +436,11 @@ const layoutAnchor = (
   return { anchor, unreachable };
 };
 
+const normalizeBaseBranch = (baseBranch: string | undefined): string | undefined => {
+  const trimmed = baseBranch?.trim();
+  return trimmed === undefined || trimmed === "" || trimmed === "HEAD" ? undefined : trimmed;
+};
+
 const isGitCommandError = Schema.is(GitCommandError);
 
 const make = Effect.gen(function* () {
@@ -1320,6 +1325,7 @@ const make = Effect.gen(function* () {
       const root = yield* allocateRoot(taskPlan, branch);
       // A failed store removal can leave rollback state behind after the directory is gone.
       failedCreations.delete(root);
+      const baseBranch = normalizeBaseBranch(input.baseBranch);
       const empty: TaskFolder = {
         root,
         projectId: taskPlan.projectId,
@@ -1328,6 +1334,7 @@ const make = Effect.gen(function* () {
         projectPath: path.join(root, path.relative(taskPlan.anchor, taskPlan.projectRoot)),
         projectIsWorktree: taskPlan.projectIsRepository,
         repositories: [],
+        ...(baseBranch !== undefined ? { baseBranch } : {}),
       };
       const created: TaskFolderRepository[] = [];
       let repositoriesStartedFromOrigin = false;
@@ -1774,7 +1781,11 @@ const make = Effect.gen(function* () {
               path: worktreePath,
             });
           } else {
-            const start = yield* repositoryStart(repositoryPath, startFromOrigin);
+            const start = yield* repositoryStart(
+              repositoryPath,
+              startFromOrigin,
+              taskFolder.baseBranch,
+            );
             yield* git.createWorktree({
               cwd: repositoryPath,
               refName: start.refName,

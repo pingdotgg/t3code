@@ -81,6 +81,8 @@ export const TaskFolder = Schema.Struct({
   /** False when the project folder is not a repository: `projectPath` then links to its files. */
   projectIsWorktree: Schema.Boolean,
   repositories: Schema.Array(TaskFolderRepository),
+  /** The base branch the thread was started from, when one was chosen. */
+  baseBranch: Schema.optional(TrimmedNonEmptyString),
 });
 export type TaskFolder = typeof TaskFolder.Type;
 
