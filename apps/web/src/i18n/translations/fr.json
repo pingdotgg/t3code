@@ -15791,13 +15791,7 @@
   "47ccc853f0820a36": "ex. Personnel ou Travail",
   "512373bedfc9726f": "Ajout du compte…",
   "dcd0fc3afe1b15d5": "Terminer plus tard",
-  "e0e2ec9b3c45b2ee": [
-    "Je comprends que ",
-    ["host"],
-    " peut être interprété comme ",
-    ["address"],
-    "."
-  ],
+  "af8f76679ef37129": ["Cette adresse peut être interprétée comme ", ["address"], "."],
   "05c20e07375e8110": "Route ajoutée",
   "ecf6d25bd856417f": "Environnement connecté",
   "3b10ff2dab001152": [["environment"], " est maintenant joignable via SSH ", ["host"], "."],

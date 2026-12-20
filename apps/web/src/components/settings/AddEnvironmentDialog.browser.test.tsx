@@ -1,4 +1,3 @@
-// The checkbox uses CSS for its clickable dimensions.
 import "~/index.css";
 import { Atom, AsyncResult } from "effect/reactivity";
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
@@ -141,7 +140,7 @@ describe("AddEnvironmentDialog", () => {
     await expectDefaultModeAfterReopen();
   });
 
-  it("confirms typed and pasted abbreviated addresses before pairing", async () => {
+  it("shows the expanded address without blocking typed or pasted pairing hosts", async () => {
     using _bridge = setup();
     await using _screen = await render(<Owner />);
     await userEvent.click(page.getByRole("button", { name: "Add environment" }));
@@ -149,22 +148,14 @@ describe("AddEnvironmentDialog", () => {
     const host = page.getByPlaceholder("backend.example.com");
     await userEvent.fill(host, "192.168.1:3773");
     await userEvent.fill(page.getByPlaceholder("PAIRCODE"), "EXAMPLE");
-    await expect.element(submit).toBeDisabled();
-    await userEvent.click(page.getByRole("checkbox", { name: /192\.168\.0\.1/ }));
+    const warning = page.getByText("This address may resolve to 192.168.0.1.");
+    await expect.element(warning).toBeVisible();
     await expect.element(submit).toBeEnabled();
-    await userEvent.fill(host, "0.0.0");
-    await expect.element(submit).toBeDisabled();
     await userEvent.fill(host, "192.168.1.10");
-    await expect.element(submit).toBeEnabled();
+    await expect.element(warning).not.toBeInTheDocument();
     await userEvent.fill(host, "http://192.168.1:3773/#token=PASTED");
     await expect.element(host).toHaveValue("http://192.168.1:3773");
-    await expect.element(submit).toBeDisabled();
-    const confirm = page.getByRole("checkbox", { name: /192\.168\.0\.1/ });
-    await userEvent.click(confirm);
-    await userEvent.click(sshCard());
-    await userEvent.click(remoteCard());
-    await expect.element(submit).toBeDisabled();
-    await userEvent.click(confirm);
+    await expect.element(warning).toBeVisible();
     await userEvent.click(submit);
     expect(mocks.connectPairing).toHaveBeenCalledWith({
       host: "http://192.168.1:3773",
@@ -172,17 +163,16 @@ describe("AddEnvironmentDialog", () => {
     });
   });
 
-  it("guards SSH Enter and preserves the confirmed target", async () => {
+  it("warns without blocking SSH Enter or rewriting the target", async () => {
     using _bridge = setup();
     await using _screen = await render(<Owner />);
     await openDialogOnSsh();
     const submit = page.getByRole("dialog").getByRole("button", { name: "Add environment" });
     const ssh = page.getByPlaceholder("Search hosts or type devbox");
     await userEvent.fill(ssh, "user@0.0.0:2222");
+    await expect.element(page.getByText("This address may resolve to 0.0.0.0.")).toBeVisible();
+    await expect.element(submit).toBeEnabled();
     await userEvent.keyboard("{Enter}");
-    expect(mocks.connectSshEnvironment).not.toHaveBeenCalled();
-    await userEvent.click(page.getByRole("checkbox", { name: /0\.0\.0\.0/ }));
-    await userEvent.click(submit);
     expect(mocks.connectSshEnvironment).toHaveBeenCalledWith(
       expect.objectContaining({
         target: expect.objectContaining({ hostname: "0.0.0", username: "user", port: 2222 }),

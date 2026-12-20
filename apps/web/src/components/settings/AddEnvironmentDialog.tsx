@@ -1,6 +1,11 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
-import { ChevronsLeftRightEllipsisIcon, PlusIcon, TerminalIcon } from "lucide-react";
+import {
+  ChevronsLeftRightEllipsisIcon,
+  PlusIcon,
+  TerminalIcon,
+  TriangleAlertIcon,
+} from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
 import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
@@ -41,7 +46,6 @@ import {
 } from "../ui/dialog";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Alert, AlertDescription } from "../ui/alert";
-import { Checkbox } from "../ui/checkbox";
 import { Button } from "../ui/button";
 import { AnimatedHeight } from "../AnimatedHeight";
 import { environmentCatalog } from "~/connection/catalog";
@@ -133,22 +137,14 @@ export function AddEnvironmentDialog({
   const [sshHostSuggestionsOpen, setSshHostSuggestionsOpen] = useState(false);
   const highlightedSshHostRef = useRef<DesktopDiscoveredSshHost | undefined>(undefined);
   const [isAddingSavedBackend, setIsAddingSavedBackend] = useState(false);
-  const [addressConfirmed, setAddressConfirmed] = useState(false);
   const abbreviation = abbreviatedIpv4(
     savedBackendMode === "ssh" ? savedBackendSshHost : savedBackendHost,
   );
-  const needsConfirmation = abbreviation !== null && !addressConfirmed;
   const addressWarning = abbreviation && (
-    <Alert variant="warning" size="compact">
+    <Alert variant="warning" size="compact" role="status">
+      <TriangleAlertIcon aria-hidden />
       <AlertDescription>
-        <label className="flex items-center gap-2">
-          <Checkbox
-            checked={addressConfirmed}
-            onCheckedChange={setAddressConfirmed}
-            disabled={isAddingSavedBackend}
-          />
-          {gt`I understand that ${{ host: abbreviation.host }} may resolve to ${{ address: abbreviation.address }}.`}
-        </label>
+        {gt`This address may resolve to ${{ address: abbreviation.address }}.`}
       </AlertDescription>
     </Alert>
   );
@@ -185,7 +181,6 @@ export function AddEnvironmentDialog({
   const handleOpenChange = (nextOpen: boolean) => {
     if (!nextOpen) {
       savedBackendSessionRef.current += 1;
-      setAddressConfirmed(false);
       setSavedBackendMode("remote");
       setSavedBackendHost(prefill?.host ?? "");
       setSavedBackendPairingCode("");
@@ -229,7 +224,6 @@ export function AddEnvironmentDialog({
   };
 
   const handleAddSavedBackend = async () => {
-    if (needsConfirmation) return;
     if (savedBackendMode === "ssh") {
       let target: DesktopSshEnvironmentTarget;
       try {
@@ -400,7 +394,6 @@ export function AddEnvironmentDialog({
   };
 
   const handleSavedBackendHostChange = (value: string) => {
-    setAddressConfirmed(false);
     const parsedPairingUrl = parsePairingUrlFields(value);
     if (parsedPairingUrl) {
       setSavedBackendHost(parsedPairingUrl.host);
@@ -428,10 +421,7 @@ export function AddEnvironmentDialog({
         )}
         disabled={isAddingSavedBackend}
         onClick={() => {
-          if (!selected) {
-            setAddressConfirmed(false);
-            onErrorChange(null);
-          }
+          if (!selected) onErrorChange(null);
           setSavedBackendMode(input.mode);
         }}
       >
@@ -552,7 +542,7 @@ export function AddEnvironmentDialog({
       <Button
         variant="outline"
         className="w-full"
-        disabled={isAddingSavedBackend || needsConfirmation}
+        disabled={isAddingSavedBackend}
         onClick={() => void handleAddSavedBackend()}
       >
         <PlusIcon className="size-3.5" />
@@ -582,7 +572,6 @@ export function AddEnvironmentDialog({
             }}
             value={savedBackendSshHost}
             onValueChange={(value, eventDetails) => {
-              setAddressConfirmed(false);
               setSavedBackendSshHost(value);
               if (eventDetails.reason !== "item-press") return;
 
@@ -685,7 +674,7 @@ export function AddEnvironmentDialog({
         <Button
           variant="outline"
           className="w-full"
-          disabled={isAddingSavedBackend || needsConfirmation}
+          disabled={isAddingSavedBackend}
           onClick={() => void handleAddSavedBackend()}
         >
           <PlusIcon className="size-3.5" />

@@ -294,7 +294,7 @@ export function parsePairingUrlFields(
 
     const pairingCode = getPairingTokenFromUrl(url);
     if (!pairingCode) return null;
-    // Keep the typed host visible for confirmation, without copying credentials or the token.
+    // Keep the typed host visible alongside the warning, without copying credentials or the token.
     const abbreviation = abbreviatedIpv4(trimmed);
     return {
       host:

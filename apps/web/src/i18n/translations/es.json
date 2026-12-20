@@ -15714,7 +15714,7 @@
   "47ccc853f0820a36": "p. ej., Personal o Trabajo",
   "512373bedfc9726f": "Añadiendo la cuenta…",
   "dcd0fc3afe1b15d5": "Terminar más tarde",
-  "e0e2ec9b3c45b2ee": ["Entiendo que ", ["host"], " puede resolverse como ", ["address"], "."],
+  "af8f76679ef37129": ["Esta dirección puede resolverse como ", ["address"], "."],
   "05c20e07375e8110": "Ruta añadida",
   "ecf6d25bd856417f": "Entorno conectado",
   "3b10ff2dab001152": ["Ahora se puede acceder a ", ["environment"], " por SSH ", ["host"], "."],

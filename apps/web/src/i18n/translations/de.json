@@ -15784,13 +15784,7 @@
   "47ccc853f0820a36": "z. B. Privat oder Arbeit",
   "512373bedfc9726f": "Konto wird hinzugefügt…",
   "dcd0fc3afe1b15d5": "Später abschließen",
-  "e0e2ec9b3c45b2ee": [
-    "Mir ist bewusst, dass ",
-    ["host"],
-    " als ",
-    ["address"],
-    " aufgelöst werden kann."
-  ],
+  "af8f76679ef37129": ["Diese Adresse kann als ", ["address"], " aufgelöst werden."],
   "05c20e07375e8110": "Route hinzugefügt",
   "ecf6d25bd856417f": "Umgebung verbunden",
   "3b10ff2dab001152": [["environment"], " ist jetzt über SSH ", ["host"], " erreichbar."],
