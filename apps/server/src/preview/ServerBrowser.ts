@@ -3503,7 +3503,7 @@ const make = Effect.gen(function* () {
         );
       case "press":
         return recordAction(tab, "press", () =>
-          ServerBrowserPage.press(tab.page, input as PreviewAutomationPressInput),
+          ServerBrowserPage.press(tab.page, input as PreviewAutomationPressInput, timeoutMs),
         );
       case "scroll":
         return recordAction(tab, "scroll", () =>

@@ -407,7 +407,7 @@ describe("server browser element refs", () => {
     expect(await page.getByRole("textbox", { name: "parent" }).inputValue()).toBe("");
   });
 
-  it("types after a click by coordinates into a shadow-root field, and refuses a field inside an editable frame", async () => {
+  it("types after a click by coordinates into a shadow-root field and into a field inside an editable frame", async () => {
     await page.setContent(
       `<div id="host"></div><div contenteditable="true"><iframe srcdoc="<input id=inner>"></iframe></div><script>document.getElementById("host").attachShadow({mode:"open"}).innerHTML = "<input id=field>";</script>`,
     );
@@ -417,13 +417,43 @@ describe("server browser element refs", () => {
     await ServerBrowserPage.type(page, { text: "shadow" });
     expect(await field.inputValue()).toBe("shadow");
 
-    // Refused for now: focus inside a frame cannot be checked from the top document.
     const inner = page.frameLocator("iframe").locator("#inner");
     await inner.click();
-    await expect(ServerBrowserPage.type(page, { text: "frame" })).rejects.toMatchObject({
-      tag: "PreviewAutomationTargetNotEditableError",
-    });
-    expect(await inner.inputValue()).toBe("");
+    await ServerBrowserPage.type(page, { text: "frame" });
+    expect(await inner.inputValue()).toBe("frame");
+  });
+
+  it("types into a cross-site iframe editor after a click and through its paragraph, not after it loses focus", async () => {
+    await page.route("http://widget.example/**", (route) =>
+      route.fulfill({
+        contentType: "text/html",
+        body: `<div role=textbox aria-label=Ask contenteditable><p><br></p></div><output></output>
+          <script>document.querySelector("div").onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();document.querySelector("output").textContent=e.target.innerText.trim()}}</script>`,
+      }),
+    );
+    await page.route("http://parent.test/**", (route) =>
+      route.fulfill({
+        contentType: "text/html",
+        body: '<iframe src="http://widget.example/"></iframe>',
+      }),
+    );
+    await page.goto("http://parent.test/");
+    const widget = page.frameLocator("iframe");
+    await widget.getByRole("textbox").waitFor();
+    const tree = String((await takeSnapshot()).accessibilityTree).split("\n");
+    const paragraph = locators(tree.find((line) => line.includes("paragraph")))[0]!;
+
+    await widget.locator("p").click();
+    await ServerBrowserPage.type(page, { text: "hello" });
+    await ServerBrowserPage.type(page, { locator: paragraph, text: " world" });
+    await ServerBrowserPage.press(page, { key: "Enter" });
+    expect(await widget.locator("output").textContent()).toBe("hello world");
+
+    // Once the frame loses focus, typing without a target must not reach back into it.
+    await page.locator("iframe").blur();
+    await expect(ServerBrowserPage.type(page, { text: "!" })).rejects.toThrow(
+      "not an enabled text field",
+    );
   });
 
   it("types into a field that builds its value from keydown, with and without clear", async () => {
