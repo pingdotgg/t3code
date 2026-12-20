@@ -580,18 +580,19 @@ export function normalizeSelectionOptions(
   ) {
     const provider = getModelSelectionStringOptionValue(current, "provider");
     const selector = capabilities.optionDescriptors?.find(({ id }) => id === "provider");
-    if (
-      provider &&
-      selector?.type === "select" &&
-      selector.options.some(({ id }) => id === provider)
-    ) {
-      selections = [
-        ...(selections ?? []).filter(({ id }) => id !== "provider"),
-        { id: "provider", value: provider },
-      ];
+    if (selector?.type === "select") {
+      const withoutProvider = selections?.filter(({ id }) => id !== "provider");
+      selections =
+        provider && selector.options.some(({ id }) => id === provider)
+          ? [...(withoutProvider ?? []), { id: "provider", value: provider }]
+          : withoutProvider;
     }
   }
-  if (!selections?.length) return selection;
+  if (!selections?.length) {
+    return selection.options?.length
+      ? { instanceId: selection.instanceId, model: selection.model }
+      : selection;
+  }
   if (driver === "codex") {
     const saved = getModelSelectionStringOptionValue(selection, "serviceTier");
     const tier = capabilities.optionDescriptors?.find(({ id }) => id === "serviceTier");
