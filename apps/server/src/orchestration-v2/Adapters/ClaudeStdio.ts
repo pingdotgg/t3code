@@ -16,14 +16,9 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 
-import {
-  Catalog,
-  connectStdio,
-  makeStdioRoute,
-  type StdioRoutes,
-  type StdioServer,
-} from "../../mcp/StdioMcp.ts";
+import { Catalog, connectStdio, makeStdioRoute, StdioRoutes } from "../../mcp/StdioMcp.ts";
 import { expandEnvironmentReferences } from "../../mcp/mcpEnvironmentReferences.ts";
 import * as LaunchedChild from "../../process/launchedChild.ts";
 import * as SpawnWorker from "../../process/SpawnWorker.ts";
@@ -67,6 +62,7 @@ const decodeCatalog = Schema.decodeUnknownEffect(
 
 // Claude Code's MCP_DISCOVERY_CACHE_TTL_S default.
 const refreshMs = 15 * 60_000;
+const markerWrites = Semaphore.makeUnsafe(1);
 
 function catalogTtl(catalog: typeof Catalog.Type) {
   const results = [catalog.handshake, ...Object.values(catalog.pages).map((page) => page.result)];
@@ -274,7 +270,7 @@ export const prepareClaudeStdio = Effect.fn("ClaudeAdapter.prepareStdio")(
     const servers: Record<string, McpServerConfig> = { ...mcpServers };
     const denied: NonNullable<Settings["deniedMcpServers"]> = [];
     const late: Record<string, McpServerConfig> = {};
-    const owned = new Set<StdioServer>();
+    const owned = new StdioRoutes();
     const user = source.servers.filter(
       (s) =>
         !Object.hasOwn(servers, s.name) &&
@@ -316,7 +312,13 @@ export const prepareClaudeStdio = Effect.fn("ClaudeAdapter.prepareStdio")(
       );
       const saved = yield* readCatalog;
       const age = saved ? now - saved.time : Infinity;
-      const catalog = age < catalogMaxAgeMs ? saved?.catalog : undefined;
+      const catalog =
+        age < catalogMaxAgeMs &&
+        !Object.values(saved?.catalog.pages ?? {}).some(
+          ({ result }) => Predicate.isReadonlyObject(result) && result.nextCursor,
+        )
+          ? saved?.catalog
+          : undefined;
       const command = yield* resolveSpawnCommand(transport.command, transport.args, {
         env: environment,
       });
@@ -354,7 +356,9 @@ export const prepareClaudeStdio = Effect.fn("ClaudeAdapter.prepareStdio")(
       };
       const forget = fs.remove(file).pipe(Effect.ignore);
       const server = { name, transport, fromClaude };
-      const refresh = !catalog || age >= catalogTtl(catalog) || (yield* fs.exists(stale));
+      const readMarker = fs.readFileString(stale).pipe(Effect.orElseSucceed(() => undefined));
+      const marker = yield* readMarker;
+      const refresh = !catalog || age >= catalogTtl(catalog) || marker !== undefined;
       const save = Effect.fn("ClaudeAdapter.saveCatalog")(
         function* (catalog: typeof Catalog.Type) {
           const time = yield* Clock.currentTimeMillis;
@@ -364,7 +368,13 @@ export const prepareClaudeStdio = Effect.fn("ClaudeAdapter.prepareStdio")(
           const temp = file + "." + NodeCrypto.randomUUID();
           yield* fs.writeFileString(temp, text, { mode: 0o600, flag: "wx" });
           yield* fs.rename(temp, file);
-          yield* fs.remove(stale, { force: true });
+          // Other sessions may have received a newer list change during this refresh.
+          if (marker !== undefined)
+            yield* markerWrites.withPermits(1)(
+              Effect.gen(function* () {
+                if ((yield* readMarker) === marker) yield* fs.remove(stale, { force: true });
+              }),
+            );
         },
         (effect) => Effect.ignore(effect),
       );
@@ -375,7 +385,9 @@ export const prepareClaudeStdio = Effect.fn("ClaudeAdapter.prepareStdio")(
           connect((event) => {
             if (event.method?.endsWith("/list_changed"))
               runFork(
-                fs.writeFileString(stale, "", { mode: 0o600, flag: "wx" }).pipe(Effect.ignore),
+                fs
+                  .writeFileString(stale, NodeCrypto.randomUUID(), { mode: 0o600 })
+                  .pipe(markerWrites.withPermits(1), Effect.ignore),
               );
             push(event);
           }),
@@ -385,8 +397,7 @@ export const prepareClaudeStdio = Effect.fn("ClaudeAdapter.prepareStdio")(
         startupMs,
         refresh ? save : undefined,
       );
-      routes.set(id, route);
-      owned.add(route);
+      owned.set(id, route);
       if (fromClaude) denied.push({ serverCommand: [transport.command, ...transport.args] });
       const target =
         fromClaude && !catalog && !options.resume && environment.MCP_CONNECTION_NONBLOCKING !== "0"
@@ -399,13 +410,19 @@ export const prepareClaudeStdio = Effect.fn("ClaudeAdapter.prepareStdio")(
         headers: { Authorization: session.authorizationHeader },
       };
     }
+    for (const [id, route] of owned) routes.set(id, route);
     return {
       servers,
       late: Object.keys(late).length ? late : undefined,
       settings: denied.length
         ? { ...settings, deniedMcpServers: [...(settings.deniedMcpServers ?? []), ...denied] }
         : options.settings,
-      close: () => routes.closeWhere((server) => owned.has(server)),
+      close: () => {
+        for (const [id, route] of owned) {
+          routes.delete(id);
+          route.close();
+        }
+      },
     };
   },
   Effect.orElseSucceed(() => undefined),

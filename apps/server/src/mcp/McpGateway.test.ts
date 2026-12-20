@@ -992,12 +992,10 @@ it.live(
         }),
       });
       const reader = listener.body!.getReader();
-      const ack = yield* Effect.promise(() => reader.read());
-      assert.include(
-        new TextDecoder().decode(ack.value),
-        "notifications/subscriptions/acknowledged",
-      );
-      assert.notInclude(new TextDecoder().decode(ack.value), "resourcesListChanged");
+      const ack = new TextDecoder().decode((yield* Effect.promise(() => reader.read())).value);
+      assert.include(ack, "notifications/subscriptions/acknowledged");
+      assert.include(ack, '"toolsListChanged":true');
+      assert.notInclude(ack, "resourcesListChanged");
       const body = rpc("tools/call", 3, { name: "echo" });
       for (const bearer of ["session-b", "session-a-old", "outside"]) {
         assert.isAtLeast((yield* call(handler, path, { ...auth, body, bearer })).status, 400);
@@ -1008,7 +1006,8 @@ it.live(
         403,
       );
       assert.strictEqual(starts, 0);
-      for (const id of [3, 4]) {
+      // The client can reuse its list request ID while the refresh is pending.
+      for (const id of [2, 4]) {
         const response = yield* call(handler, path, {
           ...auth,
           body: rpc("tools/call", id, { name: "echo" }),
@@ -1019,12 +1018,31 @@ it.live(
       assert.deepEqual(yield* Effect.promise(() => refreshed.promise), {
         result: { tools: [{ name: "new" }] },
       });
-      const held = yield* call(handler, path, {
+      const hold = (id: number) =>
+        Effect.gen(function* () {
+          const pending = yield* call(handler, path, {
+            ...auth,
+            body: rpc("tools/call", id, { name: "hold" }),
+          }).pipe(Effect.forkChild);
+          const notice = yield* Effect.promise(() => reader.read());
+          assert.include(
+            new TextDecoder().decode(notice.value),
+            "notifications/tools/list_changed",
+          );
+          return pending;
+        });
+      const cancelled = yield* hold(5);
+      yield* call(handler, path, {
         ...auth,
-        body: rpc("tools/call", 5, { name: "hold" }),
-      }).pipe(Effect.forkChild);
-      const notice = yield* Effect.promise(() => reader.read());
-      assert.include(new TextDecoder().decode(notice.value), "notifications/tools/list_changed");
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          method: "notifications/cancelled",
+          params: { requestId: 5 },
+        }),
+      });
+      const response = yield* Fiber.join(cancelled);
+      assert.include(yield* Effect.promise(() => response.text()), "cancelled");
+      const held = yield* hold(6);
       const settings = { ...DEFAULT_SERVER_SETTINGS, mcpGatewayEnabled: true };
       yield* gateway
         .policyChanged({

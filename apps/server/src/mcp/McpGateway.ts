@@ -279,8 +279,13 @@ const make = Effect.gen(function* () {
     for (const [threadId, { stdio }] of yield* Ref.get(bindings)) {
       if (!stdio.size) continue;
       const thread = settings.mcpGatewayEnabled
-        ? yield* projections.getThreadShell(threadId).pipe(Effect.orElseSucceed(() => null))
+        ? yield* projections.getThreadShell(threadId).pipe(Effect.orElseSucceed(() => undefined))
         : null;
+      if (thread === undefined) {
+        // Stop current work. Each new request checks the projection again.
+        for (const route of stdio.values()) yield* route.reset;
+        continue;
+      }
       stdio.closeWhere((command) => !gatewayStillAllows(settings, thread, command));
     }
   });

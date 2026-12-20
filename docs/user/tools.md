@@ -73,7 +73,8 @@ config. With it off, only Claude and Codex use `oauth`; other agents connect wit
 The gateway can also start command servers on demand in Claude sessions. The first session
 starts the server and saves the tool list Claude receives. Later sessions in the same project,
 including other worktrees, see those tools immediately and start the server on first use.
-Changing the server or its environment can require a new list.
+Changing the server or its environment can require a new list. Servers that return a list
+in multiple pages start with every session because the next page can depend on that process.
 
 After 15 minutes, or longer if the server requests it, the next session that uses the server
 refreshes the list in the background. A change notification makes the list due for refresh

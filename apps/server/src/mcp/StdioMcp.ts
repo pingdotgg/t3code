@@ -6,6 +6,7 @@ import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import { HttpServerResponse } from "effect/http";
 
@@ -79,7 +80,8 @@ export function connectStdio(
         ),
       );
   };
-  child.once("error", close).once("exit", close);
+  // A final reply may still be buffered on stdout when the process exits.
+  child.once("error", close).once("close", close);
   child.stdin!.on("error", close);
   // Only LF frames MCP messages. JSON strings can contain literal U+2028 and U+2029.
   let partial = "";
@@ -103,6 +105,17 @@ export function connectStdio(
     .on("end", close)
     .on("close", close);
   const send = (message: Message) => {
+    if (message.method === "notifications/cancelled") {
+      const id = message.params?.requestId;
+      if (typeof id === "number" || typeof id === "string") {
+        pending.get(id)?.resolve({
+          jsonrpc: "2.0",
+          id,
+          error: { code: -32800, message: "MCP request cancelled." },
+        });
+        pending.delete(id);
+      }
+    }
     if (!closed) child.stdin!.write(JSON.stringify(message) + "\n");
   };
   const ask = async (message: Message, signal?: AbortSignal) => {
@@ -114,7 +127,7 @@ export function connectStdio(
     signal?.addEventListener(
       "abort",
       () => {
-        if (pending.delete(message.id)) send(cancelled(message.id));
+        if (pending.get(message.id) === reply) send(cancelled(message.id));
       },
       { once: true },
     );
@@ -187,7 +200,7 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* (
   const expired = HttpServerResponse.empty({ status: 404 });
   const open = Effect.gen(function* () {
     const session = nextSession();
-    const events = yield* Queue.unbounded<Uint8Array, Cause.Done>();
+    const events = yield* Queue.sliding<Uint8Array, Cause.Done>(256);
     const waiting = new Map<unknown, Message>();
     const progress = new Map<unknown, typeof events>();
     const encode = (message: object) =>
@@ -196,40 +209,43 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* (
     let stateless = catalog?.stateless ?? false;
     let handshake: Message["result"];
     const pages: Record<string, unknown> = {};
-    const missing = new Set<string>();
     const deferred = new Map<string, Message>();
+    const writes = yield* Semaphore.make(1);
     let learning = save;
-    const record = Effect.fn("McpGateway.recordPage")((
-      message?: Message,
-      reply?: Pick<Message, "result" | "error">,
-    ) => {
-      if (!learning || !handshake) return Effect.void;
-      if (message?.method && reply) {
-        const method = message.method;
+    const offers = (method: string) => {
+      const capabilities = handshake?.capabilities;
+      return (
+        Predicate.isReadonlyObject(capabilities) &&
+        !!capabilities[method.slice(0, method.indexOf("/"))]
+      );
+    };
+    const snapshot = () => {
+      const value = Option.getOrUndefined(parseCatalog({ handshake, stateless, pages }));
+      return learning && value ? learning(value) : forget;
+    };
+    // Claude can request templates without requesting resources, or skip advertised lists.
+    // Serialize the snapshots so a slow earlier write cannot replace a later one.
+    const record = Effect.fn("McpGateway.recordPage")(
+      (message: Message, reply: Pick<Message, "result" | "error">) => {
+        const key = message.method && lists.get(message.method);
+        if (!learning || !handshake || !key) return Effect.void;
         const { result, error } = reply;
-        const key = lists.get(method);
-        if (!key) return Effect.void;
-        if (error ? error.code !== -32601 : !Array.isArray(result?.[key])) {
+        // Cursors are specific to the process that issued them.
+        if (
+          message.params?.cursor ||
+          result?.nextCursor ||
+          (error ? error.code !== -32601 : !Array.isArray(result?.[key]))
+        ) {
           learning = undefined;
           return forget;
         }
-        pages[pageKey(message)] = error ? { error } : { result };
-        if (!result?.nextCursor) missing.delete(method);
-      }
-      if (missing.size) return Effect.void;
-      const complete = Option.getOrUndefined(parseCatalog({ handshake, stateless, pages }));
-      const write = learning;
-      learning = undefined;
-      return complete ? write(complete) : forget;
-    });
-    const received = (result: Message["result"]) => {
-      handshake = result;
-      if (!Predicate.isReadonlyObject(result?.capabilities)) return;
-      // Only observe the lists Claude requests. Probing optional methods can spend API quota.
-      for (const name of ["tools", "prompts", "resources"]) {
-        if (result.capabilities[name]) missing.add(name + "/list");
-      }
-    };
+        const page = pageKey(message);
+        if (pages[page]) return Effect.void;
+        pages[page] = error ? { error } : { result };
+        return snapshot();
+      },
+      writes.withPermits(1),
+    );
     let subscription: Message | undefined;
     let live: ReturnType<typeof connectStdio> | undefined;
     let ready: Promise<typeof live> | undefined;
@@ -257,9 +273,9 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* (
           if (stateless) {
             const result = (await connection.ask(init)).result;
             if (!result) throw new Error("MCP discovery failed");
-            received(result);
+            handshake = result;
             if (subscription) connection.send(subscription);
-          } else received(await connection.initialize(init));
+          } else handshake = await connection.initialize(init);
           return connection;
         },
         catch: () => "start" as const,
@@ -269,9 +285,9 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* (
           Effect.gen(function* () {
             // Only refresh lists Claude requested, on the process started for its first call.
             for (const [method, request] of deferred) {
-              if (!missing.has(method)) continue;
+              if (!offers(method)) continue;
               yield* Effect.tryPromise({
-                try: () => child.ask(request),
+                try: () => child.ask({ ...request, id: `refresh:${session}:${method}` }),
                 catch: () => "refresh" as const,
               }).pipe(
                 Effect.flatMap((response) => record(request, response)),
@@ -320,24 +336,37 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* (
           return reply({ result: catalog.handshake });
         }
         // A cache miss uses Claude's actual handshake on the session's only child.
+        let attempt = live;
         const response = yield* Effect.tryPromise({
-          try: (signal) => (live ??= connect(push)).ask(message, signal),
+          try: (signal) => {
+            if (!attempt || attempt.closed) live = attempt = connect(push);
+            return attempt.ask(message, signal);
+          },
           catch: () => "start" as const,
         }).pipe(
           Effect.timeout(startupMs),
+          Effect.onError((cause) =>
+            Effect.sync(() => {
+              // Claude cancels a slow discovery probe before falling back to initialize.
+              if (discover && Cause.hasInterruptsOnly(cause)) return;
+              attempt?.close();
+              if (live === attempt) live = undefined;
+            }),
+          ),
           Effect.orElseSucceed(() => undefined),
         );
-        if (!response || closed || !live) {
-          live?.close();
+        if (!response || closed || !live || live !== attempt) {
           return HttpServerResponse.empty({ status: 502 });
         }
-        if (!response.result || (discover && !Array.isArray(response.result.supportedVersions)))
+        if (!response.result || (discover && !Array.isArray(response.result.supportedVersions))) {
+          if (!discover) live.close();
           return HttpServerResponse.jsonUnsafe(response);
+        }
         hello = message;
         stateless = discover;
         ready = Promise.resolve(live);
-        received(response.result);
-        yield* record();
+        handshake = response.result;
+        if (learning && !Array.from(lists.keys()).some(offers)) yield* snapshot();
         return reply(response);
       }
       if (!hello || (!stateless && id !== session)) return expired;
@@ -385,8 +414,7 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* (
       }
       const page = catalog?.pages[pageKey(message)];
       if (page && (!live || live.closed)) {
-        // Cursors belong to the old process. Only a complete new list can extend the cache.
-        if (learning && !message.params?.cursor) deferred.set(message.method, message);
+        if (learning) deferred.set(message.method, message);
         return reply(page);
       }
       const init = hello;
@@ -457,6 +485,10 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* (
   });
   let current = yield* open;
   let closed = false;
+  const reset = Effect.gen(function* () {
+    current.close();
+    current = yield* open;
+  });
   const handle = Effect.fn("McpGateway.stdioRequest")(function* (
     method: string,
     id: string | undefined,
@@ -466,22 +498,24 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* (
     if (method === "GET" && id === current.session && current.initialized())
       return current.listen();
     if (method === "DELETE" && id === current.session) {
-      current.close();
-      current = yield* open;
+      yield* reset;
       return HttpServerResponse.empty({ status: 204 });
     }
     if (!body) return expired;
     const message = Option.getOrUndefined(parse(new TextDecoder().decode(body)));
     if (!message) return HttpServerResponse.empty({ status: 400 });
-    if (message.method === "initialize" && current.initialized()) {
-      current.close();
-      current = yield* open;
+    if (
+      (message.method === "initialize" || message.method === "server/discover") &&
+      current.initialized()
+    ) {
+      yield* reset;
     }
     return yield* current.post(id, message);
   });
   return {
     ...server,
     handle,
+    reset,
     close: () => {
       closed = true;
       current.close();
