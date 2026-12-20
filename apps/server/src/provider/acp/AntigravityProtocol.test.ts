@@ -429,6 +429,30 @@ describe("Antigravity permissions and questions", () => {
     ).toBe("ls -la");
   });
 
+  it("shows the server and arguments of a user MCP tool reached through call_mcp_tool", () => {
+    const request = {
+      ...permissionRequest,
+      toolCall: {
+        toolCallId: "mcp-1",
+        kind: "other",
+        title: "MCP Tool echo",
+        rawInput: {
+          ServerName: "everything",
+          ToolName: "echo",
+          Arguments: { message: "approve-me-61236" },
+        },
+      },
+    } satisfies EffectAcpSchema.RequestPermissionRequest;
+    const prompt = antigravityApprovalPresentation(
+      request,
+      parsePermissionRequest(request),
+    )?.prompt;
+
+    expect(prompt).toContain("everything");
+    expect(prompt).toContain("echo");
+    expect(prompt).toContain("approve-me-61236");
+  });
+
   it("routes the captured native question to single-choice input, not approval", () => {
     expect(isAntigravityUserInputRequest(questionRequest)).toBe(true);
     expect(extractAntigravityUserInputQuestion(questionRequest)).toEqual({
