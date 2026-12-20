@@ -9,6 +9,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -256,11 +257,20 @@ it.live("bounds concurrent first launches to one thread per command and replays 
       yield* Effect.gen(function* () {
         const launches = yield* ThreadLaunch.ThreadLaunchService;
         const threads = yield* ThreadManagement.ThreadManagementService;
-        const request = launchInput({
-          command: "command:launch:concurrent",
-          message: "Race me",
-          workspace: { type: "worktree", baseRef: "main" },
-        });
+        const reviewPullRequest = {
+          host: "github.com",
+          repository: "acme/app",
+          number: 42,
+          url: "https://github.com/acme/app/pull/42",
+        };
+        const request = {
+          reviewPullRequest,
+          ...launchInput({
+            command: "command:launch:concurrent",
+            message: "Race me",
+            workspace: { type: "worktree", baseRef: "main" },
+          }),
+        };
         const results = yield* Effect.all(
           [launches.launch(request).pipe(Effect.exit), launches.launch(request).pipe(Effect.exit)],
           { concurrency: "unbounded" },
@@ -288,6 +298,16 @@ it.live("bounds concurrent first launches to one thread per command and replays 
         });
         assert.equal(listed.length, 1);
         const projection = yield* threads.getThreadProjection(threadId);
+        assert.deepEqual(projection.thread.pullRequests, [
+          {
+            ...reviewPullRequest,
+            source: "agent",
+            reviewTarget: true,
+            linkedAt: DateTime.formatIso(projection.thread.createdAt),
+            snapshot: null,
+            stack: null,
+          },
+        ]);
         assert.equal(projection.messages.length, 1);
         assert.equal(projection.runs.length, 1);
         yield* Deferred.await(setupEntered);
@@ -649,6 +669,35 @@ it.live(
         }).pipe(Effect.provide(fixture.layer));
       }),
     ),
+);
+
+it.live("a custom generated branch name that is taken gets a free suffix", () =>
+  withGitRepo("launch-custom-taken-", ({ repo, git }) =>
+    Effect.gen(function* () {
+      yield* git.execute({
+        operation: "launch-test",
+        cwd: repo,
+        args: ["branch", "generated-branch"],
+      });
+      const fixture = makeLaunchFixture({
+        workspaceRoot: repo,
+        serverSettings: { branchNamingMode: "custom" },
+      });
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const launched = yield* launches.launch(
+          launchInput({
+            command: "command:launch:custom-taken",
+            message: "Start",
+            workspace: { type: "worktree", baseRef: "main" },
+          }),
+        );
+        const settled = yield* preparationSettled(launched.threadId);
+        assert.equal(settled.runs[0]?.status, "starting");
+        assert.equal(settled.thread.branch, "generated-branch-1");
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  ),
 );
 
 it.live("refuses a new worktree whose explicit branch already exists", () =>
