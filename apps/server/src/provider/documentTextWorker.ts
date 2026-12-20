@@ -7,6 +7,7 @@ import { characterEntities } from "character-entities";
 import { SaxesParser, type SaxesTagPlain } from "saxes";
 import * as Yauzl from "yauzl";
 import { notebookOutputGroups, notebookStreamText } from "@t3tools/shared/notebookOutput";
+import { terminalOutputPlainText } from "@t3tools/shared/terminalOutput";
 
 const MAX_INPUT = 16 * 1024 * 1024;
 const MAX_EXPANDED = 32 * 1024 * 1024;
@@ -145,6 +146,7 @@ const PPTX_DRAWING_PROPERTIES = new Map([
   ["cxnSp", "nvCxnSpPr"],
 ]);
 const MARKUP_COMPATIBILITY_NS = "http://schemas.openxmlformats.org/markup-compatibility/2006";
+const MICROSOFT_OFFICE_NS = "urn:schemas-microsoft-com:office:office";
 const EPUB_TEXT_MEDIA_TYPES = new Set(["application/xhtml+xml", "image/svg+xml"]);
 const EPUB_OPS_NS = "http://www.idpf.org/2007/ops";
 const MATHML_NS = "http://www.w3.org/1998/Math/MathML";
@@ -1266,9 +1268,10 @@ function xml(
   // Where a form field's added check box mark or drop-down choice sits, until the next text settles it.
   let formMark: { run: XmlNode; at: number } | undefined;
   let formChoice: { run: XmlNode; at: number } | undefined;
-  const odtCheckBoxes = new Map<string, string>();
-  // Every control repeats its box's label, so the copies share one budget before output limits apply.
-  let odtCheckBoxChars = 0;
+  const odtControls = new Map<string, string>();
+  const odtListOptions = new WeakMap<XmlNode, string>();
+  // Every control repeats its field's text, so the copies share one budget before output limits apply.
+  let odtControlChars = 0;
   let rootTagName: string | undefined;
   let nodes = 0;
   const openTags: SaxesTagPlain[] = [];
@@ -1683,7 +1686,7 @@ function xml(
         const number = value.trim();
         // Preserve the printed digits without guessing whether this is a power or a note.
         // A formatting change can split a shifted sign into its own run, as in Fe³⁺.
-        if (/^(?:[+−-]?\d+[+−-]?|[+−-])$/u.test(number))
+        if (/^[\d+−\s-]+$/u.test(number))
           node.children = [value.replace(number, scriptNumber(number, parent.pptxScript))];
       }
     }
@@ -1811,7 +1814,10 @@ function xml(
         !/^until-found$/i.test(String(tag.attributes.hidden))) ||
       ((epubRoot === "html" || epubRoot === "svg") &&
         hasImportantDisplayNone(tag.attributes.style ?? "")) ||
-      (extension === ".docx" && node.name === "del") ||
+      (extension === ".docx" &&
+        (node.name === "del" ||
+          (node.name === "OLEObject" &&
+            namespaceOf(tag.name, [...stack, node]) === MICROSOFT_OFFICE_NS))) ||
       wordRunHidden ||
       (odf && node.name === "annotation" && parent.name !== "semantics") ||
       // LibreOffice saves objects hidden on screen, such as hidden PowerPoint objects, this way.
@@ -2067,16 +2073,35 @@ function xml(
       namespaceOf(tag.name, [...stack, node]) === ODF_FORM_NS
     ) {
       const mark = (node.attrs["current-state"] ?? node.attrs.state) === "checked" ? "☒" : "☐";
-      odtCheckBoxes.set(node.attrs.id, `${mark} ${node.attrs.label ?? ""}`.trimEnd());
+      odtControls.set(node.attrs.id, `${mark} ${node.attrs.label ?? ""}`.trimEnd());
     }
-    const checkBox = node.name === "control" && odtCheckBoxes.get(node.attrs.control ?? "");
+    // A list box shows its selected options and a combo box its current text; a cleared field shows nothing.
     if (
-      checkBox &&
-      odtCheckBoxChars + checkBox.length <= MAX_OUTPUT &&
+      extension === ".odt" &&
+      (node.name === "option" || node.name === "listbox" || node.name === "combobox") &&
+      namespaceOf(tag.name, [...stack, node]) === ODF_FORM_NS
+    ) {
+      if (node.name === "option" && parent.name === "listbox") {
+        const label = XML_SCHEMA_TRUE.test(node.attrs["current-selected"] ?? "")
+          ? node.attrs.label?.trim()
+          : undefined;
+        const prev = odtListOptions.get(parent);
+        if (label && (prev ? prev.length + label.length + 2 : label.length) <= MAX_OUTPUT)
+          odtListOptions.set(parent, prev ? `${prev}, ${label}` : label);
+      } else if (node.name !== "option" && node.attrs.id) {
+        const choice =
+          node.name === "listbox" ? odtListOptions.get(node) : node.attrs["current-value"]?.trim();
+        if (choice) odtControls.set(node.attrs.id, choice);
+      }
+    }
+    const control = node.name === "control" && odtControls.get(node.attrs.control ?? "");
+    if (
+      control &&
+      odtControlChars + control.length <= MAX_OUTPUT &&
       namespaceOf(tag.name, [...stack, node]) === ODF_DRAW_NS
     ) {
-      odtCheckBoxChars += checkBox.length;
-      node.children.unshift(` ${checkBox} `);
+      odtControlChars += control.length;
+      node.children.unshift(` ${control} `);
       node.hasText = true;
     }
     if (odf && node.name !== "page" && namespaceOf(tag.name, [...stack, node]) === ODF_DRAW_NS) {
@@ -2413,7 +2438,7 @@ function* xstringText(node: XmlNode): Generator<string, void> {
       );
     // Like Word runs, a raised or lowered run keeps its position only when it is a number.
     const number = value.trim();
-    yield shifted && /^(?:[+−-]?\d+[+−-]?|[+−-])$/u.test(number)
+    yield shifted && /^[\d+−\s-]+$/u.test(number)
       ? value.replace(number, scriptNumber(number, script))
       : value;
     return;
@@ -2996,10 +3021,14 @@ async function readArchiveParts(zip: Yauzl.ZipFile, extension: string) {
 }
 
 const NOTEBOOK_CELL_TYPES = ["code", "markdown", "raw"];
-// Node leaves the intermediate and final bytes of controls such as CSI Ps SP q (cursor style).
-const NOTEBOOK_INTERMEDIATE_CSI = /(?:\u001b\[|\u009b)[0-?]*[ -/]+[@-~]/gu;
+// Node's stripper eats the text after a charset switch such as ESC ( 0, so strip ESC
+// sequences as the preview does first. That helper skips C1 CSI, which Node leaves the
+// intermediate and final bytes of (CSI Ps SP q, cursor style).
+const NOTEBOOK_C1_INTERMEDIATE_CSI = /\u009b[0-?]*[ -/]+[@-~]/gu;
 const stripNotebookControls = (text: string) =>
-  NodeUtil.stripVTControlCharacters(text.replace(NOTEBOOK_INTERMEDIATE_CSI, ""));
+  NodeUtil.stripVTControlCharacters(
+    terminalOutputPlainText(text.replace(NOTEBOOK_C1_INTERMEDIATE_CSI, "")),
+  );
 
 function* notebook(source: string): Generator<TextPart, void> {
   const book: unknown = JSON.parse(source.replace(/^\uFEFF/u, ""));
