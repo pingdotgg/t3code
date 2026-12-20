@@ -1,3 +1,4 @@
+import { mFallback } from "gt-react";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type { ResourceTelemetryProcess } from "@t3tools/contracts";
@@ -136,5 +137,12 @@ describe("duration formatters", () => {
   it("drops whole-number decimals", () => {
     expect(formatDurationMicros(2_000)).toBe("2 ms");
     expect(formatDurationMicros(1_999_999)).toBe("2 s");
+  });
+});
+
+describe("formatSamplingStatus", () => {
+  it("writes the interval in the app language", () => {
+    runtime.formattingLocale = "de";
+    expect(formatSamplingStatus(1_500, mFallback)).toBe("Sampling every 1,5 seconds");
   });
 });
