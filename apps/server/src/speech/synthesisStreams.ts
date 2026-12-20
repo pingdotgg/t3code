@@ -114,6 +114,7 @@ const make = Effect.gen(function* () {
   // A later reader or idle period supersedes this one through `job.idle`.
   const expireWhenIdle = Effect.fnUntraced(function* (token: string, job: Job) {
     const generation = ++job.idle;
+    if (job.failed) return;
     const { done } = yield* SubscriptionRef.get(job.progress);
     yield* Effect.sleep(done ? FINISHED_RETENTION : job.everRead ? RECONNECT_GRACE : UNREAD_GRACE);
     if (job.idle !== generation || job.readers > 0) return;
@@ -131,6 +132,7 @@ const make = Effect.gen(function* () {
       SpeechSynthesisError | ServerSettingsError
     > = provider === "local" ? local.stream(request) : cloud.stream(provider, request);
     const first = yield* Deferred.make<void, SpeechSynthesisError | ServerSettingsError>();
+    const token = yield* random.uuidV4();
     const job: Job = {
       chunks: [],
       words: [],
@@ -293,7 +295,10 @@ const make = Effect.gen(function* () {
         return addChunk(part);
       }),
       Effect.onExit((exit) => {
-        job.failed = Exit.isFailure(exit);
+        if (Exit.isFailure(exit)) {
+          job.failed = true;
+          jobs.delete(token);
+        }
         Queue.endUnsafe(pcm);
         const alignment = job.alignment;
         const failFirst = Exit.isFailure(exit)
@@ -332,7 +337,6 @@ const make = Effect.gen(function* () {
     );
     const synthesis = job.fiber;
     yield* Deferred.await(first).pipe(Effect.onInterrupt(() => Fiber.interrupt(synthesis)));
-    const token = yield* random.uuidV4();
     jobs.set(token, job);
     yield* expireWhenIdle(token, job).pipe(Effect.forkIn(scope));
     return token;

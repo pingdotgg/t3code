@@ -368,11 +368,17 @@ it.effect("fails readers when synthesis breaks off after the first audio", () =>
       const streams = yield* SpeechSynthesisStreams.SpeechSynthesisStreams;
       yield* Queue.offer(source, Uint8Array.of(1));
       const token = yield* streams.start("xai", request);
+      const live = yield* Effect.forkChild(audio(yield* streams.read(token)));
+      const waitingTimings = yield* Effect.forkChild(streams.timings(token, 0));
       yield* Queue.fail(
         source,
         new SpeechSynthesisError({ provider: "xai", reason: "unavailable" }),
       );
-      expect(Exit.isFailure(yield* Effect.exit(audio(yield* streams.read(token))))).toBe(true);
+      const liveExit = yield* Effect.exit(Fiber.join(live));
+      expect(Exit.isFailure(liveExit)).toBe(true);
+      expect(yield* Fiber.join(waitingTimings)).toEqual({ words: [], done: true });
+      expect(yield* streams.read(token)).toBeUndefined();
+      expect(yield* streams.timings(token, 0)).toEqual({ words: [], done: true });
     }).pipe(Effect.provide(withSource(Stream.fromQueue(source))));
   }),
 );
