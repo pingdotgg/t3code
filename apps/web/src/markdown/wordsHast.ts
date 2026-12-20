@@ -948,12 +948,17 @@ function mathSource(
     source = source.replace(new RegExp(String.raw`\n${markers} {0,${indent}}`, "g"), "\n");
   }
   const ownsBlock = parent.type === "root" || parent.tagName === "blockquote";
-  // A math fence stays a code block, and `\(…\)` or `\[…\]` escaped brackets, as without math.
+  // Reparse fences and escaped brackets as ordinary Markdown, including every block
+  // inside a multiline display. The original fence range includes any quote or list prefixes.
   if (/^(?:`{3,}|~{3,}|\\[[(])/.test(source)) {
     const plain = walk.plain(source);
     transform(plain, { ...walk, source }, inLink, inCode);
-    const block = plain.children.find((child) => child.type === "element");
-    if (block) return ownsBlock || !isElement(block, "p") ? [block] : block.children;
+    restorePositions(plain, (offset) => start + offset);
+    const blocks = plain.children.filter((child) => child.type === "element");
+    if (blocks.length === 1 && isElement(blocks[0], "pre")) blocks[0].position = svg.position!;
+    return blocks.flatMap((block) =>
+      !ownsBlock && block.tagName === "p" ? block.children : [block],
+    );
   }
   const text: Text = { type: "text", value: source };
   const paragraph: Element = { type: "element", tagName: "p", properties: {}, children: [text] };
@@ -1652,17 +1657,26 @@ function applyFootnoteMode(hast: Root, mode: NonNullable<MarkdownExtensions["foo
   hast.children = kept;
 }
 
-/** Whether Words wrote a formula as code, as it does unmarked for one too large to typeset. */
-function hasRejectedMath(node: Root | Element, source: string): boolean {
-  return node.children.some((child) => {
-    if (child.type !== "element") return false;
-    if (child.tagName === "pre") return sourceOf(child, source).startsWith("$$");
-    if (child.tagName !== "code") return hasRejectedMath(child, source);
-    const tex = textOf(child);
-    return (
-      source.includes(`$${tex}$`) && !source.includes(`\`${tex}`) && !source.includes(`${tex}\``)
-    );
-  });
+// Words emits an unmarked code span for rejected TeX. Compare the number of matching
+// spans with plain Markdown, since a separate code example can contain the same TeX.
+function mathFallbacks(node: Root | Element, source: string): number {
+  let count = 0;
+  for (const child of node.children) {
+    if (child.type !== "element") continue;
+    if (child.tagName === "pre") {
+      if (sourceOf(child, source).startsWith("$$")) count++;
+    } else if (child.tagName === "code") {
+      if (source.includes(`$${textOf(child)}$`)) count++;
+    } else if (child.tagName === "svg") {
+      // A closing dollar can instead start an emphasized shell variable, as in **$PATH**.
+      const end = child.position?.end.offset;
+      if (end && /[*_]\$$/.test(sourceOf(child, source)) && /[A-Za-z_]/.test(source[end] ?? ""))
+        count++;
+    } else {
+      count += mathFallbacks(child, source);
+    }
+  }
+  return count;
 }
 
 /** ChatMarkdown's sanitized hast for `text`, rendered by Words. */
@@ -1708,8 +1722,13 @@ export function wordsHast(text: string, options: WordsHastOptions): Root {
     };
   };
   let rendered = render(mathEnabled || showMathSource);
-  // Words writes a formula too large to typeset as code, dropping its delimiters.
-  if (showMathSource && hasRejectedMath(rendered.tree, rendered.source)) rendered = render(false);
+  if (showMathSource) {
+    const candidates = mathFallbacks(rendered.tree, rendered.source);
+    if (candidates > 0) {
+      const plain = render(false);
+      if (candidates > mathFallbacks(plain.tree, plain.source)) rendered = plain;
+    }
+  }
   const { renderOptions, insights, source, tree } = rendered;
   let documentDefinitions: string[] | undefined;
   const walk: Walk = {

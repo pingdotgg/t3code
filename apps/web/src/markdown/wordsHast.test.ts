@@ -453,6 +453,22 @@ describe("wordsHast", () => {
     // Words writes a formula too large to typeset as code without its delimiters.
     const large = `$${"a+".repeat(600)}b$`;
     expect(wordsHtml(large)).toBe(`<p dir="ltr">${large}</p>`);
+    const prefix = "Intro $x$\n\n";
+    const example = prefix + "```math\nx_1\n```";
+    const fence = wordsHast(example, ASSISTANT).children.find(
+      (child) => child.type === "element" && child.tagName === "pre",
+    );
+    expect(fence?.position).toMatchObject({
+      start: { offset: prefix.length },
+      end: { offset: example.length },
+    });
+    const tex = "a".repeat(16_000);
+    const repeated = wordsHtml(`$${tex}$ and \`${tex}\``);
+    expect(repeated).toContain(`$${tex}$ and `);
+    expect(repeated).toContain(`>${tex}</code>`);
+    expect(wordsHtml("$x$\n\n\\[\n- x\n\\]")).toContain("<li>x\n]</li>");
+    expect(wordsHtml("*$HOME* and _$PATH_")).toContain("<em>$HOME</em> and <em>$PATH</em>");
+    expect(wordsHtml("Set $HOME and **$PATH** now.")).toContain("<strong>$PATH</strong>");
   });
 
   it("renders math as SVG, and keeps money as text", () => {
