@@ -553,8 +553,9 @@ export function PullRequestThreadReplyForm({
     if (result._tag === "Failure") throw squashAtomCommandFailure(result);
     if (!result.value) return;
     onSent?.();
-    // A form on the other tab may have revised the draft while this one was sending.
-    if (trimCommentBody(unsentReplies.get(replyKey)?.text ?? "") === trimmed) setReply("");
+    // Text typed while the reply was in flight, here or on the other tab, was not sent; keep it open.
+    if (trimCommentBody(unsentReplies.get(replyKey)?.text ?? "") !== trimmed) return;
+    setReply("");
     setReplying(false);
   };
 

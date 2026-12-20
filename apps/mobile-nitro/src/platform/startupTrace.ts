@@ -7,11 +7,25 @@ let sink: StartupTraceSink | undefined;
 let liveShellSubmitted = false;
 let liveShellDrawn = false;
 let firstThreadRowsSubmitted = false;
+let firstThreadRowsLoaded = false;
 const submittedEnvironments = new Set<string>();
 const liveShellListeners = new Set<() => void>();
+const firstRowsLoadedListeners = new Set<() => void>();
 
 export function setStartupTraceSink(next: StartupTraceSink): void {
   sink = next;
+}
+
+/** Runs `listener` once the first cached Chats rows frame has been drawn (`home-rows-loaded`). */
+export function onFirstThreadRowsLoaded(listener: () => void): () => void {
+  if (firstThreadRowsLoaded) {
+    listener();
+    return () => {};
+  }
+  firstRowsLoadedListeners.add(listener);
+  return () => {
+    firstRowsLoadedListeners.delete(listener);
+  };
 }
 
 /** Runs `listener` once the frame holding the first live thread list has been drawn. */
@@ -42,7 +56,12 @@ export function markFirstThreadRowsSubmitted(): void {
   markStartupPhase("First Chats thread rows submitted");
   markPerf("home-rows-committed");
   // The native list applies the rows it was given before the next frame.
-  requestAnimationFrame(() => markPerf("home-rows-loaded"));
+  requestAnimationFrame(() => {
+    markPerf("home-rows-loaded");
+    firstThreadRowsLoaded = true;
+    for (const listener of firstRowsLoadedListeners) listener();
+    firstRowsLoadedListeners.clear();
+  });
 }
 
 /**

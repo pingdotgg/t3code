@@ -7,7 +7,9 @@ import {
 } from "@t3tools/client-runtime/state/shared-settings";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
+  type AgentFeedbackMode,
   AuthSettingsWriteScope,
+  isManagedSettingPath,
   codexMcpToolApprovalKey,
   BranchNamingMode,
   DEFAULT_SERVER_SETTINGS,
@@ -32,7 +34,11 @@ import { Text, TextInput, View } from "nitro-ui-renderer";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import type { ServerSettingsPage, SettingsRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { readEnvironmentScope, serverEnvironment } from "../../state/server.ts";
+import {
+  readEnvironmentScope,
+  serverEnvironment,
+  useEnvironmentScope,
+} from "../../state/server.ts";
 import { Button } from "../../ui/Button.tsx";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
@@ -962,6 +968,11 @@ function MaintenanceSections(props: {
   readonly onOpenEnvironment: (environmentId: SettingsTarget["environmentId"]) => void;
 }) {
   const m = useMessages();
+  const feedback = props.projectSelected
+    ? []
+    : props.targets.filter(
+        (entry) => entry.serverConfig.environment.capabilities.agentFeedback === true,
+      );
   return (
     <>
       {props.projectSelected ? null : (
@@ -1003,6 +1014,80 @@ function MaintenanceSections(props: {
           ),
         )}
       </GroupedSection>
+      {feedback.map((entry) => (
+        <AgentFeedbackSection
+          key={`feedback:${entry.environmentId}`}
+          environment={entry}
+          single={props.targets.length === 1}
+        />
+      ))}
+      {feedback.length === 0 ? null : (
+        <Note key="feedback-note">
+          {m(
+            msg(
+              "Reports go to the T3 team. A report you ask for is shown to you first in a card, with an outline of recent turns. Turn on Include the conversation there to add the messages of the turns the report is about.",
+            ),
+          )}
+        </Note>
+      )}
     </>
+  );
+}
+
+const AGENT_FEEDBACK_CHOICES: ReadonlyArray<{
+  readonly mode: AgentFeedbackMode;
+  readonly title: string;
+  readonly description: string;
+}> = [
+  { mode: "off", title: msg("Off"), description: msg("Agents send no feedback to the T3 team.") },
+  {
+    mode: "on-request",
+    title: msg("When I ask"),
+    description: msg("When you ask, you see a short report and send it if you approve."),
+  },
+  {
+    mode: "auto",
+    title: msg("Automatic"),
+    description: msg("Agents also report T3 Code problems they hit on their own."),
+  },
+];
+
+function AgentFeedbackSection(props: {
+  readonly environment: SettingsTarget;
+  readonly single: boolean;
+}) {
+  const { environment } = props;
+  const m = useMessages();
+  const writable = useEnvironmentScope(environment.environmentId, AuthSettingsWriteScope);
+  const policy = environment.serverConfig.managedPolicy;
+  const managed = isManagedSettingPath(policy, "agentFeedback");
+  const mode = environment.serverConfig.settings.agentFeedback.mode;
+  return (
+    <GroupedSection
+      title={
+        props.single
+          ? m(msg("Agent feedback"))
+          : m(msg`Agent feedback · ${{ label: environment.label }}`)
+      }
+      {...(managed
+        ? { footer: m(msg`Managed by ${{ organization: policy?.organization }}.`) }
+        : {})}
+    >
+      {AGENT_FEEDBACK_CHOICES.map((choice) => (
+        <ChoiceRow
+          key={choice.mode}
+          title={m(choice.title)}
+          description={m(choice.description)}
+          selected={mode === choice.mode}
+          disabled={managed || !writable}
+          onPress={() =>
+            void runAtomCommand(appAtomRegistry, serverEnvironment.updateSettings, {
+              environmentId: environment.environmentId,
+              input: { patch: { agentFeedback: { mode: choice.mode } } },
+            })
+          }
+        />
+      ))}
+    </GroupedSection>
   );
 }

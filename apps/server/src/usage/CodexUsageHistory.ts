@@ -100,8 +100,9 @@ const make = Effect.gen(function* () {
               ORDER BY event.sequence ASC
             ) AS rn
           FROM matched_streams
-          -- Force matched_streams outer so SQLite seeks each matched thread stream via its index.
+          -- Force matched_streams outer so SQLite seeks each matched thread's run.updated events.
           CROSS JOIN orchestration_events AS event
+            INDEXED BY orchestration_events_v2_run_updated_idx
           WHERE event.aggregate_kind = 'thread'
             AND event.stream_id = matched_streams.thread_id
             AND event.application_event_version = 2
