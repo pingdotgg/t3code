@@ -1888,8 +1888,8 @@ describe("buildThreadFeed", () => {
 
     const before = present(new Set());
     expect(before).toMatchObject([
-      { ids: ["a"], toggle: { count: 2 } },
-      { ids: ["e"], toggle: { count: 3 } },
+      { ids: ["a"], toggle: { count: 2, summary: "Ran 3 subagents" } },
+      { ids: ["e"], toggle: { count: 3, summary: "Kicked off 4 subagents" } },
     ]);
     const after = present(new Set([before[1]!.toggle!.groupId]));
     expect(after).toMatchObject([

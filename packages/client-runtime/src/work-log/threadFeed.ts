@@ -2370,7 +2370,7 @@ function mobileAgentRows(
       count: overflow.length - kept,
       expanded: showAll,
       summary: subagentGroupSummary(
-        agents.map(({ projectedItem }) => projectedItem.item),
+        launch.activities.map(({ projectedItem }) => projectedItem.item),
         resolve,
       ).label,
     });
