@@ -5269,7 +5269,54 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     if (filePaths && filePaths.length > 0) {
       const fromStdin = yield* supportsPathspecFromFile(cwd);
       const selection = commitPathspecs(filePaths, fromStdin);
+      const listIndexPaths = (paths: ReadonlyArray<string>, lsArgs: ReadonlyArray<string>) => {
+        // ls-files takes no pathspecs on stdin; stay well below Windows' command-line limit.
+        const chunks: Array<Array<string>> = [];
+        let chunkLength = 0;
+        for (const repoPath of paths) {
+          const pathspec = `:(top,literal)${repoPath}`;
+          const chunk = chunks.at(-1);
+          if (chunk === undefined || chunkLength + pathspec.length > 8_000) {
+            chunks.push([pathspec]);
+            chunkLength = pathspec.length;
+          } else {
+            chunk.push(pathspec);
+            chunkLength += pathspec.length + 1;
+          }
+        }
+        return Effect.forEach(
+          chunks,
+          (chunk) =>
+            runGitStdoutWithOptions(
+              "GitVcsDriver.commit.stagedIgnored",
+              cwd,
+              ["ls-files", ...lsArgs, "--full-name", "-z", "--", ...chunk],
+              { ...(env ? { env } : {}), maxOutputBytes: Number.POSITIVE_INFINITY },
+            ),
+          { concurrency: 4 },
+        );
+      };
+      const readStagedIgnored = () =>
+        listIndexPaths(filePaths, ["--cached", "--ignored", "--exclude-standard", "--stage"]).pipe(
+          Effect.map((outputs) => {
+            const entries = new Map<string, string>();
+            for (const stdout of outputs) {
+              for (const record of stdout.split("\0")) {
+                const tab = record.indexOf("\t");
+                if (tab === -1) continue;
+                const filePath = record.slice(tab + 1);
+                if (filePath.length === 0 || entries.has(filePath)) continue;
+                const [mode, objectId] = record.slice(0, tab).split(" ");
+                if (!mode || !objectId) continue;
+                entries.set(filePath, `${mode} ${objectId} 0\t${filePath}\0`);
+              }
+            }
+            return entries;
+          }),
+        );
+      let stagedIgnored: Map<string, string>;
       if (env) {
+        stagedIgnored = yield* readStagedIgnored();
         const head = yield* executeGit(
           "GitVcsDriver.prepareCommitContext.head",
           cwd,
@@ -5354,10 +5401,32 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             detail: `Cannot commit selected files during a ${operation}. Commit all files to finish the ${operation}.`,
           });
         }
+        stagedIgnored = yield* readStagedIgnored();
         // A deletion already staged no longer matches git add unless we restore its index entry.
         yield* runGit("GitVcsDriver.commit.reset", cwd, ["reset", "--quiet", ...selection.args], {
           stdin: selection.stdin,
         });
+      }
+      if (stagedIgnored.size > 0) {
+        // Restore force-added ignored additions dropped by read-tree/reset so git add updates them.
+        const remainingOutputs = yield* listIndexPaths([...stagedIgnored.keys()], ["--cached"]);
+        const remaining = new Set(
+          remainingOutputs.flatMap((stdout) =>
+            stdout.split("\0").filter((entry) => entry.length > 0),
+          ),
+        );
+        const restoreRecords: string[] = [];
+        for (const [filePath, record] of stagedIgnored) {
+          if (!remaining.has(filePath)) restoreRecords.push(record);
+        }
+        if (restoreRecords.length > 0) {
+          yield* runGit(
+            "GitVcsDriver.commit.restoreStagedIgnored",
+            cwd,
+            [...config, "update-index", "-z", "--index-info"],
+            { ...(env ? { env } : {}), stdin: restoreRecords.join("") },
+          );
+        }
       }
       yield* runGit(
         "GitVcsDriver.commit.addSelected",
