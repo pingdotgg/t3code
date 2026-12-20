@@ -4168,7 +4168,32 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         status: "created",
         number: 7,
         url: open.url,
+        isDraft: false,
         notDrafted: expect.stringContaining("does not treat the WIP title prefix as a draft"),
+      });
+
+      const repairedDraft = yield* makeManager({
+        providerScenario: {
+          prListSequence: [[], [{ ...open, isDraft: false }]],
+          createsDraftChangeRequests: true,
+        },
+        pullRequests: {
+          runAction: () => Effect.undefined,
+        },
+      });
+      expect(
+        yield* repairedDraft.manager.createPullRequest({
+          cwd: repoDir,
+          projectId: ProjectId.make("project-1"),
+          title: "Feature",
+          body: "Body",
+          draft: true,
+        }),
+      ).toMatchObject({
+        status: "created",
+        number: 7,
+        url: open.url,
+        isDraft: true,
       });
       expect(created(noDrafts.providerCalls)).toHaveLength(1);
 

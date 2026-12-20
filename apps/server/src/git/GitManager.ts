@@ -3721,7 +3721,12 @@ export const make = Effect.gen(function* () {
     // The pull request is open either way, so a draft that could not be made is reported with it.
     const notDrafted =
       input.draft === true && !openedAsDraft ? yield* draftOpened(input, opened) : undefined;
-    const result = notDrafted === undefined ? opened : { ...opened, notDrafted };
+    const result =
+      notDrafted !== undefined
+        ? { ...opened, notDrafted }
+        : input.draft === true && "isDraft" in opened && opened.isDraft === false
+          ? { ...opened, isDraft: true }
+          : opened;
     if (input.labels === undefined) return result;
     const project = yield* projects.getShell(input.projectId).pipe(
       Effect.map(Option.getOrUndefined),

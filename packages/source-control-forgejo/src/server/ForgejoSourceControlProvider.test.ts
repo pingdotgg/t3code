@@ -1830,7 +1830,11 @@ it.effect("prefixes draft PR titles on create and rejects titles over Forgejo's 
     const tooLong = yield* Effect.exit(
       provider.createChangeRequest({ ...base, title: "é".repeat(126) }),
     );
+    const tooLongPrefixed = yield* Effect.exit(
+      provider.createChangeRequest({ ...base, title: `WIP: ${"é".repeat(126)}` }),
+    );
     assert.strictEqual(tooLong._tag, "Failure");
+    assert.strictEqual(tooLongPrefixed._tag, "Failure");
     assert.deepStrictEqual(posts, [
       { base: "main", head: "feature", title: "WIP: Add relay", body: "Body" },
       { base: "main", head: "feature", title: "[WIP] Already draft", body: "Body" },

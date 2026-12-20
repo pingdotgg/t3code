@@ -589,11 +589,11 @@ export const make = Effect.gen(function* () {
       function* (input) {
         const repo = yield* cli.resolveRepository(input);
         const title = input.draft === true ? addForgejoWipPrefix(input.title) : input.title;
-        if (input.draft === true && title !== input.title && exceedsForgejoTitleByteLimit(title)) {
+        if (input.draft === true && exceedsForgejoTitleByteLimit(title)) {
           return yield* new ForgejoCli.ForgejoCliError({
             command: repo.command ?? "gt",
             cwd: input.cwd,
-            detail: `Adding the WIP prefix would exceed Forgejo's ${FORGEJO_TITLE_MAX_BYTES}-byte title limit and truncate the title. Shorten the pull request title first.`,
+            detail: `The draft title would exceed Forgejo's ${FORGEJO_TITLE_MAX_BYTES}-byte title limit and be truncated. Shorten the pull request title first.`,
           });
         }
         const source = SourceControlProvider.sourceControlRefFromInput(input);

@@ -421,8 +421,8 @@ export const make = Effect.gen(function* () {
         return yield* failure(
           "draft",
           updated.draft === false && isForgejoWipTitle(updated.title)
-            ? `This Forgejo server does not treat the WIP title prefix as a draft; the pull request title is now "${updated.title}".`
-            : `Forgejo did not mark this pull request as a draft; its title is now "${updated.title}".`,
+            ? "This Forgejo server does not treat the WIP title prefix as a draft. Remove the added WIP prefix from the pull request title if unwanted."
+            : "Forgejo did not mark this pull request as a draft.",
         );
       }
       return forgejoActionSummaryFromPullRequest(updated);
@@ -447,7 +447,11 @@ export const make = Effect.gen(function* () {
       }
       const updated = yield* patchPullTitle(input, title);
       patched = true;
-      if (updated.title !== title.trim() && (updated.draft ?? isForgejoWipTitle(updated.title))) {
+      if (
+        updated.title !== title &&
+        updated.title !== title.trim() &&
+        (updated.draft ?? isForgejoWipTitle(updated.title))
+      ) {
         return yield* failure(
           "ready",
           updated.title === current.title
