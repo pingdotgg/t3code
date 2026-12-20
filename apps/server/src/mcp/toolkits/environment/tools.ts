@@ -28,6 +28,7 @@ import * as Settings from "../../../serverSettings.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
 const PreferenceFields = {
+  environmentName: ServerSettings.fields.environmentName,
   defaultThreadEnvMode: ServerSettings.fields.defaultThreadEnvMode,
   newWorktreesStartFromOrigin: ServerSettings.fields.newWorktreesStartFromOrigin,
   enableProviderUpdateChecks: ServerSettings.fields.enableProviderUpdateChecks,
@@ -82,8 +83,7 @@ const settingsSync = Schema.optionalKey(
 );
 const EnvironmentReadTool = Tool.make("t3_environment_read", {
   ...shared,
-  description:
-    "Identity, preferences, settingsSync and system load per host. Models via orchestrator_capabilities.",
+  description: "Host identity, preferences, settingsSync and load.",
   parameters: Schema.Struct({ environmentId: OrchestratorMcpEnvironmentTarget }),
   success: Schema.Struct({
     environmentId: ExecutionEnvironmentDescriptor.fields.environmentId,
@@ -102,9 +102,10 @@ const EnvironmentPreferencesTool = Tool.make("t3_environment_preferences_update"
   ...shared,
   dependencies: [...shared.dependencies, ProviderRegistry.ProviderRegistry],
   description:
-    "Full access. Edits are local. Set syncSettingsEnabled alone. rejoinKeys clears named localOverrides. '' clears customInstructions.",
+    "Full access. Local edits. Set syncSettingsEnabled alone. rejoinKeys clears local pins. '' clears environmentName or customInstructions.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
+    environmentName: ServerSettingsPatch.fields.environmentName,
     syncSettingsEnabled: ServerSettingsPatch.fields.syncSettingsEnabled,
     rejoinKeys: Schema.optionalKey(
       SyncedKeys.check(
