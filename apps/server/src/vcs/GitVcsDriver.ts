@@ -1931,12 +1931,14 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             args: [
               "-c",
               "core.quotePath=true",
+              // Not --no-relative, which Git before 2.28 rejects.
+              "-c",
+              "diff.relative=false",
               "diff",
               "--cached",
               "--raw",
               "--no-abbrev",
               "--no-renames",
-              "--no-relative",
               "--ignore-submodules=none",
               "--no-color",
               "--no-ext-diff",
@@ -1999,7 +2001,12 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                         cwd: input.cwd,
                         args: ["rev-parse", "--show-toplevel"],
                       })).stdout.replace(/\n$/, ""));
-                const nonIgnored = new Set(yield* filterIgnoredPaths(repoRoot, checkable));
+                // check-ignore rejects paths beyond a symlink; leave those to add -A.
+                const nonIgnored = new Set(
+                  yield* filterIgnoredPaths(repoRoot, checkable).pipe(
+                    Effect.catchTags({ VcsProcessExitError: () => Effect.succeed(checkable) }),
+                  ),
+                );
                 seeded = additions.filter(
                   (entry) => entry.decoded === null || !nonIgnored.has(entry.decoded),
                 );
@@ -2008,7 +2015,8 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             if (seeded.length > 0) {
               const updates: Array<string> = [];
               if (ignoreCase && deletions.length > 0) {
-                const fold = (value: string) => value.normalize("NFC").toLowerCase();
+                // Git's core.ignorecase folds ASCII letters only.
+                const fold = (value: string) => value.replace(/[A-Z]/g, (c) => c.toLowerCase());
                 const seededFolded = new Set(
                   seeded.flatMap((entry) => (entry.decoded === null ? [] : [fold(entry.decoded)])),
                 );
