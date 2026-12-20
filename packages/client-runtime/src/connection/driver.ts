@@ -413,6 +413,7 @@ export const make = Effect.gen(function* () {
         yield* reportProgress({ stage: "preparing" });
         const routeScope = yield* Scope.Scope;
         const initialPrepared = yield* resolver.prepare(routeEntry(entry, route));
+        // RpcSession already traces each attempt with environment.websocket.open and environment.initialSync.
         const openAndSync = Effect.fnUntraced(function* (candidate: PreparedConnection) {
           const socketScope = yield* Scope.fork(routeScope);
           return yield* Effect.gen(function* () {
