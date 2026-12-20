@@ -1,3 +1,8 @@
+import * as NetService from "@t3tools/shared/Net";
+import * as ConfigProvider from "effect/ConfigProvider";
+import * as Option from "effect/Option";
+import { resolveCliAuthConfig } from "../cli/config.ts";
+import { updateCommand } from "../cli/update.ts";
 import * as NodeSqlite from "node:sqlite";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -188,6 +193,50 @@ it.layer(NodeServices.layer)("service preflight database", (it) => {
     ),
   );
 
+  it.effect.each(["unset", "overridden"])(
+    "the recovery command targets the stopped service with T3CODE_HOME %s",
+    (setting) =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const home = path.resolve("/home/me");
+        const databasePath = path.join(home, ".t3", "userdata", "statev2.sqlite");
+        const { reason } = yield* askPreflight(
+          databasePath,
+          JSON.stringify({ ...launcher, update: timedOut }),
+          {},
+        ).pipe(Effect.provideService(HostProcess.HomeDirectory, home));
+        const commandText = /`t3 update ([^`]+)`/.exec(reason)?.[1];
+        const args = commandText
+          ? Array.from(
+              commandText.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g),
+              (match) => match[1] ?? match[2] ?? match[0],
+            )
+          : undefined;
+        if (!args) return yield* Effect.die("Missing recovery command");
+        const env = setting === "unset" ? {} : { T3CODE_HOME: path.join(home, "work") };
+        const command = updateCommand.pipe(
+          Command.withHandler((flags) =>
+            resolveCliAuthConfig(flags, Option.none(), { prepareDirectories: false }).pipe(
+              Effect.map((config) => {
+                expect(config.dbPath).toBe(databasePath);
+              }),
+            ),
+          ),
+        );
+        yield* Command.runWith(command, { version: "0.1.16" })(args).pipe(
+          Effect.provideService(HostProcess.HomeDirectory, home),
+          Effect.provide(
+            Layer.mergeAll(
+              NetService.layer,
+              ConfigProvider.layer(
+                ConfigProvider.fromEnv({ env: { ...env, T3CODE_PORT: "3773" } }),
+              ),
+            ),
+          ),
+        );
+      }),
+  );
+
   // The steps must back up and update the home the service serves, not the shell's default.
   it.effect.each([
     ["a V1 server in the default home", ".t3", "state.sqlite"],
@@ -204,9 +253,10 @@ it.layer(NodeServices.layer)("service preflight database", (it) => {
         {},
       ).pipe(Effect.provideService(HostProcess.HomeDirectory, home));
       const word = hostShellWord(yield* HostProcess.Platform, baseDir);
-      const option = directory === ".t3" ? "" : ` --base-dir ${word}`;
       expect(reason).toContain(`copy ${databasePath} and any -wal and -shm files`);
-      expect(reason).toContain(`\`t3 update --yes${option}\``);
+      expect(reason).toContain(
+        directory === ".t3" ? "`t3 update --yes" : `\`t3 update --yes --base-dir ${word}\``,
+      );
     }),
   );
 
