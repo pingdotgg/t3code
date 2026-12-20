@@ -101,7 +101,6 @@ export function BotMissionDetailsCard({
       threadRef={{ environmentId, threadId }}
       anchor={anchor}
       handle={handle}
-      wide
       contentKey={`bot-mission:${details.view}:${
         details.view === "memory" ? details.memoryTab : details.missionTab
       }`}
@@ -167,7 +166,6 @@ export function BotMissionFallbackPopover({
         collisionAvoidance={{ side: "shift", align: "shift", fallbackAxisSide: "none" }}
         side="bottom"
         variant="panel"
-        panelWidth="wide"
         padding="none"
       >
         <div data-thread-details-panel="popover">

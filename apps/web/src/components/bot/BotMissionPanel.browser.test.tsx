@@ -383,7 +383,7 @@ function Harness() {
   );
 }
 
-it("renders a single-line queue header and allows or declines an approval inline", async () => {
+it("renders a compact queue header and allows or declines an approval inline", async () => {
   reset();
   state.overview = overview([approvalItem()]);
   state.commands.respondToApproval = vi.fn(async () => ({ _tag: "Success", value: {} }));
@@ -394,7 +394,7 @@ it("renders a single-line queue header and allows or declines an approval inline
   )!;
   expect(card.textContent).toContain("Approval");
   expect(card.textContent).toContain("Release candidate");
-  expect(card.firstElementChild?.children.length).toBe(3);
+  expect(card.firstElementChild?.children.length).toBe(2);
   expect(card.querySelector(".tabular-nums")?.textContent?.trim().length).toBeGreaterThan(0);
   expect(card.textContent).toContain("rm -rf /tmp/dist && pnpm build");
   expect(card.querySelector('[data-privacy="title"]')?.textContent).toBe("Release candidate");

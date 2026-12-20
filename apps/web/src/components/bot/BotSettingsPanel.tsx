@@ -22,8 +22,11 @@ import { useServerConfigs } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { Badge } from "../ui/badge";
-import { Button } from "../ui/button";
+import { ThreadDetailsControl } from "../chat/ThreadDetailsControl";
+import {
+  THREAD_DETAILS_PANEL_ICON_CLASS,
+  THREAD_DETAILS_PANEL_LABEL_CLASS,
+} from "../chat/threadDetailsPanelStyles";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Switch } from "../ui/switch";
 import { stackedThreadToast, toastManager } from "../ui/toast";
@@ -85,14 +88,22 @@ export function BotSettingsPanel({
     watchdogQuery.error === null &&
     !watchdogOff &&
     (openCircuits > 0 || attentionCount > 0);
-  const watchdogVariant: "error" | "warning" | "success" | "secondary" =
+  const watchdogDotClass =
     watchdogQuery.isPending || watchdogQuery.error !== null || watchdogOff
-      ? "secondary"
+      ? "bg-muted-foreground/40"
       : openCircuits > 0
-        ? "error"
+        ? "bg-destructive"
         : attentionCount > 0
-          ? "warning"
-          : "success";
+          ? "bg-warning"
+          : "bg-success";
+  const watchdogTextClass =
+    watchdogQuery.isPending || watchdogQuery.error !== null || watchdogOff
+      ? "text-muted-foreground"
+      : openCircuits > 0
+        ? "text-destructive-foreground"
+        : attentionCount > 0
+          ? "text-warning-foreground"
+          : "text-muted-foreground";
   const watchdogLabel = watchdogQuery.isPending
     ? gt`Checking…`
     : watchdogQuery.error !== null
@@ -157,33 +168,33 @@ export function BotSettingsPanel({
   }
 
   return (
-    <div data-bot-settings-panel className="flex min-w-0 flex-col text-xs">
-      <div className="flex min-h-11 items-center gap-2 border-b border-border/60 px-4 py-1.5">
+    <div data-bot-settings-panel className="flex min-w-0 flex-col px-2 pt-2 pb-2">
+      <div className="flex min-w-0 items-center gap-0.5">
         {collapsible ? (
-          <button
-            type="button"
+          <ThreadDetailsControl
+            part="row"
             aria-expanded={expanded}
             onClick={toggleExpanded}
-            className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md -ms-1.5 px-1.5 py-1 text-left transition-colors hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            className="min-w-0 flex-1"
           >
             <BotPetIcon icon={resolvedIcon} />
-            <strong
+            <span
               data-privacy="title"
-              className="max-w-[45%] shrink-0 truncate text-sm font-semibold text-foreground"
+              className={cn(
+                THREAD_DETAILS_PANEL_LABEL_CLASS,
+                "min-w-0 truncate text-sm font-semibold text-foreground",
+              )}
             >
               {botName}
-            </strong>
-            {!expanded ? (
-              <>
-                <span className="min-w-0 truncate text-xs text-muted-foreground">
-                  {supervisionLabel}
-                </span>
-                {watchdogHasAlert ? (
-                  <Badge variant={watchdogVariant} size="sm" className="shrink-0">
-                    {watchdogLabel}
-                  </Badge>
-                ) : null}
-              </>
+            </span>
+            {!expanded && watchdogHasAlert ? (
+              <span
+                aria-hidden
+                className={cn(
+                  "size-1.5 shrink-0 rounded-full",
+                  openCircuits > 0 ? "bg-destructive" : "bg-warning",
+                )}
+              />
             ) : null}
             <ChevronDownIcon
               aria-hidden
@@ -193,63 +204,67 @@ export function BotSettingsPanel({
                 expanded && "rotate-180",
               )}
             />
-          </button>
+          </ThreadDetailsControl>
         ) : (
-          <div className="flex min-w-0 flex-1 items-center gap-2">
+          <div className="flex h-8 min-w-0 flex-1 items-center gap-2 px-2.5">
             <BotPetIcon icon={resolvedIcon} />
-            <strong
+            <span
               data-privacy="title"
-              className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground"
+              className={cn(
+                THREAD_DETAILS_PANEL_LABEL_CLASS,
+                "min-w-0 flex-1 truncate text-sm font-semibold text-foreground",
+              )}
             >
               {botName}
-            </strong>
+            </span>
           </div>
         )}
-        <div className="flex shrink-0 items-center gap-1 -me-1">
+        <div className="flex shrink-0 items-center gap-0.5 pe-0.5">
           {collapsible ? (
             <SharedTooltipTrigger
               label={gt`Memory & instructions`}
               render={<span className="flex" />}
             >
-              <Button
-                type="button"
-                size="icon-xs"
-                variant="ghost"
+              <ThreadDetailsControl
+                part="icon"
                 aria-label={gt`Memory & instructions`}
                 onClick={openMemory}
               >
-                <BookMarkedIcon className="size-4" aria-hidden strokeWidth={1.5} />
-              </Button>
+                <BookMarkedIcon
+                  className={THREAD_DETAILS_PANEL_ICON_CLASS}
+                  aria-hidden
+                  strokeWidth={1.5}
+                />
+              </ThreadDetailsControl>
             </SharedTooltipTrigger>
           ) : null}
           <SharedTooltipTrigger label={gt`Open full settings`} render={<span className="flex" />}>
-            <Button
-              size="icon-xs"
-              variant="ghost"
+            <ThreadDetailsControl
+              part="icon"
               aria-label={gt`Open full settings`}
               render={<Link to="/settings/labs" hash="bot-beta" />}
             >
-              <SettingsIcon className="size-4" aria-hidden strokeWidth={1.5} />
-            </Button>
+              <SettingsIcon
+                className={THREAD_DETAILS_PANEL_ICON_CLASS}
+                aria-hidden
+                strokeWidth={1.5}
+              />
+            </ThreadDetailsControl>
           </SharedTooltipTrigger>
         </div>
       </div>
 
       {expanded ? (
-        <div
-          className={cn(
-            "flex min-w-0 flex-col divide-y divide-border/50",
-            collapsible && "border-b border-border/60 bg-muted/20",
-          )}
-        >
-          <div className="flex min-h-10 items-center justify-between gap-3 px-4 py-2">
+        <div className="mt-1 flex min-w-0 flex-col gap-0.5">
+          <div className="flex min-h-8 min-w-0 items-center justify-between gap-2 rounded-lg px-2.5 py-1">
             <SharedTooltipTrigger
-              render={<span className="min-w-0 truncate text-foreground" />}
+              render={<span className="min-w-0 truncate text-xs text-foreground/85" />}
               label={supervisionTooltip}
             >
               {supervisionLabel}
             </SharedTooltipTrigger>
             <Switch
+              size="sm"
               checked={globalSupervision}
               disabled={!canUpdateSettings || savingSupervision}
               aria-label={gt`Supervision scope`}
@@ -260,21 +275,27 @@ export function BotSettingsPanel({
           {onOpenWatchdog !== undefined ? (
             <SharedTooltipTrigger
               render={
-                <button
-                  type="button"
+                <ThreadDetailsControl
+                  part="row"
                   onClick={onOpenWatchdog}
-                  className="flex min-h-10 w-full cursor-pointer items-center justify-between gap-3 px-4 py-2 text-left transition-colors hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                  className="justify-between"
                 />
               }
               label={watchdogTooltip}
             >
-              <span className="text-foreground">{gt`Background watchdog`}</span>
+              <span className="min-w-0 truncate text-xs text-foreground/85">
+                {gt`Background watchdog`}
+              </span>
               <span className="flex shrink-0 items-center gap-1.5">
-                <Badge variant={watchdogVariant} size="sm">
+                <span
+                  aria-hidden
+                  className={cn("size-1.5 shrink-0 rounded-full", watchdogDotClass)}
+                />
+                <span className={cn("text-2xs font-medium", watchdogTextClass)}>
                   {watchdogLabel}
-                </Badge>
+                </span>
                 <ChevronRightIcon
-                  className="size-3.5 text-muted-foreground"
+                  className="size-3.5 shrink-0 text-muted-foreground"
                   aria-hidden
                   strokeWidth={1.5}
                 />
@@ -283,26 +304,28 @@ export function BotSettingsPanel({
           ) : (
             <SharedTooltipTrigger
               render={
-                <div className="flex min-h-10 items-center justify-between gap-3 px-4 py-2" />
+                <div className="flex h-8 min-w-0 items-center justify-between gap-2 rounded-lg px-2.5 text-xs" />
               }
               label={watchdogTooltip}
             >
-              <span className="text-foreground">{gt`Background watchdog`}</span>
-              <Badge variant={watchdogVariant} size="sm">
-                {watchdogLabel}
-              </Badge>
+              <span className="min-w-0 truncate text-foreground/85">{gt`Background watchdog`}</span>
+              <span className="flex shrink-0 items-center gap-1.5">
+                <span
+                  aria-hidden
+                  className={cn("size-1.5 shrink-0 rounded-full", watchdogDotClass)}
+                />
+                <span className={cn("text-2xs font-medium", watchdogTextClass)}>
+                  {watchdogLabel}
+                </span>
+              </span>
             </SharedTooltipTrigger>
           )}
 
           {!collapsible ? (
-            <button
-              type="button"
-              onClick={openMemory}
-              className="flex min-h-10 w-full cursor-pointer items-center justify-between gap-3 px-4 py-2 text-left transition-colors hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-            >
-              <span className="flex min-w-0 items-center gap-2 text-foreground">
+            <ThreadDetailsControl part="row" onClick={openMemory} className="justify-between">
+              <span className="flex min-w-0 items-center gap-2 text-xs text-foreground/85">
                 <BookMarkedIcon
-                  className="size-4 shrink-0 text-muted-foreground"
+                  className={THREAD_DETAILS_PANEL_ICON_CLASS}
                   aria-hidden
                   strokeWidth={1.5}
                 />
@@ -313,7 +336,7 @@ export function BotSettingsPanel({
                 aria-hidden
                 strokeWidth={1.5}
               />
-            </button>
+            </ThreadDetailsControl>
           ) : null}
         </div>
       ) : null}
