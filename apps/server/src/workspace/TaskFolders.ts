@@ -862,31 +862,41 @@ const make = Effect.gen(function* () {
     startFromOrigin: boolean,
     baseBranch?: string,
   ) {
-    // Clients send `HEAD` when no base was chosen; as a name it would match `origin/HEAD`.
-    const wanted = baseBranch?.replace(/^refs\/heads\//, "").replace(/^origin\//, "");
+    const startAt = Effect.fnUntraced(function* (branchName: string | null | undefined) {
+      // Clients send `HEAD` when no base was chosen; as a name it would match `origin/HEAD`.
+      if (!branchName || branchName === "HEAD") return null;
+      const localRef = `refs/heads/${branchName}`;
+      const local = yield* git.hasCommit({ cwd, refName: localRef });
+      if (
+        !local &&
+        !(yield* git.remoteBranchExists({ cwd, remoteName: "origin", refName: branchName }))
+      ) {
+        return null;
+      }
+
+      // A local branch named origin/topic can have an entirely different upstream.
+      if (startFromOrigin && (local || (yield* git.remoteExists({ cwd, remoteName: "origin" })))) {
+        const fetched = yield* git.fetchWorktreeBaseCommit({
+          cwd,
+          refName: branchName,
+          ...(local ? {} : { remote: { remoteName: "origin", branchName } }),
+        });
+        if (fetched) {
+          return {
+            refName: fetched.commitSha,
+            baseRefName: `refs/remotes/${fetched.remoteRefName}`,
+          };
+        }
+      }
+      const refName = local ? localRef : `refs/remotes/origin/${branchName}`;
+      return { refName, baseRefName: refName };
+    });
+    const wanted = baseBranch?.replace(/^(?:refs\/heads\/|refs\/remotes\/origin\/|origin\/)/, "");
+    const selected = yield* startAt(wanted);
+    if (selected) return selected;
     const defaultBranch =
-      wanted !== undefined &&
-      wanted !== "" &&
-      wanted !== "HEAD" &&
-      ((yield* git.hasCommit({ cwd, refName: `refs/heads/${wanted}` })) ||
-        (yield* git.hasCommit({ cwd, refName: `refs/remotes/origin/${wanted}` })))
-        ? wanted
-        : ((yield* gitDriver.resolveDefaultBranchName(cwd, "origin")) ??
-          (yield* git.currentBranch(cwd)));
-    let baseRef = "HEAD";
-    if (defaultBranch !== null) {
-      if (yield* git.hasCommit({ cwd, refName: `refs/heads/${defaultBranch}` }))
-        baseRef = defaultBranch;
-      else if (yield* git.hasCommit({ cwd, refName: `refs/remotes/origin/${defaultBranch}` }))
-        baseRef = `origin/${defaultBranch}`;
-    }
-    const remoteBase =
-      startFromOrigin && baseRef !== "HEAD"
-        ? yield* git.fetchWorktreeBaseCommit({ cwd, refName: baseRef })
-        : null;
-    return remoteBase === null
-      ? { refName: baseRef, baseRefName: baseRef }
-      : { refName: remoteBase.commitSha, baseRefName: `refs/remotes/${remoteBase.remoteRefName}` };
+      (yield* gitDriver.resolveDefaultBranchName(cwd, "origin")) ?? (yield* git.currentBranch(cwd));
+    return (yield* startAt(defaultBranch)) ?? { refName: "HEAD", baseRefName: "HEAD" };
   });
 
   /**
