@@ -166,6 +166,16 @@ describe("composer list indentation", () => {
       "9. Plan\n10. Review\n    1. Test\n       - Check\n11. Ship",
     ],
     [
+      "9. Plan\n   1. Review\n   2. Test\n   \t  - Check",
+      "Review",
+      "9. Plan\n10. Review\n    1. Test\n       - Check",
+    ],
+    [
+      "999. Plan\n\t1. Review\n\t2. Test\n\t\t- Check",
+      "Review",
+      "999. Plan\n1000. Review\n\t  1. Test\n\t      - Check",
+    ],
+    [
       "1. Plan\n   1) First\n   2) Second\n2. Ship",
       "First",
       "1. Plan\n1) First\n   1) Second\n2. Ship",

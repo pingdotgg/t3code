@@ -115,11 +115,6 @@ export function indentWidth(line: string, fromColumn = 0): number {
   return column - fromColumn;
 }
 
-// Growing keeps the literal prefix, since nesting compares indents by prefix, not by width.
-function moveIndent(indent: string, width: number, shift: number): string {
-  return shift > 0 ? indent + " ".repeat(shift) : " ".repeat(Math.max(0, width + shift));
-}
-
 function renumberFollowingItems(
   value: string,
   afterLineEnd: number,
@@ -132,7 +127,8 @@ function renumberFollowingItems(
   const shift = Math.max(0, minIndent - baseWidth);
   const parts: string[] = [];
   // Track the original content columns: a tab after a marker can absorb a width change.
-  const parents: Array<{ column: number; shift: number }> = [];
+  // Moved children build on their parent's new indent, since nesting compares indents by prefix.
+  const parents: Array<{ column: number; shift: number; indent: string }> = [];
   let expected = startExpected;
   let position = afterLineEnd;
   let copiedUntil = afterLineEnd;
@@ -158,7 +154,8 @@ function renumberFollowingItems(
       const parent = parents.at(-1);
       if (!parent?.shift) continue;
       const indent = line.match(/^[ \t]*/)?.[0] ?? "";
-      const moved = moveIndent(indent, width, parent.shift);
+      const moved =
+        parent.indent + " ".repeat(Math.max(0, width + parent.shift - indentWidth(parent.indent)));
       parts.push(value.slice(copiedUntil, lineStart), moved);
       copiedUntil = lineStart + indent.length;
       const child = parseListMarker(line);
@@ -167,6 +164,7 @@ function renumberFollowingItems(
         parents.push({
           column: child.contentColumn,
           shift: after.contentColumn - child.contentColumn,
+          indent: moved,
         });
       }
       continue;
@@ -181,7 +179,8 @@ function renumberFollowingItems(
       ? String(expected).padStart(current.numberText.length, "0")
       : String(expected);
     if (shift || replacement !== current.numberText) {
-      const indent = shift ? moveIndent(current.indent, width, shift) : "";
+      // Appending spaces keeps the literal prefix the lifted item's indent shares.
+      const indent = shift ? current.indent + " ".repeat(shift) : "";
       parts.push(value.slice(copiedUntil, shift ? lineStart : numberStart), indent + replacement);
       copiedUntil = numberEnd;
       const tail = (indent || current.indent) + replacement + value.slice(numberEnd, lineEnd);
@@ -190,6 +189,7 @@ function renumberFollowingItems(
         parents.push({
           column: parsed.contentColumn,
           shift: after.contentColumn - parsed.contentColumn,
+          indent: indent || current.indent,
         });
       }
     }
