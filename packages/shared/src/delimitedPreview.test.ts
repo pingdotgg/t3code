@@ -117,6 +117,17 @@ describe("delimited file previews", () => {
       ["101", "12;14", "12 Main St"],
       ["102", "15;16;17", "45 Park Rd\nLeeds"],
     ]);
+    expect(
+      parseDelimitedPreview(
+        'Contacts; Europe; 2026\n101,12;14,12 Main St\n102,15;16;17,45 Park Rd\n103,18,"9 King St\nLeeds"',
+        ",",
+      ).rows,
+    ).toEqual([
+      ["Contacts; Europe; 2026"],
+      ["101", "12;14", "12 Main St"],
+      ["102", "15;16;17", "45 Park Rd"],
+      ["103", "18", "9 King St\nLeeds"],
+    ]);
   });
   it("respects a standalone sep=; first line without dropping it from the preview", () => {
     expect(parseDelimitedPreview('"sep=;"\nItem;Qty;Price\nTea;2;2,50', ",").rows).toEqual([

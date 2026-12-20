@@ -144,16 +144,16 @@ export function createCsvPreviewDetector({ stripBom = true } = {}) {
       return headerSemicolons === 0 ? "," : undefined;
     }
     dataRecords++;
-    if (recordSemicolons !== headerSemicolons) {
+    if (recordSemicolons !== headerSemicolons || raggedDecimals) {
       if (headerCommas !== 0 || recordSemicolons === 0 || !decimalCommas) return ",";
       // Comma-free records that both hold semicolons are a ragged semicolon file, not one column.
       if (recordCommas === 0) return ";";
       // Commas between digits are decimal prices or separators between numbers ("101,12;14,12 Main St").
-      // Favor semicolons, but let a later record with a plain comma or no semicolon overrule it.
+      // Favor semicolons, but stay undecided through such records so a later one with a plain
+      // comma or no semicolon can overrule it.
       raggedDecimals = true;
       return;
     }
-    if (raggedDecimals && !decimalCommas) return ",";
     if (headerCommas === 0 || recordCommas !== headerCommas) return ";";
   }
 
