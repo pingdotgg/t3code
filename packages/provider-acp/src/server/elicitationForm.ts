@@ -335,7 +335,13 @@ export function parseElicitationForm(
     if (folded.has(id)) continue;
     const field = fields.get(id);
     const kind = field?.kind;
-    const value = field && typedAnswer(field, property.default);
+    // Never run agent-supplied regexes on the server. Unknown ACP formats are annotations.
+    const unverifiedText =
+      kind === "text" &&
+      (property.pattern ||
+        (typeof property.format === "string" &&
+          ["email", "uri", "date", "date-time"].includes(property.format)));
+    const value = field && !unverifiedText ? typedAnswer(field, property.default) : undefined;
     const size = kind === "text" && typeof value === "string" ? [...value].length : value;
     const min = kind === "text" ? property.minLength : property.minimum;
     const max = kind === "text" ? property.maxLength : property.maximum;
