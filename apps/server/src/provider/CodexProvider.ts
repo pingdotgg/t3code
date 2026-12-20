@@ -1,3 +1,4 @@
+import { DeferringFailedCheck } from "@t3tools/provider-core/server/managedProvider";
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
 import { pipe } from "effect/Function";
 import * as DateTime from "effect/DateTime";
@@ -1336,6 +1337,8 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
   }
 
   const snapshot = probeResult.success.value;
+  // A catalog timeout fails a picker refresh even when the account check succeeded.
+  const catalogTimeoutStatus = (yield* DeferringFailedCheck) === "catalog" ? "error" : "warning";
   const accountStatus = managedAuth
     ? { status: "ready" as const, auth: managedAuth, message: undefined }
     : accountProbeStatus(
@@ -1379,7 +1382,7 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
     probe: {
       installed: true,
       version: snapshot.version ?? null,
-      status: snapshot.models === undefined ? "warning" : accountStatus.status,
+      status: snapshot.models === undefined ? catalogTimeoutStatus : accountStatus.status,
       auth: snapshot.endpoint
         ? { ...accountStatus.auth, endpoint: snapshot.endpoint }
         : accountStatus.auth,

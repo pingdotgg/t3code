@@ -71,12 +71,14 @@ const FAILED_CHECK_RECHECK_DELAY = "30 seconds";
 const ENRICHMENT_REFRESH_TIMEOUT = Duration.seconds(25);
 
 /**
- * True inside a `checkProvider` whose failure over a ready provider is discarded for a recheck.
+ * Which check can discard a failure over a ready provider for a recheck.
  * A provider that also records check results in its own state must leave that failure out of it.
  */
-export const DeferringFailedCheck = Context.Reference<boolean>("t3/provider/DeferringFailedCheck", {
-  defaultValue: () => false,
-});
+type DeferredCheck = "catalog" | "interval" | false;
+export const DeferringFailedCheck = Context.Reference<DeferredCheck>(
+  "t3/provider/DeferringFailedCheck",
+  { defaultValue: () => false },
+);
 
 type UsageLimitsProbeResult =
   | ServerProvider["usageLimits"]
@@ -284,7 +286,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     nextSettings: Settings,
     options?: {
       readonly forceRefresh?: boolean;
-      readonly deferFailure?: boolean;
+      readonly deferFailure?: DeferredCheck;
       readonly deferPublish?: boolean;
     },
   ) {
@@ -326,11 +328,11 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     // A probe without usage must not erase a report published while its I/O was in flight.
     const usageBeforeProbe = (yield* Ref.get(snapshotStateRef)).snapshot.usageLimits;
     const probedSnapshot = yield* input.checkProvider.pipe(
-      Effect.provideService(DeferringFailedCheck, options?.deferFailure === true),
+      Effect.provideService(DeferringFailedCheck, options?.deferFailure ?? false),
     );
     // One failed check over a ready provider is often transient; recheck before showing it.
     if (
-      options?.deferFailure === true &&
+      options?.deferFailure &&
       probedSnapshot.status === "error" &&
       probedSnapshot.auth.status !== "unauthenticated"
     ) {
@@ -512,7 +514,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
           if (snapshot.checkedAt <= DateTime.formatIso(cutoff)) {
             yield* applySnapshotBase(yield* input.getSettings, {
               forceRefresh: true,
-              deferFailure: !(yield* Ref.get(recheckPendingRef)),
+              deferFailure: (yield* Ref.get(recheckPendingRef)) ? false : "catalog",
             });
           }
         }),
@@ -658,17 +660,21 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     input.refreshOnInterval !== false &&
     (typeof input.refreshOnInterval !== "function" || input.refreshOnInterval(snapshot));
 
-  const refreshOnInterval = Effect.fn("ManagedServerProvider.refreshOnInterval")(function* () {
+  const refreshOnInterval = Effect.fn("ManagedServerProvider.refreshOnInterval")(function* (
+    scheduledRecheck: boolean,
+  ) {
     const { snapshot } = yield* Ref.get(snapshotStateRef);
     if (!snapshot.enabled) return;
     // A deferred probe leaves a ready snapshot that would normally skip the full check.
     const recheck = yield* Ref.getAndSet(recheckPendingRef, false);
+    // A picker or manual refresh may have completed the retry while this timer waited for the lock.
+    if (scheduledRecheck && !recheck) return;
     const usageRead = recheck ? undefined : intervalUsageRead(snapshot);
     if (!usageRead) {
       if (recheck || needsProviderRefresh(snapshot)) {
         yield* applySnapshotBase(yield* input.getSettings, {
           forceRefresh: true,
-          deferFailure: !recheck,
+          deferFailure: recheck ? false : "interval",
         });
       }
       return;
@@ -748,7 +754,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
               ? shouldRefreshOnInterval.pipe(
                   Effect.flatMap((shouldRefresh) =>
                     shouldRefresh
-                      ? refreshSemaphore.withPermits(1)(refreshOnInterval())
+                      ? refreshSemaphore.withPermits(1)(refreshOnInterval(recheckPending))
                       : Effect.void,
                   ),
                 )
