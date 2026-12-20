@@ -160,6 +160,7 @@ const fillCompactionRecent = (message: unknown) =>
     : message;
 
 const fillCompactionBody = (text: string, list: boolean): string | undefined => {
+  // Valid JSON may spell the type with escapes, so only skip decoding when it can't.
   if (!text.includes('"compaction"') && !text.includes("\\u")) return undefined;
   if (list) {
     const page = decodePage(text);
