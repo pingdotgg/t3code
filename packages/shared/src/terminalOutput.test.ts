@@ -98,6 +98,7 @@ describe("appendTerminalOutput", () => {
       "a e\u0301z",
     );
     expect(feed(["abc\r\u001b[P\u001b[2Cd\u001b[2D\u001b[P"]).text).toBe("bd");
+    expect(feed(["abcd\r\u001b[P\u001b[3J\u001b[3C\u001b[X\u001b[@\u001b[P!"]).text).toBe("bcd!");
     expect(feed(["one\ntwo\r\u001b[P\u001b[A\u001b[C\u001b[P\u001b[B!"]).text).toBe("oe\nw!");
     expect(feed(["ab\ncd\r\u001b[P\u001b[A\u001bMx"]).text).toBe("x\nab\nd");
   });

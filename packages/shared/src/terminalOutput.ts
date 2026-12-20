@@ -631,6 +631,18 @@ class Terminal {
     this.lines[row] = runs;
   }
 
+  /** Width of the cursor's line as shown, without applying its pending deletes. */
+  private shownWidth(): number {
+    const line = this.lines[this.row]!;
+    return lineWidth(line) - (this.deleting.get(line)?.removed ?? 0);
+  }
+
+  /** Erase in line on the cursor's row; modes that do not read the line leave its deletes pending. */
+  private eraseInLine(mode: number): void {
+    if (mode === 1 || (mode === 0 && this.col > 0)) this.applyDelete(this.row);
+    this.lines[this.row] = eraseLine(this.lines[this.row]!, this.col, mode);
+  }
+
   private lastLineIsBlank(): boolean {
     const row = this.lines.length - 1;
     const last = this.lines[row]!;
@@ -786,11 +798,9 @@ class Terminal {
     }
     const numbers = params === "" ? [] : csiParams(params);
     const count = Math.max(1, numbers[0] || 1);
-    // Only edits that read the cursor's line need its pending deletes applied.
-    if ("@bXKJ".includes(final)) this.applyDelete(this.row);
     switch (final) {
       case "@":
-        if (this.col < lineWidth(this.lines[this.row]!))
+        if (this.col < this.shownWidth())
           this.write(" ".repeat(Math.min(count, this.maxChars)), true);
         return;
       case "A":
@@ -825,6 +835,8 @@ class Terminal {
       case "b": {
         // REP repeats the cell left of the cursor (two columns for a wide glyph). A cell may hold many
         // combining marks, so the copies are capped at about maxChars UTF-16 units, like ICH.
+        if (this.col === 0) return;
+        this.applyDelete(this.row);
         const cell = (start: number) =>
           sliceLine(this.lines[this.row]!, Math.max(0, start), this.col)
             .map((run) => run.text)
@@ -836,6 +848,8 @@ class Terminal {
         return;
       }
       case "X": {
+        if (this.col >= this.shownWidth()) return;
+        this.applyDelete(this.row);
         const line = this.lines[this.row]!;
         const width = Math.min(count, lineWidth(line) - this.col);
         if (width > 0)
@@ -843,8 +857,7 @@ class Terminal {
         return;
       }
       case "K":
-        this.lines[this.row] = eraseLine(this.lines[this.row]!, this.col, numbers[0] ?? 0);
-        return;
+        return this.eraseInLine(numbers[0] ?? 0);
       case "P":
         return this.deleteCharacters(count);
       case "M": {
@@ -857,11 +870,11 @@ class Terminal {
       case "J": {
         const mode = numbers[0] ?? 0;
         if (mode === 0) {
-          this.lines[this.row] = eraseLine(this.lines[this.row]!, this.col, 0);
+          this.eraseInLine(0);
           this.lines.length = this.row + 1;
         } else if (mode === 1) {
           for (let row = 0; row < this.row; row += 1) this.lines[row] = [];
-          this.lines[this.row] = eraseLine(this.lines[this.row]!, this.col, 1);
+          this.eraseInLine(1);
         } else if (mode === 3) {
           if (this.settledHead !== "" || this.settledTail !== "") this.dropped = true;
           this.settledHead = "";
