@@ -499,6 +499,29 @@ describe("DesktopBackendConfiguration", () => {
     );
   });
 
+  it.effect("resolveWsl keeps the login-shell timeout when the wslpath fallback also fails", () => {
+    const timeoutReason =
+      "WSL backend preflight timed out while probing for the login-shell PATH. WSL may be slow to start; retry, or check that the distro is healthy.";
+    return withPackagedWslHarness(
+      {
+        archiveHash: "d".repeat(64),
+        wsl: () => ({
+          probeRuntime: () => ({ ok: false, reason: timeoutReason }),
+          windowsToWslPath: () => Option.none(),
+        }),
+      },
+      () =>
+        Effect.gen(function* () {
+          const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
+          const config = yield* configuration.resolveWsl({ port: 5000, distro: "Ubuntu" });
+          assert.isTrue(Option.isSome(config.preflightFailure));
+          const failure = Option.getOrThrow(config.preflightFailure);
+          assert.include(failure.reason, "timed out");
+          assert.isFalse(failure.fatal);
+        }),
+    );
+  });
+
   it.effect("resolveWsl runs no wsl.exe once WSL is uninstalled while Desktop is open", () => {
     const wslLaunches: Array<string> = [];
     return withPackagedWslHarness(
