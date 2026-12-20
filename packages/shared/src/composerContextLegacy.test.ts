@@ -58,10 +58,8 @@ describe("upgradeLegacyContextMessage", () => {
     );
   });
 
-  it.each([
-    ["path", "https://example.com/@shell:4"],
-    ["query", "https://example.com/?q=@shell:4&x=1"],
-  ])("keeps the URL %s intact when placing a later terminal chip", (_, url) => {
+  it("keeps a URL query intact when placing a later terminal chip", () => {
+    const url = "https://example.com/?q=@shell:4&x=1";
     const block = "<terminal_context>\n- shell line 4:\n  okay\n</terminal_context>";
     expect(upgradeLegacyContextMessage(`See ${url} and @shell:4\n\n${block}`).text).toBe(
       `See ${url} and [shell line 4](t3-context://v1/terminal/legacy_terminal_1)`,

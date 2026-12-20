@@ -368,36 +368,55 @@ export function legacyReviewCommentSpans(text: string): Array<{ start: number; e
   return spans;
 }
 
-function isInsideUrl(text: string, at: number): boolean {
-  let start = at;
-  while (start > 0 && !/\s/.test(text[start - 1]!)) start -= 1;
-  const prefix = text.slice(start, at);
-  const sep = prefix.lastIndexOf("://");
-  if (sep <= 0) return false;
-  const schemeMatch = /(?:^|[^a-z\d+.-])[a-z][a-z\d+.-]*$/i.exec(prefix.slice(0, sep));
-  if (!schemeMatch) return false;
-  const quotedWithSingle = schemeMatch[0]![0] === "'";
+const SCHEME_CHAR = /[a-z\d+.-]/i;
+
+/**
+ * Whether an offset sits inside a `scheme://` URL in prose. Scans forward once, so a text
+ * with many label hits in one long URL stays linear; ask in increasing offset order.
+ */
+function urlScanner(text: string): (at: number) => boolean {
+  let pos = 0;
+  let tokenStart = 0;
+  let inUrl = false;
+  let singleQuoted = false;
   let parens = 0;
   let brackets = 0;
-  for (const ch of prefix.slice(sep + 3)) {
-    if (ch === "<" || ch === ">" || ch === '"' || ch === "`" || (quotedWithSingle && ch === "'")) {
-      return false;
+  return (at) => {
+    for (; pos < at; pos += 1) {
+      const ch = text[pos]!;
+      if (/\s/.test(ch)) {
+        tokenStart = pos + 1;
+        inUrl = false;
+      } else if (ch === ":" && text.startsWith("//", pos + 1)) {
+        let scheme = pos;
+        while (scheme > tokenStart && SCHEME_CHAR.test(text[scheme - 1]!)) scheme -= 1;
+        inUrl = scheme < pos && /[a-z]/i.test(text[scheme]!);
+        singleQuoted = scheme > tokenStart && text[scheme - 1] === "'";
+        parens = 0;
+        brackets = 0;
+        pos += 2;
+      } else if (!inUrl) {
+        continue;
+      } else if (
+        ch === "<" ||
+        ch === ">" ||
+        ch === '"' ||
+        ch === "`" ||
+        (singleQuoted && ch === "'")
+      ) {
+        inUrl = false;
+      } else if (ch === "(") parens += 1;
+      else if (ch === ")") inUrl = --parens >= 0;
+      else if (ch === "[") brackets += 1;
+      else if (ch === "]") inUrl = --brackets >= 0;
     }
-    if (ch === "(") parens += 1;
-    else if (ch === ")") {
-      parens -= 1;
-      if (parens < 0) return false;
-    } else if (ch === "[") brackets += 1;
-    else if (ch === "]") {
-      brackets -= 1;
-      if (brackets < 0) return false;
-    }
-  }
-  return true;
+    return inUrl;
+  };
 }
 
 /** Where `label` first appears not glued to a word, path or address on either side, or -1. */
 export function indexOfStandaloneTerminalLabel(text: string, label: string): number {
+  const isInsideUrl = urlScanner(text);
   let at = text.indexOf(label);
   // Alternation instead of a character class: on Electron 44's V8 (15.2) a class
   // directly before `$` with the `u` flag never matches a code point outside the
@@ -406,7 +425,7 @@ export function indexOfStandaloneTerminalLabel(text: string, label: string): num
     at !== -1 &&
     (/(?:\p{L}|\p{N}|\p{M}|[_@.:/\\-])$/u.test(text.slice(Math.max(0, at - 2), at)) ||
       /^(?:[\p{L}\p{N}\p{M}_/\\-]|[.@]+[\p{L}\p{N}\p{M}_-])/u.test(text.slice(at + label.length)) ||
-      isInsideUrl(text, at))
+      isInsideUrl(at))
   ) {
     at = text.indexOf(label, at + 1);
   }
