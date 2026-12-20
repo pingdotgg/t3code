@@ -123,6 +123,34 @@ it.effect("opens the audio at a time for players that cannot seek it", () =>
   }),
 );
 
+it.effect("skips ID3v2 tags on later concatenated MP3 pieces for duration and seeking", () =>
+  Effect.gen(function* () {
+    const source = yield* Queue.unbounded<Uint8Array, SpeechSynthesisError | Cause.Done>();
+    const frameSeconds = 1152 / 44100;
+    const frame = (marker: number) =>
+      Uint8Array.from({ length: 208 }, (_, index) =>
+        index === 0 ? 0xff : index === 1 ? 0xfb : index === 2 ? 0x50 : index === 3 ? marker : 0,
+      );
+    const tagBody = Uint8Array.from({ length: 104 }, (_, index) =>
+      index === 0 ? 0xff : index === 1 ? 0xfb : index === 2 ? 0x10 : 0,
+    );
+    const tag = Uint8Array.of(0x49, 0x44, 0x33, 4, 0, 0, 0, 0, 0, 104, ...tagBody);
+    yield* Effect.gen(function* () {
+      const streams = yield* SpeechSynthesisStreams.SpeechSynthesisStreams;
+      yield* Queue.offerAll(source, [tag, frame(1), tag, frame(2)]);
+      yield* Queue.end(source);
+      const token = yield* streams.start("elevenlabs", request);
+      yield* audio(yield* streams.read(token));
+      expect(yield* streams.timings(token, 0)).toEqual({
+        words: [],
+        done: true,
+        durationSeconds: 2 * frameSeconds,
+      });
+      expect(yield* audio(yield* streams.read(token, frameSeconds))).toEqual([...frame(2)]);
+    }).pipe(Effect.provide(withSource(Stream.fromQueue(source))));
+  }),
+);
+
 it.effect("answers word timings as they arrive and the audio length once synthesis ends", () =>
   Effect.gen(function* () {
     const source = yield* Queue.unbounded<

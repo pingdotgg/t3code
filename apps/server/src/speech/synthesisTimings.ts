@@ -50,20 +50,36 @@ function frameAt(bytes: Uint8Array, at: number) {
 }
 
 /**
+ * Byte length of an ID3v2 tag (header, body, and optional ID3v2.4 footer) at `at`, or undefined
+ * when no valid ID3v2 header starts there.
+ */
+function id3v2Size(bytes: Uint8Array, at: number): number | undefined {
+  if (
+    at + 10 > bytes.length ||
+    bytes[at] !== 0x49 ||
+    bytes[at + 1] !== 0x44 ||
+    bytes[at + 2] !== 0x33 ||
+    bytes[at + 3]! >= 0xff ||
+    bytes[at + 4]! >= 0xff ||
+    ((bytes[at + 6]! | bytes[at + 7]! | bytes[at + 8]! | bytes[at + 9]!) & 0x80) !== 0
+  )
+    return undefined;
+  const body =
+    (bytes[at + 6]! << 21) | (bytes[at + 7]! << 14) | (bytes[at + 8]! << 7) | bytes[at + 9]!;
+  return body + (bytes[at + 3] === 4 && (bytes[at + 5]! & 0x10) !== 0 ? 20 : 10);
+}
+
+/**
  * The frame of an MP3 stream that plays at `seconds`: its byte offset and when it starts, or
  * undefined until `bytes` reach it. Audio cut there decodes from a frame boundary.
  */
 export function mp3FrameAt(bytes: Uint8Array, seconds: number) {
-  // An ID3v2 tag holds metadata, not audio; its size is four 7-bit bytes.
-  let at =
-    bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33 && bytes.length >= 10
-      ? 10 + ((bytes[6]! << 21) | (bytes[7]! << 14) | (bytes[8]! << 7) | bytes[9]!)
-      : 0;
+  let at = 0;
   let elapsed = 0;
   while (at + 4 <= bytes.length) {
     const frame = frameAt(bytes, at);
     if (!frame) {
-      at++;
+      at += id3v2Size(bytes, at) ?? 1;
       continue;
     }
     if (at + frame.length > bytes.length) return undefined;
@@ -81,23 +97,12 @@ export function mp3FrameAt(bytes: Uint8Array, seconds: number) {
 export function mp3Duration() {
   let carry = new Uint8Array(0);
   let skip = 0;
-  let started = false;
   let seconds = 0;
   return {
     push(chunk: Uint8Array) {
       let bytes = new Uint8Array(carry.length + chunk.length);
       bytes.set(carry);
       bytes.set(chunk, carry.length);
-      if (!started) {
-        if (bytes.length < 10) {
-          carry = bytes;
-          return;
-        }
-        started = true;
-        // An ID3v2 tag holds metadata, not audio; its size is four 7-bit bytes.
-        if (bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33)
-          skip = 10 + ((bytes[6]! << 21) | (bytes[7]! << 14) | (bytes[8]! << 7) | bytes[9]!);
-      }
       const skipped = Math.min(skip, bytes.length);
       skip -= skipped;
       bytes = bytes.subarray(skipped);
@@ -105,6 +110,23 @@ export function mp3Duration() {
       while (at + 4 <= bytes.length) {
         const frame = frameAt(bytes, at);
         if (!frame) {
+          const tag = id3v2Size(bytes, at);
+          if (tag !== undefined) {
+            if (at + tag > bytes.length) {
+              skip = tag - (bytes.length - at);
+              at = bytes.length;
+              break;
+            }
+            at += tag;
+            continue;
+          }
+          if (
+            at + 10 > bytes.length &&
+            bytes[at] === 0x49 &&
+            bytes[at + 1] === 0x44 &&
+            bytes[at + 2] === 0x33
+          )
+            break;
           at++;
           continue;
         }
