@@ -166,6 +166,24 @@ export function maskBroadcastText(doc: Document) {
     if (isElementOfAnyWindow(event.target)) scanField(event.target);
   }
 
+  // A hidden editor is clipped away, so a press on it lands beneath; focus the editor instead.
+  function focusHiddenEditor(event: Event) {
+    if (!(event instanceof view!.PointerEvent)) return;
+    for (const host of hiddenEditors) {
+      if (!host.isConnected) {
+        hiddenEditors.delete(host);
+        continue;
+      }
+      const box = host.getBoundingClientRect();
+      const { clientX: x, clientY: y } = event;
+      if (x < box.left || x > box.right || y < box.top || y > box.bottom) continue;
+      // Without this, the press moves focus to the element beneath.
+      event.preventDefault();
+      host.focus();
+      return;
+    }
+  }
+
   function onChanges(changes: MutationRecord[]) {
     for (const change of changes) {
       if (change.type === "characterData") queue(change.target.parentNode);
