@@ -588,16 +588,10 @@ describe("ThreadPullRequestServiceV2 reads", () => {
               getShell: () => Effect.succeedSome(project),
             }),
             Layer.mock(GitManager.GitManager)({
-              localStatus: ({ cwd }) =>
-                Effect.succeed({
-                  isRepo: true,
-                  refName: cwd.endsWith("/api")
-                    ? "feature/api"
-                    : branch === null
-                      ? "main"
-                      : "other",
-                  isDefaultRef: !cwd.endsWith("/api") && branch === null,
-                } as never),
+              readNonDefaultBranch: (cwd) =>
+                Effect.succeed(
+                  cwd.endsWith("/api") ? "feature/api" : branch === null ? null : "other",
+                ),
               branchPullRequest: (input) =>
                 Queue.offer(lookedUp, undefined).pipe(
                   Effect.map(() => {

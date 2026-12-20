@@ -192,12 +192,12 @@ export const make = Effect.gen(function* () {
       cwds,
       (cwd) =>
         Effect.gen(function* () {
-          const local = yield* git.localStatus({ cwd });
-          if (!local.isRepo || local.refName === null || local.isDefaultRef) return;
+          const branch = yield* git.readNonDefaultBranch(cwd);
+          if (branch === null) return;
           // A worktree thread's repositories follow its branch; skip checkouts switched elsewhere.
-          if (thread.worktreePath !== null && local.refName !== thread.branch) return;
+          if (thread.worktreePath !== null && branch !== thread.branch) return;
           const detected = yield* git.branchPullRequest(
-            { cwd, branch: local.refName },
+            { cwd, branch },
             { refresh, confirmTerminal: false },
           );
           if (detected === null || detected.state !== "open") return;
