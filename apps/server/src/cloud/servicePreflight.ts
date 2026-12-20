@@ -167,9 +167,10 @@ export function runServicePreflight(input: {
       version,
       reason: [
         problem,
-        "In a terminal outside T3 Code on the server machine, stop the service and back up the database.",
-        `Run \`t3 update ${version} --yes\` to replace the launcher.`,
-        "For a custom T3 home, append `--base-dir` with the same directory used for `t3 service install --base-dir` or `T3CODE_HOME`.",
+        "On the server, stop the service with the OS service manager. Leave it installed and back up the database while stopped.",
+        `In a terminal outside T3 Code, run \`t3 update ${version} --yes\` to replace the launcher.`,
+        "With the updated CLI, check `t3 service status` and run `t3 service install` if stopped or missing.",
+        "For a custom T3 home, append `--base-dir <path>` to each command. Use the path from `t3 service install` or `T3CODE_HOME`.",
       ].join(" "),
     };
   }
