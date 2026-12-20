@@ -1917,10 +1917,12 @@ it.effect("lists only current working tree roots of the requested repository", (
       yield* fs.makeDirectory(adminDir, { recursive: true });
       yield* fs.writeFileString(path.join(adminDir, "gitdir"), `${path.join(checkout, ".git")}\n`);
 
+      const probed: Array<string | undefined> = [];
       const spawner = ChildProcessSpawner.make((command) => {
         if (!ChildProcess.isStandardCommand(command)) {
           return Effect.die("expected a standard Git command");
         }
+        if (command.args.includes("--show-toplevel")) probed.push(command.options.cwd);
         if (command.args.includes("worktree")) {
           return Effect.succeed(
             makeSuccessfulHandle(
@@ -1957,6 +1959,12 @@ it.effect("lists only current working tree roots of the requested repository", (
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       );
       assert.deepEqual(yield* driver.listWorktreePaths(checkout), [checkout]);
+      probed.length = 0;
+      assert.deepEqual(
+        yield* driver.listWorktreePaths(checkout, (worktree) => worktree === checkout),
+        [checkout],
+      );
+      assert.deepEqual(probed, [checkout]);
     }),
   ).pipe(
     Effect.provide(
