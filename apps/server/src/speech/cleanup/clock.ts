@@ -172,9 +172,7 @@ const dottedRangeStart = (
     (RANGE_WORDS.includes(norm(next)) || next === "-" || next === "–") &&
     !terms.contains(following) &&
     clockTime("", "", following, rest) !== undefined
-    ? lead === ""
-      ? clockTime("", "at", word, [])
-      : clockTime(beforeLead, lead, word, [])
+    ? clockTime(beforeLead, lead || "at", word, [])
     : undefined;
 };
 
