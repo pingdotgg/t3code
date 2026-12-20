@@ -1052,6 +1052,8 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
     fontFile: false,
     listText: false,
     decoder: new TextDecoder("windows-1252") as RtfDecoder,
+    // The drop-down whose instruction this group is in, while its result is empty.
+    dropDown: undefined as { result: number; default: number; entry: number } | undefined,
   };
   // A font's \cpg, else its \fcharset, encodes the bytes written in that font. A \cpg inside
   // \fontfile encodes the font's file name instead.
@@ -1063,7 +1065,8 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   const symbolNamedFonts = new Set<number>();
   // A font entry's own text up to its ";", not its nested {\*\panose} or {\*\falt} groups.
   let fontName: { depth: number; text: string } | undefined;
-  let dropDown: { result: number; default: number; entry: number } | undefined;
+  // The field group whose instruction was last checked for a drop-down, so each field is read once.
+  let dropDownField: object | undefined;
   const symbolCharacter = (code: number) =>
     symbolNamedFonts.has(state.font) ? symbolGlyph(code) : undefined;
   let defaultFont = 0;
@@ -1194,15 +1197,28 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
     }
     return depth ? source.length : rtfToken.lastIndex;
   };
-  // Whether the field whose instruction starts at `instruction` has no cached result text.
-  const fieldResultEmpty = (instruction: number) => {
+  const fieldResultToken = /\\(?:([a-z]+)(-?\d+)? ?|'[\da-f]{2}|[^])|([{}])|[^\\{}]/giy;
+  // Whether the field whose instruction starts at `instruction` has a cached result that shows text.
+  const fieldResultShowsText = (instruction: number) => {
     fieldResultHeader.lastIndex = groupEnd(instruction);
-    if (!fieldResultHeader.test(source)) return true;
-    const start = fieldResultHeader.lastIndex;
-    return !source
-      .slice(start, groupEnd(start) - 1)
-      .replace(/\\[a-z]+-?\d* ?|[{}]/gi, "")
-      .trim();
+    if (!fieldResultHeader.test(source)) return false;
+    fieldResultToken.lastIndex = fieldResultHeader.lastIndex;
+    // The depth an ignorable {\* } group opened at, whose text is not shown.
+    let ignored = 0;
+    for (let depth = 1, token; depth && (token = fieldResultToken.exec(source));) {
+      if (token[3] === "{") depth++;
+      else if (token[3] === "}") ignored = depth-- === ignored ? 0 : ignored;
+      else if (ignored) continue;
+      else if (token[0] === "\\*") ignored = depth;
+      else if (token[1] === "bin") fieldResultToken.lastIndex += Number(token[2] ?? 0);
+      else if (
+        (!token[1] && token[0].trim()) ||
+        (token[1] === "u" && token[2]) ||
+        RTF_CHARACTERS.has(token[1] ?? "")
+      )
+        return true;
+    }
+    return false;
   };
   const enterGroup = () => {
     if (stack.length > 100) throw new PreviewError({ code: "rtf-too-deep" });
@@ -1340,11 +1356,12 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         state.skip = true;
         const field = stack.at(-1);
         // LibreOffice saves a drop-down with an empty result; show its chosen entry then.
-        dropDownHeader.lastIndex = i;
-        dropDown =
-          field && !hidden(field) && dropDownHeader.test(source) && fieldResultEmpty(i)
-            ? { result: 25, default: 0, entry: 0 }
-            : undefined;
+        if (field && field !== dropDownField) {
+          dropDownField = field;
+          dropDownHeader.lastIndex = i;
+          if (!hidden(field) && dropDownHeader.test(source) && !fieldResultShowsText(i))
+            state.dropDown = { result: 25, default: 0, entry: 0 };
+        }
         // LibreOffice saves a placeholder as a MACROBUTTON field with no result; Word and LibreOffice show its text.
         const button = macroButtonHeader.exec(source.slice(i, i + 4096));
         if (button && field && !hidden(field)) {
@@ -1389,9 +1406,10 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         }
       } else if (word === "sbasedon" && state.definedStyle) state.definedStyle.basedOn = arg;
       // A drop-down form field keeps its entries in \ffl and its choice in \ffres (25 means \ffdefres).
-      else if (word === "ffres" && dropDown) dropDown.result = arg;
-      else if (word === "ffdefres" && dropDown) dropDown.default = arg;
-      else if (word === "ffl" && dropDown) {
+      else if (word === "ffres" && state.dropDown) state.dropDown.result = arg;
+      else if (word === "ffdefres" && state.dropDown) state.dropDown.default = arg;
+      else if (word === "ffl" && state.dropDown) {
+        const { dropDown } = state;
         const chosen = dropDown.result === 25 ? dropDown.default : dropDown.result;
         if (dropDown.entry++ === chosen) state.skip = false;
       } else if (word === "mac") state.decoder = new TextDecoder("macintosh");

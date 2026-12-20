@@ -239,9 +239,11 @@ describe("document preview contents", () => {
     // \ffres25 means the default entry; Word's cached result keeps its formatting and is shown once.
     expect(
       html(
-        String.raw`{\rtf1\ansi Size {\field{\*\fldinst {FORMDROPDOWN }{\*\formfield{\fftype2\ffres25\ffhaslistbox\ffdefres1{\*\ffname D1}{\*\ffl Small}{\*\ffl Large}}}}{\fldrslt \b Large}}, box {\field{\*\fldinst {FORMCHECKBOX }{\*\formfield{\fftype1\ffres1\ffdefres0}}}{\fldrslt }}.\par}`,
+        String.raw`{\rtf1\ansi Size {\field{\*\fldinst {FORMDROPDOWN }{\*\formfield{\fftype2\ffres25\ffhaslistbox\ffdefres1{\*\ffname D1}{\*\ffl Small}{\*\ffl Large}}}}{\fldrslt \b Large}}, code {\field{\*\fldinst FORMDROPDOWN {\*\formfield{\fftype2\ffres25\ffdefres1{\*\ffl A}{\*\ffl \u945?}}}}{\fldrslt \b \u945?}}, box {\field{\*\fldinst {FORMCHECKBOX }{\*\formfield{\fftype1\ffres1\ffdefres0}}}{\fldrslt }}.\par}`,
       ),
-    ).toBe("<p data-rtf-whitespace>Size <strong>Large</strong>, box .<br></p>");
+    ).toBe(
+      "<p data-rtf-whitespace>Size <strong>Large</strong>, code <strong>α</strong>, box .<br></p>",
+    );
     // A drop-down in a skipped header stays hidden, and one nested in an IF keeps the IF's result.
     expect(
       html(

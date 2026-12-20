@@ -3413,6 +3413,8 @@ function* rtfParts(
     definedStyle: undefined as RtfCharacterStyle | undefined,
     decoder: ansiDecoder,
     script: false as OdfScript,
+    // The drop-down whose instruction this group is in, while its result is empty.
+    dropDown: undefined as { result: number; default: number; entry: number } | undefined,
   };
   const stack: Array<typeof state> = [];
   const openGroup = () => {
@@ -3460,19 +3462,33 @@ function* rtfParts(
   }
   let fallback = 0;
   let verifiedThrough = 0;
-  let dropDown: { result: number; default: number; entry: number } | undefined;
+  // The field group whose instruction was last checked for a drop-down, so each field is read once.
+  let dropDownField: object | undefined;
   const dropDownHeader = /[\s{]*FORMDROPDOWN(?![A-Za-z])/y;
   const fieldResultHeader = /\s*\{[\r\n]*\\fldrslt(?![A-Za-z])/y;
-  // Whether the field whose instruction starts at `instruction` has no cached result text.
-  const rtfFieldResultEmpty = (instruction: number) => {
-    const outerDepth = stack.length - 1;
-    fieldResultHeader.lastIndex = rtfGroupEnd(source, instruction, outerDepth) ?? source.length;
-    if (!fieldResultHeader.test(source)) return true;
-    const start = fieldResultHeader.lastIndex;
-    return !source
-      .slice(start, (rtfGroupEnd(source, start, outerDepth) ?? source.length) - 1)
-      .replace(/\\[a-z]+-?\d* ?|[{}]/gi, "")
-      .trim();
+  const fieldResultToken = /\\(?:([a-z]+)(-?\d+)? ?|'[\da-f]{2}|[^])|([{}])|[^\\{}]/giy;
+  // Whether the field whose instruction starts at `instruction` has a cached result that shows text.
+  const rtfFieldResultShowsText = (instruction: number) => {
+    fieldResultHeader.lastIndex =
+      rtfGroupEnd(source, instruction, stack.length - 1) ?? source.length;
+    if (!fieldResultHeader.test(source)) return false;
+    fieldResultToken.lastIndex = fieldResultHeader.lastIndex;
+    // The depth an ignorable {\* } group opened at, whose text is not shown.
+    let ignored = 0;
+    for (let depth = 1, token; depth && (token = fieldResultToken.exec(source));) {
+      if (token[3] === "{") depth++;
+      else if (token[3] === "}") ignored = depth-- === ignored ? 0 : ignored;
+      else if (ignored) continue;
+      else if (token[0] === "\\*") ignored = depth;
+      else if (token[1] === "bin") fieldResultToken.lastIndex += Number(token[2] ?? 0);
+      else if (
+        (!token[1] && token[0].trim()) ||
+        (token[1] === "u" && token[2]) ||
+        RTF_SYMBOLS.has(token[1] ?? "")
+      )
+        return true;
+    }
+    return false;
   };
   const footnoteStart = /[\r\n]*(?:\\\*[\r\n]*)?\\footnote(?![a-zA-Z]|-?\d) ?/y;
   const shapeInstructions = /\*[\r\n]*\\shpinst(?![a-z])/iy;
@@ -3569,17 +3585,19 @@ function* rtfParts(
             );
           const field = stack.at(-1);
           // LibreOffice saves a drop-down with an empty result; read its chosen entry then.
-          dropDownHeader.lastIndex = i + 1;
-          dropDown =
-            field && !hidden(field) && dropDownHeader.test(source) && rtfFieldResultEmpty(i + 1)
-              ? { result: 25, default: 0, entry: 0 }
-              : undefined;
+          if (field && field !== dropDownField) {
+            dropDownField = field;
+            dropDownHeader.lastIndex = i + 1;
+            if (!hidden(field) && dropDownHeader.test(source) && !rtfFieldResultShowsText(i + 1))
+              state.dropDown = { result: 25, default: 0, entry: 0 };
+          }
           if (button && field && !hidden(field)) {
             state.skip = false;
             i += button[0].length;
           }
         }
         // A drop-down form field keeps its entries in \ffl and its choice in \ffres (25 means \ffdefres).
+        const { dropDown } = state;
         if (dropDown && control === "ffres") dropDown.result = value;
         else if (dropDown && control === "ffdefres") dropDown.default = value;
         else if (dropDown && control === "ffl") {
