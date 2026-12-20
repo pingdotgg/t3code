@@ -144,16 +144,20 @@ const makeIdentity = Effect.gen(function* () {
           (cause) => cause.reason._tag !== "AlreadyExists",
           () => {
             let created = false;
+            let written = false;
             return Effect.scoped(
               Effect.gen(function* () {
                 const file = yield* fileSystem.open(destinationPath, { flag: "wx" });
                 created = true;
                 yield* file.writeAll(new TextEncoder().encode(`${value}\n`));
+                written = true;
                 yield* file.sync;
               }),
             ).pipe(
-              Effect.tapError(() =>
-                created ? fileSystem.remove(destinationPath).pipe(Effect.ignore) : Effect.void,
+              Effect.onError(() =>
+                created && !written
+                  ? fileSystem.remove(destinationPath).pipe(Effect.ignore)
+                  : Effect.void,
               ),
             );
           },

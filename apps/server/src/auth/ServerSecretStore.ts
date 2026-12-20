@@ -278,18 +278,23 @@ export const make = Effect.gen(function* () {
               (cause) => cause.reason._tag !== "AlreadyExists",
               () => {
                 let created = false;
+                let written = false;
                 return emptySecretRepair.withPermits(1)(
                   Effect.scoped(
                     Effect.gen(function* () {
                       const file = yield* fileSystem.open(secretPath, { flag: "wx", mode: 0o600 });
                       created = true;
                       yield* file.writeAll(value);
+                      written = true;
                       yield* file.sync;
                     }),
                   ).pipe(
-                    // A failed write must not leave an empty or partial secret behind.
-                    Effect.tapError(() =>
-                      created ? fileSystem.remove(secretPath).pipe(Effect.ignore) : Effect.void,
+                    // A failed or interrupted write must not leave a partial secret. Once written, a
+                    // concurrent caller may already use the bytes, so a failed sync keeps them.
+                    Effect.onError(() =>
+                      created && !written
+                        ? fileSystem.remove(secretPath).pipe(Effect.ignore)
+                        : Effect.void,
                     ),
                   ),
                 );
