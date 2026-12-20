@@ -36,19 +36,16 @@ const TaskFolderRow = Schema.Struct({
   baseBranch: Schema.NullOr(Schema.String),
 });
 
-const toTaskFolder = (row: typeof TaskFolderRow.Type): TaskFolder => {
-  const baseBranch = row.baseBranch?.trim();
-  return {
-    root: row.root,
-    projectId: row.projectId,
-    projectRoot: row.projectRoot,
-    anchor: row.anchor,
-    projectPath: row.projectPath,
-    projectIsWorktree: row.projectIsWorktree,
-    repositories: row.repositories,
-    ...(baseBranch ? { baseBranch } : {}),
-  };
-};
+const toTaskFolder = (row: typeof TaskFolderRow.Type): TaskFolder => ({
+  root: row.root,
+  projectId: row.projectId,
+  projectRoot: row.projectRoot,
+  anchor: row.anchor,
+  projectPath: row.projectPath,
+  projectIsWorktree: row.projectIsWorktree,
+  repositories: row.repositories,
+  ...(row.baseBranch ? { baseBranch: row.baseBranch } : {}),
+});
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -157,7 +154,7 @@ const make = Effect.gen(function* () {
     function* (taskFolder) {
       const repositories = yield* encodeRepositories(taskFolder.repositories);
       const realRoot = yield* realLocation(taskFolder.root);
-      const baseBranch = taskFolder.baseBranch?.trim() || null;
+      const baseBranch = taskFolder.baseBranch || null;
       const createdAt = DateTime.formatIso(yield* DateTime.now);
       yield* sql`
         INSERT INTO task_folders (

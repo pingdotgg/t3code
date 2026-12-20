@@ -1,6 +1,12 @@
 import * as Schema from "effect/Schema";
 
-import { NonBlankString, ProjectId, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import {
+  GitRefName,
+  NonBlankString,
+  ProjectId,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "./baseSchemas.ts";
 
 /** `git` folders are repositories with their own history; `plain` folders are only files. */
 export const WorkspaceFolderState = Schema.Literals(["git", "plain", "missing"]);
@@ -82,7 +88,7 @@ export const TaskFolder = Schema.Struct({
   projectIsWorktree: Schema.Boolean,
   repositories: Schema.Array(TaskFolderRepository),
   /** The base branch the thread was started from, when one was chosen. */
-  baseBranch: Schema.optional(TrimmedNonEmptyString),
+  baseBranch: Schema.optional(GitRefName),
 });
 export type TaskFolder = typeof TaskFolder.Type;
 

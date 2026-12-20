@@ -19,6 +19,7 @@ import {
   type WorkspaceLayoutCommandsResult,
   type WorktreeLayoutCommandKind,
   T3_PROJECT_FILE_NAME,
+  trimAsciiWhitespace,
 } from "@t3tools/contracts";
 import { isNetworkPath, isSameOrInsideProjectPath, isWslSharePath } from "@t3tools/shared/path";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
@@ -437,8 +438,9 @@ const layoutAnchor = (
 };
 
 const normalizeBaseBranch = (baseBranch: string | undefined): string | undefined => {
-  const trimmed = baseBranch?.trim();
-  return trimmed === undefined || trimmed === "" || trimmed === "HEAD" ? undefined : trimmed;
+  if (baseBranch === undefined) return undefined;
+  const trimmed = trimAsciiWhitespace(baseBranch);
+  return trimmed === "" || trimmed === "HEAD" ? undefined : trimmed;
 };
 
 const isGitCommandError = Schema.is(GitCommandError);
@@ -1501,7 +1503,7 @@ const make = Effect.gen(function* () {
                     repository,
                     branch,
                     input.startFromOrigin,
-                    input.baseBranch,
+                    baseBranch,
                     recordBranch(repository.path),
                     (worktree) => Effect.sync(() => created.push(worktree)),
                   )
