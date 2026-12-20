@@ -181,6 +181,11 @@ type PendingBackgroundWorkTurnItem = {
   readonly subagentId?: string;
 };
 
+/** A delegated task runs in its own thread, so it outlives a rewind of the parent's later turns. */
+function isDelegatedTaskItem(item: PendingBackgroundWorkTurnItem): boolean {
+  return item.type === "subagent" && item.origin === "app_owned";
+}
+
 /** Follow-ups sent to one child thread, here or on a linked environment, are one agent. */
 function subagentChildKey(item: PendingBackgroundWorkTurnItem): string | null {
   if (item.childThreadId != null) return item.childThreadId;
@@ -306,18 +311,20 @@ export function derivePendingBackgroundWork(input: {
   if (hasActiveRun) {
     return [];
   }
-  // A rewind leaves the thread's pull request watches in place.
-  if (input.latestRun == null || input.latestRun.status === "rolled_back") {
+  if (input.latestRun == null) {
     return pullRequestWatchTasks(input.pullRequests);
   }
-  if (!isLatestRunSettledForBackgroundWait(input.latestRun)) {
+  // A rewind ends the provider's background work; watches and kept turns' delegated tasks stay.
+  const rewound = input.latestRun.status === "rolled_back";
+  if (!rewound && !isLatestRunSettledForBackgroundWait(input.latestRun)) {
     return [];
   }
 
   const byTaskId = new Map<string, PendingBackgroundWorkTask>();
 
-  const providerThreads =
-    input.activeProviderThreadId === undefined || input.activeProviderThreadId === null
+  const providerThreads = rewound
+    ? []
+    : input.activeProviderThreadId === undefined || input.activeProviderThreadId === null
       ? input.providerThreads
       : input.providerThreads.filter((thread) => thread.id === input.activeProviderThreadId);
 
@@ -340,6 +347,9 @@ export function derivePendingBackgroundWork(input: {
 
   const remoteChildKeyByTaskId = new Map<string, string>();
   for (const item of pendingBackgroundTurnItems(input)) {
+    if (rewound && !isDelegatedTaskItem(item)) {
+      continue;
+    }
     const taskId = nativeTaskIdFromTurnItem(item);
     if (byTaskId.has(taskId)) {
       continue;
@@ -375,13 +385,11 @@ export function deriveRunningSubagentCount(input: {
   /** Excludes rolled-back runs; optional only when the caller already filtered them, as SQL shell reads do. */
   readonly runs?: ReadonlyArray<PendingBackgroundWorkRun>;
 }): number {
-  if (input.latestRun?.status === "rolled_back") {
-    return 0;
-  }
-
+  const rewound = input.latestRun?.status === "rolled_back";
   const byTaskId = new Map<string, string | null>();
-  const providerThreads =
-    input.activeProviderThreadId === undefined || input.activeProviderThreadId === null
+  const providerThreads = rewound
+    ? []
+    : input.activeProviderThreadId === undefined || input.activeProviderThreadId === null
       ? input.providerThreads
       : input.providerThreads.filter((thread) => thread.id === input.activeProviderThreadId);
 
@@ -400,7 +408,7 @@ export function deriveRunningSubagentCount(input: {
   }
 
   for (const item of pendingBackgroundTurnItems(input)) {
-    if (item.type !== "subagent") {
+    if (item.type !== "subagent" || (rewound && !isDelegatedTaskItem(item))) {
       continue;
     }
     const taskId = nativeTaskIdFromTurnItem(item);

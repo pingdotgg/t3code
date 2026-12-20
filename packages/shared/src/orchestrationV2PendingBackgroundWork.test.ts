@@ -377,7 +377,7 @@ describe("derivePendingBackgroundWork kinds", () => {
       expect(backgroundWorkHoldsCompletion(tasks)).toBe(true);
     });
 
-    it("keeps watching after a rewind while dropping the rolled-back run's work", () => {
+    it("keeps watches and earlier turns' delegated tasks after a rewind, dropping provider work", () => {
       const tasks = derivePendingBackgroundWork({
         latestRun: { id: "run-2" as never, ordinal: 2, status: "rolled_back" },
         providerThreads: [
@@ -396,10 +396,28 @@ describe("derivePendingBackgroundWork kinds", () => {
             nativeItemRef: { nativeId: "cmd-1" },
             input: "sleep 99",
           },
+          {
+            id: "item-delegate",
+            type: "subagent",
+            status: "running",
+            title: "Bisect the flake",
+            runId: "run-1",
+            origin: "app_owned",
+            subagentId: "task-1",
+            childThreadId: "thread-child" as never,
+          },
         ],
         pullRequests: [link(1, { state: "open" })],
       });
       expect(tasks).toEqual([
+        {
+          taskId: "task-1",
+          runId: "run-1",
+          description: "Bisect the flake",
+          nativeItemId: "item-delegate",
+          kind: "subagent",
+          childThreadId: "thread-child",
+        },
         {
           taskId: "pull-request-watch:github.com/acme/app#1",
           description: "Watching pull request #1",
@@ -600,7 +618,7 @@ describe("deriveRunningSubagentCount", () => {
     expect(deriveRunningSubagentCount(input)).toBe(1);
   });
 
-  it("returns 0 when the latest run is rolled back and skips items from rolled-back runs", () => {
+  it("counts only earlier turns' delegated tasks after a rewind and skips rolled-back runs' items", () => {
     expect(
       deriveRunningSubagentCount({
         latestRun: { id: "run-1" as never, ordinal: 1, status: "rolled_back" },
@@ -621,6 +639,25 @@ describe("deriveRunningSubagentCount", () => {
         ],
       }),
     ).toBe(0);
+
+    expect(
+      deriveRunningSubagentCount({
+        latestRun: { id: "run-2" as never, ordinal: 2, status: "rolled_back" },
+        providerThreads: [],
+        turnItems: [
+          {
+            id: "item-delegate",
+            type: "subagent",
+            status: "running",
+            title: "Delegated",
+            runId: "run-1",
+            origin: "app_owned",
+            subagentId: "task-1",
+            childThreadId: "thread-child" as never,
+          },
+        ],
+      }),
+    ).toBe(1);
 
     expect(
       deriveRunningSubagentCount({
