@@ -11171,6 +11171,9 @@
   "4dd1e2dd1d52ded5": "Zaktualizuj preferencje środowiska",
   "ed540e076c53684e": "Przeczytaj motywy",
   "d2adc348f98c2ee6": "Ustaw motyw",
+  "377fdc7f5a3a9e93": "Ustaw widżet panelu",
+  "aea24f3f09a16198": "Wyświetl listę widżetów panelu",
+  "3a406af89f43d403": "Usuń widżet panelu",
   "97c5edf5963a188d": "Wyświetl serwery MCP",
   "eb9a5eca00ab1289": "Skonfiguruj serwer MCP",
   "8c543c73a3b7c3f5": "Usuń serwer MCP",
@@ -15631,6 +15634,78 @@
         "many": ["Próbowano usunąć widżety ekranu początkowego ", ["count"], " razy"],
         "one": ["Próbowano usunąć widżet ekranu początkowego ", ["count"], " raz"],
         "other": ["Próbowano usunąć widżety ekranu początkowego ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "401c542286d68350": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Ustawiono widżety panelu ", ["count"], " razy"],
+        "many": ["Ustawiono widżety panelu ", ["count"], " razy"],
+        "one": ["Ustawiono widżet panelu ", ["count"], " raz"],
+        "other": ["Ustawiono widżety panelu ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "a9a054ed0acd2ce3": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Próbowano ustawić widżety panelu ", ["count"], " razy"],
+        "many": ["Próbowano ustawić widżety panelu ", ["count"], " razy"],
+        "one": ["Próbowano ustawić widżet panelu ", ["count"], " raz"],
+        "other": ["Próbowano ustawić widżety panelu ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "a81dbbd115ff7657": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Wyświetlono listę widżetów panelu ", ["count"], " razy"],
+        "many": ["Wyświetlono listę widżetów panelu ", ["count"], " razy"],
+        "one": ["Wyświetlono listę widżetów panelu ", ["count"], " raz"],
+        "other": ["Wyświetlono listę widżetów panelu ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "db855a9d5447143d": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Próbowano wyświetlić listę widżetów panelu ", ["count"], " razy"],
+        "many": ["Próbowano wyświetlić listę widżetów panelu ", ["count"], " razy"],
+        "one": ["Próbowano wyświetlić listę widżetów panelu ", ["count"], " raz"],
+        "other": ["Próbowano wyświetlić listę widżetów panelu ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "5196acefb699404b": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Usunięto widżety panelu ", ["count"], " razy"],
+        "many": ["Usunięto widżety panelu ", ["count"], " razy"],
+        "one": ["Usunięto widżet panelu ", ["count"], " raz"],
+        "other": ["Usunięto widżety panelu ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "fdb963a847907ca4": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Próbowano usunąć widżety panelu ", ["count"], " razy"],
+        "many": ["Próbowano usunąć widżety panelu ", ["count"], " razy"],
+        "one": ["Próbowano usunąć widżet panelu ", ["count"], " raz"],
+        "other": ["Próbowano usunąć widżety panelu ", ["count"], " razy"]
       }
     ]
   ],

@@ -6,6 +6,9 @@ export const SHORTCUTS_METHOD = "t3/notifications/shortcuts";
 export const KEY_DOWN_METHOD = "t3/notifications/keydown";
 export const OPEN_IMAGE_METHOD = "t3/notifications/open-image";
 
+/** Sent when the page's own scripts have run, however long its images still take to load. */
+export const READY_METHOD = "t3/notifications/ready";
+
 export const THEME_FRAGMENT_KEY = "t3-theme";
 
 export const CONTAIN_SCROLL_FRAGMENT_KEY = "t3-contain-scroll";

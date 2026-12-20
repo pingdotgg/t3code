@@ -5,6 +5,7 @@ import {
   CONTAIN_SCROLL_FRAGMENT_KEY,
   HOST_CONTEXT_CHANGED_METHOD,
   OPEN_LINK_METHOD,
+  READY_METHOD,
   SIZE_CHANGED_METHOD,
   THEME_FRAGMENT_KEY,
 } from "./protocol.ts";
@@ -129,6 +130,9 @@ if (sheet) {
   if (window.parent !== window) {
     if (containScroll) Element.prototype.scrollIntoView = containedScrollIntoView;
     reportHeight();
+    document.addEventListener("DOMContentLoaded", () =>
+      window.parent.postMessage({ jsonrpc: "2.0", method: READY_METHOD }, "*"),
+    );
     listenForImages((message) => window.parent.postMessage(message, "*"));
     listenForShortcuts();
   }

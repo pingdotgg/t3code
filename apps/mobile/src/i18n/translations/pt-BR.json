@@ -10391,6 +10391,9 @@
   "4dd1e2dd1d52ded5": "Atualizar as preferências do ambiente",
   "ed540e076c53684e": "Ler os temas",
   "d2adc348f98c2ee6": "Definir o tema",
+  "377fdc7f5a3a9e93": "Definir um widget do painel",
+  "aea24f3f09a16198": "Listar widgets do painel",
+  "3a406af89f43d403": "Excluir um widget do painel",
   "97c5edf5963a188d": "Listar servidores MCP",
   "eb9a5eca00ab1289": "Configurar um servidor MCP",
   "8c543c73a3b7c3f5": "Remover um servidor MCP",
@@ -14499,6 +14502,66 @@
       {
         "one": ["Tentou excluir um widget da Tela de Início ", ["count"], " vez"],
         "other": ["Tentou excluir widgets da Tela de Início ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "401c542286d68350": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Definiu um widget do painel ", ["count"], " vez"],
+        "other": ["Definiu widgets do painel ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "a9a054ed0acd2ce3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou definir um widget do painel ", ["count"], " vez"],
+        "other": ["Tentou definir widgets do painel ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "a81dbbd115ff7657": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Listou os widgets do painel ", ["count"], " vez"],
+        "other": ["Listou os widgets do painel ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "db855a9d5447143d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou listar os widgets do painel ", ["count"], " vez"],
+        "other": ["Tentou listar os widgets do painel ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "5196acefb699404b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Excluiu um widget do painel ", ["count"], " vez"],
+        "other": ["Excluiu widgets do painel ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "fdb963a847907ca4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou excluir um widget do painel ", ["count"], " vez"],
+        "other": ["Tentou excluir widgets do painel ", ["count"], " vezes"]
       }
     ]
   ],

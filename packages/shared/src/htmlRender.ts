@@ -8,6 +8,7 @@ import { GENERIC_MIME_TYPES } from "./image.ts";
 import {
   HOST_CONTEXT_CHANGED_METHOD,
   OPEN_LINK_METHOD,
+  READY_METHOD,
   SIZE_CHANGED_METHOD,
   SHORTCUTS_METHOD,
   KEY_DOWN_METHOD,
@@ -298,6 +299,15 @@ export const HTML_RENDER_FULLSCREEN_PARAM = "t3-fullscreen";
 // Served with the fullscreen document so previously published pages get the bridge too.
 export const HTML_RENDER_ESCAPE_SCRIPT = `<script>${escape}</script>`;
 
+export function isHtmlRenderReady(data: unknown): boolean {
+  return (
+    typeof data === "object" &&
+    data !== null &&
+    (data as Record<string, unknown>).jsonrpc === "2.0" &&
+    (data as Record<string, unknown>).method === READY_METHOD
+  );
+}
+
 export function readHtmlRenderContentHeight(data: unknown): number | undefined {
   if (typeof data !== "object" || data === null) return undefined;
   const { jsonrpc, method, params } = data as Record<string, unknown>;
@@ -471,6 +481,13 @@ export function htmlRenderThemeFragment(theme: HtmlRenderTheme): string {
 
 /** Appended after the theme fragment for a frame whose page must not scroll the host. */
 export const HTML_RENDER_CONTAIN_SCROLL_FRAGMENT = `&${CONTAIN_SCROLL_FRAGMENT_KEY}`;
+
+export const PANEL_WIDGET_DATA_METHOD = "t3/panel-widget/data";
+
+/** Gives a panel widget's page the parsed content of its refresh file. */
+export function panelWidgetDataMessage(data: unknown) {
+  return { jsonrpc: "2.0", method: PANEL_WIDGET_DATA_METHOD, params: { data } } as const;
+}
 
 export function htmlRenderThemeMessage(theme: HtmlRenderTheme) {
   return {

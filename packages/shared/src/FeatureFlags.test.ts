@@ -23,6 +23,7 @@ it.effect("resolves T3CODE_FEATURE_FLAGS lists", () =>
       assert.deepStrictEqual(yield* FeatureFlags.resolve(list), {
         secretProviders: false,
         homeWidgets: false,
+        panelWidgets: false,
         githubAppClientId: Option.none(),
         ...expected,
       });

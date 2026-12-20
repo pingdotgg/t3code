@@ -10320,6 +10320,9 @@
   "4dd1e2dd1d52ded5": "Uppdatera miljöinställningar",
   "ed540e076c53684e": "Läs teman",
   "d2adc348f98c2ee6": "Välj tema",
+  "377fdc7f5a3a9e93": "Ställ in en panelwidget",
+  "aea24f3f09a16198": "Lista panelwidgetar",
+  "3a406af89f43d403": "Ta bort en panelwidget",
   "97c5edf5963a188d": "Lista MCP-servrar",
   "eb9a5eca00ab1289": "Konfigurera en MCP-server",
   "8c543c73a3b7c3f5": "Ta bort en MCP-server",
@@ -14368,6 +14371,66 @@
       {
         "one": ["Försökte ta bort en hemskärmswidget ", ["count"], " gång"],
         "other": ["Försökte ta bort hemskärmswidgetar ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "401c542286d68350": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Ställde in en panelwidget ", ["count"], " gång"],
+        "other": ["Ställde in panelwidgetar ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "a9a054ed0acd2ce3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte ställa in en panelwidget ", ["count"], " gång"],
+        "other": ["Försökte ställa in panelwidgetar ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "a81dbbd115ff7657": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Listade panelwidgetar ", ["count"], " gång"],
+        "other": ["Listade panelwidgetar ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "db855a9d5447143d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte lista panelwidgetar ", ["count"], " gång"],
+        "other": ["Försökte lista panelwidgetar ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "5196acefb699404b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tog bort en panelwidget ", ["count"], " gång"],
+        "other": ["Tog bort panelwidgetar ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "fdb963a847907ca4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte ta bort en panelwidget ", ["count"], " gång"],
+        "other": ["Försökte ta bort panelwidgetar ", ["count"], " gånger"]
       }
     ]
   ],

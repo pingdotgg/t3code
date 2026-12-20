@@ -10429,6 +10429,9 @@
   "4dd1e2dd1d52ded5": "Umgebungseinstellungen aktualisieren",
   "ed540e076c53684e": "Designs lesen",
   "d2adc348f98c2ee6": "Design festlegen",
+  "377fdc7f5a3a9e93": "Panel-Widget festlegen",
+  "aea24f3f09a16198": "Panel-Widgets auflisten",
+  "3a406af89f43d403": "Panel-Widget löschen",
   "97c5edf5963a188d": "MCP-Server auflisten",
   "eb9a5eca00ab1289": "MCP-Server einrichten",
   "8c543c73a3b7c3f5": "MCP-Server entfernen",
@@ -14552,6 +14555,66 @@
       {
         "one": ["Versucht, ein Home-Bildschirm-Widget ", ["count"], "-mal zu löschen"],
         "other": ["Versucht, Home-Bildschirm-Widgets ", ["count"], "-mal zu löschen"]
+      }
+    ]
+  ],
+  "401c542286d68350": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Panel-Widget ", ["count"], "-mal festgelegt"],
+        "other": ["Panel-Widgets ", ["count"], "-mal festgelegt"]
+      }
+    ]
+  ],
+  "a9a054ed0acd2ce3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, ein Panel-Widget ", ["count"], "-mal festzulegen"],
+        "other": ["Versucht, Panel-Widgets ", ["count"], "-mal festzulegen"]
+      }
+    ]
+  ],
+  "a81dbbd115ff7657": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Panel-Widgets ", ["count"], "-mal aufgelistet"],
+        "other": ["Panel-Widgets ", ["count"], "-mal aufgelistet"]
+      }
+    ]
+  ],
+  "db855a9d5447143d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, Panel-Widgets ", ["count"], "-mal aufzulisten"],
+        "other": ["Versucht, Panel-Widgets ", ["count"], "-mal aufzulisten"]
+      }
+    ]
+  ],
+  "5196acefb699404b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Panel-Widget ", ["count"], "-mal gelöscht"],
+        "other": ["Panel-Widgets ", ["count"], "-mal gelöscht"]
+      }
+    ]
+  ],
+  "fdb963a847907ca4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, ein Panel-Widget ", ["count"], "-mal zu löschen"],
+        "other": ["Versucht, Panel-Widgets ", ["count"], "-mal zu löschen"]
       }
     ]
   ],

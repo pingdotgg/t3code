@@ -10222,6 +10222,9 @@
   "4dd1e2dd1d52ded5": "Update environment preferences",
   "ed540e076c53684e": "Read themes",
   "d2adc348f98c2ee6": "Set the theme",
+  "377fdc7f5a3a9e93": "Set a panel widget",
+  "aea24f3f09a16198": "List panel widgets",
+  "3a406af89f43d403": "Delete a panel widget",
   "97c5edf5963a188d": "List MCP servers",
   "eb9a5eca00ab1289": "Set up an MCP server",
   "8c543c73a3b7c3f5": "Remove an MCP server",
@@ -14278,6 +14281,66 @@
       {
         "one": ["Tried to delete a Home Screen widget ", ["count"], " time"],
         "other": ["Tried to delete Home Screen widgets ", ["count"], " times"]
+      }
+    ]
+  ],
+  "401c542286d68350": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Set a panel widget ", ["count"], " time"],
+        "other": ["Set panel widgets ", ["count"], " times"]
+      }
+    ]
+  ],
+  "a9a054ed0acd2ce3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to set a panel widget ", ["count"], " time"],
+        "other": ["Tried to set panel widgets ", ["count"], " times"]
+      }
+    ]
+  ],
+  "a81dbbd115ff7657": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Listed panel widgets ", ["count"], " time"],
+        "other": ["Listed panel widgets ", ["count"], " times"]
+      }
+    ]
+  ],
+  "db855a9d5447143d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to list panel widgets ", ["count"], " time"],
+        "other": ["Tried to list panel widgets ", ["count"], " times"]
+      }
+    ]
+  ],
+  "5196acefb699404b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Deleted a panel widget ", ["count"], " time"],
+        "other": ["Deleted panel widgets ", ["count"], " times"]
+      }
+    ]
+  ],
+  "fdb963a847907ca4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to delete a panel widget ", ["count"], " time"],
+        "other": ["Tried to delete panel widgets ", ["count"], " times"]
       }
     ]
   ],
