@@ -197,8 +197,10 @@ describe("orderDiffFilesForReview", () => {
   it("recognizes a dynamic import whose path is on the next line", () => {
     const importer = file("src/a.ts", ["const z = await import(", '  "./z"', ");"]);
     expect(order([importer, file("src/z.ts")])).toEqual(["src/z.ts", "src/a.ts"]);
-    const commented = file("src/a.ts", ["// const z = await import(", '  "./z"']);
-    expect(order([commented, file("src/z.ts")])).toEqual(["src/a.ts", "src/z.ts"]);
+    for (const previous of ["// const z = await import(", "obj.import(", "log( // import("]) {
+      const unrelated = file("src/a.ts", [previous, '  "./z"', ");"]);
+      expect(order([unrelated, file("src/z.ts")])).toEqual(["src/a.ts", "src/z.ts"]);
+    }
   });
 
   it("distinguishes ES module fragments from literal hashes in CommonJS filenames", () => {

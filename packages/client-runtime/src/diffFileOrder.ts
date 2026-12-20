@@ -122,7 +122,8 @@ const COMMENT_LINE = new RegExp(
 );
 const QUOTED_LINE_START = /^\s*["']/;
 const DANGLING_IMPORT = /^\s*(?:import|(?:import|export)\b[^;]*\bfrom|\}\s*from)\s*$/;
-const DANGLING_DYNAMIC_IMPORT = /\bimport\s*\(\s*$/;
+// Not a member call such as `obj.import(`, and not inside a trailing comment.
+const DANGLING_DYNAMIC_IMPORT = /^(?:(?!\/[/*]).)*(?:^|[^\w$.])import\s*\(\s*$/;
 
 function importedPaths(
   path: string,
