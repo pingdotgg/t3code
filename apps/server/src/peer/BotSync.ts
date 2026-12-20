@@ -1,4 +1,5 @@
 import {
+  BOT_SQLITE_PATH,
   BOT_SYNC_ROUTE,
   BotSyncRequest,
   BotSyncResult,
@@ -12,6 +13,7 @@ import {
   type BotProposal,
 } from "@t3tools/contracts";
 import * as ByteSize from "effect/ByteSize";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -19,6 +21,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
@@ -41,22 +44,35 @@ import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecuto
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import { importedMessageEvents } from "../orchestration-v2/importedHistory.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
+import * as ProcessRunner from "../processRunner.ts";
+import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import * as PeerLinks from "./PeerLinks.ts";
 import * as TextGenerators from "../textGeneration/TextGenerators.ts";
+import * as PeerLinks from "./PeerLinks.ts";
 import * as Negotiation from "./BotNegotiation.ts";
 import * as Documents from "./botDocuments.ts";
+import * as GitSync from "./botGitSync.ts";
+import * as ScheduledSync from "./botScheduledSync.ts";
+import * as SqliteSnapshot from "./botSqliteSnapshot.ts";
 
 const budget = 8 * 1024 * 1024;
+const DEFAULT_GIT_PUSH_INTERVAL_MS = 5 * 60 * 1000;
+
 const Policy = Schema.Struct({
   folder: Schema.String,
   outbound: Schema.Array(EnvironmentId),
   inbound: Schema.Array(Schema.Struct({ environmentId: EnvironmentId, sessionId: Schema.String })),
+  gitAutoPush: Schema.optionalKey(Schema.Boolean),
+  gitPushIntervalSeconds: Schema.optionalKey(
+    Schema.Int.check(Schema.isBetween({ minimum: 30, maximum: 86_400 })),
+  ),
 });
+
 export class Refused extends Schema.TaggedError<Refused>()("BotSyncRefused", {
   cause: Schema.optional(Schema.Defect()),
 }) {}
+
 export class BotSync extends Context.Service<
   BotSync,
   {
@@ -75,6 +91,7 @@ const encodeResponse = Schema.encodeEffect(Schema.fromJsonString(BotSyncResult))
 const refused = (cause: unknown) => new Refused({ cause });
 const isLinkError = Schema.is(PeerLinkError);
 const isRefused = Schema.is(Refused);
+
 const failureKind = (error: unknown): string => {
   if (isLinkError(error)) return error.reason;
   if (isRefused(error)) {
@@ -85,7 +102,9 @@ const failureKind = (error: unknown): string => {
   if (error instanceof Error) return error.name;
   return "sync failed";
 };
+
 const fileOperation = <A>(run: () => Promise<A>) => Effect.tryPromise({ try: run, catch: refused });
+
 const page = (messages: readonly BotMessage[], known: readonly string[]) => {
   const seen = new Set(known);
   const pending: BotMessage[] = [];
@@ -105,15 +124,25 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
   root: string;
   ensureThread: Effect.Effect<void, Refused>;
   negotiate: Negotiation.Negotiate;
+  isPrimary?: boolean;
 }) {
   const { id, dir, root } = input;
+  const isPrimary = input.isPrimary ?? true;
   const threadId = botThreadId(id);
   const negotiation = yield* Negotiation.make(dir, id, input.negotiate);
   const folderId = Documents.digest(root);
   const path = yield* Path.Path;
+  const fs = yield* FileSystem.FileSystem;
   const store = yield* ProjectionStore.ProjectionStoreV2;
   const sink = yield* EventSink.EventSinkV2;
   const commands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+  const provideReplicaCore = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    effect.pipe(
+      Effect.provideService(ProjectionStore.ProjectionStoreV2, store),
+      Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.provideService(Path.Path, path),
+    );
+
   const idle = Effect.fn("BotSync.idle")(function* () {
     const shell = yield* store.getThreadShell(threadId);
     if (!shell) return false;
@@ -121,6 +150,7 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
     if (shell.deletedAt !== null || shell.worktreePath !== root) return yield* new Refused();
     return true;
   });
+
   const messages = Effect.fn("BotSync.messages")(function* () {
     if (!(yield* idle())) return [];
     const { turnItems, runs } = yield* store.getThreadRecords(threadId, ["turnItems", "runs"], {
@@ -139,8 +169,9 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
         item.type === "user_message" &&
         item.runId &&
         (item.scheduledTaskId || item.createdBy !== "user")
-      )
+      ) {
         excluded.add(item.runId);
+      }
     }
     return turnItems.flatMap((item): BotMessage[] => {
       if (
@@ -151,8 +182,9 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
           (item.streaming || /(?:%3A|:)thinking(?:%3A|:)/i.test(item.id))) ||
         !item.text ||
         Documents.sensitive(item.text)
-      )
+      ) {
         return [];
+      }
       const role = item.type === "user_message" ? "user" : "assistant";
       const createdAt = DateTime.formatIso(item.startedAt ?? item.updatedAt);
       const sourceId = item.messageId.startsWith(threadId + ":")
@@ -172,6 +204,7 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
       ];
     });
   });
+
   const append = Effect.fn("BotSync.append")(function* (
     from: EnvironmentId,
     rows: readonly BotMessage[],
@@ -182,8 +215,9 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
         (row) =>
           Documents.sensitive(row.text) || !row.text || Option.isNone(DateTime.make(row.createdAt)),
       )
-    )
+    ) {
       return yield* new Refused();
+    }
     if (!(yield* store.getThreadShell(threadId))) yield* input.ensureThread;
     yield* commands.withLock(
       threadId,
@@ -204,16 +238,19 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
       }),
     );
   });
+
   const receive = Effect.fn("BotSync.receive")(function* (
     request: BotSyncRequest,
   ): Effect.fn.Return<BotSyncResult, Error> {
     if (request.to !== id || request.from === id) return yield* new Refused();
     const address = { from: id, to: request.from, folderId };
     const empty = { ...address, known: [], messages: [], files: [], blocked: [] };
+
     if (request.type === "review") {
       const { from, key, round, proposal } = request;
-      if (request.folderId !== folderId || (proposal && !Negotiation.safeProposal(proposal)))
+      if (request.folderId !== folderId || (proposal && !Negotiation.safeProposal(proposal))) {
         return yield* new Refused();
+      }
       const rows = yield* messages();
       const completed = rows.find((row) => row.handoff && row.key === key);
       if (completed) return { ...empty, messages: [completed] };
@@ -223,11 +260,13 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
         !branch ||
         branch.key !== key ||
         ![...branch.source, ...branch.target].every((k) => known.has(k))
-      )
+      ) {
         return yield* new Refused();
+      }
       const last = round > 1 ? yield* negotiation.cached(key, round - 1) : undefined;
-      if ((round > 1 && (!last || last.accept)) || (proposal?.accept && !last))
+      if ((round > 1 && (!last || last.accept)) || (proposal?.accept && !last)) {
         return yield* new Refused();
+      }
       const review =
         proposal && !proposal.accept
           ? yield* negotiation.decide({
@@ -249,22 +288,81 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
       yield* append(from, [result]);
       return { ...empty, messages: [result] };
     }
+
     if (request.type === "apply") {
       if (request.folderId !== folderId) return yield* new Refused();
       yield* append(request.from, request.messages);
-      yield* commands.withLock(
-        threadId,
-        idle().pipe(
-          Effect.andThen(fileOperation(() => Documents.apply(root, dir, request.changes))),
-        ),
-      );
+      if (request.changes.length > 0 || request.sqlite !== undefined) {
+        yield* commands.withLock(
+          threadId,
+          idle().pipe(
+            Effect.andThen(
+              fileOperation(async () => {
+                if (request.changes.length > 0) {
+                  await Documents.apply(root, dir, request.changes);
+                }
+                if (request.sqlite !== undefined && request.sqlite !== null) {
+                  await SqliteSnapshot.restoreSqliteSnapshot(
+                    root,
+                    dir,
+                    request.sqlite,
+                    request.sqliteExpectedHash === undefined
+                      ? undefined
+                      : { expectedHash: request.sqliteExpectedHash },
+                  );
+                }
+              }),
+            ),
+          ),
+        );
+      }
+      if (request.scheduledTasks && request.scheduledTasks.length > 0) {
+        // Inbound receiver stays standby-paused so synced scheduled tasks never run on both hosts.
+        yield* provideReplicaCore(
+          ScheduledSync.applyBotScheduledTasks({
+            id,
+            stateDir: dir,
+            entries: request.scheduledTasks,
+            activateEnabled: isPrimary,
+            ensureThread: input.ensureThread,
+          }),
+        );
+      }
       return empty;
     }
+
     const rows = yield* messages();
     const branch = yield* negotiation.observe(request.from, request.known, rows);
     const { files, blocked } = yield* fileOperation(() => Documents.scan(root));
+    const localSqliteDigest = yield* fileOperation(() =>
+      SqliteSnapshot.snapshotSqlite(root, dir, { includePayload: false }),
+    );
+    const sqliteNeedsPayload =
+      localSqliteDigest !== null && localSqliteDigest.hash !== (request.sqliteHash ?? null);
+    const sqlite =
+      localSqliteDigest === null
+        ? null
+        : sqliteNeedsPayload
+          ? yield* fileOperation(() =>
+              SqliteSnapshot.snapshotSqlite(root, dir, { includePayload: true }),
+            )
+          : localSqliteDigest;
+    const scheduledTasks = yield* provideReplicaCore(
+      ScheduledSync.exportBotScheduledTasks({
+        id,
+        stateDir: dir,
+        isPrimary,
+      }),
+    );
+    const { pendingRuns, activeRunNotice } = yield* provideReplicaCore(
+      ScheduledSync.readBotPendingRuns(id),
+    );
     const hashes = new Map(request.files.map((file) => [file.path, file.hash]));
     let remaining = budget / 2;
+    if (sqlite?.gzipBase64) {
+      remaining = Math.max(0, remaining - Buffer.byteLength(sqlite.gzipBase64));
+    }
+
     return {
       ...address,
       ...(branch ? { branch } : {}),
@@ -272,21 +370,31 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
       known: rows.map((row) => row.key),
       messages: page(rows, request.known),
       files: files.map((doc) => {
-        const metadata = { path: doc.path, hash: doc.hash };
+        const metadata = {
+          path: doc.path,
+          hash: doc.hash,
+          ...(doc.executable ? { executable: true } : {}),
+        };
         if (doc.hash === hashes.get(doc.path)) return metadata;
         const size = Buffer.byteLength(JSON.stringify(doc));
         if (size > remaining) return metadata;
         remaining -= size;
         return doc;
       }),
+      sqlite,
+      scheduledTasks,
+      pendingRuns,
+      activeRunNotice,
     };
   });
+
   const sync = Effect.fn("BotSync.sync")(function* (to: EnvironmentId) {
     const links = yield* PeerLinks.PeerLinks;
     const client = yield* HttpClient.HttpClient;
     if (links.disabled || to === id) return yield* new Refused();
     const peer = yield* links.resolve(to);
     if (peer.link.access !== "full-access") return yield* new Refused();
+
     const post = Effect.fn("BotSync.post")(
       function* (request: BotSyncRequest) {
         const body = yield* encodeRequest(request);
@@ -312,15 +420,39 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
         effect.pipe(Effect.timeout(request.type === "review" ? "130 seconds" : "20 seconds")),
       Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.bytes(budget)),
     );
+
     const rows = yield* messages();
     const local = yield* fileOperation(() => Documents.scan(root));
+    const localSqliteMeta = yield* fileOperation(() =>
+      SqliteSnapshot.snapshotSqlite(root, dir, { includePayload: false }),
+    );
+    const localTasks = yield* provideReplicaCore(
+      ScheduledSync.exportBotScheduledTasks({
+        id,
+        stateDir: dir,
+        isPrimary,
+      }),
+    );
+    const { pendingRuns, activeRunNotice } = yield* provideReplicaCore(
+      ScheduledSync.readBotPendingRuns(id),
+    );
+
     const remote = yield* post({
       type: "compare",
       from: id,
       to,
       known: rows.map((row) => row.key),
-      files: local.files.map(({ path, hash }) => ({ path, hash })),
+      files: local.files.map(({ path: filePath, hash, executable }) => ({
+        path: filePath,
+        hash,
+        ...(executable ? { executable: true } : {}),
+      })),
+      sqliteHash: localSqliteMeta?.hash ?? null,
+      scheduledTasks: localTasks,
+      pendingRuns,
+      activeRunNotice,
     });
+
     yield* append(to, remote.messages);
     const outgoing = page(rows, remote.known);
     const baseFile = path.join(
@@ -338,7 +470,40 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
         ),
       catch: refused,
     });
-    if (outgoing.length)
+
+    // Reconcile workspace/bot.sqlite via the same 3-way base digest.
+    const baseSqliteHash = base.get(BOT_SQLITE_PATH);
+    const localSqliteHash = localSqliteMeta?.hash ?? null;
+    const remoteSqlite = remote.sqlite ?? null;
+    const remoteSqliteHash = remoteSqlite?.hash ?? null;
+    let sqliteAction: "none" | "push" | "pull" = "none";
+    let sqliteDiverged = false;
+    if (localSqliteHash === remoteSqliteHash) {
+      if (localSqliteHash !== null) plan.next.set(BOT_SQLITE_PATH, localSqliteHash);
+    } else if (
+      localSqliteHash !== null &&
+      (remoteSqliteHash === (baseSqliteHash ?? null) || remoteSqliteHash === null)
+    ) {
+      sqliteAction = "push";
+      plan.next.set(BOT_SQLITE_PATH, localSqliteHash);
+    } else if (remoteSqlite !== null && remoteSqlite.gzipBase64 !== undefined) {
+      sqliteAction = "pull";
+      sqliteDiverged =
+        localSqliteHash !== null &&
+        localSqliteHash !== (baseSqliteHash ?? null) &&
+        remoteSqliteHash !== (baseSqliteHash ?? null);
+      plan.next.set(BOT_SQLITE_PATH, remoteSqlite.hash);
+    } else if (baseSqliteHash !== undefined) {
+      plan.next.set(BOT_SQLITE_PATH, baseSqliteHash);
+    }
+
+    const taskPlan = ScheduledSync.reconcileBotScheduledTasks(
+      localTasks,
+      remote.scheduledTasks ?? [],
+      "three-way",
+    );
+
+    if (outgoing.length) {
       yield* post({
         type: "apply",
         from: id,
@@ -347,7 +512,8 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
         messages: outgoing,
         changes: [],
       });
-    for (const change of plan.push)
+    }
+    for (const change of plan.push) {
       yield* post({
         type: "apply",
         from: id,
@@ -356,28 +522,81 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
         messages: [],
         changes: [change],
       });
+    }
+    if (sqliteAction === "push") {
+      const fullSnapshot = yield* fileOperation(() =>
+        SqliteSnapshot.snapshotSqlite(root, dir, { includePayload: true }),
+      );
+      if (fullSnapshot !== null) {
+        yield* post({
+          type: "apply",
+          from: id,
+          to,
+          folderId: remote.folderId,
+          messages: [],
+          changes: [],
+          sqlite: fullSnapshot,
+          sqliteExpectedHash: remoteSqliteHash,
+        });
+      }
+    }
+    if (taskPlan.push.length > 0) {
+      yield* post({
+        type: "apply",
+        from: id,
+        to,
+        folderId: remote.folderId,
+        messages: [],
+        changes: [],
+        scheduledTasks: taskPlan.push,
+      });
+    }
+
     yield* commands.withLock(
       threadId,
       idle().pipe(
         Effect.andThen(
           fileOperation(async () => {
-            await Documents.apply(root, dir, plan.pull);
+            if (plan.pull.length > 0) {
+              await Documents.apply(root, dir, plan.pull);
+            }
+            if (sqliteAction === "pull" && remoteSqlite !== null) {
+              await SqliteSnapshot.restoreSqliteSnapshot(root, dir, remoteSqlite, {
+                expectedHash: localSqliteHash,
+                ...(sqliteDiverged ? { backupPrefix: "diverged" } : {}),
+              });
+            }
             if (
               plan.next.size !== base.size ||
               [...plan.next].some(([name, hash]) => base.get(name) !== hash)
-            )
+            ) {
               await Documents.saveBase(baseFile, plan.next);
+            }
           }),
         ),
       ),
     );
+
+    if (taskPlan.pull.length > 0) {
+      yield* provideReplicaCore(
+        ScheduledSync.applyBotScheduledTasks({
+          id,
+          stateDir: dir,
+          entries: taskPlan.pull,
+          activateEnabled: isPrimary,
+          ensureThread: input.ensureThread,
+        }),
+      );
+    }
+
     const branch = remote.branch;
     if (!branch) return;
     const combined = [...rows, ...remote.messages];
     const shared = new Set([...remote.known, ...outgoing.map((row) => row.key)]);
     const present = new Set(combined.map((row) => row.key));
-    if (![...branch.source, ...branch.target].every((key) => present.has(key) && shared.has(key)))
+    if (![...branch.source, ...branch.target].every((key) => present.has(key) && shared.has(key))) {
       return;
+    }
     let previous: BotProposal | undefined;
     for (const round of [1, 2, 3] as const) {
       yield* idle();
@@ -400,8 +619,9 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
       });
       if (!response.counter) {
         const result = response.messages[0];
-        if (!result?.handoff || result.key !== branch.key || result.role !== "assistant")
+        if (!result?.handoff || result.key !== branch.key || result.role !== "assistant") {
           return yield* new Refused();
+        }
         yield* append(to, [result]);
         return;
       }
@@ -410,6 +630,7 @@ export const makeReplica = Effect.fn("BotSync.makeReplica")(function* (input: {
     }
     return yield* new Refused();
   });
+
   return { receive, sync };
 });
 
@@ -426,23 +647,33 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
   const id = yield* environment.getEnvironmentId;
   const lock = yield* Semaphore.make(1);
   const reviewing = yield* Semaphore.make(1);
+  const lastGitPushAtMs = yield* Ref.make(0);
   const policyFile = path.join(input.stateDir, "bot-sync.jsonc");
+
   const policy = Effect.gen(function* () {
     const limits = settings.managedPolicy?.limits;
     if (
       limits?.linkedEnvironments === false ||
       (limits?.maxRuntimeMode && limits.maxRuntimeMode !== "full-access") ||
       !(yield* fs.exists(policyFile))
-    )
+    ) {
       return;
+    }
     const errors: ParseError[] = [];
     const parsed: unknown = parse(yield* fs.readFileString(policyFile), errors);
     if (errors.length) return yield* new Refused();
     const approved = yield* decodePolicy(parsed);
-    if (approved.inbound.length + approved.outbound.length > 1) return yield* new Refused();
+    const distinctPeers = new Set([
+      ...approved.outbound,
+      ...approved.inbound.map((entry) => entry.environmentId),
+    ]);
+    if (approved.outbound.length > 1 || approved.inbound.length > 1 || distinctPeers.size > 1) {
+      return yield* new Refused();
+    }
     return approved;
   });
-  const open = Effect.fn("BotSync.open")(function* (folder: string) {
+
+  const open = Effect.fn("BotSync.open")(function* (folder: string, isPrimary: boolean) {
     const root = yield* input.botFolder;
     if (
       Option.isNone(root) ||
@@ -451,8 +682,9 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
       folder === input.stateDir ||
       folder.startsWith(input.stateDir + path.sep) ||
       input.stateDir.startsWith(folder + path.sep)
-    )
+    ) {
       return yield* new Refused();
+    }
     if (!(yield* fs.exists(folder))) return yield* new Refused();
     if ((yield* fs.realPath(folder)) !== folder) return yield* new Refused();
     return yield* makeReplica({
@@ -461,8 +693,10 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
       dir: input.stateDir,
       ensureThread: input.ensureThread,
       negotiate: input.negotiate,
+      isPrimary,
     });
   });
+
   const services = yield* Effect.context<
     | ProjectionStore.ProjectionStoreV2
     | EventSink.EventSinkV2
@@ -470,6 +704,37 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
     | FileSystem.FileSystem
     | Path.Path
   >();
+  const optionalScheduled = yield* Effect.serviceOption(ScheduledTaskService.ScheduledTaskService);
+  const optionalFolders = yield* Effect.serviceOption(ManagedProjectFolders.ManagedProjectFolders);
+  const optionalRunner = yield* Effect.serviceOption(ProcessRunner.ProcessRunner);
+
+  const provideServices = <A, E>(
+    effect: Effect.Effect<
+      A,
+      E,
+      | ProjectionStore.ProjectionStoreV2
+      | EventSink.EventSinkV2
+      | ThreadCommandExecutor.ThreadCommandExecutor
+      | FileSystem.FileSystem
+      | Path.Path
+    >,
+  ): Effect.Effect<A, E> => {
+    const withBase = effect.pipe(Effect.provide(services));
+    const withScheduled = Option.isSome(optionalScheduled)
+      ? withBase.pipe(
+          Effect.provideService(ScheduledTaskService.ScheduledTaskService, optionalScheduled.value),
+        )
+      : withBase;
+    const withFolders = Option.isSome(optionalFolders)
+      ? withScheduled.pipe(
+          Effect.provideService(ManagedProjectFolders.ManagedProjectFolders, optionalFolders.value),
+        )
+      : withScheduled;
+    return Option.isSome(optionalRunner)
+      ? withFolders.pipe(Effect.provideService(ProcessRunner.ProcessRunner, optionalRunner.value))
+      : withFolders;
+  };
+
   const accept = Effect.fn("BotSync.accept")(
     function* (caller: EnvironmentAuth.McpClientSession, request: BotSyncRequest) {
       const config = yield* policy;
@@ -477,10 +742,11 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
         !config?.inbound.some(
           (entry) => entry.environmentId === request.from && entry.sessionId === caller.sessionId,
         )
-      )
+      ) {
         return yield* new Refused();
-      const replica = yield* open(config.folder).pipe(Effect.provide(services));
-      return yield* replica.receive(request).pipe(
+      }
+      const replica = yield* provideServices(open(config.folder, false));
+      return yield* provideServices(replica.receive(request)).pipe(
         Effect.tapError((error) =>
           Effect.logWarning("Bot sync could not process peer changes", {
             reason: failureKind(error),
@@ -502,23 +768,42 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
         : lock.withPermit(effect),
     Effect.mapError(refused),
   );
+
   const poll = Effect.gen(function* () {
     const approved = yield* policy;
     const peer = approved?.outbound[0];
     if (!approved || !peer) return;
-    const replica = yield* open(approved.folder);
+    const replica = yield* open(approved.folder, true);
     yield* replica.sync(peer).pipe(
       Effect.catch((error) => {
         const reason = failureKind(error);
-        if (reason === "unreachable" || reason === "HTTP 409")
+        if (reason === "unreachable" || reason === "HTTP 409") {
           return Effect.logDebug("Bot sync deferred", { peer, reason });
+        }
         return Effect.logWarning("Bot sync failed", { peer, reason });
       }),
     );
+    if (approved.gitAutoPush !== false) {
+      const nowMs = yield* Clock.currentTimeMillis;
+      const intervalMs =
+        (approved.gitPushIntervalSeconds ?? DEFAULT_GIT_PUSH_INTERVAL_MS / 1000) * 1000;
+      const prevMs = yield* Ref.get(lastGitPushAtMs);
+      if (nowMs - prevMs >= intervalMs) {
+        yield* Ref.set(lastGitPushAtMs, nowMs);
+        const pushed = yield* GitSync.pushBotRepoIfAhead(approved.folder);
+        if (pushed.status === "pushed") {
+          yield* Effect.logInfo("Bot repository pushed commits", { aheadCount: pushed.aheadCount });
+        } else if (pushed.status === "error") {
+          yield* Effect.logWarning("Bot repository auto-push failed", { reason: pushed.error });
+        }
+      }
+    }
   }).pipe(Effect.catchCause(() => Effect.logWarning("Cannot read bot sync policy or folder")));
+
   yield* forkParked(Effect.repeat(poll, Schedule.spaced("30 seconds")));
   return BotSync.of({ accept });
 });
+
 export const layer = Layer.effect(
   BotSync,
   Effect.gen(function* () {
@@ -571,8 +856,9 @@ export const route = Layer.unwrap(
         const auth = yield* EnvironmentAuth.EnvironmentAuth;
         if (request.headers.origin !== undefined) return HttpServerResponse.empty({ status: 403 });
         const caller = yield* auth.authenticateMcpClient(request);
-        if (!caller.peerLink || caller.access !== "full-access")
+        if (!caller.peerLink || caller.access !== "full-access") {
           return HttpServerResponse.empty({ status: 403 });
+        }
         const input = yield* decodeRequest(yield* request.json);
         const output = yield* sync.accept(caller, input);
         const body = yield* encodeResponse(output);

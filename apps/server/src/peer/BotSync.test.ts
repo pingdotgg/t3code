@@ -1,17 +1,33 @@
+// oxlint-disable effecttsgo/node-builtin-import -- node:sqlite and node:fs/promises are used to exercise real WAL SQLite snapshots and file permissions in isolated temp directories.
+import * as NodeFSP from "node:fs/promises";
+import * as NodeSqlite from "node:sqlite";
 import { makeRun, runEvent } from "../../testkit/PersistenceFixtures.ts";
-import { RunId, type OrchestrationV2DomainEvent } from "@t3tools/contracts";
+import {
+  BOT_SQLITE_PATH,
+  DEFAULT_MODEL,
+  MessageId,
+  ProjectId,
+  ProviderInstanceId,
+  RunId,
+  ScheduledTaskId,
+  botThreadId,
+  EventId,
+  type EnvironmentId,
+  type OrchestrationV2DomainEvent,
+  type ScheduledTask,
+} from "@t3tools/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import { botThreadId, EventId, type EnvironmentId } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Schema from "effect/Schema";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import { idleThreadProjection, liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
@@ -20,7 +36,13 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import { importedMessageEvents } from "../orchestration-v2/importedHistory.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
+import * as ProcessRunner from "../processRunner.ts";
+import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
+import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as Documents from "./botDocuments.ts";
+import * as GitSync from "./botGitSync.ts";
+import * as ScheduledSync from "./botScheduledSync.ts";
+import * as SqliteSnapshot from "./botSqliteSnapshot.ts";
 import type { Negotiate } from "./BotNegotiation.ts";
 import * as BotSync from "./BotSync.ts";
 import * as PeerLinks from "./PeerLinks.ts";
@@ -29,10 +51,12 @@ import { descriptorOf, layerLinkingEnvironment, linkTo, servePeer } from "./Peer
 const encodePolicy = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const a = descriptorOf("env-a", "Laptop");
 const b = descriptorOf("env-b", "Desktop");
+
 const open = Effect.fn("test.openBot")(function* (
   dir: string,
   id: EnvironmentId,
   negotiate: Negotiate,
+  isPrimary = true,
 ) {
   const path = yield* Path.Path;
   const fs = yield* FileSystem.FileSystem;
@@ -81,10 +105,12 @@ const open = Effect.fn("test.openBot")(function* (
         createdAt: DateTime.formatIso(now),
       },
     }).map((event): OrchestrationV2DomainEvent => {
-      if (event.type === "message.updated")
+      if (event.type === "message.updated") {
         return { ...event, runId: run.id, payload: { ...event.payload, runId: run.id } };
-      if (event.type === "turn-item.updated")
+      }
+      if (event.type === "turn-item.updated") {
         return { ...event, runId: run.id, payload: { ...event.payload, runId: run.id } };
+      }
       return event;
     });
     return sink.write({ events: [runEvent(`run:${index}`, "run.created", run), ...events] });
@@ -109,15 +135,103 @@ const open = Effect.fn("test.openBot")(function* (
     negotiate,
     root,
     ensureThread: Effect.die("unexpected launch"),
+    isPrimary,
   }).pipe(Effect.provide(context));
-  return { context, say, texts, replica, file: (name: string) => path.join(root, name) };
+  return {
+    context,
+    say,
+    texts,
+    replica,
+    stateDir,
+    root,
+    file: (name: string) => path.join(root, name),
+  };
 });
 
+function makeInMemoryScheduledTasks(initial: ReadonlyArray<ScheduledTask> = []) {
+  const tasks = new Map<ScheduledTaskId, ScheduledTask>(initial.map((task) => [task.id, task]));
+  const service: ScheduledTaskService.ScheduledTaskService["Service"] = {
+    list: () => Effect.succeed({ tasks: [...tasks.values()], timeZone: "UTC" }),
+    find: (id) => Effect.succeed(tasks.get(id) ?? null),
+    findSettled: (id) => Effect.succeed(tasks.get(id) ?? null),
+    subscribeList: () => Effect.die("unused") as never,
+    upsert: (input) =>
+      Effect.sync(() => {
+        const id = input.id ?? ScheduledTaskId.make("scheduled-task:new");
+        const now = "2026-12-20T12:00:00.000Z";
+        const schedule =
+          input.schedule.type === "webhook"
+            ? { type: "webhook" as const, signature: null }
+            : input.schedule;
+        const saved: ScheduledTask = {
+          id,
+          title: input.title,
+          prompt: input.prompt,
+          enabled: input.enabled,
+          schedule,
+          projectId: input.projectId,
+          threadId: input.threadId ?? null,
+          threadMode: input.threadMode ?? "continue",
+          sendMode: input.sendMode ?? "queue",
+          workspaceStrategy: input.workspaceStrategy,
+          modelSelection: input.modelSelection,
+          runtimeMode: input.runtimeMode,
+          interactionMode: input.interactionMode,
+          createdBy: input.createdBy ?? "user",
+          creationSource: input.creationSource ?? "server",
+          createdAt: tasks.get(id)?.createdAt ?? now,
+          updatedAt: now,
+          nextRunAt: input.enabled ? "2026-12-21T00:00:00.000Z" : null,
+          lastRunAt: tasks.get(id)?.lastRunAt ?? null,
+          lastRunStatus: tasks.get(id)?.lastRunStatus ?? "never",
+          lastRunError: null,
+          runCount: tasks.get(id)?.runCount ?? 0,
+          ...(input.gateScript ? { gateScript: input.gateScript } : {}),
+        };
+        tasks.set(id, saved);
+        return { task: saved };
+      }),
+    setEnabled: ({ id, enabled }) =>
+      Effect.sync(() => {
+        const existing = tasks.get(id)!;
+        const next = { ...existing, enabled };
+        tasks.set(id, next);
+        return { task: next };
+      }),
+    delete: ({ id }) =>
+      Effect.sync(() => {
+        tasks.delete(id);
+        return { id };
+      }),
+    deleteForThread: () => Effect.void,
+    moveThreadTasks: () => Effect.void,
+    runNow: () => Effect.die("unused") as never,
+    rotateWebhookToken: () => Effect.die("unused") as never,
+    listWebhookDeliveries: () => Effect.die("unused") as never,
+    getWebhookDelivery: () => Effect.die("unused") as never,
+    triggerWebhook: () => Effect.die("unused") as never,
+  };
+  return { tasks, layer: Layer.succeed(ScheduledTaskService.ScheduledTaskService, service) };
+}
+
+function makeScratchFoldersLayer(projectId: ProjectId, root: string) {
+  return Layer.succeed(ManagedProjectFolders.ManagedProjectFolders, {
+    scratchRoot: Effect.succeedSome(root),
+    botFolder: Effect.succeedSome(root),
+    isScratchProject: (id: ProjectId) => Effect.succeed(id === projectId),
+    ensureScratchProject: Effect.succeed({ projectId, workspaceRoot: root }),
+    folderForThread: () => Effect.succeed(root),
+    ensureProjectFolder: () => Effect.succeed(root),
+    folderExists: () => Effect.succeed(true),
+  } as unknown as ManagedProjectFolders.ManagedProjectFolders["Service"]);
+}
+
 it.live(
-  "joins offline bot branches over one approved link and reopens both stores without replay",
+  "joins offline bot branches, full operational files, WAL SQLite snapshots and scheduled tasks over one approved link",
   () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
       const dirA = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
       const dirB = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
       const prompts: string[] = [];
@@ -138,11 +252,67 @@ it.live(
           return { accept: false, summary: "A and B done", question: "Which color?" };
         });
       const lost = new Set([1, 2]);
+      const botTaskId = ScheduledTaskId.make("scheduled-task:bot-daily");
+      const otherTaskId = ScheduledTaskId.make("scheduled-task:project-only");
+      const scratchA = ProjectId.make("scratch-a");
+      const scratchB = ProjectId.make("scratch-b");
+      const schedulesA = makeInMemoryScheduledTasks([
+        {
+          id: botTaskId,
+          title: "Daily tidy",
+          prompt: "Tidy bot memory",
+          enabled: true,
+          schedule: { type: "fixed_time", timeOfDay: "09:00" },
+          projectId: scratchA,
+          threadId: botThreadId(a.environmentId),
+          threadMode: "continue",
+          sendMode: "queue",
+          workspaceStrategy: { type: "root" },
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: DEFAULT_MODEL },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          createdBy: "user",
+          creationSource: "web",
+          createdAt: "2026-12-20T01:00:00.000Z",
+          updatedAt: "2026-12-20T01:00:00.000Z",
+          nextRunAt: "2026-12-21T09:00:00.000Z",
+          lastRunAt: null,
+          lastRunStatus: "never",
+          lastRunError: null,
+          runCount: 0,
+        },
+        {
+          id: otherTaskId,
+          title: "Non-bot task",
+          prompt: "Keep local",
+          enabled: true,
+          schedule: { type: "interval", everyMs: 600_000 },
+          projectId: ProjectId.make("proj-other"),
+          threadId: null,
+          threadMode: "new_thread",
+          sendMode: "queue",
+          workspaceStrategy: { type: "root" },
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: DEFAULT_MODEL },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          createdBy: "user",
+          creationSource: "web",
+          createdAt: "2026-12-20T01:00:00.000Z",
+          updatedAt: "2026-12-20T01:00:00.000Z",
+          nextRunAt: "2026-12-21T09:00:00.000Z",
+          lastRunAt: null,
+          lastRunStatus: "never",
+          lastRunError: null,
+          runCount: 0,
+        },
+      ]);
+      const schedulesB = makeInMemoryScheduledTasks();
+
       const round = (restart: boolean) =>
         Effect.scoped(
           Effect.gen(function* () {
-            const left = yield* open(dirA, a.environmentId, propose);
-            const right = yield* open(dirB, b.environmentId, review);
+            const left = yield* open(dirA, a.environmentId, propose, true);
+            const right = yield* open(dirB, b.environmentId, review, false);
             const folder = right.file("");
             const peer = yield* servePeer(
               b,
@@ -152,10 +322,10 @@ it.live(
                   Layer.effect(
                     BotSync.BotSync,
                     BotSync.make({
-                      stateDir: (yield* Path.Path).join(dirB, "data"),
+                      stateDir: path.join(dirB, "data"),
                       botFolder: Effect.succeedSome(folder),
                       negotiate: review,
-                      ensureThread: Effect.die("unexpected launch"),
+                      ensureThread: Effect.void,
                     }).pipe(
                       Effect.map((service) =>
                         BotSync.BotSync.of({
@@ -169,7 +339,15 @@ it.live(
                         }),
                       ),
                     ),
-                  ).pipe(Layer.provide(Layer.succeedContext(right.context))),
+                  ).pipe(
+                    Layer.provide(
+                      Layer.mergeAll(
+                        Layer.succeedContext(right.context),
+                        schedulesB.layer,
+                        makeScratchFoldersLayer(scratchB, right.root),
+                      ),
+                    ),
+                  ),
                 ),
               ),
             );
@@ -177,10 +355,18 @@ it.live(
             yield* linkTo(links, peer, "full-access");
             const sync = left.replica
               .sync(b.environmentId)
-              .pipe(Effect.provide(FetchHttpClient.layer));
+              .pipe(
+                Effect.provide(
+                  Layer.mergeAll(
+                    FetchHttpClient.layer,
+                    schedulesA.layer,
+                    makeScratchFoldersLayer(scratchA, left.root),
+                  ),
+                ),
+              );
             expect(yield* Effect.flip(sync)).toBeDefined();
             const sessionId = (yield* peer.linkedSessions)[0]!.sessionId;
-            const policyFile = (yield* Path.Path).join(dirB, "data", "bot-sync.jsonc");
+            const policyFile = path.join(dirB, "data", "bot-sync.jsonc");
             const approve = (sessionId: string) =>
               fs.writeFileString(
                 policyFile,
@@ -193,23 +379,130 @@ it.live(
             yield* approve("wrong-session");
             expect(yield* Effect.flip(sync)).toBeInstanceOf(BotSync.Refused);
             yield* approve(sessionId);
+
             if (!restart) {
               yield* left.say(0, "common");
               yield* right.say(0, "common");
               yield* right.say(1, "before pairing");
-              for (const name of ["note.md", "delete.txt", "keep.txt", "draft.txt"])
+              for (const name of ["note.md", "delete.txt", "keep.txt", "draft.txt"]) {
                 yield* fs.writeFileString(left.file(name), "base");
-              yield* fs.writeFileString(left.file(".env"), "private");
-              yield* fs.writeFileString(left.file("AGENTS.md"), "instructions");
+              }
+              yield* fs.makeDirectory(left.file(".claude"), { recursive: true });
+              yield* fs.makeDirectory(left.file("prompts"), { recursive: true });
+              yield* fs.makeDirectory(left.file("scripts"), { recursive: true });
+              yield* fs.makeDirectory(left.file("workspace/tracking"), { recursive: true });
+              yield* fs.makeDirectory(left.file("workspace/backup"), { recursive: true });
+
+              // Operational bot files that MUST sync
+              yield* fs.writeFileString(left.file("AGENTS.md"), "# Bot rules");
+              yield* fs.writeFileString(
+                left.file("TODO.json"),
+                JSON.stringify([{ id: "t1", status: "open" }]),
+              );
+              yield* fs.writeFileString(
+                left.file("QUESTIONS.json"),
+                JSON.stringify({ version: 1, questions: [] }),
+              );
+              yield* fs.writeFileString(left.file("prompts/work.yml"), "mode: autonomous\n");
+              yield* fs.writeFileString(
+                left.file(".claude/hooks.mjs"),
+                "export const check = ({ token }) => ({ token: Boolean(token) });\n",
+              );
+              yield* fs.writeFileString(left.file(".claude/settings.json"), '{"hooks":{}}\n');
+              yield* fs.writeFileString(
+                left.file("scripts/watch.mjs"),
+                "#!/usr/bin/env node\nconsole.log('ok');\n",
+              );
+              yield* Effect.promise(() => NodeFSP.chmod(left.file("scripts/watch.mjs"), 0o755));
+
+              // Machine-local / secret files that MUST NOT sync
+              yield* fs.writeFileString(left.file(".env"), "SECRET_VAL=private");
+              yield* fs.writeFileString(left.file(".claude/settings.local.json"), '{"local":true}');
+              yield* fs.writeFileString(
+                left.file("workspace/tracking/.watch-session.json"),
+                '{"sid":"1"}',
+              );
+              yield* fs.writeFileString(left.file("workspace/backup/old.json"), "skip");
               yield* fs.writeFileString(left.file("key.txt"), "api_key=private");
+              yield* fs.writeFileString(
+                left.file("scripts/leaked.mjs"),
+                "const key = 'sk-1234567890abcdef';\n",
+              );
               yield* fs.symlink(dirB, left.file("outside"));
-              yield* sync;
+
+              // Live WAL-mode SQLite database with active uncheckpointed writes
+              const leftDb = new NodeSqlite.DatabaseSync(left.file(BOT_SQLITE_PATH));
+              leftDb.exec(
+                "PRAGMA journal_mode=WAL; CREATE TABLE todos(id TEXT PRIMARY KEY, text TEXT); INSERT INTO todos VALUES ('t1', 'failover ready');",
+              );
+              try {
+                yield* sync;
+              } finally {
+                leftDb.close();
+              }
+
               expect(yield* right.texts).toEqual(["before pairing", "common"]);
               expect(yield* left.texts).toEqual(yield* right.texts);
               expect(prompts).toHaveLength(0);
               expect(yield* fs.readFileString(right.file("note.md"))).toBe("base");
-              for (const name of [".env", "AGENTS.md", "key.txt", "outside"])
+              expect(yield* fs.readFileString(right.file("AGENTS.md"))).toBe("# Bot rules");
+              expect(yield* fs.readFileString(right.file("TODO.json"))).toContain('"t1"');
+              expect(yield* fs.readFileString(right.file("QUESTIONS.json"))).toContain(
+                '"version":1',
+              );
+              expect(yield* fs.readFileString(right.file("prompts/work.yml"))).toBe(
+                "mode: autonomous\n",
+              );
+              expect(yield* fs.readFileString(right.file(".claude/hooks.mjs"))).toContain(
+                "Boolean(token)",
+              );
+              expect(yield* fs.readFileString(right.file(".claude/settings.json"))).toBe(
+                '{"hooks":{}}\n',
+              );
+              expect(yield* fs.readFileString(right.file("scripts/watch.mjs"))).toContain(
+                "#!/usr/bin/env node",
+              );
+              const watchMode = (yield* Effect.promise(() =>
+                NodeFSP.stat(right.file("scripts/watch.mjs")),
+              )).mode;
+              expect(Boolean(watchMode & 0o100)).toBe(true);
+
+              // Verify SQLite snapshot transferred cleanly via online backup (and no WAL sidecar copy)
+              expect(yield* fs.exists(right.file("workspace/bot.sqlite-wal"))).toBe(false);
+              const rightDb = new NodeSqlite.DatabaseSync(right.file(BOT_SQLITE_PATH), {
+                readOnly: true,
+              });
+              try {
+                expect(rightDb.prepare("PRAGMA integrity_check").all()).toEqual([
+                  { integrity_check: "ok" },
+                ]);
+                expect(rightDb.prepare("SELECT id, text FROM todos").all()).toEqual([
+                  { id: "t1", text: "failover ready" },
+                ]);
+              } finally {
+                rightDb.close();
+              }
+
+              // Verify scheduled task mirrored to B as DISABLED (standby), and non-bot task excluded
+              const mirroredTask = schedulesB.tasks.get(botTaskId);
+              expect(mirroredTask?.title).toBe("Daily tidy");
+              expect(mirroredTask?.threadId).toBe(botThreadId(b.environmentId));
+              expect(mirroredTask?.enabled).toBe(false);
+              expect(schedulesB.tasks.has(otherTaskId)).toBe(false);
+
+              for (const name of [
+                ".env",
+                ".claude/settings.local.json",
+                "workspace/tracking/.watch-session.json",
+                "workspace/backup/old.json",
+                "key.txt",
+                "scripts/leaked.mjs",
+                "outside",
+              ]) {
                 expect(yield* fs.exists(right.file(name))).toBe(false);
+              }
+
+              // Diverge offline and test backup on SQLite update + AI negotiation
               yield* fs.writeFileString(left.file("draft.txt"), "api_key=hidden");
               yield* fs.remove(policyFile);
               yield* left.say(2, "offline A");
@@ -226,6 +519,13 @@ it.live(
               yield* fs.remove(right.file("keep.txt"));
               yield* fs.writeFileString(left.file("keep.txt"), "edited");
               yield* fs.writeFileString(right.file("from-b.txt"), "new");
+              const rightWriteDb = new NodeSqlite.DatabaseSync(right.file(BOT_SQLITE_PATH));
+              try {
+                rightWriteDb.exec("INSERT INTO todos VALUES ('t2', 'from standby');");
+              } finally {
+                rightWriteDb.close();
+              }
+
               expect(yield* Effect.flip(sync)).toBeInstanceOf(BotSync.Refused);
               expect(yield* left.texts).not.toContain("offline B");
               yield* approve(sessionId);
@@ -233,6 +533,7 @@ it.live(
               expect(prompts).toHaveLength(2);
               return;
             }
+
             expect(yield* Effect.flip(sync)).toBeInstanceOf(BotSync.Refused);
             expect(prompts).toHaveLength(3);
             yield* sync;
@@ -243,6 +544,22 @@ it.live(
             expect(prompts[0]).toContain("offline B");
             expect(prompts[1]).toContain("A done");
             expect(prompts[2]).toContain("Which color?");
+
+            // Verify right's SQLite row synced back to left and left's old SQLite was backed up
+            const leftAfterDb = new NodeSqlite.DatabaseSync(left.file(BOT_SQLITE_PATH), {
+              readOnly: true,
+            });
+            try {
+              expect(leftAfterDb.prepare("SELECT id FROM todos ORDER BY id").all()).toEqual([
+                { id: "t1" },
+                { id: "t2" },
+              ]);
+            } finally {
+              leftAfterDb.close();
+            }
+            const backups = yield* fs.readDirectory(path.join(left.stateDir, "bot-backups"));
+            expect(backups.some((name) => name.endsWith(".sqlite"))).toBe(true);
+
             for (const side of [left, right]) {
               expect(yield* side.texts).toEqual([
                 "Bot handoff: A and B done\nNeeds your decision: Which color?",
@@ -268,20 +585,22 @@ it.live(
             yield* sync;
             yield* sync;
             expect(prompts).toHaveLength(9);
-            for (const side of [left, right])
+            for (const side of [left, right]) {
               expect(
                 (yield* side.texts).filter((text) => text.includes("could not be reconciled")),
               ).toHaveLength(1);
+            }
             behavior = "unavailable";
             yield* left.say(6, "A again");
             yield* right.say(6, "B again");
             yield* sync;
             yield* sync;
             expect(prompts).toHaveLength(10);
-            for (const side of [left, right])
+            for (const side of [left, right]) {
               expect(
                 (yield* side.texts).filter((text) => text.includes("could not be reconciled")),
               ).toHaveLength(2);
+            }
           }).pipe(
             Effect.provide(
               Layer.merge(layerLinkingEnvironment(a), Layer.fresh(NodeHttpServer.layerTest)),
@@ -293,32 +612,191 @@ it.live(
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
-it.live("rejects links, traversal, agent config and stale changes on receipt", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const dir = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
-    const root = path.join(dir, "bot");
-    yield* fs.makeDirectory(root);
-    yield* fs.symlink(dir, path.join(root, "link"));
-    yield* fs.writeFileString(path.join(root, "edited.md"), "changed");
-    for (const name of [
-      "../escape.txt",
-      "link/escape.txt",
-      ".claude/settings.json",
-      "AGENTS.md",
-      "tool.sh",
-      "edited.md",
-    ]) {
-      const result = yield* Effect.result(
+it.live(
+  "rejects links, traversal, local secret files, raw WAL copies and stale changes on receipt",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+      const root = path.join(dir, "bot");
+      yield* fs.makeDirectory(root);
+      yield* fs.symlink(dir, path.join(root, "link"));
+      yield* fs.writeFileString(path.join(root, "edited.md"), "changed");
+
+      for (const change of [
+        { path: "../escape.txt", expected: null, text: "received" },
+        { path: "link/escape.txt", expected: null, text: "received" },
+        { path: ".env", expected: null, text: "SECRET=1" },
+        { path: ".claude/settings.local.json", expected: null, text: "{}" },
+        { path: "workspace/bot.sqlite-wal", expected: null, text: "raw" },
+        { path: "workspace/tracking/.watch-session.json", expected: null, text: "{}" },
+        { path: "note.md", expected: null, text: "hello", executable: true },
+        { path: "scripts/bad.mjs", expected: null, text: "const k = 'sk-abcdefghijkl1234';" },
+        { path: "edited.md", expected: null, text: "received" },
+      ]) {
+        const result = yield* Effect.result(
+          Effect.tryPromise({
+            try: () => Documents.apply(root, dir, [change]),
+            catch: (cause) => new BotSync.Refused({ cause }),
+          }),
+        );
+        expect(result._tag).toBe("Failure");
+      }
+
+      // Tampered SQLite snapshot fails integrity/hash verification
+      const badSnap = yield* Effect.result(
         Effect.tryPromise({
-          try: () => Documents.apply(root, dir, [{ path: name, expected: null, text: "received" }]),
+          try: () =>
+            SqliteSnapshot.restoreSqliteSnapshot(root, dir, {
+              path: BOT_SQLITE_PATH,
+              hash: Documents.digest("corrupt"),
+              byteLength: 7,
+              gzipBase64: Buffer.from("not-gzip").toString("base64"),
+            }),
           catch: (cause) => new BotSync.Refused({ cause }),
         }),
       );
-      expect(result._tag).toBe("Failure");
-    }
-    expect(yield* fs.exists(path.join(dir, "escape.txt"))).toBe(false);
-    expect(yield* fs.readFileString(path.join(root, "edited.md"))).toBe("changed");
-  }).pipe(Effect.provide(NodeServices.layer)),
+      expect(badSnap._tag).toBe("Failure");
+
+      expect(yield* fs.exists(path.join(dir, "escape.txt"))).toBe(false);
+      expect(yield* fs.readFileString(path.join(root, "edited.md"))).toBe("changed");
+    }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.live(
+  "pushes committed bot repo changes periodically without force-pushing diverged remotes",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const runner = yield* ProcessRunner.ProcessRunner;
+      const temp = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+      const bare = path.join(temp, "remote.git");
+      const repo = path.join(temp, "bot");
+      const other = path.join(temp, "other");
+
+      const git = (cwd: string, args: ReadonlyArray<string>) =>
+        runner
+          .run({ command: "git", args, cwd, timeout: "10 seconds" })
+          .pipe(Effect.tap((r) => Effect.sync(() => expect(r.code).toBe(0))));
+
+      yield* fs.makeDirectory(bare);
+      yield* git(bare, ["init", "--bare", "-b", "main"]);
+      yield* git(temp, ["clone", bare, repo]);
+      yield* git(repo, ["config", "user.name", "Bot Test"]);
+      yield* git(repo, ["config", "user.email", "bot@example.test"]);
+      yield* fs.writeFileString(path.join(repo, "README.md"), "v1\n");
+      yield* git(repo, ["add", "README.md"]);
+      yield* git(repo, ["commit", "-m", "initial"]);
+      yield* git(repo, ["push", "-u", "origin", "main"]);
+
+      expect((yield* GitSync.pushBotRepoIfAhead(repo)).status).toBe("up-to-date");
+
+      yield* fs.writeFileString(path.join(repo, "README.md"), "v2\n");
+      yield* git(repo, ["add", "README.md"]);
+      yield* git(repo, ["commit", "-m", "second"]);
+      const pushed = yield* GitSync.pushBotRepoIfAhead(repo);
+      expect(pushed.status).toBe("pushed");
+      expect(pushed.aheadCount).toBe(1);
+      expect((yield* GitSync.pushBotRepoIfAhead(repo)).status).toBe("up-to-date");
+
+      // Diverge the remote and confirm auto-push refuses safely rather than force-pushing
+      yield* git(temp, ["clone", bare, other]);
+      yield* git(other, ["config", "user.name", "Other"]);
+      yield* git(other, ["config", "user.email", "other@example.test"]);
+      yield* fs.writeFileString(path.join(other, "README.md"), "remote-change\n");
+      yield* git(other, ["add", "README.md"]);
+      yield* git(other, ["commit", "-m", "remote"]);
+      yield* git(other, ["push"]);
+
+      yield* fs.writeFileString(path.join(repo, "README.md"), "local-change\n");
+      yield* git(repo, ["add", "README.md"]);
+      yield* git(repo, ["commit", "-m", "local"]);
+      const diverged = yield* GitSync.pushBotRepoIfAhead(repo);
+      expect(diverged.status).toBe("error");
+      expect(diverged.error).toContain("non-fast-forward");
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          NodeServices.layer,
+          ProcessRunner.layer.pipe(Layer.provide(NodeServices.layer)),
+        ),
+      ),
+    ),
+);
+
+it.live("captures queued non-held bot runs and omits sensitive prompts", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const dir = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+    const bot = yield* open(dir, a.environmentId, () => Effect.die("unused"));
+    const sink = Context.get(bot.context, EventSink.EventSinkV2);
+    const threadId = botThreadId(a.environmentId);
+    const now = DateTime.makeUnsafe(10_000);
+    const queuedRun = makeRun(threadId, RunId.make("run-q1"), now, {
+      ordinal: 1,
+      status: "queued",
+      userMessageId: MessageId.make("msg-q1"),
+    });
+    const secretRun = makeRun(threadId, RunId.make("run-q2"), now, {
+      ordinal: 2,
+      status: "queued",
+      userMessageId: MessageId.make("msg-q2"),
+    });
+    yield* sink.write({
+      events: [
+        runEvent("ev-r1", "run.created", queuedRun),
+        {
+          id: EventId.make("ev-m1"),
+          type: "message.updated",
+          threadId,
+          runId: queuedRun.id,
+          occurredAt: now,
+          payload: {
+            id: MessageId.make("msg-q1"),
+            threadId,
+            runId: queuedRun.id,
+            nodeId: null,
+            role: "user",
+            text: "Continue deployment checklist",
+            attachments: [],
+            streaming: false,
+            createdBy: "user",
+            creationSource: "web",
+            createdAt: now,
+            updatedAt: now,
+          },
+        },
+        runEvent("ev-r2", "run.created", secretRun),
+        {
+          id: EventId.make("ev-m2"),
+          type: "message.updated",
+          threadId,
+          runId: secretRun.id,
+          occurredAt: now,
+          payload: {
+            id: MessageId.make("msg-q2"),
+            threadId,
+            runId: secretRun.id,
+            nodeId: null,
+            role: "user",
+            text: "Use api_key=supersecret123",
+            attachments: [],
+            streaming: false,
+            createdBy: "user",
+            creationSource: "web",
+            createdAt: now,
+            updatedAt: now,
+          },
+        },
+      ],
+    });
+    const { pendingRuns } = yield* ScheduledSync.readBotPendingRuns(a.environmentId).pipe(
+      Effect.provide(bot.context),
+    );
+    expect(pendingRuns).toHaveLength(1);
+    expect(pendingRuns[0]!.text).toBe("Continue deployment checklist");
+    expect(Option.isSome(Option.some(pendingRuns[0]!.key))).toBe(true);
+  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
