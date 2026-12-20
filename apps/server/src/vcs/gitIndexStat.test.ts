@@ -8,7 +8,13 @@ import { assert, describe, it } from "@effect/vitest";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import * as Effect from "effect/Effect";
 
-import { indexEntryStat, parseIndex, restatIndex } from "./gitIndexStat.ts";
+import {
+  indexEntryStat,
+  indexHasAdditionalEntries,
+  indexHasFlaggedEntries,
+  parseIndex,
+  restatIndex,
+} from "./gitIndexStat.ts";
 
 const BOM_FILENAME = "\uFEFFnotes.txt";
 
@@ -116,5 +122,90 @@ describe.skipIf(!symlinksSupported)("restatIndex", () => {
       assert.isNull(restatIndex(parsed, statAll(copy, paths), { verify: true }));
       assert.isNotNull(restatIndex(parsed, statAll(copy, paths), { verify: false }));
     }),
+  );
+});
+
+describe("indexHasFlaggedEntries", () => {
+  it.effect(
+    "detects clean, assume-unchanged, and skip-worktree entries and falls back on unsupported indexes",
+    () =>
+      Effect.gen(function* () {
+        const root = yield* Effect.acquireRelease(
+          Effect.sync(() => NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "git-index-flags-"))),
+          (dir) => Effect.sync(() => NodeFS.rmSync(dir, { recursive: true, force: true })),
+        );
+        const repo = NodePath.join(root, "repo");
+        NodeFS.mkdirSync(repo);
+        git(repo, ["init", "-q"]);
+        NodeFS.writeFileSync(NodePath.join(repo, "a.txt"), "alpha\n");
+        NodeFS.writeFileSync(NodePath.join(repo, "b.txt"), "beta\n");
+        git(repo, ["add", "."]);
+        git(repo, ["-c", "user.name=T", "-c", "user.email=t@t", "commit", "-qm", "init"]);
+        const indexPath = NodePath.join(repo, ".git", "index");
+
+        assert.strictEqual(indexHasFlaggedEntries(NodeFS.readFileSync(indexPath)), false);
+
+        git(repo, ["update-index", "--assume-unchanged", "a.txt"]);
+        assert.strictEqual(indexHasFlaggedEntries(NodeFS.readFileSync(indexPath)), true);
+
+        git(repo, ["update-index", "--no-assume-unchanged", "a.txt"]);
+        assert.strictEqual(indexHasFlaggedEntries(NodeFS.readFileSync(indexPath)), false);
+
+        git(repo, ["update-index", "--skip-worktree", "b.txt"]);
+        assert.strictEqual(indexHasFlaggedEntries(NodeFS.readFileSync(indexPath)), true);
+
+        git(repo, ["update-index", "--no-skip-worktree", "b.txt"]);
+        assert.strictEqual(indexHasFlaggedEntries(NodeFS.readFileSync(indexPath)), false);
+
+        // Unsupported v4 and split-index formats return null so callers fall back to Git.
+        git(repo, ["update-index", "--index-version", "4"]);
+        assert.isNull(indexHasFlaggedEntries(NodeFS.readFileSync(indexPath)));
+
+        git(repo, ["update-index", "--index-version", "2"]);
+        git(repo, ["update-index", "--split-index"]);
+        assert.isNull(indexHasFlaggedEntries(NodeFS.readFileSync(indexPath)));
+      }),
+  );
+});
+
+describe("indexHasAdditionalEntries", () => {
+  it.effect(
+    "detects staged additions respecting prefix and ignorePaths, and falls back on unsupported indexes",
+    () =>
+      Effect.gen(function* () {
+        const root = yield* Effect.acquireRelease(
+          Effect.sync(() => NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "git-index-extra-"))),
+          (dir) => Effect.sync(() => NodeFS.rmSync(dir, { recursive: true, force: true })),
+        );
+        const repo = NodePath.join(root, "repo");
+        NodeFS.mkdirSync(NodePath.join(repo, "sub"), { recursive: true });
+        git(repo, ["init", "-q"]);
+        NodeFS.writeFileSync(NodePath.join(repo, "a.txt"), "alpha\n");
+        git(repo, ["add", "."]);
+        git(repo, ["-c", "user.name=T", "-c", "user.email=t@t", "commit", "-qm", "init"]);
+        const indexPath = NodePath.join(repo, ".git", "index");
+        const base = NodeFS.readFileSync(indexPath);
+
+        assert.strictEqual(indexHasAdditionalEntries(base, base), false);
+        assert.strictEqual(indexHasAdditionalEntries(base, null), true);
+
+        NodeFS.writeFileSync(NodePath.join(repo, "a.txt"), "edited\n");
+        git(repo, ["add", "a.txt"]);
+        assert.strictEqual(indexHasAdditionalEntries(NodeFS.readFileSync(indexPath), base), false);
+
+        NodeFS.writeFileSync(NodePath.join(repo, "sub", "b.txt"), "beta\n");
+        git(repo, ["add", "sub/b.txt"]);
+        const withSub = NodeFS.readFileSync(indexPath);
+        assert.strictEqual(indexHasAdditionalEntries(withSub, base), true);
+        assert.strictEqual(indexHasAdditionalEntries(withSub, base, { prefix: "other/" }), false);
+        assert.strictEqual(indexHasAdditionalEntries(withSub, base, { prefix: "sub/" }), true);
+        assert.strictEqual(
+          indexHasAdditionalEntries(withSub, base, { ignorePaths: new Set(["sub/b.txt"]) }),
+          false,
+        );
+
+        git(repo, ["update-index", "--index-version", "4"]);
+        assert.isNull(indexHasAdditionalEntries(NodeFS.readFileSync(indexPath), base));
+      }),
   );
 });

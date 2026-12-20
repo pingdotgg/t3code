@@ -324,13 +324,19 @@ function workingTreeFilesDigest(
     .slice(0, 32);
 }
 
+// Local snapshots are immutable and shared by every subscriber, so the compact form is
+// built once per snapshot. Weak keys keep this cache from retaining old snapshots.
+const compactLocalStatuses = new WeakMap<VcsStatusLocalResult, VcsStatusLocalResult>();
+
 function projectLocalStatusForSubscriber(
   local: VcsStatusLocalResult,
   omitWorkingTreeFiles: boolean,
 ): VcsStatusLocalResult {
   if (!omitWorkingTreeFiles) return local;
+  const cached = compactLocalStatuses.get(local);
+  if (cached) return cached;
   const { files } = local.workingTree;
-  return {
+  const projected: VcsStatusLocalResult = {
     ...local,
     workingTree: {
       ...local.workingTree,
@@ -340,6 +346,8 @@ function projectLocalStatusForSubscriber(
       ...(files.length === 0 ? {} : { filesDigest: workingTreeFilesDigest(files) }),
     },
   };
+  compactLocalStatuses.set(local, projected);
+  return projected;
 }
 
 function projectStatusEventForSubscriber(
@@ -826,6 +834,7 @@ export const make = Effect.gen(function* () {
     policyCwds: ReadonlyArray<string>,
     liveDemand?: Ref.Ref<ReadonlyMap<string, number>>,
     observedRemote?: CachedRemoteStatus | null,
+    allowPausedBackgroundPull = false,
   ) {
     const background = liveDemand !== undefined;
     const remote = remoteRead?.value ?? null;
@@ -847,18 +856,35 @@ export const make = Effect.gen(function* () {
       }
 
       const expectedBranch = remoteRead.branch;
+      const beforeWrite =
+        liveDemand === undefined
+          ? undefined
+          : Effect.gen(function* () {
+              if (Duration.isZero(yield* automaticFetchInterval)) return false;
+              const currentCwds = [...(yield* Ref.get(liveDemand)).keys()];
+              const enabled = yield* Effect.forEach(
+                currentCwds,
+                (currentCwd) =>
+                  Effect.gen(function* () {
+                    if (!(yield* autoPullPolicy.isEnabled(currentCwd))) return false;
+                    return (
+                      allowPausedBackgroundPull ||
+                      (yield* backgroundPolicy.shouldRunScopeWork({
+                        type: "vcs-status",
+                        cwd: currentCwd,
+                      }))
+                    );
+                  }),
+                { concurrency: "unbounded" },
+              );
+              return enabled.some(Boolean);
+            });
       const pull = Effect.gen(function* () {
-        // A queued write may outlive the settings or local status that made it eligible.
-        if (liveDemand !== undefined) {
-          if (Duration.isZero(yield* automaticFetchInterval)) return null;
-          const currentCwds = [...(yield* Ref.get(liveDemand)).keys()];
-          const enabled = yield* Effect.forEach(currentCwds, autoPullPolicy.isEnabled, {
-            concurrency: "unbounded",
-          });
-          if (!enabled.some(Boolean)) return null;
-        }
-        // The workflow owns the checkout lease shared with manual and startup pulls.
-        return yield* withoutRoutineSpans(workflow.autoPullDefaultBranch(cwd, expectedBranch));
+        // Recheck at both the background permit and the independent checkout lease.
+        if (beforeWrite !== undefined && !(yield* beforeWrite)) return null;
+        return yield* withoutRoutineSpans(
+          workflow.autoPullDefaultBranch(cwd, expectedBranch, beforeWrite),
+        );
       });
       const result = yield* background ? backgroundAutoPulls.withPermit(pull) : pull;
       if (result === null || (typeof result === "string" && result !== "checkout-changed")) {
@@ -906,6 +932,7 @@ export const make = Effect.gen(function* () {
     readonly policyCwds?: ReadonlyArray<string>;
     readonly inputsAtLocalRead?: Ref.Ref<string | null>;
     readonly backgroundDemand?: Ref.Ref<ReadonlyMap<string, number>>;
+    readonly allowPausedBackgroundPull?: boolean;
   }
 
   const finishRemoteStatus = Effect.fn("VcsStatusBroadcaster.finishRemoteStatus")(function* (
@@ -929,6 +956,7 @@ export const make = Effect.gen(function* () {
             options?.policyCwds ?? [cwd],
             options?.backgroundDemand,
             background ? observedRemote : undefined,
+            options?.allowPausedBackgroundPull,
           );
     if (pulled !== null) {
       if (inputsAtLocalRead !== undefined) yield* Ref.set(inputsAtLocalRead, null);
@@ -1141,6 +1169,7 @@ export const make = Effect.gen(function* () {
                 policyCwds: [...demandCwds.keys()],
                 inputsAtLocalRead: inputsAtLocalReadRef,
                 backgroundDemand: demandCwdsRef,
+                allowPausedBackgroundPull: needsInitialRefresh,
               };
               const readExit = yield* readRemoteStatus(cwd, options, true).pipe(Effect.exit);
               return { interval, readExit, options };

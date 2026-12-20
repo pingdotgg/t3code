@@ -4,10 +4,12 @@ import { it } from "@effect/vitest";
 import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, SecretProviderId } from "@t3tools/contracts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as TestClock from "effect/testing/TestClock";
 import { expect, vi } from "vite-plus/test";
 import * as SecretResolverLayer from "../secrets/SecretResolver.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -55,19 +57,21 @@ it.effect.each(["openai", "xai", "elevenlabs"] as const)(
       );
       // A full dictionary plus a hint still stays within xAI's 100-term limit.
       const words = Array.from({ length: 99 }, (_, index) => `word${index}`);
+      // OpenAI and ElevenLabs reject this hint, so it must not take one of their 100 slots.
+      const rejected = "<one two three four five six>";
       const transcribe = (pcm = new Uint8Array(new Float32Array([0, 0.5]).buffer)) =>
         service
           .transcribe(provider, pcm, {
             ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
             speechLanguage: "en",
             speechCustomWords: ["T3 Code", ...words].map((term) => ({ term, aliases: [] })),
-            speechHints: ["Server"],
+            speechHints: ["Server", "T3 Code", rejected],
           })
           .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream));
       yield* service.setKey(provider === "openai" ? "xai" : "openai", Redacted.make("other"));
       expect((yield* Effect.flip(transcribe()))._tag).toBe("CloudSpeechError");
       yield* service.setKey(provider, Redacted.make("chosen"));
-      expect(yield* service.configured).toEqual({
+      expect(yield* service.configured()).toEqual({
         openai: true,
         xai: provider !== "elevenlabs",
         openrouter: false,
@@ -99,7 +103,11 @@ it.effect.each(["openai", "xai", "elevenlabs"] as const)(
           provider
         ],
       );
-      expect(form.getAll(fields.keyterms)).toEqual(["Server", "T3 Code", ...words.slice(0, 98)]);
+      expect(form.getAll(fields.keyterms)).toEqual(
+        provider === "xai"
+          ? ["Server", "T3 Code", rejected, ...words.slice(0, 97)]
+          : ["Server", "T3 Code", ...words.slice(0, 98)],
+      );
       expect(form.get(fields.language)).toBe("en");
       expect([...form.keys()].at(-1)).toBe("file");
       const wav = new DataView(
@@ -112,11 +120,11 @@ it.effect.each(["openai", "xai", "elevenlabs"] as const)(
       );
       expect(yield* Effect.flip(transcribe())).toMatchObject({ provider, reason: "rejected-key" });
       yield* service.setKey(provider, null);
-      expect((yield* service.configured)[provider]).toBe(false);
+      expect((yield* service.configured())[provider]).toBe(false);
       yield* Effect.flip(transcribe());
       expect(upstream).toHaveBeenCalledTimes(2);
       yield* service.setKey(provider, reference);
-      expect((yield* service.configured)[provider]).toBe(true);
+      expect((yield* service.configured())[provider]).toBe(true);
       expect(read).not.toHaveBeenCalled();
       resolved = "resolved-fixture";
       expect(yield* transcribe()).toBe("hello");
@@ -290,4 +298,136 @@ it.effect("uploads to OpenRouter only for a listed exact model, as zero-retentio
     expect(wav.toString("ascii", 0, 4)).toBe("RIFF");
     expect(wav.readInt16LE(46)).toBe(16384);
   }),
+);
+
+it.effect("keeps what the provider said on a failed transcription, for the server trace", () =>
+  Effect.gen(function* () {
+    const upstream = vi.fn<typeof fetch>();
+    const service = yield* CloudSpeech.CloudSpeech.pipe(
+      Effect.provide(
+        CloudSpeech.layer.pipe(
+          Layer.provide(SecretResolverLayer.layer),
+          Layer.provide(NodeCrypto.layerSecureRandom),
+          Layer.provide(NodeServices.layer),
+          Layer.provide(FetchHttpClient.layer),
+          Layer.provide(ServerSettings.ServerSettingsService.layerTest()),
+        ),
+      ),
+    );
+    yield* service.setKey("openai", Redacted.make("openai-key"));
+    const failure = Effect.flip(
+      service
+        .transcribe("openai", new Uint8Array(new Float32Array([0, 0.5]).buffer), {
+          ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+          speechLanguage: "en",
+        })
+        .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream)),
+    );
+    upstream.mockRejectedValueOnce(new TypeError("fetch failed"));
+    expect((yield* failure).cause).toBeDefined();
+    upstream.mockResolvedValueOnce(new Response("upstream overloaded", { status: 500 }));
+    expect((yield* failure).cause).toBeDefined();
+    upstream.mockResolvedValueOnce(Response.json({ transcript: "hello" }));
+    expect((yield* failure).cause).toBeDefined();
+  }),
+);
+
+it.effect("keeps the status-specific reason when the provider's error body stalls", () =>
+  Effect.gen(function* () {
+    let bodyRead!: () => void;
+    const reading = new Promise<void>((resolve) => (bodyRead = resolve));
+    let sent!: () => void;
+    const sending = new Promise<void>((resolve) => (sent = resolve));
+    let answer!: () => void;
+    const answered = new Promise<void>((resolve) => (answer = resolve));
+    const upstream = vi.fn<typeof fetch>(async () => {
+      sent();
+      await answered;
+      const body = new ReadableStream<Uint8Array>({
+        start: (controller) => controller.enqueue(new TextEncoder().encode('{"error":')),
+        pull: () => bodyRead(),
+      });
+      return new Response(body, { status: 429 });
+    });
+    const service = yield* CloudSpeech.CloudSpeech.pipe(
+      Effect.provide(
+        CloudSpeech.layer.pipe(
+          Layer.provide(SecretResolverLayer.layer),
+          Layer.provide(NodeCrypto.layerSecureRandom),
+          Layer.provide(NodeServices.layer),
+          Layer.provide(FetchHttpClient.layer),
+          Layer.provide(ServerSettings.ServerSettingsService.layerTest()),
+        ),
+      ),
+    );
+    yield* service.setKey("openai", Redacted.make("openai-key"));
+    const fiber = yield* service
+      .transcribe("openai", new Uint8Array(new Float32Array([0, 0.5]).buffer), {
+        ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+        speechLanguage: "en",
+      })
+      .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream), Effect.flip, Effect.forkChild);
+    // Headers arrive just before the transcription deadline, then the body stalls.
+    yield* Effect.promise(() => sending);
+    yield* TestClock.adjust("119 seconds");
+    answer();
+    yield* Effect.promise(() => reading);
+    yield* TestClock.adjust("2 minutes");
+    const error = yield* Fiber.join(fiber);
+    expect(error).toMatchObject({ _tag: "CloudSpeechError", reason: "rate-limit" });
+    expect(error.cause).toBeDefined();
+  }),
+);
+
+it.effect(
+  "prewarms the OpenRouter catalog on an OpenRouter key check without weakening the ZDR guard",
+  () => {
+    const catalogRequested = Promise.withResolvers<void>();
+    const catalog = Promise.withResolvers<Response>();
+    let catalogRequests = 0;
+    const upstream = vi.fn<typeof fetch>(async (input) => {
+      if (!new URL(String(input)).pathname.endsWith("/models"))
+        return Response.json({ text: "hello" });
+      catalogRequests += 1;
+      catalogRequested.resolve();
+      return await catalog.promise;
+    });
+    const cloudLayer = CloudSpeech.layer.pipe(
+      Layer.provide(SecretResolverLayer.layer),
+      Layer.provide(NodeCrypto.layerSecureRandom),
+      Layer.provide(NodeServices.layer),
+      Layer.provide(FetchHttpClient.layer),
+      Layer.provide(ServerSettings.ServerSettingsService.layerTest()),
+    );
+    return Effect.gen(function* () {
+      const service = yield* CloudSpeech.CloudSpeech;
+      const pcm = new Uint8Array(new Float32Array([0, 0.5]).buffer);
+      const transcribe = (model: string) =>
+        service.transcribe(
+          "openrouter",
+          pcm,
+          { ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, speechLanguage: "en" },
+          model,
+        );
+
+      expect(yield* service.configured("openrouter")).toMatchObject({ openrouter: false });
+      yield* service.setKey("openrouter", Redacted.make("router-key"));
+      expect(yield* service.configured()).toMatchObject({ openrouter: true });
+      expect(yield* service.configured("openai")).toMatchObject({ openrouter: true });
+      expect(catalogRequests).toBe(0);
+
+      // The key check answers while the catalog fetch is still pending.
+      expect(yield* service.configured("openrouter")).toMatchObject({ openrouter: true });
+      yield* Effect.promise(() => catalogRequested.promise);
+      const pending = yield* transcribe("acme/transcribe-1").pipe(Effect.forkChild);
+      catalog.resolve(Response.json({ data: [{ id: "acme/transcribe-1" }] }));
+      expect(yield* Fiber.join(pending)).toBe("hello");
+
+      expect(yield* Effect.flip(transcribe("acme/delisted"))).toMatchObject({
+        provider: "openrouter",
+        reason: "model-unavailable",
+      });
+      expect(catalogRequests).toBe(1);
+    }).pipe(Effect.provide(cloudLayer), Effect.provideService(FetchHttpClient.Fetch, upstream));
+  },
 );
