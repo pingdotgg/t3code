@@ -483,6 +483,8 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
       // Resuming starts the agent's job again from the top, which is a person's call.
       true,
     );
+    // Odd rounds are retries. Skip the unused one so a manual resume gets its own retry.
+    if (limited && round % 2 === 0) round++;
   }
 });
 
