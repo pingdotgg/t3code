@@ -2992,6 +2992,11 @@ const make = Effect.fn("ComputerControlService.make")(function* (
               rawPoints.push({ x: action.x, y: action.y });
             }
             break;
+          case "type":
+            if (action.x !== undefined && action.y !== undefined) {
+              rawPoints.push({ x: action.x, y: action.y });
+            }
+            break;
           case "move":
             rawPoints.push({ x: action.x, y: action.y });
             break;
@@ -3084,6 +3089,14 @@ const make = Effect.fn("ComputerControlService.make")(function* (
             errorDetail = boundsErr;
             break;
           }
+        } else if (action.kind === "type" && action.x !== undefined && action.y !== undefined) {
+          const boundsErr = validateWindowPoint(action.x, action.y, activeBounds);
+          if (boundsErr !== null) {
+            failedIndex = i;
+            errorDetail = boundsErr;
+            break;
+          }
+          resolvedRefPayload = { x: action.x, y: action.y };
         } else if (action.kind === "move") {
           const boundsErr = validateWindowPoint(action.x, action.y, activeBounds);
           if (boundsErr !== null) {
@@ -3154,11 +3167,15 @@ const make = Effect.fn("ComputerControlService.make")(function* (
           }
         };
 
+        // The driver waits up to 300 ms after each input to report new windows; only the batch's
+        // last action needs that, and the agent adds its own waits.
+        const settle = i < options.actions.length - 1 ? { post_action_wait: "none" } : {};
         const stepResult = yield* withDriverClient(
           async (client, signal) => {
             switch (action.kind) {
               case "click":
                 return client.callTool("click", {
+                  ...settle,
                   target: targetPayload,
                   ...(resolvedRefPayload !== undefined
                     ? resolvedRefPayload
@@ -3175,6 +3192,7 @@ const make = Effect.fn("ComputerControlService.make")(function* (
                 });
               case "drag":
                 return client.callTool("drag", {
+                  ...settle,
                   target: targetPayload,
                   from_x: action.fromX,
                   from_y: action.fromY,
@@ -3185,6 +3203,7 @@ const make = Effect.fn("ComputerControlService.make")(function* (
               case "type": {
                 if (resolvedRefPayload !== undefined) {
                   const focusClick = await client.callTool("click", {
+                    post_action_wait: "none",
                     target: targetPayload,
                     ...resolvedRefPayload,
                     delivery_mode: deliveryMode,
@@ -3195,7 +3214,17 @@ const make = Effect.fn("ComputerControlService.make")(function* (
                     return { isError: true, text: afterFocusErr, images: [] };
                   }
                 }
+                if (action.clear === true) {
+                  const selectAll = await client.callTool("hotkey", {
+                    post_action_wait: "none",
+                    target: targetPayload,
+                    keys: [platform === "darwin" ? "cmd" : "ctrl", "a"],
+                    delivery_mode: deliveryMode,
+                  });
+                  if (selectAll.isError) return selectAll;
+                }
                 const typed = await client.callTool("type_text", {
+                  ...(action.submit === true ? { post_action_wait: "none" } : settle),
                   target: targetPayload,
                   text: action.text,
                   delivery_mode: deliveryMode,
@@ -3216,18 +3245,21 @@ const make = Effect.fn("ComputerControlService.make")(function* (
               case "key":
                 if (action.modifiers && action.modifiers.length > 0) {
                   return client.callTool("hotkey", {
+                    ...settle,
                     target: targetPayload,
                     keys: [...action.modifiers, action.key],
                     delivery_mode: deliveryMode,
                   });
                 }
                 return client.callTool("press_key", {
+                  ...settle,
                   target: targetPayload,
                   key: action.key,
                   delivery_mode: deliveryMode,
                 });
               case "scroll":
                 return client.callTool("scroll", {
+                  ...settle,
                   target: targetPayload,
                   x:
                     action.x ??

@@ -80,6 +80,10 @@ export const ComputerActionItem = Schema.Union([
     kind: Schema.Literal("type"),
     text: Schema.String,
     ref: Schema.optionalKey(TrimmedNonEmptyString),
+    x: Schema.optionalKey(Schema.Finite),
+    y: Schema.optionalKey(Schema.Finite),
+    /** Replace the field's text instead of inserting at the caret. */
+    clear: Schema.optionalKey(Schema.Boolean),
     submit: Schema.optionalKey(Schema.Boolean),
   }),
   Schema.Struct({
