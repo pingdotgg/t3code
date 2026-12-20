@@ -297,6 +297,7 @@ const make = Effect.gen(function* () {
                 readonly path: string;
                 readonly refName: string;
                 readonly taskFolder: string | null;
+                readonly deleteBranchIn?: ReadonlySet<string> | undefined;
               },
               GitCommandError | TaskFolderError
             > =>
@@ -328,10 +329,20 @@ const make = Effect.gen(function* () {
                         leftOutDetail = TaskFolders.leftOutRepositoriesDetail(
                           created.skippedRepositories,
                         );
+                        let deleteBranchIn = new Set([
+                          ...(created.taskFolder.projectIsWorktree
+                            ? [created.taskFolder.projectRoot]
+                            : []),
+                          ...created.taskFolder.repositories.map((entry) => entry.repositoryPath),
+                        ]);
+                        if (created.existingBranchIn?.size) {
+                          deleteBranchIn = deleteBranchIn.difference(created.existingBranchIn);
+                        }
                         return {
                           path: created.taskFolder.projectPath,
                           refName: created.branch,
                           taskFolder: created.taskFolder.root,
+                          deleteBranchIn,
                         };
                       }),
                     ),
@@ -372,6 +383,7 @@ const make = Effect.gen(function* () {
                   forget: true,
                   projectCommands: projectCommandsNow,
                   deleteBranch: worktree.refName,
+                  deleteBranchIn: worktree.deleteBranchIn,
                 }),
         ).pipe(withRepositoryHooksNow, Effect.ignoreCause({ log: true }));
 
