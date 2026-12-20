@@ -136,6 +136,19 @@ describe("delimited file previews", () => {
     expect(table.rows[0]).toHaveLength(30);
     expect(table.rows[0]?.[0]).toHaveLength(2000);
     expect(parseDelimitedPreview('a,"unfinished', ",").truncated).toBe(true);
+    // A quote inside a skipped column must not open a quoted field.
+    expect(
+      parseDelimitedPreview('a,b,12","x,""y""\nz",d\ne,f,g', ",", {
+        maxColumns: 2,
+        detectCsv: false,
+      }),
+    ).toEqual({
+      rows: [
+        ["a", "b"],
+        ["e", "f"],
+      ],
+      truncated: true,
+    });
   });
   it("reads worker pages beyond the old row, column and cell limits", () => {
     const text = Array.from({ length: 128 }, (_, row) =>
