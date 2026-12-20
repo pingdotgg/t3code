@@ -122,6 +122,19 @@ export function SettingsLabsRouteScreen() {
             {gt`Group sidebar threads into project folders. Pinned threads stay on top, and Snoozed and Settled stay below the folders.`}
           </Text>
         </View>
+        <View className="gap-3">
+          <SettingsSection title={gt`Voice`}>
+            <SettingsSwitchRow
+              icon="waveform"
+              label={gt`Voice Mode`}
+              value={preferences.value.voiceModeLabsEnabled === true}
+              onValueChange={(value) => void savePreferences({ voiceModeLabsEnabled: value })}
+            />
+          </SettingsSection>
+          <Text className="px-2 text-sm text-foreground-muted">
+            {gt`Show the Voice Mode setting in Voice. Turning this off hides Voice Mode and keeps your choice.`}
+          </Text>
+        </View>
         <MachineBetaSection
           title={gt`Thread groups`}
           icon="square.grid.2x2"

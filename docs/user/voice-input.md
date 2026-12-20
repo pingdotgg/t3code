@@ -1,6 +1,6 @@
 # Voice input
 
-Dictate into the composer, citation comments, diff/file annotations, PR comments, and desktop browser annotations. Transcripts land in your draft for review—nothing is sent to an agent until you submit.
+Dictate into the composer, citation comments, diff/file annotations, PR comments, and desktop browser annotations. Transcripts land in your draft for review—nothing is sent to an agent until you submit, unless you start [Voice Mode](#voice-mode).
 
 ## Send a recording
 
@@ -41,6 +41,16 @@ The **Model** line downloads the selected model. To pick another, open **Advance
 - Press the microphone button or `mod+shift+d` to start (`Esc` discards; max recording length: **5 minutes**). While you record, the microphone becomes **Stop**: press it or the shortcut again to put the transcript in your draft without sending.
 - Configure tap vs. hold behavior in **Settings → Voice → Advanced → Dictation shortcut** (**Auto**, **Hold**, or **Toggle**), or remap the chord in [Keybindings](./keybindings.md).
 - Pressing **Send** (or Save/Comment/Submit) while recording finishes transcription and submits automatically.
+
+## Voice Mode
+
+Voice Mode is a hands-free conversation with a thread on web, desktop, and mobile. Turn on **Settings → Labs → Voice Mode** to add its setting to the Voice page, then turn on **Settings → Voice → Voice Mode** and **Read aloud**. Then press the waveform button beside the microphone in a new or existing thread. Each time you pause, what you said is sent, and the reply is read aloud before it listens again. If the agent posts progress updates while it works, Voice Mode reads those aloud too. It uses your **Transcribe with** and **Read aloud** settings and doesn't work with **Raw audio**.
+
+- While it listens, **Send now**, `Enter`, or `mod+shift+d` sends what you said so far. **Mute** or `Esc` drops it and releases the microphone. While a reply is read aloud, **Stop reading** ends it. **Unmute** or **Resume** continues, and **Exit Voice Mode** ends it.
+- Replies are read without their code blocks. When the agent streams text, playback starts with the first sentence or the opening words of a longer sentence. Agents that deliver the whole reply at once are read when it arrives. The microphone stays off while a reply plays, so press **Stop reading** to interrupt it. That only stops the voice: the agent keeps working, and the full reply stays in the thread.
+- It pauses instead of sending when your draft has other text, an approval is waiting, the thread is already running, or another reply is being read aloud. The words you said stay in the draft, and the panel shows why it paused.
+- If a message may not have been sent, Voice Mode never sends it again. Check the thread before you resend it.
+- Leaving the thread ends Voice Mode and discards anything still being transcribed.
 
 ## Improve recognition and cleanup
 

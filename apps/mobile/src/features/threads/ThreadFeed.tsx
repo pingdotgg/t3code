@@ -3592,6 +3592,11 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     [readsHere],
   );
   const { listRef, onIsAtEndChange, onHeaderMaterialVisibilityChange } = props;
+  const followingSpeech = useSyncExternalStore(readAloudController.subscribe, readsHere);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hand the viewport from an in-flight end scroll to the spoken line before paint
+  useLayoutEffect(() => {
+    if (followingSpeech) listRef.current?.cancelScroll();
+  }, [followingSpeech, listRef]);
   const workflowOpening = useWorkflowOpening(props.detailRef);
   const guestShare = useThreadGuestShare(props.detailRef);
   const deviceType = useDeviceType();
@@ -5391,7 +5396,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             // A send with the keyboard open scrolls to the end once the keyboard has closed; following
             // the new row while it closes jumps the feed against the keyboard.
             maintainScrollAtEnd={
-              jumpReady || props.sendingWithKeyboard ? false : THREAD_FEED_MAINTAIN_SCROLL_AT_END
+              jumpReady || props.sendingWithKeyboard || followingSpeech
+                ? false
+                : THREAD_FEED_MAINTAIN_SCROLL_AT_END
             }
             maintainScrollAtEndThreshold={THREAD_FEED_MAINTAIN_SCROLL_AT_END_THRESHOLD}
             maintainVisibleContentPosition

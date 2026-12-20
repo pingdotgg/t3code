@@ -3549,6 +3549,7 @@ export const layer: Layer.Layer<
         ? makeDeliverySession(session, startWithHandoffs)
         : session;
       return runExecution.startRootRun({
+        voiceMode: message.context?.voiceMode === true,
         commandId: CommandId.make(`command:effect:provider-turn.start:${run.id}`),
         appThread: projection.thread,
         providerSessionId,

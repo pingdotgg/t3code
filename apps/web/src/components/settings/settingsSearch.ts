@@ -78,6 +78,8 @@ export interface SettingsSearchItem {
   readonly fastWorktreeCheckoutOnly?: boolean;
   readonly agentFeedbackOnly?: boolean;
   readonly textGeneratorsOnly?: boolean;
+  /** Shown while Labs → Voice Mode is on. */
+  readonly voiceModeLabsOnly?: boolean;
   readonly secondary?: boolean;
   readonly requiresThreadAutoSettlement?: boolean;
 }
@@ -99,6 +101,7 @@ export interface SettingsSearchAvailability {
   readonly hasPrimaryEnvironment?: boolean;
   readonly hasSecretProvidersEnvironment?: boolean;
   readonly hasMcpGatewayEnvironment?: boolean;
+  readonly voiceModeLabsEnabled?: boolean;
 }
 
 export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
@@ -604,6 +607,12 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("beta popout pop out detach floating standalone thread window")],
     desktopOnly: true,
   },
+  {
+    id: "voice-mode-beta",
+    title: msg("Voice Mode"),
+    to: "/settings/labs",
+    searchTerms: [msg("beta hands-free talk conversation speak listen")],
+  },
 
   {
     id: "open-threads-at-last-user-message",
@@ -713,6 +722,15 @@ const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/voice",
     searchTerms: [
       msg("tts text to speech speak read aloud Grok OpenRouter ElevenLabs voice playback"),
+    ],
+  },
+  {
+    id: "voice-mode",
+    title: msg("Voice Mode"),
+    to: "/settings/voice",
+    voiceModeLabsOnly: true,
+    searchTerms: [
+      msg("hands-free talk conversation speak listen headphones spoken turns read replies aloud"),
     ],
   },
   {
@@ -1907,7 +1925,8 @@ export function filterAvailableSettingsSearchItems(
       (!item.agentFeedbackOnly || availability.hasAgentFeedbackEnvironment === true) &&
       (!item.textGeneratorsOnly || availability.hasTextGeneratorsEnvironment === true) &&
       (!item.secretProvidersOnly || availability.hasSecretProvidersEnvironment === true) &&
-      (!item.mcpGatewayOnly || availability.hasMcpGatewayEnvironment === true),
+      (!item.mcpGatewayOnly || availability.hasMcpGatewayEnvironment === true) &&
+      (!item.voiceModeLabsOnly || availability.voiceModeLabsEnabled === true),
   );
 }
 

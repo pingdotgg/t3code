@@ -49,6 +49,7 @@ import type {
   PreviewAnnotationPayload,
   ThreadContextRecord,
   EnvironmentContextRecord,
+  MessageId,
   ResolvedKeybindingsConfig,
   RuntimeMode,
   RuntimeRequestId,
@@ -203,10 +204,19 @@ import {
   type VoiceInputPersistentDraft,
 } from "../../speech/useEnvironmentSpeechInput";
 import {
+  useComposerVoiceMode,
+  useVoiceModeState,
+  type ComposerVoiceMode,
+} from "../../speech/voiceMode";
+import { IDLE_VOICE_STATE } from "../../speech/voiceInputSession";
+import { useClientSettings } from "../../hooks/useSettings";
+import {
+  ComposerDictationLevel,
   ComposerDictationLevelPill,
   ComposerSpeechControls,
   ComposerSpeechNotice,
 } from "./ComposerSpeechButton";
+import { VoiceModeButton, VoiceModePanel } from "./VoiceModeControls";
 import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
 import { shortcutLabelForCommand, type ShortcutMatchContext } from "../../keybindings";
 import {
@@ -465,6 +475,8 @@ export interface ChatComposerHandle {
   openControl: (command: KeybindingCommand) => void;
   isModelPickerOpen: () => boolean;
   isVoiceInputActive: () => boolean;
+  /** Spoken turns in this composer's thread, through its dictation and its ordinary send. */
+  readonly voiceMode: ComposerVoiceMode;
   /** Stops the running turn through the visible Stop button; false when none is mounted. */
   requestStop: () => boolean;
   isCaretAtStart: () => boolean;
@@ -611,11 +623,15 @@ export interface ChatComposerProps {
     | undefined;
 
   onCompactContext: () => void;
+  /** Settles with the id of the user message the thread accepted, if the send started a turn. */
   onSend: (
     e?: { preventDefault: () => void },
     dispatchMode?: ComposerDispatchMode,
     submissionIntent?: ComposerSubmissionIntent,
-  ) => void;
+    annotation?: undefined,
+    detached?: undefined,
+    voiceMode?: boolean,
+  ) => Promise<MessageId | undefined | void> | void;
   onSteerNextQueuedMessage: () => boolean;
   captureDetachedSend?: () => (
     e?: { preventDefault: () => void },
@@ -2441,6 +2457,50 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     },
   });
   const { blocksSubmission: voiceInputActive, submitAfterDictation } = speechInput;
+  const submitComposerRef = useRef<
+    (
+      dispatchMode?: ComposerDispatchMode,
+      submissionIntent?: ComposerSubmissionIntent,
+      options?: {
+        readonly afterDictation?: boolean;
+        readonly onDispatch?: (sending: Promise<MessageId | undefined | void>) => void;
+      },
+    ) => boolean
+  >(() => false);
+  // The dictation may leave `transcript` in an otherwise empty draft; anything else there is the person's.
+  const composerHoldsMoreThan = (transcript: string) => {
+    const draft = getComposerDraft(composerDraftTarget);
+    return (
+      promptRef.current.trim() !== transcript.trim() ||
+      composerDraftHasUserContent(draft && { ...draft, prompt: "" }) ||
+      isEditingQueuedMessage ||
+      activePendingProgress !== null
+    );
+  };
+  const voiceMode = useComposerVoiceMode(routeThreadRef, {
+    openMicrophone: speechInput.openVoiceModeMicrophone,
+    readComposer: useStableCallback((transcript: string) => ({
+      rawAudio: speechInput.rawAudio,
+      approvalPending: activePendingApproval !== null,
+      hasContent: composerHoldsMoreThan(transcript),
+    })),
+    submit: useStableCallback((text: string) => {
+      if (composerHoldsMoreThan(text)) return null;
+      const dispatch: { sending?: Promise<MessageId | undefined | void> } = {};
+      const dispatched = submitComposerRef.current(undefined, undefined, {
+        afterDictation: true,
+        onDispatch: (sending) => {
+          dispatch.sending = sending;
+        },
+      });
+      return dispatched ? (dispatch.sending ?? null) : null;
+    }),
+  });
+  const voiceModeActive = useVoiceModeState(voiceMode, (state) => state.phase !== "off");
+  const voiceModeEnabled = useClientSettings(
+    (settings) => settings.voiceModeLabsEnabled && settings.voiceModeEnabled,
+  );
+  const readAloudOff = useClientSettings((settings) => settings.readAloud.provider === "off");
   // Another question in the same card may still be recording or transcribing while on the last question.
   const otherQuestionVoiceActive =
     speechInput.busyElsewhere &&
@@ -2513,15 +2573,25 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const composerSuggestionListVisible = composerSuggestionsVisible && composerMenuItems.length > 0;
   const dictationShortcutLabel = useDictationShortcut({
     keybindings,
-    speech: speechInput,
+    // Voice Mode's listening is this dictation: the chord ends the utterance and Escape drops it.
+    speech: voiceModeActive
+      ? {
+          ...speechInput,
+          stop: async () => voiceMode.controller.finish(),
+          cancel: () => voiceMode.controller.mute(),
+        }
+      : speechInput,
     menuOpen: composerSuggestionsVisible,
-    disabled: dictationDisabled,
+    disabled: dictationDisabled || voiceModeActive,
     terminalOpen,
     modelPickerOpen: isComposerModelPickerOpen,
     ...(backgroundThread ? { targetRef: composerFormRef } : {}),
   });
+  const dictationOwnerKey = questionAttachmentTarget ?? composerDraftTargetKey;
   const dictationLevelFloats =
-    speechInput.state.phase === "recording" || speechInput.state.phase === "transcribing";
+    voiceModeActive ||
+    speechInput.state.phase === "recording" ||
+    speechInput.state.phase === "transcribing";
   // The stack holds this form and the cards a parent renders above it, so the meter clears them all.
   const [dictationPillHost, setDictationPillHost] = useState<HTMLElement | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- finds the composer stack a parent renders, in the DOM
@@ -2542,13 +2612,21 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         props.scrollToEndShown && !composerSuggestionsVisible ? "mb-12" : "mb-2",
       )}
     >
-      <ComposerDictationLevelPill
-        ownerKey={questionAttachmentTarget ?? composerDraftTargetKey}
-        live={speechInput.state.phase === "recording"}
-      />
+      {voiceModeActive ? (
+        <VoiceModePanel
+          voiceMode={voiceMode}
+          meter={<ComposerDictationLevel size="compact" ownerKey={dictationOwnerKey} live />}
+        />
+      ) : (
+        <ComposerDictationLevelPill
+          ownerKey={dictationOwnerKey}
+          live={speechInput.state.phase === "recording"}
+        />
+      )}
     </div>
   ) : null;
-  const speechDownload = speechInput.state.phase === "idle" ? (speechInput.download ?? null) : null;
+  const speechDownload =
+    speechInput.state.phase === "idle" && !voiceModeActive ? (speechInput.download ?? null) : null;
   const downloadSpeechModel = useStableCallback(() => void speechInput.setup.download());
   const cancelSpeechModelDownload = useStableCallback(
     () => void speechInput.setup.cancelDownload(),
@@ -2556,29 +2634,54 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const startSetupRecording = useStableCallback(() => void speechInput.setup.startRecording());
   // Another draft's recording dims this mic in place, so the footer keeps its width.
   const showMic = speechInput.available || speechDownload || speechInput.busyElsewhere;
+  const dictationBusy =
+    speechInput.busyElsewhere ||
+    (speechInput.state.phase !== "idle" && speechInput.state.phase !== "error");
+  const voiceModeUnavailableReason = readAloudOff
+    ? gt`Turn on Read aloud in Voice settings to hear replies.`
+    : speechInput.rawAudio
+      ? gt`Voice Mode needs transcripts. Turn off Raw audio in Voice settings.`
+      : isComposerApprovalState
+        ? gt`Review the approval first.`
+        : dictationDisabled || activePendingProgress !== null || isEditingQueuedMessage
+          ? gt`Voice Mode isn’t available in this thread right now.`
+          : dictationBusy
+            ? gt`Finish voice input first.`
+            : null;
   const speechControls =
     showMic || speechInput.state.phase === "error" ? (
       <>
-        <ComposerSpeechNotice
-          state={speechInput.state}
-          download={speechDownload}
-          disabled={
-            dictationDisabled ||
-            (!speechInput.available && speechInput.state.errorAction !== "settings")
-          }
-          onStart={() => void speechInput.start()}
-          onCancel={() => speechInput.cancel()}
-          onCancelDownload={() => void speechInput.setup.cancelDownload()}
-          onSkipPostProcessing={() => speechInput.skipPostProcessing()}
-        />
+        {/* Voice Mode reports its own pauses; a dictation notice's Retry would record beside it. */}
+        {voiceModeActive ? null : (
+          <ComposerSpeechNotice
+            state={speechInput.state}
+            download={speechDownload}
+            disabled={
+              dictationDisabled ||
+              (!speechInput.available && speechInput.state.errorAction !== "settings")
+            }
+            onStart={() => void speechInput.start()}
+            onCancel={() => speechInput.cancel()}
+            onCancelDownload={() => void speechInput.setup.cancelDownload()}
+            onSkipPostProcessing={() => speechInput.skipPostProcessing()}
+          />
+        )}
+        {showMic && voiceModeEnabled ? (
+          <VoiceModeButton
+            voiceMode={voiceMode}
+            unavailableReason={voiceModeUnavailableReason}
+            onStart={() => void voiceMode.controller.start(routeThreadRef)}
+          />
+        ) : null}
         {showMic ? (
           <ComposerSpeechControls
             floatingStatus
             download={speechDownload}
-            state={speechInput.state}
+            // Voice Mode's listening is this dictation, so the mic rests disabled in its place.
+            state={voiceModeActive ? IDLE_VOICE_STATE : speechInput.state}
             shortcutLabel={dictationShortcutLabel}
             rawAudio={speechInput.rawAudio}
-            disabled={dictationDisabled || speechInput.busyElsewhere}
+            disabled={dictationDisabled || speechInput.busyElsewhere || voiceModeActive}
             onStart={() => void speechInput.start()}
             onPrewarm={speechInput.prewarm}
             onStop={() => void speechInput.stop()}
@@ -2931,13 +3034,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     return hasMessageToSend;
   };
 
-  const submitComposerRef = useRef<
-    (
-      dispatchMode?: ComposerDispatchMode,
-      submissionIntent?: ComposerSubmissionIntent,
-      options?: { readonly afterDictation?: boolean },
-    ) => void
-  >(() => {});
   const submitComposer = (
     event?: { preventDefault: () => void },
     dispatchMode?: ComposerDispatchMode,
@@ -2946,8 +3042,21 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       readonly afterDictation?: boolean;
       readonly fromShortcut?: boolean;
       readonly ctrlEnter?: boolean;
+      readonly onDispatch?: (sending: Promise<MessageId | undefined | void>) => void;
     },
   ) => {
+    const voiceModePhase = voiceMode.controller.state.phase;
+    if (
+      !options?.afterDictation &&
+      (voiceModePhase === "starting" ||
+        voiceModePhase === "listening" ||
+        voiceModePhase === "finalizing")
+    ) {
+      // Voice Mode sends what it hears, so Enter ends the utterance rather than sending beside it.
+      event?.preventDefault();
+      voiceMode.controller.finish();
+      return false;
+    }
     if (voiceInputActive && !options?.afterDictation) {
       event?.preventDefault();
       const queuedOwnerKey = attachmentTargetKey;
@@ -3081,7 +3190,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       event,
       onSend: (sendEvent) => {
         providerInputRejectedRef.current = false;
-        onSend(
+        const sending = onSend(
           sendEvent,
           dispatchMode ??
             resolveComposerDispatchMode({
@@ -3091,8 +3200,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               canSteer,
             }),
           submissionIntent,
+          undefined,
+          undefined,
+          options?.onDispatch !== undefined,
         );
-        return !providerInputRejectedRef.current;
+        if (providerInputRejectedRef.current) return false;
+        if (sending) options?.onDispatch?.(sending);
+        return true;
       },
     });
     setComposerSubmissionError(submission.validationMessage);
@@ -4695,6 +4809,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       compactContext: compactThreadContextStable,
       isModelPickerOpen: () => isComposerModelPickerOpen,
       isVoiceInputActive: () => voiceInputActive,
+      voiceMode,
       requestStop: () => {
         const stop = (isComposerCollapsedMobile ? collapsedStopRef : footerStopRef).current;
         stop?.requestStop();
@@ -4870,6 +4985,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       projectSelectionRequired,
       speechInput.freezesEditor,
       voiceInputActive,
+      voiceMode,
       applyPromptReplacementStable,
       isComposerModelPickerOpen,
       openModelPickerStable,

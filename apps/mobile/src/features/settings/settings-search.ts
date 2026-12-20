@@ -203,6 +203,8 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`start from remote`,
   ],
   SettingsLabs: [
+    msg("Voice Mode"),
+    msg({ context: "settings search keyword" })`hands-free`,
     msg({ context: "settings search keyword" })`beta`,
     msg({ context: "settings search keyword" })`boring sidebar`,
     msg({ context: "settings search keyword" })`group by project`,

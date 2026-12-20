@@ -20,7 +20,7 @@ export const MICROPHONE_PERMISSION_ERROR = msg(
   "Microphone access is required for voice input. Allow access in your browser or system settings and try again.",
 );
 
-function isMicrophonePermissionError(error: unknown): boolean {
+export function isMicrophonePermissionError(error: unknown): boolean {
   return (
     typeof error === "object" &&
     error !== null &&

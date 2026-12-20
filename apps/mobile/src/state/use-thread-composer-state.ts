@@ -643,6 +643,7 @@ export function useThreadComposerState(input: {
       hasAttachmentsOrContext: boolean,
     ) => Promise<boolean | "responded">,
     onWillEnqueue?: () => void,
+    voiceMode?: boolean,
   ) => {
     if (
       selectedThreadShell &&
@@ -935,7 +936,9 @@ export function useThreadComposerState(input: {
       commandId: CommandId.make(metadata.commandId),
       text,
       attachments,
-      context: draft.context,
+      context: voiceMode
+        ? { version: 1, records: [], ...draft.context, voiceMode: true }
+        : draft.context,
       modelSelection,
       runtimeMode: draft.runtimeMode ?? thread.runtimeMode,
       interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,

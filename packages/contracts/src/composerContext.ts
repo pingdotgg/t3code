@@ -329,6 +329,8 @@ export type GuestMessageAttribution = typeof GuestMessageAttribution.Type;
 
 /** Structured context riding on a user message. Undecodable records are dropped, not fatal. */
 export const OrchestrationMessageContext = Schema.Struct({
+  /** Deliver visible assistant text incrementally for this spoken turn only. */
+  voiceMode: Schema.optionalKey(Schema.Boolean),
   version: Schema.Literal(1),
   guest: Schema.optional(GuestMessageAttribution),
   records: Schema.Array(Schema.Unknown)

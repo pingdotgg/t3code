@@ -241,7 +241,9 @@ function paint() {
   }
   watchScroller(block.closest<HTMLElement>(".messages-timeline-scroll"));
   readingRange = wordRange ?? formulaRange ?? blockRange;
-  follow(readingRange);
+  // Streamed markdown may briefly lose the word cue while its block is rebuilt.
+  // Keep the highlight, but never jump back to the start of a long paragraph.
+  if (wordRange || formulaRange || !highlight.word.cue) follow(readingRange);
   measureAway();
 }
 

@@ -2104,6 +2104,24 @@ export function VoiceSettingsPanel() {
         </AdvancedSettings>
       </SettingsSection>
       <ReadAloudSettingsSection />
+      {settings.voiceModeLabsEnabled ? (
+        <SettingsSection id="voice-mode-section" title={gt`Voice Mode`}>
+          <SettingsRow
+            {...setting("voice-mode")}
+            devicePreference
+            description={gt`Adds a waveform button beside the mic. Each message you speak is sent, and its reply is read aloud. Uses your transcription and Read aloud settings.`}
+            control={
+              <Switch
+                aria-label={gt`Voice Mode`}
+                checked={settings.voiceModeEnabled}
+                onCheckedChange={(checked) =>
+                  void updateClientSettings({ voiceModeEnabled: checked })
+                }
+              />
+            }
+          />
+        </SettingsSection>
+      ) : null}
     </SettingsPageContainer>
   );
 }

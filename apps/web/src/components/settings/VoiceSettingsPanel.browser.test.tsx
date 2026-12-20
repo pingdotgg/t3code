@@ -331,6 +331,7 @@ it("tests the selected model after download and preserves its transcript across 
             input.commitDraft(transcript, { start: transcript.length, end: transcript.length });
           },
           submitAfterDictation: () => {},
+          openVoiceModeMicrophone: () => Promise.reject(new Error("Not used here.")),
           stop: async () => {},
           prewarm: () => {},
           bindRecording: () => ({ stop: async () => {}, cancel: () => {} }),
@@ -493,6 +494,7 @@ it("treats a silent model test as a quiet note, not an error to retry", async ()
             freezesEditor: false,
             start: async () => setState(silent),
             submitAfterDictation: () => {},
+            openVoiceModeMicrophone: () => Promise.reject(new Error("Not used here.")),
             stop: async () => {},
             prewarm: () => {},
             bindRecording: () => ({ stop: async () => {}, cancel: () => {} }),
@@ -728,4 +730,23 @@ it("keeps device-only voice preferences read-only while a project is selected", 
     screen.getByRole("combobox", { name: "Read-aloud provider" }),
   ])
     expect(locator.element().closest("[inert]")).not.toBeNull();
+});
+
+it("shows the Voice Mode setting only while Labs turns it on, and keeps its value", async () => {
+  const previous = getClientSettings();
+  await using cleanup = new AsyncDisposableStack();
+  cleanup.defer(() => __setClientSettingsForTests(previous));
+  const labs = (voiceModeLabsEnabled: boolean) =>
+    __setClientSettingsForTests({ ...previous, voiceModeLabsEnabled, voiceModeEnabled: true });
+  labs(false);
+  await using screen = await render(
+    <SettingsScopeProvider search={{}} onChange={() => {}}>
+      <VoiceSettingsPanel />
+    </SettingsScopeProvider>,
+  );
+  const voiceMode = screen.getByRole("switch", { name: "Voice Mode" });
+  await expect.element(screen.getByRole("combobox", { name: "Read-aloud provider" })).toBeVisible();
+  await expect.element(voiceMode).not.toBeInTheDocument();
+  labs(true);
+  await expect.element(voiceMode).toBeChecked();
 });

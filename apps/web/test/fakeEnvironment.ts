@@ -113,11 +113,12 @@ const makeServerConfig = (
   supportsIssues = false,
   settings: Record<string, unknown> = {},
   scratchWorkspaceRoot?: string,
+  capabilities: Record<string, unknown> = {},
 ): ServerConfig => ({
   ...decodeServerConfig({
     environment: {
       ...descriptor,
-      capabilities: { ...descriptor.capabilities, issues: supportsIssues },
+      capabilities: { ...descriptor.capabilities, ...capabilities, issues: supportsIssues },
     },
     auth,
     cwd: "/workspace/render",
@@ -286,6 +287,56 @@ export function threadWithHistory(
   return { id, title: `Thread ${name}`, modelSelection, runs, items };
 }
 
+/**
+ * `thread` with one more turn: the user message `messageId`, answered by `reply` when given,
+ * which may still be streaming and carry the phase its provider gave it.
+ */
+export function threadWithTurn(
+  thread: FakeThread,
+  turn: {
+    readonly messageId: string;
+    readonly prompt: string;
+    readonly reply?: string;
+    readonly streaming?: boolean;
+    readonly phase?: "commentary" | "final_answer";
+    readonly status?: OrchestrationV2Run["status"];
+  },
+): FakeThread {
+  const runId = RunId.make(`${turn.messageId}-run`);
+  const ordinal = thread.items.length;
+  const status = turn.status ?? "completed";
+  return {
+    ...thread,
+    runs: [
+      ...thread.runs,
+      {
+        ...run(thread.id, runId, thread.runs.length + 1, turn.messageId, thread.modelSelection),
+        status,
+        ...(status === "completed" ? {} : { completedAt: null }),
+      },
+    ],
+    items: [
+      ...thread.items,
+      userItem(thread.id, runId, turn.messageId, ordinal, turn.prompt),
+      ...(turn.reply === undefined
+        ? []
+        : [
+            {
+              ...assistantItem(
+                thread.id,
+                runId,
+                `${turn.messageId}-reply`,
+                ordinal + 1,
+                turn.reply,
+                turn.streaming,
+              ),
+              ...(turn.phase ? { phase: turn.phase } : {}),
+            },
+          ]),
+    ],
+  };
+}
+
 const parentOf = (thread: FakeThread) => thread.sideChatOf ?? thread.providerSubagentOf;
 
 function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
@@ -336,7 +387,7 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
   };
 }
 
-function projectionOf(thread: FakeThread): OrchestrationV2ThreadProjection {
+export function projectionOf(thread: FakeThread): OrchestrationV2ThreadProjection {
   const shell = shellOf(thread);
   const visibleTurnItems: OrchestrationV2ProjectedTurnItem[] = thread.items.map(
     (item, position) => ({
@@ -381,7 +432,28 @@ function projectionOf(thread: FakeThread): OrchestrationV2ThreadProjection {
     providerThreads: [...(thread.providerThreads ?? [])],
     providerTurns: [],
     runtimeRequests: [...(thread.runtimeRequests ?? [])],
-    messages: [],
+    // Codex sends live turn items and publishes the message only once complete.
+    messages: thread.items.flatMap((item) =>
+      item.type === "user_message" || (item.type === "assistant_message" && !item.streaming)
+        ? [
+            {
+              id: item.messageId,
+              threadId: thread.id,
+              runId: item.runId,
+              nodeId: null,
+              role: item.type === "user_message" ? ("user" as const) : ("assistant" as const),
+              text: item.text,
+              attachments: [],
+              streaming: item.type === "assistant_message" && item.streaming,
+              createdBy: item.type === "user_message" ? ("user" as const) : ("agent" as const),
+              creationSource:
+                item.type === "user_message" ? ("web" as const) : ("provider" as const),
+              createdAt: AT,
+              updatedAt: AT,
+            },
+          ]
+        : [],
+    ),
     plans: [],
     turnItems: [...thread.items],
     checkpointScopes: [],
@@ -613,6 +685,8 @@ export function installFakeEnvironment(
     readonly providers?: ReadonlyArray<unknown>;
     readonly settings?: Record<string, unknown>;
     readonly scratchWorkspaceRoot?: string;
+    /** Extra environment capabilities, such as `voiceTranscription`. */
+    readonly capabilities?: Record<string, unknown>;
   },
 ): Disposable {
   threads = fixtures;
@@ -622,6 +696,7 @@ export function installFakeEnvironment(
       fixtures.some((thread) => (thread.issues?.length ?? 0) > 0),
       options?.settings,
       options?.scratchWorkspaceRoot,
+      options?.capabilities,
     ),
     keybindings: options?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
   };
@@ -683,6 +758,60 @@ export async function rejectPendingCommand(message: string): Promise<void> {
         message,
       }),
     ),
+  );
+}
+
+/** Replaces the thread with `thread`'s id, as its live subscription and the shell see it next. */
+export function publishThread(thread: FakeThread): void {
+  threads = threads.some((candidate) => candidate.id === thread.id)
+    ? threads.map((candidate) => (candidate.id === thread.id ? thread : candidate))
+    : [...threads, thread];
+  publishSnapshots();
+  const subscriber = threadSubscribers.get(thread.id);
+  if (!subscriber) return;
+  Effect.runSync(
+    Queue.offerAll(subscriber, [
+      { kind: "snapshot", snapshotSequence: sequence, projection: projectionOf(thread) },
+      { kind: "synchronized" },
+    ]),
+  );
+}
+
+/**
+ * Appends `chunk` to the streaming reply `messageId` as the server streams it: one text delta that
+ * changes nothing but the text, so readers of the thread's quiet structure do not see it.
+ */
+export function streamText(threadId: ThreadId, messageId: string, chunk: string): void {
+  const item = threads
+    .find((candidate) => candidate.id === threadId)
+    ?.items.find(
+      (candidate) => candidate.type === "assistant_message" && candidate.messageId === messageId,
+    );
+  if (item?.type !== "assistant_message" || !item.streaming)
+    throw new Error(`No streaming reply ${messageId} in thread ${threadId}.`);
+  threads = threads.map((thread) =>
+    thread.id === threadId
+      ? {
+          ...thread,
+          items: thread.items.map((candidate) =>
+            candidate === item ? { ...item, text: item.text + chunk } : candidate,
+          ),
+        }
+      : thread,
+  );
+  const subscriber = threadSubscribers.get(threadId);
+  if (!subscriber) return;
+  sequence += 1;
+  Effect.runSync(
+    Queue.offer(subscriber, {
+      kind: "text-delta",
+      sequence,
+      target: "turn-item",
+      id: item.id,
+      offset: item.text.length,
+      chunk,
+      occurredAt: AT,
+    }),
   );
 }
 

@@ -55,73 +55,78 @@ export function useVoiceInputController(input: {
     }, [input.hidden, input.ownerKey, session]),
   );
 
-  const start = useCallback(() => {
-    const captured = latestInput.current;
-    const { ownerKey } = captured;
-    if (
-      !mounted.current ||
-      !ownerKey ||
-      ownerKey !== input.ownerKey ||
-      captured.disabled ||
-      captured.hidden ||
-      !session.getSnapshot().focusedOwners.has(ownerKey)
-    )
-      return;
-    const ownsDraft = () => mounted.current && latestInput.current.ownerKey === ownerKey;
-    void session.start({
-      ...createVoiceInputTarget(
-        ownerKey,
-        captured.readDraftMessage,
-        (text, selection) => {
-          captured.onChangeDraftMessage(text, selection);
-          if (ownsDraft()) {
-            latestInput.current.onChangeSelection(selection);
+  /** Settles once recording has started, or has failed or been refused. */
+  const start = useCallback(
+    (mode: "dictation" | "voice-mode" = "dictation"): Promise<void> => {
+      const captured = latestInput.current;
+      const { ownerKey } = captured;
+      if (
+        !mounted.current ||
+        !ownerKey ||
+        ownerKey !== input.ownerKey ||
+        captured.disabled ||
+        captured.hidden ||
+        !session.getSnapshot().focusedOwners.has(ownerKey)
+      )
+        return Promise.resolve();
+      const ownsDraft = () => mounted.current && latestInput.current.ownerKey === ownerKey;
+      return session.start({
+        ...createVoiceInputTarget(
+          ownerKey,
+          captured.readDraftMessage,
+          (text, selection) => {
+            captured.onChangeDraftMessage(text, selection);
+            if (ownsDraft()) {
+              latestInput.current.onChangeSelection(selection);
+            }
+          },
+          () =>
+            (ownsDraft() ? latestInput.current : captured).readSelection?.() ?? captured.selection,
+        ),
+        requireEmptyDraft: mode === "voice-mode",
+        readResetGeneration: captured.readResetGeneration,
+        waitForDraft: captured.waitForDraft,
+        label: captured.label,
+        recordingHandler: captured.recordingHandler ?? null,
+        open: () => {
+          // The inspector's private stack can still report its thread after the pane closes.
+          const root = rootNavigationRef.getRootState();
+          if (!root) return;
+          const { routes, index } = root;
+          // Reopening a recording creates a new route key. Sidebar selection can also reuse
+          // the old key for another thread, so match the draft before popping to it.
+          const at = routes.findLastIndex((entry) => {
+            if (entry.key === route.key && (entry.params === route.params || ownsDraft()))
+              return true;
+            if (entry.name === "Issue" && route.name === "Issue") {
+              const key = selectedIssueKeyOf(route.params);
+              return key !== null && selectedIssueKeyOf(entry.params) === key;
+            }
+            if (entry.name !== "Thread" || route.name !== "Thread") return false;
+            const current = entry.params as ReactNavigation.RootParamList["Thread"];
+            const original = route.params as ReactNavigation.RootParamList["Thread"];
+            if (isNewTaskDraftKey(ownerKey)) return current?.draft?.draftId === ownerKey;
+            return (
+              original?.threadId !== undefined &&
+              current?.threadId === original.threadId &&
+              current.environmentId === original.environmentId
+            );
+          });
+          if (at !== -1) {
+            if (at !== index) rootNavigationRef.dispatch(StackActions.pop(index - at));
+            return;
           }
+          // Project picker routes create a new draft unless we reopen the one they created.
+          const params =
+            route.name === "Thread" && isNewTaskDraftKey(ownerKey)
+              ? { draft: { draftId: ownerKey } }
+              : route.params;
+          rootNavigationRef.dispatch(StackActions.push(route.name, params));
         },
-        () =>
-          (ownsDraft() ? latestInput.current : captured).readSelection?.() ?? captured.selection,
-      ),
-      readResetGeneration: captured.readResetGeneration,
-      waitForDraft: captured.waitForDraft,
-      label: captured.label,
-      recordingHandler: captured.recordingHandler ?? null,
-      open: () => {
-        // The inspector's private stack can still report its thread after the pane closes.
-        const root = rootNavigationRef.getRootState();
-        if (!root) return;
-        const { routes, index } = root;
-        // Reopening a recording creates a new route key. Sidebar selection can also reuse
-        // the old key for another thread, so match the draft before popping to it.
-        const at = routes.findLastIndex((entry) => {
-          if (entry.key === route.key && (entry.params === route.params || ownsDraft()))
-            return true;
-          if (entry.name === "Issue" && route.name === "Issue") {
-            const key = selectedIssueKeyOf(route.params);
-            return key !== null && selectedIssueKeyOf(entry.params) === key;
-          }
-          if (entry.name !== "Thread" || route.name !== "Thread") return false;
-          const current = entry.params as ReactNavigation.RootParamList["Thread"];
-          const original = route.params as ReactNavigation.RootParamList["Thread"];
-          if (isNewTaskDraftKey(ownerKey)) return current?.draft?.draftId === ownerKey;
-          return (
-            original?.threadId !== undefined &&
-            current?.threadId === original.threadId &&
-            current.environmentId === original.environmentId
-          );
-        });
-        if (at !== -1) {
-          if (at !== index) rootNavigationRef.dispatch(StackActions.pop(index - at));
-          return;
-        }
-        // Project picker routes create a new draft unless we reopen the one they created.
-        const params =
-          route.name === "Thread" && isNewTaskDraftKey(ownerKey)
-            ? { draft: { draftId: ownerKey } }
-            : route.params;
-        rootNavigationRef.dispatch(StackActions.push(route.name, params));
-      },
-    });
-  }, [input.ownerKey, route.key, route.name, route.params, session]);
+      });
+    },
+    [input.ownerKey, route.key, route.name, route.params, session],
+  );
   const owns = global.ownerKey === input.ownerKey;
   const globalNote = !global.ownerFocused && global.state.errorCode === "no-speech";
   const state = owns && !globalNote ? global.state : IDLE_STATE;

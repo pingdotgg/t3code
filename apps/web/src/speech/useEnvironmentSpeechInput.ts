@@ -12,6 +12,11 @@ import {
   voiceInputBlocksSubmission,
 } from "@t3tools/client-runtime/voice-input";
 import type {
+  VoiceModeInterruption,
+  VoiceModeMicrophone,
+  VoiceModeTranscript,
+} from "@t3tools/client-runtime/voice-mode";
+import type {
   EnvironmentPresentation as BaseEnvironmentPresentation,
   PreparedConnection,
 } from "@t3tools/client-runtime/connection";
@@ -701,6 +706,82 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     );
   });
 
+  /** This draft's dictation as Voice Mode's microphone: the transcript lands in the draft first. */
+  const openVoiceModeMicrophone = useStableCallback(
+    async (signal: AbortSignal): Promise<VoiceModeMicrophone> => {
+      const owner = latestRef.current.input.ownerKey;
+      await start();
+      const session = latestRef.current.session;
+      const owned = () => (session?.getSnapshot().target?.ownerKey === owner ? session : null);
+      const state = owned()?.state;
+      if (!session || signal.aborted || state?.phase !== "recording") {
+        if (state && voiceInputBlocksSubmission(state)) session?.cancel();
+        throw state?.errorCode === "microphone-blocked"
+          ? Object.assign(new Error(state.error ?? ""), { name: "NotAllowedError" })
+          : new Error(state?.error ?? "Voice input did not start.");
+      }
+      const interrupted = new Set<(reason: VoiceModeInterruption) => void>();
+      const interrupt = (reason: VoiceModeInterruption) => {
+        for (const listener of interrupted) listener(reason);
+      };
+      const transcripts = new Set<(transcript: VoiceModeTranscript) => void>();
+      const emit = (transcript: VoiceModeTranscript) => {
+        for (const listener of transcripts) listener(transcript);
+      };
+      let finishing = false;
+      let heard = "";
+      const unsubscribeState = session.subscribe(() => {
+        const current = owned()?.state;
+        if (finishing && current?.errorCode === "no-speech") return emit({ text: "", final: true });
+        if (
+          current &&
+          (voiceInputBlocksSubmission(current) || (finishing && current.phase === "idle"))
+        )
+          return;
+        // Once the recording stopped, any failure is its transcription's.
+        interrupt(
+          current?.phase === "error" && (finishing || current.errorCode === "transcription-failed")
+            ? "transcription-failed"
+            : "microphone-disconnected",
+        );
+      });
+      const unsubscribeActivity = session.subscribeActivity(() => {
+        const preview = session.getActivity().preview;
+        const text = preview ? preview.committed + preview.tentative : "";
+        if (!owned() || text === heard) return;
+        heard = text;
+        emit({ text, final: false });
+      });
+      return {
+        release: () => {
+          unsubscribeState();
+          unsubscribeActivity();
+          const current = owned();
+          if (current && voiceInputBlocksSubmission(current.state)) current.cancel();
+        },
+        onInterrupted: (listener) => {
+          interrupted.add(listener);
+          return () => interrupted.delete(listener);
+        },
+        onTranscript: (listener) => {
+          transcripts.add(listener);
+          return () => transcripts.delete(listener);
+        },
+        onLevel: (listener) => {
+          const levels = session.getLevelHistory();
+          return session.subscribeLevel(() => {
+            if (owned()) listener(levels[levels.length - 1] ?? 0);
+          });
+        },
+        finish: () => {
+          finishing = true;
+          if (!session.queueSubmission(owner, (text) => emit({ text, final: true })))
+            interrupt("microphone-disconnected");
+        },
+      };
+    },
+  );
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- continues the mic press that granted this machine as the destination once that grant's session and connection exist
   useEffect(() => {
     const press = grantedPressRef.current;
@@ -795,6 +876,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       prewarmEnvironmentSpeech(prepared, runEnvironmentSpeech, bindAudioGrant(grantId));
     }),
     submitAfterDictation,
+    openVoiceModeMicrophone,
     stop: useStableCallback(() => (owns && session ? session.stop() : Promise.resolve())),
     /** Controls this draft's recording later, even once the editor shows another draft. */
     bindRecording: useStableCallback(() => {

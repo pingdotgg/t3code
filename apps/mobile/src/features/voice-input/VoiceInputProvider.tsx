@@ -209,6 +209,7 @@ export const voiceInputAtom = Atom.make((get) => {
       audioToken = null;
     },
     deleteRecording: (uri) => new File(uri).delete(),
+    hasSelectedInput: recorder.hasSelectedInput,
     sampleRecording: () => {
       const status = recorder.getStatus();
       return status?.isRecording

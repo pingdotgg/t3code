@@ -159,9 +159,11 @@ export function ComposerDictationLevelPill(props: {
   );
 }
 
-function VoiceActionButton(props: {
+export function VoiceActionButton(props: {
   readonly size?: "regular" | "large";
   readonly accessibilityLabel: string;
+  readonly accessibilityHint?: string | undefined;
+  readonly selected?: boolean;
   readonly disabled?: boolean;
   readonly icon: AppSymbolName;
   readonly loading?: boolean;
@@ -177,10 +179,16 @@ function VoiceActionButton(props: {
   return (
     <Pressable
       accessibilityLabel={props.accessibilityLabel}
+      accessibilityHint={props.accessibilityHint}
       accessibilityRole="button"
-      accessibilityState={{ busy: props.loading, disabled: props.disabled && !loading }}
+      accessibilityState={{
+        busy: props.loading,
+        disabled: props.disabled && !loading,
+        selected: props.selected,
+      }}
       className={cn(
         "size-[44px] shrink-0 items-center justify-center",
+        props.selected && "rounded-full bg-subtle-strong",
         !props.disabled && "active:opacity-70",
       )}
       accessibilityActions={

@@ -99,7 +99,7 @@ const KINDS: Record<
       Platform.OS === "android"
         ? msg("Earbuds, headsets, and cars, including Android Auto, not listed here")
         : msg("AirPods, headsets, and cars not listed here"),
-    icon: "headphones",
+    icon: "waveform",
   },
   builtIn: {
     label: msg({ context: "microphone connection type" })`Built-in`,
@@ -371,6 +371,19 @@ export function SettingsVoiceRouteScreen() {
               }
               disabled={!AsyncResult.isSuccess(preferences) || preferences.waiting}
               onValueChange={(rawAudioEnabled) => void savePreferences({ rawAudioEnabled })}
+            />
+          </SettingsSection>
+        ) : null}
+        {AsyncResult.isSuccess(preferences) && preferences.value.voiceModeLabsEnabled === true ? (
+          <SettingsSection>
+            <SettingsSwitchRow
+              label={gt`Voice Mode`}
+              subtitle={gt`Adds a waveform button beside the mic. Each message you speak is sent, and its reply is read aloud. Uses your transcription and Read aloud settings.`}
+              value={
+                AsyncResult.isSuccess(preferences) && preferences.value.voiceModeEnabled === true
+              }
+              disabled={!AsyncResult.isSuccess(preferences) || preferences.waiting}
+              onValueChange={(voiceModeEnabled) => void savePreferences({ voiceModeEnabled })}
             />
           </SettingsSection>
         ) : null}

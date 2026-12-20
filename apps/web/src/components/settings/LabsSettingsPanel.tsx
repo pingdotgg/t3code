@@ -123,6 +123,7 @@ function LabsSettings() {
         {threadPopoutsSupported ? <ThreadPopoutWindowsRow /> : null}
         {/* Clerk is only mounted when this build has T3 Connect. */}
         {hasCloudPublicConfig() ? <GuestLinksRowWithSignIn /> : <GuestLinksRow />}
+        <VoiceModeLabsRow />
         <WorkflowsRow />
         <WorkflowSkippedRunsRow />
         <BackgroundCompactionRow />
@@ -269,6 +270,28 @@ function ThreadPopoutWindowsRow() {
             updateSettings({ threadPopoutWindowsEnabled: Boolean(checked) })
           }
           aria-label={gt`Thread pop-out windows`}
+        />
+      }
+    />
+  );
+}
+
+/** Reveals the Voice Mode setting in Voice, which turns the feature itself on. */
+function VoiceModeLabsRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      {...searchableSetting("voice-mode-beta")}
+      devicePreference
+      description={gt`Show the Voice Mode setting in Voice. Turning this off hides Voice Mode and keeps your choice.`}
+      control={
+        <Switch
+          checked={settings.voiceModeLabsEnabled}
+          onCheckedChange={(checked) => updateSettings({ voiceModeLabsEnabled: Boolean(checked) })}
+          aria-label={gt`Voice Mode`}
         />
       }
     />

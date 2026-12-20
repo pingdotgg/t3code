@@ -24,6 +24,7 @@ export type VoiceInputTarget = {
   readonly readDraft: () => VoiceDraftSnapshot | null;
   readonly waitForDraft?: VoiceInputControllerDependencies["waitForDraft"];
   /** Editable drafts can change text during dictation, but a reset still invalidates the recording. */
+  readonly requireEmptyDraft?: boolean;
   readonly readResetGeneration?: (() => number) | undefined;
   readonly commitDraft: VoiceInputControllerDependencies["commitDraft"];
   readonly recordingHandler?: VoiceRecordingHandler | null;
@@ -59,6 +60,7 @@ export type VoiceInputSessionDependencies = Omit<
 > & {
   readonly canStart: (rawAudio: boolean) => boolean;
   /** Reads the live recorder, or null when it is not capturing. */
+  readonly hasSelectedInput?: () => boolean;
   readonly sampleRecording: () => VoiceRecordingSample | null;
   /** Levels change every metering tick, so they bypass React state. */
   readonly publishAudioLevels: (levels: ReadonlyArray<number>) => void;
@@ -118,6 +120,7 @@ export class VoiceInputSession {
     rawAudio: false,
   };
   private readonly listeners = new Set<() => void>();
+  private readonly levelListeners = new Set<(level: number) => void>();
   private audioLevels = SILENT_LEVELS;
   private releaseKeepAwake: (() => void) | null = null;
   private meteringInterval: ReturnType<typeof setInterval> | null = null;
@@ -133,6 +136,7 @@ export class VoiceInputSession {
       waitForDraft: (signal) => this.target?.waitForDraft?.(signal),
       readDraft: () => {
         const draft = this.target?.readDraft() ?? null;
+        if (this.target?.requireEmptyDraft && draft?.text.trim()) return null;
         const revision = this.target?.readResetGeneration?.() ?? draft?.text;
         return revision === this.startRevision ? draft : null;
       },
@@ -205,6 +209,16 @@ export class VoiceInputSession {
   };
 
   readonly getSnapshot = (): VoiceInputSnapshot => this.snapshot;
+
+  hasSelectedInput(): boolean {
+    return this.dependencies.hasSelectedInput?.() ?? true;
+  }
+
+  /** Each metering tick's input level, 0 to 1, silence included, while recording. */
+  readonly subscribeLevel = (listener: (level: number) => void): (() => void) => {
+    this.levelListeners.add(listener);
+    return () => this.levelListeners.delete(listener);
+  };
 
   setOwnerFocused(ownerKey: string, focused: boolean): void {
     // A draft the user left never sends on its own; its transcript still lands in it.
@@ -282,6 +296,7 @@ export class VoiceInputSession {
     this.controller.dispose();
     this.stopRecordingActivity();
     this.listeners.clear();
+    this.levelListeners.clear();
   }
 
   private handleStateChange(state: VoiceInputState): void {
@@ -345,6 +360,7 @@ export class VoiceInputSession {
     if (level !== 0 || this.audioLevels.some((sample) => sample !== 0)) {
       this.setAudioLevels([...this.audioLevels.slice(1), level]);
     }
+    for (const listener of this.levelListeners) listener(level);
 
     const elapsedSeconds = Math.max(0, Math.floor(sample.durationMillis / 1_000));
     if (elapsedSeconds !== this.snapshot.elapsedSeconds) {

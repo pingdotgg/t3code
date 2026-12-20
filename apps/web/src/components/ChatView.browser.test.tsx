@@ -8,6 +8,7 @@ import {
   ORCHESTRATION_V2_WS_METHODS,
   ThreadId,
   WS_METHODS,
+  type OrchestrationV2Command,
   type OrchestrationV2ThreadLaunchInput,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
@@ -42,6 +43,7 @@ import {
 } from "~/lib/voiceRecordingStore";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { getRouter } from "~/router";
+import { chooseAudioDestination } from "~/speech/voiceConsent";
 import { buildAskAboutPullRequestHandoff } from "~/components/pullRequest/pullRequestDetail.logic";
 import { writeHandoffToComposer } from "~/components/pullRequest/usePullRequestActions";
 import { openThreadPopout, threadPopoutWindow } from "~/threadPopoutStore";
@@ -51,9 +53,14 @@ import {
   answerRpc,
   dispatchedCommands,
   installFakeEnvironment,
+  projectionOf,
+  publishThread,
   rejectPendingCommand,
+  streamText,
   threadWithHistory,
+  threadWithTurn,
   type FakeDriver,
+  type FakeThread,
 } from "../../test/fakeEnvironment";
 import { act, render, stubGlobal } from "../../test/render";
 
@@ -128,6 +135,40 @@ vi.mock(import("~/lib/imageCompression"), async (original) => {
       await compression.gate;
       return actual.prepareImageForAttachment(...args);
     },
+  };
+});
+
+/** The device: a microphone and a transcriber whose results the test hands out. */
+const device = vi.hoisted(() => ({
+  microphoneRequests: 0,
+  cancelled: 0,
+  transcripts: [] as Array<string | Promise<string>>,
+}));
+vi.mock(import("~/speech/browserVoiceInput"), async (original) => {
+  const platform = () => ({
+    recorder: {
+      uri: "blob:voice-mode",
+      prepareToRecordAsync: async () => {
+        device.microphoneRequests += 1;
+      },
+      record() {},
+      stop: async () => {},
+    },
+    transcriber: {
+      prepare: async () => ({
+        locale: "en",
+        transcribe: async () => (await device.transcripts.shift()) ?? "",
+      }),
+    },
+    cancelRecording() {
+      device.cancelled += 1;
+    },
+    deleteRecording() {},
+  });
+  return {
+    ...(await original()),
+    createBrowserVoiceInputPlatform: platform as never,
+    createAppleSpeechVoiceInputPlatform: platform as never,
   };
 });
 
@@ -1444,4 +1485,411 @@ it("/fork in an embedded side chat forks from its last completed response", asyn
     .element(page.getByRole("textbox", { name: `Message ${sideChat.title} fork`, exact: true }))
     .toBeVisible();
   expect(readComposerDraftPrompt(sideChatRef)).toBe("");
+});
+
+/** The system voice: records everything it is asked to say, and says it until cancelled. */
+function installSystemVoice() {
+  const spoken: SpeechSynthesisUtterance[] = [];
+  const speaking: SpeechSynthesisUtterance[] = [];
+  const cancel = vi.fn(() => {
+    for (const utterance of speaking.splice(0)) utterance.dispatchEvent(new Event("error"));
+  });
+  const voice = stubGlobal("speechSynthesis", {
+    speak: (utterance: SpeechSynthesisUtterance) => {
+      spoken.push(utterance);
+      speaking.push(utterance);
+    },
+    cancel,
+    pause() {},
+    resume() {},
+    getVoices: () => [],
+  });
+  return {
+    spoken,
+    cancel,
+    [Symbol.dispose]: () => voice[Symbol.dispose](),
+  };
+}
+
+function voiceSettings(overrides: Partial<typeof DEFAULT_CLIENT_SETTINGS> = {}) {
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    voiceModeLabsEnabled: true,
+    voiceModeEnabled: true,
+    readAloud: { ...DEFAULT_CLIENT_SETTINGS.readAloud, provider: "system" },
+    ...overrides,
+  });
+}
+
+/** Dictation sends audio to the thread's own environment, as a person chose in Voice settings. */
+function transcribeOnEnvironment(): Disposable {
+  chooseAudioDestination({ kind: "environment", environmentId: ENVIRONMENT_ID });
+  return { [Symbol.dispose]: () => chooseAudioDestination(null) };
+}
+
+function resetDevice() {
+  device.microphoneRequests = 0;
+  device.cancelled = 0;
+  device.transcripts = [];
+}
+
+const sentMessages = () =>
+  dispatchedCommands().filter(
+    (command): command is Extract<OrchestrationV2Command, { type: "message.dispatch" }> =>
+      command.type === "message.dispatch",
+  );
+
+async function openVoiceModeThread(thread: FakeThread) {
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  const app = await render(<AppRoot router={router} />, { router: false });
+  await expect.element(page.getByTestId("composer-editor")).toBeVisible();
+  await expect.element(page.getByText("render", { exact: true }).first()).toBeVisible();
+  return { router, app };
+}
+
+const voiceModePanel = () => page.getByRole("group", { name: "Voice Mode" });
+const voiceModeStatus = () => voiceModePanel().getByRole("status");
+
+it("Voice Mode starts a new thread with speech and listens again after the first reply", async () => {
+  resetDevice();
+  const thread = threadWithHistory("voice-first", 0);
+  using _environment = installFakeEnvironment([], {
+    acceptCommands: true,
+    capabilities: { voiceTranscription: true },
+  });
+  using _destination = transcribeOnEnvironment();
+  using voice = installSystemVoice();
+  voiceSettings();
+  const draftId = DraftId.make("voice-first-draft");
+  useComposerDraftStore
+    .getState()
+    .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, {
+      threadId: thread.id,
+    });
+  const launches: OrchestrationV2ThreadLaunchInput[] = [];
+  using _launch = answerRpc(
+    ORCHESTRATION_V2_WS_METHODS.launchThread,
+    (input: OrchestrationV2ThreadLaunchInput) => {
+      launches.push(input);
+      publishThread(thread);
+      return Effect.succeed({
+        threadId: thread.id,
+        projection: projectionOf(thread),
+        resumed: false,
+      });
+    },
+  );
+  const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${draftId}`] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  const start = page.getByRole("button", { name: "Start Voice Mode" });
+  await expect.element(start).toBeEnabled();
+  await start.click();
+  await expect.element(voiceModeStatus()).toHaveTextContent("Listening. Pause to send.");
+  device.transcripts.push("Hello there");
+  await voiceModePanel().getByRole("button", { name: "Send now" }).click();
+  await vi.waitFor(() => expect(launches).toHaveLength(1));
+  expect(launches[0]?.initialMessage?.text).toBe("Hello there");
+  expect(launches[0]?.initialMessage?.context?.voiceMode).toBe(true);
+  await expect.element(voiceModeStatus()).toHaveTextContent("Waiting for the reply…");
+  publishThread(
+    threadWithTurn(thread, {
+      messageId: launches[0]!.initialMessage!.messageId!,
+      prompt: "Hello there",
+      reply: "Hello back.",
+    }),
+  );
+  await vi.waitFor(() => expect(voice.spoken).toHaveLength(1));
+  voice.spoken[0]!.dispatchEvent(new Event("end"));
+  await expect.element(voiceModeStatus()).toHaveTextContent("Listening. Pause to send.");
+  expect(device.microphoneRequests).toBe(2);
+  await vi.waitFor(() => expect(router.state.location.pathname).toContain(thread.id));
+  device.transcripts.push("Continue please");
+  await voiceModePanel().getByRole("button", { name: "Send now" }).click();
+  await vi.waitFor(() => expect(sentMessages()).toHaveLength(1));
+  expect(sentMessages()[0]).toMatchObject({
+    threadId: thread.id,
+    text: "Continue please",
+    context: { voiceMode: true },
+  });
+  expect(launches).toHaveLength(1);
+});
+
+it("Voice Mode sends a spoken turn through the composer, reads only its own reply, and stops reading on request", async () => {
+  resetDevice();
+  const thread = threadWithHistory("voice-round-trip", 1);
+  using _environment = installFakeEnvironment([thread], {
+    acceptCommands: true,
+    capabilities: { voiceTranscription: true },
+  });
+  using _destination = transcribeOnEnvironment();
+  using voice = installSystemVoice();
+  voiceSettings();
+  const { app } = await openVoiceModeThread(thread);
+  await using _app = app;
+
+  await page.getByRole("button", { name: "Start Voice Mode" }).click();
+  await expect.element(voiceModeStatus()).toHaveTextContent("Listening. Pause to send.");
+  expect(device.microphoneRequests).toBe(1);
+  // One microphone: the ordinary mic rests disabled while Voice Mode listens through it.
+  await expect.element(page.getByRole("button", { name: "Start voice input" })).toBeDisabled();
+
+  device.transcripts.push("Rerun the login test");
+  await voiceModePanel().getByRole("button", { name: "Send now" }).click();
+  await vi.waitFor(() => expect(sentMessages()).toHaveLength(1));
+  const [sent] = sentMessages();
+  expect(sent).toMatchObject({ threadId: thread.id, text: "Rerun the login test" });
+  await expect.element(voiceModeStatus()).toHaveTextContent("Waiting for the reply…");
+
+  // Another client's identical words and answer are not this turn's reply.
+  const theirs = threadWithTurn(thread, {
+    messageId: "other-client",
+    prompt: "Rerun the login test",
+    reply: "Their answer.",
+  });
+  publishThread(theirs);
+  publishThread(
+    threadWithTurn(theirs, {
+      messageId: sent!.messageId,
+      prompt: "Rerun the login test",
+      reply: "It passes now.",
+    }),
+  );
+  await expect.element(voiceModeStatus()).toHaveTextContent("Reading the reply aloud");
+  await vi.waitFor(() => expect(voice.spoken).toHaveLength(1));
+  expect(voice.spoken[0]!.text).toContain("It passes now.");
+
+  await voiceModePanel().getByRole("button", { name: "Stop reading" }).click();
+  await expect.element(voiceModeStatus()).toHaveTextContent("Stopped reading");
+  expect(voice.cancel).toHaveBeenCalled();
+  expect(device.microphoneRequests).toBe(1);
+
+  await voiceModePanel().getByRole("button", { name: "Exit Voice Mode" }).click();
+  await expect.element(voiceModePanel()).not.toBeInTheDocument();
+  await expect
+    .element(page.getByRole("button", { name: "Start Voice Mode" }))
+    .toHaveAttribute("aria-pressed", "false");
+  expect(sentMessages()).toHaveLength(1);
+});
+
+it("Voice Mode reads a streaming answer as its sentences settle, and Stop reading leaves the run going", async () => {
+  resetDevice();
+  const thread = threadWithHistory("voice-streaming", 1);
+  using _environment = installFakeEnvironment([thread], {
+    acceptCommands: true,
+    capabilities: { voiceTranscription: true },
+  });
+  using _destination = transcribeOnEnvironment();
+  using voice = installSystemVoice();
+  voiceSettings();
+  const { app } = await openVoiceModeThread(thread);
+  await using _app = app;
+
+  await page.getByRole("button", { name: "Start Voice Mode" }).click();
+  await expect.element(voiceModeStatus()).toHaveTextContent("Listening. Pause to send.");
+  device.transcripts.push("Why did the login test fail?");
+  await voiceModePanel().getByRole("button", { name: "Send now" }).click();
+  await vi.waitFor(() => expect(sentMessages()).toHaveLength(1));
+  const messageId = sentMessages()[0]!.messageId;
+  await expect.element(voiceModeStatus()).toHaveTextContent("Waiting for the reply…");
+
+  // Codex streams turn items before the conversation message exists.
+  publishThread(
+    threadWithTurn(thread, {
+      messageId,
+      prompt: "Why did the login test fail?",
+      reply: "It expected",
+      phase: "final_answer",
+      streaming: true,
+      status: "running",
+    }),
+  );
+  const reply = `${messageId}-reply`;
+  streamText(thread.id, reply, " the dashboard.");
+  await expect.element(voiceModeStatus()).toHaveTextContent("Reading the reply aloud");
+  await vi.waitFor(() => expect(voice.spoken).toHaveLength(1));
+  expect(voice.spoken[0]!.text).toBe("It expected the dashboard.");
+
+  streamText(thread.id, reply, " It landed on the sign-in page. The redirect");
+  voice.spoken[0]!.dispatchEvent(new Event("end"));
+  await vi.waitFor(() => expect(voice.spoken).toHaveLength(2));
+  expect(voice.spoken[1]!.text).toBe("It landed on the sign-in page.");
+
+  // A reply can grow by several screens before the current sentence finishes playing.
+  const viewport = document.querySelector<HTMLElement>(".messages-timeline-scroll")!;
+  viewport.style.maxHeight = "600px";
+  streamText(thread.id, reply, " drops the session." + "\n\nMore details.".repeat(90));
+  await vi.waitFor(() => expect(viewport.scrollHeight).toBeGreaterThan(viewport.clientHeight * 2));
+  await expect.element(page.getByRole("button", { name: "Scroll to end" })).toBeVisible();
+  expect(viewport.scrollTop).toBeLessThan(viewport.clientHeight);
+
+  await voiceModePanel().getByRole("button", { name: "Stop reading" }).click();
+  await expect.element(voiceModeStatus()).toHaveTextContent("Stopped reading");
+  expect(voice.cancel).toHaveBeenCalled();
+  await expect
+    .element(page.getByText("The redirect drops the session.", { exact: false }))
+    .toBeVisible();
+  expect(voice.spoken).toHaveLength(2);
+  expect(device.microphoneRequests).toBe(1);
+  // Nothing interrupted the run or sent the reply back as a message.
+  expect(
+    dispatchedCommands()
+      .map((command) => command.type)
+      .filter((type) => type !== "thread.visit"),
+  ).toEqual(["message.dispatch"]);
+});
+
+it("Voice Mode works from the keyboard: Enter starts it, Escape mutes, Unmute resumes, Enter in the editor sends", async () => {
+  resetDevice();
+  const thread = threadWithHistory("voice-keyboard", 1);
+  using _environment = installFakeEnvironment([thread], {
+    acceptCommands: true,
+    capabilities: { voiceTranscription: true },
+  });
+  using _destination = transcribeOnEnvironment();
+  using _voice = installSystemVoice();
+  voiceSettings();
+  const { app } = await openVoiceModeThread(thread);
+  await using _app = app;
+
+  const toggle = page.getByRole("button", { name: "Start Voice Mode" });
+  (toggle.element() as HTMLElement).focus();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(voiceModeStatus()).toHaveTextContent("Listening. Pause to send.");
+
+  await userEvent.click(page.getByTestId("composer-editor"));
+  await userEvent.keyboard("{Escape}");
+  await expect.element(voiceModeStatus()).toHaveTextContent("Muted");
+  expect(device.cancelled).toBeGreaterThan(0);
+
+  const unmute = voiceModePanel().getByRole("button", { name: "Unmute" });
+  (unmute.element() as HTMLElement).focus();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(voiceModeStatus()).toHaveTextContent("Listening. Pause to send.");
+  expect(device.microphoneRequests).toBe(2);
+
+  device.transcripts.push("Run the linter");
+  await userEvent.click(page.getByTestId("composer-editor"));
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(sentMessages()).toHaveLength(1));
+  expect(sentMessages()[0]).toMatchObject({ text: "Run the linter" });
+  await expect.element(voiceModeStatus()).toHaveTextContent("Waiting for the reply…");
+});
+
+it("Voice Mode sends nothing when the person leaves the thread while their words are transcribed", async () => {
+  resetDevice();
+  const thread = threadWithHistory("voice-leave", 1);
+  const other = threadWithHistory("voice-elsewhere", 1);
+  using _environment = installFakeEnvironment([thread, other], {
+    acceptCommands: true,
+    capabilities: { voiceTranscription: true },
+  });
+  using _destination = transcribeOnEnvironment();
+  using voice = installSystemVoice();
+  voiceSettings();
+  const { app, router } = await openVoiceModeThread(thread);
+  await using _app = app;
+
+  await page.getByRole("button", { name: "Start Voice Mode" }).click();
+  await expect.element(voiceModeStatus()).toHaveTextContent("Listening. Pause to send.");
+  const transcript = Promise.withResolvers<string>();
+  device.transcripts.push(transcript.promise);
+  await voiceModePanel().getByRole("button", { name: "Send now" }).click();
+  await expect.element(voiceModeStatus()).toHaveTextContent("Transcribing…");
+
+  await router.navigate({
+    to: "/$environmentId/$threadId",
+    params: { environmentId: ENVIRONMENT_ID, threadId: other.id },
+  });
+  await expect.element(voiceModePanel()).not.toBeInTheDocument();
+  transcript.resolve("Delete the branch");
+  await transcript.promise;
+
+  await expect
+    .element(page.getByRole("button", { name: "Start Voice Mode" }))
+    .toHaveAttribute("aria-pressed", "false");
+  await expect.element(page.getByTestId("composer-editor")).not.toHaveTextContent("Delete");
+  expect(sentMessages()).toEqual([]);
+  expect(voice.spoken).toEqual([]);
+});
+
+it("Voice Mode pauses with the transcript kept, unsent, when another client starts a run while the person speaks", async () => {
+  resetDevice();
+  const thread = threadWithHistory("voice-busy", 1);
+  using _environment = installFakeEnvironment([thread], {
+    acceptCommands: true,
+    capabilities: { voiceTranscription: true },
+  });
+  using _destination = transcribeOnEnvironment();
+  using _voice = installSystemVoice();
+  voiceSettings();
+  const { app } = await openVoiceModeThread(thread);
+  await using _app = app;
+
+  await page.getByRole("button", { name: "Start Voice Mode" }).click();
+  await expect.element(voiceModeStatus()).toHaveTextContent("Listening. Pause to send.");
+  publishThread(
+    threadWithTurn(thread, { messageId: "other-client", prompt: "Elsewhere", status: "running" }),
+  );
+  device.transcripts.push("Rerun it");
+  await voiceModePanel().getByRole("button", { name: "Send now" }).click();
+
+  await expect
+    .element(voiceModeStatus())
+    .toHaveTextContent("Paused while the thread is busy. Resume when it finishes.");
+  await expect.element(voiceModePanel().getByText("Not sent: Rerun it")).toBeVisible();
+  await expect.element(page.getByTestId("composer-editor")).toHaveTextContent("Rerun it");
+  expect(sentMessages()).toEqual([]);
+});
+
+it("Voice Mode leaves ordinary dictation filling the draft without sending", async () => {
+  resetDevice();
+  const thread = threadWithHistory("voice-dictation", 1);
+  using _environment = installFakeEnvironment([thread], {
+    acceptCommands: true,
+    capabilities: { voiceTranscription: true },
+  });
+  using _destination = transcribeOnEnvironment();
+  using voice = installSystemVoice();
+  voiceSettings();
+  const { app } = await openVoiceModeThread(thread);
+  await using _app = app;
+
+  await expect.element(page.getByRole("button", { name: "Start Voice Mode" })).toBeVisible();
+
+  device.transcripts.push("Just a note");
+  await page.getByRole("button", { name: "Start voice input" }).click();
+  await page.getByRole("button", { name: "Stop voice input" }).click();
+  await expect.element(page.getByTestId("composer-editor")).toHaveTextContent("Just a note");
+  expect(voiceModePanel().query()).toBeNull();
+  expect(sentMessages()).toEqual([]);
+  expect(voice.spoken).toEqual([]);
+});
+
+it("explains why Voice Mode cannot start while Read aloud is off", async () => {
+  resetDevice();
+  const thread = threadWithHistory("voice-read-aloud-off", 1);
+  using _environment = installFakeEnvironment([thread], {
+    acceptCommands: true,
+    capabilities: { voiceTranscription: true },
+  });
+  using _destination = transcribeOnEnvironment();
+  voiceSettings({ readAloud: DEFAULT_CLIENT_SETTINGS.readAloud });
+  const { app } = await openVoiceModeThread(thread);
+  await using _app = app;
+
+  const toggle = page.getByRole("button", { name: "Start Voice Mode" });
+  await expect.element(toggle).toHaveAttribute("aria-disabled", "true");
+  // It stays focusable so its reason can be read; a press does nothing.
+  (toggle.element() as HTMLElement).click();
+  expect(voiceModePanel().query()).toBeNull();
+  expect(device.microphoneRequests).toBe(0);
+  await toggle.hover();
+  await expect
+    .element(page.getByText("Turn on Read aloud in Voice settings to hear replies."))
+    .toBeVisible();
 });

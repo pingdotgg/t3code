@@ -470,7 +470,7 @@ export function createReadAloudController(
   };
   /**
    * Reads `markdown` aloud from the top, or from the first block that ends after markdown offset
-   * `from`, such as the paragraph a user picks.
+   * `from`, such as the paragraph a user picks, and settles true only once it read to the end.
    * Speech is made only from that block on, so a jump does not wait for what comes before it.
    * On a speed change, `resumeAt` keeps the spoken offset and preserves the current pause state.
    */
@@ -481,7 +481,7 @@ export function createReadAloudController(
     from?: number,
     fromWord = false,
     resumeAt?: number,
-  ) => {
+  ): Promise<boolean> => {
     const request = ++requests;
     // Only replies with formulas or emoji wait for their words, so others start in the same turn.
     const pendingMath = prepareMath(markdown);
@@ -490,7 +490,7 @@ export function createReadAloudController(
       math: pendingMath instanceof Promise ? await pendingMath.catch(() => undefined) : pendingMath,
       emoji: pendingEmoji && (await pendingEmoji.catch(() => undefined)),
     };
-    if (request !== requests) return;
+    if (request !== requests) return false;
     const speech = readAloudSpeech(markdown, settings.skipCodeBlocks, words);
     const offset =
       from === undefined
@@ -499,11 +499,11 @@ export function createReadAloudController(
           ? spokenWordStart(speech, from, resumeAt)
           : readAloudBlockFrom(speech, from)?.spokenStart;
     // Nothing is read after `from`, such as in a skipped closing code block: keep reading.
-    if (offset === undefined) return;
+    if (offset === undefined) return true;
     // Read after the wait, so a pause or resume made meanwhile is kept.
     const startPaused = resumeAt !== undefined && paused;
     release();
-    if (settings.provider === "off") return;
+    if (settings.provider === "off") return false;
     reading = { id, markdown, settings, words };
     // Environments make speech picked up mid-sentence from the sentence's start, for context.
     // Platform engines cannot start partway into their audio, so they start at the word.
@@ -516,7 +516,7 @@ export function createReadAloudController(
       speech.text.slice(leadIn),
       settings.provider === "system" ? undefined : SPEECH_SYNTHESIS_MAX_TEXT,
     ).map((chunk) => ({ ...chunk, start: leadIn + chunk.start }));
-    if (!chunks.length) return;
+    if (!chunks.length) return true;
     paused = startPaused;
     const owner = new AbortController();
     active = owner;
@@ -534,7 +534,7 @@ export function createReadAloudController(
         );
         if (active !== owner) {
           dispose(next);
-          return;
+          return false;
         }
         playback = next;
         chunkStart = chunk.start;
@@ -551,35 +551,37 @@ export function createReadAloudController(
         // Playback can fail while the platform is still activating its audio session.
         void next.finished.catch(() => {});
         await waitForResume();
-        if (active !== owner) return;
+        if (active !== owner) return false;
         do {
           starting = true;
           await next.play();
-          if (active !== owner) return;
+          if (active !== owner) return false;
           starting = false;
           if (paused) {
             next.pause();
             await waitForResume();
-            if (active !== owner) return;
+            if (active !== owner) return false;
           } else break;
         } while (active === owner);
         publish({ id, status: "playing" });
         await next.finished;
-        if (active !== owner) return;
+        if (active !== owner) return false;
         stopFollowing();
         dispose(next);
         playback = null;
       }
-      if (active === owner) release();
+      release();
+      return true;
     } catch (error) {
-      if (active !== owner) return;
+      if (active !== owner) return false;
       const message =
         error instanceof Error
           ? error.message
           : (await getMessages())(msg("Could not read this response."));
-      if (active !== owner) return;
+      if (active !== owner) return false;
       release();
       publish({ id, status: "error", error: message });
+      return false;
     }
   };
   const isReading = (id: string) =>

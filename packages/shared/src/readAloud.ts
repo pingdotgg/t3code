@@ -552,17 +552,34 @@ export function splitReadAloudSpans(text: string, limit = 3500) {
 // Longer lead-ins delay the word picked by more speech than they are worth.
 const MAX_LEAD_IN = 400;
 
+// A sentence's closing punctuation and the space after it, or a line end.
+const SENTENCE_BREAK =
+  /[.!?]["'”’“)\]]*(?:[ \u00a0\u202f]*»["'”’)\]]*)?\s+|[۔।॥]\s+|؟["'”’)\]]?[”’)\]]*\s*|[。！？]["'”’）」』]?[”’）」』]*\s*|\n/gu;
+
 /**
  * Where to start speech that should be heard from offset `at`: the start of its sentence, so the
  * voice reads the word in context, unless that sentence runs too long before it.
  */
 export function readAloudSentenceStart(text: string, at: number) {
-  const prefix = text.slice(0, at);
   let start = 0;
-  const ends =
-    /[.!?]["'”’“)\]]*(?:[ \u00a0\u202f]*»["'”’)\]]*)?\s+|[۔।॥]\s+|؟["'”’)\]]?[”’)\]]*\s*|[。！？]["'”’）」』]?[”’）」』]*\s*|\n/gu;
-  while (ends.test(prefix)) start = ends.lastIndex;
+  for (const end of text.slice(0, at).matchAll(SENTENCE_BREAK)) start = end.index + end[0].length;
   return at - start > MAX_LEAD_IN ? at : start;
+}
+
+/** The sentences of spoken `text`, as ranges without the space around them. */
+export function readAloudSentences(text: string) {
+  const sentences: Array<{ readonly start: number; readonly end: number }> = [];
+  let from = 0;
+  const add = (to: number) => {
+    const sentence = text.slice(from, to);
+    const start = from + sentence.length - sentence.trimStart().length;
+    const end = from + sentence.trimEnd().length;
+    if (end > start) sentences.push({ start, end });
+    from = to;
+  };
+  for (const end of text.matchAll(SENTENCE_BREAK)) add(end.index + end[0].length);
+  add(text.length);
+  return sentences;
 }
 
 export function splitReadAloudText(text: string, limit = 3500) {

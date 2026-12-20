@@ -152,7 +152,12 @@ import {
   ComposerDictationLevelPill,
 } from "../voice-input/ComposerDictationControl";
 import { InspectorSheetContext } from "../layout/workspace-inspector-sheet";
-import { rawAudioChoiceAtom } from "../voice-input/VoiceInputProvider";
+import { rawAudioChoiceAtom, voiceInputAtom } from "../voice-input/VoiceInputProvider";
+import { useReadAloudSettings } from "../read-aloud/useReadAloudSettings";
+import { voiceModePreferenceAtom } from "../voice-mode/appVoiceModePlatform";
+import { useThreadVoiceMode } from "../voice-mode/useThreadVoiceMode";
+import { VoiceModePanel, VoiceModeStartButton } from "../voice-mode/VoiceModePanel";
+import { openVoiceModeMicrophone } from "../voice-mode/voiceModeMicrophone";
 import { useVoiceInputController } from "../voice-input/useVoiceInputController";
 import { attachVoiceRecording } from "../voice-input/rawAudio";
 import { hasEnvironmentVoiceCapture } from "../voice-input/voiceDestination";
@@ -230,6 +235,7 @@ export interface ThreadComposerProps {
   readonly onSendMessage: (
     followUp?: ActiveTurnComposerAction,
     stillSendable?: () => boolean,
+    voiceMode?: boolean,
   ) => Promise<MessageId | null>;
   readonly onShowUsageLimits: (report: UsageLimitsReport | null) => void;
   readonly canSwitchProvider: boolean;
@@ -582,7 +588,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   });
   const startVoiceInput = () => {
     if (showingAudioHint.current) return;
-    if (!acceptsAudio || rawAudioEnabled !== undefined) return voiceInput.start();
+    if (!acceptsAudio || rawAudioEnabled !== undefined) return void voiceInput.start();
     showingAudioHint.current = true;
     const dismiss = () => {
       showingAudioHint.current = false;
@@ -606,14 +612,78 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
           text: gt`Start dictation`,
           onPress: () => {
             dismiss();
-            voiceInput.start();
+            void voiceInput.start();
           },
         },
       ],
       { onDismiss: dismiss },
     );
   };
-  const isEditorLocked = composerLocked || voiceInput.freezesEditor;
+  const voiceModeOffered = useAtomValue(voiceModePreferenceAtom);
+  const readAloudProvider = useReadAloudSettings().provider;
+  const { session: voiceInputSession } = useAtomValue(voiceInputAtom);
+  const [voiceModeSend, setVoiceModeSend] = useState<{
+    readonly text: string;
+    readonly canDispatch: () => boolean;
+    readonly resolve: (messageId: MessageId | null | undefined) => void;
+  } | null>(null);
+  const voiceMode = useThreadVoiceMode({
+    threadRef: { environmentId: props.environmentId, threadId: props.selectedThread.id },
+    enabled: voiceModeOffered && readAloudProvider !== "off",
+    connected: props.connectionState === "connected",
+    hidden: props.hidden,
+    composer: {
+      openMicrophone: (signal) =>
+        openVoiceModeMicrophone(
+          voiceInputSession,
+          {
+            ownerKey: composerDraftKey,
+            start: () => voiceInput.start("voice-mode"),
+            readDraft: () => getComposerDraftSnapshot(composerDraftKey).text,
+          },
+          signal,
+        ),
+      readComposer: (transcript) => {
+        const draft = getComposerDraftSnapshot(composerDraftKey);
+        return {
+          rawAudio: acceptsAudio && rawAudioEnabled === true,
+          connected: props.connectionState === "connected",
+          hasContent:
+            draft.text.trim() !== transcript.trim() ||
+            draft.attachments.length > 0 ||
+            draft.context !== undefined ||
+            queuedEdit !== null,
+        };
+      },
+      submit: (text) =>
+        new Promise((resolve) => {
+          const { controller } = voiceMode;
+          const pending = controller.state;
+          setVoiceModeSend({
+            text,
+            resolve,
+            canDispatch: () => controller.canDispatch(pending, text),
+          });
+        }),
+    },
+  });
+  const voiceModeActive = voiceMode.state.phase !== "off";
+  // While Voice Mode listens, the draft is its transcript; typing or a tap on Send would change
+  // what it sends.
+  const voiceModeHoldsDraft =
+    voiceMode.state.phase === "starting" ||
+    voiceMode.state.phase === "listening" ||
+    voiceMode.state.phase === "finalizing" ||
+    voiceMode.state.phase === "submitting";
+  const voiceModeUnavailableReason =
+    readAloudProvider === "off"
+      ? gt`Turn on Read aloud in Voice settings to hear replies.`
+      : acceptsAudio && rawAudioEnabled === true
+        ? gt`Voice Mode needs transcripts. Turn off Raw audio in Voice settings.`
+        : voiceInput.isBusy
+          ? gt`Finish voice input first.`
+          : null;
+  const isEditorLocked = composerLocked || voiceInput.freezesEditor || voiceModeHoldsDraft;
   const isSubmissionLocked = composerLocked || voiceInput.blocksSubmission;
   const voicePresentation = resolveVoiceComposerPresentation(
     voiceInput.state,
@@ -751,27 +821,36 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     settingsSheetPresentation.onEditorFocusChange(false);
     onEditorFocusChange?.(false);
   };
-  const handleSend = async (followUp?: ActiveTurnComposerAction) => {
-    if (isSubmissionLocked || sendBlockedReason !== null) return;
+  /** The id of the message the thread will show, null when nothing was sent, or undefined when the send failed. */
+  const handleSend = async (
+    followUp?: ActiveTurnComposerAction,
+    voiceSend?: NonNullable<typeof voiceModeSend>,
+  ): Promise<MessageId | null | undefined> => {
+    if (isSubmissionLocked || sendBlockedReason !== null) return null;
     // Native can accept a paste before the render that disables Send.
-    if (nativePasteSubmit.deferSend(followUp)) return;
+    if (voiceSend ? nativePasteSubmit.isPending() : nativePasteSubmit.deferSend(followUp))
+      return null;
     if (usageLimitsOffered && isUsageLimitsCommand(draftMessage) && draftAttachments.length === 0) {
       if (openUsageLimits()) onChangeDraftMessage("");
-      return;
+      return null;
     }
     const threadKey = scopedThreadKey(props.environmentId, props.selectedThread.id);
-    if (inFlightThreadIdsRef.current.has(threadKey)) return;
+    if (inFlightThreadIdsRef.current.has(threadKey)) return null;
     inFlightThreadIdsRef.current.add(threadKey);
     const stillOnSourcePage = watchShownPage();
     const flushed = await inputRef.current?.flushPendingInput();
     if (
       !flushed ||
       !ownsActiveDraft() ||
-      nativePasteSubmit.deferSend(followUp) ||
+      (voiceSend
+        ? nativePasteSubmit.isPending() ||
+          !voiceSend.canDispatch() ||
+          getComposerDraftSnapshot(composerDraftKey).text !== voiceSend.text
+        : nativePasteSubmit.deferSend(followUp)) ||
       appAtomRegistry.get(composerContextImportsAtom)[composerDraftKey]
     ) {
       inFlightThreadIdsRef.current.delete(threadKey);
-      return;
+      return null;
     }
     const draftAtSend = getComposerDraftSnapshot(composerDraftKey);
     if (
@@ -781,10 +860,10 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       isForkComposerCommand(draftAtSend.text)
     ) {
       inFlightThreadIdsRef.current.delete(threadKey);
-      if (!stillOnSourcePage()) return;
+      if (!stillOnSourcePage()) return null;
       if (!props.onForkLatest) {
         Dialog.alert(messages(FORK_UNAVAILABLE));
-        return;
+        return null;
       }
       await props.onForkLatest(() => {
         const draft = getComposerDraftSnapshot(composerDraftKey);
@@ -800,7 +879,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         onChangeDraftMessage("");
         return true;
       });
-      return;
+      return null;
     }
     const stillSendable = () => {
       const draft = getComposerDraftSnapshot(composerDraftKey);
@@ -813,13 +892,15 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         )
       );
     };
-    const sent = await settlePromise(() => onSendMessage(followUp, stillSendable));
+    const sent = await settlePromise(() =>
+      onSendMessage(followUp, stillSendable, voiceSend !== undefined),
+    );
     inFlightThreadIdsRef.current.delete(threadKey);
     if (AsyncResult.isFailure(sent)) {
       console.error("[composer] send failed", squashAtomCommandFailure(sent));
-      return;
+      return undefined;
     }
-    if (sent.value === null) return;
+    if (sent.value === null) return null;
     if (isSkillReloadCommand(draftAtSend.text) && props.projectCwd) {
       void refreshProviders({
         environmentId: props.environmentId,
@@ -836,14 +917,42 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       threadTitle: props.selectedThread.title,
       projectTitle: props.environmentLabel ?? "T3 Code",
     });
+    return sent.value;
   };
+
+  const voiceModeSendTaken = useRef<typeof voiceModeSend>(null);
+  const sendForVoiceMode = useEffectEvent((pending: NonNullable<typeof voiceModeSend>) => {
+    if (voiceModeSendTaken.current === pending) return;
+    voiceModeSendTaken.current = pending;
+    const draft = getComposerDraftSnapshot(composerDraftKey);
+    if (
+      !pending.canDispatch() ||
+      !canSend ||
+      draft.text !== pending.text ||
+      draft.attachments.length > 0 ||
+      draft.context !== undefined ||
+      queuedEdit !== null
+    ) {
+      pending.resolve(null);
+      return;
+    }
+    void handleSend(undefined, pending).then(pending.resolve, () => pending.resolve(undefined));
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- sends Voice Mode's transcript from the render that holds it, once dictation has released the composer
+  useEffect(() => {
+    if (voiceModeSend && !voiceInput.blocksSubmission) sendForVoiceMode(voiceModeSend);
+  }, [voiceModeSend, voiceInput.blocksSubmission]);
 
   const handleDictationSend = (followUp?: ActiveTurnComposerAction) => {
     // Native paste events can precede the render that disables Send.
     if (!canTapSend || nativePasteSubmit.isPending()) return;
     voiceInput.queueSend(nativePasteSubmit.afterDictation(followUp));
   };
-  const submitDraft = isRecordingDictation ? handleDictationSend : handleSend;
+  const submitDraft = voiceModeHoldsDraft
+    ? () => undefined
+    : isRecordingDictation
+      ? handleDictationSend
+      : handleSend;
 
   const lockedProviderInstanceId = props.canSwitchProvider
     ? undefined
@@ -1036,7 +1145,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   }}
                 />
               ) : null}
-              {showDictationLevel ? (
+              {showDictationLevel && !voiceModeActive ? (
                 <ComposerDictationLevelPill audioLevels={voiceInput.audioLevels} />
               ) : null}
             </Animated.View>
@@ -1076,6 +1185,15 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
             tone="text"
             onPress={openSettings}
           />
+        ) : null}
+        {voiceModeActive ? (
+          <View className="pb-2">
+            <VoiceModePanel
+              state={voiceMode.state}
+              controller={voiceMode.controller}
+              audioLevels={voiceInput.audioLevels}
+            />
+          </View>
         ) : null}
 
         <ComposerSurface
@@ -1346,17 +1464,35 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   {compactControl}
                   {modelControl}
                 </Animated.View>
-                <ComposerDictationButton
-                  size={usesLargeControls ? "large" : "regular"}
-                  state={voiceInput.state}
-                  statusLabel={voicePresentation.statusLabel}
-                  rawAudio={acceptsAudio && rawAudioEnabled === true}
-                  isAvailable={voiceInput.isAvailable}
-                  disabled={isSubmissionLocked}
-                  onStart={startVoiceInput}
-                  onStop={voiceInput.stop}
-                  onCancel={voiceInput.cancel}
-                />
+                {voiceModeOffered && (voiceModeActive || voiceInput.isAvailable) ? (
+                  <VoiceModeStartButton
+                    size={usesLargeControls ? "large" : "regular"}
+                    active={voiceModeActive}
+                    unavailableReason={voiceModeUnavailableReason}
+                    onStart={() => {
+                      Keyboard.dismiss();
+                      void voiceMode.controller.start({
+                        environmentId: props.environmentId,
+                        threadId: props.selectedThread.id,
+                      });
+                    }}
+                    onExit={() => voiceMode.controller.end()}
+                  />
+                ) : null}
+                {/* Voice Mode records through dictation, so the two take turns. */}
+                {voiceModeActive ? null : (
+                  <ComposerDictationButton
+                    size={usesLargeControls ? "large" : "regular"}
+                    state={voiceInput.state}
+                    statusLabel={voicePresentation.statusLabel}
+                    rawAudio={acceptsAudio && rawAudioEnabled === true}
+                    isAvailable={voiceInput.isAvailable}
+                    disabled={isSubmissionLocked}
+                    onStart={startVoiceInput}
+                    onStop={voiceInput.stop}
+                    onCancel={voiceInput.cancel}
+                  />
+                )}
                 {showStopAction && !dictationOwnsSend ? (
                   <ComposerActionButton
                     size={usesLargeControls ? "large" : "regular"}
@@ -1379,7 +1515,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     size={usesLargeControls ? "large" : "regular"}
                     accessibilityLabel={sendBlockedReason ?? sendLabel}
                     presentation={sendPresentation}
-                    disabled={!canTapSend}
+                    disabled={!canTapSend || voiceModeHoldsDraft}
                     onSend={submitDraft}
                   />
                 )}

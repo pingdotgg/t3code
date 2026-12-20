@@ -244,3 +244,24 @@ it.each(paragraphCases)(
     }
   },
 );
+
+it.each(["turn", "paragraph"] as const)(
+  "delivers voice prose before a paragraph break in %s mode",
+  (mode) => {
+    const filter = makeAssistantStreamingFilter(mode, 800, true);
+    const first = "Here is the first part of a long response";
+    assert.equal(shown(filter.filter(snapshot("m", first, true), 0)), first);
+    assert.equal(filter.filter(snapshot("m", first + " that", true), 50), null);
+    assert.deepEqual(filter.takeIdleFlushes(200).map(shown), [first + " that"]);
+    assert.equal(
+      shown(filter.filter(snapshot("m", first + " that continues", true), 450)),
+      first + " that continues",
+    );
+    filter.filter(snapshot("m", first + " that continues here", true), 460);
+    assert.equal(
+      shown(filter.filter(snapshot("m", first + " that continues here.", false), 470)),
+      first + " that continues here.",
+    );
+    assert.deepEqual(filter.takeIdleFlushes(1000), []);
+  },
+);

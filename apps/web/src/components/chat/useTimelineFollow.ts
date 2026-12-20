@@ -1,3 +1,4 @@
+import { readAloudController } from "../../speech/readAloud";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { type MessageId, type RunId } from "@t3tools/contracts";
 import { CHAT_LIST_ANCHOR_OFFSET } from "@t3tools/shared/chatList";
@@ -294,6 +295,21 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     if (before.mode === "following") legendListRef.current?.cancelScroll();
   };
 
+  // The spoken word owns the viewport. Release the end pin just like navigation so
+  // it stays released between speech chunks and cancels any in-flight end scroll.
+  const readingHere = () => {
+    const { id, status } = readAloudController.getSnapshot();
+    return status !== "error" && id?.startsWith(`${routeThreadKey}:`) === true;
+  };
+  const releaseForReading = useStableCallback(() => {
+    if (readingHere() && readFollow().mode === "following") releaseFollowForNavigation();
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- playback may start while the list is animating toward the live end
+  useLayoutEffect(() => {
+    releaseForReading();
+    return readAloudController.subscribe(releaseForReading);
+  }, [releaseForReading]);
+
   // A run that starts while the live end is followed anchors its user message
   // near the top, unless the previous anchor has not been laid out yet.
   const [observedRun, setObservedRun] = useState<TimelineRunObservation | null>(null);
@@ -566,6 +582,8 @@ export function useTimelineFollow(input: TimelineFollowInput) {
   const onTimelineFooterGrowStable = useStableCallback(onTimelineFooterGrow);
 
   const onIsAtEndChange = (isAtEnd: boolean) => {
+    // Following a word near the bottom is not a request to follow incoming text.
+    if (isAtEnd && readingHere() && readFollow().mode === "released") return;
     const scroll = visitScroll();
     if (!isAtEnd && readFollow().mode === "following") {
       scroll.showScrollDebouncer.cancel();

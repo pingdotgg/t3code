@@ -221,6 +221,7 @@ function withText(
 export function makeAssistantStreamingFilter(
   mode: ResponseStreamingMode,
   idleFlushMs = ASSISTANT_IDLE_FLUSH_MS,
+  voiceMode = false,
 ) {
   const tracks = new Map<string, StreamTrack>();
   // Earliest deadline of any held snapshot, or earlier: a newer snapshot only pushes its own
@@ -251,6 +252,33 @@ export function makeAssistantStreamingFilter(
     if (!message) return { delivered: event };
     const key = `${event.type}:${message.id}`;
     if (!message.streaming) return { delivered: event, key, track: null };
+    // Speech needs the opening words even when the entire answer is one paragraph.
+    // Coalesce deltas against a fixed deadline so a continuous stream cannot defer it.
+    if (
+      voiceMode &&
+      (event.type === "message.updated" ||
+        (event.type === "turn_item.updated" && event.turnItem.type === "assistant_message"))
+    ) {
+      const previous = tracks.get(key);
+      const dueAt = (previous?.at ?? -Infinity) + 200;
+      if (previous && now < dueAt)
+        return {
+          delivered: null,
+          key,
+          track: { ...previous, held: event, dueAt },
+        };
+      return {
+        delivered: event,
+        key,
+        track: {
+          text: message.text,
+          at: now,
+          held: null,
+          dueAt: now,
+          scan: EMPTY_SCAN,
+        },
+      };
+    }
     if (mode === "turn") return { delivered: null };
     const previous = tracks.get(key);
     const delivered = previous?.text ?? "";

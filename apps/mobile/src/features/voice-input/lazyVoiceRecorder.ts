@@ -33,6 +33,7 @@ export interface NativeVoiceRecorder<TStatus, TRecorderState> {
 
 export interface LazyVoiceRecorder<TRecorderState> extends VoiceRecorder {
   getStatus(): TRecorderState | null;
+  hasSelectedInput(): boolean;
   release(): void;
 }
 
@@ -46,6 +47,7 @@ export function createLazyVoiceRecorder<TStatus, TRecorderState>(input: {
   readonly selectInput?: (inputs: ReadonlyArray<VoiceRecordingInput>) => VoiceRecordingInput | null;
 }): LazyVoiceRecorder<TRecorderState> {
   let recorder: NativeVoiceRecorder<TStatus, TRecorderState> | null = null;
+  let selectedUid: string | null = null;
   let destination: RecordingDestination | null = null;
   let subscription: Subscription | null = null;
   let retired: NativeVoiceRecorder<TStatus, TRecorderState> | null = null;
@@ -81,6 +83,7 @@ export function createLazyVoiceRecorder<TStatus, TRecorderState>(input: {
       return retired ? retired.uri : retiredUri;
     },
     prepareToRecordAsync(signal) {
+      selectedUid = null;
       const next = input.getDestination();
       if (next !== destination) release();
       if (!recorder) {
@@ -101,6 +104,7 @@ export function createLazyVoiceRecorder<TStatus, TRecorderState>(input: {
           }
           if (!selected) return;
           const uid = selected.uid;
+          selectedUid = uid;
           // Expo never settles a canceled coroutine function's promise, so stop waiting on abort.
           const abandoned = Promise.withResolvers<void>();
           const abandon = () => {
@@ -128,6 +132,14 @@ export function createLazyVoiceRecorder<TStatus, TRecorderState>(input: {
     },
     stop() {
       return recorder ? track(recorder.stop()) : Promise.resolve();
+    },
+    hasSelectedInput() {
+      if (!recorder || !selectedUid) return true;
+      try {
+        return recorder.getAvailableInputs().some((device) => device.uid === selectedUid);
+      } catch {
+        return false;
+      }
     },
     getStatus() {
       return recorder ? recorder.getStatus() : null;

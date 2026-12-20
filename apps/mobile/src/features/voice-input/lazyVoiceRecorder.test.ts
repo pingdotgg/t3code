@@ -38,6 +38,28 @@ function createNativeRecorder(uri: string) {
 }
 
 describe("createLazyVoiceRecorder", () => {
+  it("detects loss of the selected Bluetooth input even if the recorder stays active", async () => {
+    const native = createNativeRecorder("file:///voice.m4a");
+    native.getAvailableInputs.mockReturnValue([
+      { uid: "headset", name: "Headset", type: "BluetoothHFP" },
+    ]);
+    const recorder = createLazyVoiceRecorder({
+      getDestination: () => "environment",
+      create: () => native,
+      selectInput: (inputs) => inputs[0] ?? null,
+      onStatus: () => {},
+    });
+    await recorder.prepareToRecordAsync();
+    recorder.record();
+    expect(recorder.hasSelectedInput()).toBe(true);
+    native.getAvailableInputs.mockReturnValue([
+      { uid: "phone", name: "Phone", type: "MicrophoneBuiltIn" },
+    ]);
+    expect(recorder.hasSelectedInput()).toBe(false);
+    await recorder.stop();
+    recorder.release();
+  });
+
   it("switches between local live capture and an encoded file only for the next recording", async () => {
     let destination: "local" | "environment" = "local";
     const local = createNativeRecorder("file:///local.pcm");

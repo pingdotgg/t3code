@@ -193,6 +193,32 @@ describe("global voice input", () => {
     },
   );
 
+  it("never merges a late edit into a Voice Mode send", async () => {
+    const { session } = createSession();
+    let text = "";
+    const send = vi.fn();
+    await session.start({
+      ...createVoiceInputTarget(
+        "first",
+        () => text,
+        (value) => (text = value),
+        { start: 0, end: 0 },
+      ),
+      readResetGeneration: () => 0,
+      requireEmptyDraft: true,
+    });
+    text = "private paste";
+    const settled = Promise.withResolvers<void>();
+    const unsubscribe = session.subscribe(() => {
+      if (!session.getSnapshot().pendingSendOwnerKey) settled.resolve();
+    });
+    expect(session.queueSend("first", send)).toBe(true);
+    await settled.promise;
+    unsubscribe();
+    expect(send).not.toHaveBeenCalled();
+    expect(text).toBe("private paste");
+  });
+
   it.each([false, true])("keeps edits made during dictation (draft reset: %s)", async (reset) => {
     const { session } = createSession();
     let text = "";

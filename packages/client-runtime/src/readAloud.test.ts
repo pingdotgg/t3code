@@ -42,11 +42,11 @@ it("stops obsolete requests before they can play and owns only the newest messag
   const second = controller.start("2", "second", settings);
   await started.promise;
   old.resolve({ play: obsoletePlay, pause: () => {}, stop, finished: Promise.resolve() });
-  await first;
+  expect(await first).toBe(false);
   expect(obsoletePlay).not.toHaveBeenCalled();
   expect(controller.getSnapshot().id).toBe("2");
   finished.resolve();
-  await second;
+  expect(await second).toBe(true);
   expect(controller.getSnapshot().status).toBe("idle");
   expect(stop).toHaveBeenCalledTimes(2);
 });
@@ -535,7 +535,7 @@ it("reads a speed change made while speech is prepared from where that speech st
     });
   };
   const settings = { ...DEFAULT_READ_ALOUD_SETTINGS, provider: "local" as const };
-  const runs: Array<Promise<void> | null> = [];
+  const runs: Array<Promise<unknown> | null> = [];
   const first = "The first reply reads on for a good while before it stops.";
   runs.push(controller.start("1", first, settings));
   play(0);
@@ -674,7 +674,7 @@ it("toggles a reply's reading: read, cancel while speech is made, stop, and resu
 
   made = deferred<void>();
   made.resolve();
-  void controller.toggle("1", "reply", settings);
+  const played = controller.start("1", "reply", settings);
   await until("playing");
   expect(readAloudButtonAction(controller.getSnapshot(), "1")).toBe("stop");
   controller.pause();
@@ -683,4 +683,5 @@ it("toggles a reply's reading: read, cancel while speech is made, stop, and resu
   expect(controller.getSnapshot().status).toBe("playing");
   await controller.toggle("1", "reply", settings);
   expect(controller.getSnapshot().status).toBe("idle");
+  expect(await played).toBe(false);
 });

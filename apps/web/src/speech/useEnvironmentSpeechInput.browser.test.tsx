@@ -13,7 +13,9 @@ import {
   type SpeechCustomWords,
   type SpeechPostProcessingOptions,
   type SpeechTranscriptionOptions,
+  ThreadId,
 } from "@t3tools/contracts";
+import { VOICE_MODE_ENDPOINTING, VoiceModeController } from "@t3tools/client-runtime/voice-mode";
 
 import { act, render, stubGlobal } from "../../test/render";
 import { GlobalVoiceInputIndicator } from "../components/chat/GlobalVoiceInputIndicator";
@@ -745,6 +747,60 @@ it("does not re-render the recording editor for microphone levels", async () => 
     for (let tick = 0; tick < 5; tick++) mocks.onLevel?.(tick / 5);
   });
   expect(mocks.renders).toBe(renders);
+});
+
+it("ends Voice Mode speech from dictation levels and pauses on a failed transcription without retrying", async () => {
+  setup({ destination: THREAD_ENV });
+  mocks.transcripts = ["Rerun it", new Error("Model crashed")];
+  await using _screen = await render(<Probe />);
+  let now = 0;
+  const submit = vi.fn(async () => ({ kind: "blocked" as const }));
+  const voiceMode = new VoiceModeController({
+    readBlocker: () => null,
+    openMicrophone: mocks.voice.openVoiceModeMicrophone,
+    submit,
+    watchThread: () => () => {},
+    speak: async () => true,
+    onStateChange: () => {},
+    now: () => now,
+  });
+  const hear = (level: number, ms: number) =>
+    act(() => {
+      for (let elapsed = 0; elapsed < ms; elapsed += 50) {
+        now += 50;
+        mocks.onLevel?.(level);
+      }
+    });
+  const speakThenPause = async () => {
+    await hear(0.5, 600);
+    await hear(0, VOICE_MODE_ENDPOINTING.endOfSpeechMs + 50);
+  };
+
+  await act(() =>
+    voiceMode.start({
+      environmentId: THREAD_ENV as EnvironmentId,
+      threadId: ThreadId.make("thread-1"),
+    }),
+  );
+  await hear(0, 5_000);
+  expect(voiceMode.state.phase).toBe("listening");
+  expect(mocks.voice.state.phase).toBe("recording");
+  await speakThenPause();
+  await vi.waitFor(() =>
+    expect(voiceMode.state).toMatchObject({ phase: "paused", reason: "send-blocked" }),
+  );
+  expect(submit).toHaveBeenCalledExactlyOnceWith(expect.anything(), "Rerun it");
+
+  await act(() => voiceMode.resume());
+  expect(voiceMode.state.phase).toBe("listening");
+  await speakThenPause();
+  await vi.waitFor(() =>
+    expect(voiceMode.state).toMatchObject({ phase: "paused", reason: "transcription-failed" }),
+  );
+  expect(submit).toHaveBeenCalledOnce();
+  expect(mocks.transcribeCalls).toEqual([THREAD_ENV, THREAD_ENV]);
+  expect(mocks.microphoneRequests).toEqual([THREAD_ENV, THREAD_ENV]);
+  voiceMode.end();
 });
 
 it("retries the saved dictation after switching to an audio model", async () => {
