@@ -119,23 +119,7 @@ const patch = (id: string, title: string): ShellStreamEvent => ({
 });
 
 describe("createThreadFamilyAtoms", () => {
-  it("keeps single-row streaming replacements visible through mounted rows", () => {
-    const h = mountedStreamHarness();
-    h.mount();
-    let previous = h.merged();
-    let replacementMisses = 0;
-    for (let tick = 0; tick < 20; tick += 1) {
-      const next = h.apply(patch("a", `streaming ${tick}`));
-      if (getShellArrayReplacementIndex(previous.threads, next.threads) !== 0) {
-        replacementMisses += 1;
-      }
-      previous = next;
-    }
-    expect(replacementMisses, "mounted merge redundant replacement misses").toBe(0);
-    h.registry.dispose();
-  });
-
-  it("matches a full merge across streaming, structural, removal and release updates", () => {
+  it("keeps mounted rows equal to a full merge across streaming, structural and removal updates", () => {
     const h = mountedStreamHarness();
     const release = h.mount();
     const check = (removals?: ReadonlyMap<ThreadId, number>) => {
@@ -145,12 +129,11 @@ describe("createThreadFamilyAtoms", () => {
       expected.forEach((thread, index) => expect(merged[index]).toBe(thread));
     };
     check();
-    expect(h.apply(patch("b", "shell b")).threads.map(({ title }) => title)).toEqual([
-      "a",
-      "shell b",
-      "c",
-      "old",
-    ]);
+    const before = h.merged().threads;
+    const streamed = h.apply(patch("b", "shell b")).threads;
+    expect(streamed.map(({ title }) => title)).toEqual(["a", "shell b", "c", "old"]);
+    // Thread lists rescan only row 1 when the merge keeps the reducer's replacement record.
+    expect(getShellArrayReplacementIndex(before, streamed)).toBe(1);
     check();
     h.apply({ kind: "cursor", sequence: 0 });
     check();

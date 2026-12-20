@@ -306,17 +306,15 @@ export function createThreadFamilyAtoms<R, ER, E>(
           arrayElementsEqual(previous.families, families)
             ? getShellArrayReplacementIndex(previous.snapshot.threads, snapshot.threads)
             : undefined;
-        const row = replaced === undefined ? undefined : snapshot.threads[replaced];
-        if (
-          previous !== null &&
-          replaced !== undefined &&
-          row !== undefined &&
-          previous.snapshot.threads[replaced]?.id === row.id
-        ) {
-          if (previous.merged.threads !== previous.snapshot.threads) {
+        if (previous !== null && replaced !== undefined) {
+          if (previous.merged !== previous.snapshot) {
             merged = {
               ...snapshot,
-              threads: replaceShellArrayAt(previous.merged.threads, replaced, row),
+              threads: replaceShellArrayAt(
+                previous.merged.threads,
+                replaced,
+                snapshot.threads[replaced]!,
+              ),
             };
           }
           return { snapshot, removedAt: state.removedAt, families, merged };
