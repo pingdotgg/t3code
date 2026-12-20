@@ -609,9 +609,14 @@ export function urlIssueKey(url: string): ThreadIssueKey | null {
   return { tracker: URL_ISSUE_TRACKER, host: parsed.host, scope: parsed.host, key: parsed.href };
 }
 
-/** Issue keys are numbers or case-insensitive like ENG-7, and older links may store either case. */
+/**
+ * Issue keys are numbers or case-insensitive like ENG-7, and older links may store either case.
+ * A URL-only link's key is its URL, whose path is case-sensitive.
+ */
 export function threadIssueKeyOf(key: ThreadIssueKey): string {
-  return `${key.tracker}\u0000${key.host.trim().toLowerCase()}\u0000${key.scope.trim().toLowerCase()}\u0000${key.key.trim().toLowerCase()}`;
+  const issueKey =
+    key.tracker === URL_ISSUE_TRACKER ? key.key.trim() : key.key.trim().toLowerCase();
+  return `${key.tracker}\u0000${key.host.trim().toLowerCase()}\u0000${key.scope.trim().toLowerCase()}\u0000${issueKey}`;
 }
 
 export function threadIssueKeysEqual(left: ThreadIssueKey, right: ThreadIssueKey): boolean {

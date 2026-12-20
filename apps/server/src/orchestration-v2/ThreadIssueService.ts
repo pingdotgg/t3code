@@ -23,7 +23,6 @@ import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import type { TrackerIssueLink } from "@t3tools/source-control-core/server/IssueTracker";
@@ -225,8 +224,17 @@ const make = Effect.gen(function* () {
       title: issue.title,
     };
     if (writable || ref.projectId === projectId) return { ref, ...named } satisfies LinkTarget;
-    const own = yield* issues.linkMetadata({ ...ref, projectId }).pipe(Effect.option);
-    return Option.isSome(own) && own.value.url === issue.url
+    // Its account not reaching the issue is an answer; a rate limit is not one.
+    const unreadable = (error: IssueError) =>
+      error._tag === "IssueOperationError" && error.reason === "rate-limited"
+        ? Effect.fail(error)
+        : Effect.succeed(null);
+    const own = yield* issues
+      .linkMetadata({ ...ref, projectId })
+      .pipe(
+        Effect.catchTags({ IssueOperationError: unreadable, IssueUnavailableError: unreadable }),
+      );
+    return own?.url === issue.url
       ? ({ ref: { ...ref, projectId }, ...named } satisfies LinkTarget)
       : null;
   });

@@ -59,7 +59,10 @@ function LinkedIssueRow({
   );
   const detail = useLinkedIssueDetail(threadRef.environmentId, link, mountScope);
   const urlOnly = link.tracker === URL_ISSUE_TRACKER;
-  const trackerPresentation = issueTrackerPresentation(urlOnly ? link.host : link.tracker);
+  // A host is not a tracker kind: the generic presentation, named by the host.
+  const trackerPresentation = urlOnly
+    ? { ...issueTrackerPresentation(URL_ISSUE_TRACKER), providerName: link.host }
+    : issueTrackerPresentation(link.tracker);
   const state = detail === null ? null : issueStatePresentation(detail.state);
   const Icon = state?.Icon ?? IssueGlyph.issue;
   const title = detail?.title ?? link.title;

@@ -589,6 +589,25 @@ describe("issue toolkit handlers", () => {
         expect((yield* harness.call("list_thread_issues", {})).issues).toMatchObject([
           { url, displayKey: "101790", title: url },
         ]);
+        // A path differing only in case is another ticket.
+        const upper = "https://board.example.test/board/tasks/ABC";
+        const lower = "https://board.example.test/board/tasks/abc";
+        expect(yield* harness.call("link_issue", { url: upper })).toMatchObject({
+          alreadyLinked: false,
+        });
+        expect(yield* harness.call("link_issue", { url: lower })).toMatchObject({
+          alreadyLinked: false,
+        });
+        expect(yield* harness.call("unlink_issue", { url: lower })).toMatchObject({
+          wasLinked: true,
+        });
+        expect((yield* harness.call("list_thread_issues", {})).issues).toMatchObject([
+          { url },
+          { url: upper },
+        ]);
+        expect(yield* harness.call("unlink_issue", { url: upper })).toMatchObject({
+          wasLinked: true,
+        });
         expect(yield* harness.call("unlink_issue", { url })).toMatchObject({ wasLinked: true });
         expect((yield* harness.call("list_thread_issues", {})).issues).toEqual([]);
         expect(yield* harness.call("unlink_issue", { url })).toMatchObject({ wasLinked: false });
