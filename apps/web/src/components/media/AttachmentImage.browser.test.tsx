@@ -1,4 +1,4 @@
-import { act, render, type Screen } from "../../../test/render";
+import { act, fakeTimers, render, type Screen } from "../../../test/render";
 import { expect, it, vi } from "vite-plus/test";
 import { AttachmentImage } from "./AttachmentImage";
 import { decodeImagePreview } from "../files/decodeImagePreview";
@@ -56,3 +56,56 @@ it.each([
     expect(revokeUrl).toHaveBeenCalledWith("blob:jpeg");
   },
 );
+
+it("retries transient network image errors with a refreshed signed URL", async () => {
+  using _timers = fakeTimers();
+  const onRefreshSrc = vi
+    .fn<() => Promise<string | null>>()
+    .mockResolvedValueOnce("https://environment.test/api/assets/fresh/image.png");
+  await using screen = await render(
+    <AttachmentImage
+      src="https://environment.test/api/assets/stale/image.png"
+      name="image.png"
+      mimeType="image/png"
+      onRefreshSrc={onRefreshSrc}
+    />,
+  );
+
+  const img = image(screen);
+  expect(img.getAttribute("src")).toBe("https://environment.test/api/assets/stale/image.png");
+
+  await act(() => {
+    img.dispatchEvent(new Event("error"));
+  });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(900);
+  });
+
+  expect(onRefreshSrc).toHaveBeenCalledTimes(1);
+  expect(image(screen).getAttribute("src")).toBe(
+    "https://environment.test/api/assets/fresh/image.png",
+  );
+});
+
+it("does not retry non-network blob URLs on error", async () => {
+  using _timers = fakeTimers();
+  const onError = vi.fn();
+  const onRefreshSrc = vi.fn<() => Promise<string | null>>().mockResolvedValue(null);
+  await using screen = await render(
+    <AttachmentImage
+      src="blob:https://environment.test/revoked"
+      name="image.png"
+      mimeType="image/png"
+      onError={onError}
+      onRefreshSrc={onRefreshSrc}
+    />,
+  );
+
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(10_000);
+  });
+
+  expect(onRefreshSrc).not.toHaveBeenCalled();
+  expect(onError).toHaveBeenCalled();
+  expect(image(screen).getAttribute("src")).toBe("blob:https://environment.test/revoked");
+});

@@ -31,6 +31,7 @@ import { resolveMediaSource } from "../mediaSource.ts";
 import type * as RpcSession from "../rpc/session.ts";
 import {
   ASSET_URL_MAX_IN_FLIGHT,
+  assetUrlStateFromResult,
   createAssetEnvironmentAtoms,
   makeRevisionedAssetUrlFamily,
   createProjectFaviconUrlAtomFamily,
@@ -39,6 +40,22 @@ import {
 } from "./assets.ts";
 
 describe("project favicon URL cache", () => {
+  it("preserves already-resolved Noise asset URLs when noiseAssetOrigin is also present", () => {
+    const resolved = assetUrlStateFromResult(
+      AsyncResult.success({
+        relativeUrl: "http://127.0.0.1:43210/api/assets/signed/icon.png",
+        expiresAt: 1_000,
+      }),
+      "t3noise://environment",
+      "http://127.0.0.1:43210",
+    );
+    expect(resolved).toEqual({
+      _tag: "Success",
+      url: "http://127.0.0.1:43210/api/assets/signed/icon.png",
+      expiresAt: 1_000,
+    });
+  });
+
   it("keeps projects sharing a workspace in separate URL queries", () => {
     const resources: Array<AssetResource> = [];
     const favicon = createProjectFaviconUrlAtomFamily({

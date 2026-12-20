@@ -20,7 +20,7 @@ import { useState } from "react";
 import { assetEnvironment } from "~/state/assets";
 import { useFilesystemReadAccess } from "~/state/filesystem";
 import { environmentPresentations } from "~/state/presentation";
-import { usePreparedConnection } from "~/state/session";
+import { readPreparedConnection, usePreparedConnection } from "~/state/session";
 import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
 
 export { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
@@ -103,6 +103,23 @@ export function useAssetUrlRefresh(
     const result = await refresh({ environmentId, input: { resource } });
     if (result._tag === "Failure") throw squashAtomCommandFailure(result);
     return resolveAssetUrl(httpBaseUrl, result.value.relativeUrl);
+  };
+}
+
+/** Re-mints a fresh signed URL against the latest live connection when an image load fails. */
+export function useAssetResourceRefresher(
+  environmentId: EnvironmentId,
+): (resource: AssetResource) => Promise<string | null> {
+  const refresh = useAtomQueryRunner(assetEnvironment.createUrl, {
+    reportFailure: false,
+    refresh: true,
+  });
+  return async (resource) => {
+    const result = await refresh({ environmentId, input: { resource } });
+    if (result._tag !== "Success") return null;
+    const connection = readPreparedConnection(environmentId);
+    if (connection === null) return null;
+    return resolveAssetUrl(connection.httpBaseUrl, result.value.relativeUrl);
   };
 }
 
