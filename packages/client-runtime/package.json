@@ -332,6 +332,10 @@
       "types": "./src/state/bot.ts",
       "default": "./src/state/bot.ts"
     },
+    "./state/bot-sync": {
+      "types": "./src/state/botSync.ts",
+      "default": "./src/state/botSync.ts"
+    },
     "./bot-bubble-colors": {
       "types": "./src/botBubbleColors.ts",
       "default": "./src/botBubbleColors.ts"

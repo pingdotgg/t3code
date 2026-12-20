@@ -3,6 +3,7 @@ import { HeaderHeightContext } from "@react-navigation/elements";
 import { type StaticScreenProps, useNavigation } from "@react-navigation/native";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { deriveBotSyncPresentation } from "@t3tools/client-runtime/state/bot-sync";
 import type { BotWorkTab } from "@t3tools/client-runtime/state/bot-work";
 import type { EnsureBotThreadInput } from "@t3tools/client-runtime/state/projects";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
@@ -58,6 +59,8 @@ import {
   useNativeLayoutMetrics,
 } from "../../native/native-layout-metrics";
 import { WindowHingeContext } from "../../native/window-hinge-context";
+import { botTargetAtom } from "../../state/bot";
+import { botSync } from "../../state/botSync";
 import { useEnvironmentServerConfig, useProjects, useThreadShell } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
@@ -84,6 +87,7 @@ import {
   resolveBotFloatingTopInset,
 } from "./botSheetLayout";
 import { BotGlassPillSurface, BotVerticalRail, useBotChromeIndicators } from "./BotVerticalRail";
+import { BotSyncSheet } from "./BotSyncSheet";
 import { BotWorkContent, BotWorkPanel, useBotWorkDrawer } from "./BotWorkPanel";
 
 // Critically damped like the desktop's floating bot window, so it settles without a bounce and a
@@ -125,10 +129,26 @@ export function BotSheetRouteScreen(props: StaticScreenProps<BotSheetParams>) {
   const leaving = useRef(false);
   const environmentId = EnvironmentId.make(props.route.params.environmentId);
   const threadId = ThreadId.make(props.route.params.threadId);
+  const liveBotTarget = useAtomValue(botTargetAtom);
+  const [syncSheetOpen, setSyncSheetOpen] = useState(false);
   const preferences = useAtomValue(mobilePreferencesAtom);
   const savePreferences = useAtomCommand(saveMobilePreferences);
   const servesTokens =
     useEnvironmentServerConfig(environmentId)?.environment.capabilities.botTokenUsage === true;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follows automatic failover primary promotion into this open route's navigation params
+  useEffect(() => {
+    if (
+      liveBotTarget !== null &&
+      liveBotTarget.environmentId !== environmentId &&
+      liveBotTarget.failoverFrom === environmentId
+    ) {
+      navigation.setParams({
+        environmentId: liveBotTarget.environmentId,
+        threadId: liveBotTarget.threadId,
+      });
+    }
+  }, [environmentId, liveBotTarget, navigation]);
 
   const botLayout = deriveBotSheetLayout({
     width: viewportWidth,
@@ -341,6 +361,7 @@ export function BotSheetRouteScreen(props: StaticScreenProps<BotSheetParams>) {
         <BotMachineCornerHeader
           environmentId={environmentId}
           onSelectMachine={selectMachine}
+          onOpenSync={() => setSyncSheetOpen(true)}
           compact={botLayout.mode === "vertical-rail-compact"}
           topPadding={
             botLayout.mode === "vertical-rail-compact"
@@ -356,6 +377,7 @@ export function BotSheetRouteScreen(props: StaticScreenProps<BotSheetParams>) {
         <BotFloatingHeader
           environmentId={environmentId}
           onSelectMachine={selectMachine}
+          onOpenSync={() => setSyncSheetOpen(true)}
           workShown={workDrawer.shown}
           onToggleWork={handleToggleWork}
           onClose={close}
@@ -460,23 +482,58 @@ export function BotSheetRouteScreen(props: StaticScreenProps<BotSheetParams>) {
       >
         <GestureDetector gesture={workDrawer.gestures.open}>{body}</GestureDetector>
       </Animated.View>
+      {syncSheetOpen ? (
+        <BotSyncSheet environmentId={environmentId} onClose={() => setSyncSheetOpen(false)} />
+      ) : null}
     </View>
   );
+}
+
+function BotSyncStatusDot({ environmentId }: { readonly environmentId: EnvironmentId }) {
+  const status = useAtomValue(botSync.statusValueAtom(environmentId));
+  const presentation = deriveBotSyncPresentation(status);
+  if (presentation === null) return null;
+  const colorClass =
+    presentation.tone === "error"
+      ? "bg-danger"
+      : presentation.tone === "warning"
+        ? "bg-warning"
+        : presentation.tone === "success"
+          ? "bg-success"
+          : "bg-info";
+  return <View className={cn("size-2 shrink-0 rounded-full", colorClass)} />;
 }
 
 function BotMachineMenu(props: {
   readonly environmentId: EnvironmentId;
   readonly onSelectMachine: (environmentId: EnvironmentId) => void;
+  readonly onOpenSync: () => void;
   readonly children: (machine: string) => ReactNode;
 }) {
   const gt = useGT();
   const navigation = useNavigation();
   const { environments } = useEnvironments();
+  const syncStatus = useAtomValue(botSync.statusValueAtom(props.environmentId));
+  const syncPresentation = deriveBotSyncPresentation(syncStatus);
   const machines = environments.filter(
     (environment) => environment.entry.enabled && environment.serverConfig?.bot !== undefined,
   );
   const current = environments.find((entry) => entry.environmentId === props.environmentId);
   const machine = current?.label ?? props.environmentId;
+  const syncActionTitle =
+    syncPresentation?.kind === "off"
+      ? gt`Bot sync off: set up failover…`
+      : syncPresentation?.kind === "peer-offline"
+        ? gt`Bot sync (Peer offline)…`
+        : syncPresentation?.kind === "stale"
+          ? gt`Bot sync (Stale)…`
+          : syncPresentation?.kind === "failover-active"
+            ? gt`Bot sync (Failover primary)…`
+            : syncPresentation?.kind === "healthy-primary"
+              ? gt`Bot sync (Primary)…`
+              : syncPresentation?.kind === "healthy-standby"
+                ? gt`Bot sync (Standby)…`
+                : gt`Bot sync & failover…`;
 
   return (
     <Menu
@@ -489,9 +546,14 @@ function BotMachineMenu(props: {
           state:
             environment.environmentId === props.environmentId ? ("on" as const) : ("off" as const),
         })),
+        { id: "bot-sync", title: syncActionTitle },
         { id: "manage-environments", title: gt`Manage environments` },
       ]}
       onPressAction={({ nativeEvent }) => {
+        if (nativeEvent.event === "bot-sync") {
+          props.onOpenSync();
+          return;
+        }
         if (nativeEvent.event === "manage-environments") {
           openSettings(navigation, "SettingsEnvironments");
           return;
@@ -511,6 +573,7 @@ function BotMachineMenu(props: {
 function BotMachineCornerHeader(props: {
   readonly environmentId: EnvironmentId;
   readonly onSelectMachine: (environmentId: EnvironmentId) => void;
+  readonly onOpenSync: () => void;
   readonly compact: boolean;
   readonly topPadding: number;
   readonly leftPadding: number;
@@ -524,7 +587,11 @@ function BotMachineCornerHeader(props: {
       className="absolute inset-x-0 top-0 z-10 flex-row items-center"
       style={{ paddingTop: props.topPadding, paddingLeft: props.leftPadding, paddingRight: 12 }}
     >
-      <BotMachineMenu environmentId={props.environmentId} onSelectMachine={props.onSelectMachine}>
+      <BotMachineMenu
+        environmentId={props.environmentId}
+        onSelectMachine={props.onSelectMachine}
+        onOpenSync={props.onOpenSync}
+      >
         {(machine) =>
           props.compact ? (
             <BotGlassPillSurface className="h-9 max-w-full justify-center">
@@ -538,6 +605,7 @@ function BotMachineCornerHeader(props: {
                 <Text numberOfLines={1} className="shrink font-t3-semibold text-xs text-foreground">
                   {machine}
                 </Text>
+                <BotSyncStatusDot environmentId={props.environmentId} />
                 <SymbolView name="chevron.down" size={10} tintColorClassName="accent-icon-muted" />
               </Pressable>
             </BotGlassPillSurface>
@@ -553,6 +621,7 @@ function BotMachineCornerHeader(props: {
                 <Text numberOfLines={1} className="shrink font-t3-semibold text-sm text-foreground">
                   {machine}
                 </Text>
+                <BotSyncStatusDot environmentId={props.environmentId} />
                 <SymbolView name="chevron.down" size={11} tintColorClassName="accent-icon-muted" />
               </Pressable>
             </BotGlassPillSurface>
@@ -566,6 +635,7 @@ function BotMachineCornerHeader(props: {
 function BotFloatingHeader(props: {
   readonly environmentId: EnvironmentId;
   readonly onSelectMachine: (environmentId: EnvironmentId) => void;
+  readonly onOpenSync: () => void;
   readonly workShown: boolean;
   readonly onToggleWork: () => void;
   readonly onClose: () => void;
@@ -609,6 +679,7 @@ function BotFloatingHeader(props: {
           <BotMachineMenu
             environmentId={props.environmentId}
             onSelectMachine={props.onSelectMachine}
+            onOpenSync={props.onOpenSync}
           >
             {(machine) => (
               <BotGlassPillSurface className="h-11 max-w-full justify-center">
@@ -625,6 +696,7 @@ function BotFloatingHeader(props: {
                   >
                     {machine}
                   </Text>
+                  <BotSyncStatusDot environmentId={props.environmentId} />
                   <SymbolView
                     name="chevron.down"
                     size={11}

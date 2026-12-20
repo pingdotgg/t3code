@@ -2,6 +2,7 @@ import { createBotTargetAtom } from "@t3tools/client-runtime/state/bot";
 import { AsyncResult, Atom } from "effect/reactivity";
 
 import { environmentCatalog } from "../connection/catalog";
+import { botSync } from "./botSync";
 import { mobilePreferencesAtom } from "./preferences";
 import { serverEnvironment } from "./server";
 
@@ -20,4 +21,6 @@ export const botTargetAtom = createBotTargetAtom({
   catalogValueAtom: environmentCatalog.catalogValueAtom,
   serverConfigValueAtom: serverEnvironment.configValueAtom,
   botEnvironmentIdAtom,
+  connectionStateAtom: environmentCatalog.stateAtom,
+  botSyncStatusValueAtom: botSync.statusValueAtom,
 });
