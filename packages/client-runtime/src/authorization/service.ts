@@ -21,6 +21,7 @@ import {
 import {
   credentialMissingError,
   environmentMismatchError,
+  isHostCredentialRefusal,
   mapManagedRelayError,
   mapRemoteDpopEnvironmentError,
   mapRemoteEnvironmentError,
@@ -1016,12 +1017,13 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
           fellBackToTicket: false,
         };
       }
-      if (dpopMethod === "relay" || ticket.failure._tag === "ConnectionBlockedError") {
+      const failure = mapDpopSocketError(ticket.failure, dpopMethod);
+      if (isHostCredentialRefusal(failure)) {
         yield* tokenLock.withPermits(1)(
           removeRejectedToken(prepared.environmentId, auth.accessToken),
         );
       }
-      return yield* authBlockOrTransport(mapDpopSocketError(ticket.failure, dpopMethod));
+      return yield* authBlockOrTransport(failure);
     });
 
   return RemoteEnvironmentAuthorization.of({

@@ -945,10 +945,11 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
   it.effect(
     "sends direct DPoP upgrade headers without a ticket and falls back to tickets when rejected",
     () => {
+      const firstTunnel = "https://retired.example.test";
       const dpopHost = Story.Host.define("env-dpop-headers", {
         label: "DPoP Header Box",
         httpBaseUrl: "https://dpop-headers.example.test",
-        aliasOrigins: ["https://retired.example.test"],
+        aliasOrigins: [firstTunnel],
         dpopEnabled: true,
       });
 
@@ -958,22 +959,28 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         connection: { directWebSocketHeaders: true },
         hosts: [dpopHost],
       })(
-        Story.Relay.linkHost(dpopHost, { httpBaseUrl: "https://retired.example.test" }),
+        Story.Relay.linkHost(dpopHost, { httpBaseUrl: firstTunnel }),
+        Connection.setEndpoint(dpopHost, { origin: firstTunnel, failSocketOpen: true }),
+        Auth.setHostFault(dpopHost, { wsTicket: { status: 503, once: true } }),
         Story.Client.registerRelay(dpopHost),
+        Story.Client.awaitPhase(dpopHost, "backoff"),
+        Auth.rememberCounts(dpopHost),
+        Connection.setEndpoint(dpopHost, { origin: firstTunnel, failSocketOpen: false }),
+        Story.Client.retryNow(dpopHost),
         Story.Client.awaitConnected(dpopHost, { minGeneration: 1 }),
-        Connection.expectTransport(dpopHost, {
-          httpRequests: { pathname: "/api/auth/websocket-ticket/rpc", count: 0 },
+        Auth.expectCounts(dpopHost, {
+          relayConnectsDelta: 0,
+          tokenExchangesDelta: 0,
+          wsTicketFetchesDelta: 0,
         }),
         Story.do("verify DPoP upgrade headers with no secret in URL", (state) => {
-          const socket = state.host(dpopHost).sockets[0]!;
+          const socket = state.host(dpopHost).sockets.at(-1)!;
           expect(socket.headers?.authorization).toMatch(/^DPoP /);
           expect(socket.headers?.dpop).toBeTruthy();
           expect(socket.url).not.toContain("wsTicket=");
         }),
         Story.do("retire the cached tunnel", (state) => {
-          state
-            .host(dpopHost)
-            .endpointBehavior("https://retired.example.test").httpNetworkError = true;
+          state.host(dpopHost).endpointBehavior(firstTunnel).httpNetworkError = true;
         }),
         Auth.setRelay(dpopHost, {
           endpoint: {
