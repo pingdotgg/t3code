@@ -251,8 +251,9 @@ describe("Shift+Arrow ranges around merged cells", () => {
         limits,
       );
       if (action.type !== "move") throw new Error(`expected a move for ${key}`);
-      const settled = settleMerges(selection, action.selection, merges, hidden, !ctrlKey);
-      const bounds = ctrlKey ? { row: limits.rows - 1, col: limits.cols - 1 } : undefined;
+      const jump = ctrlKey && key !== "Enter" && key !== "PageDown" && key !== "PageUp";
+      const settled = settleMerges(selection, action.selection, merges, hidden, !jump);
+      const bounds = jump ? { row: limits.rows - 1, col: limits.cols - 1 } : undefined;
       return skipHidden(selection.focus, settled, hidden, merges, bounds);
     }, start);
   const a1c1e1g1 = [box(0, 0, 0, 2), box(0, 4, 0, 6)];
@@ -336,5 +337,12 @@ describe("Shift+Arrow ranges around merged cells", () => {
       anchor: cell(0, 0),
       focus: cell(19, 4),
     });
+  });
+
+  it("keeps Ctrl+Arrow jumps inside a merged cell at the used range edge, as apps/web (#60705)", () => {
+    const jump = { usedRange: { bottom: 19, right: 4 }, shiftKey: false, ctrlKey: true };
+    const a1 = selectionAt(cell(0, 0));
+    assert.deepStrictEqual(press(a1, ["ArrowRight"], [box(0, 0, 0, 4)], jump), a1);
+    assert.deepStrictEqual(press(a1, ["Enter"], [box(0, 0, 2, 0)], jump), selectionAt(cell(3, 0)));
   });
 });

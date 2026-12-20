@@ -121,7 +121,8 @@ function visible(start: number, end: number, spans: ReadonlyArray<Span>, last: n
 /**
  * Moves a selection around merged cells like Excel: a range steps past them (`stepRange`); a
  * collapsed move into one selects its first visible cell, or past it when it started inside.
- * `extend` is false for Ctrl/Cmd jumps, which keep the engine's range.
+ * `extend` is false for Ctrl/Cmd jumps (Arrow, Home, and select-all): they keep the engine's
+ * range and land on the first cell of the merged cell they reach.
  */
 export function settleMerges(
   previous: Selection,
@@ -133,11 +134,7 @@ export function settleMerges(
   if (!collapsed(next)) return extend ? stepRange(previous, next, merges) : next;
   const merge = merges.find((candidate) => contains(candidate, next.focus));
   if (!merge) return next;
-  if (
-    sameCell(previous.anchor, next.focus) ||
-    (!extend && !collapsed(previous)) ||
-    !contains(merge, previous.focus)
-  )
+  if (sameCell(previous.anchor, next.focus) || !extend || !contains(merge, previous.focus))
     return selectionAt(mergeFocus(next.focus, merge, hidden));
   const cell = {
     row: clamp(past(previous.focus.row, next.focus.row, merge.top, merge.bottom), LAST_CELL.row),
