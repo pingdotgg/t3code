@@ -1925,10 +1925,78 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           // HEAD omits staged-only paths. Seed just this workspace's additions—only ignored ones
           // outside ignored workspaces so case-only renames do not collide and sparse indexes
           // stay collapsed.
-          const diff = yield* execute({
-            operation,
-            cwd: input.cwd,
-            args: [
+          let ignoredPaths: ReadonlySet<string> | undefined;
+          if (!workspaceIgnored) {
+            const ignored = yield* execute({
+              operation,
+              cwd: input.cwd,
+              args: [
+                "-c",
+                "core.quotePath=true",
+                "ls-files",
+                "--cached",
+                "--ignored",
+                "--exclude-standard",
+                "--full-name",
+                "--",
+                ".",
+                ...excludedPathspecs(input.excludePaths),
+              ],
+              env: { GIT_OPTIONAL_LOCKS: "0" },
+              maxOutputBytes: WORKSPACE_FILES_MAX_OUTPUT_BYTES,
+              outputMode: "error",
+            });
+            ignoredPaths = new Set(ignored.stdout.split("\n").filter((line) => line.length > 0));
+          }
+          if (ignoredPaths === undefined || ignoredPaths.size > 0) {
+            // Git's core.ignorecase folds ASCII letters only.
+            const fold = (value: string) => value.replace(/[A-Z]/g, (c) => c.toLowerCase());
+            const decodePath = (quoted: string) => {
+              if (!quoted.startsWith('"')) return quoted;
+              const decoded = unquoteGitPatchPath(quoted);
+              return decoded.includes("\uFFFD") ? null : decoded;
+            };
+            const ignoredFolded =
+              ignoreCase && ignoredPaths !== undefined
+                ? new Set(
+                    [...ignoredPaths].flatMap((quoted) => {
+                      const decoded = decodePath(quoted);
+                      return decoded === null ? [] : [fold(decoded)];
+                    }),
+                  )
+                : undefined;
+            const additions: Array<{
+              readonly mode: string;
+              readonly oid: string;
+              readonly quoted: string;
+              readonly decoded: string | null;
+            }> = [];
+            const deletions: Array<{
+              readonly oid: string;
+              readonly quoted: string;
+              readonly decoded: string | null;
+            }> = [];
+            const collect = (line: string) => {
+              const added = /^:000000 ([0-7]{6}) 0+ ([0-9a-f]+) A\t(.*)$/.exec(line);
+              if (added !== null) {
+                const [, mode = "", oid = "", quoted = ""] = added;
+                if (ignoredPaths !== undefined && !ignoredPaths.has(quoted)) return;
+                additions.push({ mode, oid, quoted, decoded: decodePath(quoted) });
+                return;
+              }
+              if (!ignoreCase) return;
+              const deleted = /^:[0-7]{6} 000000 ([0-9a-f]+) 0+ D\t(.*)$/.exec(line);
+              if (deleted === null) return;
+              const [, oid = "", quoted = ""] = deleted;
+              const decoded = decodePath(quoted);
+              if (
+                ignoredFolded !== undefined &&
+                (decoded === null || !ignoredFolded.has(fold(decoded)))
+              )
+                return;
+              deletions.push({ oid, quoted, decoded });
+            };
+            const diffArgs = [
               "-c",
               "core.quotePath=true",
               // Not --no-relative, which Git before 2.28 rejects.
@@ -1948,77 +2016,44 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
               "--",
               ".",
               ...excludedPathspecs(input.excludePaths),
-            ],
-            env: { GIT_OPTIONAL_LOCKS: "0" },
-            maxOutputBytes: WORKSPACE_FILES_MAX_OUTPUT_BYTES,
-            outputMode: "error",
-          });
-          if (diff.stdout.length > 0) {
-            const additions: Array<{
-              readonly mode: string;
-              readonly oid: string;
-              readonly quoted: string;
-              readonly decoded: string | null;
-            }> = [];
-            const deletions: Array<{
-              readonly oid: string;
-              readonly quoted: string;
-              readonly decoded: string | null;
-            }> = [];
-            const decodePath = (quoted: string) => {
-              if (!quoted.startsWith('"')) return quoted;
-              const decoded = unquoteGitPatchPath(quoted);
-              return decoded.includes("\uFFFD") ? null : decoded;
-            };
-            for (const line of diff.stdout.split("\n")) {
-              if (line.length === 0) continue;
-              const added = /^:000000 ([0-7]{6}) 0+ ([0-9a-f]+) A\t(.*)$/.exec(line);
-              if (added !== null) {
-                const [, mode = "", oid = "", quoted = ""] = added;
-                additions.push({ mode, oid, quoted, decoded: decodePath(quoted) });
-                continue;
-              }
-              if (ignoreCase) {
-                const deleted = /^:[0-7]{6} 000000 ([0-9a-f]+) 0+ D\t(.*)$/.exec(line);
-                if (deleted !== null) {
-                  const [, oid = "", quoted = ""] = deleted;
-                  deletions.push({ oid, quoted, decoded: decodePath(quoted) });
-                }
-              }
+            ];
+            if (ignoredPaths === undefined) {
+              const diff = yield* execute({
+                operation,
+                cwd: input.cwd,
+                args: diffArgs,
+                env: { GIT_OPTIONAL_LOCKS: "0" },
+                maxOutputBytes: WORKSPACE_FILES_MAX_OUTPUT_BYTES,
+                outputMode: "error",
+              });
+              diff.stdout.split("\n").forEach(collect);
+            } else {
+              // Stream so a large import of ordinary files is never buffered; only ignored ones are kept.
+              let pending = "";
+              yield* vcsProcess.run({
+                operation,
+                command: "git",
+                cwd: input.cwd,
+                args: diffArgs,
+                env: { GIT_OPTIONAL_LOCKS: "0" },
+                maxOutputBytes: 1,
+                outputMode: "truncate",
+                onStdoutChunk: (chunk) => {
+                  // core.quotePath keeps the output ASCII, so a chunk boundary cannot split a character.
+                  const lines = (pending + Buffer.from(chunk).toString("latin1")).split("\n");
+                  pending = lines.pop() ?? "";
+                  lines.forEach(collect);
+                },
+              });
+              collect(pending);
             }
-            let seeded = additions;
-            if (!workspaceIgnored && additions.length > 0) {
-              const checkable = additions.flatMap((entry) =>
-                entry.decoded === null ? [] : [entry.decoded],
-              );
-              if (checkable.length > 0) {
-                const repoRoot =
-                  topLevel ??
-                  (prefix === ""
-                    ? input.cwd
-                    : (yield* execute({
-                        operation,
-                        cwd: input.cwd,
-                        args: ["rev-parse", "--show-toplevel"],
-                      })).stdout.replace(/\n$/, ""));
-                // check-ignore rejects paths beyond a symlink; leave those to add -A.
-                const nonIgnored = new Set(
-                  yield* filterIgnoredPaths(repoRoot, checkable).pipe(
-                    Effect.catchTags({ VcsProcessExitError: () => Effect.succeed(checkable) }),
-                  ),
-                );
-                seeded = additions.filter(
-                  (entry) => entry.decoded === null || !nonIgnored.has(entry.decoded),
-                );
-              }
-            }
-            if (seeded.length > 0) {
+            if (additions.length > 0) {
               const updates: Array<string> = [];
-              if (ignoreCase && deletions.length > 0) {
-                // Git's core.ignorecase folds ASCII letters only.
-                const fold = (value: string) => value.replace(/[A-Z]/g, (c) => c.toLowerCase());
+              if (deletions.length > 0) {
                 const seededFolded = new Set(
-                  seeded.flatMap((entry) => (entry.decoded === null ? [] : [fold(entry.decoded)])),
+                  additions.flatMap((entry) =>
+                    entry.decoded === null ? [] : [fold(entry.decoded)],
+                  ),
                 );
                 for (const entry of deletions) {
                   if (entry.decoded !== null && seededFolded.has(fold(entry.decoded))) {
@@ -2026,7 +2061,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                   }
                 }
               }
-              for (const entry of seeded) {
+              for (const entry of additions) {
                 updates.push(`${entry.mode} ${entry.oid}\t${entry.quoted}`);
               }
               // Restore the scratch index's mtime after update-index so Git's racy check stays intact.

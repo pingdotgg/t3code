@@ -1801,7 +1801,7 @@ it.effect.each(["committed", "prepared", "configured hook", "unborn"] as const)(
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
-it.effect.each(["ignored", "ordinary"])(
+it.effect.each(["ignored", "ordinary", "ignored beside a large import"])(
   "restores a staged %s addition present before the turn",
   (kind) =>
     Effect.gen(function* () {
@@ -1813,8 +1813,17 @@ it.effect.each(["ignored", "ordinary"])(
       const { git, checkpointRef } = yield* makeCheckpointFixture(driver, root);
       yield* git(["worktree", "add", "-b", "task", cwd]);
       const file = path.join(cwd, "fixture.json");
-      if (kind === "ignored") {
+      if (kind !== "ordinary") {
         yield* fs.writeFileString(path.join(root, ".git", "info", "exclude"), "fixture.json\n");
+      }
+      if (kind === "ignored beside a large import") {
+        // Quoted as octal, these staged paths make a raw diff larger than the 16 MiB output cap.
+        const deep = path.join(...Array.from({ length: 12 }, () => "記事資料集目録".repeat(12)));
+        yield* fs.makeDirectory(path.join(cwd, deep), { recursive: true });
+        for (let index = 0; index < 1500; index++) {
+          yield* fs.writeFileString(path.join(cwd, deep, `${index}.txt`), "x\n");
+        }
+        yield* git(["-C", cwd, "add", "--", deep]);
       }
       yield* fs.writeFileString(file, "[]\n");
       yield* git(["-C", cwd, "add", "-f", "fixture.json"]);
