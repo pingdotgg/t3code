@@ -219,10 +219,12 @@ const RAKU_SPACED_FRAME_PATTERN = new RegExp(
   String.raw`^\s*in \S+ \S* at (?!\s)((?:${BARE_CHAR}|[ /])+\.raku) line \d+$`,
   "du",
 );
-// `php -l` names the file as given, e.g. `Parse error: syntax error, ... in bad.php on line 3`.
-// Anchored with the name in a group: a lookbehind over `.* in ` would rescan the row at every ` in `.
+// `php -l` names the file as given, e.g. `Parse error: syntax error, ... in bad.php on line 3`, and
+// PHP at runtime as an absolute path, which runs to ` on line`, spaces included.
+// Anchored with the name in a group: a lookbehind over `.* in ` would rescan the row at every ` in `,
+// and a spaced path stops before the next ` in /` or ` in X:\` so long non-matching lines stay linear.
 const PHP_ERROR_PATTERN = new RegExp(
-  String.raw`^(?:PHP )?(?:Parse error|Fatal error|Warning|Notice|Deprecated): .* in (${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*) on line \d+$`,
+  String.raw`^(?:PHP )?(?:Parse error|Fatal error|Warning|Notice|Deprecated): .* in ((?:${BARE_CHAR}+|(?:\/|[A-Za-z]:[\\/])(?:${BARE_CHAR}|[\\/]| (?!in (?:\/|[A-Za-z]:[\\/])))+)\.\p{L}[\p{L}\p{M}\p{N}_-]*) on line \d+$`,
   "du",
 );
 // The D compiler's `(12,5): Error:`, Free Pascal's `(12,5) Error:` and Nim's `(12, 5) Error:` after a path.
