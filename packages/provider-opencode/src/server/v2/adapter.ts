@@ -728,6 +728,7 @@ const promptOf = (turn: OrchestrationV2ProviderTurn) => {
 };
 
 const COMMAND_CURSOR = "command-cursor:";
+const BUFFERED_WAKE = "buffered-wake:";
 
 const isProviderAdapterError = Schema.is(ProviderAdapter.ProviderAdapterError);
 
@@ -4662,16 +4663,31 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       kept: OrchestrationV2ProviderTurn | undefined,
       operation: "fork" | "rollback",
     ) {
+      const missing = new ProviderAdapter.ProviderAdapterProtocolError({
+        driver: OPENCODE_PROVIDER,
+        detail: "T3 Code could not locate the exact turn boundary in this OpenCode conversation.",
+      });
+      // A finished wake precedes the foreground prompt in OpenCode but follows it in T3.
+      // No native prefix can keep the foreground turn alone.
+      if (operation === "fork" && kept?.nativeTurnRef?.fingerprint?.startsWith(BUFFERED_WAKE)) {
+        return yield* missing;
+      }
       const later = turns
         .filter(
           (turn) =>
             turn.providerThreadId === providerThreadId &&
             turn.ordinal > (kept?.ordinal ?? 0) &&
-            !turn.promptDropped &&
             !isWakeTurn(turn),
         )
         .toSorted((left, right) => left.ordinal - right.ordinal);
       for (const turn of later) {
+        const wake = turn.nativeTurnRef?.fingerprint;
+        if (operation === "fork" && wake?.startsWith(BUFFERED_WAKE)) {
+          const first = wake.slice(BUFFERED_WAKE.length);
+          if (!first || !(yield* isPrompt(sessionId, first))) return yield* missing;
+          return first;
+        }
+        if (turn.promptDropped) continue;
         const id = turn.nativeTurnRef?.nativeId;
         if (id?.startsWith(COMMAND_CURSOR)) {
           const cursor = id.slice(COMMAND_CURSOR.length);
@@ -4687,11 +4703,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         const prompt = promptOf(turn);
         if (prompt !== undefined && (yield* isPrompt(sessionId, prompt))) return prompt;
         if (operation === "fork" || prompt === undefined) {
-          return yield* new ProviderAdapter.ProviderAdapterProtocolError({
-            driver: OPENCODE_PROVIDER,
-            detail:
-              "T3 Code could not locate the exact turn boundary in this OpenCode conversation.",
-          });
+          return yield* missing;
         }
       }
       return null;
@@ -5057,7 +5069,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       // A foreground turn taking over this wake inherits its history too.
       const turn = state.active;
       if (turn !== undefined && wake.first !== undefined) {
-        turn.providerTurn = { ...turn.providerTurn, nativeTurnRef: ref(wake.first, "weak") };
+        turn.providerTurn = {
+          ...turn.providerTurn,
+          nativeTurnRef: { ...turn.providerTurn.nativeTurnRef, ...ref(wake.first, "weak") },
+        };
         yield* emitProviderTurn(turn, turn.providerTurn);
       }
       wake.dropped = true;
@@ -5109,6 +5124,19 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
 
     // User prompts join running autonomous executions, taking ownership and replacing their continuation.
     const takeRunningWake = Effect.fnUntraced(function* (state: ThreadState) {
+      const buffered = state.wakes[0];
+      const turn = state.active;
+      if (buffered?.running === false && turn?.providerTurn.nativeTurnRef != null) {
+        // A queued wake owns its own reply. Keep the foreground ID for rollback and reconnect.
+        turn.providerTurn = {
+          ...turn.providerTurn,
+          nativeTurnRef: {
+            ...turn.providerTurn.nativeTurnRef,
+            fingerprint: BUFFERED_WAKE + (buffered.first ?? ""),
+          },
+        };
+        yield* emitProviderTurn(turn, turn.providerTurn);
+      }
       const wake = state.wakes.at(-1);
       if (wake?.running !== true) return;
       state.wakes.pop();
@@ -5295,8 +5323,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           ) {
             turn.providerTurn = {
               ...turn.providerTurn,
-              nativeTurnRef: ref(COMMAND_CURSOR + (newest.cursor.previous ?? ""), "weak"),
+              nativeTurnRef: {
+                ...turn.providerTurn.nativeTurnRef,
+                ...ref(COMMAND_CURSOR + (newest.cursor.previous ?? ""), "weak"),
+              },
             };
+            yield* emitProviderTurn(turn, turn.providerTurn);
           }
           if (goalCommand?.type === "pause" || goalCommand?.type === "clear") {
             // OpenCode rejects pausing or clearing a missing goal; Codex treats that as a no-op.

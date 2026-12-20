@@ -5333,16 +5333,12 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                 );
               }
               const nativeSession = yield* forkAtBoundary(sourceSessionId, boundaryMessageId);
-              const params = { sessionID: nativeSession.id };
-              const discardFork = sdkCall("session.delete", params, (signal) =>
-                client.session.delete(params, { signal }),
-              ).pipe(Effect.ignore({ log: true }));
+              // Other OpenCode clients can use a fork as soon as it is created. Deletion also removes their children.
               if (
                 boundaryMessageId === undefined &&
                 forkInput.sourceAdvanced &&
                 (yield* forkInput.sourceAdvanced)
               ) {
-                yield* discardFork;
                 return yield* protocolError("The OpenCode source changed during the fork.");
               }
               const forkedAt = yield* DateTime.now;
@@ -5364,9 +5360,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                 now: forkedAt,
               });
               if (nativeSession.directory && nativeSession.directory !== cwd) {
-                return yield* runtimeSession
-                  .resumeThread({ providerThread })
-                  .pipe(Effect.tapError(() => discardFork));
+                return yield* runtimeSession.resumeThread({ providerThread });
               }
               registerThread(nativeSession, providerThread, null);
               return providerThread;
