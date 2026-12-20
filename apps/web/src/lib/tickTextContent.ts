@@ -2,9 +2,13 @@ import { type ClockStore, durationClock, secondTick } from "@t3tools/client-runt
 import { formatLiveDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import type { MessageResolver } from "~/i18n/messages";
 
-export function tickLiveDuration(startedAtMs: number, resolve: MessageResolver) {
+export function tickLiveDuration(
+  startedAtMs: number,
+  resolve: MessageResolver,
+  locale: string | undefined,
+) {
   return tickTextContent(
-    (nowMs) => formatLiveDuration(nowMs - startedAtMs, resolve),
+    (nowMs) => formatLiveDuration(nowMs - startedAtMs, resolve, locale),
     true,
     durationClock(startedAtMs),
   );

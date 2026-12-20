@@ -2948,6 +2948,30 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("accepts a trailing size-0 moov box in M4A audio files", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const dir = yield* fs.makeTempDirectoryScoped();
+      // ISO BMFF size 0: the box runs to the end of the file.
+      const box0 = (type: string, data = "") => "\0\0\0\0" + type + data;
+      const check = (data: string) =>
+        fs.writeFile(`${dir}/sample.m4a`, Buffer.from(data, "latin1")).pipe(
+          Effect.andThen(fs.open(`${dir}/sample.m4a`)),
+          Effect.flatMap((file) => isCodexAudio(file, ".m4a", data.length)),
+          Effect.scoped,
+        );
+      const head = box("ftyp", "isom\0\0\0\0") + box("mdat", "abc");
+      assert.isTrue(yield* check(head + box0("moov", track("soun"))));
+      assert.isFalse(yield* check(head + box0("moov", track("soun") + track("vide"))));
+      assert.isFalse(yield* check(head + box0("moov", box0("trak", track("soun")))));
+      assert.isFalse(
+        yield* check(
+          box("ftyp", "isom\0\0\0\0") + box0("mdat", "abc") + box("moov", track("soun")),
+        ),
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #60027 five 16 kHz recordings fit in 50 MiB on disk but not Codex's decoded budget
   it.effect.each(["wav", "mp3"])("skips over-budget native audio (%s)", (format) =>
     Effect.gen(function* () {
