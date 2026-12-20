@@ -1381,20 +1381,49 @@ export class GhosttyTerminalCore {
     if (rawCells !== 0) {
       const cellsSelect = this.runtime.fn("ghostty_render_state_row_cells_select");
       let cellsIterator = 0;
+      // The last decoded printable ASCII cell of the current style run. Style IDs are only
+      // meaningful within one page, so the template never outlives this row.
+      let runStyle = 0;
+      let runCell: GhosttyCell | null = null;
       for (let x = 0; x < cols; x += 1) {
         // Decoding a styled cell can grow WASM memory; the borrowed view itself stays put.
         const view = this.runtime.memoryDataView();
         const low = view.getUint32(rawCells + x * 8, true);
-        const codepoint = low >>> 2;
-        // Content tag CODEPOINT (0) with every other bit clear: default style, narrow, no link.
-        if (
-          (low & 3) === 0 &&
-          (codepoint === 0 || (codepoint >= 0x20 && codepoint < 0x7f)) &&
-          view.getUint32(rawCells + x * 8 + 4, true) === 0
-        ) {
-          cells.push(this.plainCell(codepoint, defaultForeground, defaultBackground));
+        const high = view.getUint32(rawCells + x * 8 + 4, true);
+        // The low word also holds the bottom six style ID bits above the 24-bit content.
+        const codepoint = (low >>> 2) & 0xffffff;
+        const printable = codepoint >= 0x20 && codepoint < 0x7f;
+        // Content tag CODEPOINT (0), narrow, no link and no other metadata above the style ID.
+        if ((low & 3) === 0 && high >>> 10 === 0 && (printable || codepoint === 0)) {
+          const styleId = (low >>> 26) | ((high & 0x3ff) << 6);
+          if (styleId === 0) {
+            runCell = null;
+            cells.push(this.plainCell(codepoint, defaultForeground, defaultBackground));
+            continue;
+          }
+          if (printable && runCell !== null && styleId === runStyle) {
+            // Same style and plain ASCII text, so only the text differs from the decoded cell.
+            cells.push({ ...runCell, text: String.fromCharCode(codepoint) });
+            continue;
+          }
+          cellsIterator ||= this.rowCells(iterator);
+          this.assertSuccess(
+            "ghostty_render_state_row_cells_select",
+            cellsSelect(cellsIterator, x),
+          );
+          const cell = this.readCell(
+            cellsIterator,
+            cells,
+            cols,
+            defaultForeground,
+            defaultBackground,
+          );
+          cells.push(cell);
+          runStyle = styleId;
+          runCell = printable ? cell : null;
           continue;
         }
+        runCell = null;
         cellsIterator ||= this.rowCells(iterator);
         this.assertSuccess("ghostty_render_state_row_cells_select", cellsSelect(cellsIterator, x));
         cells.push(this.readCell(cellsIterator, cells, cols, defaultForeground, defaultBackground));
