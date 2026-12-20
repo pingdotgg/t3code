@@ -112,6 +112,7 @@ interface SendOptions {
   readonly freshContext?: boolean;
   readonly scheduledTaskId?: ScheduledTaskId;
   readonly notification?: OrchestrationV2Notification;
+  readonly explicitQueue?: true;
 }
 
 const dispatchMessage = (
@@ -138,6 +139,7 @@ const dispatchMessage = (
   ...(options.freshContext === undefined ? {} : { freshContext: options.freshContext }),
   ...(options.scheduledTaskId === undefined ? {} : { scheduledTaskId: options.scheduledTaskId }),
   ...(options.notification === undefined ? {} : { notification: options.notification }),
+  ...(options.explicitQueue === undefined ? {} : { explicitQueue: options.explicitQueue }),
   dispatchMode,
   createdBy: options.createdBy ?? "user",
   creationSource: options.creationSource ?? "web",
@@ -592,6 +594,19 @@ export const Thread = {
       }),
   }),
 
+  setRuntimeMode: (threadId: ThreadId, runtimeMode: RuntimeMode): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: `setRuntimeMode (${runtimeMode})`,
+    threadId,
+    build: (ctx, tid) =>
+      Effect.succeed({
+        type: "thread.runtime-mode.set",
+        commandId: ctx.nextCommandId("set-runtime-mode"),
+        threadId: tid,
+        runtimeMode,
+      }),
+  }),
+
   switchProvider: (threadId: ThreadId, modelSelection: ModelSelection): CommandBuilder => ({
     _tag: "CommandBuilder",
     label: `provider.switch (${modelSelection.instanceId}/${modelSelection.model})`,
@@ -780,29 +795,33 @@ export const Thread = {
       readonly worktreePath?: string | null;
       readonly expectedWorktreePath?: string | null;
       readonly expectedEmpty?: boolean;
-      readonly continuation?: { readonly text: string };
+      readonly continuation?: { readonly text: string } | "resume";
     },
   ): CommandBuilder => ({
     _tag: "CommandBuilder",
     label: "thread.metadata.update",
     threadId,
-    build: (ctx, tid) => {
+    build: Effect.fn("Story.Thread.updateMetadata")(function* (ctx, tid) {
       const { continuation, ...rest } = fields;
-      return Effect.succeed({
+      const input =
+        continuation === "resume"
+          ? {
+              resumeRunId: yield* orFail(
+                activeRunId(yield* projectionOf(ctx.orchestrator, tid)),
+                "thread.metadata.update: no run to resume",
+              ),
+            }
+          : continuation;
+      return {
         type: "thread.metadata.update",
         commandId: ctx.nextCommandId("metadata"),
         threadId: tid,
         ...rest,
-        ...(continuation === undefined
+        ...(input === undefined
           ? {}
-          : {
-              continuation: {
-                messageId: ctx.nextMessageId("continuation"),
-                text: continuation.text,
-              },
-            }),
-      });
-    },
+          : { continuation: { messageId: ctx.nextMessageId("continuation"), ...input } }),
+      };
+    }),
   }),
 };
 

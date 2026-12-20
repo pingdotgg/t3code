@@ -17,7 +17,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
-import { claudeScopedWindowId } from "./claudeUsageLimits.ts";
+import { claudeScopedWindowId } from "@t3tools/shared/usageLimits";
 
 const API_BASE = "https://api.anthropic.com";
 const PROGRAM = "cedar_ember";
