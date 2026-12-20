@@ -10,6 +10,8 @@ import {
 const KNOWN_LABELS: ReadonlyArray<IssueLabelChoice> = [
   { name: "bug", description: "Something is broken", color: "d73a4a" },
   { name: "docs", description: "Documentation updates", color: "0075ca" },
+  { name: "Κόσμος", description: null, color: null },
+  { name: "Priorité", description: null, color: null },
 ];
 
 const KNOWN_ASSIGNEES: ReadonlyArray<IssueAssigneeChoice> = [
@@ -22,6 +24,8 @@ describe("issueFilterLabelChoices", () => {
     expect(issueFilterLabelChoices(KNOWN_LABELS, ["bug"], "docs")).toEqual([KNOWN_LABELS[1]]);
     expect(issueFilterLabelChoices(KNOWN_LABELS, ["bug"], "zzzz")).toEqual([]);
     expect(issueFilterLabelChoices(KNOWN_LABELS, ["bug"], "broken")).toEqual([KNOWN_LABELS[0]]);
+    expect(issueFilterLabelChoices(KNOWN_LABELS, [], "ΚΌΣ")).toEqual([KNOWN_LABELS[2]]);
+    expect(issueFilterLabelChoices(KNOWN_LABELS, [], "priorite")).toEqual([KNOWN_LABELS[3]]);
   });
 
   it("leads with a selected label the tracker did not offer, unless the search excludes it", () => {
