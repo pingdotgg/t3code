@@ -903,6 +903,21 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
+  it.each([
+    ["my dir/a.groovy: 3: Unexpected input: '(' @ line 3, column 8.", "my dir/a.groovy"],
+    [
+      "/home/dev/my app/a.groovy: 3: Unexpected input: '(' @ line 3, column 8.",
+      "/home/dev/my app/a.groovy",
+    ],
+  ])("opens the spaced script of the groovyc error %j at its line", (line, path) => {
+    expect(extractTerminalLinks(line)[0]).toMatchObject({
+      kind: "path",
+      text: `${path}:3`,
+      start: 0,
+      end: path.length,
+    });
+  });
+
   it("leaves a bare name before `: 3: ` without Groovy's own line unlinked", () => {
     expect(extractTerminalLinks("notes.txt: 3: meet @ line 4, column 1.")).toEqual([]);
   });
