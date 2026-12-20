@@ -380,4 +380,39 @@ describe("resolveInitialServerAuthGateState", () => {
     });
     expect(testApi.calls.browserSession).toEqual([{ credential: "rejected-token" }]);
   });
+
+  it("waits for the desktop bootstrap token when the local backend is still finishing startup", async () => {
+    const nextSession = sequence(
+      unauthenticatedSession(DESKTOP_AUTH),
+      authenticatedSession(DESKTOP_AUTH),
+    );
+    const testApi = await installAuthApi({
+      session: nextSession,
+      browserSession: () => Effect.succeed(browserSession(["orchestration:read", "access:write"])),
+    });
+
+    let ready = false;
+    const testWindow = installTestBrowser("http://localhost/");
+    testWindow.desktopBridge = {
+      getLocalEnvironmentBootstraps: () => [
+        {
+          id: "primary",
+          label: "Local",
+          httpBaseUrl: "http://localhost:3773",
+          wsBaseUrl: "ws://localhost:3773",
+          ...(ready ? { bootstrapToken: "delayed-desktop-token" } : {}),
+        },
+      ],
+    } as unknown as DesktopBridge;
+
+    const { resolveInitialServerAuthGateState } = await import("./environments/primary");
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "Date"] });
+    const pending = resolveInitialServerAuthGateState();
+    await vi.advanceTimersByTimeAsync(1_000);
+    ready = true;
+    await vi.advanceTimersByTimeAsync(600);
+    await expect(pending).resolves.toEqual({ status: "authenticated" });
+    expect(testApi.calls.browserSession).toEqual([{ credential: "delayed-desktop-token" }]);
+  });
 });

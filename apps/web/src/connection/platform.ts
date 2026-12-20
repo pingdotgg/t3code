@@ -900,9 +900,10 @@ const layerPlatformConnectionSource = Layer.effect(
     }).pipe(Effect.provide(FetchHttpClient.layer));
 
     return PlatformConnectionSource.PlatformConnectionSource.of({
-      registrations: Stream.tick(PLATFORM_POLL_INTERVAL).pipe(
-        Stream.mapEffect(() => buildPlatformRegistrations),
-      ),
+      registrations: Stream.concat(
+        Stream.succeed(undefined),
+        Stream.tick(PLATFORM_POLL_INTERVAL),
+      ).pipe(Stream.mapEffect(() => buildPlatformRegistrations)),
     });
   }),
 );

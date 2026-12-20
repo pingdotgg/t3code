@@ -1888,10 +1888,14 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       const routes = usableRoutes(yield* Ref.get(currentEntry));
       const needsCloudSession =
         cloudSession !== null && routes.length > 0 && routes.every(requiresCloudSession);
+      const waitForCloudSession = waitForSignal.pipe(
+        Effect.timeoutOption(Duration.seconds(15)),
+        Effect.map((result) => Option.getOrElse(result, () => false)),
+      );
       if (needsCloudSession && Option.isNone(yield* cloudSession.identity)) {
         yield* clearLease;
         yield* setState(sessionPendingState(currentIntent, generation));
-        const applicationActivated = yield* waitForSignal;
+        const applicationActivated = yield* waitForCloudSession;
         if (applicationActivated) {
           resetRetryLadder();
         }
@@ -1975,12 +1979,14 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         continue;
       }
       if (error.reason === "session-pending" && needsCloudSession) {
-        yield* setState(sessionPendingState(yield* Ref.get(intent), generation));
-        const applicationActivated = yield* waitForSignal;
-        if (applicationActivated) {
-          resetRetryLadder();
+        if (Option.isNone(yield* cloudSession.identity)) {
+          yield* setState(sessionPendingState(yield* Ref.get(intent), generation));
+          const applicationActivated = yield* waitForCloudSession;
+          if (applicationActivated) {
+            resetRetryLadder();
+          }
+          continue;
         }
-        continue;
       }
 
       if (failedProbe) {

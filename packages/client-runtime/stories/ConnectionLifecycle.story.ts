@@ -1148,6 +1148,34 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
   );
 
   it.effect(
+    "recovers from session-pending via periodic recheck even if a credentials-changed wakeup was missed",
+    () => {
+      const remote = Story.Host.define("env-session-pending-missed-wakeup", {
+        label: "Missed Wakeup Cloud Box",
+        httpBaseUrl: "https://missed-wakeup-cloud.example.test",
+        dpopEnabled: true,
+      });
+
+      return Story.make({
+        name: "relay-recovers-from-session-pending-without-wakeup",
+        hosts: [remote],
+      })(
+        Story.Relay.linkHost(remote),
+        Auth.setCloudState("pending"),
+        Story.Client.registerRelay(remote),
+        Story.settle(6),
+        Connection.expectState(remote, {
+          phase: "connecting",
+          failure: { reason: "session-pending" },
+        }),
+        Story.Relay.signIn("account-1"),
+        Story.advance("16 seconds"),
+        Story.Client.awaitConnected(remote, { minGeneration: 1 }),
+      );
+    },
+  );
+
+  it.effect(
     "reuses silent LAN backoff across reconnects and brief app resumes until network changes or user retries",
     () => {
       const lanOrigin = "http://192.168.31.71:3773";
