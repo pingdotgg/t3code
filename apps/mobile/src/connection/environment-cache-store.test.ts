@@ -640,8 +640,18 @@ describe("mobile SQLite environment cache store", () => {
           snapshot,
         );
 
+        expect(yield* store.saveThreadIfNewer(ENVIRONMENT_ID, snapshot, () => true)).toBe(false);
+        expect(
+          yield* store.saveThreadIfNewer(
+            ENVIRONMENT_ID,
+            { ...snapshot, snapshotSequence: snapshot.snapshotSequence + 1 },
+            () => true,
+          ),
+        ).toBe(true);
+        expect(memory.values.get(id)).toBeInstanceOf(Uint8Array);
         // Corrupt binary payload is discarded cleanly.
         memory.values.set(id, new Uint8Array([0x54, 0x33, 0x43, 0x01, 255, 0]));
+        expect(yield* store.saveThreadIfNewer(ENVIRONMENT_ID, snapshot, () => true)).toBe(false);
         expect(yield* store.loadThread(ENVIRONMENT_ID, THREAD_ID)).toEqual(Option.none());
         expect(memory.values.has(id)).toBe(false);
 

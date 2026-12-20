@@ -8,7 +8,7 @@ interface NativeCacheCompressionModule {
 
 export interface ThreadCacheCompression {
   readonly compress: (payload: string) => Promise<string | Uint8Array>;
-  readonly decompress: (payload: Uint8Array) => Promise<string>;
+  readonly decompress: (payload: Uint8Array) => Promise<string | undefined>;
 }
 
 let cachedNativeModule: NativeCacheCompressionModule | null | undefined;
@@ -30,15 +30,12 @@ export const nativeThreadCacheCompression: ThreadCacheCompression = {
   compress: async (payload) => {
     if (payload.length < THREAD_CACHE_COMPRESSION_MIN_CHARS) return payload;
     const native = loadNativeModule();
-    if (typeof native?.compressCachePayload !== "function") return payload;
+    if (!native?.compressCachePayload || !native.decompressCachePayload) return payload;
     const compressed = await native.compressCachePayload(payload);
     return compressed.byteLength < utf8Encoder.encode(payload).byteLength ? compressed : payload;
   },
   decompress: async (payload) => {
     const native = loadNativeModule();
-    if (typeof native?.decompressCachePayload !== "function") {
-      throw new Error("Native thread cache decompression is unavailable.");
-    }
-    return native.decompressCachePayload(payload);
+    return native?.decompressCachePayload?.(payload);
   },
 };

@@ -1,11 +1,13 @@
 import {
   ORCHESTRATION_CACHE_SCHEMA_VERSION,
   COMPACT_THREAD_CACHE_SCHEMA_VERSION,
+  decodeOrDiscardOrchestrationCache,
   decodeStoredThreadSnapshot,
   Persistence,
   makeStoredShellSnapshotEncoder,
   makeStoredThreadSnapshotEncoder,
   makeThreadCacheWriteOrder,
+  storedThreadIsOlderThan,
   yieldToHostTimer,
 } from "@t3tools/client-runtime/platform";
 import { decodeStoredShellSnapshot } from "@t3tools/client-runtime/state/shell";
@@ -19,6 +21,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 
 import * as MobileDatabase from "../persistence/mobile-database";
 import { waitUntilScrollIdle } from "../lib/list-scroll-activity";
@@ -140,44 +143,6 @@ function loadDecodedCache<A, B, E>(input: {
   );
 }
 
-function loadDecodedCachePayload<A, B, E>(input: {
-  readonly database: MobileDatabase.MobileDatabase["Service"];
-  readonly environmentId: EnvironmentId;
-  readonly kind: MobileDatabase.ClientCacheKind;
-  readonly cacheKey: string;
-  readonly operation: CacheOperation;
-  readonly decode: (raw: MobileDatabase.ClientCachePayload) => Effect.Effect<A, E>;
-  readonly select: (value: A) => Option.Option<B>;
-}): Effect.Effect<Option.Option<B>, Persistence.ConnectionPersistenceError> {
-  return input.database.loadCachePayload(input.environmentId, input.kind, input.cacheKey).pipe(
-    Effect.mapError(mapDatabaseError(input.operation)),
-    Effect.flatMap(
-      Option.match({
-        onNone: () => Effect.succeed(Option.none<B>()),
-        onSome: (raw) =>
-          input.decode(raw).pipe(
-            Effect.map(input.select),
-            Effect.catch((cause) =>
-              Effect.logWarning("Discarding corrupt mobile client cache record.", {
-                environmentId: input.environmentId,
-                kind: input.kind,
-                cacheKey: input.cacheKey,
-                cause: String(cause),
-              }).pipe(
-                Effect.andThen(
-                  input.database
-                    .removeCache(input.environmentId, input.kind, input.cacheKey)
-                    .pipe(Effect.ignore),
-                ),
-                Effect.as(Option.none<B>()),
-              ),
-            ),
-          ),
-      }),
-    ),
-  );
-}
-
 export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* (options?: {
   readonly threadCompression?: ThreadCacheCompression;
 }) {
@@ -193,6 +158,19 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* (opt
     yieldToHost: yieldToScrollIdle,
   });
   const threadWriteOrder = makeThreadCacheWriteOrder();
+  const threadIO = Semaphore.makeUnsafe(1).withPermits(1);
+  const unpack = (raw: MobileDatabase.ClientCachePayload) =>
+    typeof raw === "string"
+      ? Effect.succeed(raw)
+      : Effect.tryPromise({
+          try: () => threadCompression.decompress(raw),
+          catch: (cause) => persistenceError("load-thread", cause),
+        });
+  const pack = (raw: string) =>
+    Effect.tryPromise({
+      try: () => threadCompression.compress(raw),
+      catch: (cause) => persistenceError("save-thread", cause),
+    });
   return Persistence.EnvironmentCacheStore.of({
     loadShell: Effect.fn("MobileEnvironmentCache.loadShell")((environmentId) =>
       loadDecodedCache({
@@ -239,26 +217,30 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* (opt
           .pipe(Effect.mapError(mapDatabaseError("save-shell")));
       },
     ),
-    loadThread: Effect.fn("MobileEnvironmentCache.loadThread")((environmentId, threadId) =>
-      loadDecodedCachePayload({
-        database,
-        environmentId,
-        kind: "thread",
-        cacheKey: threadId,
-        operation: "load-thread",
-        decode: (raw) =>
-          typeof raw === "string"
-            ? decodeStoredThreadSnapshot(raw)
-            : Effect.tryPromise({
-                try: () => threadCompression.decompress(raw),
-                catch: (cause) => persistenceError("load-thread", cause),
-              }).pipe(Effect.flatMap(decodeStoredThreadSnapshot)),
-        select: (stored) =>
-          stored.environmentId === environmentId && stored.threadId === threadId
-            ? Option.some(stored.snapshot)
-            : Option.none(),
-      }),
-    ),
+    loadThread: Effect.fn("MobileEnvironmentCache.loadThread")(function* (environmentId, threadId) {
+      const stored = yield* database
+        .loadCachePayload(environmentId, "thread", threadId)
+        .pipe(Effect.mapError(mapDatabaseError("load-thread")));
+      if (Option.isNone(stored)) return Option.none();
+      return yield* decodeOrDiscardOrchestrationCache(
+        unpack(stored.value).pipe(
+          Effect.flatMap((raw) =>
+            raw === undefined
+              ? Effect.succeedNone
+              : decodeStoredThreadSnapshot(raw).pipe(
+                  Effect.map((record) =>
+                    record.environmentId === environmentId && record.threadId === threadId
+                      ? Option.some(record.snapshot)
+                      : Option.none(),
+                  ),
+                ),
+          ),
+        ),
+        database
+          .removeCache(environmentId, "thread", threadId)
+          .pipe(Effect.ignore, Effect.uninterruptible),
+      );
+    }, threadIO),
     saveThread: Effect.fn("MobileEnvironmentCache.saveThread")(function* (environmentId, snapshot) {
       const threadId = snapshot.projection.thread.id;
       yield* threadWriteOrder.save(environmentId, threadId, (isLatest) =>
@@ -273,35 +255,67 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* (opt
           if (!isLatest()) return;
           yield* waitUntilScrollIdle;
           if (!isLatest()) return;
-          // An older copy of a thread now too large to keep would paint stale on reopen.
-          if (Option.isNone(payload)) {
-            yield* database
-              .removeCache(environmentId, "thread", threadId)
-              .pipe(Effect.mapError(mapDatabaseError("save-thread")));
-            return;
+          const stored = Option.isSome(payload) ? yield* pack(payload.value) : undefined;
+          yield* Effect.suspend(() => {
+            if (!isLatest()) return Effect.void;
+            // An older copy of a thread now too large to keep would paint stale on reopen.
+            return stored === undefined
+              ? database.removeCache(environmentId, "thread", threadId)
+              : database.saveCache(
+                  environmentId,
+                  "thread",
+                  threadId,
+                  COMPACT_THREAD_CACHE_SCHEMA_VERSION,
+                  stored,
+                );
+          }).pipe(
+            Effect.mapError(mapDatabaseError("save-thread")),
+            Effect.uninterruptible,
+            threadIO,
+          );
+        }),
+      );
+    }),
+    saveThreadIfNewer: Effect.fn("MobileEnvironmentCache.saveThreadIfNewer")(
+      function* (environmentId, snapshot, wanted) {
+        const threadId = snapshot.projection.thread.id;
+        yield* waitUntilScrollIdle;
+        if (!wanted()) return false;
+        const payload = yield* encodeStoredThreadSnapshot({
+          environmentId,
+          threadId,
+          snapshot,
+        }).pipe(Effect.mapError((cause) => persistenceError("save-thread", cause)));
+        if (Option.isNone(payload)) return false;
+        const packed = yield* pack(payload.value);
+        return yield* Effect.gen(function* () {
+          const stored = yield* database
+            .loadCachePayload(environmentId, "thread", threadId)
+            .pipe(Effect.mapError(mapDatabaseError("save-thread")));
+          if (Option.isSome(stored)) {
+            const raw = yield* unpack(stored.value).pipe(Effect.orElseSucceed(() => undefined));
+            if (raw === undefined || !storedThreadIsOlderThan(raw, snapshot.snapshotSequence))
+              return false;
           }
-          const storedPayload = yield* Effect.tryPromise({
-            try: () => threadCompression.compress(payload.value),
-            catch: (cause) => persistenceError("save-thread", cause),
-          });
-          if (!isLatest()) return;
+          if (!wanted()) return false;
           yield* database
             .saveCache(
               environmentId,
               "thread",
               threadId,
               COMPACT_THREAD_CACHE_SCHEMA_VERSION,
-              storedPayload,
+              packed,
             )
-            .pipe(Effect.mapError(mapDatabaseError("save-thread")));
-        }),
-      );
-    }),
+            .pipe(Effect.mapError(mapDatabaseError("save-thread")), Effect.uninterruptible);
+          return true;
+        }).pipe(threadIO);
+      },
+    ),
     removeThread: Effect.fn("MobileEnvironmentCache.removeThread")((environmentId, threadId) => {
       threadWriteOrder.removeThread(environmentId, threadId);
       return database
         .removeCache(environmentId, "thread", threadId)
-        .pipe(Effect.mapError(mapDatabaseError("remove-thread")));
+        .pipe(Effect.mapError(mapDatabaseError("remove-thread")), Effect.uninterruptible, threadIO);
     }),
     loadServerConfig: Effect.fn("MobileEnvironmentCache.loadServerConfig")((environmentId) =>
       loadDecodedCache({
@@ -377,7 +391,9 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* (opt
     clear: Effect.fn("MobileEnvironmentCache.clear")((environmentId) => {
       threadWriteOrder.clearEnvironment(environmentId);
       return Effect.promise(() => projectFaviconDatabaseCache.clearEnvironment(environmentId)).pipe(
-        Effect.andThen(database.clearEnvironmentCache(environmentId)),
+        Effect.andThen(
+          database.clearEnvironmentCache(environmentId).pipe(Effect.uninterruptible, threadIO),
+        ),
         Effect.mapError(mapDatabaseError("clear-environment")),
       );
     }),

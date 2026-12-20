@@ -22,6 +22,7 @@ import {
   makeStoredShellSnapshotEncoder,
   makeStoredThreadSnapshotEncoder,
   makeThreadCacheWriteOrder,
+  storedThreadIsOlderThan,
 } from "@t3tools/client-runtime/platform";
 import { TokenStore } from "@t3tools/client-runtime/authorization";
 import { getMessages, msg } from "gt-react";
@@ -333,6 +334,38 @@ function writeDatabaseValueOnConnection(
   }).pipe(Effect.withSpan("web.connectionStorage.writeDatabaseValue"));
 }
 
+// The read and the write share a transaction, so another tab cannot write between them.
+function replaceDatabaseValueOnConnection(
+  database: IDBDatabase,
+  storeName: string,
+  key: IDBValidKey,
+  value: unknown,
+  replaces: (stored: unknown) => boolean,
+) {
+  return Effect.callback<boolean, ConnectionTransientError>((resume) => {
+    try {
+      const transaction = database.transaction(storeName, "readwrite");
+      const store = transaction.objectStore(storeName);
+      let wrote = false;
+      transaction.addEventListener("abort", () => {
+        resume(catalogFailure("write", transaction.error, msg("Unknown IndexedDB write error")));
+      });
+      transaction.addEventListener("complete", () => {
+        resume(Effect.succeed(wrote));
+      });
+      const read = store.get(key);
+      read.addEventListener("success", () => {
+        if (!replaces(read.result)) return;
+        if (value === undefined) store.delete(key);
+        else store.put(value, key);
+        wrote = true;
+      });
+    } catch (cause) {
+      resume(Effect.fail(catalogError("write", cause)));
+    }
+  }).pipe(Effect.withSpan("web.connectionStorage.replaceDatabaseValue"));
+}
+
 function removeDatabaseValueOnConnection(
   database: IDBDatabase,
   storeName: string,
@@ -486,6 +519,34 @@ function removeDatabaseValuesInRange(
   return withDatabase(database, (opened) =>
     removeDatabaseValuesInRangeOnConnection(opened, storeName, range),
   );
+}
+
+function sameThreadRecord(current: unknown, previous: unknown) {
+  if (current === previous) return true;
+  if (
+    !(current instanceof Uint8Array) ||
+    !(previous instanceof Uint8Array) ||
+    current.length !== previous.length
+  )
+    return false;
+  for (let index = 0; index < current.length; index++) {
+    if (current[index] !== previous[index]) return false;
+  }
+  return true;
+}
+
+function unpackThread(bytes: Uint8Array) {
+  return Effect.tryPromise({
+    try: () => decompressThreadCachePayload(bytes),
+    catch: (cause) => persistenceError("load-thread", cause),
+  });
+}
+
+function packThread(payload: string) {
+  return Effect.tryPromise({
+    try: () => compressThreadCachePayload(payload),
+    catch: (cause) => persistenceError("save-thread", cause),
+  });
 }
 
 function threadCacheKey(environmentId: EnvironmentId, threadId: ThreadId) {
@@ -1010,13 +1071,13 @@ export const layer = Layer.effectContext(
               if (typeof raw !== "string" && !(raw instanceof Uint8Array)) {
                 return Effect.succeedNone;
               }
+              if (raw instanceof Uint8Array && typeof DecompressionStream !== "function") {
+                return Effect.succeedNone;
+              }
               const decodeRaw =
                 typeof raw === "string"
                   ? decodeStoredThreadSnapshot(raw)
-                  : Effect.tryPromise({
-                      try: () => decompressThreadCachePayload(raw),
-                      catch: (cause) => persistenceError("load-thread", cause),
-                    }).pipe(Effect.flatMap(decodeStoredThreadSnapshot));
+                  : unpackThread(raw).pipe(Effect.flatMap(decodeStoredThreadSnapshot));
               return decodeOrDiscardOrchestrationCache(
                 decodeRaw.pipe(
                   Effect.mapError((cause) =>
@@ -1030,7 +1091,15 @@ export const layer = Layer.effectContext(
                       : Option.none(),
                   ),
                 ),
-                removeDatabaseValue(database, THREAD_STORE_NAME, key),
+                withDatabase(database, (opened) =>
+                  replaceDatabaseValueOnConnection(
+                    opened,
+                    THREAD_STORE_NAME,
+                    key,
+                    undefined,
+                    (current) => sameThreadRecord(current, raw),
+                  ),
+                ).pipe(Effect.asVoid),
               );
             }),
             Effect.mapError((cause) => persistenceError("load-thread", cause)),
@@ -1054,13 +1123,46 @@ export const layer = Layer.effectContext(
                 yield* removeDatabaseValue(database, THREAD_STORE_NAME, key);
                 return;
               }
-              const stored = yield* Effect.tryPromise({
-                try: () => compressThreadCachePayload(encoded.value),
-                catch: (cause) => persistenceError("save-thread", cause),
-              });
+              const stored = yield* packThread(encoded.value);
               if (!isLatest()) return;
               yield* writeDatabaseValue(database, THREAD_STORE_NAME, key, stored);
             }),
+          );
+        },
+        Effect.mapError((cause) =>
+          cause._tag === "ConnectionPersistenceError"
+            ? cause
+            : persistenceError("save-thread", cause),
+        ),
+      ),
+      saveThreadIfNewer: Effect.fn("storage.saveThreadIfNewer")(
+        function* (environmentId, snapshot, wanted) {
+          if (!wanted()) return false;
+          const threadId = snapshot.projection.thread.id;
+          const encoded = yield* encodeStoredThreadSnapshot({
+            environmentId,
+            threadId,
+            snapshot,
+          }).pipe(Effect.mapError((cause) => persistenceError("save-thread", cause)));
+          if (Option.isNone(encoded) || !wanted()) return false;
+          const key = threadCacheKey(environmentId, threadId);
+          const previous = yield* readDatabaseValue(database, THREAD_STORE_NAME, key);
+          // IndexedDB closes the transaction while a worker inflates the record. Compare the
+          // original bytes again in the write transaction, including after another tab cleared it.
+          const raw =
+            previous instanceof Uint8Array
+              ? yield* unpackThread(previous).pipe(Effect.orElseSucceed(() => null))
+              : previous;
+          if (!storedThreadIsOlderThan(raw, snapshot.snapshotSequence) || !wanted()) return false;
+          const packed = yield* packThread(encoded.value);
+          return yield* withDatabase(database, (opened) =>
+            replaceDatabaseValueOnConnection(
+              opened,
+              THREAD_STORE_NAME,
+              key,
+              packed,
+              (stored) => wanted() && sameThreadRecord(stored, previous),
+            ),
           );
         },
         Effect.mapError((cause) =>

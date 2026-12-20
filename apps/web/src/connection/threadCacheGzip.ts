@@ -39,7 +39,14 @@ export async function decompressGzipOnThisThread(bytes: Uint8Array): Promise<str
   const writer = stream.writable.getWriter();
   const input = new Uint8Array(bytes.byteLength);
   input.set(bytes);
-  const writeDone = writer.write(input).then(() => writer.close());
+  // A single write can inflate its entire input before the reader checks the output cap.
+  const writeDone = (async () => {
+    const chunkSize = 8 * 1024;
+    for (let offset = 0; offset < input.length; offset += chunkSize) {
+      await writer.write(input.subarray(offset, offset + chunkSize));
+    }
+    await writer.close();
+  })();
   writeDone.catch(() => undefined);
   const reader = stream.readable.getReader();
   const chunks: Array<Uint8Array> = [];

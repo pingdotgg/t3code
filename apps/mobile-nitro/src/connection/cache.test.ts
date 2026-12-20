@@ -172,68 +172,69 @@ describe("createEnvironmentQueryStore", () => {
 describe("Nitro compressed thread cache", () => {
   const envA = EnvironmentId.make("env-a");
   const threadId = ThreadId.make("thread-1");
-  const legacyPath = `${encodeURIComponent(envA)}/threads/${encodeURIComponent(threadId)}.json`;
-  const compressedPath = `${encodeURIComponent(envA)}/threads/${encodeURIComponent(threadId)}.json.t3c`;
+  const threadPath = `${encodeURIComponent(envA)}/threads/${encodeURIComponent(threadId)}.json`;
 
   it.effect(
-    "writes compressed thread files, removes legacy json, falls back to legacy on read, and discards corrupt files",
+    "keeps a single copy across upgrades, preserves unreadable files and discards corrupt data",
     () =>
       Effect.gen(function* () {
         const { deflateRawSync, inflateRawSync } = yield* Effect.promise(() => import("node:zlib"));
-        const plainFiles = new Map<string, string>();
-        const compressedFiles = new Map<string, Buffer>();
+        const files = new Map<string, string | Buffer>();
+        let failRead = false;
         const store = makeNitroEnvironmentCacheStore({
           waitUntilIdle: Effect.void,
           waitForLaunch: Effect.void,
           threadSaveDelayMs: 0,
           getBackend: () => ({
-            readCacheFile: async (path) => plainFiles.get(path),
+            readCacheFile: async (path) => files.get(path)?.toString(),
             writeCacheFile: async (path, contents) => {
-              plainFiles.set(path, contents);
+              files.set(path, contents);
             },
-            readCompressedCacheFile: async (path) => {
-              const raw = compressedFiles.get(path);
-              if (raw === undefined) return undefined;
-              if (raw.length < 4 || raw[0] !== 0x54 || raw[1] !== 0x33 || raw[2] !== 0x43) {
-                throw new Error("invalid compressed header");
-              }
-              return inflateRawSync(raw.subarray(4)).toString("utf8");
+            async readCompressedCacheFile(path) {
+              if (!this) throw new Error("unbound Nitro read");
+              if (failRead) throw new Error("I/O failure");
+              const raw = files.get(path);
+              if (!Buffer.isBuffer(raw)) return raw;
+              return raw[0] === 0x54 ? inflateRawSync(raw.subarray(4)).toString("utf8") : "";
             },
-            writeCompressedCacheFile: async (path, contents) => {
-              const deflated = deflateRawSync(Buffer.from(contents, "utf8"));
-              compressedFiles.set(
+            async writeCompressedCacheFile(path, contents) {
+              if (!this) throw new Error("unbound Nitro write");
+              files.set(
                 path,
-                Buffer.concat([Buffer.from([0x54, 0x33, 0x43, 0x01]), deflated]),
+                Buffer.concat([Buffer.from([0x54, 0x33, 0x43, 0x01]), deflateRawSync(contents)]),
               );
             },
             removeCacheFiles: async (path) => {
-              plainFiles.delete(path);
-              compressedFiles.delete(path);
+              files.delete(path);
             },
           }),
         });
 
         const snapshot = makeThreadSnapshot(threadId);
-        // Legacy uncompressed file loads cleanly before any save upgrades it.
         const legacyJson = yield* encodeLegacyThreadSnapshot({
           schemaVersion: ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION,
           environmentId: envA,
           threadId,
           snapshot,
         });
-        plainFiles.set(legacyPath, legacyJson);
+        files.set(threadPath, legacyJson);
         expect(Option.getOrThrow(yield* store.loadThread(envA, threadId))).toEqual(snapshot);
-
-        // Saving writes compressed .json.t3c and cleans up the legacy .json file.
         yield* store.saveThread(envA, snapshot);
-        expect(compressedFiles.has(compressedPath)).toBe(true);
-        expect(plainFiles.has(legacyPath)).toBe(false);
+        expect(files.get(threadPath)).toBeInstanceOf(Buffer);
+        failRead = true;
+        yield* Effect.flip(store.loadThread(envA, threadId));
+        failRead = false;
         expect(Option.getOrThrow(yield* store.loadThread(envA, threadId))).toEqual(snapshot);
-
-        // Corrupt compressed file is removed and returns None.
-        compressedFiles.set(compressedPath, Buffer.from([0x00, 0x01, 0x02]));
+        expect(yield* store.saveThreadIfNewer(envA, snapshot, () => true)).toBe(false);
+        const newer = { ...snapshot, snapshotSequence: snapshot.snapshotSequence + 1 };
+        expect(yield* store.saveThreadIfNewer(envA, newer, () => true)).toBe(true);
+        expect(Option.getOrThrow(yield* store.loadThread(envA, threadId))).toEqual(newer);
+        files.set(threadPath, legacyJson);
+        expect(Option.getOrThrow(yield* store.loadThread(envA, threadId))).toEqual(snapshot);
+        files.set(threadPath, Buffer.from([0, 1, 2]));
+        expect(yield* store.saveThreadIfNewer(envA, newer, () => true)).toBe(false);
         expect(yield* store.loadThread(envA, threadId)).toEqual(Option.none());
-        expect(compressedFiles.has(compressedPath)).toBe(false);
+        expect(files.has(threadPath)).toBe(false);
       }),
   );
 });

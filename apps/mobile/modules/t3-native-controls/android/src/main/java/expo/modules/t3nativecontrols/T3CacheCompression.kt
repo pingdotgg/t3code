@@ -13,6 +13,7 @@ internal object T3CacheCompression {
 
   fun compressUtf8(text: String): ByteArray {
     val input = text.toByteArray(Charsets.UTF_8)
+    require(input.size <= MAX_DECOMPRESSED_BYTES) { "Cache payload is too large." }
     val deflater = Deflater(Deflater.BEST_SPEED, true)
     try {
       deflater.setInput(input)
@@ -31,39 +32,34 @@ internal object T3CacheCompression {
   }
 
   fun decompressUtf8(data: ByteArray): String {
-    if (
-      data.size < HEADER.size ||
-      data[0] != HEADER[0] ||
-      data[1] != HEADER[1] ||
-      data[2] != HEADER[2] ||
-      data[3] != HEADER[3]
-    ) {
-      throw IllegalArgumentException("Invalid compressed cache header.")
+    require(data.size >= HEADER.size && data.copyOf(HEADER.size).contentEquals(HEADER)) {
+      "Invalid compressed cache header."
     }
     val inflater = Inflater(true)
     try {
       inflater.setInput(data, HEADER.size, data.size - HEADER.size)
-      val out = ByteArrayOutputStream((data.size * 3).coerceAtMost(MAX_DECOMPRESSED_BYTES))
-      val buffer = ByteArray(16 * 1024)
-      while (!inflater.finished()) {
-        val count = inflater.inflate(buffer)
-        if (count > 0) {
-          if (out.size() + count > MAX_DECOMPRESSED_BYTES) {
-            throw IllegalArgumentException(
-              "Compressed cache payload exceeds maximum decompressed size.",
-            )
-          }
-          out.write(buffer, 0, count)
-        } else if (inflater.needsInput() || inflater.needsDictionary()) {
-          throw IllegalArgumentException("Truncated compressed cache payload.")
-        }
-      }
+      val bytes = inflate(inflater, data.size)
       val decoder = Charsets.UTF_8.newDecoder()
         .onMalformedInput(CodingErrorAction.REPORT)
         .onUnmappableCharacter(CodingErrorAction.REPORT)
-      return decoder.decode(ByteBuffer.wrap(out.toByteArray())).toString()
+      return decoder.decode(ByteBuffer.wrap(bytes)).toString()
     } finally {
       inflater.end()
     }
+  }
+
+  private fun inflate(inflater: Inflater, size: Int): ByteArray {
+    val out = ByteArrayOutputStream(size.coerceAtMost(MAX_DECOMPRESSED_BYTES / 3) * 3)
+    val buffer = ByteArray(16 * 1024)
+    while (!inflater.finished()) {
+      val count = inflater.inflate(buffer)
+      require(count > 0 || inflater.finished()) { "Truncated compressed cache payload." }
+      require(out.size() + count <= MAX_DECOMPRESSED_BYTES) {
+        "Compressed cache payload exceeds maximum decompressed size."
+      }
+      out.write(buffer, 0, count)
+    }
+    require(inflater.remaining == 0) { "Trailing compressed cache data." }
+    return out.toByteArray()
   }
 }

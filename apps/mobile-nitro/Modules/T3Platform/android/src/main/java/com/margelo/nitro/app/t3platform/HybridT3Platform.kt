@@ -46,6 +46,9 @@ import java.io.File
 import java.math.BigInteger
 import java.net.URI
 import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
+import java.nio.file.Files
+import java.nio.file.NoSuchFileException
 import java.security.AlgorithmParameters
 import java.security.KeyFactory
 import java.security.KeyPairGenerator
@@ -65,6 +68,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.zip.DataFormatException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -172,8 +176,24 @@ class HybridT3Platform : HybridT3PlatformSpec() {
 
   override fun readCompressedCacheFile(path: String): Promise<String?> =
     Promise.async {
-      val file = cacheFile(path)
-      if (!file.isFile) null else T3CacheCompression.decompressUtf8(file.readBytes())
+      val data = try {
+        Files.readAllBytes(cacheFile(path).toPath())
+      } catch (_: NoSuchFileException) {
+        return@async null
+      }
+      try {
+        if (data.firstOrNull() == '{'.code.toByte()) {
+          data.decodeToString(throwOnInvalidSequence = true)
+        } else {
+          T3CacheCompression.decompressUtf8(data)
+        }
+      } catch (_: IllegalArgumentException) {
+        ""
+      } catch (_: DataFormatException) {
+        ""
+      } catch (_: CharacterCodingException) {
+        ""
+      }
     }
 
   override fun writeCompressedCacheFile(path: String, contents: String): Promise<Unit> =

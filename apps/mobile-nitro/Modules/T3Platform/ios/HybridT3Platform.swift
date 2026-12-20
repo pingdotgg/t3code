@@ -147,9 +147,14 @@ final class HybridT3Platform: HybridT3PlatformSpec {
   func readCompressedCacheFile(path: String) throws -> any Promise<String?> {
     return .async {
       let url = try Self.cacheURL(path)
-      guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-      let data = try Data(contentsOf: url)
-      return try T3CacheCompression.decompressUtf8(data)
+      let data: Data
+      do {
+        data = try Data(contentsOf: url)
+      } catch CocoaError.fileReadNoSuchFile {
+        return nil
+      }
+      if data.first == UInt8(ascii: "{") { return String(data: data, encoding: .utf8) ?? "" }
+      return (try? T3CacheCompression.decompressUtf8(data)) ?? ""
     }
   }
 

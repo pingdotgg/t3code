@@ -16,6 +16,7 @@ import expo.modules.kotlin.functions.Coroutine
 import expo.modules.kotlin.functions.Queues
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import expo.modules.kotlin.modules.ModuleDefinitionBuilder
 import java.io.File
 import java.net.URI
 import kotlinx.coroutines.Dispatchers
@@ -52,13 +53,7 @@ class T3NativeControlsModule : Module() {
 
     AsyncFunction("signDpop") { key: ByteArray, input: ByteArray -> T3DpopKeys.sign(key, input) }
 
-    AsyncFunction("compressCachePayload").Coroutine { text: String ->
-      withContext(Dispatchers.Default) { T3CacheCompression.compressUtf8(text) }
-    }
-
-    AsyncFunction("decompressCachePayload").Coroutine { data: ByteArray ->
-      withContext(Dispatchers.Default) { T3CacheCompression.decompressUtf8(data) }
-    }
+    defineCacheCompression()
 
     AsyncFunction("openFile") { uri: String, mimeType: String, promise: Promise ->
       check(filePreviewPromise == null) { "A document viewer is already open." }
@@ -100,6 +95,10 @@ class T3NativeControlsModule : Module() {
       }
     }
 
+    defineShowcase()
+  }
+
+  private fun ModuleDefinitionBuilder.defineShowcase() {
     Function("getShowcasePairingUrl") {
       appContext.currentActivity?.intent?.getStringExtra("showcasePairingUrl")
     }
@@ -130,6 +129,16 @@ class T3NativeControlsModule : Module() {
         ?.filesDir
         ?.resolve("t3-showcase-ready")
         ?.writeText(scene)
+    }
+  }
+
+  private fun ModuleDefinitionBuilder.defineCacheCompression() {
+    AsyncFunction("compressCachePayload").Coroutine { text: String ->
+      withContext(Dispatchers.Default) { T3CacheCompression.compressUtf8(text) }
+    }
+
+    AsyncFunction("decompressCachePayload").Coroutine { data: ByteArray ->
+      withContext(Dispatchers.Default) { T3CacheCompression.decompressUtf8(data) }
     }
   }
 

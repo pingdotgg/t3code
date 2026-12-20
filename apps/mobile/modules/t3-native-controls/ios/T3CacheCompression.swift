@@ -18,6 +18,9 @@ enum T3CacheCompression {
 
   static func compressUtf8(_ text: String) throws -> Data {
     let input = Data(text.utf8)
+    guard input.count <= maxDecompressedBytes else {
+      throw T3CacheCompressionError.decompressedSizeExceeded
+    }
     let compressed = try (input as NSData).compressed(using: .lzfse) as Data
     var framed = Data(capacity: 4 + compressed.count)
     framed.append(contentsOf: headerMagic)
@@ -75,27 +78,37 @@ enum T3CacheCompression {
 
     var output = Data()
     try payload.withUnsafeBytes { rawBuffer in
-      guard let base = rawBuffer.bindMemory(to: UInt8.self).baseAddress else {
+      guard !payload.isEmpty, let base = rawBuffer.bindMemory(to: UInt8.self).baseAddress else {
         throw T3CacheCompressionError.decompressionFailed
       }
       stream.src_ptr = base
-      stream.src_size = payload.count
+      // Compression can consume trailing bytes after the end marker. Offer the final byte
+      // separately so an early end cannot be mistaken for a complete record.
+      stream.src_size = payload.count - 1
+      var final = false
 
       while true {
         stream.dst_ptr = dstBuffer
         stream.dst_size = chunkSize
-        let status = compression_stream_process(&stream, Int32(COMPRESSION_STREAM_FINALIZE.rawValue))
-        let produced = chunkSize - stream.dst_size
-        if produced > 0 {
-          if output.count + produced > maxDecompressedBytes {
-            throw T3CacheCompressionError.decompressedSizeExceeded
-          }
-          output.append(dstBuffer, count: produced)
+        if !final && stream.src_size == 0 {
+          stream.src_size = 1
+          final = true
         }
+        let remaining = stream.src_size
+        let flags = final ? Int32(COMPRESSION_STREAM_FINALIZE.rawValue) : 0
+        let status = compression_stream_process(&stream, flags)
+        let produced = chunkSize - stream.dst_size
+        guard output.count + produced <= maxDecompressedBytes else {
+          throw T3CacheCompressionError.decompressedSizeExceeded
+        }
+        output.append(dstBuffer, count: produced)
         switch status {
         case COMPRESSION_STATUS_OK:
-          continue
+          guard produced > 0 || stream.src_size < remaining else {
+            throw T3CacheCompressionError.decompressionFailed
+          }
         case COMPRESSION_STATUS_END:
+          guard final, stream.src_size == 0 else { throw T3CacheCompressionError.decompressionFailed }
           return
         default:
           throw T3CacheCompressionError.decompressionFailed

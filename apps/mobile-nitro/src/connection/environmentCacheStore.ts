@@ -6,6 +6,7 @@ import {
   makeStoredShellSnapshotEncoder,
   makeStoredThreadSnapshotEncoder,
   makeThreadCacheWriteOrder,
+  storedThreadIsOlderThan,
   yieldToHostTimer,
 } from "@t3tools/client-runtime/platform";
 import { decodeStoredShellSnapshot } from "@t3tools/client-runtime/state/shell";
@@ -15,6 +16,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 
 type Operation = Persistence.ConnectionPersistenceError["operation"];
 
@@ -247,8 +249,6 @@ export const cachePaths = {
     `${cachePaths.environment(environmentId)}/server-config.json`,
   thread: (environmentId: EnvironmentId, threadId: string) =>
     `${cachePaths.environment(environmentId)}/threads/${encodeURIComponent(threadId)}.json`,
-  threadCompressed: (environmentId: EnvironmentId, threadId: string) =>
-    `${cachePaths.environment(environmentId)}/threads/${encodeURIComponent(threadId)}.json.t3c`,
 };
 
 interface NitroCacheFileBackend {
@@ -289,22 +289,31 @@ export function makeNitroEnvironmentCacheStore(options: {
       try: () => getBackend().removeCacheFiles(path),
       catch: persistenceError(operation),
     });
-  const loadFileRecord = <A, B, E>(input: {
-    readonly path: string;
-    readonly operation: Operation;
-    readonly decode: (raw: string) => Effect.Effect<A, E>;
-    readonly select: (value: A) => Option.Option<B>;
-  }) =>
-    readFile(input.path, input.operation).pipe(
-      Effect.flatMap((raw) =>
-        raw === undefined
-          ? Effect.succeedNone
-          : decodeOrDiscardOrchestrationCache(
-              input.decode(raw).pipe(Effect.map(input.select)),
-              removeFile(input.path, input.operation),
-            ),
-      ),
-    );
+  // Keep a single path so a downgraded app's save or removal also replaces compressed data.
+  const readThread = (path: string, operation: Operation) =>
+    Effect.tryPromise({
+      try: () => {
+        const backend = getBackend();
+        return backend.readCompressedCacheFile
+          ? backend.readCompressedCacheFile(path)
+          : backend.readCacheFile(path);
+      },
+      catch: persistenceError(operation),
+    });
+  const writeThread = (path: string, payload: string) =>
+    Effect.tryPromise({
+      try: () => {
+        const backend = getBackend();
+        return payload.length >= THREAD_CACHE_COMPRESSION_MIN_CHARS &&
+          backend.readCompressedCacheFile &&
+          backend.writeCompressedCacheFile
+          ? backend.writeCompressedCacheFile(path, payload)
+          : backend.writeCacheFile(path, payload);
+      },
+      catch: persistenceError("save-thread"),
+    });
+  // A native write can finish after its JS caller is interrupted. Queue removals behind it.
+  const threadIO = Semaphore.makeUnsafe(1).withPermits(1);
 
   const encodeShell = makeStoredShellSnapshotEncoder({
     rowsPerChunk: 8,
@@ -353,42 +362,20 @@ export function makeNitroEnvironmentCacheStore(options: {
       yield* writeFile(cachePaths.shell(environmentId), encoded, "save-shell");
     }),
     loadThread: Effect.fn("NitroCache.loadThread")(function* (environmentId, threadId) {
-      const compressedPath = cachePaths.threadCompressed(environmentId, threadId);
-      const legacyPath = cachePaths.thread(environmentId, threadId);
-      const select = (stored: Effect.Success<ReturnType<typeof decodeStoredThreadSnapshot>>) =>
-        stored.environmentId === environmentId && stored.threadId === threadId
-          ? Option.some(stored.snapshot)
-          : Option.none();
-      const backend = getBackend();
-      if (typeof backend.readCompressedCacheFile === "function") {
-        const readCompressed = backend.readCompressedCacheFile;
-        const compressedResult = yield* Effect.tryPromise({
-          try: () => readCompressed(compressedPath),
-          catch: persistenceError("load-thread"),
-        }).pipe(
-          Effect.map((raw) => ({ _tag: "Ok" as const, raw })),
-          Effect.catch(() =>
-            removeFile(compressedPath, "load-thread").pipe(
-              Effect.ignore,
-              Effect.as({ _tag: "Corrupt" as const }),
-            ),
+      const path = cachePaths.thread(environmentId, threadId);
+      const raw = yield* readThread(path, "load-thread");
+      if (raw === undefined) return Option.none();
+      return yield* decodeOrDiscardOrchestrationCache(
+        decodeStoredThreadSnapshot(raw).pipe(
+          Effect.map((stored) =>
+            stored.environmentId === environmentId && stored.threadId === threadId
+              ? Option.some(stored.snapshot)
+              : Option.none(),
           ),
-        );
-        if (compressedResult._tag === "Corrupt") return Option.none();
-        if (compressedResult.raw !== undefined) {
-          return yield* decodeOrDiscardOrchestrationCache(
-            decodeStoredThreadSnapshot(compressedResult.raw).pipe(Effect.map(select)),
-            removeFile(compressedPath, "load-thread"),
-          );
-        }
-      }
-      return yield* loadFileRecord({
-        path: legacyPath,
-        operation: "load-thread",
-        decode: decodeStoredThreadSnapshot,
-        select,
-      });
-    }),
+        ),
+        removeFile(path, "load-thread").pipe(Effect.uninterruptible),
+      );
+    }, threadIO),
     saveThread: Effect.fn("NitroCache.saveThread")(function* (environmentId, snapshot) {
       const threadId = snapshot.projection.thread.id;
       yield* threadWriteOrder.save(environmentId, threadId, (isLatest) =>
@@ -402,36 +389,41 @@ export function makeNitroEnvironmentCacheStore(options: {
             Effect.mapError(persistenceError("save-thread")),
           );
           if (!isLatest()) return;
-          const compressedPath = cachePaths.threadCompressed(environmentId, threadId);
-          const legacyPath = cachePaths.thread(environmentId, threadId);
-          // A thread now too large to keep must not reopen from an older copy.
-          if (Option.isNone(encoded)) {
-            yield* removeFile(compressedPath, "save-thread");
-            yield* removeFile(legacyPath, "save-thread");
-            return;
-          }
-          const backend = getBackend();
-          if (
-            encoded.value.length >= THREAD_CACHE_COMPRESSION_MIN_CHARS &&
-            typeof backend.writeCompressedCacheFile === "function"
-          ) {
-            const writeCompressed = backend.writeCompressedCacheFile;
-            yield* Effect.tryPromise({
-              try: () => writeCompressed(compressedPath, encoded.value),
-              catch: persistenceError("save-thread"),
-            });
-            yield* removeFile(legacyPath, "save-thread").pipe(Effect.ignore);
-          } else {
-            yield* writeFile(legacyPath, encoded.value, "save-thread");
-            yield* removeFile(compressedPath, "save-thread").pipe(Effect.ignore);
-          }
+          const path = cachePaths.thread(environmentId, threadId);
+          yield* Effect.suspend(() => {
+            if (!isLatest()) return Effect.void;
+            return Option.isNone(encoded)
+              ? removeFile(path, "save-thread")
+              : writeThread(path, encoded.value);
+          }).pipe(Effect.uninterruptible, threadIO);
         }),
       );
     }),
-    removeThread: Effect.fn("NitroCache.removeThread")(function* (environmentId, threadId) {
+    saveThreadIfNewer: Effect.fn("NitroCache.saveThreadIfNewer")(
+      function* (environmentId, snapshot, wanted) {
+        const threadId = snapshot.projection.thread.id;
+        yield* waitUntilIdle;
+        if (!wanted()) return false;
+        const encoded = yield* encodeThread({ environmentId, threadId, snapshot }).pipe(
+          Effect.mapError(persistenceError("save-thread")),
+        );
+        if (Option.isNone(encoded)) return false;
+        const path = cachePaths.thread(environmentId, threadId);
+        return yield* Effect.gen(function* () {
+          const stored = yield* readThread(path, "save-thread");
+          if (!wanted() || !storedThreadIsOlderThan(stored, snapshot.snapshotSequence))
+            return false;
+          yield* writeThread(path, encoded.value).pipe(Effect.uninterruptible);
+          return true;
+        }).pipe(threadIO);
+      },
+    ),
+    removeThread: Effect.fn("NitroCache.removeThread")((environmentId, threadId) => {
       threadWriteOrder.removeThread(environmentId, threadId);
-      yield* removeFile(cachePaths.threadCompressed(environmentId, threadId), "remove-thread");
-      yield* removeFile(cachePaths.thread(environmentId, threadId), "remove-thread");
+      return removeFile(cachePaths.thread(environmentId, threadId), "remove-thread").pipe(
+        Effect.uninterruptible,
+        threadIO,
+      );
     }),
     loadServerConfig: Effect.fn("NitroCache.loadServerConfig")((environmentId) =>
       readFile(cachePaths.serverConfig(environmentId), "load-server-config").pipe(
@@ -468,7 +460,10 @@ export function makeNitroEnvironmentCacheStore(options: {
     clear: Effect.fn("NitroCache.clear")((environmentId) => {
       threadWriteOrder.clearEnvironment(environmentId);
       onClearEnvironment?.(environmentId);
-      return removeFile(cachePaths.environment(environmentId), "clear-environment");
+      return removeFile(cachePaths.environment(environmentId), "clear-environment").pipe(
+        Effect.uninterruptible,
+        threadIO,
+      );
     }),
   });
 }
