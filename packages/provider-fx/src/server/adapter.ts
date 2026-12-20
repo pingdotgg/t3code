@@ -240,6 +240,13 @@ function makeFxAcpAdapterFlavor(options: FxAdapterOptions): AcpAdapterFlavor {
     sessionModeForPolicy: fxSessionModeForPolicy,
     permissionDisposition: fxPermissionDisposition,
     extractSubagentUpdate: extractFxSubagentUpdate,
+    // fx 0.0.17+ leaves messaged subagents running after session/cancel, even without reports.
+    closeSessionOnStopForTool: (tool) => {
+      if (tool.data.name !== "subagent") return false;
+      const input = decodeFxSubagentInput(tool.data.rawInput);
+      if (Option.isNone(input)) return false;
+      return ("request" in input.value ? input.value.request : input.value).action === "message";
+    },
     // fx ends a prompt only once its subagents are quiet, so a child still shown running then
     // sends no report, e.g. under a `never` rule the clipped answer cut off.
     subagentsIdleOnTurnCompletion: true,

@@ -892,6 +892,7 @@ export interface AcpAdapterFlavor {
   readonly restartRuntimeAfterInterrupt?: boolean;
   /** Prompt failures after which the agent process keeps failing until replaced. */
   readonly restartRuntimeAfterPromptError?: (error: unknown) => boolean;
+  readonly closeSessionOnStopForTool?: (tool: AcpToolCallState) => boolean;
   readonly restartRuntimeOnEveryInterrupt?: boolean;
   readonly terminateRuntimeProcessGroupOnInterrupt?: boolean;
   readonly preserveRuntimeOnSettledInterrupt?: boolean;
@@ -14245,8 +14246,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     const transition = yield* Effect.gen(function* () {
                       const interruptContext = yield* Ref.get(activeTurn);
                       if (
-                        followsAgentWorkState &&
                         turnInput.requestRuntimeRestart === true &&
+                        (followsAgentWorkState ||
+                          (flavor.closeSessionOnStopForTool !== undefined &&
+                            interruptContext?.tools
+                              .values()
+                              .some(flavor.closeSessionOnStopForTool))) &&
                         (interruptContext === null ||
                           interruptContext.providerTurnId === turnInput.providerTurnId)
                       ) {
@@ -14255,7 +14260,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                         // Interruptible, or neither this timeout nor the caller's could end a hung close.
                         const closed = yield* restore(
                           runtime
-                            .closeSession()
+                            .closeSession(interruptContext?.nativeThreadId)
                             .pipe(Effect.timeoutOption(ACP_STOP_CONFIRM_TIMEOUT_MS)),
                         ).pipe(
                           Effect.mapError(
