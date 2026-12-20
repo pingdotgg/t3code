@@ -169,6 +169,7 @@ export function runServicePreflight(input: {
         launcherVersion === null
           ? "Could not verify that the running service launcher can safely roll back this update."
           : `The running t3@${launcherVersion} service launcher can damage the database if an update rolls back.`,
+        "Before stopping the service, disconnect all T3 Code SSH environments for this home. Keep them disconnected on every desktop until recovery is complete. Regular SSH terminals can stay open.",
         input.platform === "darwin"
           ? "On the server, run `launchctl bootout gui/$(id -u)/com.t3tools.t3code.service`. Keep the plist."
           : input.platform === "win32"
