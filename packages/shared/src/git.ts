@@ -278,13 +278,28 @@ function* gitConfigLines(configText: string) {
   if (pending.length > 0 && !quoted) yield pending;
 }
 
+const GIT_CONFIG_ESCAPES = new Map([
+  ["n", "\n"],
+  ["t", "\t"],
+  ["b", "\b"],
+]);
+
 function parseGitConfigValue(raw: string): string {
   let out = "";
+  let pendingSpace = "";
   let quoted = false;
   for (let index = 0; index < raw.length; index += 1) {
     const char = raw[index]!;
+    if (!quoted && (char === " " || char === "\t" || char === "\r")) {
+      if (out.length > 0) pendingSpace += char;
+      continue;
+    }
+    if (!quoted && (char === "#" || char === ";")) break;
+    out += pendingSpace;
+    pendingSpace = "";
     if (char === "\\" && index + 1 < raw.length) {
-      out += raw[index + 1];
+      const escaped = raw[index + 1]!;
+      out += GIT_CONFIG_ESCAPES.get(escaped) ?? escaped;
       index += 1;
       continue;
     }
@@ -292,10 +307,9 @@ function parseGitConfigValue(raw: string): string {
       quoted = !quoted;
       continue;
     }
-    if (!quoted && (char === "#" || char === ";")) break;
     out += char;
   }
-  return trimGitWhitespace(out);
+  return out;
 }
 
 // Git trims only ASCII whitespace; String#trim would also drop U+2028/U+2029 from a value.
@@ -312,7 +326,7 @@ const GIT_WHITESPACE = new Set([" ", "\t", "\n", "\r", "\f", "\v"]);
 
 function isTrueGitConfigValue(value: string): boolean {
   if (value === "true" || value === "yes" || value === "on") return true;
-  const numeric = /^([+-]?)(0x[0-9a-f]+|0[0-7]*|[1-9][0-9]*)([kmg]?)$/.exec(value);
+  const numeric = /^[ \t\n\v\f\r]*([+-]?)(0x[0-9a-f]+|0[0-7]*|[1-9][0-9]*)([kmg]?)$/.exec(value);
   if (numeric === null) return false;
   const digits = numeric[2]!;
   const magnitude = digits.startsWith("0x")

@@ -123,6 +123,7 @@ describe("isBareGitConfig", () => {
       "1g",
       "2147483647",
       "-2147483648",
+      '"\\t1"',
     ]) {
       expect(isBareGitConfig(`[core]\nbare = ${value}\n`), value).toBe(true);
     }
@@ -141,6 +142,7 @@ describe("isBareGitConfig", () => {
       "2g",
       "2147483648",
       "-2147483649",
+      '" true"',
     ]) {
       expect(isBareGitConfig(`[core]\nbare = ${value}\n`), value).toBe(false);
     }
@@ -192,6 +194,15 @@ describe("parseOriginUrlFromGitConfig", () => {
   it("reads a remote header that follows a UTF-8 BOM", () => {
     const config = '\uFEFF[remote "origin"]\n\turl = https://github.com/acme/repo.git';
     expect(parseOriginUrlFromGitConfig(config)).toBe("https://github.com/acme/repo.git");
+  });
+
+  it("decodes Git config escapes and preserves quoted or escaped whitespace", () => {
+    expect(parseOriginUrlFromGitConfig('[remote "origin"]\n\turl = \\t/srv/a\\nb\\bc\\t\n')).toBe(
+      "\t/srv/a\nb\bc\t",
+    );
+    expect(parseOriginUrlFromGitConfig('[remote "origin"]\n\turl = " /srv/repo "\n')).toBe(
+      " /srv/repo ",
+    );
   });
 
   it.each(["upstream"])(
