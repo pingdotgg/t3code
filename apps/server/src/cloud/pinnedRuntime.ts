@@ -570,17 +570,22 @@ const installPinnedRuntime = Effect.fn("cloud.pinned_runtime.ensure_installed")(
 ) {
   const { fs } = input;
   const paths = pinnedRuntimePaths(input.path, input.baseDir, input.version, input.platform);
-  const [versionDirExists, entryExists, sentinel] = yield* Effect.all([
+  const [versionDirExists, entry, sentinel] = yield* Effect.all([
     fs.exists(paths.versionDir),
-    fs.exists(paths.entryPath),
+    fs.stat(paths.entryPath).pipe(Effect.option),
     fs.readFileString(paths.sentinelPath).pipe(Effect.option),
   ]).pipe(
     Effect.mapError(
       (cause) => new PinnedRuntimeInstallError({ step: "checking the pinned runtime", cause }),
     ),
   );
+  // A cached executable that lost its execute bits cannot run; reinstall it like a missing one.
+  const entryRunnable =
+    Option.isSome(entry) &&
+    entry.value.type === "File" &&
+    (input.platform === "win32" || (entry.value.mode & 0o111) !== 0);
   const alreadyPinned =
-    entryExists && Option.isSome(sentinel) && sentinel.value.trim() === input.version;
+    entryRunnable && Option.isSome(sentinel) && sentinel.value.trim() === input.version;
   if (alreadyPinned) {
     if (input.requirePublishedRelease === true) {
       const platformKey = cliArchivePlatformKey(input.platform, input.arch);

@@ -56,7 +56,9 @@ const extractingRunner = (fs: FileSystem.FileSystem, path: Path.Path, commands: 
         if (input.command !== "tar" || stagingDir === undefined) {
           return yield* Effect.die(`unexpected command ${input.command}`);
         }
-        yield* fs.writeFileString(path.join(stagingDir, "t3"), "#!/bin/sh\n").pipe(Effect.orDie);
+        yield* fs
+          .writeFileString(path.join(stagingDir, "t3"), "#!/bin/sh\n", { mode: 0o755 })
+          .pipe(Effect.orDie);
         return {
           stdout: "",
           stderr: "",
@@ -484,6 +486,9 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
       const finalPaths = pinnedRuntimePaths(path, baseDir, version, "linux");
       yield* fs.makeDirectory(finalPaths.versionDir, { recursive: true });
       yield* fs.writeFileString(path.join(finalPaths.versionDir, "partial"), "incomplete\n");
+      // A marker does not make an executable without execute bits runnable.
+      yield* fs.writeFileString(finalPaths.entryPath, "#!/bin/sh\n", { mode: 0o644 });
+      yield* fs.writeFileString(finalPaths.sentinelPath, `${version}\n`);
 
       yield* ensurePinnedRuntimeInstalled({
         baseDir,
@@ -532,7 +537,7 @@ it.layer(NodeServices.layer)("prunePinnedRuntimes", (it) => {
     ) {
       const directory = path.join(versionsDir, version);
       yield* fs.makeDirectory(directory, { recursive: true });
-      yield* fs.writeFileString(path.join(directory, "t3"), "");
+      yield* fs.writeFileString(path.join(directory, "t3"), "", { mode: 0o755 });
       if (completed === "never") return;
       const sentinel = path.join(directory, ".install-complete");
       yield* fs.writeFileString(sentinel, `${version}\n`);

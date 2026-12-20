@@ -663,7 +663,7 @@ it.layer(NodeServices.layer)("t3 update checks the database before switching", (
       const databasePath = path.join(baseDir, "userdata", "statev2.sqlite");
       const runtime = pinnedRuntimePaths(path, baseDir, targetVersion, "linux");
       yield* fs.makeDirectory(runtime.versionDir, { recursive: true });
-      yield* fs.writeFileString(runtime.entryPath, "");
+      yield* fs.writeFileString(runtime.entryPath, "", { mode: 0o755 });
       yield* fs.writeFileString(runtime.sentinelPath, `${targetVersion}\n`);
       const service = emptyBootServiceLayer({ baseDir, logsDir: baseDir });
       const preflightArgs: Array<ReadonlyArray<string>> = [];
