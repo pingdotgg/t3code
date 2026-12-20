@@ -493,7 +493,8 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
         <RefreshControl refreshing={isRefreshing} onRefresh={() => void handleRefresh()} />
       }
     >
-      {selectedThread?.workspaceConfiguration ? (
+      {selectedThread?.workspaceConfiguration &&
+      (workspace !== undefined || selectedThread.runtime?.status !== "preparing") ? (
         <WorkspaceRecoveryControl
           key={`${environmentId}:${threadId}:${workspace?.id ?? "preparation"}`}
           threadRef={{ environmentId, threadId }}

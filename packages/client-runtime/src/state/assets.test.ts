@@ -688,6 +688,11 @@ describe("retainShownAssetUrl", () => {
 
 describe("assets.createUrls micro-batching", () => {
   const makeBatchHarness = Effect.fn("TestAssetBatch.makeHarness")(function* (handlers: {
+    readonly initialConfig?: Effect.Effect<{
+      readonly environment: {
+        readonly capabilities: { readonly assetsBatchCreateUrls?: boolean };
+      };
+    }>;
     readonly createUrl: (input: {
       readonly resource: AssetResource;
     }) => Effect.Effect<AssetCreateUrlResult, unknown>;
@@ -706,6 +711,9 @@ describe("assets.createUrls micro-batching", () => {
     const envId = EnvironmentId.make("env-batch");
     const makeSession = () =>
       ({
+        initialConfig:
+          handlers.initialConfig ??
+          Effect.succeed({ environment: { capabilities: { assetsBatchCreateUrls: true } } }),
         client: {
           [WS_METHODS.assetsCreateUrl]: handlers.createUrl,
           [WS_METHODS.assetsCreateUrls]: handlers.createUrls,
@@ -830,6 +838,68 @@ describe("assets.createUrls micro-batching", () => {
         expect(AsyncResult.isSuccess(r4)).toBe(true);
 
         for (const unmount of unmounts) unmount();
+        atomRegistry.dispose();
+      }),
+  );
+
+  it.effect(
+    "skips assets.createUrls without blocking single-item mints when the server lacks assetsBatchCreateUrls",
+    () =>
+      Effect.gen(function* () {
+        let batchAttempts = 0;
+        const singleCalls: Array<string> = [];
+        const configReady = yield* Deferred.make<{
+          readonly environment: {
+            readonly capabilities: { readonly assetsBatchCreateUrls?: boolean };
+          };
+        }>();
+        const { envId, atoms, atomRegistry, awaitSettled } = yield* makeBatchHarness({
+          initialConfig: Deferred.await(configReady),
+          createUrl: ({ resource }) =>
+            Effect.sync(() => {
+              singleCalls.push(resource._tag === "attachment" ? resource.attachmentId : "other");
+              return { relativeUrl: "/api/assets/legacy/ok.png", expiresAt: 1 };
+            }),
+          createUrls: () => {
+            batchAttempts += 1;
+            return Effect.die("assets.createUrls should not be called without capability");
+          },
+        });
+
+        // A single-item mint resolves immediately even while initialConfig is still pending.
+        const single = atoms.createUrl({
+          environmentId: envId,
+          input: { resource: { _tag: "attachment", attachmentId: "single-early" } },
+        });
+        const uSingle = atomRegistry.mount(single);
+        const rSingle = yield* awaitSettled(single);
+        expect(AsyncResult.isSuccess(rSingle)).toBe(true);
+        expect(singleCalls).toEqual(["single-early"]);
+
+        yield* Deferred.succeed(configReady, { environment: { capabilities: {} } });
+        const a1 = atoms.createUrl({
+          environmentId: envId,
+          input: { resource: { _tag: "attachment", attachmentId: "legacy-1" } },
+        });
+        const a2 = atoms.createUrl({
+          environmentId: envId,
+          input: { resource: { _tag: "attachment", attachmentId: "legacy-2" } },
+        });
+        const u1 = atomRegistry.mount(a1);
+        const u2 = atomRegistry.mount(a2);
+
+        const [r1, r2] = yield* Effect.all([awaitSettled(a1), awaitSettled(a2)], {
+          concurrency: "unbounded",
+        });
+
+        expect(batchAttempts).toBe(0);
+        expect(singleCalls.toSorted()).toEqual(["legacy-1", "legacy-2", "single-early"]);
+        expect(AsyncResult.isSuccess(r1)).toBe(true);
+        expect(AsyncResult.isSuccess(r2)).toBe(true);
+
+        uSingle();
+        u1();
+        u2();
         atomRegistry.dispose();
       }),
   );

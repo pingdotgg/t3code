@@ -105,9 +105,10 @@ const make = Effect.gen(function* () {
     }
     const timeoutOption = options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs };
     if (options.allowRemoteProbe === false && !remoteProbeBranches.has(branchKey)) {
-      const [configuredRemote, fetchRefspecs] = yield* Effect.all(
+      const [configuredRemote, configuredMerge, fetchRefspecs] = yield* Effect.all(
         [
           git.readConfigValue(input.cwd, `branch.${input.branch}.remote`),
+          git.readConfigValue(input.cwd, `branch.${input.branch}.merge`),
           git.execute({
             cwd: input.cwd,
             operation: "BranchIssueService.fetchRefspecs",
@@ -119,8 +120,14 @@ const make = Effect.gen(function* () {
         ],
         { concurrency: "unbounded" },
       );
+      // A branch created from `origin/main` with `autoSetupMerge` tracks `refs/heads/main`, not itself.
+      const tracksSameRemoteBranch =
+        configuredRemote === remoteName &&
+        (configuredMerge === null ||
+          configuredMerge === `refs/heads/${input.branch}` ||
+          configuredMerge === input.branch);
       if (
-        configuredRemote !== remoteName &&
+        !tracksSameRemoteBranch &&
         fetchRefspecs.exitCode === 0 &&
         hasStandardBranchTrackingFetchRefspec(fetchRefspecs.stdout, remoteName)
       ) {

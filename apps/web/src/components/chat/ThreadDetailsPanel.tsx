@@ -541,7 +541,8 @@ function ThreadDetailsPanelContents(props: ThreadDetailsPanelProps) {
                   />
                 ) : null}
               </div>
-              {thread?.workspaceConfiguration ? (
+              {thread?.workspaceConfiguration &&
+              (workspace !== undefined || thread.runtime?.status !== "preparing") ? (
                 <WorkspaceRecoveryControl
                   key={`${props.environmentId}:${props.threadId}:${workspace?.id ?? "preparation"}`}
                   threadRef={activeThreadRef}

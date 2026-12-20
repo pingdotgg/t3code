@@ -442,6 +442,7 @@ const cleanupFixture = (
     // Undefined keeps a mock without `list`: branch cleanup falls back to per-branch lookups.
     let pullRequestListResult: PullRequestListResult | undefined;
     let pullRequestListCalls = 0;
+    let onPullRequestList: Effect.Effect<void> = Effect.void;
     let moveBranchBeforeDelete = false;
     let fetchCalls = 0;
     let workspaceRemovals = 0;
@@ -656,6 +657,7 @@ const cleanupFixture = (
           Effect.gen(function* () {
             backgroundVcsProcessFlags.push(yield* VcsProcess.Background);
             pullRequestListCalls += 1;
+            yield* Effect.suspend(() => onPullRequestList);
             return (
               pullRequestListResult ?? {
                 viewers: {},
@@ -880,6 +882,9 @@ const cleanupFixture = (
       },
       setPullRequestListResult: (next: PullRequestListResult) => {
         pullRequestListResult = next;
+      },
+      setOnPullRequestList: (hook: Effect.Effect<void>) => {
+        onPullRequestList = hook;
       },
       pullRequestListCalls: () => pullRequestListCalls,
       backgroundGitWorkFlags: () => [...backgroundGitWorkFlags],
@@ -11391,6 +11396,62 @@ it.effect(
         yield* fixture.service.drain;
         expect(mainBranchesCalls).toBe(2);
         expect(fixture.pullRequestListCalls()).toBe(2);
+      }).pipe(Effect.provide(cleanupTestLayer), Effect.scoped),
+    ),
+);
+
+it.effect(
+  "overlaps remote main-branch discovery with merged-PR listing when unmerged local candidates exist and skips PR listing when all branches are merged locally",
+  () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW_MS);
+        const mainBranchesStarted = yield* Deferred.make<void>();
+        const prListStarted = yield* Deferred.make<void>();
+        const fixture = yield* cleanupFixture();
+        fixture.disable();
+        fixture.setSettings({ autoDeleteMergedBranches: true });
+        yield* fixture.command(fixture.repo, ["remote", "add", "origin", fixture.repo]);
+        yield* fixture.fs.writeFileString(`${fixture.worktree}/feature.txt`, "wip\n");
+        yield* fixture.command(fixture.worktree, ["add", "."]);
+        yield* fixture.command(fixture.worktree, ["commit", "-m", "wip"]);
+        fixture.setPullRequestListResult(mergedPullRequestList([]));
+        fixture.setBeforeGitExecute((input) =>
+          input.operation === "StorageCleanup.mainBranches"
+            ? Deferred.succeed(mainBranchesStarted, undefined).pipe(
+                Effect.andThen(Deferred.await(prListStarted)),
+              )
+            : Effect.void,
+        );
+        fixture.setOnPullRequestList(
+          Deferred.succeed(prListStarted, undefined).pipe(
+            Effect.andThen(Deferred.await(mainBranchesStarted)),
+          ),
+        );
+
+        yield* fixture.service.runNow;
+        expect(fixture.pullRequestListCalls()).toBe(1);
+
+        // Once all candidate branches are merged into local main, branch cleanup skips pullRequests.list.
+        fixture.setBeforeGitExecute(undefined);
+        fixture.setOnPullRequestList(Effect.void);
+        yield* fixture.command(fixture.repo, ["merge", "--ff-only", "feature"]);
+        yield* fixture.service.runNow;
+        expect(fixture.pullRequestListCalls()).toBe(1);
+
+        // An unmerged branch checked out in the project root must not trigger speculative PR listing.
+        yield* fixture.command(fixture.repo, ["checkout", "-b", "project-root-wip"]);
+        yield* fixture.fs.writeFileString(`${fixture.repo}/root-wip.txt`, "wip\n");
+        yield* fixture.command(fixture.repo, ["add", "."]);
+        yield* fixture.command(fixture.repo, ["commit", "-m", "root wip"]);
+        yield* fixture.service.runNow;
+        expect(fixture.pullRequestListCalls()).toBe(1);
+
+        // A repository without main or master must not trigger speculative PR listing either.
+        yield* fixture.command(fixture.repo, ["branch", "-m", "main", "develop"]);
+        yield* fixture.command(fixture.repo, ["branch", "unmerged-only", "HEAD"]);
+        yield* fixture.service.runNow;
+        expect(fixture.pullRequestListCalls()).toBe(1);
       }).pipe(Effect.provide(cleanupTestLayer), Effect.scoped),
     ),
 );

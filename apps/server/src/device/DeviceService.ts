@@ -1411,35 +1411,69 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
     if (candidates.length === 0) return;
     const ready = yield* currentReadiness(LOCAL_DEVICE_HOST_ID);
     if (!ready) return;
-    const listing = yield* fetchDevices(ready);
-    let didShutdown = false;
-    const [, failures] = yield* Effect.partition(candidates, (deviceId) =>
+    const localSessionsFor = (deviceId: DeviceId) =>
+      SynchronizedRef.get(stateRef).pipe(
+        Effect.map(({ state }) =>
+          state.sessions.filter(
+            (session) => session.hostId === LOCAL_DEVICE_HOST_ID && session.deviceId === deviceId,
+          ),
+        ),
+      );
+    const isIdleDue = Effect.fnUntraced(function* (
+      managed: { readonly platform: DevicePlatform; idleSince: number | null },
+      sessions: ReadonlyArray<DeviceSession>,
+      startIdleClock: boolean,
+    ) {
+      const { enabled, idleMinutes } = yield* readDeviceSettings;
+      if (idleMinutes === 0) {
+        managed.idleSince = null;
+        return false;
+      }
+      if (!enabled || [...openingDevices].some(({ hostId }) => hostId === LOCAL_DEVICE_HOST_ID))
+        return false;
+      const now = DateTime.toEpochMillis(yield* DateTime.now);
+      if (
+        !startIdleClock &&
+        (managed.idleSince === null || now - managed.idleSince < idleMinutes * 60_000)
+      )
+        return false;
+      const hasRunningClaim = yield* Effect.findFirst(sessions, (session) =>
+        isThreadRunning(session.threadId),
+      ).pipe(Effect.map(Option.isSome));
+      if (hasRunningClaim) {
+        managed.idleSince = null;
+        return false;
+      }
+      if (!startIdleClock) return true;
+      const idleSince = (managed.idleSince ??= now);
+      return now - idleSince >= idleMinutes * 60_000;
+    });
+    const dueCandidates: Array<DeviceId> = [];
+    const [, precheckFailures] = yield* Effect.partition(candidates, (deviceId) =>
       lifecycleLock.withPermit(
         Effect.gen(function* () {
-          const { enabled, idleMinutes } = yield* readDeviceSettings;
           const managed = managedLocalDevices.get(deviceId);
           if (!managed) return;
-          if (idleMinutes === 0) {
-            managed.idleSince = null;
-            return;
+          const sessions = yield* localSessionsFor(deviceId);
+          if (yield* isIdleDue(managed, sessions, true)) {
+            dueCandidates.push(deviceId);
           }
-          if (!enabled || [...openingDevices].some(({ hostId }) => hostId === LOCAL_DEVICE_HOST_ID))
-            return;
+        }),
+      ),
+    );
+    // Avoid polling the device hub every minute when no managed device is due for shutdown.
+    if (dueCandidates.length === 0) {
+      if (precheckFailures[0] !== undefined) return yield* precheckFailures[0];
+      return;
+    }
+    const listing = yield* fetchDevices(ready);
+    let didShutdown = false;
+    const [, failures] = yield* Effect.partition(dueCandidates, (deviceId) =>
+      lifecycleLock.withPermit(
+        Effect.gen(function* () {
+          const managed = managedLocalDevices.get(deviceId);
+          if (!managed) return;
           const { platform } = managed;
-          const now = DateTime.toEpochMillis(yield* DateTime.now);
-          const { state } = yield* SynchronizedRef.get(stateRef);
-          const sessions = state.sessions.filter(
-            (session) => session.hostId === LOCAL_DEVICE_HOST_ID && session.deviceId === deviceId,
-          );
-          const runningClaim = Effect.findFirst(sessions, (session) =>
-            isThreadRunning(session.threadId),
-          ).pipe(Effect.map(Option.isSome));
-          if (yield* runningClaim) {
-            managed.idleSince = null;
-            return;
-          }
-          const idleSince = (managed.idleSince ??= now);
-          if (now - idleSince < idleMinutes * 60_000) return;
           if (
             listing.incompletePlatforms.includes(platform) ||
             (platform === "android" && listing.androidDiscoveryIncomplete)
@@ -1450,23 +1484,8 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
             managedLocalDevices.delete(deviceId);
             return;
           }
-          const shouldShutdown = Effect.gen(function* () {
-            const settings = yield* readDeviceSettings;
-            if (settings.idleMinutes === 0) {
-              managed.idleSince = null;
-              return false;
-            }
-            if (!settings.enabled) return false;
-            const currentNow = DateTime.toEpochMillis(yield* DateTime.now);
-            if (
-              managed.idleSince === null ||
-              currentNow - managed.idleSince < settings.idleMinutes * 60_000
-            )
-              return false;
-            if (!(yield* runningClaim)) return true;
-            managed.idleSince = null;
-            return false;
-          });
+          const sessions = yield* localSessionsFor(deviceId);
+          const shouldShutdown = isIdleDue(managed, sessions, false);
           if (!(yield* shouldShutdown)) return;
           for (const session of sessions) {
             if (!(yield* releaseAgentSession(session, shouldShutdown))) return;
@@ -1483,7 +1502,8 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       ),
     );
     if (didShutdown) yield* refreshAfterShutdown(ready);
-    if (failures[0] !== undefined) return yield* failures[0];
+    const firstFailure = precheckFailures[0] ?? failures[0];
+    if (firstFailure !== undefined) return yield* firstFailure;
   });
 
   // Sessions retire before the power-off, while their agent-device sessions can still close the app;

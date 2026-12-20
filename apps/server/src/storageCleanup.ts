@@ -4374,102 +4374,12 @@ const make = Effect.gen(function* () {
               baseSet.add(branch.sha);
             }
           }
-          const baseRefs: string[] = [];
-          if (remote !== null) {
-            const remoteHeadsKey = `${pathKey(common)}\0${remote}`;
-            const cachedHeads =
-              trigger !== "manual" ? remoteMainHeadsCache.get(remoteHeadsKey) : undefined;
-            let defaultHead: string | undefined;
-            let remoteHeads: ReadonlyMap<string, string | null>;
-            if (
-              cachedHeads !== undefined &&
-              cachedHeads.checkedAt <= now &&
-              now < cachedHeads.expiresAt
-            ) {
-              defaultHead = cachedHeads.defaultHead;
-              remoteHeads = cachedHeads.remoteHeads;
-            } else {
-              const heads = yield* git.execute({
-                operation: "StorageCleanup.mainBranches",
-                cwd,
-                args: [
-                  "ls-remote",
-                  "--symref",
-                  "--",
-                  remote,
-                  "HEAD",
-                  "refs/heads/main",
-                  "refs/heads/master",
-                ],
-                timeoutMs: 20_000,
-              });
-              if (heads.stdoutTruncated) return;
-              defaultHead = /^ref: refs\/heads\/(.+)\tHEAD\r?$/m.exec(heads.stdout)?.[1];
-              const parsedHeads = new Map<string, string | null>();
-              for (const line of heads.stdout.split(/\r?\n/)) {
-                for (const name of ["main", "master"] as const) {
-                  const suffix = `\trefs/heads/${name}`;
-                  if (!line.endsWith(suffix)) continue;
-                  const sha = line.slice(0, -suffix.length).trim().toLowerCase();
-                  parsedHeads.set(name, /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(sha) ? sha : null);
-                }
-              }
-              remoteHeads = parsedHeads;
-              if (trigger !== "manual") {
-                remoteMainHeadsCache.delete(remoteHeadsKey);
-                if (remoteMainHeadsCache.size >= MAX_REMOTE_MAIN_HEADS_CACHE_ENTRIES) {
-                  const oldest = remoteMainHeadsCache.keys().next().value;
-                  if (oldest !== undefined) remoteMainHeadsCache.delete(oldest);
-                }
-                remoteMainHeadsCache.set(remoteHeadsKey, {
-                  common,
-                  projectId: project.id,
-                  defaultHead,
-                  remoteHeads,
-                  checkedAt: now,
-                  expiresAt: now + REMOTE_MAIN_HEADS_CACHE_TTL_MS,
-                });
-              }
-            }
-            if (defaultHead) sweepRemoteHeads.set(`${pathKey(cwd)}\0${remote}`, defaultHead);
-            const recordRefreshedDefaultRef = (
-              trackingRef: string,
-              refresh: Exit.Exit<void, GitCommandError>,
-            ) => {
-              for (const targetCwd of cwds) {
-                sweepRefreshedDefaultRefs.set(`${pathKey(targetCwd)}\0${trackingRef}`, refresh);
-              }
-            };
-            for (const name of ["main", "master"] as const) {
-              const remoteSha = remoteHeads.get(name);
-              if (remoteSha === undefined) continue;
-              const trackingRef = `refs/remotes/${remote}/${name}`;
-              const local =
-                remoteSha === null
-                  ? Option.none()
-                  : yield* git.resolveCommit({ cwd, revision: trackingRef }).pipe(Effect.option);
-              if (Option.isSome(local) && local.value.commitSha.toLowerCase() === remoteSha) {
-                recordRefreshedDefaultRef(trackingRef, Exit.void);
-                baseSet.add(local.value.commitSha);
-                continue;
-              }
-              const refreshExit = yield* Effect.exit(
-                git.fetchRemoteTrackingBranch({ cwd, remoteName: remote, remoteBranch: name }),
-              );
-              recordRefreshedDefaultRef(trackingRef, refreshExit);
-              yield* refreshExit;
-              baseRefs.push(trackingRef);
-            }
-          }
-          for (const revision of baseRefs) {
-            const resolved = yield* git.resolveCommit({ cwd, revision }).pipe(Effect.option);
-            if (Option.isSome(resolved)) baseSet.add(resolved.value.commitSha);
-          }
-          const bases = [...baseSet];
-          if (bases.length === 0) return;
           const mergedShasByBranch = new Map<string, Set<string>>();
           const fallbackBases: string[] = [];
-          for (const base of bases) {
+          const inspectedBases = new Set<string>();
+          const inspectMergedIntoBase = Effect.fnUntraced(function* (base: string) {
+            if (inspectedBases.has(base)) return;
+            inspectedBases.add(base);
             const mergedResult = yield* git
               .execute({
                 operation: "StorageCleanup.mergedBranches",
@@ -4489,7 +4399,7 @@ const make = Effect.gen(function* () {
               mergedResult.value.stdoutTruncated
             ) {
               fallbackBases.push(base);
-              continue;
+              return;
             }
             // Pair each merged ref name with the exact commit SHA proven merged so a branch moved to
             // an unmerged commit before `readBranches` can never inherit an earlier merge proof.
@@ -4507,6 +4417,145 @@ const make = Effect.gen(function* () {
             for (const targetCwd of cwds) {
               sweepMergedCommitsByBase.set(`${pathKey(targetCwd)}\0${base}`, mergedCommits);
             }
+          });
+          for (const base of baseSet) {
+            yield* inspectMergedIntoBase(base);
+          }
+          const projectRootCandidates = new Map<string, boolean>();
+          const isProjectRootCandidate = Effect.fnUntraced(function* (
+            branch: (typeof candidates)[number],
+          ) {
+            const cached = projectRootCandidates.get(branch.name);
+            if (cached !== undefined) return cached;
+            const result =
+              branch.worktreePath !== null &&
+              (yield* containsProjectRoot(
+                yield* worktreePaths(branch.worktreePath),
+                projects,
+                projectRealPathCache,
+              ));
+            projectRootCandidates.set(branch.name, result);
+            return result;
+          });
+          const baseRefs: string[] = [];
+          if (remote !== null) {
+            const remoteHeadsKey = `${pathKey(common)}\0${remote}`;
+            const cachedEntry =
+              trigger !== "manual" ? remoteMainHeadsCache.get(remoteHeadsKey) : undefined;
+            const cachedHeads =
+              cachedEntry !== undefined &&
+              cachedEntry.checkedAt <= now &&
+              now < cachedEntry.expiresAt
+                ? cachedEntry
+                : undefined;
+            let preloadMergedPrBranches = false;
+            if (cachedHeads === undefined && baseSet.size > 0) {
+              for (const branch of candidates) {
+                if (mergedShasByBranch.get(branch.name)?.has(branch.sha) === true) continue;
+                if (yield* isProjectRootCandidate(branch)) continue;
+                preloadMergedPrBranches = true;
+                break;
+              }
+            }
+            const refreshRemoteMainBases = Effect.gen(function* () {
+              let defaultHead: string | undefined;
+              let remoteHeads: ReadonlyMap<string, string | null>;
+              if (cachedHeads !== undefined) {
+                defaultHead = cachedHeads.defaultHead;
+                remoteHeads = cachedHeads.remoteHeads;
+              } else {
+                const heads = yield* git.execute({
+                  operation: "StorageCleanup.mainBranches",
+                  cwd,
+                  args: [
+                    "ls-remote",
+                    "--symref",
+                    "--",
+                    remote,
+                    "HEAD",
+                    "refs/heads/main",
+                    "refs/heads/master",
+                  ],
+                  timeoutMs: 20_000,
+                });
+                if (heads.stdoutTruncated) return false;
+                defaultHead = /^ref: refs\/heads\/(.+)\tHEAD\r?$/m.exec(heads.stdout)?.[1];
+                const parsedHeads = new Map<string, string | null>();
+                for (const line of heads.stdout.split(/\r?\n/)) {
+                  for (const name of ["main", "master"] as const) {
+                    const suffix = `\trefs/heads/${name}`;
+                    if (!line.endsWith(suffix)) continue;
+                    const sha = line.slice(0, -suffix.length).trim().toLowerCase();
+                    parsedHeads.set(name, /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(sha) ? sha : null);
+                  }
+                }
+                remoteHeads = parsedHeads;
+                if (trigger !== "manual") {
+                  remoteMainHeadsCache.delete(remoteHeadsKey);
+                  if (remoteMainHeadsCache.size >= MAX_REMOTE_MAIN_HEADS_CACHE_ENTRIES) {
+                    const oldest = remoteMainHeadsCache.keys().next().value;
+                    if (oldest !== undefined) remoteMainHeadsCache.delete(oldest);
+                  }
+                  remoteMainHeadsCache.set(remoteHeadsKey, {
+                    common,
+                    projectId: project.id,
+                    defaultHead,
+                    remoteHeads,
+                    checkedAt: now,
+                    expiresAt: now + REMOTE_MAIN_HEADS_CACHE_TTL_MS,
+                  });
+                }
+              }
+              if (defaultHead) sweepRemoteHeads.set(`${pathKey(cwd)}\0${remote}`, defaultHead);
+              const recordRefreshedDefaultRef = (
+                trackingRef: string,
+                refresh: Exit.Exit<void, GitCommandError>,
+              ) => {
+                for (const targetCwd of cwds) {
+                  sweepRefreshedDefaultRefs.set(`${pathKey(targetCwd)}\0${trackingRef}`, refresh);
+                }
+              };
+              for (const name of ["main", "master"] as const) {
+                const remoteSha = remoteHeads.get(name);
+                if (remoteSha === undefined) continue;
+                const trackingRef = `refs/remotes/${remote}/${name}`;
+                const local =
+                  remoteSha === null
+                    ? Option.none()
+                    : yield* git.resolveCommit({ cwd, revision: trackingRef }).pipe(Effect.option);
+                if (Option.isSome(local) && local.value.commitSha.toLowerCase() === remoteSha) {
+                  recordRefreshedDefaultRef(trackingRef, Exit.void);
+                  baseSet.add(local.value.commitSha);
+                  continue;
+                }
+                const refreshExit = yield* Effect.exit(
+                  git.fetchRemoteTrackingBranch({ cwd, remoteName: remote, remoteBranch: name }),
+                );
+                recordRefreshedDefaultRef(trackingRef, refreshExit);
+                yield* refreshExit;
+                baseRefs.push(trackingRef);
+              }
+              return true;
+            });
+            // Overlap remote Git head discovery with the repository's merged-PR listing when
+            // unmerged candidates exist, avoiding back-to-back multi-second network waits.
+            const [remoteHeadsReady] = yield* Effect.all(
+              [
+                refreshRemoteMainBases,
+                preloadMergedPrBranches ? loadMergedPrBranches() : Effect.void,
+              ],
+              { concurrency: "unbounded" },
+            );
+            if (!remoteHeadsReady) return;
+          }
+          for (const revision of baseRefs) {
+            const resolved = yield* git.resolveCommit({ cwd, revision }).pipe(Effect.option);
+            if (Option.isSome(resolved)) baseSet.add(resolved.value.commitSha);
+          }
+          const bases = [...baseSet];
+          if (bases.length === 0) return;
+          for (const base of bases) {
+            yield* inspectMergedIntoBase(base);
           }
           let changed = false;
           for (const branch of candidates) {
@@ -4518,15 +4567,7 @@ const make = Effect.gen(function* () {
             const keep = (reason: string) =>
               repoEntries.push({ ...entry, reason: sentence(reason) });
             yield* Effect.gen(function* () {
-              if (
-                branch.worktreePath !== null &&
-                (yield* containsProjectRoot(
-                  yield* worktreePaths(branch.worktreePath),
-                  projects,
-                  projectRealPathCache,
-                ))
-              )
-                return keep("contains a project checkout");
+              if (yield* isProjectRootCandidate(branch)) return keep("contains a project checkout");
               let merged = mergedShasByBranch.get(branch.name)?.has(branch.sha) === true;
               if (!merged) {
                 for (const base of fallbackBases) {
