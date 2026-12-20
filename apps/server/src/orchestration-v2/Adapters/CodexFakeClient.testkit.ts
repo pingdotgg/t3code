@@ -36,6 +36,12 @@ export interface FakeCodexClientOptions {
     readonly turnId: string;
     readonly controller: FakeCodexClientController;
   }) => Effect.Effect<void, CodexError.CodexAppServerError>;
+  readonly onRequest?: (
+    method: string,
+    params: unknown,
+    controller: FakeCodexClientController,
+    defaultHandle: () => Effect.Effect<unknown, CodexError.CodexAppServerError>,
+  ) => Effect.Effect<unknown, CodexError.CodexAppServerError>;
 }
 
 interface FakeCodexClientController {
@@ -305,7 +311,8 @@ export const makeFakeCodexClient = Effect.fn("CodexFakeClient.make")(function* (
   ): Effect.Effect<unknown, CodexError.CodexAppServerError> =>
     Effect.suspend(() => {
       recordedRequests.push({ method, params });
-      return defaultHandleRequest(method, params);
+      const defaultHandle = () => defaultHandleRequest(method, params);
+      return options.onRequest?.(method, params, controller, defaultHandle) ?? defaultHandle();
     });
 
   const client: CodexClient.CodexAppServerClient["Service"] = {
@@ -335,6 +342,9 @@ export const makeFakeCodexClient = Effect.fn("CodexFakeClient.make")(function* (
 
   return { client, controller };
 });
+
+export const codexRpcError = (method: string, code: number, message: string) =>
+  new CodexError.CodexAppServerRequestError({ code, errorMessage: message, method });
 
 const codexTransportError = (detail: string) =>
   new CodexError.CodexAppServerProcessExitedError({

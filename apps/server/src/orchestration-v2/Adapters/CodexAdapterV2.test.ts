@@ -92,6 +92,7 @@ import {
   deriveCodexTurnId,
   layerAdapterTest,
 } from "./CodexAdapterV2.harness.testkit.ts";
+import { codexRpcError } from "./CodexFakeClient.testkit.ts";
 import { PROMPT_OFFERED_FIRST, tryPromptOffer } from "@t3tools/provider-testing/promptOffer";
 
 const replayTranscriptJson = Schema.fromJsonString(CodexReplay.CodexAppServerReplayTranscript);
@@ -15404,7 +15405,20 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                 forkedFromId: nativeThreadId,
               }),
             }),
-            ...exchange(7, "thread/archive", { threadId: nativeThreadId }, { result: {} }),
+            // This session never loaded the source thread again, so it asks before archiving.
+            ...exchange(
+              7,
+              "thread/list",
+              {
+                archived: true,
+                includedThreadIds: [nativeThreadId],
+                modelProviders: [],
+                useStateDbOnly: true,
+                limit: 1,
+              },
+              { result: { data: [] } },
+            ),
+            ...exchange(8, "thread/archive", { threadId: nativeThreadId }, { result: {} }),
           ],
         });
         const harness = yield* makeCodexReplayHarness(transcript);
@@ -15446,6 +15460,44 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           ),
         ),
       ),
+  );
+
+  it.effect.each(["archived", "active", "unrelated", "unsupported"] as const)(
+    "checks a previous session's archive before unloading a child (%s)",
+    (state) =>
+      Effect.gen(function* () {
+        const id = "previous-session-thread";
+        const { harness, thread, controller } = yield* openCodexHarness({
+          scenario: "codex-restarted-session",
+          client: {
+            onRequest: (method, params, _controller, defaultHandle) => {
+              if (method !== "thread/list") return defaultHandle();
+              assert.deepInclude(params, { archived: true, includedThreadIds: [id], limit: 1 });
+              if (state === "unsupported") {
+                return Effect.fail(codexRpcError(method, -32602, "unknown parameter"));
+              }
+              return Effect.succeed({
+                data: state === "active" ? [] : [{ id: state === "archived" ? id : "other" }],
+              });
+            },
+          },
+        });
+        const current = thread.currentProviderThread();
+        const providerThread = {
+          ...current,
+          nativeThreadRef: { ...current.nativeThreadRef!, nativeId: id },
+        };
+        const archive = harness.session.unloadThread!({ providerThread, archive: true });
+        yield* archive;
+        yield* archive;
+        assert.isTrue(harness.session.isThreadArchived!(providerThread));
+        const requests = controller.requests().map((request) => request.method);
+        assert.equal(requests.filter((method) => method === "thread/list").length, 1);
+        assert.equal(
+          requests.filter((method) => method === "thread/archive").length,
+          state === "archived" ? 0 : 1,
+        );
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
   it.effect("stops archiving a thread whose rollout Codex no longer finds", () =>
