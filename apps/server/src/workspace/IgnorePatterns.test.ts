@@ -83,4 +83,48 @@ describe("parseIgnoreFile", () => {
     expect(decide(pattern, `${"a".repeat(2_099)}b`)).toBeUndefined();
     expect(decide("a*b", "aab")).toBe("ignored");
   });
+
+  it("matches basename wildcards with and without ASCII prefixes only against the last segment", () => {
+    const rules = [
+      ".env.*",
+      "!.env.example",
+      "npm-debug.log*",
+      "tsconfig.*.json",
+      "build-*/",
+      "foo**bar",
+      "**baz",
+      "\\#hash*",
+      "\\!bang*",
+      "café*",
+      "線性*",
+      "[[:digit:]]*-tmp",
+    ].join("\n");
+
+    expect(decide(rules, "packages/web/.env.local")).toBe("ignored");
+    expect(decide(rules, "packages/web/.env.example")).toBe("included");
+    expect(decide(rules, ".env./notes.txt")).toBeUndefined();
+    expect(decide(rules, "apps/cli/npm-debug.log.1")).toBe("ignored");
+    expect(decide(rules, "npm-debug.log/keep.ts")).toBeUndefined();
+    expect(decide(rules, "apps/web/tsconfig.build.json")).toBe("ignored");
+    expect(decide(rules, "tsconfig./app.json")).toBeUndefined();
+    expect(decide(rules, "out/build-prod", true)).toBe("ignored");
+    expect(decide(rules, "out/build-prod", false)).toBeUndefined();
+    expect(decide(rules, "build-prod/index.ts", true)).toBeUndefined();
+    expect(decide(rules, "dir/fooXXbar")).toBe("ignored");
+    expect(decide(rules, "foo/bar")).toBeUndefined();
+    expect(decide(rules, "dir/x-baz")).toBe("ignored");
+    expect(decide(rules, "dir/x-bazy")).toBeUndefined();
+    expect(decide(rules, "dir/#hash-1")).toBe("ignored");
+    expect(decide(rules, "#hash-1/file.ts")).toBeUndefined();
+    expect(decide(rules, "dir/!bang-1")).toBe("ignored");
+    expect(decide(rules, "!bang-1/file.ts")).toBeUndefined();
+    expect(decide(rules, "docs/café-notes.md")).toBe("ignored");
+    expect(decide(rules, "café/notes.md")).toBeUndefined();
+    expect(decide(rules, "docs/線性代數")).toBe("ignored");
+    expect(decide(rules, "docs/線性/notes.md")).toBeUndefined();
+    expect(decide(rules, "tmp/4a-tmp")).toBe("ignored");
+    expect(decide(rules, "tmp/a4-tmp")).toBeUndefined();
+    expect(decide("foo*\\ ", "dir/foo1 ")).toBe("ignored");
+    expect(decide("foo*\\ ", "dir/foo1")).toBeUndefined();
+  });
 });
