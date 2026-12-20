@@ -2576,7 +2576,7 @@ it.layer(
         ["linux", "/bin/bash", undefined],
         ["win32", "C:\\Program Files\\Git\\bin\\bash.exe", ["--login", "-i"]],
         ["win32", "C:/Program Files/Git/bin/bash.exe", ["--login", "-i"]],
-        ["darwin", "/bin/zsh", ["-o", "nopromptsp"]],
+        ["darwin", "/bin/zsh", ["-l", "-o", "nopromptsp"]],
         ["linux", "/bin/zsh", ["-o", "nopromptsp"]],
         ["linux", "/opt/team\\zsh", undefined],
         ["win32", "pwsh.exe", POWERSHELL_ARGS],
