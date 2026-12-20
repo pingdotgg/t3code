@@ -34,7 +34,15 @@ export {
   type ComposerTrigger,
   type ComposerTriggerKind,
 } from "@t3tools/shared/composerTrigger";
-export type ComposerSlashCommand = "model" | "plan" | "default" | "side" | "btw" | "clear" | "fork";
+export type ComposerSlashCommand =
+  | "model"
+  | "plan"
+  | "default"
+  | "secret"
+  | "side"
+  | "btw"
+  | "clear"
+  | "fork";
 export type ComposerSubmissionIntent = "foreground" | "background" | "next" | "alternate";
 
 export function shouldHandleComposerMenuKey(
@@ -381,7 +389,7 @@ export function composerStateAtPromptEnd(
 
 export function parseStandaloneComposerSlashCommand(
   text: string,
-): Exclude<ComposerSlashCommand, "model" | "side" | "btw" | "clear" | "fork"> | null {
+): Extract<ComposerSlashCommand, "plan" | "default"> | null {
   const match = /^\/(plan|default)\s*$/i.exec(text.trim());
   if (!match) {
     return null;

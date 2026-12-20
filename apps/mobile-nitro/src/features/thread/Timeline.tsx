@@ -103,7 +103,11 @@ import { GuestBubbleTint, GuestMessageName } from "./guestMessageStyle.tsx";
 import { MessageMarkdown, useThreadLinkPress } from "./MessageMarkdown.tsx";
 import { useLinkedThreadReach } from "./ThreadAgentsScreen.tsx";
 import { useThreadInspectorPreviewOpener } from "./threadInspectorContext.ts";
-import { inlineReferencedAttachmentIds, userMessageMarkdown } from "./userMessageText.ts";
+import {
+  inlineReferencedAttachmentIds,
+  userMessageMarkdown,
+  withSecretNames,
+} from "./userMessageText.ts";
 import { HomeWidgetCard } from "./HomeWidgetCard.tsx";
 import { TimelineHtmlRender } from "./HtmlRender.tsx";
 import { TimelineMcpApp } from "./McpApp.tsx";
@@ -596,7 +600,10 @@ const AutomationMessage = memo(function AutomationMessage(props: {
       : undefined;
   const presentation = resolveUserMessagePresentation(message);
   const taskTitle = useScheduledTaskTitle(threadRef.environmentId, presentation.scheduledTaskId);
-  const body = splitUserMessageFileQuotes(presentation.text, message.context?.records);
+  const body = splitUserMessageFileQuotes(
+    withSecretNames(presentation.text),
+    message.context?.records,
+  );
   const citations = collectAssistantCitations(body.text);
   const withoutRefs = replaceComposerContextReferences(
     body.text,
@@ -721,7 +728,9 @@ const UserMessage = memo(function UserMessage(props: {
       : undefined;
   const presentation = resolveUserMessagePresentation(message);
   const body = splitUserMessageFileQuotes(
-    withoutVoiceReferences(presentation.text, message.context, message.attachments ?? []),
+    withSecretNames(
+      withoutVoiceReferences(presentation.text, message.context, message.attachments ?? []),
+    ),
     message.context?.records,
   );
   const citations = collectAssistantCitations(body.text);

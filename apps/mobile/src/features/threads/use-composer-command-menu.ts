@@ -147,6 +147,7 @@ export function buildComposerSlashCommandItems(
     readonly offersFork?: boolean;
     readonly offersSideChat?: boolean;
     readonly allowInteractionMode: boolean;
+    readonly offersSecret?: boolean;
     readonly selectedProviderStatus: Pick<
       ServerProvider,
       "driver" | "slashCommands" | "showInteractionModeToggle"
@@ -185,7 +186,17 @@ export function buildComposerSlashCommandItems(
     (item) => item.command.includes(query) && (item.command === "model" || allowInteractionMode),
   );
 
-  // Only the model picker works inside a message.
+  if (input.offersSecret && "secret".includes(query)) {
+    items.push({
+      id: "cmd:secret",
+      type: "slash-command",
+      command: "secret",
+      label: "/secret",
+      description: resolve(msg("Add a key or password, kept out of chat")),
+    });
+  }
+
+  // Only the model picker and /secret work inside a message.
   if (!input.atMessageStart) return items;
   if (input.offersSideChat) {
     for (const [command, description] of [
@@ -358,6 +369,7 @@ export function useComposerCommandMenu({
   onFreshSession,
   onForkLatest,
   offersSideChat = false,
+  onAddSecret,
 }: {
   readonly draftMessage: string;
   readonly ownerKey: string | null;
@@ -388,6 +400,8 @@ export function useComposerCommandMenu({
   readonly onFreshSession?: () => void;
   readonly onForkLatest?: ForkLatest | undefined;
   readonly offersSideChat?: boolean;
+  /** `/secret` opens the add-secret sheet, which inserts where the command was typed. */
+  readonly onAddSecret?: (target: ComposerDraftInsertion) => void;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -499,6 +513,7 @@ export function useComposerCommandMenu({
           offersFreshSession: onFreshSession !== undefined,
           offersSideChat,
           allowInteractionMode: onUpdateInteractionMode !== undefined,
+          offersSecret: onAddSecret !== undefined,
           selectedProviderStatus: selectedProviderStatus
             ? {
                 ...selectedProviderStatus,
@@ -726,7 +741,9 @@ export function useComposerCommandMenu({
       active = mapped;
       if (
         (item.type === "provider-slash-command" ||
-          (item.type === "slash-command" && item.command !== "model")) &&
+          (item.type === "slash-command" &&
+            item.command !== "model" &&
+            item.command !== "secret")) &&
         !isTriggerAtPromptStart(text, active)
       )
         return;
@@ -874,6 +891,13 @@ export function useComposerCommandMenu({
     if (item.type === "slash-command" && item.command === "model") {
       clearTrigger();
       onOpenModelPicker();
+      return;
+    }
+    if (item.type === "slash-command" && item.command === "secret" && onAddSecret) {
+      const cleared = replaceTextRange(text, active.rangeStart, active.rangeEnd, "");
+      setSelection({ start: cleared.cursor, end: cleared.cursor });
+      onChangeDraftMessage(cleared.text);
+      onAddSecret({ text: cleared.text, start: cleared.cursor, end: cleared.cursor });
       return;
     }
     if (item.type === "slash-command" && item.command === "fork" && onForkLatest) {
