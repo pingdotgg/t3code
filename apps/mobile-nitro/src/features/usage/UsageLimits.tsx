@@ -223,8 +223,26 @@ function PoolWindowRow(props: {
       ) : null}
       <View layout={{ flexDirection: "row", gap: 4 }}>
         {pool.columns.map((member, index) => {
+          // Columns stay aligned across limits, so an account without this limit says so.
           if (!member.window) {
-            return <View key={member.account.key} layout={{ flex: 1, height: 28 }} />;
+            return (
+              <View
+                key={member.account.key}
+                layout={{
+                  flex: 1,
+                  height: 28,
+                  paddingHorizontal: 4,
+                  justifyContent: "center",
+                  alignItems: "center",
+                  borderWidth: 1,
+                }}
+                style={{ borderColor: theme.border, cornerRadius: 6 }}
+              >
+                <Text fontSize={12} color={theme.secondary} numberOfLines={1}>
+                  {m(msg("Not reported"))}
+                </Text>
+              </View>
+            );
           }
           const { account, window } = member;
           const remaining = remainingPercent(window);

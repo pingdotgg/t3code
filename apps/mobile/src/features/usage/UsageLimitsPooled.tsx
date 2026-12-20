@@ -306,12 +306,21 @@ function PoolWindowRow({
       onLayout={(event) => setBarWidth(event.nativeEvent.layout.width)}
     >
       {pool.columns.map((member, index) => {
+        // Columns stay aligned across limits, so an account without this limit says so.
         if (!member.window)
           return (
             <View
               key={member.account.key}
-              className={wide ? "h-9 min-w-0 flex-1" : "h-7 min-w-0 flex-1"}
-            />
+              className={
+                wide
+                  ? "h-9 min-w-0 flex-1 items-center justify-center rounded-md border border-dashed border-border px-1"
+                  : "h-7 min-w-0 flex-1 items-center justify-center rounded-md border border-dashed border-border px-1"
+              }
+            >
+              <Text className="text-xs text-foreground-muted" numberOfLines={1}>
+                {gt`Not reported`}
+              </Text>
+            </View>
           );
         const { account, window } = member;
         const remaining = remainingPercent(window);
