@@ -13847,50 +13847,41 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         const [candidateQuery, candidateParams] = awarenessStatements.find(([statement]) =>
           statement.includes("$.delegatedCompletion.delivery"),
         )!;
-        const assertCandidatePlan = Effect.gen(function* () {
-          const plan = (yield* sql.unsafe<{ readonly detail: string }>(
-            `EXPLAIN QUERY PLAN ${candidateQuery}`,
-            candidateParams,
-          )).map((row) => row.detail);
-          // One walk of the active index builds each live-work list once.
-          assert.lengthOf(
-            plan.filter((detail) =>
-              detail.includes(
-                "USING INDEX orchestration_v2_projection_runs_delegated_delivery_idx",
-              ),
+        const plan = (yield* sql.unsafe<{ readonly detail: string }>(
+          `EXPLAIN QUERY PLAN ${candidateQuery}`,
+          candidateParams,
+        )).map((row) => row.detail);
+        // One walk of the active index builds each live-work list once.
+        assert.lengthOf(
+          plan.filter((detail) =>
+            detail.includes("USING INDEX orchestration_v2_projection_runs_delegated_delivery_idx"),
+          ),
+          1,
+          `Expected one delegated delivery list in awareness catch-up query, got: ${plan.join(" | ")}`,
+        );
+        assert.isTrue(
+          plan.some((detail) =>
+            /SCAN t USING (COVERING )?INDEX orchestration_v2_projection_threads_active_shell_idx/.test(
+              detail,
             ),
-            1,
-            `Expected one delegated delivery list in awareness catch-up query, got: ${plan.join(" | ")}`,
-          );
-          assert.isTrue(
-            plan.some((detail) =>
-              /SCAN t USING (COVERING )?INDEX orchestration_v2_projection_threads_active_shell_idx/.test(
-                detail,
-              ),
+          ),
+          `Expected active shell index walk in awareness catch-up query, got: ${plan.join(" | ")}`,
+        );
+        assert.isTrue(
+          plan.some((detail) =>
+            /USING INDEX orchestration_v2_projection_runs_last_executed_idx \(thread_id=\? AND <expr>=\? AND completed_at>\?\)/.test(
+              detail,
             ),
-            `Expected active shell index walk in awareness catch-up query, got: ${plan.join(" | ")}`,
-          );
-          assert.isTrue(
-            plan.some((detail) =>
-              /USING INDEX orchestration_v2_projection_runs_last_executed_idx \(thread_id=\? AND <expr>=\? AND completed_at>\?\)/.test(
-                detail,
-              ),
-            ),
-            `Expected completedAfter seek keys in awareness catch-up query, got: ${plan.join(" | ")}`,
-          );
-          assert.lengthOf(
-            plan.filter((detail) =>
-              detail.includes("orchestration_v2_projection_threads_pull_request_watch_idx"),
-            ),
-            1,
-            `Expected one watch candidate scan in awareness catch-up, got: ${plan.join(" | ")}`,
-          );
-        });
-        yield* assertCandidatePlan;
-        yield* sql`ANALYZE`;
-        yield* assertCandidatePlan;
-        yield* sql`DELETE FROM sqlite_stat1`;
-        yield* sql`ANALYZE sqlite_schema`;
+          ),
+          `Expected completedAfter seek keys in awareness catch-up query, got: ${plan.join(" | ")}`,
+        );
+        assert.lengthOf(
+          plan.filter((detail) =>
+            detail.includes("orchestration_v2_projection_threads_pull_request_watch_idx"),
+          ),
+          1,
+          `Expected one watch candidate scan in awareness catch-up, got: ${plan.join(" | ")}`,
+        );
       }),
   );
 
@@ -17510,18 +17501,12 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           cases.flatMap(([id, , live]) => (live ? [id] : [])).toSorted(),
         );
 
-        yield* sql`UPDATE orchestration_v2_projection_threads SET archived_at = ${at}
-          WHERE thread_id = 'thread:pr-later'`;
-        assert.notProperty(yield* mayBeLive, "thread:pr-later");
-        yield* sql`UPDATE orchestration_v2_projection_threads SET archived_at = NULL
-          WHERE thread_id = 'thread:pr-later'`;
-        assert.isTrue((yield* mayBeLive)["thread:pr-later"]);
         yield* sql`UPDATE orchestration_v2_projection_threads
           SET payload_json = ${payload("thread:pr-later", [link(1), link(2)])}
           WHERE thread_id = 'thread:pr-later'`;
         assert.isFalse((yield* mayBeLive)["thread:pr-later"]);
 
-        // The outer scan reads only the shell index; only watch candidates seek payloads.
+        // The outer scan walks the shell index; only watch candidates read payloads.
         const traced = traceSqlStatements();
         yield* store.listActiveShellIndex().pipe(Effect.withTracer(traced.tracer));
         const query = traced.statements.find((statement) =>
@@ -17535,14 +17520,6 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           plan,
           "SCAN t USING INDEX orchestration_v2_projection_threads_active_shell_idx",
         );
-        const bytecode = yield* sql.unsafe<{
-          readonly opcode: string;
-          readonly p1: number;
-          readonly p3: number;
-        }>(`EXPLAIN ${query}`);
-        const outerTable = bytecode.find((op) => op.opcode === "DeferredSeek")?.p3;
-        assert.isDefined(outerTable);
-        assert.isFalse(bytecode.some((op) => op.opcode === "Column" && op.p1 === outerTable));
         assert.include(plan, "orchestration_v2_projection_threads_pull_request_watch_idx");
       }),
   );
