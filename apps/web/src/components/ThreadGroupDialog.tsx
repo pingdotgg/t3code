@@ -229,19 +229,28 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
     const attempt = pendingThreadsAtom(
       request.kind === "add" ? targets.map((thread) => ({ thread, conflict: true })) : [],
     );
+    // A new group can be renamed and hidden before the last server replies.
+    const creating =
+      request.kind === "add" &&
+      targets.length > 1 &&
+      target &&
+      !groups.some((g) => g.id === target.id) &&
+      !retryGroups.some((g) => g.id === target.id)
+        ? createdGroupsAtom([target, ...retryGroups])
+        : undefined;
+    const releaseCreated = creating && appAtomRegistry.mount(creating);
     const release = appAtomRegistry.mount(attempt);
     const failed = await setGroups(targets.map((thread) => ({ thread, group: target })));
     const duringSave = appAtomRegistry.get(attempt);
+    const observed = creating && appAtomRegistry.get(creating);
+    releaseCreated?.();
     release();
     if (failed.length === 0) {
       close();
       return;
     }
     if (request.kind === "add") {
-      if (failed.length < targets.length && target && !groups.some((g) => g.id === target.id)) {
-        const known = appAtomRegistry.get(createdGroupsAtom(created));
-        if (!known.some((g) => g.id === target.id)) setCreated([target, ...known]);
-      }
+      if (observed && failed.length < targets.length) setCreated(observed);
       setFailedThreads(
         failed.map((failure) => {
           const firstMove = duringSave[failure.index];
