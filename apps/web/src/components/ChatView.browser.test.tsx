@@ -10,6 +10,7 @@ import {
   AuthTerminalOperateScope,
   AuthTerminalReadScope,
   ORCHESTRATION_V2_WS_METHODS,
+  ProviderInstanceId,
   RunId,
   ThreadId,
   WS_METHODS,
@@ -2170,4 +2171,105 @@ it("suppresses Coordinator unread dot during 1-RTT in full thread view only whil
   await vi.waitFor(() => {
     expect(folderDot()).toBeNull();
   });
+});
+
+it("merges same-account Antigravity instances in the Coordinator usage popover while keeping distinct accounts separate", async () => {
+  const coordinatorInstanceId = ProviderInstanceId.make("antigravity_anticoordinator");
+  const coordinatorModelSelection = { instanceId: coordinatorInstanceId, model: "gemini-3-pro" };
+  const baseLead = threadWithHistory("coord-usage-dedup-lead", 1, coordinatorModelSelection);
+  const lead = {
+    ...baseLead,
+    title: "[Coordinator] render",
+  };
+  const projectKey = `${ENVIRONMENT_ID}:/workspace/render`;
+  const makeAntigravityProvider = (input: {
+    readonly instanceId: string;
+    readonly displayName: string;
+    readonly email: string;
+    readonly checkedAt: string;
+    readonly usedPercent: number;
+  }) => ({
+    instanceId: input.instanceId,
+    driver: "antigravity",
+    displayName: input.displayName,
+    enabled: true,
+    installed: true,
+    version: "1.5.30",
+    status: "ready",
+    auth: { status: "authenticated", type: "oauth-personal", email: input.email },
+    checkedAt: input.checkedAt,
+    models: [{ slug: "gemini-3-pro", name: "Gemini 3 Pro", isCustom: false, capabilities: null }],
+    usageLimits: {
+      checkedAt: input.checkedAt,
+      windows: [
+        {
+          id: "gemini-5h",
+          kind: "session",
+          label: "Session",
+          usedPercent: input.usedPercent,
+          windowDurationMins: 300,
+          resetsAt: "2099-01-01T05:00:00.000Z",
+        },
+      ],
+    },
+  });
+  using cleanup = new DisposableStack();
+  cleanup.defer(() => useCoordinatorHubStore.getState().clearProjectCoordinator(projectKey));
+  using _environment = installFakeEnvironment([lead], {
+    settings: {
+      providerInstances: {
+        antigravity: { driver: "antigravity", enabled: true },
+        antigravity_work: { driver: "antigravity", enabled: true },
+        antigravity_anticoordinator: { driver: "antigravity", enabled: true },
+      },
+    },
+    providers: [
+      makeAntigravityProvider({
+        instanceId: "antigravity",
+        displayName: "Antigravity",
+        email: "jaccob@example.com",
+        checkedAt: "2026-03-17T19:15:00.000Z",
+        usedPercent: 25,
+      }),
+      makeAntigravityProvider({
+        instanceId: "antigravity_work",
+        displayName: "Antigravity Work",
+        email: "work@example.com",
+        checkedAt: "2026-03-17T19:12:00.000Z",
+        usedPercent: 60,
+      }),
+      makeAntigravityProvider({
+        instanceId: "antigravity_anticoordinator",
+        displayName: "Antigravity Coordinator",
+        email: "JACCOB@example.com",
+        checkedAt: "2026-03-17T19:10:00.000Z",
+        usedPercent: 10,
+      }),
+    ],
+  });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  await page.viewport(1400, 900);
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/coordinator/${encodeURIComponent(projectKey)}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+
+  await expect.element(page.getByTestId("project-coordinator-hub")).toBeVisible();
+  await page.getByRole("button", { name: "Usage limits" }).click();
+
+  const popover = page.getByRole("dialog", { name: "Usage limits" });
+  await expect.element(popover).toBeVisible();
+  const headings = [...document.querySelectorAll('[data-slot="popover-popup"] h3')].map((node) =>
+    node.textContent?.trim(),
+  );
+  expect(headings).toEqual([
+    "Antigravity Coordinator · Antigravity",
+    "Antigravity Work (antigravity_work)",
+  ]);
+  await expect.element(popover.getByText("75%").first()).toBeVisible();
+  await expect.element(popover.getByText("40%").first()).toBeVisible();
 });

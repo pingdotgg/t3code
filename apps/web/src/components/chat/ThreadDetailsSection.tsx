@@ -1,6 +1,8 @@
-import type { ComponentProps, ReactNode } from "react";
+import { useState, type ComponentProps, type ReactNode } from "react";
 
+import { observeResize } from "../../lib/observeResize";
 import { cn } from "../../lib/utils";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 export function ThreadDetailsSection({
   headingId,
@@ -17,6 +19,7 @@ export function ThreadDetailsSection({
   separated?: boolean;
   showHeading?: boolean;
 }) {
+  const [cutOffTitle, setCutOffTitle] = useState<string | null>(null);
   return (
     <section
       {...props}
@@ -35,12 +38,25 @@ export function ThreadDetailsSection({
           !showHeading && "hidden",
         )}
       >
-        <h3
-          id={headingId}
-          className="min-w-0 truncate text-2xs font-medium text-muted-foreground select-none"
+        <SharedTooltipTrigger
+          render={
+            <h3
+              id={headingId}
+              ref={(node) => {
+                if (node === null || !showHeading) return;
+                return observeResize(node, () =>
+                  setCutOffTitle(node.scrollWidth > node.clientWidth ? title : null),
+                );
+              }}
+              className="min-w-0 truncate text-2xs font-medium text-muted-foreground select-none"
+            />
+          }
+          label={title}
+          align="start"
+          disabled={!showHeading || cutOffTitle !== title}
         >
           {title}
-        </h3>
+        </SharedTooltipTrigger>
         {actions ? <div className="flex shrink-0 items-center gap-1">{actions}</div> : null}
       </div>
       {children}

@@ -10,7 +10,9 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   type LimitAccount,
+  accountKeyResolver,
   collectProviderUsageLimits,
+  nativeAccountReport,
   sameUsageLimitCommandCoverage,
   withUsageLimitsCommands,
   collectHttpQuotaSources,
@@ -1316,5 +1318,82 @@ describe("sameUsageLimitCommandCoverage", () => {
     ];
     expect(sameUsageLimitCommandCoverage(withCodex, withCodexLater)).toBe(true);
     expect(sameUsageLimitCommandCoverage(withCodex, [{ ...base, accounts: [] }])).toBe(false);
+  });
+});
+
+describe("accountKeyResolver", () => {
+  const antigravity = ProviderDriverKind.make("antigravity");
+  const claude = ProviderDriverKind.make("claudeAgent");
+
+  it("normalizes email ahead of credentialFingerprint, disambiguates workspaces, and returns null without identity", () => {
+    const first = provider({
+      driver: antigravity,
+      instanceId: ProviderInstanceId.make("antigravity_anticoordinator"),
+      auth: { status: "authenticated", email: " User@Example.com " },
+      usageLimits: {
+        checkedAt: "2026-09-03T11:00:00.000Z",
+        windows: [],
+        credentialFingerprint: "fp-a",
+      },
+    });
+    const second = provider({
+      driver: antigravity,
+      instanceId: ProviderInstanceId.make("antigravity"),
+      auth: { status: "authenticated", email: "user@example.com" },
+      usageLimits: {
+        checkedAt: "2026-09-03T11:00:00.000Z",
+        windows: [],
+        credentialFingerprint: "fp-b",
+      },
+    });
+    const otherDriver = provider({
+      driver: claude,
+      instanceId: ProviderInstanceId.make("claude"),
+      auth: { status: "authenticated", email: "user@example.com" },
+    });
+    const fpOnly = provider({
+      driver: antigravity,
+      instanceId: ProviderInstanceId.make("antigravity_fp"),
+      auth: { status: "authenticated" },
+      usageLimits: {
+        checkedAt: "2026-09-03T11:00:00.000Z",
+        windows: [],
+        credentialFingerprint: "fp-shared",
+      },
+    });
+    const unidentified = provider({
+      driver: antigravity,
+      instanceId: ProviderInstanceId.make("antigravity_unknown"),
+      auth: { status: "authenticated" },
+    });
+    const orgA = provider({
+      driver: claude,
+      instanceId: ProviderInstanceId.make("claude_a"),
+      auth: { status: "authenticated", email: "team@example.com", workspaceId: "org-a" },
+    });
+    const orgB = provider({
+      driver: claude,
+      instanceId: ProviderInstanceId.make("claude_b"),
+      auth: { status: "authenticated", email: "team@example.com", workspaceId: "org-b" },
+    });
+    const ambiguousWorkspace = provider({
+      driver: claude,
+      instanceId: ProviderInstanceId.make("claude_c"),
+      auth: { status: "authenticated", email: "team@example.com" },
+    });
+
+    const resolveKey = accountKeyResolver(
+      [first, second, otherDriver, fpOnly, unidentified, orgA, orgB, ambiguousWorkspace].map(
+        nativeAccountReport,
+      ),
+    );
+    expect(resolveKey(nativeAccountReport(first))).toBe("antigravity:user@example.com");
+    expect(resolveKey(nativeAccountReport(second))).toBe("antigravity:user@example.com");
+    expect(resolveKey(nativeAccountReport(otherDriver))).toBe("claudeAgent:user@example.com");
+    expect(resolveKey(nativeAccountReport(fpOnly))).toBe("antigravity:credential:fp-shared");
+    expect(resolveKey(nativeAccountReport(unidentified))).toBeNull();
+    expect(resolveKey(nativeAccountReport(orgA))).toBe("claudeAgent:team@example.com:org-a");
+    expect(resolveKey(nativeAccountReport(orgB))).toBe("claudeAgent:team@example.com:org-b");
+    expect(resolveKey(nativeAccountReport(ambiguousWorkspace))).toBeNull();
   });
 });
