@@ -1,7 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { ProjectId, type TaskFolder, ThreadId } from "@t3tools/contracts";
+import { type Project, ProjectId, type TaskFolder, ThreadId } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -18,6 +18,8 @@ import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as WorktreeRestore from "./restoreMissingWorktree.ts";
 import * as TaskFolders from "./TaskFolders.ts";
+import { layerTaskFoldersWithGit, taskFoldersTestProjectId } from "./TaskFolders.testkit.ts";
+import * as TaskFolderStore from "./TaskFolderStore.ts";
 
 const projectId = ProjectId.make("project:restore");
 
@@ -157,3 +159,75 @@ it.effect("puts back what a stopped removal took from a task folder's checkout",
     assert.isFalse(yield* fs.exists(aside));
   }).pipe(Effect.provide(layerWithTaskFolder(() => Effect.sync(() => taskFolder))));
 });
+
+const layerWithRealTaskFolders = WorktreeRestore.layerThreadWorktreeRestore.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      Layer.effect(
+        GitWorkflowService.GitWorkflowService,
+        Effect.map(GitVcsDriver.GitVcsDriver, (git) =>
+          GitWorkflowService.GitWorkflowService.of({
+            createWorktree: git.createWorktree,
+            listLocalBranchNames: git.listLocalBranchNames,
+            pruneWorktrees: git.pruneWorktrees,
+          } as GitWorkflowService.GitWorkflowService["Service"]),
+        ),
+      ),
+      Layer.mock(ProjectService.ProjectService)({
+        getById: () => Effect.succeedSome({ id: taskFoldersTestProjectId } as Project),
+      }),
+    ),
+  ),
+  Layer.provideMerge(
+    layerTaskFoldersWithGit({ workspaceRoot: "", trackedFolders: [], thread: null }),
+  ),
+  Layer.provideMerge(GitVcsDriver.layer.pipe(Layer.provide(VcsProcess.layer))),
+  Layer.provideMerge(ServerSettings.layerTest()),
+  Layer.provideMerge(ServerConfig.layerTest("/repo", { prefix: "t3-restore-worktree-" })),
+  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+);
+
+it.effect("runs setup again when a task folder's own folder is recreated", () =>
+  Effect.gen(function* () {
+    const { fs, path, workspaceRoot, worktreePath, git, restore, thread } = yield* fixture;
+    const store = yield* TaskFolderStore.TaskFolderStore;
+    yield* git(workspaceRoot, ["branch", thread.branch]);
+    yield* store.put({
+      root: worktreePath,
+      projectId: taskFoldersTestProjectId,
+      projectRoot: workspaceRoot,
+      anchor: workspaceRoot,
+      projectPath: worktreePath,
+      projectIsWorktree: true,
+      repositories: [],
+    });
+    yield* restore.restore(thread);
+    assert.isTrue(yield* fs.exists(path.join(worktreePath, ".git")));
+    assert.equal((yield* restore.takeRecreated(thread.id))?.worktreePath, worktreePath);
+
+    yield* restore.restore(thread);
+    assert.isUndefined(yield* restore.takeRecreated(thread.id));
+  }).pipe(Effect.provide(layerWithRealTaskFolders)),
+);
+
+it.effect("leaves setup alone when only a plain task folder's repository is recreated", () =>
+  Effect.gen(function* () {
+    const { fs, path, workspaceRoot, worktreePath, git, restore, thread } = yield* fixture;
+    const store = yield* TaskFolderStore.TaskFolderStore;
+    const api = path.join(worktreePath, "api");
+    yield* git(workspaceRoot, ["branch", thread.branch]);
+    yield* fs.makeDirectory(worktreePath, { recursive: true });
+    yield* store.put({
+      root: worktreePath,
+      projectId: taskFoldersTestProjectId,
+      projectRoot: path.dirname(workspaceRoot),
+      anchor: path.dirname(workspaceRoot),
+      projectPath: worktreePath,
+      projectIsWorktree: false,
+      repositories: [{ repositoryPath: workspaceRoot, worktreePath: api, name: "api" }],
+    });
+    yield* restore.restore(thread);
+    assert.isTrue(yield* fs.exists(path.join(api, ".git")));
+    assert.isUndefined(yield* restore.takeRecreated(thread.id));
+  }).pipe(Effect.provide(layerWithRealTaskFolders)),
+);
