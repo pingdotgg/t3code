@@ -188,6 +188,8 @@ export class TaskFolders extends Context.Service<
         readonly branch: string;
         /** The project's own command made the checkouts, from whatever start it chose. */
         readonly laidOutByProject: boolean;
+        /** Repositories that already had the branch before the layout command ran. */
+        readonly existingBranchIn?: ReadonlySet<string>;
         /** A repository's worktree starts from the commit just fetched from its remote. */
         readonly repositoriesStartedFromOrigin: boolean;
         /** Optional repositories of the plan that could not get a worktree, and why. */
@@ -231,6 +233,7 @@ export class TaskFolders extends Context.Service<
       /** Anything but permitted leaves the project's teardown command out. */
       readonly projectCommands: ProjectCommandsNow;
       readonly deleteBranch?: string | undefined;
+      readonly deleteBranchIn?: ReadonlySet<string> | undefined;
       readonly inspect?: (
         checkout: TaskFolderCheckout,
         phase: "teardown" | "remove",
@@ -1106,7 +1109,10 @@ const make = Effect.gen(function* () {
       return yield* removeCheckout(
         checkout,
         force,
-        keepBranchIn.has(checkout.repositoryPath) ? undefined : input.deleteBranch,
+        keepBranchIn.has(checkout.repositoryPath) ||
+          input.deleteBranchIn?.has(checkout.repositoryPath) === false
+          ? undefined
+          : input.deleteBranch,
         allowUntracked,
       ).pipe(
         Effect.as(true),
@@ -1433,6 +1439,7 @@ const make = Effect.gen(function* () {
             taskFolder,
             branch,
             laidOutByProject: true,
+            existingBranchIn: hadBranch,
             repositoriesStartedFromOrigin: false,
             skippedRepositories: [],
           };
