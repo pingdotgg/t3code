@@ -76,20 +76,47 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("NonBlockingSpa
       // Kernels refuse to exec a directory with EACCES, which the spawner mirrors, or with
       // EISDIR, which no access check can predict.
       const directoryOutcome = yield* outcome(directory).pipe(Effect.provide(NodeServices.layer));
-      const directoryCases =
-        "reason" in directoryOutcome && directoryOutcome.reason === "PermissionDenied"
+      const directoryDenied =
+        "reason" in directoryOutcome && directoryOutcome.reason === "PermissionDenied";
+      const directoryCases = directoryDenied
+        ? {
+            "a directory in PATH": ChildProcess.make("tool", [], {
+              env: { PATH: `${root}/dironly` },
+            }),
+            "a directory before an executable in PATH": ChildProcess.make("tool", [], {
+              env: { PATH: `${root}/dironly:${root}/fresh` },
+            }),
+            "an explicit path to a directory": directory,
+          }
+        : {};
+
+      const chainedMissing = ChildProcess.make(`${root}/wrap-missing`, []);
+      // Some hosts fail a script whose interpreter is a script with an errno other than the
+      // ENOENT, EACCES and ELOOP Linux gives, which no access check can predict.
+      const chainedMissingOutcome = yield* outcome(chainedMissing).pipe(
+        Effect.provide(NodeServices.layer),
+      );
+      const chainedCases =
+        "reason" in chainedMissingOutcome && chainedMissingOutcome.reason === "NotFound"
           ? {
-              "a directory in PATH": ChildProcess.make("tool", [], {
-                env: { PATH: `${root}/dironly` },
-              }),
-              "a directory before an executable in PATH": ChildProcess.make("tool", [], {
-                env: { PATH: `${root}/dironly:${root}/fresh` },
-              }),
-              "an explicit path to a directory": directory,
-              "a script chained to a directory interpreter": ChildProcess.make(
-                `${root}/wrap-dir`,
+              "a script chained to a missing interpreter": chainedMissing,
+              "a script chained to a non-executable interpreter": ChildProcess.make(
+                `${root}/wrap-non-exec`,
                 [],
               ),
+              "a six-script shebang chain": ChildProcess.make(`${root}/chain-5`, []),
+              "a six-script chain to a missing interpreter": ChildProcess.make(
+                `${root}/mchain-5`,
+                [],
+              ),
+              ...(directoryDenied
+                ? {
+                    "a script chained to a directory interpreter": ChildProcess.make(
+                      `${root}/wrap-dir`,
+                      [],
+                    ),
+                  }
+                : {}),
             }
           : {};
 
@@ -141,13 +168,6 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("NonBlockingSpa
           env: { PATH: `${root}/stale` },
         }),
         "a script whose interpreter is missing": ChildProcess.make(`${root}/orphan`, []),
-        "a script chained to a missing interpreter": ChildProcess.make(`${root}/wrap-missing`, []),
-        "a script chained to a non-executable interpreter": ChildProcess.make(
-          `${root}/wrap-non-exec`,
-          [],
-        ),
-        "a six-script shebang chain": ChildProcess.make(`${root}/chain-5`, []),
-        "a six-script chain to a missing interpreter": ChildProcess.make(`${root}/mchain-5`, []),
         "a missing explicit path": ChildProcess.make("./missing", [], { cwd: root }),
         "a non-executable explicit path": ChildProcess.make(`${root}/stale/tool`, []),
         "a missing cwd": ChildProcess.make("true", [], { cwd: `${root}/missing` }),
@@ -158,6 +178,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("NonBlockingSpa
         "a regular file cwd": ChildProcess.make("true", [], { cwd: `${root}/fresh/tool` }),
         "an unsearchable cwd": ChildProcess.make("true", [], { cwd: `${root}/no-exec` }),
         ...directoryCases,
+        ...chainedCases,
       };
       for (const [name, command] of Object.entries(commands)) {
         const native = yield* outcome(command).pipe(Effect.provide(NodeServices.layer));
