@@ -12,7 +12,6 @@ import {
   decodeServiceLauncherContext,
   SERVICE_LAUNCHER_CONTEXT_ENV,
 } from "../cloud/serviceProtocol.ts";
-import { resolveBaseDir } from "../os-jank.ts";
 import { databaseLiveBytes } from "../persistence/databaseMigrationHead.ts";
 import { migrationPrefetchBytes } from "../persistence/Migrations.ts";
 import { AGENT_THREAD_ENV } from "../preview/PortScanner.ts";
@@ -33,14 +32,12 @@ export const trialUnderLauncher = Effect.fn("cli.service_preflight.trial")(funct
   // one still running: a committed update repoints it without restarting the launcher.
   if (launcher.waitsForMigrations) return undefined;
   const available = yield* HostProcess.AvailableMemoryBytes;
-  // The server's database is in <T3 home>/userdata. A shell on the host may not have its T3CODE_HOME.
+  // The server's database is in <T3 home>/userdata. Always pass --base-dir so an outside shell's
+  // T3CODE_HOME cannot redirect the update away from this service.
   const path = yield* Path.Path;
   const baseDir = path.dirname(path.dirname(databasePath));
   return {
-    updateCommand:
-      baseDir === (yield* resolveBaseDir(undefined))
-        ? "t3 update --yes"
-        : `t3 update --yes --base-dir ${hostShellWord(yield* HostProcess.Platform, baseDir)}`,
+    updateCommand: `t3 update --yes --base-dir ${hostShellWord(yield* HostProcess.Platform, baseDir)}`,
     launcherVersion:
       launcherProtocol === 3
         ? yield* installedLauncherVersion().pipe(Effect.provide(ProcessRunner.layer))
