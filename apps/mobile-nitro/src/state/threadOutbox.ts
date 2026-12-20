@@ -192,15 +192,10 @@ export function withLaunchingThreads(
 
 let mutations: Promise<void> = Promise.resolve();
 const removalEpochs = new Map<EnvironmentId, number>();
-const pendingDiskCleanup = new Set<MessageId>();
-
-const withoutPendingCleanup = (chats: ReadonlyArray<QueuedNewChat>) =>
-  pendingDiskCleanup.size === 0
-    ? chats
-    : chats.filter((chat) => !pendingDiskCleanup.has(chat.messageId));
+let pendingDiskCleanup: Array<QueuedNewChat["attachments"][number]> | undefined;
 
 function runSerialized<T>(fn: () => Promise<T>): Promise<T> {
-  const result = mutations.then(fn, fn);
+  const result = mutations.then(fn);
   mutations = result.then(
     () => undefined,
     () => undefined,
@@ -220,25 +215,29 @@ function publishOutbox(chats: ReadonlyArray<QueuedNewChat>) {
 
 async function writeOutbox(chats: ReadonlyArray<QueuedNewChat>): Promise<void> {
   await t3Platform().writeCacheFile(OUTBOX_FILE, encodeFile({ chats }));
-  for (const id of pendingDiskCleanup) {
-    if (!chats.some((chat) => chat.messageId === id)) pendingDiskCleanup.delete(id);
+  if (pendingDiskCleanup) {
+    discardAttachmentFiles(pendingDiskCleanup);
+    pendingDiskCleanup = undefined;
   }
 }
 
 const readOutbox = () => appAtomRegistry.get(threadOutboxAtom);
 
-function replaceChat(
-  messageId: MessageId,
-  change: (chat: QueuedNewChat) => QueuedNewChat | null,
-): Promise<void> {
+// Delivery and machine removal are final even if saving fails. The next successful
+// write persists the whole list, so only then can we discard the old file's attachments.
+function settleChats(matches: (chat: QueuedNewChat) => boolean, failure?: string) {
   return runSerialized(async () => {
-    const chats = withoutPendingCleanup(readOutbox()).flatMap((chat) => {
-      if (chat.messageId !== messageId) return [chat];
-      const next = change(chat);
-      return next === null ? [] : [next];
+    const current = readOutbox();
+    if (!pendingDiskCleanup && !current.some(matches)) return;
+    const chats = current.flatMap((chat) => {
+      if (!matches(chat)) return [chat];
+      attempts.delete(chat.messageId);
+      if (failure !== undefined) return [{ ...chat, failure }];
+      (pendingDiskCleanup ??= []).push(...chat.attachments);
+      return [];
     });
-    await writeOutbox(chats);
     publishOutbox(chats);
+    await writeOutbox(chats).catch(() => undefined);
   });
 }
 
@@ -297,8 +296,6 @@ function pruneDelivered() {
 }
 
 function finish(chat: QueuedNewChat, attachments: DeliveredChat["attachments"] = chat.attachments) {
-  attempts.delete(chat.messageId);
-  discardAttachmentFiles(chat.attachments);
   releaseSavedModelPick(chat, chat.modelSelection);
   const { environmentId, threadId, messageId, text, createdAt } = chat;
   appAtomRegistry.set(deliveredChatsAtom, [
@@ -310,7 +307,7 @@ function finish(chat: QueuedNewChat, attachments: DeliveredChat["attachments"] =
     pruneDelivered,
   );
   pruneDelivered();
-  return replaceChat(chat.messageId, () => null);
+  return settleChats((current) => current.messageId === chat.messageId);
 }
 
 function scheduleRetry(chat: QueuedNewChat) {
@@ -322,9 +319,8 @@ function scheduleRetry(chat: QueuedNewChat) {
 
 /** A refused chat stays listed as Unsent for Retry or Delete; the alert says why it stopped. */
 function fail(chat: QueuedNewChat, message: string) {
-  attempts.delete(chat.messageId);
   alert(mNow(msg("Could not start thread")), message);
-  return replaceChat(chat.messageId, (current) => ({ ...current, failure: message }));
+  return settleChats((current) => current.messageId === chat.messageId, message);
 }
 
 /**
@@ -332,7 +328,6 @@ function fail(chat: QueuedNewChat, message: string) {
  * as apps/mobile's outbox delivers a new task. A thread the server already has was delivered.
  */
 async function deliver(chat: QueuedNewChat) {
-  if (pendingDiskCleanup.has(chat.messageId)) return;
   inFlight.add(chat.messageId);
   try {
     const delivered = appAtomRegistry
@@ -517,15 +512,16 @@ export async function enqueueNewChat(
   const queued = !readEnvironmentReady(chat.environmentId);
   return runSerialized(async () => {
     if ((removalEpochs.get(chat.environmentId) ?? 0) !== startEpoch) return null;
-    const next = [...withoutPendingCleanup(readOutbox()), chat];
+    const next = [...readOutbox(), chat];
     try {
       await writeOutbox(next);
     } catch {
       return null;
     }
     if ((removalEpochs.get(chat.environmentId) ?? 0) !== startEpoch) {
-      pendingDiskCleanup.add(chat.messageId);
-      await writeOutbox(withoutPendingCleanup(readOutbox())).catch(() => undefined);
+      // The draft still owns these files. Retry a failed rollback in the queued removal.
+      pendingDiskCleanup = [];
+      await writeOutbox(readOutbox()).catch(() => undefined);
       return null;
     }
     publishOutbox(next);
@@ -535,8 +531,15 @@ export async function enqueueNewChat(
 
 /** Sends a refused chat again. */
 export function retryQueuedChat(messageId: MessageId): Promise<void> {
-  attempts.delete(messageId);
-  return replaceChat(messageId, ({ failure: _failure, ...chat }) => chat);
+  return runSerialized(async () => {
+    const chats = readOutbox().map((chat) => {
+      if (chat.messageId !== messageId) return chat;
+      const { failure: _failure, ...retry } = chat;
+      return retry;
+    });
+    await writeOutbox(chats);
+    publishOutbox(chats);
+  });
 }
 
 /** Keeps an unsent chat from sending, e.g. while its delete is confirmed; returns the release. */
@@ -552,7 +555,7 @@ export async function removeQueuedChat(messageId: MessageId): Promise<boolean> {
     const current = readOutbox();
     const chat = current.find((entry) => entry.messageId === messageId);
     if (chat === undefined) return true;
-    const next = withoutPendingCleanup(current).filter((entry) => entry.messageId !== messageId);
+    const next = current.filter((entry) => entry.messageId !== messageId);
     await writeOutbox(next);
     attempts.delete(messageId);
     publishOutbox(next);
@@ -568,15 +571,5 @@ clearWhenEnvironmentRemoved(async (environmentId) => {
   removalEpochs.set(environmentId, (removalEpochs.get(environmentId) ?? 0) + 1);
   // An outbox that could not be read is never written, so its file is not overwritten unread.
   if (!(await startThreadOutbox())) return;
-  await runSerialized(async () => {
-    const current = readOutbox();
-    const removed = current.filter((chat) => chat.environmentId === environmentId);
-    if (removed.length === 0 && pendingDiskCleanup.size === 0) return;
-    for (const chat of removed) pendingDiskCleanup.add(chat.messageId);
-    const remaining = withoutPendingCleanup(current);
-    await writeOutbox(remaining);
-    for (const chat of removed) attempts.delete(chat.messageId);
-    publishOutbox(remaining);
-    discardAttachmentFiles(removed.flatMap((chat) => chat.attachments));
-  });
+  await settleChats((chat) => chat.environmentId === environmentId);
 });
