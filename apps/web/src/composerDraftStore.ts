@@ -679,6 +679,7 @@ interface ComposerDraftStoreState {
     projectRef: ScopedProjectRef,
     draftId: DraftId,
     options?: {
+      preserveProjectDraft?: boolean;
       threadId?: ThreadId;
       branch?: string | null;
       worktreePath?: string | null;
@@ -3184,7 +3185,9 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                     mappedDraftId !== draftId || logicalKey === mappingKey,
                 ),
               );
-            nextLogicalProjectDraftThreadKeyByLogicalProjectKey[mappingKey] = draftId;
+            if (!options?.preserveProjectDraft || !previousThreadKeyForLogicalProject) {
+              nextLogicalProjectDraftThreadKeyByLogicalProjectKey[mappingKey] = draftId;
+            }
             const nextDraftThreadsByThreadKey: Record<string, DraftThreadState> = {
               ...state.draftThreadsByThreadKey,
               [draftId]: nextDraftThread,

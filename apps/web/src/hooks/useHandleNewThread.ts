@@ -46,10 +46,7 @@ import {
   threadHasStarted,
 } from "../lib/chatThreadActions";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import {
-  readPendingWorkspaceDefault,
-  trackPendingWorkspaceDefault,
-} from "../lib/draftWorkspaceDefaults";
+import { trackPendingWorkspaceDefault } from "../lib/draftWorkspaceDefaults";
 import { peekT3ProjectFile, readT3ProjectFile } from "../lib/t3ProjectFileDefaults";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentSummaries } from "../state/presentation";
@@ -146,30 +143,13 @@ export function createNewThreadHandler(router: AnyRouter) {
       setInteractionMode,
       setPrompt,
     } = useComposerDraftStore.getState();
-    const hasContent = (id: DraftId) =>
-      hasPendingKeys(id) ||
-      composerDraftHasUserContent(getComposerDraft(id)) ||
-      (options?.phoneDraft !== undefined &&
-        (getDraftSession(id)?.checkoutPullRequest != null ||
-          readPendingWorkspaceDefault(id) !== null));
+    const phone = options?.phoneDraft;
+    // Even an empty desktop composer can own a PR checkout or a multi-model selection.
+    const canReuse = (id: DraftId) =>
+      !phone && !hasPendingKeys(id) && !composerDraftHasUserContent(getComposerDraft(id));
     // Never over text the user wrote: a draft can gain some while this awaits.
     const seedPrompt = (draftId: DraftId) => {
-      const phone = options?.phoneDraft;
-      const prompt = phone?.text ?? options?.prompt;
-      if (prompt === undefined || hasContent(draftId)) return;
-      if (phone) {
-        setDraftThreadContext(draftId, {
-          environmentSelection: "manual",
-          ignoreWorktreeHistory: true,
-          worktreeRepositories: phone.repositories ?? null,
-          runtimeMode: phone.runtimeMode,
-          interactionMode: "default",
-        });
-        setModelSelection(draftId, phone.modelSelection, { explicit: true, replaceOptions: true });
-        setRuntimeMode(draftId, phone.runtimeMode);
-        setInteractionMode(draftId, "default");
-      }
-      setPrompt(draftId, prompt);
+      if (options?.prompt !== undefined && canReuse(draftId)) setPrompt(draftId, options.prompt);
     };
     const currentRouteTarget = getCurrentRouteTarget();
     const carrySourceShell =
@@ -316,7 +296,7 @@ export function createNewThreadHandler(router: AnyRouter) {
       markPromotedDraftThreadByRef(storedDraftThreadRef);
     }
     const emptyStoredDraftThread =
-      reusableStoredDraftThread && !hasContent(reusableStoredDraftThread.draftId)
+      reusableStoredDraftThread && canReuse(reusableStoredDraftThread.draftId)
         ? reusableStoredDraftThread
         : null;
     const latestActiveDraftThread: DraftThreadState | null = currentRouteTarget
@@ -410,7 +390,7 @@ export function createNewThreadHandler(router: AnyRouter) {
       // An open group draft stays that group's draft; an ordinary draft does not become one.
       latestActiveDraftThread.group?.id === group?.id &&
       latestActiveDraftThread.promotedTo == null &&
-      !hasContent(currentRouteTarget.draftId)
+      canReuse(currentRouteTarget.draftId)
     ) {
       if (
         hasBranchOption ||
@@ -450,16 +430,30 @@ export function createNewThreadHandler(router: AnyRouter) {
         ...(options?.envMode !== undefined || options?.startFromOrigin !== undefined
           ? { workspaceExplicit: true }
           : {}),
-        runtimeMode: defaultRuntimeMode,
+        runtimeMode: phone?.runtimeMode ?? defaultRuntimeMode,
+        ...(phone ? { preserveProjectDraft: true } : {}),
         ...(carryInteractionMode ? { interactionMode: carryInteractionMode } : {}),
         ...(group ? { group } : {}),
       });
-      applyStickyState(draftId);
-      const modelSelectionOverride = resolveModelSelectionOverride(draftId);
-      if (modelSelectionOverride) {
-        setModelSelection(draftId, modelSelectionOverride, { replaceOptions: true });
+      if (phone) {
+        setDraftThreadContext(draftId, {
+          environmentSelection: "manual",
+          ignoreWorktreeHistory: true,
+          worktreeRepositories: phone.repositories ?? null,
+          interactionMode: "default",
+        });
+        setModelSelection(draftId, phone.modelSelection, { explicit: true, replaceOptions: true });
+        setRuntimeMode(draftId, phone.runtimeMode);
+        setInteractionMode(draftId, "default");
+        setPrompt(draftId, phone.text);
+      } else {
+        applyStickyState(draftId);
+        const modelSelectionOverride = resolveModelSelectionOverride(draftId);
+        if (modelSelectionOverride) {
+          setModelSelection(draftId, modelSelectionOverride, { replaceOptions: true });
+        }
+        seedPrompt(draftId);
       }
-      seedPrompt(draftId);
       defaultEnvMode?.applyProjectFile(draftId);
       await router.navigate({
         to: "/draft/$draftId",
