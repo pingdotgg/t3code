@@ -1,12 +1,15 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   resolveSideThreadOpenTarget,
+  sideThreadComposer,
+  sideThreadKindOf,
   type SideThreadOpenIntent,
 } from "@t3tools/client-runtime/side-thread";
 import type {
   OrchestrationV2ThreadShell,
   ScopedThreadRef,
   SideThreadOpenTarget,
+  ThreadId,
 } from "@t3tools/contracts";
 
 import type { ToolCallDiffTarget } from "../diffPanelStore";
@@ -17,7 +20,9 @@ import { getClientSettings } from "../hooks/useSettings";
 import { linkedThreadRouteParams } from "../linkedThreadSurface";
 import { isElementOfAnyWindow } from "./ownerWindow";
 import { rightPanelHostRef, useRightPanelStore } from "../rightPanelStore";
-import { isThreadPoppedOut } from "../threadPopoutStore";
+import { readThreadShell } from "../state/entities";
+import { isThreadPoppedOut, threadPopoutWindow } from "../threadPopoutStore";
+import { requestWorkspaceFocus } from "./workspaceFocus";
 
 /** Whether an event started in the side chat pane (`data-side-chat-pane`), which the main chat ignores. */
 export function isInSideChatPane(target: EventTarget | null): boolean {
@@ -38,9 +43,9 @@ export interface SideChatParentPanel {
 
 /**
  * Where opening `threadRef` should route. A side chat opens as a tab of its parent and returns the
- * parent; any other thread returns `threadRef`. So does the side chat of a parent in a thread
- * pop-out, which shows no such tab, and for a click in a pop-out (`fromPopout`) a side chat in
- * its own window, which the pop-out's router raises. The main window keeps the parent.
+ * parent; any other thread returns `threadRef`. When the parent is popped out, its route in the
+ * main window is only a placeholder, so use the side chat's own route. A pop-out's router also
+ * raises a side chat that has its own window.
  */
 export function resolveThreadOpenRoute(
   threadRef: ScopedThreadRef,
@@ -59,8 +64,7 @@ export function resolveThreadOpenRoute(
 
 /**
  * Whether `panelRef`'s right panel can show `threadRef` as a tab: a thread of the same environment
- * that is not the one the panel belongs to. A thread pop-out shows one conversation, so its panel
- * takes none.
+ * that is not the one the panel belongs to.
  */
 function canOpenThreadInPanel(
   threadRef: ScopedThreadRef,
@@ -68,11 +72,7 @@ function canOpenThreadInPanel(
 ): panelRef is ScopedThreadRef {
   if (panelRef === null) return false;
   const host = rightPanelHostRef(panelRef);
-  return (
-    host.environmentId === threadRef.environmentId &&
-    host.threadId !== threadRef.threadId &&
-    !isThreadPoppedOut(host)
-  );
+  return host.environmentId === threadRef.environmentId && host.threadId !== threadRef.threadId;
 }
 
 /**
@@ -94,9 +94,29 @@ export function openSideThread(input: {
   if (target === "panel" && panelRef !== null) {
     useRightPanelStore.getState().openThread(panelRef, threadRef.threadId);
   } else {
+    // A pop-out stays mounted across navigation. Release its tab so the main view gets the editor.
+    const host = rightPanelHostRef(threadRef);
+    if (host !== threadRef && isThreadPoppedOut(host)) {
+      useRightPanelStore.getState().closeSurface(host, `thread:${threadRef.threadId}`);
+    }
     input.navigate(threadRef);
   }
   return target;
+}
+
+/** Focus the tab in its panel's window, preferring the composer when the thread has one. */
+export function focusPanelThread(panelRef: ScopedThreadRef, threadId: ThreadId) {
+  const child = scopeThreadRef(panelRef.environmentId, threadId);
+  const kind = sideThreadKindOf(readThreadShell(child)?.source);
+  requestWorkspaceFocus(
+    kind !== null && sideThreadComposer(kind) === "composer" && !isThreadPoppedOut(child)
+      ? {
+          area: "panel",
+          selector: `[data-side-chat-pane="${CSS.escape(threadId)}"] [data-workspace-area="composer"] [contenteditable="true"]`,
+        }
+      : { area: "panel" },
+    threadPopoutWindow(panelRef)?.document,
+  );
 }
 
 /**
@@ -113,7 +133,7 @@ export function openLinkedThreadRead(input: {
   const place = resolveSideThreadOpenTarget({
     preference: getClientSettings().sideThreadOpenTarget,
     intent: input.intent,
-    panelAvailable: panelRef !== null && !isThreadPoppedOut(rightPanelHostRef(panelRef)),
+    panelAvailable: panelRef !== null,
   });
   if (place === "panel" && panelRef !== null) {
     useRightPanelStore.getState().openLinkedThread(panelRef, target);

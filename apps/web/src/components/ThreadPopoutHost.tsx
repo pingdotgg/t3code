@@ -1,6 +1,7 @@
 import { APP_DISPLAY_NAME } from "~/branding";
 import { useBroadcastMode } from "~/hooks/useBroadcastMode";
 import { useAtomValue } from "@effect/atom-react";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type { KeybindingCommand, ScopedThreadRef } from "@t3tools/contracts";
 import { type NavigateOptions, RouterContextProvider, useRouter } from "@tanstack/react-router";
@@ -9,9 +10,10 @@ import { type CSSProperties, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { ComposerHandleContext } from "../composerHandleContext";
-import { OwnerWindowContext } from "../lib/ownerWindow";
+import { OwnerWindowContext, useOwnerWindow } from "../lib/ownerWindow";
 import { moveWorkspaceFocus, startWorkspaceFocusIn } from "../lib/workspaceFocus";
 import { usePanelAnimationSettings } from "../panelAnimations";
+import { selectActiveRightPanelSurface, useRightPanelStore } from "../rightPanelStore";
 import type { AppRouter } from "../router";
 import {
   type CommandHandlers,
@@ -189,8 +191,37 @@ export function ThreadPopoutHost() {
   return popouts.map((popout) => <ThreadPopoutWindow key={popout.key} popout={popout} />);
 }
 
-/** What the main window shows for a thread that is open in its own window. */
-export function PoppedOutThreadState({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
+/** A thread has one editor. Its own window takes precedence over a tab in another pop-out. */
+export function useOtherThreadPopout(threadRef: ScopedThreadRef | null) {
+  const view = useOwnerWindow();
+  const popouts = useThreadPopoutStore((state) => state.popouts);
+  const owner = useRightPanelStore(({ byThreadKey }) => {
+    if (!threadRef || popouts.length === 0) return;
+    const key = scopedThreadKey(threadRef);
+    return (
+      popouts.find((popout) => popout.key === key) ??
+      popouts.find(({ threadRef: host }) => {
+        if (host.environmentId !== threadRef.environmentId) return false;
+        const tab = selectActiveRightPanelSurface(byThreadKey, host);
+        return tab?.kind === "thread" && tab.threadId === threadRef.threadId;
+      })
+    );
+  });
+  return owner?.window === view ? undefined : owner?.threadRef;
+}
+
+/** Bringing a tab back leaves the window that hosted it open. */
+export function PoppedOutThreadState({
+  threadRef,
+  hostRef,
+}: {
+  readonly threadRef: ScopedThreadRef;
+  readonly hostRef: ScopedThreadRef;
+}) {
+  const bringBack = () => {
+    if (hostRef.threadId === threadRef.threadId) closeThreadPopout(threadRef);
+    else useRightPanelStore.getState().closeSurface(hostRef, `thread:${threadRef.threadId}`);
+  };
   return (
     <Empty className="flex-1">
       <EmptyHeader>
@@ -199,10 +230,10 @@ export function PoppedOutThreadState({ threadRef }: { readonly threadRef: Scoped
         </EmptyTitle>
       </EmptyHeader>
       <EmptyContent className="flex-row justify-center">
-        <Button size="sm" onClick={() => closeThreadPopout(threadRef)}>
+        <Button size="sm" onClick={bringBack}>
           <T>Bring back here</T>
         </Button>
-        <Button size="sm" variant="outline" onClick={() => revealThreadPopout(threadRef)}>
+        <Button size="sm" variant="outline" onClick={() => revealThreadPopout(hostRef)}>
           <T>Show window</T>
         </Button>
       </EmptyContent>

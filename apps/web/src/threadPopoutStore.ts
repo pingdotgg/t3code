@@ -57,11 +57,6 @@ function findThreadPopout(threadRef: ScopedThreadRef): ThreadPopout | undefined 
   return useThreadPopoutStore.getState().popouts.find((popout) => popout.key === key);
 }
 
-export function useThreadPopout(threadRef: ScopedThreadRef | null): ThreadPopout | undefined {
-  const key = threadRef === null ? null : scopedThreadKey(threadRef);
-  return useThreadPopoutStore((state) => state.popouts.find((popout) => popout.key === key));
-}
-
 /**
  * The pop-out the user is working in, if it is not the main window. The app's dialogs and toasts
  * are hosted once, in the main window's tree; they draw in this window so the user sees them.
@@ -93,13 +88,13 @@ export function isThreadPopoutFocused(threadRef: ScopedThreadRef): boolean {
   return findThreadPopout(threadRef)?.window.document.hasFocus() ?? false;
 }
 
-/** Shows a quote of the thread in its own window. */
+/** Shows a quote in the window of `hostRef`, in the thread or its panel. */
 export function showThreadPopoutCitation(
-  threadRef: ScopedThreadRef,
+  hostRef: ScopedThreadRef,
   citation: ThreadPopoutCitation,
 ): void {
   useThreadPopoutStore.setState((state) => ({
-    citations: { ...state.citations, [scopedThreadKey(threadRef)]: citation },
+    citations: { ...state.citations, [scopedThreadKey(hostRef)]: citation },
   }));
 }
 

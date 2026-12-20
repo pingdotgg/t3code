@@ -107,7 +107,6 @@ import {
   rightPanelHostRef,
   selectThreadRightPanelState,
   useRightPanelStore,
-  withoutConversationSurfaces,
 } from "../../rightPanelStore";
 
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
@@ -577,8 +576,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
   const navigate = useNavigate();
   const view = useOwnerWindow();
   const subagentsOpen = useRightPanelStore((state) => {
-    const stored = selectThreadRightPanelState(state.byThreadKey, rightPanelHostRef(ref));
-    const panel = view !== window ? withoutConversationSurfaces(stored) : stored;
+    const panel = selectThreadRightPanelState(state.byThreadKey, rightPanelHostRef(ref));
     return panel.isOpen && panel.activeSurfaceId === "subagents";
   });
   const toggleSubagents = () => {

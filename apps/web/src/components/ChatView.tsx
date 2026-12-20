@@ -226,7 +226,6 @@ import { PopoverCreateHandle } from "./ui/popover";
 import {
   selectThreadPanelOpen,
   selectThreadRightPanelState,
-  withoutConversationSurfaces,
   useRightPanelStore,
 } from "../rightPanelStore";
 import { isPreviewSupportedInRuntime } from "../previewStateStore";
@@ -810,16 +809,19 @@ export default function ChatView(props: ChatViewProps) {
   // thread once more before the route's params change.
   const routeCitationHref = useLocation({ select: selectAssistantCitationHref });
   const routeCitationKey = useLocation({ select: selectAssistantCitationKey });
-  // A pop-out's quote is its own: the URL belongs to the main window.
+  // A pop-out and its active side tab share a quote. The URL belongs to the main window.
+  const popoutKey =
+    view === window ? null : parentPanel ? scopedThreadKey(parentPanel.hostRef) : routeThreadKey;
   const popoutCitation = useThreadPopoutStore((state) =>
-    poppedOut ? state.citations[routeThreadKey] : undefined,
+    popoutKey === null ? undefined : state.citations[popoutKey],
   );
   const routeCitation =
     routeCitationHref === null ? null : assistantCitationFromLocation(routeCitationHref);
-  const locationCitation = poppedOut ? (popoutCitation?.citation ?? null) : routeCitation;
-  const citationActivation = poppedOut
-    ? (popoutCitation?.activation ?? "")
-    : (routeCitationKey ?? routeCitationHref ?? "");
+  const locationCitation = popoutKey === null ? routeCitation : (popoutCitation?.citation ?? null);
+  const citationActivation =
+    popoutKey === null
+      ? (routeCitationKey ?? routeCitationHref ?? "")
+      : (popoutCitation?.activation ?? "");
   const citationRequest = (
     locationCitation &&
     locationCitation.environmentId === environmentId &&
@@ -1372,12 +1374,9 @@ export default function ChatView(props: ChatViewProps) {
   if (anchorRunSettled) {
     setTimelineAnchor({ threadKey: activeThreadKey, messageId: null });
   }
-  const storedRightPanelState = useRightPanelStore((state) =>
+  const rightPanelState = useRightPanelStore((state) =>
     selectThreadRightPanelState(state.byThreadKey, activeThreadRef),
   );
-  const rightPanelState = poppedOut
-    ? withoutConversationSurfaces(storedRightPanelState)
-    : storedRightPanelState;
   const shouldUsePlanSidebarSheet = prefersPlanSidebarSheet && rightPanelState.maximized !== true;
   const activeRightPanelSurface = rightPanelState.isOpen
     ? (rightPanelState.surfaces.find((surface) => surface.id === rightPanelState.activeSurfaceId) ??
@@ -1397,11 +1396,9 @@ export default function ChatView(props: ChatViewProps) {
   const rightPanelOpen = rightPanelState.isOpen;
   const { active: panelAnimationsActive, durationMs: panelAnimationDurationMs } =
     usePanelAnimationSettings();
-  // `usePanelPresence` keeps the last open value and compares it by identity, so it takes the
-  // store's own object. An object built in this render is new each time, and renders forever.
   const rightPanelPresence = usePanelPresence(
     rightPanelOpen && activeThreadRef !== null,
-    storedRightPanelState,
+    rightPanelState,
     panelAnimationsActive,
     activeThreadKey,
     panelAnimationDurationMs,
@@ -1411,10 +1408,7 @@ export default function ChatView(props: ChatViewProps) {
     shouldUsePlanSidebarSheet && rightPanelPresent && rightPanelOpen;
   const rightPanelControlsAtRoot = rightPanelPresent && !shouldUsePlanSidebarSheet;
   // What the panel draws, which outlives `rightPanelState` while the panel animates closed.
-  const renderedRightPanelState =
-    rightPanelPresence.value !== null && poppedOut
-      ? withoutConversationSurfaces(rightPanelPresence.value)
-      : rightPanelPresence.value;
+  const renderedRightPanelState = rightPanelPresence.value;
   const renderedRightPanelSurfaces = renderedRightPanelState?.surfaces ?? [];
   const renderedRightPanelSurface =
     renderedRightPanelSurfaces.find(
@@ -2551,7 +2545,6 @@ export default function ChatView(props: ChatViewProps) {
   useProactivePanels({
     threadRef: isServerThread && !embedded ? activeThreadRef : null,
     enabled: settings.proactivePanelsEnabled && !shouldUsePlanSidebarSheet && !embedded,
-    poppedOut,
     settingsHydrated: clientSettingsHydrated,
     threadDetailLoading,
     runningTurnId: activeRunningTurnId,
@@ -3489,7 +3482,6 @@ export default function ChatView(props: ChatViewProps) {
   // Side chats do not nest or start from subagents, and older servers would fork a listed thread.
   const sideChatsOffered =
     !embedded &&
-    // A pop-out shows one conversation.
     !poppedOut &&
     canOperateThread &&
     activeThread?.lineage.sideChat !== true &&

@@ -35,6 +35,7 @@ import {
 } from "~/composerDraftStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { buildMessageContext } from "~/lib/composerContextRecords";
+import { openSideThread } from "~/lib/sideChatPane";
 import {
   forgetVoiceRecording,
   readVoiceRecording,
@@ -743,6 +744,47 @@ it("/side in a thread pop-out starts nothing and keeps the draft", async () => {
   );
   expect(dispatchedCommands().map((sent) => sent.type)).not.toContain("message.dispatch");
   expect(readComposerDraftPrompt(threadRef)).toBe(prompt);
+});
+
+it("keeps one editor for a draft when its thread opens in a pop-out's side panel", async () => {
+  const parent = threadWithHistory("panel-parent", 1);
+  const child = { ...threadWithHistory("panel-child", 1), sideChatOf: parent.id };
+  const parentRef = scopeThreadRef(ENVIRONMENT_ID, parent.id);
+  const childRef = scopeThreadRef(ENVIRONMENT_ID, child.id);
+  using _environment = installFakeEnvironment([parent, child]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    sideThreadOpenTarget: "main",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${child.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await expect.element(page.getByText(`Answer 0 for ${child.id}.`)).toBeVisible();
+  const draft = "Still working on this";
+  useComposerDraftStore.getState().setPrompt(childRef, draft);
+  expect(await openThreadPopout(parentRef, () => import("./threadPopoutChat"))).toBe(true);
+  const popout = threadPopoutWindow(parentRef)!.document;
+  const navigate = vi.fn();
+  await act(() => {
+    openSideThread({ threadRef: childRef, panelRef: parentRef, intent: "panel", navigate });
+  });
+  expect(navigate).not.toHaveBeenCalled();
+  const editor = '[data-testid="composer-editor"]';
+  await vi.waitFor(() =>
+    expect(popout.querySelector(`[data-side-chat-pane] ${editor}`)?.textContent).toContain(draft),
+  );
+  expect(document.querySelector(editor)).toBeNull();
+
+  await page.getByRole("button", { name: "Bring back here" }).click();
+  await expect.element(page.getByTestId("composer-editor")).toHaveTextContent(draft);
+  await vi.waitFor(() => expect(popout.querySelector("[data-side-chat-pane]")).toBeNull());
+  expect(threadPopoutWindow(parentRef)?.closed).toBe(false);
 });
 
 it("returns focus to the pop-out composer when one of its menus closes", async () => {

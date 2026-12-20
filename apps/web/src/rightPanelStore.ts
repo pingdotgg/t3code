@@ -313,7 +313,7 @@ interface RightPanelStoreState {
   show: (ref: ScopedThreadRef) => void;
   close: (ref: ScopedThreadRef) => void;
   setMaximized: (ref: ScopedThreadRef, maximized: boolean) => void;
-  toggleVisibility: (ref: ScopedThreadRef, inPopout?: boolean) => void;
+  toggleVisibility: (ref: ScopedThreadRef) => void;
   setThreadPanelOpen: (
     ref: ScopedThreadRef,
     presentation: ThreadPanelPresentation,
@@ -1698,20 +1698,12 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             return maximized ? { ...rest, maximized: true } : rest;
           }),
         ),
-      toggleVisibility: (ref, inPopout) =>
+      toggleVisibility: (ref) =>
         set((state) =>
-          userAction(state, scopedThreadKey(ref), (current) => {
-            // With only hidden tabs, explicitly opening the panel shows the launcher.
-            if (
-              inPopout &&
-              current.activeSurfaceId !== null &&
-              current.surfaces.every(isConversationSurface)
-            ) {
-              const { maximized: _maximized, ...rest } = current;
-              return { ...rest, isOpen: true, activeSurfaceId: null };
-            }
-            return { ...current, isOpen: !current.isOpen };
-          }),
+          userAction(state, scopedThreadKey(ref), (current) => ({
+            ...current,
+            isOpen: !current.isOpen,
+          })),
         ),
       setThreadPanelOpen: (ref, presentation, open) =>
         set((state) => ({
@@ -1835,27 +1827,6 @@ useRightPanelStore.subscribe((next, previous) => {
     }
   }
 });
-
-function isConversationSurface(surface: RightPanelSurface) {
-  return surface.kind === "thread" || surface.kind === "linked-thread";
-}
-
-/**
- * A panel as a thread pop-out shows it: without the tabs that hold another conversation. A
- * pop-out has one conversation, and the stored tabs wait for the thread to return.
- */
-export function withoutConversationSurfaces(state: ThreadRightPanelState): ThreadRightPanelState {
-  const surfaces = state.surfaces.filter((surface) => !isConversationSurface(surface));
-  if (surfaces.length === state.surfaces.length) return state;
-  if (
-    state.activeSurfaceId === null ||
-    surfaces.some((surface) => surface.id === state.activeSurfaceId)
-  ) {
-    return { ...state, surfaces };
-  }
-  const fallback = surfaces[0];
-  return fallback ? { ...state, surfaces, activeSurfaceId: fallback.id } : EMPTY_THREAD_STATE;
-}
 
 export function selectThreadRightPanelState(
   byThreadKey: Record<string, ThreadRightPanelState>,

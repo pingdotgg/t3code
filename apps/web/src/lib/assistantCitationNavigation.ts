@@ -24,7 +24,7 @@ import * as Base64Url from "effect/encoding/Base64Url";
 import * as Result from "effect/Result";
 import { useEffect } from "react";
 
-import { useRightPanelStore } from "../rightPanelStore";
+import { rightPanelHostRef, useRightPanelStore } from "../rightPanelStore";
 import {
   isThreadPoppedOut,
   revealThreadPopout,
@@ -114,8 +114,8 @@ export function useSideChatParentId(ref: ScopedThreadRef | null): ThreadId | nul
 }
 
 /**
- * Side chat quotes open on their parent thread, where the side chat is a tab. A parent in a
- * thread pop-out shows no such tab, so there the side chat's own page shows the quote.
+ * Side chat quotes open on their parent thread, where the side chat is a tab. A popped-out
+ * parent's route is a placeholder in the main window, so use the side chat's own page there.
  */
 export function assistantCitationRoute(
   citation: AssistantCitation,
@@ -147,18 +147,17 @@ export function assistantCitationNavigation(
 }
 
 /**
- * Goes to a clicked quote's source. A thread in its own window takes the quote and comes forward,
- * and the window of the click stays where it is: the route of such a thread is a placeholder in
- * the main window, and its tab on a parent is one too.
+ * A quote in a pop-out goes to the window that shows the source, including its active side tab.
+ * Its main window route would only show a placeholder.
  */
 export function openAssistantCitation(
   navigate: ReturnType<typeof useNavigate>,
   citation: AssistantCitation,
   parentThreadId: ThreadId | null,
 ) {
-  const threadRef = scopeThreadRef(citation.environmentId, citation.threadId);
-  if (revealThreadPopout(threadRef)) {
-    showThreadPopoutCitation(threadRef, { citation, activation: randomUUID() });
+  const host = rightPanelHostRef(scopeThreadRef(citation.environmentId, citation.threadId));
+  if (revealThreadPopout(host)) {
+    showThreadPopoutCitation(host, { citation, activation: randomUUID() });
     return;
   }
   void navigate(assistantCitationNavigation(citation, parentThreadId));

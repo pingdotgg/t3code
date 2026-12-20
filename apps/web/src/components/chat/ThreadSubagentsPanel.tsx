@@ -1,11 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { textDirection } from "~/textDirection";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import {
-  sideThreadComposer,
-  sideThreadKindOf,
-  type SideThreadOpenIntent,
-} from "@t3tools/client-runtime/side-thread";
+import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import {
   formatSubagentDisplayTitle,
@@ -49,13 +45,11 @@ import { createContext, Fragment, use, useState, type ReactNode } from "react";
 
 import { RelativeTime } from "~/components/RelativeTime";
 import { useSideThreadTrigger } from "~/hooks/useSideThreadTrigger";
-import { openSideThread } from "~/lib/sideChatPane";
+import { focusPanelThread, openSideThread } from "~/lib/sideChatPane";
 import { cn } from "~/lib/utils";
-import { requestWorkspaceFocus } from "~/lib/workspaceFocus";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { selectThreadRightPanelState, useRightPanelStore } from "~/rightPanelStore";
 import {
-  readThreadShell,
   useDescendantSubagentShells,
   useHiddenThreadKeys,
   useProjects,
@@ -123,7 +117,6 @@ interface PanelCtxValue {
   readonly canOperate: boolean;
   readonly canOperateWorkflow: boolean;
   readonly openSideThread: (threadId: ThreadId, intent: SideThreadOpenIntent) => void;
-  readonly openInMain: (threadId: ThreadId) => void;
   readonly stopTarget: (stopKey: string, target: PanelSubagentStopTarget) => void;
 }
 
@@ -142,20 +135,6 @@ function formatCompactPreview(raw: string | null | undefined): string | null {
     .replace(/[*`#]+/g, "")
     .trim();
   return subagentCardDetail(cleaned.length > 0 ? cleaned : raw);
-}
-
-function focusOpenedPanelThread(parentRef: ScopedThreadRef, childThreadId: ThreadId) {
-  const kind = sideThreadKindOf(
-    readThreadShell(scopeThreadRef(parentRef.environmentId, childThreadId))?.source ?? null,
-  );
-  requestWorkspaceFocus(
-    kind !== null && sideThreadComposer(kind) === "composer"
-      ? {
-          area: "panel",
-          selector: `[data-side-chat-pane="${CSS.escape(childThreadId)}"] [data-workspace-area="composer"] [contenteditable="true"]`,
-        }
-      : { area: "panel" },
-  );
 }
 
 function RowActionButton(props: {
@@ -774,7 +753,7 @@ function SubagentRowItem(props: {
               {childThreadId !== null ? (
                 <RowActionButton
                   label={gt`Open in main view`}
-                  onClick={() => ctx.openInMain(childThreadId)}
+                  onClick={() => ctx.openSideThread(childThreadId, "main")}
                 >
                   <ArrowUpRightIcon aria-hidden className="size-3.5" />
                 </RowActionButton>
@@ -884,13 +863,6 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
   for (const provider of providers ?? []) {
     providersByInstanceId.set(provider.instanceId, provider);
   }
-  const openInMain = (targetThreadId: ThreadId) => {
-    if (targetThreadId === threadId) return;
-    void navigate({
-      to: "/$environmentId/$threadId",
-      params: buildThreadRouteParams(scopeThreadRef(environmentId, targetThreadId)),
-    });
-  };
   const stopTarget = async (stopKey: string, target: PanelSubagentStopTarget) => {
     if (stoppingId !== null) return;
     setStoppingId(stopKey);
@@ -979,9 +951,8 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
                   params: buildThreadRouteParams(ref),
                 }),
             });
-            if (target === "panel") focusOpenedPanelThread(threadRef, targetThreadId);
+            if (target === "panel") focusPanelThread(threadRef, targetThreadId);
           },
-          openInMain,
           stopTarget: (stopKey, target) => void stopTarget(stopKey, target),
         }}
       >

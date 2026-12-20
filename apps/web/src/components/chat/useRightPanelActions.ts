@@ -13,9 +13,7 @@ import {
   type PreviewSessionSnapshot,
   type ServerSettings,
 } from "@t3tools/contracts";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { sideThreadComposer, sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
-import { readThreadShell } from "../../state/entities";
+import { focusPanelThread } from "../../lib/sideChatPane";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { useEffect } from "react";
 import {
@@ -262,18 +260,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
       focusTerminal(activeThreadRef, surface.activeTerminalId);
     }
     if (surface.kind === "thread") {
-      const kind = sideThreadKindOf(
-        readThreadShell(scopeThreadRef(activeThreadRef.environmentId, surface.threadId)),
-      );
-      // A thread with no composer, or one not known yet, takes focus as any other tab does.
-      requestWorkspaceFocus(
-        kind !== null && sideThreadComposer(kind) === "composer"
-          ? {
-              area: "panel",
-              selector: `[data-side-chat-pane="${CSS.escape(surface.threadId)}"] [data-workspace-area="composer"] [contenteditable="true"]`,
-            }
-          : { area: "panel" },
-      );
+      focusPanelThread(activeThreadRef, surface.threadId);
     }
     if (surface.kind === "diff" && !diffOpen) {
       onDiffPanelOpen?.();
@@ -286,7 +273,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
       closePreviewPanel();
       return;
     }
-    useRightPanelStore.getState().toggleVisibility(activeThreadRef, view !== window);
+    useRightPanelStore.getState().toggleVisibility(activeThreadRef);
     dockFloatingPreviewInPanel(activeThreadRef);
     focusActivePanelTerminal(activeThreadRef);
   };
