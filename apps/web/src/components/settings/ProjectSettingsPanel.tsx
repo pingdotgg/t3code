@@ -611,7 +611,7 @@ function ProjectDetail({
                 }}
                 onKeyDown={(event) => {
                   if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-                  if (event.key === "Escape" && (projectNameEditedRef.current || event.repeat)) {
+                  if (event.key === "Escape" && projectNameEditedRef.current) {
                     event.preventDefault();
                     event.stopPropagation();
                     projectNameEditedRef.current = false;
