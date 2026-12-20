@@ -200,6 +200,10 @@ export const makeFakeServer = (host: FakeHost, options: FakeServerOptions = {}) 
     revision: 0,
   }));
 
+  // Titles match in the client's own shell; the server finds no messages.
+  const threadSearches = answer(host, ORCHESTRATION_V2_WS_METHODS.searchThreads, () => ({
+    matches: [],
+  }));
   const searches = answer(host, WS_METHODS.projectsSearchEntries, ({ query }) => {
     const q = query.trim().toLowerCase();
     const entries = Object.keys(files)
@@ -418,6 +422,7 @@ export const makeFakeServer = (host: FakeHost, options: FakeServerOptions = {}) 
     threadLoads,
     threadStreams,
     searches,
+    threadSearches,
     reads,
     uploads,
     deletedAttachments,

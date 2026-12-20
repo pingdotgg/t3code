@@ -9184,7 +9184,16 @@ export const ComposerNoDeps = ComposerDef.make({
       if (pending === null || pending.seq !== seq) return $.model;
       return $.combine(
         ($) => $.evolve({ pendingSend: null, lastSendSeq: seq }),
-        ($) => (value === $.model.draft ? $.model : writeDraft($, value, cursor)),
+        ($) => {
+          // While a question is open the editor shows its answer, not the thread's draft.
+          const question = openQuestion($.model, $.props);
+          if (question === null) {
+            return value === $.model.draft ? $.model : writeDraft($, value, cursor);
+          }
+          return value === question.customAnswer || !answerTyping(question, $.props)
+            ? $.model
+            : withdrawRestoredAnswer($, question, value, cursor);
+        },
         ($) => sendOrWarn($, pending.alternate, messagesFor($.reads.i18n.locale), pending.variant),
       );
     },
