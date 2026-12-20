@@ -449,6 +449,15 @@ describe("wordsHast", () => {
     expect(wordsHtml("```math\nx_1\n```\n\n$a_1$ $b_1$")).toContain(
       '<pre><code class="language-math">x_1\n</code></pre>',
     );
+    // `\(…\)` and `\[…\]` stay escaped brackets, around TeX that Markdown leaves alone.
+    const tex = formula.slice(1, -1);
+    expect(wordsHtml(`\\(${tex}\\) and \\[${tex}\\]\n\n\\[\n${tex} \\\\\n+ a_{1}\n\\]`)).toBe(
+      `<p dir="ltr">(${tex}) and [${tex}]</p>\n<p dir="ltr">[\n${tex} \\\\\n+ a_{1}\n]</p>`,
+    );
+    // A footnote's formula comes last in Words' tree, wherever the message defines it.
+    const footnoted = wordsHtml("See[^1].\n\n[^1]: $a_1$\n\nThen $b_2$ and $c_{3}$.");
+    expect(footnoted.match(/Then \$b_2\$ and \$c_\{3\}\$\./g)).toHaveLength(1);
+    expect(footnoted.match(/\$a_1\$/g)).toHaveLength(1);
     // What follows a formula keeps its place in the message, as task edits and copying read it.
     const linked = `${formula} and [docs](https://example.org)`;
     const link = wordsHast(linked, ASSISTANT).children.flatMap((child) =>

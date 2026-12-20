@@ -1434,12 +1434,12 @@ interface WrittenMath {
 
 /**
  * With typesetting off, Markdown reads a formula's TeX as its own syntax: `_` and `*` become
- * emphasis and `\\` loses a backslash. This escapes the punctuation of each `$` formula Words
- * would typeset, so the formula shows as written and everything around it parses as before.
+ * emphasis and `\\` loses a backslash. This escapes the punctuation of each formula Words
+ * would typeset, so its TeX shows as written and everything around it parses as before.
  * Null when the message has no such formula.
  */
 function writtenMath(text: string, options: RenderOptions): WrittenMath | null {
-  if (text.indexOf("$") === text.lastIndexOf("$")) return null;
+  if (text.indexOf("$") === text.lastIndexOf("$") && !/\\[([]/.test(text)) return null;
   let formulas: Array<{ start: number; end: number; quotes: number }> = [];
   const find = (node: Root | Element, quotes: number) => {
     for (const child of node.children) {
@@ -1450,7 +1450,8 @@ function writtenMath(text: string, options: RenderOptions): WrittenMath | null {
         const start = child.position.start.offset!;
         const end = child.position.end.offset!;
         // Code stays the code it is without typesetting: a `math` block, and one between `$$`.
-        if (text[start] === "$" && !FENCE_LINE.test(text.slice(start, end))) {
+        const written = text.slice(start, end);
+        if (/^(?:\$|\\[([])/.test(written) && !FENCE_LINE.test(written)) {
           formulas.push({ start, end, quotes });
         }
       }
@@ -1459,16 +1460,22 @@ function writtenMath(text: string, options: RenderOptions): WrittenMath | null {
   // Read as with typesetting on: only with `texDelimiters` does Words tell a formula from the
   // `$` of a price, a file link or a code span.
   find(parse(text, { ...options, math: true, texDelimiters: true }), 0);
+  // Words moves footnotes to the end of its tree, wherever the message defines them.
+  formulas.sort((a, b) => a.start - b.start);
   while (formulas.length > 0) {
     // The message offsets of the escaped characters, in order.
     const escaped: number[] = [];
     let source = "";
     let from = 0;
     for (const { start, end, quotes } of formulas) {
-      source += text.slice(from, start);
+      // `\(` and `\[` stay the escaped brackets they are without typesetting, which a reply
+      // also writes around prose and links, so those keep their brackets and their delimiters.
+      const bracketed = text[start] === "\\";
+      const delimiter = bracketed ? 2 : 0;
+      source += text.slice(from, start + delimiter);
       // A quoted formula's later lines start with their quote's `>`, which is not its TeX.
       const marker = new RegExp(String.raw`\n(?:[ \t]*>){0,${quotes}}`, "y");
-      for (let index = start; index < end; index++) {
+      for (let index = start + delimiter; index < end - delimiter; index++) {
         const character = text[index]!;
         if (character === "\n") {
           marker.lastIndex = index;
@@ -1477,13 +1484,13 @@ function writtenMath(text: string, options: RenderOptions): WrittenMath | null {
           index += length - 1;
           continue;
         }
-        if (ASCII_PUNCTUATION.test(character)) {
+        if (ASCII_PUNCTUATION.test(character) && !(bracketed && "[]()".includes(character))) {
           escaped.push(index);
           source += "\\";
         }
         source += character;
       }
-      from = end;
+      from = end - delimiter;
     }
     source += text.slice(from);
     const toOriginal = (offset: number) => {
