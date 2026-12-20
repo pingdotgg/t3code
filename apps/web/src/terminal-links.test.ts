@@ -521,6 +521,15 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
+  it.each([
+    ["my dir/notes.txt:1: teh ==> the", "my dir/notes.txt:1"],
+    ["/tmp/my dir/notes.txt:1: teh ==> the", "/tmp/my dir/notes.txt:1"],
+  ])("opens the spaced file of the codespell typo %j at its line", (line, text) => {
+    expect(
+      extractTerminalLinks(line).map(({ text, start, end }) => ({ text, start, end })),
+    ).toEqual([{ text, start: 0, end: text.length }]);
+  });
+
   it("links nothing for hadolint's standard input", () => {
     expect(extractTerminalLinks("-:2 DL3008 warning: Pin versions in apt get install.")).toEqual(
       [],
