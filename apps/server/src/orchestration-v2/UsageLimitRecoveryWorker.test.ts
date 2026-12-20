@@ -260,14 +260,25 @@ describe("limitRecoveryCommand arming", () => {
           const service = yield* OrchestratorMcpService.OrchestratorMcpService;
           const orchestrator = yield* Orchestrator.OrchestratorV2;
           const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const eventSink = yield* EventSink.EventSinkV2;
           const parentThreadId = ThreadId.make("thread:task-cancel-limit-parent");
+          // Read the cursor before forking: `streamDomainEvents` reads it only once the fiber
+          // runs, so an event committed in between would be missed and the join would hang.
           const watch = (predicate: (event: OrchestrationV2DomainEvent) => boolean) =>
-            orchestrator.streamDomainEvents.pipe(
-              Stream.filter(predicate),
-              Stream.take(1),
-              Stream.runDrain,
-              Effect.forkScoped,
-            );
+            eventSink
+              .latestSequence()
+              .pipe(
+                Effect.flatMap((afterSequence) =>
+                  orchestrator
+                    .streamDomainEventsFrom(afterSequence)
+                    .pipe(
+                      Stream.filter(predicate),
+                      Stream.take(1),
+                      Stream.runDrain,
+                      Effect.forkScoped,
+                    ),
+                ),
+              );
           const turnRunning = () =>
             watch(
               (event) =>

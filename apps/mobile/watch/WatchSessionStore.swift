@@ -20,10 +20,11 @@ final class WatchSessionStore: NSObject {
   private(set) var hasSnapshot = false
   private(set) var replyStates: [String: ReplyState] = [:]
 
-  private var latestReplyIDs: [String: String] = [:]
+  private var pendingReplies: [String: (id: String, text: String)] = [:]
 
   private func updateReply(_ id: String, for key: String, state: ReplyState) {
-    guard latestReplyIDs[key] == id else { return }
+    guard pendingReplies[key]?.id == id else { return }
+    if state == .sent { pendingReplies[key] = nil }
     replyStates[key] = state
   }
 
@@ -41,9 +42,18 @@ final class WatchSessionStore: NSObject {
   func sendReply(_ text: String, to thread: WatchThread) {
     let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else { return }
+    pendingReplies[thread.id] = (UUID().uuidString, trimmed)
+    sendPendingReply(to: thread)
+  }
+
+  func retryReply(to thread: WatchThread) {
+    guard case .failed = replyStates[thread.id] else { return }
+    sendPendingReply(to: thread)
+  }
+
+  private func sendPendingReply(to thread: WatchThread) {
+    guard let (replyID, text) = pendingReplies[thread.id] else { return }
     let session = WCSession.default
-    let replyID = UUID().uuidString
-    latestReplyIDs[thread.id] = replyID
     guard session.activationState == .activated else {
       replyStates[thread.id] = .failed("Not connected to iPhone")
       return
@@ -56,7 +66,7 @@ final class WatchSessionStore: NSObject {
       "id": replyID,
       "environmentId": thread.environmentId,
       "threadId": thread.threadId,
-      "text": trimmed,
+      "text": text,
     ]
     guard session.isReachable else {
       session.transferUserInfo(payload)

@@ -40,6 +40,9 @@ struct ThreadDetailView: View {
           .padding(.top, 4)
           if let state = store.replyStates[thread.id] {
             ReplyStatus(state: state)
+            if case .failed = state {
+              Button("Retry") { store.retryReply(to: thread) }
+            }
           }
         }
       }

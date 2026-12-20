@@ -5,10 +5,10 @@ import { EditProvider, File, Virtualizer } from "@pierre/diffs/react";
 import { type EnvironmentId, type WorkflowDefinitionProblem } from "@t3tools/contracts";
 import {
   isAtomCommandInterrupted,
-  squashAtomCommandFailure,
+  atomCommandFailureMessage,
 } from "@t3tools/client-runtime/state/runtime";
 import { useBlocker } from "@tanstack/react-router";
-import { T, useGT, Var } from "gt-react";
+import { getMessages, T, useGT, Var } from "gt-react";
 import { FileCode2Icon, PlusIcon } from "lucide-react";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
@@ -17,7 +17,7 @@ import { requestConfirmDialog } from "../../confirmDialog";
 import { useTheme } from "../../hooks/useTheme";
 import { useDiffThemeName } from "../../lib/diffRendering";
 import { PREFERRED_HIGHLIGHTER } from "../../lib/syntaxHighlighting";
-import { isMacPlatform } from "../../lib/utils";
+import { cn, isMacPlatform } from "../../lib/utils";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -197,7 +197,9 @@ function Surface({
     const result = await save({ environmentId, input: { name, source: edited } });
     setSavingText(null);
     if (result._tag === "Failure") {
-      if (!isAtomCommandInterrupted(result)) setFailure(String(squashAtomCommandFailure(result)));
+      if (!isAtomCommandInterrupted(result)) {
+        setFailure(atomCommandFailureMessage(result, await getMessages()));
+      }
       return;
     }
     setProblems(result.value.problems);
@@ -367,12 +369,14 @@ workflow(
  */
 export default function WorkflowDefinitionEditor({
   environmentId,
+  grouped,
   file,
   away,
   onOpen,
   actions,
 }: {
   readonly environmentId: EnvironmentId;
+  readonly grouped: boolean;
   readonly file: string | null;
   /** The environment's name while it is not connected. */
   readonly away: string | null;
@@ -439,7 +443,7 @@ export default function WorkflowDefinitionEditor({
       if (!isAtomCommandInterrupted(result)) {
         setRefusal({
           at: target,
-          problems: [{ message: String(squashAtomCommandFailure(result)) }],
+          problems: [{ message: atomCommandFailureMessage(result, await getMessages()) }],
           deleted: false,
         });
       }
@@ -510,18 +514,29 @@ export default function WorkflowDefinitionEditor({
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {between}
-      <div className="scrollbar-gutter-both min-h-0 flex-1 overflow-auto">
-        <div className="mx-auto w-full max-w-3xl space-y-3 p-4 sm:p-6">
+      <div
+        className={cn(
+          "scrollbar-gutter-both",
+          grouped ? "contents" : "min-h-0 flex-1 overflow-auto",
+        )}
+      >
+        <div className={grouped ? "space-y-3" : "mx-auto w-full max-w-3xl space-y-3 p-4 sm:p-6"}>
           <div className="flex items-start gap-3">
-            <p className="min-w-0 flex-1 text-xs text-muted-foreground">
-              <T>
-                Every file in{" "}
-                <code className="font-mono text-foreground">
-                  <Var>{directory}</Var>
-                </code>{" "}
-                defines workflows. A change to one is picked up without a restart.
-              </T>
-            </p>
+            {grouped ? (
+              <code className="min-w-0 flex-1 self-center break-all text-xs text-muted-foreground">
+                {directory}
+              </code>
+            ) : (
+              <p className="min-w-0 flex-1 text-xs text-muted-foreground">
+                <T>
+                  Every file in{" "}
+                  <code className="font-mono text-foreground">
+                    <Var>{directory}</Var>
+                  </code>{" "}
+                  defines workflows. A change to one is picked up without a restart.
+                </T>
+              </p>
+            )}
             {single || !canChange ? null : naming === null ? (
               <Button size="sm" variant="outline" onClick={() => setNaming("")}>
                 <PlusIcon />

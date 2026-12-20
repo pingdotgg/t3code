@@ -8,6 +8,9 @@ import {
   type WordPart,
 } from "unbash";
 import { isPowerShellValueOption, powerShellParameter } from "./commandLabel.ts";
+import type { SyntaxToken } from "./syntaxTokens.ts";
+
+export { keyedLines, wordsOf, type SyntaxToken } from "./syntaxTokens.ts";
 
 /** starts[i]..ends[i] spans the original spelling of text[i], including escapes. */
 export interface EmbeddedScript {
@@ -15,13 +18,6 @@ export interface EmbeddedScript {
   readonly text: string;
   readonly starts: ReadonlyArray<number>;
   readonly ends: ReadonlyArray<number>;
-}
-
-export interface SyntaxToken {
-  readonly content: string;
-  readonly offset: number;
-  readonly color?: string;
-  readonly fontStyle?: number;
 }
 
 type TokenLines = ReadonlyArray<ReadonlyArray<SyntaxToken>>;
@@ -359,7 +355,16 @@ const DELIMITER_LANGUAGES: Record<string, string> = {
 
 /** Returns nothing for commands that do not parse cleanly. */
 export function embeddedScripts(command: string): EmbeddedScript[] {
-  return scriptsIn({ text: command }, 0);
+  if (!command.includes("\r\n")) return scriptsIn({ text: command }, 0);
+  // unbash reads \r as part of a word, so parse CRLF as LF; each LF spans its CRLF.
+  const starts: number[] = [];
+  const ends: number[] = [];
+  for (let index = 0; index < command.length; index += 1) {
+    if (command[index] === "\r" && command[index + 1] === "\n") continue;
+    starts.push(command[index] === "\n" && command[index - 1] === "\r" ? index - 1 : index);
+    ends.push(index + 1);
+  }
+  return scriptsIn({ text: command.replaceAll("\r\n", "\n"), starts, ends }, 0);
 }
 
 function scriptsIn(
