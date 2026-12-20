@@ -10,6 +10,7 @@ import type {
   ServerSettings as ServerSettingsValue,
   ThreadGroup,
 } from "@t3tools/contracts";
+import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
 import {
   latestExecutedRun,
   latestRootProviderFailure,
@@ -174,6 +175,7 @@ import { CommandReceiptStoreV2, type CommandReceiptV2 } from "./CommandReceiptSt
 import { idleCompactionWindow } from "./IdleCompaction.ts";
 import {
   ContextHandoffServiceV2,
+  isHandoffSourceRun,
   readForkHistoryItems,
   readInheritedHandoffItems,
   readSideChatDigest,
@@ -211,6 +213,7 @@ import {
 import * as EffectOutbox from "./EffectOutbox.ts";
 import { withCommandMetrics } from "../observability/Metrics.ts";
 import type { OrchestrationEffectRequestV2, PendingOrchestrationEffectV2 } from "./EffectOutbox.ts";
+import { renderHistory, selectHistory } from "@t3tools/provider-core/server/handoffBudget";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import {
@@ -1866,16 +1869,6 @@ function rootProviderThreadsForProvider(
         (right.lastRunOrdinal ?? 0) - (left.lastRunOrdinal ?? 0) ||
         DateTime.toEpochMillis(right.updatedAt) - DateTime.toEpochMillis(left.updatedAt),
     );
-}
-
-function isHandoffSourceRun(run: OrchestrationV2Run): boolean {
-  return (
-    run.status === "completed" ||
-    run.status === "failed" ||
-    run.status === "interrupted" ||
-    // A queued request cancelled before it started never reached any provider.
-    (run.status === "cancelled" && run.startedAt !== null)
-  );
 }
 
 function lastDeliveredRunForProviderThread(
@@ -8588,12 +8581,30 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         return;
       }
       const turn = latestProviderTurnForAttempt(projection.providerTurns, source.activeAttemptId);
-      const prompt = projection.messages.find((message) => message.id === source.userMessageId);
+      const resumed =
+        source.status === "cancelled" &&
+        turn?.nativeTurnRef?.strength === "weak" &&
+        source.manualContinuationOfRunId !== undefined &&
+        projection.attempts.find((attempt) => attempt.id === source.activeAttemptId)?.reason !==
+          "steering_restart"
+          ? unsentManualContinuationSource(
+              source,
+              yield* projectionStore
+                .getThreadRecords(command.threadId, ["runs", "attempts", "providerTurns"])
+                .pipe(mapDispatchError(command)),
+            )
+          : undefined;
+      const prompt =
+        resumed === undefined
+          ? projection.messages.find((message) => message.id === source.userMessageId)
+          : (yield* projectionStore
+              .getMessagesById(command.threadId, [resumed.userMessageId])
+              .pipe(mapDispatchError(command))).get(resumed.userMessageId);
       if (
         source.status === "cancelled" &&
         turn?.status === "cancelled" &&
         turn.nativeTurnRef?.strength === "weak" &&
-        prompt?.runId === source.id &&
+        prompt?.runId === (resumed ?? source).id &&
         prompt.createdBy === "user" &&
         prompt.scheduledTaskId === undefined &&
         (yield* providerAdapters.get(source.providerInstanceId).pipe(mapDispatchError(command)))
@@ -8610,6 +8621,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               (item.type === "user_message" && item.messageId === prompt.id) ||
               (item.providerTurnId === null &&
                 (item.type === "system_notice" ||
+                  (resumed !== undefined &&
+                    item.type === "notification" &&
+                    item.id ===
+                      idAllocator.derive.userTurnItem({ messageId: source.userMessageId })) ||
                   item.type === "handoff" ||
                   (item.status === "cancelled" &&
                     (item.type === "run_interrupt_request" ||
@@ -8621,12 +8636,41 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                     item.input === WORKSPACE_PREPARATION_INPUT))),
           )
         ) {
+          // A manual resume sent the stopped run's input instead of its own notification.
+          // Keep that association if the next explicit retry is cut short during setup.
+          if (resumed !== undefined) {
+            yield* emit(
+              events,
+              command,
+            )({
+              type: "run.updated",
+              threadId: command.threadId,
+              runId: source.id,
+              providerInstanceId: source.providerInstanceId,
+              occurredAt: yield* DateTime.now,
+              payload: { ...source, userMessageId: prompt.id },
+            });
+          }
           // Inline history went in the same unconfirmed prompt. Let the next send carry it again.
           const { contextHandoffs } = yield* projectionStore
             .getThreadRecords(command.threadId, ["contextHandoffs"])
             .pipe(mapDispatchError(command));
+          const promptItemId = idAllocator.derive.userTurnItem({ messageId: prompt.id });
           for (const { delivery, ...handoff } of contextHandoffs) {
             if (delivery?.status !== "inline" || delivery.runId !== source.id) continue;
+            // A manual retry may also have quoted its own stopped input as history.
+            if (handoff.history?.messages.some((message) => message.itemId === promptItemId)) {
+              const messages = handoff.history.messages.filter(
+                (message) => message.itemId !== promptItemId,
+              );
+              handoff.history = { ...handoff.history, messages };
+              const { context } = selectHistory({
+                ...handoff.history,
+                omittedItemIds: handoff.history.omittedItemIds ?? [],
+                budget: Infinity,
+              });
+              handoff.summaryText = renderHistory(messages, context);
+            }
             const now = yield* DateTime.now;
             yield* emit(
               events,
@@ -9616,7 +9660,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   .filter((candidate) => candidate.status === "queued")
                   .map((candidate) => candidate.queuePosition ?? candidate.ordinal),
               ) + 1),
-        requestedAt: now,
+        // Notification and message lanes interleave by request time.
+        requestedAt:
+          command.restartContinuationOfRunId !== undefined && steerFollowUpSource !== undefined
+            ? steerFollowUpSource.requestedAt
+            : now,
         startedAt: null,
         completedAt: null,
         checkpointId: null,
@@ -14068,7 +14116,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         nodeId: queuedRootNode.id,
         providerInstanceId: queuedRun.providerInstanceId,
         occurredAt: now,
-        payload: { ...queuedRun, queuePosition: 1 },
+        payload: { ...queuedRun, queuePosition: 1, queueHeld: false },
       });
       const stops =
         isLiveRun(target) && !(yield* stopReachedRun(command, command.threadId, target.id));
@@ -19625,6 +19673,32 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         command.dispatchMode.type === "queue_after_active")
     ) {
       yield* ensureLaunchWorktree(command);
+      // The restart worker needs the same lock. Let it restore the hold before a new
+      // client send can release followers and supersede the cancelled run.
+      if (
+        command.steerFollowUpOfRunId === undefined &&
+        command.restartContinuationOfRunId === undefined &&
+        command.createdBy === "user" &&
+        (command.creationSource === "web" || command.creationSource === "mobile")
+      ) {
+        const { runs } = yield* projectionStore
+          .getThreadRecords(command.threadId, ["runs"], {
+            runStatuses: [],
+            includeLatestExecutedRun: true,
+          })
+          .pipe(mapDispatchError(command));
+        const latest = runs[0];
+        if (
+          latest?.status === "cancelled" &&
+          (yield* awaitsRestartContinuation(latest).pipe(mapDispatchError(command))) &&
+          (yield* providerAdapters.get(latest.providerInstanceId).pipe(mapDispatchError(command)))
+            .holdUnconfirmedRestartPrompt
+        ) {
+          yield* effectOutbox
+            .awaitSettled(`effect:restart-continuation:${latest.id}`)
+            .pipe(mapDispatchError(command));
+        }
+      }
     }
     const dispatch = threadDispatch.withLock(
       commandThreadId(command),
