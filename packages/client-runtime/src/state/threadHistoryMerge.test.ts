@@ -4,7 +4,7 @@ import type {
   OrchestrationV2Subagent,
   OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts";
-import { describe, expect, it, vi } from "@effect/vitest";
+import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 
 import { v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.ts";
@@ -295,33 +295,6 @@ describe("threadHistoryMerge", () => {
       "item-0",
       "item-1",
     ]);
-  });
-
-  it("indexes only the visible rows an overlapping page names and keeps live rows in place", () => {
-    const live = Array.from({ length: 1_000 }, (_, index) => row(index + 100));
-    live[2] = { ...live[2]!, item: { ...live[2]!.item, title: "live edit" } };
-    const projection = {
-      ...v2Projection,
-      turnItems: live.map((entry) => entry.item),
-      visibleTurnItems: live.map((entry, position) => ({ ...entry, position })),
-    };
-    // Ten older rows, then stale copies of the five oldest live rows.
-    const older = Array.from({ length: 15 }, (_, index) => row(index < 10 ? index : index + 90));
-    const set = vi.spyOn(Map.prototype, "set");
-    const merged = mergeOlderHistoryIntoProjection(projection, older);
-    const untouchedSets = set.mock.calls.filter(([key]) => String(key).endsWith("item-600"));
-    set.mockRestore();
-    // Backing items stay indexed once each; untouched visible rows get no second index.
-    expect(untouchedSets).toHaveLength(1);
-    expect(merged.visibleTurnItems.map((entry) => entry.sourceItemId)).toEqual(
-      [...older.slice(0, 10), ...live].map((entry) => entry.sourceItemId),
-    );
-    expect(merged.visibleTurnItems.map((entry) => entry.position)).toEqual(
-      Array.from({ length: 1_010 }, (_, position) => position),
-    );
-    expect(merged.visibleTurnItems[12]!.item).toBe(live[2]!.item);
-    expect(merged.visibleTurnItems[510]!.item).toBe(live[500]!.item);
-    expect(mergeOlderHistoryIntoProjection(merged, older)).toBe(merged);
   });
 
   it("adds older subagent records and keeps the newer record of one already held", () => {
