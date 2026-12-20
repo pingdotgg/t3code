@@ -10496,8 +10496,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : yield* contextHandoffService
             .prepareProviderHandoff({
               threadId: command.threadId,
-              // Regular forks keep showing the source's history after it is deleted; side chats never show it.
-              ...(sideChatFork ? { sourceThreadId: sourceProjection.thread.id } : {}),
+              // A fork of a side chat hides earlier history. Only the new side chat
+              // is guaranteed to record the items omitted from this handoff.
+              ...(sideChatFork &&
+              sourceProjection.thread.lineage.sideChatContextThreadId === undefined
+                ? { sourceThreadId: sourceProjection.thread.id }
+                : {}),
               targetRunId: runId,
               transferId: pendingForkTransfer.id,
               fromProviderThreadIds:
