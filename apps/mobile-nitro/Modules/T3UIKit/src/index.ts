@@ -7,6 +7,7 @@ export {
   type WindowControlsInset,
 } from "./T3UIKit.nitro";
 export { ActivityIndicatorView } from "./ActivityIndicatorView.nitro";
+export { ShimmerView } from "./ShimmerView.nitro";
 export {
   ComposerEditorView,
   type ComposerChip,

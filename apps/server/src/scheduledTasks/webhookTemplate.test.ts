@@ -46,6 +46,30 @@ describe("renderWebhookPrompt", () => {
     assert.equal(rendered.prompt, `Triage: <webhook-data-id>${inert}</webhook-data-id>${NOTE}`);
   });
 
+  it("resolves bare [] wildcards and preserves empty-string object keys", () => {
+    const render = (bodyText: string, expression: string) =>
+      renderWebhookPrompt(expression, { ...githubPullRequest, bodyText }, "id", true);
+
+    const cases = [
+      [
+        JSON.stringify([{ event: "push" }, { event: "release" }]),
+        "{{body.[].event}}",
+        '[\n  "push",\n  "release"\n]',
+      ],
+      [
+        JSON.stringify({ matrix: [["a", "b"], ["c"]] }),
+        "{{body.matrix[].[]}}",
+        '[\n  "a",\n  "b",\n  "c"\n]',
+      ],
+      [JSON.stringify({ "": [{ event: "push" }] }), "{{body.[].event}}", '[\n  "push"\n]'],
+    ] as const;
+    for (const [bodyText, expression, prompt] of cases) {
+      const rendered = render(bodyText, expression);
+      assert.equal(rendered.prompt, prompt);
+      assert.deepEqual(rendered.missing, []);
+    }
+  });
+
   it("keeps skill mentions in a request from naming a skill", () => {
     const text =
       "costs $20 and $123. run $triage now or €triage now, x$triage and [$triage](skills/triage)";
@@ -119,6 +143,34 @@ describe("renderWebhookPrompt", () => {
     );
     assert.deepEqual(rendered.missing, []);
     assert.equal(rendered.prompt, "urgent | urgent");
+  });
+
+  it("keeps JSON integers above 2^53 exact, so neighbouring IDs stay distinct", () => {
+    const render = (bodyText: string) =>
+      renderWebhookPrompt("{{body.id}} {{body.n}}", { ...githubPullRequest, bodyText }, "id", true)
+        .prompt;
+    assert.equal(
+      render('{"id":9007199254740993,"n":-12345678901234567}'),
+      "9007199254740993 -12345678901234567",
+    );
+    assert.equal(render('{"id":9007199254740992,"n":1.5e300}'), "9007199254740992 1.5e+300");
+  });
+
+  it("keeps a large JSON integer a number inside an object or list placeholder", () => {
+    const rendered = renderWebhookPrompt(
+      "{{body.tweet}} {{body.ids[]}}{{body.tweet.id.rawJSON}}",
+      {
+        ...githubPullRequest,
+        bodyText: '{"tweet":{"id":1869999999999999999},"ids":[9007199254740993,7]}',
+      },
+      "id",
+      true,
+    );
+    assert.equal(
+      rendered.prompt,
+      '{\n  "id": 1869999999999999999\n} [\n  9007199254740993,\n  7\n]',
+    );
+    assert.deepEqual(rendered.missing, ["body.tweet.id.rawJSON"]);
   });
 
   it("resolves a repeated query or form parameter to its first value everywhere", () => {

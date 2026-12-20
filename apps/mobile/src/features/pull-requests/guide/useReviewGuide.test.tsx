@@ -50,6 +50,13 @@ vi.mock("../../../state/pull-requests", () => ({
     generateReviewGuide: { permissionAtom: () => "permission" },
   },
 }));
+vi.mock("../../../state/atom-registry", () => ({
+  appAtomRegistry: {
+    get: (number: number) => ({
+      waiting: number === 1 ? mocks.query.isPending : mocks.otherQuery.isPending,
+    }),
+  },
+}));
 vi.mock("../../../state/query", () => ({
   useEnvironmentQuery: (number: number) => ({ ...(number === 1 ? mocks.query : mocks.otherQuery) }),
 }));
@@ -140,19 +147,28 @@ it("preserves the polling deadline across rerenders and stops polling on blur or
   expect(mocks.query.refresh).toHaveBeenCalledTimes(1);
 
   act(() => vi.advanceTimersByTime(4_000));
-  mocks.query = { ...mocks.query, isPending: true, data: { run: { _tag: "Running" } } };
+  mocks.query = { ...mocks.query, data: { run: { _tag: "Running" } } };
   screen.render();
   expect(mocks.query.refresh).toHaveBeenCalledTimes(1);
   act(() => vi.advanceTimersByTime(1_000));
   expect(mocks.query.refresh).toHaveBeenCalledTimes(2);
 
+  mocks.query = { ...mocks.query, isPending: true };
+  screen.render();
+  act(() => vi.advanceTimersByTime(5_000));
+  expect(mocks.query.refresh).toHaveBeenCalledTimes(2);
+  mocks.query = { ...mocks.query, isPending: false };
+  screen.render();
+  act(() => vi.advanceTimersByTime(5_000));
+  expect(mocks.query.refresh).toHaveBeenCalledTimes(3);
+
   screen.focus(false);
   act(() => vi.advanceTimersByTime(10_000));
-  expect(mocks.query.refresh).toHaveBeenCalledTimes(2);
-  screen.focus(true);
   expect(mocks.query.refresh).toHaveBeenCalledTimes(3);
-  act(() => vi.advanceTimersByTime(5_000));
+  screen.focus(true);
   expect(mocks.query.refresh).toHaveBeenCalledTimes(4);
+  act(() => vi.advanceTimersByTime(5_000));
+  expect(mocks.query.refresh).toHaveBeenCalledTimes(5);
 
   mocks.query = { ...mocks.query, isPending: false, data: { run: { _tag: "Completed" } } };
   screen.render();

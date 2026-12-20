@@ -2,7 +2,7 @@ import { toHtml } from "hast-util-to-html";
 import { describe, expect, it } from "vite-plus/test";
 
 import { wordsHast } from "~/markdown/wordsHast";
-import { splitMarkdownBlocks } from "./markdownStreamBlocks";
+import { splitMarkdownBlocks, splitMarkdownStreamBlocks } from "./markdownStreamBlocks";
 
 // Whitespace between top-level blocks collapses in the rendered message.
 const renderMarkdown = (source: string, math = false) =>
@@ -20,7 +20,13 @@ const renderMarkdown = (source: string, math = false) =>
 
 const html = (source: string) => renderMarkdown(source);
 
-const punctuatedHeadings = ["Step 1: Install"];
+// The fence opens after the second block; the HTML in it is code.
+const fencedHtmlAfterTwoBlocks = [
+  "If x < y, continue.\n\nSelect this paragraph.\n\n```html\n<div>\n\n</div>\n```\n\nDone.",
+  '## Edit `file`\n\nIntro\n\n```html\n<div id="edit-file">\n```\n\n[back](#edit-file)',
+];
+
+const punctuatedHeadings = ["Step 1: Install", "Edit `markdown-stream.ts` and **wordsHast**"];
 
 describe("splitMarkdownBlocks", () => {
   it.each([
@@ -41,6 +47,30 @@ describe("splitMarkdownBlocks", () => {
     "Hi <center>x\n\nb</center> c",
     "See \\\\`a` <details>x `b`\n\nbody</details>",
     "See \\``a` <details>x `b`\n\nbody</details>",
+    "Look at `foo\nbar` <details><summary>More</summary> `baz`\n\nHidden body</details>",
+    "a ` b\nUse `<details>` x\n\nbody</details>",
+    "## `foo`\n\ntext\n\n## **foo**\n\n[back](#foo-1)",
+    '## `foo`\n\nSee <a id="foo">x</a>\n\n[foo](#foo)',
+    'See <a id="foo">x</a>\n\n## `foo`\n\n[foo](#foo)',
+    '## Foo\n\nSee <a id="foo">x</a>\n\n[foo](#foo)',
+    'See <a id="foo">x</a>\n\n## Foo\n\n[foo](#foo)',
+    "## Foo\n\nSee <span ID='foo'>x</span>\n\n[foo](#foo)",
+    "## Foo\n\nSee <span id=foo>x</span>\n\n[foo](#foo)",
+    '## Foo\n\nSee <a\n  id="foo">x</a>\n\n[foo](#foo)',
+    '## Foo\n\nSee <a title="a > b" id="foo">x</a>\n\n[foo](#foo)',
+    '## Foo\n\nLook at `a\nb` <span id="foo">x</span> `c`\n\n[foo](#foo)',
+    '## Foo\n\n> See <a\n> id="foo">x</a>\n\n[foo](#foo)',
+    '## Foo\n\n> See <a\n>id="foo">x</a>\n\n[foo](#foo)',
+    '## Foo\n\n> > See <a\n> > id="foo">x</a>\n\n[foo](#foo)',
+    '## Foo\n\n- > See <a\n  > id="foo">x</a>\n\n[foo](#foo)',
+    ...fencedHtmlAfterTwoBlocks,
+    "## Install\n\n[Plugin](#install-1)\n\n- First line\nsecond line\n\n  ```sh\n  bun install\n\t```\n  ## Install",
+    "## Install\n\n[Plugin](#install-1)\n\n- ```sh\n  bun install\n  ```\n  <h3>Install</h3>",
+    "## Install\n\n[Plugin](#install-1)\n\n- item\n\n    ```sh\n    bun install\n  ```\n  <h3>Install</h3>",
+    '## `foo`\n\ntext\n\n```html\n<p>\n```\n\n<a id="foo">x</a>\n\n[foo](#foo)',
+    "- item\n\n  ```html\n  <p>\n<details>\n\nbody\n\n</details>",
+    "★ Insight ───\n```html\n<details>\n\nbody\n```\n───\n\nafter",
+    "## Review\n\nIntro\n\n- one\n- two\n-  \n\n- three\n-\n---",
   ])("renders each block as the whole text renders it, at every streamed prefix: %j", (text) => {
     for (let end = 0; end <= text.length; end++) {
       const source = text.slice(0, end);
@@ -70,10 +100,72 @@ describe("splitMarkdownBlocks", () => {
     expect(splitMarkdownBlocks("Use `<details>`\n\nb")).toEqual(["Use `<details>`\n\n", "b"]);
   });
 
+  it("keeps tab-indented HTML in a sibling item's code block", () => {
+    const list =
+      "- Step 1\n\n    ```sh\n    bun install\n    ```\n\n- Step 2\n\n  ```\n\t<div>\n  ```";
+    expect(splitMarkdownBlocks("Intro.\n\nRead this.\n\n" + list)?.[0]).toBe("Intro.\n\n");
+  });
+
+  it("keeps splitting when a later chunk resumes from the last finished block", () => {
+    splitMarkdownBlocks("# One\n\n## Two\n\n");
+    const first = splitMarkdownStreamBlocks("# One\n\n## Two\n\nPara");
+    const second = splitMarkdownStreamBlocks("# One\n\n## Two\n\nParagraph continues");
+    expect(first).toEqual({
+      finished: ["# One\n\n", "## Two\n\n"],
+      finishedLength: "# One\n\n## Two\n\n".length,
+      tail: "Para",
+    });
+    expect(second?.finished).toBe(first?.finished);
+    expect(second?.finishedLength).toBe(first?.finishedLength);
+    expect(second?.tail).toBe("Paragraph continues");
+    expect(splitMarkdownBlocks("# One\n\n## Two\n\nPara")).toEqual([
+      "# One\n\n",
+      "## Two\n\n",
+      "Para",
+    ]);
+  });
+
+  it("keeps earlier blocks split while an empty dash item streams in", () => {
+    const intro = "## Review notes\n\n";
+    const paragraph = "Preserve this sentence.\n\n";
+    const list = "Steps.\n\n- Review settings.\n";
+    for (const marker of ["-", "- ", "-\t"]) {
+      expect(splitMarkdownBlocks(intro + paragraph + list + marker)).toEqual([
+        intro,
+        paragraph,
+        list + marker,
+      ]);
+    }
+    expect(splitMarkdownBlocks('## Name\n\n- <a id="name">Name</a>\n-')).toBeNull();
+  });
+
+  it.each(fencedHtmlAfterTwoBlocks)(
+    "keeps earlier blocks split while HTML streams into a code fence: %j",
+    (text) => {
+      const fenceStart = text.indexOf("```");
+      const finished = splitMarkdownBlocks(text.slice(0, fenceStart));
+      expect(finished).toHaveLength(2);
+      for (let end = fenceStart + 1; end <= text.length; end++) {
+        expect(splitMarkdownBlocks(text.slice(0, end))?.slice(0, 2)).toEqual(finished);
+      }
+    },
+  );
+
   it.each(["[ref]\n\n[ref]: /later", "<details>\n\nbody\n\n</details>", "$$\na\n\nb\n$$"])(
     "keeps text with document-wide syntax whole: %j",
     (text) => {
       expect(splitMarkdownBlocks(text)).toBeNull();
     },
   );
+
+  it.each([
+    "When x < y and Array<string>, continue.\n\n",
+    'Use `<span id="title">x</span>` here.\n\n',
+    'See <span data-id="title">x</span> here.\n\n',
+    'See <a href="https://example.com?id=title">link</a> here.\n\n',
+    "See <https://example.com/id=title>\n\n",
+    '    <a id="title">\n\n',
+  ])("keeps splitting a plain heading when no raw HTML id can renumber it: %j", (middle) => {
+    expect(splitMarkdownBlocks(`## Title\n\n${middle}Done.`)?.at(-1)).toBe("Done.");
+  });
 });
