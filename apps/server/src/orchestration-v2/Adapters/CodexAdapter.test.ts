@@ -6975,8 +6975,17 @@ describe("CodexAdapter native goals", () => {
       name: "auto-resume refused again",
       status: "usage_limited",
       autoResume: true,
-      refused: true,
+      refused: "before start returns",
       activates: false,
+      goalSets: [],
+    },
+    {
+      name: "auto-resume refused during activation",
+      status: "usage_limited",
+      autoResume: true,
+      refused: "during activation",
+      activates: false,
+      goalSets: ["active", "usageLimited"],
     },
     { name: "message after a limit", status: "usage_limited", activates: false },
     { name: "auto-resume, operator pause", status: "paused", autoResume: true, activates: false },
@@ -6994,6 +7003,19 @@ describe("CodexAdapter native goals", () => {
                 const native = status === "usage_limited" ? "usageLimited" : status;
                 return Effect.succeed({ goal: codexGoal(p.threadId!, native, 10) });
               }
+              if (method === "thread/goal/set" && "refused" in row) {
+                const goal = codexGoal(p.threadId!, p.status!, 10);
+                return (
+                  p.status === "active"
+                    ? ctrl.completeTurn({
+                        threadId: p.threadId!,
+                        turnId: "fake-codex-turn-2",
+                        status: "failed",
+                        error: { message: "Limit reached.", codexErrorInfo: "usageLimitExceeded" },
+                      })
+                    : Effect.void
+                ).pipe(Effect.as({ goal }));
+              }
               if (method === "thread/goal/set") {
                 return ctrl
                   .schedule(
@@ -7005,9 +7027,14 @@ describe("CodexAdapter native goals", () => {
                   )
                   .pipe(Effect.as({ goal: codexGoal(p.threadId!, p.status!, 10) }));
               }
-              if (method === "turn/start" && ++starts === 2 && "refused" in row) {
+              if (
+                method === "turn/start" &&
+                ++starts === 2 &&
+                "refused" in row &&
+                row.refused === "before start returns"
+              ) {
                 const turn = { threadId: p.threadId!, turnId: "fake-codex-turn-2" };
-                const error = { message: "Limit reached.", codexErrorInfo: "usageLimitExceeded" };
+                const error = { message: "Limit reached.", codexErrorInfo: "rateLimitExceeded" };
                 return ctrl
                   .emitTurnStarted(turn)
                   .pipe(
@@ -7017,6 +7044,10 @@ describe("CodexAdapter native goals", () => {
               }
               return fallback();
             },
+            onTurnStart: ({ threadId, turnId, controller }) =>
+              "refused" in row && turnId === "fake-codex-turn-2"
+                ? Effect.void
+                : controller.completeTurn({ threadId, turnId, status: "completed" }),
           },
         });
         const providerThread = {
@@ -7049,9 +7080,13 @@ describe("CodexAdapter native goals", () => {
         if (activates) {
           assert.equal(providerGoals(harness).at(-1), "complete");
         } else {
-          assert.notInclude(
-            controller.requests().map((r) => r.method),
-            "thread/goal/set",
+          assert.deepEqual(
+            controller
+              .requests()
+              .flatMap((r) =>
+                r.method === "thread/goal/set" ? [(r.params as { status?: string }).status] : [],
+              ),
+            "goalSets" in row ? [...row.goalSets] : [],
           );
         }
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),

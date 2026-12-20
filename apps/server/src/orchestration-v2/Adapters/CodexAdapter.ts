@@ -8734,9 +8734,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         yield* client.handleServerNotification("turn/completed", (payload) =>
           Effect.gen(function* () {
             const activation = goalActivations.get(payload.threadId);
+            const errorInfo = payload.turn.error?.codexErrorInfo;
             if (
               activation !== undefined &&
-              payload.turn.error?.codexErrorInfo === "usageLimitExceeded"
+              codexUsageLimitError(typeof errorInfo === "string" ? errorInfo : null, errorInfo)
             ) {
               activation.limited = true;
             }
@@ -9314,11 +9315,15 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               .request("thread/goal/set", { threadId, status: "active" })
               .pipe(withAppServerDeadline("thread/goal/set"));
             goalsByNativeThread.set(threadId, providerGoalFromCodex(goal));
-            if (activation.stopped) {
-              const paused = yield* client
-                .request("thread/goal/set", { threadId, status: "paused" })
+            // A Stop or a limit that landed during the request ended the turn the goal needs.
+            if (activation.stopped || activation.limited) {
+              const ended = yield* client
+                .request("thread/goal/set", {
+                  threadId,
+                  status: activation.stopped ? "paused" : "usageLimited",
+                })
                 .pipe(withAppServerDeadline("thread/goal/set"));
-              goalsByNativeThread.set(threadId, providerGoalFromCodex(paused.goal));
+              goalsByNativeThread.set(threadId, providerGoalFromCodex(ended.goal));
             }
           }).pipe(
             Effect.onError(() =>
