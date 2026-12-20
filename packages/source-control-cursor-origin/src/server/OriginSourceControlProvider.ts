@@ -261,21 +261,27 @@ export const make = Effect.gen(function* () {
 
     createRepository: Effect.fn("OriginSourceControlProvider.createRepository")(
       function* (input) {
-        if (input.visibility === "public")
+        if (input.visibility === "public") {
+          const detail = "Cursor Origin repositories are private. Choose private visibility.";
           return yield* new OriginCli.OriginCliError({
             operation: "createRepository",
             cwd: input.cwd,
             reason: "failed",
-            detail: "Cursor Origin repositories are private. Choose private visibility.",
+            detail,
+            userFacingDetail: detail,
           });
+        }
         const parts = input.repository.split("/");
-        if (parts.length > 2 || parts.some((part) => part.trim().length === 0))
+        if (parts.length > 2 || parts.some((part) => part.trim().length === 0)) {
+          const detail = "Specify an Origin repository as owner/name or name.";
           return yield* new OriginCli.OriginCliError({
             operation: "createRepository",
             cwd: input.cwd,
             reason: "failed",
-            detail: "Specify an Origin repository as owner/name or name.",
+            detail,
+            userFacingDetail: detail,
           });
+        }
         const [owner, name] =
           parts.length === 2 ? parts : [yield* cli.personalNamespace(input.cwd), input.repository];
         yield* cli.api(
@@ -308,17 +314,20 @@ export const make = Effect.gen(function* () {
               while: (error) =>
                 error.reason !== "rate-limited" && error.reason !== "unauthenticated",
             }),
-            Effect.mapError(
-              (cause) =>
-                new OriginCli.OriginCliError({
-                  operation: "createRepository",
-                  cwd: input.cwd,
-                  reason: cause.reason,
-                  ...(cause.retryAt === undefined ? {} : { retryAt: cause.retryAt }),
-                  detail: `Created ${owner}/${name}, but could not make it private, so your Cursor team can still see it. Set it to private on cursor.com.`,
-                  cause,
-                }),
-            ),
+            Effect.mapError((cause) => {
+              const safeRepository = SourceControlProvider.transportSafeSourceControlErrorValue(
+                `${owner}/${name}`,
+              );
+              return new OriginCli.OriginCliError({
+                operation: "createRepository",
+                cwd: input.cwd,
+                reason: cause.reason,
+                ...(cause.retryAt === undefined ? {} : { retryAt: cause.retryAt }),
+                detail: `Created ${owner}/${name}, but could not make it private, so your Cursor team can still see it. Set it to private on cursor.com.`,
+                userFacingDetail: `Created ${safeRepository}, but could not make it private, so your Cursor team can still see it. Set it to private on cursor.com.`,
+                cause,
+              });
+            }),
           );
         return cloneUrls(madePrivate, `${owner}/${name}`);
       },
