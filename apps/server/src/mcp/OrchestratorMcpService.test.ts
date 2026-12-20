@@ -5509,150 +5509,183 @@ describe("OrchestratorMcpService thread stop", () => {
         }).pipe(Effect.provide(layerTest));
       }),
   );
+});
+
+describe("OrchestratorMcpService forked subagent follow-ups", () => {
+  const makeForkedSubagentLayer = Effect.fn("test.makeForkedSubagentLayer")(function* (
+    name: string,
+    turns: Array<McpToolkitSupport.ScriptedStartedTurn>,
+  ) {
+    const driver = ProviderDriverKind.make("codex");
+    const instanceId = ProviderInstanceId.make("codex");
+    const modelSelection = { instanceId, model: "gpt-5.4" };
+    const cwd = yield* checkpointWorkspace(name);
+    const adapter = McpToolkitSupport.makeScriptedProviderAdapter({
+      instanceId,
+      driver,
+      model: modelSelection.model,
+      cwd,
+      capabilities: {
+        ...CodexProviderCapabilities,
+        threads: {
+          ...CodexProviderCapabilities.threads,
+          canForkThread: false,
+          canForkFromTurn: false,
+        },
+      },
+      turns,
+    });
+    const layerTest = OrchestratorMcpService.layer.pipe(
+      Layer.provideMerge(
+        McpToolkitSupport.makeMcpTestBaseLayer({
+          prefix: `t3-${name}-`,
+          name,
+          adapterRegistry: ProviderAdapterRegistry.layerSingle(adapter),
+          environmentDescriptor: defaultEnvDescriptor,
+        }),
+      ),
+    );
+    return { driver, instanceId, modelSelection, cwd, layerTest };
+  });
+
+  const makeTurnHelpers = (input: {
+    readonly driver: ProviderDriverKind;
+    readonly instanceId: ProviderInstanceId;
+    readonly orchestrator: Orchestrator.OrchestratorV2["Service"];
+    readonly worker: EffectWorker.OrchestrationEffectWorkerV2["Service"];
+    readonly turns: Array<McpToolkitSupport.ScriptedStartedTurn>;
+  }) => {
+    const watch = (predicate: (event: OrchestrationV2StoredEvent["event"]) => boolean) =>
+      input.orchestrator.streamDomainEvents.pipe(
+        Stream.filter(predicate),
+        Stream.take(1),
+        Stream.runDrain,
+        Effect.forkScoped,
+      );
+    const turnRunning = (threadId?: ThreadId) =>
+      watch(
+        (event) =>
+          event.type === "provider-turn.updated" &&
+          event.payload.status === "running" &&
+          (threadId === undefined || event.threadId === threadId),
+      );
+    const finishTurn = Effect.fn("test.finishTurn")(function* (threadId: ThreadId, reply?: string) {
+      const entry = input.turns.findLast((item) => item.turn.threadId === threadId)!;
+      const projection = yield* input.orchestrator.getThreadProjection(threadId);
+      const providerTurn = projection.providerTurns.findLast((item) => item.status === "running")!;
+      const settled = yield* watch(
+        (event) =>
+          event.type === "run.updated" &&
+          event.threadId === threadId &&
+          event.payload.id === entry.turn.runId &&
+          event.payload.status !== "running",
+      );
+      const now = yield* DateTime.now;
+      const messageId = MessageId.make(`message:assistant:${providerTurn.id}`);
+      const events: Array<ProviderAdapter.ProviderAdapterEvent> = [
+        ...(reply === undefined
+          ? []
+          : [
+              {
+                type: "message.updated" as const,
+                driver: input.driver,
+                message: {
+                  id: messageId,
+                  threadId,
+                  runId: entry.turn.runId,
+                  nodeId: entry.turn.rootNodeId,
+                  role: "assistant" as const,
+                  text: reply,
+                  attachments: [],
+                  streaming: false,
+                  createdBy: "agent" as const,
+                  creationSource: "provider" as const,
+                  createdAt: now,
+                  updatedAt: now,
+                },
+              },
+              {
+                type: "turn_item.updated" as const,
+                driver: input.driver,
+                turnItem: {
+                  id: TurnItemId.make(`item:${messageId}`),
+                  threadId,
+                  runId: entry.turn.runId,
+                  nodeId: entry.turn.rootNodeId,
+                  providerThreadId: providerTurn.providerThreadId,
+                  providerTurnId: providerTurn.id,
+                  nativeItemRef: null,
+                  parentItemId: null,
+                  ordinal: entry.turn.runOrdinal * 100 + 1,
+                  type: "assistant_message" as const,
+                  status: "completed" as const,
+                  title: null,
+                  messageId,
+                  text: reply,
+                  streaming: false,
+                  startedAt: now,
+                  completedAt: now,
+                  updatedAt: now,
+                },
+              },
+            ]),
+        {
+          type: "provider_turn.updated",
+          driver: input.driver,
+          providerTurn: { ...providerTurn, status: "completed", completedAt: now },
+        },
+        {
+          type: "turn.terminal",
+          driver: input.driver,
+          providerThreadId: providerTurn.providerThreadId,
+          providerTurnId: providerTurn.id,
+          runOrdinal: entry.turn.runOrdinal,
+          status: "completed",
+          failure: null,
+          threadDisposition: "reusable",
+        },
+      ];
+      yield* Effect.forEach(events, (event) => Queue.offer(entry.events, event), { discard: true });
+      yield* Fiber.join(settled);
+      yield* input.worker.drain();
+    });
+    const scopeOf = (threadId: ThreadId): McpInvocationScope => ({
+      environmentId: defaultEnvDescriptor.environmentId,
+      requestNamespace: `provider-session:${threadId}`,
+      thread: {
+        threadId,
+        providerSessionId: `provider-session:${threadId}`,
+        providerInstanceId: input.instanceId,
+      },
+      client: undefined,
+      capabilities: new Set(["orchestration"]),
+      issuedAt: 1,
+    });
+    return { watch, turnRunning, finishTurn, scopeOf };
+  };
 
   it.effect(
     "[#58127] forked thread owns follow-up task returned by sendToThread for task_status and readThread acknowledgement",
     () =>
       Effect.gen(function* () {
-        const driver = ProviderDriverKind.make("codex");
-        const instanceId = ProviderInstanceId.make("codex");
-        const modelSelection = { instanceId, model: "gpt-5.4" };
-        const cwd = yield* checkpointWorkspace("fork-followup-mcp");
         const turns: Array<McpToolkitSupport.ScriptedStartedTurn> = [];
-        const adapter = McpToolkitSupport.makeScriptedProviderAdapter({
-          instanceId,
-          driver,
-          model: modelSelection.model,
-          cwd,
-          capabilities: {
-            ...CodexProviderCapabilities,
-            threads: {
-              ...CodexProviderCapabilities.threads,
-              canForkThread: false,
-              canForkFromTurn: false,
-            },
-          },
-          turns,
-        });
-        const layerTest = OrchestratorMcpService.layer.pipe(
-          Layer.provideMerge(
-            McpToolkitSupport.makeMcpTestBaseLayer({
-              prefix: "t3-fork-followup-mcp-",
-              name: "fork-followup-mcp",
-              adapterRegistry: ProviderAdapterRegistry.layerSingle(adapter),
-              environmentDescriptor: defaultEnvDescriptor,
-            }),
-          ),
-        );
+        const { driver, instanceId, modelSelection, cwd, layerTest } =
+          yield* makeForkedSubagentLayer("fork-followup-mcp", turns);
 
         yield* Effect.gen(function* () {
           const service = yield* OrchestratorMcpService.OrchestratorMcpService;
           const orchestrator = yield* Orchestrator.OrchestratorV2;
           const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const { watch, turnRunning, finishTurn, scopeOf } = makeTurnHelpers({
+            driver,
+            instanceId,
+            orchestrator,
+            worker,
+            turns,
+          });
           const parentThreadId = ThreadId.make("thread:fork-followup-mcp-parent");
           const forkThreadId = ThreadId.make("thread:fork-followup-mcp-fork");
           const projectId = ProjectId.make("project:fork-followup-mcp");
-          const watch = (predicate: (event: OrchestrationV2StoredEvent["event"]) => boolean) =>
-            orchestrator.streamDomainEvents.pipe(
-              Stream.filter(predicate),
-              Stream.take(1),
-              Stream.runDrain,
-              Effect.forkScoped,
-            );
-          const turnRunning = (threadId?: ThreadId) =>
-            watch(
-              (event) =>
-                event.type === "provider-turn.updated" &&
-                event.payload.status === "running" &&
-                (threadId === undefined || event.threadId === threadId),
-            );
-          const finishTurn = Effect.fn("test.finishTurn")(function* (
-            threadId: ThreadId,
-            reply?: string,
-          ) {
-            const entry = turns.findLast((item) => item.turn.threadId === threadId)!;
-            const projection = yield* orchestrator.getThreadProjection(threadId);
-            const providerTurn = projection.providerTurns.findLast(
-              (item) => item.status === "running",
-            )!;
-            const settled = yield* watch(
-              (event) =>
-                event.type === "run.updated" &&
-                event.threadId === threadId &&
-                event.payload.id === entry.turn.runId &&
-                event.payload.status !== "running",
-            );
-            const now = yield* DateTime.now;
-            const messageId = MessageId.make(`message:assistant:${providerTurn.id}`);
-            const events: Array<ProviderAdapter.ProviderAdapterEvent> = [
-              ...(reply === undefined
-                ? []
-                : [
-                    {
-                      type: "message.updated" as const,
-                      driver,
-                      message: {
-                        id: messageId,
-                        threadId,
-                        runId: entry.turn.runId,
-                        nodeId: entry.turn.rootNodeId,
-                        role: "assistant" as const,
-                        text: reply,
-                        attachments: [],
-                        streaming: false,
-                        createdBy: "agent" as const,
-                        creationSource: "provider" as const,
-                        createdAt: now,
-                        updatedAt: now,
-                      },
-                    },
-                    {
-                      type: "turn_item.updated" as const,
-                      driver,
-                      turnItem: {
-                        id: TurnItemId.make(`item:${messageId}`),
-                        threadId,
-                        runId: entry.turn.runId,
-                        nodeId: entry.turn.rootNodeId,
-                        providerThreadId: providerTurn.providerThreadId,
-                        providerTurnId: providerTurn.id,
-                        nativeItemRef: null,
-                        parentItemId: null,
-                        ordinal: entry.turn.runOrdinal * 100 + 1,
-                        type: "assistant_message" as const,
-                        status: "completed" as const,
-                        title: null,
-                        messageId,
-                        text: reply,
-                        streaming: false,
-                        startedAt: now,
-                        completedAt: now,
-                        updatedAt: now,
-                      },
-                    },
-                  ]),
-              {
-                type: "provider_turn.updated",
-                driver,
-                providerTurn: { ...providerTurn, status: "completed", completedAt: now },
-              },
-              {
-                type: "turn.terminal",
-                driver,
-                providerThreadId: providerTurn.providerThreadId,
-                providerTurnId: providerTurn.id,
-                runOrdinal: entry.turn.runOrdinal,
-                status: "completed",
-                failure: null,
-                threadDisposition: "reusable",
-              },
-            ];
-            yield* Effect.forEach(events, (event) => Queue.offer(entry.events, event), {
-              discard: true,
-            });
-            yield* Fiber.join(settled);
-            yield* worker.drain();
-          });
 
           yield* orchestrator.dispatch({
             type: "thread.create",
@@ -5717,7 +5750,6 @@ describe("OrchestratorMcpService thread stop", () => {
           yield* Fiber.join(originalSettled);
           yield* worker.drain();
 
-          // Fork the parent and start a live turn on the fork.
           yield* orchestrator.dispatch({
             type: "thread.fork",
             commandId: CommandId.make("fork-parent"),
@@ -5743,18 +5775,6 @@ describe("OrchestratorMcpService thread stop", () => {
           yield* worker.drain();
           yield* Fiber.join(forkRunning);
 
-          const scopeOf = (threadId: ThreadId): McpInvocationScope => ({
-            environmentId: defaultEnvDescriptor.environmentId,
-            requestNamespace: `provider-session:${threadId}`,
-            thread: {
-              threadId,
-              providerSessionId: `provider-session:${threadId}`,
-              providerInstanceId: instanceId,
-            },
-            client: undefined,
-            capabilities: new Set(["orchestration"]),
-            issuedAt: 1,
-          });
           const forkScope = scopeOf(forkThreadId);
           const parentScope = scopeOf(parentThreadId);
 
@@ -5800,6 +5820,223 @@ describe("OrchestratorMcpService thread stop", () => {
           assert.equal(forkTask?.status, "completed");
           assert.equal(forkTask?.result, "FORK_DETAIL_ANSWER");
           assert.equal(forkTask?.completionDelivery?.state, "acknowledged");
+        }).pipe(Effect.provide(layerTest));
+      }),
+  );
+
+  it.effect(
+    "[#58127] overlapping stopDelegatedTasks and task_cancel isolate parent and fork work on a shared subagent",
+    () =>
+      Effect.gen(function* () {
+        const turns: Array<McpToolkitSupport.ScriptedStartedTurn> = [];
+        const { driver, instanceId, modelSelection, cwd, layerTest } =
+          yield* makeForkedSubagentLayer("fork-stop-isolation-mcp", turns);
+
+        yield* Effect.gen(function* () {
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const { watch, turnRunning, finishTurn, scopeOf } = makeTurnHelpers({
+            driver,
+            instanceId,
+            orchestrator,
+            worker,
+            turns,
+          });
+          const parentThreadId = ThreadId.make("thread:fork-stop-parent");
+          const forkThreadId = ThreadId.make("thread:fork-stop-fork");
+          const projectId = ProjectId.make("project:fork-stop");
+
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("create-stop-parent"),
+            threadId: parentThreadId,
+            projectId,
+            title: "Parent",
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: cwd,
+            createdBy: "user",
+            creationSource: "web",
+          });
+          const parentRunning = yield* turnRunning(parentThreadId);
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("start-stop-parent"),
+            threadId: parentThreadId,
+            messageId: MessageId.make("message:start-stop-parent"),
+            text: "Delegate work",
+            attachments: [],
+            dispatchMode: { type: "start_immediately" },
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* worker.drain();
+          yield* Fiber.join(parentRunning);
+          const parentRun = (yield* orchestrator.getThreadProjection(parentThreadId)).runs[0]!;
+
+          const childRunning = yield* turnRunning();
+          yield* orchestrator.dispatch({
+            type: "delegated_task.request",
+            commandId: CommandId.make("delegate-stop"),
+            parentThreadId,
+            parentRunId: parentRun.id,
+            parentNodeId: parentRun.rootNodeId!,
+            task: "Parent long work",
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            completionWake: "always",
+            createdBy: "agent",
+            creationSource: "mcp",
+          });
+          yield* worker.drain();
+          yield* Fiber.join(childRunning);
+          const originalTask = (yield* orchestrator.getThreadProjection(parentThreadId))
+            .subagents[0]!;
+          const childThreadId = originalTask.childThreadId!;
+          const parentChildRunId = (yield* orchestrator.getThreadProjection(childThreadId)).runs[0]!
+            .id;
+
+          // Finish parent's turn while child is still actively running parent's initial work, then fork.
+          yield* finishTurn(parentThreadId);
+          yield* orchestrator.dispatch({
+            type: "thread.fork",
+            commandId: CommandId.make("fork-stop-parent"),
+            sourceThreadId: parentThreadId,
+            targetThreadId: forkThreadId,
+            sourcePoint: { type: "latest_stable" },
+            title: "Fork",
+            createdBy: "user",
+            creationSource: "web",
+          });
+          const forkRunning = yield* turnRunning(forkThreadId);
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("start-stop-fork"),
+            threadId: forkThreadId,
+            messageId: MessageId.make("message:start-stop-fork"),
+            text: "Queue on busy child",
+            attachments: [],
+            dispatchMode: { type: "start_immediately" },
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* worker.drain();
+          yield* Fiber.join(forkRunning);
+
+          const parentScope = scopeOf(parentThreadId);
+          const forkScope = scopeOf(forkThreadId);
+
+          // 1. Fork queues a follow-up while parent's run is active; fork's task_cancel cancels
+          // only the fork's queued run and must NOT interrupt parent's running turn.
+          const queued1 = yield* service.sendToThread(forkScope, {
+            threadId: childThreadId,
+            message: "Fork queued 1",
+            mode: "queue",
+            clientRequestId: "fork-queued-1",
+          });
+          yield* worker.drain();
+          assert.equal(queued1.status, "queued");
+          assert.isDefined(queued1.taskId);
+
+          yield* service.cancelTask(forkScope, {
+            taskId: queued1.taskId,
+            clientRequestId: "cancel-fork-queued-1",
+          });
+          yield* worker.drain();
+          const childAfterCancel1 = yield* orchestrator.getThreadProjection(childThreadId);
+          assert.equal(
+            childAfterCancel1.runs.find((run) => run.id === parentChildRunId)?.status,
+            "running",
+          );
+          assert.equal(
+            childAfterCancel1.runs.find((run) => run.id === queued1.runId)?.status,
+            "cancelled",
+          );
+
+          // 2. Fork queues another follow-up; stopping the fork via stopDelegatedTasks cancels only
+          // fork's queued run and leaves parent's running turn untouched.
+          const queued2 = yield* service.sendToThread(forkScope, {
+            threadId: childThreadId,
+            message: "Fork queued 2",
+            mode: "queue",
+            clientRequestId: "fork-queued-2",
+          });
+          yield* worker.drain();
+          assert.equal(queued2.status, "queued");
+          yield* threadManagement.stopDelegatedTasks({
+            threadId: forkThreadId,
+            commandId: CommandId.make("stop-fork-delegated"),
+          });
+          yield* worker.drain();
+          const childAfterForkStop = yield* orchestrator.getThreadProjection(childThreadId);
+          assert.equal(
+            childAfterForkStop.runs.find((run) => run.id === parentChildRunId)?.status,
+            "running",
+          );
+          assert.equal(
+            childAfterForkStop.runs.find((run) => run.id === queued2.runId)?.status,
+            "cancelled",
+          );
+
+          // 3. Complete parent's initial run, then start a live follow-up owned by fork.
+          const originalSettled = yield* watch(
+            (event) =>
+              event.type === "subagent.updated" &&
+              event.threadId === parentThreadId &&
+              event.payload.id === originalTask.id &&
+              event.payload.status === "completed",
+          );
+          yield* finishTurn(childThreadId, "PARENT_DONE");
+          yield* Fiber.join(originalSettled);
+          yield* worker.drain();
+
+          const forkLiveRunning = yield* turnRunning(childThreadId);
+          const liveForkSend = yield* service.sendToThread(forkScope, {
+            threadId: childThreadId,
+            message: "Fork live run",
+            clientRequestId: "fork-live-run",
+          });
+          yield* worker.drain();
+          yield* Fiber.join(forkLiveRunning);
+          assert.isDefined(liveForkSend.taskId);
+
+          // Parent calling task_cancel on its already-terminal original task AND stopping idle
+          // parent must NOT interrupt the fork's running turn on the shared child.
+          yield* service.cancelTask(parentScope, {
+            taskId: originalTask.id,
+            clientRequestId: "cancel-terminal-parent-task",
+          });
+          yield* threadManagement.stopDelegatedTasks({
+            threadId: parentThreadId,
+            commandId: CommandId.make("stop-idle-parent-delegated"),
+          });
+          yield* worker.drain();
+          const childAfterParentStop = yield* orchestrator.getThreadProjection(childThreadId);
+          assert.equal(
+            childAfterParentStop.runs.find((run) => run.id === liveForkSend.runId)?.status,
+            "running",
+          );
+
+          // Finish fork's live turn cleanly and confirm it still settles on fork.
+          const forkTaskSettled = yield* watch(
+            (event) =>
+              event.type === "subagent.updated" &&
+              event.threadId === forkThreadId &&
+              event.payload.id === liveForkSend.taskId &&
+              event.payload.status === "completed",
+          );
+          yield* finishTurn(childThreadId, "FORK_LIVE_DONE");
+          yield* Fiber.join(forkTaskSettled);
+          yield* worker.drain();
+          const forkFinalTask = (yield* orchestrator.getThreadProjection(
+            forkThreadId,
+          )).subagents.find((task) => task.id === liveForkSend.taskId);
+          assert.equal(forkFinalTask?.result, "FORK_LIVE_DONE");
         }).pipe(Effect.provide(layerTest));
       }),
   );

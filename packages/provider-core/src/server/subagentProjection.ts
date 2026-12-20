@@ -435,28 +435,74 @@ export function delegatedTaskProgress(
   projection: {
     readonly runs: OrchestrationV2ThreadProjection["runs"];
     readonly messages: ReadonlyArray<
-      Pick<OrchestrationV2ConversationMessage, "runId" | "notification" | "createdBy">
+      Pick<OrchestrationV2ConversationMessage, "runId" | "notification" | "createdBy"> & {
+        readonly id?: OrchestrationV2ConversationMessage["id"];
+        readonly delegatedCompletion?: OrchestrationV2ConversationMessage["delegatedCompletion"];
+      }
     >;
     readonly subagents: ReadonlyArray<
-      Pick<OrchestrationV2ThreadProjection["subagents"][number], "status" | "completionDelivery">
+      Pick<
+        OrchestrationV2ThreadProjection["subagents"][number],
+        "status" | "completionDelivery"
+      > & {
+        readonly runId?: OrchestrationV2ThreadProjection["subagents"][number]["runId"];
+      }
     >;
     readonly providerThreads: ReadonlyArray<
       Pick<OrchestrationV2ThreadProjection["providerThreads"][number], "pendingBackgroundTasks">
     >;
   },
-  options?: { readonly unsettled?: boolean },
+  options?: { readonly unsettled?: boolean; readonly originalTaskOnly?: boolean },
 ) {
+  let runs = projection.runs;
+  let subagents = projection.subagents;
+  let providerThreads = projection.providerThreads;
+  if (options?.originalTaskOnly === true) {
+    const foreignRunIds = new Set(
+      runs.flatMap((run) => (run.delegatedTaskId !== undefined ? [run.id] : [])),
+    );
+    if (foreignRunIds.size > 0) {
+      for (let grew = true; grew;) {
+        grew = false;
+        for (const run of runs) {
+          if (foreignRunIds.has(run.id)) continue;
+          const continuationOf =
+            run.restartContinuationOfRunId ?? run.usageLimitContinuationOfRunId;
+          if (continuationOf !== undefined && foreignRunIds.has(continuationOf)) {
+            foreignRunIds.add(run.id);
+            grew = true;
+          }
+        }
+        for (const { runId, delegatedCompletion } of projection.messages) {
+          if (
+            runId === null ||
+            foreignRunIds.has(runId) ||
+            delegatedCompletion === undefined ||
+            !foreignRunIds.has(delegatedCompletion.parentRunId)
+          ) {
+            continue;
+          }
+          foreignRunIds.add(runId);
+          grew = true;
+        }
+      }
+      runs = runs.filter((run) => !foreignRunIds.has(run.id));
+      subagents = subagents.filter((task) => task.runId == null || !foreignRunIds.has(task.runId));
+      providerThreads = providerThreads.map((thread) => ({
+        ...thread,
+        pendingBackgroundTasks: thread.pendingBackgroundTasks?.filter(
+          (task) => task.runId === undefined || !foreignRunIds.has(task.runId),
+        ),
+      }));
+    }
+  }
   const terminal = (status: string) =>
     ["completed", "failed", "cancelled", "interrupted", "rolled_back"].includes(status);
   const monitorRuns = monitorUpdateRunIds(
     projection.messages,
-    options?.unsettled === true
-      ? projection.runs.filter((run) => run.status === "queued")
-      : projection.runs,
+    options?.unsettled === true ? runs.filter((run) => run.status === "queued") : runs,
   );
-  const workRuns = projection.runs.filter(
-    (run) => !monitorRuns.has(run.id) && run.status !== "rolled_back",
-  );
+  const workRuns = runs.filter((run) => !monitorRuns.has(run.id) && run.status !== "rolled_back");
   const held = (run: OrchestrationV2Run) => run.status === "queued" && run.queueHeld === true;
   const active = workRuns.some((run) => !terminal(run.status) && !held(run));
   // Held wakes wait on nobody, but a held message the user wrote is the child's next work.
@@ -469,8 +515,8 @@ export function delegatedTaskProgress(
   );
   const awaitsUserRun = workRuns.some((run) => held(run) && userRunIds.has(run.id));
   const children =
-    projection.subagents.some(subagentHoldsCompletion) ||
-    projection.providerThreads.some((thread) =>
+    subagents.some(subagentHoldsCompletion) ||
+    providerThreads.some((thread) =>
       backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? []),
     );
   const resultRun = workRuns

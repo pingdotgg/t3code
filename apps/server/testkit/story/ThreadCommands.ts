@@ -157,6 +157,30 @@ const dispatchMessage = (
 
 const quote = (text: string) => JSON.stringify(clip(text, 28));
 
+const messageCommand = (
+  prefix: "send" | "queue",
+  dispatchMode: { readonly type: "start_immediately" } | { readonly type: "queue_after_active" },
+  threadId: ThreadId,
+  text: string,
+  options: SendOptions,
+): CommandBuilder => {
+  const base = { _tag: "CommandBuilder" as const, label: `${prefix} ${quote(text)}`, threadId };
+  return options.senderThreadId === undefined
+    ? {
+        ...base,
+        build: (ctx, tid) =>
+          Effect.succeed(dispatchMessage(ctx, tid, prefix, text, dispatchMode, options)),
+      }
+    : {
+        ...base,
+        peerId: options.senderThreadId,
+        build: (ctx, tid, senderThreadId) =>
+          Effect.succeed(
+            dispatchMessage(ctx, tid, prefix, text, dispatchMode, { ...options, senderThreadId }),
+          ),
+      };
+};
+
 /** Builders for server commands that fill ids and defaults from the story. */
 export const Thread = {
   ref: (id: string): ThreadId => ThreadId.make(id.startsWith("thread:") ? id : `thread:${id}`),
@@ -193,36 +217,7 @@ export const Thread = {
   }),
 
   send: (threadId: ThreadId, text: string, options: SendOptions = {}): CommandBuilder =>
-    options.senderThreadId === undefined
-      ? {
-          _tag: "CommandBuilder",
-          label: `send ${quote(text)}`,
-          threadId,
-          build: (ctx, tid) =>
-            Effect.succeed(
-              dispatchMessage(ctx, tid, "send", text, { type: "start_immediately" }, options),
-            ),
-        }
-      : {
-          _tag: "CommandBuilder",
-          label: `send ${quote(text)}`,
-          threadId,
-          peerId: options.senderThreadId,
-          build: (ctx, tid, senderThreadId) =>
-            Effect.succeed(
-              dispatchMessage(
-                ctx,
-                tid,
-                "send",
-                text,
-                { type: "start_immediately" },
-                {
-                  ...options,
-                  senderThreadId,
-                },
-              ),
-            ),
-        },
+    messageCommand("send", { type: "start_immediately" }, threadId, text, options),
 
   continue: (threadId: ThreadId): CommandBuilder => ({
     _tag: "CommandBuilder",
@@ -242,36 +237,7 @@ export const Thread = {
   }),
 
   queue: (threadId: ThreadId, text: string, options: SendOptions = {}): CommandBuilder =>
-    options.senderThreadId === undefined
-      ? {
-          _tag: "CommandBuilder",
-          label: `queue ${quote(text)}`,
-          threadId,
-          build: (ctx, tid) =>
-            Effect.succeed(
-              dispatchMessage(ctx, tid, "queue", text, { type: "queue_after_active" }, options),
-            ),
-        }
-      : {
-          _tag: "CommandBuilder",
-          label: `queue ${quote(text)}`,
-          threadId,
-          peerId: options.senderThreadId,
-          build: (ctx, tid, senderThreadId) =>
-            Effect.succeed(
-              dispatchMessage(
-                ctx,
-                tid,
-                "queue",
-                text,
-                { type: "queue_after_active" },
-                {
-                  ...options,
-                  senderThreadId,
-                },
-              ),
-            ),
-        },
+    messageCommand("queue", { type: "queue_after_active" }, threadId, text, options),
 
   steer: (threadId: ThreadId, text: string, options: SendOptions = {}): CommandBuilder => ({
     _tag: "CommandBuilder",

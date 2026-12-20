@@ -198,7 +198,7 @@ export default function SideThreadPane(props: {
   const thread = shell ?? projection?.thread ?? null;
   // `EnvironmentThreadShell` omits `creationSource`; read the underlying wire shell or projection thread.
   const threadMeta = shell?.source ?? projection?.thread ?? null;
-  const ownerParentId = thread?.lineage.parentThreadId ?? null;
+  const ownerParentId = shell?.source.taskOwnerThreadId ?? thread?.lineage.parentThreadId ?? null;
   const ownerParentRef =
     ownerParentId !== null && ownerParentId !== threadId
       ? scopeThreadRef(parentRef.environmentId, ownerParentId)

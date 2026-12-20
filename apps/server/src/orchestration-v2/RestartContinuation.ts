@@ -54,7 +54,14 @@ export const restartStopRequested = Effect.fn("RestartContinuation.restartStopRe
       filter: ProjectionRecordFilter,
     ) => Effect.Effect<ProjectionRecords<K>, E>,
     thread: Pick<ProjectionRuntimeRecoveryState["thread"], "id" | "lineage" | "forkedFrom">,
-    source: Pick<OrchestrationV2Run, "id" | "delegatedTaskId">,
+    source: Pick<
+      OrchestrationV2Run,
+      | "id"
+      | "userMessageId"
+      | "delegatedTaskId"
+      | "restartContinuationOfRunId"
+      | "usageLimitContinuationOfRunId"
+    >,
     findAppOwnedTaskThreadId?: (
       taskId: NonNullable<OrchestrationV2Run["delegatedTaskId"]>,
     ) => Effect.Effect<ThreadId | null, E>,
@@ -67,17 +74,51 @@ export const restartStopRequested = Effect.fn("RestartContinuation.restartStopRe
     if (turnItems.some((item) => item.runId === source.id && item.type === "run_interrupt_request"))
       return true;
     const { lineage, forkedFrom } = thread;
-    const taskId =
-      source.delegatedTaskId ?? (forkedFrom?.type === "node" ? forkedFrom.nodeId : undefined);
-    if (
-      lineage.relationshipToParent !== "subagent" ||
-      lineage.parentThreadId === null ||
-      taskId === undefined
-    )
+    if (lineage.relationshipToParent !== "subagent" || lineage.parentThreadId === null)
       return false;
+    let resolvedTaskId = source.delegatedTaskId;
+    if (resolvedTaskId === undefined) {
+      const seen = new Set<RunId>();
+      let current:
+        | Pick<
+            OrchestrationV2Run,
+            | "id"
+            | "userMessageId"
+            | "delegatedTaskId"
+            | "restartContinuationOfRunId"
+            | "usageLimitContinuationOfRunId"
+          >
+        | undefined = source;
+      while (current !== undefined && !seen.has(current.id)) {
+        seen.add(current.id);
+        if (current.delegatedTaskId !== undefined) {
+          resolvedTaskId = current.delegatedTaskId;
+          break;
+        }
+        const messageRecords: ProjectionRecords<"messages"> = yield* getThreadRecords(
+          thread.id,
+          ["messages"],
+          { messageIds: [current.userMessageId] },
+        );
+        const wakeParentRunId = messageRecords.messages.find(
+          (message) => message.id === current!.userMessageId,
+        )?.delegatedCompletion?.parentRunId;
+        const nextRunId: RunId | undefined =
+          wakeParentRunId ??
+          current.restartContinuationOfRunId ??
+          current.usageLimitContinuationOfRunId;
+        if (nextRunId === undefined || seen.has(nextRunId)) break;
+        const runRecords: ProjectionRecords<"runs"> = yield* getThreadRecords(thread.id, ["runs"], {
+          runIds: [nextRunId],
+        });
+        current = runRecords.runs[0];
+      }
+    }
+    const taskId = resolvedTaskId ?? (forkedFrom?.type === "node" ? forkedFrom.nodeId : undefined);
+    if (taskId === undefined) return false;
     const ownerThreadId =
-      source.delegatedTaskId !== undefined && findAppOwnedTaskThreadId !== undefined
-        ? ((yield* findAppOwnedTaskThreadId(source.delegatedTaskId)) ?? lineage.parentThreadId)
+      resolvedTaskId !== undefined && findAppOwnedTaskThreadId !== undefined
+        ? ((yield* findAppOwnedTaskThreadId(resolvedTaskId)) ?? lineage.parentThreadId)
         : lineage.parentThreadId;
     const task = (yield* getThreadRecords(ownerThreadId, ["subagents"], {
       subagentIds: [taskId],

@@ -4,6 +4,7 @@ import {
   isSubagentShellActive,
   resolveOverviewSubagentStopTarget,
   resolveShellReconciledSubagentTiming,
+  subagentShellMatchesOwner,
   type OverviewSubagentStopTarget,
   type SubagentShellTimingSource,
 } from "@t3tools/client-runtime/state/thread-subagents";
@@ -65,8 +66,15 @@ export function reconcileProjectedSubagent<
 >(
   agent: Agent | null | undefined,
   childShell: SubagentShellTimingSource | null | undefined,
+  ownerThreadId?: ThreadId,
 ): Agent | null {
-  if (!agent || !childShell || isOrchestrationV2WorkActive(agent.status)) return agent ?? null;
+  if (
+    !agent ||
+    !childShell ||
+    isOrchestrationV2WorkActive(agent.status) ||
+    (ownerThreadId !== undefined && !subagentShellMatchesOwner(childShell, ownerThreadId))
+  )
+    return agent ?? null;
   const parsed = Date.parse(agent.completedAt ?? agent.updatedAt ?? agent.startedAt ?? "");
   const timing = resolveShellReconciledSubagentTiming(
     Number.isFinite(parsed) ? parsed : 0,

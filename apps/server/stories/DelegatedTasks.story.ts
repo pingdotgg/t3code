@@ -1009,4 +1009,190 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
       );
     },
   );
+
+  it.effect(
+    "[#58127] handles unsettled fork follow-ups, direct user composer follow-ups, and fork-subagent chains without waking idle parent",
+    () => {
+      const parent = Thread.ref("fork-edges-parent");
+      const child = Thread.ref("fork-edges-child");
+      const fork = Thread.ref("fork-edges-fork");
+      const forkSubagent = Thread.ref("fork-edges-fork-subagent");
+      const edgesStory = Story.make({ name: "delegated-fork-edge-cases" });
+      return edgesStory(
+        // Parent delegates child asynchronously and finishes its turn while child is still running.
+        Story.runningTurn(parent, "delegate async analysis"),
+        Story.when(
+          Thread.delegate(parent, "initial work", { as: child, completionWake: "always" }),
+        ),
+        Story.turnStarts(child, /initial work/),
+        Story.emit(Provider.turnCompleted(parent)),
+
+        // Fork the parent BEFORE the child finishes (original.result === null) and queue a follow-up.
+        Story.when(Thread.fork(parent, fork, { title: "Early fork" })),
+        Story.when(Thread.send(fork, "queue fork work")),
+        Story.call(Provider.forkThread, { threadId: fork }),
+        Story.succeed(Provider.forkThread),
+        Story.turnStarts(fork, /queue fork work/),
+        Story.when(
+          Thread.queue(child, "fork follow-up while initial unsettled", {
+            createdBy: "agent",
+            creationSource: "mcp",
+            senderThreadId: fork,
+            explicitQueue: true,
+          }),
+        ),
+        Story.emit(Provider.turnCompleted(fork)),
+
+        // Initial run finishes -> settles parent's original task and wakes parent, while fork's queued run starts.
+        Story.emit(Provider.assistantMessage(child, "INITIAL_RESULT")),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.turnStarts(parent, /INITIAL_RESULT/),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.turnStarts(child, /fork follow-up while initial unsettled/),
+
+        // Fork's queued follow-up finishes -> wakes ONLY fork, never parent.
+        Story.emit(Provider.assistantMessage(child, "FORK_QUEUED_RESULT")),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.turnStarts(fork, /FORK_QUEUED_RESULT/),
+        Story.emit(Provider.turnCompleted(fork)),
+
+        Story.runs(parent, ["completed", "completed"]),
+        Story.runs(fork, ["completed", "completed"]),
+        Story.projection(parent, (p) => {
+          assert.lengthOf(p.subagents, 1);
+          assert.equal(p.subagents[0]?.result, "INITIAL_RESULT");
+        }),
+        Story.projection(fork, (p) => {
+          assert.lengthOf(p.subagents, 1);
+          assert.equal(p.subagents[0]?.result, "FORK_QUEUED_RESULT");
+        }),
+
+        // Direct user composer follow-up on the child after fork took over wakes fork, NOT idle parent.
+        Story.when(
+          Thread.send(child, "direct user composer follow-up", {
+            createdBy: "user",
+            creationSource: "web",
+          }),
+        ),
+        Story.turnStarts(child, /direct user composer follow-up/),
+        Story.emit(Provider.assistantMessage(child, "USER_COMPOSER_RESULT")),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.turnStarts(fork, /USER_COMPOSER_RESULT/),
+        Story.emit(Provider.turnCompleted(fork)),
+
+        Story.runs(parent, ["completed", "completed"]),
+        Story.runs(fork, ["completed", "completed", "completed"]),
+
+        // A subagent spawned by the fork (A -> B -> D) messaging child routes to B, NOT idle A.
+        Story.when(Thread.send(fork, "delegate helper under fork")),
+        Story.turnStarts(fork, /delegate helper under fork/),
+        Story.when(
+          Thread.delegate(fork, "helper under fork", {
+            as: forkSubagent,
+            completionWake: "always",
+          }),
+        ),
+        Story.turnStarts(forkSubagent, /helper under fork/),
+        Story.emit(Provider.turnCompleted(fork)),
+
+        Story.when(
+          Thread.send(child, "from fork subagent", {
+            createdBy: "agent",
+            creationSource: "mcp",
+            senderThreadId: forkSubagent,
+            deliveryIntent: "auto",
+          }),
+        ),
+        Story.turnStarts(child, /from fork subagent/),
+        Story.emit(Provider.assistantMessage(child, "FORK_SUBAGENT_CHAIN_RESULT")),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.turnStarts(fork, /FORK_SUBAGENT_CHAIN_RESULT/),
+        Story.emit(Provider.turnCompleted(fork)),
+
+        Story.runs(parent, ["completed", "completed"]),
+        Story.runs(fork, ["completed", "completed", "completed", "completed", "completed"]),
+      );
+    },
+  );
+
+  it.effect(
+    "[#58127] keeps nested-subagent completion wakes and message-mode question replies on the initiating fork",
+    () => {
+      const parent = Thread.ref("fork-nested-parent");
+      const child = Thread.ref("fork-nested-child");
+      const fork = Thread.ref("fork-nested-fork");
+      const grandchild = Thread.ref("fork-nested-grandchild");
+      const nestedStory = Story.make({ name: "delegated-fork-nested-wake" });
+      let forkTaskId: string | undefined;
+      return nestedStory(
+        Story.runningTurn(parent, "initial delegate"),
+        Story.when(Thread.delegate(parent, "initial job", { as: child, completionWake: "always" })),
+        Story.turnStarts(child, /initial job/),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.emit(Provider.assistantMessage(child, "INITIAL_DONE")),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.turnStarts(parent, /INITIAL_DONE/),
+        Story.emit(Provider.turnCompleted(parent)),
+
+        Story.when(Thread.fork(parent, fork, { title: "Fork with nested work" })),
+        Story.when(Thread.send(fork, "run nested follow-up")),
+        Story.call(Provider.forkThread, { threadId: fork }),
+        Story.succeed(Provider.forkThread),
+        Story.turnStarts(fork, /run nested follow-up/),
+        Story.when(
+          Thread.send(child, "spawn grandchild", {
+            createdBy: "agent",
+            creationSource: "mcp",
+            senderThreadId: fork,
+            deliveryIntent: "auto",
+          }),
+        ),
+        Story.turnStarts(child, /spawn grandchild/),
+        Story.emit(Provider.turnCompleted(fork)),
+        Story.projection(fork, (p) => {
+          forkTaskId = p.subagents[0]?.id;
+          assert.isDefined(forkTaskId);
+        }),
+
+        // Child spawns nested grandchild during fork's follow-up and ends its turn awaiting it.
+        Story.when(
+          Thread.delegate(child, "grandchild job", { as: grandchild, completionWake: "always" }),
+        ),
+        Story.turnStarts(grandchild, /grandchild job/),
+        Story.emit(Provider.turnCompleted(child)),
+
+        // Grandchild finishes -> wakes child with delegatedCompletion carrying fork's task id.
+        Story.emit(Provider.assistantMessage(grandchild, "GRANDCHILD_DONE")),
+        Story.emit(Provider.turnCompleted(grandchild)),
+        Story.turnStarts(child, /GRANDCHILD_DONE/),
+        Story.projection(child, (p) => {
+          assert.equal(p.runs.at(-1)?.delegatedTaskId, forkTaskId);
+        }),
+
+        // Child asks a message-mode question during the nested wake run, then completes.
+        Story.emit(
+          Provider.userInputRequest(child, {
+            id: "nested-wake-q",
+            responseMode: "message",
+            questions: [{ id: "q1", header: "Choice", question: "Proceed?", options: [] }],
+          }),
+        ),
+        Story.emit(Provider.assistantMessage(child, "NEEDS_ANSWER")),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.turnStarts(fork, /NEEDS_ANSWER/),
+        Story.emit(Provider.turnCompleted(fork)),
+
+        // Answering the message-mode question from the nested wake run wakes fork, NOT idle parent.
+        Story.when(Thread.respond(child, "nested-wake-q", { answers: { q1: "Proceed" } })),
+        Story.turnStarts(child, /Proceed/),
+        Story.emit(Provider.assistantMessage(child, "AFTER_ANSWER_DONE")),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.turnStarts(fork, /AFTER_ANSWER_DONE/),
+        Story.emit(Provider.turnCompleted(fork)),
+
+        Story.runs(parent, ["completed", "completed"]),
+        Story.runs(fork, ["completed", "completed", "completed"]),
+      );
+    },
+  );
 });

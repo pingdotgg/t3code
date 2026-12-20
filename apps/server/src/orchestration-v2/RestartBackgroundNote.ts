@@ -1,7 +1,8 @@
 import { graphemePrefix } from "@t3tools/shared/graphemes";
-import type { MessageId, NodeId, RunId } from "@t3tools/contracts/baseSchemas";
+import type { MessageId, NodeId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   isDeliveredProviderTurn,
+  isOrchestrationV2WorkActive,
   latestProviderTurnForAttempt,
   type OrchestrationV2AppThread,
   type OrchestrationV2ConversationMessage,
@@ -19,6 +20,7 @@ import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest
 import { subagentHoldsCompletion } from "@t3tools/provider-core/server/subagentProjection";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
 import { latestRootProviderFailure, runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 
 type Work = OrchestrationV2RestartCancelledBackgroundWork;
@@ -428,7 +430,127 @@ export function cancelledBeforeStart(
   return run.status === "cancelled" && neverStarted(run);
 }
 
-/** A follow-up task's runs: those tagged with it, and the untagged wakes for subagents they started. */
+/** Resolves a run's owning follow-up task id, tracing untagged delegated-completion wakes and continuations. */
+export function delegatedTaskIdForRun(
+  projection: {
+    readonly runs: ReadonlyArray<
+      Pick<
+        OrchestrationV2Run,
+        "id" | "delegatedTaskId" | "restartContinuationOfRunId" | "usageLimitContinuationOfRunId"
+      > & { readonly userMessageId?: MessageId | null }
+    >;
+    readonly messages: ReadonlyArray<
+      Pick<OrchestrationV2ConversationMessage, "runId" | "delegatedCompletion"> & {
+        readonly id?: MessageId;
+      }
+    >;
+  },
+  runId: RunId,
+): NodeId | undefined {
+  const runsById = new Map(projection.runs.map((run) => [run.id, run] as const));
+  const seen = new Set<RunId>();
+  let currentId: RunId | undefined = runId;
+  while (currentId !== undefined && !seen.has(currentId)) {
+    seen.add(currentId);
+    const run = runsById.get(currentId);
+    if (run === undefined) return undefined;
+    if (run.delegatedTaskId !== undefined) return run.delegatedTaskId;
+    const wakeParentRunId =
+      (run.userMessageId != null
+        ? projection.messages.find(
+            (message) =>
+              message.id === run.userMessageId && message.delegatedCompletion !== undefined,
+          )?.delegatedCompletion?.parentRunId
+        : undefined) ??
+      projection.messages.find(
+        (message) => message.runId === run.id && message.delegatedCompletion !== undefined,
+      )?.delegatedCompletion?.parentRunId;
+    currentId =
+      wakeParentRunId ?? run.restartContinuationOfRunId ?? run.usageLimitContinuationOfRunId;
+  }
+  return undefined;
+}
+
+/**
+ * Resolves a run's owning follow-up task id against in-memory records first, falling back to point
+ * reads only when an untagged run's wake or continuation source is absent from `loaded`.
+ * Untraced: shares its caller's dispatch or reactor span.
+ */
+export const resolveDelegatedTaskIdForRun = Effect.fnUntraced(function* <E>(
+  store: {
+    readonly getRun: (
+      threadId: ThreadId,
+      runId: RunId,
+    ) => Effect.Effect<OrchestrationV2Run | undefined, E>;
+    readonly getRunMessage: (
+      threadId: ThreadId,
+      runId: RunId,
+    ) => Effect.Effect<OrchestrationV2ConversationMessage | undefined, E>;
+  },
+  threadId: ThreadId,
+  run: Pick<
+    OrchestrationV2Run,
+    | "id"
+    | "userMessageId"
+    | "delegatedTaskId"
+    | "restartContinuationOfRunId"
+    | "usageLimitContinuationOfRunId"
+  >,
+  loaded?: {
+    readonly runs: ReadonlyArray<
+      Pick<
+        OrchestrationV2Run,
+        | "id"
+        | "userMessageId"
+        | "delegatedTaskId"
+        | "restartContinuationOfRunId"
+        | "usageLimitContinuationOfRunId"
+      >
+    >;
+    readonly messages: ReadonlyArray<
+      Pick<OrchestrationV2ConversationMessage, "id" | "runId" | "delegatedCompletion">
+    >;
+  },
+) {
+  if (run.delegatedTaskId !== undefined) return run.delegatedTaskId;
+  const loadedRuns =
+    loaded === undefined ? undefined : new Map(loaded.runs.map((row) => [row.id, row] as const));
+  const seen = new Set<RunId>();
+  let current:
+    | Pick<
+        OrchestrationV2Run,
+        | "id"
+        | "userMessageId"
+        | "delegatedTaskId"
+        | "restartContinuationOfRunId"
+        | "usageLimitContinuationOfRunId"
+      >
+    | undefined = run;
+  while (current !== undefined && !seen.has(current.id)) {
+    seen.add(current.id);
+    if (current.delegatedTaskId !== undefined) return current.delegatedTaskId;
+    const loadedMessage =
+      loaded === undefined
+        ? undefined
+        : (loaded.messages.find((message) => message.id === current!.userMessageId) ??
+          loaded.messages.find(
+            (message) => message.runId === current!.id && message.delegatedCompletion !== undefined,
+          ));
+    const message: Pick<OrchestrationV2ConversationMessage, "delegatedCompletion"> | undefined =
+      loadedMessage !== undefined
+        ? loadedMessage
+        : yield* store.getRunMessage(threadId, current.id);
+    const nextRunId: RunId | undefined =
+      message?.delegatedCompletion?.parentRunId ??
+      current.restartContinuationOfRunId ??
+      current.usageLimitContinuationOfRunId;
+    if (nextRunId === undefined || seen.has(nextRunId)) return undefined;
+    current = loadedRuns?.get(nextRunId) ?? (yield* store.getRun(threadId, nextRunId));
+  }
+  return undefined;
+});
+
+/** A follow-up task's runs: those tagged with it, and untagged wakes or continuations they started. */
 export function delegatedTaskRuns(
   projection: {
     readonly runs: ReadonlyArray<OrchestrationV2Run>;
@@ -446,6 +568,14 @@ export function delegatedTaskRuns(
   );
   for (let grew = owned.size > 0; grew;) {
     grew = false;
+    for (const run of projection.runs) {
+      if (!untagged.has(run.id) || owned.has(run.id)) continue;
+      const continuationOf = run.restartContinuationOfRunId ?? run.usageLimitContinuationOfRunId;
+      if (continuationOf !== undefined && owned.has(continuationOf)) {
+        owned.add(run.id);
+        grew = true;
+      }
+    }
     for (const { runId, delegatedCompletion } of projection.messages) {
       if (
         runId === null ||
@@ -460,6 +590,116 @@ export function delegatedTaskRuns(
     }
   }
   return projection.runs.filter((run) => owned.has(run.id));
+}
+
+/** Runs belonging to the child's original delegated task (excluding follow-up tasks and their wakes). */
+export function originalTaskRuns(projection: {
+  readonly runs: ReadonlyArray<OrchestrationV2Run>;
+  readonly messages: ReadonlyArray<
+    Pick<OrchestrationV2ConversationMessage, "runId" | "delegatedCompletion"> & {
+      readonly id?: MessageId;
+    }
+  >;
+}): ReadonlyArray<OrchestrationV2Run> {
+  return projection.runs.filter((run) => delegatedTaskIdForRun(projection, run.id) === undefined);
+}
+
+/** Partitions a shared child's runs and pending work between `ownerThreadId` and any foreign owner. */
+export function classifyChildWorkForOwner(
+  child: {
+    readonly thread: Pick<OrchestrationV2AppThread, "lineage" | "limitRecovery">;
+    readonly runs: ReadonlyArray<OrchestrationV2Run>;
+    readonly messages: ReadonlyArray<
+      Pick<OrchestrationV2ConversationMessage, "runId" | "delegatedCompletion"> & {
+        readonly id?: MessageId;
+      }
+    >;
+    readonly subagents: ReadonlyArray<OrchestrationV2Subagent>;
+    readonly providerThreads: ReadonlyArray<
+      Pick<OrchestrationV2ProviderThread, "pendingBackgroundTasks">
+    >;
+    readonly turnItems?: ReadonlyArray<Pick<OrchestrationV2TurnItem, "runId" | "status">>;
+  },
+  ownerThreadId: ThreadId,
+  ownedTaskIds: ReadonlySet<NodeId>,
+) {
+  const ownedRunIds = new Set<RunId>();
+  const foreignRunIds = new Set<RunId>();
+  const foreignRuns: Array<OrchestrationV2Run> = [];
+  for (const run of child.runs) {
+    const taskId = delegatedTaskIdForRun(child, run.id);
+    const foreign =
+      taskId !== undefined
+        ? !ownedTaskIds.has(taskId)
+        : child.thread.lineage.relationshipToParent === "subagent" &&
+          child.thread.lineage.parentThreadId !== null &&
+          child.thread.lineage.parentThreadId !== ownerThreadId;
+    if (foreign) {
+      foreignRunIds.add(run.id);
+      foreignRuns.push(run);
+    } else {
+      ownedRunIds.add(run.id);
+    }
+  }
+  const latestNonQueuedRun = child.runs.findLast((run) => run.status !== "queued");
+  const hasForeignWork =
+    foreignRuns.some(
+      (run) =>
+        run.status === "preparing" ||
+        run.status === "starting" ||
+        run.status === "running" ||
+        run.status === "waiting" ||
+        run.status === "queued" ||
+        run.delegatedCompletion?.delivery != null,
+    ) ||
+    child.subagents.some(
+      (task) =>
+        task.runId !== null &&
+        foreignRunIds.has(task.runId) &&
+        ((task.origin === "provider_native" && isOrchestrationV2WorkActive(task.status)) ||
+          (task.origin === "app_owned" &&
+            (isOrchestrationV2WorkActive(task.status) ||
+              (task.completionDelivery?.state !== "acknowledged" &&
+                task.completionDelivery?.state !== "delivered" &&
+                task.completionDelivery?.state !== "disposed")))),
+    ) ||
+    child.providerThreads.some((thread) =>
+      backgroundWorkHoldsCompletion(
+        (thread.pendingBackgroundTasks ?? []).filter(
+          (task) => task.runId !== undefined && foreignRunIds.has(task.runId),
+        ),
+      ),
+    ) ||
+    (child.turnItems ?? []).some(
+      (item) =>
+        item.runId !== null &&
+        foreignRunIds.has(item.runId) &&
+        (item.status === "pending" || item.status === "running" || item.status === "waiting"),
+    ) ||
+    (child.thread.limitRecovery?.autoResume === true &&
+      foreignRunIds.has(child.thread.limitRecovery.runId)) ||
+    (latestNonQueuedRun !== undefined &&
+      foreignRunIds.has(latestNonQueuedRun.id) &&
+      (latestNonQueuedRun.status === "cancelled" ||
+        (latestNonQueuedRun.status === "failed" &&
+          (latestNonQueuedRun.restartContinuationOfRunId !== undefined ||
+            child.thread.limitRecovery?.runId !== latestNonQueuedRun.id ||
+            child.thread.limitRecovery.autoResume !== false))));
+
+  return {
+    ownedRunIds,
+    foreignRunIds,
+    ownedLiveRuns: child.runs.filter(
+      (run) =>
+        ownedRunIds.has(run.id) &&
+        (run.status === "preparing" || run.status === "starting" || run.status === "running"),
+    ),
+    ownedQueuedRuns: child.runs.filter((run) => ownedRunIds.has(run.id) && run.status === "queued"),
+    ownedAppOwnedSubagents: child.subagents.filter(
+      (task) => task.origin === "app_owned" && task.runId !== null && ownedRunIds.has(task.runId),
+    ),
+    hasForeignWork,
+  };
 }
 
 /**

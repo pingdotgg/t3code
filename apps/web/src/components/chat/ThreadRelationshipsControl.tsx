@@ -968,7 +968,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
       projectedAgent === undefined ? undefined : workflowGroupsById.get(projectedAgent.id);
     const agent = workflowGroup
       ? projectedAgent
-      : (reconcileProjectedSubagent(projectedAgent, childThread) ?? undefined);
+      : (reconcileProjectedSubagent(projectedAgent, childThread, props.threadId) ?? undefined);
     const failed = rowStatus === "failed" || rowStatus === "error";
     // A parked agent is idle but alive; it reads as waiting instead of its finished time.
     const parked = projectedAgent?.parked === true;

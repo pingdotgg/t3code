@@ -103,6 +103,7 @@ import {
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { pullRequestWatchWillWake } from "./pullRequestWatch.ts";
+import { resolveDelegatedTaskIdForRun } from "./RestartBackgroundNote.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ThreadViewers from "./ThreadViewers.ts";
 
@@ -2684,13 +2685,23 @@ export const layerWithOptions = (
             runStatuses: [],
             includeLatestRun: true,
           });
+          const latestRun = runs.at(-1);
+          const resolvedTaskId =
+            latestRun === undefined
+              ? undefined
+              : yield* resolveDelegatedTaskIdForRun(projectionStore, threadId, latestRun);
           // Follow-up tasks name their run; the initial task is the node the child forked from.
           const taskId =
-            runs.at(-1)?.delegatedTaskId ??
+            resolvedTaskId ??
             (thread.forkedFrom?.type === "node" ? thread.forkedFrom.nodeId : undefined);
           const parentThreadId = thread.lineage.parentThreadId;
           if (parentThreadId === null || taskId === undefined) return undefined;
-          const task = (yield* projectionStore.getThreadRecords(parentThreadId, ["subagents"], {
+          const ownerThreadId =
+            resolvedTaskId === undefined
+              ? parentThreadId
+              : ((yield* projectionStore.findAppOwnedTaskThreadId(resolvedTaskId)) ??
+                parentThreadId);
+          const task = (yield* projectionStore.getThreadRecords(ownerThreadId, ["subagents"], {
             subagentIds: [taskId],
           })).subagents[0];
           if (

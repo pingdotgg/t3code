@@ -487,3 +487,56 @@ it("adds no model note when Antigravity reports the requested model with its thi
     "PONG",
   );
 });
+
+it("excludes foreign follow-up runs and their nested work when originalTaskOnly is set", () => {
+  const { projection, run } = taskFixture();
+  const foreignTaskId = NodeId.make("node:fork-followup");
+  const foreignRun: OrchestrationV2Run = {
+    ...run,
+    id: RunId.make("run:fork-followup"),
+    ordinal: 2,
+    status: "running",
+    completedAt: null,
+    delegatedTaskId: foreignTaskId,
+  };
+  const foreignWake: OrchestrationV2Run = {
+    ...run,
+    id: RunId.make("run:fork-followup-wake"),
+    ordinal: 3,
+    status: "queued",
+    startedAt: null,
+    completedAt: null,
+  };
+  const progress = delegatedTaskProgress(
+    {
+      ...projection,
+      runs: [run, foreignRun, foreignWake],
+      messages: [
+        {
+          runId: foreignWake.id,
+          createdBy: "system",
+          delegatedCompletion: {
+            parentRunId: foreignRun.id,
+            generation: 1,
+            taskIds: [NodeId.make("node:nested-fork-child")],
+          },
+        },
+      ],
+      subagents: [{ runId: foreignRun.id, status: "running" }],
+      providerThreads: [
+        {
+          pendingBackgroundTasks: [
+            {
+              taskId: "bg-fork",
+              kind: "command",
+              runId: foreignRun.id,
+            },
+          ],
+        },
+      ],
+    },
+    { unsettled: true, originalTaskOnly: true },
+  );
+  assert.equal(progress.state, "result_available");
+  assert.equal(progress.resultRun?.id, run.id);
+});

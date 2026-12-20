@@ -278,6 +278,18 @@ export const isListedThreadLineage = (lineage: OrchestrationV2AppThreadLineage):
   lineage.sideChat !== true &&
   lineage.workflowStep !== true;
 
+/** Thread currently owning a subagent shell's work: its follow-up owner when forked, else lineage parent. */
+export const subagentShellOwnerThreadId = (shell: {
+  readonly lineage: Pick<
+    OrchestrationV2AppThreadLineage,
+    "parentThreadId" | "relationshipToParent"
+  >;
+  readonly taskOwnerThreadId?: ThreadId | undefined;
+}): ThreadId | null =>
+  shell.lineage.relationshipToParent === "subagent"
+    ? (shell.taskOwnerThreadId ?? shell.lineage.parentThreadId)
+    : shell.lineage.parentThreadId;
+
 export const OrchestrationV2ContextTransferType = Schema.Literals([
   "fork",
   "provider_handoff",
@@ -2832,6 +2844,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   historyOrigin: Schema.optional(OrchestrationV2ThreadHistoryOrigin),
   linkOrigin: Schema.optional(OrchestrationV2LinkOrigin),
   delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
+  /** Thread owning this subagent's active or latest task when different from `lineage.parentThreadId`. */
+  taskOwnerThreadId: Schema.optional(ThreadId),
   workflowRun: Schema.optional(OrchestrationV2WorkflowOrigin),
   handoff: Schema.optional(OrchestrationV2ThreadHandoff),
   latestRunId: Schema.NullOr(RunId),
@@ -2932,6 +2946,7 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   historyOrigin: OrchestrationV2ThreadShell.fields.historyOrigin,
   linkOrigin: OrchestrationV2ThreadShell.fields.linkOrigin,
   delegatedFrom: OrchestrationV2ThreadShell.fields.delegatedFrom,
+  taskOwnerThreadId: OrchestrationV2ThreadShell.fields.taskOwnerThreadId,
   workflowRun: OrchestrationV2ThreadShell.fields.workflowRun,
   handoff: OrchestrationV2ThreadShell.fields.handoff,
   latestRunId: Schema.optionalKey(OrchestrationV2ThreadShell.fields.latestRunId),

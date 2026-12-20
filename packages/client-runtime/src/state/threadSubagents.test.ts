@@ -10,6 +10,7 @@ import * as DateTime from "effect/DateTime";
 import {
   deriveThreadSubagentsOverview,
   deriveThreadTurnSubagents,
+  filterOwnedSubagentShells,
   hasAnyThreadSubagents,
   resolveSubagentPillSegment,
   resolveSubagentStopTarget,
@@ -559,5 +560,153 @@ describe("deriveThreadSubagentsOverview", () => {
     });
     expect(overview.totalCount).toBe(4);
     expect(overview.settledCount).toBe(3);
+  });
+
+  it("keeps fork-owned follow-up subagents visible on the fork without corrupting the original parent's settled row", () => {
+    const originalParentId = ThreadId.make("thread-parent");
+    const forkId = ThreadId.make("thread-fork");
+    const unusedForkId = ThreadId.make("thread-unused-fork");
+    const childId = ThreadId.make("thread-child");
+    const nestedChildId = ThreadId.make("thread-nested");
+
+    const parentTask = subagent({
+      id: "task-parent",
+      threadId: originalParentId,
+      runId: RunId.make("run-1"),
+      childThreadId: childId,
+      status: "completed",
+      result: "ORIGINAL_RESULT",
+      startedAt: at("2026-06-20T00:00:00.000Z"),
+      completedAt: at("2026-06-20T00:00:10.000Z"),
+      updatedAt: at("2026-06-20T00:00:10.000Z"),
+    });
+    const forkTaskRunning = subagent({
+      id: "task-fork",
+      threadId: forkId,
+      runId: RunId.make("run-2"),
+      childThreadId: childId,
+      status: "running",
+      result: null,
+      startedAt: at("2026-06-20T00:01:00.000Z"),
+      completedAt: null,
+      updatedAt: at("2026-06-20T00:01:01.000Z"),
+    });
+    const activeForkShell = {
+      id: childId,
+      status: "running",
+      activityRunStatus: "running",
+      activityRunStartedAt: at("2026-06-20T00:01:00.000Z"),
+      latestRunRequestedAt: at("2026-06-20T00:01:00.000Z"),
+      latestRunStartedAt: at("2026-06-20T00:01:00.000Z"),
+      latestRunCompletedAt: null,
+      taskOwnerThreadId: forkId,
+      lineage: {
+        rootThreadId: originalParentId,
+        parentThreadId: originalParentId,
+        relationshipToParent: "subagent",
+      },
+      updatedAt: at("2026-06-20T00:01:05.000Z"),
+      createdAt: at("2026-06-20T00:00:00.000Z"),
+    } as unknown as OrchestrationV2ThreadShell;
+    const nestedRunningShell = {
+      id: nestedChildId,
+      status: "running",
+      activityRunStatus: "running",
+      activityRunStartedAt: at("2026-06-20T00:01:02.000Z"),
+      lineage: {
+        rootThreadId: originalParentId,
+        parentThreadId: childId,
+        relationshipToParent: "subagent",
+      },
+      updatedAt: at("2026-06-20T00:01:05.000Z"),
+      createdAt: at("2026-06-20T00:01:02.000Z"),
+    } as unknown as OrchestrationV2ThreadShell;
+
+    // While the child runs the fork's follow-up, the parent's settled row stays settled and inactive.
+    const parentOverview = deriveThreadSubagentsOverview({
+      currentThreadId: originalParentId,
+      projection: { runs: [run("run-1", "completed")], subagents: [parentTask] },
+      shells: [activeForkShell, nestedRunningShell],
+      childShellsComplete: true,
+    });
+    expect(parentOverview.liveCount).toBe(0);
+    expect(parentOverview.rows).toHaveLength(1);
+    expect(parentOverview.rows[0]?.status).toBe("completed");
+    expect(parentOverview.rows[0]?.active).toBe(false);
+    expect(parentOverview.rows[0]?.subagent?.result).toBe("ORIGINAL_RESULT");
+    expect(parentOverview.rows[0]?.completedAt).toEqual(at("2026-06-20T00:00:10.000Z"));
+    expect(
+      filterOwnedSubagentShells([activeForkShell, nestedRunningShell], originalParentId),
+    ).toEqual([]);
+
+    // The fork sees the live child and its nested descendant.
+    const forkOverviewRunning = deriveThreadSubagentsOverview({
+      currentThreadId: forkId,
+      projection: { runs: [run("run-2", "completed")], subagents: [forkTaskRunning] },
+      shells: [activeForkShell, nestedRunningShell],
+      childShellsComplete: true,
+    });
+    expect(forkOverviewRunning.liveCount).toBe(2);
+    expect(forkOverviewRunning.rows.map((row) => row.childThreadId)).toEqual([
+      childId,
+      nestedChildId,
+    ]);
+    expect(forkOverviewRunning.rows[0]?.childShell?.id).toBe(childId);
+    expect(
+      filterOwnedSubagentShells([activeForkShell, nestedRunningShell], forkId).map((s) => s.id),
+    ).toEqual([childId, nestedChildId]);
+
+    // After the fork's follow-up settles (and even if the original parent later reuses the child),
+    // the fork keeps seeing the settled child instead of dropping it as gone, and stays settled.
+    const forkTaskSettled = {
+      ...forkTaskRunning,
+      status: "completed" as const,
+      result: "FORK_RESULT",
+      completedAt: at("2026-06-20T00:01:20.000Z"),
+      updatedAt: at("2026-06-20T00:01:20.000Z"),
+    };
+    const parentReusedShell = {
+      ...activeForkShell,
+      taskOwnerThreadId: undefined,
+      latestRunRequestedAt: at("2026-06-20T00:02:00.000Z"),
+      latestRunStartedAt: at("2026-06-20T00:02:00.000Z"),
+      updatedAt: at("2026-06-20T00:02:05.000Z"),
+    } as unknown as OrchestrationV2ThreadShell;
+    expect(
+      hasAnyThreadSubagents({
+        currentThreadId: forkId,
+        projection: { runs: [run("run-2", "completed")], subagents: [forkTaskSettled] },
+        shells: [parentReusedShell],
+        childShellsComplete: true,
+      }),
+    ).toBe(true);
+    const forkOverviewSettled = deriveThreadSubagentsOverview({
+      currentThreadId: forkId,
+      projection: { runs: [run("run-2", "completed")], subagents: [forkTaskSettled] },
+      shells: [parentReusedShell],
+      childShellsComplete: true,
+    });
+    expect(forkOverviewSettled.liveCount).toBe(0);
+    expect(forkOverviewSettled.rows).toHaveLength(1);
+    expect(forkOverviewSettled.rows[0]?.status).toBe("completed");
+    expect(forkOverviewSettled.rows[0]?.subagent?.result).toBe("FORK_RESULT");
+
+    // An unused fork in the same family must not claim ancestor subagent shells.
+    expect(
+      hasAnyThreadSubagents({
+        currentThreadId: unusedForkId,
+        projection: { runs: [], subagents: [] },
+        shells: [parentReusedShell],
+        childShellsComplete: true,
+      }),
+    ).toBe(false);
+    expect(
+      deriveThreadSubagentsOverview({
+        currentThreadId: unusedForkId,
+        projection: { runs: [], subagents: [] },
+        shells: [parentReusedShell],
+        childShellsComplete: true,
+      }).rows,
+    ).toEqual([]);
   });
 });

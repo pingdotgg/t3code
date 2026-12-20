@@ -26,6 +26,7 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
+  type OrchestrationV2AppThread,
   type OrchestrationV2DelegatedFrom,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2TurnItem,
@@ -15404,6 +15405,319 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         assert.deepStrictEqual(yield* countFts, [1, 1]);
         yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at = '2026-12-01T00:07:00.000Z' WHERE thread_id = ${threadId}`;
         assert.deepStrictEqual(yield* countFts, [0, 0]);
+      }),
+  );
+
+  it.effect(
+    "keeps usage-limit recovery active and sets shell taskOwnerThreadId when a fork owns a subagent whose lineage parent is settled or archived",
+    () =>
+      Effect.gen(function* () {
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const sql = yield* SqlClient.SqlClient;
+        const now = DateTime.makeUnsafe("2026-07-02T12:00:00.000Z");
+        const resetAt = "2026-07-02T12:05:00.000Z";
+        const projectId = ProjectId.make("project:fork-limit-recovery");
+        const instanceId = ProviderInstanceId.make("codex");
+        const driver = ProviderDriverKind.make("codex");
+        const modelSelection = { instanceId, model: "gpt-5.4" };
+        const parentId = ThreadId.make("thread:fork-limit-parent");
+        const forkId = ThreadId.make("thread:fork-limit-fork");
+        const childId = ThreadId.make("thread:fork-limit-child");
+        const originalTaskId = NodeId.make("node:fork-limit-original");
+        const forkTaskId = NodeId.make("node:fork-limit-task");
+        const forkRunId = RunId.make("run:fork-limit-child-followup");
+        const forkRootNodeId = NodeId.make("node:fork-limit-child-followup");
+
+        const makeThread = (
+          id: ThreadId,
+          lineage: OrchestrationV2AppThread["lineage"],
+          overrides?: Partial<OrchestrationV2AppThread>,
+        ): OrchestrationV2AppThread => ({
+          id,
+          projectId,
+          title: id,
+          providerInstanceId: instanceId,
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          lineage,
+          forkedFrom: null,
+          activeProviderThreadId: null,
+          createdBy: "user",
+          creationSource: "web",
+          createdAt: now,
+          updatedAt: now,
+          archivedAt: null,
+          settledOverride: null,
+          settledAt: null,
+          lastVisitedAt: null,
+          deletedAt: null,
+          ...overrides,
+        });
+
+        const parentThread = makeThread(
+          parentId,
+          { parentThreadId: null, relationshipToParent: null, rootThreadId: parentId },
+          { settledOverride: "settled", settledAt: now },
+        );
+        const forkThread = makeThread(forkId, {
+          parentThreadId: parentId,
+          relationshipToParent: "fork",
+          rootThreadId: parentId,
+        });
+        const childThread = makeThread(
+          childId,
+          { parentThreadId: parentId, relationshipToParent: "subagent", rootThreadId: parentId },
+          {
+            forkedFrom: { type: "node", nodeId: originalTaskId },
+            createdBy: "agent",
+            creationSource: "mcp",
+          },
+        );
+
+        yield* store.apply({
+          id: EventId.make("event:fork-limit:create-parent"),
+          type: "thread.created",
+          threadId: parentId,
+          occurredAt: now,
+          payload: parentThread,
+        });
+        yield* store.apply({
+          id: EventId.make("event:fork-limit:create-fork"),
+          type: "thread.created",
+          threadId: forkId,
+          occurredAt: now,
+          payload: forkThread,
+        });
+        yield* store.apply({
+          id: EventId.make("event:fork-limit:create-child"),
+          type: "thread.created",
+          threadId: childId,
+          occurredAt: now,
+          payload: childThread,
+        });
+        yield* store.apply({
+          id: EventId.make("event:fork-limit:fork-task"),
+          type: "subagent.updated",
+          threadId: forkId,
+          nodeId: forkTaskId,
+          driver,
+          providerInstanceId: instanceId,
+          occurredAt: now,
+          payload: {
+            id: forkTaskId,
+            threadId: forkId,
+            runId: null,
+            parentNodeId: NodeId.make("node:fork-root"),
+            origin: "app_owned",
+            createdBy: "agent",
+            driver,
+            providerInstanceId: instanceId,
+            providerThreadId: null,
+            childThreadId: childId,
+            nativeTaskRef: null,
+            prompt: "Continue work",
+            title: "Child",
+            model: modelSelection.model,
+            modelSelection,
+            status: "running",
+            result: null,
+            startedAt: now,
+            completedAt: null,
+            updatedAt: now,
+          },
+        });
+        yield* store.apply({
+          id: EventId.make("event:fork-limit:child-run"),
+          type: "run.created",
+          threadId: childId,
+          runId: forkRunId,
+          providerInstanceId: instanceId,
+          occurredAt: now,
+          payload: {
+            id: forkRunId,
+            threadId: childId,
+            ordinal: 2,
+            status: "failed",
+            userMessageId: MessageId.make("message:fork-limit-child-followup"),
+            rootNodeId: forkRootNodeId,
+            providerInstanceId: instanceId,
+            providerThreadId: null,
+            modelSelection,
+            activeAttemptId: null,
+            checkpointId: null,
+            contextHandoffId: null,
+            delegatedTaskId: forkTaskId,
+            requestedAt: now,
+            startedAt: now,
+            completedAt: now,
+          },
+        });
+        yield* store.apply({
+          id: EventId.make("event:fork-limit:error"),
+          type: "turn-item.updated",
+          threadId: childId,
+          runId: forkRunId,
+          nodeId: forkRootNodeId,
+          providerInstanceId: instanceId,
+          occurredAt: now,
+          payload: {
+            id: TurnItemId.make("item:fork-limit-error"),
+            threadId: childId,
+            runId: forkRunId,
+            nodeId: forkRootNodeId,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 1,
+            type: "error",
+            status: "failed",
+            title: "Usage limit",
+            failure: {
+              class: "usage_limit",
+              code: "rate_limit",
+              message: "Plan limit reached.",
+              retryable: true,
+              resetAt,
+            },
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+          },
+        });
+
+        // Shell reports the fork as current task owner while fork owns the child's run.
+        const childShell = yield* store.getThreadShell(childId);
+        assert.equal(childShell?.taskOwnerThreadId, forkId);
+
+        // Even though lineage parent A is settled, active fork B owns the failed run so recovery stays eligible.
+        const candidates = yield* store.getLimitRecoveryCandidates({
+          now,
+          autoResume: true,
+          snooze: false,
+        });
+        assert.isTrue(candidates.some((row) => row.id === childId));
+
+        // Archiving lineage parent A still keeps recovery eligible for active fork B.
+        yield* store.apply({
+          id: EventId.make("event:fork-limit:archive-parent"),
+          type: "thread.archived",
+          threadId: parentId,
+          occurredAt: now,
+          payload: { ...parentThread, archivedAt: now },
+        });
+        assert.isTrue(
+          (yield* store.getLimitRecoveryCandidates({ now, autoResume: true, snooze: false })).some(
+            (row) => row.id === childId,
+          ),
+        );
+
+        // A legacy untagged delegatedCompletion wake run of fork's run also resolves to fork B.
+        const wakeRunId = RunId.make("run:fork-limit-wake");
+        const wakeMessageId = MessageId.make("message:fork-limit-wake");
+        const wakeNodeId = NodeId.make("node:fork-limit-wake");
+        yield* store.apply({
+          id: EventId.make("event:fork-limit:wake-msg"),
+          type: "message.updated",
+          threadId: childId,
+          runId: wakeRunId,
+          occurredAt: now,
+          payload: {
+            id: wakeMessageId,
+            threadId: childId,
+            runId: wakeRunId,
+            nodeId: wakeNodeId,
+            role: "user",
+            text: "Nested done",
+            attachments: [],
+            streaming: false,
+            createdBy: "system",
+            creationSource: "server",
+            delegatedCompletion: {
+              parentRunId: forkRunId,
+              generation: 1,
+              taskIds: [NodeId.make("node:nested-limit-task")],
+            },
+            createdAt: now,
+            updatedAt: now,
+          },
+        });
+        yield* store.apply({
+          id: EventId.make("event:fork-limit:wake-run"),
+          type: "run.created",
+          threadId: childId,
+          runId: wakeRunId,
+          providerInstanceId: instanceId,
+          occurredAt: DateTime.add(now, { seconds: 1 }),
+          payload: {
+            id: wakeRunId,
+            threadId: childId,
+            ordinal: 3,
+            status: "failed",
+            userMessageId: wakeMessageId,
+            rootNodeId: wakeNodeId,
+            providerInstanceId: instanceId,
+            providerThreadId: null,
+            modelSelection,
+            activeAttemptId: null,
+            checkpointId: null,
+            contextHandoffId: null,
+            requestedAt: DateTime.add(now, { seconds: 1 }),
+            startedAt: DateTime.add(now, { seconds: 1 }),
+            completedAt: DateTime.add(now, { seconds: 1 }),
+          },
+        });
+        yield* store.apply({
+          id: EventId.make("event:fork-limit:wake-error"),
+          type: "turn-item.updated",
+          threadId: childId,
+          runId: wakeRunId,
+          nodeId: wakeNodeId,
+          providerInstanceId: instanceId,
+          occurredAt: DateTime.add(now, { seconds: 1 }),
+          payload: {
+            id: TurnItemId.make("item:fork-limit-wake-error"),
+            threadId: childId,
+            runId: wakeRunId,
+            nodeId: wakeNodeId,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 2,
+            type: "error",
+            status: "failed",
+            title: "Usage limit",
+            failure: {
+              class: "usage_limit",
+              code: "rate_limit",
+              message: "Plan limit reached.",
+              retryable: true,
+              resetAt,
+            },
+            startedAt: DateTime.add(now, { seconds: 1 }),
+            completedAt: DateTime.add(now, { seconds: 1 }),
+            updatedAt: DateTime.add(now, { seconds: 1 }),
+          },
+        });
+        assert.isTrue(
+          (yield* store.getLimitRecoveryCandidates({ now, autoResume: true, snooze: false })).some(
+            (row) => row.id === childId,
+          ),
+        );
+
+        // Once fork B itself is settled, recovery stops treating the child as active work.
+        yield* sql`UPDATE orchestration_v2_projection_threads
+          SET payload_json = json_set(payload_json, '$.settledOverride', 'settled')
+          WHERE thread_id = ${forkId}`;
+        assert.isFalse(
+          (yield* store.getLimitRecoveryCandidates({ now, autoResume: true, snooze: false })).some(
+            (row) => row.id === childId,
+          ),
+        );
       }),
   );
 });

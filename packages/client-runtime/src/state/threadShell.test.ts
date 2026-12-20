@@ -1388,4 +1388,136 @@ describe("runningSubagentCount", () => {
     disposeLive();
     registry.dispose();
   });
+
+  it("routes fork-owned subagent requests, inputs, and descendant shells to the fork instead of the idle parent", () => {
+    const { registry, snapshotAtom, threads } = makeHarness();
+    const askedAt = DateTime.makeUnsafe("2026-03-01T00:02:00.000Z");
+    const afterAskedAt = DateTime.makeUnsafe("2026-03-01T00:02:05.000Z");
+    const parent: OrchestrationV2ThreadShell = {
+      ...v2ThreadShell,
+      id: ThreadId.make("thread-parent"),
+      status: "completed",
+      activityRunStatus: null,
+      latestRunRequestedAt: v2Now,
+      latestRunCompletedAt: v2Now,
+      lineage: {
+        parentThreadId: null,
+        relationshipToParent: null,
+        rootThreadId: ThreadId.make("thread-parent"),
+      },
+    };
+    const fork: OrchestrationV2ThreadShell = {
+      ...v2ThreadShell,
+      id: ThreadId.make("thread-fork"),
+      status: "completed",
+      activityRunStatus: null,
+      latestRunRequestedAt: afterAskedAt,
+      latestRunCompletedAt: afterAskedAt,
+      lineage: {
+        parentThreadId: parent.id,
+        relationshipToParent: "fork",
+        rootThreadId: parent.id,
+      },
+    };
+    const child: OrchestrationV2ThreadShell = {
+      ...v2ThreadShell,
+      id: ThreadId.make("thread-child"),
+      status: "running",
+      activityRunStatus: "running",
+      taskOwnerThreadId: fork.id,
+      pendingRuntimeRequest: {
+        id: RuntimeRequestId.make("req-approval"),
+        kind: "command",
+        createdAt: askedAt,
+      },
+      lineage: {
+        parentThreadId: parent.id,
+        relationshipToParent: "subagent",
+        rootThreadId: parent.id,
+      },
+    };
+    const nested: OrchestrationV2ThreadShell = {
+      ...v2ThreadShell,
+      id: ThreadId.make("thread-nested"),
+      status: "running",
+      activityRunStatus: "running",
+      lineage: {
+        parentThreadId: child.id,
+        relationshipToParent: "subagent",
+        rootThreadId: parent.id,
+      },
+    };
+    const parentRef = { environmentId, threadId: parent.id };
+    const forkRef = { environmentId, threadId: fork.id };
+
+    registry.set(snapshotAtom(environmentId), {
+      ...v2ShellSnapshot,
+      threads: [parent, fork, child, nested],
+    });
+    const disposeParent = registry.mount(threads.threadShellAtom(parentRef));
+    const disposeFork = registry.mount(threads.threadShellAtom(forkRef));
+    const disposeParentInputs = registry.mount(threads.childThreadInputsAtom(parentRef));
+    const disposeForkInputs = registry.mount(threads.childThreadInputsAtom(forkRef));
+    const disposeForkDescendants = registry.mount(threads.descendantSubagentsAtom(forkRef));
+
+    expect(registry.get(threads.threadShellAtom(parentRef))?.pendingSubagentRequest).toBeNull();
+    expect(registry.get(threads.threadShellAtom(forkRef))?.pendingSubagentRequest).toBe("approval");
+    expect(registry.get(threads.childThreadInputsAtom(parentRef))).toEqual([]);
+    expect(registry.get(threads.childThreadInputsAtom(forkRef)).map((entry) => entry.id)).toEqual([
+      child.id,
+    ]);
+    expect(registry.get(threads.descendantSubagentsAtom(forkRef)).map((entry) => entry.id)).toEqual(
+      [child.id, nested.id],
+    );
+
+    // A user_input question checks wakeIsPending against the fork (which already ran after askedAt),
+    // not idle parent (which would otherwise stay pending forever and suppress both threads).
+    registry.set(snapshotAtom(environmentId), {
+      ...v2ShellSnapshot,
+      threads: [
+        parent,
+        fork,
+        {
+          ...child,
+          pendingRuntimeRequest: {
+            id: RuntimeRequestId.make("req-question"),
+            kind: "user_input",
+            createdAt: askedAt,
+          },
+        },
+        nested,
+      ],
+    });
+    expect(registry.get(threads.threadShellAtom(parentRef))?.pendingSubagentRequest).toBeNull();
+    expect(registry.get(threads.threadShellAtom(forkRef))?.pendingSubagentRequest).toBe(
+      "user_input",
+    );
+
+    // Even after the child settles and ownership returns to parent, the fork still receives the
+    // child shell via its family root so settled projected rows never disappear as gone.
+    registry.set(snapshotAtom(environmentId), {
+      ...v2ShellSnapshot,
+      threads: [
+        parent,
+        fork,
+        {
+          ...child,
+          status: "completed",
+          activityRunStatus: null,
+          taskOwnerThreadId: undefined,
+          pendingRuntimeRequest: null,
+        },
+      ],
+    });
+    expect(registry.get(threads.descendantSubagentsAtom(forkRef)).map((entry) => entry.id)).toEqual(
+      [child.id],
+    );
+
+    disposeForkDescendants();
+    disposeForkInputs();
+    disposeParentInputs();
+    disposeFork();
+    disposeParent();
+    registry.dispose();
+  });
 });

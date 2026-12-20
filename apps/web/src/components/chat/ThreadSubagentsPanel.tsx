@@ -22,6 +22,7 @@ import {
 } from "@t3tools/client-runtime/state/subagentRuntime";
 import {
   deriveThreadSubagentsOverview,
+  subagentShellMatchesOwner,
   type ThreadSubagentOverviewRow,
 } from "@t3tools/client-runtime/state/thread-subagents";
 import { subagentRequest, threadFamilyRead } from "@t3tools/client-runtime/state/threads";
@@ -503,7 +504,10 @@ function SubagentRowItem(props: {
       ? childShell.branch
       : null;
   const failed = status === "failed";
-  const attentionKind = childShell === null ? null : subagentRequest(childShell);
+  const attentionKind =
+    childShell !== null && subagentShellMatchesOwner(childShell, row.parentThreadId)
+      ? subagentRequest(childShell)
+      : null;
   const attention =
     attentionKind === "approval"
       ? gt`Needs approval`

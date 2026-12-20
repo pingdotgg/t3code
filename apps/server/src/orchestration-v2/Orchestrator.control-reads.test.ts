@@ -2513,6 +2513,227 @@ it.effect("ending a wait on or stopping a subagent does not read old records", (
 );
 
 it.effect(
+  "wakes the fork owner for a question asked during an untagged delegated-completion wake run",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const reactor = yield* DelegatedTaskQuestionReactor.DelegatedTaskQuestionReactor;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const parentThreadId = ThreadId.make("thread:untagged-wake-q-parent");
+      const forkThreadId = ThreadId.make("thread:untagged-wake-q-fork");
+      const projectId = ProjectId.make("project:untagged-wake-q");
+
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create-untagged-wake-q-parent"),
+        threadId: parentThreadId,
+        projectId,
+        title: "Parent",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("start-untagged-wake-q-parent"),
+        threadId: parentThreadId,
+        messageId: MessageId.make("message:untagged-wake-q-parent"),
+        text: "Delegate work",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const parentRun = (yield* projections.getThreadProjection(parentThreadId)).runs[0]!;
+      yield* orchestrator.dispatch({
+        type: "delegated_task.request",
+        commandId: CommandId.make("delegate-untagged-wake-q"),
+        parentThreadId,
+        parentRunId: parentRun.id,
+        parentNodeId: parentRun.rootNodeId!,
+        task: "Analyze",
+        completionWake: "always",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      const originalTask = (yield* projections.getThreadProjection(parentThreadId)).subagents[0]!;
+      const childThreadId = originalTask.childThreadId!;
+      const now = yield* DateTime.now;
+
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create-untagged-wake-q-fork"),
+        threadId: forkThreadId,
+        projectId,
+        title: "Fork",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("start-untagged-wake-q-fork"),
+        threadId: forkThreadId,
+        messageId: MessageId.make("message:untagged-wake-q-fork"),
+        text: "Follow up",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const forkRun = (yield* projections.getThreadProjection(forkThreadId)).runs[0]!;
+      const forkTaskId = NodeId.make("node:untagged-wake-q-fork-task");
+      const forkChildRunId = RunId.make("run:untagged-wake-q-fork-child");
+      const wakeRunId = RunId.make("run:untagged-wake-q-nested-wake");
+      const wakeMessageId = MessageId.make("message:untagged-wake-q-nested-wake");
+      const wakeNodeId = NodeId.make("node:untagged-wake-q-nested-wake");
+
+      // Persist a fork-owned follow-up task and a legacy untagged delegatedCompletion wake run.
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("event:untagged-wake-q:fork-task"),
+            type: "subagent.updated",
+            threadId: forkThreadId,
+            runId: forkRun.id,
+            nodeId: forkTaskId,
+            driver: originalTask.driver,
+            providerInstanceId: modelSelection.instanceId,
+            occurredAt: now,
+            payload: {
+              ...originalTask,
+              id: forkTaskId,
+              threadId: forkThreadId,
+              runId: forkRun.id,
+              parentNodeId: forkRun.rootNodeId!,
+              status: "running",
+              result: null,
+              completedAt: null,
+              updatedAt: now,
+            },
+          },
+          {
+            id: EventId.make("event:untagged-wake-q:child-run"),
+            type: "run.created",
+            threadId: childThreadId,
+            runId: forkChildRunId,
+            providerInstanceId: modelSelection.instanceId,
+            occurredAt: now,
+            payload: {
+              id: forkChildRunId,
+              threadId: childThreadId,
+              ordinal: 2,
+              status: "completed",
+              userMessageId: MessageId.make("message:untagged-wake-q-child-followup"),
+              rootNodeId: NodeId.make("node:untagged-wake-q-child-followup"),
+              providerInstanceId: modelSelection.instanceId,
+              providerThreadId: null,
+              modelSelection,
+              activeAttemptId: null,
+              checkpointId: null,
+              contextHandoffId: null,
+              delegatedTaskId: forkTaskId,
+              requestedAt: now,
+              startedAt: now,
+              completedAt: now,
+            },
+          },
+          {
+            id: EventId.make("event:untagged-wake-q:wake-message"),
+            type: "message.updated",
+            threadId: childThreadId,
+            runId: wakeRunId,
+            occurredAt: now,
+            payload: {
+              id: wakeMessageId,
+              threadId: childThreadId,
+              runId: wakeRunId,
+              nodeId: wakeNodeId,
+              role: "user",
+              text: "Nested subagent finished",
+              attachments: [],
+              streaming: false,
+              createdBy: "system",
+              creationSource: "server",
+              delegatedCompletion: {
+                parentRunId: forkChildRunId,
+                generation: 1,
+                taskIds: [NodeId.make("node:nested-grandchild")],
+              },
+              createdAt: now,
+              updatedAt: now,
+            },
+          },
+          {
+            id: EventId.make("event:untagged-wake-q:wake-run"),
+            type: "run.created",
+            threadId: childThreadId,
+            runId: wakeRunId,
+            providerInstanceId: modelSelection.instanceId,
+            occurredAt: now,
+            payload: {
+              id: wakeRunId,
+              threadId: childThreadId,
+              ordinal: 3,
+              status: "running",
+              userMessageId: wakeMessageId,
+              rootNodeId: wakeNodeId,
+              providerInstanceId: modelSelection.instanceId,
+              providerThreadId: null,
+              modelSelection,
+              activeAttemptId: null,
+              checkpointId: null,
+              contextHandoffId: null,
+              requestedAt: now,
+              startedAt: now,
+              completedAt: null,
+            },
+          },
+        ],
+      });
+
+      const question: OrchestrationV2DomainEvent = {
+        id: EventId.make("event:untagged-wake-q:request"),
+        type: "runtime-request.updated",
+        threadId: childThreadId,
+        runId: wakeRunId,
+        occurredAt: now,
+        payload: {
+          id: RuntimeRequestId.make("request:untagged-wake-q"),
+          nodeId: wakeNodeId,
+          providerTurnId: null,
+          nativeRequestRef: null,
+          kind: "user_input",
+          status: "pending",
+          responseCapability: { type: "message" },
+          createdAt: now,
+          resolvedAt: null,
+        },
+      };
+      yield* eventSink.write({ events: [question] });
+      yield* reactor.handle(question);
+
+      const parentRuns = (yield* projections.getThreadRecords(parentThreadId, ["runs"])).runs;
+      const forkRuns = (yield* projections.getThreadRecords(forkThreadId, ["runs"])).runs;
+      assert.lengthOf(parentRuns, 1);
+      assert.lengthOf(forkRuns, 2);
+      assert.equal(forkRuns[1]?.status, "queued");
+    }).pipe(Effect.provide(DelegatedTaskQuestionReactor.layer.pipe(Layer.provideMerge(layerTest)))),
+);
+
+it.effect(
   "preserves distinct provider-thread records when importing the same native session after deletion",
   () =>
     Effect.gen(function* () {

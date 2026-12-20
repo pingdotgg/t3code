@@ -943,7 +943,10 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       current?.lineage.relationshipToParent === "subagent" ||
       current?.lineage.sideChat === true
     ) {
-      const parentId: ThreadId | null = current.lineage.parentThreadId;
+      const parentId: ThreadId | null =
+        current.lineage.relationshipToParent === "subagent"
+          ? (current.taskOwnerThreadId ?? current.lineage.parentThreadId)
+          : current.lineage.parentThreadId;
       if (parentId === null || seen.has(parentId)) return null;
       seen.add(parentId);
       current = yield* readAwarenessThread(parentId);
@@ -964,10 +967,18 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       yield* enqueueTopLevelPublish(previous.topLevelThreadId);
       return;
     }
-    const topLevelThreadId =
-      previous?.topLevelThreadId ?? (yield* findTopLevelThreadId(threadShell));
-    if (topLevelThreadId === null) return;
-    if (previous === undefined) subagentRequests.set(threadId, { topLevelThreadId });
+    const topLevelThreadId = yield* findTopLevelThreadId(threadShell);
+    if (topLevelThreadId === null) {
+      if (previous !== undefined) {
+        subagentRequests.delete(threadId);
+        yield* enqueueTopLevelPublish(previous.topLevelThreadId);
+      }
+      return;
+    }
+    if (previous === undefined || previous.topLevelThreadId !== topLevelThreadId) {
+      if (previous !== undefined) yield* enqueueTopLevelPublish(previous.topLevelThreadId);
+      subagentRequests.set(threadId, { topLevelThreadId });
+    }
     yield* enqueueTopLevelPublish(topLevelThreadId);
   });
 

@@ -1868,6 +1868,7 @@ export type AgentAwarenessThread = ProjectThreadAwarenessV2Input["thread"] &
     | "latestRunId"
     | "hasActionableProposedPlan"
     | "runningSubagentCount"
+    | "taskOwnerThreadId"
   >;
 
 type ShellThreadRow = {
@@ -1876,6 +1877,7 @@ type ShellThreadRow = {
   readonly updated_at: string;
   readonly inherits_history: number;
   readonly worktree_path: string | null;
+  readonly task_owner_thread_id: string | null;
   readonly latest_run_id: string | null;
   readonly latest_run_status: string | null;
   readonly latest_run_requested_at: string | null;
@@ -2561,6 +2563,7 @@ const runlessWorkActivityStatus = (
 
 export function threadShellFromProjection(
   projection: OrchestrationV2ThreadProjection,
+  options?: { readonly taskOwnerThreadId?: ThreadId },
 ): OrchestrationV2ThreadShell {
   const providerSession =
     projection.providerSessions
@@ -2700,6 +2703,11 @@ export function threadShellFromProjection(
     ...(projection.thread.delegatedFrom === undefined
       ? {}
       : { delegatedFrom: projection.thread.delegatedFrom }),
+    ...(options?.taskOwnerThreadId !== undefined &&
+    projection.thread.lineage.relationshipToParent === "subagent" &&
+    options.taskOwnerThreadId !== projection.thread.lineage.parentThreadId
+      ? { taskOwnerThreadId: options.taskOwnerThreadId }
+      : {}),
     ...(projection.thread.workflowRun === undefined
       ? {}
       : { workflowRun: projection.thread.workflowRun }),
@@ -2919,6 +2927,7 @@ function isActivityRunForShell(
 
 type ShellThreadState = {
   readonly thread: OrchestrationV2ThreadProjection["thread"];
+  readonly taskOwnerThreadId?: ThreadId | undefined;
   readonly latestRunId: RunId | null;
   readonly latestRunStatus: OrchestrationV2ShellThreadStatus;
   readonly latestRunRequestedAt: DateTime.Utc | null;
@@ -3010,6 +3019,9 @@ function shellFromState(input: {
     ...(input.state.thread.delegatedFrom === undefined
       ? {}
       : { delegatedFrom: input.state.thread.delegatedFrom }),
+    ...(input.state.taskOwnerThreadId === undefined
+      ? {}
+      : { taskOwnerThreadId: input.state.taskOwnerThreadId }),
     ...(input.state.thread.workflowRun === undefined
       ? {}
       : { workflowRun: input.state.thread.workflowRun }),
@@ -7648,11 +7660,30 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     AND json_extract(t.payload_json, '$.limitRecovery.autoResume') = 1
                   )
                 )
-                -- A subagent of a settled, archived or deleted parent is abandoned work.
+                -- A subagent of a settled, archived or deleted task owner (or parent) is abandoned work.
                 AND NOT EXISTS (
                   SELECT 1 FROM orchestration_v2_projection_threads parent
                   WHERE json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
-                    AND parent.thread_id = json_extract(t.payload_json, '$.lineage.parentThreadId')
+                    AND parent.thread_id = COALESCE(
+                      (
+                        SELECT task.thread_id
+                        FROM orchestration_v2_projection_subagents task
+                        WHERE task.subagent_id = COALESCE(
+                          json_extract(r.payload_json, '$.delegatedTaskId'),
+                          (
+                            SELECT json_extract(src.payload_json, '$.delegatedTaskId')
+                            FROM orchestration_v2_projection_messages wake
+                            JOIN orchestration_v2_projection_runs src
+                              ON src.run_id = json_extract(wake.payload_json, '$.delegatedCompletion.parentRunId')
+                            WHERE wake.message_id = json_extract(r.payload_json, '$.userMessageId')
+                            LIMIT 1
+                          )
+                        )
+                          AND task.origin = 'app_owned'
+                        LIMIT 1
+                      ),
+                      json_extract(t.payload_json, '$.lineage.parentThreadId')
+                    )
                     AND (
                       json_extract(parent.payload_json, '$.settledOverride') = 'settled'
                       OR json_extract(parent.payload_json, '$.archivedAt') IS NOT NULL
@@ -13238,6 +13269,24 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               t.updated_at,
               ${inheritsShellHistory} AS inherits_history,
               json_extract(t.payload_json, '$.worktreePath') AS worktree_path,
+              CASE
+                WHEN ${indexedField("$.lineage.relationshipToParent")} = 'subagent'
+                  AND CASE
+                    WHEN activity.run_id IS NOT NULL THEN json_extract(activity.payload_json, '$.delegatedTaskId')
+                    ELSE json_extract(presented.payload_json, '$.delegatedTaskId')
+                  END IS NOT NULL
+                THEN (
+                  SELECT owner_task.thread_id
+                  FROM orchestration_v2_projection_subagents owner_task
+                  WHERE owner_task.subagent_id = CASE
+                    WHEN activity.run_id IS NOT NULL THEN json_extract(activity.payload_json, '$.delegatedTaskId')
+                    ELSE json_extract(presented.payload_json, '$.delegatedTaskId')
+                  END
+                    AND owner_task.origin = 'app_owned'
+                    AND owner_task.thread_id <> ${indexedField("$.lineage.parentThreadId")}
+                  LIMIT 1
+                )
+              END AS task_owner_thread_id,
               presented.run_id AS latest_run_id,
               presented.status AS latest_run_status,
               presented.requested_at AS latest_run_requested_at,
@@ -14143,6 +14192,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         });
         return {
           thread,
+          ...(row.task_owner_thread_id === null
+            ? {}
+            : { taskOwnerThreadId: ThreadId.make(row.task_owner_thread_id) }),
           latestRunId,
           latestRunStatus,
           latestRunRequestedAt,
@@ -14572,6 +14624,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ...(state.thread.delegatedFrom == null
                 ? {}
                 : { delegatedFrom: state.thread.delegatedFrom }),
+              ...(state.taskOwnerThreadId === undefined
+                ? {}
+                : { taskOwnerThreadId: state.taskOwnerThreadId }),
               modelSelection: state.thread.modelSelection,
               settledOverride: state.thread.settledOverride,
               updatedAt: state.updatedAt,
@@ -14657,7 +14712,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             AND (
               json_extract(payload_json, '$.result') IS NULL
               OR completion_delivery_state IN ('pending', 'claimed')
-            )`.pipe(
+            )
+          ORDER BY thread_id ASC`.pipe(
           Effect.map((rows) => rows.map((row) => ThreadId.make(row.thread_id))),
           Effect.mapError(controlReadError(childThreadId)),
         );
