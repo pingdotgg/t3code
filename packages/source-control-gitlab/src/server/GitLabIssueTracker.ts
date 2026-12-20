@@ -344,8 +344,16 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
           ["per_page", String(PAGE_SIZE)],
           ["page", String(input.page)],
           ["order_by", "created_at"],
-          ["sort", "asc"],
-          ...(input.onlyActivity === true ? [["activity_filter", "only_activity"] as const] : []),
+          // Comments page newest first, so page 1 is the latest and later pages are older.
+          ...(input.onlyActivity === true
+            ? ([
+                ["sort", "asc"],
+                ["activity_filter", "only_activity"],
+              ] as const)
+            : ([
+                ["sort", "desc"],
+                ["activity_filter", "only_comments"],
+              ] as const)),
         ])}`,
         includeHeaders: true,
         decode: (raw) => {
@@ -357,7 +365,11 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
                   ? null
                   : input.page + 1
                 : nextPage;
-            return { ...notes, nextCursor: next === null ? null : String(next) };
+            return {
+              ...notes,
+              comments: notes.comments.toReversed(),
+              nextCursor: next === null ? null : String(next),
+            };
           });
         },
       });
