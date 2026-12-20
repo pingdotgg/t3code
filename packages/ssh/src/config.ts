@@ -219,9 +219,15 @@ function resolveConfiguredPort(alias: string, rules: ReadonlyArray<HostRule>) {
   return port === undefined ? "22" : (port ?? "*");
 }
 
+interface IncludeState {
+  readonly active: Set<string>;
+  readonly visited: Map<string, Set<string>>;
+  revisits: number;
+}
+
 const collectSshConfigAliasesFromFile = Effect.fnUntraced(function* (
   file: IncludePath,
-  state: { active: Set<string>; visited: Set<string>; cycle: boolean },
+  state: IncludeState,
   homeDir: string,
   aliases: Set<string>,
   hostNameRules: Array<HostRule>,
@@ -230,26 +236,37 @@ const collectSshConfigAliasesFromFile = Effect.fnUntraced(function* (
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const resolvedPath = path.resolve(file.path);
-  if (state.active.has(resolvedPath) || state.active.size > 16 || state.visited.size >= 256) {
-    // Stop include cycles or runaway graphs without trusting skipped rules.
-    state.cycle = true;
+  const contextKey = [
+    ...new Set(
+      inheritedConditions.map((c) => (c ? `[${c.map((p) => `${p.length}:${p}`).join("")}]` : "!")),
+    ),
+  ]
+    .filter((c) => c !== "[1:*]")
+    .toSorted()
+    .join("");
+  const contexts = state.visited.get(resolvedPath);
+  if (contexts?.has(contextKey)) return;
+  // A file is read once per distinct Host context so its aliases are filtered by that context;
+  // the revisit budget bounds diamond-shaped include graphs.
+  if (
+    state.active.has(resolvedPath) ||
+    state.active.size > 16 ||
+    (contexts && state.revisits >= 256)
+  ) {
     hostNameRules.push({ conditions: inheritedConditions, directive: null, value: null });
     return;
   }
-  const conds = inheritedConditions.map((c) =>
-    c ? `[${c.map((p) => `${p.length}:${p}`).join("")}]` : "!",
-  );
-  const key = `${resolvedPath}\0${[...new Set(conds)]
-    .filter((c) => c !== "[1:*]")
-    .toSorted()
-    .join("")}`;
-  if (state.visited.has(key)) return;
   const kind = yield* resolveEntryType(fs, resolvedPath, file.type).pipe(
     Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined),
   );
   if (kind === undefined || kind === "Directory") return;
+  if (contexts) {
+    contexts.add(contextKey);
+    state.revisits += 1;
+  } else {
+    state.visited.set(resolvedPath, new Set([contextKey]));
+  }
   state.active.add(resolvedPath);
-  state.visited.add(key);
 
   const directory = path.dirname(resolvedPath);
   const raw = yield* fs.readFileString(resolvedPath);
@@ -315,7 +332,7 @@ const collectSshConfigAliasesFromFile = Effect.fnUntraced(function* (
       }
     }
   }
-  if (!state.cycle) state.active.delete(resolvedPath);
+  state.active.delete(resolvedPath);
 });
 
 interface KnownHost {
@@ -403,7 +420,7 @@ export const discoverSshHosts = Effect.fnUntraced(
     const hostNameRules: Array<HostRule> = [];
     yield* collectSshConfigAliasesFromFile(
       { path: path.join(sshDirectory, "config"), type: "Unknown" },
-      { active: new Set<string>(), visited: new Set<string>(), cycle: false },
+      { active: new Set(), visited: new Map(), revisits: 0 },
       homeDir,
       configAliases,
       hostNameRules,

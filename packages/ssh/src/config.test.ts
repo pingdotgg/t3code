@@ -159,6 +159,8 @@ describe("ssh config", () => {
       yield* fs.writeFileString(
         path.join(sshDir, "config"),
         [
+          "Host loop",
+          "  Include config",
           "Host devbox app-* !app-test",
           "  Include extra.conf",
           "Host prod-*",
@@ -187,6 +189,13 @@ describe("ssh config", () => {
         {
           alias: "devbox",
           hostname: "devbox.example.com",
+          username: null,
+          port: null,
+          source: "ssh-config",
+        },
+        {
+          alias: "loop",
+          hostname: "loop",
           username: null,
           port: null,
           source: "ssh-config",
