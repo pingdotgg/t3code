@@ -658,3 +658,25 @@ it.effect(
     );
   },
 );
+
+it.effect(
+  "usage limits open at once while the machine reconnects, Use waiting for its session, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const { host } = (yield* PlayServers).primary;
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      yield* play.expect(HtmlLocator.label("Message")).toExist();
+      host.endpointBehavior().failSocketOpen = true;
+      host.dropSockets();
+      yield* play.expect(HtmlLocator.label("Message")).toExist();
+      yield* play.mounted(MountPromptEditor, edited("/usage-limits"));
+      yield* play.keydown(HtmlLocator.label("Message"), "Enter", { code: "Enter" });
+      yield* play.mounted(MountPromptEditor, submitRequested(1, "/usage-limits"));
+      yield* play.expect(Locator.text("1 reset credit banked")).toExist();
+      const use = HtmlLocator.role("button", { name: "Use reset" });
+      yield* play.expect(use).toHaveAttribute("disabled", "");
+      host.endpointBehavior().failSocketOpen = false;
+      yield* TestClock.adjust("10 seconds");
+      yield* play.expect(Locator.and(use, Locator.not(Locator.attr("disabled")))).toExist();
+    }).pipe(Effect.provide(usageLimitsComposer(true, 1))),
+);

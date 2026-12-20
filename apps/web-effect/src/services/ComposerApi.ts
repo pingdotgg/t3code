@@ -458,7 +458,10 @@ export class ComposerApi extends Context.Service<
       readonly threadId: ThreadId;
       readonly reason?: string;
     }) => Effect.Effect<string, ComposerError>;
-    /** apps/web's AuthProvidersManageScope: this session may spend the provider's reset credits. */
+    /**
+     * apps/web's AuthProvidersManageScope: this session may spend the provider's reset credits.
+     * Waits while the environment is still connecting.
+     */
     readonly canManageProviders: Effect.Effect<boolean>;
     /** Spends a provider account's banked usage reset. */
     readonly consumeResetCredit: (
@@ -2275,10 +2278,11 @@ const make = Effect.gen(function* () {
   );
 
   // The grants are read once the environment's session is up: before that it is not registered.
-  const canManageProviders = rpc.client.pipe(
-    Effect.andThen(rpc.environmentId),
-    Effect.flatMap(environments.sessionGrants),
-    Effect.map((grants) => grants.scopes.includes(AuthProvidersManageScope)),
+  const canManageProviders = rpc.environmentId.pipe(
+    Effect.flatMap((environmentId) =>
+      Environments.sessionGrantsScopeOnceConnected(environmentId, AuthProvidersManageScope),
+    ),
+    Effect.provideService(Environments.Environments, environments),
     Effect.orElseSucceed(() => false),
     Effect.withSpan("ComposerApi.canManageProviders"),
   );

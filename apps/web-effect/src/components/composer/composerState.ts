@@ -1383,7 +1383,9 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   PressedUseDefaultModel: {},
   DismissedModelFallback: { key: Schema.String },
   /** `/usage-limits` found a report; the panel opens as of the clock read then. */
-  OpenedUsageLimits: { nowMs: Schema.Number, canRedeem: Schema.Boolean },
+  OpenedUsageLimits: { nowMs: Schema.Number },
+  /** Whether this session may spend a reset credit, once its grants are known. */
+  ResolvedUsageLimitsGrant: { key: Schema.String, canRedeem: Schema.Boolean },
   /** A reset credit's "Use" in the usage limits panel, which asks first. */
   PressedUseCredit: { account: Schema.String, choice: ResetCreditChoiceView },
   ClosedCreditDialog: {},

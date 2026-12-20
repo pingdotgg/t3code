@@ -5273,11 +5273,26 @@ class ReadUsageLimitsClock extends Command.Service<ReadUsageLimitsClock>()(
   { args: {}, success: ComposerMessage },
 ) {
   static readonly layer = this.toLayer(
+    Effect.succeed(() =>
+      Effect.map(Clock.currentTimeMillis, (nowMs) => ComposerMessage.OpenedUsageLimits({ nowMs })),
+    ),
+  );
+}
+
+/**
+ * apps/web's useEnvironmentScope for the panel's "Use": false until the session is known, so the
+ * panel opens at once while a reconnecting machine's grants are still on their way.
+ */
+class ReadUsageLimitsGrant extends Command.Service<ReadUsageLimitsGrant>()(
+  "t3/ComposerReadUsageLimitsGrant",
+  { args: { key: Schema.String }, success: ComposerMessage },
+) {
+  static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* ComposerApi.ComposerApi;
-      return () =>
-        Effect.all({ nowMs: Clock.currentTimeMillis, canRedeem: api.canManageProviders }).pipe(
-          Effect.map(ComposerMessage.OpenedUsageLimits),
+      return ({ key }) =>
+        Effect.map(api.canManageProviders, (canRedeem) =>
+          ComposerMessage.ResolvedUsageLimitsGrant({ key, canRedeem }),
         );
     }),
   );
@@ -10232,18 +10247,26 @@ export const ComposerNoDeps = ComposerDef.make({
       $.evolve({ dismissedFallback: key }).run(
         fallbackNoticeDismissal($.props.environmentId).save(key),
       ),
-    OpenedUsageLimits: ($, { nowMs, canRedeem }) =>
-      $.evolve({
+    OpenedUsageLimits: ($, { nowMs }) => {
+      const key = usageLimitsKey($.props);
+      return $.evolve({
         usageLimits: {
-          key: usageLimitsKey($.props),
+          key,
           nowMs,
           running: $.props.isRunning,
           revealed: [],
-          canRedeem,
+          canRedeem: false,
           confirmingCredit: null,
           creditStatus: null,
         },
-      }),
+      }).run(ReadUsageLimitsGrant.make({ key }));
+    },
+    ResolvedUsageLimitsGrant: ($, { key, canRedeem }) => {
+      const panel = $.model.usageLimits;
+      return panel === null || panel.key !== key || panel.canRedeem === canRedeem
+        ? $.model
+        : $.evolve({ usageLimits: { ...panel, canRedeem } });
+    },
     PressedUseCredit: ($, { account, choice }) => {
       const panel = $.model.usageLimits;
       return panel === null || !panel.canRedeem
@@ -12315,6 +12338,7 @@ export const Composer = ComposerNoDeps.pipe(
       LiveMentionableEnvironments.layer,
       LiveServerConfig.layer,
       ReadUsageLimitsClock.layer,
+      ReadUsageLimitsGrant.layer,
       RedeemResetCredit.layer,
     ),
   ),
