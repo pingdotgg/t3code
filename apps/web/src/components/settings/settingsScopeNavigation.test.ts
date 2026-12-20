@@ -79,14 +79,37 @@ function createSettingsRouter(initialEntry = "/settings/general") {
 
 describe("settings scope navigation", () => {
   it.each([
-    ["/settings", "/settings/general", { hash: true, replace: true }],
-    ["/settings/", "/settings/general", { hash: true, replace: true }],
-    ["/settings/integrations/", "/settings/browser", { search: true, hash: true, replace: true }],
-  ])("redirects %s to %s while preserving its hash", (pathname, to, expectedOptions) => {
+    ["/settings", "/settings/general"],
+    ["/settings/", "/settings/general"],
+    ["/settings/integrations/", "/settings/browser"],
+  ])("redirects %s to %s", (pathname, to) => {
     const location = { pathname, hash: "" } as ParsedLocation;
     expect(() => redirectSettingsEntry({ location })).toThrow(
-      expect.objectContaining({ options: expect.objectContaining({ to, ...expectedOptions }) }),
+      expect.objectContaining({ options: expect.objectContaining({ to }) }),
     );
+  });
+
+  it("sends a root settings link to the page that holds its anchor", async () => {
+    const root = createRootRoute();
+    const settings = createRoute({
+      getParentRoute: () => root,
+      path: "settings",
+      beforeLoad: redirectSettingsEntry,
+    });
+    const router = createRouter({
+      routeTree: root.addChildren([
+        settings.addChildren(
+          ["general", "access"].map((path) =>
+            createRoute({ getParentRoute: () => settings, path }),
+          ),
+        ),
+      ]),
+      history: createMemoryHistory({ initialEntries: ["/settings/access"] }),
+    });
+    await router.navigate({ href: "/settings#authorized-clients" });
+    expect(router.state.redirect?.options.href).toBe("/settings/general#authorized-clients");
+    await router.navigate({ href: "/settings/general#authorized-clients" });
+    expect(router.state.redirect?.options.href).toBe("/settings/access#authorized-clients");
   });
 
   it("clears a checkout when selecting all environments and all projects", async () => {
