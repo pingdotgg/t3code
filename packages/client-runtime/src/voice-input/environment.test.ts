@@ -17,8 +17,11 @@ import * as RpcHttp from "../rpc/http.ts";
 import {
   downloadSpeechSynthesisModel,
   finishOpenRouterSignIn,
+  getCloudSpeechKeys,
   installEnvironmentSpeechModel,
   isSpeechModelBusyError,
+  requireCloudSpeechKey,
+  speechModelDownloadErrorDetail,
   startSpeechSynthesis,
   transcribeEnvironmentPcm,
 } from "./environment.ts";
@@ -228,6 +231,62 @@ describe("finishOpenRouterSignIn", () => {
       );
       expect(error._tag).toBe("OpenRouterSignInError");
       expect(error.message).toBe("OpenRouter didn’t accept this sign-in. Sign in again.");
+    }),
+  );
+});
+
+describe("requireCloudSpeechKey", () => {
+  it.effect("asks the server to warm the OpenRouter catalog only when starting OpenRouter", () =>
+    Effect.gen(function* () {
+      const urls: string[] = [];
+      const httpLayer = RpcHttp.layerRemoteHttpClient((input) => {
+        const url = new URL(input instanceof Request ? input.url : String(input));
+        urls.push(`${url.pathname}${url.search}`);
+        return Promise.resolve(
+          Response.json({ openai: true, xai: false, openrouter: true, elevenlabs: false }),
+        );
+      });
+
+      yield* getCloudSpeechKeys(SPEECH_PREPARED).pipe(Effect.provide(httpLayer));
+      yield* requireCloudSpeechKey(SPEECH_PREPARED, "openai").pipe(Effect.provide(httpLayer));
+      yield* requireCloudSpeechKey(SPEECH_PREPARED, "openrouter").pipe(Effect.provide(httpLayer));
+
+      expect(urls).toEqual([
+        "/api/voice/cloud/keys",
+        "/api/voice/cloud/keys",
+        "/api/voice/cloud/keys?warm=openrouter",
+      ]);
+    }),
+  );
+});
+
+describe("speechModelDownloadErrorDetail", () => {
+  it.effect("reads the server-supplied detail from an EnvironmentInternalError", () =>
+    Effect.gen(function* () {
+      const error = yield* Effect.flip(
+        downloadSpeechSynthesisModel(SPEECH_PREPARED, "kokoro-82m").pipe(
+          Effect.provide(
+            RpcHttp.layerRemoteHttpClient(() =>
+              Promise.resolve(
+                Response.json(
+                  {
+                    _tag: "EnvironmentInternalError",
+                    code: "internal_error",
+                    reason: "internal_error",
+                    detail: "The model download server answered with HTTP 503.",
+                    traceId: "trace-1",
+                  },
+                  { status: 500 },
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(speechModelDownloadErrorDetail(error)).toBe(
+        "The model download server answered with HTTP 503.",
+      );
+      expect(error.message).toBe("The model download server answered with HTTP 503.");
     }),
   );
 });

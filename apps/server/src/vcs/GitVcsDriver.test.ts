@@ -129,6 +129,27 @@ it.effect.each([
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
+it.effect("repository detection waits as long as any other Git command for a slow Git", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-detect-timeout-" });
+    const process = yield* VcsProcess.VcsProcess;
+    const timeouts: Array<number | undefined> = [];
+    const driver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
+      Effect.provideService(VcsProcess.VcsProcess, {
+        run: (input) => {
+          if (input.operation === "GitVcsDriver.detectRepository") timeouts.push(input.timeoutMs);
+          return process.run(input);
+        },
+      }),
+    );
+    yield* runGit(cwd, ["init"]);
+
+    assert.notStrictEqual(yield* driver.detectRepository(cwd), null);
+    assert.deepStrictEqual(timeouts, [undefined]);
+  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
 // Forking the server for every git call stalls its event loop in proportion to its RSS.
 it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
   "runs git from the process launcher instead of forking the server",
@@ -1041,7 +1062,7 @@ it.effect("a linked worktree reuses its index scan across clean-head probes", ()
     );
     assert.notStrictEqual(yield* countingDriver.checkpoints.resolveCleanHead(worktree), null);
     assert.notStrictEqual(yield* countingDriver.checkpoints.resolveCleanHead(worktree), null);
-    assert.strictEqual(scans, 1);
+    assert.strictEqual(scans, 0);
 
     // Give the flagged index the cached index's timestamps, as a coarse clock would.
     const index = path.join(cwd, ".git", "worktrees", "linked", "index");
@@ -1757,7 +1778,7 @@ it.effect.each(["committed", "prepared", "configured hook", "unborn"] as const)(
         "rev-parse",
         ...(head !== "unborn" ? ["log"] : []),
         "config",
-        ...(head === "committed" || head === "configured hook" ? ["read-tree", "ls-files"] : []),
+        ...(head === "committed" || head === "configured hook" ? ["read-tree"] : []),
         "add",
         "write-tree",
         "commit-tree",
@@ -2187,9 +2208,11 @@ it.effect("restores and deletes checkpoints inside populated submodules", () =>
       yield* fileSystem.writeFileString(file, "changed\n");
       yield* fileSystem.writeFileString(`${file}.added`, "new\n");
     }
+    yield* fileSystem.remove(path.join(root, ".gitmodules"));
     assert.isTrue(
       yield* driver.checkpoints.restoreCheckpoint({
         cwd: root,
+        excludePaths: [".gitmodules"],
         checkpointRef,
         fallbackToHead: false,
       }),

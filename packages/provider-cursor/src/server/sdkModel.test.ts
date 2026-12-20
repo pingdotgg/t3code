@@ -1,7 +1,7 @@
 import { ProviderInstanceId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { cursorSdkModelSelection } from "./sdkModel.ts";
+import { cursorSdkModelSelection, cursorSdkReasoningEffort } from "./sdkModel.ts";
 import { buildCursorDiscoveredModelsFromSdk } from "./status.ts";
 
 const instanceId = ProviderInstanceId.make("cursor");
@@ -101,5 +101,26 @@ describe("cursorSdkModelSelection", () => {
     expect(cursorSdkModelSelection({ instanceId, model: "auto" }, models)).toEqual({
       id: "default",
     });
+  });
+});
+
+describe("cursorSdkReasoningEffort", () => {
+  it("names the effort a run sends, including the catalog default", () => {
+    const effort = (model: string, options?: ReadonlyArray<{ id: string; value: string }>) =>
+      cursorSdkReasoningEffort(
+        cursorSdkModelSelection(
+          { instanceId, model, ...(options === undefined ? {} : { options }) },
+          models,
+        ),
+      );
+    expect(effort("grok-4.5")).toBe("high");
+    expect(effort("grok-4.5", [{ id: "effort", value: "low" }])).toBe("low");
+    expect(effort("composer-2.5")).toBeUndefined();
+    expect(
+      cursorSdkReasoningEffort({
+        id: "grok-4.7",
+        params: [{ id: "reasoning_effort", value: "xhigh" }],
+      }),
+    ).toBe("xhigh");
   });
 });
