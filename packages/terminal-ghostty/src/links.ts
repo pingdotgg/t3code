@@ -123,10 +123,12 @@ const CODESPELL_LOCATION_PATTERN = new RegExp(
   String.raw`^(?!-:)${BARE_CHAR}+:\d+(?=: [^\s:]+ ==> )`,
   "u",
 );
-// groff's troff and tbl and mandoc name a man page or document as given, after the program, e.g.
-// `troff:ls.1:3: warning: ...`, `troff: ls.1:3: warning: ...` (groff 1.22) and `mandoc: ls.1:3:2: ERROR: ...`.
+// groff's troff, tbl, pic, eqn, refer and soelim and mandoc name a man page or document as given,
+// after the program, e.g. `troff:ls.1:3: warning: ...`, `troff: ls.1:3: warning: ...` (groff 1.22),
+// `pic:my dir/p.ms:3: error: ...` and `mandoc: ls.1:3:2: ERROR: ...`.
+// The path runs to the line, spaces included.
 const ROFF_LOCATION_PATTERN = new RegExp(
-  String.raw`(?<=^(?:(?:troff|tbl): ?|mandoc: ))${BARE_CHAR}+:\d+(?::\d+)?(?=: )`,
+  String.raw`(?<=^(?:(?:troff|tbl|pic|eqn|refer|soelim): ?|mandoc: ))(?!\s)(?:${BARE_CHAR}|[ /])+:\d+(?::\d+)?(?=: )`,
   "u",
 );
 // ChkTeX names a LaTeX file as given, after the message number, e.g. `Warning 26 in doc.tex line 3: ...`.
@@ -147,9 +149,10 @@ const C_SOURCE_LOCATION_PATTERN = new RegExp(
   "u",
 );
 // pydocstyle names a Python file as given, with the definition after the line, e.g.
-// `bad.py:1 at module level:` and `bad.py:3 in public function \`f\` (skipping D103):`.
+// `bad.py:1 at module level:` and `bad.py:3 in public function \`f\` (skipping D103):`. The path runs to
+// the line, spaces included.
 const PYDOCSTYLE_LOCATION_PATTERN = new RegExp(
-  String.raw`^${BARE_CHAR}+\.pyi?:\d+(?= (?:at module level|in (?:public|private) [a-z ]+ \x60[^\x60]+\x60(?: \(skipping [^)]+\))?):$)`,
+  String.raw`^(?!\s)(?:${BARE_CHAR}|[ /])+\.pyi?:\d+(?= (?:at module level|in (?:public|private) [a-z ]+ \x60[^\x60]+\x60(?: \(skipping [^)]+\))?):$)`,
   "u",
 );
 // Docutils (rst2html, rstcheck) names a reStructuredText file as given, with the level after the line,
@@ -165,9 +168,10 @@ const CHECKBASHISMS_FILE_PATTERN = new RegExp(
   "u",
 );
 // SWIG names an interface file or header as given, e.g. `m2.i:2: Error: Syntax error in input(1).`
-// and `ex.i:3: Warning 401: Nothing known about base class 'Foo'. Ignored.`.
+// and `ex.i:3: Warning 401: Nothing known about base class 'Foo'. Ignored.`. The path runs to the line,
+// spaces included.
 const SWIG_LOCATION_PATTERN = new RegExp(
-  String.raw`^${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+(?=: (?:Error|Warning \d+): )`,
+  String.raw`^(?!\s)(?:${BARE_CHAR}|[ /])+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+(?=: (?:Error|Warning \d+): )`,
   "u",
 );
 // flawfinder names a C or C++ file as given, with the risk level and category after the line, e.g.
@@ -879,6 +883,9 @@ function extractUnframedLinks(
   const flawfinderFile = FLAWFINDER_LOCATION_PATTERN.exec(separatedLine);
   const cpplintFile = continues ? null : CPPLINT_LOCATION_PATTERN.exec(separatedLine);
   const docutilsFile = DOCUTILS_LOCATION_PATTERN.exec(separatedLine);
+  const pydocstyleFile = continues ? null : PYDOCSTYLE_LOCATION_PATTERN.exec(separatedLine);
+  const roffFile = ROFF_LOCATION_PATTERN.exec(separatedLine);
+  const swigFile = SWIG_LOCATION_PATTERN.exec(separatedLine);
   const spaced =
     TSC_SPACED_LOCATION_PATTERN.exec(line) ??
     TSC_SUMMARY_LOCATION_PATTERN.exec(line) ??
@@ -888,9 +895,13 @@ function extractUnframedLinks(
     (flawfinderFile?.[0].includes(" ") ? flawfinderFile : null) ??
     (cpplintFile?.[0].includes(" ") ? cpplintFile : null) ??
     (docutilsFile?.[0].includes(" ") ? docutilsFile : null) ??
+    (pydocstyleFile?.[0].includes(" ") ? pydocstyleFile : null) ??
+    (roffFile?.[0].includes(" ") ? roffFile : null) ??
+    (swigFile?.[0].includes(" ") ? swigFile : null) ??
     (goFrame?.[1] ? { 0: line.slice(...goFrame[1]), index: goFrame[1][0] } : null);
-  // Any space in a tsc, bash, Icarus Verilog, codespell, flawfinder, cpplint or Docutils path or a
-  // Go frame may instead separate a build prefix or other paths, so its bare paths stay fallbacks.
+  // Any space in a tsc, bash, Icarus Verilog, codespell, flawfinder, cpplint, Docutils, pydocstyle,
+  // roff or SWIG path or a Go frame may instead separate a build prefix or other paths, so its bare
+  // paths stay fallbacks.
   const mayIncludeProse = (match: TerminalLinkMatch) =>
     match.start === spaced?.index || QUOTED_PROSE_PATTERN.test(match.text);
   const delimitedMatches = collectMatches(line, "path", spaced ? [spaced, ...quoted] : quoted, [
@@ -917,14 +928,11 @@ function extractUnframedLinks(
   const xsltprocFile = XSLTPROC_FILE_PATTERN.exec(separatedLine);
   const hadolintFile = HADOLINT_LOCATION_PATTERN.exec(separatedLine);
   const codespellFile = CODESPELL_LOCATION_PATTERN.exec(separatedLine);
-  const roffFile = ROFF_LOCATION_PATTERN.exec(separatedLine);
   const chktexFile = CHKTEX_FILE_PATTERN.exec(separatedLine);
   const cSourceFile = continues ? null : C_SOURCE_LOCATION_PATTERN.exec(separatedLine);
-  const pydocstyleFile = continues ? null : PYDOCSTYLE_LOCATION_PATTERN.exec(separatedLine);
   const checkbashismsFile = CHECKBASHISMS_FILE_PATTERN.exec(separatedLine);
   const iverilogFile = IVERILOG_LOCATION_PATTERN.exec(separatedLine);
   const graphvizFile = continues ? null : GRAPHVIZ_FILE_PATTERN.exec(separatedLine);
-  const swigFile = SWIG_LOCATION_PATTERN.exec(separatedLine);
   const bibtexFile = continues ? null : BIBTEX_FILE_PATTERN.exec(separatedLine);
   const groovyFile = continues ? null : GROOVY_FILE_PATTERN.exec(separatedLine);
   const gitConfigFile = continues ? null : GIT_CONFIG_FILE_PATTERN.exec(separatedLine);
@@ -945,17 +953,17 @@ function extractUnframedLinks(
       ...(xsltprocFile ? [xsltprocFile] : []),
       ...(hadolintFile ? [hadolintFile] : []),
       ...(codespellFile ? [codespellFile] : []),
-      ...(roffFile ? [roffFile] : []),
+      ...(roffFile && roffFile !== spaced ? [roffFile] : []),
       ...(chktexFile ? [chktexFile] : []),
       ...(cpplintFile && cpplintFile !== spaced ? [cpplintFile] : []),
       ...(cSourceFile ? [cSourceFile] : []),
-      ...(pydocstyleFile ? [pydocstyleFile] : []),
+      ...(pydocstyleFile && pydocstyleFile !== spaced ? [pydocstyleFile] : []),
       ...(docutilsFile && docutilsFile !== spaced ? [docutilsFile] : []),
       ...(checkbashismsFile ? [checkbashismsFile] : []),
       ...(flawfinderFile && flawfinderFile !== spaced ? [flawfinderFile] : []),
       ...(iverilogFile ? [iverilogFile] : []),
       ...(graphvizFile ? [graphvizFile] : []),
-      ...(swigFile ? [swigFile] : []),
+      ...(swigFile && swigFile !== spaced ? [swigFile] : []),
       ...(bibtexFile ? [bibtexFile] : []),
       ...(groovyFile ? [groovyFile] : []),
       ...(gitConfigFile ? [gitConfigFile] : []),

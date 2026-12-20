@@ -3552,6 +3552,7 @@
   "dd49d96a064a7fc3": "Citer dans la réponse",
   "9291d0f6e8eeb956": "Photothèque",
   "bff221736dc3a885": "Choisir des fichiers",
+  "bb79a7ca8beeecaf": "Ajouter un secret",
   "cfa7bb72203c70a8": "Ajouter une pièce jointe",
   "d6515e16e908a762": "Prendre une photo ou une vidéo",
   "a1aa5adb2216d8b8": ["Approbation de ", ["title"]],
@@ -3570,6 +3571,7 @@
   "d373676784a91203": "fermée",
   "24b2406e0c651daa": "fusionnée",
   "4dd0ee6dfdf759be": "Changer de modèle",
+  "d081e3732b61a373": "Ajouter une clé ou un mot de passe, gardé hors du chat",
   "7622fc5f36567f48": "Poser une question annexe dans une nouvelle discussion annexe",
   "fc03ea4f0b8998b7": "Identique à /side",
   "18617c48ad63b6fb": "Créer un fork depuis la dernière réponse",
@@ -4053,6 +4055,17 @@
   "e83195b8efce45d6": "La discussion annexe n’est plus disponible.",
   "9f2c6d51d49ab51c": "Impossible de définir le mode d’autorisation de la discussion annexe.",
   "ca4a81232e0343af": "Impossible d’envoyer le message de la discussion annexe.",
+  "cc40fa7b1a0a2f5b": "Enregistrer cette clé en privé ?",
+  "2cb9e12025a5b275": "Enregistrer ces clés en privé ?",
+  "be73d131bed13c80": [
+    ["names"],
+    " ressemble à une clé d’API. Enregistrez-la dans un fichier privé : le chat n’affichera que son nom. Les commandes de l’agent pourront la lire pendant 24 heures."
+  ],
+  "fc14e544fd463669": [
+    ["names"],
+    " ressemblent à des clés d’API. Enregistrez-les dans des fichiers privés : le chat n’affichera que leurs noms. Les commandes de l’agent pourront les lire pendant 24 heures."
+  ],
+  "701a74d85479226f": "Ajouter un secret",
   "f79e35cb72c72980": "Mettre en file d’attente",
   "106be1e8dc6f2be8": "Réorienter",
   "c09ec4b564598a2f": "Redémarrer",
@@ -5007,6 +5020,14 @@
   "8e204ff0a93b163a": "Hors de la discussion, dans un fichier privé que les commandes de cet agent peuvent lire pendant 24 heures",
   "a378af4be3c2c500": "Hors de la discussion, dans des fichiers privés que les commandes de cet agent peuvent lire pendant 24 heures",
   "a5d0450a81e31cfa": "Collez le secret",
+  "2006d0a0a9f8ebcb": "Nom",
+  "8952c7b5414527c2": "Ajouter au message",
+  "6ea1dcffff0db492": "Ce message contient déjà une clé portant ce nom.",
+  "f5a4f5ff72463432": "Utilisez des lettres, des chiffres et des tirets bas, en commençant par une lettre ou un tiret bas.",
+  "045c9363e47784ef": "Impossible d’enregistrer le secret. Réessayez.",
+  "3e18133e696d7e8c": "Coller comme texte",
+  "f68ff0d3f701cb10": "Enregistrer en privé",
+  "be8d454af1a073e6": "La clé a été retirée de votre brouillon. Collez-la à nouveau pour réessayer.",
   "5b9acf8a434c232e": "Enregistré de façon sécurisée et gardé privé",
   "383ec0d25615ca90": ["Utilisez une référence 1Password comme ", ["example"], "."],
   "6e0ac92f285866e9": ["Indisponible sur ce serveur : ", ["hint"]],
@@ -10731,6 +10752,8 @@
   "fd9d2ae3840573a0": "L’enregistrement et le partage de fichiers ne sont pas disponibles sur cet appareil.",
   "5190febb53736f24": "Impossible d’ouvrir la feuille de partage. Réessayez.",
   "b90994319a7ac242": "Aucune app de cet appareil ne peut afficher ce format. Enregistrez-le ou partagez-le pour l’ouvrir ailleurs.",
+  "624eea0e74492d5d": "Ce fichier s’ouvre dans la visionneuse de fichiers.",
+  "6d55f7af5d5b5d2c": "Ouvrir",
   "cca98c0d56cffc58": "Le fichier n’a pas pu être ouvert. Vérifiez la connexion et réessayez.",
   "4d258e6c91caf3af": "Impossible de télécharger la pièce jointe. Vérifiez la connexion et réessayez.",
   "9767cd85f2cdc1fd": "Impossible de préparer la pièce jointe pour le partage.",
@@ -12576,6 +12599,7 @@
   ],
   "43c5fbd02c6f330a": "Afficher moins",
   "918cd5477d0c0e9b": "Afficher le message complet",
+  "8d152cc8a5489b5d": "Valeur",
   "4be158f9c86c2b99": "Aucune mention correspondante.",
   "9202658afc17a39b": "Aucun skill trouvé.",
   "4381c94345c4140e": "Aucune commande correspondante.",
@@ -14598,5 +14622,6 @@
   "1200e62a6d540c14": [["hop"], " · Non vérifié"],
   "35191466396e93e0": ["+", ["percent"], " % maintenant"],
   "eb1790e015a8b351": ["+", ["percent"], " % Réinitialisation imminente"],
-  "8e371011c030c973": ["+", ["percent"], " % dans ", ["duration"]]
+  "8e371011c030c973": ["+", ["percent"], " % dans ", ["duration"]],
+  "69b9a667f6add019": ["Référence dans ", ["source"]]
 }

@@ -307,6 +307,16 @@ describe("pull request body segmentation", () => {
     ]);
   });
 
+  it("hides media in a comment after many short paragraphs with any line ending", () => {
+    const old = "https://example.org/old.mp4";
+    for (const eol of ["\n", "\r"]) {
+      const paragraphs = Array.from({ length: 400 }, () => "text <!").join(eol + eol);
+      const body = `${paragraphs}${eol}${eol}Prose <!--${eol}${old}${eol}-->`;
+      const media = split(body).filter((segment) => segment.kind === "attachment");
+      expect(media, JSON.stringify(eol)).toEqual([]);
+    }
+  });
+
   it("settles a comment without spending the parse budget of a later code span", () => {
     const old = "https://example.org/old.mp4";
     const opener = String.raw`Preview \<!--`;

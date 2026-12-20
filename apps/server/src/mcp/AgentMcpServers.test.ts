@@ -351,3 +351,30 @@ it.effect("reads managed Codex's own home, not an instance CODEX_HOME it overrid
     assert.deepStrictEqual(names, ["managed-home"]);
   }),
 );
+
+it.effect("expands ~/ in an instance CLAUDE_CONFIG_DIR as Claude's launch does", () =>
+  Effect.gen(function* () {
+    const names = yield* serverNamesWith(
+      () => ({
+        providerInstances: {
+          [ProviderInstanceId.make("claudeAgent")]: {
+            driver: ProviderDriverKind.make("claudeAgent"),
+            environment: [
+              { name: "CLAUDE_CONFIG_DIR", value: "~/custom-claude", sensitive: false },
+            ],
+          },
+          [ProviderInstanceId.make("codex")]: {
+            driver: ProviderDriverKind.make("codex"),
+            enabled: false,
+          },
+        },
+      }),
+      {
+        "custom-claude/.claude.json": JSON.stringify({
+          mcpServers: { "custom-home": { command: "echo" } },
+        }),
+      },
+    );
+    assert.deepStrictEqual(names, ["custom-home"]);
+  }),
+);
