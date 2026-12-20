@@ -1211,6 +1211,7 @@ export const Composer = memo(function Composer(props: {
         props.threadRef,
         sideChat.prompt,
         sendingReviewCommentIds,
+        records.length,
       );
       const sideRecords = [...records, ...(reviewComments.context?.records ?? [])];
       const started = await startSideChat({
@@ -1226,6 +1227,7 @@ export const Composer = memo(function Composer(props: {
         settle(started.message ?? "Could not start a side chat.");
         return;
       }
+      reviewComments.commit();
       settle(null);
       armLiveActivityForThread(started.ref);
       navigation.push("Thread", {
@@ -1251,7 +1253,12 @@ export const Composer = memo(function Composer(props: {
       }
     }
     // Review comments ride on a send to the thread, after its text, like apps/mobile's draft chips.
-    const reviewComments = takeReviewComments(props.threadRef, text, sendingReviewCommentIds);
+    const reviewComments = takeReviewComments(
+      props.threadRef,
+      text,
+      sendingReviewCommentIds,
+      records.length,
+    );
     const mergedRecords = [...records, ...(reviewComments.context?.records ?? [])];
     if (reviewComments.text.length === 0 && references.length === 0) {
       settle(null);
@@ -1287,6 +1294,7 @@ export const Composer = memo(function Composer(props: {
       reviewComments.restore();
       setSentOverSuggestion(composerKey, null);
     } else {
+      reviewComments.commit();
       if (freshContext) setFreshSessionPending(composerKey, false);
       setKeepFullHistory(composerKey, false);
       armLiveActivityForThread(
