@@ -874,33 +874,27 @@ it.live.each([{ linked: false }])(
     ),
 );
 
-it.live.each(["at launch", "later"])(
-  "uses the thread's release base for a repository added %s",
-  (timing) =>
-    withState((state) =>
-      Effect.gen(function* () {
-        const { path, tmp, run, repository } = yield* fixture;
-        const web = yield* repository("shop/web");
-        const api = yield* repository("shop/api");
-        state.workspaceRoot = path.join(tmp, "shop");
-        state.trackedFolders = tracked(web, api);
-        yield* run(api, "switch", "-c", "release");
-        yield* run(api, "commit", "--allow-empty", "-m", "release work");
-        yield* run(api, "switch", "main");
-        const { taskFolder, branch } = yield* create(
-          "feature",
-          timing === "later" ? [{ path: web }] : [{ path: web }, { path: api }],
-          "release",
-        );
-        if (timing === "later") {
-          state.thread = { worktreePath: taskFolder.projectPath, branch };
-          yield* (yield* TaskFolders.TaskFolders).addRepository({ threadId, repositoryPath: api });
-        }
-        const checkout = path.join(taskFolder.root, "api");
-        assert.equal(yield* run(checkout, "branch", "--show-current"), branch);
-        assert.equal(yield* run(checkout, "log", "-1", "--format=%s"), "release work");
-      }),
-    ),
+it.live("starts a repository added later from the thread's base branch", () =>
+  withState((state) =>
+    Effect.gen(function* () {
+      const { path, tmp, run, repository } = yield* fixture;
+      const web = yield* repository("shop/web");
+      const api = yield* repository("shop/api");
+      state.workspaceRoot = path.join(tmp, "shop");
+      state.trackedFolders = tracked(web, api);
+      yield* run(api, "switch", "-c", "release");
+      yield* run(api, "commit", "--allow-empty", "-m", "release work");
+      yield* run(api, "switch", "main");
+      const { taskFolder, branch } = yield* create("feature", [{ path: web }], "release");
+      state.thread = { worktreePath: taskFolder.projectPath, branch };
+
+      yield* (yield* TaskFolders.TaskFolders).addRepository({ threadId, repositoryPath: api });
+
+      const checkout = path.join(taskFolder.root, "api");
+      assert.equal(yield* run(checkout, "branch", "--show-current"), branch);
+      assert.equal(yield* run(checkout, "log", "-1", "--format=%s"), "release work");
+    }),
+  ),
 );
 
 it.live("starts each repository from the base branch where it has one", () =>
