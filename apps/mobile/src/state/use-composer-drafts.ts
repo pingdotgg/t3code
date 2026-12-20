@@ -1,3 +1,4 @@
+import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { withoutVoiceReferences } from "@t3tools/client-runtime/user-message";
 import { useAtomValue } from "@effect/atom-react";
 import { getMessages, msg } from "gt-react-native";
@@ -472,7 +473,7 @@ function draftWithInsertedContext(
   const { start, end } = contextInsertionRange(draftKey, draft, target);
   const before = draft.text.slice(0, start);
   const after = draft.text.slice(end);
-  const insertion = `${before.length > 0 && !/\s$/.test(before) && !/^\s/.test(content.text) ? " " : ""}${content.text}${!/\s$/.test(content.text) && (after.length === 0 || !/^\s/.test(after)) ? " " : ""}`;
+  const insertion = `${/^\s/.test(content.text) ? "" : leadingBoundary(before + after, start)}${content.text}${!/\s$/.test(content.text) && (after.length === 0 || !/^\s/.test(after)) ? " " : ""}`;
   const text = before + insertion + after;
   const records = new Map(draft.context?.records.map((record) => [record.contextId, record]));
   for (const record of content.context.records) records.set(record.contextId, record);
@@ -1808,6 +1809,34 @@ export function subscribeComposerDraftModelReconciliation(input: {
     unsubscribeMatches();
     unsubscribeDrafts();
   };
+}
+
+/** Drafts holding something the user wrote, which a thread's move takes along. */
+export const unsentComposerDraftKeysAtom = Atom.map(composerDraftsAtom, (drafts) =>
+  Object.entries(drafts).flatMap(([key, draft]) =>
+    draft.text.length > 0 || draft.attachments.length > 0 ? [key] : [],
+  ),
+);
+
+/**
+ * Moves `from`'s unsent text, attachments and context to `to`, unless `to` has its own. An
+ * attachment uploaded to `from`'s machine uploads again when sent from `to`.
+ */
+export function moveComposerDraftContent(from: string, to: string): void {
+  updateComposerDrafts((current) => {
+    const source = current[from];
+    const destination = normalizeDraft(current[to]);
+    if (!source || destination.text.length > 0 || destination.attachments.length > 0) {
+      return current;
+    }
+    const moved = withComposerDraft(current, to, {
+      ...destination,
+      text: source.text,
+      attachments: source.attachments,
+      ...(source.context === undefined ? {} : { context: source.context }),
+    });
+    return clearComposerDraftContentState(moved, from);
+  });
 }
 
 export function clearComposerDraftContentState(

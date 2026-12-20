@@ -1,0 +1,69 @@
+import type { GlyphRunPrimitive } from "@betteroffice/docx/layout/render";
+import { expect, it } from "vite-plus/test";
+import { withWholeMissingGlyphs } from "./word-glyphs";
+
+const measure = {
+  font: "",
+  measureText: () => ({ width: 0 }),
+} as unknown as OffscreenCanvasRenderingContext2D;
+
+function run(text: string, docStart: number, clusters: number[]) {
+  return {
+    kind: "glyphRun",
+    fontId: 1,
+    size: 16,
+    color: "#000",
+    text,
+    docStart,
+    docEnd: docStart + 1,
+    glyphs: clusters.map((cluster, index) => ({ id: 0, x: docStart * 10 + index, y: 20, cluster })),
+  } satisfies GlyphRunPrimitive;
+}
+
+it("offsets joined glyph clusters by the UTF-8 length of the whole text before them", () => {
+  // The engine can split an emoji's surrogate pair across runs; joined, the pair encodes as four bytes, not six.
+  const runs = [run("a", 0, [0]), run("\uD83D", 1, [0]), run("\uDE00b", 2, [0]), run("c", 3, [0])];
+
+  const [joined, ...rest] = withWholeMissingGlyphs(
+    { pageIndex: 0, width: 100, height: 100, primitives: runs },
+    measure,
+  ).primitives;
+
+  expect(rest).toEqual([]);
+  expect(joined).toMatchObject({ text: "a\u{1F600}bc", docStart: 0, docEnd: 4 });
+  expect(joined?.kind === "glyphRun" && joined.glyphs.map((glyph) => glyph.cluster)).toEqual([
+    0, 1, 4, 6,
+  ]);
+  expect(runs[0]?.glyphs).toHaveLength(1);
+});
+
+it("joins bundled ZWJ emoji halves emitted with the joiner in the same run", () => {
+  const segment = (text: string, docStart: number, clusters: number[], id: number, fontId = 4) => ({
+    ...run(text, docStart, clusters),
+    fontId,
+    docEnd: docStart + text.length,
+    glyphs: clusters.map((cluster, index) => ({ id, x: docStart * 10 + index, y: 20, cluster })),
+  });
+  const join = (runs: GlyphRunPrimitive[]) =>
+    withWholeMissingGlyphs({ pageIndex: 0, width: 100, height: 100, primitives: runs }, measure)
+      .primitives;
+
+  const [runnerWoman, ...rest] = join([
+    segment("\u{1F3C3}", 0, [0], 0),
+    segment("\u200D\u2640", 2, [0, 3], 12, 0),
+    segment("\uFE0F", 4, [0], 1),
+  ]);
+  expect(rest).toEqual([]);
+  expect(runnerWoman).toMatchObject({
+    text: "\u{1F3C3}\u200D\u2640\uFE0F",
+    docStart: 0,
+    docEnd: 5,
+  });
+  expect(
+    runnerWoman?.kind === "glyphRun" && runnerWoman.glyphs.map((glyph) => glyph.cluster),
+  ).toEqual([0, 4, 7, 10]);
+
+  expect(
+    join([segment("\u{1F3C3}", 0, [0], 0), segment("\u200Dx", 2, [0, 3], 12, 0)]),
+  ).toHaveLength(2);
+});

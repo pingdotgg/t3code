@@ -1,4 +1,4 @@
-import { FileFinder, type GrepResult } from "@ff-labs/fff-node";
+import { FileFinder, type GrepResult, type WatchEvent } from "@ff-labs/fff-node";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { afterEach, expect, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -10,6 +10,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Scope from "effect/Scope";
+import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
 
 import * as VcsProcess from "../vcs/VcsProcess.ts";
@@ -21,17 +22,17 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it.live("keeps leading file filters in case-insensitive regex searches", () =>
+it.live("keeps file filters and whitespace in regex searches", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-search-regex-filters-" });
     yield* fileSystem.makeDirectory(path.join(cwd, "src"));
     yield* fileSystem.makeDirectory(path.join(cwd, "other"));
-    yield* fileSystem.writeFileString(path.join(cwd, "src/app.ts"), "HELLO\n");
+    yield* fileSystem.writeFileString(path.join(cwd, "src/app.ts"), "  HELLO\n");
     yield* fileSystem.writeFileString(path.join(cwd, "src/api.ts"), "fetch('/API/Users')\n");
     yield* fileSystem.writeFileString(path.join(cwd, "other/app.ts"), "HELLO\n");
-    yield* fileSystem.writeFileString(path.join(cwd, "other/app.js"), "HELLO\n");
+    yield* fileSystem.writeFileString(path.join(cwd, "other/app.js"), " HELLO\n");
 
     const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
     const search = (query: string) =>
@@ -47,6 +48,16 @@ it.live("keeps leading file filters in case-insensitive regex searches", () =>
         Effect.map((result) => result.matches.map((match) => match.path).toSorted()),
       );
 
+    expect(yield* paths("^  hello")).toEqual(["src/app.ts"]);
+    expect(yield* paths("(?x)^  hello")).toEqual(["other/app.ts"]);
+    const caseSensitive = yield* searchIndex.searchContents({
+      query: "^  HELLO",
+      limit: 10,
+      caseSensitive: true,
+      wholeWord: false,
+      useRegex: true,
+    });
+    expect(caseSensitive.matches.map((match) => match.path)).toEqual(["src/app.ts"]);
     expect(yield* paths("src/ hello")).toEqual(["src/app.ts"]);
     expect(yield* paths("!other/ hello")).toEqual(["src/app.ts"]);
     expect(yield* paths("*.js hel+o")).toEqual(["other/app.js"]);
@@ -1026,5 +1037,70 @@ it.live("releases a watcher subscription that arrives after the index closes", (
     attempt.resolve({ ok: true, value: unwatch });
     yield* Effect.promise(() => attempt.promise.then(() => undefined));
     expect(unwatch).toHaveBeenCalledTimes(1);
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
+// The test clock keeps each read waiting for its rescan instead of answering from the last one.
+it.effect("rereads the folders that changed since the last symlink scan", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    // Folder times are real, and a scan relies on them only once they are a few seconds old.
+    yield* TestClock.setTime(4_102_444_800_000);
+    const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-incremental-symlinks-" });
+    const outside = yield* fs.makeTempDirectoryScoped({ prefix: "t3-incremental-outside-" });
+    const directories = ["late", "linked", "tree", "tree/sub"];
+    for (const directory of directories.filter((directory) => directory !== "late")) {
+      yield* fs.makeDirectory(path.join(cwd, directory));
+    }
+    yield* fs.writeFileString(path.join(cwd, "target"), "target\n");
+    yield* fs.writeFileString(path.join(cwd, "kept"), "kept\n");
+
+    let emit: ((events: ReadonlyArray<WatchEvent>) => void) | undefined;
+    const finder = {
+      destroy: () => undefined,
+      waitForIndexReady: async () => ({ ok: true, value: true }),
+      getScanProgressAsync: async () => ({ ok: true, value: { isScanning: false } }),
+      watchAsync: async (onBatch: (events: ReadonlyArray<WatchEvent>) => void) => {
+        emit = onBatch;
+        return { ok: true, value: () => undefined };
+      },
+      directorySearchAsync: async () => ({
+        ok: true,
+        value: { items: directories.map((relativePath) => ({ relativePath })) },
+      }),
+      mixedSearchAsync: async () => ({ ok: true, value: { items: [], totalMatched: 0 } }),
+    } as unknown as FileFinder;
+    const index = yield* WorkspaceSearchIndex.make(cwd).pipe(
+      Effect.provideService(WorkspaceSearchIndex.FileFinderCreate, () => ({
+        ok: true,
+        value: finder,
+      })),
+    );
+    // Every scan is started by an event for a file no link is near, as fff reports none for links.
+    const listLinks = Effect.gen(function* () {
+      emit?.([{ kind: "created", path: path.join(outside, "unrelated") }]);
+      const { entries } = yield* index.list();
+      return entries.filter((entry) => entry.kind === "file").map((entry) => entry.path);
+    });
+
+    expect(yield* listLinks).toEqual([]);
+
+    yield* fs.symlink(path.join(cwd, "target"), path.join(cwd, "linked/link"));
+    expect(yield* listLinks).toEqual(["linked/link"]);
+
+    // A link's target changes outside the link's folder, and `late` could not be read before.
+    yield* fs.remove(path.join(cwd, "target"));
+    yield* fs.makeDirectory(path.join(cwd, "late"));
+    yield* fs.symlink(path.join(cwd, "kept"), path.join(cwd, "late/link"));
+    expect(yield* listLinks).toEqual(["late/link"]);
+
+    // A tree holding nothing but a link is moved in over folders the last scans found empty.
+    const staged = path.join(outside, "tree");
+    yield* fs.makeDirectory(path.join(staged, "sub"), { recursive: true });
+    yield* fs.symlink(path.join(cwd, "kept"), path.join(staged, "sub/link"));
+    yield* fs.rename(path.join(cwd, "tree"), path.join(outside, "old-tree"));
+    yield* fs.rename(staged, path.join(cwd, "tree"));
+    expect(yield* listLinks).toEqual(["late/link", "tree/sub/link"]);
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
