@@ -23768,12 +23768,12 @@
       }
     ]
   ],
-  "d0f8f10671a8154f": [
+  "82face1950d3ee67": [
     [
       "status",
       "select",
       {
-        "completed": "Installerade en leverantörs-CLI",
+        "completed": "Började installera en leverantörs-CLI",
         "declined": "Avböjde att installera en leverantörs-CLI",
         "failed": "Kunde inte installera en leverantörs-CLI",
         "inProgress": "Installerar en leverantörs-CLI",

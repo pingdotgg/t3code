@@ -14668,12 +14668,12 @@
       }
     ]
   ],
-  "d0f8f10671a8154f": [
+  "82face1950d3ee67": [
     [
       "status",
       "select",
       {
-        "completed": "Instalou uma CLI de provedor",
+        "completed": "Começou a instalar uma CLI de provedor",
         "declined": "Recusou instalar uma CLI de provedor",
         "failed": "Não foi possível instalar uma CLI de provedor",
         "inProgress": "Instalando uma CLI de provedor",

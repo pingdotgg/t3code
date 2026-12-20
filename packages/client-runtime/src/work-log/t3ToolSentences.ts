@@ -1754,14 +1754,14 @@ const T3_TOOL_SENTENCES: ReadonlyMap<string, T3ToolSentence> = new Map<string, T
     },
   ],
   [
-    "Install\nInstalling\nInstalled\na provider CLI",
+    "Install\nInstalling\nStarted installing\na provider CLI",
     {
       detail: ({ status }: { status: string }) =>
         msg`${select(
           { status },
           {
             inProgress: "Installing a provider CLI",
-            completed: "Installed a provider CLI",
+            completed: "Started installing a provider CLI",
             failed: "Failed to install a provider CLI",
             declined: "Declined to install a provider CLI",
             stopped: "Stopped installing a provider CLI",

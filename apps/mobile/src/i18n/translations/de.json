@@ -14717,12 +14717,12 @@
       }
     ]
   ],
-  "d0f8f10671a8154f": [
+  "82face1950d3ee67": [
     [
       "status",
       "select",
       {
-        "completed": "Anbieter-CLI installiert",
+        "completed": "Installation der Anbieter-CLI gestartet",
         "declined": "Installieren der Anbieter-CLI abgelehnt",
         "failed": "Anbieter-CLI konnte nicht installiert werden",
         "inProgress": "Anbieter-CLI wird installiert",

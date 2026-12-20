@@ -14441,12 +14441,12 @@
       }
     ]
   ],
-  "d0f8f10671a8154f": [
+  "82face1950d3ee67": [
     [
       "status",
       "select",
       {
-        "completed": "Installed a provider CLI",
+        "completed": "Started installing a provider CLI",
         "declined": "Declined to install a provider CLI",
         "failed": "Failed to install a provider CLI",
         "inProgress": "Installing a provider CLI",

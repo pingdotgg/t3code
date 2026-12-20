@@ -25646,12 +25646,12 @@
       }
     ]
   ],
-  "d0f8f10671a8154f": [
+  "82face1950d3ee67": [
     [
       "status",
       "select",
       {
-        "completed": "Zainstalowano CLI dostawcy",
+        "completed": "Rozpoczęto instalowanie CLI dostawcy",
         "declined": "Odrzucono instalowanie CLI dostawcy",
         "failed": "Nie udało się zainstalować CLI dostawcy",
         "inProgress": "Instalowanie CLI dostawcy",

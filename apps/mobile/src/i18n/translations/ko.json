@@ -13801,12 +13801,12 @@
   "fea1df082d87879a": [
     ["count", "plural", { "other": ["제공자 CLI ", ["count"], "개 설치를 시작함"] }]
   ],
-  "d0f8f10671a8154f": [
+  "82face1950d3ee67": [
     [
       "status",
       "select",
       {
-        "completed": "제공자 CLI를 설치함",
+        "completed": "제공자 CLI 설치를 시작함",
         "declined": "제공자 CLI 설치를 거부함",
         "failed": "제공자 CLI를 설치하지 못함",
         "inProgress": "제공자 CLI를 설치하는 중",

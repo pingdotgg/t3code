@@ -14729,12 +14729,12 @@
       }
     ]
   ],
-  "d0f8f10671a8154f": [
+  "82face1950d3ee67": [
     [
       "status",
       "select",
       {
-        "completed": "CLI de fournisseur installée",
+        "completed": "Installation d’une CLI de fournisseur lancée",
         "declined": "Installation d’une CLI de fournisseur refusée",
         "failed": "Impossible d’installer une CLI de fournisseur",
         "inProgress": "Installation d’une CLI de fournisseur",

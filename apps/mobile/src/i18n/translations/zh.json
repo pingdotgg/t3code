@@ -13482,12 +13482,12 @@
   "fea1df082d87879a": [
     ["count", "plural", { "other": ["已开始安装 ", ["count"], " 个提供方 CLI"] }]
   ],
-  "d0f8f10671a8154f": [
+  "82face1950d3ee67": [
     [
       "status",
       "select",
       {
-        "completed": "已安装提供方 CLI",
+        "completed": "已开始安装提供方 CLI",
         "declined": "已拒绝安装提供方 CLI",
         "failed": "无法安装提供方 CLI",
         "inProgress": "正在安装提供方 CLI",

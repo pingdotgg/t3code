@@ -465,7 +465,7 @@ const T3_MCP_TOOL_DEFINITIONS = {
     "mcp-server-update",
   ),
   t3_provider_install: tool(
-    ["Install", "Installing", "Installed", "a provider CLI"],
+    ["Install", "Installing", "Started installing", "a provider CLI"],
     "provider-install",
   ),
   t3_thread_launch: tool(["Launch", "Launching", "Launched", "a project thread"], "thread-create"),
