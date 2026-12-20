@@ -299,6 +299,34 @@ describe("orchestration V2 wire projection", () => {
     expect(Buffer.byteLength(JSON.stringify(escapedResult), "utf8")).toBeLessThanOrEqual(262_144);
   });
 
+  it("keeps MCP app content blocks that fit after one that does not", () => {
+    const t3McpApp = {
+      attachmentId: "app-html",
+      server: "repro",
+      tool: "report",
+      resourceUri: "ui://repro/report",
+    };
+    const before = { type: "text", text: "before" };
+    const after = { type: "text", text: "after" };
+    const resource = {
+      type: "resource",
+      resource: { uri: "file:///big.txt", mimeType: "text/plain", text: "x".repeat(300_000) },
+    };
+    const detail = projectTurnItemForDetail({
+      ...base,
+      type: "dynamic_tool" as const,
+      toolName: "repro.report",
+      input: {},
+      output: { t3McpApp, result: { content: [before, resource, after] } },
+    });
+    const content = (
+      detail as { output: { result: { content: ReadonlyArray<{ type: string; text?: string }> } } }
+    ).output.result.content;
+
+    expect(content[0]).toEqual(before);
+    expect(content).toContainEqual(after);
+  });
+
   it("keeps failure evidence without retaining command output", () => {
     const item = {
       ...base,
