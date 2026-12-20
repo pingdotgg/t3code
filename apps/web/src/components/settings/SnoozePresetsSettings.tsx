@@ -430,11 +430,7 @@ function SnoozePresetFields(props: {
             timestampFormat={props.timestampFormat}
             aria-label={gt({ context: "time of day" })`Time`}
             value={preset.time}
-            onValueChange={(nextTime) => {
-              if (/^\d{2}:\d{2}$/.test(nextTime)) {
-                onChange({ ...preset, time: nextTime });
-              }
-            }}
+            onValueChange={(nextTime) => onChange({ ...preset, time: nextTime })}
           />
         </div>
       )}

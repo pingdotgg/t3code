@@ -2529,6 +2529,7 @@ function ScheduledTaskEditorForm({
                   <TimeField
                     id="scheduled-task-run-at-time"
                     aria-label={gt({ context: "time of day" })`Time`}
+                    allowInvalid
                     className="w-full sm:w-36"
                     value={runAtParts.timePart}
                     onValueChange={(nextTime) =>
@@ -2551,6 +2552,7 @@ function ScheduledTaskEditorForm({
                     aria-describedby={
                       runAtZone === undefined ? undefined : "scheduled-task-time-zone"
                     }
+                    allowInvalid
                     className="w-32"
                     value={draft.timeOfDay}
                     onValueChange={(timeOfDay) =>

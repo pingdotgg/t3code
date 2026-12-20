@@ -166,6 +166,7 @@ export function CustomSnoozeDialog() {
                       <TimeField
                         id={`${id}-time`}
                         required
+                        allowInvalid
                         value={time}
                         onValueChange={(nextTime) => {
                           setTime(nextTime);

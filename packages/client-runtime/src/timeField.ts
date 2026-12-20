@@ -263,9 +263,16 @@ export function filterTimeOptions(params: {
   });
 
   const candidates = parseTimeCandidates(query, parseOptions);
-  if (candidates.length === 0) return matches;
+  if (candidates.length === 0) {
+    if (parseOptions.hour12 && parseOptions.preferredPeriod === "pm") {
+      const pmMatches = matches.filter((slot) => slot >= "12:00");
+      const amMatches = matches.filter((slot) => slot < "12:00");
+      return [...pmMatches, ...amMatches];
+    }
+    return matches;
+  }
 
-  // Put parsed candidates first in parser order so Enter and blur always commit the same time.
+  // Put parsed candidates first in parser order so Enter and blur commit the same time.
   const remainingMatches = matches.filter((slot) => !candidates.includes(slot));
   return [...candidates, ...remainingMatches];
 }

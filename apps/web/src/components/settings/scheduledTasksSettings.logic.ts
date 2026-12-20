@@ -180,7 +180,7 @@ export function parseDateTimeLocalParts(value: string): {
   readonly datePart: string;
   readonly timePart: string;
 } {
-  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}:\d{2})$/.exec(value);
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}:\d{2})?$/.exec(value);
   if (!match) return { date: null, datePart: "", timePart: "" };
   const year = Number(match[1]);
   const month = Number(match[2]);
@@ -200,6 +200,9 @@ export function updateDateTimeLocalDate(current: string, selected: Date): string
 
 export function updateDateTimeLocalTime(current: string, time: string, fallbackDate: Date): string {
   const parts = parseDateTimeLocalParts(current);
+  if (!time) {
+    return parts.datePart ? `${parts.datePart}T` : "";
+  }
   const datePart = parts.datePart || formatLocalDatePart(fallbackDate);
   return `${datePart}T${time}`;
 }

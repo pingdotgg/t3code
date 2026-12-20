@@ -1,4 +1,5 @@
 import { type TimestampFormat } from "@t3tools/contracts/settings";
+import { type TimeHourCycle } from "@t3tools/client-runtime/time-field";
 import { mSource, getLocale, msg } from "gt-react";
 
 import { DEFAULT_LOCALE } from "./i18n/locales";
@@ -218,8 +219,6 @@ export function formatTimeOfDay(timeOfDay: string, timestampFormat: TimestampFor
     Date.UTC(2000, 0, 1, Number(match[1]), Number(match[2])),
   );
 }
-
-type TimeHourCycle = "h11" | "h12" | "h23" | "h24";
 
 const timeOfDayFormatInfoCache = new Map<
   TimestampFormat,

@@ -130,6 +130,15 @@ describe("filterTimeOptions", () => {
       parseOptions: pmOptions,
     });
     expect(retyped[0]).toBe("18:00");
+
+    const partialPm = filterTimeOptions({
+      query: "9:3",
+      currentValue: "18:00",
+      slots: DEFAULT_TIME_SLOTS,
+      formatSlot: format12,
+      parseOptions: pmOptions,
+    });
+    expect(partialPm).toEqual(["21:30", "09:30"]);
   });
 
   it("scopes colon queries to that hour, handles prefix day-periods, and surfaces off-grid typed times", () => {

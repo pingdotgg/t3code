@@ -30,6 +30,8 @@ export interface TimeFieldProps {
   readonly size?: "sm" | "default" | "lg" | undefined;
   readonly timestampFormat?: TimestampFormat | undefined;
   readonly required?: boolean | undefined;
+  /** Keep invalid typed text visible on blur and emit `""` so form submit validates instead of using a stale time. */
+  readonly allowInvalid?: boolean | undefined;
   readonly className?: string | undefined;
   readonly "aria-label"?: string | undefined;
   readonly "aria-describedby"?: string | undefined;
@@ -42,6 +44,7 @@ export function TimeField({
   size = "default",
   timestampFormat: timestampFormatProp,
   required = false,
+  allowInvalid = false,
   className,
   "aria-label": ariaLabel,
   "aria-describedby": ariaDescribedBy,
@@ -59,10 +62,18 @@ export function TimeField({
   const formattedValue = formatSlot(normalizedValue);
 
   const [draftQuery, setDraftQuery] = useState<string | null>(null);
+  const [prevNormalizedValue, setPrevNormalizedValue] = useState(normalizedValue);
   // Mirror draftQuery synchronously so focus-out + blur in the same tick never commit twice.
   const draftQueryRef = useRef<string | null>(null);
   const selectOnMouseUpRef = useRef(false);
   const hasScrolledOnOpenRef = useRef(false);
+
+  if (prevNormalizedValue !== normalizedValue) {
+    setPrevNormalizedValue(normalizedValue);
+    if (normalizedValue !== "" && draftQuery !== null) {
+      setDraftQuery(null);
+    }
+  }
 
   const setDraft = (next: string | null) => {
     draftQueryRef.current = next;
@@ -85,16 +96,36 @@ export function TimeField({
     parseOptions,
   });
 
-  const isInvalidDraft = draftQuery !== null && draftQuery.trim() !== "" && items.length === 0;
+  const hasNoMatches = draftQuery !== null && draftQuery.trim() !== "" && items.length === 0;
+  const isCommittedInvalid =
+    allowInvalid &&
+    draftQuery !== null &&
+    draftQuery.trim() !== "" &&
+    normalizedValue === "" &&
+    parseTimeInput(draftQuery, parseOptions) === null;
+  const isInvalidDraft = hasNoMatches || isCommittedInvalid;
 
   const commitDraft = () => {
     const pending = draftQueryRef.current;
     if (pending === null) return;
-    setDraft(null);
+    draftQueryRef.current = null;
     const parsed = parseTimeInput(pending, parseOptions);
-    if (parsed !== null && parsed !== normalizedValue) {
-      onValueChange(parsed);
+    if (parsed !== null) {
+      setDraftQuery(null);
+      if (parsed !== normalizedValue) {
+        onValueChange(parsed);
+      }
+      return;
     }
+    if (allowInvalid) {
+      // Keep the unparsed text visible and clear the committed value so form submission validates it.
+      setDraftQuery(pending);
+      if (normalizedValue !== "") {
+        onValueChange("");
+      }
+      return;
+    }
+    setDraftQuery(null);
   };
 
   const scrollSelectedIntoView = (element: HTMLDivElement | null) => {
@@ -125,15 +156,16 @@ export function TimeField({
         itemToStringLabel={formatSlot}
         autoHighlight
         onInputValueChange={(next, details) => {
-          if (details.reason === "input-change" || details.reason === "input-clear") {
+          if (details.reason === "input-change") {
             setDraft(next);
           } else if (details.reason === "item-press" || details.reason === "escape-key") {
             setDraft(null);
           }
         }}
         onValueChange={(next) => {
+          if (typeof next !== "string") return;
           setDraft(null);
-          if (typeof next === "string" && next !== normalizedValue) {
+          if (next !== normalizedValue) {
             onValueChange(next);
           }
         }}
@@ -151,8 +183,8 @@ export function TimeField({
         <div
           className="relative w-full"
           onKeyDownCapture={(event) => {
-            if (event.key === "Enter" && isInvalidDraft) {
-              // Keep Enter from closing the popup or submitting an enclosing form while invalid text is shown.
+            if (event.key === "Enter" && hasNoMatches) {
+              // Keep Enter from closing the popup or submitting an enclosing form while invalid text has no matches.
               event.preventDefault();
               event.stopPropagation();
             }
