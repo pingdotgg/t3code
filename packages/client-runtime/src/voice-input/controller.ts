@@ -203,17 +203,26 @@ export function resolveTranscriptCommit(
     return { kind: "empty" };
   }
 
-  const { text, selection } = current;
+  const { text } = current;
   // An edit made while recording (a citation, a paste) is never replaced. The edit's position is
   // ambiguous over repeated text, so insert after the selection under both extreme alignments.
   const unchanged = text === captured.text;
+  // A select-all is usually left over from copying the draft, not a request to replace it.
+  const coversDraft = ({ start, end }: VoiceDraftSnapshot["selection"]) =>
+    text.length > 0 && start === 0 && end === text.length;
+  const keepsDraft = unchanged && coversDraft(captured.selection);
+  // Leave the transcript with the caret after it, unless a native paste still targets the selection.
+  const selection =
+    keepsDraft && !edit && coversDraft(current.selection)
+      ? { start: text.length, end: text.length }
+      : current.selection;
   const end = unchanged
     ? captured.selection.end
     : Math.max(
         mapPosition(captured.text, text, captured.selection.end, false),
         mapPosition(captured.text, text, captured.selection.end, true),
       );
-  const start = unchanged ? captured.selection.start : end;
+  const start = unchanged && !keepsDraft ? captured.selection.start : end;
   const pasteSpansStart = edit === "paste" && selection.start < start && selection.end > start;
   const isEmptySelection = start === end;
   const language = locale.split(/[-_]/)[0]!.toLowerCase();
