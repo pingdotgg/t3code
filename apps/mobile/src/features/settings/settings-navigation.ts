@@ -1,4 +1,9 @@
-import type { NavigationState, PartialState } from "@react-navigation/native";
+import {
+  CommonActions,
+  type NavigationAction,
+  type NavigationState,
+  type PartialState,
+} from "@react-navigation/native";
 
 import {
   dispatchRootStackReset,
@@ -116,6 +121,18 @@ export function openSettings<Name extends SettingsPageName>(
   ...[params]: SettingsPageArgs<Name>
 ) {
   resetRootStack(navigation, (state) => settingsNavigationState(state, page, params));
+}
+
+/**
+ * Opens a Settings page on top of the current one. `navigate` over the union of every page is
+ * past TypeScript's 25-member overload limit, so the name is checked here, one page at a time.
+ */
+export function pushSettingsPage<Name extends SettingsPageName>(
+  navigation: { readonly dispatch: (action: NavigationAction) => void },
+  page: Name,
+  ...[params]: SettingsPageArgs<Name>
+) {
+  navigation.dispatch(CommonActions.navigate({ name: page, params }));
 }
 
 /**
