@@ -132,6 +132,7 @@ const expandGlob = Effect.fnUntraced(function* (
 
   const directoryPattern = path.dirname(pattern);
   const basePattern = path.basename(pattern);
+  const directoryIsGlob = hasGlobWildcard(directoryPattern);
   const directories = yield* expandGlob(directoryPattern);
 
   const matches = globMatcher(basePattern);
@@ -142,9 +143,11 @@ const expandGlob = Effect.fnUntraced(function* (
     );
     if (kind !== "Directory") continue;
     // Like OpenSSH's glob, a directory we cannot read matches nothing.
-    const entries = yield* fs
-      .readDirectoryEntries(directory)
-      .pipe(Effect.catchIf(isMissingOrUnreadable, () => Effect.succeed([])));
+    const entries = directoryIsGlob
+      ? yield* fs.readDirectoryEntries(directory).pipe(Effect.orElseSucceed(() => []))
+      : yield* fs
+          .readDirectoryEntries(directory)
+          .pipe(Effect.catchIf(isMissingOrUnreadable, () => Effect.succeed([])));
     for (const { name, type } of entries) {
       if (name.startsWith(".") && !basePattern.startsWith(".")) continue;
       if (!matches(name)) continue;
