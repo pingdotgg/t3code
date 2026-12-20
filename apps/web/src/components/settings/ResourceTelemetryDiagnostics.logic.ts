@@ -2,6 +2,7 @@ import type { ResourceTelemetryProcess, ResourceTelemetrySourceStatus } from "@t
 import { mSource, msg, plural, part } from "gt-react";
 
 import type { MessageResolver } from "../../i18n/messages";
+import { getFormattingLocale } from "../../i18n/runtime";
 import { formatFixed } from "../../lib/formatBytes";
 
 export function processIdentityKey(process: Pick<ResourceTelemetryProcess, "identity">): string {
@@ -127,15 +128,16 @@ export function formatSamplingStatus(
   // The server reports 0 while the native monitor is idle and samples only on request.
   if (intervalMs <= 0) return resolve(msg("Sampling on demand"));
   if (intervalMs < 1_000) {
-    return resolve(msg`Sampling every ${{ ms: Math.round(intervalMs) }} ms`);
+    return resolve(msg`Sampling every ${{ ms: formatFixed(Math.round(intervalMs), 0) }} ms`);
   }
   const seconds = intervalMs / 1_000;
+  const duration = seconds.toLocaleString(getFormattingLocale(), { maximumFractionDigits: 1 });
   return resolve(
     msg`${plural(
       { count: seconds },
       {
-        one: part`Sampling every ${{ seconds: seconds.toLocaleString(undefined, { maximumFractionDigits: 1 }) }} second`,
-        other: part`Sampling every ${{ seconds: seconds.toLocaleString(undefined, { maximumFractionDigits: 1 }) }} seconds`,
+        one: part`Sampling every ${{ seconds: duration }} second`,
+        other: part`Sampling every ${{ seconds: duration }} seconds`,
       },
     )}`,
   );

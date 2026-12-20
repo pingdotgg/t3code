@@ -31,6 +31,27 @@ describe("Forgejo commit URLs", () => {
     });
     expect(commit(`https://gitlab.com/groups/gitlab-org/-/commit/${sha}`)).toBeNull();
   });
+
+  it("reads pull request commit URLs and rejects ranges or files paths", () => {
+    expect(commit(`https://codeberg.org/Owner/Repo/pulls/42/commits/${sha}`)).toEqual({
+      host: "codeberg.org",
+      repository: "owner/repo",
+      sha,
+    });
+    expect(
+      commit(`https://forgejo.example.com/-/maria/project/pulls/42/commits/${sha}`),
+    ).toMatchObject({
+      repository: "-/maria/project",
+      sha,
+    });
+    for (const url of [
+      `https://codeberg.org/owner/repo/pulls/42/commits/${sha}..${sha}`,
+      `https://codeberg.org/owner/repo/pulls/42/files/${sha}`,
+      `https://gitlab.com/groups/gitlab-org/-/pulls/42/commits/${sha}`,
+    ]) {
+      expect(commit(url), url).toBeNull();
+    }
+  });
 });
 
 describe("Forgejo change request URLs", () => {

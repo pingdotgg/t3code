@@ -44,6 +44,15 @@ describe("appendTerminalOutput", () => {
     expect(feed([terminalOutputResumeText(first), "api: PASS"]).text).toBe(expected);
   });
 
+  it("applies C1 index and reverse index like ESC D and ESC M", () => {
+    const first = feed(["web: FAIL\u0084"]);
+    const expected = "web: FAIL\n         api: PASS";
+    expect(appendTerminalOutput(first, "api: PASS").text).toBe(expected);
+    expect(feed([terminalOutputResumeText(first), "api: PASS"]).text).toBe(expected);
+    expect(feed(["build: ..\ntests: PASS\u008d\r\u001b[7Cok"]).text).toBe("build: ok\ntests: PASS");
+    expect(feed(["one\u0084two\u008dX"]).text).toBe(feed(["one\u001bDtwo\u001bMX"]).text);
+  });
+
   it("keeps only the latest frame of a carriage-return progress bar", () => {
     expect(feed(["[1/3]", "\r[2/3]", "\r[3/3] done\nnext"]).text).toBe("[3/3] done\nnext");
   });
