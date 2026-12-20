@@ -280,6 +280,22 @@ describe("appendTerminalOutput under adversarial output", () => {
     }
   });
 
+  it("keeps the cells a literal tab skips, as CSI I does", () => {
+    const red = "\u001b[31m";
+    const reset = "\u001b[0m";
+    for (const [screen, redraw] of [
+      ["进进进进进进x", "\rab\tc\td"],
+      ["a\u0301bcdefghij", "\r\tX"],
+      [`${red}abcdefghijklmnop${reset}`, "\rx\t\tyz"],
+      ["一二三四五六七八九", "\r\t\u0301\tZ"],
+      ["short", "\r1234567\t进"],
+    ] as const) {
+      expect(feed([screen, redraw]).text).toBe(
+        feed([screen, redraw.replaceAll("\t", "\u001b[I")]).text,
+      );
+    }
+  });
+
   it("redraws a status after advancing with a literal tab", () => {
     expect(feed(["lint:   FAIL", "\r\tPASS"]).text).toBe("lint:   PASS");
     expect(feed(["a\tFAIL\n", "\u001b[A\r\tPASS"]).text).toBe("a       PASS\n");

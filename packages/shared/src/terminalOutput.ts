@@ -231,6 +231,72 @@ function sliceLine(
   return out;
 }
 
+function appendInPlace(line: Array<Run>, col: number, run: Run, width: number): void {
+  const length = lineWidth(line);
+  const units = lineLength(line);
+  const pad = col - length;
+  if (pad > 0) pushRun(line, { pen: "", text: " ".repeat(pad) });
+  pushRun(line, run);
+  lineWidths.set(line, col + width);
+  lineLengths.set(line, units + Math.max(0, pad) + run.text.length);
+}
+
+type Field = { readonly col: number; readonly text: string; readonly width: number };
+
+/**
+ * Writes sorted, non-overlapping fields over `line` in one walk, keeping the cells between them.
+ * Like `writeLine`, a covered base drops its marks and a half-covered wide glyph leaves a space.
+ */
+function writeFields(line: Line, fields: ReadonlyArray<Field>, pen: string): Array<Run> {
+  const runs: Array<Run> = [];
+  let units = 0;
+  const push = (run: Run) => {
+    pushRun(runs, run);
+    units += run.text.length;
+  };
+  let index = 0;
+  let coverEnd = 0;
+  const emitFieldsAt = (cell: number) => {
+    while (index < fields.length && fields[index]!.col <= cell) {
+      const field = fields[index]!;
+      if (field.col > coverEnd) push({ pen: "", text: " ".repeat(field.col - coverEnd) });
+      push({ pen, text: field.text });
+      coverEnd = Math.max(coverEnd, field.col + field.width);
+      index += 1;
+    }
+  };
+  let col = 0;
+  let keepMarks = true;
+  for (const run of line) {
+    for (const character of run.text) {
+      const width = characterWidth(character);
+      if (width === 0) {
+        if (keepMarks) push({ pen: run.pen, text: character });
+        continue;
+      }
+      emitFieldsAt(col);
+      keepMarks = col >= coverEnd && (fields[index]?.col ?? Infinity) >= col + width;
+      if (keepMarks) {
+        push({ pen: run.pen, text: character });
+        coverEnd = col + width;
+      } else {
+        for (let cell = col; cell < col + width; cell += 1) {
+          emitFieldsAt(cell);
+          if (cell >= coverEnd) {
+            push({ pen: run.pen, text: " " });
+            coverEnd = cell + 1;
+          }
+        }
+      }
+      col += width;
+    }
+  }
+  emitFieldsAt(Infinity);
+  lineWidths.set(runs, Math.max(col, coverEnd));
+  lineLengths.set(runs, units);
+  return runs;
+}
+
 function pushRun(runs: Array<Run>, run: Run): void {
   if (run.text.length === 0) return;
   const last = runs.at(-1);
@@ -575,25 +641,24 @@ class Terminal {
 
   write(text: string, insert = false): void {
     let line = this.lines[this.row]!;
-    const length = lineWidth(line);
-    const width = textWidth(text);
-    if (!insert && this.col >= length && this.owned.has(line)) {
-      const units = lineLength(line);
-      const pad = this.col - length;
-      if (pad > 0) pushRun(line as Array<Run>, { pen: "", text: " ".repeat(pad) });
-      pushRun(line as Array<Run>, { pen: this.pen, text });
-      lineWidths.set(line, this.col + width);
-      lineLengths.set(line, units + pad + text.length);
-    } else if (
-      insert ||
-      this.col > length ||
-      !this.owned.has(line) ||
-      !this.overwrite(line as Array<Run>, text, width)
-    ) {
-      line = writeLine(line, this.col, text, this.pen, width, insert);
-      this.owned.add(line);
+    if (!insert && text.includes("\t")) {
+      line = this.writeTabbed(line, text);
+    } else {
+      const length = lineWidth(line);
+      const width = textWidth(text);
+      if (!insert && this.col >= length && this.owned.has(line)) {
+        appendInPlace(line as Array<Run>, this.col, { pen: this.pen, text }, width);
+      } else if (
+        insert ||
+        this.col > length ||
+        !this.owned.has(line) ||
+        !this.overwrite(line as Array<Run>, text, width)
+      ) {
+        line = writeLine(line, this.col, text, this.pen, width, insert);
+        this.owned.add(line);
+      }
+      if (!insert) this.col += width;
     }
-    if (!insert) this.col += width;
     if (line.length > MAX_LINE_RUNS) {
       // Flatten old runs so later trimming stays cheap.
       const keep = line.length - MAX_LINE_RUNS / 8;
@@ -620,6 +685,41 @@ class Terminal {
       }
     }
     this.lines[this.row] = line;
+  }
+
+  /** Tabs move to the next stop over existing cells, so the fields between them land in one pass. */
+  private writeTabbed(line: Line, text: string): Line {
+    const fields: Array<Field> = [];
+    let col = this.col;
+    for (const [index, part] of text.split("\t").entries()) {
+      if (index > 0) {
+        col = Math.min(
+          2 * TERMINAL_OUTPUT_TAIL_CHARS,
+          (Math.floor(col / SAVED_TAB_WIDTH) + 1) * SAVED_TAB_WIDTH,
+        );
+      }
+      if (part) {
+        const width = textWidth(part);
+        fields.push({ col, text: part, width });
+        col += width;
+      }
+    }
+    this.col = col;
+    if (fields.length === 0) return line;
+    if (this.owned.has(line) && fields[0]!.col >= lineWidth(line)) {
+      for (const field of fields) {
+        appendInPlace(
+          line as Array<Run>,
+          field.col,
+          { pen: this.pen, text: field.text },
+          field.width,
+        );
+      }
+      return line;
+    }
+    const next = writeFields(line, fields, this.pen);
+    this.owned.add(next);
+    return next;
   }
 
   /**
@@ -921,13 +1021,8 @@ class Terminal {
       return false;
     }
 
-    // Only the first line can overwrite existing cells, and its tabs move over them.
-    if (lines[0]) {
-      for (const [index, part] of lines[0].split("\t").entries()) {
-        if (index > 0) this.control(0x09);
-        if (part) this.write(part);
-      }
-    }
+    // Only the first line can overwrite existing cells.
+    if (lines[0]) this.write(lines[0]);
     const overflow = Math.max(0, this.lines.length + lines.length - 1 - LIVE_LINES);
     for (const line of this.lines.splice(0, overflow)) this.settle(serializeLine(line));
     for (let i = 1; i < lines.length; i += 1) {
@@ -960,7 +1055,7 @@ class Terminal {
     };
     for (let index = 0; index < input.length; index += 1) {
       const code = input.charCodeAt(index);
-      if (code >= 0x20 && code !== 0x7f && (code < 0x80 || code > 0x9f)) {
+      if (code === 0x09 || (code >= 0x20 && code !== 0x7f && (code < 0x80 || code > 0x9f))) {
         continue;
       }
       flush(index);
