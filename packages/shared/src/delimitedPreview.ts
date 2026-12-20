@@ -118,6 +118,9 @@ export function createCsvPreviewDetector({ stripBom = true } = {}) {
   let fieldSeparator: "," | ";" | undefined;
   let quotedDelimiter: "," | ";" | undefined;
   let afterCr = false;
+  let afterDigit = false;
+  let commaAfterDigit = false;
+  let onlyDecimalCommas = true;
   let first = true;
   let prefix = "";
 
@@ -125,6 +128,10 @@ export function createCsvPreviewDetector({ stripBom = true } = {}) {
     const content = hasContent;
     const recordCommas = commas;
     const recordSemicolons = semicolons;
+    const decimalCommas = onlyDecimalCommas && !commaAfterDigit;
+    afterDigit = false;
+    commaAfterDigit = false;
+    onlyDecimalCommas = true;
     hasContent = false;
     commas = 0;
     semicolons = 0;
@@ -136,10 +143,9 @@ export function createCsvPreviewDetector({ stripBom = true } = {}) {
       return headerSemicolons === 0 ? "," : undefined;
     }
     dataRecords++;
-    // A short row can still contain decimal commas when the header uses only semicolons,
-    // unless a quoted field in it was already delimited by a comma.
+    // A short row under a comma-free header stays semicolon-separated when its only commas are decimal.
     if (recordSemicolons !== headerSemicolons)
-      return headerCommas === 0 && recordSemicolons > 0 && quotedDelimiter !== "," ? ";" : ",";
+      return headerCommas === 0 && recordSemicolons > 0 && decimalCommas ? ";" : ",";
     if (headerCommas === 0 || recordCommas !== headerCommas) return ";";
   }
 
@@ -185,6 +191,11 @@ export function createCsvPreviewDetector({ stripBom = true } = {}) {
           fieldSeparator = undefined;
           continue;
         }
+        const code = text.charCodeAt(index);
+        const digit = code >= 48 && code <= 57;
+        if (char === "," ? !afterDigit : commaAfterDigit && !digit) onlyDecimalCommas = false;
+        commaAfterDigit = char === "," && afterDigit;
+        afterDigit = digit;
         const recordStart = !hasContent;
         hasContent = true;
         if (char === '"' && (recordStart || fieldSeparator)) {
