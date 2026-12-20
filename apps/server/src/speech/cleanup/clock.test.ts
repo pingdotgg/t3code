@@ -31,10 +31,12 @@ it("does not leak meet across a sentence boundary into a dotted clock", () => {
   expect(format("We should meet. At 2.30 tomorrow")).toBe("We should meet. At 2.30 tomorrow");
 });
 
-it("formats the start time of a dotted range only when the end time is anchored", () => {
+it("formats the start time of a dotted range when the end time is anchored", () => {
   expect(format("2.30 to 3.45 pm")).toBe("2:30 to 3:45 pm");
   expect(format("between 2.30 and 3.45 p.m.")).toBe("between 2:30 and 3:45 p.m.");
   expect(format("9.00 – 10.30 am")).toBe("9:00 – 10:30 am");
+  expect(format("I am free 2.30 to 3.45 pm")).toBe("I am free 2:30 to 3:45 pm");
+  expect(format("2.30 to 3.45 pm and 4.15 to 5.00 pm")).toBe("2:30 to 3:45 pm and 4:15 to 5:00 pm");
   expect(format("it is priced at 2.30 until 5.15 pm")).toBe("it is priced at 2.30 until 5:15 pm");
   expect(format("version 2.30 to 3.45 pm")).toBe("version 2.30 to 3:45 pm");
   expect(format("from 2.30 to 3.45 dollars")).toBe("from 2.30 to 3.45 dollars");

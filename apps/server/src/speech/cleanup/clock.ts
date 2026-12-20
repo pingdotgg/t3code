@@ -159,6 +159,8 @@ function clockLookahead(words: ReadonlyArray<string>, at: number) {
   return words.slice(at + 1, end + 1);
 }
 
+const NOT_CLOCK_LEADS = [...AMOUNT_LEADS, ...VERSION_LEADS, ...NON_TIME_LEADS];
+
 /** A dotted range start inherits explicit timing when its second endpoint is a timed clock. */
 const dottedRangeStart = (
   beforeLead: string,
@@ -170,9 +172,10 @@ const dottedRangeStart = (
   const [next = "", following = "", ...rest] = ahead;
   return CLOCK_DOT.exec(word)?.[5] === "" &&
     (RANGE_WORDS.includes(norm(next)) || next === "-" || next === "–") &&
+    ![lead, beforeLead].some((before) => NOT_CLOCK_LEADS.includes(norm(before))) &&
     !terms.contains(following) &&
     clockTime("", "", following, rest) !== undefined
-    ? clockTime(beforeLead, lead || "at", word, [])
+    ? clockTime("", "at", word, [])
     : undefined;
 };
 
