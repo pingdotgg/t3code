@@ -39,6 +39,7 @@ describe("renderHastWithIslands", () => {
         renderHastWithIslands(tree, {
           components: {},
           variant: "",
+          islandInputs: [],
           isIsland: () => false,
           staticElement: (node) => node,
         }),
