@@ -3709,15 +3709,19 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       insertLocalFileFallbackPaths: insertLocalFileFallbackPathsStable,
     });
 
+  const focusAfterAttachmentIntakeStable = useStableCallback((inserted: boolean) => {
+    if (isComposerCollapsedMobile) expandMobileComposer();
+    else if (!inserted) focusComposer();
+    else composerEditorRef.current?.focus();
+  });
+
   const addComposerAttachmentsAndFocus = (files: File[]) => {
     if (speechInput.freezesEditor) return;
     const draftKey = attachmentTargetKeyRef.current;
-    // A captured image insertion updates the document without focusing the collapsed editor.
+    // A captured image insertion updates the document without focusing the editor.
     void addComposerAttachments(files).then((inserted) => {
       const sameDraft = composerMountedRef.current && attachmentTargetKeyRef.current === draftKey;
-      if (!sameDraft) return;
-      if (isComposerCollapsedMobile) expandMobileComposer();
-      else if (!inserted) focusComposer();
+      if (sameDraft) focusAfterAttachmentIntakeStable(inserted);
     });
   };
 
@@ -4193,7 +4197,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           // Intake can finish after a switch to another chat; leave that chat's caret alone.
           const sameDraft =
             composerMountedRef.current && attachmentTargetKeyRef.current === draftKey;
-          if (!inserted && sameDraft && options?.focus !== false) focusComposer();
+          if (sameDraft && options?.focus !== false) focusAfterAttachmentIntakeStable(inserted);
           return staged > 0;
         });
       },
@@ -4496,6 +4500,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       composerReviewComments,
       composerThreadContexts,
       composerEnvironmentContexts,
+      focusAfterAttachmentIntakeStable,
       focusComposer,
       environmentId,
       primaryEnvironmentId,
