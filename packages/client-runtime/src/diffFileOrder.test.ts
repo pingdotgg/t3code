@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import { orderDiffFilesForReview } from "./diffFileOrder.ts";
 
@@ -211,5 +211,22 @@ describe("orderDiffFilesForReview", () => {
       "src/z.ts",
       "src/a.ts",
     ]);
+  });
+
+  it("runs the import matcher only on quoted lines that could name a module", () => {
+    const component = file("src/a.tsx", [
+      'import { z } from "./z";',
+      '<div className="row" data-id="a">',
+      "  <Button variant='ghost' size=\"sm\" />",
+      'const label = t("settings.title");',
+      'const tested = "imports and requirements";',
+    ]);
+    const { ordered, matchAllCalls } = (() => {
+      using matchAll = vi.spyOn(String.prototype, "matchAll");
+      const ordered = order([component, file("src/z.ts")]);
+      return { ordered, matchAllCalls: matchAll.mock.calls.length };
+    })();
+    expect(matchAllCalls, "import matcher ran on lines without from, import or require").toBe(2);
+    expect(ordered).toEqual(["src/z.ts", "src/a.tsx"]);
   });
 });
