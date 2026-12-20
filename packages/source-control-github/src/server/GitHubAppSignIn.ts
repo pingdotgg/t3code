@@ -1,4 +1,5 @@
 import {
+  type ServerSettings,
   SourceControlProviderKind,
   SourceControlSignInError,
   type SourceControlSignInFailure,
@@ -107,57 +108,44 @@ export const make = Effect.gen(function* () {
   const enabled = clientId !== "";
   const scope = yield* Effect.scope;
   const refreshLock = yield* Semaphore.make(1);
-  // Serializes session read-compare-write without holding refreshLock across HTTP I/O.
-  const sessionLock = yield* Semaphore.make(1);
   const refused = yield* Ref.make<ReadonlySet<string>>(new Set());
   const pending = yield* Ref.make<ReadonlyMap<string, PendingSignIn>>(new Map());
 
   const isAppHost = (host: string) =>
     enabled && GitHubClient.APP_SIGN_IN.hosts.includes(host.trim().toLowerCase());
 
-  const readSignIns = sourceControlHost.settings.get.pipe(
-    Effect.map(
-      (settings) =>
-        readSourceControlHostSettings(
-          GitHubClient.settings,
-          settings.sourceControlHosts[GitHubClient.definition.kind],
-        ).signIns,
-    ),
-    Effect.orElseSucceed((): Readonly<Record<string, string>> => ({})),
-  );
+  const signInsFor = (settings: ServerSettings) =>
+    readSourceControlHostSettings(
+      GitHubClient.settings,
+      settings.sourceControlHosts[GitHubClient.definition.kind],
+    ).signIns;
 
   const readSession = (host: string) =>
-    readSignIns.pipe(Effect.map((signIns) => decodeSession(signIns[host] ?? "")));
+    sourceControlHost.settings.get.pipe(
+      Effect.map((settings) => decodeSession(signInsFor(settings)[host] ?? "")),
+      Effect.orElseSucceed(() => Option.none<GitHubAppSession>()),
+    );
 
-  // Caller must hold sessionLock.
-  const writeSessionUnlocked = Effect.fn("GitHubAppSignIn.writeSessionUnlocked")(function* (
+  const writeSession = Effect.fn("GitHubAppSignIn.writeSession")(function* (
     host: string,
     session: GitHubAppSession | null,
+    from?: GitHubAppSession,
   ) {
-    const signIns = { ...(yield* readSignIns) };
+    const signIns = { ...signInsFor(yield* sourceControlHost.settings.get) };
     if (session === null) delete signIns[host];
     else signIns[host] = encodeSession(session);
-    yield* sourceControlHost.settings.update({
-      sourceControlHosts: { [GitHubClient.definition.kind]: { signIns } },
-    });
-  });
-
-  /**
-   * Writes `next` only while the stored session is still the one a refresh started from, so a
-   * sign-out or a newer sign-in during the request is not undone.
-   */
-  const replaceSession = Effect.fn("GitHubAppSignIn.replaceSession")(function* (
-    host: string,
-    from: GitHubAppSession,
-    next: GitHubAppSession | null,
-  ) {
-    return yield* sessionLock.withPermits(1)(
-      Effect.gen(function* () {
-        const current = yield* readSession(host);
-        if (Option.isNone(current) || current.value.accessToken !== from.accessToken) return false;
-        yield* writeSessionUnlocked(host, next);
-        return true;
-      }),
+    const saved = yield* sourceControlHost.settings.update(
+      { sourceControlHosts: { [GitHubClient.definition.kind]: { signIns } } },
+      from === undefined
+        ? undefined
+        : (settings) => {
+            const current = decodeSession(signInsFor(settings)[host] ?? "");
+            return Option.isSome(current) && current.value.accessToken === from.accessToken;
+          },
+    );
+    return Option.map(
+      decodeSession(signInsFor(saved)[host] ?? ""),
+      (current) => current.accessToken,
     );
   });
 
@@ -203,7 +191,7 @@ export const make = Effect.gen(function* () {
       session.refreshToken === null ||
       (session.refreshTokenExpiresAt !== null && session.refreshTokenExpiresAt <= now)
     ) {
-      yield* replaceSession(host, session, null).pipe(Effect.ignore);
+      yield* writeSession(host, null, session).pipe(Effect.ignore);
       return Option.none<string>();
     }
     const response = yield* postForm(
@@ -225,7 +213,7 @@ export const make = Effect.gen(function* () {
         host,
         error: response.error,
       });
-      yield* replaceSession(host, session, null).pipe(Effect.ignore);
+      yield* writeSession(host, null, session).pipe(Effect.ignore);
       return Option.none<string>();
     }
     if (response.access_token === undefined) {
@@ -239,18 +227,15 @@ export const make = Effect.gen(function* () {
       access_token: response.access_token,
     });
     // GitHub has retired the old pair, so an unsaved new one is still the only usable token.
-    const saved = yield* replaceSession(host, session, next).pipe(
+    return yield* writeSession(host, next, session).pipe(
       Effect.retry({ times: 2, schedule: Schedule.spaced(Duration.millis(250)) }),
       Effect.catch((cause) =>
         Effect.logError("Could not save the refreshed app sign-in; using it unsaved.", {
           host,
           cause,
-        }).pipe(Effect.as(true)),
+        }).pipe(Effect.as(Option.some(next.accessToken))),
       ),
     );
-    if (saved) return Option.some(next.accessToken);
-    // Signed out or signed in again meanwhile: serve whatever is stored now.
-    return Option.map(yield* readSession(host), (current) => current.accessToken);
   });
 
   const isFresh = (session: GitHubAppSession, now: number) =>
@@ -339,35 +324,31 @@ export const make = Effect.gen(function* () {
       if (response.access_token !== undefined) {
         const accessToken = response.access_token;
         // Commit session write, refused reset, and deferred success together so cancel cannot report failure after saving.
-        return yield* sessionLock
-          .withPermits(1)(
-            Effect.uninterruptible(
-              Effect.gen(function* () {
-                if (yield* Ref.get(cancelled)) return;
-                yield* writeSessionUnlocked(
-                  host,
-                  sessionFrom(yield* Clock.currentTimeMillis, {
-                    ...response,
-                    access_token: accessToken,
-                  }),
-                );
-                yield* Ref.set(refused, new Set());
-                yield* Deferred.succeed(deferred, undefined);
+        return yield* Effect.uninterruptible(
+          Effect.gen(function* () {
+            if (yield* Ref.get(cancelled)) return;
+            yield* writeSession(
+              host,
+              sessionFrom(yield* Clock.currentTimeMillis, {
+                ...response,
+                access_token: accessToken,
               }),
-            ),
-          )
-          .pipe(
-            Effect.mapError(
-              (cause) =>
-                new SourceControlSignInError({
-                  provider: KIND,
-                  host,
-                  reason: "failed",
-                  detail: "The server could not save the sign-in.",
-                  cause,
-                }),
-            ),
-          );
+            );
+            yield* Ref.set(refused, new Set());
+            yield* Deferred.succeed(deferred, undefined);
+          }),
+        ).pipe(
+          Effect.mapError(
+            (cause) =>
+              new SourceControlSignInError({
+                provider: KIND,
+                host,
+                reason: "failed",
+                detail: "The server could not save the sign-in.",
+                cause,
+              }),
+          ),
+        );
       }
       switch (response.error) {
         case "authorization_pending":
