@@ -337,7 +337,15 @@ export const make = Effect.gen(function* () {
     };
   });
 
-  return ConnectionResolver.of({ prepare, prepareForUpdate: authorize });
+  // The updater opens a bare socket that never recovers a rejected header upgrade.
+  const prepareForUpdate = Effect.fn("clientRuntime.connection.broker.prepareForUpdate")(
+    function* (entry: ConnectionCatalogEntry) {
+      return yield* authorize(entry);
+    },
+    Effect.provideService(RemoteEnvironmentAuthorization.RequireWebSocketTicket, true),
+  );
+
+  return ConnectionResolver.of({ prepare, prepareForUpdate });
 });
 
 export const layer = Layer.effect(ConnectionResolver, make);

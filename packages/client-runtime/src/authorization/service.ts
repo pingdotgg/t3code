@@ -814,17 +814,19 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
     const openSocket = Effect.fnUntraced(function* (
       issued: IssuedDpopToken,
       timeoutMs?: number,
-    ): Effect.fn.Return<OpenSocketResult> {
+    ): Effect.fn.Return<OpenSocketResult, ConnectionAttemptError> {
       staleRelayDescriptor = false;
       const socket = createDpopSocket(issued.token, timeoutMs, endpoint).pipe(Effect.result);
       const known = directDescriptor ?? issued.descriptor;
       if (known !== undefined) {
         return Result.map(yield* socket, (opened) => authorized(issued.token, opened, known));
       }
+      // Without a ticket request, this read is the only check that the cached endpoint answers.
+      const skipsTicket = yield* usesDirectHeaders((endpoint ?? issued.token.endpoint).httpBaseUrl);
       const reading = yield* fetchDescriptor(
         issued.token.endpoint.httpBaseUrl,
         "relay",
-        timeoutMs,
+        skipsTicket ? timeoutMs : undefined,
       ).pipe(
         Effect.provideService(HttpClient.HttpClient, httpClient),
         Effect.result,
@@ -837,6 +839,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       }
       const read = yield* Fiber.join(reading);
       if (Result.isFailure(read)) {
+        if (!skipsTicket) return yield* read.failure;
         staleRelayDescriptor = true;
         return Result.fail(read.failure);
       }

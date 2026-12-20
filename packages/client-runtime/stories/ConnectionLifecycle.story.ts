@@ -1,5 +1,8 @@
 import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as SubscriptionRef from "effect/SubscriptionRef";
+import * as TestClock from "effect/testing/TestClock";
 import { describe, expect, it } from "@effect/vitest";
 
 import * as Story from "../testkit/story/Story.ts";
@@ -1026,6 +1029,74 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
           expect(fallbackSocket.url).toContain("wsTicket=fallback-ws-ticket");
           expect(fallbackSocket.headers).toBeUndefined();
         }),
+      );
+    },
+  );
+
+  it.effect("keeps a cached relay token when its ticket works and the descriptor is slow", () => {
+    const slowHost = Story.Host.define("env-slow-descriptor", {
+      label: "Slow Descriptor Box",
+      httpBaseUrl: "https://slow-descriptor.example.test",
+      dpopEnabled: true,
+    });
+
+    return Story.make({
+      name: "cached-relay-token-slow-descriptor",
+      initialCloudAccount: { accountId: "account-1" },
+      hosts: [slowHost],
+    })(
+      Story.Relay.linkHost(slowHost, { httpBaseUrl: "https://slow-descriptor.example.test" }),
+      Story.Client.registerRelay(slowHost),
+      Story.Client.awaitConnected(slowHost, { minGeneration: 1 }),
+      Auth.rememberCounts(slowHost),
+      Story.do("authorize with a descriptor that answers after 4 seconds", (state) =>
+        Effect.gen(function* () {
+          const host = state.host(slowHost);
+          host.setHttpHandler("/.well-known/t3/environment", () =>
+            Effect.sleep("4 seconds").pipe(Effect.as(Response.json(host.descriptor))),
+          );
+          const attempt = yield* state
+            .auth()
+            .authorizeDpop({ expectedEnvironmentId: slowHost.environmentId })
+            .pipe(Effect.forkChild);
+          for (let second = 0; second < 5; second += 1) {
+            yield* Effect.yieldNow;
+            yield* TestClock.adjust("1 second");
+          }
+          const prepared = yield* Fiber.join(attempt);
+          host.setHttpHandler("/.well-known/t3/environment", undefined);
+          expect(prepared.socketUrl).toContain("wsTicket=");
+        }),
+      ),
+      Auth.expectCounts(slowHost, { relayConnectsDelta: 0, wsTicketFetchesDelta: 1 }),
+    );
+  });
+
+  it.effect(
+    "prepares the outdated-host updater with a ticket even when sockets send headers",
+    () => {
+      const direct = Story.Host.define("env-update-ticket", {
+        label: "Update Box",
+        httpBaseUrl: "https://update.example.test",
+      });
+
+      return Story.make({
+        name: "update-preparation-uses-ticket",
+        connection: { directWebSocketHeaders: true },
+        hosts: [direct],
+      })(
+        Story.Client.registerBearer(direct),
+        Story.Client.awaitConnected(direct, { minGeneration: 1 }),
+        Story.do("prepare the updater's bare socket", (state) =>
+          Effect.gen(function* () {
+            const entry = (yield* SubscriptionRef.get(state.registry().entries)).get(
+              direct.environmentId,
+            );
+            const { prepared } = yield* state.resolver().prepareForUpdate(entry!);
+            expect(prepared.socketUrl).toContain("wsTicket=");
+            expect(prepared.socketHeaders).toBeUndefined();
+          }),
+        ),
       );
     },
   );
