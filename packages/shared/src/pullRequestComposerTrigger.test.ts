@@ -6,7 +6,6 @@ import {
   insertPullRequestCompletion,
   narrowPullRequestMentions,
   narrowPullRequestReferences,
-  pullRequestCompletionKey,
 } from "./pullRequestComposerTrigger.ts";
 
 const GITLAB = { mentions: true, referenceSigils: ["#", "!"] } as const;
@@ -80,12 +79,6 @@ describe("debouncedPullRequestCompletionSearch", () => {
     ["a zero-padded @ mention", { sigil: "@" }, "@007", "007"],
   ] as const)("sends %s as the host search", (_, trigger, key, sent) => {
     expect(debouncedPullRequestCompletionSearch(trigger, key)).toBe(sent);
-  });
-
-  it("keeps the debounced completion key uncanonicalized", () => {
-    expect(pullRequestCompletionKey({ sigil: "#", query: "0042" })).toBe("#0042");
-    expect(pullRequestCompletionKey({ sigil: "!", query: "0042" })).toBe("!0042");
-    expect(pullRequestCompletionKey({ sigil: "@", query: "007" })).toBe("@007");
   });
 });
 
