@@ -15,7 +15,6 @@ export async function confirmTerminalClose(
   labels: readonly [string, ...string[]],
   view: Window,
 ): Promise<boolean> {
-  const m = await getMessages();
   pendingConfirmations.set(view, (pendingConfirmations.get(view) ?? 0) + 1);
   try {
     let shouldConfirm = true;
@@ -27,6 +26,7 @@ export async function confirmTerminalClose(
     }
     if (view.closed) return false;
     if (!shouldConfirm) return true;
+    const m = await getMessages();
     return (
       (await requestConfirmDialog(
         labels.length === 1
