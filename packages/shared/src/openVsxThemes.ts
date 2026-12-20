@@ -5,9 +5,11 @@ import { parse, type ParseError } from "jsonc-parser";
 import { mSource, msg } from "gt-i18n";
 import type { M, Msg } from "gt-i18n";
 
+import { themeIdFromName } from "./themeFile.ts";
 import type { ThemeDefinition } from "./themePalettes.ts";
 import {
   isVsCodeThemeFile,
+  numberedThemeName,
   pairVsCodeThemes,
   parseVsCodeThemeFile,
   resolveThemeLabelCollisions,
@@ -956,7 +958,25 @@ export async function importOpenVsxThemeExtension(
   const paired = pairVsCodeThemes(resolved, {
     pairedId: (light, dark) => openVsxThemeId(extensionId, [light.id, dark.id].sort().join(":")),
   });
-  const themes = resolveThemeLabelCollisions(paired.map((theme) => ({ theme })));
+  // Open VSX themes already have unique hash IDs here, so disambiguate post-pairing by label.
+  const inputLabelIds = new Set(paired.map(({ label }) => themeIdFromName(label)));
+  const seenLabelIds = new Set<string>();
+  const themes = paired.map((theme) => {
+    const labelId = themeIdFromName(theme.label);
+    if (!seenLabelIds.has(labelId)) {
+      seenLabelIds.add(labelId);
+      return theme;
+    }
+    for (let suffix = 2; suffix < 100; suffix += 1) {
+      const label = numberedThemeName(theme.label, ` ${suffix}`);
+      const candidateId = themeIdFromName(label);
+      if (!inputLabelIds.has(candidateId) && !seenLabelIds.has(candidateId)) {
+        seenLabelIds.add(candidateId);
+        return { ...theme, label };
+      }
+    }
+    return theme;
+  });
   const collection = {
     id: extension.collectionId,
     label: truncateThemeName(extension.name).trim() || extension.collectionId.slice(0, 48),
