@@ -7,7 +7,7 @@ import {
   type ServerProvider,
   type ServerSettings as ServerSettingsValue,
 } from "@t3tools/contracts";
-import { availableAccountSelection } from "@t3tools/shared/usageLimits";
+import { availableAccountSelection, exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -49,6 +49,33 @@ function canSwitchAccount(thread: ProjectionStore.LimitRecoveryRow, nowMs: numbe
     thread.latestRunModel === thread.modelSelection.model &&
     (thread.snoozedUntil == null || DateTime.toEpochMillis(thread.snoozedUntil) <= nowMs) &&
     justRanOut(thread, nowMs)
+  );
+}
+
+/** Keep a recent failure open for a possible switch only while a same-model account might recover. */
+export function hasPotentialSameModelAccount(
+  thread: ProjectionStore.LimitRecoveryRow,
+  providers: ReadonlyArray<ServerProvider>,
+  nowMs: number,
+): boolean {
+  const source = providers.find(
+    (provider) => provider.instanceId === thread.modelSelection.instanceId,
+  );
+  if (!source) return true;
+  const selectedModel = thread.modelSelection.model;
+  const sourceModel =
+    source.models.find(
+      (model) => model.slug === selectedModel || model.aliases?.includes(selectedModel),
+    )?.slug ?? selectedModel;
+  return providers.some(
+    (provider) =>
+      provider.instanceId !== source.instanceId &&
+      provider.driver === source.driver &&
+      provider.enabled &&
+      provider.installed &&
+      provider.auth.status !== "unauthenticated" &&
+      provider.models.some((model) => model.slug === sourceModel) &&
+      !exhaustedUsageWindow(provider, nowMs, sourceModel),
   );
 }
 
@@ -186,7 +213,12 @@ const makeSweep = Effect.gen(function* () {
       }
       // A busy login or a missing usage report can clear on the next sweep. Arming
       // now could snooze the thread past its entire switching window.
-      if (switchAccounts && switchCommand === null && canSwitchAccount(thread, nowMs)) {
+      if (
+        switchAccounts &&
+        switchCommand === null &&
+        canSwitchAccount(thread, nowMs) &&
+        hasPotentialSameModelAccount(thread, providers, nowMs)
+      ) {
         acted = true;
         continue;
       }

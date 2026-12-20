@@ -124,7 +124,21 @@ export function codexRateLimitsToLimits(input: {
   readonly checkedAt: string;
 }): ServerProviderUsageLimits {
   const resetCredits = codexResetCreditsToContract(input.resetCredits);
-  const windows = codexRateLimitsToWindows(input.rateLimitsByLimitId?.codex ?? input.snapshot);
+  const snapshot = input.rateLimitsByLimitId?.codex ?? input.snapshot;
+  const windows = [...codexRateLimitsToWindows(snapshot)];
+  // A workspace can reject turns for depleted credits while both plan windows have room.
+  // Only fresh account reads carry this, so it marks the account without holding continuations.
+  if (
+    snapshot.rateLimitReachedType === "workspace_owner_credits_depleted" ||
+    snapshot.rateLimitReachedType === "workspace_member_credits_depleted"
+  ) {
+    windows.push({
+      id: "workspace_credits",
+      kind: "monthly",
+      label: "Workspace credits",
+      usedPercent: 100,
+    });
+  }
   return {
     ...makeUsageLimits({
       checkedAt: input.checkedAt,
