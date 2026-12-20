@@ -311,6 +311,7 @@ function EffortSegments(props: {
     else traits.changeSelect(control.descriptor, id);
   };
   const equalColumns = choices.length <= 4 && choices.every((choice) => choice.label.length <= 8);
+  const selectedChoice = selectedIndex >= 0 ? choices[selectedIndex] : null;
   const radioGroup = (
     <div
       role="radiogroup"
@@ -407,6 +408,9 @@ function EffortSegments(props: {
     <div className="flex flex-col gap-1">
       <div className="flex items-center justify-between gap-2 px-2 text-2xs text-muted-foreground">
         <span className="min-w-0 truncate font-medium">{descriptorLabel}</span>
+        {selectedChoice ? (
+          <span className="shrink-0 tabular-nums opacity-80">{selectedChoice.label}</span>
+        ) : null}
       </div>
       {radioGroup}
     </div>
