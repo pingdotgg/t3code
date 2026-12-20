@@ -1,6 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -120,9 +119,7 @@ describe("ssh config", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  it.effect.skipIf(
-    HostProcess.Platform.defaultValue() === "win32" || HostProcess.UserId.defaultValue() === 0,
-  )("skips unreadable directories when expanding Include globs", () =>
+  it.effect("skips unreadable directories when expanding Include globs", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
