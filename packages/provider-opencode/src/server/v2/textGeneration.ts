@@ -50,7 +50,11 @@ const failedExecutionDetail = (error: {
   ) {
     return "The model provider rejected the credentials. Check the provider's sign-in or API key in OpenCode.";
   }
-  if (LIMIT_TYPES.has(error.type) || error.status === 429) {
+  if (
+    LIMIT_TYPES.has(error.type) ||
+    error.status === 429 ||
+    (error.type === "provider.quota" && error.status !== 402)
+  ) {
     return "The model provider's usage or rate limit was reached. Try again later.";
   }
   if (error.type === "provider.no-route") {
