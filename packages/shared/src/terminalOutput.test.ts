@@ -272,6 +272,15 @@ describe("appendTerminalOutput under adversarial output", () => {
       expect(terminalOutputReplayLineEdits(line)).toBe(expected);
     }
   });
+
+  it("coalesces consecutive CSI P deletes so repeated single deletes keep later erases", () => {
+    const line = "FAILED: uploading build artifacts to the staging environment\r";
+    const expected = "uploading build artifacts to the staging environment";
+    expect(terminalOutputReplayLineEdits(`${line}\u001b[8P`)).toBe(expected);
+    expect(terminalOutputReplayLineEdits(`${line}${"\u001b[P".repeat(8)}`)).toBe(expected);
+    expect(terminalOutputReplayLineEdits(`${line}${"\u001b[P".repeat(8)}\u001b[KOK`)).toBe("OK");
+    expect(terminalOutputReplayLineEdits(`${line}${"\r\u001b[P".repeat(8)}\u001b[KOK`)).toBe("OK");
+  });
 });
 
 describe("terminalOutputResumeText", () => {

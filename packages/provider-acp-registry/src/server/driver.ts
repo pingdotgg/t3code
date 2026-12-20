@@ -1172,17 +1172,15 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
 
         const publishLiveCommands = runtimeCoordinator.value.watchAvailableCommands(
           instanceId,
-          ({ slashCommands, skills }) =>
+          () =>
             liveSnapshotSemaphore.withPermit(
-              getSnapshot.pipe(
-                Effect.flatMap((current) =>
-                  publishSnapshot({
-                    ...current,
-                    slashCommands,
-                    skills,
-                  }),
-                ),
-              ),
+              Effect.gen(function* () {
+                // A runtime change can clear the advertised commands while this update waits.
+                const commands = yield* runtimeCoordinator.value.getAvailableCommands(instanceId);
+                if (Option.isNone(commands)) return;
+                const current = yield* getSnapshot;
+                yield* publishSnapshot(applyAcpRegistryAvailableCommands(current, commands));
+              }),
             ),
         );
         const publishLiveConfiguration = Ref.get(lastObservedLiveRevision).pipe(
