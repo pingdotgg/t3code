@@ -18,6 +18,7 @@ import {
   type ModelSelectionSyncedSettingKey,
   parseSyncedItemEntryKey,
   ProjectScript,
+  ProviderDriverKind,
   ProviderInstanceConfig,
   ProviderInstanceId,
   resolveProjectProviderInstanceEnabled,
@@ -259,13 +260,20 @@ function applySharedItem(
   intent: "receive" | "follow" | "accept",
   options?: SettingsSyncApplyOptions,
 ): ServerSettings | undefined {
-  const local = readSyncedItem(settings, collection, itemId);
+  // Enabled built-ins have a local identity even before the first settings write.
+  const local =
+    readSyncedItem(settings, collection, itemId) ??
+    ("driver" in template &&
+    resolveProjectProviderInstanceEnabled(settings, null, ProviderInstanceId.make(itemId))
+      ? { driver: ProviderDriverKind.make(itemId), enabled: true }
+      : undefined);
   let candidate: unknown = template;
   if (local !== undefined) {
     if (intent === "receive") return;
     const current = itemTemplate(collection, itemId, local);
     if (current === undefined) return;
-    if ("driver" in template && "driver" in current && current.driver === template.driver) {
+    if ("driver" in template && "driver" in current) {
+      if (current.driver !== template.driver) return;
       candidate = {
         ...(local as ProviderInstanceConfig),
         displayName: template.displayName,
@@ -1170,16 +1178,7 @@ export function mergeIncomingSyncedSettings(input: {
     }
   }
 
-  let nextSettings = applyDesiredValues(
-    input.selfEnvId,
-    input.currentSettings,
-    entries,
-    keysToApply,
-    clearedSelfKeys,
-    input.options,
-    legacy,
-  ).settings;
-
+  let nextSettings = input.currentSettings;
   for (const { item, template, firstShare } of itemsToApply) {
     nextSettings = receiveSharedItem(
       nextSettings,
@@ -1191,6 +1190,16 @@ export function mergeIncomingSyncedSettings(input: {
       input.options,
     );
   }
+
+  nextSettings = applyDesiredValues(
+    input.selfEnvId,
+    nextSettings,
+    entries,
+    keysToApply,
+    clearedSelfKeys,
+    input.options,
+    legacy,
+  ).settings;
 
   if (!entriesChanged && nextSettings === input.currentSettings) {
     return { settings: input.currentSettings, changed: false };
@@ -1259,8 +1268,10 @@ export function isSyncedModelAvailableOnEnvironment(
   }
 
   const provider = providers.find((candidate) => candidate.instanceId === selection.instanceId);
+  const instance = settings.providerInstances[selection.instanceId];
   if (
     !provider?.enabled ||
+    (instance !== undefined && instance.driver !== provider.driver) ||
     !isProviderAvailable(provider) ||
     !resolveProjectProviderInstanceEnabled(settings, null, selection.instanceId) ||
     (textGen && !isProviderTextGenerationCapable(provider)) ||
@@ -1270,11 +1281,8 @@ export function isSyncedModelAvailableOnEnvironment(
   }
   if (provider.models.length === 0 && provider.modelsIncomplete === true) return true;
 
-  const customModels = (
-    settings.providerInstances[selection.instanceId]?.config as
-      | { readonly customModels?: unknown }
-      | undefined
-  )?.customModels;
+  const customModels = (instance?.config as { readonly customModels?: unknown } | undefined)
+    ?.customModels;
   return (
     readCustomModelEntries(customModels).some((m) => m.slug === selection.model) ||
     provider.models.some(

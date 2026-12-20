@@ -8,6 +8,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   requiredScopesForServerSettingsPatch,
+  resolveProjectProviderInstanceEnabled,
   SecretProviderId,
   type ServerProvider,
   type ServerSettings,
@@ -551,6 +552,59 @@ describe("settingsSync", () => {
     expect(handEdited.settings.syncedSettings.defaultModelSelection?.value).toEqual(codexSel);
   });
 
+  it("keeps an implicit provider enabled across receipt and rejoin in either merge order", () => {
+    const id = ProviderInstanceId.make("codex");
+    const key = syncedItemEntryKey("providerInstances", id);
+    const selection = { instanceId: id, model: "example" };
+    const model = { defaultModelSelection: { value: selection, stamp: stamp(1, 0, envA) } };
+    const entry = {
+      [key]: {
+        value: { driver: "codex", displayName: "Shared name", enabled: false },
+        stamp: stamp(2, 0, envA),
+      },
+    };
+    const catalog = [provider("codex", "example")];
+    for (const entries of [
+      { ...model, ...entry },
+      { ...entry, ...model },
+    ]) {
+      const received = merge(envB, enabled, entries, {
+        isModelAvailable: (k, s, settings) =>
+          isSyncedModelAvailableOnEnvironment(k, s, settings, catalog),
+      });
+      expect(received.providerInstances[id]).toBeUndefined();
+      expect(resolveProjectProviderInstanceEnabled(received, null, id)).toBe(true);
+      expect(received.defaultModelSelection).toEqual(selection);
+      expect(received.deferredSyncedKeys).toEqual([]);
+      expect(getSyncedItemState(received, envB, "providerInstances", id).localOverride).toBe(true);
+      const accept = { settingsSyncLocalOverrides: { [key]: false } };
+      const joined = edit(envB, received, accept, 3);
+      expect(joined.providerInstances[id]).toMatchObject({
+        driver: "codex",
+        displayName: "Shared name",
+      });
+      expect(resolveProjectProviderInstanceEnabled(joined, null, id)).toBe(true);
+      expect(getSyncedItemState(joined, envB, "providerInstances", id).localOverride).toBe(false);
+    }
+    const different = merge(envB, enabled, {
+      [key]: { value: { driver: "opencode", enabled: true }, stamp: stamp(4, 0, envA) },
+    });
+    const refused = edit(envB, different, { settingsSyncLocalOverrides: { [key]: false } }, 5);
+    expect(refused.providerInstances[id]).toBeUndefined();
+    expect(getSyncedItemState(refused, envB, "providerInstances", id).localOverride).toBe(true);
+    const staleCatalog = [{ ...catalog[0]!, driver: ProviderDriverKind.make("opencode") }];
+    const configured = {
+      ...enabled,
+      providerInstances: { [id]: { driver: ProviderDriverKind.make("codex"), enabled: true } },
+    };
+    const waiting = merge(envB, configured, model, {
+      isModelAvailable: (k, s, settings) =>
+        isSyncedModelAvailableOnEnvironment(k, s, settings, staleCatalog),
+    });
+    expect(waiting.defaultModelSelection).toBeNull();
+    expect(waiting.deferredSyncedKeys).toEqual(["defaultModelSelection"]);
+  });
+
   it("shares only opted-in templates and keeps activation and private fields on each host", () => {
     const name = McpServerName.make("helper");
     const mcp = syncedItemEntryKey("mcpServers", name);
@@ -654,10 +708,11 @@ describe("settingsSync", () => {
     const accepted = edit(
       envB,
       landed,
-      { settingsSyncLocalOverrides: { [mcp]: false, [script]: false } },
+      { settingsSyncLocalOverrides: { [mcp]: false, [script]: false, [providerKey]: false } },
       200,
     );
     expect(accepted.mcpServers[name]?.enabled).toBe(false);
+    expect(accepted.providerInstances[providerId]?.enabled).toBe(false);
     expect(accepted.defaultProjectScripts[0]?.runOnSettle).toBe(false);
     expect(getSyncedItemState(accepted, envB, "mcpServers", name).localOverride).toBe(false);
     const activated = edit(envB, accepted, { mcpServers: local.mcpServers }, 300);
