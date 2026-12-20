@@ -418,7 +418,8 @@ export function installMovedThreadDrafts(): () => void {
         moveReviewComments(from, to);
       });
       // An open composer holds its own text. "append" leaves a dictation under way there running.
-      if (hasDraft) queueComposerDraft(to, source.text, "append");
+      // Read again: when that thread moved too, its draft has already gone on with it.
+      if (hasDraft) queueComposerDraft(to, readComposerDraft(toKey).text, "append");
     },
   });
 }

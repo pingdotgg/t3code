@@ -35,6 +35,7 @@ import {
   composerDraftsAtom,
   forgetNewChatTarget,
   waitForComposerDraftsLoaded,
+  whenComposerDraftsLoaded,
 } from "./composerDrafts.ts";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { readPreferences, savePreferences } from "./preferences.ts";
@@ -167,7 +168,11 @@ export async function restoreUnsentNewChats(): Promise<void> {
     ),
     waitForReviewCommentsLoaded(),
   ]);
-  if (!outboxReady || !draftsReady || appAtomRegistry.get(unsentNewChatsReadyAtom)) return;
+  if (!draftsReady) {
+    whenComposerDraftsLoaded(() => void restoreUnsentNewChats());
+    return;
+  }
+  if (!outboxReady || appAtomRegistry.get(unsentNewChatsReadyAtom)) return;
   const drafts = appAtomRegistry.get(composerDraftsAtom);
   for (const [key, { newChat, newChatPicks, newChatFromCache }] of Object.entries(drafts)) {
     if (!newChatFromCache || !newChat) continue;

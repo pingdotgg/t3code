@@ -171,7 +171,10 @@ it("drops a removed environment's unsent new chat, picks and files included", as
 });
 
 vi.mock("../features/notifications/pushRegistration.ts", () => ({}));
-vi.mock("../features/thread/Composer.tsx", () => ({ queueComposerDraft: vi.fn() }));
+vi.mock("../features/thread/Composer.tsx", () => ({
+  queueComposerDraft: (to: typeof ref, text: string) =>
+    setComposerDraftText(`${to.environmentId}:${to.threadId}`, text),
+}));
 vi.mock("../features/voice/voiceSession.ts", () => ({
   globalVoiceSession: { cancel: vi.fn(), cancelPendingSend: vi.fn() },
 }));
@@ -190,8 +193,9 @@ vi.mock("./composerAttachments.ts", () => ({
 }));
 vi.mock("./threads.ts", () => ({
   environmentThreadShells: {
-    threadRefsAtom: Atom.make([ref]),
-    quietThreadShellAtom: () => shell,
+    threadRefsAtom: Atom.make([ref, between]),
+    quietThreadShellAtom: ({ threadId }: typeof ref) =>
+      threadId === between.threadId ? betweenShell : shell,
   },
   threadEnvironment: { snapshotAtom: () => Atom.make(null) },
   environmentThreadDetails: {
@@ -234,7 +238,13 @@ const noImports = Atom.make<ReadonlyArray<never>>([]);
 
 const shell = Atom.make<{ handoff: (typeof ref & { state: "departed" }) | null }>({
   handoff: null,
-});
+}).pipe(Atom.keepAlive);
+const between = {
+  environmentId: EnvironmentId.make("destination"),
+  threadId: ThreadId.make("between"),
+};
+const last = { environmentId: EnvironmentId.make("destination"), threadId: ThreadId.make("last") };
+const betweenShell = Atom.make({ handoff: { state: "departed", ...last } });
 
 it("moves the unsent review note with the draft to the other machine", async () => {
   const { appAtomRegistry } = await import("./registry.ts");
@@ -279,6 +289,22 @@ it("moves the unsent review note with the draft to the other machine", async () 
     expect(message.context?.records).toEqual([note!.record]);
     expect(message.text).toContain(note!.reference);
     message.commit();
+  } finally {
+    stop();
+  }
+});
+
+it("leaves no copy behind when a draft moves on through a second machine", async () => {
+  const { appAtomRegistry } = await import("./registry.ts");
+  const { installMovedThreadDrafts } = await import("./threadRun.ts");
+  appAtomRegistry.set(shell, { handoff: null });
+  const stop = installMovedThreadDrafts();
+  try {
+    setComposerDraftText("env:thread", "Follow the thread");
+    appAtomRegistry.set(shell, { handoff: { state: "departed", ...between } });
+    expect(readComposerDraft("destination:last").text).toBe("Follow the thread");
+    expect(readComposerDraft("destination:between").text).toBe("");
+    expect(readComposerDraft("env:thread").text).toBe("");
   } finally {
     stop();
   }

@@ -3,7 +3,8 @@ import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 
-const { enqueueNewChat, restoreDraftAttachments } = vi.hoisted(() => ({
+const { disk, enqueueNewChat, restoreDraftAttachments } = vi.hoisted(() => ({
+  disk: { failing: false },
   enqueueNewChat: vi.fn<typeof import("./threadOutbox.ts").enqueueNewChat>(async () => ({
     queued: true,
   })),
@@ -26,6 +27,7 @@ vi.mock("../platform/native.ts", () => ({
   randomUUID: () => "thread",
   t3Platform: () => ({
     readCacheFile: async () => {
+      if (disk.failing) throw new Error("unreadable");
       const draft = appAtomRegistry.get(newChatDraftAtom);
       const newChat = { ...draft, threadId: "unsent", baseBranch: "release" };
       return JSON.stringify({
@@ -235,4 +237,20 @@ it("holds an incoming share until the sent draft is reset, and releases it when 
   const failing = sendNewChat(sent.threadId, () => Promise.reject(new Error("disk full")));
   await newChatSent(sent.threadId);
   await expect(failing).rejects.toThrow("disk full");
+});
+
+it("restores an unsent new chat when an edit reads the drafts a failed start could not", async () => {
+  vi.resetModules();
+  restoreDraftAttachments.mockClear();
+  const restarted = await import("./newChat.ts");
+  const restartedDrafts = await import("./composerDrafts.ts");
+  disk.failing = true;
+  await restarted.restoreUnsentNewChats();
+  expect(restoreDraftAttachments).not.toHaveBeenCalled();
+
+  disk.failing = false;
+  restartedDrafts.setComposerDraftText("env:existing", "Typed");
+  await vi.waitFor(() =>
+    expect(restoreDraftAttachments).toHaveBeenCalledWith("env:unsent", "env", [photo]),
+  );
 });
