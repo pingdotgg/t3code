@@ -649,13 +649,21 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
-    ["my app/bad.c:2:  [5] (buffer) gets:", "my app/bad.c:2"],
-    ["/tmp/my app/bad.c:2:  [2] (buffer) char:", "/tmp/my app/bad.c:2"],
-  ])("opens the spaced source path of the flawfinder hit %j at its line", (line, text) => {
-    expect(extractTerminalLinks(line)).toEqual([
-      { kind: "path", text, start: 0, end: text.length },
-    ]);
-  });
+    ["my app/bad.c:2:  [5] (buffer) gets:", "my app/bad.c:2", ["app/bad.c:2"]],
+    ["/tmp/my app/bad.c:2:  [2] (buffer) char:", "/tmp/my app/bad.c:2", ["/tmp/my", "app/bad.c:2"]],
+    ["worker - src/bad.c:2:  [5] (buffer) gets:", "worker - src/bad.c:2", ["src/bad.c:2"]],
+  ])(
+    "opens the spaced source path of the flawfinder hit %j, with its bare paths as fallbacks",
+    (line, text, inner) => {
+      expect(
+        extractTerminalLinks(line).map((link) => [
+          link.text,
+          link.start,
+          (link.inner ?? []).map((path) => path.text),
+        ]),
+      ).toEqual([[text, 0, inner]]);
+    },
+  );
 
   it.each([
     [" my app/bad.c:2:  [5] (buffer) gets:", "app/bad.c:2", 4],
