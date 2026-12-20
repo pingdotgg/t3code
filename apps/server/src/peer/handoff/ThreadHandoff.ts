@@ -768,6 +768,20 @@ const make = Effect.gen(function* () {
         const { branch, tip, snapshot, extras, lfs } = packed;
         recovery.upload = { bundle: { attachmentId, branch, tip, snapshot }, extras, lfs };
       }
+      // Save a reusable replacement before import, even on a retry of a failed state write.
+      // Bundles with extra branches still need their in-memory snapshot ids.
+      if (
+        handoff.confirmingImport &&
+        recovery.upload?.extras.length === 0 &&
+        recovery.upload.bundle.attachmentId !== handoff.sentBundle?.attachmentId
+      ) {
+        yield* setHandoff(
+          threadId,
+          "departing",
+          { ...handoff, sentBundle: recovery.upload.bundle },
+          `replace-bundle:${recovery.upload.bundle.attachmentId}`,
+        ).pipe(Effect.uninterruptible);
+      }
       const bundle =
         recovery.upload?.bundle ??
         (confirmOnly ? { ...saved, attachmentId: "confirm-only" } : saved);
