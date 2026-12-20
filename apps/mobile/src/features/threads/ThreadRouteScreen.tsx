@@ -624,6 +624,7 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
       <InspectorHeaderShownContext value={props.inspectorPresentation !== undefined}>
         <ThreadRouteContent
           {...props}
+          shellSynced={routeEnvironmentShellState.synced && selectedThreadListed}
           detailStatus={detailStatus}
           detailError={Option.getOrNull(detailError)}
         />
@@ -719,6 +720,7 @@ function ThreadRouteHeader(
 
 function ThreadRouteContent(
   props: ThreadRouteScreenProps & {
+    readonly shellSynced: boolean;
     readonly detailStatus: ReturnType<typeof useSelectedThreadDetailStatus>;
     readonly detailError: ThreadSyncError | null;
   },
@@ -1514,18 +1516,20 @@ function ThreadRouteContent(
     selectedThread === null ? "" : scopedThreadKey(selectedThread.environmentId, selectedThread.id);
   const delayedConnectionLabel = useDelayedStatus(statusKey, connectionStatusLabel);
   const delayedSyncLabel = useDelayedStatus(statusKey, threadSyncLabel, SYNCING_SHOW_DELAY_MS);
+  const connectionConfirmed = routeConnectionState === "connected" && !environmentUnconfirmed;
   const staleWork =
     creationState === null &&
     composer.activeWorkStartedAt !== null &&
-    (routeConnectionState !== "connected" ||
-      environmentUnconfirmed ||
-      props.detailStatus !== "live");
+    (!connectionConfirmed || props.detailStatus !== "live");
+  const shellConfirmsRun =
+    connectionConfirmed &&
+    props.shellSynced &&
+    selectedThread?.runtime?.activeRunId === composer.interruptibleRunId;
   const threadStatusLabel = staleWork
     ? (connectionStatusLabel ?? threadSyncLabel)
     : (delayedConnectionLabel ?? delayedSyncLabel);
   const syncingMessages =
-    threadStatusLabel !== null &&
-    (staleWork || delayedConnectionLabel === null) &&
+    (staleWork || (delayedConnectionLabel === null && delayedSyncLabel !== null)) &&
     contentPresentation.kind === "ready" &&
     !syncError;
   const sideChats = useSideChats(selectedThreadDetailRef);
@@ -1702,7 +1706,7 @@ function ThreadRouteContent(
         connectionStateLabel={routeConnectionState}
         historyControls={historyControls}
         activeThreadBusy={composer.activeThreadBusy}
-        canStopThread={!staleWork && stopTarget !== null}
+        canStopThread={stopTarget !== null && (!staleWork || shellConfirmsRun)}
         queuedRunEdit={composer.queuedRunEdit}
         composerDraftKey={composer.composerDraftKey}
         followUpBehavior={composer.followUpBehavior}

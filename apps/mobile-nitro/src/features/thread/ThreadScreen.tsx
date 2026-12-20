@@ -1,3 +1,4 @@
+import { connectionStatusTitle } from "@t3tools/client-runtime/connection";
 import { resolveThreadRequest } from "@t3tools/client-runtime/state/thread-status";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import {
@@ -34,6 +35,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-execution";
 import {
   EMPTY_ENVIRONMENT_THREAD_STATE,
+  THREAD_SYNC_ERROR,
   threadErrorText,
 } from "@t3tools/client-runtime/state/threads";
 import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
@@ -113,7 +115,7 @@ import {
   unconfirmedEnvironmentAtom,
   visitThread,
 } from "../../state/threads.ts";
-import { environmentPresentations } from "../../state/environments.ts";
+import { environmentPresentations, environmentShell } from "../../state/environments.ts";
 import { vcsEnvironment } from "../../state/vcs.ts";
 import { notifyClipboardWriteStart, subscribeClipboardWriteStart } from "../../platform/native.ts";
 import { useIOSChromePosture } from "../../ui/chromePosture.ts";
@@ -416,8 +418,15 @@ function useSyncingMessages(threadRef: ScopedThreadRef, hasDetail: boolean) {
     return Option.isSome(state.error) ? null : state.status;
   });
   const unconfirmed = useAtomValue(unconfirmedEnvironmentAtom(environmentId));
-  const phase = useAtomValue(environmentPresentations.connectionPhaseAtom(environmentId));
-  const connected = phase === "connected";
+  const connection = useAtomValue(
+    environmentPresentations.presentationAtom(environmentId),
+    (presentation) => presentation?.connection,
+  );
+  const shellSynced = useAtomValue(
+    environmentShell.stateValueAtom(environmentId),
+    (shell) => shell.status === "live",
+  );
+  const connected = connection?.phase === "connected";
   const checkingIn =
     hasDetail &&
     connected &&
@@ -431,7 +440,9 @@ function useSyncingMessages(threadRef: ScopedThreadRef, hasDetail: boolean) {
   }, [checkingIn]);
   return {
     live: connected && !unconfirmed && status === "live",
-    reconnecting: phase === "connecting" || phase === "reconnecting",
+    shellLive: connected && !unconfirmed && shellSynced,
+    connection,
+    failed: status === null,
     checkingIn,
     shown,
   };
@@ -1178,19 +1189,28 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       : null;
 
   const staleWork = activeWorkStartedAt !== null && !sync.live;
-  const reconnecting = staleWork && sync.reconnecting;
+  const hideStop =
+    staleWork &&
+    (!sync.shellLive || shell?.runtime?.activeRunId !== runControls.interruptibleRunId);
   const syncingMessages = sync.checkingIn && (sync.shown || staleWork);
+  const staleLabel = (() => {
+    if (!staleWork) return null;
+    if (!sync.connection || sync.connection.phase === "available") {
+      return m(msg({ context: "connection status" })`Offline`);
+    }
+    if (sync.connection.phase !== "connected") return connectionStatusTitle(sync.connection, m);
+    return sync.failed ? m(THREAD_SYNC_ERROR) : null;
+  })();
   const title = shell?.title ?? params.title;
   // A running git action shows here, like apps/mobile's progress toast.
   const subtitle =
     gitMenu.busy ??
-    (reconnecting
-      ? m(msg({ context: "connection status" })`Reconnecting`)
-      : syncingMessages
-        ? m(msg("Syncing messages…"))
-        : environmentLabel !== undefined
-          ? `${projectTitle} · ${environmentLabel}`
-          : projectTitle);
+    staleLabel ??
+    (syncingMessages
+      ? m(msg("Syncing messages…"))
+      : environmentLabel !== undefined
+        ? `${projectTitle} · ${environmentLabel}`
+        : projectTitle);
   const header =
     titleMenu && Platform.OS === "ios" && !posture.startsWith("duo")
       ? iosThreadMenuTitle(
@@ -1223,7 +1243,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     userInput === null ? (requests?.approvals ?? NO_APPROVALS) : NO_APPROVALS;
   const composerRun = useMemo(
     () => ({
-      controls: staleWork ? { ...runControls, interruptibleRunId: null } : runControls,
+      controls: hideStop ? { ...runControls, interruptibleRunId: null } : runControls,
       userInput: approval === null ? userInput : null,
       approvals: composerApprovals,
       promptSuggestion: approval === null && userInput === null ? promptSuggestion : null,
@@ -1233,11 +1253,11 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     [
       approval,
       composerApprovals,
+      hideStop,
       promptSuggestion,
       runControls,
       stableResume,
       stableStop,
-      staleWork,
       userInput,
     ],
   );
@@ -1385,7 +1405,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           guestShare={guestShare}
           shellPreparing={shell?.runtime?.status === "preparing"}
           hasWorktree={shell?.worktreePath != null}
-          syncingMessages={reconnecting || syncingMessages}
+          syncingMessages={syncingMessages || (staleWork && !sync.failed)}
           latestRun={latestRun}
           runlessWorkStartedAt={runlessWorkStartedAt}
           activeWorkStartedAt={staleWork ? null : activeWorkStartedAt}
