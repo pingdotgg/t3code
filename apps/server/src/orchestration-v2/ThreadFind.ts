@@ -17,7 +17,7 @@ import { htmlRenderFromToolItem, mcpAppFromToolItem } from "@t3tools/shared/tool
 import * as Cache from "effect/Cache";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import * as MutableHashSet from "effect/MutableHashSet";
+import * as MutableHashMap from "effect/MutableHashMap";
 import * as Option from "effect/Option";
 import * as RcRef from "effect/RcRef";
 import * as Schema from "effect/Schema";
@@ -599,18 +599,21 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
               !(row.type === "user_message" && foldedAnswerRunIds.get(row.entryId) === row.runId),
           );
         const documents = new Map<number, FindDocument & RenderedDocument>();
-        // Large bodies this scan already holds in the LRU. Once they fill it, caching another
-        // would evict one the next keystroke's scan needs first, so every lookup would miss.
-        const largeHeld = MutableHashSet.empty<TextKey>();
+        // Large bodies this scan resolved; the first LARGE_TEXT_CAPACITY are the ones it holds in
+        // the LRU. Caching more would evict one the next keystroke's scan needs first, so every
+        // lookup would miss; the rest are parsed once per scan instead.
+        const largeSeen = MutableHashMap.empty<TextKey, readonly string[]>();
         const largeSegments = Effect.fnUntraced(function* (key: TextKey) {
+          const seen = MutableHashMap.get(largeSeen, key);
+          if (Option.isSome(seen)) return seen.value;
           const held = yield* Cache.getOption(textCache.largeText, key);
-          if (Option.isSome(held)) {
-            MutableHashSet.add(largeHeld, key);
-            return held.value;
-          }
-          if (MutableHashSet.size(largeHeld) >= LARGE_TEXT_CAPACITY) return yield* parse(key);
-          MutableHashSet.add(largeHeld, key);
-          return yield* Cache.get(textCache.largeText, key);
+          const segments = Option.isSome(held)
+            ? held.value
+            : MutableHashMap.size(largeSeen) >= LARGE_TEXT_CAPACITY
+              ? yield* parse(key)
+              : yield* Cache.get(textCache.largeText, key);
+          MutableHashMap.set(largeSeen, key, segments);
+          return segments;
         });
         const count = Effect.fnUntraced(function* (row: FindPayload | RenderedDocument) {
           const cached = documents.get(row.position);
