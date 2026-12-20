@@ -993,6 +993,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
           name: executableName,
         });
         yield* writeFakeAgy(staleExecutable, "1.5.10");
+        yield* installation.invalidateUpdateCheck;
         expect(yield* installation.resolve(undefined, { PATH: staleDirectory })).toMatchObject({
           source: "managed",
           version: "1.5.28",
@@ -1003,6 +1004,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
         });
         for (const freshVersion of ["1.5.28", "1.5.30"]) {
           yield* writeFakeAgy(staleExecutable, freshVersion);
+          yield* installation.invalidateUpdateCheck;
           expect(yield* installation.resolve(undefined, { PATH: staleDirectory })).toMatchObject({
             source: "path",
             executablePath: staleExecutable,
@@ -1010,6 +1012,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
           });
         }
         yield* writeFakeAgy(staleExecutable, "1.5.0");
+        yield* installation.invalidateUpdateCheck;
 
         // Removing the managed runtime leaves PATH resolution working, including surfacing an
         // incompatible PATH agy (even one that predates `acp --help`) so setup can offer `agy update`.
