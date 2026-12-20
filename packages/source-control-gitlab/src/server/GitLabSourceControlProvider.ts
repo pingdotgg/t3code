@@ -26,6 +26,7 @@ import {
   HOST_LINE_PATTERN,
   findAuthenticatedGitLabHost,
   parseGitLabAuthStatusHosts,
+  type GitLabAuthStatusHost,
 } from "./gitLabAuthStatus.ts";
 
 const decodeLinkSubject = Schema.decodeUnknownEffect(
@@ -64,20 +65,74 @@ function toChangeRequest(summary: GitLabCli.GitLabMergeRequestSummary): ChangeRe
   };
 }
 
+const OUTPUT_TRUNCATED_MARKER = "\n\n[truncated]";
+
+function parseGitLabAuthHosts(
+  input: SourceControlAuthProbeInput,
+): ReadonlyArray<GitLabAuthStatusHost> {
+  const stdoutTruncated = input.stdout.endsWith(OUTPUT_TRUNCATED_MARKER);
+  const stderrTruncated = input.stderr.endsWith(OUTPUT_TRUNCATED_MARKER);
+  if (!stdoutTruncated && !stderrTruncated) {
+    return parseGitLabAuthStatusHosts(combinedAuthOutput(input));
+  }
+
+  const parseStream = (text: string, truncated: boolean) => {
+    if (text.trim().length === 0) return [];
+    const body = truncated ? text.slice(0, -OUTPUT_TRUNCATED_MARKER.length) : text;
+    const hosts = parseGitLabAuthStatusHosts(body);
+    return truncated ? hosts.slice(0, -1) : hosts;
+  };
+
+  return [
+    ...parseStream(input.stdout, stdoutTruncated),
+    ...parseStream(input.stderr, stderrTruncated),
+  ];
+}
+
+function authenticatedGitLabAccounts(hosts: ReadonlyArray<GitLabAuthStatusHost>) {
+  const seenHosts = new Set<string>();
+  const accounts: Array<{
+    readonly host: string;
+    readonly account: string;
+    readonly active: true;
+    readonly authenticated: true;
+  }> = [];
+
+  for (const entry of hosts) {
+    if (entry.account === null) continue;
+    const host = entry.host.toLowerCase();
+    if (seenHosts.has(host)) continue;
+    seenHosts.add(host);
+    accounts.push({ host, account: entry.account, active: true, authenticated: true });
+  }
+
+  return accounts;
+}
+
 function parseGitLabAuth(input: SourceControlAuthProbeInput) {
   const output = combinedAuthOutput(input);
-  const authenticatedHost = findAuthenticatedGitLabHost(parseGitLabAuthStatusHosts(output));
+  const truncated =
+    input.stdout.endsWith(OUTPUT_TRUNCATED_MARKER) ||
+    input.stderr.endsWith(OUTPUT_TRUNCATED_MARKER);
+  const parsedHosts = parseGitLabAuthHosts(input);
+  const accounts = authenticatedGitLabAccounts(parsedHosts);
+  const authenticatedHost = findAuthenticatedGitLabHost(parsedHosts);
   const account =
     authenticatedHost?.account ??
-    matchFirst(output, [
-      /Logged in to .* as\s+([^\s(]+)/iu,
-      /Logged in to .* account\s+([^\s(]+)/iu,
-      /account:\s*([^\s(]+)/iu,
-    ]);
+    (parsedHosts.length > 0 || truncated
+      ? undefined
+      : matchFirst(output, [
+          /Logged in to .* as\s+([^\s(]+)/iu,
+          /Logged in to .* account\s+([^\s(]+)/iu,
+          /account:\s*([^\s(]+)/iu,
+        ]));
   const host = authenticatedHost?.host ?? parseCliHost(output);
 
   if (account) {
-    return providerAuth({ status: "authenticated", account, host });
+    return {
+      ...providerAuth({ status: "authenticated", account, host }),
+      ...(accounts.length > 0 ? { accounts } : {}),
+    };
   }
 
   if (input.exitCode !== 0) {

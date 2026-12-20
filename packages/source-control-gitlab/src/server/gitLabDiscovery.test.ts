@@ -44,6 +44,162 @@ ${defaultHostOnly}`;
     assert.strictEqual(item.auth.status, "authenticated");
     assert.deepStrictEqual(item.auth.account, Option.some("gitlab-user"));
     assert.deepStrictEqual(item.auth.host, Option.some("gitlab.com"));
+    assert.deepStrictEqual(item.auth.accounts, [
+      {
+        host: "gitlab.com",
+        account: "gitlab-user",
+        active: true,
+        authenticated: true,
+      },
+    ]);
+  }).pipe(Effect.provideService(SpawnExecutableResolution, onPath)),
+);
+
+it.effect("lists every working glab host from a single auth status call on exit code 1", () =>
+  Effect.gen(function* () {
+    const authCalls: Array<ReadonlyArray<string>> = [];
+    const output = `gitlab.com
+  ✓ Logged in to gitlab.com as alice (/home/user/.config/glab-cli/config.yml)
+  ! Your token expires in 5 days
+Git.Corp.Local:8443
+  ✓ Logged in to Git.Corp.Local:8443 as bob (/home/user/.config/glab-cli/config.yml)
+failed.example.com
+  x failed.example.com: API call failed: GET https://failed.example.com/api/v4/user giving up after 1 attempt(s): 401 Unauthorized
+`;
+    const item = yield* probeSourceControlProvider({
+      spec: GitLabSourceControlProvider.discovery,
+      cwd: "/repo",
+      process: {
+        run: ({ args }) => {
+          if (args[0] !== "--version") authCalls.push(args);
+          return Effect.succeed(
+            args[0] === "--version"
+              ? processOutput("glab 1.53.0\n")
+              : processOutput(output, { exitCode: ChildProcessSpawner.ExitCode(1) }),
+          );
+        },
+      },
+    });
+    assert.deepStrictEqual(authCalls, [["auth", "status"]]);
+    assert.strictEqual(item.auth.status, "authenticated");
+    assert.deepStrictEqual(item.auth.host, Option.some("gitlab.com"));
+    assert.deepStrictEqual(item.auth.account, Option.some("alice"));
+    assert.deepStrictEqual(item.auth.accounts, [
+      { host: "gitlab.com", account: "alice", active: true, authenticated: true },
+      { host: "git.corp.local:8443", account: "bob", active: true, authenticated: true },
+    ]);
+  }).pipe(Effect.provideService(SpawnExecutableResolution, onPath)),
+);
+
+it.effect("lists default gitlab.com and self-hosted hosts in one modern glab probe", () =>
+  Effect.gen(function* () {
+    const authCalls: Array<ReadonlyArray<string>> = [];
+    const output = `gitlab.com
+  ✓ Logged in to gitlab.com as alice (/home/user/.config/glab-cli/config.yml)
+self-hosted.example.test
+  ✓ Logged in to self-hosted.example.test as corp-alice (/home/user/.config/glab-cli/config.yml)
+`;
+    const item = yield* probeSourceControlProvider({
+      spec: GitLabSourceControlProvider.discovery,
+      cwd: "/repo",
+      process: {
+        run: ({ args }) => {
+          if (args[0] !== "--version") authCalls.push(args);
+          return Effect.succeed(
+            args[0] === "--version" ? processOutput("glab 1.124.0\n") : processOutput(output),
+          );
+        },
+      },
+    });
+    assert.deepStrictEqual(authCalls, [["auth", "status"]]);
+    assert.strictEqual(item.auth.status, "authenticated");
+    assert.deepStrictEqual(item.auth.host, Option.some("gitlab.com"));
+    assert.deepStrictEqual(item.auth.account, Option.some("alice"));
+    assert.deepStrictEqual(item.auth.accounts, [
+      { host: "gitlab.com", account: "alice", active: true, authenticated: true },
+      {
+        host: "self-hosted.example.test",
+        account: "corp-alice",
+        active: true,
+        authenticated: true,
+      },
+    ]);
+  }).pipe(Effect.provideService(SpawnExecutableResolution, onPath)),
+);
+
+it.effect("normalizes ANSI, CRLF, mixed-case ports, and duplicate hosts in order", () =>
+  Effect.gen(function* () {
+    const output = [
+      "\u001b[1mGitLab.Com\u001b[0m",
+      "  \u001b[32m✓\u001b[0m Logged in to \u001b[1mGitLab.Com\u001b[0m as first-alice (/cfg)",
+      "\u001b[1mGit.Corp.Local:8443\u001b[0m",
+      "  \u001b[32m✓\u001b[0m Logged in to Git.Corp.Local:8443 as bob (/cfg)",
+      "gitlab.com",
+      "  ✓ Logged in to gitlab.com as second-alice (/cfg)",
+      "git.corp.local:8443",
+      "  ✓ Logged in to git.corp.local:8443 as second-bob (/cfg)",
+    ].join("\r\n");
+    const item = yield* probeSourceControlProvider({
+      spec: GitLabSourceControlProvider.discovery,
+      cwd: "/repo",
+      process: {
+        run: ({ args }) =>
+          Effect.succeed(
+            args[0] === "--version" ? processOutput("glab 1.124.0\n") : processOutput(output),
+          ),
+      },
+    });
+    assert.deepStrictEqual(item.auth.accounts, [
+      { host: "gitlab.com", account: "first-alice", active: true, authenticated: true },
+      { host: "git.corp.local:8443", account: "bob", active: true, authenticated: true },
+    ]);
+  }).pipe(Effect.provideService(SpawnExecutableResolution, onPath)),
+);
+
+it.effect("drops the trailing host block when glab auth status output is truncated", () =>
+  Effect.gen(function* () {
+    const multiHostTruncated =
+      [
+        "gitlab.com",
+        "  ✓ Logged in to gitlab.com as alice (/cfg)",
+        "git.corp.local:8443",
+        "  ✓ Logged in to git.corp.local:8443 as bob (/cfg)",
+        "git.cut.local",
+        "  ✓ Logged in to git.cut.local as charl",
+      ].join("\n") + "\n\n[truncated]";
+    const singleHostTruncated = "gitlab.com\n  ✓ Logged in to gitlab.com as ali\n\n[truncated]";
+    const multiItem = yield* probeSourceControlProvider({
+      spec: GitLabSourceControlProvider.discovery,
+      cwd: "/repo",
+      process: {
+        run: ({ args }) =>
+          Effect.succeed(
+            args[0] === "--version"
+              ? processOutput("glab 1.124.0\n")
+              : processOutput(multiHostTruncated),
+          ),
+      },
+    });
+    assert.strictEqual(multiItem.auth.status, "authenticated");
+    assert.deepStrictEqual(multiItem.auth.accounts, [
+      { host: "gitlab.com", account: "alice", active: true, authenticated: true },
+      { host: "git.corp.local:8443", account: "bob", active: true, authenticated: true },
+    ]);
+
+    const singleItem = yield* probeSourceControlProvider({
+      spec: GitLabSourceControlProvider.discovery,
+      cwd: "/repo",
+      process: {
+        run: ({ args }) =>
+          Effect.succeed(
+            args[0] === "--version"
+              ? processOutput("glab 1.124.0\n")
+              : processOutput(singleHostTruncated),
+          ),
+      },
+    });
+    assert.strictEqual(singleItem.auth.status, "unknown");
+    assert.isUndefined(singleItem.auth.accounts);
   }).pipe(Effect.provideService(SpawnExecutableResolution, onPath)),
 );
 
