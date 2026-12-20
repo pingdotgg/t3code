@@ -67,11 +67,11 @@ export interface AuthorizedRemoteEnvironment {
 
 export interface RemoteEnvironmentAuthorizationOptions {
   /**
-   * Authenticate the WebSocket upgrade with headers instead of minting a ticket first: Bearer
-   * tokens, and DPoP tokens on an address reached directly. T3 Connect tunnels keep tickets.
-   * Only enable when the runtime `Socket.WebSocketConstructor` accepts a `{ headers }` options object.
+   * Authenticate the WebSocket upgrade with headers instead of a ticket, on direct addresses.
+   * Needs a `Socket.WebSocketConstructor` that accepts `{ headers }`. `"dpop"` leaves Bearer
+   * tokens on tickets: only a DPoP upgrade that never opens is tried again with a ticket.
    */
-  readonly directWebSocketHeaders?: boolean;
+  readonly directWebSocketHeaders?: boolean | "dpop";
 }
 
 export interface AuthorizedRemoteHttpEnvironment {
@@ -636,6 +636,9 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
     );
   });
 
+  const dpopSocketHeaders =
+    options.directWebSocketHeaders === true || options.directWebSocketHeaders === "dpop";
+
   const dpopHeaderSocket = (wsBaseUrl: string, accessToken: string) =>
     resolveDirectDpopWebSocketConnection({
       wsBaseUrl,
@@ -671,7 +674,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         connectionMethod: "direct",
       });
       const connection = { connectionId: input.connectionId, httpBaseUrl: input.httpBaseUrl };
-      if (options.directWebSocketHeaders === true && input.socketTicket !== true) {
+      if (dpopSocketHeaders && input.socketTicket !== true) {
         const credential = yield* directDpopToken(connection);
         return {
           environmentId: descriptor.environmentId,
@@ -765,7 +768,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
     if (
       endpoint !== undefined &&
       directDescriptor !== undefined &&
-      options.directWebSocketHeaders === true &&
+      dpopSocketHeaders &&
       input.socketTicket !== true
     ) {
       const { token, identity } = yield* getDpopToken(input);
