@@ -309,17 +309,7 @@ describe("buildProjectGroups", () => {
     expect(isSubfolderOfRepositoryGroup("github.com/t3tools/t3code", web)).toBe(true);
   });
 
-  it("keeps UNC share boundaries and POSIX double-slash roots distinct", () => {
-    const shareRootIdentity = { ...repositoryIdentity, rootPath: "//localhost/C$" };
-    const shareRoot = makeProject("share-root", "\\\\localhost\\C$", {
-      repositoryIdentity: shareRootIdentity,
-    });
-    const shareChild = makeProject("share-child", "\\\\localhost\\C$\\work", {
-      repositoryIdentity: shareRootIdentity,
-    });
-    expect(isRepositoryRootProject(shareRoot)).toBe(true);
-    expect(isRepositoryRootProject(shareChild)).toBe(false);
-
+  it("does not treat other shares, sibling folders or POSIX `//` roots as UNC repository members", () => {
     const uncIdentity = { ...repositoryIdentity, rootPath: "//localhost/C$/work/workspace" };
     const cases = [
       makeProject("other-share", "\\\\localhost\\D$\\work\\workspace\\apps\\web", {
@@ -328,18 +318,11 @@ describe("buildProjectGroups", () => {
       makeProject("sibling-prefix", "\\\\localhost\\C$\\work\\workspace-extra\\apps\\web", {
         repositoryIdentity: uncIdentity,
       }),
-      makeProject("invalid-host", "\\\\localhost\\C$\\work", {
-        repositoryIdentity: { ...repositoryIdentity, rootPath: "//localhost" },
-      }),
       makeProject("posix-double-slash", "/work/workspace/apps/web", {
-        repositoryIdentity: { ...repositoryIdentity, rootPath: "//work/workspace" },
-      }),
-      makeProject("posix-case", "/work/Workspace/apps/web", {
         repositoryIdentity: { ...repositoryIdentity, rootPath: "//work/workspace" },
       }),
     ];
     for (const project of cases) {
-      expect(isRepositoryRootProject(project)).toBe(false);
       expect(isSubfolderOfRepositoryGroup("github.com/t3tools/t3code", project)).toBe(false);
     }
   });

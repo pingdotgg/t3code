@@ -7,6 +7,7 @@ import {
   type SidebarProjectGroupingMode,
 } from "@t3tools/contracts";
 import type { ClientSettings } from "@t3tools/contracts/settings";
+import { isUncPath } from "@t3tools/shared/path";
 
 import type { EnvironmentProject } from "./models.ts";
 import { normalizeProjectPathForComparison, preferredPathSeparator } from "./projects.ts";
@@ -55,11 +56,10 @@ function deriveRepositoryRelativeProjectPath(
   }
 
   const normalizedProjectPath = normalizeProjectPathForComparison(project.workspaceRoot);
-  // Git for Windows reports UNC roots with forward slashes. Fold a valid `//server/share`
-  // root to that form only for a backslash UNC project path; POSIX `//` and incomplete
-  // `//host` roots stay as-is.
+  // Git for Windows reports UNC roots as `//server/share`; fold that to the backslash form only
+  // for a UNC project path, so POSIX `//` roots and incomplete `//host` roots stay as-is.
   const normalizedRootPath = normalizeProjectPathForComparison(
-    normalizedProjectPath.startsWith("\\\\") && /^\/\/[^/\\]+\/[^/\\]+/.test(rootPath)
+    isUncPath(normalizedProjectPath) && /^\/\/[^/\\]+\/[^/\\]+/.test(rootPath)
       ? `\\\\${rootPath.slice(2)}`
       : rootPath,
   );
