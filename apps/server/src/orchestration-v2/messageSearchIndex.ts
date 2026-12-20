@@ -308,26 +308,15 @@ const indexedText = Effect.fn("MessageSearchIndex.indexedText")(function* (
 
 // Hiragana, Katakana, Han and Hangul letters, without the marks and punctuation in their blocks
 // that the pair index's tokenizer would split a pair on.
-const isCjkLetter = (code: number) =>
-  (code >= 0x3041 && code <= 0x3096) ||
-  (code >= 0x309d && code <= 0x309f) ||
-  (code >= 0x30a1 && code <= 0x30fa) ||
-  (code >= 0x30fc && code <= 0x30ff) ||
-  (code >= 0x3400 && code <= 0x4dbf) ||
-  (code >= 0x4e00 && code <= 0x9fff) ||
-  (code >= 0xac00 && code <= 0xd7af) ||
-  (code >= 0xf900 && code <= 0xfaff);
+const CJK_LETTER =
+  "\\u3041-\\u3096\\u309d-\\u309f\\u30a1-\\u30fa\\u30fc-\\u30ff\\u3400-\\u4dbf\\u4e00-\\u9fff\\uac00-\\ud7af\\uf900-\\ufaff";
+const CJK_WORD = new RegExp(`^[${CJK_LETTER}]{2,}$`);
+const CJK_RUNS = new RegExp(`[${CJK_LETTER}]{2,}`, "g");
 // Decomposed Hangul starts at U+1100; nothing below it is or composes to a CJK letter.
 const MAY_HOLD_CJK = /[\u1100-\uffff]/;
 
 /** Whether `token` is made of the letters the CJK pair index holds, so its pairs can be looked up. */
-export const isCjkWord = (token: string) => {
-  if (token.length < 2) return false;
-  for (let i = 0; i < token.length; i += 1) {
-    if (!isCjkLetter(token.charCodeAt(i))) return false;
-  }
-  return true;
-};
+export const isCjkWord = (token: string) => CJK_WORD.test(token);
 
 /**
  * Every two adjacent CJK letters of `text`, each once and space-separated, or null when it has
@@ -336,24 +325,17 @@ export const isCjkWord = (token: string) => {
  */
 export const cjkSearchPairs = (text: string): string | null => {
   if (!MAY_HOLD_CJK.test(text)) return null;
-  const normalized = text.normalize("NFC");
   const seen = new Set<number>();
   const pairs: string[] = [];
-  let previous = -1;
-  for (let i = 0; i < normalized.length; i += 1) {
-    const code = normalized.charCodeAt(i);
-    if (!isCjkLetter(code)) {
-      previous = -1;
-      continue;
-    }
-    if (previous !== -1) {
-      const key = previous * 0x10000 + code;
+  // The regex skips non-CJK text natively; only letters inside a run are read one by one.
+  for (const [run] of text.normalize("NFC").matchAll(CJK_RUNS)) {
+    for (let i = 1; i < run.length; i += 1) {
+      const key = (run.charCodeAt(i - 1) << 16) | run.charCodeAt(i);
       if (!seen.has(key)) {
         seen.add(key);
-        pairs.push(String.fromCharCode(previous, code));
+        pairs.push(run.slice(i - 1, i + 1));
       }
     }
-    previous = code;
   }
   return pairs.length === 0 ? null : pairs.join(" ");
 };
