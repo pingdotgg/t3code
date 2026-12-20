@@ -552,6 +552,50 @@ describe("UsageService", () => {
           assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 5);
           yield* setHidden({ ...hidden, enabled: false, usageAccess: "allowed" });
           assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 18);
+
+          // Sharing one Codex home still isolates each instance's retained sample root.
+          const sharedHidden: ProviderInstanceConfig = {
+            ...hidden,
+            config: { homePath: NodePath.join(home, "codex") },
+          };
+          const codexId = ProviderInstanceId.make("codex");
+          const setPair = (primary: ProviderInstanceConfig, secondary: ProviderInstanceConfig) =>
+            Effect.flatMap(config.getSettings, (current) =>
+              config.updateSettings({
+                providerInstances: {
+                  ...current.providerInstances,
+                  [codexId]: primary,
+                  [hiddenId]: secondary,
+                },
+              }),
+            );
+          const primary: ProviderInstanceConfig = {
+            driver: ProviderDriverKind.make("codex"),
+            enabled: true,
+            usageAccess: "allowed",
+            config: { homePath: NodePath.join(home, "codex") },
+          };
+          yield* setPair(primary, { ...sharedHidden, enabled: true, usageAccess: "allowed" });
+          assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 18);
+          yield* service.awaitPersisted;
+          yield* setPair(
+            { ...primary, enabled: false, usageAccess: "allowed" },
+            { ...sharedHidden, enabled: false, usageAccess: "denied" },
+          );
+          assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 5);
+          yield* setPair(
+            { ...primary, enabled: false, usageAccess: "allowed" },
+            { ...sharedHidden, enabled: false, usageAccess: "allowed" },
+          );
+          assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 18);
+          yield* setPair(primary, { ...sharedHidden, enabled: false, usageAccess: "allowed" });
+          assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 18);
+          yield* setPair(
+            { ...primary, enabled: false, usageAccess: "allowed" },
+            { ...sharedHidden, enabled: false, usageAccess: "denied" },
+          );
+          const restarted = yield* UsageService.make;
+          assert.strictEqual(totalOutputTokens(yield* restarted.readSummary(WINDOW)), 5);
         }).pipe(Effect.provide(layerService({ prefix: "sample-isolation", home, settings })));
       }).pipe(Effect.scoped),
   );
@@ -1874,6 +1918,66 @@ describe("UsageService", () => {
         ),
       );
     }),
+  );
+
+  it.effect(
+    "does not cache transcripts read by an in-flight scan after the instance is disabled",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse("2026-08-02T12:00:00Z"));
+        const { home, transcript, settings } = yield* setup;
+        yield* Effect.promise(() => NodeFSP.writeFile(transcript, claudeLine(1, 5)));
+        const claudeId = ProviderInstanceId.make("claudeAgent");
+        const claude = settings.providerInstances[claudeId]!;
+        let disableMidScan: (() => Effect.Effect<void>) | undefined;
+        const baseLayer = layerService({
+          prefix: "usage-service-inflight-disable-test",
+          home,
+          settings,
+        });
+        const wrappedFs = Layer.effect(
+          FileSystem.FileSystem,
+          Effect.map(FileSystem.FileSystem, (fs) => ({
+            ...fs,
+            exists: (target) =>
+              Effect.gen(function* () {
+                if (disableMidScan !== undefined && target.includes("claude")) {
+                  const run = disableMidScan;
+                  disableMidScan = undefined;
+                  yield* run();
+                }
+                return yield* fs.exists(target);
+              }),
+          })),
+        ).pipe(Layer.provide(NodeServices.layer));
+
+        yield* Effect.gen(function* () {
+          const settingsService = yield* ServerSettings.ServerSettingsService;
+          const setClaude = (instance: ProviderInstanceConfig) =>
+            Effect.flatMap(settingsService.getSettings, (current) =>
+              settingsService.updateSettings({
+                providerInstances: { ...current.providerInstances, [claudeId]: instance },
+              }),
+            );
+          const service = yield* UsageService.make;
+          assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 5);
+          yield* service.awaitPersisted;
+
+          disableMidScan = () =>
+            Effect.gen(function* () {
+              yield* setClaude({ ...claude, enabled: false, usageAccess: "allowed" });
+              yield* Effect.promise(() => NodeFSP.appendFile(transcript, claudeLine(2, 17)));
+            }).pipe(Effect.orDie);
+          yield* service.readSummary(WINDOW);
+          yield* service.awaitPersisted;
+
+          assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 5);
+          const restarted = yield* UsageService.make;
+          assert.strictEqual(totalOutputTokens(yield* restarted.readSummary(WINDOW)), 5);
+          yield* setClaude({ ...claude, enabled: true, usageAccess: "allowed" });
+          assert.strictEqual(totalOutputTokens(yield* restarted.readSummary(WINDOW)), 22);
+        }).pipe(Effect.scoped, Effect.provide(Layer.merge(baseLayer, wrappedFs)));
+      }),
   );
 
   it.effect(

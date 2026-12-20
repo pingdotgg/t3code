@@ -133,6 +133,7 @@ interface TranscriptSource {
   readonly dir: string;
   readonly volumeId: string;
   readonly transcriptDirs: readonly string[];
+  readonly rootOwners: ReadonlyMap<string, ReadonlySet<ProviderInstanceId>>;
   readonly physicalSourceId?: string;
   readonly fileName?: string;
 }
@@ -488,8 +489,53 @@ export const make = Effect.gen(function* () {
     kept.push({ scannedAtMs, windowStartMs });
     lastFullScans.set(key, kept);
   };
-  const recordSourceScan = (source: TranscriptSource, scannedAtMs: number) => {
-    const scannedRoots = new Set(source.transcriptDirs);
+  const findCachedSource = (
+    provider: UsageProviderKind,
+    directory: string,
+    transcriptDirs?: readonly string[],
+  ) => {
+    const requested = transcriptDirs?.length ? transcriptDirs : [directory];
+    const legacyKey = `${provider}\0${directory}`;
+    const key =
+      requested.length === 1 && requested[0] === directory
+        ? legacyKey
+        : `${legacyKey}\0${requested.join("\0")}`;
+    const exact = sourceCache.get(key);
+    if (exact !== undefined) return { key, entry: exact };
+    const legacy = legacyKey === key ? undefined : sourceCache.get(legacyKey);
+    const legacyDirs = legacy?.transcriptDirs;
+    if (
+      legacy === undefined ||
+      (legacyDirs !== undefined && !requested.every((root) => Object.hasOwn(legacyDirs, root)))
+    ) {
+      return { key, entry: undefined };
+    }
+    return { key, entry: legacy, legacyKey };
+  };
+  const isAllowedEnabledInstance = (current: ServerSettingsValue, id: ProviderInstanceId) => {
+    const instance = current.providerInstances[id];
+    return (
+      instance !== undefined && instance.usageAccess === "allowed" && usageInstanceEnabled(instance)
+    );
+  };
+  const readActiveRoots = (source: TranscriptSource) =>
+    settingsService
+      .withSettingsSnapshot((current) =>
+        Effect.succeed(
+          source.transcriptDirs.filter((root) =>
+            [...(source.rootOwners.get(root) ?? [])].some((id) =>
+              isAllowedEnabledInstance(current, id),
+            ),
+          ),
+        ),
+      )
+      .pipe(Effect.catchCause(() => Effect.succeed<readonly string[]>([])));
+  const recordSourceScan = (
+    source: TranscriptSource,
+    scannedAtMs: number,
+    scannedTranscriptDirs: readonly string[] = source.transcriptDirs,
+  ) => {
+    const scannedRoots = new Set(scannedTranscriptDirs);
     const prefix = `${source.provider}\0`;
     for (const [key, entry] of sourceCache) {
       if (!key.startsWith(prefix) || entry.dir !== source.dir) continue;
@@ -820,6 +866,7 @@ export const make = Effect.gen(function* () {
     const pending: Array<ScannedDir> = [];
     const seen = new Set<string>();
     const seenRoots = new Set<string>();
+    const rootOwnersByKey = new Map<string, Set<ProviderInstanceId>>();
     const sourceIndexByKey = new Map<string, number>();
     const resolvePathWithFallback = (targetPath: string, cachedPath: string | undefined) =>
       fileSystem.realPath(targetPath).pipe(
@@ -837,7 +884,14 @@ export const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const directories = yield* Effect.forEach(
           yield* usageInstances(driver, settings),
-          (instance) => reader.directories(instance, { awaitRefresh }),
+          (instance) =>
+            reader
+              .directories(instance, { awaitRefresh })
+              .pipe(
+                Effect.map((entries) =>
+                  entries.map((entry) => ({ ...entry, instanceId: instance.instanceId })),
+                ),
+              ),
         );
         return {
           provider: reader.provider,
@@ -848,13 +902,13 @@ export const make = Effect.gen(function* () {
     );
     // The retired ACP driver still has transcripts on disk. Honor existing usage grants.
     const grokDirectories = yield* Effect.forEach(
-      Object.values(settings.providerInstances).filter(
-        (instance) =>
+      Object.entries(settings.providerInstances).filter(
+        ([, instance]) =>
           instance.driver === "grok" &&
           instance.usageAccess === "allowed" &&
           usageInstanceEnabled(instance),
       ),
-      (instance) =>
+      ([id, instance]) =>
         Effect.gen(function* () {
           const environment = yield* mergeProviderInstanceEnvironment(
             instance.environment?.filter(({ name }) => name.toUpperCase() === "GROK_HOME"),
@@ -862,6 +916,7 @@ export const make = Effect.gen(function* () {
           );
           const home = yield* HostProcess.HomeDirectory;
           return {
+            instanceId: ProviderInstanceId.make(id),
             dir: path.resolve(
               expandHomePath(environment.GROK_HOME?.trim() || path.join(home, ".grok"), home),
               "sessions",
@@ -872,7 +927,13 @@ export const make = Effect.gen(function* () {
     );
     sources.push({ provider: "grok", format: grokUsageFormat, directories: grokDirectories });
     for (const { provider, format, directories } of sources) {
-      for (const { dir: directory, transcriptDirs, fileName, refreshing } of directories) {
+      for (const {
+        dir: directory,
+        transcriptDirs,
+        fileName,
+        refreshing,
+        instanceId,
+      } of directories) {
         if (refreshing) {
           const key = `${provider}\0${directory}`;
           if (seen.has(key)) continue;
@@ -880,8 +941,11 @@ export const make = Effect.gen(function* () {
           pending.push({ provider, dir: directory, volumeId: "", files: [], refreshing });
           continue;
         }
-        const sourceKey = provider + "\0" + directory;
-        const previous = sourceCache.get(sourceKey);
+        const {
+          key: sourceKey,
+          entry: previous,
+          legacyKey,
+        } = findCachedSource(provider, directory, transcriptDirs);
         const dir = yield* resolvePathWithFallback(directory, previous?.dir);
         const requestedRoots =
           transcriptDirs !== undefined && transcriptDirs.length > 0 ? transcriptDirs : [directory];
@@ -935,16 +999,33 @@ export const make = Effect.gen(function* () {
           previous?.dir !== dir ||
           previous.volumeId !== volumeId ||
           previous.physicalSourceId !== sourceId ||
-          rootsChanged
+          rootsChanged ||
+          !sourceCache.has(sourceKey)
         ) {
-          sourceCache.set(sourceKey, {
-            dir,
-            volumeId,
-            ...(sourceId === undefined ? {} : { physicalSourceId: sourceId }),
-            ...(storedRoots === undefined ? {} : { transcriptDirs: storedRoots }),
-            ...(previous?.scannedAtMs === undefined ? {} : { scannedAtMs: previous.scannedAtMs }),
-          });
-          cacheDirty = true;
+          const stillAllowed = yield* settingsService
+            .withSettingsSnapshot((current) =>
+              Effect.succeed(isAllowedEnabledInstance(current, instanceId)),
+            )
+            .pipe(Effect.catchCause(() => Effect.succeed(false)));
+          if (stillAllowed) {
+            sourceCache.set(sourceKey, {
+              dir,
+              volumeId,
+              ...(sourceId === undefined ? {} : { physicalSourceId: sourceId }),
+              ...(storedRoots === undefined ? {} : { transcriptDirs: storedRoots }),
+              ...(previous?.scannedAtMs === undefined ? {} : { scannedAtMs: previous.scannedAtMs }),
+            });
+            if (legacyKey !== undefined && sourceCache.get(legacyKey) === previous) {
+              sourceCache.delete(legacyKey);
+            }
+            cacheDirty = true;
+          }
+        }
+        for (const root of roots) {
+          const rootKey = `${provider}\0${root}`;
+          const owners = rootOwnersByKey.get(rootKey) ?? new Set<ProviderInstanceId>();
+          owners.add(instanceId);
+          rootOwnersByKey.set(rootKey, owners);
         }
         const key = `${provider}\0${dir}`;
         const uniqueRoots = roots.filter((root) => {
@@ -958,9 +1039,14 @@ export const make = Effect.gen(function* () {
         if (sharedIndex !== undefined) {
           const shared = dirs[sharedIndex];
           if (shared !== undefined && uniqueRoots.length > 0) {
+            const rootOwners = new Map(shared.rootOwners);
+            for (const root of uniqueRoots) {
+              rootOwners.set(root, rootOwnersByKey.get(`${provider}\0${root}`) ?? new Set());
+            }
             dirs[sharedIndex] = {
               ...shared,
               transcriptDirs: [...shared.transcriptDirs, ...uniqueRoots],
+              rootOwners,
             };
           }
           continue;
@@ -974,6 +1060,12 @@ export const make = Effect.gen(function* () {
           dir,
           volumeId,
           transcriptDirs: uniqueRoots,
+          rootOwners: new Map(
+            uniqueRoots.map((root) => [
+              root,
+              rootOwnersByKey.get(`${provider}\0${root}`) ?? new Set(),
+            ]),
+          ),
           ...(sourceId === undefined ? {} : { physicalSourceId: sourceId }),
           ...(fileName === undefined ? {} : { fileName }),
         });
@@ -1613,9 +1705,12 @@ export const make = Effect.gen(function* () {
     const presentRoots = rootPresence.filter((entry) => entry.exists);
     if (presentRoots.length === 0) {
       if (!fromMemory) {
-        cover(source, windowStartMs);
-        recordFullScan(source, windowStartMs, yield* Clock.currentTimeMillis);
-        recordSourceScan(source, startedAtMs);
+        const activeRoots = yield* readActiveRoots(source);
+        if (activeRoots.length === source.transcriptDirs.length) {
+          cover(source, windowStartMs);
+          recordFullScan(source, windowStartMs, yield* Clock.currentTimeMillis);
+        }
+        if (activeRoots.length > 0) recordSourceScan(source, startedAtMs, activeRoots);
       }
       return { ...identity, files: null } satisfies ScannedDir;
     }
@@ -1634,7 +1729,7 @@ export const make = Effect.gen(function* () {
         if (coldReads.get(filePath)?.owner === coldReadOwner.token) coldReads.delete(filePath);
       }
     };
-    const { read, parsedFiles } = yield* Effect.gen(function* () {
+    const { read, parsedFiles, activeRoots } = yield* Effect.gen(function* () {
       const read = yield* Effect.forEach(
         files,
         (file) =>
@@ -1643,12 +1738,19 @@ export const make = Effect.gen(function* () {
           ),
         { concurrency: TRANSCRIPT_READ_CONCURRENCY },
       );
+      // Revalidate enablement before committing cache entries so an in-flight scan cannot save late transcripts.
+      const activeRoots = yield* readActiveRoots(source);
+      const isActiveFile = (filePath: string) =>
+        activeRoots.some((root) => isWithinDirectory(filePath, root));
       const parsedFiles: ScannedFile[] = read.map(
         ({ path, records, malformedRecords, cached, update }) => {
           if (update === undefined) {
             return cached === undefined
               ? { path, records, malformedRecords }
               : { path, records, malformedRecords, cached };
+          }
+          if (!isActiveFile(path)) {
+            return { path, records, malformedRecords };
           }
           // A scan of another window may have cached its own read of this file
           // meanwhile. Then keep whichever read saw the later file, so a slower
@@ -1694,17 +1796,24 @@ export const make = Effect.gen(function* () {
         if (file.failed || !file.path.endsWith(".jsonl.zst")) continue;
         const originalPath = file.path.slice(0, -4);
         // A successfully read archive replaces the original's saved records and diagnostics.
-        if (!livePaths.has(originalPath) && deleteFileCache(originalPath)) cacheDirty = true;
+        if (
+          isActiveFile(originalPath) &&
+          !livePaths.has(originalPath) &&
+          deleteFileCache(originalPath)
+        )
+          cacheDirty = true;
       }
-      return { read, parsedFiles };
+      return { read, parsedFiles, activeRoots };
     }).pipe(Effect.ensuring(Effect.sync(releaseColdReads)));
     const unread = failedPaths + read.filter((file) => file.failed).length;
     // The first root holds active transcripts; without it, other roots alone are not complete.
     const primaryMissing = rootPresence[0]?.exists === false;
     if (unread === 0 && !primaryMissing) {
-      cover(source, windowStartMs);
-      recordFullScan(source, windowStartMs, yield* Clock.currentTimeMillis);
-      recordSourceScan(source, startedAtMs);
+      if (activeRoots.length === source.transcriptDirs.length) {
+        cover(source, windowStartMs);
+        recordFullScan(source, windowStartMs, yield* Clock.currentTimeMillis);
+      }
+      if (activeRoots.length > 0) recordSourceScan(source, startedAtMs, activeRoots);
     }
     yield* Effect.annotateCurrentSpan({
       "usage.files": files.length,
@@ -1850,10 +1959,21 @@ export const make = Effect.gen(function* () {
         const paths = yield* reader
           .directories(instance, { awaitRefresh: false })
           .pipe(Effect.provideContext(readerContext));
-        for (const { dir } of paths) {
-          const saved = sourceCache.get(provider + "\0" + dir);
+        for (const { dir, transcriptDirs } of paths) {
+          const { entry: saved } = findCachedSource(provider, dir, transcriptDirs);
           if (saved === undefined) continue;
-          const roots = saved.transcriptDirs ? Object.values(saved.transcriptDirs) : [saved.dir];
+          const savedDirs = saved.transcriptDirs;
+          const roots =
+            savedDirs === undefined
+              ? [saved.dir]
+              : [
+                  ...new Set(
+                    (transcriptDirs?.length ? transcriptDirs : Object.keys(savedDirs)).flatMap(
+                      (root) => (savedDirs[root] === undefined ? [] : [savedDirs[root]]),
+                    ),
+                  ),
+                ];
+          if (roots.length === 0) continue;
           const retainedScannedAtMs = saved.scannedAtMs ?? 0;
           const index = scanned.findIndex(
             (source) => source.provider === provider && source.dir === saved.dir,
