@@ -1231,14 +1231,8 @@ export const prunePinnedRuntimes = Effect.fn("cloud.pinned_runtime.prune")(funct
     const result = yield* runner
       .run({
         command: "/bin/sh",
-        args: ["-s", "--", cache],
-        stdin: [
-          "set -eu",
-          'runtime_parent="$1"',
-          'current_runtime=""',
-          '[ ! -L "$runtime_parent" ] || exit 0',
-          WSL_RUNTIME_PRUNE_SCRIPT,
-        ].join("\n"),
+        args: ["-eu", "-s", "--", cache],
+        stdin: ['runtime_parent="$1"', 'current_runtime=""', WSL_RUNTIME_PRUNE_SCRIPT].join("\n"),
         timeout: Duration.seconds(30),
       })
       .pipe(Effect.option);
