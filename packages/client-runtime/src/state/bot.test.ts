@@ -1,13 +1,28 @@
-import { botThreadId, EnvironmentId, TurnItemId } from "@t3tools/contracts";
+import {
+  botThreadId,
+  EnvironmentId,
+  MessageId,
+  ProjectId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  ProviderSessionId,
+  ProviderThreadId,
+  RunId,
+  TurnItemId,
+  type OrchestrationV2ProviderCapabilities,
+} from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   findLatestActiveBotAssistantItemId,
   formatBotAgentTextSnippet,
   resolveBotAgentText,
+  resolveBotComposerSendState,
   resolveBotTarget,
   type BotTurnItemRow,
 } from "./bot.ts";
+import type { ThreadStructure } from "./models.ts";
 
 describe("resolveBotTarget", () => {
   const laptop = EnvironmentId.make("environment-laptop");
@@ -186,5 +201,433 @@ describe("resolveBotAgentText", () => {
       hasReasoning: false,
       emotion: "happy",
     });
+  });
+});
+
+describe("resolveBotComposerSendState", () => {
+  const ENV_ID = EnvironmentId.make("env-bot-test");
+  const THREAD_ID = botThreadId(ENV_ID);
+  const INSTANCE_ID = ProviderInstanceId.make("claudeAgent");
+  const DRIVER = ProviderDriverKind.make("claudeAgent");
+  const PROVIDER_THREAD_ID = ProviderThreadId.make("pt-1");
+  const SESSION_ID = ProviderSessionId.make("ps-1");
+  const AT = DateTime.makeUnsafe("2026-12-20T07:00:00.000Z");
+  const MODEL = { instanceId: INSTANCE_ID, model: "claude-opus-4-6" } as const;
+
+  const baseCapabilities: OrchestrationV2ProviderCapabilities = {
+    sessions: {
+      supportsMultipleProviderThreadsPerSession: false,
+      supportsModelSwitchInSession: true,
+      supportsProviderSwitchingViaHandoff: true,
+      supportsRuntimeModeSwitchInSession: true,
+      pendingRequestsSurviveRestart: false,
+    },
+    threads: {
+      canCreateEmptyThread: true,
+      canReadThreadSnapshot: true,
+      canRollbackThread: false,
+      canForkThread: false,
+      canForkFromTurn: false,
+      canForkFromSubagentThread: false,
+      exposesNativeThreadId: true,
+    },
+    turns: {
+      exposesNativeTurnId: true,
+      emitsTurnStarted: true,
+      emitsTurnCompleted: true,
+      supportsInterrupt: true,
+      supportsNativeResume: true,
+      supportsActiveSteering: true,
+      supportsSteeringByInterruptRestart: true,
+      supportsQueuedMessages: true,
+      terminalStatusQuality: "strong",
+    },
+    streaming: {
+      streamsAssistantText: true,
+      streamsReasoning: true,
+      streamsToolOutput: true,
+      streamsPlanText: true,
+      emitsMessageCompleted: true,
+    },
+    tools: {
+      exposesToolItemIds: true,
+      emitsToolStarted: true,
+      emitsToolCompleted: true,
+      emitsToolOutput: true,
+      supportsMcpTools: true,
+      supportsDynamicToolCallbacks: true,
+    },
+    approvals: {
+      supportsCommandApproval: true,
+      supportsFileReadApproval: true,
+      supportsFileChangeApproval: true,
+      supportsApplyPatchApproval: true,
+      approvalsHaveNativeRequestIds: true,
+      approvalCallbacksAreLiveOnly: false,
+      approvalsCanOriginateFromSubagents: true,
+    },
+    planning: {
+      emitsPlanUpdated: true,
+      emitsTodoList: true,
+      emitsProposedPlan: false,
+      supportsStructuredQuestions: true,
+      planDeltasHaveItemIds: true,
+    },
+    subagents: {
+      supportsSubagents: true,
+      exposesSubagentThreadIds: true,
+      emitsSubagentLifecycle: true,
+      canWaitForSubagents: true,
+      canCloseSubagents: true,
+      canForkSubagentThread: false,
+    },
+    context: {
+      acceptsSystemContext: true,
+      acceptsDeveloperContext: true,
+      acceptsSyntheticUserContext: true,
+      canGenerateSummaries: true,
+      canConsumeHandoffSummaries: true,
+      supportsDeltaHandoff: true,
+      supportsFullThreadHandoff: true,
+      maxRecommendedHandoffChars: null,
+    },
+    checkpointing: {
+      appCanCheckpointFilesystem: true,
+      supportsNestedCheckpointScopes: false,
+      providerCanRollbackConversation: false,
+      providerRollbackReturnsSnapshot: false,
+      providerCanReadConversationSnapshot: false,
+    },
+    identity: {
+      nativeThreadIds: "strong",
+      nativeTurnIds: "strong",
+      nativeItemIds: "strong",
+      nativeRequestIds: "strong",
+    },
+    runtimePolicy: { enforcement: "native" },
+  };
+
+  function makeShell(
+    status: "preparing" | "starting" | "running" | "waiting" | "queued" | "completed" | "idle",
+    activeRunId: RunId | null,
+  ) {
+    return {
+      runtime: {
+        status,
+        activeRunId,
+        providerInstanceId: INSTANCE_ID,
+        providerName: "claudeAgent",
+        lastError: null,
+        updatedAt: "2026-12-20T07:00:00.000Z",
+      },
+    };
+  }
+
+  function makeProjection(options: {
+    readonly runs: ReadonlyArray<{
+      readonly id: RunId;
+      readonly ordinal: number;
+      readonly userMessageId: MessageId;
+      readonly status: ThreadStructure["runs"][number]["status"];
+      readonly queueHeld?: boolean;
+    }>;
+    readonly messages?: ReadonlyArray<{ readonly id: MessageId; readonly text: string }>;
+    readonly turnItems?: ThreadStructure["turnItems"];
+    readonly turnCapabilities?: Partial<OrchestrationV2ProviderCapabilities["turns"]>;
+  }): ThreadStructure {
+    return {
+      thread: {
+        id: THREAD_ID,
+        projectId: ProjectId.make("project-bot"),
+        title: "Bot",
+        providerInstanceId: INSTANCE_ID,
+        modelSelection: MODEL,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        activeProviderThreadId: PROVIDER_THREAD_ID,
+        lineage: { rootThreadId: THREAD_ID, parentThreadId: null, relationshipToParent: null },
+        forkedFrom: null,
+        createdBy: "user",
+        creationSource: "web",
+        createdAt: AT,
+        archivedAt: null,
+        settledOverride: null,
+        settledAt: null,
+        deletedAt: null,
+      },
+      runs: options.runs.map((run) => ({
+        id: run.id,
+        threadId: THREAD_ID,
+        ordinal: run.ordinal,
+        providerInstanceId: INSTANCE_ID,
+        modelSelection: MODEL,
+        providerThreadId: PROVIDER_THREAD_ID,
+        userMessageId: run.userMessageId,
+        rootNodeId: null,
+        activeAttemptId: null,
+        status: run.status,
+        ...(run.queueHeld ? { queueHeld: true } : {}),
+        requestedAt: AT,
+        startedAt: run.status === "preparing" || run.status === "queued" ? null : AT,
+        completedAt: run.status === "completed" ? AT : null,
+        checkpointId: null,
+        contextHandoffId: null,
+      })),
+      attempts: [],
+      nodes: [],
+      subagents: [],
+      providerSessions: [
+        {
+          id: SESSION_ID,
+          driver: DRIVER,
+          providerInstanceId: INSTANCE_ID,
+          cwd: "/bot",
+          model: MODEL.model,
+          status: "running",
+          capabilities: {
+            ...baseCapabilities,
+            turns: { ...baseCapabilities.turns, ...options.turnCapabilities },
+          },
+          lastError: null,
+          createdAt: AT,
+          updatedAt: AT,
+        },
+      ],
+      providerThreads: [
+        {
+          id: PROVIDER_THREAD_ID,
+          driver: DRIVER,
+          providerInstanceId: INSTANCE_ID,
+          providerSessionId: SESSION_ID,
+          appThreadId: THREAD_ID,
+          ownerNodeId: null,
+          nativeThreadRef: null,
+          nativeConversationHeadRef: null,
+          status: "active",
+          firstRunOrdinal: 1,
+          lastRunOrdinal: 1,
+          handoffIds: [],
+          forkedFrom: null,
+          pendingBackgroundTasks: [],
+          contextUsage: null,
+          nativeMetadata: null,
+          goal: null,
+          createdAt: AT,
+          updatedAt: AT,
+        },
+      ],
+      providerTurns: [],
+      runtimeRequests: [],
+      messages: (options.messages ?? []).map((message) => ({
+        id: message.id,
+        threadId: THREAD_ID,
+        runId: null,
+        nodeId: null,
+        role: "user" as const,
+        text: message.text,
+        attachments: [],
+        streaming: false,
+        createdBy: "user" as const,
+        creationSource: "web" as const,
+        createdAt: AT,
+        updatedAt: AT,
+      })),
+      plans: [],
+      turnItems: options.turnItems ?? [],
+      checkpointScopes: [],
+      checkpoints: [],
+      contextHandoffs: [],
+      contextTransfers: [],
+      visibleTurnItems: [],
+    };
+  }
+
+  it("steers when the shell is active before projection hydrates", () => {
+    const runId = RunId.make("run-starting");
+    expect(
+      resolveBotComposerSendState({
+        shell: makeShell("starting", runId),
+        projection: null,
+      }),
+    ).toEqual({
+      running: true,
+      activeRunId: runId,
+      canSteer: true,
+      dispatchMode: "steer",
+    });
+  });
+
+  it("ignores an older held queued run when resolving activeRunId and idle state", () => {
+    const heldRunId = RunId.make("run-held");
+    const runningRunId = RunId.make("run-running");
+    const heldMsg = MessageId.make("msg-held");
+    const runningMsg = MessageId.make("msg-running");
+
+    expect(
+      resolveBotComposerSendState({
+        shell: makeShell("completed", null),
+        projection: makeProjection({
+          runs: [
+            {
+              id: heldRunId,
+              ordinal: 1,
+              userMessageId: heldMsg,
+              status: "queued",
+              queueHeld: true,
+            },
+          ],
+        }),
+      }),
+    ).toEqual({
+      running: false,
+      activeRunId: null,
+      canSteer: true,
+      dispatchMode: "auto",
+    });
+
+    expect(
+      resolveBotComposerSendState({
+        shell: makeShell("running", runningRunId),
+        projection: makeProjection({
+          runs: [
+            {
+              id: heldRunId,
+              ordinal: 1,
+              userMessageId: heldMsg,
+              status: "queued",
+              queueHeld: true,
+            },
+            { id: runningRunId, ordinal: 2, userMessageId: runningMsg, status: "running" },
+          ],
+          messages: [{ id: runningMsg, text: "working" }],
+        }),
+      }),
+    ).toEqual({
+      running: true,
+      activeRunId: runningRunId,
+      canSteer: true,
+      dispatchMode: "steer",
+    });
+  });
+
+  it("ignores stale shell runtime when projection already shows that run finished", () => {
+    const finishedRunId = RunId.make("run-finished");
+    expect(
+      resolveBotComposerSendState({
+        shell: makeShell("running", finishedRunId),
+        projection: makeProjection({
+          runs: [
+            {
+              id: finishedRunId,
+              ordinal: 1,
+              userMessageId: MessageId.make("msg-finished"),
+              status: "completed",
+            },
+          ],
+        }),
+      }),
+    ).toEqual({
+      running: false,
+      activeRunId: null,
+      canSteer: true,
+      dispatchMode: "auto",
+    });
+  });
+
+  it("steers unprojected rapid sends and queues when steering is genuinely blocked", () => {
+    const activeRunId = RunId.make("run-active");
+    const userMsgId = MessageId.make("msg-user");
+    const idleProjection = makeProjection({
+      runs: [
+        { id: RunId.make("run-done"), ordinal: 1, userMessageId: userMsgId, status: "completed" },
+      ],
+      messages: [{ id: userMsgId, text: "done" }],
+    });
+
+    expect(
+      resolveBotComposerSendState({
+        shell: makeShell("completed", null),
+        projection: idleProjection,
+        pendingMessages: [{ id: "msg-rapid-1", text: "first rapid send" }],
+      }),
+    ).toMatchObject({ running: true, canSteer: true, dispatchMode: "steer" });
+
+    // Once that message is already projected, it no longer keeps an idle thread marked running.
+    expect(
+      resolveBotComposerSendState({
+        shell: makeShell("completed", null),
+        projection: idleProjection,
+        pendingMessages: [{ id: userMsgId, text: "done" }],
+      }),
+    ).toMatchObject({ running: false, dispatchMode: "auto" });
+
+    // Non-steerable provider queues instead of attempting to steer.
+    expect(
+      resolveBotComposerSendState({
+        shell: makeShell("running", activeRunId),
+        projection: makeProjection({
+          runs: [{ id: activeRunId, ordinal: 1, userMessageId: userMsgId, status: "running" }],
+          turnCapabilities: {
+            supportsActiveSteering: false,
+            supportsSteeringByInterruptRestart: false,
+          },
+        }),
+      }),
+    ).toMatchObject({ running: true, canSteer: false, dispatchMode: "queue" });
+
+    // Explicit /compact and auto-compaction without activeSteeringDuringCompaction queue.
+    expect(
+      resolveBotComposerSendState({
+        shell: makeShell("running", activeRunId),
+        projection: makeProjection({
+          runs: [{ id: activeRunId, ordinal: 1, userMessageId: userMsgId, status: "running" }],
+          messages: [{ id: userMsgId, text: "/compact" }],
+        }),
+      }),
+    ).toMatchObject({ running: true, canSteer: false, dispatchMode: "queue" });
+
+    const autoCompactionItem: ThreadStructure["turnItems"][number] = {
+      id: TurnItemId.make("compact-1"),
+      threadId: THREAD_ID,
+      runId: activeRunId,
+      nodeId: null,
+      providerThreadId: PROVIDER_THREAD_ID,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 2,
+      status: "running",
+      title: null,
+      startedAt: AT,
+      completedAt: null,
+      updatedAt: AT,
+      type: "compaction",
+      driver: DRIVER,
+    };
+    expect(
+      resolveBotComposerSendState({
+        shell: makeShell("running", activeRunId),
+        projection: makeProjection({
+          runs: [{ id: activeRunId, ordinal: 1, userMessageId: userMsgId, status: "running" }],
+          messages: [{ id: userMsgId, text: "regular prompt" }],
+          turnItems: [autoCompactionItem],
+          turnCapabilities: { activeSteeringDuringCompaction: false },
+        }),
+      }),
+    ).toMatchObject({ running: true, canSteer: false, dispatchMode: "queue" });
+
+    expect(
+      resolveBotComposerSendState({
+        shell: makeShell("running", activeRunId),
+        projection: makeProjection({
+          runs: [{ id: activeRunId, ordinal: 1, userMessageId: userMsgId, status: "running" }],
+          messages: [{ id: userMsgId, text: "regular prompt" }],
+          turnItems: [autoCompactionItem],
+          turnCapabilities: { activeSteeringDuringCompaction: true },
+        }),
+      }),
+    ).toMatchObject({ running: true, canSteer: true, dispatchMode: "steer" });
   });
 });

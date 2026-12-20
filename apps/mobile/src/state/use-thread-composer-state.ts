@@ -14,10 +14,7 @@ import { useLinkedEnvironments } from "./peerLinks";
 import { useAtomValue } from "@effect/atom-react";
 import { compactBeforeSendTokens } from "@t3tools/client-runtime/state/context-window";
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
-import {
-  runStopRequested,
-  threadSteersDuringCompaction,
-} from "@t3tools/client-runtime/state/thread-workflows";
+import { threadCanSteer } from "@t3tools/client-runtime/state/thread-workflows";
 import { resolvePendingHandoff } from "@t3tools/client-runtime/handoff";
 import {
   announcedRun,
@@ -42,6 +39,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   CommandId,
   DEFAULT_PROVIDER_INTERACTION_MODE,
+  isBotThreadId,
   MessageId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   type EnvironmentId,
@@ -115,10 +113,7 @@ import {
 } from "./use-composer-drafts";
 import { isClearComposerCommand, parseSideChatCommand } from "@t3tools/shared/composerTrigger";
 import { orchestrationV2WorktreePending } from "@t3tools/shared/orchestrationV2ThreadError";
-import {
-  compactionBlocksSteering,
-  type ActiveTurnComposerAction,
-} from "@t3tools/client-runtime/state/composer-dispatch";
+import type { ActiveTurnComposerAction } from "@t3tools/client-runtime/state/composer-dispatch";
 import { Atom } from "effect/reactivity";
 import { AsyncResult } from "effect/reactivity";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
@@ -430,17 +425,11 @@ export function useThreadComposerState(input: {
         item.runId === activeRunId && item.type === "compaction" && item.status === "running",
     );
   const isCompacting = compactCommandIsActive || compactionRunning;
-  const compactionBlocksSteer = compactionBlocksSteering({
+  const canSteerActiveTurn = threadCanSteer(selectedThreadProjection?.projection ?? null, {
     compactCommandIsActive,
     compactionRunning,
-    steersDuringCompaction: threadSteersDuringCompaction(selectedThreadProjection?.projection),
-    run: selectedThreadProjection?.projection.runs.find((run) => run.id === activeRunId),
-    messages: selectedThreadMessages,
+    activeRunId,
   });
-  const canSteerActiveTurn =
-    queueWorkflow?.canPromoteToSteer === true &&
-    !compactionBlocksSteer &&
-    !runStopRequested(selectedThreadProjection?.projection, activeRunId);
   // A stop or a restart holds the queue, completion wakes included, until it
   // is resumed; the queue sheet lists only the user's own messages.
   const queueHeld = queueWorkflow?.isHeld === true;
@@ -932,11 +921,18 @@ export function useThreadComposerState(input: {
     // Resolve at send time because outbox delivery may be delayed.
     const followUpDispatchMode = resolveComposerSendDispatchMode({
       threadId: thread.id,
-      running: activeThreadBusy,
+      running:
+        activeThreadBusy ||
+        (selectedThreadDetailBehindShell && threadRuntimeIsActive(thread.runtime)) ||
+        (isBotThreadId(thread.id) &&
+          (selectedThreadQueuedMessages.length > 0 ||
+            selectedThreadPendingAcknowledgedMessages.length > 0)),
       canSteer: canSteerActiveTurn,
-      setupRunning: [selectedThreadActivityRun?.status, selectedThreadRuntime?.status].some(
-        (status) => status === "preparing" || status === "starting",
-      ),
+      setupRunning: [
+        selectedThreadActivityRun?.status,
+        selectedThreadRuntime?.status,
+        selectedThreadDetailBehindShell ? thread.runtime?.status : undefined,
+      ].some((status) => status === "preparing" || status === "starting"),
       followUpBehavior,
       redirectsApproval: beforeDispatch !== undefined,
       override: followUpOverride,
