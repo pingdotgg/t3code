@@ -2,6 +2,7 @@ import {
   pastedSecretReference,
   pastedSecretReferenceFiles,
   type pastedSecretsInEdit,
+  uniquePastedSecretName,
 } from "@t3tools/client-runtime/secret-request";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
@@ -12,18 +13,10 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { showAlert } from "../../ui/uikit.ts";
 
-/**
- * Web's pasted-key chips for an editor that reports short pastes only as text changes: asks to
- * save the keys one edit inserted, and resolves the draft with them replaced by references, or
- * null to leave the paste as typed.
- */
-export async function securePastedKeys(input: {
-  readonly environmentId: EnvironmentId;
-  readonly threadId: ThreadId;
-  readonly paste: NonNullable<ReturnType<typeof pastedSecretsInEdit>>;
-  readonly pasted: string;
-}): Promise<{ readonly text: string; readonly caret: number } | null> {
-  const { paste, pasted } = input;
+type Paste = NonNullable<ReturnType<typeof pastedSecretsInEdit>>;
+
+/** Web's pasted-key prompt: whether to save the keys one edit inserted instead of sending them. */
+export async function confirmSecurePaste(paste: Paste): Promise<boolean> {
   const names = paste.secrets.map((secret) => secret.name).join(", ");
   const single = paste.secrets.length === 1;
   const choice = await showAlert(
@@ -40,13 +33,21 @@ export async function securePastedKeys(input: {
       { title: mNow(msg("Save privately")) },
     ],
   );
-  if (choice !== 1) return null;
-  const before = pasted.slice(0, paste.start) + paste.text;
-  const after = pasted.slice(paste.end);
-  const taken = new Set(pastedSecretReferenceFiles(before + after).map((ref) => ref.name));
+  return choice === 1;
+}
+
+/** Saves each key out of chat and resolves the references that stand in for the saved ones. */
+export async function storePastedKeys(input: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly paste: Paste;
+  /** The draft once the keys came out, whose reference names must not repeat. */
+  readonly draft: string;
+}): Promise<ReadonlyArray<string>> {
+  const taken = new Set(pastedSecretReferenceFiles(input.draft).map((ref) => ref.name));
   const references: string[] = [];
   let failed = false;
-  for (const secret of paste.secrets) {
+  for (const secret of input.paste.secrets) {
     const result = await runAtomCommand(
       appAtomRegistry,
       serverEnvironment.storePastedSecret,
@@ -61,8 +62,7 @@ export async function securePastedKeys(input: {
       failed = true;
       continue;
     }
-    let name = secret.name;
-    for (let suffix = 2; taken.has(name); suffix += 1) name = `${secret.name}_${suffix}`;
+    const name = uniquePastedSecretName(secret.name, taken);
     taken.add(name);
     references.push(pastedSecretReference(name, result.value.file));
   }
@@ -72,10 +72,5 @@ export async function securePastedKeys(input: {
       mNow(msg("The key was taken out of your draft. Paste it again to retry.")),
     );
   }
-  const last = before[before.length - 1];
-  const inserted =
-    references.length === 0
-      ? ""
-      : `${last !== undefined && !/\s/u.test(last) ? " " : ""}${references.join(" ")} `;
-  return { text: before + inserted + after, caret: before.length + inserted.length };
+  return references;
 }

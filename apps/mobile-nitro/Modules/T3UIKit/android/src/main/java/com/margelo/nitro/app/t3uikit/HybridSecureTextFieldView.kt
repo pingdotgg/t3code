@@ -4,6 +4,8 @@ import android.graphics.Color
 import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
+import android.text.method.HideReturnsTransformationMethod
+import android.text.method.PasswordTransformationMethod
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -66,9 +68,7 @@ private constructor(
     set(value) {
       if (field == value) return
       field = value
-      val selection = input.selectionEnd
-      input.inputType = if (value) SHOWN else HIDDEN
-      if (selection >= 0) input.setSelection(selection.coerceAtMost(input.length()))
+      applyMasking(input, value)
     }
 
   override var editable: Boolean = true
@@ -139,10 +139,19 @@ private constructor(
   }
 
   companion object : HybridSecureTextFieldViewSpec.Companion {
+    // Single-line mode and input type each replace the transformation, so the mask is set last.
+    private fun applyMasking(input: EditText, revealed: Boolean) {
+      val selection = input.selectionEnd
+      input.inputType = if (revealed) SHOWN else HIDDEN
+      input.transformationMethod =
+        if (revealed) HideReturnsTransformationMethod.getInstance()
+        else PasswordTransformationMethod.getInstance()
+      if (selection >= 0) input.setSelection(selection.coerceAtMost(input.length()))
+    }
+
     override fun constructor(): HybridSecureTextFieldView {
       val input =
         EditText(AndroidHost.context).apply {
-          inputType = HIDDEN
           isSingleLine = true
           imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
           importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
@@ -150,6 +159,7 @@ private constructor(
           background = null
           setPadding(0, 0, 0, 0)
         }
+      applyMasking(input, revealed = false)
       return HybridSecureTextFieldView(ViewState(input), input)
     }
   }

@@ -2,6 +2,7 @@ import {
   pastedSecretReference,
   pastedSecretReferenceFiles,
   pastedSecretsInEdit,
+  uniquePastedSecretName,
 } from "@t3tools/client-runtime/secret-request";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { useGT } from "gt-react-native";
@@ -9,7 +10,12 @@ import { useRef } from "react";
 
 import * as Dialog from "../../components/ui/Dialog";
 import { serverEnvironment } from "../../state/server";
-import { getComposerDraftSnapshot, insertComposerDraftText } from "../../state/use-composer-drafts";
+import { startComposerDraftOperation } from "../../state/composerDraftOperations";
+import {
+  getComposerDraftSnapshot,
+  insertComposerDraftText,
+  setComposerContextImporting,
+} from "../../state/use-composer-drafts";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { fillPendingSecretRequest } from "./SecretRequestCard";
 
@@ -51,20 +57,30 @@ export function useSecurePastedKeys(input: {
     const taken = new Set(pastedSecretReferenceFiles(removed).map((ref) => ref.name));
     const references: string[] = [];
     let failed = false;
-    for (const secret of paste.secrets) {
-      const result = await storeKey({
-        environmentId: input.environmentId,
-        input: { threadId: input.threadId, value: secret.value },
-      });
-      if (result._tag !== "Success") {
-        failed = true;
-        continue;
+    // Holds sends and edits until the references are in, as a context import does; leaving or
+    // discarding the draft aborts the operation so a late result stays out of it.
+    const operation = startComposerDraftOperation(draftKey);
+    setComposerContextImporting(draftKey, true);
+    const storeAll = async () => {
+      for (const secret of paste.secrets) {
+        const result = await storeKey({
+          environmentId: input.environmentId,
+          input: { threadId: input.threadId, value: secret.value },
+        });
+        if (result._tag !== "Success") {
+          failed = true;
+          continue;
+        }
+        const name = uniquePastedSecretName(secret.name, taken);
+        taken.add(name);
+        references.push(pastedSecretReference(name, result.value.file));
       }
-      let name = secret.name;
-      for (let suffix = 2; taken.has(name); suffix += 1) name = `${secret.name}_${suffix}`;
-      taken.add(name);
-      references.push(pastedSecretReference(name, result.value.file));
-    }
+    };
+    await storeAll().finally(() => {
+      setComposerContextImporting(draftKey, false);
+      operation.finish();
+    });
+    if (operation.signal.aborted) return;
     if (references.length > 0) {
       const before = removed[caret - 1];
       const prefix = before !== undefined && !/\s/u.test(before) ? " " : "";

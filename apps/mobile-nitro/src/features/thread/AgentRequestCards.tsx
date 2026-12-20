@@ -138,7 +138,7 @@ const NO_SOURCES: ReadonlyArray<SecretRequestSource> = [];
 const EMPTY_SECRET_PROVIDERS: ServerSettings["secretProviders"] = {};
 const answerOptions = { reportFailure: false, reportDefect: false } as const;
 
-type FillSecret = (value: string) => boolean;
+type FillSecret = (value: string, consume: () => void) => boolean;
 const pendingRequests = new Map<string, Set<FillSecret>>();
 
 /** apps/mobile's paste fill: the newest pending one-value request in the thread takes the key. */
@@ -146,9 +146,11 @@ export function fillPendingSecretRequest(
   environmentId: EnvironmentId,
   threadId: string,
   value: string,
+  /** Takes the key out of the draft; called only once the user confirms. */
+  consume: () => void,
 ) {
   const requests = pendingRequests.get(`${environmentId}\u0000${threadId}`);
-  return requests ? [...requests].reverse().some((fill) => fill(value)) : false;
+  return requests ? [...requests].reverse().some((fill) => fill(value, consume)) : false;
 }
 
 function SecretRequestCard(props: {
@@ -246,7 +248,7 @@ function PendingSecretRequest(props: {
     }
   };
   // With no inline field to fill, a pasted key is confirmed in an alert, then answers the request.
-  const fill = useEffectEvent((value: string) => {
+  const fill = useEffectEvent((value: string, consume: () => void) => {
     const [input] = inputs;
     if (inFlight.current || source !== null || multiple || input === undefined) return false;
     void guarded(async () => {
@@ -255,7 +257,9 @@ function PendingSecretRequest(props: {
         message: privacyNote,
         confirmTitle: mNow(msg("Save securely")),
       });
-      if (confirmed) await send({ type: "save", values: { [input.key]: value } });
+      if (!confirmed) return;
+      consume();
+      await send({ type: "save", values: { [input.key]: value } });
     });
     return true;
   });
@@ -263,7 +267,7 @@ function PendingSecretRequest(props: {
   // Registers the mounted request as a paste target for this thread.
   useEffect(() => {
     const requests = pendingRequests.get(requestKey) ?? new Set<FillSecret>();
-    const take = (value: string) => fill(value);
+    const take: FillSecret = (value, consume) => fill(value, consume);
     pendingRequests.set(requestKey, requests.add(take));
     return () => {
       requests.delete(take);

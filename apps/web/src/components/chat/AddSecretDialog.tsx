@@ -54,7 +54,8 @@ export function AddSecretDialog(props: {
             onSubmit={(event) => {
               event.preventDefault();
               if (!canAdd) return;
-              props.onAdd(name, trimmedValue);
+              // A pasted `NAME=value` line saves only the key.
+              props.onAdd(name, detectPastedSecret(trimmedValue)?.value ?? trimmedValue);
               props.close();
             }}
           >

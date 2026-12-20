@@ -104,7 +104,11 @@ function SheetContent(props: { readonly target: SheetTarget }) {
     const result = await runAtomCommand(
       appAtomRegistry,
       serverEnvironment.storePastedSecret,
-      { environmentId: target.environmentId, input: { threadId: target.threadId, value: typed } },
+      {
+        environmentId: target.environmentId,
+        // A pasted `NAME=value` line saves only the key.
+        input: { threadId: target.threadId, value: detectPastedSecret(typed)?.value ?? typed },
+      },
       // Failure causes can contain the key.
       { reportFailure: false, reportDefect: false },
     );
@@ -112,8 +116,9 @@ function SheetContent(props: { readonly target: SheetTarget }) {
     if (result._tag === "Success") {
       value.current = "";
       field.current?.clear();
-      target.onAdded(pastedSecretReference(name, result.value.file));
+      // A sheet dismissed while saving leaves the draft alone.
       if (appAtomRegistry.get(sheetTargetAtom)?.session === target.session) {
+        target.onAdded(pastedSecretReference(name, result.value.file));
         appAtomRegistry.set(sheetTargetAtom, null);
         uikit().dismissSheet();
       }

@@ -163,7 +163,7 @@ import { useTheme } from "../../ui/theme.ts";
 import { androidBottomChromeLine, showAlert } from "../../ui/uikit.ts";
 import { openAttachment } from "../files/openAttachment.ts";
 import { AttachButton, AttachmentStrip, CompactAttachments } from "./AttachmentStrip.tsx";
-import { securePastedKeys } from "./composerSecret.ts";
+import { confirmSecurePaste, storePastedKeys } from "./composerSecret.ts";
 import { openComposerSecretSheet } from "./ComposerSecretSheet.tsx";
 import { fillPendingSecretRequest } from "./AgentRequestCards.tsx";
 import {
@@ -854,9 +854,13 @@ export const Composer = memo(function Composer(props: {
     serverEnvironment.storePastedSecret.permissionAtom(environmentId),
   );
   const canAddSecret = canOperate && mayStorePastedSecret && supportsPastedSecretFiles;
-  const latestDraftKey = useRef(draftKey);
+  // Null once this composer unmounts, so a save that finishes later leaves the draft alone.
+  const latestDraftKey = useRef<string | null>(draftKey);
   useLayoutEffect(() => {
     latestDraftKey.current = draftKey;
+    return () => {
+      latestDraftKey.current = null;
+    };
   });
   const latestAddSecret = useRef(() => {});
   useLayoutEffect(() => {
@@ -885,10 +889,13 @@ export const Composer = memo(function Composer(props: {
   });
   const [addSecret] = useState(() => () => latestAddSecret.current());
   const securingPaste = useRef(false);
+  // While pasted keys save, the draft holds neither the key nor its reference; sending waits.
+  const [savingPaste, setSavingPaste] = useState(false);
   const offerToSecurePastedKeys = (previous: string, next: string) => {
     if ((!canAddSecret && !canOperate) || securingPaste.current) return;
     const paste = pastedSecretsInEdit(previous, next);
     if (paste === null) return;
+    const key = draftKey;
     const [only] = paste.secrets;
     // A lone key answers the agent's pending request, as on web, and leaves the draft as it was.
     if (
@@ -896,24 +903,39 @@ export const Composer = memo(function Composer(props: {
       only !== undefined &&
       paste.secrets.length === 1 &&
       paste.text === "" &&
-      fillPendingSecretRequest(environmentId, props.threadRef.threadId, only.value)
+      fillPendingSecretRequest(environmentId, props.threadRef.threadId, only.value, () => {
+        // Taken only once the request is confirmed; a cancelled one leaves the paste as typed.
+        if (latestDraftKey.current !== key || draftRef.current !== next) return;
+        latestReplaceDraft.current(next.slice(0, paste.start) + next.slice(paste.end), paste.start);
+      })
     ) {
-      latestReplaceDraft.current(next.slice(0, paste.start) + next.slice(paste.end), paste.start);
       return;
     }
     if (!canAddSecret) return;
     securingPaste.current = true;
-    const key = draftKey;
-    void securePastedKeys({
-      environmentId,
-      threadId: props.threadRef.threadId,
-      paste,
-      pasted: next,
-    })
-      .then((result) => {
+    void confirmSecurePaste(paste)
+      .then(async (confirmed) => {
         // An edit made while the alert was up leaves the paste as typed.
-        if (result === null || latestDraftKey.current !== key || draftRef.current !== next) return;
-        latestReplaceDraft.current(result.text, result.caret);
+        if (!confirmed || latestDraftKey.current !== key || draftRef.current !== next) return;
+        const removed = next.slice(0, paste.start) + paste.text + next.slice(paste.end);
+        const caret = paste.start + paste.text.length;
+        latestReplaceDraft.current(removed, caret);
+        setSavingPaste(true);
+        const references = await storePastedKeys({
+          environmentId,
+          threadId: props.threadRef.threadId,
+          paste,
+          draft: removed,
+        }).finally(() => setSavingPaste(false));
+        if (references.length === 0 || latestDraftKey.current !== key) return;
+        const current = draftRef.current;
+        const position = current === removed ? caret : current.length;
+        const before = current[position - 1];
+        const text = `${before !== undefined && !/\s/u.test(before) ? " " : ""}${references.join(" ")} `;
+        latestReplaceDraft.current(
+          current.slice(0, position) + text + current.slice(position),
+          position + text.length,
+        );
       })
       .finally(() => {
         securingPaste.current = false;
@@ -973,7 +995,7 @@ export const Composer = memo(function Composer(props: {
       }
     },
   });
-  const editable = canEdit && !dictation.sendQueued;
+  const editable = canEdit && !dictation.sendQueued && !savingPaste;
 
   const latestSkillExpand = useRef<ComposerSkillExpand>(() => {});
   const latestSkillInsert = useRef<
@@ -1100,7 +1122,7 @@ export const Composer = memo(function Composer(props: {
   const workspaceBlocked = props.workspaceMissing === true && queuedEdit === null;
   const sendBlocked =
     workspaceBlocked || attachmentBlock !== null || operateDenied || modelUnavailable;
-  const sendOpen = !sendBlocked && !importsPending && canEdit && !sendInFlight;
+  const sendOpen = !sendBlocked && !importsPending && canEdit && !sendInFlight && !savingPaste;
   const canSend = hasContent && sendOpen && !dictating;
   // Send stops the microphone. Check the draft again once the recording or transcript lands.
   const canSendDictation =

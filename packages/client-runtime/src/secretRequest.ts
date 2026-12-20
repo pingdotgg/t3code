@@ -499,6 +499,16 @@ export function pastedSecretNameProblem(name: string, taken: readonly string[]) 
   return taken.includes(name) ? "taken" : null;
 }
 
+/** `name`, or `name_2`, `name_3`… trimmed to stay within the 64 characters a reference allows. */
+export function uniquePastedSecretName(name: string, taken: ReadonlySet<string>) {
+  let candidate = name;
+  for (let index = 2; taken.has(candidate); index += 1) {
+    const suffix = `_${index}`;
+    candidate = name.slice(0, 64 - suffix.length) + suffix;
+  }
+  return candidate;
+}
+
 /** What the message carries in place of a stored key; the file path is all the agent needs. */
 export const pastedSecretReference = (name: string, file: string) =>
   `${name} (saved in \`${file}\`; read it inside commands and never print it)`;
@@ -542,17 +552,25 @@ const PASTED_SECRET_MIN_INSERT = 20;
  * `start`/`end` bound the inserted text in `next`; `text` is what stays once the keys come out.
  */
 export function pastedSecretsInEdit(previous: string, next: string) {
-  if (next.length - previous.length < PASTED_SECRET_MIN_INSERT) return null;
+  if (next.length < PASTED_SECRET_MIN_INSERT) return null;
   let prefix = 0;
   while (prefix < previous.length && previous[prefix] === next[prefix]) prefix += 1;
   let suffix = 0;
   while (
     suffix < previous.length - prefix &&
+    suffix < next.length - prefix &&
     previous[previous.length - 1 - suffix] === next[next.length - 1 - suffix]
   ) {
     suffix += 1;
   }
-  const end = next.length - suffix;
-  const paste = detectPastedSecrets(next.slice(prefix, end));
-  return paste === null ? null : { start: prefix, end, ...paste };
+  // A replaced selection counts what was inserted, not how much the text grew.
+  if (next.length - suffix - prefix < PASTED_SECRET_MIN_INSERT) return null;
+  // Keys are whole tokens; an insert sharing letters with its neighbours must not lose them.
+  const word = (index: number) => index >= 0 && index < next.length && !/\s/u.test(next[index]!);
+  let start = prefix;
+  let end = next.length - suffix;
+  if (word(start)) while (word(start - 1)) start -= 1;
+  if (word(end - 1)) while (word(end)) end += 1;
+  const paste = detectPastedSecrets(next.slice(start, end));
+  return paste === null ? null : { start, end, ...paste };
 }

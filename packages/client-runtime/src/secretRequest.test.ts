@@ -324,6 +324,16 @@ describe("pastedSecretsInEdit", () => {
     });
   });
 
+  it("finds a key pasted over a selection or next to a word sharing its first letter", () => {
+    expect(pastedSecretsInEdit(`x ${"s".repeat(32)} y`, `x ${key} y`)?.start).toBe(2);
+    // The shared "g" makes the insert ambiguous; the whole key is still found and "git" kept.
+    expect(pastedSecretsInEdit("Use git", `Use ${key}\ngit`)).toMatchObject({
+      start: 4,
+      text: "git",
+      secrets: [{ value: key }],
+    });
+  });
+
   it("ignores typing, deletions and pastes without a recognized key", () => {
     expect(pastedSecretsInEdit(key.slice(0, -1), key)).toBeNull();
     expect(pastedSecretsInEdit(`${key} more`, key)).toBeNull();

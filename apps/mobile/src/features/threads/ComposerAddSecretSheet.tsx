@@ -54,7 +54,8 @@ export function ComposerAddSecretSheet(props: {
     setValue("");
     const result = await storeKey({
       environmentId: props.environmentId,
-      input: { threadId: props.threadId, value: trimmed },
+      // A pasted `NAME=value` line saves only the key.
+      input: { threadId: props.threadId, value: detectPastedSecret(trimmed)?.value ?? trimmed },
     }).finally(() => {
       inFlight.current = false;
       setSaving(false);

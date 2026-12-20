@@ -1102,12 +1102,18 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   );
   const [keys, setPendingKeys] = usePendingKeys(composerDraftTargetKey, attachmentTargetKey);
   const [addingSecret, setAddingSecret] = useState<{
+    readonly targetKey: string;
     readonly takenNames: readonly string[];
     readonly insertAt: { readonly prompt: string; readonly at: number };
   } | null>(null);
+  // The dialog belongs to the draft it opened for; switching threads or to a question's draft closes it.
+  if (addingSecret !== null && addingSecret.targetKey !== attachmentTargetKey) {
+    setAddingSecret(null);
+  }
   /** `at` is where the key goes: the caret, or where `/secret` was typed. */
   const startAddingSecret = (at: number) =>
     setAddingSecret({
+      targetKey: attachmentTargetKey,
       takenNames: [
         ...pastedSecretReferenceFiles(promptRef.current).map((ref) => ref.name),
         ...keys.map((key) => key.name),
@@ -4098,15 +4104,28 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       toastManager.add({ type: "error", title: gt`Could not secure all keys. Try again.` });
     }
   };
-  const secureKeys = (pending = keys, insertAt?: Parameters<typeof saveKeys>[1]) => {
-    if (!canStorePastedSecrets || duplicateNames || savingRef.current) return;
+  // A key added while another save runs is saved right after it instead of being left pending.
+  const queuedSave = useRef<{ readonly insertAt?: Parameters<typeof saveKeys>[1] } | null>(null);
+  const secureKeys = function secure(
+    pending: typeof keys = keys,
+    insertAt?: Parameters<typeof saveKeys>[1],
+  ) {
+    if (!canStorePastedSecrets || duplicateNames) return;
+    if (savingRef.current) {
+      queuedSave.current = insertAt === undefined ? {} : { insertAt };
+      return;
+    }
     savingRef.current = true;
     setSavingKeys(true);
-    pendingDraftWork.begin(attachmentTargetKey);
+    const draftKey = attachmentTargetKey;
+    pendingDraftWork.begin(draftKey);
     void saveKeys(pending, insertAt).finally(() => {
-      pendingDraftWork.end(attachmentTargetKey);
+      pendingDraftWork.end(draftKey);
       savingRef.current = false;
       setSavingKeys(false);
+      const queued = queuedSave.current;
+      queuedSave.current = null;
+      if (queued !== null) secure(getPendingKeys(draftKey), queued.insertAt);
     });
   };
   const secureKeysStable = useStableCallback(secureKeys);

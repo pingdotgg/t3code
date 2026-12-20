@@ -490,9 +490,10 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     readonly target: ComposerDraftInsertion;
     readonly takenNames: readonly string[];
   } | null>(null);
+  // A caret, never a selection: edits made while the sheet is open must not be replaced.
   const openAddSecret = (target: ComposerDraftInsertion) =>
     setAddingSecret({
-      target,
+      target: { ...target, end: target.start },
       takenNames: pastedSecretReferenceFiles(target.text).map((ref) => ref.name),
     });
   const insertSecretReference = (reference: string) => {
