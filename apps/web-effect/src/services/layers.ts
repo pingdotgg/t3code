@@ -52,10 +52,10 @@ const settingsCore = SettingsCoreApi.layer.pipe(Layer.provideMerge(ServerSetting
 const browserPlatform = Layer.merge(Microphone.layerBrowser, UploadTransport.layerXhr);
 
 /**
- * `layer` over a given `Environments` layer and browser platform; Play tests pass fake hosts
- * and a fake platform.
+ * The app runs `layer`, on the browser's microphone and uploads. This is the same composition on
+ * another `Environments` and platform, for Play tests: fake hosts and a fake microphone.
  */
-export const layerWith = <A, E, R, P, PE, PR>(
+export const layerOnPlatform = <A, E, R, P, PE, PR>(
   environments: Layer.Layer<A, E, R>,
   platform: Layer.Layer<P, PE, PR>,
 ) =>
@@ -101,4 +101,4 @@ export const layerWith = <A, E, R, P, PE, PR>(
     Layer.provideMerge(CloudAuth.layer),
   );
 
-export const layer = layerWith(Environments.layer, browserPlatform);
+export const layer = layerOnPlatform(Environments.layer, browserPlatform);

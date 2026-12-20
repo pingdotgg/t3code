@@ -219,12 +219,12 @@ const servers = (options: PlayAppOptions) =>
         href: Effect.succeed(new URL(options.url ?? "/", primary.host.httpBaseUrl).href),
       }),
     );
-    const environments = Environments.layerWith(
+    const environments = Environments.layerOnPlatform(
       connectionPlatform,
       FetchHttpClient.layer.pipe(Layer.provide(Layer.succeed(FetchHttpClient.Fetch, fetch))),
     );
     const browserPlatform = Layer.merge(FakeMicrophone.layer, layerUploadTransport(fetch));
-    return Layers.layerWith(environments, browserPlatform).pipe(
+    return Layers.layerOnPlatform(environments, browserPlatform).pipe(
       Layer.merge(Layer.succeed(PlayDevice, platform)),
       Layer.merge(
         Layer.succeed(PlayServers, {

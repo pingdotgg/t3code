@@ -1072,10 +1072,10 @@ export const serverConfigOptions = {
 } satisfies ServerConfigSubscriptionOptions;
 
 /**
- * `layer` over a given connection platform and `fetch`. The app passes the browser's; Play tests
- * pass client-runtime's fake platform and a fetch routed to fake hosts.
+ * The app runs `layer`, on the browser's connection platform and `fetch`. This is the same layer
+ * on another platform, for Play tests: client-runtime's fake platform and a fetch to fake hosts.
  */
-export const layerWith = <A, E, R>(
+export const layerOnPlatform = <A, E, R>(
   platform: Layer.Layer<A, E, R>,
   fetch: Layer.Layer<HttpClient.HttpClient> = FetchHttpClient.layer,
 ) =>
@@ -1118,4 +1118,4 @@ export const layerWith = <A, E, R>(
     Layer.orDie,
   );
 
-export const layer = layerWith(ConnectionPlatform.layer);
+export const layer = layerOnPlatform(ConnectionPlatform.layer);
