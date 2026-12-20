@@ -217,8 +217,7 @@ function quitFromSignal(
   );
 }
 
-/** @public */
-export const make = DesktopLifecycle.of({
+const make = (quit: QuitState): DesktopLifecycle["Service"] => ({
   relaunch: Effect.fn("desktop.lifecycle.relaunch")(function* (reason) {
     const electronApp = yield* ElectronApp.ElectronApp;
     const environment = yield* DesktopEnvironment.DesktopEnvironment;
@@ -226,6 +225,7 @@ export const make = DesktopLifecycle.of({
     yield* logLifecycleInfo("desktop relaunch requested", { reason });
     yield* Effect.gen(function* () {
       yield* Effect.yieldNow;
+      if (quit.phase === "running") yield* startWaitingForShutdown(quit);
       yield* Ref.set(state.quitting, true);
       yield* requestDesktopShutdownAndWait();
       if (environment.isDevelopment) {
@@ -257,7 +257,6 @@ export const make = DesktopLifecycle.of({
     const environment = yield* DesktopEnvironment.DesktopEnvironment;
     const context = yield* Effect.context<DesktopLifecycleRegistrationServices>();
     const runEffect = Effect.runPromiseWith(context);
-    const quit: QuitState = { phase: "running", waitingSinceNanos: 0n };
     yield* electronTheme.onUpdated(() => {
       void runEffect(
         desktopWindow.syncAppearance.pipe(Effect.withSpan("desktop.lifecycle.themeUpdated")),
@@ -354,4 +353,6 @@ export const make = DesktopLifecycle.of({
   }).pipe(Effect.withSpan("desktop.lifecycle.register")),
 });
 
-export const layer = Layer.succeed(DesktopLifecycle, make);
+export const layer = Layer.sync(DesktopLifecycle, () =>
+  make({ phase: "running", waitingSinceNanos: 0n }),
+);
