@@ -237,6 +237,7 @@ it.effect.each([
       markSetupPending: () => Effect.void,
       pendingSetup: () => Effect.undefined,
       setupDone: () => Effect.void,
+      setupOwed: () => Effect.succeed(false),
       runSetupOnce: (_worktreePath, setup) => setup,
       restoreLeased: () => Effect.void,
       restore: () =>

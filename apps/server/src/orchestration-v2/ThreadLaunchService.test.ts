@@ -13,6 +13,7 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -823,6 +824,73 @@ it.live("retrying setup after the checkout was removed restores it and runs setu
         }),
       );
       yield* retry(denied.threadId, "retry:denied", "background-denied");
+
+      // While another thread's setup runs on the checkout, a retry waits for it instead of
+      // starting its agent, and runs setup itself once that one has failed.
+      setupOutcome = "exits-1";
+      const waiting = yield* launches.launch(
+        launchInput({
+          command: "launch:retry-waiting",
+          thread: "thread:retry-waiting",
+          message: "Start",
+          workspace: { type: "worktree", baseRef: "main", branch: "feature/waiting" },
+        }),
+      );
+      const stuck = yield* preparationSettled(waiting.threadId);
+      assert.equal(stuck.runs[0]?.status, "failed");
+      const sharedPath = stuck.thread.worktreePath;
+      assert(sharedPath !== null);
+      setupOutcome = "succeeds";
+      const order: Array<string> = [];
+      const otherRunning = yield* Deferred.make<void>();
+      const otherFails = yield* Deferred.make<void>();
+      const other = yield* restore
+        .runSetupOnce(
+          sharedPath,
+          Deferred.succeed(otherRunning, undefined).pipe(
+            Effect.andThen(Deferred.await(otherFails)),
+            Effect.andThen(Effect.sync(() => order.push("other setup failed"))),
+            Effect.andThen(Effect.fail("exit 1")),
+          ),
+          { recreated: true },
+        )
+        .pipe(Effect.exit, Effect.forkChild);
+      yield* Deferred.await(otherRunning);
+      const calls = fixture.setupCalls.length;
+      const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+      const afterSequence = yield* threads.getThreadEventSequence(waiting.threadId);
+      yield* launches.retryPreparation({
+        commandId: CommandId.make("retry:waiting"),
+        threadId: waiting.threadId,
+        runId: stuck.runs[0]!.id,
+      });
+      yield* tracker.stream({ threadId: waiting.threadId }).pipe(
+        Stream.filter(
+          (snapshot) =>
+            // The retry has reached its setup; the failed attempt left this stage failed.
+            snapshot?.stages.some(
+              (stage) =>
+                stage.id === "setup-script" &&
+                (stage.status === "running" || stage.status === "skipped"),
+            ) === true,
+        ),
+        Stream.take(1),
+        Stream.runDrain,
+      );
+      yield* Deferred.succeed(otherFails, undefined);
+      yield* Fiber.join(other);
+      yield* threads.streamStoredEventsFrom({ threadId: waiting.threadId, afterSequence }).pipe(
+        Stream.filter(
+          (stored) =>
+            stored.event.type === "run.updated" &&
+            (stored.event.payload.status === "starting" ||
+              stored.event.payload.status === "failed"),
+        ),
+        Stream.take(1),
+        Stream.runDrain,
+      );
+      if (fixture.setupCalls.length > calls) order.push("retry ran setup");
+      assert.deepStrictEqual(order, ["other setup failed", "retry ran setup"]);
     }).pipe(Effect.provide(fixture.layer));
   }),
 );

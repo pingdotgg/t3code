@@ -1223,27 +1223,23 @@ const make = Effect.gen(function* () {
       let awaitAsyncSetup = Effect.void;
       const setupCwd =
         worktreePath !== null && (yield* projectCommandsNow) === "permitted" ? worktreePath : null;
-      // A restored checkout owes its setup once to every thread on it. Running it here settles
-      // that, so the agent's start does not run it a second time.
-      const setupOwed =
-        setupCwd !== null &&
-        (yield* worktreeRestore.pendingSetup({
-          projectId: input.projectId,
-          worktreePath: setupCwd,
-        })) !== undefined;
-      const settleOwedSetup = setupOwed
-        ? worktreeRestore
-            .setupDone(setupCwd)
-            .pipe(Effect.mapError(mapError(input, "run-setup-script", threadId)))
-        : Effect.void;
       // The claim covers a synchronous script until it ends, so another thread on the checkout
-      // neither starts the same script beside it nor finds it still pending.
+      // neither starts the same script beside it nor finds it still pending. While another
+      // thread's setup runs there this one waits, and runs its own if that one did not succeed.
       const setupRan =
         setupCwd === null
           ? undefined
           : yield* worktreeRestore.runSetupOnce(
               setupCwd,
               Effect.gen(function* () {
+                // A restored checkout owes its setup once to every thread on it. Running it
+                // here settles that, so the agent's start does not run it a second time.
+                const setupOwed = yield* worktreeRestore.setupOwed(setupCwd);
+                const settleOwedSetup = setupOwed
+                  ? worktreeRestore
+                      .setupDone(setupCwd)
+                      .pipe(Effect.mapError(mapError(input, "run-setup-script", threadId)))
+                  : Effect.void;
                 const setup = yield* setupScripts
                   .runForThread({
                     threadId,
@@ -1331,7 +1327,7 @@ const make = Effect.gen(function* () {
                 }
                 return true;
               }),
-              { recreated: true },
+              { recreated: true, waitForRunning: true },
             );
       if (setupRan !== true) yield* setupTracker.stageStatus(threadId, "setup-script", "skipped");
       // The agent must start on the branch name the thread will show.

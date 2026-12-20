@@ -6,9 +6,11 @@ import {
   type TerminalCwdNotFoundError,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Digest from "effect/crypto/Digest";
 import * as Hex from "effect/encoding/Hex";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -446,14 +448,18 @@ export class ThreadWorktreeRestore extends Context.Service<
       thread: Pick<WorktreeThread, "projectId" | "worktreePath">,
     ) => Effect.Effect<RecreatedWorktree | undefined>;
     readonly setupDone: (worktreePath: string) => Effect.Effect<void, PlatformError.PlatformError>;
+    /** Whether the checkout's setup is pending, including while a setup for it runs. */
+    readonly setupOwed: (worktreePath: string) => Effect.Effect<boolean>;
     /**
      * Runs `setup` only while no other setup for the checkout runs and it is still pending, so
      * threads sharing it run it once. `recreated` runs it even when the marker write failed.
+     * `waitForRunning` waits for a setup already running instead of returning at once: one that
+     * succeeded stands for this one too, and one that did not is followed by this one.
      */
     readonly runSetupOnce: <A, E, R>(
       worktreePath: string,
       setup: Effect.Effect<A, E, R>,
-      options: { readonly recreated: boolean },
+      options: { readonly recreated: boolean; readonly waitForRunning?: boolean },
     ) => Effect.Effect<A | undefined, E, R>;
   }
 >()("t3/workspace/restoreMissingWorktree/ThreadWorktreeRestore") {}
@@ -479,7 +485,7 @@ export const layerThreadWorktreeRestore = Layer.effect(
     );
     // The marker stays until setup succeeds, so this keeps a second thread sharing the checkout
     // from starting the same setup while the first one runs.
-    const setupRunning = new Set<string>();
+    const setupRunning = new Map<string, Deferred.Deferred<boolean>>();
     const setupPendingInMemory = new Set<string>();
     const hasPendingSetup = (worktreePath: string) =>
       setupPendingInMemory.has(path.resolve(worktreePath))
@@ -552,25 +558,58 @@ export const layerThreadWorktreeRestore = Layer.effect(
         );
         setupPendingInMemory.delete(path.resolve(worktreePath));
       }),
+      setupOwed: hasPendingSetup,
       runSetupOnce: Effect.fn("ThreadWorktreeRestore.runSetupOnce")(function* <A, E, R>(
         worktreePath: string,
         setup: Effect.Effect<A, E, R>,
-        { recreated }: { readonly recreated: boolean },
-      ) {
+        {
+          recreated,
+          waitForRunning,
+        }: { readonly recreated: boolean; readonly waitForRunning?: boolean },
+      ): Effect.fn.Return<A | undefined, E, R> {
         const key = path.resolve(worktreePath);
-        return yield* Effect.acquireUseRelease(
-          Effect.sync(() => !setupRunning.has(key) && setupRunning.add(key).has(key)),
+        const attempt = Effect.acquireUseRelease(
+          Effect.sync(() => {
+            const running = setupRunning.get(key);
+            if (running !== undefined) return { running, settled: undefined };
+            const settled = Deferred.makeUnsafe<boolean>();
+            setupRunning.set(key, settled);
+            return { running: undefined, settled };
+          }),
           // Another thread may have read the marker before this one's setup finished.
-          (claimed): Effect.Effect<A | undefined, E, R> =>
-            !claimed
-              ? Effect.undefined
-              : recreated
-                ? setup
-                : Effect.flatMap(hasPendingSetup(worktreePath), (pending) =>
-                    pending ? setup : Effect.undefined,
-                  ),
-          (claimed) => Effect.sync(() => claimed && setupRunning.delete(key)),
+          ({
+            running,
+          }): Effect.Effect<
+            { readonly busy: Deferred.Deferred<boolean> } | { readonly ran: A | undefined },
+            E,
+            R
+          > =>
+            running !== undefined
+              ? Effect.succeed({ busy: running })
+              : (recreated
+                  ? setup
+                  : Effect.flatMap(hasPendingSetup(worktreePath), (pending) =>
+                      pending ? setup : Effect.undefined,
+                    )
+                ).pipe(Effect.map((ran) => ({ ran }))),
+          ({ settled }, exit) =>
+            settled === undefined
+              ? Effect.void
+              : Effect.suspend(() => {
+                  setupRunning.delete(key);
+                  return Deferred.succeed(settled, Exit.isSuccess(exit));
+                }),
         );
+        const run: Effect.Effect<A | undefined, E, R> = Effect.flatMap(attempt, (result) =>
+          "ran" in result
+            ? Effect.succeed(result.ran)
+            : waitForRunning !== true
+              ? Effect.undefined
+              : Effect.flatMap(Deferred.await(result.busy), (succeeded) =>
+                  succeeded ? Effect.undefined : run,
+                ),
+        );
+        return yield* run;
       }),
     };
   }),

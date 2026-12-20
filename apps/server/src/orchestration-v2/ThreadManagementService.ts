@@ -2447,6 +2447,9 @@ const layerThreadWorktreeRestoreNoop = Layer.succeed(ThreadWorktreeRestore, {
   setupDone: Effect.fn("ThreadWorktreeRestore.setupDone")(function () {
     return Effect.void;
   }),
+  setupOwed: Effect.fn("ThreadWorktreeRestore.setupOwed")(function () {
+    return Effect.succeed(false);
+  }),
   runSetupOnce: Effect.fn("ThreadWorktreeRestore.runSetupOnce")(function* <A, E, R>(
     _worktreePath: string,
     setup: Effect.Effect<A, E, R>,
