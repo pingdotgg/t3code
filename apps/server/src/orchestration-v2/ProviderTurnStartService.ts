@@ -3405,50 +3405,98 @@ export const layer: Layer.Layer<
                 pushPriorKey(targetThread.id);
               }
             }
-            const preExpandedIds = extractPreExpandedProjectContextIds(userText);
-            let compactionOrdinal = 0;
+            const preExpandedIds =
+              isDelegatedAppThread(projection.thread) && survivingDeliveredTurns.length === 0
+                ? extractPreExpandedProjectContextIds(userText)
+                : [];
+            const runById = new Map(projection.runs.map((candidate) => [candidate.id, candidate]));
+            const attemptStartedAtById = new Map(
+              projection.attempts.map((runAttempt) => [runAttempt.id, runAttempt.startedAt]),
+            );
+            const compactionCommandMessageIds = new Set(
+              projection.messages
+                .filter(isCompactionCommandMessage)
+                .map((candidate) => candidate.id),
+            );
+            let sessionStartedAtMillis: number | null = null;
             if (survivingDeliveredTurns.length > 0) {
-              const runOrdinalById = new Map(
-                projection.runs.map((candidate) => [candidate.id, candidate.ordinal]),
-              );
-              const compactionCommandMessageIds = new Set(
-                projection.messages
-                  .filter(isCompactionCommandMessage)
-                  .map((candidate) => candidate.id),
-              );
-              for (const candidateRun of projection.runs) {
-                if (
-                  candidateRun.ordinal < run.ordinal &&
-                  candidateRun.providerThreadId === targetThread.id &&
-                  candidateRun.status === "completed" &&
-                  compactionCommandMessageIds.has(candidateRun.userMessageId)
-                ) {
-                  compactionOrdinal = Math.max(compactionOrdinal, candidateRun.ordinal);
-                }
+              for (const turn of survivingDeliveredTurns) {
+                const startedAt =
+                  turn.startedAt ??
+                  (turn.runAttemptId === null
+                    ? null
+                    : (attemptStartedAtById.get(turn.runAttemptId) ?? null));
+                if (startedAt === null) continue;
+                const ms = DateTime.toEpochMillis(startedAt);
+                sessionStartedAtMillis =
+                  sessionStartedAtMillis === null ? ms : Math.min(sessionStartedAtMillis, ms);
               }
-              const compactionTurnItems = yield* projectionStore
-                .getThreadRecords(projection.thread.id, ["turnItems"], {
-                  turnItemTypes: ["compaction"],
-                })
-                .pipe(
-                  Effect.map(({ turnItems }) => turnItems),
-                  Effect.orElseSucceed(() => [] as ReadonlyArray<OrchestrationV2TurnItem>),
-                );
-              for (const item of compactionTurnItems) {
+              if (sessionStartedAtMillis === null) {
+                sessionStartedAtMillis = 0;
+              }
+            }
+            const compactionEventKeys = new Set<string>();
+            for (const candidateRun of projection.runs) {
+              if (
+                candidateRun.ordinal < run.ordinal &&
+                candidateRun.providerThreadId === targetThread.id &&
+                candidateRun.status === "completed" &&
+                compactionCommandMessageIds.has(candidateRun.userMessageId)
+              ) {
+                const candidateNativeId =
+                  candidateRun.activeAttemptId === null
+                    ? null
+                    : (attemptNativeThreadIds.get(candidateRun.activeAttemptId) ?? null);
                 if (
-                  item.type === "compaction" &&
-                  item.status === "completed" &&
-                  item.providerThreadId === targetThread.id &&
-                  (item.runId === null || !rolledBackRunIds.has(item.runId))
+                  targetNativeThreadId === null ||
+                  candidateNativeId === null ||
+                  candidateNativeId === targetNativeThreadId
                 ) {
-                  const ordinal =
-                    item.runId === null ? item.ordinal : (runOrdinalById.get(item.runId) ?? 0);
-                  if (ordinal <= run.ordinal) {
-                    compactionOrdinal = Math.max(compactionOrdinal, ordinal);
-                  }
+                  compactionEventKeys.add(`run:${candidateRun.id}`);
                 }
               }
             }
+            const compactionTurnItems = yield* projectionStore
+              .getThreadRecords(projection.thread.id, ["turnItems"], {
+                turnItemTypes: ["compaction"],
+              })
+              .pipe(
+                Effect.map(({ turnItems }) => turnItems),
+                Effect.orElseSucceed(() => [] as ReadonlyArray<OrchestrationV2TurnItem>),
+              );
+            for (const item of compactionTurnItems) {
+              if (
+                item.type !== "compaction" ||
+                item.status !== "completed" ||
+                item.providerThreadId !== targetThread.id
+              ) {
+                continue;
+              }
+              if (item.runId !== null) {
+                if (rolledBackRunIds.has(item.runId)) continue;
+                const itemRun = runById.get(item.runId);
+                if (itemRun === undefined || itemRun.ordinal > run.ordinal) continue;
+                if (item.runId !== run.id && targetNativeThreadId !== null) {
+                  const itemNativeId =
+                    itemRun.activeAttemptId === null
+                      ? null
+                      : (attemptNativeThreadIds.get(itemRun.activeAttemptId) ?? null);
+                  if (itemNativeId !== null && itemNativeId !== targetNativeThreadId) {
+                    continue;
+                  }
+                }
+                compactionEventKeys.add(`run:${item.runId}`);
+              } else {
+                if (targetNativeThreadId !== null) {
+                  const itemTimeMs = DateTime.toEpochMillis(item.completedAt ?? item.updatedAt);
+                  if (sessionStartedAtMillis === null || itemTimeMs < sessionStartedAtMillis) {
+                    continue;
+                  }
+                }
+                compactionEventKeys.add(`item:${item.id}`);
+              }
+            }
+            const compactionOrdinal = compactionEventKeys.size;
             const preparedProjectContext = yield* projectContextService.value
               .preparePromptContextDelivery({
                 projectId: projection.thread.projectId,

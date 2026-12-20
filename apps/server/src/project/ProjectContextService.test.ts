@@ -752,7 +752,204 @@ it.effect(
       expect(readResult.memories.map((m) => m.id)).toEqual([memA1.id]);
       expect(readResult.libraryItems.map((item) => item.id)).toEqual([libA.id]);
       expect(readResult.missingIds).toEqual([memB.id, "pmem_nonexistent"]);
+
+      // P2-1: formatSelectedContextForPrompt excludes already-pinned L0 memories to prevent duplication.
+      const pinnedA = yield* service.upsertMemory({
+        projectId: projectA,
+        category: "convention",
+        title: "Pinned L0 invariant",
+        content: "ALREADY_IN_L0_PINNED",
+        pinned: true,
+        actor: { kind: "user" },
+      });
+      const selectedWithPinned = yield* service.formatSelectedContextForPrompt({
+        projectId: projectA,
+        ids: [pinnedA.id, memA1.id],
+      });
+      expect(selectedWithPinned).toContain(memA1.id);
+      expect(selectedWithPinned).not.toContain(pinnedA.id);
+      expect(selectedWithPinned).not.toContain("ALREADY_IN_L0_PINNED");
+      expect(
+        yield* service.formatSelectedContextForPrompt({
+          projectId: projectA,
+          ids: [pinnedA.id],
+        }),
+      ).toBe("");
     }).pipe(Effect.provide(makeTestLayer())),
+);
+
+it.effect(
+  "records omitted L1 watermarks on overflow so unchanged turns emit zero delta and bounded deltas stay capped",
+  () =>
+    Effect.gen(function* () {
+      const service = yield* ProjectContextService.ProjectContextService;
+      const projectId = ProjectId.make("project-l1-overflow");
+      const deliveryKey = "pthread-overflow:native-1";
+
+      const createdMemories: Array<ProjectMemoryId> = [];
+      for (let index = 0; index < 45; index += 1) {
+        const mem = yield* service.upsertMemory({
+          projectId,
+          category: "context",
+          title: `Background memory entry number ${String(index).padStart(2, "0")} with extra title length`,
+          content: `Detailed body ${index}`,
+          actor: { kind: "coordinator" },
+        });
+        createdMemories.push(mem.id);
+      }
+
+      // Turn 1 truncates L1 manifest at budget and records omitted items at tier "omitted".
+      const turn1 = yield* service.preparePromptContextDelivery({ projectId, deliveryKey });
+      expect(turn1.text).toContain("<project_context_index>");
+      expect(turn1.text).toContain("more memories; call t3_project_memory_list to browse");
+      yield* service.recordPromptContextDelivery(turn1.watermark);
+
+      // Turn 2 with no changes MUST emit empty string (no dump of previously omitted entries).
+      const turn2 = yield* service.preparePromptContextDelivery({ projectId, deliveryKey });
+      expect(turn2.text).toBe("");
+      yield* service.recordPromptContextDelivery(turn2.watermark);
+
+      // Find an omitted memory and edit it -> Turn 3 emits ONLY that single edited memory.
+      const omittedId = createdMemories.find((id) => !turn1.text.includes(id));
+      expect(omittedId).toBeDefined();
+      yield* service.upsertMemory({
+        projectId,
+        memoryId: omittedId!,
+        category: "decision",
+        title: "Edited previously omitted memory",
+        content: "Updated content",
+        actor: { kind: "user" },
+      });
+      const turn3 = yield* service.preparePromptContextDelivery({ projectId, deliveryKey });
+      expect(turn3.text).toContain("<project_context_delta>");
+      expect(turn3.text).toContain(`Edited previously omitted memory (id=${omittedId!}, rev=2)`);
+      expect(turn3.text.length).toBeLessThan(400);
+      yield* service.recordPromptContextDelivery(turn3.watermark);
+
+      // Turn 4 with no changes again emits empty string.
+      const turn4 = yield* service.preparePromptContextDelivery({ projectId, deliveryKey });
+      expect(turn4.text).toBe("");
+      yield* service.recordPromptContextDelivery(turn4.watermark);
+
+      // Burst of 50 new memories in one turn caps the delta manifest and does not loop-dump on the next turn.
+      for (let index = 0; index < 50; index += 1) {
+        yield* service.upsertMemory({
+          projectId,
+          category: "context",
+          title: `Burst memory entry ${String(index).padStart(2, "0")} with descriptive title text`,
+          content: `Burst body ${index}`,
+          actor: { kind: "coordinator" },
+        });
+      }
+      const turn5 = yield* service.preparePromptContextDelivery({ projectId, deliveryKey });
+      expect(turn5.text).toContain("<project_context_delta>");
+      expect(turn5.text).toContain(
+        "more updated/added memories; call t3_project_memory_list to browse",
+      );
+      expect(turn5.text.length).toBeLessThan(3_200);
+      yield* service.recordPromptContextDelivery(turn5.watermark);
+
+      const turn6 = yield* service.preparePromptContextDelivery({ projectId, deliveryKey });
+      expect(turn6.text).toBe("");
+    }).pipe(Effect.provide(makeTestLayer())),
+);
+
+it.effect(
+  "preserves full updated L0 instructions and newly pinned memories during concurrent re-anchor and detects sharp token drops via lastObservedTokens",
+  () =>
+    Effect.gen(function* () {
+      const service = yield* ProjectContextService.ProjectContextService;
+      const projectId = ProjectId.make("project-reanchor-concurrent");
+      const deliveryKey = "pthread-reanchor-concurrent:native-1";
+
+      yield* service.setInstructions({
+        projectId,
+        instructions: "Initial short rule.",
+      });
+      yield* service.upsertMemory({
+        projectId,
+        category: "convention",
+        title: "Pinned rule 1",
+        content: "A".repeat(900),
+        pinned: true,
+        actor: { kind: "user" },
+      });
+
+      // Turn 1 starts with unknown token telemetry (usedTokens: null -> l0AnchoredAtTokens: 0, lastObservedTokens: null).
+      const turn1 = yield* service.preparePromptContextDelivery({
+        projectId,
+        deliveryKey,
+        sessionMetrics: { usedTokens: null, compactionOrdinal: 0 },
+      });
+      expect(turn1.text).toContain("Initial short rule.");
+      yield* service.recordPromptContextDelivery(turn1.watermark);
+
+      // Turns 2 & 3 grow observed tokens to 30k then 50k (below 64k token_span threshold).
+      const turn2 = yield* service.preparePromptContextDelivery({
+        projectId,
+        deliveryKey,
+        sessionMetrics: { usedTokens: 30_000, maxTokens: 200_000, compactionOrdinal: 0 },
+      });
+      expect(turn2.text).toBe("");
+      yield* service.recordPromptContextDelivery(turn2.watermark);
+
+      const turn3 = yield* service.preparePromptContextDelivery({
+        projectId,
+        deliveryKey,
+        sessionMetrics: { usedTokens: 50_000, maxTokens: 200_000, compactionOrdinal: 0 },
+      });
+      expect(turn3.text).toBe("");
+      yield* service.recordPromptContextDelivery(turn3.watermark);
+
+      // Before Turn 4: update instructions to >2000 chars AND pin a second large L0 memory,
+      // while native token count drops sharply from 50k -> 12k (>=40% drop, no compaction turn item).
+      const longRuleMarker = "TAIL_MARKER_BEYOND_2000_CHARS";
+      const longInstructions = `${"R".repeat(2_300)} ${longRuleMarker}`;
+      yield* service.setInstructions({ projectId, instructions: longInstructions });
+      const newPinned = yield* service.upsertMemory({
+        projectId,
+        category: "decision",
+        title: "Pinned rule 2",
+        content: `${"B".repeat(900)} SECOND_PINNED_TAIL`,
+        pinned: true,
+        actor: { kind: "user" },
+      });
+
+      const turn4 = yield* service.preparePromptContextDelivery({
+        projectId,
+        deliveryKey,
+        sessionMetrics: { usedTokens: 12_000, maxTokens: 200_000, compactionOrdinal: 0 },
+      });
+      // P1-4: sharp drop vs lastObservedTokens (50k -> 12k) triggers compaction re-anchor even though l0AnchoredAtTokens was 0.
+      expect(turn4.reanchoredReason).toBe("compaction");
+      expect(turn4.text).toContain('<project_context_reanchor reason="compaction">');
+      // P1-2: freshly updated >2000-char instructions and newly pinned L0 memory are preserved intact.
+      expect(turn4.text).toContain(longRuleMarker);
+      expect(turn4.text).toContain(newPinned.id);
+      expect(turn4.text).toContain("SECOND_PINNED_TAIL");
+      yield* service.recordPromptContextDelivery(turn4.watermark);
+
+      // Turn 5 at 15k tokens does not repeat re-anchor or emit duplicate delta.
+      const turn5 = yield* service.preparePromptContextDelivery({
+        projectId,
+        deliveryKey,
+        sessionMetrics: { usedTokens: 15_000, maxTokens: 200_000, compactionOrdinal: 0 },
+      });
+      expect(turn5.text).toBe("");
+    }).pipe(Effect.provide(makeTestLayer())),
+);
+
+it.effect("clips UTF-16 surrogate pairs cleanly without leaving lone high surrogates", () =>
+  Effect.sync(() => {
+    const emojiInstructions = `${"a".repeat(9)}🚀tail`;
+    const formatted = formatProjectContextForPrompt({
+      instructions: emojiInstructions,
+      maxInstructionChars: 10,
+    });
+    // Index 9 is the high surrogate of 🚀; safeUtf16Slice must drop it rather than splitting the pair.
+    expect(formatted).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
+    expect(formatted).toContain("aaaaaaaaa\n...(truncated to fit context budget)");
+  }),
 );
 
 it.effect("emits per-project change revisions on mutations and ignores other projects", () =>

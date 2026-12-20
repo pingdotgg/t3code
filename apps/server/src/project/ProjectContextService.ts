@@ -4,8 +4,8 @@ import {
   EnvironmentId,
   formatPinnedProjectMemoriesForPrompt,
   formatProgressiveProjectContextForPrompt,
-  formatProjectContextDeltaForPrompt,
-  formatProjectContextReanchorForPrompt,
+  formatProjectContextDeltaResultForPrompt,
+  formatProjectContextReanchorResultForPrompt,
   formatSelectedProjectContextForPrompt,
   IsoDateTime,
   PositiveInt,
@@ -13,6 +13,10 @@ import {
   PROJECT_CONTEXT_REANCHOR_MAX_TURN_SPAN,
   PROJECT_CONTEXT_REANCHOR_TOKEN_DELTA,
   PROJECT_CONTEXT_REANCHOR_TURN_SPAN,
+  PROJECT_INSTRUCTIONS_INJECT_MAX_CHARS,
+  PROJECT_MEMORY_PINNED_INJECT_MAX_CHARS,
+  PROJECT_REANCHOR_INSTRUCTIONS_MAX_CHARS,
+  PROJECT_REANCHOR_PINNED_MAX_CHARS,
   ProjectId,
   ProjectLibraryItemId,
   ProjectLibraryItemKind,
@@ -84,12 +88,12 @@ const LibraryItemRow = Schema.Struct({
 
 const DeliveredMemoryWatermark = Schema.Struct({
   revision: PositiveInt,
-  tier: Schema.Literals(["l0", "l1", "l2"]),
+  tier: Schema.Literals(["l0", "l1", "l2", "omitted"]),
 });
 
 const DeliveredLibraryWatermark = Schema.Struct({
   updatedAt: IsoDateTime,
-  tier: Schema.Literals(["l1", "l2"]),
+  tier: Schema.Literals(["l1", "l2", "omitted"]),
 });
 
 const DeliveredProjectContextItems = Schema.Struct({
@@ -104,6 +108,9 @@ const ProjectContextAnchorState = Schema.Struct({
   deliveredTurnCount: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   l0AnchoredAtTurn: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   l0AnchoredAtTokens: Schema.NullOr(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+  lastObservedTokens: Schema.NullOr(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
   lastCompactionOrdinal: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
 });
 type ProjectContextAnchorState = typeof ProjectContextAnchorState.Type;
@@ -120,6 +127,7 @@ const DEFAULT_ANCHOR_STATE: ProjectContextAnchorState = {
   deliveredTurnCount: 0,
   l0AnchoredAtTurn: 0,
   l0AnchoredAtTokens: null,
+  lastObservedTokens: null,
   lastCompactionOrdinal: 0,
 };
 
@@ -283,24 +291,29 @@ function evaluateReanchorReason(input: {
     return null;
   }
 
-  if (usedTokens !== null && input.priorAnchor.l0AnchoredAtTokens !== null) {
-    // A sharp drop in native token usage (>=40% drop from >=20k) signals provider-side compaction.
+  if (usedTokens !== null) {
+    // A sharp drop vs the previous turn's observed token count (>=40% drop from >=20k) signals provider-side compaction.
+    const dropBaseline =
+      input.priorAnchor.lastObservedTokens ?? input.priorAnchor.l0AnchoredAtTokens;
     if (
-      input.priorAnchor.l0AnchoredAtTokens >= 20_000 &&
-      usedTokens <= Math.floor(input.priorAnchor.l0AnchoredAtTokens * 0.6)
+      dropBaseline !== null &&
+      dropBaseline >= 20_000 &&
+      usedTokens <= Math.floor(dropBaseline * 0.6)
     ) {
       return "compaction";
     }
-    const tokenGrowth = Math.max(0, usedTokens - input.priorAnchor.l0AnchoredAtTokens);
-    const effectiveTokenThreshold =
-      maxTokens !== null && maxTokens > 0
-        ? Math.min(
-            tokenDeltaThreshold,
-            Math.max(8_000, Math.floor(maxTokens * contextRatioThreshold)),
-          )
-        : tokenDeltaThreshold;
-    if (tokenGrowth >= effectiveTokenThreshold) {
-      return "token_span";
+    if (input.priorAnchor.l0AnchoredAtTokens !== null) {
+      const tokenGrowth = Math.max(0, usedTokens - input.priorAnchor.l0AnchoredAtTokens);
+      const effectiveTokenThreshold =
+        maxTokens !== null && maxTokens > 0
+          ? Math.min(
+              tokenDeltaThreshold,
+              Math.max(8_000, Math.floor(maxTokens * contextRatioThreshold)),
+            )
+          : tokenDeltaThreshold;
+      if (tokenGrowth >= effectiveTokenThreshold) {
+        return "token_span";
+      }
     }
   }
 
@@ -1213,12 +1226,17 @@ const make = Effect.gen(function* () {
         ...new Set(input.ids.map((id) => id.trim()).filter((id) => id.length > 0)),
       ];
       if (uniqueIds.length === 0) return "";
+      const activeMemories = yield* listMemories({ projectId: input.projectId });
+      const pinnedL0Ids = new Set<string>(
+        formatPinnedProjectMemoriesForPrompt(activeMemories).includedIds,
+      );
       const memoryIds = uniqueIds
-        .filter((id) => !id.startsWith("plib_"))
+        .filter((id) => !id.startsWith("plib_") && !pinnedL0Ids.has(id))
         .map((id) => ProjectMemoryId.make(id));
       const libraryItemIds = uniqueIds
         .filter((id) => !id.startsWith("pmem_"))
         .map((id) => ProjectLibraryItemId.make(id));
+      if (memoryIds.length === 0 && libraryItemIds.length === 0) return "";
       const items = yield* readContextItems({
         projectId: input.projectId,
         memoryIds,
@@ -1393,6 +1411,7 @@ const make = Effect.gen(function* () {
           deliveredTurnCount: 1,
           l0AnchoredAtTurn: hasL0Content ? 1 : 0,
           l0AnchoredAtTokens: hasL0Content ? (usedTokens ?? 0) : null,
+          lastObservedTokens: usedTokens,
           lastCompactionOrdinal: compactionOrdinal,
         };
         return {
@@ -1408,6 +1427,7 @@ const make = Effect.gen(function* () {
         deliveredTurnCount: 1,
         l0AnchoredAtTurn: prior.instructionsFingerprint !== "" ? 1 : 0,
         l0AnchoredAtTokens: prior.instructionsFingerprint !== "" ? 0 : null,
+        lastObservedTokens: null,
       }));
       const nextTurnCount = priorAnchor.deliveredTurnCount + 1;
 
@@ -1463,7 +1483,11 @@ const make = Effect.gen(function* () {
           continue;
         }
         if (prev !== undefined && prev.revision === entry.revision) {
-          if (prev.tier === desiredTier || (prev.tier === "l2" && desiredTier === "l1")) {
+          if (
+            prev.tier === desiredTier ||
+            (prev.tier === "l2" && desiredTier === "l1") ||
+            (prev.tier === "omitted" && desiredTier === "l1")
+          ) {
             continue;
           }
           if (desiredTier === "l0") {
@@ -1480,7 +1504,11 @@ const make = Effect.gen(function* () {
           nextMemories[entry.id] = { revision: entry.revision, tier: "l0" };
         } else {
           const note =
-            prev === undefined ? undefined : prev.tier === "l0" ? "unpinned, updated" : "updated";
+            prev === undefined || prev.tier === "omitted"
+              ? undefined
+              : prev.tier === "l0"
+                ? "unpinned, updated"
+                : "updated";
           deltaManifestMemories.push({ entry, note });
           nextMemories[entry.id] = { revision: entry.revision, tier: "l1" };
         }
@@ -1488,13 +1516,16 @@ const make = Effect.gen(function* () {
 
       for (const priorId of Object.keys(effectivePriorItems.memories)) {
         if (!activeMemoryById.has(priorId as ProjectMemoryId)) {
-          removedMemoryIds.push(priorId);
+          if (effectivePriorItems.memories[priorId]?.tier !== "omitted") {
+            removedMemoryIds.push(priorId);
+          }
           delete nextMemories[priorId];
         }
       }
-      const hadPriorMemories =
-        Object.keys(effectivePriorItems.memories).length > 0 || prior.memoriesFingerprint !== "";
-      const allMemoriesCleared = activeMemories.length === 0 && hadPriorMemories;
+      const hadVisiblePriorMemories =
+        Object.values(effectivePriorItems.memories).some((entry) => entry.tier !== "omitted") ||
+        (parsedPriorItems === null && prior.memoriesFingerprint !== "");
+      const allMemoriesCleared = activeMemories.length === 0 && hadVisiblePriorMemories;
 
       const nextLibrary: Record<string, typeof DeliveredLibraryWatermark.Type> = {
         ...effectivePriorItems.library,
@@ -1516,7 +1547,9 @@ const make = Effect.gen(function* () {
 
       for (const priorId of Object.keys(effectivePriorItems.library)) {
         if (!activeLibraryById.has(priorId as ProjectLibraryItemId)) {
-          removedLibraryIds.push(priorId);
+          if (effectivePriorItems.library[priorId]?.tier !== "omitted") {
+            removedLibraryIds.push(priorId);
+          }
           delete nextLibrary[priorId];
         }
       }
@@ -1528,19 +1561,57 @@ const make = Effect.gen(function* () {
         sessionMetrics: input.sessionMetrics,
       });
 
+      const applyDeltaWatermarks = (
+        deltaResult: ReturnType<typeof formatProjectContextDeltaResultForPrompt>,
+      ) => {
+        for (const id of deltaResult.omittedPinnedIds) {
+          const entry = activeMemoryById.get(id);
+          if (entry !== undefined) {
+            nextMemories[id] = { revision: entry.revision, tier: "omitted" };
+          }
+        }
+        for (const id of deltaResult.omittedManifestMemoryIds) {
+          const entry = activeMemoryById.get(id);
+          if (entry !== undefined) {
+            nextMemories[id] = { revision: entry.revision, tier: "omitted" };
+          }
+        }
+        for (const id of deltaResult.omittedManifestLibraryIds) {
+          const item = activeLibraryById.get(id);
+          if (item !== undefined) {
+            nextLibrary[id] = { updatedAt: item.updatedAt, tier: "omitted" };
+          }
+        }
+      };
+
       const sections: Array<string> = [];
       if (reanchorReason !== null) {
-        const reanchorText = formatProjectContextReanchorForPrompt({
+        // Never truncate freshly updated instructions or pinned memories down to the tighter re-anchor budget.
+        const reanchorResult = formatProjectContextReanchorResultForPrompt({
           reason: reanchorReason,
           instructions: snapshot.instructions,
           memories: activeMemories,
+          maxInstructionChars: instructionsChanged
+            ? PROJECT_INSTRUCTIONS_INJECT_MAX_CHARS
+            : PROJECT_REANCHOR_INSTRUCTIONS_MAX_CHARS,
+          maxPinnedChars:
+            deltaPinnedMemories.length > 0
+              ? PROJECT_MEMORY_PINNED_INJECT_MAX_CHARS
+              : PROJECT_REANCHOR_PINNED_MAX_CHARS,
           remoteHome: input.remoteHome,
         });
-        if (reanchorText.length > 0) {
-          sections.push(reanchorText);
+        if (reanchorResult.text.length > 0) {
+          sections.push(reanchorResult.text);
+        }
+        const reanchoredPinnedSet = new Set<string>(reanchorResult.includedPinnedIds);
+        for (const entry of deltaPinnedMemories) {
+          if (!reanchoredPinnedSet.has(entry.id)) {
+            deltaManifestMemories.push({ entry, note: "pinned, overflowed L0" });
+            nextMemories[entry.id] = { revision: entry.revision, tier: "l1" };
+          }
         }
         // Any remaining non-L0 delta items (L1 index updates, removals, clears) stay separate.
-        const residualDelta = formatProjectContextDeltaForPrompt({
+        const residualDelta = formatProjectContextDeltaResultForPrompt({
           instructionsCleared,
           manifestMemories: deltaManifestMemories,
           removedMemoryIds,
@@ -1549,11 +1620,12 @@ const make = Effect.gen(function* () {
           removedLibraryIds,
           remoteHome: input.remoteHome,
         });
-        if (residualDelta.length > 0) {
-          sections.push(residualDelta);
+        applyDeltaWatermarks(residualDelta);
+        if (residualDelta.text.length > 0) {
+          sections.push(residualDelta.text);
         }
       } else {
-        const deltaText = formatProjectContextDeltaForPrompt({
+        const deltaResult = formatProjectContextDeltaResultForPrompt({
           instructions: instructionsChanged ? snapshot.instructions : undefined,
           instructionsCleared,
           pinnedMemories: deltaPinnedMemories,
@@ -1564,8 +1636,9 @@ const make = Effect.gen(function* () {
           removedLibraryIds,
           remoteHome: input.remoteHome,
         });
-        if (deltaText.length > 0) {
-          sections.push(deltaText);
+        applyDeltaWatermarks(deltaResult);
+        if (deltaResult.text.length > 0) {
+          sections.push(deltaResult.text);
         }
       }
 
@@ -1593,6 +1666,7 @@ const make = Effect.gen(function* () {
           : shouldResetAnchor
             ? (usedTokens ?? 0)
             : priorAnchor.l0AnchoredAtTokens,
+        lastObservedTokens: usedTokens ?? priorAnchor.lastObservedTokens,
         lastCompactionOrdinal: Math.max(priorAnchor.lastCompactionOrdinal, compactionOrdinal),
       };
 
