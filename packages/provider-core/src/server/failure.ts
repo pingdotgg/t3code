@@ -311,36 +311,24 @@ function replaceUnsafeControlCharacters(value: string): string {
   return sanitized.join("");
 }
 
+// Words that follow "Bearer"/"Basic" in error prose ("Missing bearer or basic authentication")
+// rather than a credential. Header values are redacted whole before this check runs.
 const AUTH_SCHEME_PROSE_RE =
   /^(?:or|and|auth|authentication|authorization|tokens?|credentials?|headers?|scheme)[.!?)]*$/iu;
-const AUTH_HEADER_PREFIX_RE = /(?:^|[\s,;({[])[\w-]*authorization$/iu;
-
-function isAuthHeaderPrefix(input: string, offset: number): boolean {
-  let i = offset;
-  while (i > 0 && /\s/u.test(input.charAt(i - 1))) i -= 1;
-  if (i === 0 || (input[i - 1] !== ":" && input[i - 1] !== "=")) return false;
-  i -= 1;
-  while (i > 0 && /\s/u.test(input.charAt(i - 1))) i -= 1;
-  return AUTH_HEADER_PREFIX_RE.test(input.slice(Math.max(0, i - 128), i));
-}
 
 function redactProviderFailureText(value: string): string {
   return replaceUnsafeControlCharacters(value)
     .replace(/\bhttps?:\/\/[^\s<>"']+/giu, redactUrl)
     .replace(
-      /\b(Bearer|Basic)\s+([^\s,;]+)/giu,
-      (match, scheme: string, token: string, offset: number, input: string) =>
-        AUTH_SCHEME_PROSE_RE.test(token) && !isAuthHeaderPrefix(input, offset)
-          ? match
-          : `${scheme} [REDACTED]`,
-    )
-    .replace(
       /(["'][\w-]*(?:access[_-]?token|api[_-]?key|authorization|credential|password|secret|token)["']\s*:\s*["'])[^"']*(["'])/giu,
       "$1[REDACTED]$2",
     )
     .replace(
-      /((?<![\w-])[\w-]*(?:access[_-]?token|api[_-]?key|authorization|credential|password|secret|token)\b\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;]+)/giu,
+      /((?<![\w-])[\w-]*(?:access[_-]?token|api[_-]?key|authorization|credential|password|secret|token)\b\s*[:=]\s*)(?:"[^"]*"|'[^']*'|(?:(?:Bearer|Basic)\s+)?[^\s,;]+)/giu,
       "$1[REDACTED]",
+    )
+    .replace(/\b(Bearer|Basic)\s+([^\s,;]+)/giu, (match, scheme: string, token: string) =>
+      AUTH_SCHEME_PROSE_RE.test(token) ? match : `${scheme} [REDACTED]`,
     )
     .replace(/\bsk-[A-Za-z0-9_-]{16,}\b/gu, "[REDACTED]")
     .trim();
