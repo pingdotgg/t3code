@@ -138,6 +138,7 @@ describe("V2 preview upgrade", () => {
         [156, "RemoteDelegatedTaskIndex"],
         [157, "LiveWindowReadIndexes"],
         [158, "TaskFolderBaseBranch"],
+        [159, "DeletedThreadWorktreeIndex"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* sql`SELECT * FROM orchestration_v2_legacy_imports`, imports);
@@ -319,6 +320,7 @@ describe("V2 preview upgrade", () => {
         [156, "RemoteDelegatedTaskIndex"],
         [157, "LiveWindowReadIndexes"],
         [158, "TaskFolderBaseBranch"],
+        [159, "DeletedThreadWorktreeIndex"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
