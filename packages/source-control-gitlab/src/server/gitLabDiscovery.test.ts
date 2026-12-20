@@ -51,7 +51,8 @@ ${defaultHostOnly}`;
 );
 
 // A second login has to change `accounts`, or the registry keeps its cached "unknown" answers.
-// --all waits on every configured host, so a signed-in current host must not trigger it.
+// With gitlab.com as the current host, glab through 1.128 prints every host without --all, which
+// waits on every configured host and so must not be asked once the current host is signed in.
 it.effect("lists every login the plain auth status reports without asking for --all", () =>
   Effect.gen(function* () {
     const authCalls: Array<ReadonlyArray<string>> = [];

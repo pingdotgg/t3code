@@ -161,9 +161,10 @@ export const discovery = {
   label: "GitLab",
   executable: "glab",
   versionArgs: ["--version"],
-  // Without --all, glab 1.79+ checks only the current host unless that is gitlab.com; older
-  // glab lists every host and rejects --all. --all waits on every host, so ask it only after
-  // the current host reports signed out; `accounts` holds whichever logins that left listed.
+  // Without --all, glab 1.79+ lists every host only when the current one (the checkout's remote,
+  // else the configured host) is gitlab.com; older glab lists every host and rejects --all.
+  // --all waits on every host, so ask it only after the current host reports signed out:
+  // `accounts` misses the other logins behind a signed-in self-hosted current host.
   authArgs: ["auth", "status"],
   // A probe that names no host covers every host glab has a login for, so it runs without the
   // environment token; the default host is asked with it last, by name.
