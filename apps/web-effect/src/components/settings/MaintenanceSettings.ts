@@ -1,6 +1,10 @@
-import { Command, Component, Router, UiSchema } from "effect/ui";
+import { Command, Component, Router, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
-import { BackgroundActivityProfile, type BackgroundActivityOverrides } from "@t3tools/contracts";
+import {
+  AgentFeedbackMode,
+  BackgroundActivityProfile,
+  type BackgroundActivityOverrides,
+} from "@t3tools/contracts";
 import { resolveBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
 import * as Duration from "effect/Duration";
 import * as Schema from "effect/Schema";
@@ -18,7 +22,7 @@ import {
   settledWrite,
   withPendingPatches,
 } from "./dataServerSettings.ts";
-import { InheritanceBadge } from "./DataSettingInheritance.ts";
+import { AGENT_FEEDBACK_MODE_LABELS, InheritanceBadge } from "./DataSettingInheritance.ts";
 import { DataStorageCleanup } from "./DataStorageCleanup.ts";
 import { Icons } from "../Icons.ts";
 import { SettingsSectionProps } from "./SettingsSectionProps.ts";
@@ -47,7 +51,19 @@ import {
   scopedWrite,
 } from "./DataProjectScope.ts";
 import * as SettingsDataApi from "../../services/SettingsDataApi.ts";
+import * as ServerSettingsApi from "../../services/ServerSettingsApi.ts";
+import * as Stream from "effect/Stream";
 import * as Effect from "effect/Effect";
+
+const AGENT_FEEDBACK_MODE_DESCRIPTIONS: Record<AgentFeedbackMode, string> = {
+  off: msg("Agents send no feedback to the T3 team."),
+  "on-request": msg(
+    "When you ask, agents show you a short report about T3 Code and send it to the T3 team if you approve.",
+  ),
+  auto: msg(
+    "Agents also report T3 Code problems they hit on their own, such as a T3 tool that failed.",
+  ),
+};
 
 export const MaintenanceSettingsModel = Schema.Struct({
   settings: Schema.NullOr(DataServerSettings),
@@ -55,6 +71,8 @@ export const MaintenanceSettingsModel = Schema.Struct({
   error: Schema.NullOr(Schema.String),
   advancedOpen: Schema.Boolean,
   intervalDrafts: Schema.Record(Schema.String, Schema.String),
+  /** The environment honors agent feedback; older servers drop the setting. */
+  agentFeedbackSupported: Schema.Boolean,
 });
 export type MaintenanceSettingsModel = typeof MaintenanceSettingsModel.Type;
 
@@ -84,6 +102,7 @@ export const MaintenanceSettingsMessage = UiSchema.TaggedEnum({
   SucceededUpdateDataSettings: { settings: DataServerSettings },
   FailedUpdateDataSettings: { message: Schema.String },
   PressedViewDiagnostics: {},
+  ReceivedAgentFeedbackSupport: { supported: Schema.Boolean },
   ToggledAdvancedBackground: {},
   ClosedAdvancedBackground: {},
   OpenedAdvancedBackground: {},
@@ -240,8 +259,11 @@ export const MaintenanceSettings = Html.component({
         error: null,
         advancedOpen: false,
         intervalDrafts: {},
+        agentFeedbackSupported: false,
       }),
     update: {
+      ReceivedAgentFeedbackSupport: ($, { supported }) =>
+        $.evolve({ agentFeedbackSupported: supported }),
       ReceivedSettings: ($, { settings }) =>
         $.evolve({ settings: withPendingPatches(settings, $.model.pendingPatches) }),
       FailedSettings: ($, { message }) =>
@@ -349,6 +371,21 @@ export const MaintenanceSettings = Html.component({
       dataSettingsSubscription<MaintenanceSettingsMessage>(
         (settings) => MaintenanceSettingsMessage.ReceivedSettings({ settings }),
         (message) => MaintenanceSettingsMessage.FailedSettings({ message }),
+      ),
+      Subscription.make(
+        "agent-feedback-support",
+        Stream.unwrap(
+          Effect.map(ServerSettingsApi.ServerSettingsApi, (api) =>
+            api.serverState.pipe(
+              Stream.map((state) => state.agentFeedback),
+              Stream.changes,
+              Stream.map((supported) =>
+                MaintenanceSettingsMessage.ReceivedAgentFeedbackSupport({ supported }),
+              ),
+              Stream.catch(() => Stream.empty),
+            ),
+          ),
+        ),
       ),
     ],
     view: (h, model) => {
@@ -703,6 +740,30 @@ export const MaintenanceSettings = Html.component({
           title: m(msg("Diagnostics")),
           id: "diagnostics-section",
           children: [
+            model.agentFeedbackSupported && !environmentWide
+              ? Settings.Row(h, {
+                  id: "agent-feedback",
+                  title: m(msg("Agent feedback")),
+                  badge: layers("agentFeedback"),
+                  description: m(AGENT_FEEDBACK_MODE_DESCRIPTIONS[settings.agentFeedback.mode]),
+                  control: SettingsSelect(h, {
+                    key: "agent-feedback",
+                    value: settings.agentFeedback.mode,
+                    label: m(msg("Agent feedback")),
+                    options: AgentFeedbackMode.literals.map((mode) => ({
+                      value: mode,
+                      label: m(AGENT_FEEDBACK_MODE_LABELS[mode]),
+                    })),
+                    onChange: (value) => {
+                      const mode = AgentFeedbackMode.literals.find(
+                        (candidate) => candidate === value,
+                      );
+                      return mode ? change({ agentFeedback: { mode } }) : undefined;
+                    },
+                    width: "w-full sm:w-40",
+                  }),
+                })
+              : null,
             Settings.Row(h, {
               id: "diagnostics",
               title: m(msg("Diagnostics")),

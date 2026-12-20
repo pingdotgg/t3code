@@ -88,7 +88,7 @@ const WRITING_STYLE_LABELS: Record<string, string> = {
   custom: msg("Custom instructions"),
 };
 
-/** The agent feedback picker's labels in Labs, which its inherited values show too. */
+/** The agent feedback picker's labels in Maintenance, which its inherited values show too. */
 export const AGENT_FEEDBACK_MODE_LABELS: Record<AgentFeedbackMode, string> = {
   off: msg("Off"),
   "on-request": msg("When I ask"),

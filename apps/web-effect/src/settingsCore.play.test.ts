@@ -161,7 +161,7 @@ it.effect(
 it.effect("an agent feedback target asks for an environment that supports it", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(SettingsHarness, {
-      ...props("labs"),
+      ...props("maintenance"),
       environments: [
         { environmentId: EnvironmentId.make("local"), label: "Laptop", primary: true },
       ],
