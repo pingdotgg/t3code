@@ -2,10 +2,15 @@ import * as NodeSqlite from "node:sqlite";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as TestConsole from "effect/testing/TestConsole";
+import { Command } from "effect/cli";
 
+import { servicePreflightCommand } from "../cli/servicePreflight.ts";
 import { databaseMigrationHead } from "../persistence/databaseMigrationHead.ts";
 import {
   BUILD_MIGRATION_HEAD,
@@ -99,6 +104,57 @@ it.each([
 });
 
 it.layer(NodeServices.layer)("service preflight database", (it) => {
+  const launcher = { protocol: SERVICE_LAUNCHER_PROTOCOL, childVersion: "0.1.16" };
+  // A running launcher outlives updates and keeps its protocol, so only its context tells them apart.
+  it.effect.each([
+    ["the server, under an older launcher", "ready", launcher, {}],
+    [
+      "the server, after an older launcher timed out",
+      "blocked",
+      { ...launcher, update: timedOut },
+      {},
+    ],
+    [
+      "the server, after a timeout under a launcher that waits for migrations",
+      "ready",
+      { ...launcher, update: timedOut, waitsForMigrations: true },
+      {},
+    ],
+    [
+      "`t3 update` in a T3 terminal, after an older launcher timed out",
+      "ready",
+      { ...launcher, update: timedOut },
+      { T3CODE_THREAD_ID: "thread-1" },
+    ],
+    ["`t3 update` in a plain shell", "ready", undefined, {}],
+  ] as const)("an update of a small database asked for by %s is %s", ([, status, context, env]) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const databasePath = path.join(
+        yield* fs.makeTempDirectoryScoped({ prefix: "t3-preflight-" }),
+        "statev2.sqlite",
+      );
+      const db = new NodeSqlite.DatabaseSync(databasePath);
+      db.exec("CREATE TABLE effect_sql_migrations (migration_id INTEGER PRIMARY KEY, name TEXT)");
+      db.close();
+      yield* Command.runWith(servicePreflightCommand, { version: "9.8.7" })([
+        "--database-path",
+        databasePath,
+        "--launcher-protocol",
+        String(SERVICE_LAUNCHER_PROTOCOL),
+      ]).pipe(
+        Effect.provideService(HostProcess.Environment, {
+          ...env,
+          ...(context === undefined
+            ? {}
+            : { T3_SERVICE_LAUNCHER_CONTEXT: JSON.stringify(context) }),
+        }),
+      );
+      expect(JSON.parse((yield* TestConsole.logLines).join(""))).toMatchObject({ status });
+    }).pipe(Effect.provide(Layer.fresh(TestConsole.layer))),
+  );
+
   it.effect("blocks a database that a newer build migrated", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

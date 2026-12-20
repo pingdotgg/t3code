@@ -50,7 +50,8 @@ export type ServicePreflightResult =
       readonly reason: string;
     };
 
-/** What a trial under the running service's launcher risks; absent for a local `t3 update`. */
+/** What a trial risks under a launcher that may have a fixed deadline. Absent for a local
+    `t3 update` and under a launcher that says it waits for migrations. */
 export interface ServicePreflightTrial {
   /** The runtime a protocol-3 launcher was installed from. */
   readonly launcherVersion?: string | undefined;
@@ -112,6 +113,7 @@ export function runServicePreflight(input: {
     "Nothing was stopped or changed.",
     `On the server machine, in a terminal outside T3 Code, stop the service, copy ${input.databasePath} with its -wal and -shm files (this way makes no backup), then run \`t3 update --yes\`.`,
     "It has no time limit, and the server is down until the upgrade ends.",
+    "It also starts a current launcher, which waits while the database upgrades, so later updates can run from the app.",
   ];
   if (
     launcherProtocol === 3 &&
@@ -126,7 +128,6 @@ export function runServicePreflight(input: {
         `The background service still runs the service launcher from t3@${launcherVersion}, which rolls an update back if it is not ready within 2 minutes.`,
         `t3@${version} has database migrations to run, and they can take longer than that.`,
         ...runLocally,
-        "It also moves the service to a current launcher, so later updates from the app get 30 minutes.",
       ].join(" "),
     };
   }
@@ -135,7 +136,8 @@ export function runServicePreflight(input: {
       status: "blocked",
       version,
       reason: [
-        `The last update from the app ran out of time upgrading the database and was rolled back, and t3@${version} would repeat that work.`,
+        "The last update from the app was rolled back because the server was not ready in time.",
+        `The background service's launcher does not confirm that it waits for a long database upgrade, so t3@${version} could be rolled back the same way.`,
         ...runLocally,
       ].join(" "),
     };
@@ -150,7 +152,8 @@ export function runServicePreflight(input: {
       status: "blocked",
       version,
       reason: [
-        `Upgrading this ${Math.round(liveBytes / 1024 ** 3)} GiB database to t3@${version} is likely to take longer than the 30 minutes an update from the app gets.`,
+        `Upgrading this ${Math.round(liveBytes / 1024 ** 3)} GiB database to t3@${version} is likely to take more than 30 minutes.`,
+        "The background service's launcher does not confirm that it waits that long, so the update could be rolled back.",
         ...runLocally,
       ].join(" "),
     };

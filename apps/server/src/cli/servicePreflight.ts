@@ -26,13 +26,17 @@ const trialUnderLauncher = Effect.fn("cli.service_preflight.trial")(function* (
   const environment = yield* HostProcess.Environment;
   const context = environment[SERVICE_LAUNCHER_CONTEXT_ENV];
   if (context === undefined || environment[AGENT_THREAD_ENV]) return undefined;
+  // Only the running launcher can say this. The installed unit can name a newer runtime than the
+  // one still running: a committed update repoints it without restarting the launcher.
+  const launcher = decodeServiceLauncherContext(context);
+  if (launcher?.waitsForMigrations) return undefined;
   const available = yield* HostProcess.AvailableMemoryBytes;
   return {
     launcherVersion:
       launcherProtocol === 3
         ? yield* installedLauncherVersion().pipe(Effect.provide(ProcessRunner.layer))
         : undefined,
-    lastUpdate: decodeServiceLauncherContext(context)?.update,
+    lastUpdate: launcher?.update,
     liveBytes: databaseLiveBytes(databasePath),
     cacheBytes: migrationPrefetchBytes(available()),
   };

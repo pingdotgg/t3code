@@ -500,9 +500,9 @@ const LONG_MIGRATION_IDS: ReadonlySet<number> = new Set([
   161, 163, 165, 168,
 ]);
 
-// The newest migration that can outlast the service launcher's update deadline on a large
-// database. A remote update refuses a large database with it pending. Move this to a newer
-// migration that rebuilds indexes over every turn item, event, or message.
+// The newest migration that can outlast the fixed 30-minute deadline of older service launchers on
+// a large database. Under one, a remote update refuses a large database with it pending. Move this
+// to a newer migration that rebuilds indexes over every turn item, event, or message.
 export const LATEST_DEADLINE_BREAKING_MIGRATION_ID = 139;
 
 // Node accounts for the process's cgroup limit. Leave room for the WAL and other allocations.
