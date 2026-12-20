@@ -18,6 +18,7 @@ import {
   type ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -1003,13 +1004,21 @@ export const ProviderEvents = {
       threadId,
       `steer ${input.status}${input.atPromptStart === true ? " at prompt start" : ""}`,
       Effect.fn("Story.Provider.steerUpdated")(function* (turn, ctx) {
-        const { turnItems } = yield* projectionOf(ctx.orchestrator, turn.threadId);
+        const { turnItems, messages, runs } = yield* projectionOf(ctx.orchestrator, turn.threadId);
+        const run = runs.find((candidate) => candidate.id === turn.runId);
         const steer = turnItems.findLast(
           (item) =>
-            item.type === "user_message" &&
-            (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer"),
+            (item.type === "user_message" &&
+              (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer")) ||
+            (item.type === "notification" &&
+              item.runId === turn.runId &&
+              (run === undefined ||
+                item.id !== IdAllocator.derive.userTurnItem({ messageId: run.userMessageId }))),
         );
-        if (steer?.type !== "user_message" || steer.runId === null) {
+        const messageId = messages.find(
+          (message) => IdAllocator.derive.userTurnItem({ messageId: message.id }) === steer?.id,
+        )?.id;
+        if (steer?.runId == null || messageId === undefined) {
           return yield* new StepFailed({
             message: `Provider.steerUpdated: ${turn.threadId} has no steer`,
           });
@@ -1021,15 +1030,21 @@ export const ProviderEvents = {
               driver: turn.driver,
               threadId: turn.threadId,
               runId: steer.runId,
-              messageId: steer.messageId,
+              messageId,
               status: input.status,
               ...(input.atPromptStart === undefined ? {} : { atPromptStart: input.atPromptStart }),
             },
           ],
-          ingested: (event) =>
-            event.type === "turn-item.updated" &&
-            event.payload.id === steer.id &&
-            event.payload.status === input.status,
+          // A repeated status, or a launch notice dropped unread, changes nothing.
+          ...(steer.status === input.status ||
+          (steer.type === "notification" && input.status === "cancelled")
+            ? {}
+            : {
+                ingested: (event: OrchestrationV2DomainEvent) =>
+                  event.type === "turn-item.updated" &&
+                  event.payload.id === steer.id &&
+                  event.payload.status === input.status,
+              }),
         };
       }),
     ),

@@ -56,7 +56,8 @@ function compileThreadSearchQuery(query: string): CompiledThreadSearchQuery {
   const folded = foldThreadSearchCase(query);
   const composed = foldThreadSearchCase(query.normalize("NFC"));
   const decomposed = foldThreadSearchCase(query.normalize("NFD"));
-  const forms = [...new Set([folded, composed, decomposed])];
+  // Try decomposed first so composed İ matches the full I\u0307 instead of stopping at I.
+  const forms = [...new Set([decomposed, folded, composed])];
   const words = folded.split(/\s+/);
   let pattern: RegExp | null = null;
   if (words.length > 1 || forms.length > 1) {
@@ -65,7 +66,7 @@ function compileThreadSearchQuery(query: string): CompiledThreadSearchQuery {
     const alternatives = forms.map((form) => form.split(/\s+/).map(escapeRegExp).join("\\s+"));
     if (forms.length > 1) {
       alternatives[forms.indexOf(decomposed)] += WHOLE_CHARACTER_END;
-      if (forms.length > 2) alternatives[0] += wholeCharacterEndFor(folded);
+      if (forms.length > 2) alternatives[forms.indexOf(folded)] += wholeCharacterEndFor(folded);
       const literal = alternatives[forms.indexOf(composed)]!;
       const mixed = matchMixedForms(literal);
       if (mixed !== literal) alternatives.push(mixed);

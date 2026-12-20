@@ -2045,6 +2045,63 @@ it.effect("a stalled cancellation cleanup retry does not stop another run's time
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+it.effect("a cancelled run's cleanup cut off by restarts runs again each time and finishes", () =>
+  Effect.gen(function* () {
+    // More restarts than a cleanup has tries, each while it is still at work.
+    const started = Array.from({ length: 5 }, () => Deferred.makeUnsafe<void>());
+    let tries = 0;
+    const slow = workflow(
+      "slowCleanup",
+      {
+        version: 1,
+        payload: Schema.Struct({}),
+        onEnd: () =>
+          Effect.suspend(() => {
+            const at = started[tries++];
+            return at === undefined
+              ? Effect.void
+              : Effect.andThen(Deferred.succeed(at, undefined), Effect.never);
+          }),
+      },
+      () => Effect.asVoid(wait("hold", { returns: Schema.Null })),
+    );
+    const { boot } = yield* harness();
+    const cleanupOf = (runId: string) =>
+      Stream.unwrap(
+        Effect.map(Workflows.Workflows, (workflows) =>
+          workflows.watch.pipe(
+            Stream.mapEffect(() => workflows.get(runId)),
+            Stream.map((run) => run.steps.find((step) => step.name === "onEnd")),
+          ),
+        ),
+      );
+    const runId = yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const { runId } = yield* workflows.start("slowCleanup", {}, { idempotencyKey: "slow" });
+        yield* workflows.waitFor(runId, status("waiting"));
+        yield* workflows.cancel(runId, "not needed");
+        yield* Deferred.await(started[0]!);
+        return runId;
+      }),
+      [slow],
+    );
+    for (const at of started.slice(1)) {
+      const step = yield* boot(
+        Effect.andThen(Deferred.await(at), Stream.runHead(cleanupOf(runId))),
+        [slow],
+      );
+      // Started again at once, and the try the restart cut off is not counted.
+      assert.equal(Option.getOrThrow(step)?.attempts, 1);
+    }
+    const cleaned = yield* boot(
+      Stream.runHead(Stream.filter(cleanupOf(runId), (step) => step?.status === "completed")),
+      [slow],
+    );
+    assert.equal(Option.getOrThrow(cleaned)?.attempts, 1);
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect("an invoked run reports how it ended, and cancelling the parent cancels it", () =>
   Effect.gen(function* () {
     const { boot } = yield* harness();
@@ -2851,6 +2908,17 @@ it.effect("a daily schedule written another way after a restart keeps its next t
     ]);
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
+
+it("a daily schedule keeps its weekdays when the caller's array changes", () => {
+  const weekdays = [3, 1, 1];
+  const trigger = daily("09:00", { weekdays });
+  weekdays.splice(0, weekdays.length, 0);
+  assert.deepStrictEqual(trigger, {
+    kind: "schedule",
+    id: "daily:09:00:1,3",
+    schedule: { type: "fixed_time", timeOfDay: "09:00", weekdays: [1, 3] },
+  });
+});
 
 it.effect("does not run an issue trigger again after its skipped run is pruned", () =>
   Effect.gen(function* () {
