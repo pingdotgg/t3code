@@ -57,7 +57,6 @@ export function makeThreadOpenLedger(): ThreadOpenLedger {
   const sentOpens = new Map<string, number>();
   // When this client last opened each thread, sent or not.
   const localOpens = new Map<EnvironmentId, Map<string, number>>();
-  let localOpensVersion = 0;
   let lastOpenedKey: string | null = null;
   // A keystroke ranks the same shells again, so a subject is built once per shell.
   const subjects = new WeakMap<
@@ -66,21 +65,17 @@ export function makeThreadOpenLedger(): ThreadOpenLedger {
       readonly projectTitle: string | null | undefined;
       readonly environmentLabel: string | null | undefined;
       readonly localOpenedAt: number;
-      opensVersion: number;
       readonly subject: ThreadSearchSubject;
     }
   >();
   return {
     claim: (environmentId, threadId, now) => {
-      const byThread = localOpens.get(environmentId);
-      if (now > (byThread?.get(threadId) ?? Number.NEGATIVE_INFINITY)) {
-        if (byThread !== undefined) {
-          byThread.set(threadId, now);
-        } else {
-          localOpens.set(environmentId, new Map([[threadId, now]]));
-        }
-        localOpensVersion += 1;
+      let byThread = localOpens.get(environmentId);
+      if (byThread === undefined) {
+        byThread = new Map();
+        localOpens.set(environmentId, byThread);
       }
+      if (now > (byThread.get(threadId) ?? Number.NEGATIVE_INFINITY)) byThread.set(threadId, now);
       const key = `${environmentId}:${threadId}`;
       if (
         key === lastOpenedKey &&
@@ -97,35 +92,22 @@ export function makeThreadOpenLedger(): ThreadOpenLedger {
     },
     subject: (thread, projectTitle, environmentLabel) => {
       const cached = subjects.get(thread);
-      let localOpenedAt: number | undefined;
+      const localOpenedAt = localOpens.get(thread.environmentId)?.get(thread.id) ?? 0;
       if (
         cached !== undefined &&
         cached.projectTitle === projectTitle &&
-        cached.environmentLabel === environmentLabel
+        cached.environmentLabel === environmentLabel &&
+        cached.localOpenedAt === localOpenedAt
       ) {
-        if (cached.opensVersion === localOpensVersion) {
-          return cached.subject;
-        }
-        localOpenedAt = localOpens.get(thread.environmentId)?.get(thread.id) ?? 0;
-        if (cached.localOpenedAt === localOpenedAt) {
-          cached.opensVersion = localOpensVersion;
-          return cached.subject;
-        }
+        return cached.subject;
       }
-      localOpenedAt ??= localOpens.get(thread.environmentId)?.get(thread.id) ?? 0;
       const subject = buildThreadSearchSubject(
         thread,
         projectTitle,
         environmentLabel,
         localOpenedAt,
       );
-      subjects.set(thread, {
-        projectTitle,
-        environmentLabel,
-        localOpenedAt,
-        opensVersion: localOpensVersion,
-        subject,
-      });
+      subjects.set(thread, { projectTitle, environmentLabel, localOpenedAt, subject });
       return subject;
     },
     recency: (thread) =>
