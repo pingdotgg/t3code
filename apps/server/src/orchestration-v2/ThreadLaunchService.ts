@@ -1317,13 +1317,21 @@ const make = Effect.gen(function* () {
 
       let awaitAsyncSetup: Effect.Effect<void> = Effect.void;
       if (input.workspaceStrategy.type === "existing_worktree" && worktreePath !== null) {
+        const checkoutPath = worktreePath;
+        // A branchless retry restores the branch its first preparation recorded for this checkout.
+        const restoreBranch =
+          branch ??
+          (yield* threads.getThreadShell(threadId).pipe(
+            Effect.map((shell) => (shell?.worktreePath === checkoutPath ? shell.branch : null)),
+            Effect.orElseSucceed(() => null),
+          ));
         const claimed = yield* worktreeRestore
           .restoreAndRunSetup(
             {
               id: threadId,
               projectId: input.projectId,
               worktreePath,
-              branch,
+              branch: restoreBranch,
               linkOrigin: input.linkOrigin,
             },
             {

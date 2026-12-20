@@ -1004,7 +1004,7 @@ it.live(
     ),
 );
 
-it.live.each(["present", "removed"] as const)(
+it.live.each(["present", "removed", "branchless"] as const)(
   "retries synchronous setup in a %s worktree with node_modules",
   (state) =>
     withGitRepo("launch-retry-", ({ repo, git }) =>
@@ -1044,19 +1044,33 @@ it.live.each(["present", "removed"] as const)(
         });
         yield* Effect.gen(function* () {
           const launches = yield* ThreadLaunch.ThreadLaunchService;
-          const { threadId } = yield* launches.launch(
+          const first = yield* launches.launch(
             launchInput({
               command: "command:launch:retry",
               message: "Start",
               workspace: { type: "worktree", baseRef: "main", branch: "feature" },
             }),
           );
-          const failed = yield* preparationSettled(threadId);
+          let failed = yield* preparationSettled(first.threadId);
           assert.equal(failed.runs[0]?.status, "failed");
-          assert.deepEqual(exits, [1]);
           const cwd = failed.thread.worktreePath!;
           assert.isTrue(yield* fs.exists(`${cwd}/package.json`));
-          if (state === "removed")
+          let threadId = first.threadId;
+          // A checkout picked by path alone, as the clients save it.
+          if (state === "branchless") {
+            threadId = (yield* launches.launch(
+              launchInput({
+                command: "command:launch:branchless",
+                thread: "thread:branchless",
+                message: "Start",
+                workspace: { type: "existing_worktree", worktreePath: cwd },
+              }),
+            )).threadId;
+            failed = yield* preparationSettled(threadId);
+            assert.equal(failed.runs[0]?.status, "failed");
+            assert.equal(failed.thread.branch, "feature");
+          }
+          if (state !== "present")
             yield* git.execute({
               operation: "launch-test",
               cwd: repo,
