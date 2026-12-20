@@ -3185,6 +3185,60 @@ html[data-floating-bot-window="true"] body {
   padding-block: 0.25rem 0.625rem;
 }
 
+/* Bot user bubbles paint on the theme's action fill, so their prose tokens follow its foreground. */
+.floating-bot-bubble-user
+  .chat-markdown
+  a:not(.chat-markdown-file-link, :has([data-slot="context-chip-label"])) {
+  color: inherit;
+  text-decoration-line: underline;
+  text-decoration-color: color-mix(in srgb, currentcolor 55%, transparent);
+  text-underline-offset: 0.16em;
+}
+
+:is(html, html[data-theme-id])
+  .floating-bot-bubble-user
+  .chat-markdown.user-message-markdown
+  :not(pre)
+  > code {
+  background-color: color-mix(in srgb, currentcolor 16%, transparent);
+  border-color: transparent;
+  color: inherit;
+}
+
+:is(html, html[data-theme-id]) .floating-bot-bubble-user .chat-markdown.user-message-markdown pre,
+:is(html, html[data-theme-id])
+  .floating-bot-bubble-user
+  .chat-markdown.user-message-markdown
+  .chat-markdown-codeblock {
+  background-color: color-mix(in srgb, currentcolor 16%, transparent);
+  border-color: color-mix(in srgb, currentcolor 28%, transparent);
+  color: inherit !important;
+
+  & :is(pre, pre *) {
+    color: inherit !important;
+  }
+}
+
+:is(html, html[data-theme-id])
+  .floating-bot-bubble-user
+  .chat-markdown.user-message-markdown
+  .chat-markdown-codeblock
+  pre {
+  background-color: transparent;
+  border-color: transparent;
+}
+
+:is(html, html[data-theme-id])
+  .floating-bot-bubble-user
+  .chat-markdown.user-message-markdown
+  .chat-markdown-codeblock-header {
+  color: color-mix(in srgb, currentcolor 80%, transparent);
+}
+
+.floating-bot-bubble-user .chat-markdown.user-message-markdown hr {
+  border-color: color-mix(in srgb, currentcolor 28%, transparent);
+}
+
 /* The floating feed's scrollbar is the app's 6px one, shown on hover. Its track runs from below
    the box outline's 30px corner to the top of the dock the bubbles scroll behind. Unlayered like
    the app's scrollbar rules. Firefox has no ::-webkit-scrollbar, so it gets the thin standard
@@ -3263,57 +3317,28 @@ html[data-floating-bot-window="true"] body {
         0 10px 26px -8px rgb(0 0 0 / 56%);
     }
 
-    &.floating-bot-bubble-user {
-      --floating-bot-island-bg:
-        linear-gradient(
-          155deg,
-          var(--floating-bot-inner-glow) 0%,
-          transparent 46%,
-          rgb(255 255 255 / 4%) 100%
-        ),
-        color-mix(
-          in srgb,
-          var(--primary) 16%,
-          color-mix(in srgb, var(--background) 72%, transparent)
-        );
-
-      @variant dark {
-        --floating-bot-island-bg:
-          linear-gradient(
-            155deg,
-            var(--floating-bot-inner-glow) 0%,
-            transparent 46%,
-            rgb(255 255 255 / 2%) 100%
-          ),
-          color-mix(in srgb, var(--primary) 24%, color-mix(in srgb, var(--card) 66%, transparent));
-      }
-    }
-
-    &.floating-bot-bubble-error {
-      --floating-bot-island-bg: color-mix(
-        in srgb,
-        var(--error) 16%,
-        color-mix(in srgb, var(--background) 74%, transparent)
-      );
-      --floating-bot-island-border: color-mix(in srgb, var(--error) 36%, transparent);
-
-      @variant dark {
-        --floating-bot-island-bg: color-mix(
-          in srgb,
-          var(--error) 20%,
-          color-mix(in srgb, var(--card) 70%, transparent)
-        );
-      }
-    }
-
     &.floating-bot-pending-card {
       --floating-bot-island-border: color-mix(in srgb, var(--warning) 36%, transparent);
     }
 
     /* Native NSGlassEffectView / NSVisualEffectView already renders optical desktop blur & rim,
        behind every island but the drag bar, which has no glass view of its own. */
-    [data-floating-bot-surface][data-native-glass="liquid"] &:not(.floating-bot-drag-bar),
-    [data-floating-bot-surface][data-native-glass="vibrancy"] &:not(.floating-bot-drag-bar) {
+    [data-floating-bot-surface][data-native-glass="liquid"]
+      &:not(
+        .floating-bot-drag-bar,
+        .floating-bot-bubble-user,
+        .floating-bot-bubble-assistant,
+        .floating-bot-bubble-error,
+        .floating-bot-bubble-limit
+      ),
+    [data-floating-bot-surface][data-native-glass="vibrancy"]
+      &:not(
+        .floating-bot-drag-bar,
+        .floating-bot-bubble-user,
+        .floating-bot-bubble-assistant,
+        .floating-bot-bubble-error,
+        .floating-bot-bubble-limit
+      ) {
       -webkit-backdrop-filter: none;
       backdrop-filter: none;
       --floating-bot-island-border: transparent;
@@ -3338,67 +3363,41 @@ html[data-floating-bot-window="true"] body {
           color-mix(in srgb, var(--card) 24%, transparent);
       }
 
-      &.floating-bot-bubble-user {
-        --floating-bot-island-bg: color-mix(
-          in srgb,
-          var(--primary) 18%,
-          color-mix(in srgb, var(--background) 26%, transparent)
-        );
-
-        @variant dark {
-          --floating-bot-island-bg: color-mix(
-            in srgb,
-            var(--primary) 26%,
-            color-mix(in srgb, var(--card) 24%, transparent)
-          );
-        }
-      }
-
-      &.floating-bot-bubble-error {
-        --floating-bot-island-bg: color-mix(
-          in srgb,
-          var(--error) 18%,
-          color-mix(in srgb, var(--background) 28%, transparent)
-        );
-        --floating-bot-island-border: color-mix(in srgb, var(--error) 40%, transparent);
-
-        @variant dark {
-          --floating-bot-island-bg: color-mix(
-            in srgb,
-            var(--error) 24%,
-            color-mix(in srgb, var(--card) 26%, transparent)
-          );
-        }
-      }
-
       &.floating-bot-pending-card {
         --floating-bot-island-border: color-mix(in srgb, var(--warning) 40%, transparent);
       }
     }
 
     @media (prefers-reduced-transparency: reduce) {
-      background: var(--background);
-      border-color: var(--border);
-      -webkit-backdrop-filter: none;
-      backdrop-filter: none;
-
-      @variant dark {
-        background: var(--card);
+      &:not(
+        .floating-bot-bubble-user,
+        .floating-bot-bubble-assistant,
+        .floating-bot-bubble-error,
+        .floating-bot-bubble-limit
+      ) {
+        background: var(--background);
         border-color: var(--border);
-      }
+        -webkit-backdrop-filter: none;
+        backdrop-filter: none;
 
-      &.floating-bot-bubble-error {
-        border-color: var(--error);
-      }
+        @variant dark {
+          background: var(--card);
+          border-color: var(--border);
+        }
 
-      &.floating-bot-pending-card {
-        border-color: var(--warning);
+        &.floating-bot-pending-card {
+          border-color: var(--warning);
+        }
       }
     }
 
     @media (prefers-contrast: more) {
-      &,
-      &.floating-bot-bubble-error,
+      &:not(
+        .floating-bot-bubble-user,
+        .floating-bot-bubble-assistant,
+        .floating-bot-bubble-error,
+        .floating-bot-bubble-limit
+      ),
       &.floating-bot-pending-card {
         background: var(--background);
         border-color: var(--contrast-foreground);
@@ -3410,6 +3409,56 @@ html[data-floating-bot-window="true"] body {
           border-color: var(--contrast-foreground);
         }
       }
+    }
+
+    /* Bot dialogue bubbles share mobile's flat, borderless palette across pane and floating surfaces. */
+    &:is(
+      .floating-bot-bubble-user,
+      .floating-bot-bubble-assistant,
+      .floating-bot-bubble-error,
+      .floating-bot-bubble-limit
+    ) {
+      border-color: transparent;
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
+      box-shadow: 0 8px 22px -8px rgb(0 0 0 / 24%);
+
+      @variant dark {
+        box-shadow: 0 10px 26px -8px rgb(0 0 0 / 56%);
+      }
+
+      [data-floating-bot-surface][data-native-glass="liquid"] &,
+      [data-floating-bot-surface][data-native-glass="vibrancy"] & {
+        box-shadow: none;
+      }
+
+      @media (prefers-contrast: more) {
+        border-color: var(--contrast-foreground);
+      }
+    }
+
+    &.floating-bot-bubble-user {
+      background: var(--bot-bubble-user-bg, var(--primary));
+      color: var(--bot-bubble-user-fg, var(--primary-foreground));
+      --context-chip-message-ink: var(--bot-bubble-user-fg, var(--primary-foreground));
+
+      @media (prefers-contrast: more) {
+        border-color: currentcolor;
+      }
+    }
+
+    &.floating-bot-bubble-assistant {
+      background: var(--bot-bubble-reply-bg, var(--toolbar-control-hover));
+    }
+
+    &.floating-bot-bubble-error {
+      background: var(--bot-bubble-failure-bg, var(--error-surface));
+      color: var(--bot-bubble-failure-fg, var(--error-foreground));
+    }
+
+    &.floating-bot-bubble-limit {
+      background: var(--bot-bubble-limit-bg, var(--warning-surface));
+      color: var(--bot-bubble-limit-fg, var(--warning-foreground));
     }
   }
 
@@ -3473,34 +3522,35 @@ html[data-floating-bot-window="true"] body {
   }
 
   /*
-   * There the islands lie on the pane's opaque surface, where glass has nothing to blur: they
-   * are plain cards, and the user's bubble takes the chat's message color.
+   * Non-bubble islands (question cards, loading pills) lie on the pane's opaque surface as plain
+   * cards; dialogue bubbles stay flat and borderless on the shared mobile bubble palette.
    */
-  .floating-bot-feed[data-pane] .floating-bot-glass-island {
+  .floating-bot-feed[data-pane]
+    .floating-bot-glass-island:not(
+      .floating-bot-bubble-user,
+      .floating-bot-bubble-assistant,
+      .floating-bot-bubble-error,
+      .floating-bot-bubble-limit
+    ) {
     background: var(--card);
     border-color: var(--border);
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
     box-shadow: 0 1px 2px 0 rgb(0 0 0 / 5%);
 
-    &.floating-bot-bubble-user {
-      background: var(--message-surface);
-      border-color: transparent;
-      box-shadow: none;
-    }
-
-    &.floating-bot-bubble-error {
-      background: color-mix(in srgb, var(--error) 10%, var(--card));
-      border-color: color-mix(in srgb, var(--error) 36%, transparent);
-    }
-
     @media (prefers-contrast: more) {
-      &,
-      &.floating-bot-bubble-user,
-      &.floating-bot-bubble-error {
-        border-color: var(--contrast-foreground);
-      }
+      border-color: var(--contrast-foreground);
     }
+  }
+
+  .floating-bot-feed[data-pane]
+    .floating-bot-glass-island:is(
+      .floating-bot-bubble-user,
+      .floating-bot-bubble-assistant,
+      .floating-bot-bubble-error,
+      .floating-bot-bubble-limit
+    ) {
+    box-shadow: none;
   }
 
   /*

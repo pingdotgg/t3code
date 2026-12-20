@@ -1,3 +1,8 @@
+import {
+  BOT_EMOTION_DOT_TONE,
+  BOT_EMOTION_TEXT_TONE,
+  type BotEmotionTone,
+} from "@t3tools/client-runtime/bot-bubble-colors";
 import type { BotEmotionLabel } from "@t3tools/contracts";
 import type { BotSentMessageMeta } from "@t3tools/shared/toolOutput";
 import { useGT } from "gt-react-native";
@@ -6,30 +11,32 @@ import { Pressable, View } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
 import { cn } from "../../lib/cn";
 
-const BOT_EMOTION_DOT_CLASS: Readonly<Record<BotEmotionLabel, string>> = {
-  neutral: "bg-foreground-muted",
-  happy: "bg-adaptive-emerald-600-400",
-  excited: "bg-adaptive-fuchsia-600-300",
-  thinking: "bg-adaptive-sky-600-400",
-  surprised: "bg-adaptive-violet-600-400",
-  concerned: "bg-warning-foreground",
-  sad: "bg-foreground-secondary",
-  apologetic: "bg-adaptive-rose-600-400",
+const DOT_TONE_CLASS: Readonly<Record<BotEmotionTone, string>> = {
+  muted: "bg-foreground-muted",
+  secondary: "bg-foreground-secondary",
+  emerald: "bg-adaptive-emerald-600-400",
+  fuchsia: "bg-adaptive-fuchsia-600-300",
+  sky: "bg-adaptive-sky-600-400",
+  violet: "bg-adaptive-violet-600-400",
+  warning: "bg-warning-foreground",
+  amber: "bg-adaptive-amber-700-300",
+  rose: "bg-adaptive-rose-600-400",
 };
 
-const BOT_EMOTION_TEXT_CLASS: Readonly<Record<BotEmotionLabel, string>> = {
-  neutral: "text-foreground-muted",
-  happy: "text-adaptive-emerald-600-400",
-  excited: "text-adaptive-fuchsia-600-300",
-  thinking: "text-adaptive-sky-600-400",
-  surprised: "text-adaptive-violet-600-400",
-  concerned: "text-adaptive-amber-700-300",
-  sad: "text-foreground-secondary",
-  apologetic: "text-adaptive-rose-600-400",
+const TEXT_TONE_CLASS: Readonly<Record<BotEmotionTone, string>> = {
+  muted: "text-foreground-muted",
+  secondary: "text-foreground-secondary",
+  emerald: "text-adaptive-emerald-600-400",
+  fuchsia: "text-adaptive-fuchsia-600-300",
+  sky: "text-adaptive-sky-600-400",
+  violet: "text-adaptive-violet-600-400",
+  warning: "text-warning-foreground",
+  amber: "text-adaptive-amber-700-300",
+  rose: "text-adaptive-rose-600-400",
 };
 
 export function botEmotionDotClassName(emotion: BotEmotionLabel | undefined): string {
-  return BOT_EMOTION_DOT_CLASS[emotion ?? "neutral"];
+  return DOT_TONE_CLASS[BOT_EMOTION_DOT_TONE[emotion ?? "neutral"]];
 }
 
 export function BotEmotionDotButton(props: {
@@ -83,7 +90,12 @@ export function BotEmotionInspector(props: {
           <Text className="font-mono text-2xs text-foreground-muted">·</Text>
           <Text className="font-mono text-2xs text-foreground-muted">
             emotion:{" "}
-            <Text className={cn("font-mono text-2xs", BOT_EMOTION_TEXT_CLASS[props.meta.emotion])}>
+            <Text
+              className={cn(
+                "font-mono text-2xs",
+                TEXT_TONE_CLASS[BOT_EMOTION_TEXT_TONE[props.meta.emotion]],
+              )}
+            >
               {props.meta.emotion}
             </Text>
           </Text>

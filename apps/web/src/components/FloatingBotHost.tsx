@@ -102,6 +102,7 @@ import {
 import { FloatingBotFeed } from "./floatingBot/FloatingBotFeed";
 import { FloatingBotPendingRequests } from "./floatingBot/FloatingBotPendingRequests";
 import type { FloatingBotOptimisticMessage } from "./floatingBot/floatingBotTimeline";
+import { useBotBubbleThemeStyle } from "./floatingBot/useBotBubbleThemeStyle";
 import { Button } from "./ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "./ui/empty";
 import { PortalContainerContext } from "./ui/portal-container";
@@ -482,6 +483,7 @@ function FloatingBotAirFloatShell({
 }) {
   const gt = useGT();
   const router = useRouter();
+  const botBubbleThemeStyle = useBotBubbleThemeStyle();
   const open = useFloatingBotStore((state) => state.open);
   const expanded = useFloatingBotStore((state) => state.expanded);
   const composerOnly = useFloatingBotStore((state) => state.composerOnly);
@@ -1537,6 +1539,7 @@ function FloatingBotAirFloatShell({
           ? "absolute inset-0 overflow-hidden bg-transparent"
           : "pointer-events-none h-full w-full",
       )}
+      style={botBubbleThemeStyle}
       inert={!open || undefined}
     >
       <div
@@ -1668,7 +1671,7 @@ function FloatingBotAirFloatShell({
                         data-slot="floating-bot-error"
                         data-floating-glass-rect="pending"
                         data-floating-glass-radius="12"
-                        className="floating-bot-glass-island floating-bot-bubble-error pointer-events-auto flex shrink-0 items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-2xs text-error-foreground"
+                        className="floating-bot-glass-island floating-bot-bubble-error pointer-events-auto flex shrink-0 items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-2xs"
                       >
                         <AlertCircleIcon aria-hidden className="size-3.5 shrink-0" />
                         <span className="min-w-0 flex-1 wrap-anywhere">{hudError}</span>
