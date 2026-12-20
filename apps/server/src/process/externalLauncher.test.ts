@@ -1268,6 +1268,46 @@ it.effect.skipIf(windowsHost)("does not offer the OpenZFS zed daemon as Zed on L
 );
 
 it.effect.skipIf(windowsHost)(
+  "reads chunked Zed version output and rejects non-Zed or oversized output",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-zed-probe-" });
+      const binDir = path.join(home, "bin");
+      const systemBin = path.join(home, "system-bin");
+      yield* fs.makeDirectory(binDir, { recursive: true });
+      yield* fs.makeDirectory(systemBin, { recursive: true });
+      const zedBin = path.join(binDir, "zed");
+      const editor = EDITORS.find((editor) => editor.id === "zed")!;
+      const resolveOnLinux = () =>
+        resolveEditorCommand(editor, { HOME: home, PATH: binDir }).pipe(
+          Effect.provideService(HostProcess.Platform, "linux"),
+          Effect.provideService(Path.Path, withSystemBin(path, systemBin)),
+        );
+
+      // Write "Zed 0.170.0\n" across two separate stdout chunks.
+      yield* fs.writeFileString(
+        zedBin,
+        "#!/bin/sh\nprintf 'Z'\nsleep 0.05\nprintf 'ed 0.170.0\\n'\n",
+      );
+      yield* fs.chmod(zedBin, 0o755);
+      assert.deepEqual(yield* resolveOnLinux(), Option.some({ command: "zed", baseArgs: [] }));
+
+      // Non-Zed binary exiting 0 must be rejected.
+      yield* fs.writeFileString(zedBin, "#!/bin/sh\nprintf 'NotZed 1.0.0\\n'\n");
+      assert.deepEqual(yield* resolveOnLinux(), Option.none());
+
+      // Oversized stdout past the 4 KiB probe cap must be rejected without stalling.
+      yield* fs.writeFileString(
+        zedBin,
+        "#!/bin/sh\nprintf 'Zed '\nhead -c 131072 /dev/zero | tr '\\0' 'x'\n",
+      );
+      assert.deepEqual(yield* resolveOnLinux(), Option.none());
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect.skipIf(windowsHost)(
   "finds Zed Preview, Nightly, and Dev macOS bundles, preferring stable",
   () =>
     Effect.gen(function* () {
