@@ -14764,6 +14764,18 @@
     ]
   ],
   "0d7bc4a6b90d1832": "No se cuentan los hilos que inició el bot.",
+  "79b238660725c293": "Ocultar panel de trabajo",
+  "0a99446d8f00c253": "Mostrar panel de trabajo",
+  "e9fcb15fd7add506": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["label"], ", ", ["count"], " pregunta en espera"],
+        "other": [["label"], ", ", ["count"], " preguntas en espera"]
+      }
+    ]
+  ],
   "1477103e6c05821b": "Esperando la fusión",
   "47ef84545231e361": "Agentes terminados",
   "87ddfc273b3d53f4": "Tareas cerradas",
@@ -14777,6 +14789,16 @@
   "9198f59bd6ac1462": "Eliminar",
   "1c921624673c6e99": ["Código · ", ["count"]],
   "7f7d1bafd540ad32": "Código",
+  "af25f4b025de8393": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Preguntas, ", ["count"], " en espera"],
+        "other": ["Preguntas, ", ["count"], " en espera"]
+      }
+    ]
+  ],
   "1834303e11bbbebd": ["Preguntas · ", ["count"]],
   "c1bac2dbf9680051": "Preguntas",
   "c10e3d1fe1c22b07": "No se pudo leer la lista de tareas.",

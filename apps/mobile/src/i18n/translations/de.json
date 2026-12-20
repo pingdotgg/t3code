@@ -14804,6 +14804,18 @@
     ]
   ],
   "0d7bc4a6b90d1832": "Threads, die der Bot gestartet hat, werden nicht mitgezählt.",
+  "79b238660725c293": "Arbeitsbereich ausblenden",
+  "0a99446d8f00c253": "Arbeitsbereich anzeigen",
+  "e9fcb15fd7add506": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["label"], ", ", ["count"], " Frage wartet"],
+        "other": [["label"], ", ", ["count"], " Fragen warten"]
+      }
+    ]
+  ],
   "1477103e6c05821b": "Wartet auf Merge",
   "47ef84545231e361": "Beendete Agenten",
   "87ddfc273b3d53f4": "Geschlossene To-dos",
@@ -14817,6 +14829,16 @@
   "9198f59bd6ac1462": "Löschen",
   "1c921624673c6e99": ["Coding · ", ["count"]],
   "7f7d1bafd540ad32": "Coding",
+  "af25f4b025de8393": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Fragen, ", ["count"], " wartet"],
+        "other": ["Fragen, ", ["count"], " warten"]
+      }
+    ]
+  ],
   "1834303e11bbbebd": ["Fragen · ", ["count"]],
   "c1bac2dbf9680051": "Fragen",
   "c10e3d1fe1c22b07": "Die To-do-Liste konnte nicht gelesen werden.",

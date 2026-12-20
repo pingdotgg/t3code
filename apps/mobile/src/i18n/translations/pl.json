@@ -15903,6 +15903,20 @@
     ]
   ],
   "0d7bc4a6b90d1832": "Wątki uruchomione przez bota nie są liczone.",
+  "79b238660725c293": "Ukryj panel pracy",
+  "0a99446d8f00c253": "Pokaż panel pracy",
+  "e9fcb15fd7add506": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["label"], ", ", ["count"], " pytanie czeka"],
+        "few": [["label"], ", ", ["count"], " pytania czekają"],
+        "many": [["label"], ", ", ["count"], " pytań czeka"],
+        "other": [["label"], ", ", ["count"], " pytania czeka"]
+      }
+    ]
+  ],
   "1477103e6c05821b": "Czeka na scalenie",
   "47ef84545231e361": "Zakończeni agenci",
   "87ddfc273b3d53f4": "Zamknięte zadania",
@@ -15916,6 +15930,18 @@
   "9198f59bd6ac1462": "Usuń",
   "1c921624673c6e99": ["Kodowanie · ", ["count"]],
   "7f7d1bafd540ad32": "Kodowanie",
+  "af25f4b025de8393": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Pytania, ", ["count"], " czeka"],
+        "few": ["Pytania, ", ["count"], " czekają"],
+        "many": ["Pytania, ", ["count"], " czeka"],
+        "other": ["Pytania, ", ["count"], " czeka"]
+      }
+    ]
+  ],
   "1834303e11bbbebd": ["Pytania · ", ["count"]],
   "c1bac2dbf9680051": "Pytania",
   "c10e3d1fe1c22b07": "Nie udało się odczytać listy zadań.",

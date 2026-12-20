@@ -155,8 +155,9 @@ export function drawnSheetRoute(): AppScreenOptions {
     animation: "none",
     headerShown: false,
     gestureEnabled: false,
+    nativeContentInsetHorizontally: false,
     contentStyle: { backgroundColor: "transparent" },
-  };
+  } as AppScreenOptions;
 }
 
 /** Full-screen media (a device stream, a browser, an app) with no bar and no dismiss gesture. */

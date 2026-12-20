@@ -6,6 +6,7 @@ import IconAlarmFilled from "@tabler/icons-react-native/IconAlarmFilled";
 import IconAlignLeft from "@tabler/icons-react-native/IconAlignLeft";
 import IconAlertCircle from "@tabler/icons-react-native/IconAlertCircle";
 import IconAlertCircleFilled from "@tabler/icons-react-native/IconAlertCircleFilled";
+import IconHelpCircle from "@tabler/icons-react-native/IconHelpCircle";
 import IconHelpCircleFilled from "@tabler/icons-react-native/IconHelpCircleFilled";
 import IconShieldExclamation from "@tabler/icons-react-native/IconShieldExclamation";
 import IconUserFilled from "@tabler/icons-react-native/IconUserFilled";
@@ -37,6 +38,7 @@ import IconCamera from "@tabler/icons-react-native/IconCamera";
 import IconCar from "@tabler/icons-react-native/IconCar";
 import IconChartBar from "@tabler/icons-react-native/IconChartBar";
 import IconCheck from "@tabler/icons-react-native/IconCheck";
+import IconChecklist from "@tabler/icons-react-native/IconChecklist";
 import IconCloud from "@tabler/icons-react-native/IconCloud";
 import IconChevronDown from "@tabler/icons-react-native/IconChevronDown";
 import IconChevronLeft from "@tabler/icons-react-native/IconChevronLeft";
@@ -205,6 +207,7 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   car: IconCar,
   "chart.bar.xaxis": IconChartBar,
   checkmark: IconCheck,
+  checklist: IconChecklist,
   "checkmark.circle": IconCircleCheck,
   "checkmark.circle.fill": IconCircleCheckFilled,
   circle: IconCircle,
@@ -316,6 +319,7 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   "text.bubble": IconMessage,
   "quote.bubble": IconQuote,
   "questionmark.bubble": IconMessageCircleQuestion,
+  "questionmark.circle": IconHelpCircle,
   "questionmark.circle.fill": IconHelpCircleFilled,
   "exclamationmark.shield": IconShieldQuestion,
   "exclamationmark.shield.fill": IconShieldExclamation,

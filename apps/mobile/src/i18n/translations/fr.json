@@ -14812,6 +14812,18 @@
     ]
   ],
   "0d7bc4a6b90d1832": "Les fils lancés par le bot ne sont pas comptés.",
+  "79b238660725c293": "Masquer le panneau de travail",
+  "0a99446d8f00c253": "Afficher le panneau de travail",
+  "e9fcb15fd7add506": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["label"], ", ", ["count"], " question en attente"],
+        "other": [["label"], ", ", ["count"], " questions en attente"]
+      }
+    ]
+  ],
   "1477103e6c05821b": "En attente de fusion",
   "47ef84545231e361": "Agents terminés",
   "87ddfc273b3d53f4": "Tâches closes",
@@ -14825,6 +14837,16 @@
   "9198f59bd6ac1462": "Supprimer",
   "1c921624673c6e99": ["Code · ", ["count"]],
   "7f7d1bafd540ad32": "Code",
+  "af25f4b025de8393": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Questions, ", ["count"], " en attente"],
+        "other": ["Questions, ", ["count"], " en attente"]
+      }
+    ]
+  ],
   "1834303e11bbbebd": ["Questions · ", ["count"]],
   "c1bac2dbf9680051": "Questions",
   "c10e3d1fe1c22b07": "Impossible de lire la liste de tâches.",
