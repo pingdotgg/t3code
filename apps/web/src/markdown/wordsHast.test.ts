@@ -512,6 +512,14 @@ describe("wordsHast", () => {
     expect(markdownMathRanges(source)).toEqual([]);
   });
 
+  it("still renders math after a paragraph of unclosed TeX delimiters", () => {
+    const unclosed = Array.from({ length: 2000 }, (_, index) => `\\(${index}`).join(" ");
+    const source = `${unclosed}\n\nLater \\(x\\) and \\[y\\] math.`;
+    const html = wordsHtml(source, { math: true });
+    expect(html.slice(html.lastIndexOf("<p"))).toContain("Later <span data-math-start=");
+    expect(html.match(/<svg /g)).toHaveLength(2);
+  });
+
   it("preserves linked and adjacent formulas after a price and a file link", () => {
     const source =
       "Pay $5 for [$org-$repo.ts](/r/$org-$repo.ts), then see [$[0,1)$](/r/$id.ts) and $[a,b](x)$.";
