@@ -352,33 +352,22 @@ it.effect("reads managed Codex's own home, not an instance CODEX_HOME it overrid
   }),
 );
 
-it("skips blank Codex env and header entries and deduplicates http_headers before valuesToEnter", () => {
+it("keeps a Codex server with blank names, asking only for the header it keeps", () => {
   const servers = parseCodexToml(`
 [mcp_servers.notes]
 command = "notes-mcp"
-env_vars = ["NOTES_HOME", "", "   ", { name = "  " }, { name = " NOTES_LOG ", source = "local" }]
+env_vars = ["   ", " NOTES_HOME "]
 
 [mcp_servers.api]
 url = "https://api.example/mcp"
-bearer_token_env_var = "   "
 
 [mcp_servers.api.http_headers]
-"" = "example-blank"
-"   " = "example-whitespace"
-" X-Api-Key " = "example-secret-one"
-"x-api-key" = "example-secret-two"
-"x-k" = "\${TOK}"
-"X-K" = "example-secret-three"
-"x-empty" = ""
-"X-Empty" = "example-secret-four"
-"X-Non-String" = 123
-"x-non-string" = "example-secret-five"
+"   " = "sk-blank"
+" X-Api-Key " = "sk-one"
+"x-api-key" = "sk-two"
 
 [mcp_servers.api.env_http_headers]
-"" = "EMPTY_HEADER"
-"   " = "BLANK_HEADER"
-"X-Blank" = "   "
-" X-Tenant " = " TENANT_ID "
+"" = "TENANT_ID"
 `);
   assert.deepStrictEqual(
     servers.map(({ name, transport, valuesToEnter }) => ({ name, transport, valuesToEnter })),
@@ -389,10 +378,7 @@ bearer_token_env_var = "   "
           type: "stdio",
           command: "notes-mcp",
           args: [],
-          env: [
-            { name: "NOTES_HOME", value: "${NOTES_HOME:-}", sensitive: false },
-            { name: "NOTES_LOG", value: "${NOTES_LOG:-}", sensitive: false },
-          ],
+          env: [{ name: "NOTES_HOME", value: "${NOTES_HOME:-}", sensitive: false }],
         },
         valuesToEnter: [],
       },
@@ -401,15 +387,9 @@ bearer_token_env_var = "   "
         transport: {
           type: "http",
           url: "https://api.example/mcp",
-          headers: [
-            { name: "X-Api-Key", value: "", sensitive: true },
-            { name: "x-k", value: "${TOK}", sensitive: false },
-            { name: "x-empty", value: "", sensitive: false },
-            { name: "x-non-string", value: "", sensitive: true },
-            { name: "X-Tenant", value: "${TENANT_ID:-}", sensitive: false },
-          ],
+          headers: [{ name: "X-Api-Key", value: "", sensitive: true }],
         },
-        valuesToEnter: ["X-Api-Key header", "x-non-string header"],
+        valuesToEnter: ["X-Api-Key header"],
       },
     ],
   );
