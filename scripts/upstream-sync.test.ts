@@ -1,136 +1,107 @@
 import { describe, expect, it } from "@effect/vitest";
 
-import { classifyCommit, localeOf, type UpstreamSyncRules } from "./upstream-sync.ts";
+import {
+  classifyCommit,
+  isTrackedProviderPath,
+  type UpstreamProviderSyncRules,
+} from "./upstream-sync.ts";
 
-const rules: UpstreamSyncRules = {
+const rules: UpstreamProviderSyncRules = {
   upstreamRemote: "upstream",
   upstreamBranch: "main",
   localBase: "main",
-  keepLocales: ["en", "zh"],
-  paths: {
-    skip: [
-      "packages/source-control-tanstack-source/",
-      "packages/source-control-gitcafe/",
-      "infra/relay/",
-    ],
-    optional: ["docs/"],
-  },
-  skipCommits: { deadbeef00: "明确排除" },
-  optionalCommits: { cafebabe00: "可选" },
-  partialCommits: {
-    feedface00: {
-      reason: "只取已启用平台",
-      keepPaths: ["packages/source-control-github/"],
-    },
+  providerPaths: [
+    "packages/provider-core/",
+    "packages/provider-cursor/",
+    "packages/provider-opencode/",
+    "packages/provider-pi/",
+    "apps/server/src/provider/",
+    "apps/server/src/orchestration-v2/Adapters/",
+    "packages/contracts/src/model.ts",
+  ],
+  ignoredPaths: [
+    "packages/provider-kiro/",
+    "packages/provider-fx/",
+    "packages/provider-muse/",
+    "apps/server/src/orchestration-v2/Adapters/KiroAdapter.",
+    "apps/server/src/provider/KiroProvider.",
+  ],
+  skipCommits: {
+    deadbeef00: "已人工评估无需移植",
   },
 };
 
-describe("upstream sync classification", () => {
-  it("reads the locale from a translation path", () => {
-    expect(localeOf("apps/web/src/i18n/translations/zh.json")).toBe("zh");
-    expect(localeOf("apps/web/src/i18n/translations/ru.json")).toBe("ru");
-    expect(localeOf("apps/web/src/i18n/translations/zh-CN.json")).toBe("zh-CN");
-    expect(localeOf("apps/web/src/App.tsx")).toBeUndefined();
-  });
-
-  it("syncs ordinary code", () => {
+describe("upstream provider-only sync classification", () => {
+  it("matches tracked provider paths and excludes retired providers", () => {
+    expect(isTrackedProviderPath("packages/provider-cursor/src/server/driver.ts", rules)).toBe(
+      true,
+    );
     expect(
-      classifyCommit("11111111", ["apps/web/src/App.tsx", "docs/user/appearance.md"], rules).kind,
-    ).toBe("sync");
+      isTrackedProviderPath("apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts", rules),
+    ).toBe(true);
+    expect(isTrackedProviderPath("packages/contracts/src/model.ts", rules)).toBe(true);
+    expect(isTrackedProviderPath("packages/provider-kiro/src/server/driver.ts", rules)).toBe(false);
+    expect(
+      isTrackedProviderPath("apps/server/src/orchestration-v2/Adapters/KiroAdapter.test.ts", rules),
+    ).toBe(false);
+    expect(isTrackedProviderPath("apps/web/src/components/ChatView.tsx", rules)).toBe(false);
   });
 
-  it("skips a commit that only touches a removed integration", () => {
+  it("classifies pure provider commits as provider", () => {
+    const result = classifyCommit(
+      "11111111",
+      [
+        "packages/provider-opencode/src/server/driver.ts",
+        "apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts",
+      ],
+      rules,
+    );
+    expect(result.kind).toBe("provider");
+    expect(result.providerFiles).toHaveLength(2);
+    expect(result.otherFiles).toEqual([]);
+  });
+
+  it("classifies mixed commits and isolates providerFiles", () => {
     const result = classifyCommit(
       "22222222",
-      ["packages/source-control-tanstack-source/src/server/driver.ts"],
-      rules,
-    );
-    expect(result.kind).toBe("skip");
-    expect(result.excluded).toHaveLength(1);
-  });
-
-  it("skips a commit that only changes a locale the fork does not ship", () => {
-    expect(classifyCommit("33333333", ["apps/web/src/i18n/translations/ru.json"], rules).kind).toBe(
-      "skip",
-    );
-    expect(classifyCommit("33333334", ["apps/marketing/src/i18n/ru.ts"], rules).kind).toBe("skip");
-  });
-
-  it("keeps marketing infrastructure and shipped locales in mixed changes", () => {
-    const result = classifyCommit(
-      "44444445",
       [
-        "apps/marketing/src/i18n/index.ts",
-        "apps/marketing/src/i18n/locales.ts",
-        "apps/marketing/src/i18n/en.ts",
-        "apps/marketing/src/i18n/zh.ts",
-        "apps/marketing/src/i18n/pt-BR.ts",
+        "apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts",
+        "apps/web/src/components/ChatView.tsx",
+        "packages/provider-muse/src/server/driver.ts",
       ],
       rules,
     );
-    expect(result.kind).toBe("partial");
-    expect(result.excluded).toEqual(["apps/marketing/src/i18n/pt-BR.ts"]);
-    expect(result.kept).toHaveLength(4);
+    expect(result.kind).toBe("mixed");
+    expect(result.providerFiles).toEqual([
+      "apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts",
+    ]);
+    expect(result.otherFiles).toEqual([
+      "apps/web/src/components/ChatView.tsx",
+      "packages/provider-muse/src/server/driver.ts",
+    ]);
   });
 
-  it("drops unshipped locales from a mixed commit", () => {
+  it("ignores non-provider commits and retired-provider commits", () => {
+    expect(classifyCommit("33333333", ["apps/web/src/App.tsx"], rules).kind).toBe("ignore");
+    expect(
+      classifyCommit(
+        "44444444",
+        [
+          "packages/provider-kiro/src/server/driver.ts",
+          "apps/server/src/provider/KiroProvider.test.ts",
+        ],
+        rules,
+      ).kind,
+    ).toBe("ignore");
+  });
+
+  it("honors explicit skipCommits overrides", () => {
     const result = classifyCommit(
-      "44444444",
-      [
-        "apps/web/src/App.tsx",
-        "apps/web/src/i18n/translations/en.json",
-        "apps/web/src/i18n/translations/zh.json",
-        "apps/web/src/i18n/translations/ru.json",
-      ],
+      "deadbeef001234",
+      ["packages/provider-pi/src/server/driver.ts"],
       rules,
     );
-    expect(result.kind).toBe("partial");
-    expect(result.kept).toEqual([
-      "apps/web/src/App.tsx",
-      "apps/web/src/i18n/translations/en.json",
-      "apps/web/src/i18n/translations/zh.json",
-    ]);
-    expect(result.excluded).toEqual(["apps/web/src/i18n/translations/ru.json"]);
-  });
-
-  it("skips relay-only commits and treats docs as optional", () => {
-    expect(classifyCommit("55555555", ["infra/relay/src/worker.ts"], rules).kind).toBe("skip");
-    expect(classifyCommit("55555556", ["docs/user/source-control.md"], rules).kind).toBe(
-      "optional",
-    );
-  });
-
-  it("drops relay files from a mixed commit", () => {
-    const result = classifyCommit(
-      "66666666",
-      ["apps/server/src/ws.ts", "infra/relay/src/worker.ts"],
-      rules,
-    );
-    expect(result.kind).toBe("partial");
-    expect(result.kept).toEqual(["apps/server/src/ws.ts"]);
-    expect(result.excluded).toEqual(["infra/relay/src/worker.ts"]);
-  });
-
-  it("honors explicit skip and optional commit lists", () => {
-    expect(classifyCommit("deadbeef00", ["apps/web/src/App.tsx"], rules).kind).toBe("skip");
-    expect(classifyCommit("cafebabe00", ["apps/web/src/App.tsx"], rules).kind).toBe("optional");
-  });
-
-  it("keeps only the listed paths for a partial commit", () => {
-    const result = classifyCommit(
-      "feedface00",
-      [
-        "packages/source-control-github/src/server/GitHubSourceControlProvider.ts",
-        "packages/source-control-bitbucket/src/server/BitbucketApi.ts",
-      ],
-      rules,
-    );
-    expect(result.kind).toBe("partial");
-    expect(result.kept).toEqual([
-      "packages/source-control-github/src/server/GitHubSourceControlProvider.ts",
-    ]);
-    expect(result.excluded).toEqual([
-      "packages/source-control-bitbucket/src/server/BitbucketApi.ts",
-    ]);
+    expect(result.kind).toBe("ignore");
+    expect(result.reason).toBe("已人工评估无需移植");
   });
 });
