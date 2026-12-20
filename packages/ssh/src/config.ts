@@ -166,7 +166,11 @@ const expandGlob = Effect.fnUntraced(function* (
 // Host line; `paths: null` is an Include we cannot expand. Either may apply to
 // any alias and set any directive.
 type SshConfigEntry =
-  | { readonly kind: "host"; readonly patterns: ReadonlyArray<string> | null }
+  | {
+      readonly kind: "host";
+      readonly patterns: ReadonlyArray<string> | null;
+      readonly matches: ((alias: string) => boolean) | null;
+    }
   | {
       readonly kind: "set";
       readonly directive: "hostname" | "port";
@@ -174,21 +178,61 @@ type SshConfigEntry =
     }
   | { readonly kind: "include"; readonly paths: ReadonlyArray<string> | null };
 
-type SshConfigFiles = Map<string, ReadonlyArray<SshConfigEntry>>;
+type SshConfigFiles = Map<string, Array<SshConfigEntry>>;
 
-function matchesHostPatterns(alias: string, patterns: ReadonlyArray<string>): boolean {
-  let matched = false;
-  for (const pattern of patterns) {
+// Compiled once per Host line: every alias is matched against it.
+function hostPatternsMatcher(patterns: ReadonlyArray<string>): (alias: string) => boolean {
+  const compiled = patterns.map((pattern) => {
     const negated = pattern.startsWith("!");
     const hostPattern = negated ? pattern.slice(1) : pattern;
     const matches =
-      hostPattern === "*" ||
-      (hasSshPattern(hostPattern) ? globMatcher(hostPattern)(alias) : hostPattern === alias);
-    if (!matches) continue;
-    if (negated) return false;
-    matched = true;
+      hostPattern === "*"
+        ? () => true
+        : hasSshPattern(hostPattern)
+          ? globMatcher(hostPattern)
+          : (alias: string) => hostPattern === alias;
+    return { negated, matches };
+  });
+  return (alias) => {
+    let matched = false;
+    for (const { negated, matches } of compiled) {
+      if (!matches(alias)) continue;
+      if (negated) return false;
+      matched = true;
+    }
+    return matched;
+  };
+}
+
+function namesAlias(pattern: string): boolean {
+  return pattern.length > 0 && !hasSshPattern(pattern);
+}
+
+// An included file that names no alias and sets no HostName or Port changes
+// nothing for discovery, so its Includes are dropped rather than matched
+// against every alias. A file on an Include cycle is kept.
+function dropInertIncludes(files: SshConfigFiles) {
+  const inert = new Set<string>();
+  for (let changed = true; changed;) {
+    changed = false;
+    for (const [filePath, entries] of files) {
+      if (inert.has(filePath)) continue;
+      const isInert = entries.every((entry) =>
+        entry.kind === "host"
+          ? !entry.patterns?.some(namesAlias)
+          : entry.kind === "include" && entry.paths?.every((path) => inert.has(path)) === true,
+      );
+      if (!isInert) continue;
+      inert.add(filePath);
+      changed = true;
+    }
   }
-  return matched;
+  for (const entries of files.values()) {
+    for (const [index, entry] of entries.entries()) {
+      if (entry.kind !== "include" || entry.paths === null) continue;
+      entries[index] = { kind: "include", paths: entry.paths.filter((path) => !inert.has(path)) };
+    }
+  }
 }
 
 // Reads each config file once, however often and under whatever Host blocks it is included.
@@ -217,9 +261,13 @@ const loadSshConfigFile = Effect.fnUntraced(function* (
     const { directive, args } = parsed;
 
     if (directive === "host") {
-      entries.push({ kind: "host", patterns: args });
+      entries.push({
+        kind: "host",
+        patterns: args,
+        matches: args === null ? null : hostPatternsMatcher(args),
+      });
     } else if (directive === "match") {
-      entries.push({ kind: "host", patterns: null });
+      entries.push({ kind: "host", patterns: null, matches: null });
     } else if (directive === "hostname") {
       entries.push({
         kind: "set",
@@ -288,13 +336,13 @@ function resolveAliasConfig(
   resolved.set(filePath, { declared: false, hostname: null, port: null });
 
   let declared = false;
-  let patterns: ReadonlyArray<string> | null = ["*"];
+  let matches: ((alias: string) => boolean) | null = () => true;
   // null: inside a block that may or may not match. undefined: not worked out yet.
   let active: boolean | null | undefined = true;
   // Matching a block is the expensive step, so it waits for a line that needs the answer.
   const blockApplies = () => {
     if (active === undefined) {
-      active = patterns === null ? null : matchesHostPatterns(alias, patterns);
+      active = matches === null ? null : matches(alias);
     }
     return active;
   };
@@ -310,9 +358,9 @@ function resolveAliasConfig(
 
   for (const entry of files.get(filePath) ?? []) {
     if (entry.kind === "host") {
-      patterns = entry.patterns;
+      matches = entry.matches;
       active = undefined;
-      if (!declared && patterns?.includes(alias) && blockApplies() === true) declared = true;
+      if (!declared && entry.patterns?.includes(alias) && blockApplies() === true) declared = true;
     } else if (entry.kind === "set") {
       set(entry.directive, entry.value);
     } else if (entry.paths === null) {
@@ -426,6 +474,7 @@ export const discoverSshHosts = Effect.fnUntraced(
       homeDir,
       files,
     );
+    dropInertIncludes(files);
     const knownHosts = yield* readKnownHosts(path.join(sshDirectory, "known_hosts"));
     const discovered = new Map<string, DesktopDiscoveredSshHost>();
 
@@ -434,7 +483,7 @@ export const discoverSshHosts = Effect.fnUntraced(
       for (const entry of entries) {
         if (entry.kind !== "host") continue;
         for (const alias of entry.patterns ?? []) {
-          if (alias.length > 0 && !hasSshPattern(alias)) configAliases.add(alias);
+          if (namesAlias(alias)) configAliases.add(alias);
         }
       }
     }
