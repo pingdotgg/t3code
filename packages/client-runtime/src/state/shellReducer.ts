@@ -113,7 +113,8 @@ function findIndexById<T extends { readonly id: unknown }>(
   return -1;
 }
 
-export function replaceShellArrayItem<T>(
+/** Copies `items` with `item` at `index` and records the replacement for derived atoms. */
+export function replaceShellArrayAt<T>(
   items: ReadonlyArray<T>,
   index: number,
   item: T,
@@ -124,16 +125,12 @@ export function replaceShellArrayItem<T>(
   return next;
 }
 
-function replaceAt<T>(items: ReadonlyArray<T>, index: number, item: T): ReadonlyArray<T> {
-  return replaceShellArrayItem(items, index, item);
-}
-
 export function replaceThreadShellAt(
   items: ReadonlyArray<OrchestrationV2ThreadShell>,
   index: number,
   item: OrchestrationV2ThreadShell,
 ): ReadonlyArray<OrchestrationV2ThreadShell> {
-  const next = replaceAt(items, index, item);
+  const next = replaceShellArrayAt(items, index, item);
   const cachedIndex = threadShellIndexByIdCache.get(items);
   if (cachedIndex !== undefined && items[index]?.id === item.id) {
     threadShellIndexByIdCache.set(next, cachedIndex);
@@ -302,7 +299,7 @@ export function applyShellStreamEvent(
         projects:
           previousIndex === -1
             ? [...snapshot.projects, project]
-            : replaceAt(snapshot.projects, previousIndex, project),
+            : replaceShellArrayAt(snapshot.projects, previousIndex, project),
         snapshotSequence: event.sequence,
       };
     }
@@ -465,6 +462,12 @@ export type ShellStreamEvent = Extract<
   { readonly sequence: number }
 >;
 
+function hasSingleRowEvent(events: ReadonlyArray<ShellStreamEvent>) {
+  const changesRow = (event: ShellStreamEvent) => event.kind !== "cursor";
+  const first = events.findIndex(changesRow);
+  return first !== -1 && first === events.findLastIndex(changesRow);
+}
+
 /** Apply ordered deltas and report if a patch arrived for a thread absent from the local snapshot. */
 export function applyShellStreamEventsWithStatus(
   snapshot: OrchestrationV2ShellSnapshot,
@@ -473,19 +476,22 @@ export function applyShellStreamEventsWithStatus(
   readonly snapshot: OrchestrationV2ShellSnapshot;
   readonly missingPatchTarget: boolean;
 } {
-  if (events.length === 1) {
-    const event = events[0]!;
-    if (
-      event.kind === "thread.patched" &&
-      event.location === "active" &&
-      event.sequence > snapshot.snapshotSequence
-    ) {
-      const next = applyActiveThreadPatch(snapshot, event);
-      return next === null
-        ? { snapshot, missingPatchTarget: true }
-        : { snapshot: next, missingPatchTarget: false };
+  if (events.length === 1 || hasSingleRowEvent(events)) {
+    let current = snapshot;
+    for (const event of events) {
+      if (
+        event.kind === "thread.patched" &&
+        event.location === "active" &&
+        event.sequence > current.snapshotSequence
+      ) {
+        const next = applyActiveThreadPatch(current, event);
+        if (next === null) return { snapshot: current, missingPatchTarget: true };
+        current = next;
+      } else {
+        current = applyShellStreamEvent(current, event);
+      }
     }
-    return { snapshot: applyShellStreamEvent(snapshot, event), missingPatchTarget: false };
+    return { snapshot: current, missingPatchTarget: false };
   }
   const projects = batchRows(snapshot.projects);
   const threads = batchThreads(snapshot.threads);

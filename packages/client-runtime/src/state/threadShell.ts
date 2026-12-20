@@ -23,7 +23,7 @@ import {
   getShellArrayReplacementIndex,
   getThreadShellById,
   getThreadShellIndexById,
-  replaceShellArrayItem,
+  replaceShellArrayAt,
   replaceThreadShellAt,
 } from "./shellReducer.ts";
 
@@ -35,6 +35,7 @@ import {
   threadFollowsConnection,
   threadRuntimeIsActive,
 } from "./models.ts";
+import { createListedThreadGroupsCache } from "./threadGroups.ts";
 import { hiddenThreadKeys, NO_HIDDEN_THREADS } from "./threadTagFilter.ts";
 import { type EnvironmentCatalogState, enabledEnvironmentIds } from "./connections.ts";
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
@@ -407,7 +408,7 @@ function quietRows<Row>(
         }
         return {
           live,
-          quiet: replaceShellArrayItem(previous.quiet, replacedIndex, liveRow),
+          quiet: replaceShellArrayAt(previous.quiet, replacedIndex, liveRow),
         };
       }
     }
@@ -1956,7 +1957,7 @@ export function createEnvironmentThreadShellAtoms(input: {
           return previous;
         }
         return {
-          output: replaceShellArrayItem(previous.output, outputIndex, nextScoped),
+          output: replaceShellArrayAt(previous.output, outputIndex, nextScoped),
           remote,
           tracker,
           offsets,
@@ -2199,7 +2200,7 @@ export function createEnvironmentThreadShellAtoms(input: {
           return previous;
         }
         return {
-          output: replaceShellArrayItem(previous.output, outputIndex, nextScoped),
+          output: replaceShellArrayAt(previous.output, outputIndex, nextScoped),
           hidden,
           movedCopies,
           remote,
@@ -2401,7 +2402,7 @@ export function createEnvironmentThreadShellAtoms(input: {
               return previous;
             }
             return {
-              output: replaceShellArrayItem(previous.output, navIdx, nextScoped),
+              output: replaceShellArrayAt(previous.output, navIdx, nextScoped),
               indexByEnv: previous.indexByEnv,
               underParent,
               hidden,
@@ -2495,6 +2496,12 @@ export function createEnvironmentThreadShellAtoms(input: {
     "environment-navigation-thread-shells",
   );
 
+  // Hidden members (including older subagents with a group) must not keep a settled group in pickers.
+  const readListedGroups = createListedThreadGroupsCache();
+  const listedThreadGroupsAtom = Atom.make((get) =>
+    readListedGroups(get(navigationThreadShellsAtom)),
+  );
+
   // Quiet subagent children grouped by parent thread; suppresses streaming ticks on running subagents.
   type SubagentChildrenByParentState = {
     previousQuiet: ReadonlyArray<OrchestrationV2ThreadShell>;
@@ -2584,6 +2591,7 @@ export function createEnvironmentThreadShellAtoms(input: {
     quietThreadShellsAtom,
     liveNavigationThreadShellsAtom,
     navigationThreadShellsAtom,
+    listedThreadGroupsAtom,
     delegatedUnderParentAtom,
     pendingSubagentRequestsAtom,
     threadShellsForProjectRefsAtom: (refs: ReadonlyArray<ScopedProjectRef>) =>
