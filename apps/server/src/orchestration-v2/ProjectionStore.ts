@@ -932,6 +932,11 @@ export interface ProjectionStoreV2Shape {
   readonly getLimitRecoveryWakeAt: (
     now: DateTime.Utc,
   ) => Effect.Effect<number | null, ProjectionStoreV2Error>;
+  /** Threads currently awaiting non-daemon background work or carrying persisted watchdog state. */
+  readonly getWatchdogCandidateThreadIds: () => Effect.Effect<
+    ReadonlyArray<ThreadId>,
+    ProjectionStoreV2Error
+  >;
   readonly getSettlementCandidates: (
     threadId?: ThreadId,
   ) => Effect.Effect<ReadonlyArray<ProjectionSettlementCandidate>, ProjectionStoreV2Error>;
@@ -2503,6 +2508,7 @@ export function threadShellFromProjection(
     titleRegeneration: projection.thread.titleRegeneration ?? null,
     lastTitleRegeneration: projection.thread.lastTitleRegeneration ?? null,
     limitRecovery: projection.thread.limitRecovery ?? null,
+    ...(projection.thread.watchdog == null ? {} : { watchdog: projection.thread.watchdog }),
     deletedAt: projection.thread.deletedAt,
   };
 }
@@ -2786,6 +2792,7 @@ function shellFromState(input: {
     titleRegeneration: input.state.thread.titleRegeneration ?? null,
     lastTitleRegeneration: input.state.thread.lastTitleRegeneration ?? null,
     limitRecovery: input.state.thread.limitRecovery ?? null,
+    ...(input.state.thread.watchdog == null ? {} : { watchdog: input.state.thread.watchdog }),
     deletedAt: input.state.thread.deletedAt,
   };
 }
@@ -6878,6 +6885,34 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         WHERE ${providerThreadHasPendingBackgroundTasks}
       )
     `;
+
+    const getWatchdogCandidateThreadIds = Effect.fn(
+      "ProjectionStore.getWatchdogCandidateThreadIds",
+    )(function* () {
+      const rows = yield* sql<{ readonly thread_id: string }>`
+          SELECT DISTINCT thread_id FROM (
+            SELECT thread_id
+            FROM orchestration_v2_projection_provider_threads
+              INDEXED BY orchestration_v2_projection_provider_threads_pending_tasks_idx
+            WHERE ${providerThreadHasPendingBackgroundTasks}
+              AND EXISTS (
+                SELECT 1 FROM orchestration_v2_projection_threads AS owner
+                WHERE owner.thread_id = orchestration_v2_projection_provider_threads.thread_id
+                  AND owner.deleted_at IS NULL
+                  AND owner.archived_at IS NULL
+              )
+            UNION
+            SELECT thread_id
+            FROM orchestration_v2_projection_threads
+              INDEXED BY orchestration_v2_projection_threads_watchdog_idx
+            WHERE deleted_at IS NULL
+              AND archived_at IS NULL
+              AND CASE WHEN json_valid(payload_json) THEN json_type(payload_json, '$.watchdog') END = 'object'
+          )
+          ORDER BY thread_id ASC
+        `.pipe(Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })));
+      return rows.map((row) => ThreadId.make(row.thread_id));
+    });
 
     const getRecoveryThreadIds = Effect.fn("ProjectionStore.getRecoveryThreadIds")(
       function* (
@@ -13592,6 +13627,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getProviderControlContext: readOnReader(getProviderControlContext),
       getLimitRecoveryCandidates: readOnReader(getLimitRecoveryCandidates),
       getLimitRecoveryWakeAt: readOnReader(getLimitRecoveryWakeAt),
+      getWatchdogCandidateThreadIds: readOnReader(getWatchdogCandidateThreadIds),
       getRecoveryThreadIds: readOnReader(getRecoveryThreadIds),
       getUnreadableThreadIds: readOnReader(getUnreadableThreadIds),
       getThreadSnapshot: readOnReader(getThreadSnapshot),

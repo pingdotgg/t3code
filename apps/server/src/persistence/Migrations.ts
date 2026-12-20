@@ -492,6 +492,11 @@ const migrationEntries = [
   [168, "CoordinatorRollover", () => import("./Migrations/168_CoordinatorRollover.ts")],
   [169, "ProjectContextDeliveries", () => import("./Migrations/169_ProjectContextDeliveries.ts")],
   [170, "WorktreeRepositories", () => import("./Migrations/170_WorktreeRepositories.ts")],
+  [
+    171,
+    "ProjectionThreadsWatchdogIndex",
+    () => import("./Migrations/171_ProjectionThreadsWatchdogIndex.ts"),
+  ],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

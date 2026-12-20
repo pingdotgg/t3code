@@ -427,6 +427,21 @@ it.effect(
       });
 
       // Waiting with untilDelegatedWorkSettled stays open while the child is still running.
+      const timedOutWait = yield* threads
+        .waitForThread({
+          projectId,
+          threadId: parentId,
+          runId: firstRun.id,
+          untilDelegatedWorkSettled: true,
+          timeoutMs: 25,
+        })
+        .pipe(Effect.forkChild);
+      yield* TestClock.adjust("50 millis");
+      const timedOutResult = yield* Fiber.join(timedOutWait);
+      expect(timedOutResult.timedOut).toBe(true);
+      // Explicit null tells remote followers that no watchdog is currently active (distinct from omitted on older peers).
+      expect(timedOutResult.watchdog).toBeNull();
+
       const waiter = yield* threads
         .waitForThread({
           projectId,

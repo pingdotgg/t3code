@@ -29,6 +29,7 @@ import * as CheckpointService from "./CheckpointService.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
 import * as CommandPolicy from "./CommandPolicy.ts";
 import * as CoordinatorRolloverService from "./CoordinatorRolloverService.ts";
+import * as WaitingThreadWatchdogService from "./WaitingThreadWatchdogService.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
@@ -465,6 +466,7 @@ export const layerProduction = Layer.mergeAll(
   CloudProjectEnvService.layer,
   ProjectContextService.layer,
   layerCoordinatorRolloverProvided,
+  WaitingThreadWatchdogService.layer.pipe(Layer.provide(layerOrchestratorProvided)),
   GuestShareService.layer.pipe(Layer.provide(layerOrchestratorProvided)),
   UsageLimitRecoveryWorker.layer.pipe(
     Layer.provide(Layer.merge(layerThreadManagementProvided, layerOrchestratorProvided)),

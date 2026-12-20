@@ -329,7 +329,9 @@ export interface CoordinatorKanbanWallProps {
   readonly ownEnvironmentsById: ReadonlyMap<EnvironmentId, WorkerEnvironmentMeta>;
   readonly linkedEnvironmentLabels: ReadonlyMap<EnvironmentId, string>;
   readonly operableEnvironmentIds: ReadonlySet<EnvironmentId>;
+  readonly wakeCheckEnvironmentIds: ReadonlySet<EnvironmentId>;
   readonly stoppingCardId: string | null;
+  readonly wakingCardIds: ReadonlySet<string>;
   readonly canOperate: boolean;
   readonly parentPanel: SideChatParentPanel | null;
   readonly onRunShellCommand: (sourceRef: ScopedThreadRef, command: string) => void;
@@ -348,6 +350,7 @@ export interface CoordinatorKanbanWallProps {
   readonly onCollapse: () => void;
   readonly onOpenMainView: (threadRef: ScopedThreadRef) => void;
   readonly onStopWorker: (card: CoordinatorWorkerCardModel) => void;
+  readonly onWakeCheckWorker: (card: CoordinatorWorkerCardModel) => void;
   readonly resolveFilePreviewTarget?: (input: {
     readonly environmentId: EnvironmentId;
     readonly threadId: ThreadId | null;
@@ -1067,6 +1070,10 @@ export function CoordinatorKanbanWall(props: CoordinatorKanbanWallProps) {
                               card.threadRef !== null &&
                               props.operableEnvironmentIds.has(card.threadRef.environmentId) &&
                               (!card.isRemote || card.remoteConnectionState === "connected");
+                            const cardCanWakeCheck =
+                              card.threadRef !== null &&
+                              props.wakeCheckEnvironmentIds.has(card.threadRef.environmentId) &&
+                              (!card.isRemote || card.remoteConnectionState === "connected");
                             return (
                               <CoordinatorWorkerCard
                                 key={card.id}
@@ -1077,7 +1084,9 @@ export function CoordinatorKanbanWall(props: CoordinatorKanbanWallProps) {
                                   activeWorkerKey === scopedThreadKey(card.threadRef)
                                 }
                                 stopping={props.stoppingCardId === card.id}
+                                waking={props.wakingCardIds.has(card.id)}
                                 canOperate={cardCanOperate}
+                                canWakeCheck={cardCanWakeCheck}
                                 remoteOriginLabel={cardRemoteOrigin?.environmentLabel ?? null}
                                 onInspectDiff={handleOpenDiffForCard}
                                 onInspectThread={handleOpenThreadForCard}
@@ -1085,6 +1094,7 @@ export function CoordinatorKanbanWall(props: CoordinatorKanbanWallProps) {
                                   if (target.threadRef) props.onOpenMainView(target.threadRef);
                                 }}
                                 onStop={props.onStopWorker}
+                                onWakeCheck={props.onWakeCheckWorker}
                               />
                             );
                           })}

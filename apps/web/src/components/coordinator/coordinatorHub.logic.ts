@@ -17,6 +17,7 @@ import {
 } from "@t3tools/client-runtime/state/models";
 import { isSubagentShellActive } from "@t3tools/client-runtime/state/thread-subagents";
 import { subagentDetailPreview } from "@t3tools/client-runtime/state/subagent-display";
+import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { mSource, msg } from "gt-react";
 import {
   isOrchestrationV2WorkActive,
@@ -88,12 +89,21 @@ export type CoordinatorEntryResolution =
   | { readonly action: "bind"; readonly threadRef: ScopedThreadRef }
   | { readonly action: "create_or_empty" };
 
+export interface CoordinatorWorkerWatchdogAlert {
+  readonly silentSince: string;
+  readonly alertedAt: string;
+  readonly wakeCount: number;
+  readonly exhausted: boolean;
+  readonly lastWakeAt: string | null;
+}
+
 export interface CoordinatorWorkerCardModel {
   readonly id: string;
   readonly threadRef: ScopedThreadRef | null;
   readonly title: string;
   readonly column: WorkerKanbanColumn;
   readonly attentionKind: "approval" | "user_input" | null;
+  readonly watchdogAlert: CoordinatorWorkerWatchdogAlert | null;
   readonly active: boolean;
   readonly isDelegatedByCoordinator: boolean;
   readonly isRemote: boolean;
@@ -625,6 +635,39 @@ export function resolveShellAttention(
   return null;
 }
 
+function threadHasActiveWork(
+  thread: Pick<EnvironmentThreadShell, "runtime" | "pendingBackgroundTasks" | "remoteWorking">,
+): boolean {
+  return (
+    threadRuntimeIsActive(thread.runtime) ||
+    thread.remoteWorking === true ||
+    (thread.runtime?.status !== "failed" &&
+      backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? []))
+  );
+}
+
+export function resolveShellWatchdogAlert(
+  shell: Pick<EnvironmentThreadShell | OrchestrationV2ThreadShell, "watchdog"> | null | undefined,
+  active: boolean,
+): CoordinatorWorkerWatchdogAlert | null {
+  if (!active || shell?.watchdog == null || shell.watchdog.alertedAt === undefined) {
+    return null;
+  }
+  return {
+    silentSince: shell.watchdog.silentSince,
+    alertedAt: shell.watchdog.alertedAt,
+    wakeCount: shell.watchdog.wakeCount,
+    exhausted: shell.watchdog.exhausted === true,
+    lastWakeAt: shell.watchdog.lastWakeAt ?? null,
+  };
+}
+
+export function formatWatchdogSilentMinutes(silentSince: string, nowMs: number): number {
+  const sinceMs = Date.parse(silentSince);
+  if (!Number.isFinite(sinceMs)) return 1;
+  return Math.max(1, Math.floor(Math.max(0, nowMs - sinceMs) / 60_000));
+}
+
 export function classifyWorkerKanbanColumn(input: {
   readonly status: string;
   readonly active: boolean;
@@ -861,9 +904,7 @@ export function deriveProjectWorkerCards(input: {
       const shellLive =
         childShell !== null &&
         (!remoteState.isRemote || remoteState.connectionState === "connected");
-      const shellActive = shellLive
-        ? threadRuntimeIsActive(childShell.runtime) || childShell.remoteWorking === true
-        : false;
+      const shellActive = shellLive ? threadHasActiveWork(childShell) : false;
       const active = shellActive || isReopened || isOrchestrationV2WorkActive(subagent.status);
       const status = isReopened
         ? "running"
@@ -873,6 +914,12 @@ export function deriveProjectWorkerCards(input: {
             ? (childShell?.latestRun?.status ?? subagent.status)
             : subagent.status;
       const attentionKind = shellLive ? resolveShellAttention(childShell) : null;
+      const watchdogSource = shellLive
+        ? childShell
+        : subagent.watchdog != null
+          ? subagent
+          : childShell;
+      const watchdogAlert = resolveShellWatchdogAlert(watchdogSource, active);
       const column = classifyWorkerKanbanColumn({ status, active, attentionKind });
       const title =
         childShell?.title.trim() ||
@@ -904,6 +951,7 @@ export function deriveProjectWorkerCards(input: {
         title,
         column,
         attentionKind,
+        watchdogAlert,
         active,
         isDelegatedByCoordinator: true,
         isRemote: remoteState.isRemote,
@@ -946,15 +994,21 @@ export function deriveProjectWorkerCards(input: {
       delegatedThreadKeys.add(key);
       if (cardsById.has(key)) continue;
       const shell = input.allThreadShellByKey.get(key) ?? null;
-      const active = shell ? threadRuntimeIsActive(shell.runtime) : isSubagentShellActive(rawShell);
+      const active = shell
+        ? threadHasActiveWork(shell)
+        : isSubagentShellActive(rawShell) ||
+          (rawShell.status !== "failed" &&
+            backgroundWorkHoldsCompletion(rawShell.pendingBackgroundTasks ?? []));
       const status = shell?.runtime?.status ?? rawShell.activityRunStatus ?? rawShell.status;
       const attentionKind = resolveShellAttention(shell);
+      const watchdogAlert = resolveShellWatchdogAlert(shell ?? rawShell, active);
       cardsById.set(key, {
         id: key,
         threadRef: ref,
         title: shell?.title.trim() || rawShell.title.trim() || mSource(msg("Worker")),
         column: classifyWorkerKanbanColumn({ status, active, attentionKind }),
         attentionKind,
+        watchdogAlert,
         active,
         isDelegatedByCoordinator: true,
         isRemote: false,
@@ -1005,17 +1059,17 @@ export function deriveProjectWorkerCards(input: {
         childShell: thread,
       });
       const shellLive = !remoteState.isRemote || remoteState.connectionState === "connected";
-      const active = shellLive
-        ? threadRuntimeIsActive(thread.runtime) || thread.remoteWorking === true
-        : false;
+      const active = shellLive ? threadHasActiveWork(thread) : false;
       const status = thread.runtime?.status ?? thread.latestRun?.status ?? "idle";
       const attentionKind = shellLive ? resolveShellAttention(thread) : null;
+      const watchdogAlert = resolveShellWatchdogAlert(thread, active);
       cardsById.set(key, {
         id: key,
         threadRef: ref,
         title: thread.title.trim() || mSource(msg("Worker")),
         column: classifyWorkerKanbanColumn({ status, active, attentionKind }),
         attentionKind,
+        watchdogAlert,
         active,
         isDelegatedByCoordinator: true,
         isRemote: remoteState.isRemote,
@@ -1065,17 +1119,17 @@ export function deriveProjectWorkerCards(input: {
       childShell: thread,
     });
     const shellLive = !remoteState.isRemote || remoteState.connectionState === "connected";
-    const active = shellLive
-      ? threadRuntimeIsActive(thread.runtime) || thread.remoteWorking === true
-      : false;
+    const active = shellLive ? threadHasActiveWork(thread) : false;
     const status = thread.runtime?.status ?? thread.latestRun?.status ?? "idle";
     const attentionKind = shellLive ? resolveShellAttention(thread) : null;
+    const watchdogAlert = resolveShellWatchdogAlert(thread, active);
     cardsById.set(key, {
       id: key,
       threadRef: ref,
       title: thread.title.trim() || mSource(msg("Task")),
       column: classifyWorkerKanbanColumn({ status, active, attentionKind }),
       attentionKind,
+      watchdogAlert,
       active,
       isDelegatedByCoordinator: isDelegated || delegatedThreadKeys.has(key),
       isRemote: remoteState.isRemote,

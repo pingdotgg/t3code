@@ -269,6 +269,7 @@ import * as PendingSettleScripts from "./orchestration-v2/PendingSettleScripts.t
 import * as ThreadSettlementService from "./orchestration-v2/ThreadSettlementService.ts";
 import * as IdleCompactionService from "./orchestration-v2/IdleCompactionService.ts";
 import * as CoordinatorRolloverService from "./orchestration-v2/CoordinatorRolloverService.ts";
+import * as WaitingThreadWatchdogService from "./orchestration-v2/WaitingThreadWatchdogService.ts";
 import { OrchestratorV2 } from "./orchestration-v2/Orchestrator.ts";
 import * as BackgroundCompactionService from "./orchestration-v2/BackgroundCompactionService.ts";
 import * as ThreadPullRequestService from "./orchestration-v2/ThreadPullRequestService.ts";
@@ -743,6 +744,12 @@ const layerCoordinatorRolloverWorker = Layer.effectDiscard(
   ),
 );
 
+const layerWaitingThreadWatchdogWorker = Layer.effectDiscard(
+  Effect.flatMap(WaitingThreadWatchdogService.WaitingThreadWatchdogService, (service) =>
+    service.start(),
+  ),
+);
+
 const layerBackgroundCompactionWorker = Layer.effectDiscard(
   Effect.gen(function* () {
     const orchestrator = yield* OrchestratorV2;
@@ -808,6 +815,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   layerThreadSettlementWorker,
   layerIdleCompactionWorker,
   layerCoordinatorRolloverWorker,
+  layerWaitingThreadWatchdogWorker,
   StorageCleanup.layer.pipe(Layer.provide(ProjectionStoreV2.layer)),
   DatabaseStorage.layer.pipe(
     Layer.provide(ProjectionMaintenance.layer),

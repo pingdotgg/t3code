@@ -65,6 +65,7 @@ import {
 } from "~/state/entities";
 import { useEnvironmentProviders, useEnvironments } from "~/state/environments";
 import { useLinkedEnvironments } from "~/state/peerLinks";
+import { orchestrationEnvironment, useWakeCheckPermittedEnvironments } from "~/state/orchestration";
 import { useProjectContextSnapshot } from "~/state/projectContext";
 import { usePanelAnimationSettings } from "~/panelAnimations";
 import { useDiffPanelStore, type ToolCallDiffTarget } from "~/diffPanelStore";
@@ -318,6 +319,7 @@ export function ProjectCoordinatorHubPage(props: {
   const creatingCoordinator = useCreatingCoordinator(projectGroup?.projectKey);
   const [attachingThreadKey, setAttachingThreadKey] = useState<string | null>(null);
   const [stoppingCardId, setStoppingCardId] = useState<string | null>(null);
+  const [wakingCardIds, setWakingCardIds] = useState<ReadonlySet<string>>(() => new Set());
   const [setupChoice, setSetupChoice] = useState<{ projectKey: string; instanceId: string } | null>(
     null,
   );
@@ -384,6 +386,7 @@ export function ProjectCoordinatorHubPage(props: {
     environments,
     AuthOrchestrationOperateScope,
   );
+  const wakeCheckEnvironmentIds = useWakeCheckPermittedEnvironments(environments);
   const ownEnvironmentsById = new Map(
     environments.map((env) => [
       env.environmentId,
@@ -476,6 +479,9 @@ export function ProjectCoordinatorHubPage(props: {
     reportFailure: false,
   });
   const interruptTurnCommand = useAtomCommand(threadEnvironment.interruptTurn, {
+    reportFailure: false,
+  });
+  const wakeCheckCommand = useAtomCommand(orchestrationEnvironment.wakeCheckThread, {
     reportFailure: false,
   });
 
@@ -765,6 +771,54 @@ export function ProjectCoordinatorHubPage(props: {
         title: gt`Could not stop worker`,
       });
     }
+  };
+
+  const handleWakeCheckWorker = async (card: CoordinatorWorkerCardModel) => {
+    if (!card.threadRef || wakingCardIds.has(card.id)) return;
+    if (card.isRemote && card.remoteConnectionState !== "connected") {
+      toastManager.add({
+        type: "error",
+        title: gt`Environment is offline`,
+      });
+      return;
+    }
+    if (!wakeCheckEnvironmentIds.has(card.threadRef.environmentId)) {
+      toastManager.add({
+        type: "error",
+        title: gt`No permission to wake check`,
+      });
+      return;
+    }
+    setWakingCardIds((previous) => {
+      const next = new Set(previous);
+      next.add(card.id);
+      return next;
+    });
+    const result = await wakeCheckCommand({
+      environmentId: card.threadRef.environmentId,
+      input: { threadId: card.threadRef.threadId },
+    });
+    setWakingCardIds((previous) => {
+      if (!previous.has(card.id)) return previous;
+      const next = new Set(previous);
+      next.delete(card.id);
+      return next;
+    });
+    if (result._tag === "Failure") {
+      if (!isAtomCommandInterrupted(result)) {
+        const error = squashAtomCommandFailure(result);
+        toastManager.add({
+          type: "error",
+          title: gt`Could not send wake check`,
+          ...(error instanceof Error ? { description: error.message } : {}),
+        });
+      }
+      return;
+    }
+    toastManager.add({
+      type: "success",
+      title: gt`Sent wake check to ${{ title: card.title }}`,
+    });
   };
 
   const handleBindExistingThread = async (threadKeyValue: string | null) => {
@@ -1582,7 +1636,9 @@ export function ProjectCoordinatorHubPage(props: {
                 ownEnvironmentsById={ownEnvironmentsById}
                 linkedEnvironmentLabels={linkedEnvironmentLabels}
                 operableEnvironmentIds={operableEnvironmentIds}
+                wakeCheckEnvironmentIds={wakeCheckEnvironmentIds}
                 stoppingCardId={stoppingCardId}
+                wakingCardIds={wakingCardIds}
                 canOperate={canOperate}
                 parentPanel={hubParentPanel}
                 onRunShellCommand={coordinatorTerminal.onRunShellCommand}
@@ -1605,6 +1661,7 @@ export function ProjectCoordinatorHubPage(props: {
                 }
                 onOpenMainView={openThreadInMainView}
                 onStopWorker={(card) => void handleStopWorker(card)}
+                onWakeCheckWorker={(card) => void handleWakeCheckWorker(card)}
                 resolveFilePreviewTarget={resolveFilePreviewTarget}
                 resolveRemoteCoordinator={resolveRemoteCoordinator}
                 onJumpToRemoteCoordinator={handleJumpToRemoteCoordinator}
@@ -1633,7 +1690,9 @@ export function ProjectCoordinatorHubPage(props: {
               ownEnvironmentsById={ownEnvironmentsById}
               linkedEnvironmentLabels={linkedEnvironmentLabels}
               operableEnvironmentIds={operableEnvironmentIds}
+              wakeCheckEnvironmentIds={wakeCheckEnvironmentIds}
               stoppingCardId={stoppingCardId}
+              wakingCardIds={wakingCardIds}
               canOperate={canOperate}
               parentPanel={hubParentPanel}
               onRunShellCommand={coordinatorTerminal.onRunShellCommand}
@@ -1654,6 +1713,7 @@ export function ProjectCoordinatorHubPage(props: {
               onCollapse={() => setSheetOpen(false)}
               onOpenMainView={openThreadInMainView}
               onStopWorker={(card) => void handleStopWorker(card)}
+              onWakeCheckWorker={(card) => void handleWakeCheckWorker(card)}
               resolveFilePreviewTarget={resolveFilePreviewTarget}
               resolveRemoteCoordinator={resolveRemoteCoordinator}
               onJumpToRemoteCoordinator={handleJumpToRemoteCoordinator}

@@ -5022,6 +5022,7 @@ const make = Effect.gen(function* () {
         ...(result.pendingQuestionRequestIds === undefined
           ? {}
           : { pendingQuestionRequestIds: result.pendingQuestionRequestIds }),
+        ...(result.watchdog === undefined ? {} : { watchdog: result.watchdog }),
         timedOut: result.timedOut,
         ...(wakesCaller ? { next: ORCHESTRATOR_MCP_RUNNING_TASK_NEXT } : {}),
         ...(result.resultRun === undefined

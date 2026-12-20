@@ -133,6 +133,22 @@ export const isPullRequestWatchTask = (task: Pick<PendingBackgroundWorkTask, "ta
   task.taskId.startsWith(PULL_REQUEST_WATCH_TASK_ID);
 
 /**
+ * Non-daemon background work the agent explicitly awaits (excluding human-action waits,
+ * subagents, and pull request watches that have their own reactors).
+ */
+export function monitoredWaitingBackgroundTasks(
+  tasks: ReadonlyArray<PendingBackgroundWorkTask> | undefined,
+): ReadonlyArray<PendingBackgroundWorkTask> {
+  return (tasks ?? []).filter(
+    (task) =>
+      task.awaited === true &&
+      task.needsUserAction !== true &&
+      task.kind !== "subagent" &&
+      !isPullRequestWatchTask(task),
+  );
+}
+
+/**
  * A monitor wakes the agent once per line, so a progress wake run's completion waits for the
  * monitor to end. A pull request watch wakes only on news and holds while its checks run.
  */

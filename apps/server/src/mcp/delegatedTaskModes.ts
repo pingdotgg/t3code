@@ -152,6 +152,7 @@ export const providerOptionDescriptors = (
 const workerProtocol = [
   "只做分配给你的部分。拆解与用户原意冲突时以原意为准，有歧义先澄清。",
   "需用户拍板时用 ask_question 或 request_user_input，让选项卡回到 Coordinator。",
+  "执行可能耗时的非 daemon 命令时显式设置合理唤醒超时（如 NotificationTimeoutSeconds），避免无超时静默等待。",
   "默认首行用一句中文纯文本概括用户能看到的结果，供看板展示。随后依次写「用户可见变化」（前后差异）、「偏差与未测盲区」、「技术附录」（文件、提交、验证结果）。",
 ].join("\n");
 
