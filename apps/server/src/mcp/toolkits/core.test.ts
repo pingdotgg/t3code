@@ -39,6 +39,7 @@ import { McpSchema, McpServer } from "effect/ai";
 import { FetchHttpClient } from "effect/http";
 
 import {
+  OrchestratorCommandPreviouslyRejectedError,
   OrchestratorCommandRejectedError,
   OrchestratorDispatchError,
   OrchestratorProjectionError,
@@ -1746,6 +1747,7 @@ it.effect("replays an attachment send after the client loses the reply", () => {
   >();
   const storedMessages: Array<{ readonly attachments: ReadonlyArray<ChatAttachment> }> = [];
   let sendCount = 0;
+  let rejectSends = false;
   return Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
     const fs = yield* FileSystem.FileSystem;
@@ -1814,6 +1816,16 @@ it.effect("replays an attachment send after the client loses the reply", () => {
     expect((yield* send(fresh)).isError).toBe(false);
     expect((yield* send(fresh)).isError).toBe(false);
     expect(sendCount).toBe(5);
+
+    // A send dispatch rejected replays that rejection on a retry with the same key.
+    rejectSends = true;
+    const refused = { ...fresh, clientRequestId: "refused" };
+    const rejected = declaredFailure(yield* send(refused));
+    expect(rejected).toMatchObject({
+      code: "orchestration_error",
+      message: "The original reason.",
+    });
+    expect(declaredFailure(yield* send(refused))).toEqual(rejected);
   }).pipe(
     Effect.provide(
       McpHttpServer.layerAttachmentToolkit.pipe(
@@ -1835,9 +1847,17 @@ it.effect("replays an attachment send after the client loses the reply", () => {
                 runs: matchingRun === undefined ? [] : [matchingRun],
               } as never);
             },
-            hasReceipt: (commandId) => Effect.succeed(receipts.has(commandId)),
+            hasAcceptedReceipt: (commandId) => Effect.succeed(receipts.has(commandId)),
             sendToThread: (sendInput) =>
-              Effect.sync(() => {
+              Effect.suspend(() => {
+                if (rejectSends)
+                  return Effect.fail(
+                    new OrchestratorCommandPreviouslyRejectedError({
+                      commandId: sendInput.commandId,
+                      commandType: "message.dispatch",
+                      detail: "The original reason.",
+                    }),
+                  );
                 sendCount += 1;
                 receipts.add(sendInput.commandId);
                 const message = { attachments: sendInput.attachments };
@@ -1848,7 +1868,7 @@ it.effect("replays an attachment send after the client loses the reply", () => {
                   messageId: sendInput.messageId,
                 };
                 runsByMessageId.set(sendInput.messageId, run);
-                return { run, message } as never;
+                return Effect.succeed({ run, message } as never);
               }),
           }),
         ),

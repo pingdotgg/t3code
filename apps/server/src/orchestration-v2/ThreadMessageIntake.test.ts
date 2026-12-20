@@ -10,6 +10,8 @@ import {
   EventId,
   GuestMessageId,
   MessageId,
+  ProjectId,
+  ProviderInstanceId,
   RunId,
   RuntimeRequestId,
   ThreadId,
@@ -29,11 +31,16 @@ import {
   resolveAttachmentPath,
 } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
   OrchestratorCommandPreviouslyRejectedError,
   OrchestratorDispatchError,
 } from "./Orchestrator.ts";
+import * as CommandReceiptStore from "./CommandReceiptStore.ts";
+import * as EventSink from "./EventSink.ts";
+import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ThreadMessageIntake from "./ThreadMessageIntake.ts";
 
@@ -605,4 +612,72 @@ it.effect("a queued /logout edit without provider management must keep an attach
     expect(captured[1]).not.toHaveProperty("attachments");
     expect(captured[2]).not.toHaveProperty("attachments");
   }).pipe(Effect.provide(layerIntakeTest)),
+);
+
+it.effect(
+  "a retried attachment send reports the original rejection, not a request id conflict",
+  () =>
+    Effect.gen(function* () {
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread-rejected-send");
+      const projectId = ProjectId.make("project-rejected-send");
+      const commandId = CommandId.make("send-rejected");
+      const result = yield* Effect.gen(function* () {
+        const sink = yield* EventSink.EventSinkV2;
+        const threads = yield* ThreadManagementService.ThreadManagementService;
+        yield* threads.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("create-rejected-send"),
+          threadId,
+          projectId,
+          title: "Rejected send",
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-test" },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        // The first attempt was refused by dispatch: a rejected receipt, no message and no run.
+        yield* sink.commitRejectedCommand({
+          commandId,
+          threadId,
+          commandType: "message.dispatch",
+          rejectedAt: now,
+          error: "The original reason.",
+        });
+        const send = yield* ThreadMessageIntake.makeAttachmentSender;
+        return yield* send({
+          retryable: true,
+          projectId,
+          threadId,
+          commandId,
+          messageId: MessageId.make("message-rejected-send"),
+          text: "",
+          attachments: [],
+          mode: "auto",
+          createdBy: "agent",
+          creationSource: "mcp",
+        }).pipe(Effect.flip);
+      }).pipe(
+        Effect.provide(
+          ThreadManagementService.layer.pipe(
+            Layer.provideMerge(
+              ProviderReplayHarness.layerWithRegistry(
+                { name: "thread-message-intake-rejected-send" },
+                ProviderAdapterRegistry.layerFromAdapters([]),
+                { databaseLayer: SqlitePersistence.layerMemory, runEffectWorker: false },
+              ),
+            ),
+            Layer.provide(
+              CommandReceiptStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
+            ),
+          ),
+        ),
+      );
+
+      expect(result._tag).not.toBe("AttachmentSendConflictError");
+      expect(result.message).toContain("The original reason.");
+    }).pipe(Effect.provide(layerIntakeTest)),
 );
