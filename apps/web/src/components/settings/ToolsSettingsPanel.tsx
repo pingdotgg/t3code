@@ -184,8 +184,13 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
   const policy = useManagedPolicy(environmentId);
   // A locked server keeps its sign-in too: removing it would sign out, then fail to save.
   const managed = policy && gt`Managed by ${{ organization: policy.organization }}.`;
-  const lockedReason = (name: string) =>
-    isManagedSettingPath(policy, `mcpServers.${name}`) ? managed : undefined;
+  // A top-level lock also reaches each project's override of that server.
+  const lockedReason = (name: string, projectId?: ProjectId) =>
+    isManagedSettingPath(policy, `mcpServers.${name}`) ||
+    (projectId !== undefined &&
+      isManagedSettingPath(policy, `projectSettingsOverrides.${projectId}.mcpServers.${name}`))
+      ? managed
+      : undefined;
   const addLockedReason = policy?.lockedSettings.includes("mcpServers") ? managed : undefined;
 
   return (
@@ -300,14 +305,7 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
             canManage={canManage}
             canEdit={canChange}
             editDisabledReason={writeDisabledReason}
-            lockedReason={(name) =>
-              isManagedSettingPath(
-                policy,
-                `projectSettingsOverrides.${project.id}.mcpServers.${name}`,
-              )
-                ? managed
-                : undefined
-            }
+            lockedReason={(name) => lockedReason(name, project.id)}
             sectionId={`project-mcp-servers-${project.id}`}
             title={gt`This project's servers`}
             description={
@@ -331,12 +329,7 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
         canManage={canManage}
         canEdit={canEdit}
         editDisabledReason={editDisabledReason}
-        lockedReason={(name) =>
-          switchedFor !== undefined &&
-          isManagedSettingPath(policy, `projectSettingsOverrides.${switchedFor}.mcpServers.${name}`)
-            ? managed
-            : lockedReason(name)
-        }
+        lockedReason={(name) => lockedReason(name, switchedFor)}
         onEdit={servers.edit}
         signInNext={signInNext}
         onSignInNextHandled={() => setSignInNext(null)}
