@@ -960,12 +960,10 @@ export const layer = Layer.effect(
       CASE WHEN last_run_status = 'running' AND thread_id IS NULL AND thread_mode != 'new_thread'
         AND enabled = 1 AND updated_at = last_run_at AND last_run_webhook_delivery_id IS NOT NULL
       THEN (
-        SELECT t.thread_id FROM scheduled_task_webhook_pending p
-        JOIN orchestration_command_receipts r
-          ON r.command_id = 'scheduled-task:' || p.task_id || ':webhook:' || p.delivery_id
+        SELECT t.thread_id FROM orchestration_command_receipts r
         JOIN orchestration_v2_projection_threads t ON t.thread_id = r.aggregate_id
-        WHERE p.delivery_id = scheduled_tasks.last_run_webhook_delivery_id
-          AND p.task_id = scheduled_tasks.task_id AND p.state = 'running'
+        WHERE r.command_id = 'scheduled-task:' || scheduled_tasks.task_id
+          || ':webhook:' || scheduled_tasks.last_run_webhook_delivery_id
           AND r.status = 'accepted' AND r.command_type = 'thread.create'
           AND t.project_id = scheduled_tasks.project_id AND t.deleted_at IS NULL
       ) ELSE thread_id END
@@ -1636,10 +1634,10 @@ export const layer = Layer.effect(
                 ),
               );
 
-        // Launch can fail reading the reply after the command committed. Keep the window
-        // and its replay key for recovery if the receipt cannot be read either.
+        // Launch can fail reading the reply after the command committed. Keep the replay
+        // key and any pending window if the receipt cannot be read either.
         const [receipt] =
-          persistedWebhook && webhook !== undefined && dispatch._tag === "Failure"
+          webhook !== undefined && dispatch._tag === "Failure"
             ? yield* sql<{ aggregate_id: ThreadId }>`
                 SELECT aggregate_id FROM orchestration_command_receipts
                 WHERE command_id = ${commandId} AND status = 'accepted'
@@ -1665,16 +1663,16 @@ export const layer = Layer.effect(
         // files, and the transaction holds SQLite's writer lock.
         const origin = yield* readWebhookOrigin;
         const record = Effect.gen(function* () {
-          // A failed first binding must still be recoverable until the window is marked complete.
+          // Completion replaces the running marker needed to recover a missing first binding.
           if (
-            persistedWebhook &&
+            webhook !== undefined &&
             runSucceeded &&
             boundThreadId === null &&
             threadMode !== "new_thread"
           ) {
             yield* sql`UPDATE scheduled_tasks SET thread_id = ${recoveredWebhookThread}
               WHERE task_id = ${task.id} AND thread_id IS NULL
-                AND last_run_webhook_delivery_id = ${webhook?.deliveryId ?? null}`;
+                AND last_run_webhook_delivery_id = ${webhook.deliveryId}`;
           }
           const [row] = yield* getRows(task.id);
           const current = row === undefined ? null : yield* decodeRow(row, origin);
