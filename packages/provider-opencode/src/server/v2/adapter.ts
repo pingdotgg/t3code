@@ -46,6 +46,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Digest from "effect/crypto/Digest";
@@ -636,6 +637,8 @@ const RECONCILE_TIMEOUT = "15 seconds";
 const RECONNECT_WAIT = "30 seconds";
 // Reconnect recovery touches every thread on the shared session; bound its fan-out and gate wait.
 const RECOVERY_CONCURRENCY = 8;
+// Turns resume once this single budget from reconnect start has elapsed, shared by both passes.
+const RECOVERY_GATE_TIMEOUT_MS = 5_000;
 const OWNED_RECONNECT_SCHEDULE = Schedule.exponential(RECONNECT_DELAY).pipe(
   Schedule.modifyDelay(({ duration }) =>
     Effect.succeed(Duration.min(duration, Duration.seconds(30))),
@@ -4228,6 +4231,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     const runRecoveryPass = Effect.fn("OpenCode2Adapter.runRecoveryPass")(function* (
       name: string,
       effect: Effect.Effect<void>,
+      remainingMs: number,
     ) {
       const previous = recoveryFibers.get(name);
       if (previous !== undefined) {
@@ -4248,10 +4252,15 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       recoveryFibers.set(name, fiber);
       // Settle fast recoveries before turns resume, but keep the pass running
       // in the background rather than interrupting unfinished threads.
-      yield* Deferred.await(done).pipe(Effect.timeout(INVENTORY_TIMEOUT), Effect.ignore);
+      if (remainingMs > 0) {
+        yield* Deferred.await(done).pipe(
+          Effect.timeout(Duration.millis(remainingMs)),
+          Effect.ignore,
+        );
+      }
     });
 
-    const reconcile = Effect.fn("OpenCode2Adapter.reconcile")(function* () {
+    const reconcile = Effect.fn("OpenCode2Adapter.reconcile")(function* (recoveryDeadline: number) {
       // Read deepest sessions first; subagent turns end before their waiting parents.
       const running = [...threads]
         .filter(([, state]) => state.active !== undefined)
@@ -4327,6 +4336,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             }),
           { concurrency: RECOVERY_CONCURRENCY, discard: true },
         ),
+        Math.max(0, recoveryDeadline - (yield* Clock.currentTimeMillis)),
       );
       yield* lock.withPermit(
         Effect.gen(function* () {
@@ -4398,6 +4408,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     });
 
     const reconnect = Effect.gen(function* () {
+      const recoveryDeadline = (yield* Clock.currentTimeMillis) + RECOVERY_GATE_TIMEOUT_MS;
       // Release the borrow on every failure, including reconnect interruption, so spawned servers can idle-stop.
       const scope = yield* Scope.make();
       const { next, stream } = yield* Effect.gen(function* () {
@@ -4456,12 +4467,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             { concurrency: RECOVERY_CONCURRENCY, discard: true },
           );
         }),
+        Math.max(0, recoveryDeadline - (yield* Clock.currentTimeMillis)),
       );
       // An owned process's exit, rather than a read deadline, bounds recovery; the bounded retry
       // below then borrows a restarted server. HTTP waits stay outside the event lock so Stop can still settle.
       yield* next.processExit === undefined
-        ? reconcile().pipe(Effect.timeout(RECONCILE_TIMEOUT))
-        : whileAlive(next.processExit, reconcile());
+        ? reconcile(recoveryDeadline).pipe(Effect.timeout(RECONCILE_TIMEOUT))
+        : whileAlive(next.processExit, reconcile(recoveryDeadline));
       return stream;
     }).pipe(
       // Borrows and process exits stay bounded; only a live owned process is waited on above.
