@@ -3133,14 +3133,15 @@ function renderThinking(h: H, m: M, row: Extract<ThreadRow, { _tag: "Thinking" }
                 size: 16,
               }),
             )
-          : ThreadIcons.brain(h, 16),
+          : row.waitingOn !== undefined
+            ? ThreadIcons.bot(h, 16)
+            : ThreadIcons.brain(h, 16),
       label:
         starting !== undefined
           ? m(starting.label)
-          : (row.preview ??
-            (row.waitingOn !== undefined
-              ? waitingOnSubagentsLabel(row.waitingOn, m)
-              : m(msg("Thinking")))),
+          : row.waitingOn !== undefined
+            ? waitingOnSubagentsLabel(row.waitingOn, m)
+            : (row.preview ?? m(msg("Thinking"))),
       active: true,
       shimmer: true,
     }),
