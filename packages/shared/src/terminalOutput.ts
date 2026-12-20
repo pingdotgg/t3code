@@ -1542,6 +1542,7 @@ function replaySavedLine(
   let plainParts: string[] | undefined = replayEdits ? [] : undefined;
   let plainStart = 0;
   let eraseBudget = 4 * columnLimit;
+  let deleteBudget = 4 * columnLimit;
   // A short REP sequence can draw a full-width rule. Bound expansion including combining marks.
   let repeatBudget = Math.max(256, 4 * line.length);
 
@@ -1689,6 +1690,54 @@ function replaySavedLine(
           shift(prefixes, col + 1);
           shift(suffixes, col);
           length = end;
+          base = undefined;
+          wrotePrefix = false;
+          if (col < clearedPrefix) {
+            clearedPrefix = col;
+            dirtyEnd = Math.min(dirtyEnd, col);
+            if (dirtyStart >= dirtyEnd) {
+              dirtyStart = Infinity;
+              dirtyEnd = 0;
+            }
+          }
+        } else if (command === "P" && col < length) {
+          plainParts = undefined;
+          let removed = Math.min(length - col, distance);
+          while (index < line.length) {
+            SAVED_CSI.lastIndex = index;
+            const next = SAVED_CSI.exec(line);
+            if (!next || next[2] || next[3] !== "P") break;
+            const nextParams = next[1]!.replaceAll("\0", "");
+            if (!/^[\d;]*$/u.test(nextParams)) break;
+            const [nextFirst] = nextParams.split(";", 2).map(Number);
+            removed = Math.min(length - col, removed + (nextFirst || 1));
+            index = SAVED_CSI.lastIndex;
+          }
+          // Deletes have their own budget and are skipped past it, as before CSI P was replayed,
+          // so a long run of them cannot exhaust the budget later erases need.
+          const cost = length - col + prefixes.size + suffixes.size;
+          if (cost > deleteBudget) continue;
+          deleteBudget -= cost;
+          const delEnd = col + removed;
+          const splitStart = columns[col] === 1;
+          clearBoundary(col);
+          clearBoundary(delEnd);
+          const limit = Math.min(length, columns.length);
+          if (col < limit) {
+            columns.copyWithin(col, Math.min(delEnd, limit), limit);
+            columns.fill(0, Math.max(col, limit - removed), limit);
+          }
+          // Marks written at the cursor stay with the surviving glyph before it.
+          const shiftDeleted = (marks: Map<number, string>, from: number, keepFrom: number) => {
+            const affected = [...marks].filter(([at]) => at >= from);
+            for (const [at] of affected) marks.delete(at);
+            for (const [at, text] of affected) {
+              if (at >= keepFrom) marks.set(at - removed, text);
+            }
+          };
+          shiftDeleted(prefixes, col === 0 || splitStart ? col : col + 1, delEnd + 1);
+          shiftDeleted(suffixes, col, delEnd);
+          length -= removed;
           base = undefined;
           wrotePrefix = false;
           if (col < clearedPrefix) {
