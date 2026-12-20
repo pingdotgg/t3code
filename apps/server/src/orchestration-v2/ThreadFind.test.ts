@@ -438,6 +438,16 @@ describe("V2 thread find", () => {
         (yield* projection.searchThread({ threadId, query: "None selected" })).totalMatches,
         2,
       );
+      const translated = { threadId, noneSelectedLabel: "Nichts ausgewählt" };
+      for (const [query, total] of [
+        ["None selected", 1],
+        ["Nichts ausgewählt", 1],
+      ] as const)
+        assert.equal(
+          (yield* projection.searchThread({ ...translated, query })).totalMatches,
+          total,
+          query,
+        );
     }).pipe(Effect.provide(layerTest)),
   );
 
