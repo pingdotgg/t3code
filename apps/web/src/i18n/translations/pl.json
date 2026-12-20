@@ -6600,6 +6600,9 @@
   "4dd1e2dd1d52ded5": "Zaktualizuj preferencje środowiska",
   "ed540e076c53684e": "Przeczytaj motywy",
   "d2adc348f98c2ee6": "Ustaw motyw",
+  "377fdc7f5a3a9e93": "Ustaw widżet panelu",
+  "aea24f3f09a16198": "Wyświetl listę widżetów panelu",
+  "3a406af89f43d403": "Usuń widżet panelu",
   "97c5edf5963a188d": "Wyświetl serwery MCP",
   "eb9a5eca00ab1289": "Skonfiguruj serwer MCP",
   "8c543c73a3b7c3f5": "Usuń serwer MCP",
@@ -11264,6 +11267,15 @@
   "c49793ad30124210": "Zmaksymalizuj panel",
   "624adfca6a962529": ["Przywróć rozmiar panelu (", ["shortcut"], ")"],
   "045ede436cff0fe1": ["Maksymalizuj panel (", ["shortcut"], ")"],
+  "2d7fcaf609822631": ["Usuń widżet ", ["title"]],
+  "6ee3ce2737d810e6": [
+    "Usunąć widżet „",
+    ["title"],
+    "”? Zniknie ze wszystkich wątków tego projektu."
+  ],
+  "e749abdb867f043a": "Widżety są wyłączone na tym serwerze.",
+  "a889f3e7a3a881fa": "Brak widżetów",
+  "ef87a9371ce3eb9b": "Poproś agenta o dodanie widżetu, który śledzi plik JSON w tym projekcie.",
   "e899a947a2091ee6": "Nazwa klucza",
   "0754bbb9be3c7dbc": "Wklej bez zmian",
   "9b20df3e21a3d401": "Zmień nazwę",
@@ -25080,10 +25092,13 @@
   "d5955ff43dc976f4": "Osobne okna wątków",
   "0419a86dcbff1088": "beta popout odłącz pływające osobne wątek okno",
   "1157f537c401b4c1": "Pokaż subagentów",
+  "8c1e267face293f7": "Pokaż widżety",
   "812a2837be6f89a7": "Ten wątek nie ma jeszcze żadnych subagentów.",
   "af78759c2937cec5": "W tym wątku nie ma jeszcze subagentów.",
   "9a471246c0b75e69": "Subagenci",
   "87c43dba480dd8e0": "Obserwuj i otwieraj subagentów działających dla tego wątku.",
+  "3c71faa090ef19a2": "Widżety",
+  "e8cd768a31cb4e26": "Zobacz widżety utworzone przez agentów dla tego projektu.",
   "37369a29116b293b": "Wróć do subagentów",
   "8d085c9ed0273724": "Zatrzymaj cały przepływ pracy",
   "e7f34f4a3a1ad8ad": "Zatrzymaj subagenta",
@@ -25425,6 +25440,78 @@
         "many": ["Próbowano usunąć widżety ekranu początkowego ", ["count"], " razy"],
         "one": ["Próbowano usunąć widżet ekranu początkowego ", ["count"], " raz"],
         "other": ["Próbowano usunąć widżety ekranu początkowego ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "401c542286d68350": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Ustawiono widżety panelu ", ["count"], " razy"],
+        "many": ["Ustawiono widżety panelu ", ["count"], " razy"],
+        "one": ["Ustawiono widżet panelu ", ["count"], " raz"],
+        "other": ["Ustawiono widżety panelu ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "a9a054ed0acd2ce3": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Próbowano ustawić widżety panelu ", ["count"], " razy"],
+        "many": ["Próbowano ustawić widżety panelu ", ["count"], " razy"],
+        "one": ["Próbowano ustawić widżet panelu ", ["count"], " raz"],
+        "other": ["Próbowano ustawić widżety panelu ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "a81dbbd115ff7657": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Wyświetlono listę widżetów panelu ", ["count"], " razy"],
+        "many": ["Wyświetlono listę widżetów panelu ", ["count"], " razy"],
+        "one": ["Wyświetlono listę widżetów panelu ", ["count"], " raz"],
+        "other": ["Wyświetlono listę widżetów panelu ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "db855a9d5447143d": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Próbowano wyświetlić listę widżetów panelu ", ["count"], " razy"],
+        "many": ["Próbowano wyświetlić listę widżetów panelu ", ["count"], " razy"],
+        "one": ["Próbowano wyświetlić listę widżetów panelu ", ["count"], " raz"],
+        "other": ["Próbowano wyświetlić listę widżetów panelu ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "5196acefb699404b": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Usunięto widżety panelu ", ["count"], " razy"],
+        "many": ["Usunięto widżety panelu ", ["count"], " razy"],
+        "one": ["Usunięto widżet panelu ", ["count"], " raz"],
+        "other": ["Usunięto widżety panelu ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "fdb963a847907ca4": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Próbowano usunąć widżety panelu ", ["count"], " razy"],
+        "many": ["Próbowano usunąć widżety panelu ", ["count"], " razy"],
+        "one": ["Próbowano usunąć widżet panelu ", ["count"], " raz"],
+        "other": ["Próbowano usunąć widżety panelu ", ["count"], " razy"]
       }
     ]
   ],

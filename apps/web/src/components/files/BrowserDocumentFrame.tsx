@@ -10,6 +10,7 @@ import {
   type FilePreviewScroll,
   filePreviewRestoreScrollMessage,
   isFilePreviewScrollRestored,
+  isHtmlRenderReady,
   readFilePreviewScroll,
   type HtmlRenderShortcut,
   htmlRenderShortcutsMessage,
@@ -249,6 +250,12 @@ function postMessageFrom(view: Window, target: Window, message: unknown) {
   else post(target, message);
 }
 
+/** Posts as the window that shows the frame, which its page knows as `parent`. */
+export function postToFrame(frame: HTMLIFrameElement | null, message: unknown) {
+  const page = frame?.contentWindow;
+  if (frame && page) postMessageFrom(frame.ownerDocument.defaultView ?? window, page, message);
+}
+
 // URL renewals keep a revision's first URL, so they do not discard form input or scroll. A new
 // revision loads beneath the page on screen, takes its scroll position and replaces it once
 // painted, so no blank frame shows and the reader keeps their place.
@@ -353,6 +360,8 @@ export function HtmlRenderDocument(props: {
   readonly className?: string;
   readonly threadRef?: ScopedThreadRef | undefined;
   readonly onContentHeight?: (height: number) => void;
+  /** Runs when the page's scripts have run, and at its load for scripts that listen only then. */
+  readonly onReady?: () => void;
   readonly onUnhandledEscape?: () => void;
   /** Keeps the page's scrollIntoView calls from scrolling the host, for frames inline in the chat. */
   readonly containScroll?: boolean | undefined;
@@ -402,16 +411,8 @@ export function HtmlRenderDocument(props: {
     }
   }
   const shortcuts = [...shortcutsByKey.values()];
-  const postShortcuts = () => {
-    const frame = frameRef.current;
-    const page = frame?.contentWindow;
-    if (!frame || !page) return;
-    postMessageFrom(
-      frame.ownerDocument.defaultView ?? window,
-      page,
-      htmlRenderShortcutsMessage(shortcuts, blocked),
-    );
-  };
+  const postShortcuts = () =>
+    postToFrame(frameRef.current, htmlRenderShortcutsMessage(shortcuts, blocked));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- posts allowed and blocked shortcuts to the sandboxed iframe's window
   useEffect(postShortcuts, [blocked, shortcuts]);
   // Pages can forge key/code pairs; reject pairs matching other bindings and require named keys to match the
@@ -468,6 +469,10 @@ export function HtmlRenderDocument(props: {
     const height = readHtmlRenderContentHeight(event.data);
     if (height !== undefined) {
       props.onContentHeight?.(followHeight(height, event.timeStamp));
+      return;
+    }
+    if (isHtmlRenderReady(event.data)) {
+      props.onReady?.();
       return;
     }
     if (frame.ownerDocument.activeElement !== frame) return;
@@ -535,6 +540,7 @@ export function HtmlRenderDocument(props: {
           // Covers a theme change that landed while the page was loading.
           postTheme();
           postShortcuts();
+          props.onReady?.();
         }}
         // Match the blank document's scheme to avoid dark-mode white flashes, then follow the app after load.
         className={cn("border-0 scheme-light", props.className)}

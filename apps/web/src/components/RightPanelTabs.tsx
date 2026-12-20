@@ -53,6 +53,7 @@ import {
   FileDiff,
   Files,
   Globe2,
+  LayoutGridIcon,
   MessagesSquare,
   Plus,
   TerminalSquare,
@@ -185,6 +186,8 @@ export interface RightPanelTabsProps {
   onAddDevice: () => void;
   /** Absent where subagents are not offered (e.g. non-thread pages). */
   onAddSubagents?: (() => void) | undefined;
+  /** Absent where the environment does not offer panel widgets. */
+  onAddWidgets?: (() => void) | undefined;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
   browserAvailable: boolean;
@@ -379,6 +382,8 @@ function RightPanelEmptyState(props: {
   onAddDevice: () => void;
   /** Absent where subagents are not offered. */
   onAddSubagents?: (() => void) | undefined;
+  /** Absent where the environment does not offer panel widgets. */
+  onAddWidgets?: (() => void) | undefined;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
   browserAvailable: boolean;
@@ -466,6 +471,20 @@ function RightPanelEmptyState(props: {
             available: props.subagentsAvailable,
             disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.subagents),
             onClick: props.onAddSubagents,
+          },
+        ]
+      : []),
+    ...(props.onAddWidgets
+      ? [
+          {
+            label: msg("Widgets"),
+            description: msg("See the widgets agents made for this project."),
+            icon: LayoutGridIcon,
+            shortcut: "W",
+            available: true,
+            // Never disabled: the empty tab says how to get a widget.
+            disabledReason: "",
+            onClick: props.onAddWidgets,
           },
         ]
       : []),
@@ -683,6 +702,8 @@ function surfaceTitle(
       return resolve(msg("Linked items"));
     case "subagents":
       return resolve(msg("Subagents"));
+    case "widgets":
+      return resolve(msg("Widgets"));
     case "issue":
       // A git host numbers its issues; a tracker with keys of its own, such as Linear, names them.
       return /^\d+$/.test(surface.key) ? `#${surface.key}` : surface.key;
@@ -800,6 +821,8 @@ function SurfaceIcon({
           ) : null}
         </>
       );
+    case "widgets":
+      return <LayoutGridIcon className="size-3 shrink-0" />;
     case "issue":
       return <IssueSurfaceIcon surface={surface} environmentId={environmentId} />;
     case "thread":
@@ -1441,6 +1464,19 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
           },
         ]
       : []),
+    ...(props.onAddWidgets
+      ? [
+          {
+            label: msg("Widgets"),
+            icon: LayoutGridIcon,
+            shortcut: "W",
+            available: true,
+            // Never disabled: the empty tab says how to get a widget.
+            disabledReason: "",
+            onClick: props.onAddWidgets,
+          },
+        ]
+      : []),
     ...(props.onAddSideChat
       ? [
           {
@@ -2000,6 +2036,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             onAddPullRequests={props.onAddPullRequests}
             onAddDevice={props.onAddDevice}
             onAddSubagents={props.onAddSubagents}
+            onAddWidgets={props.onAddWidgets}
             onAddSideChat={props.onAddSideChat}
             browserAvailable={props.browserAvailable}
             terminalAvailable={props.terminalAvailable}

@@ -5887,6 +5887,9 @@
   "4dd1e2dd1d52ded5": "Actualizar las preferencias del entorno",
   "ed540e076c53684e": "Leer los temas",
   "d2adc348f98c2ee6": "Cambiar el tema",
+  "377fdc7f5a3a9e93": "Configurar un widget del panel",
+  "aea24f3f09a16198": "Listar los widgets del panel",
+  "3a406af89f43d403": "Eliminar un widget del panel",
   "97c5edf5963a188d": "Listar servidores MCP",
   "eb9a5eca00ab1289": "Configurar un servidor MCP",
   "8c543c73a3b7c3f5": "Quitar un servidor MCP",
@@ -10254,6 +10257,15 @@
   "c49793ad30124210": "Maximizar el panel",
   "624adfca6a962529": ["Restaurar el tamaño del panel (", ["shortcut"], ")"],
   "045ede436cff0fe1": ["Maximizar el panel (", ["shortcut"], ")"],
+  "2d7fcaf609822631": ["Eliminar el widget ", ["title"]],
+  "6ee3ce2737d810e6": [
+    "¿Eliminar el widget «",
+    ["title"],
+    "»? Desaparecerá de todos los hilos de este proyecto."
+  ],
+  "e749abdb867f043a": "Los widgets están desactivados en este servidor.",
+  "a889f3e7a3a881fa": "Aún no hay widgets",
+  "ef87a9371ce3eb9b": "Pide a un agente que añada uno que siga un archivo JSON de este proyecto.",
   "e899a947a2091ee6": "Nombre de la clave",
   "0754bbb9be3c7dbc": "Pegar tal cual",
   "9b20df3e21a3d401": "Renombrar",
@@ -23394,10 +23406,13 @@
   "d5955ff43dc976f4": "Ventanas emergentes de hilos",
   "0419a86dcbff1088": "beta popout emergente separar flotante independiente hilo ventana",
   "1157f537c401b4c1": "Mostrar subagentes",
+  "8c1e267face293f7": "Mostrar widgets",
   "812a2837be6f89a7": "Este hilo aún no tiene subagentes.",
   "af78759c2937cec5": "Aún no hay subagentes en este hilo.",
   "9a471246c0b75e69": "Subagentes",
   "87c43dba480dd8e0": "Sigue y abre los subagentes en ejecución de este hilo.",
+  "3c71faa090ef19a2": "Widgets",
+  "e8cd768a31cb4e26": "Consulta los widgets que los agentes crearon para este proyecto.",
   "37369a29116b293b": "Volver a subagentes",
   "8d085c9ed0273724": "Detener todo el flujo de trabajo",
   "e7f34f4a3a1ad8ad": "Detener subagente",
@@ -23720,6 +23735,66 @@
       {
         "one": ["Intentó eliminar un widget de la pantalla de inicio ", ["count"], " vez"],
         "other": ["Intentó eliminar widgets de la pantalla de inicio ", ["count"], " veces"]
+      }
+    ]
+  ],
+  "401c542286d68350": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Configuró un widget del panel ", ["count"], " vez"],
+        "other": ["Configuró widgets del panel ", ["count"], " veces"]
+      }
+    ]
+  ],
+  "a9a054ed0acd2ce3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Intentó configurar un widget del panel ", ["count"], " vez"],
+        "other": ["Intentó configurar widgets del panel ", ["count"], " veces"]
+      }
+    ]
+  ],
+  "a81dbbd115ff7657": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Listó los widgets del panel ", ["count"], " vez"],
+        "other": ["Listó los widgets del panel ", ["count"], " veces"]
+      }
+    ]
+  ],
+  "db855a9d5447143d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Intentó listar los widgets del panel ", ["count"], " vez"],
+        "other": ["Intentó listar los widgets del panel ", ["count"], " veces"]
+      }
+    ]
+  ],
+  "5196acefb699404b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Eliminó un widget del panel ", ["count"], " vez"],
+        "other": ["Eliminó widgets del panel ", ["count"], " veces"]
+      }
+    ]
+  ],
+  "fdb963a847907ca4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Intentó eliminar un widget del panel ", ["count"], " vez"],
+        "other": ["Intentó eliminar widgets del panel ", ["count"], " veces"]
       }
     ]
   ],

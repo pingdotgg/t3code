@@ -5858,6 +5858,9 @@
   "4dd1e2dd1d52ded5": "Uppdatera miljöinställningar",
   "ed540e076c53684e": "Läs teman",
   "d2adc348f98c2ee6": "Välj tema",
+  "377fdc7f5a3a9e93": "Ställ in en panelwidget",
+  "aea24f3f09a16198": "Lista panelwidgetar",
+  "3a406af89f43d403": "Ta bort en panelwidget",
   "97c5edf5963a188d": "Lista MCP-servrar",
   "eb9a5eca00ab1289": "Konfigurera en MCP-server",
   "8c543c73a3b7c3f5": "Ta bort en MCP-server",
@@ -10215,6 +10218,15 @@
   "c49793ad30124210": "Maximera panelen",
   "624adfca6a962529": ["Återställ panelens storlek (", ["shortcut"], ")"],
   "045ede436cff0fe1": ["Maximera panelen (", ["shortcut"], ")"],
+  "2d7fcaf609822631": ["Ta bort widgeten ", ["title"]],
+  "6ee3ce2737d810e6": [
+    "Ta bort widgeten ”",
+    ["title"],
+    "”? Den försvinner från alla trådar i det här projektet."
+  ],
+  "e749abdb867f043a": "Widgetar är avstängda på den här servern.",
+  "a889f3e7a3a881fa": "Inga widgetar ännu",
+  "ef87a9371ce3eb9b": "Be en agent lägga till en som följer en JSON-fil i det här projektet.",
   "e899a947a2091ee6": "Nyckelnamn",
   "0754bbb9be3c7dbc": "Klistra in som den är",
   "9b20df3e21a3d401": "Byt namn",
@@ -23231,10 +23243,13 @@
   "d5955ff43dc976f4": "Fristående trådfönster",
   "0419a86dcbff1088": "beta popout lossa flytande fristående tråd fönster",
   "1157f537c401b4c1": "Visa subagenter",
+  "8c1e267face293f7": "Visa widgetar",
   "812a2837be6f89a7": "Den här tråden har inga subagenter ännu.",
   "af78759c2937cec5": "Inga subagenter i den här tråden ännu.",
   "9a471246c0b75e69": "Subagenter",
   "87c43dba480dd8e0": "Följ och öppna subagenter som körs för den här tråden.",
+  "3c71faa090ef19a2": "Widgetar",
+  "e8cd768a31cb4e26": "Se widgetarna som agenter har skapat för det här projektet.",
   "37369a29116b293b": "Tillbaka till subagenter",
   "8d085c9ed0273724": "Stoppa hela arbetsflödet",
   "e7f34f4a3a1ad8ad": "Stoppa subagent",
@@ -23553,6 +23568,66 @@
       {
         "one": ["Försökte ta bort en hemskärmswidget ", ["count"], " gång"],
         "other": ["Försökte ta bort hemskärmswidgetar ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "401c542286d68350": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Ställde in en panelwidget ", ["count"], " gång"],
+        "other": ["Ställde in panelwidgetar ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "a9a054ed0acd2ce3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte ställa in en panelwidget ", ["count"], " gång"],
+        "other": ["Försökte ställa in panelwidgetar ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "a81dbbd115ff7657": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Listade panelwidgetar ", ["count"], " gång"],
+        "other": ["Listade panelwidgetar ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "db855a9d5447143d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte lista panelwidgetar ", ["count"], " gång"],
+        "other": ["Försökte lista panelwidgetar ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "5196acefb699404b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tog bort en panelwidget ", ["count"], " gång"],
+        "other": ["Tog bort panelwidgetar ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "fdb963a847907ca4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte ta bort en panelwidget ", ["count"], " gång"],
+        "other": ["Försökte ta bort panelwidgetar ", ["count"], " gånger"]
       }
     ]
   ],
