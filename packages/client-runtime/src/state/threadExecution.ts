@@ -58,7 +58,8 @@ import {
 } from "./models.ts";
 import { commandDisplayText } from "../work-log/commandLabel.ts";
 import { formatSubagentDisplayTitle } from "./subagentDisplay.ts";
-import { mSource, msg, plural, part, type Msg } from "gt-i18n";
+import { getLocale, mSource, msg, plural, part, type Msg } from "gt-i18n";
+import { formatConjunctionList } from "../listFormat.ts";
 import { markedTextEnglish } from "../errors/translatable.ts";
 import type { M } from "gt-i18n";
 
@@ -865,7 +866,10 @@ export interface PendingBackgroundWorkPresentation {
 
 function joinWithAnd(parts: ReadonlyArray<string>, resolve: M): string {
   if (parts.length <= 1) return parts.join("");
-  return resolve(msg`${{ items: parts.slice(0, -1).join(", ") }} and ${{ last: parts.at(-1)! }}`);
+  if (parts.length === 2) {
+    return resolve(msg`${{ items: parts[0]! }} and ${{ last: parts[1]! }}`);
+  }
+  return formatConjunctionList(parts, getLocale(), resolve);
 }
 
 export function compactBackgroundWorkLabels<Label>(
