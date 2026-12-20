@@ -41,6 +41,11 @@ export interface ConsoleMessage {
   readonly text: string;
 }
 
+export const SVG_TEXT_STRETCH_WARNING: ConsoleMessage = {
+  level: "warning",
+  text: 'SVG preserveAspectRatio="none" can stretch text in full screen or squeeze it on phones. Omit the attribute for uniform scaling or position labels outside the SVG.',
+};
+
 const MAX_CONSOLE_MESSAGES = 20;
 const MAX_CONSOLE_TEXT_CHARS = 500;
 const VIEWPORT_HEIGHT = 800;
@@ -658,10 +663,7 @@ export const captureHtmlScreenshot = Effect.fn("headlessChrome.captureHtmlScreen
     const png = yield* page.screenshot(capturedHeight);
     const consoleMessages = [...page.consoleMessages(), ...browser.fakeIpNote()];
     if (hasStretchableSvgText) {
-      consoleMessages.push({
-        level: "warning",
-        text: 'SVG preserveAspectRatio="none" can stretch text in full screen or squeeze it on phones. Omit the attribute for uniform scaling or position labels outside the SVG.',
-      });
+      consoleMessages.push(SVG_TEXT_STRETCH_WARNING);
     }
     return { png, contentHeight, capturedHeight, consoleMessages };
   },
