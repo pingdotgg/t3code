@@ -592,6 +592,45 @@ function selectBootServiceManager(input: {
   return undefined;
 }
 
+// Single quotes only: Windows argument quoting would escape double quotes for PowerShell's parser.
+const LIST_SERVICE_LAUNCHERS_SCRIPT =
+  "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); " +
+  "ConvertTo-Json -Compress -InputObject @(Get-CimInstance Win32_Process " +
+  "-Filter 'CommandLine LIKE ''%service-launcher%''' " +
+  "| Select-Object ProcessId, ParentProcessId, Name, CommandLine)";
+
+const WindowsProcess = Schema.Struct({
+  ProcessId: Schema.Number,
+  ParentProcessId: Schema.Number,
+  Name: Schema.String,
+  CommandLine: Schema.NullOr(Schema.String),
+});
+
+const decodeWindowsProcesses = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Array(WindowsProcess)),
+);
+
+/**
+ * The console hosts still running a launcher for `baseDir`. A host keeps the task's own quoting
+ * of the launcher's arguments; the launcher's command line is quoted again by conhost.
+ */
+function launcherConsoleHostsOf(
+  processes: ReadonlyArray<typeof WindowsProcess.Type>,
+  baseDir: string,
+): ReadonlyArray<number> {
+  const launcherArguments = ["__service-launcher", "--base-dir", baseDir]
+    .map(quoteWindowsArgument)
+    .join(" ")
+    .toLowerCase();
+  return processes.flatMap((host) =>
+    host.Name.toLowerCase() === "conhost.exe" &&
+    ` ${host.CommandLine?.toLowerCase() ?? ""} `.includes(` ${launcherArguments} `) &&
+    processes.some((launcher) => launcher.ParentProcessId === host.ProcessId)
+      ? [host.ProcessId]
+      : [],
+  );
+}
+
 const decodeSystemdUnitPaths = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Struct({ data: Schema.Array(Schema.String) })),
 );
@@ -958,12 +997,14 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       (yield* windowsVariable("SystemRoot")) || (yield* windowsVariable("windir")) || "C:\\Windows",
   };
   // The unit is per user, so the launcher to stop is the one serving the installed unit's home.
+  const installedBaseDirOf = (unit: Option.Option<string>) =>
+    Option.getOrUndefined(Option.flatMapNullishOr(unit, bootServiceBaseDirOf)) ?? input.baseDir;
   const launcherLockPath = (unit: Option.Option<string>) =>
-    serviceLauncherLockPath(
-      Option.getOrUndefined(Option.flatMapNullishOr(unit, bootServiceBaseDirOf)) ?? input.baseDir,
-    );
+    serviceLauncherLockPath(installedBaseDirOf(unit));
   const windowsTask = ["/TN", windowsSession.taskName];
   const schtasks = schtasksPath(windowsSession.systemRoot);
+  const taskkill = `${windowsSession.systemRoot}\\System32\\taskkill.exe`;
+  const powershell = `${windowsSession.systemRoot}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`;
   /** Runs a command that changes the task; a task that is not registered has nothing to change. */
   const changeWindowsTask = Effect.fn("cloud.boot_service.change_windows_task")(function* (
     step: string,
@@ -1042,9 +1083,31 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
   // Task Scheduler then reports the task stopped at once, so the lock says when it really is.
   const stopWindowsLauncher = Effect.gen(function* () {
     const unit = yield* readUnit().pipe(Effect.option);
-    yield* runner.run({ command: schtasks, args: ["/End", ...windowsTask] }).pipe(Effect.ignore);
+    const lockPath = launcherLockPath(unit);
+    const ended = yield* runner
+      .run({ command: schtasks, args: ["/End", ...windowsTask] })
+      .pipe(Effect.option);
+    // A launcher whose task was deleted while it ran is out of /End's reach; closing its console
+    // host stops it the same way.
+    if (Option.isNone(ended) || ended.value.code !== 0) {
+      const processes = yield* runner
+        .run({
+          command: powershell,
+          args: ["-NoProfile", "-NonInteractive", "-Command", LIST_SERVICE_LAUNCHERS_SCRIPT],
+          timeout: Duration.seconds(30),
+        })
+        .pipe(
+          Effect.flatMap((listed) => decodeWindowsProcesses(listed.stdout.trim() || "[]")),
+          Effect.orElseSucceed(() => []),
+        );
+      for (const consoleHost of launcherConsoleHostsOf(processes, installedBaseDirOf(unit))) {
+        yield* runner
+          .run({ command: taskkill, args: ["/PID", String(consoleHost), "/F"] })
+          .pipe(Effect.ignore);
+      }
+    }
     yield* Effect.tryPromise({
-      try: (signal) => waitForServiceLauncherExit(launcherLockPath(unit), signal),
+      try: (signal) => waitForServiceLauncherExit(lockPath, signal),
       catch: (cause) =>
         new BootServiceCommandError({ step: "stopping the installed service", cause }),
     });
