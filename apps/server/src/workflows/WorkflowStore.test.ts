@@ -937,6 +937,7 @@ it.effect("lists a subject's runs from the subject while few name it, in start o
       }
       const completed = Effect.fnUntraced(function* (
         subject: string | { readonly kind: string; readonly key: string },
+        tag?: string,
       ) {
         const pages: Array<Array<readonly [string, ReadonlyArray<unknown>]>> = [];
         const ids: Array<string> = [];
@@ -945,7 +946,7 @@ it.effect("lists a subject's runs from the subject while few name it, in start o
           const statements: Array<readonly [string, ReadonlyArray<unknown>]> = [];
           pages.push(statements);
           const page = yield* store
-            .runsWhere({ status: "completed", subject, before, limit: 2 })
+            .runsWhere({ status: "completed", subject, tag, before, limit: 2 })
             .pipe(
               Effect.provideService(Statement.CurrentTransformer, (statement) => {
                 statements.push(statement.compile());
@@ -1023,6 +1024,28 @@ it.effect("lists a subject's runs from the subject while few name it, in start o
             "SEARCH r USING COVERING INDEX workflow_runs_status_started (status=?)",
             "SEARCH r USING INDEX workflow_runs_status_started (status=? AND started_at>?)",
             "SEARCH r USING INTEGER PRIMARY KEY (rowid=?)",
+          ],
+          JSON.stringify(subject),
+        );
+      }
+
+      // The last of the newest runs is counted off from the index, whatever else is asked for:
+      // a tag few runs have would otherwise be looked for on every run of the status.
+      yield* store.runTags("latest", ["release"]);
+      yield* store.runTags("both", ["release"]);
+      yield* sql`
+        UPDATE workflow_runs SET started_at = '2999-01-02T00:00:00.000Z'
+        WHERE run_id IN ('latest', 'both')
+      `;
+      for (const subject of subjects) {
+        const { ids, reads } = yield* completed(subject, "release");
+        assert.deepStrictEqual(ids, ["latest", "both"]);
+        // The newest runs fill the first page, so the subject's own are not read.
+        assert.deepStrictEqual(
+          reads[0],
+          [
+            "SEARCH r USING COVERING INDEX workflow_runs_status_started (status=?)",
+            "SEARCH r USING INDEX workflow_runs_status_started (status=? AND started_at>?)",
           ],
           JSON.stringify(subject),
         );
