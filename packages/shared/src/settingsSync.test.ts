@@ -135,6 +135,37 @@ describe("settingsSync", () => {
     const changed = restart({ ...pending, defaultModelSelection: chosen });
     expect(changed.deferredSyncedKeys).toEqual([]);
     expect(changed.syncedSettings.defaultModelSelection?.value).toEqual(chosen);
+
+    const pinned = edit(
+      envA,
+      enabled,
+      {
+        textGenerationModelSelection: chosen,
+        settingsSyncLocalOverrides: { textGenerationModelSelection: true },
+      },
+      10,
+    );
+    const cleared = edit(
+      envA,
+      pinned,
+      {
+        settingsSyncLocalOverrides: { textGenerationModelSelection: false },
+      },
+      11,
+      { isModelAvailable: () => false },
+    );
+    const waiting = restart(cleared);
+    expect(waiting.deferredSyncedKeys).toEqual(["textGenerationModelSelection"]);
+    expect(waiting.syncedSettings.textGenerationModelSelection).toBeUndefined();
+    const ready = reapplyPendingSyncedSettings({
+      selfEnvId: envA,
+      currentSettings: waiting,
+      options: { isModelAvailable: () => true },
+    });
+    expect(ready.settings.textGenerationModelSelection).toEqual(
+      enabled.textGenerationModelSelection,
+    );
+    expect(ready.settings.deferredSyncedKeys).toEqual([]);
   });
 
   it("does not publish a paused local edit over a shared preference on rejoin", () => {
