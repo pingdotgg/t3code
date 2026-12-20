@@ -62,6 +62,7 @@ export function parseDelimitedPreview(
     else truncated = true;
     cell = "";
   };
+  const boundary = delimiter === "," ? /[",\r\n]/g : delimiter === ";" ? /[";\r\n]/g : /["\t\r\n]/g;
   for (let index = rowStart; index < text.length; index++) {
     const char = text[index];
     if (char === '"') {
@@ -86,8 +87,15 @@ export function parseDelimitedPreview(
         if (rows.length === maxRows)
           return { rows, truncated: truncated || index < text.length - 1 };
       }
-    } else if (cell.length <= maxCellLength) cell += char;
-    else truncated = true;
+    } else {
+      boundary.lastIndex = index + 1;
+      const next = boundary.exec(text)?.index ?? text.length;
+      // Keep one code unit past the limit so endCell still sees and reports the overflow.
+      if (cell.length <= maxCellLength)
+        cell += text.slice(index, Math.min(next, index + maxCellLength + 1 - cell.length));
+      else truncated = true;
+      index = next - 1;
+    }
   }
   if (rowStart < text.length) {
     endCell();
@@ -97,7 +105,7 @@ export function parseDelimitedPreview(
 }
 
 // Push text until a delimiter is returned, or finish at the end of the sample. Records are
-// compared with the header until one tells the two delimiters apart; a lasting tie keeps commas.
+// compared with the header. If both counts stay consistent, a quoted field can break the tie.
 export function createCsvPreviewDetector({ stripBom = true } = {}) {
   let headerCommas = 0;
   let headerSemicolons = 0;
@@ -107,10 +115,11 @@ export function createCsvPreviewDetector({ stripBom = true } = {}) {
   let dataRecords = 0;
   let hasContent = false;
   let quote: "plain" | "quoted" | "closed" = "plain";
-  let quotedRecordStart = false;
-  let fieldStart = true;
+  let fieldSeparator: "," | ";" | undefined;
+  let quotedDelimiter: "," | ";" | undefined;
   let afterCr = false;
   let first = true;
+  let prefix = "";
 
   function endRecord(): "," | ";" | undefined {
     const content = hasContent;
@@ -127,7 +136,9 @@ export function createCsvPreviewDetector({ stripBom = true } = {}) {
       return headerSemicolons === 0 ? "," : undefined;
     }
     dataRecords++;
-    if (recordSemicolons !== headerSemicolons) return ",";
+    // Comma-free records that both hold semicolons are a ragged semicolon file, not one column.
+    if (recordSemicolons !== headerSemicolons)
+      return headerCommas === 0 && recordCommas === 0 && recordSemicolons > 0 ? ";" : ",";
     if (headerCommas === 0 || recordCommas !== headerCommas) return ";";
   }
 
@@ -136,6 +147,13 @@ export function createCsvPreviewDetector({ stripBom = true } = {}) {
       if (text.length === 0) return;
       const start = first && stripBom && text.charCodeAt(0) === 0xfeff ? 1 : 0;
       first = false;
+      // Calc may quote the entire sep=; line. Wait for its line break across chunks
+      // so an ordinary first field like "sep=;",price doesn't override detection.
+      const remaining = '"sep=;"\n'.length - prefix.length;
+      if (remaining > 0) {
+        prefix += text.slice(start, start + remaining);
+        if (/^(?:sep=;|"sep=;")[\r\n]/i.test(prefix)) return ";";
+      }
       for (let index = start; index < text.length; index++) {
         const char = text[index];
         if (afterCr) {
@@ -154,35 +172,38 @@ export function createCsvPreviewDetector({ stripBom = true } = {}) {
           }
           quote = "plain";
           // A record's first field is quoted under either delimiter, so what follows its close decides.
-          if (quotedRecordStart) {
-            quotedRecordStart = false;
-            if (char === "," || char === ";") return char;
+          if (!fieldSeparator && (char === "," || char === ";")) return char;
+          if (char === fieldSeparator || char === "\r" || char === "\n") {
+            quotedDelimiter ??= fieldSeparator;
           }
         }
         if (char === "\n" || char === "\r") {
           const delimiter = endRecord();
           if (delimiter !== undefined) return delimiter;
           afterCr = char === "\r";
-          fieldStart = true;
+          fieldSeparator = undefined;
           continue;
         }
         const recordStart = !hasContent;
         hasContent = true;
-        if (char === '"' && fieldStart) {
+        if (char === '"' && (recordStart || fieldSeparator)) {
           quote = "quoted";
-          quotedRecordStart = recordStart;
-        } else if (char === ",") commas++;
+          continue;
+        }
+        if (char === ",") commas++;
         else if (char === ";") semicolons++;
-        fieldStart = char === "," || char === ";";
+        fieldSeparator = char === "," || char === ";" ? char : undefined;
       }
     },
     finish(inputComplete: boolean): "," | ";" {
       if (inputComplete && (inHeader || hasContent) && quote !== "quoted") {
+        if (quote === "closed") quotedDelimiter ??= fieldSeparator;
         const delimiter = endRecord();
         if (delimiter !== undefined) return delimiter;
       }
-      if (dataRecords > 0 || inHeader) return ",";
-      if (inputComplete) return headerSemicolons > headerCommas ? ";" : ",";
+      if (dataRecords > 0) return quotedDelimiter ?? ",";
+      if (inHeader) return ",";
+      if (inputComplete) return quotedDelimiter ?? (headerSemicolons > headerCommas ? ";" : ",");
       // Trust a comma-free header unless the partial record already rules it out.
       return headerCommas === 0 && semicolons <= headerSemicolons ? ";" : ",";
     },

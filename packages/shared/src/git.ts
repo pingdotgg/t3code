@@ -62,6 +62,30 @@ export function sanitizeFeatureBranchName(raw: string): string {
 
 const AUTO_FEATURE_BRANCH_FALLBACK = "feature/update";
 
+// `base-N` is taken by any ref nested under it, so index those parents once instead of rescanning per suffix.
+function nestedRefParentsUnder(refNames: ReadonlySet<string>, base: string): Set<string> {
+  const parents = new Set<string>();
+  for (const refName of refNames) {
+    if (!refName.startsWith(base)) continue;
+    const slash = refName.indexOf("/", base.length);
+    if (slash !== -1) parents.add(refName.slice(0, slash));
+  }
+  return parents;
+}
+
+export function resolveBranchNameSuffix(
+  existingRefs: ReadonlySet<string>,
+  base: string,
+  isLeaf = true,
+): string {
+  const nestedParents = isLeaf ? nestedRefParentsUnder(existingRefs, base) : undefined;
+  let candidate = base;
+  for (let suffix = 2; existingRefs.has(candidate) || nestedParents?.has(candidate); suffix++) {
+    candidate = `${base}-${suffix}`;
+  }
+  return candidate;
+}
+
 export function resolveAutoFeatureBranchName(
   existingBranchNames: readonly string[],
   preferredBranch?: string,
@@ -70,24 +94,13 @@ export function resolveAutoFeatureBranchName(
   const resolvedBase = sanitizeFeatureBranchName(
     preferred && preferred.length > 0 ? preferred : AUTO_FEATURE_BRANCH_FALLBACK,
   );
-  const existingNames = existingBranchNames.map((refName) => refName.toLowerCase());
-  const existingRefs = new Set(existingNames);
+  const existingRefs = new Set(existingBranchNames.map((refName) => refName.toLowerCase()));
   const parts = resolvedBase.split("/");
   let resolved = "";
 
   for (const [index, part] of parts.entries()) {
     const base = resolved ? `${resolved}/${part}` : part;
-    let candidate = base;
-    let suffix = 2;
-    while (
-      existingRefs.has(candidate) ||
-      (index === parts.length - 1 &&
-        existingNames.some((refName) => refName.startsWith(`${candidate}/`)))
-    ) {
-      candidate = `${base}-${suffix}`;
-      suffix += 1;
-    }
-    resolved = candidate;
+    resolved = resolveBranchNameSuffix(existingRefs, base, index === parts.length - 1);
   }
 
   return resolved;
@@ -156,6 +169,16 @@ function lowerCaseRemote(value: string, dropSuffix = stripGitSuffix): string {
   return dropSuffix(value.trim().replace(/\/+$/g, "")).toLowerCase();
 }
 
+/** A non-ASCII host in punycode, as `URL` spells it for https; SCP keeps it raw and ssh:// escapes it. */
+function asciiHost(host: string): string {
+  try {
+    const decoded = decodeURIComponent(host);
+    return /[^\p{ASCII}]/u.test(decoded) ? new URL(`https://${decoded}`).hostname : host;
+  } catch {
+    return host;
+  }
+}
+
 /**
  * The host and repository path a remote names, lower case and without a port, or null for a
  * remote that names no host, such as a local path or a helper's `<helper>::<address>`. Most hosts
@@ -178,7 +201,7 @@ export function parseGitRemoteRepository(
       const repositorySegments = path.split("/").filter((segment) => segment.length > 0);
       if (url.hostname && repositorySegments.length > 1) {
         return {
-          host: url.hostname,
+          host: asciiHost(url.hostname),
           path: dropSuffix(repositorySegments.join("/")).replace(/\/+$/, ""),
         };
       }
@@ -200,7 +223,7 @@ export function parseGitRemoteRepository(
     /\/+$/,
     "",
   );
-  if (!scpHost.startsWith("[")) return { host: scpHost, path };
+  if (!scpHost.startsWith("[")) return { host: asciiHost(scpHost), path };
   try {
     // Spell an IPv6 host as the URL branch does, so `[::1]:a/b` and `ssh://[::1]/a/b` share a key.
     return { host: new URL(`ssh://${scpHost}`).hostname, path };
@@ -431,6 +454,7 @@ function toLocalStatusPart(status: VcsStatusResult): VcsStatusLocalResult {
     hasPrimaryRemote: status.hasPrimaryRemote,
     isDefaultRef: status.isDefaultRef,
     refName: status.refName,
+    ...(status.headSha ? { headSha: status.headSha } : {}),
     hasWorkingTreeChanges: status.hasWorkingTreeChanges,
     workingTree: status.workingTree,
     ...(status.branchChanges ? { branchChanges: status.branchChanges } : {}),

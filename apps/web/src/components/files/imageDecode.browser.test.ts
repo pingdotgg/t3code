@@ -1,4 +1,5 @@
-import { expect, it } from "vite-plus/test";
+import { setLocale } from "gt-react";
+import { expect, it, vi } from "vite-plus/test";
 import { decodeImagePreview } from "./decodeImagePreview";
 import workerUrl from "./imageDecode.worker.ts?worker&url";
 import photoUrl from "../../../test/fixtures/images/photo.heic?url";
@@ -52,7 +53,7 @@ it("decodes HEIC under the desktop content security policy", async () => {
   }
 });
 
-it("decodes a TIFF with one strip per row and rejects strips beyond its rows", async () => {
+function stripTiff(rowsPerStrip: number) {
   // libtiff's default 8 KB strips hold one row of a 4K RGB image, so strips track height.
   const rows = 2049;
   const pixels = 122 + rows * 8;
@@ -85,11 +86,16 @@ it("decodes a TIFF with one strip per row and rejects strips beyond its rows", a
     view.setUint32(122 + row * 4, pixels + row, true);
     view.setUint32(122 + (rows + row) * 4, 1, true);
   }
+  view.setUint16(10 + 7 * 12 + 8, rowsPerStrip, true);
+  return { bytes, rows };
+}
+
+it("decodes a TIFF with one strip per row and rejects strips beyond its rows", async () => {
   for (const [rowsPerStrip, expected] of [
     [1, null],
     [2, "Unsupported TIFF strip layout."],
   ] as const) {
-    view.setUint16(10 + 7 * 12 + 8, rowsPerStrip, true);
+    const { bytes, rows } = stripTiff(rowsPerStrip);
     const src = URL.createObjectURL(new Blob([bytes]));
     try {
       const decoded = decodeImagePreview(src, false, new AbortController().signal);
@@ -103,6 +109,22 @@ it("decodes a TIFF with one strip per row and rejects strips beyond its rows", a
       URL.revokeObjectURL(src);
     }
   }
+});
+
+it("reports a decode failure in the language on screen when the worker replies", async () => {
+  await setLocale("en");
+  await using _english = { [Symbol.asyncDispose]: () => setLocale("en") };
+  const src = URL.createObjectURL(new Blob([stripTiff(2).bytes]));
+  using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
+  const read = window.fetch.bind(window);
+  using _fetch = vi.spyOn(window, "fetch").mockImplementation(async (input, init) => {
+    await setLocale("de");
+    return read(input, init);
+  });
+
+  await expect(decodeImagePreview(src, false, new AbortController().signal)).rejects.toThrow(
+    "Nicht unterstütztes TIFF-Streifenlayout.",
+  );
 });
 
 it("decodes a TIFF with a large ICC profile and still caps aliased metadata", async () => {
@@ -155,4 +177,49 @@ it("decodes a TIFF with a large ICC profile and still caps aliased metadata", as
       URL.revokeObjectURL(src);
     }
   }
+});
+
+it("keeps channel order and alpha when decoding an 8-bit RGBA TIFF", async () => {
+  const samples = [10, 20, 30, 255, 200, 100, 50, 0];
+  const tags = [
+    [256, 3, 1, 2],
+    [257, 3, 1, 1],
+    [258, 3, 1, 8],
+    [259, 3, 1, 1],
+    [262, 3, 1, 2],
+    [273, 4, 1, 0],
+    [277, 3, 1, 4],
+    [278, 3, 1, 1],
+    [279, 4, 1, samples.length],
+    [338, 3, 1, 2],
+  ];
+  const data = 14 + tags.length * 12;
+  tags[5]![3] = data;
+  const bytes = new ArrayBuffer(data + samples.length);
+  const view = new DataView(bytes);
+  view.setUint16(0, 0x4949);
+  view.setUint16(2, 42, true);
+  view.setUint32(4, 8, true);
+  view.setUint16(8, tags.length, true);
+  tags.forEach(([tag, type, count, value], index) => {
+    const entry = 10 + index * 12;
+    view.setUint16(entry, tag!, true);
+    view.setUint16(entry + 2, type!, true);
+    view.setUint32(entry + 4, count!, true);
+    if (type === 3) view.setUint16(entry + 8, value!, true);
+    else view.setUint32(entry + 8, value!, true);
+  });
+  new Uint8Array(bytes, data).set(samples);
+  const src = URL.createObjectURL(new Blob([bytes]));
+  using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
+
+  const bitmap = await createImageBitmap(
+    await decodeImagePreview(src, false, new AbortController().signal),
+  );
+  const context = new OffscreenCanvas(2, 1).getContext("2d")!;
+  context.drawImage(bitmap, 0, 0);
+  bitmap.close();
+  const pixels = context.getImageData(0, 0, 2, 1).data;
+  expect(Array.from(pixels.subarray(0, 4))).toEqual([10, 20, 30, 255]);
+  expect(pixels[7]).toBe(0);
 });

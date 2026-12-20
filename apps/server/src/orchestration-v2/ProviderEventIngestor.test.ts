@@ -1,86 +1,144 @@
-import { assert, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { assert, describe, it } from "@effect/vitest";
 import {
   MessageId,
-  type ModelSelection,
   NodeId,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2TurnItem,
+  PlanId,
+  ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
   RunId,
+  ThreadId,
   TurnItemId,
+  type ModelSelection,
+  type OrchestrationV2AppThread,
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2PlanArtifact,
+  type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
-
 import * as Effect from "effect/Effect";
-
 import * as Layer from "effect/Layer";
 
-import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerConfig from "../config.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
-import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
-import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
-const layerTestDatabase = SqlitePersistence.layerMemory;
-const layerTestStores = Layer.merge(
-  EventStore.layer,
-  ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layer)),
-).pipe(Layer.provide(layerTestDatabase));
+const threadId = ThreadId.make("thread:ingest-plan");
+const instanceId = ProviderInstanceId.make("acp");
+const originRunId = RunId.make("run:ingest-plan:origin");
+const laterRunId = RunId.make("run:ingest-plan:later");
 
-const layerTestEventSink = EventSink.layer.pipe(
-  Layer.provide(Layer.mergeAll(layerTestStores, layerTestDatabase)),
-);
+const plan: OrchestrationV2PlanArtifact = {
+  id: PlanId.make("plan:ingest-plan"),
+  threadId,
+  runId: originRunId,
+  nodeId: NodeId.make("node:ingest-plan"),
+  status: "active",
+  kind: "todo_list",
+  steps: [{ id: "1", text: "Count to three", status: "running" }],
+};
 
-const layerGit = GitVcsDriver.layer.pipe(
-  Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "ingestor-git-" })),
-  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-);
-
-const layerEmptyInstances = Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
-  getInstance: () => Effect.undefined,
-});
-const makeLayerTest = <E>(
-  ingestorEventSink: Layer.Layer<EventSink.EventSinkV2, E>,
-  instances = layerEmptyInstances,
-) =>
-  Layer.mergeAll(
-    instances,
-    layerTestDatabase,
-    layerTestStores,
-    layerTestEventSink,
-    IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
-    ThreadCommandExecutor.layer,
-    layerGit,
-    ProviderEventIngestor.layer.pipe(
-      Layer.provide(
-        Layer.mergeAll(
-          instances,
-          layerTestStores,
-          ingestorEventSink,
-          IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
-          ThreadCommandExecutor.layer,
-          layerGit,
-        ),
-      ),
+const layer = (() => {
+  const database = SqlitePersistence.layerMemory;
+  const stores = Layer.merge(
+    EventStore.layer,
+    ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layer)),
+  ).pipe(Layer.provide(database));
+  const git = GitVcsDriver.layer.pipe(
+    Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "ingest-plan-" })),
+    Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  );
+  return ProviderEventIngestor.layer.pipe(
+    Layer.provideMerge(
+      Layer.mergeAll(
+        stores,
+        EventSink.layer.pipe(Layer.provide(Layer.mergeAll(stores, database))),
+        IdAllocator.layer,
+        ThreadCommandExecutor.layer,
+        ProviderInstanceRegistry.layerEmpty,
+      ).pipe(Layer.provideMerge(git)),
     ),
   );
-const layerTest = makeLayerTest(layerTestEventSink);
+})();
 
-// EventSink reports a lock that outlasted busy_timeout at BEGIN IMMEDIATE this way.
+const reportedBy = (runId: RunId) =>
+  Effect.gen(function* () {
+    const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
+    const [event] = yield* ingestor.normalize({
+      providerSessionId: ProviderSessionId.make("provider-session:ingest-plan"),
+      providerInstanceId: instanceId,
+      threadId,
+      runId,
+      event: { type: "plan.updated", driver: ProviderDriverKind.make("acp"), plan },
+    });
+    assert(event?.type === "plan.updated" && event.payload.kind === "todo_list");
+    assert.equal(event.payload.runId, originRunId);
+    return event.payload.reportedByRunId;
+  });
 
-/** The ingestor's next sink writes of `events` fail with `errors`, in order; the rest go through. */
+const createThread = Effect.gen(function* () {
+  const now = yield* DateTime.now;
+  const idAllocator = yield* IdAllocator.IdAllocatorV2;
+  const eventSink = yield* EventSink.EventSinkV2;
+  yield* eventSink.write({
+    events: [
+      {
+        id: yield* idAllocator.allocate.event({ threadId }),
+        type: "thread.created",
+        threadId,
+        occurredAt: now,
+        payload: {
+          createdBy: "user",
+          creationSource: "web",
+          id: threadId,
+          projectId: ProjectId.make("project:ingest-plan"),
+          title: "Plan",
+          providerInstanceId: instanceId,
+          modelSelection: { instanceId, model: "test" },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          branchPullRequest: null,
+          activeOrderKey: null,
+          activeProviderThreadId: null,
+          lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+          forkedFrom: null,
+          createdAt: now,
+          updatedAt: now,
+          archivedAt: null,
+          settledOverride: null,
+          settledAt: null,
+          lastVisitedAt: null,
+          deletedAt: null,
+        },
+      },
+    ],
+  });
+});
+
+describe("ProviderEventIngestor plan updates", () => {
+  it.effect("records the run that reported each todo list update", () =>
+    Effect.gen(function* () {
+      yield* createThread;
+      assert.equal(yield* reportedBy(laterRunId), laterRunId);
+      assert.equal(yield* reportedBy(originRunId), originRunId);
+    }).pipe(Effect.provide(layer)),
+  );
+});
 
 const modelSelection = {
   instanceId: ProviderInstanceId.make("codex"),
@@ -148,9 +206,7 @@ function threadCreatedEvent(
   });
 }
 
-const layer = it.layer(layerTest);
-
-layer("ProviderEventIngestorV2", (it) => {
+describe("ProviderEventIngestorV2", () => {
   it.effect("reconciles a recovered background command with its original native identity", () =>
     Effect.gen(function* () {
       const now = yield* DateTime.now;
@@ -182,7 +238,7 @@ layer("ProviderEventIngestorV2", (it) => {
         type: "command_execution" as const,
         input: "sleep 600",
       } satisfies OrchestrationV2TurnItem;
-      const ingest = (event: ProviderAdapter.ProviderAdapterV2Event) =>
+      const ingest = (event: ProviderAdapter.ProviderAdapterEvent) =>
         ingestor.ingestNormalized({
           providerSessionId,
           providerInstanceId: modelSelection.instanceId,
@@ -217,7 +273,7 @@ layer("ProviderEventIngestorV2", (it) => {
         completedAt: now,
         output: "retained output",
       });
-    }),
+    }).pipe(Effect.provide(layer)),
   );
 
   it.effect("hides a withdrawn steer and keeps it out of later steer updates", () =>
@@ -259,7 +315,7 @@ layer("ProviderEventIngestorV2", (it) => {
       const prompt = item("message:prompt", 1);
       const steer = item("message:steer-withdrawn", 2);
       yield* eventSink.write({ events: [threadEvent] });
-      const ingest = (event: ProviderAdapter.ProviderAdapterV2Event) =>
+      const ingest = (event: ProviderAdapter.ProviderAdapterEvent) =>
         ingestor.ingestNormalized({
           providerSessionId,
           providerInstanceId: modelSelection.instanceId,
@@ -294,8 +350,6 @@ layer("ProviderEventIngestorV2", (it) => {
           [prompt.id],
         );
       }
-    }),
+    }).pipe(Effect.provide(layer)),
   );
 });
-
-// Neither guard matches a stored run, so a guarded write correctly commits nothing.

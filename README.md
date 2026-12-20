@@ -38,7 +38,6 @@ This is my fork of [T3 Code](https://github.com/pingdotgg/t3code). It stays in s
 - **Machine for threads without a project.** On web and desktop, pick it per device in Settings → General → New threads.
 - **Cleaner history.** On web and desktop, opening Settings or Usage doesn't add Back and Forward entries. When a sidebar action takes you out of the current thread, you land on a new-thread draft in the same project.
 - **Archive in bulk.** On web and desktop, right-click the Settled section to archive every settled thread, including older ones that aren't loaded yet. It always asks first, and one undo brings them all back.
-- **Archived thread search.** Search archived threads in Settings by title, branch, project name or path, or environment name.
 - **Unpin confirmation.** Unpinning asks first by default. Turn it off in Settings → General.
 
 ## Source control and terminals

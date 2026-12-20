@@ -1,6 +1,6 @@
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
 import { useEnvironmentQuery } from "../../state/query";
-import { serverEnvironment } from "../../state/server";
+import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
 import { useQuietThreadShell } from "../../state/entities";
 import { makeQueuedRunsAtom } from "@t3tools/client-runtime/queued-run-edit";
 import { type StaticScreenProps, useNavigation } from "@react-navigation/native";
@@ -12,8 +12,12 @@ import {
 import * as Dialog from "../../components/ui/Dialog";
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import {
+  resolveUserMessagePresentation,
+  withoutVoiceReferences,
+} from "@t3tools/client-runtime/user-message";
+import {
+  AuthOrchestrationOperateScope,
   type ChatAttachment,
   type EnvironmentId,
   type RunId,
@@ -41,13 +45,17 @@ import { Menu } from "../../components/ui/Menu";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useAssetUrl } from "../../state/assets";
+import { useEnvironmentScope } from "../../state/session";
+import { armAgentAwarenessLiveActivityForLocalWork } from "../agent-awareness/remoteRegistration";
 import { useMissingWorkspace } from "./useThreadWorkspace";
 import { assetImageSource } from "../../lib/assetImageSource";
 import { appAtomRegistry } from "../../state/atom-registry";
 import {
   beginQueuedRunEdit,
+  isQueuedRunEditSaving,
   restoreRemovedQueuedMessage,
   useQueuedRunEdit,
+  useQueuedRunEditSaving,
 } from "../../state/queued-run-edit";
 import { assetEnvironment } from "../../state/assets";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
@@ -101,11 +109,14 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
   const m = useMessages();
   const theme = useUniwindTheme();
   const workflow = useThreadQueueWorkflow(target);
-  const workspaceMissing = useMissingWorkspace(useQuietThreadShell(target)) !== null;
+  const canOperate = useEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope);
+  const threadShell = useQuietThreadShell(target);
+  const workspaceMissing = useMissingWorkspace(threadShell) !== null;
   const supportsNextToolQueue =
     useServerConfigs().get(target.environmentId)?.environment.capabilities.nextToolQueue === true;
   const threadKey = scopedThreadKey(target.environmentId, target.threadId);
   const editing = useQueuedRunEdit(threadKey);
+  const isSavingEdit = useQueuedRunEditSaving(threadKey);
   const reorder = useAtomCommand(threadEnvironment.reorderQueuedRun, "reorder queued message");
   const promote = useAtomCommand(threadEnvironment.promoteQueuedRun, "promote queued message");
   const cancel = useAtomCommand(threadEnvironment.cancelQueuedRun, "remove queued message");
@@ -171,7 +182,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
     if (hadQueuedRuns.current) navigation.goBack();
   }, [navigation, queuedRuns.length]);
   const move = async (runId: RunId, beforeRunId: RunId | null) => {
-    if (busyRef.current || !workflow?.canReorder) return;
+    if (busyRef.current || !canOperate || !workflow?.canReorder) return;
     busyRef.current = true;
     setBusyRunId(runId);
     void Haptics.selectionAsync();
@@ -199,7 +210,13 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
       return;
     }
     if (action === "edit") {
-      if (editing !== null || editBlockedReason !== null) return;
+      if (
+        editing !== null ||
+        editBlockedReason !== null ||
+        isSavingEdit ||
+        isQueuedRunEditSaving(threadKey)
+      )
+        return;
       const entry = queuedRuns[index]!;
       busyRef.current = true;
       setBusyRunId(runId);
@@ -397,7 +414,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
       setBusyRunId(null);
     });
   };
-  const canReorder = workflow?.canReorder === true && queuedRuns.length > 1;
+  const canReorder = canOperate && workflow?.canReorder === true && queuedRuns.length > 1;
   const sourceLayout = dragRows?.find((row) => row.id === draggedRunId);
   const lastLayout = dragRows?.at(-1);
   const insertionOffset =
@@ -446,13 +463,23 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
               busyRef.current = false;
               setResuming(false);
               // A usage limit holds the queue until the composer's Resume thread continues the run.
-              if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-                const error = squashAtomCommandFailure(result);
-                Dialog.alert(
-                  gt`Could not resume queue`,
-                  errorDisplayMessage(error, m) ?? gt`Try again.`,
-                );
+              if (result._tag === "Failure") {
+                if (!isAtomCommandInterrupted(result)) {
+                  const error = squashAtomCommandFailure(result);
+                  Dialog.alert(
+                    gt`Could not resume queue`,
+                    errorDisplayMessage(error, m) ?? gt`Try again.`,
+                  );
+                }
+                return;
               }
+              armAgentAwarenessLiveActivityForLocalWork({
+                environmentId: target.environmentId,
+                threadTitle: threadShell?.title ?? "",
+                projectTitle:
+                  appAtomRegistry.get(environmentServerConfigsAtom).get(target.environmentId)
+                    ?.environment.label ?? "T3 Code",
+              });
             }}
           />
         </View>
@@ -482,13 +509,14 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
             !queuedRuns[index]!.stopBlocksPromotion &&
             (!queuedRuns[index]!.startsOwnTurn || workflow?.promoteSkipsCompaction === true),
           canSendNow: !workspaceMissing && workflow?.canSendNow === true,
-          canReorder: workflow?.canReorder ?? false,
+          canReorder: canOperate && (workflow?.canReorder ?? false),
           index,
           isEditing: editing?.runId === run.id,
+          isSavingEdit,
           isGuestMessage: context?.guest !== undefined,
           editBlocked: editBlockedReason !== null,
           queuedCount: queuedRuns.length,
-          text,
+          text: withoutVoiceReferences(text, context, attachments),
         });
         const title =
           controls.displayText || (attachments.length > 0 ? gt`Attachments` : gt`Queued message`);

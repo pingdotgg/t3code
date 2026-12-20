@@ -9,6 +9,7 @@ export interface WorkspaceListHeaderProps {
   readonly search: {
     readonly value: string;
     readonly onChangeText: (value: string) => void;
+    readonly onActiveChange?: (active: boolean) => void;
     readonly placeholder: string;
     readonly accessibilityLabel: string;
   };

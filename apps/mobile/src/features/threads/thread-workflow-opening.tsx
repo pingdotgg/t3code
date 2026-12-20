@@ -1,5 +1,6 @@
 import type { useWorkflowOpening } from "./use-workflow-opening";
 import {
+  workflowMemberCachedLabel,
   workflowMemberModelSelection,
   workflowOpeningHeadline,
   type RuntimeSubagent,
@@ -72,7 +73,13 @@ export function ThreadWorkflowOpening(props: {
         <SubagentRow
           environmentId={props.environmentId}
           subagent={memberRowSubagent(member, opening, props.threadId)}
-          elapsed={null}
+          elapsed={
+            member.cached ? (
+              <Text className="shrink-0 text-xs text-foreground-muted">
+                {workflowMemberCachedLabel(messages)}
+              </Text>
+            ) : null
+          }
         />
       </Pressable>
     );

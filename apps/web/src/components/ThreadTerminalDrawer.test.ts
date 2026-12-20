@@ -1,3 +1,4 @@
+import { mSource } from "gt-react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import {
   applyTerminalAttachStreamEvent,
@@ -16,22 +17,22 @@ import {
 describe("terminal selection menus", () => {
   it("labels the copy action for the link under the pointer", () => {
     expect(
-      terminalContextMenuItems({ hasSelection: false, link: "https://t3.codes" }).map(
+      terminalContextMenuItems(mSource, { hasSelection: false, link: "https://t3.codes" }).map(
         ({ id, label }) => [id, label],
       ),
     ).toContainEqual(["copy-link", "Copy link"]);
     expect(
-      terminalContextMenuItems({ hasSelection: false, link: "/workspace/project" }).map(
+      terminalContextMenuItems(mSource, { hasSelection: false, link: "/workspace/project" }).map(
         ({ id, label }) => [id, label],
       ),
     ).toContainEqual(["copy-link", "Copy path"]);
     expect(
-      terminalContextMenuItems({ hasSelection: false, link: "https://t3.codes" }).map(
+      terminalContextMenuItems(mSource, { hasSelection: false, link: "https://t3.codes" }).map(
         ({ id }) => id,
       ),
     ).toEqual(["add-to-chat", "copy", "copy-link", "paste", "select-all", "scroll-to-bottom"]);
     expect(
-      terminalContextMenuItems({ hasSelection: false, link: null }).map(({ id }) => id),
+      terminalContextMenuItems(mSource, { hasSelection: false, link: null }).map(({ id }) => id),
     ).toEqual(["add-to-chat", "copy", "paste", "select-all", "scroll-to-bottom"]);
   });
 });

@@ -3,7 +3,7 @@ import {
   resolveViewedImageAsset,
   workEntriesViewedImagePaths,
 } from "@t3tools/client-runtime/work-log/presentation";
-import { use, useState } from "react";
+import { createContext, use, useState, type ReactNode } from "react";
 import { useAssetUrls } from "~/assets/assetUrls";
 import { workGroupImageGallery } from "./markdownImageGallery";
 import { assetMediaActionsSource, ChatMarkdownAssetImage } from "./ChatMarkdownMedia";
@@ -12,11 +12,13 @@ import { ToolActivityIconView } from "./TimelineToolActivityIcon";
 import { ChevronRightIcon } from "lucide-react";
 import { Spinner } from "../ui/spinner";
 import { formatWorkspaceRelativePath } from "../../filePathDisplay";
-import { type ReactNode } from "react";
 import { TimelineRowTimestamp } from "./UserMessagePresentation";
 import { cn } from "~/lib/utils";
 
 export const MESSAGE_HEADING_LEVEL = 3;
+
+/** How headings name the thread owner's messages. Unset, the reader is the owner: "You". */
+export const OwnerMessageAuthorContext = createContext<string | undefined>(undefined);
 
 export function MessageAuthorHeading({ children }: { children: string }) {
   return <h3 className="sr-only select-none">{children}</h3>;

@@ -12,7 +12,7 @@ import { expect, it, vi } from "vite-plus/test";
 import type {
   GhosttyTerminalSurface,
   GhosttyTerminalSurfaceOptions,
-} from "~/terminal/ghostty/surface";
+} from "@t3tools/terminal-ghostty/surface";
 
 const state = vi.hoisted(() => ({
   allowed: true,
@@ -73,7 +73,7 @@ vi.mock(import("../state/terminalSessions"), async (original) => {
     attachedTerminalSessionAtom: (() => sessionAtom) as never,
   };
 });
-vi.mock(import("~/terminal/ghostty/surface"), async (original) => ({
+vi.mock(import("@t3tools/terminal-ghostty/surface"), async (original) => ({
   ...(await original()),
   GhosttyTerminalSurface: { create: state.createSurface } as never,
 }));

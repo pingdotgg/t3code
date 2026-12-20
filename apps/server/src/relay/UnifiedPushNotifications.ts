@@ -24,6 +24,7 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import { makeForegroundWorkTracker } from "../orchestration-v2/foregroundWork.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import { forkParked } from "../serverActivation.ts";
@@ -271,9 +272,10 @@ const make = Effect.gen(function* () {
   );
   const start = Effect.fn("UnifiedPushNotifications.start")(function* () {
     // Subscribe before activation so completions during startup cannot be missed.
+    const isForegroundItem = makeForegroundWorkTracker();
     yield* forkParked(
       threads.streamDomainEvents.pipe(
-        Stream.filter(shouldPublishAgentAwarenessEvent),
+        Stream.filter((event) => shouldPublishAgentAwarenessEvent(event, isForegroundItem(event))),
         Stream.runForEach((event) => worker.enqueue(event.threadId)),
       ),
     );

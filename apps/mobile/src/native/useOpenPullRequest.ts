@@ -17,8 +17,8 @@ import {
 } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
-import { msg } from "gt-react-native";
-import { m, type MessageResolver } from "../i18n/messages";
+import { mSource, msg } from "gt-react-native";
+import type { MessageResolver } from "../i18n/messages";
 import { useProjects, useThreadShell } from "../state/entities";
 import { tryOpenWebLink } from "../lib/openExternalUrl";
 import { mobilePreferencesAtom } from "../state/preferences";
@@ -127,6 +127,7 @@ export function useNavigateToPullRequest(options?: { readonly replace?: boolean 
         ...(issue.ref.host === undefined ? {} : { host: issue.ref.host }),
         scope: issue.ref.scope,
         issueKey: issue.ref.key,
+        url,
       };
       if (replace) navigation.dispatch(StackActions.replace("Issue", issueParams));
       else navigation.dispatch(StackActions.push("Issue", issueParams));
@@ -182,7 +183,7 @@ export function useOpenPullRequest(options?: {
 
 export function pullRequestLinkContextMenu(
   open: ReturnType<typeof useOpenPullRequest>,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ) {
   return {
     fileContextMenu: (url: string) =>

@@ -4,6 +4,7 @@ import "./src/features/development/behavior-probe-entry";
 // Crash reporting loads preferences, which can load GT and capture Hermes's Intl constructors.
 import "./src/i18n/intl-polyfills";
 import "./src/features/files/text-decoder-polyfill";
+import "./src/i18n/initializeI18n";
 // Record errors thrown while the rest of the app loads.
 import "./src/features/observability/observe";
 // Pin the splash screen and start storage/connection startup before evaluating App's UI graph.

@@ -1,8 +1,8 @@
 import { wholeUploadPercent } from "@t3tools/client-runtime/upload-progress";
 import type { EnvironmentId } from "@t3tools/contracts";
-import { msg, type Msg } from "gt-react";
+import { mSource, msg, type Msg } from "gt-react";
 
-import { m, type MessageResolver } from "../i18n/messages";
+import type { MessageResolver } from "../i18n/messages";
 
 export type ReadyAttachmentUpload = {
   readonly status: "ready";
@@ -43,7 +43,7 @@ export function attachmentUploadBlockReason(
     readonly environmentId: EnvironmentId;
     readonly allowPending?: boolean;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string | null {
   let pending = 0;
 

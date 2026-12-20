@@ -55,9 +55,45 @@ export function textDirection(text: string): TextDirection | undefined {
   );
 }
 
-const MARKDOWN_CODE_OR_URL =
-  /(`{3,}|~{3,})[\s\S]*?(?:\1|$)|(`{1,2})(?!`)[\s\S]*?(?<!`)\2(?!`)|<https?:\/\/[^\s<>]+>|https?:\/\/\S+/gi;
+/** Closes a `textDirectionIsolate` mark. */
+export const POP_DIRECTIONAL_ISOLATE = "\u2069";
 
-export function markdownProseDirection(markdown: string): TextDirection | undefined {
-  return textDirection(markdown.replace(MARKDOWN_CODE_OR_URL, " "));
+/**
+ * Opens a Unicode bidi isolate for `text`, for native text that cannot use `<bdi>`, so a value
+ * placed after a label keeps the order it has on its own. Close it with `POP_DIRECTIONAL_ISOLATE`.
+ */
+export function textDirectionIsolate(text: string): string {
+  const direction = textDirection(text);
+  return direction === "rtl" ? "\u2067" : direction === "ltr" ? "\u2066" : "\u2068";
+}
+
+// A run of tildes is a code fence only where it opens a line, after any quote and list markers;
+// anywhere else it is prose. Backticks open code wherever they stand.
+const TILDE_FENCE =
+  /(?<![^\n\r])[ \t]*(?:(?:>|(?:[-*+]|\d{1,9}[.)])[ \t])[ \t]*)*(?<tildes>~{3,})[\s\S]*?(?:[\n\r][ \t>]*\k<tildes>|$)/
+    .source;
+const MARKDOWN_CODE_OR_URL = new RegExp(
+  `${TILDE_FENCE}|${/(?<fence>`{3,})[\s\S]*?(?:\k<fence>|$)|(?<span>`{1,2})(?!`)[\s\S]*?(?<!`)\k<span>(?!`)|<https?:\/\/[^\s<>]+>|https?:\/\/\S+/.source}`,
+  "gi",
+);
+
+function markdownProse(markdown: string): string {
+  return markdown.replace(MARKDOWN_CODE_OR_URL, " ");
+}
+
+/**
+ * Tilde fences are found by line, so pass the text with its line breaks. `flatten` then reads
+ * the prose as one line, for a caller whose text is shown with its line breaks collapsed.
+ */
+export function markdownProseDirection(
+  markdown: string,
+  options?: { readonly flatten?: boolean },
+): TextDirection | undefined {
+  const prose = markdownProse(markdown);
+  return textDirection(options?.flatten ? prose.replace(/\s+/g, " ") : prose);
+}
+
+/** One direction for Markdown fields shown together; code left open in one cannot hide the next. */
+export function markdownFieldsDirection(fields: Iterable<string>): TextDirection | undefined {
+  return textDirection(Array.from(fields, markdownProse).join(" "));
 }

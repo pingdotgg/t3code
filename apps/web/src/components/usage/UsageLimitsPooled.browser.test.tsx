@@ -61,7 +61,7 @@ describe("UsageLimitsPooled ChatGPT usage card", () => {
       .element(screen.getByText("ChatGPT Work on Desk, ChatGPT Personal on Desk"))
       .toBeVisible();
     await expect
-      .element(screen.getByText("View usage in ChatGPT with your connected account."))
+      .element(screen.getByText(/T3 Code cannot show limits for ChatGPT connections\./))
       .toBeVisible();
   });
 });

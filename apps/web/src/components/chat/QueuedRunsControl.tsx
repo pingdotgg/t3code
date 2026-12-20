@@ -10,6 +10,7 @@ import {
   TimelineRowTimestamp,
 } from "./UserMessagePresentation";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -52,9 +53,9 @@ import { threadEnvironment } from "../../state/threads";
 import {
   useServerConfigs,
   useQuietThreadProjection,
-  useQuietThreadShell,
+  useQuietThreadShellSelector,
 } from "../../state/entities";
-import { useEnvironment } from "../../state/environments";
+import { useEnvironmentLabel } from "../../state/environments";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { isImageAttachment, type ChatImageAttachment, type ChatMessage } from "../../types";
 import { buildExpandedImagePreview, type ExpandedImagePreview } from "./ExpandedImagePreview";
@@ -66,7 +67,6 @@ import { formatShortcutKeyParts, formatShortcutLabel } from "../../keybindings";
 import { Button, InlineButton } from "../ui/button";
 import { Kbd, KbdGroup } from "../ui/kbd";
 import { toastManager } from "../ui/toast";
-import { m } from "../../i18n/messages";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 export interface EditQueuedRunRequest {
@@ -76,6 +76,8 @@ export interface EditQueuedRunRequest {
   readonly attachments: ReadonlyArray<ContractChatAttachment>;
 }
 const QUEUED_RUN_DRAG_TYPE = "application/x-t3code-queued-run";
+const selectShellTitle = (shell: EnvironmentThreadShell | null) =>
+  shell === null ? null : shell.title.trim();
 export interface QueuedRunsControlHandle {
   steerNext: (repeat: boolean) => boolean;
   editLatest: (repeat: boolean) => boolean;
@@ -110,6 +112,7 @@ export function QueuedRunsControl({
     Pick<ChatMessage, "id" | "inputIntent" | "text" | "attachments">
   >;
   readonly editingRunId: RunId | null;
+  readonly isSavingEdit?: boolean;
   readonly workspaceMissing?: boolean;
   readonly editBlockedReason: string | null;
   readonly timestampFormat: TimestampFormat;
@@ -153,7 +156,7 @@ export function QueuedRunsControl({
   const workflow = projection ? deriveThreadQueueWorkflowState(projection, messages) : null;
   const queued = workflow?.queuedRuns ?? [];
   const activeRun = workflow?.activeRun ?? null;
-  const canReorder = workflow?.canReorder === true;
+  const canReorder = workflow?.canReorder === true && props.canOperateThread && queued.length > 1;
   const canSendRun = (startsOwnTurn: boolean, stopBlocksPromotion = false) =>
     !props.workspaceMissing &&
     (workflow?.canSendNow === true ||
@@ -257,11 +260,11 @@ export function QueuedRunsControl({
       const error = squashAtomCommandFailure(result);
       toastManager.add({
         type: "error",
-        title: m(msg("Could not send queued message")),
+        title: messages(msg("Could not send queued message")),
         description:
           error instanceof Error
-            ? (thrownErrorMessage(error, m) ?? error.message)
-            : m(msg("An error occurred.")),
+            ? (thrownErrorMessage(error, messages) ?? error.message)
+            : messages(msg("An error occurred.")),
       });
     }
   };
@@ -288,6 +291,7 @@ export function QueuedRunsControl({
         latest.context?.guest !== undefined ||
         props.editBlockedReason !== null ||
         props.editingRunId !== null ||
+        props.isSavingEdit === true ||
         busyRunId !== null
       ) {
         return false;
@@ -563,6 +567,7 @@ export function QueuedRunsControl({
                         size="xs"
                         variant="ghost"
                         aria-label={gt`Cancel editing queued message`}
+                        disabled={props.isSavingEdit === true}
                         onClick={props.onCancelEdit}
                       >
                         <T>Cancel</T>
@@ -588,7 +593,8 @@ export function QueuedRunsControl({
                               !item.editable ||
                               props.editBlockedReason !== null ||
                               busyRunId !== null ||
-                              props.editingRunId !== null
+                              props.editingRunId !== null ||
+                              props.isSavingEdit === true
                             }
                             onClick={() => {
                               if (item.runId !== null && item.messageId !== null) {
@@ -733,11 +739,13 @@ function QueuedMessage(props: {
     (senderThreadId === undefined ? null : scopeThreadRef(props.environmentId, senderThreadId));
   const [expanded, setExpanded] = useState(false);
   const taskTitle = useScheduledTaskTitle(props.environmentId, scheduledTaskId);
-  const senderShell = useQuietThreadShell(attribution === "agent" ? senderRef : null);
-  const linkedSenderEnvironment = useEnvironment(
-    props.message?.linkedSender?.environmentId ?? null,
+  const senderShellTitle = useQuietThreadShellSelector(
+    attribution === "agent" ? senderRef : null,
+    selectShellTitle,
   );
-  const senderTitle = senderShell?.title.trim() || props.message?.linkedSender?.title.trim();
+  const hasLinkedSenderEnvironment =
+    useEnvironmentLabel(props.message?.linkedSender?.environmentId ?? null) !== null;
+  const senderTitle = senderShellTitle || props.message?.linkedSender?.title.trim();
   const summaryText =
     attribution === "automation" || attribution === "agent"
       ? assistantCitationsToPlainText(props.previewText).trim()
@@ -825,7 +833,8 @@ function QueuedMessage(props: {
           <span className="me-1 flex items-center gap-2 px-1 opacity-0 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover/queued:opacity-100">
             {attribution === "agent" &&
             senderRef &&
-            (props.message?.linkedSender === undefined || linkedSenderEnvironment !== null) ? (
+            // Only an environment this client is connected to can open the sender's thread there.
+            (props.message?.linkedSender === undefined || hasLinkedSenderEnvironment) ? (
               <InlineButton
                 tone="muted"
                 onClick={() => props.onOpenThread(senderRef.threadId, senderRef.environmentId)}

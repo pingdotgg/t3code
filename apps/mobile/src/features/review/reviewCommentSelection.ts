@@ -1,7 +1,10 @@
 import { useSyncExternalStore } from "react";
 import { type OrchestrationMessageContext, ReviewCommentContextRecord } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
-import { upgradeLegacyContextMessage } from "@t3tools/shared/composerContextLegacy";
+import {
+  parseLegacyReviewCommentBody,
+  upgradeLegacyContextMessage,
+} from "@t3tools/shared/composerContextLegacy";
 import {
   collectComposerContextReferences,
   formatComposerContextReference,
@@ -16,8 +19,8 @@ import {
 } from "@t3tools/shared/reviewCommentFormat";
 
 import type { ReviewRenderableFile, ReviewRenderableLineRow } from "./reviewModel";
-import { msg } from "gt-react-native";
-import { m, type MessageResolver } from "../../i18n/messages";
+import { mSource, msg } from "gt-react-native";
+import type { MessageResolver } from "../../i18n/messages";
 
 export {
   buildReviewCommentTarget,
@@ -78,9 +81,12 @@ export interface ReviewCommentSelection {
 const EMPTY_SELECTION: ReviewCommentSelection = { scope: null, target: null, pending: null };
 let selection = EMPTY_SELECTION;
 const listeners = new Set<() => void>();
-const REVIEW_COMMENT_BLOCK_PATTERN = /<review_comment\b([^>]*)>\s*([\s\S]*?)<\/review_comment>/g;
-const REVIEW_COMMENT_ATTRIBUTE_PATTERN = /([a-zA-Z][a-zA-Z0-9_-]*)="([^"]*)"/g;
-const REVIEW_COMMENT_FENCE_PATTERN = /(`{3,})([^\s`]*)[^\n]*\n([\s\S]*?)\n\1/g;
+const REVIEW_COMMENT_OPENING_PATTERN = /<review_comment\b([^<>]*)>/g;
+const REVIEW_COMMENT_CLOSE = "</review_comment>";
+// Mirrors `ReviewCommentContextRecord.filePath`; a longer path never upgrades anywhere.
+const REVIEW_COMMENT_FILE_PATH_MAX_CHARS = 2_048;
+// The value is optional so a name without one is consumed whole, not retried at each letter.
+const REVIEW_COMMENT_ATTRIBUTE_PATTERN = /([a-zA-Z][a-zA-Z0-9_-]*)(?:="([^"]*)")?/g;
 
 function setSelection(next: ReviewCommentSelection) {
   selection = next;
@@ -205,7 +211,7 @@ function unescapeReviewCommentAttribute(value: string): string {
 function readReviewCommentAttributes(rawAttributes: string): Record<string, string> {
   const attributes: Record<string, string> = {};
   for (const match of rawAttributes.matchAll(REVIEW_COMMENT_ATTRIBUTE_PATTERN)) {
-    attributes[match[1]!] = unescapeReviewCommentAttribute(match[2] ?? "");
+    if (match[2] !== undefined) attributes[match[1]!] = unescapeReviewCommentAttribute(match[2]);
   }
   return attributes;
 }
@@ -215,21 +221,6 @@ function readNonNegativeInteger(value: string | undefined): number | null {
     return null;
   }
   return Number(value);
-}
-
-function extractReviewCommentBody(rawBody: string): {
-  text: string;
-  language: string;
-  contents: string;
-} {
-  const matches = Array.from(rawBody.matchAll(REVIEW_COMMENT_FENCE_PATTERN));
-  const match = matches.at(-1);
-  const fenceIndex = match?.index;
-  return {
-    text: rawBody.slice(0, fenceIndex ?? rawBody.length).trim(),
-    language: match?.[2]?.trim() || "diff",
-    contents: match?.[3] ?? "",
-  };
 }
 
 /** A stored "12 to 18" range label in the UI language, as the web chip shows it. */
@@ -269,38 +260,68 @@ export function reviewCommentChipLabel(
     : label;
 }
 
-function parseReviewInlineComment(
-  rawAttributes: string,
-  rawBody: string,
-  index: number,
-  resolve: MessageResolver,
-): ReviewInlineComment | null {
-  const attributes = readReviewCommentAttributes(rawAttributes);
-  const startIndex = readNonNegativeInteger(attributes.startIndex);
-  const endIndex = readNonNegativeInteger(attributes.endIndex);
-  const filePath = attributes.filePath;
-  const sectionId = attributes.sectionId;
-  if (!filePath || !sectionId || startIndex === null || endIndex === null) {
-    return null;
-  }
-  const body = extractReviewCommentBody(rawBody);
+interface ReviewCommentBlock {
+  readonly start: number;
+  readonly end: number;
+  readonly comment: ReviewInlineComment;
+}
 
-  return {
-    id: `review-comment:${index}:${sectionId}:${filePath}:${startIndex}:${endIndex}`,
-    sectionId,
-    sectionTitle:
-      attributes.sectionTitle?.trim() ||
-      resolve(msg({ context: "review comment section" })`Review`),
-    filePath,
-    startIndex: Math.min(startIndex, endIndex),
-    endIndex: Math.max(startIndex, endIndex),
-    rangeLabel: attributes.rangeLabel?.trim()
-      ? reviewCommentRangeText(attributes.rangeLabel.trim(), resolve)
-      : resolve(msg({ context: "review comment range" })`line`),
-    text: body.text,
-    diff: body.contents,
-    fenceLanguage: body.language,
-  };
+/**
+ * The `<review_comment>` blocks of `value`, in order. `masked` is `value` with chip references
+ * blanked, since a chip label containing the closing tag would otherwise truncate a block.
+ */
+function parseReviewCommentBlocks(
+  value: string,
+  masked: string,
+  resolve: MessageResolver,
+): ReviewCommentBlock[] {
+  const blocks: ReviewCommentBlock[] = [];
+  const openings = new RegExp(REVIEW_COMMENT_OPENING_PATTERN);
+  const lastClose = masked.lastIndexOf(REVIEW_COMMENT_CLOSE);
+  for (let opening = openings.exec(masked); opening; opening = openings.exec(masked)) {
+    const bodyStart = openings.lastIndex;
+    // Nothing past the last close can be a block, so unfinished tags are never validated.
+    if (bodyStart > lastClose) break;
+    const attributes = readReviewCommentAttributes(
+      value.slice(opening.index + "<review_comment".length, bodyStart - 1),
+    );
+    const startIndex = readNonNegativeInteger(attributes.startIndex);
+    const endIndex = readNonNegativeInteger(attributes.endIndex);
+    const filePath = attributes.filePath;
+    const sectionId = attributes.sectionId;
+    // A tag without a usable target is prose; pairing it with a close would swallow a later block.
+    if (
+      !filePath ||
+      filePath.length > REVIEW_COMMENT_FILE_PATH_MAX_CHARS ||
+      !sectionId ||
+      startIndex === null ||
+      endIndex === null
+    ) {
+      continue;
+    }
+    const bodyEnd = masked.indexOf(REVIEW_COMMENT_CLOSE, bodyStart);
+    const end = bodyEnd + REVIEW_COMMENT_CLOSE.length;
+    blocks.push({
+      start: opening.index,
+      end,
+      comment: {
+        id: `review-comment:${blocks.length}:${sectionId}:${filePath}:${startIndex}:${endIndex}`,
+        sectionId,
+        sectionTitle:
+          attributes.sectionTitle?.trim() ||
+          resolve(msg({ context: "review comment section" })`Review`),
+        filePath,
+        startIndex: Math.min(startIndex, endIndex),
+        endIndex: Math.max(startIndex, endIndex),
+        rangeLabel: attributes.rangeLabel?.trim()
+          ? reviewCommentRangeText(attributes.rangeLabel.trim(), resolve)
+          : resolve(msg({ context: "review comment range" })`line`),
+        ...parseLegacyReviewCommentBody(value.slice(bodyStart, bodyEnd)),
+      },
+    });
+    openings.lastIndex = end;
+  }
+  return blocks;
 }
 
 const isReviewCommentContextRecord = Schema.is(ReviewCommentContextRecord);
@@ -315,31 +336,15 @@ export function reviewCommentComposerDraft(target: ReviewCommentTarget, comment:
 export function parseReviewInlineComments(
   value: string,
   context?: OrchestrationMessageContext,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ReadonlyArray<ReviewInlineComment> {
   const comments: ReviewInlineComment[] = [];
   // Mask chip delimiters: labels containing </review_comment> would otherwise truncate the block.
   const masked = replaceComposerContextReferences(value, (reference) =>
     " ".repeat(reference.source.length),
   );
-  for (const [index, match] of Array.from(
-    masked.matchAll(REVIEW_COMMENT_BLOCK_PATTERN),
-  ).entries()) {
-    const matchIndex = match.index;
-    const raw = value.slice(matchIndex, matchIndex + match[0].length);
-    const attributeStart = "<review_comment".length;
-    const attributeEnd = attributeStart + (match[1]?.length ?? 0);
-    const comment = parseReviewInlineComment(
-      raw.slice(attributeStart, attributeEnd),
-      raw.slice(attributeEnd + 1, -"</review_comment>".length),
-      index,
-      resolve,
-    );
-    if (!comment) {
-      continue;
-    }
-
-    comments.push(comment);
+  for (const block of parseReviewCommentBlocks(value, masked, resolve)) {
+    comments.push(block.comment);
   }
   const referencedIds = new Set(
     collectComposerContextReferences(value)
@@ -406,17 +411,15 @@ export function relocateDraftReviewComments(
 
 export function parseReviewCommentMessageSegments(
   value: string,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ReadonlyArray<ReviewCommentMessageSegment> {
   const segments: ReviewCommentMessageSegment[] = [];
   let cursor = 0;
-  let parsedCommentIndex = 0;
   const masked = replaceComposerContextReferences(value, (reference) =>
     " ".repeat(reference.source.length),
   );
-  for (const match of masked.matchAll(REVIEW_COMMENT_BLOCK_PATTERN)) {
-    const matchIndex = match.index;
-    const beforeText = value.slice(cursor, matchIndex);
+  for (const block of parseReviewCommentBlocks(value, masked, resolve)) {
+    const beforeText = value.slice(cursor, block.start);
     if (beforeText.length > 0) {
       segments.push({
         kind: "text",
@@ -424,28 +427,8 @@ export function parseReviewCommentMessageSegments(
         text: beforeText,
       });
     }
-
-    const raw = value.slice(matchIndex, matchIndex + match[0].length);
-    const attributeStart = "<review_comment".length;
-    const attributeEnd = attributeStart + (match[1]?.length ?? 0);
-    const comment = parseReviewInlineComment(
-      raw.slice(attributeStart, attributeEnd),
-      raw.slice(attributeEnd + 1, -"</review_comment>".length),
-      parsedCommentIndex,
-      resolve,
-    );
-    if (comment) {
-      segments.push({ kind: "review-comment", comment });
-      parsedCommentIndex += 1;
-    } else {
-      segments.push({
-        kind: "text",
-        id: `review-comment-invalid:${matchIndex}`,
-        text: value.slice(matchIndex, matchIndex + match[0].length),
-      });
-    }
-
-    cursor = matchIndex + match[0].length;
+    segments.push({ kind: "review-comment", comment: block.comment });
+    cursor = block.end;
   }
 
   const rest = value.slice(cursor);

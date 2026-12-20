@@ -1,5 +1,6 @@
 import { useComposerHandleContext } from "../../composerHandleContext";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
+import { useOwnerWindow } from "../../lib/ownerWindow";
 
 const COMPOSER_FLOATING_LAYER_SELECTOR = [
   '[data-composer-drawer-layer="true"]',
@@ -13,6 +14,7 @@ export const composerFloatingLayerProps = {
 export function useComposerMenuProps() {
   const composerRef = useComposerHandleContext();
   const isCoarsePointer = useMediaQuery({ pointer: "coarse" });
+  const ownerDocument = useOwnerWindow().document;
 
   return {
     ...composerFloatingLayerProps,
@@ -20,8 +22,11 @@ export function useComposerMenuProps() {
     finalFocus:
       composerRef && !isCoarsePointer
         ? () => {
-            const activeElement = document.activeElement;
-            if (activeElement !== document.body && !isInsideComposerFloatingLayer(activeElement)) {
+            const activeElement = ownerDocument.activeElement;
+            if (
+              activeElement !== ownerDocument.body &&
+              !isInsideComposerFloatingLayer(activeElement)
+            ) {
               return false;
             }
             composerRef.current?.focusAtEnd();
@@ -69,7 +74,7 @@ export function focusRequestedPermission(open: boolean, trigger: HTMLElement | n
 /** Focuses the checked permission in the menu this trigger opened. */
 export function focusCheckedPermission(trigger: HTMLElement | null): void {
   const popupId = trigger?.getAttribute("aria-controls");
-  const popup = popupId ? document.getElementById(popupId) : null;
+  const popup = trigger && popupId ? trigger.ownerDocument.getElementById(popupId) : null;
   popup
     ?.querySelector<HTMLElement>("[data-composer-permissions] [aria-checked='true']")
     ?.focus({ preventScroll: true });

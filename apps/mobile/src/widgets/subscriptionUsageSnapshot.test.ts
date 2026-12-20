@@ -1,3 +1,4 @@
+import { mSource } from "gt-react-native";
 import { subscriptionUsageTimeline } from "./subscriptionUsageSnapshot";
 import {
   applyServerProviderCheckStamps,
@@ -95,7 +96,7 @@ describe("subscription widget snapshots", () => {
     ).toEqual([20, 80]);
     expect(new Set(codex.map((entry) => entry.name)).size).toBe(2);
     expect(
-      subscriptionUsageTimeline(snapshot, now)[1]
+      subscriptionUsageTimeline(snapshot, now, mSource)[1]
         ?.props.providers.filter((entry) => entry.windows.length > 0)
         .map((entry) => entry.windows[0]?.remaining),
     ).toEqual([20]);
