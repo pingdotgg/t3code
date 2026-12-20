@@ -139,6 +139,7 @@ import {
   endQueuedRunEdit,
   isCurrentQueuedRunEdit,
   keptQueuedEditAttachments,
+  readQueuedEditAttachmentCount,
   removeQueuedRunEditAttachment,
   saveQueuedRunEdit,
   type ThreadRunControls,
@@ -1149,25 +1150,22 @@ export const Composer = memo(function Composer(props: {
       });
       return;
     }
+    if (queuedEdit !== null) {
+      if (!isCurrentQueuedRunEdit(props.threadRef, queuedEdit)) return;
+      const failure = await saveQueuedRunEdit(props.threadRef, text, sending, records);
+      if (failure !== null) setError(failure);
+      return;
+    }
     let references: ReadonlyArray<ChatAttachment> = [];
     if (sending.length > 0 && props.onSend === undefined) {
       setUploading(true);
       const uploaded = await uploadAttachmentsForSend(environmentId, sending);
       setUploading(false);
-      // The queue can switch edits or reopen the same message while its attachment uploads.
-      if (queuedEdit !== null && !isCurrentQueuedRunEdit(props.threadRef, queuedEdit)) return;
       if (uploaded._tag === "Failed") {
         setError(uploaded.message);
         return;
       }
       references = uploaded.references;
-    }
-    if (queuedEdit !== null) {
-      // The edit's draft keeps its text and attachments until the save lands, so an edit whose
-      // message started meanwhile still has them to hand back to the thread's draft.
-      const failure = await saveQueuedRunEdit(props.threadRef, text, references, records);
-      if (failure !== null) setError(failure);
-      return;
     }
     const release = takeDraftAttachments(draftKey, environmentId, sending);
     const settle = (failure: string | null) => {
@@ -1562,7 +1560,14 @@ export const Composer = memo(function Composer(props: {
       size={BUTTON}
       enabled={editable}
       supportsFiles={supportsFiles}
-      onPick={(source) => void pickDraftAttachments({ key: draftKey, environmentId, source })}
+      onPick={(source) =>
+        void pickDraftAttachments({
+          key: draftKey,
+          environmentId,
+          source,
+          readExistingCount: () => readQueuedEditAttachmentCount(props.threadRef, draftKey),
+        })
+      }
     />
   );
   const compactControl =

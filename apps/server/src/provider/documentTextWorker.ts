@@ -2975,7 +2975,8 @@ function* notebook(source: string): Generator<TextPart, void> {
           "text/plain" in output.data ? output.data["text/plain"] : undefined,
         );
         let text = plain;
-        const markdownPlaceholder = plain === "<IPython.core.display.Markdown object>";
+        const trimmedPlain = plain.trim();
+        const markdownPlaceholder = trimmedPlain === "<IPython.core.display.Markdown object>";
         if (
           "text/markdown" in output.data &&
           (markdownPlaceholder || !NOTEBOOK_OUTPUT_TEXT.test(plain))
@@ -2986,8 +2987,8 @@ function* notebook(source: string): Generator<TextPart, void> {
         if (
           "text/latex" in output.data &&
           (!NOTEBOOK_OUTPUT_TEXT.test(text) ||
-            plain === "<IPython.core.display.Math object>" ||
-            plain === "<IPython.core.display.Latex object>")
+            trimmedPlain === "<IPython.core.display.Math object>" ||
+            trimmedPlain === "<IPython.core.display.Latex object>")
         ) {
           const latex = outputText(output.data["text/latex"]);
           if (NOTEBOOK_OUTPUT_TEXT.test(latex)) text = latex;
