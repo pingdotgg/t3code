@@ -19,9 +19,7 @@ interface MarkdownNode {
 
 type Container =
   | { readonly kind: "quote" }
-  | { readonly kind: "item"; readonly node: MarkdownNode; indent?: number | null }
-  // Recovered list content starts past the item's indentation, so its lines measure from there.
-  | { readonly kind: "indent"; readonly indent: number };
+  | { readonly kind: "item"; readonly node: MarkdownNode; indent?: number | null };
 
 interface Cursor {
   offset: number;
@@ -129,8 +127,7 @@ function containerEnd(
       Object.assign(cursor, content);
       continue;
     }
-    const indent =
-      container.kind === "indent" ? container.indent : itemIndent(source, chain, index);
+    const indent = itemIndent(source, chain, index);
     if (indent === undefined || !skipColumns(source, cursor, indent)) return undefined;
   }
   return cursor;
@@ -350,19 +347,17 @@ function visit(
  * CommonMark drops the spaces and tabs at the start of each line of a paragraph. This puts back
  * what was typed past the structure CommonMark reads, such as a list item's indentation or a
  * quote's marker, in spans the stylesheet keeps whitespace in. `source` is the text the node's
- * offsets point into; `indent` is how far its lines are already indented.
+ * offsets point into.
  */
 export function keepLeadingWhitespace(
   node: { readonly type: string; readonly children?: readonly object[] | undefined },
   source: string,
-  indent = 0,
 ): void {
   if (!MAY_KEEP_WHITESPACE.test(source)) return;
   const lineStarts = [0];
   for (const ending of source.matchAll(LINE_ENDING))
     lineStarts.push(ending.index + ending[0].length);
-  const chain: Container[] = indent > 0 ? [{ kind: "indent", indent }] : [];
-  visit({ text: source, lineStarts }, node as MarkdownNode, chain, false);
+  visit({ text: source, lineStarts }, node as MarkdownNode, [], false);
 }
 
 const enabledProcessors = new WeakSet<object>();

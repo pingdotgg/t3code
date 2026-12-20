@@ -124,8 +124,8 @@ export function expandIndentedCodeTabs(value: string, source: string, start: num
 }
 
 /**
- * Strips up to the first line's leading space count from every line after tab expansion, keeping
- * extra indentation and intermediate hard-break spaces intact.
+ * Strips up to the first line's indentation from every line of tab-expanded code, so later lines
+ * read at the item's content column and keep only what they add past it.
  */
 export function dedentIndentedCode(value: string): string {
   const indent = /^ */.exec(value)![0].length;
