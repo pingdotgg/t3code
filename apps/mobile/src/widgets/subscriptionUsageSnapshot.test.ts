@@ -312,51 +312,66 @@ describe("subscription widget snapshots", () => {
   it("mirrors the Android refill hatch and pace tick when showing usage consumed", () => {
     const androidWidget = compileWidget("android");
     const durationMs = 60 * 60 * 1000;
-    for (const showUsed of [false, true]) {
-      const snapshot: SubscriptionUsageSnapshot = {
-        showUsed,
-        checkedAt: 0,
-        providers: [
+    // 60% left with a 25% refill, a quarter of the window still to run.
+    const render = (showUsed: boolean) => {
+      const { styles } = inspect(
+        androidWidget(
           {
-            name: "Codex",
-            detail: "Pro",
-            totalWindows: 1,
-            expiresAt: Number.MAX_SAFE_INTEGER,
-            windows: [
+            showUsed,
+            checkedAt: 0,
+            providers: [
               {
-                label: "Weekly",
-                remaining: 60,
-                reset: "Tomorrow",
-                accounts: [
+                name: "Codex",
+                detail: "Pro",
+                totalWindows: 1,
+                expiresAt: Number.MAX_SAFE_INTEGER,
+                windows: [
                   {
-                    name: "Codex",
+                    label: "Weekly",
                     remaining: 60,
-                    refill: 25,
-                    resetsAt: durationMs / 4,
-                    durationMs,
+                    reset: "Tomorrow",
+                    accounts: [
+                      {
+                        name: "Codex",
+                        remaining: 60,
+                        refill: 25,
+                        resetsAt: durationMs / 4,
+                        durationMs,
+                      },
+                    ],
                   },
                 ],
               },
             ],
           },
-        ],
-      };
-      const { styles } = inspect(androidWidget(snapshot, { width: 328, height: 200 }));
-      const sizes = (name: string) =>
+          { width: 328, height: 200 },
+        ),
+      );
+      const values = (name: string) =>
         styles.flatMap((style) => {
           const modifier = style as { name?: string; args?: unknown[] };
           return modifier.name === name && typeof modifier.args?.[0] === "number"
             ? [modifier.args[0]]
             : [];
         });
-      // A 328 dp widget leaves 200 dp for the wide layout's bar: fill, then the 25% refill hatch.
-      expect(sizes("size")).toEqual(expect.arrayContaining([showUsed ? 80 : 120, 50]));
-      const offsets = sizes("width").filter((value) => value !== 92 && value !== 8);
-      // Consumed mode starts the hatch where the refill will pull the fill back to, and
-      // moves the pace tick from time left (25%) to time elapsed (75%).
-      expect(offsets).toHaveLength(showUsed ? 2 : 1);
-      if (showUsed) expect(offsets[0]).toBe(30);
-      expect(offsets.at(-1)).toBe(showUsed ? 147.5 : 47.5);
-    }
+      return { sizes: values("size"), widths: values("width") };
+    };
+    const left = render(false);
+    const used = render(true);
+    // Compare the two modes with each other so the test does not depend on the widget's layout.
+    const only = (a: number[], b: number[]) => a.filter((value) => !b.includes(value));
+    const [fillLeft = 0] = only(left.sizes, used.sizes);
+    const [fillUsed = 0] = only(used.sizes, left.sizes);
+    const bar = fillLeft + fillUsed;
+    expect(fillUsed / bar).toBeCloseTo(0.4);
+    // The hatch is a quarter of the bar in both modes.
+    expect(left.sizes).toContain(bar / 4);
+    expect(used.sizes).toContain(bar / 4);
+    const [tickLeft = 0] = only(left.widths, used.widths);
+    const [hatchOffset = 0, tickUsed = 0] = only(used.widths, left.widths).sort((a, b) => a - b);
+    // Consumed mode starts the hatch where the refill will pull the fill back to, and
+    // moves the pace tick from time left (25%) to time elapsed (75%).
+    expect(hatchOffset).toBeCloseTo(fillUsed - bar / 4);
+    expect(tickUsed - tickLeft).toBeCloseTo(bar / 2);
   });
 });
