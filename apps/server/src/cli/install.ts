@@ -80,35 +80,53 @@ export const installCli = Effect.fn("cli.install.install")(function* () {
   const link = path.join(binDir, name);
   const failed = (reason: string) => (cause: unknown) => new CliInstallError({ reason, cause });
 
-  // Resolve fully so a link through a symlinked T3 home still counts as ours; a dangling one
-  // (a pruned version) falls back to its own text.
+  // Resolve from the deepest existing ancestor so a pruned or symlinked T3 home still counts as
+  // ours; reject dot segments before normalization so symlinked parents cannot escape.
+  const baseDir = path.dirname(runtimeDir);
   const realVersionsDir = yield* fs
     .realPath(versionsDir)
     .pipe(Effect.orElseSucceed(() => versionsDir));
+  const realBaseDir = yield* fs.realPath(baseDir).pipe(Effect.orElseSucceed(() => baseDir));
+  const isDot = (segment: string) => segment === "." || segment === "..";
+  const resolveTarget = Effect.fn("cli.install.resolve_target")(function* (
+    target: string | undefined,
+    from?: string,
+  ) {
+    if (target === undefined) return undefined;
+    const raw = target.split(/[\\/]/);
+    let base: string | undefined;
+    let rest = raw;
+    if (from !== undefined && !path.isAbsolute(target)) {
+      const realFrom = yield* fs.realPath(from).pipe(Effect.option);
+      if (Option.isNone(realFrom)) return undefined;
+      base = realFrom.value;
+      let i = 0;
+      while (i < raw.length && (raw[i] === "" || isDot(raw[i]!))) {
+        if (raw[i] === "..") base = path.dirname(base);
+        i++;
+      }
+      rest = raw.slice(i);
+    }
+    if (rest.some(isDot)) return undefined;
+    const full = base === undefined ? target : path.join(base, ...rest);
+    const trailing: Array<string> = [];
+    for (let cursor = full; ; cursor = path.dirname(cursor)) {
+      const real = yield* fs.realPath(cursor).pipe(Effect.option);
+      if (Option.isSome(real)) return path.join(real.value, ...trailing);
+      const [parent, segment] = [path.dirname(cursor), path.basename(cursor)];
+      if (parent === cursor) return undefined;
+      if (Option.isSome(yield* fs.readLink(cursor).pipe(Effect.option))) return undefined;
+      trailing.unshift(segment);
+    }
+  });
   const current = windows
-    ? yield* fs.readFileString(link).pipe(
-        Effect.map(generatedWindowsShimTarget),
-        Effect.flatMap((target) =>
-          target === undefined
-            ? Effect.undefined
-            : fs.realPath(target).pipe(Effect.orElseSucceed(() => target)),
-        ),
-        Effect.option,
-      )
+    ? yield* fs
+        .readFileString(link)
+        .pipe(Effect.map(generatedWindowsShimTarget), Effect.flatMap(resolveTarget), Effect.option)
     : yield* fs.readLink(link).pipe(
-        Effect.flatMap((target) =>
-          fs.realPath(link).pipe(Effect.orElseSucceed(() => path.resolve(binDir, target))),
-        ),
+        Effect.flatMap((target) => resolveTarget(target, binDir)),
         // Not a link: the script this command and the install scripts write.
-        Effect.catch(() =>
-          readPosixLauncherTarget(link).pipe(
-            Effect.flatMap((target) =>
-              target === undefined
-                ? Effect.undefined
-                : fs.realPath(target).pipe(Effect.orElseSucceed(() => target)),
-            ),
-          ),
-        ),
+        Effect.catch(() => readPosixLauncherTarget(link).pipe(Effect.flatMap(resolveTarget))),
         Effect.option,
         Effect.map(Option.filter((target) => target !== undefined)),
       );
@@ -125,7 +143,8 @@ export const installCli = Effect.fn("cli.install.install")(function* () {
       (isVersionExecutable(path, versionsDir, current.value) ||
         isVersionExecutable(path, realVersionsDir, current.value) ||
         // This home's desktop launcher, which install.sh also replaces.
-        current.value === path.join(path.dirname(runtimeDir), "bin", name))
+        current.value === path.join(baseDir, "bin", name) ||
+        current.value === path.join(realBaseDir, "bin", name))
     )
   ) {
     return yield* new CliInstallError({
