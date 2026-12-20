@@ -49,6 +49,14 @@ describe("reading qualifiers out of a typed query", () => {
       checks: "failing",
     });
     expect(parsePullRequestQuery("-draft:true").filters).toEqual({ draft: "hide" });
+    expect(
+      ["author:@octocat", "author:@me", "author:@@octocat"].map(
+        (query) => parsePullRequestQuery(query).filters.author,
+      ),
+    ).toEqual(["octocat", "@me", "@@octocat"]);
+    expect(parsePullRequestQuery("author:@octocat author:OctoCat").filters).toEqual({
+      author: "octocat",
+    });
   });
 
   it("leaves an unknown value and a stray colon as text, and reads an unknown key as a label", () => {
