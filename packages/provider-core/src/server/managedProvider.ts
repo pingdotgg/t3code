@@ -71,13 +71,16 @@ const FAILED_CHECK_RECHECK_DELAY = "30 seconds";
 const ENRICHMENT_REFRESH_TIMEOUT = Duration.seconds(25);
 
 /**
- * Which check can discard a failure over a ready provider for a recheck.
+ * True inside a `checkProvider` whose failure over a ready provider is discarded for a recheck.
  * A provider that also records check results in its own state must leave that failure out of it.
  */
-type DeferredCheck = "catalog" | "interval" | false;
-export const DeferringFailedCheck = Context.Reference<DeferredCheck>(
-  "t3/provider/DeferringFailedCheck",
-  { defaultValue: () => false },
+export const DeferringFailedCheck = Context.Reference<boolean>("t3/provider/DeferringFailedCheck", {
+  defaultValue: () => false,
+});
+
+export const PreviousModelCatalog = Context.Reference<ServerProvider | undefined>(
+  "t3/provider/PreviousModelCatalog",
+  { defaultValue: () => undefined },
 );
 
 type UsageLimitsProbeResult =
@@ -158,7 +161,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     published: true,
   });
   const settingsRef = yield* Ref.make(initialSettings);
-  const recheckPendingRef = yield* Ref.make(false);
+  const recheckPendingRef = yield* Ref.make<"catalog" | "interval" | false>(false);
   const refreshIntervalChanges = yield* Queue.sliding<void>(1);
   const enrichmentFiberRef = yield* Ref.make<Fiber.Fiber<void, unknown> | null>(null);
   const enrichmentBarrierRef = yield* Ref.make<{
@@ -286,7 +289,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     nextSettings: Settings,
     options?: {
       readonly forceRefresh?: boolean;
-      readonly deferFailure?: DeferredCheck;
+      readonly check?: "catalog" | "interval";
       readonly deferPublish?: boolean;
     },
   ) {
@@ -327,18 +330,25 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
 
     // A probe without usage must not erase a report published while its I/O was in flight.
     const usageBeforeProbe = (yield* Ref.get(snapshotStateRef)).snapshot.usageLimits;
+    const pending = options?.check && (yield* Ref.get(recheckPendingRef));
+    const check = pending || options?.check;
+    const deferFailure = check && !pending;
     const probedSnapshot = yield* input.checkProvider.pipe(
-      Effect.provideService(DeferringFailedCheck, options?.deferFailure ?? false),
+      Effect.provideService(DeferringFailedCheck, deferFailure ?? false),
+      Effect.provideService(
+        PreviousModelCatalog,
+        check === "catalog" ? currentSnapshot : undefined,
+      ),
     );
     // One failed check over a ready provider is often transient; recheck before showing it.
     if (
-      options?.deferFailure &&
+      deferFailure &&
       probedSnapshot.status === "error" &&
       probedSnapshot.auth.status !== "unauthenticated"
     ) {
       const { snapshot } = yield* Ref.get(snapshotStateRef);
       if (snapshot.enabled && snapshot.status === "ready") {
-        yield* Ref.set(recheckPendingRef, true);
+        yield* Ref.set(recheckPendingRef, check);
         yield* Queue.offer(refreshIntervalChanges, undefined);
         return snapshot;
       }
@@ -409,8 +419,8 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
           ] as const;
         });
         yield* Ref.set(settingsRef, nextSettings);
-        if (input.retryCheckSoon !== undefined || input.modelCatalogMaxAge !== undefined) {
-          const retry = input.retryCheckSoon?.(snapshot) ?? false;
+        if (pending || input.retryCheckSoon || input.modelCatalogMaxAge) {
+          const retry = input.retryCheckSoon?.(snapshot) ? "interval" : false;
           // Wake the interval loop so its next sleep matches this check, wherever the check ran.
           if ((yield* Ref.getAndSet(recheckPendingRef, retry)) !== retry) {
             yield* Queue.offer(refreshIntervalChanges, undefined);
@@ -514,7 +524,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
           if (snapshot.checkedAt <= DateTime.formatIso(cutoff)) {
             yield* applySnapshotBase(yield* input.getSettings, {
               forceRefresh: true,
-              deferFailure: (yield* Ref.get(recheckPendingRef)) ? false : "catalog",
+              check: "catalog",
             });
           }
         }),
@@ -666,7 +676,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     const { snapshot } = yield* Ref.get(snapshotStateRef);
     if (!snapshot.enabled) return;
     // A deferred probe leaves a ready snapshot that would normally skip the full check.
-    const recheck = yield* Ref.getAndSet(recheckPendingRef, false);
+    const recheck = yield* Ref.get(recheckPendingRef);
     // A picker or manual refresh may have completed the retry while this timer waited for the lock.
     if (scheduledRecheck && !recheck) return;
     const usageRead = recheck ? undefined : intervalUsageRead(snapshot);
@@ -674,7 +684,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       if (recheck || needsProviderRefresh(snapshot)) {
         yield* applySnapshotBase(yield* input.getSettings, {
           forceRefresh: true,
-          deferFailure: recheck ? false : "interval",
+          check: "interval",
         });
       }
       return;
@@ -754,7 +764,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
               ? shouldRefreshOnInterval.pipe(
                   Effect.flatMap((shouldRefresh) =>
                     shouldRefresh
-                      ? refreshSemaphore.withPermits(1)(refreshOnInterval(recheckPending))
+                      ? refreshSemaphore.withPermits(1)(refreshOnInterval(!!recheckPending))
                       : Effect.void,
                   ),
                 )

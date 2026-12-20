@@ -1,4 +1,7 @@
-import { DeferringFailedCheck } from "@t3tools/provider-core/server/managedProvider";
+import {
+  DeferringFailedCheck,
+  PreviousModelCatalog,
+} from "@t3tools/provider-core/server/managedProvider";
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
 import { pipe } from "effect/Function";
 import * as DateTime from "effect/DateTime";
@@ -1337,8 +1340,6 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
   }
 
   const snapshot = probeResult.success.value;
-  // A catalog timeout fails a picker refresh even when the account check succeeded.
-  const catalogTimeoutStatus = (yield* DeferringFailedCheck) === "catalog" ? "error" : "warning";
   const accountStatus = managedAuth
     ? { status: "ready" as const, auth: managedAuth, message: undefined }
     : accountProbeStatus(
@@ -1347,6 +1348,14 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
           ? expandHomePath(codexSettings.homePath, yield* HostProcess.HomeDirectory)
           : undefined,
       );
+  const auth = snapshot.endpoint
+    ? { ...accountStatus.auth, endpoint: snapshot.endpoint }
+    : accountStatus.auth;
+  // The adapter reads this snapshot directly, before the registry restores missing models.
+  const previous = snapshot.models === undefined ? yield* PreviousModelCatalog : undefined;
+  const sameCatalog = previous && Equal.equals(previous.auth, auth);
+  const catalogTimeoutStatus = sameCatalog && (yield* DeferringFailedCheck) ? "error" : "warning";
+  const models = snapshot.models ?? (sameCatalog ? previous.models.filter((m) => !m.isCustom) : []);
   // Sign-in guidance still applies when Codex itself says it needs an OpenAI login.
   const usageLimits =
     !snapshot.nativeUsage && !accountStatus.message
@@ -1372,7 +1381,7 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
     enabled: codexSettings.enabled,
     checkedAt,
     models: pipe(
-      appendCustomCodexModels(snapshot.models ?? [], codexSettings.customModels),
+      appendCustomCodexModels(models, codexSettings.customModels),
       applyPreferredCodexDefaultModel,
       (models) => applyConfiguredCodexServiceTier(models, snapshot.serviceTier),
       (models) => applyConfiguredCodexCyberAccess(models, snapshot),
@@ -1383,9 +1392,7 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
       installed: true,
       version: snapshot.version ?? null,
       status: snapshot.models === undefined ? catalogTimeoutStatus : accountStatus.status,
-      auth: snapshot.endpoint
-        ? { ...accountStatus.auth, endpoint: snapshot.endpoint }
-        : accountStatus.auth,
+      auth,
       ...(accountStatus.message
         ? { message: accountStatus.message }
         : snapshot.models === undefined

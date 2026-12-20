@@ -437,7 +437,13 @@ export const mergeProviderSnapshot = (
 ): ServerProvider => {
   if (
     !previousProvider ||
-    previousProvider.auth.subscriptionSharing !== nextProvider.auth.subscriptionSharing
+    previousProvider.auth.subscriptionSharing !== nextProvider.auth.subscriptionSharing ||
+    // A timed-out CLI catalog can still identify a different account or endpoint.
+    (nextProvider.driver === ProviderDriverKind.make("codex") &&
+      !nextProvider.auth.subscriptionSharing &&
+      nextProvider.installed &&
+      nextProvider.status === "warning" &&
+      !Equal.equals(previousProvider.auth, nextProvider.auth))
   ) {
     return nextProvider;
   }
