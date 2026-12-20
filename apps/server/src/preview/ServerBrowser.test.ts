@@ -2673,6 +2673,32 @@ it.effect("the next viewer answers a dialog whose click outlived the viewer that
   ).pipe(Effect.provide(layer));
 });
 
+it.effect("fails a click on a missing target early only when the caller left timeoutMs unset", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker, tabId } = yield* ready;
+      const waits: Array<unknown> = [];
+      contexts[0]!.page.locator.mockImplementation(() => ({
+        waitFor: async (options: unknown) => {
+          waits.push(options);
+        },
+        scrollIntoViewIfNeeded: async () => {},
+        boundingBox: async () => ({ x: 0, y: 0, width: 20, height: 20 }),
+        click: async () => {},
+        count: async () => 1,
+      }));
+      yield* broker.invoke({ scope, tabId, operation: "click", input: { selector: "#go" } });
+      yield* broker.invoke({
+        scope,
+        tabId,
+        operation: "click",
+        input: { selector: "#go", timeoutMs: 20_000 },
+      });
+      expect(waits).toEqual([{ state: "attached", timeout: 3_000 }]);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.effect("reports a pending dialog without evaluating the page and resolves it explicitly", () =>
   Effect.scoped(
     Effect.gen(function* () {
