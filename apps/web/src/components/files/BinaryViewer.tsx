@@ -26,8 +26,8 @@ import {
   selectRenderedContentOnSelectAll,
 } from "./fileSurfaceChrome";
 import {
-  compareArchiveRows,
   createArchiveModifiedDateFormatter,
+  listArchiveFolderRows,
   SQLITE_PAGE_SIZE,
   type BinaryWorkerRequest,
   type BinaryWorkerResult,
@@ -207,35 +207,7 @@ export default function BinaryViewer(props: {
     send({ type: "rows", table: name, page: next });
   };
   const formatArchiveModifiedDate = createArchiveModifiedDateFormatter(locale);
-  const children = new Map<
-    string,
-    { path: string; entryPath: string; directory: boolean; size: number; modified: string | null }
-  >();
-  for (const item of archive?.entries ?? []) {
-    // Give directories a trailing slash so the root marker "." normalizes like "./".
-    const memberPath = item.directory ? `${item.path}/` : item.path;
-    const name = memberPath.replace(/^(?:\.?\/)+|\/+$/g, "").replace(/\/{2,}/g, "/");
-    if (!name.startsWith(folder)) continue;
-    const rest = name.slice(folder.length);
-    if (!rest) continue;
-    const slash = rest.indexOf("/");
-    const path = slash < 0 ? name : `${folder}${rest.slice(0, slash)}`;
-    const directory = slash >= 0 || item.directory;
-    // Files stay keyed by their raw name so `/a.txt` and `a.txt` remain two openable rows.
-    const key = directory ? `d:${path}` : `f:${item.path}`;
-    const previous = children.get(key);
-    if (previous && directory) {
-      previous.size += item.size;
-      if (slash < 0 && item.directory) previous.modified = item.modified;
-    } else
-      children.set(key, {
-        path,
-        entryPath: item.path,
-        directory,
-        size: item.size,
-        modified: slash < 0 ? item.modified : null,
-      });
-  }
+  const archiveRows = archive ? listArchiveFolderRows(archive.entries, folder) : [];
   const heading = selectedPath ?? (folder || gt("Archive contents"));
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -381,7 +353,7 @@ export default function BinaryViewer(props: {
               </tr>
             </thead>
             <tbody>
-              {[...children.values()].sort(compareArchiveRows).map((item) => (
+              {archiveRows.map((item) => (
                 <tr
                   key={item.directory ? `d:${item.path}` : `f:${item.entryPath}`}
                   className="hover:bg-muted/40"
@@ -426,7 +398,7 @@ export default function BinaryViewer(props: {
               ))}
             </tbody>
           </table>
-          {children.size === 0 ? (
+          {archiveRows.length === 0 ? (
             <p className="p-6 text-xs text-muted-foreground">
               <T>This folder is empty.</T>
             </p>
