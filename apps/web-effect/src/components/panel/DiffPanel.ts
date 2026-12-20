@@ -2371,7 +2371,9 @@ export const DiffPanelNoDeps = Html.component({
                     .attr("type", "button")
                     .attr("tabindex", "-1")
                     .attr("aria-hidden", "true")
-                    .class("hidden cursor-default outline-none @max-[20rem]/diff-refs:inline")
+                    .class(
+                      "hidden cursor-default whitespace-nowrap outline-none @max-[20rem]/diff-refs:inline",
+                    )
                     .children(m(msg("vs"))),
               }),
               Popover.Root(h, {
@@ -2392,7 +2394,7 @@ export const DiffPanelNoDeps = Html.component({
                         "aria-label",
                         m(msg`Change comparison target. Currently ${{ base: baseLabel }}`),
                       )
-                      .class("min-w-9 max-w-48 shrink-0")
+                      .class("min-w-9 max-w-48 shrink-0 @max-[20rem]/diff-refs:shrink")
                       .children(
                         h.span.class("min-w-0 truncate").children(baseLabel),
                         lucideIcon(h, ChevronDown, "size-3.5 shrink-0 opacity-70"),
