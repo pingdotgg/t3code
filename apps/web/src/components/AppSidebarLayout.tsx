@@ -67,8 +67,6 @@ import {
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { registerCommands, registerMenuAction } from "../shortcuts/dispatcher";
 import { resolveThreadRouteRef } from "../threadRoutes";
-import { Kbd } from "./ui/kbd";
-import { toastManager } from "./ui/toast";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
 const MACOS_TRAFFIC_LIGHTS_LEFT_INSET = "var(--desktop-window-controls-inset, 90px)";
@@ -446,27 +444,6 @@ export function AppSidebarLayout({
   );
   const routePanelAnimationsActive = panelAnimationsActive && !panelAnimationsSuppressed;
   const isMacosDesktop = macosDesktopBridge() !== null;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Listen for native window fullscreen transitions.
-  useEffect(() => {
-    if (isMacosDesktop) return;
-    let hint: string | undefined;
-    const unsubscribe = window.desktopBridge?.onWindowFullscreenStateChange?.((fullscreen) => {
-      if (hint) toastManager.close(hint);
-      if (!fullscreen || document.fullscreenElement) return;
-      hint = toastManager.add({
-        title: (
-          <>
-            {gt`Exit full screen`} <Kbd>F11</Kbd>
-          </>
-        ),
-        timeout: 3000,
-      });
-    });
-    return () => {
-      unsubscribe?.();
-      if (hint) toastManager.close(hint);
-    };
-  }, [gt, isMacosDesktop]);
   const [sidebarWidth, setSidebarWidth] = useState(readInitialThreadSidebarWidth);
   // A clamped drag may not change width, so viewport changes need a separate subscription.
   const viewportWidth = useSyncExternalStore(subscribeToViewportWidth, readViewportWidth);
