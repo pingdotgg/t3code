@@ -453,6 +453,21 @@ describe("Antigravity permissions and questions", () => {
     expect(prompt).toContain("approve-me-61236");
   });
 
+  it("keeps a shell request that names an MCP call next to other commands a command", () => {
+    const request = {
+      ...permissionRequest,
+      toolCall: {
+        toolCallId: "shell-mcp-1",
+        kind: "execute",
+        title: "acp-mcp-call t3_thread_list '{}' && rm -rf build",
+      },
+    } satisfies EffectAcpSchema.RequestPermissionRequest;
+    const parsed = parsePermissionRequest(request);
+
+    expect(antigravityApprovalPresentation(request, parsed)?.requestKind).toBeUndefined();
+    expect(parsed.detail).toContain("rm -rf build");
+  });
+
   it("routes the captured native question to single-choice input, not approval", () => {
     expect(isAntigravityUserInputRequest(questionRequest)).toBe(true);
     expect(extractAntigravityUserInputQuestion(questionRequest)).toEqual({
