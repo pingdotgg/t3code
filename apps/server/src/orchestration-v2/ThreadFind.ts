@@ -550,8 +550,15 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
             claudeResumeCompactionAge(item.questionAnswer) !== null
           )
             continue;
+          // The web card shows only the stored question text, and the English source of its
+          // translated label for an empty optional choice (the server has no locale).
+          const questionTextById = item.questionAnswer.questionTextById;
           const segments = questionAnswerEntries(item.questionAnswer, item.questions).flatMap(
-            (entry) => [entry.question, entry.text].filter((text): text is string => Boolean(text)),
+            (entry) =>
+              [
+                questionTextById?.[entry.id],
+                entry.noneSelected ? "None selected" : entry.text,
+              ].filter((text): text is string => Boolean(text)),
           );
           answeredCards.set(payload.position, {
             ...documentFor(decoded, 0),
