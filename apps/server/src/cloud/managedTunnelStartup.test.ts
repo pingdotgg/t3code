@@ -1,9 +1,12 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import {
+  makeManagedTunnelRecovery,
   retryManagedTunnelRegistration,
   watchManagedTunnelOrigin,
 } from "./managedTunnelStartup.ts";
@@ -29,6 +32,42 @@ describe("retryManagedTunnelRegistration", () => {
       expect(attempts).toBe(1);
       expect(fallbacks).toBe(0);
     }),
+  );
+});
+
+describe("makeManagedTunnelRecovery", () => {
+  it.effect.each(["without", "with"])(
+    "recovers the current tunnel after the cooldown %s an obsolete request",
+    (duplicate) =>
+      Effect.gen(function* () {
+        const tunnel = (id: string) => ({
+          providerKind: "cloudflare_tunnel" as const,
+          connectorToken: id,
+          tunnelId: id,
+        });
+        let active = tunnel("first");
+        const recover = yield* makeManagedTunnelRecovery({
+          recover: (expected) =>
+            Effect.sync(() => {
+              // CloudLink ignores a queued request for a replaced tunnel before contacting the relay.
+              if (expected.tunnelId !== active.tunnelId) return false;
+              active = tunnel(active.tunnelId === "first" ? "second" : "third");
+              return true;
+            }),
+          isRetryable: () => false,
+        });
+        const first = active;
+        expect(yield* recover(first)).toBe(true);
+        expect(active.tunnelId).toBe("second");
+        const requests = yield* Queue.sliding<typeof first>(1);
+        if (duplicate === "with") yield* Queue.offer(requests, first);
+        yield* Stream.fromQueue(requests).pipe(Stream.runForEach(recover), Effect.forkChild);
+        yield* TestClock.adjust("3 minutes");
+        yield* Queue.offer(requests, active);
+        expect(active.tunnelId).toBe("second");
+        yield* TestClock.adjust("1 minute");
+        expect(active.tunnelId).toBe("third");
+      }),
   );
 });
 
