@@ -1194,6 +1194,15 @@ it.effect("starts snippets a few words before the match so one line shows it", (
         `diff - ${longer} **needle** after`,
       );
     }
+    // A run indented four columns past the fence, or past its list item, is code too.
+    assert.equal(
+      snippet("```md\n    ````\n**needle**\n```\n**after**", "needle"),
+      "md ```` **needle** after",
+    );
+    assert.equal(
+      snippet("- ~~~md\n      ~~~~\n  **needle**\n  ~~~\n**after**", "needle"),
+      "- md ~~~~ **needle** after",
+    );
     // A match deep in a block is still code, though its fence opened paragraphs earlier.
     assert.equal(
       snippet(`~~~\n${"word\n\n".repeat(30)}**needle** x\n~~~`, "needle"),

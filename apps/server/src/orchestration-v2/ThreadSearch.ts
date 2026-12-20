@@ -264,7 +264,7 @@ function buildMessageSearch(
 const SNIPPET_LEAD = 24;
 const SNIPPET_MARKS = /`+|~{3,}|\*\*|\n[^\S\n]*\n/g;
 // Agents put fences in list items, so list markers may come before the run.
-const FENCE_LINE = /^[ \t]*((?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*)(`{3,}|~{3,})([^\n]*)/gm;
+const FENCE_LINE = /^( *)((?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*)(`{3,}|~{3,})([^\n]*)/gm;
 
 const isLowSurrogate = (code: number) => code >= 0xdc00 && code <= 0xdfff;
 // Marks, joiners, presentation selectors and skin tones draw on the character before them.
@@ -285,17 +285,22 @@ function hasSimpleGraphemesAround(text: string, index: number): boolean {
  */
 function fencedBlocks(text: string, before: number) {
   const blocks: Array<{ open: number; close: number; end: number }> = [];
-  let fence: { open: number; run: string } | undefined;
+  let fence: { open: number; run: string; indent: number } | undefined;
   for (const found of text.matchAll(FENCE_LINE)) {
     if (found.index >= before) break;
-    const [line, markers = "", run = "", rest = ""] = found;
+    const [line, lead = "", markers = "", run = "", rest = ""] = found;
     const at = found.index + line.length - rest.length - run.length;
     if (fence === undefined) {
+      // A run indented four columns or more is not a fence, except past its list item's markers.
+      const indent = markers === "" ? 3 : at - found.index + 3;
       // A backtick in the info string makes the line inline code, not a fence.
-      if (!(run.startsWith("`") && rest.includes("`"))) fence = { open: at, run };
+      if (lead.length <= indent && !(run.startsWith("`") && rest.includes("`"))) {
+        fence = { open: at, run, indent };
+      }
     } else if (
-      // Inside code a list marker is content, as in a diff, so only a bare run closes.
+      // Inside code a list marker or a deeper indent is content, so only a bare run closes.
       markers === "" &&
+      lead.length <= fence.indent &&
       run[0] === fence.run[0] &&
       run.length >= fence.run.length &&
       !/\S/.test(rest)
