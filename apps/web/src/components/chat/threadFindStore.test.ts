@@ -146,6 +146,10 @@ describe("findForMessageMatch", () => {
     expect(
       findForMessageMatch({ snippet: "Check autoresume before résumés" }, "resume").query,
     ).toBe("résumé");
+    // Touching hits stay apart, so find keeps the word and every occurrence.
+    const touching = findForMessageMatch({ snippet: "errorerror, then error." }, "error");
+    expect(touching.query).toBe("error");
+    expect(countThreadSearchOccurrences("errorerror, then error.", touching.query)).toBe(3);
   });
 
   it("opens on the longest word the snippet shows when it ends before the longest", () => {
