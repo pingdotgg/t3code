@@ -205,7 +205,11 @@ export function runAttachmentUploadCycle<E, RE, TE>(input: {
  * full disk on the server, which a retry does not fix until space is freed.
  */
 export function attachmentUploadRejectionMessage(status: number): string | null {
-  return status === 507 ? msg("Not enough disk space on the server for this file.") : null;
+  return status === 507
+    ? msg(
+        "Not enough disk space on the server for this file. Free up space on the server, then retry.",
+      )
+    : null;
 }
 
 /**

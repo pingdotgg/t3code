@@ -3169,7 +3169,7 @@
   "0c2ec130fcde3ee4": [["host"], " a envoyé une configuration de serveur incompatible."],
   "e64a058cde21bcdc": "Mettez à jour le client et le serveur vers des versions compatibles.",
   "2682ac8c9cb59733": "Échec de l’envoi. Touchez pour réessayer.",
-  "f9e03b2af97b7ba5": "Espace disque insuffisant sur le serveur pour ce fichier.",
+  "05dae7849e5a9ee5": "Espace disque insuffisant sur le serveur pour ce fichier. Libérez de l’espace sur le serveur, puis réessayez.",
   "35325225704f953e": "Réessayez ou supprimez la pièce jointe en échec",
   "e8e07f50232cd188": "0 octet",
   "355422b3b11276a5": [["size"], " Ko"],

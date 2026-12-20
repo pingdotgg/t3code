@@ -3174,7 +3174,7 @@
   "0c2ec130fcde3ee4": [["host"], " hat eine inkompatible Serverkonfiguration gesendet."],
   "e64a058cde21bcdc": "Aktualisiere Client und Server auf kompatible Versionen.",
   "2682ac8c9cb59733": "Upload fehlgeschlagen. Zum Wiederholen tippen.",
-  "f9e03b2af97b7ba5": "Nicht genug Speicherplatz auf dem Server für diese Datei.",
+  "05dae7849e5a9ee5": "Nicht genug Speicherplatz auf dem Server für diese Datei. Gib Speicherplatz auf dem Server frei und versuche es dann erneut.",
   "35325225704f953e": "Fehlgeschlagenen Anhang erneut versuchen oder entfernen",
   "e8e07f50232cd188": "0 Byte",
   "355422b3b11276a5": [["size"], " KB"],

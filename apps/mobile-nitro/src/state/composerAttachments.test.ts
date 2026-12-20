@@ -232,11 +232,12 @@ it("shows why a draft upload failed in the reason Send is blocked", () => {
     attachmentSendBlockReason(environmentId, [{ id: "recording" }], {
       [`${environmentId}:recording`]: {
         status: "failed",
-        reason: "Not enough disk space on the server for this file.",
+        reason:
+          "Not enough disk space on the server for this file. Free up space on the server, then retry.",
       },
     }),
   ).toBe(
-    "Not enough disk space on the server for this file. Retry or remove the failed attachment",
+    "Not enough disk space on the server for this file. Free up space on the server, then retry. Retry or remove the failed attachment",
   );
 });
 
