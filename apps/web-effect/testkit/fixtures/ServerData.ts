@@ -34,7 +34,8 @@ export const provider = (
     ...overrides,
   });
 
-export const codex = provider({
+/** The Codex provider as the wire carries it, for a test that changes some of its fields. */
+export const CODEX_ENCODED = {
   instanceId: "codex",
   displayName: "Codex",
   models: [
@@ -60,7 +61,9 @@ export const codex = provider({
     },
   ],
   slashCommands: [{ name: "usage-limits", description: "Show this provider's usage limits" }],
-});
+} satisfies Partial<typeof ServerProvider.Encoded>;
+
+export const codex = provider(CODEX_ENCODED);
 
 export const replay = provider({
   instanceId: "devReplay",
@@ -132,11 +135,14 @@ export const thread = (
     ...overrides,
   });
 
-export const WORKSPACE_FILES = [
-  "apps/web-effect/src/components/App.ts",
-  "apps/web-effect/src/components/ThreadView.ts",
-  "apps/web-effect/src/services/T3Server.ts",
-];
+/** The workspace a fake server searches and reads, by path. */
+export const WORKSPACE_FILES: Readonly<Record<string, string>> = {
+  "README.md":
+    "# codething-mvp\n\nA minimal GUI for coding agents.\n\n## Getting started\n\nRun `vp i` and then `vp run dev`.\n",
+  "apps/web-effect/src/components/App.ts": "",
+  "apps/web-effect/src/components/ThreadView.ts": "",
+  "apps/web-effect/src/services/T3Server.ts": "",
+};
 
 export const pullRequest = (
   overrides: Partial<typeof PullRequestListEntry.Encoded> & { readonly number: number },

@@ -7,6 +7,7 @@ import {
   WS_METHODS,
 } from "@t3tools/contracts";
 import type { FakeHost } from "@t3tools/client-runtime/testkit/FakeHost";
+import * as Effect from "effect/Effect";
 
 import { answer, subscription } from "./FakeWire.ts";
 import { project, PULL_REQUESTS, thread, WORKSPACE_FILES } from "./fixtures/ServerData.ts";
@@ -16,7 +17,8 @@ export * from "./fixtures/ServerData.ts";
 export interface FakeServerOptions {
   readonly projects?: ReadonlyArray<OrchestrationProjectShell>;
   readonly threads?: ReadonlyArray<OrchestrationV2ThreadShell>;
-  readonly files?: ReadonlyArray<string>;
+  /** The workspace by path, searched and read; `WORKSPACE_FILES` when omitted. */
+  readonly files?: Readonly<Record<string, string>>;
   /** The prompt the server offers next on every thread. */
   readonly suggestion?: string;
   readonly pullRequests?: ReadonlyArray<PullRequestListEntry>;
@@ -39,11 +41,55 @@ export const makeFakeServer = (host: FakeHost, options: FakeServerOptions = {}) 
   ]);
   const searches = answer(host, WS_METHODS.projectsSearchEntries, ({ query }) => {
     const q = query.trim().toLowerCase();
-    const entries = files
+    const entries = Object.keys(files)
       .filter((path) => q.length === 0 || path.toLowerCase().includes(q))
       .map((path) => ({ path, kind: "file" as const }));
     return { entries, truncated: false };
   });
+  const reads = answer(host, WS_METHODS.projectsReadFile, ({ relativePath }) => {
+    const contents = files[relativePath];
+    return {
+      relativePath,
+      contents: contents ?? "",
+      byteLength: new TextEncoder().encode(contents ?? "").length,
+      truncated: false,
+      exists: contents !== undefined,
+    };
+  });
+  let uploadCount = 0;
+  answer(host, WS_METHODS.attachmentsCreateUploadUrl, () => {
+    uploadCount += 1;
+    return {
+      attachmentId: `upload-${uploadCount}`,
+      relativeUrl: `/api/attachments/upload/upload-${uploadCount}`,
+      expiresAt: Number.MAX_SAFE_INTEGER,
+    };
+  });
+  const uploads: Array<{
+    readonly attachmentId: string;
+    readonly contentType: string | null;
+    readonly size: number;
+  }> = [];
+  /** The status the upload endpoint answers; a test sets it to fail uploads. */
+  const uploadStatus = { current: 200 };
+  host.setHttpPatternHandler(
+    "attachment-uploads",
+    (pathname) => pathname.startsWith("/api/attachments/upload/"),
+    ({ url, headers }) =>
+      Effect.sync(() => {
+        uploads.push({
+          attachmentId: url.pathname.slice("/api/attachments/upload/".length),
+          contentType: headers.get("content-type"),
+          size: Number(headers.get("content-length") ?? 0),
+        });
+        return new Response(null, { status: uploadStatus.current });
+      }),
+  );
+  answer(host, WS_METHODS.assetsCreateUrl, ({ resource }) => ({
+    relativeUrl: `/api/assets/token/${resource._tag === "attachment" ? resource.attachmentId : "asset"}`,
+    expiresAt: Number.MAX_SAFE_INTEGER,
+  }));
+  const deletedAttachments = answer(host, WS_METHODS.attachmentsDelete, () => undefined);
   const commands = answer(host, ORCHESTRATION_V2_WS_METHODS.dispatchCommand, () => ({
     sequence: 2,
   }));
@@ -84,6 +130,10 @@ export const makeFakeServer = (host: FakeHost, options: FakeServerOptions = {}) 
     pullRequestLists,
     shell,
     searches,
+    reads,
+    uploads,
+    uploadStatus,
+    deletedAttachments,
     commands,
     suggestions,
     /** The messages the app dispatched, in order. */

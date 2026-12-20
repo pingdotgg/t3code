@@ -7,6 +7,8 @@ import {
   OrchestrationV2ThreadShell,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   ProjectId,
+  ServerProvider,
+  WS_METHODS,
   ProviderInstanceId,
   RuntimeRequestId,
   ThreadId,
@@ -77,7 +79,6 @@ import { terminalContextRecord } from "../src/components/terminal/terminalContex
 import type {
   ComposerEnvironmentNotices,
   LaunchThreadInput,
-  SendPromptInput,
 } from "../src/domain/composer/composerSchemas.ts";
 import { NewThreadView, NewThreadProps } from "../src/components/NewThreadView.ts";
 import { THREAD_DRAG_TYPE, THREADS_DRAG_TYPE } from "../src/components/sidebar/SidebarRows.ts";
@@ -90,15 +91,20 @@ import * as SettingsCoreApi from "../src/services/SettingsCoreApi.ts";
 import { I18n } from "../src/i18n/I18n.ts";
 import * as ComposerApiFixtures from "../src/services/ComposerApi.test-fixtures.ts";
 import * as SettingsCoreApiFixtures from "../src/services/SettingsCoreApi.test-fixtures.ts";
-import * as AttachmentUploadsFixtures from "../src/services/AttachmentUploads.test-fixtures.ts";
-import { AttachmentUploadError } from "@t3tools/client-runtime/state/attachment-uploads";
 import * as LayersFixtures from "../src/services/layers.test-fixtures.ts";
 import * as ThreadApiFixtures from "../src/services/ThreadApi.test-fixtures.ts";
 import type * as ThreadApi from "../src/services/ThreadApi.ts";
 import * as LinkedEnvironmentsFixtures from "../src/services/LinkedEnvironments.test-fixtures.ts";
-import * as ServerConfigFixtures from "../src/services/ServerConfig.test-fixtures.ts";
 import { makePlayApp, PlayServers } from "../testkit/PlayApp.ts";
-import type { FakeServerOptions } from "../testkit/FakeServer.ts";
+import { answer } from "../testkit/FakeWire.ts";
+import {
+  CODEX_ENCODED,
+  type FakeServer,
+  type FakeServerOptions,
+  provider,
+  replay,
+  thread,
+} from "../testkit/FakeServer.ts";
 
 // The composer toasts through the Toast owner App puts above it.
 const HostedComposer = Html.component({
@@ -199,9 +205,8 @@ const modelOptions = [
   },
 ];
 
-it.effect("composer inserts @ and # mentions, and sends model options and thread context", () => {
-  const sent: Array<SendPromptInput> = [];
-  return Effect.gen(function* () {
+it.effect("composer inserts @ and # mentions, and sends model options and thread context", () =>
+  Effect.gen(function* () {
     const play = yield* HtmlPlay.make(HostedComposer, {
       threadId: ThreadId.make("thread-1"),
       environmentId: memoryEnvironmentId,
@@ -244,25 +249,19 @@ it.effect("composer inserts @ and # mentions, and sends model options and thread
 
     yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
     yield* expectDraft(play, "");
+    const sent = yield* sentMessages;
     assert.strictEqual(sent.length, 1);
-    assert.deepStrictEqual(
-      sent[0]?.modelOptions.map(({ id, value }) => ({ id, value })),
-      [{ id: "reasoningEffort", value: "high" }],
-    );
-    assert.strictEqual(sent[0]?.dispatchMode, "auto");
-  }).pipe(
-    Effect.provide(
-      LayersFixtures.makeTestWith(
-        { url: "/threads/thread-1" },
-        ComposerApiFixtures.makeMemory({ onSend: (input) => sent.push(input) }),
-      ),
-    ),
-  );
-});
+    assert.deepStrictEqual(sent[0]?.modelSelection?.options, [
+      { id: "reasoningEffort", value: "high" },
+    ]);
+    assert.deepStrictEqual(sent[0]?.dispatchMode, { type: "start_immediately" });
+  }).pipe(Effect.provide(playComposer())),
+);
 
 /** The real composer services over a fake server that serves `proj-1` with `thread-1`. */
-const playComposer = (server: FakeServerOptions = {}) =>
-  makePlayApp({ url: "/threads/thread-1", primary: server });
+const playComposer = (
+  server: FakeServerOptions & { readonly setup?: (server: FakeServer) => void } = {},
+) => makePlayApp({ url: "/threads/thread-1", primary: server });
 
 /** The messages the composer dispatched to its server, in order. */
 const sentMessages = Effect.map(PlayServers, (servers) => servers.primary.messages());
@@ -320,9 +319,8 @@ it.effect(
     }).pipe(Effect.provide(playComposer())),
 );
 
-it.effect("terminal Add to chat cites the selection at the caret and sends it as context", () => {
-  const sent: Array<SendPromptInput> = [];
-  return Effect.gen(function* () {
+it.effect("terminal Add to chat cites the selection at the caret and sends it as context", () =>
+  Effect.gen(function* () {
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
     yield* play.mounted(MountPromptEditor, edited("Why did this fail?"));
     const record = terminalContextRecord({
@@ -339,11 +337,12 @@ it.effect("terminal Add to chat cites the selection at the caret and sends it as
 
     yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
     yield* expectDraft(play, "");
-    assert.deepStrictEqual(sent[0]?.annotations, [record]);
+    const sent = yield* sentMessages;
+    assert.deepStrictEqual(sent[0]?.context?.records, [record]);
     assert.strictEqual(record.label, "Terminal 1 lines 3-4");
     assert.strictEqual(record.text, "npm ERR! missing script: lint");
-  }).pipe(Effect.provide(composerLayers({ onSend: (input) => sent.push(input) })));
-});
+  }).pipe(Effect.provide(playComposer())),
+);
 
 const composerSurface = Locator.attr("data-chat-composer-surface", "true");
 const composerPrompt = Locator.attr("data-composer-prompt", "true");
@@ -384,13 +383,7 @@ it.effect("a phone's resting composer shows an offered prompt suggestion (#49796
       .toHaveText("Run the tests");
   }).pipe(
     Effect.provide(
-      LayersFixtures.makeTestWith(
-        { url: "/threads/thread-1" },
-        Layer.merge(
-          ComposerApiFixtures.makeMemory({ suggestion: "Run the tests" }),
-          TestMediaQueries.layer,
-        ),
-      ),
+      Layer.merge(playComposer({ suggestion: "Run the tests" }), TestMediaQueries.layer),
     ),
   ),
 );
@@ -419,9 +412,8 @@ it.effect(
 
 it.effect(
   "Ctrl/Cmd+Enter sends instead of picking a composer menu item, as apps/web (#51427)",
-  () => {
-    const sent: Array<SendPromptInput> = [];
-    return Effect.gen(function* () {
+  () =>
+    Effect.gen(function* () {
       const core = yield* SettingsCoreApi.SettingsCoreApi;
       yield* core.updateClientSettings({ sendShortcut: "mod-enter" });
       const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
@@ -430,11 +422,10 @@ it.effect(
       yield* play.keydown(HtmlLocator.label("Message"), "Enter", { meta: true, code: "Enter" });
       yield* play.mounted(MountPromptEditor, submitRequested(1, "/usage"));
       assert.deepStrictEqual(
-        sent.map((input) => input.text),
+        (yield* sentMessages).map((message) => message.text),
         ["/usage"],
       );
-    }).pipe(Effect.provide(usageLimitsLayers(true, sent)));
-  },
+    }).pipe(Effect.provide(usageLimitsComposer(true))),
 );
 
 it.effect("Enter sends what the editor shows, even when its last edits arrive late", () =>
@@ -464,14 +455,7 @@ it.effect("a software keyboard's Enter leaves the newline to the editor, as apps
     // Android resizes the layout viewport too, so only the empty `code` marks the soft key.
     yield* play.keydown(HtmlLocator.label("Message"), "Enter");
     yield* play.expectIgnored();
-  }).pipe(
-    Effect.provide(
-      LayersFixtures.makeTestWith(
-        { url: "/threads/thread-1" },
-        Layer.merge(ComposerApiFixtures.makeMemory({}), TestMediaQueries.layer),
-      ),
-    ),
-  ),
+  }).pipe(Effect.provide(Layer.merge(playComposer(), TestMediaQueries.layer))),
 );
 
 /** This device sends its audio to the thread's environment, as Settings → Voice chooses. */
@@ -1430,22 +1414,12 @@ it.effect("composer fits images to the provider's byte limit before uploading th
       .expect(Locator.text("'big.png' is too large to attach, even after compression."))
       .toExist();
     yield* play.expect(HtmlLocator.role("button", { name: "Remove big.png" })).toBeAbsent();
-  }).pipe(
-    Effect.provide(LayersFixtures.makeTestWith({ url: "/threads/thread-1" }, TestFiles.layer)),
-  ),
+  }).pipe(Effect.provide(Layer.merge(playComposer(), TestFiles.layer))),
 );
 
 it.effect.each([true, false])(
   "an image over 2000px is resized before upload only while resizing is on: %s, as apps/web (#52130)",
   (resize) => {
-    const transferred: Array<Blob> = [];
-    const recordingUploads = AttachmentUploadsFixtures.makeMemory({
-      transfer: (_environmentId, _url, { file, onProgress }) =>
-        Effect.sync(() => {
-          transferred.push(file);
-          onProgress(1);
-        }),
-    });
     const u32 = (n: number) => [(n >>> 24) & 0xff, (n >>> 16) & 0xff, (n >>> 8) & 0xff, n & 0xff];
     // A PNG signature and IHDR for 3024x1964.
     const header = [
@@ -1497,17 +1471,10 @@ it.effect.each([true, false])(
       yield* play.click(HtmlLocator.role("button", { name: "Attach files" }));
       yield* TestFiles.choose([original]);
       yield* play.expect(HtmlLocator.role("button", { name: "Remove shot.png" })).toExist();
-      assert.strictEqual(transferred.length, 1);
-      assert.strictEqual(transferred[0] === original, !resize);
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        LayersFixtures.makeTestWith(
-          { url: "/threads/thread-1" },
-          Layer.mergeAll(TestFiles.layer, recordingUploads),
-        ),
-      ),
-    );
+      const uploads = (yield* PlayServers).primary.uploads;
+      assert.strictEqual(uploads.length, 1);
+      assert.strictEqual(uploads[0]?.size === original.size, !resize);
+    }).pipe(Effect.scoped, Effect.provide(Layer.merge(playComposer(), TestFiles.layer)));
   },
 );
 
@@ -1518,20 +1485,14 @@ it.effect("a file dropped on the composer attaches, not as a folder", () =>
     yield* play.drop(Locator.attr("data-chat-composer-surface", "true"), { files: [file] });
     yield* play.expect(Locator.text("[notes.txt](t3-context:")).toExist();
     yield* play.expect(Locator.text("Type the folder path with @ instead.")).toBeAbsent();
-  }).pipe(Effect.provide(LayersFixtures.makeTest({ url: "/threads/thread-1" }))),
+  }).pipe(Effect.provide(playComposer())),
 );
 
-it.effect("a failed upload stays as its chip, and Send uploads it again", () => {
-  let attempts = 0;
-  const sent: Array<SendPromptInput> = [];
-  // The first upload fails, as a dropped connection would; the retry goes through.
-  const flakyUploads = AttachmentUploadsFixtures.makeMemory({
-    transfer: (_environmentId, _url, { onProgress }) =>
-      ++attempts === 1
-        ? Effect.fail(new AttachmentUploadError({ message: "offline", cause: null }))
-        : Effect.sync(() => onProgress(1)),
-  });
-  return Effect.gen(function* () {
+it.effect("a failed upload stays as its chip, and Send uploads it again", () =>
+  Effect.gen(function* () {
+    const server = (yield* PlayServers).primary;
+    // The first upload fails, as a dropped connection would; the retry goes through.
+    server.uploadStatus.current = 503;
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
     const file = new File(["hello"], "notes.txt", { type: "text/plain" });
     yield* play.drop(Locator.attr("data-chat-composer-surface", "true"), { files: [file] });
@@ -1540,21 +1501,12 @@ it.effect("a failed upload stays as its chip, and Send uploads it again", () => 
       .expect(HtmlLocator.role("button", { name: "Retry upload for notes.txt" }))
       .toBeAbsent();
     yield* play.expect(Locator.text("[notes.txt](t3-context:")).toExist();
+    server.uploadStatus.current = 200;
     yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
-    assert.strictEqual(attempts, 2);
-    assert.strictEqual(sent[0]?.attachments.length, 1);
-  }).pipe(
-    Effect.provide(
-      LayersFixtures.makeTestWith(
-        { url: "/threads/thread-1" },
-        Layer.mergeAll(
-          flakyUploads,
-          ComposerApiFixtures.makeMemory({ onSend: (input) => sent.push(input) }),
-        ),
-      ),
-    ),
-  );
-});
+    assert.strictEqual(server.uploads.length, 2);
+    assert.strictEqual(server.messages()[0]?.attachments.length, 1);
+  }).pipe(Effect.provide(playComposer())),
+);
 
 it.effect("files the provider can't take are refused before they are read", () =>
   Effect.gen(function* () {
@@ -1579,8 +1531,9 @@ it.effect("Attach is hidden when the server takes no uploads", () =>
     yield* play.expect(HtmlLocator.role("button", { name: "Attach files" })).toBeAbsent();
   }).pipe(
     Effect.provide(
-      composerLayers({
-        catalog: { ...ComposerApiFixtures.MEMORY_COMPOSER_CATALOG, fileAttachmentMaxBytes: null },
+      makePlayApp({
+        url: "/threads/thread-1",
+        primary: { capabilities: { repositoryIdentity: true } },
       }),
     ),
   ),
@@ -1600,7 +1553,7 @@ it.effect("two long pastes attach under their own names", () =>
     yield* play.expect(Locator.text("[pasted-text.txt](t3-context:")).toExist();
     yield* play.expect(Locator.text("[pasted-text-2.txt](t3-context:")).toExist();
     yield* play.expect(Locator.text("Large paste attached as pasted-text.txt")).toExist();
-  }).pipe(Effect.provide(composerLayers({}))),
+  }).pipe(Effect.provide(playComposer())),
 );
 
 it.effect("a saved draft's image comes back with its thumbnail", () =>
@@ -1924,7 +1877,7 @@ it.effect(
       yield* play.keydown(HtmlLocator.label("Message"), "ArrowDown");
       yield* play.expect(row(/^\/clear/)).toHaveAttribute("aria-selected", "true");
       yield* play.expectMount(TrackHighlightedDescription({ hovered: false }));
-    }).pipe(Effect.provide(composerLayers({}))),
+    }).pipe(Effect.provide(playComposer())),
 );
 
 it.effect("modified arrows reach the editor while composer suggestions are open (#49197)", () =>
@@ -2297,13 +2250,7 @@ it.effect(
         .toHaveAttribute("dir", "auto");
     }).pipe(
       Effect.provide(
-        LayersFixtures.makeTestWith(
-          { url: "/threads/thread-1" },
-          Layer.merge(
-            ComposerApiFixtures.makeMemory({ suggestion: "הרץ את הבדיקות" }),
-            TestMediaQueries.layer,
-          ),
-        ),
+        Layer.merge(playComposer({ suggestion: "הרץ את הבדיקות" }), TestMediaQueries.layer),
       ),
     ),
 );
@@ -2357,7 +2304,7 @@ it.effect("a staged file opens its preview with Remove, and a video gets a play 
     yield* play.click(HtmlLocator.role("button", { name: "Remove from draft" }));
     yield* play.expect(Locator.text("[notes.txt](t3-context:")).toBeAbsent();
     yield* play.expect(HtmlLocator.role("button", { name: "Play clip.mp4" })).toExist();
-  }).pipe(Effect.provide(LayersFixtures.makeTest({ url: "/threads/thread-1" }))),
+  }).pipe(Effect.provide(playComposer())),
 );
 
 const decodeThreadShell = Schema.decodeSync(OrchestrationV2ThreadShell);
@@ -2508,7 +2455,7 @@ it.effect(
         data: { [THREAD_DRAG_TYPE]: elsewhere },
       });
       yield* play.expect(Locator.text("Unable to read the dropped thread")).toExist();
-    }).pipe(Effect.provide(LayersFixtures.makeTest({ url: "/threads/thread-1" }))),
+    }).pipe(Effect.provide(playComposer())),
 );
 
 it.effect("a digit key picks the open question's option, unless typed into a field", () =>
@@ -2587,7 +2534,7 @@ it.effect("a slash query the provider's finished workspace scan has no match for
     yield* play.mounted(MountPromptEditor, edited("/@src"));
     yield* play.expect(Locator.text("No matching command.")).toExist();
     yield* play.expect(Locator.text("Searching workspace skills...")).toBeAbsent();
-  }).pipe(Effect.provide(composerLayers({}))),
+  }).pipe(Effect.provide(playComposer())),
 );
 
 it.effect(
@@ -2621,9 +2568,8 @@ const repliedCitation: AssistantCitation = {
   suffix: "",
 };
 
-it.effect("a reply names the response in a banner and sends it as context", () => {
-  const sent: Array<SendPromptInput> = [];
-  return Effect.gen(function* () {
+it.effect("a reply names the response in a banner and sends it as context", () =>
+  Effect.gen(function* () {
     const play = yield* HtmlPlay.make(HostedComposer, {
       ...threadComposerProps,
       request: {
@@ -2639,11 +2585,15 @@ it.effect("a reply names the response in a banner and sends it as context", () =
     yield* play.mounted(MountPromptEditor, edited("Why there?"));
     yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
     yield* expectDraft(play, "");
-    assert.strictEqual(sent[0]?.replyTo?.kind, "response");
-    assert.strictEqual(sent[0]?.replyTo?.citation.messageId, "msg-answer");
+    const [reply] = (yield* sentMessages)[0]?.context?.records ?? [];
+    assert.strictEqual(reply?.kind, "response");
+    assert.strictEqual(
+      reply !== undefined && "citation" in reply ? reply.citation.messageId : null,
+      "msg-answer",
+    );
     yield* play.expect(Locator.text("Replying to")).toBeAbsent();
-  }).pipe(Effect.provide(composerLayers({ onSend: (input) => sent.push(input) })));
-});
+  }).pipe(Effect.provide(playComposer())),
+);
 
 // apps/web measures the footer: the chip drops its label, then moves into the menu.
 it.effect("a narrow footer's More composer controls menu holds the permissions", () =>
@@ -2803,40 +2753,29 @@ it.effect("Left in an empty model search moves focus to the provider rail", () =
   }).pipe(Effect.provide(playComposer())),
 );
 
-const withCodex = (
-  changes: Partial<(typeof ComposerApiFixtures.MEMORY_COMPOSER_CATALOG.providers)[number]>,
-) => ({
-  ...ComposerApiFixtures.MEMORY_COMPOSER_CATALOG,
-  providers: ComposerApiFixtures.MEMORY_COMPOSER_CATALOG.providers.map((provider) =>
-    provider.instanceId === "codex" ? { ...provider, ...changes } : provider,
-  ),
-});
+/** The composer over a server whose Codex provider reports `changes`. */
+const playComposerWithCodex = (changes: Partial<typeof ServerProvider.Encoded>) =>
+  makePlayApp({
+    url: "/threads/thread-1",
+    primary: {
+      serverConfig: {
+        providers: [replay, provider({ ...CODEX_ENCODED, ...changes })],
+      },
+    },
+  });
 
 it.effect("a provider with several backends lists each as a section that opens its models", () => {
   const fx = ProviderInstanceId.make("fx");
-  const catalog = {
-    ...ComposerApiFixtures.MEMORY_COMPOSER_CATALOG,
-    providers: [
-      {
-        instanceId: fx,
-        driver: "fx",
-        displayName: "fx",
-        supportedRuntimeModes: [],
-        showInteractionModeToggle: true,
-        enabled: true,
-        pickerReady: true,
-        offersSetup: false,
-        statusMessage: "",
-        skills: [],
-        slashCommands: [],
-        subProviders: [{ name: "Bedrock" }, { name: "Vertex", unavailableReason: "Signed out." }],
-        models: [
-          { slug: "auto", name: "Auto", descriptors: [] },
-          { slug: "opus", name: "Opus", subProvider: "Bedrock", descriptors: [] },
-        ],
-      },
+  const fxProvider = provider({
+    instanceId: "fx",
+    displayName: "fx",
+    supportedRuntimeModes: [],
+    subProviders: [{ name: "Bedrock" }, { name: "Vertex", unavailableReason: "Signed out." }],
+    models: [
+      { slug: "auto", name: "Auto", isCustom: false, capabilities: null },
+      { slug: "opus", name: "Opus", subProvider: "Bedrock", isCustom: false, capabilities: null },
     ],
-  };
+  });
   return Effect.gen(function* () {
     const play = yield* HtmlPlay.make(HostedComposer, {
       ...threadComposerProps,
@@ -2853,7 +2792,14 @@ it.effect("a provider with several backends lists each as a section that opens i
     yield* play.expect(HtmlLocator.role("option", { name: "Opus, fx" })).toBeAbsent();
     yield* play.click(HtmlLocator.role("button", { name: /^Bedrock/ }));
     yield* play.expect(HtmlLocator.role("option", { name: "Opus, fx" })).toExist();
-  }).pipe(Effect.provide(composerLayers({ catalog })));
+  }).pipe(
+    Effect.provide(
+      makePlayApp({
+        url: "/threads/thread-1",
+        primary: { serverConfig: { providers: [fxProvider] } },
+      }),
+    ),
+  );
 });
 
 it.effect("a signed-out provider's tab offers setup in place of its models", () =>
@@ -2871,13 +2817,10 @@ it.effect("a signed-out provider's tab offers setup in place of its models", () 
     yield* play.expect(HtmlLocator.label("Search models")).toBeAbsent();
   }).pipe(
     Effect.provide(
-      composerLayers({
-        catalog: withCodex({
-          pickerReady: false,
-          unavailableLabel: "Codex: Unavailable.",
-          offersSetup: true,
-          statusMessage: "Open provider setup to sign in.",
-        }),
+      playComposerWithCodex({
+        status: "error",
+        auth: { status: "unauthenticated" },
+        setup: { canAuthenticate: true, canInstall: false },
       }),
     ),
   ),
@@ -2893,9 +2836,7 @@ it.effect("a provider turned off in settings has no tab in the picker", () =>
     yield* play.click(HtmlLocator.role("button", { name: /^Showcase/ }));
     yield* play.expect(HtmlLocator.role("button", { name: "Replay (dev)" })).toExist();
     yield* play.expect(HtmlLocator.role("button", { name: /^Codex/ })).toBeAbsent();
-  }).pipe(
-    Effect.provide(composerLayers({ catalog: withCodex({ enabled: false, pickerReady: false }) })),
-  ),
+  }).pipe(Effect.provide(playComposerWithCodex({ enabled: false }))),
 );
 
 it.effect(
@@ -2913,10 +2854,8 @@ it.effect(
       yield* play.expect(HtmlLocator.role("button", { name: "Provider settings" })).toExist();
     }).pipe(
       Effect.provide(
-        composerLayers({
-          catalog: withCodex({
-            updateRequiredModels: [{ slug: "gpt-6", name: "GPT-6", minVersion: "0.130.0" }],
-          }),
+        playComposerWithCodex({
+          updateRequiredModels: [{ slug: "gpt-6", name: "GPT-6", minVersion: "0.130.0" }],
         }),
       ),
     ),
@@ -2924,53 +2863,47 @@ it.effect(
 
 // apps/web's /usage-limits: the selected provider's limits open in the banner dock.
 const codexWithLimits = (usageLimits: boolean, resetCredits = 0) =>
-  ServerConfigFixtures.serverConfig({
-    providers: [
-      {
-        instanceId: "codex",
-        driver: "codex",
-        enabled: true,
-        installed: true,
-        version: "1.0.0",
-        status: "ready",
-        auth: { status: "authenticated", label: "Pro" },
-        checkedAt: "2026-11-26T12:00:00.000Z",
-        models: [],
-        ...(usageLimits
-          ? {
-              usageLimits: {
-                checkedAt: "2026-11-26T12:00:00.000Z",
-                windows: [
-                  {
-                    id: "five_hour",
-                    kind: "session",
-                    label: "Session",
-                    usedPercent: 38,
-                    resetsAt: "2026-11-26T15:00:00.000Z",
-                    windowDurationMins: 300,
-                  },
-                ],
-                ...(resetCredits > 0 ? { resetCredits: { availableCount: resetCredits } } : {}),
+  provider({
+    instanceId: "codex",
+    displayName: "Codex",
+    auth: { status: "authenticated", label: "Pro" },
+    slashCommands: [{ name: "usage-limits", description: "Show this provider's usage limits" }],
+    ...(usageLimits
+      ? {
+          usageLimits: {
+            checkedAt: "2026-11-26T12:00:00.000Z",
+            windows: [
+              {
+                id: "five_hour",
+                kind: "session",
+                label: "Session",
+                usedPercent: 38,
+                resetsAt: "2026-11-26T15:00:00.000Z",
+                windowDurationMins: 300,
               },
-            }
-          : {}),
-      },
-    ],
+            ],
+            ...(resetCredits > 0 ? { resetCredits: { availableCount: resetCredits } } : {}),
+          },
+        }
+      : {}),
   });
 
-const usageLimitsLayers = (usageLimits: boolean, sent: Array<SendPromptInput>, resetCredits = 0) =>
-  LayersFixtures.makeTestWith(
-    { url: "/threads/thread-1" },
-    Layer.merge(
-      ComposerApiFixtures.makeMemory({ onSend: (input) => sent.push(input) }),
-      ServerConfigFixtures.makeMemory(codexWithLimits(usageLimits, resetCredits)),
-    ),
-  );
+const usageLimitsComposer = (
+  usageLimits: boolean,
+  resetCredits = 0,
+  setup?: (server: FakeServer) => void,
+) =>
+  makePlayApp({
+    url: "/threads/thread-1",
+    primary: {
+      serverConfig: { providers: [replay, codexWithLimits(usageLimits, resetCredits)] },
+      ...(setup === undefined ? {} : { setup }),
+    },
+  });
 
 // apps/web's ResetCredits: "Use reset" asks first, then says how the redemption went.
-it.effect("a banked reset credit is spent from the usage limits after confirming", () => {
-  const sent: Array<SendPromptInput> = [];
-  return Effect.gen(function* () {
+it.effect("a banked reset credit is spent from the usage limits after confirming", () =>
+  Effect.gen(function* () {
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
     yield* play.mounted(MountPromptEditor, edited("/usage-limits"));
     yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
@@ -2979,12 +2912,17 @@ it.effect("a banked reset credit is spent from the usage limits after confirming
     yield* play.expect(Locator.text("Use a reset credit?")).toExist();
     yield* play.click(HtmlLocator.role("button", { name: "Use credit" }));
     yield* play.expect(Locator.text("Reset applied. Your windows have cleared.")).toExist();
-  }).pipe(Effect.provide(usageLimitsLayers(true, sent, 1)));
-});
+  }).pipe(
+    Effect.provide(
+      usageLimitsComposer(true, 1, (server) => {
+        answer(server.host, WS_METHODS.providerConsumeResetCredit, () => ({ outcome: "reset" }));
+      }),
+    ),
+  ),
+);
 
-it.effect("sending /usage-limits opens the provider's usage limits, which Dismiss closes", () => {
-  const sent: Array<SendPromptInput> = [];
-  return Effect.gen(function* () {
+it.effect("sending /usage-limits opens the provider's usage limits, which Dismiss closes", () =>
+  Effect.gen(function* () {
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
     yield* play.mounted(MountPromptEditor, edited("/usage-limits"));
     yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
@@ -2992,17 +2930,16 @@ it.effect("sending /usage-limits opens the provider's usage limits, which Dismis
     yield* play.expect(Locator.text("Codex · Pro")).toExist();
     yield* play.expect(Locator.text("62% left")).toExist();
     yield* expectDraft(play, "");
-    assert.strictEqual(sent.length, 0);
+    assert.strictEqual((yield* sentMessages).length, 0);
 
     yield* play.click(HtmlLocator.role("button", { name: "Dismiss usage limits" }));
     yield* play.expect(Locator.text("Usage limits")).toBeAbsent();
-  }).pipe(Effect.provide(usageLimitsLayers(true, sent)));
-});
+  }).pipe(Effect.provide(usageLimitsComposer(true))),
+);
 
 // apps/web's "Show usage consumed": the bars fill with what is used.
-it.effect("usage limits read as used when Show usage consumed is on", () => {
-  const sent: Array<SendPromptInput> = [];
-  return Effect.gen(function* () {
+it.effect("usage limits read as used when Show usage consumed is on", () =>
+  Effect.gen(function* () {
     const core = yield* SettingsCoreApi.SettingsCoreApi;
     yield* core.updateClientSettings({ usageLimitsShowUsed: true });
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
@@ -3010,23 +2947,21 @@ it.effect("usage limits read as used when Show usage consumed is on", () => {
     yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
     yield* play.expect(Locator.text("38% used")).toExist();
     yield* play.expect(Locator.text("62% left")).toBeAbsent();
-  }).pipe(Effect.provide(usageLimitsLayers(true, sent)));
-});
+  }).pipe(Effect.provide(usageLimitsComposer(true))),
+);
 
-it.effect("picking /usage-limits in the slash menu opens the usage limits", () => {
-  const sent: Array<SendPromptInput> = [];
-  return Effect.gen(function* () {
+it.effect("picking /usage-limits in the slash menu opens the usage limits", () =>
+  Effect.gen(function* () {
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
     yield* play.mounted(MountPromptEditor, edited("/usage"));
     yield* play.click(HtmlLocator.role("option", { name: /\/usage-limits/ }));
     yield* play.expect(Locator.text("62% left")).toExist();
     yield* expectDraft(play, "");
-  }).pipe(Effect.provide(usageLimitsLayers(true, sent)));
-});
+  }).pipe(Effect.provide(usageLimitsComposer(true))),
+);
 
-it.effect("a modified Tab leaves the slash menu's highlighted command unpicked (#58654)", () => {
-  const sent: Array<SendPromptInput> = [];
-  return Effect.gen(function* () {
+it.effect("a modified Tab leaves the slash menu's highlighted command unpicked (#58654)", () =>
+  Effect.gen(function* () {
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
     yield* play.mounted(MountPromptEditor, edited("/usage"));
     yield* play.expect(HtmlLocator.role("option", { name: /\/usage-limits/ })).toExist();
@@ -3039,26 +2974,24 @@ it.effect("a modified Tab leaves the slash menu's highlighted command unpicked (
     yield* play.expect(HtmlLocator.role("option", { name: /\/usage-limits/ })).toExist();
     yield* play.keydown(prompt, "Tab");
     yield* play.expect(Locator.text("62% left")).toExist();
-  }).pipe(Effect.provide(usageLimitsLayers(true, sent)));
-});
+  }).pipe(Effect.provide(usageLimitsComposer(true))),
+);
 
-it.effect("/usage-limits goes to a provider that reports no limits", () => {
-  const sent: Array<SendPromptInput> = [];
-  return Effect.gen(function* () {
+it.effect("/usage-limits goes to a provider that reports no limits", () =>
+  Effect.gen(function* () {
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
     yield* play.mounted(MountPromptEditor, edited("/usage-limits"));
     yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
     yield* expectDraft(play, "");
-    assert.strictEqual(sent[0]?.text, "/usage-limits");
+    assert.strictEqual((yield* sentMessages)[0]?.text, "/usage-limits");
     yield* play.expect(Locator.text("Usage limits")).toBeAbsent();
-  }).pipe(Effect.provide(usageLimitsLayers(false, sent)));
-});
+  }).pipe(Effect.provide(usageLimitsComposer(false))),
+);
 
 // apps/web's /feedback on Codex: the session goes to OpenAI instead of the agent, and a banner
 // reports it with the thread id to copy.
-it.effect("/feedback on Codex uploads the session and shows the feedback thread id", () => {
-  const sent: Array<SendPromptInput> = [];
-  return Effect.gen(function* () {
+it.effect("/feedback on Codex uploads the session and shows the feedback thread id", () =>
+  Effect.gen(function* () {
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
     yield* play.mounted(MountPromptEditor, edited("/feedback flaky tests"));
     yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
@@ -3066,19 +2999,25 @@ it.effect("/feedback on Codex uploads the session and shows the feedback thread 
     yield* play.expect(Locator.text("Thread ID: feedback-1")).toExist();
     yield* play.expect(HtmlLocator.role("button", { name: "Copy ID" })).toExist();
     yield* expectDraft(play, "");
-    assert.strictEqual(sent.length, 0);
+    assert.strictEqual((yield* sentMessages).length, 0);
 
     yield* play.click(HtmlLocator.role("button", { name: "Dismiss feedback notice" }));
     yield* play.expect(Locator.text("Feedback sent to OpenAI")).toBeAbsent();
   }).pipe(
     Effect.provide(
-      LayersFixtures.makeTestWith(
-        { url: "/threads/thread-1" },
-        ComposerApiFixtures.makeMemory({ onSend: (input) => sent.push(input) }),
-      ),
+      playComposer({
+        threads: [
+          thread({ id: "thread-1", projectId: "proj-1", activeProviderThreadId: "codex-thread-1" }),
+        ],
+        setup: (server) => {
+          answer(server.host, WS_METHODS.providerUploadFeedback, () => ({
+            feedbackId: "feedback-1",
+          }));
+        },
+      }),
     ),
-  );
-});
+  ),
+);
 
 it.effect("files dropped on another thread's row join its draft on that thread's machine", () =>
   Effect.gen(function* () {
@@ -3119,11 +3058,10 @@ it.effect("a composer shortcut gated on composerEmpty skips a draft that holds t
     yield* play.expect(picker).toBeAbsent();
   }).pipe(
     Effect.provide(
-      LayersFixtures.makeTestWith(
-        { url: "/threads/thread-1" },
-        ComposerApiFixtures.makeMemory({
-          catalog: {
-            ...ComposerApiFixtures.MEMORY_COMPOSER_CATALOG,
+      makePlayApp({
+        url: "/threads/thread-1",
+        primary: {
+          serverConfig: {
             keybindings: [
               ...DEFAULT_RESOLVED_KEYBINDINGS,
               ...compileResolvedKeybindingsConfig([
@@ -3131,8 +3069,8 @@ it.effect("a composer shortcut gated on composerEmpty skips a draft that holds t
               ]),
             ],
           },
-        }),
-      ),
+        },
+      }),
     ),
   ),
 );
@@ -3150,11 +3088,7 @@ it.effect(
       );
     }).pipe(
       Effect.provide(
-        composerLayers({
-          catalog: withCodex({
-            skills: [{ name: "readme", path: "README.md", enabled: true }],
-          }),
-        }),
+        playComposerWithCodex({ skills: [{ name: "readme", path: "README.md", enabled: true }] }),
       ),
     ),
 );

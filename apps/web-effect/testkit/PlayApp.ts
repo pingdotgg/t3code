@@ -31,6 +31,7 @@ import { AppRoute } from "../src/routes.ts";
 import { analyticsDevice } from "../src/services/connection/platform.ts";
 import * as Environments from "../src/services/Environments.ts";
 import * as Layers from "../src/services/layers.ts";
+import { layerStorage, layerXmlHttpRequest } from "./FakeBrowser.ts";
 import {
   codex,
   type FakeServer,
@@ -54,6 +55,8 @@ export interface PlayHost extends FakeServerOptions {
   readonly environmentId: EnvironmentId;
   readonly label?: string;
   readonly serverConfig?: FakeHostOptions["serverConfig"];
+  /** Replaces the default capabilities: uploads up to 50 MiB, fresh context, worktree bootstrap. */
+  readonly capabilities?: FakeHostOptions["capabilities"];
   /** Answers more of this server's RPCs and HTTP routes before the Play mounts. */
   readonly setup?: (server: FakeServer) => void;
 }
@@ -74,6 +77,13 @@ const reportUnanswered = (hosts: ReadonlyArray<FakeHost>) =>
     }),
   );
 
+const DEFAULT_CAPABILITIES = {
+  repositoryIdentity: true,
+  fileAttachments: { maxUploadBytes: 50 * 1024 * 1024 },
+  freshContext: true,
+  requiredWorktreeBootstrap: true,
+} satisfies FakeHostOptions["capabilities"];
+
 export interface PlayAppOptions {
   /** Where `Router.memory` starts; `/` when omitted. */
   readonly url?: string;
@@ -93,6 +103,7 @@ const servers = (options: PlayAppOptions) =>
       environmentId: PRIMARY_ENVIRONMENT_ID,
       label: options.primary?.label ?? "Local",
       httpBaseUrl: "http://local.test",
+      capabilities: options.primary?.capabilities ?? DEFAULT_CAPABILITIES,
       // A real server resolves the default keybindings into every config it sends.
       serverConfig: {
         keybindings: DEFAULT_RESOLVED_KEYBINDINGS,
@@ -150,6 +161,7 @@ const servers = (options: PlayAppOptions) =>
       FetchHttpClient.layer.pipe(Layer.provide(Layer.succeed(FetchHttpClient.Fetch, fetch))),
     );
     return Layers.layerWith(environments).pipe(
+      Layer.merge(layerXmlHttpRequest(fetch)),
       Layer.merge(
         Layer.succeed(PlayServers, {
           primary: primaryServer,
@@ -158,54 +170,6 @@ const servers = (options: PlayAppOptions) =>
       ),
     );
   });
-
-class MemoryStorage implements Storage {
-  private readonly values = new Map<string, string>();
-  get length() {
-    return this.values.size;
-  }
-  clear() {
-    this.values.clear();
-  }
-  getItem(key: string) {
-    return this.values.get(key) ?? null;
-  }
-  key(index: number) {
-    return [...this.values.keys()][index] ?? null;
-  }
-  removeItem(key: string) {
-    this.values.delete(key);
-  }
-  setItem(key: string, value: string) {
-    this.values.set(key, String(value));
-  }
-}
-
-// Each Play gets empty browser storage of its own, removed when the Play ends.
-const layerStorage = Layer.effectDiscard(
-  Effect.acquireRelease(
-    Effect.sync(() => {
-      const saved = (["localStorage", "sessionStorage"] as const).map(
-        (name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const,
-      );
-      for (const [name] of saved) {
-        Object.defineProperty(globalThis, name, {
-          value: new MemoryStorage(),
-          configurable: true,
-          writable: true,
-        });
-      }
-      return saved;
-    }),
-    (saved) =>
-      Effect.sync(() => {
-        for (const [name, descriptor] of saved) {
-          if (descriptor === undefined) Reflect.deleteProperty(globalThis, name);
-          else Object.defineProperty(globalThis, name, descriptor);
-        }
-      }),
-  ),
-);
 
 // `TestHtmlHost` follows focus, so a Play can read what `HtmlCommand.focus` focused.
 const testHost = Layer.merge(TestHost.layer(), TestHtmlHost.layer());
