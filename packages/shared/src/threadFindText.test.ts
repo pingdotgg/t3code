@@ -1,4 +1,6 @@
 import { expect, it } from "vite-plus/test";
+import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
+import { serializeAssistantCitation, withAssistantCitationComment } from "./assistantCitations.ts";
 import { searchableMessageSegments, searchablePlanSegments } from "./threadFindText.ts";
 
 it("skips the footnotes label that only screen readers get", () => {
@@ -53,6 +55,30 @@ it("excludes structured context chips without joining text across them", () => {
       context: { version: 1, records: [] },
     }),
   ).toEqual(["before", "after"]);
+});
+
+it("indexes a citation's comment as the Markdown it renders as", () => {
+  const citation = withAssistantCitationComment(
+    {
+      version: 1,
+      environmentId: EnvironmentId.make("environment"),
+      threadId: ThreadId.make("thread"),
+      messageId: MessageId.make("source"),
+      text: "hello",
+      start: 0,
+      end: 5,
+      prefix: "",
+      suffix: "",
+    },
+    "This is **bold**, see [the guide](https://example.com/guide).",
+  );
+  expect(
+    searchableMessageSegments({
+      role: "user",
+      streaming: false,
+      text: `Before\n\n${serializeAssistantCitation(citation)}`,
+    }),
+  ).toEqual(["Before", "This is bold, see the guide."]);
 });
 
 const assistantSegments = (text: string, cwd?: string) =>

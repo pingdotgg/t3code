@@ -4,9 +4,11 @@ import { useState } from "react";
 import { T, useGT } from "gt-react-native";
 import { Platform, ScrollView, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useMarkdownPreviewStyles } from "../features/files/FileMarkdownPreview";
 import { useOpenLinkedThread } from "../features/threads/useOpenLinkedThread";
 import { requestThreadMessageJump } from "../features/threads/threadMessageJump";
 import { copyTextWithHaptic } from "../lib/copyTextWithHaptic";
+import { SelectableMarkdownText } from "../native/SelectableMarkdownText";
 import { AppText as Text } from "./ui/AppText";
 import { ListActionRow } from "./ui/ListActionRow";
 import { ListSection } from "./ui/ListSection";
@@ -41,6 +43,7 @@ export function AssistantCitationSheet(props: {
   const gt = useGT();
   const openLinkedThread = useOpenLinkedThread();
   const insets = useSafeAreaInsets();
+  const markdownStyles = useMarkdownPreviewStyles();
   const citation = props.citation;
   const [comment, setComment] = useState(citation.comment ?? "");
   const commentChanged = comment.trim() !== (citation.comment ?? "");
@@ -100,9 +103,13 @@ export function AssistantCitationSheet(props: {
           </ListSection>
         ) : citation.comment ? (
           <ListSection title={gt({ context: "noun" })`Comment`}>
-            <Text selectable textRole="body" className="px-4 py-3 text-foreground">
-              {citation.comment}
-            </Text>
+            <View className="px-4 py-3">
+              <SelectableMarkdownText
+                markdown={citation.comment}
+                userMessage
+                textStyle={markdownStyles.nativeTextStyle}
+              />
+            </View>
           </ListSection>
         ) : null}
         <ListSection>
