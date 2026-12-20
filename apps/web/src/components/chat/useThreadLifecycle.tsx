@@ -38,6 +38,7 @@ import {
   type BackgroundWorkStopRequest,
   isBackgroundWorkStopPending,
 } from "@t3tools/client-runtime/state/thread-execution";
+import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
 import { useMarkThreadVisited, useThreadActions } from "../../hooks/useThreadActions";
 import { openCommandPalette } from "../../commandPaletteBus";
 import { settleAndAdvance } from "../../settleAndAdvance";
@@ -768,6 +769,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
       if (!threadTriagePermitted(environmentId)) return false;
       if (event.repeat || !activeThreadShell || !activeThreadRef || !serverConfigLoaded) return;
       if (activeThreadSnoozed) {
+        ThreadUndo.invalidate("snooze", scopedThreadKey(activeThreadRef));
         void handleUnsnoozeActiveThread();
         return;
       }
@@ -776,11 +778,6 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
         toastManager.add({
           type: "warning",
           title: messages(msg("Could not snooze thread")),
-          description: messages(
-            msg(
-              "This thread is waiting on you. Respond to the pending request before snoozing it.",
-            ),
-          ),
         });
         return;
       }
