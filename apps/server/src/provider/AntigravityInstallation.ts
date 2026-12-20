@@ -190,7 +190,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
   const arch = yield* HostProcess.Architecture;
   const environment = yield* HostProcess.Environment;
   const nativeWindowsArch =
-    environment.PROCESSOR_ARCHITEW6432 ?? environment.PROCESSOR_ARCHITECTURE;
+    environment.PROCESSOR_ARCHITEW6432?.trim() || environment.PROCESSOR_ARCHITECTURE?.trim();
   const releaseArch =
     platform === "win32" && arch === "x64" && nativeWindowsArch?.toUpperCase() === "ARM64"
       ? "arm64"
@@ -205,7 +205,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     options.baseDir,
     "tools",
     "antigravity-acp",
-    `${platform}-${arch}`,
+    `${platform}-${releaseArch}`,
   );
   const versionsDirectory = path.join(managedDirectory, "versions");
   const activePath = path.join(managedDirectory, "active.json");
