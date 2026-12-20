@@ -1839,23 +1839,17 @@ const make = Effect.gen(function* () {
           ),
         );
         // A link can point outside the folder, or its original destination can be relinked into it.
-        const threadsElsewhereInFolder = Effect.fnUntraced(function* (
+        const threadsElsewhereInFolder = (
           bindings: ReadonlyArray<{ readonly worktreePath: string | null }>,
           keys: ReadonlyArray<string>,
-        ) {
-          let count = 0;
-          for (const [index, binding] of bindings.entries()) {
-            const key = keys[index]!;
-            const stored = binding.worktreePath!;
-            if (key === worktreeKey) continue;
-            if (
-              (stored !== key && guardedPaths.some((root) => inside(root, stored))) ||
-              (yield* occupies(guardedPaths, key))
-            )
-              count++;
-          }
-          return count;
-        });
+        ) =>
+          Effect.filter(keys, (key: string, index: number) => {
+            if (key === worktreeKey) return Effect.succeed(false);
+            const stored = bindings[index]!.worktreePath!;
+            return stored !== key && guardedPaths.some((root) => inside(root, stored))
+              ? Effect.succeed(true)
+              : occupies(guardedPaths, key);
+          }).pipe(Effect.map((nested) => nested.length));
         if (!exists) return;
         if (deleted && !settings.worktreeOnDelete) return keep("no rules apply");
         const elsewhere = yield* threadsElsewhereInFolder(liveThreads, liveKeys);
@@ -2110,7 +2104,7 @@ const make = Effect.gen(function* () {
                     (cause) =>
                       new TaskFolderError({
                         operation: "remove",
-                        detail: cleanupFailureReason(cause),
+                        detail: "Could not check whether the task folder is in use.",
                         cause,
                       }),
                   ),

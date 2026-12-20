@@ -375,11 +375,12 @@ export const findWorktreeThreadIds = Effect.fn("TaskFolders.findWorktreeThreadId
   worktreePath: string,
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
   // Touching a network path from Windows signs in to its host, so those stay as written.
   const realPath = (target: string) =>
     isNetworkPath(target)
       ? Effect.succeed(target)
-      : fileSystem.realPath(target).pipe(Effect.orElseSucceed(() => target));
+      : fileSystem.realPath(target).pipe(Effect.orElseSucceed(() => path.resolve(target)));
   const worktreeRealPath = yield* realPath(worktreePath);
   const storedPaths = [...new Set(bindings.map((binding) => binding.worktreePath))];
   const realPaths = new Map(
@@ -391,6 +392,9 @@ export const findWorktreeThreadIds = Effect.fn("TaskFolders.findWorktreeThreadId
     .filter(
       (binding) =>
         isSameOrInsideProjectPath(worktreePath, binding.worktreePath) ||
+        (!isNetworkPath(worktreePath) &&
+          !isNetworkPath(binding.worktreePath) &&
+          isWithinRoot(path, binding.worktreePath, worktreePath)) ||
         isSameOrInsideProjectPath(
           worktreeRealPath,
           realPaths.get(binding.worktreePath) ?? binding.worktreePath,
@@ -1894,6 +1898,7 @@ const make = Effect.gen(function* () {
       .pipe(Effect.mapError(fail("read", "Could not list the threads' worktrees")));
     return yield* findWorktreeThreadIds(bindings, worktreePath).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
     );
   });
 
