@@ -832,8 +832,13 @@ export function openNotebook(bytes: ArrayBuffer): OfficeWorkerResult {
         if (html.trim() && htmlImagesFit(html)) return { kind: "html" as const, text: html };
         // Jupyter writes an empty or control-only text/plain beside the Markdown it renders.
         const plain = notebookPlainText(notebookText(data["text/plain"]));
-        const plainIsBlank = !plain.trim();
+        const trimmedPlain = plain.trim();
+        const plainIsBlank = !trimmedPlain;
         if (!plainIsBlank && output.text == null && output.output_type !== "stream") {
+          if (trimmedPlain === "<IPython.core.display.Markdown object>") {
+            const markdown = notebookPlainText(notebookText(data["text/markdown"]));
+            if (markdown.trim()) return { kind: "text" as const, text: markdown };
+          }
           return { kind: "text" as const, text: plain };
         }
         const raw = notebookText(
