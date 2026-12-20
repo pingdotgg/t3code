@@ -438,6 +438,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const bottomInset = useBottomInset();
   const contentSides = useThreadContentInsets();
   const posture = useIOSChromePosture();
+  const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const routeParams = useRoute().params as DetailRoutes["Thread"];
   const inspectorPreview = props?.inspectorPreview;
@@ -459,7 +460,30 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const thread = useAtomValue(environmentThreadDetails.quietThreadAtom(threadRef));
   const syncingMessages = useSyncingMessages(threadRef, thread !== null);
   const shell = useAtomValue(environmentThreadShells.quietThreadShellAtom(threadRef));
-  const titleMenu = useThreadTitleMenu(environmentId, inspectorPreview ? null : shell);
+  const threadRail =
+    inspectorPreview === undefined &&
+    (posture === "duo-folded" || posture === "duo-unfolded-landscape");
+  const visibleThreadTools = useAtomValue(preferencesAtom, (p) =>
+    threadRail ? p.visibleThreadTools : undefined,
+  );
+  const triageMenu = useThreadTitleMenu(environmentId, inspectorPreview ? null : shell);
+  const titleMenu = threadRail
+    ? {
+        items: [
+          ...(triageMenu?.items ?? []),
+          {
+            id: "thread-tools",
+            title: m(msg("Customize thread tools")),
+            group: "thread",
+            on: false,
+          },
+        ],
+        onSelect: (id: string) => {
+          if (id === "thread-tools") navigation.push("ThreadTools");
+          else void triageMenu?.onSelect(id);
+        },
+      }
+    : triageMenu;
   const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId));
   const requests = useAtomValue(environmentThreadDetails.pendingRequestsAtom(threadRef));
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
@@ -658,7 +682,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     if (canUseInspectorColumn) toggleInspectorMode("agents");
     else navigation.push("ThreadAgents", threadRef);
   }, [canUseInspectorColumn, navigation, threadRef, toggleInspectorMode]);
-  const m = useMessages();
   const hasDevin = useAtomValue(
     serverEnvironment.configValueAtom(environmentId),
     (config) => config?.availableEditors.includes("devin") === true,
@@ -739,9 +762,52 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       : []),
   ];
 
+  const parentThreadId = shell?.lineage.parentThreadId;
+  const openParent =
+    parentThreadId == null
+      ? null
+      : () => {
+          const parent = { environmentId, threadId: parentThreadId };
+          const state = navigation.getState();
+          if (
+            inspectorPreview === undefined &&
+            threadLinkStep(state.routes, state.index, parent) === "pop"
+          ) {
+            navigation.goBack();
+            return;
+          }
+          navigation.push("Thread", { ...parent, title: "", subtitle: "" });
+        };
+  const agents = hasSubagents
+    ? [
+        {
+          id: "thread-agents",
+          title: m(msg("Agents")),
+          icon: threadRail ? "robot" : "person.2",
+          onPress: openAgents,
+        },
+      ]
+    : [];
+  const lineageItems = threadRail
+    ? [
+        ...(openParent
+          ? [
+              {
+                id: "thread-parent",
+                title: m(msg("Parent thread")),
+                icon: "arrow.turn.left.up",
+                onPress: openParent,
+              },
+            ]
+          : []),
+        ...agents,
+        ...activityMenuItems,
+      ]
+    : [];
+
   // apps/mobile reaches these from its command palette and the thread row; Nitro has no palette.
   const threadMenuItems = [
-    ...activityMenuItems,
+    ...(threadRail ? [] : activityMenuItems),
     ...(hasDevin && editorCwd !== null
       ? [
           {
@@ -754,16 +820,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           },
         ]
       : []),
-    ...(hasSubagents
-      ? [
-          {
-            id: "thread-agents",
-            title: m(msg("Agents")),
-            icon: "person.2",
-            onPress: openAgents,
-          },
-        ]
-      : []),
+    ...(threadRail ? [] : agents),
     ...(linkedPullRequests > 0 && !hasLinkedPullRequestOverflow
       ? [
           {
@@ -1310,6 +1367,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       <KeyboardInset anchorsToEnd layout={{ flex: 1 }} style={{ background: theme.screen }}>
         <NavigationBar
           minimization="automatic"
+          visibleThreadTools={visibleThreadTools}
           title={{
             text: header.title,
             subtitle: header.subtitle,
@@ -1319,6 +1377,16 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             ? { menu: { title: m(msg("More actions")), items: activityMenuItems } }
             : {
                 menus: [
+                  ...(lineageItems.length
+                    ? [
+                        {
+                          id: "lineage",
+                          title: m(msg("Lineage and activity")),
+                          icon: "robot",
+                          items: lineageItems,
+                        },
+                      ]
+                    : []),
                   {
                     id: "git",
                     title: gitMenu.title,
@@ -1421,22 +1489,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                   ? { environmentId, threadId }
                   : null
               }
-              onOpenParent={
-                shell.lineage.parentThreadId === null
-                  ? null
-                  : () => {
-                      const parent = { environmentId, threadId: shell.lineage.parentThreadId! };
-                      const state = navigation.getState();
-                      if (
-                        inspectorPreview === undefined &&
-                        threadLinkStep(state.routes, state.index, parent) === "pop"
-                      ) {
-                        navigation.goBack();
-                        return;
-                      }
-                      navigation.push("Thread", { ...parent, title: "", subtitle: "" });
-                    }
-              }
+              onOpenParent={openParent}
             />
           </View>
         ) : handoffClosesComposer && shell ? (

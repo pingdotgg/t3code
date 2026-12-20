@@ -898,6 +898,7 @@ final class ComposeTab: UIView, UITabBarDelegate {
   private static var current: ComposeTab?
   private static var postureListener: (any Callback<(String), Void>)?
   private static var lastPublishedPosture: String?
+  private static var lastRailRoom: CGFloat?
   private static let hostHeight: CGFloat = 128
 
   private weak var controller: UITabBarController?
@@ -979,11 +980,41 @@ final class ComposeTab: UIView, UITabBarDelegate {
     return "duo-folded"
   }
 
+  /// Space between the status block (including Live Activities) and the workspace tabs.
+  static func railRoom() -> CGFloat? {
+    #if canImport(UIKit, _version: 9127.0.85)
+    if #available(iOS 27.1, *), let controller = current?.controller,
+      let root = controller.viewIfLoaded, let inset = BottomChrome.railLine(in: root),
+      let count = controller.tabBar.items?.count, count > 0
+    {
+      let rtl = root.effectiveUserInterfaceLayoutDirection == .rightToLeft
+      let right = (root.traitCollection.verticalBarEdge == .trailing) != rtl
+      var statusBottom: CGFloat = 0
+      for region in root.reservedRegions(kind: .occlusion) where region.isActive {
+        let frame = region.frame.intersection(root.bounds)
+        if !frame.isEmpty, frame.minY <= 0,
+          right ? frame.maxX >= root.bounds.maxX - 1 : frame.minX <= 1
+        {
+          statusBottom = max(statusBottom, frame.maxY)
+        }
+      }
+      // Like apps/mobile's verticalBarLayout: 58 pt tabs on a 50 pt pitch, 2 pt above the inset.
+      let tabsTop = root.bounds.height - inset - 2 - 58 - CGFloat(count - 1) * 50
+      return tabsTop - statusBottom
+    }
+    #endif
+    return nil
+  }
+
   private static func publishPostureIfNeeded() {
     let posture = currentPosture()
-    guard lastPublishedPosture != posture else { return }
-    lastPublishedPosture = posture
-    postureListener?.callAndForget(posture)
+    let room = railRoom()
+    guard lastPublishedPosture != posture || lastRailRoom != room else { return }
+    lastRailRoom = room
+    if lastPublishedPosture != posture {
+      lastPublishedPosture = posture
+      postureListener?.callAndForget(posture)
+    }
     NotificationCenter.default.post(name: chromePostureChanged, object: nil)
   }
 

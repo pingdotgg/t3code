@@ -35,6 +35,7 @@ import { PullRequestReviewScreen } from "../features/pull-requests/PullRequestRe
 import { PullRequestScreen } from "../features/pull-requests/PullRequestScreen.tsx";
 import { ReviewCommentScreen } from "../features/review/ReviewCommentScreen.tsx";
 import { ThreadReviewScreen } from "../features/review/ThreadReviewScreen.tsx";
+import { ThreadToolsScreen } from "../features/settings/NavigationTabsScreen.tsx";
 import { TerminalOutputScreen } from "../features/terminal/TerminalOutputScreen.tsx";
 import { ThreadTerminalScreen } from "../features/terminal/ThreadTerminalScreen.tsx";
 import { GitBranchesScreen } from "../features/thread/git/GitBranchesScreen.tsx";
@@ -264,6 +265,11 @@ export function detailScreens(m: MessageResolver) {
         name="GitConfirm"
         component={GitConfirmScreen}
         options={{ title: m(msg("Confirm action")) }}
+      />
+      <DetailStack.Screen
+        name="ThreadTools"
+        component={ThreadToolsScreen}
+        options={{ title: m(msg("Thread tools")) }}
       />
       <DetailStack.Screen
         name="ThreadAgents"

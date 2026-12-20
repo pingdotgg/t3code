@@ -29,9 +29,10 @@ import { useDeviceType } from "../../native/native-layout-metrics";
 import {
   THREAD_TOOLS,
   threadToolOrder,
+  updateThreadTools,
   visibleThreadTools,
   type ThreadTool,
-} from "../threads/thread-tools";
+} from "@t3tools/client-runtime/mobile-thread-tools";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { resolveWorkspaceTabOrder } from "../layout/workspace/workspace-tabs-state";
@@ -180,16 +181,11 @@ function ThreadToolSettings() {
     files: "folder",
     terminal: "terminal",
   } as const;
-  const update = (tool: ThreadTool, direction: number) => {
+  const update = (tool: ThreadTool, action: "toggle" | "up" | "down") => {
     void save({
-      transform: (current) => {
-        const tools = visibleThreadTools(current.visibleThreadTools);
-        const index = tools.indexOf(tool);
-        const next = tools.filter((id) => id !== tool);
-        if (index < 0) next.push(tool);
-        else if (direction) next.splice(index + direction, 0, tool);
-        return { visibleThreadTools: next };
-      },
+      transform: (current) => ({
+        visibleThreadTools: updateThreadTools(current.visibleThreadTools, tool, action),
+      }),
     });
   };
   return (
@@ -209,19 +205,19 @@ function ThreadToolSettings() {
                 icon={shown ? "eye" : "eye.slash"}
                 accessibilityLabel={shown ? gt`Hide ${{ tab }}` : gt`Show ${{ tab }}`}
                 disabled={!ready}
-                onPress={() => update(tool, 0)}
+                onPress={() => update(tool, "toggle")}
               />
               <IconButton
                 icon="arrow.up"
                 accessibilityLabel={gt`Move ${{ tab }} up`}
                 disabled={!ready || !shown || index === 0}
-                onPress={() => update(tool, -1)}
+                onPress={() => update(tool, "up")}
               />
               <IconButton
                 icon="arrow.down"
                 accessibilityLabel={gt`Move ${{ tab }} down`}
                 disabled={!ready || !shown || index === visible.length - 1}
-                onPress={() => update(tool, 1)}
+                onPress={() => update(tool, "down")}
               />
             </View>
           );

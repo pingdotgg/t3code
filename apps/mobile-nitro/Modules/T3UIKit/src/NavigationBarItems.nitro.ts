@@ -24,6 +24,8 @@ export interface NavigationAction {
   readonly id: string;
   readonly title: string;
   readonly systemImage: string;
+  /** Duo thread rail only. Hidden tools stay in its More menu. */
+  readonly threadToolVisible?: boolean;
 }
 
 /** A row in the bar's "more" menu, reported by id through `setOnActionSelected`. */

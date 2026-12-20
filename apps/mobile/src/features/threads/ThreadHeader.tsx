@@ -15,7 +15,10 @@ import { AsyncResult } from "effect/reactivity";
 
 import * as Dialog from "../../components/ui/Dialog";
 import { mobilePreferencesAtom } from "../../state/preferences";
-import { threadToolOrder, visibleThreadTools } from "./thread-tools";
+import {
+  orderedThreadTools,
+  visibleThreadTools,
+} from "@t3tools/client-runtime/mobile-thread-tools";
 import { serverEnvironment } from "../../state/server";
 import { shellEnvironment } from "../../state/shell";
 import {
@@ -197,10 +200,10 @@ export function ThreadHeader(props: {
       files: actions.find((action) => !action.overflowOnly),
       terminal: terminalMenu,
     };
-    verticalTools = threadToolOrder(visible).flatMap((id): AppBarTool[] => {
-      const tool = available[id];
-      return tool ? [{ ...tool, overflowOnly: !visible.includes(id) }] : [];
-    });
+    verticalTools = orderedThreadTools<AppBarTool>(visible, available).map(({ tool, visible }) => ({
+      ...tool,
+      overflowOnly: !visible,
+    }));
     verticalTools.push(...actions.filter((action) => action.overflowOnly));
   }
 

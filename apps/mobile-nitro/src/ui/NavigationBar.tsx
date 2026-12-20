@@ -1,3 +1,4 @@
+import { orderedThreadTools, type ThreadTool } from "@t3tools/client-runtime/mobile-thread-tools";
 import {
   type NavigationAction,
   NavigationBarItems,
@@ -62,7 +63,12 @@ function sameFilter(a: NavigationFilter, b: NavigationFilter): boolean {
 }
 
 function sameAction(a: NavigationAction, b: NavigationAction): boolean {
-  return a.id === b.id && a.title === b.title && a.systemImage === b.systemImage;
+  return (
+    a.id === b.id &&
+    a.title === b.title &&
+    a.systemImage === b.systemImage &&
+    a.threadToolVisible === b.threadToolVisible
+  );
 }
 
 function sameMenuItem(a: NavigationMenuItem, b: NavigationMenuItem): boolean {
@@ -173,6 +179,22 @@ export type HeaderMenu = {
   readonly items: ReadonlyArray<MenuItem>;
 };
 
+function threadRailActions(actions: NavigationAction[], visible: readonly ThreadTool[]) {
+  const available = {
+    lineage: actions.find((item) => item.id === "__menu__:lineage"),
+    git: actions.find((item) => item.id === "__menu__:git"),
+    files: actions.find((item) => item.id === "files"),
+    terminal: actions.find((item) => item.id === "__menu__:terminal"),
+  };
+  const ordered = orderedThreadTools(visible, available);
+  return [
+    ...ordered.map(({ tool, visible }) => ({ ...tool, threadToolVisible: visible })),
+    ...actions
+      .filter((action) => !ordered.some(({ tool }) => tool === action))
+      .map((action) => ({ ...action, threadToolVisible: false })),
+  ];
+}
+
 /**
  * The screen's native navigation bar, like apps/mobile's headers: inline title, a search field
  * in the bar (iOS 26 integrated search, allowed into the toolbar) and a filter menu.
@@ -230,6 +252,7 @@ export function NavigationBar(props: {
    * sharing one iOS 26 Liquid Glass pill like apps/mobile's AppBar.
    */
   readonly menus?: ReadonlyArray<HeaderMenu>;
+  readonly visibleThreadTools?: readonly ThreadTool[];
   /** Places `menus` left of `actions`, as apps/mobile's bar lays a draft's Git menu out. */
   readonly menusFirst?: boolean;
   /** Android: each of `menus` gets its own button, as on iOS, instead of joining the overflow. */
@@ -303,8 +326,9 @@ export function NavigationBar(props: {
         )
       : visibleMenus.flatMap((entry) => entry.items.map((item) => toNativeMenuItem(item)))),
   ];
-  const effectiveMenuTitle =
-    menu?.title ?? (encodeInlineMenus ? undefined : visibleMenus[0]?.title);
+  const effectiveMenuTitle = props.visibleThreadTools
+    ? m(msg("More actions"))
+    : (menu?.title ?? (encodeInlineMenus ? undefined : visibleMenus[0]?.title));
   const onAction = (id: string) => {
     if (id === "inspector-close" && inspectorPane !== null) {
       inspectorPane.close();
@@ -388,6 +412,7 @@ export function NavigationBar(props: {
       };
     },
     [
+      handlersRef,
       hasSearch,
       hasSearchActive,
       hasSearchSubmit,
@@ -407,7 +432,11 @@ export function NavigationBar(props: {
       layout={BAR_LAYOUT}
       {...(search === undefined ? {} : { searchPlaceholder: search.placeholder })}
       filters={filters === undefined ? [] : [...filters.items]}
-      actions={effectiveActions}
+      actions={
+        props.visibleThreadTools
+          ? threadRailActions(effectiveActions, props.visibleThreadTools)
+          : effectiveActions
+      }
       menuItems={effectiveMenuItems}
       {...(effectiveMenuTitle === undefined ? {} : { menuTitle: effectiveMenuTitle })}
       {...(title === undefined ? {} : { leadingTitle: title.text })}

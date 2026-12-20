@@ -1,4 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
+import {
+  THREAD_TOOLS,
+  threadToolOrder,
+  updateThreadTools,
+  type ThreadTool,
+} from "@t3tools/client-runtime/mobile-thread-tools";
 import { msg } from "gt-i18n";
 import { Text, View } from "nitro-ui-renderer";
 
@@ -14,10 +20,12 @@ import {
   toggleNavigationTabVisibility,
   type NavigationTab,
 } from "../../navigation/navigationTabs.ts";
-import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
+import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
 import { Button } from "../../ui/Button.tsx";
+import { useIOSChromePosture } from "../../ui/chromePosture.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
+import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { Note, SettingsPage } from "./controls.tsx";
@@ -31,6 +39,7 @@ export const NAVIGATION_TAB_ICONS: Readonly<Record<NavigationTab, string>> = {
 
 function IconActionButton(props: {
   readonly icon: string;
+  readonly size?: number;
   readonly disabled?: boolean;
   readonly onPress: () => void;
 }) {
@@ -41,14 +50,14 @@ function IconActionButton(props: {
       onPress={props.onPress}
       disabled={disabled}
       layout={{
-        width: 34,
-        height: 34,
+        width: props.size ?? 34,
+        height: props.size ?? 34,
         justifyContent: "center",
         alignItems: "center",
       }}
       style={{
         background: theme.screen,
-        cornerRadius: 17,
+        cornerRadius: (props.size ?? 34) / 2,
         opacity: disabled ? 0.35 : 1,
       }}
     >
@@ -57,8 +66,100 @@ function IconActionButton(props: {
   );
 }
 
+function ThreadToolSettings() {
+  const m = useMessages();
+  const theme = useTheme();
+  const visible = useAtomValue(preferencesAtom, (p) => p.visibleThreadTools);
+  const labels = {
+    lineage: m(msg("Lineage and activity")),
+    git: m(msg("Git controls")),
+    files: m(msg("Files")),
+    terminal: m(msg("Terminal")),
+  };
+  const icons = {
+    lineage: "robot",
+    git: "point.topleft.down.curvedto.point.bottomright.up",
+    files: "folder",
+    terminal: "terminal",
+  };
+  const update = (tool: ThreadTool, action: "toggle" | "up" | "down") => {
+    void savePreferences({
+      visibleThreadTools: updateThreadTools(readPreferences().visibleThreadTools, tool, action),
+    });
+  };
+  return (
+    <>
+      <GroupedSection
+        title={m(msg("Thread tools"))}
+        footer={m(
+          msg(
+            "The first tools stay visible when space is limited. Hidden tools are always in More. Saved on this device.",
+          ),
+        )}
+      >
+        {threadToolOrder(visible).map((tool, index) => {
+          const shown = visible.includes(tool);
+          return (
+            <View
+              key={tool}
+              layout={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 10,
+                minHeight: 56,
+                paddingHorizontal: 14,
+              }}
+            >
+              <Icon name={icons[tool]} size={20} color={shown ? theme.icon : theme.tertiary} />
+              <View layout={{ flex: 1 }}>
+                <Text fontSize={16} color={shown ? theme.foreground : theme.secondary}>
+                  {labels[tool]}
+                </Text>
+              </View>
+              <IconActionButton
+                size={44}
+                icon={shown ? "eye" : "eye.slash"}
+                onPress={() => update(tool, "toggle")}
+              />
+              <IconActionButton
+                size={44}
+                icon="arrow.up"
+                disabled={!shown || index === 0}
+                onPress={() => update(tool, "up")}
+              />
+              <IconActionButton
+                size={44}
+                icon="arrow.down"
+                disabled={!shown || index === visible.length - 1}
+                onPress={() => update(tool, "down")}
+              />
+            </View>
+          );
+        })}
+      </GroupedSection>
+      <Button
+        label={m(msg("Reset thread tools"))}
+        tone="secondary"
+        onPress={() => void savePreferences({ visibleThreadTools: THREAD_TOOLS })}
+      />
+    </>
+  );
+}
+
+export function ThreadToolsScreen() {
+  return (
+    <>
+      <NavigationBar itemStyle="standard" />
+      <SettingsPage>
+        <ThreadToolSettings />
+      </SettingsPage>
+    </>
+  );
+}
+
 export function NavigationTabsScreen() {
   const m = useMessages();
+  const posture = useIOSChromePosture();
   const theme = useTheme();
   const preferences = useAtomValue(preferencesAtom);
   const order = resolveNavigationTabOrder(preferences.navigationTabOrder);
@@ -73,6 +174,7 @@ export function NavigationTabsScreen() {
 
   return (
     <SettingsPage>
+      {posture.startsWith("duo") ? <ThreadToolSettings /> : null}
       <Note>
         {m(
           msg(

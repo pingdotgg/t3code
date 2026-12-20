@@ -149,7 +149,7 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating, UISearchCon
   private var actionButtons: [UIBarButtonItem] = []
   private var appliedActionKey: String?
   private var appliedHasMenu = false
-  private var appliedGroupedTrailing = false
+  private var appliedDirectCount = 0
   private var appliedBottomFilter = false
   private var ownsBottomSearchToolbar = false
   private var keyboardVisible = false
@@ -295,7 +295,7 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating, UISearchCon
     keyboardDismissItems = []
     appliedActionKey = nil
     appliedHasMenu = false
-    appliedGroupedTrailing = false
+    appliedDirectCount = 0
     filterButton = nil
     composeButton = nil
     configuredItem = nil
@@ -460,6 +460,41 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating, UISearchCon
   private static func isStandaloneAction(_ id: String) -> Bool {
     id == "inspector-close" || id == "maximize" || id == "host-pressure" || id == "devices"
       || id == "browser" || id.hasPrefix("__sep__:")
+  }
+
+  // UIKit stacks 38 pt buttons on a 52 pt pitch. Leave 5 pt below status, 8 pt between
+  // groups and 8 pt above the tabs. UIKit handles keyboard overflow and its dismiss item.
+  private static func threadButtonCount(
+    room: CGFloat?, leading: Int, visible: Int, total: Int
+  ) -> Int {
+    guard let room else { return 0 }
+    let available = room - 5 - 8 - (leading > 0 ? CGFloat(leading) * 52 + 8 : 0)
+    let slots = available < 38 ? 0 : 1 + Int((available - 38) / 52)
+    if visible == total, total <= slots { return total }
+    return min(visible, max(0, slots - 1))
+  }
+
+  // SF Symbols has no robot. Draw the same template glyph as the mobile header.
+  private static let robot = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24)).image { _ in
+    let path = UIBezierPath(roundedRect: CGRect(x: 4, y: 8, width: 16, height: 12), cornerRadius: 2)
+    path.move(to: CGPoint(x: 8, y: 4))
+    path.addLine(to: CGPoint(x: 12, y: 4))
+    path.addLine(to: CGPoint(x: 12, y: 8))
+    for x: CGFloat in [9, 15] {
+      path.move(to: CGPoint(x: x, y: 13))
+      path.addLine(to: CGPoint(x: x, y: 15))
+    }
+    for x: CGFloat in [2, 20] {
+      path.move(to: CGPoint(x: x, y: 14))
+      path.addLine(to: CGPoint(x: x + 2, y: 14))
+    }
+    path.lineWidth = 2
+    path.lineCapStyle = .round
+    path.stroke()
+  }.withRenderingMode(.alwaysTemplate)
+
+  private static func actionImage(_ name: String) -> UIImage? {
+    name == "robot" ? robot : UIImage(systemName: name)
   }
 
   private func apply() {
@@ -633,75 +668,72 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating, UISearchCon
     // Action buttons sit right of the filter button, in their given order.
     // Inline menu buttons are encoded via action id "__menu__:<menuId>" paired with menuItems
     // prefixed "__menu__:<menuId>:". Unprefixed menuItems render a trailing ellipsis menu.
-    // On iPhone Duo, UIKit's vertical rail never overflows and slides extra tools under the tabs,
-    // so >1 trailing tools collapse into a single "More actions" menu (matching apps/mobile's AppBar).
-    let unprefixedMenuItems = menuItems.filter { !$0.id.hasPrefix("__menu__:") }
-    let hasOverflowMenu = !unprefixedMenuItems.isEmpty
-    let totalTrailingTools = actions.count + (hasOverflowMenu ? 1 : 0)
-    let groupTrailing =
-      ComposeTab.isDuoDevice && !inInspector && !isPresentedModal && totalTrailingTools > 1
+    let hasMenu = menuItems.contains { !$0.id.hasPrefix("__menu__:") }
+    let duo = ComposeTab.isDuoDevice && !inInspector && !isPresentedModal
+    let directCount: Int
+    if duo, actions.first?.threadToolVisible != nil {
+      let back = !isRootOfColumn && !item.hidesBackButton
+      let leading = (item.leftBarButtonItems?.count ?? 0) + (back ? 1 : 0)
+      directCount = Self.threadButtonCount(
+        room: ComposeTab.railRoom(), leading: leading,
+        visible: actions.prefix { $0.threadToolVisible == true }.count,
+        total: actions.count + (hasMenu ? 1 : 0))
+    } else {
+      directCount = duo && (actions.count > 1 || hasMenu) ? 0 : actions.count
+    }
+    let hasOverflowMenu = directCount < actions.count || hasMenu
+    let moreLabel = directCount < actions.count && actions.first?.threadToolVisible == nil
+      ? "More actions" : (menuTitle ?? "More")
     let actionKey = actions.map { "\($0.id)|\($0.title)|\($0.systemImage)" }.joined(separator: "\u{1F}")
     let buttonsChanged =
       appliedActionKey != actionKey || appliedHasMenu != hasOverflowMenu
-      || appliedGroupedTrailing != groupTrailing || itemChanged
+      || appliedDirectCount != directCount || itemChanged
     if buttonsChanged {
       appliedActionKey = actionKey
       appliedHasMenu = hasOverflowMenu
-      appliedGroupedTrailing = groupTrailing
+      appliedDirectCount = directCount
       let others = (item.rightBarButtonItems ?? []).filter { button in
         !actionButtons.contains { $0 === button }
       }
-      if groupTrailing {
+      actionButtons = actions.prefix(directCount).map { action in
+        let button: UIBarButtonItem
+        if action.id.hasPrefix("__menu__:") {
+          let menuKey = action.id
+          let menuTitle = action.title
+          let deferred = UIMenu(children: [
+            UIDeferredMenuElement.uncached { [weak self] completion in
+              completion(self?.encodedMenuElements(for: menuKey, title: menuTitle) ?? [])
+            }
+          ])
+          button = UIBarButtonItem(image: Self.actionImage(action.systemImage), menu: deferred)
+        } else {
+          button = UIBarButtonItem(
+            image: Self.actionImage(action.systemImage),
+            primaryAction: UIAction(title: action.title) { [weak self] _ in
+              self?.onActionSelected?.callAndForget(action.id)
+            })
+        }
+        button.accessibilityLabel = action.title
+        if #available(iOS 26.0, *), Self.isStandaloneAction(action.id) {
+          button.sharesBackground = false
+        }
+        return button
+      }
+      if hasOverflowMenu {
         let deferred = UIMenu(children: [
           UIDeferredMenuElement.uncached { [weak self] completion in
-            completion(self?.groupedDuoMenuElements() ?? [])
+            completion(self?.moreMenuElements(dropping: directCount) ?? [])
           }
         ])
         let button = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: deferred)
-        button.accessibilityLabel = "More actions"
-        actionButtons = [button]
-      } else {
-        actionButtons = actions.map { action in
-          let button: UIBarButtonItem
-          if action.id.hasPrefix("__menu__:") {
-            let menuKey = action.id
-            let menuTitle = action.title
-            let deferred = UIMenu(children: [
-              UIDeferredMenuElement.uncached { [weak self] completion in
-                completion(self?.encodedMenuElements(for: menuKey, title: menuTitle) ?? [])
-              }
-            ])
-            button = UIBarButtonItem(image: UIImage(systemName: action.systemImage), menu: deferred)
-          } else {
-            button = UIBarButtonItem(
-              image: UIImage(systemName: action.systemImage),
-              primaryAction: UIAction(title: action.title) { [weak self] _ in
-                self?.onActionSelected?.callAndForget(action.id)
-              })
-          }
-          button.accessibilityLabel = action.title
-          if #available(iOS 26.0, *), Self.isStandaloneAction(action.id) {
-            button.sharesBackground = false
-          }
-          return button
-        }
-        if hasOverflowMenu {
-          let deferred = UIMenu(children: [
-            UIDeferredMenuElement.uncached { [weak self] completion in
-              completion(self?.moreMenuElements() ?? [])
-            }
-          ])
-          let button = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: deferred)
-          button.accessibilityLabel = menuTitle ?? "More"
-          actionButtons.append(button)
-        }
+        button.accessibilityLabel = moreLabel
+        actionButtons.append(button)
       }
       item.rightBarButtonItems = actionButtons.reversed() + others
-    } else if !groupTrailing, hasOverflowMenu, let menuButton = actionButtons.last {
-      let nextLabel = menuTitle ?? "More"
-      if menuButton.accessibilityLabel != nextLabel {
-        menuButton.accessibilityLabel = nextLabel
-      }
+    } else if hasOverflowMenu, let menuButton = actionButtons.last,
+      menuButton.accessibilityLabel != moreLabel
+    {
+      menuButton.accessibilityLabel = moreLabel
     }
 
     if filters.isEmpty || filterInBottomToolbar {
@@ -941,7 +973,7 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating, UISearchCon
     if entry.disabled { attributes.insert(.disabled) }
     return UIAction(
       title: entry.title, subtitle: entry.subtitle,
-      image: UIImage(systemName: entry.systemImage), attributes: attributes,
+      image: Self.actionImage(entry.systemImage), attributes: attributes,
       state: entry.on ? .on : .off
     ) { [weak self] _ in
       self?.onActionSelected?.callAndForget(emittedId)
@@ -961,8 +993,9 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating, UISearchCon
     return actions
   }
 
-  private func moreMenuElements() -> [UIMenuElement] {
+  private func unprefixedMenuElements() -> [UIMenuElement] {
     let unprefixed = menuItems.filter { !$0.id.hasPrefix("__menu__:") }
+    guard !unprefixed.isEmpty else { return [] }
     let actions: [UIMenuElement] = unprefixed.map { entry in
       menuAction(for: entry, emittedId: entry.id)
     }
@@ -972,17 +1005,15 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating, UISearchCon
     return actions
   }
 
-  /// Combines all trailing actions, inline menus, and overflow menu items into one "More actions"
-  /// menu on iPhone Duo so tools never overflow behind the vertical rail's workspace tabs.
-  private func groupedDuoMenuElements() -> [UIMenuElement] {
+  private func moreMenuElements(dropping directCount: Int) -> [UIMenuElement] {
     var elements: [UIMenuElement] = []
-    for action in actions {
+    for action in actions.dropFirst(directCount) {
       if action.id.hasPrefix("__menu__:") {
         let children = encodedMenuElements(for: action.id, title: "")
         elements.append(
           UIMenu(
             title: action.title,
-            image: UIImage(systemName: action.systemImage),
+            image: Self.actionImage(action.systemImage),
             children: children))
       } else {
         elements.append(
@@ -994,10 +1025,7 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating, UISearchCon
           })
       }
     }
-    let overflow = moreMenuElements()
-    if !overflow.isEmpty {
-      elements.append(contentsOf: overflow)
-    }
+    elements.append(contentsOf: unprefixedMenuElements())
     return elements
   }
 

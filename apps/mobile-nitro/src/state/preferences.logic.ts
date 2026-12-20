@@ -3,6 +3,7 @@ import {
   ThreadSwipePreferences,
 } from "@t3tools/client-runtime/state/thread-list";
 import { HostPressureDismissal } from "@t3tools/client-runtime/host-pressure-dismissals";
+import { THREAD_TOOLS, visibleThreadTools } from "@t3tools/client-runtime/mobile-thread-tools";
 import {
   PullRequestListControls,
   PullRequestSavedView,
@@ -276,6 +277,7 @@ const Preferences = Schema.Struct({
   lastThreadProject: Schema.NullOr(ThreadProjectRef),
   navigationTabOrder: Schema.Array(NavigationTabSchema),
   hiddenNavigationTabs: Schema.Array(NavigationTabSchema),
+  visibleThreadTools: Schema.Array(Schema.Literals(THREAD_TOOLS)),
   threadSwipes: ThreadSwipePreferences,
   threadRowLayout: ThreadRowLayoutSchema,
   /** When `threadRowLayout` last changed here or by an agent; only newer agent sets apply. */
@@ -345,6 +347,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   lastThreadProject: null,
   navigationTabOrder: [],
   hiddenNavigationTabs: [],
+  visibleThreadTools: THREAD_TOOLS,
   threadSwipes: DEFAULT_THREAD_SWIPES,
   threadRowLayout: {},
   threadRowLayoutSetAt: "",
@@ -535,6 +538,7 @@ export function decodePreferences(raw: string | undefined): Preferences {
     ),
     navigationTabOrder: decodeNavigationTabs(record.navigationTabOrder),
     hiddenNavigationTabs: decodeNavigationTabs(record.hiddenNavigationTabs),
+    visibleThreadTools: visibleThreadTools(record.visibleThreadTools),
     threadSwipes: fieldOr(ThreadSwipePreferences, record.threadSwipes, DEFAULT_THREAD_SWIPES),
     threadRowLayout: decodeThreadRowLayout(record.threadRowLayout),
     threadRowLayoutSetAt: stringOr(
