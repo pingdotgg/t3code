@@ -1373,7 +1373,6 @@ function threadRun(
     startedAt: run.startedAt === null ? null : DateTime.formatIso(run.startedAt),
     completedAt: run.completedAt === null ? null : DateTime.formatIso(run.completedAt),
     userMessageId: run.userMessageId,
-    ...(run.queueHeld === true ? { queueHeld: true } : {}),
   };
 }
 
@@ -4602,7 +4601,9 @@ const make = Effect.gen(function* () {
           ? {}
           : { pendingQuestionRequestIds: result.pendingQuestionRequestIds }),
         timedOut: result.timedOut,
-        ...(result.run?.status === "queued" && result.run.queueHeld === true
+        ...(result.run?.status === "queued" &&
+        result.run.queueHeld === true &&
+        target.thread.limitRecovery?.autoResume !== true
           ? { queueHeld: true }
           : {}),
         ...(wakesCaller ? { next: ORCHESTRATOR_MCP_RUNNING_TASK_NEXT } : {}),

@@ -61,8 +61,8 @@ import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 const WAIT_SLICE_MS = 15_000;
 const WAKE_GRACE_MS = 10_000;
 const WAKE_POLL_MS = 500;
-// Post-turn git checkpoint capture on large repos can exceed 30 s before requeueUnreadSteers runs.
-const STEER_REQUEUE_GRACE_MS = 120_000;
+// The server requeues unread steers and releases holds after checkpoint capture, which can exceed 30 s on large repos.
+const RUN_END_GRACE_MS = 120_000;
 const STEER_POLL_MS = 500;
 // A provider without receipts shows a steer as completed at once, and may still refuse it as the turn ends.
 const STEER_CONFIRM_MS = 2_000;
@@ -884,7 +884,7 @@ export const waitForRun = Effect.fn("cli.thread.waitForRun")(function* (
       ...(waited.output === undefined ? {} : { output: waited.output }),
     }) satisfies WaitOutcome;
   const ownRun = Effect.gen(function* () {
-    let heldWhileIdle = false;
+    let heldSince: number | undefined;
     while (true) {
       const waited = yield* waitSlice(WAIT_SLICE_MS);
       if (!waited.timedOut) return ended(waited);
@@ -901,11 +901,15 @@ export const waitForRun = Effect.fn("cli.thread.waitForRun")(function* (
         const recheck = yield* waitSlice(1);
         return recheck.timedOut ? ({ type: "needs_input" } satisfies WaitOutcome) : ended(recheck);
       }
-      // A completing run releases the held messages of agents, the CLI's included, shortly
-      // after it ends, so only a hold that outlasts a slice on an idle thread needs a person.
-      const held = waited.queueHeld === true && thread.activeRunId === null;
-      if (held && heldWhileIdle) return { type: "held" } satisfies WaitOutcome;
-      heldWhileIdle = held;
+      // A completed run releases the held messages of agents, the CLI's included, once its
+      // checkpoint is captured, so only a hold that outlasts that on an idle thread needs a person.
+      if (waited.queueHeld === true && thread.activeRunId === null) {
+        const now = yield* Clock.currentTimeMillis;
+        heldSince ??= now;
+        if (now - heldSince >= RUN_END_GRACE_MS) return { type: "held" } satisfies WaitOutcome;
+      } else {
+        heldSince = undefined;
+      }
     }
   });
   const outcome = yield* ownRun;
@@ -983,7 +987,7 @@ const steerAfterRunEnd = Effect.fn("cli.thread.steerAfterRunEnd")(function* (
       (run) => run.userMessageId === messageId && !endedRunIds.has(run.runId),
     ),
   });
-  const deadline = (yield* Clock.currentTimeMillis) + STEER_REQUEUE_GRACE_MS;
+  const deadline = (yield* Clock.currentTimeMillis) + RUN_END_GRACE_MS;
   let scanWholeTimeline = true;
   let confirmBy: number | undefined;
   while (true) {
@@ -1000,7 +1004,8 @@ const steerAfterRunEnd = Effect.fn("cli.thread.steerAfterRunEnd")(function* (
       found = lookup(page);
       if (
         scanWholeTimeline &&
-        found.movedRun === undefined &&
+        // A cancelled run may have been promoted into a steer that is off this page.
+        (found.movedRun === undefined || found.movedRun.status === "cancelled") &&
         found.steer === undefined &&
         page.earlierPosition != null
       ) {
@@ -1084,7 +1089,12 @@ const finishRun = Effect.fn("cli.thread.finishRun")(function* (
   let steerAfterPosition = -1;
   let failedRunId: RunId | undefined;
   const endedRunIds = new Set<RunId>();
-  while (input.steerMessageId !== undefined && outcome.type === "ended") {
+  // A rolled-back turn is hidden with its steer, so there is nothing left to look up.
+  while (
+    input.steerMessageId !== undefined &&
+    outcome.type === "ended" &&
+    outcome.status !== "rolled_back"
+  ) {
     endedRunIds.add(waitedRunId);
     if (outcome.runId !== null) endedRunIds.add(outcome.runId);
     if (outcome.status === "failed") failedRunId = outcome.runId ?? waitedRunId;

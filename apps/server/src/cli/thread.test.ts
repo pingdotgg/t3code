@@ -1007,11 +1007,21 @@ it.effect("--wait stops on a hold only once no running turn can release it", () 
       status: "completed",
     });
 
-    const stuck = scriptedTools({
-      t3_thread_wait: [held, held],
-      t3_thread_read: [idle, idle],
-    });
-    assert.deepStrictEqual(yield* waitForRun(stuck.tools, threadId, runId), { type: "held" });
+    let slices = 0;
+    const stuck = {
+      call: ((tool: string) =>
+        tool === "t3_thread_wait"
+          ? TestClock.adjust("15 seconds").pipe(
+              Effect.map(() => {
+                slices += 1;
+                return held;
+              }),
+            )
+          : Effect.succeed(idle)) as ThreadTools["call"],
+    } satisfies ThreadTools;
+    assert.deepStrictEqual(yield* waitForRun(stuck, threadId, runId), { type: "held" });
+    // Two minutes of slices after the first one that saw the hold.
+    assert.strictEqual(slices, 9);
   }),
 );
 
@@ -1125,7 +1135,7 @@ it.effect(
         item(position, { runId, type: "assistant_message", text: "DONE STEERED" });
       // The server requeues an unread steer by moving its one item to the message's own run,
       // and hides that item while the run is queued or was cancelled before it started.
-      const requeuedRun = (status: string, fields: Record<string, unknown> = {}) => ({
+      const requeuedRun = (status: string) => ({
         runId: requeued,
         ordinal: 2,
         status,
@@ -1136,7 +1146,6 @@ it.effect(
           status === "queued" || status === "cancelled" ? null : "2026-01-01T00:00:01.000Z",
         completedAt: null,
         userMessageId: "message-1",
-        ...fields,
       });
       const pendingSteer = { items: [before, steer(1, runningRun, "pending")] };
       const queuedRequeue = { items: [before], runs: [requeuedRun("queued")] };
@@ -1205,7 +1214,7 @@ it.effect(
           views: [
             {
               items: [before, item(1, { runId: runningRun, type: "error", text: "Login expired" })],
-              runs: [requeuedRun("queued", { queueHeld: true })],
+              runs: [requeuedRun("queued")],
             },
           ],
           waited: [runningRun, requeued, requeued],
@@ -1215,10 +1224,7 @@ it.effect(
         },
         {
           name: "requeued, then held while the CLI waits on it",
-          views: [
-            queuedRequeue,
-            { items: [before], runs: [requeuedRun("queued", { queueHeld: true })] },
-          ],
+          views: [queuedRequeue],
           waited: [runningRun, requeued, requeued],
           stillQueued: requeued,
           json: true,
@@ -1265,6 +1271,13 @@ it.effect(
           fails: { tag: "ThreadSteerNotDeliveredError", message: "without confirming" },
         },
         {
+          name: "rolled back with its turn",
+          views: [{ items: [before] }],
+          waited: [runningRun],
+          runStatus: { [runningRun]: "rolled_back" },
+          fails: { tag: "ThreadRunEndedError", message: "rolled_back" },
+        },
+        {
           name: "still pending at the deadline",
           views: [pendingSteer],
           waited: [runningRun],
@@ -1283,7 +1296,8 @@ it.effect(
                 return Effect.succeed(sendResult("steered", runningRun));
               case "t3_thread_wait": {
                 const queued = args.runId === scenario.stillQueued;
-                return Effect.succeed({
+                // Two held slices span the two minutes a finished turn has to release the hold.
+                return Effect.as(queued ? TestClock.adjust("2 minutes") : Effect.void, {
                   structuredContent: {
                     threadId,
                     runId: args.runId,
