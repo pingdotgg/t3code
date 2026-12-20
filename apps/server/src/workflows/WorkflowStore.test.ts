@@ -652,6 +652,11 @@ it.effect("reads that run on every change or sweep do not read every run", () =>
       yield* store.runTags("r2", ["pr"]);
       const pr = { kind: "pullRequest", key: "me/app#1", address: { n: 1 }, title: "Fix" };
       yield* store.runSubject("r2", { ...pr, url: "https://x/pr/1" });
+      yield* sql`
+        WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ${WorkflowStore.SUBJECT_FIRST_MAX_RUNS})
+        INSERT INTO workflow_runs (run_id, workflow, version, engine_tag, idempotency_key, title, status, started_at, updated_at, subject_kind, subject_key, subject_url)
+        SELECT 'busy' || i, 'busy', 1, 'busy@1', 'busy' || i, 'busy', 'completed', '2000-01-01', '2000-01-01', 'pullRequest', 'me/app#2', 'https://x/pr/2' FROM n
+      `;
       const reads = {
         list: store.runs(undefined),
         listOfStatus: store.runs("skipped"),
@@ -663,6 +668,10 @@ it.effect("reads that run on every change or sweep do not read every run", () =>
         listOfCompletedSubjectUrl: store.runsWhere({
           status: "completed",
           subject: "https://x/pr/1",
+        }),
+        listOfCompletedBusySubject: store.runsWhere({
+          status: "completed",
+          subject: "https://x/pr/2",
         }),
         listOfCompletedSubjectKey: store.runsWhere({
           status: "completed",
@@ -721,6 +730,13 @@ it.effect("reads that run on every change or sweep do not read every run", () =>
           JSON.stringify(plan),
         );
       }
+      // Except a subject with many runs, which is quicker found along the status index than sorted.
+      assert.isTrue(
+        plans.listOfCompletedBusySubject!.some((detail) =>
+          detail.includes("workflow_runs_status_started"),
+        ),
+        JSON.stringify(plans.listOfCompletedBusySubject),
+      );
       assert.deepStrictEqual(
         (yield* store.runsWhere({ status: "completed", subject: "https://x/pr/1" })).map(
           (run) => run.run_id,

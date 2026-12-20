@@ -216,6 +216,8 @@ export const detailCut = (text: string) => cutGraphemes(text, DETAIL_KEPT);
 const SIGNAL_IDS_KEPT = Duration.days(7);
 const REFERENCE_TITLE_KEPT = 300;
 const SUBJECT_TITLE_KEPT = 200;
+// Past this many runs, sorting a subject's runs costs more than walking the status index to them.
+export const SUBJECT_FIRST_MAX_RUNS = 500;
 const subjectTitle = (title: string) => cutGraphemes(title, SUBJECT_TITLE_KEPT);
 const idsKeptUntil = Effect.map(DateTime.now, (at) =>
   DateTime.formatIso(DateTime.addDuration(at, SIGNAL_IDS_KEPT)),
@@ -1826,11 +1828,18 @@ export const make = Effect.gen(function* () {
           ? sql`r.run_id IN (SELECT w.run_id FROM workflow_waits w WHERE ${open(kind)})`
           : sql`EXISTS (SELECT 1 FROM workflow_waits w WHERE w.run_id = r.run_id AND ${open(kind)})`;
       // Completed history is most runs, so its index walks unrelated runs between a subject's few.
-      // Unary plus keeps the equality but hides it from the planner, which then starts from the subject.
+      // Unary plus hides the status from the planner, which then starts from the subject. That sorts
+      // every run of the subject on each page, so a subject with many runs keeps the status index.
       const subjectFirst =
         filter.status === "completed" &&
         filter.subject !== undefined &&
-        filter.workflow === undefined;
+        filter.workflow === undefined &&
+        (yield* sql<{ readonly runs: number }>`
+          SELECT count(*) AS runs FROM (
+            SELECT 1 FROM workflow_runs r WHERE ${subjectMatch(filter.subject)}
+            LIMIT ${SUBJECT_FIRST_MAX_RUNS}
+          )
+        `)[0]!.runs < SUBJECT_FIRST_MAX_RUNS;
       // Only the filters given, so SQLite can use an index for them.
       const where = sql.and([
         ...(filter.workflow === undefined ? [] : [sql`workflow = ${filter.workflow}`]),
@@ -1876,8 +1885,8 @@ export const make = Effect.gen(function* () {
         SELECT ${columns} FROM workflow_runs r ${index}
         WHERE ${where}
         ORDER BY started_at DESC, rowid DESC LIMIT ${filter.limit ?? 500}
-      `.pipe(Effect.orDie);
-    }),
+      `;
+    }, Effect.orDie),
     runs: Effect.fn("WorkflowStore.runs")(function* (status, result) {
       const columns = result === "preview" ? previewColumns : summaryColumns;
       const rows = yield* (
