@@ -196,9 +196,17 @@
       "types": "./src/scheduledTaskSendMode.ts",
       "default": "./src/scheduledTaskSendMode.ts"
     },
+    "./scheduled-task-templates": {
+      "types": "./src/scheduledTaskTemplates.ts",
+      "default": "./src/scheduledTaskTemplates.ts"
+    },
     "./scheduled-task-time-zone": {
       "types": "./src/scheduledTaskTimeZone.ts",
       "default": "./src/scheduledTaskTimeZone.ts"
+    },
+    "./scheduled-task-model": {
+      "types": "./src/scheduledTaskModel.ts",
+      "default": "./src/scheduledTaskModel.ts"
     },
     "./scheduled-task-worktree": {
       "types": "./src/scheduledTaskWorktree.ts",
@@ -440,6 +448,10 @@
       "types": "./src/state/projectGrouping.ts",
       "default": "./src/state/projectGrouping.ts"
     },
+    "./state/scratch-project-title": {
+      "types": "./src/state/scratchProjectTitle.ts",
+      "default": "./src/state/scratchProjectTitle.ts"
+    },
     "./state/relay": {
       "types": "./src/state/relayDiscovery.ts",
       "default": "./src/state/relayDiscovery.ts"
@@ -636,6 +648,10 @@
       "types": "./src/state/threadSearch.ts",
       "default": "./src/state/threadSearch.ts"
     },
+    "./state/thread-alert-kinds": {
+      "types": "./src/state/threadAlertKinds.ts",
+      "default": "./src/state/threadAlertKinds.ts"
+    },
     "./state/thread-visits": {
       "types": "./src/state/threadVisits.ts",
       "default": "./src/state/threadVisits.ts"
@@ -795,6 +811,10 @@
     "./pull-request-checks": {
       "types": "./src/pullRequestChecks.ts",
       "default": "./src/pullRequestChecks.ts"
+    },
+    "./pull-request-actions": {
+      "types": "./src/pullRequestActions.ts",
+      "default": "./src/pullRequestActions.ts"
     },
     "./pull-request-editing": {
       "types": "./src/pullRequestEditing.ts",
