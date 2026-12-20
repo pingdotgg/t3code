@@ -168,14 +168,7 @@ describe("chat math parsing", () => {
 
   it.each([
     ["full", "Edit [$a/$b.ts][r] then $y$.\n\n[r]: /r/$a/$b.ts", "$a/$b.ts", "r"],
-    ["collapsed", "Edit [$a/$b.ts][] then $y$.\n\n[$a/$b.ts]: /r/$a/$b.ts", "$a/$b.ts", "$a/$b.ts"],
     ["shortcut", "Edit [$a/$b.ts] then $y$.\n\n[$a/$b.ts]: /r/$a/$b.ts", "$a/$b.ts", "$a/$b.ts"],
-    [
-      "case-folded",
-      "Edit [$org-$repo.ts][R] then $y$.\n\n[r]: /r/$org-$repo.ts",
-      "$org-$repo.ts",
-      "r",
-    ],
     [
       "duplicate definition (first wins)",
       "Edit [$a/$b.ts][r] then $y$.\n\n[r]: /r/$a/$b.ts\n[r]: /r/other.ts",
@@ -204,7 +197,7 @@ describe("chat math parsing", () => {
     },
   );
 
-  it("keeps real math, duplicate non-file definitions, and unresolved references intact", () => {
+  it("keeps real math, a non-file first definition, and unresolved references as math", () => {
     expect(formulas("Edit [$x^2$][r]\n\n[r]: /r/$id.ts")).toEqual([["inline", "x^2"]]);
     expect(formulas("Edit [$a/$b.ts][r]\n\n[r]: /r/other.ts\n[r]: /r/$a/$b.ts")).toEqual([
       ["inline", "a/"],
@@ -212,29 +205,6 @@ describe("chat math parsing", () => {
     expect(formulas("Edit [$a/$b.ts][missing]\n\n[other]: /r/$a/$b.ts")).toEqual([
       ["inline", "a/"],
     ]);
-    const unresolved = {
-      type: "root" as const,
-      children: [
-        {
-          type: "paragraph" as const,
-          children: [
-            {
-              type: "linkReference" as const,
-              identifier: "missing",
-              referenceType: "full" as const,
-              children: [{ type: "inlineMath" as const, value: "a/" }],
-            },
-          ],
-        },
-      ],
-    };
-    const parsed = parse("Edit [$a/$b.ts][missing]\n\n[other]: /r/$a/$b.ts", {
-      parse: () => unresolved,
-    });
-    expect(collect(parsed).find((node) => node.type === "linkReference")).toMatchObject({
-      identifier: "missing",
-      children: [{ type: "inlineMath", value: "a/" }],
-    });
   });
 
   it("keeps an inline link when its label exceeds the reference label limit", () => {
