@@ -27,12 +27,9 @@ import {
   PilcrowIcon,
   Rows3Icon,
   TextWrapIcon,
-  ChevronRightIcon,
-  ChevronsDownUpIcon,
-  ChevronsUpDownIcon,
 } from "lucide-react";
 import * as Schema from "effect/Schema";
-import { memo, type MouseEvent, useContext, useEffect, useRef, useState } from "react";
+import { type MouseEvent, useContext, useEffect, useRef, useState } from "react";
 import { useCodeViewFileReveal } from "./diffs/useCodeViewFileReveal";
 import { useCodeViewScrollRestore } from "./diffs/useCodeViewScrollRestore";
 import { useFilesystemReadAccess } from "~/state/filesystem";
@@ -81,7 +78,6 @@ import {
   resolveFileDiffPath,
 } from "../lib/diffRendering";
 import { PREFERRED_HIGHLIGHTER } from "../lib/syntaxHighlighting";
-import { withNewFilesFolded } from "../lib/diffCollapse";
 import { LIVE_REFRESH_MIN_INTERVAL_MS, useLiveRefresh } from "../hooks/useLiveRefresh";
 import {
   useProject,
@@ -146,7 +142,6 @@ import { useUiTranslation } from "../hooks/useUiTranslation";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "./ui/select";
 import { createGitDiffFileContentsLoader } from "../lib/diffFileContents";
 
-import { observeIntersection } from "~/lib/observeIntersection";
 import { useReviewFilePatches } from "./diffs/useReviewFilePatches";
 import { DiffFileStatus } from "./diffs/DiffFileStatus";
 import { projectCommitUrl } from "@t3tools/client-runtime/change-request-links";
@@ -168,67 +163,6 @@ const NO_GIT_REPOSITORIES: ReturnType<typeof threadChangedRepositories> = Object
 const NO_TURN_DIFF_SECTIONS: ReadonlyArray<TurnDiffSection> = [];
 const EMPTY_FILE_TREE_ENTRIES: ReturnType<typeof diffFileTreeEntries> = [];
 const DIFF_FILE_TREE_STORAGE_KEY = "t3code.diffFileTreeOpen";
-
-const EMPTY_COLLAPSED_DIFF_FILE_KEYS: ReadonlySet<string> = new Set();
-
-// The diff view calls its header slots again for every file whenever the panel renders;
-// memo keeps a file's header from rendering again while its own props are unchanged.
-const DiffFileCollapseToggle = memo(function DiffFileCollapseToggle({
-  filePath,
-  fileKey,
-  collapsed,
-  needsLoad,
-  onToggle,
-  onLoadFile,
-}: {
-  filePath: string;
-  fileKey: string;
-  collapsed: boolean;
-  needsLoad: boolean;
-  onToggle: (fileKey: string) => void;
-  onLoadFile: (filePath: string) => void;
-}) {
-  const t = useUiTranslation();
-  const gt = useGT();
-  return (
-    <SharedTooltipTrigger
-      render={
-        <Button
-          size="icon-micro"
-          variant="ghost"
-          className="-ms-0.5"
-          aria-label={
-            collapsed ? gt`Expand ${{ path: filePath }}` : gt`Collapse ${{ path: filePath }}`
-          }
-          aria-expanded={!collapsed}
-          ref={(node) => {
-            if (!node || !needsLoad) return;
-            return observeIntersection(
-              node,
-              (entry) => {
-                if (entry.isIntersecting) onLoadFile(filePath);
-              },
-              { rootMargin: "600px" },
-            );
-          }}
-          data-diff-file-key={fileKey}
-          onClick={(event) => {
-            event.stopPropagation();
-            onToggle(fileKey);
-          }}
-        />
-      }
-      label={collapsed ? t("Expand diff") : t("Collapse diff")}
-      side="top"
-    >
-      {collapsed ? (
-        <ChevronRightIcon className="size-4 text-muted-foreground/80" />
-      ) : (
-        <ChevronDownIcon className="size-4 text-muted-foreground/80" />
-      )}
-    </SharedTooltipTrigger>
-  );
-});
 
 function DiffFileHeaderSuffix({
   fileDiff,
@@ -324,12 +258,13 @@ export default function DiffPanel({
   const resolvedTheme = useRenderedAppearance();
   const codeTheme = useCodeTheme();
   const settings = useClientSettings((settings) => ({
+    fileTreeLayout: settings.fileTreeLayout,
     diffIgnoreWhitespace: settings.diffIgnoreWhitespace,
-    diffFilesCollapsed: settings.diffFilesCollapsed,
     diffLayout: settings.diffLayout,
     timestampFormat: settings.timestampFormat,
     wordWrap: settings.wordWrap,
   }));
+  const fileTreeLayout = settings.fileTreeLayout;
   const diffLayout = settings.diffLayout;
   const [wordWrapOverride, setWordWrapOverride] = useState<boolean | null>(null);
   const wordWrap = wordWrapOverride ?? settings.wordWrap;
@@ -1089,44 +1024,12 @@ export default function DiffPanel({
     if (!lazySource || previewFilePath === null || readyFilePaths.has(previewFilePath)) return;
     requestFile(previewFilePath);
   }, [lazySource, previewFilePath, readyFilePaths, requestFile]);
-  const defaultCollapsedDiffFileKeys =
-    !toolCallSelection && settings.diffFilesCollapsed
-      ? new Set(shownFileEntries.map((entry) => entry.fileKey))
-      : EMPTY_COLLAPSED_DIFF_FILE_KEYS;
-  const storedCollapsedDiffFileKeys = useDiffPanelSessionStore((state) =>
-    collapseScopeKey ? state.collapsedFileKeysByScopeKey[collapseScopeKey] : undefined,
-  );
-  const knownDiffFileKeys = useDiffPanelSessionStore((state) =>
-    collapseScopeKey ? state.knownFileKeysByScopeKey[collapseScopeKey] : undefined,
-  );
-  const collapsedDiffFileKeys = withNewFilesFolded(
-    storedCollapsedDiffFileKeys,
-    knownDiffFileKeys,
-    defaultCollapsedDiffFileKeys,
-  );
-  const diffFileKeys = shownFileEntries.map((entry) => entry.fileKey);
-  const allDiffFilesCollapsed =
-    diffFileKeys.length > 0 && diffFileKeys.every((key) => collapsedDiffFileKeys.has(key));
-  const updateCollapsedDiffFiles = (
-    update: (current: ReadonlySet<string>) => ReadonlySet<string>,
-  ) => {
-    if (!collapseScopeKey) return;
-    useDiffPanelSessionStore
-      .getState()
-      .updateCollapsedFileKeys(
-        collapseScopeKey,
-        diffFileKeys,
-        defaultCollapsedDiffFileKeys,
-        update,
-      );
-  };
   const codeViewFiles = previewFileEntries.map(({ fileDiff, fileKey, fileVersion }) => ({
     fileDiff,
     filePath: resolveFileDiffPath(fileDiff),
     fileKey,
     fileVersion,
-    collapsed:
-      collapsedDiffFileKeys.has(fileKey) || fileDiff.cacheKey?.endsWith(":pending") === true,
+    collapsed: fileDiff.cacheKey?.endsWith(":pending") === true,
   }));
   const pendingFiles = renderableFiles.filter(
     (file) => file.cacheKey?.endsWith(":pending") && resolveFileDiffPath(file) === previewFilePath,
@@ -1161,11 +1064,6 @@ export default function DiffPanel({
     if (!file) return false;
     setPreviewSelection({ scope: collapseScopeKey, path: filePath });
     codeViewScroll.discard();
-    updateCollapsedDiffFiles((current) => {
-      const next = new Set(current);
-      next.delete(file.fileKey);
-      return next;
-    });
     if (lazySource) requestFile(filePath);
     codeViewReveal.request(file.fileKey);
     return true;
@@ -1328,41 +1226,6 @@ export default function DiffPanel({
       );
     },
   );
-  const toggleDiffFileCollapsed = useStableCallback((fileKey: string) => {
-    const file = renderableFileEntries.find((file) => file.fileKey === fileKey);
-    if (lazySource && file) requestFile(resolveFileDiffPath(file.fileDiff));
-    const pending = file?.fileDiff.cacheKey?.endsWith(":pending") === true;
-    updateCollapsedDiffFiles((current) => {
-      const next = new Set(current);
-      if (pending || next.has(fileKey)) {
-        next.delete(fileKey);
-      } else {
-        next.add(fileKey);
-      }
-      return next;
-    });
-  });
-  const setDiffFileCollapsed = useStableCallback((fileKey: string, collapsed: boolean) => {
-    updateCollapsedDiffFiles((current) => {
-      if (current.has(fileKey) === collapsed) return current;
-      const next = new Set(current);
-      if (collapsed) next.add(fileKey);
-      else next.delete(fileKey);
-      return next;
-    });
-  });
-
-  const toggleDiffFileCollapse = () => {
-    codeViewScroll.discard();
-    updateCollapsedDiffFiles((current) => {
-      const next = new Set(current);
-      for (const key of diffFileKeys) {
-        if (allDiffFilesCollapsed) next.delete(key);
-        else next.add(key);
-      }
-      return next;
-    });
-  };
   const selectTurn = (runId: RunId) => {
     if (!threadRef) return;
     if (repository) useDiffPanelStore.getState().selectRepository(threadRef, repository.id);
@@ -1907,32 +1770,6 @@ export default function DiffPanel({
           </Tooltip>
         )}
         <DiffFileFilterMenu filters={fileFilters} />
-        {renderableFileEntries.length > 0 && (
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  type="button"
-                  size="icon-sm"
-                  variant="ghost"
-                  aria-label={
-                    allDiffFilesCollapsed ? t("Expand all files") : t("Collapse all files")
-                  }
-                  onClick={toggleDiffFileCollapse}
-                />
-              }
-            >
-              {allDiffFilesCollapsed ? (
-                <ChevronsUpDownIcon className="size-3.5" />
-              ) : (
-                <ChevronsDownUpIcon className="size-3.5" />
-              )}
-            </TooltipTrigger>
-            <TooltipPopup side="top">
-              {allDiffFilesCollapsed ? t("Expand all files") : t("Collapse all files")}
-            </TooltipPopup>
-          </Tooltip>
-        )}
         <span className={cn("contents", narrowHeaderHidden)}>
           <ToggleGroup
             aria-label={t("Diff layout")}
@@ -1990,7 +1827,7 @@ export default function DiffPanel({
         >
           <PilcrowIcon className="size-3.5" />
         </SharedTooltipTrigger>
-        {diffFileKeys.length > 0 && (
+        {shownFileEntries.length > 0 && (
           <SharedTooltipTrigger
             render={
               <Toggle
@@ -2130,7 +1967,13 @@ export default function DiffPanel({
             ) : (lazySource || renderablePatch?.kind === "files") && !workerPoolReady ? (
               <DiffPanelLoadingState label={selectedPatchLoadingLabel} />
             ) : lazySource || renderablePatch?.kind === "files" ? (
-              <div className="flex min-h-0 flex-1 overflow-hidden">
+              <div
+                className={cn(
+                  "flex min-h-0 flex-1 overflow-hidden",
+                  fileTreeLayout === "vertical" && "flex-col",
+                )}
+                data-file-tree-layout={fileTreeLayout}
+              >
                 <div
                   className="min-h-0 min-w-0 flex-1"
                   aria-keyshortcuts="Space Shift+Space"
@@ -2141,7 +1984,6 @@ export default function DiffPanel({
                   onClickCapture={(event) => {
                     const action = getDiffHeaderClickAction(event.nativeEvent);
                     if (action?.type === "open") openDiffFile(action.filePath);
-                    else if (action?.type === "toggle") toggleDiffFileCollapsed(action.fileKey);
                   }}
                   onContextMenuCapture={(event) => {
                     const composedPath = event.nativeEvent.composedPath?.() ?? [];
@@ -2208,22 +2050,6 @@ export default function DiffPanel({
                             },
                           }
                         : {})}
-                      onFileCollapsedChange={setDiffFileCollapsed}
-                      renderHeaderPrefix={(fileDiff, fileKey, collapsed) => {
-                        return (
-                          <DiffFileCollapseToggle
-                            filePath={resolveFileDiffPath(fileDiff)}
-                            fileKey={fileKey}
-                            collapsed={collapsed}
-                            needsLoad={Boolean(
-                              fileDiff.cacheKey?.endsWith(":pending") &&
-                              !collapsedDiffFileKeys.has(fileKey),
-                            )}
-                            onToggle={toggleDiffFileCollapsed}
-                            onLoadFile={requestFile}
-                          />
-                        );
-                      }}
                       options={{
                         diffStyle: diffLayout === "split" ? "split" : "unified",
                         lineDiffType: "none",
@@ -2241,11 +2067,23 @@ export default function DiffPanel({
                 {fileTreeOpen ? (
                   <FileExplorerPane
                     resizable
-                    storageKey="t3code:diff-file-tree-width"
+                    orientation={fileTreeLayout}
+                    storageKey={
+                      fileTreeLayout === "vertical"
+                        ? "t3code:diff-file-tree-height"
+                        : "t3code:diff-file-tree-width"
+                    }
                     defaultWidthFraction={0.3}
+                    defaultHeightFraction={0.3}
                     resizeLabel={gt`Resize Changes files`}
                   >
                     <DiffFileTree
+                      layout={fileTreeLayout}
+                      onToggleLayout={() =>
+                        void updateClientSettings({
+                          fileTreeLayout: fileTreeLayout === "vertical" ? "horizontal" : "vertical",
+                        })
+                      }
                       ariaLabel={gt`${{ section: reviewSectionTitle }} files`}
                       entries={fileTreeEntries}
                       selectedPath={previewFilePath}

@@ -141,6 +141,7 @@ describe("built-in preferences", () => {
       boringSidebarMultilineRows: true,
       threadPopoutWindowsEnabled: true,
       branchIssuesPlacement: "separate",
+      fileTreeLayout: "vertical",
       timestampFormat: "24-hour",
       wordWrap: true,
       mathRenderingEnabled: true,
@@ -161,6 +162,7 @@ describe("built-in preferences", () => {
       composerRichTextEnabled: true,
       threadPopoutWindowsEnabled: false,
       branchIssuesPlacement: "inline",
+      fileTreeLayout: "horizontal",
       wordWrap: false,
     };
     expect(

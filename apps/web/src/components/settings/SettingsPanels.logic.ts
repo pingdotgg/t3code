@@ -339,6 +339,9 @@ export function getChangedUnifiedSettingLabels(
     ...(settings.diffFilesCollapsed !== DEFAULT_UNIFIED_SETTINGS.diffFilesCollapsed
       ? [resolve(msg("Default diff file state"))]
       : []),
+    ...(settings.fileTreeLayout !== DEFAULT_UNIFIED_SETTINGS.fileTreeLayout
+      ? [resolve(msg("File tree layout"))]
+      : []),
     ...(settings.diffIgnoreWhitespace !== DEFAULT_UNIFIED_SETTINGS.diffIgnoreWhitespace
       ? [resolve(msg("Diff whitespace changes"))]
       : []),

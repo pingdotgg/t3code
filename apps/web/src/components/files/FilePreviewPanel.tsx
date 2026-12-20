@@ -80,7 +80,7 @@ import { fileManagerActionForPath } from "~/components/chat/OpenInPicker.logic";
 import { MediaVideoPlayer } from "~/components/media/MediaVideoPlayer";
 import { MediaActions, type MediaActionSource } from "~/components/media/MediaActions";
 import { useRemoteOpenState } from "~/remoteOpen";
-import { useClientSettings } from "~/hooks/useSettings";
+import { updateClientSettings, useClientSettings } from "~/hooks/useSettings";
 import { useTheme } from "~/hooks/useTheme";
 import { useUiTranslation } from "../../hooks/useUiTranslation";
 import { UiTranslator } from "@t3tools/shared/uiLocale";
@@ -1548,6 +1548,7 @@ function FilePreviewPanelContent({
   const sizeFormat = new Intl.NumberFormat(useFormattingLocale());
   const { resolvedTheme } = useTheme();
   const defaultWordWrap = useClientSettings((settings) => settings.wordWrap);
+  const fileTreeLayout = useClientSettings((settings) => settings.fileTreeLayout);
   const [wordWrapOverride, setWordWrapOverride] = useState<boolean | null>(null);
   const wordWrap = wordWrapOverride ?? defaultWordWrap;
   const canOperatePreview = useEnvironmentScope(environmentId, AuthPreviewOperateScope);
@@ -2057,9 +2058,18 @@ function FilePreviewPanelContent({
           )}`}
         </div>
       ) : null}
-      <div className="flex min-h-0 flex-1 overflow-hidden">
+      <div
+        className={cn(
+          "flex min-h-0 flex-1 overflow-hidden",
+          fileTreeLayout === "vertical" && "flex-col",
+        )}
+        data-file-tree-layout={previewPath ? fileTreeLayout : undefined}
+      >
         <div
-          className={cn("min-w-0 flex-1 flex-col overflow-hidden", previewPath ? "flex" : "hidden")}
+          className={cn(
+            "min-h-0 min-w-0 flex-1 flex-col overflow-hidden",
+            previewPath ? "flex" : "hidden",
+          )}
         >
           {mayOpenEditor ? (
             // Panel focus lands here and passes to the editor once it attaches. sr-only keeps the
@@ -2268,7 +2278,11 @@ function FilePreviewPanelContent({
           ) : null}
         </div>
         {showExplorer ? (
-          <FileExplorerPane resizable={Boolean(previewPath)}>
+          <FileExplorerPane
+            resizable={Boolean(previewPath)}
+            orientation={fileTreeLayout}
+            defaultHeightFraction={0.3}
+          >
             <div
               className="contents"
               onClick={focusEditorOnTreeRowClickOrEnter}
@@ -2282,6 +2296,15 @@ function FilePreviewPanelContent({
                 cwd={hostFolderPath ?? cwd}
                 projectName={hostFolderPath ?? projectName}
                 hostFolder={hostFolderPath !== null}
+                layout={previewPath ? fileTreeLayout : "horizontal"}
+                {...(previewPath
+                  ? {
+                      onToggleLayout: () =>
+                        void updateClientSettings({
+                          fileTreeLayout: fileTreeLayout === "vertical" ? "horizontal" : "vertical",
+                        }),
+                    }
+                  : {})}
                 selectedPath={
                   hostFolderPath === null
                     ? relativePath

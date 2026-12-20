@@ -3,6 +3,7 @@ import { useEnvironmentSettingTargets } from "./useEnvironmentSettingTargets";
 import type { ProviderInstanceId } from "@t3tools/contracts";
 import type {
   DiffLayout,
+  FileTreeLayout,
   ResponseStreamingMode,
   QuitConfirmationMode,
 } from "@t3tools/contracts/settings";
@@ -238,6 +239,11 @@ const TIMESTAMP_FORMAT_LABELS = {
 const DIFF_LAYOUT_LABELS: Record<DiffLayout, string | Msg> = {
   stacked: msg({ context: "diff layout" })`Stacked`,
   split: msg({ context: "diff layout" })`Split`,
+};
+
+const FILE_TREE_LAYOUT_LABELS: Record<FileTreeLayout, string | Msg> = {
+  vertical: msg({ context: "file tree layout" })`Top and bottom`,
+  horizontal: msg({ context: "file tree layout" })`Side by side`,
 };
 
 const QUIT_CONFIRMATION_MODE_LABELS: Record<QuitConfirmationMode, string> = {
@@ -655,6 +661,7 @@ function useSettingsRestore(onRestored: () => void) {
       wordWrap: DEFAULT_UNIFIED_SETTINGS.wordWrap,
       persistComposerContextStrip: DEFAULT_UNIFIED_SETTINGS.persistComposerContextStrip,
       diffFilesCollapsed: DEFAULT_UNIFIED_SETTINGS.diffFilesCollapsed,
+      fileTreeLayout: DEFAULT_UNIFIED_SETTINGS.fileTreeLayout,
       diffIgnoreWhitespace: DEFAULT_UNIFIED_SETTINGS.diffIgnoreWhitespace,
       diffLayout: DEFAULT_UNIFIED_SETTINGS.diffLayout,
       proactivePanelsEnabled: DEFAULT_UNIFIED_SETTINGS.proactivePanelsEnabled,
@@ -1649,6 +1656,46 @@ export function DiffsSettingsPanel() {
                 </SelectItem>
                 <SelectItem hideIndicator value="split">
                   {messages(DIFF_LAYOUT_LABELS.split)}
+                </SelectItem>
+              </SelectPopup>
+            </Select>
+          }
+        />
+        <SettingsRow
+          {...setting("file-tree-layout")}
+          description={gt`Arrange the file tree and diff or file preview top to bottom or side by side.`}
+          resetAction={
+            settings.fileTreeLayout !== DEFAULT_UNIFIED_SETTINGS.fileTreeLayout ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset file tree layout to default`}
+                onClick={() =>
+                  updateSettings({
+                    fileTreeLayout: DEFAULT_UNIFIED_SETTINGS.fileTreeLayout,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Select
+              value={settings.fileTreeLayout}
+              onValueChange={(value) => {
+                if (value === "vertical" || value === "horizontal") {
+                  updateSettings({ fileTreeLayout: value });
+                }
+              }}
+            >
+              <SelectTrigger size="sm" className="w-full sm:w-40" aria-label={gt`File tree layout`}>
+                <SelectValue>
+                  {messages(FILE_TREE_LAYOUT_LABELS[settings.fileTreeLayout])}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectPopup align="end" alignItemWithTrigger={false}>
+                <SelectItem hideIndicator value="vertical">
+                  {messages(FILE_TREE_LAYOUT_LABELS.vertical)}
+                </SelectItem>
+                <SelectItem hideIndicator value="horizontal">
+                  {messages(FILE_TREE_LAYOUT_LABELS.horizontal)}
                 </SelectItem>
               </SelectPopup>
             </Select>

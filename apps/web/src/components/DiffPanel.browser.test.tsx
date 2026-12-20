@@ -40,6 +40,7 @@ const state = vi.hoisted(() => ({
   patch: null as unknown as ResultAtom<ReviewDiffPreviewSource>,
   filePatches: new Map<string, ResultAtom<ReviewDiffPreviewSource>>(),
   diffFilesCollapsed: false,
+  fileTreeLayout: "vertical" as ClientSettings["fileTreeLayout"],
   project: { workspaceRoot: "/project", repositoryIdentity: null } as {
     workspaceRoot: string;
     repositoryIdentity: { rootPath: string } | null;
@@ -111,11 +112,13 @@ vi.mock("~/hooks/useSettings", () => ({
       ...DEFAULT_CLIENT_SETTINGS,
       uiLanguage: "en",
       diffFilesCollapsed: state.diffFilesCollapsed,
+      fileTreeLayout: state.fileTreeLayout,
     }),
   getClientSettings: () => ({
     ...DEFAULT_CLIENT_SETTINGS,
     uiLanguage: "en",
     diffFilesCollapsed: state.diffFilesCollapsed,
+    fileTreeLayout: state.fileTreeLayout,
   }),
   updateClientSettings: async () => {},
 }));
@@ -248,10 +251,7 @@ function setup(failedBaseRef: string | null) {
       branchBaseRefByThreadKey: {},
       gitRepositoryPathByThreadKey: {},
     });
-    useDiffPanelSessionStore.setState({
-      collapsedFileKeysByScopeKey: {},
-      knownFileKeysByScopeKey: {},
-    });
+    useDiffPanelSessionStore.setState({ ignoreWhitespace: null });
     localStorage.removeItem("t3code.diffFileTreeOpen");
     localStorage.removeItem("t3code.diffHideTestFiles");
     localStorage.removeItem("t3code.diffHideMarkdownFiles");
@@ -264,6 +264,7 @@ function setup(failedBaseRef: string | null) {
   };
   reset();
   state.diffFilesCollapsed = false;
+  state.fileTreeLayout = DEFAULT_CLIENT_SETTINGS.fileTreeLayout;
   state.project = { workspaceRoot: "/project", repositoryIdentity: null };
   state.statusByCwd.clear();
   state.taskFolder = null;
@@ -376,12 +377,13 @@ it.each([
       </div>
     </RegistryContext.Provider>,
   );
-  await expect
-    .element(screen.getByRole("button", { name: `Expand ${path}`, exact: true }))
-    .toBeVisible();
-  const title = screen.container
-    .querySelector("diffs-container")!
-    .shadowRoot!.querySelector("[data-title]")!;
+  const title = await vi.waitFor(() => {
+    const element = screen.container
+      .querySelector("diffs-container")
+      ?.shadowRoot?.querySelector("[data-title]");
+    expect(element?.textContent).toBe(path);
+    return element!;
+  });
   await userEvent.click(page.elementLocator(title));
   const { activeSurfaceId } = selectThreadRightPanelState(
     useRightPanelStore.getState().byThreadKey,
@@ -509,50 +511,71 @@ it("explains a branch diff whose only changes are hidden test files", async () =
   await expect.element(screen.getByRole("button", { name: path, exact: true })).toBeVisible();
 });
 
-it.each([false])(
-  "expands an unloaded file on the first click with default collapse %s",
-  async (collapsed) => {
-    using context = setup("origin/orphan");
-    state.diffFilesCollapsed = collapsed;
-    const path = `pending-${collapsed}.txt`;
-    const metadata = preview();
-    const source = {
-      ...metadata.sources[0]!,
-      files: [{ path, previousPath: null, additions: 1, deletions: 1 }],
-    };
-    state.previews.set("main", Atom.make(AsyncResult.success({ ...metadata, sources: [source] })));
-    useDiffPanelStore.getState().selectBranchBaseRef(context.threadRef, "main");
-    await using screen = await render(
-      <RegistryContext.Provider value={context.registry}>
-        <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
-          <DiffPanel
-            threadRef={context.threadRef}
-            composerDraftTarget={context.threadRef}
-            workspaceMutationId={null}
-            visible
-          />
-        </div>
-      </RegistryContext.Provider>,
-    );
-    const toggle = screen.getByRole("button", { name: `Expand ${path}`, exact: true });
-    await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
-    await userEvent.click(toggle);
-    await act(() =>
-      context.registry.set(
-        context.patch,
-        AsyncResult.success({
-          ...source,
-          diff: `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -1 +1 @@\n-before\n+after\n`,
-        }),
-      ),
-    );
-    const loadedToggle = screen.getByRole("button", { name: `Collapse ${path}`, exact: true });
-    await expect.element(loadedToggle).toHaveAttribute("aria-expanded", "true");
-    await expect.element(screen.getByText("after", { exact: true })).toBeVisible();
-    await userEvent.click(loadedToggle);
-    await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
-  },
-);
+it("shows the selected file expanded without collapse controls and follows the file tree layout setting", async () => {
+  using context = setup("origin/orphan");
+  state.diffFilesCollapsed = true;
+  const path = "pending-loaded.txt";
+  const metadata = preview();
+  const source = {
+    ...metadata.sources[0]!,
+    files: [{ path, previousPath: null, additions: 1, deletions: 1 }],
+  };
+  state.previews.set("main", Atom.make(AsyncResult.success({ ...metadata, sources: [source] })));
+  useDiffPanelStore.getState().selectBranchBaseRef(context.threadRef, "main");
+  await using screen = await render(
+    <RegistryContext.Provider value={context.registry}>
+      <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
+        <DiffPanel
+          threadRef={context.threadRef}
+          composerDraftTarget={context.threadRef}
+          workspaceMutationId={null}
+          visible
+        />
+      </div>
+    </RegistryContext.Provider>,
+  );
+  await expect
+    .element(screen.getByRole("separator", { name: "Resize Changes files", exact: true }))
+    .toHaveAttribute("aria-orientation", "horizontal");
+  expect(screen.container.querySelector("[data-file-tree-layout='vertical']")).not.toBeNull();
+  await act(() =>
+    context.registry.set(
+      context.patch,
+      AsyncResult.success({
+        ...source,
+        diff: `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -1 +1 @@\n-before\n+after\n`,
+      }),
+    ),
+  );
+  await expect.element(screen.getByText("after", { exact: true })).toBeVisible();
+  expect(screen.getByRole("button", { name: /^(Expand|Collapse) / }).query()).toBeNull();
+  expect(screen.getByRole("button", { name: /^(Expand|Collapse) all files$/ }).query()).toBeNull();
+
+  // Clicking the diff header bar does not collapse the file.
+  const header = screen.container
+    .querySelector("diffs-container")!
+    .shadowRoot!.querySelector("[data-diffs-header]")!;
+  await userEvent.click(page.elementLocator(header));
+  await expect.element(screen.getByText("after", { exact: true })).toBeVisible();
+
+  state.fileTreeLayout = "horizontal";
+  await screen.rerender(
+    <RegistryContext.Provider value={context.registry}>
+      <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
+        <DiffPanel
+          threadRef={context.threadRef}
+          composerDraftTarget={context.threadRef}
+          workspaceMutationId={null}
+          visible
+        />
+      </div>
+    </RegistryContext.Provider>,
+  );
+  await expect
+    .element(screen.getByRole("separator", { name: "Resize Changes files", exact: true }))
+    .toHaveAttribute("aria-orientation", "vertical");
+  expect(screen.container.querySelector("[data-file-tree-layout='horizontal']")).not.toBeNull();
+});
 
 it("says a turn diff cut off at the server's size limit is incomplete", async () => {
   using context = setup("origin/orphan");
@@ -622,9 +645,8 @@ it("opens a tool call diff expanded and uses the path its agent recorded", async
       </div>
     </RegistryContext.Provider>,
   );
-  await expect
-    .element(screen.getByRole("button", { name: "Collapse src/a.ts", exact: true }))
-    .toHaveAttribute("aria-expanded", "true");
+  await expect.element(screen.getByText("after", { exact: true })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Collapse src/a.ts", exact: true }).query()).toBeNull();
   const title = screen.container
     .querySelector("diffs-container")
     ?.shadowRoot?.querySelector("[data-title] bdi");

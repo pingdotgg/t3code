@@ -140,11 +140,22 @@ vi.mock(import("./OfficeFilePreview"), () => ({
 }));
 vi.mock(import("./FileBreadcrumbs"), () => ({ FileBreadcrumbs: () => <></> }));
 vi.mock(import("./FileBrowserPanel"), () => ({
-  default: ({ onRefreshSelectedFile }: { onRefreshSelectedFile?: () => void }) => (
+  default: ({
+    onRefreshSelectedFile,
+    onToggleLayout,
+  }: {
+    onRefreshSelectedFile?: () => void;
+    onToggleLayout?: () => void;
+  }) => (
     <div role="tree">
       {onRefreshSelectedFile ? (
         <button type="button" onClick={onRefreshSelectedFile}>
           Refresh workspace files
+        </button>
+      ) : null}
+      {onToggleLayout ? (
+        <button type="button" onClick={onToggleLayout}>
+          Toggle file tree layout
         </button>
       ) : null}
       <button type="button" role="treeitem" data-item-path="src/">
@@ -246,7 +257,7 @@ function markdownPreview(
 }
 
 function filePreview(
-  relativePath: string,
+  relativePath: string | null,
   {
     revealLine = null,
     revealRequestId = 0,
@@ -1427,5 +1438,50 @@ describe("source file highlight quoting", () => {
     await vi.waitFor(() =>
       expect(document.querySelector("[data-file-selection-toolbar]")).toBeNull(),
     );
+  });
+
+  it("hides the file tree layout toggle when no file is previewed and toggles layout when previewing", async () => {
+    using _state = setup();
+    __resetClientSettingsPersistenceForTests();
+    localStorage.setItem("t3code.fileExplorerOpen", "true");
+    try {
+      await using screen = await render(
+        <div className="flex h-[500px] w-[800px] flex-col">{filePreview(null)}</div>,
+      );
+      expect(screen.container.querySelector("[data-file-tree-layout]")).toBeNull();
+      expect(
+        Array.from(screen.container.querySelectorAll("button")).find(
+          (button) => button.textContent === "Toggle file tree layout",
+        ),
+      ).toBeUndefined();
+
+      state.file = {
+        relativePath: "server.ts",
+        contents: "export const ok = true;\n",
+        byteLength: 24,
+        truncated: false,
+      };
+      await screen.rerender(
+        <div className="flex h-[500px] w-[800px] flex-col">{filePreview("server.ts")}</div>,
+      );
+      await vi.waitFor(() =>
+        expect(
+          screen.container
+            .querySelector("[data-file-tree-layout]")
+            ?.getAttribute("data-file-tree-layout"),
+        ).toBe("vertical"),
+      );
+
+      await screen.getByRole("button", { name: "Toggle file tree layout" }).click();
+      await vi.waitFor(() =>
+        expect(
+          screen.container
+            .querySelector("[data-file-tree-layout]")
+            ?.getAttribute("data-file-tree-layout"),
+        ).toBe("horizontal"),
+      );
+    } finally {
+      __resetClientSettingsPersistenceForTests();
+    }
   });
 });

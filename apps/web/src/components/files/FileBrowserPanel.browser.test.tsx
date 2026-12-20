@@ -159,4 +159,42 @@ describe("FileBrowserPanel", () => {
     expect(findTreeRow("lib/generated-existing.ts")).not.toBeNull();
     await expect.element(search).toHaveValue("generated-");
   });
+
+  it("omits the layout toggle button unless onToggleLayout is provided, and invokes it on click", async () => {
+    const onToggleLayout = vi.fn();
+    await using screen = await render(
+      <FileBrowserPanel
+        environmentId={EnvironmentId.make("env-files")}
+        cwd="/repo-layout-toggle"
+        projectName="repo"
+        layout="horizontal"
+        selectedPath={null}
+        selectedPathRevealId={0}
+        onOpenFile={() => {}}
+        workspaceMutationId={null}
+      />,
+    );
+    expect(
+      screen.container.querySelector(
+        'button[aria-label="Switch to side-by-side layout"], button[aria-label="Switch to top-bottom layout"]',
+      ),
+    ).toBeNull();
+
+    await screen.rerender(
+      <FileBrowserPanel
+        environmentId={EnvironmentId.make("env-files")}
+        cwd="/repo-layout-toggle"
+        projectName="repo"
+        layout="vertical"
+        onToggleLayout={onToggleLayout}
+        selectedPath="README.md"
+        selectedPathRevealId={0}
+        onOpenFile={() => {}}
+        workspaceMutationId={null}
+      />,
+    );
+    const toggle = screen.getByRole("button", { name: "Switch to side-by-side layout" });
+    await toggle.click();
+    expect(onToggleLayout).toHaveBeenCalledTimes(1);
+  });
 });

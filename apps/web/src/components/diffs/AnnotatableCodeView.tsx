@@ -112,12 +112,6 @@ interface AnnotatableCodeViewProps {
   unsafeCSSExtra?: string;
   renderHeaderMetadata?: (fileDiff: FileDiffMetadata) => ReactNode;
   renderHeaderFilenameSuffix: (fileDiff: FileDiffMetadata) => ReactNode;
-  renderHeaderPrefix: (
-    fileDiff: FileDiffMetadata,
-    fileKey: string,
-    collapsed: boolean,
-  ) => ReactNode;
-  onFileCollapsedChange: (fileKey: string, collapsed: boolean) => void;
   /** Git sends no patch for an image, so its row can show the file at this path instead. */
   imagePreviewPath?: (fileDiff: FileDiffMetadata) => string | null;
   renderImagePreview?: (path: string) => ReactNode;
@@ -144,8 +138,6 @@ export function AnnotatableCodeView({
   unsafeCSSExtra,
   renderHeaderMetadata,
   renderHeaderFilenameSuffix,
-  renderHeaderPrefix,
-  onFileCollapsedChange,
   imagePreviewPath,
   renderImagePreview,
 }: AnnotatableCodeViewProps) {
@@ -341,16 +333,9 @@ export function AnnotatableCodeView({
         enableGutterUtility: draft === null,
         enableLineSelection: draft === null,
         onGutterUtilityClick: beginComment,
-        onItemCollapsedChange: (_item, nextItem) =>
-          onFileCollapsedChange(nextItem.id, nextItem.collapsed === true),
       }}
       renderHeaderFilenameSuffix={(item) =>
         item.type === "diff" ? renderHeaderFilenameSuffix(item.fileDiff) : null
-      }
-      renderHeaderPrefix={(item) =>
-        item.type === "diff"
-          ? renderHeaderPrefix(item.fileDiff, item.id, item.collapsed === true)
-          : null
       }
       renderAnnotation={(...[annotation]) => {
         if (annotation.metadata.imagePath !== undefined) {
