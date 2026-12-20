@@ -160,7 +160,7 @@ const fillCompactionRecent = (message: unknown) =>
     : message;
 
 const fillCompactionBody = (text: string, list: boolean): string | undefined => {
-  if (!text.includes('"compaction"')) return undefined;
+  if (!text.includes('"compaction"') && !text.includes("\\u")) return undefined;
   if (list) {
     const page = decodePage(text);
     if (Option.isNone(page)) return undefined;
