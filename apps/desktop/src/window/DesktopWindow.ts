@@ -854,8 +854,14 @@ export const make = Effect.gen(function* () {
               // The shortcut is global, so it also fires while this app has focus. There it
               // belongs to the main window's bot pane; the floating panel is for other apps.
               const focused = Electron.BrowserWindow.getFocusedWindow();
+              // The panel can keep the focus on a Space the user left; the page brings it here
+              // instead of closing it.
               const target: BotShortcutTarget =
-                focused === null || focused === floatingBotWindow ? "floating" : "pane";
+                focused !== null && focused !== floatingBotWindow
+                  ? "pane"
+                  : focused !== null && floatingBotGlass?.isOnActiveSpace() === false
+                    ? "floating-elsewhere"
+                    : "floating";
               main.value.webContents.send(BOT_SHORTCUT_CHANNEL, target);
               return;
             }
@@ -1397,12 +1403,6 @@ export const make = Effect.gen(function* () {
         popout.webContents.on("zoom-changed", () => {
           if (!popout.isDestroyed()) popout.webContents.setZoomLevel(0);
         });
-        if (environment.platform === "darwin") {
-          popout.setVisibleOnAllWorkspaces(true, {
-            visibleOnFullScreen: true,
-            skipTransformProcessType: true,
-          });
-        }
         popout.setAlwaysOnTop(true, "floating");
         const glassPromise = attachFloatingBotNativeGlass(popout, environment.platform).then(
           (glass) => {

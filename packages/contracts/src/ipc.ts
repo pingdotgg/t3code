@@ -113,8 +113,11 @@ export interface FloatingBotStash {
   readonly y: "top" | "bottom" | null;
 }
 
-/** Where the bot shortcut landed: the main window's bot pane, or the floating panel. */
-export type BotShortcutTarget = "pane" | "floating";
+/**
+ * Where the bot shortcut landed: the main window's bot pane, or the floating panel.
+ * `floating-elsewhere`: the panel has the focus on a Space the user left.
+ */
+export type BotShortcutTarget = "pane" | "floating" | "floating-elsewhere";
 
 export interface FloatingBotGlassRect {
   readonly x: number;

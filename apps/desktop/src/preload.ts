@@ -192,7 +192,9 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     ipcRenderer.invoke(IpcChannels.SET_FLOATING_BOT_SHORTCUT_CHANNEL, accelerator),
   onBotShortcut: (listener) => {
     const handler = (_event: Electron.IpcRendererEvent, target: unknown) => {
-      if (target === "pane" || target === "floating") listener(target);
+      if (target === "pane" || target === "floating" || target === "floating-elsewhere") {
+        listener(target);
+      }
     };
     ipcRenderer.on(IpcChannels.BOT_SHORTCUT_CHANNEL, handler);
     return () => ipcRenderer.removeListener(IpcChannels.BOT_SHORTCUT_CHANNEL, handler);

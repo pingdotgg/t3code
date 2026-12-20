@@ -14,6 +14,7 @@ import {
   computeFloatingBotResizedBounds,
   FLOATING_BOT_BOTTOM_MARGIN,
   FLOATING_BOT_THROW_SPEED,
+  floatingBotCollectionBehavior,
   floatingBotContentSize,
   floatingBotFeedMaskLocations,
   floatingBotFrameFitsWindow,
@@ -392,5 +393,18 @@ describe("FloatingBotGlass", () => {
         isDark: false,
       }),
     ).toBeNull();
+  });
+
+  it("keeps the panel off other Spaces and asks for MoveToActiveSpace only past Electron's panel setter", () => {
+    const canJoinAllSpaces = 1n;
+    const moveToActiveSpace = 2n;
+    const fullScreenAuxiliary = 256n;
+    for (const plainSetter of [true, false]) {
+      const behavior = floatingBotCollectionBehavior(plainSetter);
+      expect(behavior & canJoinAllSpaces).toBe(0n);
+      expect(behavior & fullScreenAuxiliary).toBe(fullScreenAuxiliary);
+      // Electron's own panel setter adds CanJoinAllSpaces, and AppKit throws on both bits together.
+      expect((behavior & moveToActiveSpace) !== 0n).toBe(plainSetter);
+    }
   });
 });
