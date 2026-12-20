@@ -97,12 +97,6 @@ function closingTag(html: string, tag: string, from: number): { start: number; e
   return { start: html.length, end: html.length };
 }
 
-/** Inside an `<a>` the HTML before `at` left open. */
-const insideLink = (html: string, at: number) => {
-  const prefix = html.slice(0, at);
-  return (prefix.match(/<a\b[^>]*>/g)?.length ?? 0) > (prefix.match(/<\/a>/g)?.length ?? 0);
-};
-
 const textContent = (html: string) => decodeEntities(html.replace(/<[^>]*>/g, ""));
 
 /**
@@ -121,43 +115,66 @@ export function codexDirectivesHtml(
     const range = `${match[4]}-${match[5]}`;
     claims.set(range, (claims.get(range) ?? 0) + 1);
   }
-  let result = html;
-  // Last first, so a directive nested in another's label is replaced before its parent is read.
-  for (const match of found.toReversed()) {
-    const [open, tag = "span", name = "", written = "", startByte = "0", endByte = "0"] = match;
-    const start = offsetOf(Number(startByte));
-    const writtenSource = source.slice(start, offsetOf(Number(endByte)));
-    if (
-      claims.get(`${startByte}-${endByte}`) !== 1 ||
-      !writtenSource.startsWith(tag === "div" ? `::${name}` : `:${name}`)
-    ) {
-      continue;
+  // Whether the HTML before an offset left an `<a>` open, read forward as directives are.
+  const links = /<a\b[^>]*>|<\/a>/g;
+  let openLinks = 0;
+  let pendingLink = links.exec(html);
+  const insideLink = (at: number) => {
+    while (pendingLink !== null && pendingLink.index < at) {
+      openLinks += pendingLink[0].startsWith("</") ? -1 : 1;
+      pendingLink = links.exec(html);
     }
-    const at = match.index;
-    const close = closingTag(result, tag, at + open.length);
-    const label = result.slice(at + open.length, close.start);
-    const attributes = directiveAttributes(written);
-    const asText =
-      tag === "div" ? `<p>${escapeText(writtenSource)}</p>` : escapeText(writtenSource);
-    let replacement = asText;
-    if (name === "codex-file-citation") {
-      const citation = resolveCodexFileCitationLink(attributes);
-      if (citation !== null && !insideLink(result, at)) {
-        replacement = `<a href="${escapeAttribute(citation.href)}">${escapeText(citation.label)}</a>`;
+    return openLinks > 0;
+  };
+  let next = 0;
+  // Draws html[from, to) in one pass; a directive nested in another's label draws first, so its
+  // parent reads the label it shows.
+  const draw = (from: number, to: number): string => {
+    const chunks: Array<string> = [];
+    let cursor = from;
+    while (next < found.length && (found[next]?.index ?? to) < to) {
+      const match = found[next++];
+      if (match === undefined) break;
+      const [open, tag = "span", name = "", written = "", startByte = "0", endByte = "0"] = match;
+      const start = offsetOf(Number(startByte));
+      const writtenSource = source.slice(start, offsetOf(Number(endByte)));
+      if (
+        claims.get(`${startByte}-${endByte}`) !== 1 ||
+        !writtenSource.startsWith(tag === "div" ? `::${name}` : `:${name}`)
+      ) {
+        continue;
       }
-    } else if (name === "codex-followup") {
-      if (attributes.prompt?.trim() && textContent(label).trim()) {
-        replacement = `<span>${label}</span>`;
+      const at = match.index;
+      const inLink = insideLink(at);
+      const close = closingTag(html, tag, at + open.length);
+      chunks.push(html.slice(cursor, at));
+      const label = draw(at + open.length, close.start);
+      const attributes = directiveAttributes(written);
+      const asText =
+        tag === "div" ? `<p>${escapeText(writtenSource)}</p>` : escapeText(writtenSource);
+      let replacement = asText;
+      if (name === "codex-file-citation") {
+        const citation = resolveCodexFileCitationLink(attributes);
+        if (citation !== null && !inLink) {
+          replacement = `<a href="${escapeAttribute(citation.href)}">${escapeText(citation.label)}</a>`;
+        }
+      } else if (name === "codex-followup") {
+        if (attributes.prompt?.trim() && textContent(label).trim()) {
+          replacement = `<span>${label}</span>`;
+        }
+      } else {
+        const template = resolveCodexArtifactTemplate(attributes);
+        if (template !== null) {
+          replacement = `<div data-codex-artifact-template="true" data-artifact-kind="${escapeAttribute(template.artifactKind)}" data-display-name="${escapeAttribute(template.displayName)}"${template.galleryKind === undefined ? "" : ` data-gallery-kind="${escapeAttribute(template.galleryKind)}"`} data-skill-directory="${escapeAttribute(template.skillDirectory)}" data-skill-name="${escapeAttribute(template.skillName)}"></div>`;
+        }
       }
-    } else {
-      const template = resolveCodexArtifactTemplate(attributes);
-      if (template !== null) {
-        replacement = `<div data-codex-artifact-template="true" data-artifact-kind="${escapeAttribute(template.artifactKind)}" data-display-name="${escapeAttribute(template.displayName)}"${template.galleryKind === undefined ? "" : ` data-gallery-kind="${escapeAttribute(template.galleryKind)}"`} data-skill-directory="${escapeAttribute(template.skillDirectory)}" data-skill-name="${escapeAttribute(template.skillName)}"></div>`;
-      }
+      chunks.push(replacement);
+      cursor = close.end;
     }
-    result = result.slice(0, at) + replacement + result.slice(close.end);
-  }
-  return result;
+    chunks.push(html.slice(cursor, to));
+    return chunks.join("");
+  };
+  return draw(0, html.length);
 }
 
 const TEMPLATE_ICONS = {

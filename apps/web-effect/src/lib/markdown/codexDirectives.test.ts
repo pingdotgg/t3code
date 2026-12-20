@@ -48,3 +48,14 @@ it("leaves raw HTML that copies a directive's attributes alone, as apps/web's wo
     '<span data-directive="codex-followup" data-attributes="{&quot;prompt&quot;:&quot;p&quot;}" data-sourcepos="0-3">raw</span>';
   assert.strictEqual(directives(raw, `<p>${raw}</p>\n`), `<p>${raw}</p>\n`);
 });
+
+it("draws a citation inside a follow-up's label, and the directives after it", () => {
+  const markdown =
+    ':codex-followup[see :codex-file-citation[x]{path="/a.ts"}]{prompt="p"} and :codex-file-citation[z]{path="/b.ts"}';
+  const html =
+    '<p><span data-directive="codex-followup" data-attributes="{&quot;prompt&quot;:&quot;p&quot;}" data-sourcepos="0-70">see <span data-directive="codex-file-citation" data-attributes="{&quot;path&quot;:&quot;/a.ts&quot;}" data-sourcepos="20-57">x</span></span> and <span data-directive="codex-file-citation" data-attributes="{&quot;path&quot;:&quot;/b.ts&quot;}" data-sourcepos="75-112">z</span></p>\n';
+  assert.strictEqual(
+    directives(markdown, html),
+    '<p><span>see <a href="/a.ts">a.ts</a></span> and <a href="/b.ts">b.ts</a></p>\n',
+  );
+});
