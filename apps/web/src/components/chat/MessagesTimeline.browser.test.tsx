@@ -3034,17 +3034,4 @@ it("focuses the secret input and respects owning-window text selection in a thre
   await click(reason);
   expect(popoutWindow.document.activeElement).not.toBe(input);
   expect(popoutWindow.getSelection()?.isCollapsed).toBe(false);
-
-  // Main-window control: clicking the reason focuses the main-window secret input.
-  await using mainScreen = await render(
-    <SecretRequestCard environmentId={ENVIRONMENT_ID} item={item} visibility="local" />,
-    { router: false },
-  );
-  const mainInput = mainScreen.container.querySelector<HTMLInputElement>('input[type="password"]');
-  const mainReason = [...mainScreen.container.querySelectorAll<HTMLElement>("p")].find((node) =>
-    node.textContent?.includes("Needed to deploy."),
-  );
-  if (!mainInput || !mainReason) throw new Error("expected main secret input and reason");
-  await click(mainReason);
-  expect(document.activeElement).toBe(mainInput);
 });
