@@ -4,13 +4,14 @@ import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { resolveLinkedThreadOpen } from "@t3tools/client-runtime/linked-thread";
 import {
   isAtomCommandInterrupted,
-  squashAtomCommandFailure,
+  atomCommandFailureMessage,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import { relativeTime } from "@t3tools/client-runtime/state/thread-list";
 import {
   buildWorkflowFeed,
   buildWorkflowTimeline,
+  workflowRunChildren,
   isOwnWorkflowAnswer,
   workflowAgentSummary,
   workflowAnswer,
@@ -24,7 +25,7 @@ import {
   EnvironmentId,
   ThreadId,
   type ScopedThreadRef,
-  type WorkflowStep,
+  type WorkflowRunDetail,
 } from "@t3tools/contracts";
 import { themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
 import * as Cause from "effect/Cause";
@@ -33,7 +34,7 @@ import { msg } from "gt-i18n";
 import type { ReactNode } from "react";
 import { Text, View } from "nitro-ui-renderer";
 
-import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
+import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { peerLinkEnvironment } from "../../state/peerLinks.ts";
 import { environmentSession } from "../../state/server.ts";
@@ -44,7 +45,7 @@ import { showAlert } from "../../ui/uikit.ts";
 /** apps/mobile's reportFailure: a failed command's error in an alert; interruptions stay quiet. */
 export function reportFailure(title: string, result: AtomCommandResult<unknown, unknown>) {
   if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
-  void showAlert(title, String(squashAtomCommandFailure(result)));
+  void showAlert(title, atomCommandFailureMessage(result, mNow));
 }
 
 /** apps/mobile's formatEnvironmentQueryError: what a failed read says. */
@@ -316,12 +317,15 @@ export function BeatCard(props: {
  * A run's steps in the order they are read. The clock is the run's own: a finished step's times
  * are fixed, and one under way ends at the run's last change, which is exact enough for an order.
  */
-export const workflowRunFeedOf = (node: WorkflowRunNode, steps: ReadonlyArray<WorkflowStep>) =>
+export const workflowRunFeedOf = (
+  node: WorkflowRunNode,
+  detail: Pick<WorkflowRunDetail, "steps" | "children">,
+) =>
   buildWorkflowFeed(
     buildWorkflowTimeline({
       run: node.run,
-      steps,
-      children: node.children.map((child) => child.run),
+      steps: detail.steps,
+      children: workflowRunChildren(node, detail),
       nowMs: Date.parse(node.run.updatedAt),
     }),
   );

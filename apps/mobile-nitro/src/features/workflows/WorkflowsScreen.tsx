@@ -28,6 +28,7 @@ import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { useListBottomPadding } from "../../ui/bottomInsets.ts";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
 import { useTheme } from "../../ui/theme.ts";
@@ -92,14 +93,14 @@ function FilterChip(props: {
       }}
       style={{
         background: props.selected ? theme.primary : theme.subtle,
-        borderColor: props.selected ? theme.primary : theme.border,
+        borderColor: props.selected ? theme.primary : theme.subtle,
         cornerRadius: 16,
       }}
     >
       <Text
         fontSize={12}
         fontWeight="medium"
-        color={props.selected ? theme.primaryForeground : theme.foreground}
+        color={props.selected ? theme.primaryForeground : theme.muted}
       >
         {props.label}
       </Text>
@@ -126,18 +127,30 @@ function RunRow(props: {
       >
         <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <WorkflowChip name={run.workflow} />
-          <Text fontSize={12} color={theme.muted} numberOfLines={1} layout={{ flex: 1 }}>
+          <Text
+            fontSize={12}
+            color={theme.muted}
+            numberOfLines={1}
+            iosRenderer="label"
+            layout={{ flex: 1 }}
+          >
             {run.workflow}
           </Text>
           <Text fontSize={12} fontWeight="medium" color={workflowToneColor(theme, state.tone)}>
             {state.word}
           </Text>
         </View>
-        <Text fontSize={15} fontWeight="medium" color={theme.foreground} numberOfLines={1}>
+        <Text
+          fontSize={15}
+          fontWeight="medium"
+          color={theme.foreground}
+          numberOfLines={1}
+          iosRenderer="label"
+        >
           {run.title}
         </Text>
         {run.subject === undefined ? null : props.onOpenSubject === null ? (
-          <Text fontSize={12} color={theme.secondary} numberOfLines={1}>
+          <Text fontSize={12} color={theme.secondary} numberOfLines={1} iosRenderer="label">
             {workflowSubjectLine(run.subject)}
           </Text>
         ) : (
@@ -145,13 +158,19 @@ function RunRow(props: {
             onPress={props.onOpenSubject}
             layout={{ alignSelf: "flex-start", paddingTop: 2, paddingBottom: 2 }}
           >
-            <Text fontSize={12} color={theme.primary} numberOfLines={1}>
+            <Text fontSize={12} color={theme.primary} numberOfLines={1} iosRenderer="label">
               {workflowSubjectLine(run.subject)}
             </Text>
           </Pressable>
         )}
         <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          <Text fontSize={12} color={theme.muted} numberOfLines={1} layout={{ flex: 1 }}>
+          <Text
+            fontSize={12}
+            color={theme.muted}
+            numberOfLines={1}
+            iosRenderer="label"
+            layout={{ flex: 1 }}
+          >
             {workflowRunNow(props.node, m)}
           </Text>
           <Text fontSize={12} color={theme.muted}>
@@ -255,6 +274,7 @@ function EnvironmentRuns(props: {
  */
 export function WorkflowsScreen(props?: { readonly standalone?: boolean }) {
   const theme = useTheme();
+  const listBottomPadding = useListBottomPadding(28);
   const m = useMessages();
   const forgeTitle = useForgeListTitle("workflows");
   const environments = useAtomValue(forgeEnvironmentsAtom);
@@ -273,6 +293,7 @@ export function WorkflowsScreen(props?: { readonly standalone?: boolean }) {
           ? { text: m(msg({ context: "navigation tab, durable workflow runs" })`Workflows`) }
           : forgeTitle
       }
+      railCompose={!props?.standalone}
     />
   );
 
@@ -335,7 +356,7 @@ export function WorkflowsScreen(props?: { readonly standalone?: boolean }) {
           )}
         />
       ) : (
-        <ScrollPage paddingBottom={28}>
+        <ScrollPage paddingBottom={listBottomPadding}>
           {sections.flatMap(({ environment, snapshot, error }) =>
             snapshot === null && error !== null
               ? [

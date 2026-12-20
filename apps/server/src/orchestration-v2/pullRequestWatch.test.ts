@@ -1,9 +1,12 @@
 import {
+  MessageId,
   type PullRequestCheck,
   PullRequestComment,
+  ThreadId,
   ThreadPullRequestWatch,
 } from "@t3tools/contracts";
 import { assert, describe, it } from "@effect/vitest";
+import { offerablePromptSuggestion } from "@t3tools/provider-core/server/promptSuggestion";
 
 import {
   PULL_REQUEST_WATCH_WAKE_LIMIT,
@@ -130,6 +133,21 @@ describe("evaluatePullRequestWatch", () => {
       evaluatePullRequestWatch(
         first.next,
         { ...blocked, headSha: "bbbbbbbbbb" },
+        noRemarks,
+      ).changes.map((change) => change.kind),
+      "needs-rebase",
+    );
+    const pushedChecking = evaluatePullRequestWatch(
+      first.next,
+      { ...blocked, headSha: "bbbbbbbbbb", rebaseRequired: undefined },
+      noRemarks,
+    );
+    assert.deepEqual(pushedChecking.changes, []);
+    assert.isUndefined(pushedChecking.next.rebaseRequired);
+    assert.include(
+      evaluatePullRequestWatch(
+        pushedChecking.next,
+        { ...blocked, headSha: "bbbbbbbbbb", rebaseRequired: true },
         noRemarks,
       ).changes.map((change) => change.kind),
       "needs-rebase",
@@ -488,6 +506,20 @@ describe("evaluatePullRequestWatch", () => {
     const plain = detail({ checks: [check("test", "success"), check("bot", "pending")] });
     assert.deepEqual(evaluatePullRequestWatch(watch(), plain, noRemarks).changes, []);
   });
+
+  // regression: #32276 a pending read on the same head forgot the pass already told
+  it.each([false, true])(
+    "checks passing again after a pending read is not news (required: %s)",
+    (required) => {
+      const at = (status: PullRequestCheck["status"]) =>
+        detail({ checks: [{ ...check("test", status), required }] });
+      const passed = evaluatePullRequestWatch(watch(), at("success"), noRemarks);
+      assert.deepEqual(passed.changes, [{ kind: "checks-passed", count: 1, required }]);
+      const rerun = evaluatePullRequestWatch(passed.next, at("pending"), noRemarks);
+      assert.deepEqual(rerun.changes, []);
+      assert.deepEqual(evaluatePullRequestWatch(rerun.next, at("success"), noRemarks).changes, []);
+    },
+  );
 
   // regression: #23712 required checks woke the agent early and the rest finishing never did
   it("wakes again when the other checks finish after the required ones passed", () => {
@@ -858,6 +890,44 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(
       anHourLater(watch({ awaitingBaseline: "all" }), detail({ checks: [] })).flat(),
       ["no-checks"],
+    );
+  });
+});
+
+describe("pullRequestWatchMessage", () => {
+  it("is never offered back as a Tab suggestion", () => {
+    const { text } = pullRequestWatchMessage({
+      number: 42,
+      url: "https://github.com/acme/app/pull/42",
+      baseBranch: "main",
+      headSha: "0123456789abcdef",
+      report: {
+        changes: [{ kind: "checks-passed", count: 8, required: true }],
+        next: watch(),
+        exhausted: false,
+      },
+    });
+    const turn = {
+      message: {
+        messageId: MessageId.make("message:watch"),
+        text: "watch this pr",
+        attachments: [],
+        createdBy: "user",
+        creationSource: "server",
+      },
+      inlineContextLength: 0,
+      appThread: {
+        lineage: {
+          parentThreadId: null,
+          relationshipToParent: null,
+          rootThreadId: ThreadId.make("t"),
+        },
+      },
+    } as const;
+    assert.isNull(offerablePromptSuggestion(turn, text));
+    assert.equal(
+      offerablePromptSuggestion(turn, "Update the PR description too"),
+      "Update the PR description too",
     );
   });
 });

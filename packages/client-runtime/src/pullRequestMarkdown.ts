@@ -40,6 +40,8 @@ type PullRequestBodyTableCell = {
 // A fence may open right after a list marker: `- ```ts` starts code inside the item.
 const FENCE_PATTERN = /^\s{0,3}(?:(?:[-+*]|\d{1,9}[.)]) {1,4})?(`{3,}(?!`)|~{3,}(?!~))(.*)\r?$/u;
 const LIST_ITEM_PATTERN = /^\s{0,3}(?:[-+*]|(\d{1,9})[.)]) /u;
+// Four or more characters of indent, which `FENCE_PATTERN` never matches.
+const INDENTED_FENCE_CLOSE_PATTERN = /^[ \t]{4,}(?:`{3,}|~{3,})[ \t]*\r?$/u;
 
 /** Tabs advance to the next multiple of four, as Markdown measures indentation. */
 function indentColumns(line: string): number {
@@ -67,14 +69,17 @@ const MARKDOWN_DESTINATION_TOKEN_PATTERN =
   /\\([!-/:-@[-`{-~])|&(?:#\d{1,7}|#[xX][\da-fA-F]{1,6}|[A-Za-z][A-Za-z\d]{1,31});/gu;
 const VIDEO_EXTENSION_PATTERN = /\.(?:mp4|webm|mov|m4v|ogv)$/iu;
 
-// Stops at the next `<`, so matching stays linear in the length of the line.
-const VIDEO_SOURCE_TAG_PATTERN = /<(?:video|source)(?=[\s/>])((?:[^<>"']|"[^"]*"|'[^']*')*)>/giu;
+// Consume comments as a unit so a disabled <source> cannot win over a live one.
+// An unclosed comment consumes the rest of the bounded video block in one pass.
+const VIDEO_SOURCE_TAG_PATTERN =
+  /<!--.*?(?:-->|$)|<(?:video|source)(?=[\s/>])((?:[^<>"']|"[^"]*"|'[^']*')*)>/gisu;
 const HTML_ATTRIBUTE_PATTERN = /([^\s"'=<>/]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>`]+)))?/gu;
 const HTML_AMPERSAND_REFERENCE_PATTERN = /&(?:amp|AMP|#0*38|#[xX]0*26);/gu;
 
 function videoTagSource(html: string): string | undefined {
   for (const tag of html.matchAll(VIDEO_SOURCE_TAG_PATTERN)) {
-    for (const attribute of tag[1]!.matchAll(HTML_ATTRIBUTE_PATTERN)) {
+    if (tag[1] === undefined) continue;
+    for (const attribute of tag[1].matchAll(HTML_ATTRIBUTE_PATTERN)) {
       if (attribute[1]!.toLowerCase() !== "src") continue;
       const value = attribute[2] ?? attribute[3] ?? attribute[4];
       if (value) return value.replace(HTML_AMPERSAND_REFERENCE_PATTERN, "&");
@@ -187,6 +192,41 @@ function mayStartInCodeSpan(lines: ReadonlyArray<string>, first: number, index: 
     else run = closer + 1;
   }
   return false;
+}
+
+/**
+ * The parser reads on from each `<!` and `<?` to its closer, or to the end of its paragraph when
+ * nothing closes it, so a run of unclosed ones costs the square of its length. This is how many
+ * characters of that reading a body may need for a parse to settle a comment in it.
+ */
+const DECLARATION_SCAN_BUDGET = 32 * 1024;
+const DECLARATION_OPENER_PATTERN = /<(?:!--|!\[CDATA\[|[!?])/gu;
+const DECLARATION_CLOSERS: Record<string, string> = {
+  "<!--": "-->",
+  "<![CDATA[": "]]>",
+  "<?": "?>",
+  "<!": ">",
+};
+const BLANK_LINE_BREAK_PATTERN = /\n[ \t]*\r?\n/gu;
+
+/** Counts past a block that ends a paragraph early, which only overstates the reading. */
+function declarationScanFits(source: string): boolean {
+  // A bare `\r` ends a line like `\n`; swapping one for the other keeps every offset.
+  const body = source.replace(/\r(?!\n)/gu, "\n");
+  let budget = DECLARATION_SCAN_BUDGET;
+  let paragraphEnd = 0;
+  for (const opener of body.matchAll(DECLARATION_OPENER_PATTERN)) {
+    if (opener.index >= paragraphEnd) {
+      BLANK_LINE_BREAK_PATTERN.lastIndex = opener.index;
+      paragraphEnd = BLANK_LINE_BREAK_PATTERN.exec(body)?.index ?? body.length;
+    }
+    // `<!-->` closes itself, so the closer is searched from just after `<!`.
+    const rest = body.slice(opener.index + 2, paragraphEnd);
+    const close = rest.indexOf(DECLARATION_CLOSERS[opener[0]]!);
+    budget -= close < 0 ? rest.length : close;
+    if (budget < 0) return false;
+  }
+  return true;
 }
 
 function standaloneMarkdownLink(trimmed: string): { label: string; url: string } | null {
@@ -428,6 +468,10 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
   } | null = null;
   let openComment = false;
   let openPre = false;
+  // Whether the paragraph so far ends in a `<!--` that nothing closed yet: a comment only if the
+  // parse says so, as a code span, an escape or a block that ends the paragraph can undo it.
+  let commentOpener = false;
+  let commentParseBounded: boolean | undefined;
 
   // Blank lines around a run are dropped, but never leading spaces: four of them open an
   // indented code block, so trimming a run would silently turn code into prose.
@@ -448,11 +492,18 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
 
   const lines = body.replace(/\r(?!\n)/gu, "\n").split("\n");
   let flowLine: ReturnType<typeof markdownFlowLineLookup> | undefined;
+  // A lookup of its own, so settling a comment never spends the parse budget of the checks above.
+  let commentLine: ReturnType<typeof markdownFlowLineLookup> | undefined;
   let tableScannedThrough = -1;
   let lineStart = baseOffset;
   for (let index = 0; index < lines.length; lineStart += lines[index]!.length + 1, index += 1) {
     const line = lines[index]!;
     if (markdown.length === 0) markdownStart = lineStart;
+    const afterCommentOpener = commentOpener;
+    const opener = line.lastIndexOf("<!--");
+    // `<!-->` closes itself, so the closer is searched from just after `<!`.
+    if (opener >= 0) commentOpener = !line.includes("-->", opener + 2);
+    else if (commentOpener) commentOpener = !line.includes("-->") && !BLANK_LINE_PATTERN.test(line);
     if (openPre) {
       openPre = !HTML_PRE_END_PATTERN.test(line);
       markdown.push(line);
@@ -473,6 +524,14 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
     ) {
       openFence = null;
     }
+    // In a list item a closer may sit four or more columns in; only the parse can tell.
+    if (
+      openFence?.flushLeft === false &&
+      INDENTED_FENCE_CLOSE_PATTERN.test(line) &&
+      (flowLine ??= markdownFlowLineLookup(body))(index + 1) === "code-end"
+    ) {
+      openFence = null;
+    }
     const fenceMatch = FENCE_PATTERN.exec(line);
     if (openFence === null && fenceMatch !== null) {
       const ordered = LIST_ITEM_PATTERN.exec(line)?.[1];
@@ -480,42 +539,42 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
       const canBeIndentedCode = INDENTED_CODE_PATTERN.test(
         index === 0 ? line.replace(/^\uFEFF/u, "") : line,
       );
-      if (canBeProse || canBeIndentedCode) {
+      // A nested opener the parse ends on its own line (an unclosed block at its item's end)
+      // holds nothing after it.
+      const canBeNested = !line.startsWith(fenceMatch[1]!);
+      if (canBeProse || canBeIndentedCode || canBeNested) {
         const kind = (flowLine ??= markdownFlowLineLookup(body))(index + 1);
         if (
-          (canBeProse && (kind === "paragraph" || kind === "inline-code")) ||
-          (canBeIndentedCode && kind === "indented-code")
+          (canBeProse && (kind === "paragraph" || kind === "inline-code" || kind === "comment")) ||
+          (canBeIndentedCode && kind === "indented-code") ||
+          kind === "code-end"
         ) {
           markdown.push(line);
           continue;
         }
       }
     }
-    // ```` ```npm test``` ```` is a code span, not an opener that would flip every later fence.
-    // A span that runs past this line is left an opener, so its lines stay out of media.
-    const isInlineCode =
-      openFence === null &&
-      fenceMatch?.[1]![0] === "`" &&
-      (fenceMatch[2]!.match(/`+/gu) ?? []).some((run) => run.length === fenceMatch[1]!.length);
-    // A backtick fence's info string cannot hold a backtick; on a list marker that is item text.
-    const isListText =
-      openFence === null &&
-      fenceMatch?.[1]![0] === "`" &&
-      fenceMatch[2]!.includes("`") &&
-      LIST_ITEM_PATTERN.test(line);
-    if (fenceMatch !== null && !isInlineCode && !isListText) {
+    // A backtick fence's info string cannot hold a backtick, so ```` ```npm test``` ```` is text,
+    // not an opener that would flip every later fence. Media in a span it opens is kept below.
+    const isText =
+      openFence === null && fenceMatch?.[1]![0] === "`" && fenceMatch[2]!.includes("`");
+    if (fenceMatch !== null && !isText) {
       const fence = fenceMatch[1]!;
       // A fence closes only on the same marker, at least as long as the one that opened it,
       // and with nothing after it: `~~~` cannot end a ``` block, and ```` ```ts ```` is an
-      // info string opening a nested fence, not a close. Under a fence opened at the margin, an
-      // indented-code line is content too: a tab-indented ``` there is part of the example.
+      // info string opening a nested fence, not a close. An indented line the parse marks as inner
+      // code is content too, like a tab-indented ``` under a top-level fence.
       const closes =
         openFence !== null &&
         fence[0] === openFence.marker[0] &&
         fence.length >= openFence.marker.length &&
         fenceMatch[2]!.trim().length === 0 &&
         !LIST_ITEM_PATTERN.test(line) &&
-        !(openFence.flushLeft && INDENTED_CODE_PATTERN.test(line)) &&
+        !(
+          INDENTED_CODE_PATTERN.test(line) &&
+          (openFence.flushLeft ||
+            (flowLine ??= markdownFlowLineLookup(body))(index + 1) === "indented-code")
+        ) &&
         // A closer may sit at most three columns past its list item's content.
         !(openFence.itemIndent > 0 && indentColumns(line) > openFence.itemIndent + 3);
       if (openFence === null) {
@@ -564,6 +623,16 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
       (bareAttachment !== null || isVideoTag) &&
       mayStartInCodeSpan(lines, index - markdown.length, index) &&
       (flowLine ??= markdownFlowLineLookup(body))(index + 1) === "inline-code"
+    ) {
+      markdown.push(line);
+      continue;
+    }
+    // Media in a comment that opened after prose on an earlier line is hidden with it.
+    if (
+      (bareAttachment !== null || isVideoTag) &&
+      afterCommentOpener &&
+      (commentParseBounded ??= declarationScanFits(body)) &&
+      (commentLine ??= markdownFlowLineLookup(body))(index + 1) === "comment"
     ) {
       markdown.push(line);
       continue;

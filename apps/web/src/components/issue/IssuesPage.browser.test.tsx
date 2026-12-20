@@ -30,6 +30,7 @@ const state = vi.hoisted(() => ({
   registry: null as unknown as AtomRegistry.AtomRegistry,
   detailReads: [] as Array<string>,
   search: null as Record<string, string> | null,
+  listError: null as string | null,
 }));
 const environmentId = EnvironmentId.make("env-1");
 const answers = Atom.make<ReadonlyArray<readonly [EnvironmentId, IssueListResult]>>([]);
@@ -78,7 +79,7 @@ vi.mock(import("~/state/issues"), async (original) => {
       answers: useAtomValue(answers),
       readAnswers: () => state.registry.get(answers),
       isPending: false,
-      error: null,
+      error: state.listError,
       refresh: () => {},
       reload: () => {},
       retry: () => {},
@@ -95,6 +96,7 @@ vi.mock(import("~/state/issues"), async (original) => {
       error: null,
       isPending: false,
       truncated: false,
+      assigneeSearch: [],
     }),
   };
 });
@@ -121,6 +123,7 @@ function setup() {
   state.loadPage.mockReset();
   state.detailReads = [];
   state.search = null;
+  state.listError = null;
   const registry = AtomRegistry.make();
   state.registry = registry;
   useRightPanelStore.setState({ byThreadKey: {}, userActionRevisionByThreadKey: {} });
@@ -173,6 +176,22 @@ function issuePage(key: string, title: string, next: string): IssueListResult {
 }
 
 describe("IssuesPage selection", () => {
+  it("names issues, not pull requests, when the issue list cannot load", async () => {
+    using setupState = setup();
+    state.search = { who: "all", status: "open" };
+    state.listError = "The server could not be reached.";
+    await using screen = await render(
+      <RegistryContext value={setupState.registry}>
+        <IssuesPage />
+      </RegistryContext>,
+    );
+    await expect.element(screen.getByText("Could not load issues")).toBeVisible();
+    expect(screen.container.textContent).not.toContain("pull requests");
+    expect(
+      screen.container.querySelector('[data-slot="empty-media"] svg.lucide-circle-dot'),
+    ).not.toBeNull();
+  });
+
   it("hides the issue panel when Back clears the selection and reopens it on Forward", async () => {
     using setupState = setup();
     setupState.registry.set(answers, [[environmentId, issuePage("7", "Selected issue", "next")]]);
@@ -205,5 +224,35 @@ describe("IssuesPage selection", () => {
     await screen.rerender(ui());
     await expect.element(row).toHaveAttribute("aria-current", "true");
     expect(panelOpen()).toBe(true);
+  });
+
+  it("copies the open issue link on Cmd/Ctrl+Shift+C with feedback", async () => {
+    using setupState = setup();
+    setupState.registry.set(answers, [[environmentId, issuePage("7", "Selected issue", "next")]]);
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    using _clipboard = vi.spyOn(navigator.clipboard, "writeText").mockImplementation(writeText);
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+    const ui = () => (
+      <RegistryContext value={setupState.registry}>
+        <IssuesPage />
+      </RegistryContext>
+    );
+    await using screen = await render(ui());
+    const row = screen.getByRole("button", { name: /Selected issue/ });
+    await act(() => (row.element() as HTMLButtonElement).click());
+
+    await act(() => {
+      document.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "C",
+          ctrlKey: true,
+          shiftKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+
+    expect(writeText).toHaveBeenCalledWith("https://github.com/owner/repo/issues/7");
   });
 });

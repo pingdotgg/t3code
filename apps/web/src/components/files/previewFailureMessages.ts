@@ -1,9 +1,9 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { isZipError } from "@t3tools/client-runtime/zip/error";
 import { ZIP_ERROR_MESSAGES } from "@t3tools/client-runtime/zip/error-messages";
-import { msg } from "gt-react";
+import { type M, mSource, msg } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 
 import { isPreviewError, type PreviewFailure } from "./previewFailure";
 
@@ -12,7 +12,6 @@ const PREVIEW_FAILURE_MESSAGES = {
   "file-load-failed": msg("The file could not be loaded. Close it and try again."),
   "file-unavailable": msg("The file is unavailable."),
   "document-unavailable": msg("This file is unavailable."),
-  "document-unavailable-or-too-large": msg("This file is unavailable or too large to preview."),
   "document-too-large": msg("This file is too large to preview."),
   "preview-failed": msg("Could not preview this file."),
   "read-failed": msg("Could not read this file."),
@@ -37,7 +36,6 @@ const PREVIEW_FAILURE_MESSAGES = {
   "disk-image-entry-compressed": msg("This file is stored compressed and cannot be previewed."),
   "table-unavailable": msg("This table is unavailable."),
   "database-too-many-tables": msg("Database previews are limited to 100 tables."),
-  "text-too-large": msg("Text previews support files up to 256 MB."),
   "text-binary": msg("This file contains binary data."),
   "text-not-utf8": msg("This file is not UTF-8 text. Open it in another app to view its contents."),
   "text-line-too-long": msg("A line or record exceeds the 1 MB preview limit."),
@@ -59,10 +57,8 @@ const PREVIEW_FAILURE_MESSAGES = {
   "epub-chapter-count": msg("This EPUB has no chapters or too many chapters to preview."),
   "epub-no-chapters": msg("This EPUB has no readable chapters or image pages."),
   "notebook-cell-too-large": msg("A notebook cell is too large to preview."),
-  "notebook-too-large": msg("Notebook preview limited to files under 8 MB."),
   "notebook-unsupported": msg("Preview supports version 4 notebooks with up to 500 cells."),
   "notebook-too-many-outputs": msg("A notebook cell has too many outputs to preview."),
-  "rtf-too-large": msg("Rich text preview limited to files under 8 MB."),
   "rtf-invalid": msg("This is not a valid rich text document."),
   "rtf-too-many-pages": msg("Rich text preview limited to 500 pages."),
   "rtf-too-much-content": msg("This rich text document has too much content to preview."),
@@ -147,11 +143,14 @@ const PREVIEW_FAILURE_MESSAGES = {
 
 export type PreviewFailureCode = keyof typeof PREVIEW_FAILURE_MESSAGES;
 
-export function previewFailureText(failure: PreviewFailure, resolve: MessageResolver = m): string {
+export function previewFailureText(
+  failure: PreviewFailure,
+  resolve: MessageResolver = mSource,
+): string {
   return failure.code ? resolve(PREVIEW_FAILURE_MESSAGES[failure.code]) : failure.message;
 }
 
-export function previewErrorText(cause: unknown, fallback: string): string {
+export function previewErrorText(cause: unknown, fallback: string, m: M): string {
   if (isPreviewError(cause) || isZipError(cause)) return m(PREVIEW_FAILURE_MESSAGES[cause.code]);
   return errorDisplayMessage(cause, m) ?? fallback;
 }

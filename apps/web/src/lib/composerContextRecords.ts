@@ -3,9 +3,13 @@ import {
   sourceControlClients,
 } from "@t3tools/client-runtime/source-control-clients";
 import {
+  COMPOSER_CONTEXT_ELEMENT_STYLES_MAX_CHARS,
   COMPOSER_CONTEXT_PREVIEW_COMMENT_MAX_CHARS,
+  COMPOSER_CONTEXT_PREVIEW_ELEMENTS_MAX,
+  COMPOSER_CONTEXT_PREVIEW_STYLE_CHANGES_MAX,
   COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS,
   COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS,
+  COMPOSER_CONTEXT_SHORT_STRING_MAX_CHARS,
   COMPOSER_CONTEXT_TERMINAL_TEXT_MAX_CHARS,
 } from "@t3tools/contracts";
 import type {
@@ -28,19 +32,26 @@ import type {
   ThreadContextRecord,
   ThreadId,
 } from "@t3tools/contracts";
-import { mFallback, msg, plural as gtPlural, part, select } from "gt-react";
+import { mSource, msg, plural as gtPlural, part, select } from "gt-react";
 import { upgradeLegacyContextMessage } from "@t3tools/shared/composerContextLegacy";
+import { graphemeCutIndex, trimCutPrefix } from "@t3tools/shared/String";
 import { encodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
 import {
   collectComposerContextReferences,
   sanitizeComposerContextLabel,
   toKindScopedComposerContextId,
 } from "@t3tools/shared/composerContextReferences";
+import {
+  clampReviewCommentFenceLanguage,
+  clampReviewCommentSectionId,
+  clampReviewCommentShortString,
+  clampReviewCommentText,
+} from "@t3tools/shared/reviewCommentFormat";
 
 import {
   type ComposerContextReference,
   producerIdFromComposerContextId,
-} from "./composerContextReferences";
+} from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import type { ComposerFileAttachment, ComposerImageAttachment } from "~/composerDraftStore";
 import type { AttachmentUploadState } from "./attachmentUploadState";
 import {
@@ -48,6 +59,7 @@ import {
   clampPageTitle,
   clampPageUrl,
   normalizeElementContextSelection,
+  truncateString,
 } from "./elementContext";
 import {
   formatTerminalContextLabel,
@@ -56,6 +68,7 @@ import {
 } from "./terminalContext";
 import type { ReviewCommentContext } from "~/reviewCommentContext";
 import type { MessageResolver } from "~/i18n/messages";
+import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { changeRequestTermKind } from "~/components/pullRequest/changeRequestTerm";
 
 const PREVIEW_LABEL_MAX_CHARS = 48;
@@ -111,7 +124,7 @@ export function reviewCommentContextLabel(
   if (isPullRequestSummaryContext(comment) && pullRequestNumber !== null) {
     return `#${pullRequestNumber}`;
   }
-  const diffRange = /^([+-])(\d+)(?: to \1(\d+))?$/u.exec(comment.rangeLabel);
+  const diffRange = /^([+-]?)(\d+)(?: to \1(\d+))?$/u.exec(comment.rangeLabel);
   const rangeLabel = diffRange
     ? diffRangeLabel(diffRange[2]!, diffRange[3], diffRange[1] === "-", resolve)
     : comment.rangeLabel;
@@ -122,6 +135,7 @@ export function reviewCommentContextLabel(
 
 const REVIEW_SECTION_TITLES: ReadonlyMap<string, string> = new Map([
   ["File comment", msg("File comment")],
+  ["File excerpt", msg("File excerpt")],
   ["Review guide", msg("Review guide")],
 ]);
 
@@ -145,6 +159,17 @@ export function reviewCommentRangeText(rangeLabel: string, resolve: MessageResol
       );
 }
 
+// Older records keep region and drawing counts only in the English summary.
+function previewAnnotationShapeCounts(
+  record: Pick<PreviewAnnotationContextRecord, "targetSummary" | "regionCount" | "strokeCount">,
+) {
+  const summaryCount = (pattern: RegExp) => Number(pattern.exec(record.targetSummary)?.[1] ?? 0);
+  return {
+    regions: record.regionCount ?? summaryCount(/(?:^|, )(\d+) marked regions?\b/),
+    strokes: record.strokeCount ?? summaryCount(/(?:^|, )(\d+) drawings?\b/),
+  };
+}
+
 /** A preview annotation record's `targetSummary` rebuilt in the UI language when it has counts. */
 export function previewAnnotationTargetText(
   record: Pick<
@@ -158,6 +183,7 @@ export function previewAnnotationTargetText(
   const summaryElements = /^(\d+) selected elements?\b/.exec(record.targetSummary)?.[1];
   const elements =
     summaryElements === undefined ? (record.elementIds?.length ?? 0) : Number(summaryElements);
+  const { regions, strokes } = previewAnnotationShapeCounts(record);
   if (elements > 0) {
     parts.push(
       resolve(
@@ -171,33 +197,32 @@ export function previewAnnotationTargetText(
       ),
     );
   }
-  if ((record.regionCount ?? 0) > 0) {
+  if (regions > 0) {
     parts.push(
       resolve(
         msg`${gtPlural(
-          { count: record.regionCount! },
+          { count: regions },
           {
-            one: part`${{ count: record.regionCount! }} marked region`,
-            other: part`${{ count: record.regionCount! }} marked regions`,
+            one: part`${{ count: regions }} marked region`,
+            other: part`${{ count: regions }} marked regions`,
           },
         )}`,
       ),
     );
   }
-  if ((record.strokeCount ?? 0) > 0) {
+  if (strokes > 0) {
     parts.push(
       resolve(
         msg`${gtPlural(
-          { count: record.strokeCount! },
+          { count: strokes },
           {
-            one: part`${{ count: record.strokeCount! }} drawing`,
-            other: part`${{ count: record.strokeCount! }} drawings`,
+            one: part`${{ count: strokes }} drawing`,
+            other: part`${{ count: strokes }} drawings`,
           },
         )}`,
       ),
     );
   }
-  // Older records carry only the English summary.
   return parts.length === 0 ? record.targetSummary : parts.join(", ");
 }
 
@@ -307,14 +332,16 @@ export function previewAnnotationContextLabel(
   const comment = annotation.comment.trim().replace(/\s+/g, " ");
   if (comment) {
     if (comment.length <= PREVIEW_LABEL_MAX_CHARS) return comment;
-    let end = PREVIEW_LABEL_MAX_CHARS - 1;
-    const previous = comment.charCodeAt(end - 1);
-    const next = comment.charCodeAt(end);
-    if (previous >= 0xd800 && previous <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) end -= 1;
-    return `${comment.slice(0, end).trimEnd()}…`;
+    const characters = Array.from(comment);
+    let end = 0;
+    for (let units = 0; units + characters[end]!.length < PREVIEW_LABEL_MAX_CHARS; end++) {
+      units += characters[end]!.length;
+    }
+    end = graphemeCutIndex(characters, end);
+    return `${trimCutPrefix(characters.slice(0, end).join(""), characters[end] ?? "")}…`;
   }
   const fallback = msg("Preview annotation");
-  return annotation.pageTitle?.trim() || (resolve ?? mFallback)(fallback);
+  return annotation.pageTitle?.trim() || (resolve ?? mSource)(fallback);
 }
 
 export function terminalContextReference(context: TerminalContextDraft): ComposerContextReference {
@@ -409,19 +436,6 @@ export function environmentContextReference(
   return { kind: "environment", contextId: record.contextId, label: record.label };
 }
 
-export function environmentContextRecord(
-  environmentId: EnvironmentId,
-  label: string,
-): EnvironmentContextRecord {
-  return {
-    version: 1,
-    kind: "environment",
-    contextId: toKindScopedComposerContextId("environment", environmentId),
-    label: sanitizeComposerContextLabel(label, "environment"),
-    environmentId,
-  };
-}
-
 export function terminalContextRecord(context: TerminalContextDraft): TerminalContextRecord {
   return {
     version: 1,
@@ -447,15 +461,17 @@ export function reviewCommentContextRecord(
     contextId: reviewCommentContextId(comment.id),
     kind: "review-comment",
     label: sanitizeComposerContextLabel(reviewCommentContextLabel(comment), "review-comment"),
-    sectionId: comment.sectionId,
-    sectionTitle: comment.sectionTitle,
-    filePath: comment.filePath,
+    sectionId: clampReviewCommentSectionId(comment.sectionId),
+    sectionTitle: clampReviewCommentShortString(comment.sectionTitle),
+    filePath: clampReviewCommentShortString(comment.filePath),
     startIndex: comment.startIndex,
     endIndex: comment.endIndex,
-    rangeLabel: comment.rangeLabel,
-    text: clampContextText(comment.text, COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS),
-    diff: clampContextText(comment.diff, COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS),
-    ...(comment.fenceLanguage !== undefined ? { fenceLanguage: comment.fenceLanguage } : {}),
+    rangeLabel: clampReviewCommentShortString(comment.rangeLabel),
+    text: clampReviewCommentText(comment.text, COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS),
+    diff: clampReviewCommentText(comment.diff, COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS),
+    ...(comment.fenceLanguage !== undefined
+      ? { fenceLanguage: clampReviewCommentFenceLanguage(comment.fenceLanguage) }
+      : {}),
     ...(comment.pullRequest !== undefined ? { pullRequest: comment.pullRequest } : {}),
   };
 }
@@ -475,10 +491,14 @@ export function previewAnnotationContextRecord(
   annotation: PreviewAnnotationPayload,
   options?: { screenshotContextId?: string | undefined },
 ): PreviewAnnotationContextRecord {
-  const targets = annotation.elements.flatMap((target) => {
-    const element = normalizeElementContextSelection(target.element);
-    return element ? [{ id: target.id, element }] : [];
-  });
+  // The screenshot still shows every target; the record keeps as many as it can hold.
+  const targets = annotation.elements
+    .flatMap((target) => {
+      const element = normalizeElementContextSelection(target.element);
+      return element ? [{ id: target.id, element }] : [];
+    })
+    .slice(0, COMPOSER_CONTEXT_PREVIEW_ELEMENTS_MAX);
+  const styleChanges = annotation.styleChanges.slice(0, COMPOSER_CONTEXT_PREVIEW_STYLE_CHANGES_MAX);
   return {
     version: 1,
     contextId: previewAnnotationContextId(annotation.id),
@@ -495,8 +515,11 @@ export function previewAnnotationContextRecord(
       COMPOSER_CONTEXT_PREVIEW_COMMENT_MAX_CHARS,
     ),
     targetSummary: previewAnnotationTargetSummary(annotation),
-    styleChanges: annotation.styleChanges.map(
-      (change) => `${change.property}: ${change.previousValue || "(unset)"} → ${change.value}`,
+    styleChanges: styleChanges.map((change) =>
+      truncateString(
+        `${change.property}: ${change.previousValue || "(unset)"} → ${change.value}`,
+        COMPOSER_CONTEXT_SHORT_STRING_MAX_CHARS,
+      ),
     ),
     ...(targets.length > 0
       ? {
@@ -504,9 +527,14 @@ export function previewAnnotationContextRecord(
           elementIds: targets.map((target) => target.id),
         }
       : {}),
-    styleChangeDetails: annotation.styleChanges.map((change) => ({
+    styleChangeDetails: styleChanges.map((change) => ({
       ...change,
       selector: clampOptionalShortString(change.selector),
+      previousValue: truncateString(
+        change.previousValue,
+        COMPOSER_CONTEXT_ELEMENT_STYLES_MAX_CHARS,
+      ),
+      value: truncateString(change.value, COMPOSER_CONTEXT_ELEMENT_STYLES_MAX_CHARS),
     })),
     ...(annotation.regions.length > 0 ? { regionCount: annotation.regions.length } : {}),
     ...(annotation.strokes.length > 0 ? { strokeCount: annotation.strokes.length } : {}),
@@ -528,7 +556,7 @@ export function fileContextReference(file: ComposerFileAttachment): ComposerCont
   return {
     kind: "file",
     contextId: toKindScopedComposerContextId("file", file.id),
-    label: file.name,
+    label: voiceMessageDuration(file) === null ? file.name : mSource(msg("Voice")),
   };
 }
 
@@ -728,9 +756,15 @@ export function reviewCommentFromRecord(record: ReviewCommentContextRecord): Rev
   };
 }
 
+const PREVIEW_ANNOTATION_SHAPES_MAX = 500;
+
 export function previewAnnotationFromRecord(
   record: PreviewAnnotationContextRecord,
 ): PreviewAnnotationPayload {
+  // Pasted records are untrusted and placeholders only carry the count, so cap the allocation.
+  const counts = previewAnnotationShapeCounts(record);
+  const regions = Math.min(counts.regions, PREVIEW_ANNOTATION_SHAPES_MAX);
+  const strokes = Math.min(counts.strokes, PREVIEW_ANNOTATION_SHAPES_MAX);
   return {
     id:
       record.annotationId ||
@@ -743,11 +777,11 @@ export function previewAnnotationFromRecord(
       rect: { x: 0, y: 0, width: 0, height: 0 },
       element: { ...element, stack: [], pickedAt: new Date().toISOString() },
     })),
-    regions: Array.from({ length: record.regionCount ?? 0 }, (_unused, index) => ({
+    regions: Array.from({ length: regions }, (_unused, index) => ({
       id: `${record.contextId}-region-${index + 1}`,
       rect: { x: 0, y: 0, width: 0, height: 0 },
     })),
-    strokes: Array.from({ length: record.strokeCount ?? 0 }, (_unused, index) => ({
+    strokes: Array.from({ length: strokes }, (_unused, index) => ({
       id: `${record.contextId}-stroke-${index + 1}`,
       color: "",
       width: 0,

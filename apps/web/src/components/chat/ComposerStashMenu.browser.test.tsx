@@ -4,7 +4,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../../test/render";
 import { Dialog, DialogPopup } from "../ui/dialog";
-import { ComposerStashMenu } from "./ComposerStashMenu";
+import { ComposerStashMenu, stashEntrySnippet } from "./ComposerStashMenu";
 
 function Composer({
   dialog = false,
@@ -112,4 +112,38 @@ it("restores the highlighted prompt on Enter from the stash badge while keeping 
   await press("{Enter}");
   await expect.element(stash()).not.toBeInTheDocument();
   await expect.element(editor()).toHaveValue("second prompt");
+});
+
+it("ignores Shift and Alt on Mod+Backspace while still deleting on plain Mod+Backspace", async () => {
+  await using _screen = await render(<Composer />);
+  await focus(editor().element());
+
+  for (const chord of [
+    "{Control>}{Shift>}{Backspace}{/Shift}{/Control}",
+    "{Meta>}{Alt>}{Backspace}{/Alt}{/Meta}",
+  ]) {
+    await press(chord);
+    await expect.element(stash().getByText("first prompt")).toBeVisible();
+    await expect.element(stash().getByText("second prompt")).toBeVisible();
+  }
+
+  await press("{Control>}{Backspace}{/Control}");
+  await expect.element(stash().getByText("first prompt")).not.toBeInTheDocument();
+  await expect.element(stash().getByText("second prompt")).toBeVisible();
+
+  await press("{Meta>}{Backspace}{/Meta}");
+  await expect.element(stash()).not.toBeInTheDocument();
+});
+
+it("keeps a stashed Arabic prompt right-to-left when it holds a tilde-fenced code block", () => {
+  const snippet = stashEntrySnippet({
+    id: "arabic",
+    createdAt: "2026-10-01T00:00:00.000Z",
+    prompt:
+      "تحقق:\n~~~\nconst total = items.map(x => x.price).filter(Boolean);\nconsole.log(total)\n~~~\nهل يعمل؟",
+    attachments: [],
+    droppedImageNames: [],
+  });
+  expect(snippet.text).toMatch(/^تحقق: ~~~ const total/);
+  expect(snippet.direction).toBe("rtl");
 });

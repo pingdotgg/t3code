@@ -1,5 +1,7 @@
 import {
   applyWorkflowRunsUpdate,
+  IssueTrackerKind,
+  ProjectId,
   type WorkflowQuestion,
   type WorkflowRun,
   type WorkflowStep,
@@ -15,15 +17,20 @@ import {
   groupWorkflowRuns,
   readWorkflowQuestion,
   workflowAgentSummary,
+  workflowChip,
   workflowFlowFocus,
   workflowPausedBeat,
   workflowRunInvolves,
   workflowRunLists,
   workflowRunNow,
   workflowRunRefreshKey,
+  workflowRunChildren,
   workflowRunState,
   workflowOneLine,
+  workflowSaidStart,
   workflowTriggerLine,
+  workflowRunsAboutIssue,
+  workflowRunsAboutPullRequest,
 } from "./workflows.ts";
 
 const two = (value: number) => String(value).padStart(2, "0");
@@ -155,6 +162,25 @@ describe("the list of runs", () => {
     );
   });
 
+  it("says a run needs you while a run it invoked asks, whatever else it is at", () => {
+    const told = (fields: Partial<WorkflowRun>) => {
+      const groups = groupWorkflowRuns(
+        [],
+        [
+          run("parent", fields),
+          run("child", { workflow: "check", status: "waiting", parentRunId: "parent" }),
+        ],
+        [question("child")],
+      );
+      const parent = groups.needsYou[0]!;
+      return `${workflowRunState(parent).word}: ${workflowRunNow(parent)}`;
+    };
+    for (const detail of ["agent review", "sleep night", "queue builders"]) {
+      expect(told({ status: "waiting", detail })).toBe("Needs you: child: Asks: Ship?");
+    }
+    expect(told({ status: "running" })).toBe("Needs you: child: Asks: Ship?");
+  });
+
   it("sorts runs into what waits on a person, what is under way, and everything", () => {
     const groups = groupWorkflowRuns(
       [],
@@ -214,6 +240,17 @@ describe("applyWorkflowRunsUpdate", () => {
   });
 });
 
+describe("workflowChip", () => {
+  it("keeps combining marks and joined emoji whole", () => {
+    expect(workflowChip("e\u0301clair build").letters).toBe("E\u0301B");
+    expect(workflowChip("\u{1F469}\u200D\u{1F4BB}").letters).toBe("\u{1F469}\u200D\u{1F4BB}");
+  });
+
+  it("reads only the start of a name with a long run of combining marks", () => {
+    expect([...workflowChip(`a${"\u0301".repeat(12_000)}!`).letters]).toHaveLength(32);
+  });
+});
+
 describe("workflowRunRefreshKey", () => {
   it("reads an ended run again only when it changes, and one under way on any change", () => {
     const snapshot = (runs: ReadonlyArray<WorkflowRun>) => ({ workflows: [], runs, questions: [] });
@@ -244,6 +281,21 @@ describe("workflowAgentSummary", () => {
         { label: "surfaces", value: "web, desktop" },
       ],
     });
+  });
+});
+
+describe("workflowSaidStart", () => {
+  it("cuts at a paragraph whatever the line endings", () => {
+    const first = "Reproduced on main.";
+    const rest = "The fix normalizes line endings before it splits the reply.";
+    expect(workflowSaidStart(`${first}\n\n${rest}`, 30)).toBe(first);
+    expect(workflowSaidStart(`${first}\r\n\r\n${rest}`, 30)).toBe(first);
+    expect(workflowSaidStart(`${first}\r\r${rest}`, 30)).toBe(first);
+  });
+
+  it("keeps a skin tone just past the limit with its emoji", () => {
+    const said = `${"字".repeat(8)}👍🏽${"字".repeat(40)}`;
+    expect(workflowSaidStart(said, 10)).toBe(`${"字".repeat(8)}…`);
   });
 });
 
@@ -327,6 +379,21 @@ describe("buildWorkflowTimeline", () => {
   });
 });
 
+describe("workflowRunChildren", () => {
+  it("keeps invoked runs the list has dropped, and prefers the list's live copy", () => {
+    const parent = run("r", { status: "completed", endedAt: at(5) });
+    const old = run("old", { parentRunId: "r", parentStep: "a", status: "completed" });
+    const stale = run("now", { parentRunId: "r", parentStep: "b", status: "running" });
+    const live = { ...stale, status: "completed" as const };
+    const [node] = allWorkflowRunNodes(groupWorkflowRuns([], [parent, live], []));
+    expect(
+      workflowRunChildren(node!, { children: [old, stale] }).map(
+        (child) => `${child.runId}:${child.status}`,
+      ),
+    ).toEqual(["old:completed", "now:completed"]);
+  });
+});
+
 describe("readWorkflowQuestion", () => {
   it("reads the title, the choices and the body, and drops parts of another shape", () => {
     expect(
@@ -403,7 +470,54 @@ describe("workflowOneLine", () => {
       "Fixed foo_bar and see x now.",
     );
     expect(workflowOneLine("#4512 is merged.\nTests pass.")).toBe("#4512 is merged.");
+    expect(workflowOneLine("Ran `vp test run a.ts b.ts` and `echo hi! done` once. More.")).toBe(
+      "Ran vp test run a.ts b.ts and echo hi! done once.",
+    );
     expect(workflowOneLine("> ## Summary\n\nAll good.")).toBe("All good.");
     expect(workflowOneLine("####### Seven hashes.\nok.")).toBe("####### Seven hashes.");
+    expect(workflowOneLine("我修复了这个错误。测试全部通过。")).toBe("我修复了这个错误。");
+    expect(workflowOneLine("「修正しました。」テストも通ります。")).toBe("「修正しました。」");
+    expect(workflowOneLine('I set the flag to "on." Tests pass.')).toBe('I set the flag to "on."');
+    expect(workflowOneLine("He asked “Why?” She smiled.")).toBe("He asked “Why?”");
+    expect(workflowOneLine("Renamed it to ‘draft.’ Tests pass.")).toBe("Renamed it to ‘draft.’");
+    expect(workflowOneLine('Split on "." and "?" only. Tests pass.')).toBe(
+      'Split on "." and "?" only.',
+    );
+  });
+});
+
+describe("workflowRunsAboutPullRequest", () => {
+  const ref = { projectId: ProjectId.make("p1"), repository: "acme/app", number: 7 };
+  it("names the host the pull request's address has when its reference names none", () => {
+    expect(
+      workflowRunsAboutPullRequest({ ...ref, host: "" }, "https://git.acme.dev/acme/app/pull/7"),
+    ).toEqual({
+      subject: "https://git.acme.dev/acme/app/pull/7",
+      pullRequest: { ...ref, host: "git.acme.dev" },
+    });
+    expect(
+      workflowRunsAboutPullRequest({ ...ref, host: "github.com" }, "not a url").pullRequest,
+    ).toEqual({ ...ref, host: "github.com" });
+    expect(workflowRunsAboutPullRequest(ref, "not a url").pullRequest).toEqual(ref);
+  });
+});
+
+describe("workflowRunsAboutIssue", () => {
+  it("names the host the issue was read from when its reference names none", () => {
+    const ref = {
+      projectId: ProjectId.make("p1"),
+      tracker: IssueTrackerKind.make("github"),
+      scope: "acme/app",
+      key: "7",
+    };
+    const detail = { url: "https://github.com/acme/app/issues/7", host: "github.com" };
+    expect(workflowRunsAboutIssue({ ...ref, host: "" }, detail)).toEqual({
+      subject: detail.url,
+      issue: { ...ref, host: "github.com" },
+    });
+    expect(workflowRunsAboutIssue({ ...ref, host: "ghe.acme.dev" }, detail).issue).toEqual({
+      ...ref,
+      host: "ghe.acme.dev",
+    });
   });
 });

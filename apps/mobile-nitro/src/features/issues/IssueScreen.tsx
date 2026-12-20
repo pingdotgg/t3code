@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { createIssueCommentPager } from "@t3tools/client-runtime/state/issues";
 import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { workflowRunsAboutIssue } from "@t3tools/client-runtime/workflows";
 import type {
   IssueActor,
   IssueComment,
@@ -15,7 +16,7 @@ import { AsyncResult } from "effect/reactivity";
 import { msg, plural, part } from "gt-i18n";
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
-import { createListDataSource, List, type ListRenderers, Text, View } from "nitro-ui-renderer";
+import { ListDataSource, List, type ListRenderers, Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import {
@@ -58,6 +59,7 @@ import {
 } from "./issueAccess.ts";
 import { issueStatus, issueTimeline } from "./issuePresentation.ts";
 import { WorkflowRunsAbout } from "../workflows/WorkflowRunsAbout.tsx";
+import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
 type IssueAccess = NonNullable<ReturnType<typeof useIssueAccess>>;
@@ -210,11 +212,12 @@ function Identity(props: Rows["identity"]) {
           fontWeight="medium"
           color={theme.foreground}
           numberOfLines={1}
+          iosRenderer="label"
           layout={{ flex: 1 }}
         >
           {detail.author?.login ?? m(msg("Unknown author"))}
         </Text>
-        <Text fontSize={11} color={theme.secondary} numberOfLines={1}>
+        <Text fontSize={11} color={theme.secondary} numberOfLines={1} iosRenderer="label">
           {detail.closedAt
             ? m(msg`Closed ${{ time: relativeTime(detail.closedAt, nowMs) }} ago`)
             : m(msg`Opened ${{ time: relativeTime(detail.createdAt, nowMs) }} ago`)}
@@ -408,7 +411,7 @@ function LinkCard(props: {
           {props.title}
         </Text>
         {props.subtitle === null ? null : (
-          <Text fontSize={11} color={theme.secondary} numberOfLines={1}>
+          <Text fontSize={11} color={theme.secondary} numberOfLines={1} iosRenderer="label">
             {props.subtitle}
           </Text>
         )}
@@ -522,14 +525,10 @@ function LinkedThreadsRow(props: Rows["linkedThreads"]) {
 /** apps/mobile's WorkflowRunsAbout under the linked threads: the runs about this issue. */
 function WorkflowRunsRow(props: Rows["workflowRuns"]) {
   const { params } = useIssueContext();
-  const { environmentId, input } = issueTarget(params);
+  const { input } = issueTarget(params);
   return (
     <WorkflowRunsAbout
-      environmentId={environmentId}
-      item={{
-        subject: props.detail.url,
-        issue: { ...input, host: params.host ?? props.detail.host },
-      }}
+      item={workflowRunsAboutIssue({ ...input, host: params.host }, props.detail)}
       headingSize={16}
       paddingBottom={20}
     />
@@ -585,6 +584,7 @@ function CommentRow(props: Rows["comment"]) {
             fontWeight="medium"
             color={theme.foreground}
             numberOfLines={1}
+            iosRenderer="label"
             layout={{ flex: 1 }}
           >
             {comment.author?.login ?? m(msg("Unknown author"))}
@@ -626,6 +626,7 @@ function EventRow(props: Rows["event"]) {
         scope: target.repository,
         issueKey: String(target.number),
         title: `#${target.number}`,
+        url: target.url,
       });
     else if (sameHost)
       navigation.push("PullRequest", {
@@ -650,10 +651,12 @@ function EventRow(props: Rows["event"]) {
       }}
     >
       <Avatar actor={event.actor} size={18} />
-      <Text fontSize={12} color={theme.secondary} numberOfLines={0} layout={{ flex: 1 }}>
+      <Text fontSize={12} color={theme.muted} numberOfLines={0} layout={{ flex: 1 }}>
         {`${event.actor?.login ?? m(msg({ context: "an unknown person" })`Someone`)} ${props.sentence}`}
       </Text>
-      {source === undefined ? null : <Icon name="arrow.up.right" size={10} color={theme.primary} />}
+      {source === undefined ? null : (
+        <Icon name="arrow.up.right" size={10} color={theme.primaryText} />
+      )}
       <Text fontSize={11} color={theme.tertiary}>
         {relativeTime(event.createdAt, props.nowMs)}
       </Text>
@@ -743,7 +746,8 @@ export function IssueScreen() {
 function IssueRoute(props: { readonly params: IssueParams }) {
   const m = useMessages();
   const theme = useTheme();
-  const insets = useSafeArea("bottom", "left", "right");
+  const insets = useSafeArea("left", "right");
+  const bottomInset = useBottomInset();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const { params } = props;
   const target = useMemo(() => issueTarget(params), [params]);
@@ -793,7 +797,7 @@ function IssueRoute(props: { readonly params: IssueParams }) {
       });
   };
 
-  const [rows] = useState(() => createListDataSource<Rows>());
+  const [rows] = useState(() => new ListDataSource<Rows>());
   const canReact = access?.react === true;
   const shownError = mutationError ?? olderCommentsError ?? (detail ? detailError : null);
 
@@ -915,7 +919,7 @@ function IssueRoute(props: { readonly params: IssueParams }) {
     return failure;
   };
 
-  const url = detail?.url;
+  const url = detail?.url ?? params.url;
   const menuItems: MenuItem[] = [
     ...(access?.edit
       ? [
@@ -1041,7 +1045,7 @@ function IssueRoute(props: { readonly params: IssueParams }) {
                   ? m(msg("Leave a comment"))
                   : (access?.blocked ?? m(msg("You cannot comment here.")))
               }
-              bottomInset={insets.bottom}
+              bottomInset={bottomInset}
               onSend={sendComment}
             />
           </KeyboardInset>

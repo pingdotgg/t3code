@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - a build step script, not app code.
+// oxlint-disable effecttsgo/node-builtin-import -- a build step script, not app code.
 // Builds apps/mobile's browser preview viewer (preview-stream.browser.ts) and device stream viewer
 // (device-stream.browser.ts) into IIFEs their WebViews run, like apps/mobile's metro config does,
 // and writes them as string modules. The outputs are git-ignored; `start`, `bundle:check` and

@@ -8,10 +8,10 @@ import {
 } from "@pierre/diffs";
 import type { FileDiffMetadata } from "@pierre/diffs/types";
 import type { ThemeSyntax } from "@t3tools/shared/themePalettes";
-import { msg } from "gt-react";
+import { type M, mSource, msg } from "gt-react";
 import { useSyncExternalStore } from "react";
 
-import { m, type MessageResolver } from "../i18n/messages";
+import type { MessageResolver } from "../i18n/messages";
 import {
   getAppliedThemeSyntax,
   notifyThemeSyntaxListeners,
@@ -103,9 +103,14 @@ export function fnv1a32(
 }
 
 function buildPatchCacheKey(patch: string, scope = "diff-panel"): string {
-  const primary = fnv1a32(patch, FNV_OFFSET_BASIS_32, FNV_PRIME_32).toString(36);
-  const secondary = fnv1a32(patch, SECONDARY_HASH_SEED, SECONDARY_HASH_MULTIPLIER).toString(36);
-  return `${scope}:${patch.length}:${primary}:${secondary}`;
+  let primary = FNV_OFFSET_BASIS_32 >>> 0;
+  let secondary = SECONDARY_HASH_SEED >>> 0;
+  for (let index = 0; index < patch.length; index += 1) {
+    const code = patch.charCodeAt(index);
+    primary = Math.imul(primary ^ code, FNV_PRIME_32) >>> 0;
+    secondary = Math.imul(secondary ^ code, SECONDARY_HASH_MULTIPLIER) >>> 0;
+  }
+  return `${scope}:${patch.length}:${primary.toString(36)}:${secondary.toString(36)}`;
 }
 
 export type RenderablePatch =
@@ -145,25 +150,37 @@ interface RenderablePatchOptions {
   compactPartialHunkOffsets?: boolean;
 }
 
-const WHITESPACE_EXCEPT_BOM = /[^\S\uFEFF]/g;
+// Only what `git diff -w` ignores: Unicode spaces and the byte-order mark are real changes.
+export const GIT_IGNORED_WHITESPACE = /[ \t\r\n]/g;
 
 function hideWhitespaceChanges(file: FileDiffMetadata): FileDiffMetadata {
   let splitDelta = 0;
   let unifiedDelta = 0;
   const hunks = file.hunks.map((hunk) => {
+    // Re-diffing a one-sided hunk hides nothing but can move changed lines onto repeated context.
+    if (hunk.additionLines === 0 || hunk.deletionLines === 0) {
+      return {
+        ...hunk,
+        splitLineStart: hunk.splitLineStart + splitDelta,
+        unifiedLineStart: hunk.unifiedLineStart + unifiedDelta,
+      };
+    }
     const oldContents = file.deletionLines
       .slice(hunk.deletionLineIndex, hunk.deletionLineIndex + hunk.deletionCount)
-      .map((line) => `${line.replace(WHITESPACE_EXCEPT_BOM, "")}\n`)
+      .map((line) => `${line.replace(GIT_IGNORED_WHITESPACE, "")}\n`)
       .join("");
     const newContents = file.additionLines
       .slice(hunk.additionLineIndex, hunk.additionLineIndex + hunk.additionCount)
-      .map((line) => `${line.replace(WHITESPACE_EXCEPT_BOM, "")}\n`)
+      .map((line) => `${line.replace(GIT_IGNORED_WHITESPACE, "")}\n`)
       .join("");
-    const filtered = parseDiffFromFile(
-      { name: file.name, contents: oldContents },
-      { name: file.name, contents: newContents },
-      { context: Infinity },
-    ).hunks[0];
+    const filtered =
+      oldContents === newContents
+        ? undefined
+        : parseDiffFromFile(
+            { name: file.name, contents: oldContents },
+            { name: file.name, contents: newContents },
+            { context: Infinity },
+          ).hunks[0];
     const next = {
       ...hunk,
       additionLines: filtered?.additionLines ?? 0,
@@ -225,13 +242,105 @@ function compactPartialHunkOffsets(file: FileDiffMetadata): FileDiffMetadata {
   };
 }
 
+// The byte budget counts patch text only; the parsed metadata each entry retains adds a multiple of it.
+const RENDERABLE_PATCH_CACHE_MAX_ENTRIES = 32;
+const RENDERABLE_PATCH_CACHE_MAX_BYTES = 8 * 1024 * 1024;
+const RENDERABLE_PATCH_CACHE_MAX_ENTRY_BYTES = RENDERABLE_PATCH_CACHE_MAX_BYTES / 4;
+
+interface CachedRenderablePatch {
+  readonly patch: string;
+  readonly cacheScope: string;
+  readonly ignoreWhitespace: boolean;
+  readonly compactPartialHunkOffsets: boolean;
+  readonly result: Extract<RenderablePatch, { kind: "files" }>;
+  readonly bytes: number;
+}
+
+const renderablePatchCache: CachedRenderablePatch[] = [];
+let renderablePatchCacheBytes = 0;
+
+interface FileDiffEntryMeta {
+  readonly fileKey: string;
+  readonly fileVersion: number;
+}
+
+// Templates are indexed by their shared `hunks` array so shallow clones reuse cached hashes without clone-time writes.
+const cachedTemplateByHunks = new WeakMap<FileDiffMetadata["hunks"], FileDiffMetadata>();
+const cachedTemplateMeta = new WeakMap<FileDiffMetadata, FileDiffEntryMeta>();
+const cachedRenamedTemplateMeta = new WeakMap<FileDiffMetadata, Map<string, FileDiffEntryMeta>>();
+
+// Pierre mutates hydrated FileDiffMetadata in place, so hand callers shallow file copies.
+function cloneCachedRenderablePatch(
+  result: Extract<RenderablePatch, { kind: "files" }>,
+): Extract<RenderablePatch, { kind: "files" }> {
+  const source = result.files;
+  const files = new Array<FileDiffMetadata>(source.length);
+  for (let index = 0; index < source.length; index += 1) {
+    files[index] = { ...source[index]! };
+  }
+  return {
+    kind: "files",
+    files,
+    sourceFiles: result.sourceFiles,
+  };
+}
+
+function lookupCachedRenderablePatch(
+  patch: string,
+  cacheScope: string,
+  ignoreWhitespace: boolean,
+  compactPartialHunkOffsets: boolean,
+): Extract<RenderablePatch, { kind: "files" }> | null {
+  for (let index = 0; index < renderablePatchCache.length; index += 1) {
+    const entry = renderablePatchCache[index]!;
+    if (
+      entry.cacheScope === cacheScope &&
+      entry.ignoreWhitespace === ignoreWhitespace &&
+      entry.compactPartialHunkOffsets === compactPartialHunkOffsets &&
+      entry.patch === patch
+    ) {
+      if (index > 0) {
+        renderablePatchCache.splice(index, 1);
+        renderablePatchCache.unshift(entry);
+      }
+      return cloneCachedRenderablePatch(entry.result);
+    }
+  }
+  return null;
+}
+
+function storeCachedRenderablePatch(entry: CachedRenderablePatch): boolean {
+  if (entry.bytes > RENDERABLE_PATCH_CACHE_MAX_ENTRY_BYTES) return false;
+  while (
+    renderablePatchCache.length > 0 &&
+    (renderablePatchCache.length >= RENDERABLE_PATCH_CACHE_MAX_ENTRIES ||
+      renderablePatchCacheBytes + entry.bytes > RENDERABLE_PATCH_CACHE_MAX_BYTES)
+  ) {
+    const evicted = renderablePatchCache.pop()!;
+    renderablePatchCacheBytes -= evicted.bytes;
+  }
+  renderablePatchCache.unshift(entry);
+  renderablePatchCacheBytes += entry.bytes;
+  for (const file of entry.result.files) {
+    cachedTemplateByHunks.set(file.hunks, file);
+  }
+  return true;
+}
+
 export function getRenderablePatch(
   patch: string | undefined,
   cacheScope = "diff-panel",
   options: RenderablePatchOptions = {},
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): RenderablePatch | null {
-  if (!patch?.trim()) return null;
+  if (!patch) return null;
+
+  const ignoreWhitespace = options.ignoreWhitespace === true;
+  const compactPartial = options.compactPartialHunkOffsets === true;
+  const cached = lookupCachedRenderablePatch(patch, cacheScope, ignoreWhitespace, compactPartial);
+  if (cached !== null) return cached;
+
+  if (!patch.trim()) return null;
 
   try {
     const parsedPatches = parsePatchFiles(patch, {
@@ -239,11 +348,25 @@ export function getRenderablePatch(
     });
     const sourceFiles = parsedPatches.flatMap((parsedPatch) => parsedPatch.files);
     const files = sourceFiles.map((file) => {
-      const filtered = options.ignoreWhitespace ? hideWhitespaceChanges(file) : file;
-      return options.compactPartialHunkOffsets ? compactPartialHunkOffsets(filtered) : filtered;
+      const filtered = ignoreWhitespace ? hideWhitespaceChanges(file) : file;
+      return compactPartial ? compactPartialHunkOffsets(filtered) : filtered;
     });
     if (files.length > 0) {
-      return { kind: "files", files, sourceFiles };
+      const result: Extract<RenderablePatch, { kind: "files" }> = {
+        kind: "files",
+        files,
+        sourceFiles,
+      };
+      // Only "files" results are cached; "raw" fallbacks carry locale-dependent strings from `resolve`.
+      const stored = storeCachedRenderablePatch({
+        patch,
+        cacheScope,
+        ignoreWhitespace,
+        compactPartialHunkOffsets: compactPartial,
+        result,
+        bytes: patch.length * 2,
+      });
+      return stored ? cloneCachedRenderablePatch(result) : result;
     }
 
     return {
@@ -272,11 +395,12 @@ export function getRenderablePatchSections(
   }>,
   cacheScope = "diff-panel",
   options: RenderablePatchOptions = {},
+  m: M = mSource,
 ): RenderablePatch | null {
   const files: FileDiffMetadata[] = [];
   const sourceFiles: FileDiffMetadata[] = [];
   for (const section of sections) {
-    const patch = getRenderablePatch(section.diff, `${cacheScope}:${section.key}`, options);
+    const patch = getRenderablePatch(section.diff, `${cacheScope}:${section.key}`, options, m);
     if (patch === null) continue;
     if (patch.kind === "raw") {
       return { ...patch, text: sections.map((entry) => entry.diff).join("\n") };
@@ -317,61 +441,144 @@ export function buildFileDiffRenderKey(fileDiff: FileDiffMetadata): string {
   return cacheKey.endsWith(":hydrated") ? cacheKey.slice(0, -":hydrated".length) : cacheKey;
 }
 
-function hashFileDiffPart(hash: number, value: string | number | boolean | undefined): number {
-  const serialized = value === undefined ? "undefined" : String(value);
-  const withLength = fnv1a32(`${typeof value}:${serialized.length}:`, hash);
-  return fnv1a32(serialized, withLength);
+const HASH_TAG_UNDEFINED = 1;
+const HASH_TAG_STRING = 2;
+const HASH_TAG_NUMBER = 3;
+const HASH_TAG_BOOLEAN = 4;
+
+function mixHashWord(hash: number, word: number): number {
+  return Math.imul(hash ^ (word | 0), FNV_PRIME_32) >>> 0;
+}
+
+function hashOptionalString(hash: number, value: string | undefined): number {
+  if (value === undefined) return mixHashWord(hash, HASH_TAG_UNDEFINED);
+  let next = mixHashWord(mixHashWord(hash, HASH_TAG_STRING), value.length);
+  for (let index = 0; index < value.length; index += 1) {
+    next = Math.imul(next ^ value.charCodeAt(index), FNV_PRIME_32) >>> 0;
+  }
+  return next;
+}
+
+function hashOptionalNumber(hash: number, value: number | undefined): number {
+  if (value === undefined) return mixHashWord(hash, HASH_TAG_UNDEFINED);
+  return mixHashWord(mixHashWord(hash, HASH_TAG_NUMBER), value);
+}
+
+function hashOptionalBoolean(hash: number, value: boolean | undefined): number {
+  if (value === undefined) return mixHashWord(hash, HASH_TAG_UNDEFINED);
+  return mixHashWord(mixHashWord(hash, HASH_TAG_BOOLEAN), value ? 1 : 0);
+}
+
+function matchesCachedTemplateCore(
+  fileDiff: FileDiffMetadata,
+  template: FileDiffMetadata,
+): boolean {
+  return (
+    fileDiff.lang === template.lang &&
+    fileDiff.newObjectId === template.newObjectId &&
+    fileDiff.prevObjectId === template.prevObjectId &&
+    fileDiff.mode === template.mode &&
+    fileDiff.prevMode === template.prevMode &&
+    fileDiff.type === template.type &&
+    fileDiff.isPartial === template.isPartial &&
+    fileDiff.splitLineCount === template.splitLineCount &&
+    fileDiff.unifiedLineCount === template.unifiedLineCount &&
+    fileDiff.additionLines === template.additionLines &&
+    fileDiff.deletionLines === template.deletionLines
+  );
 }
 
 // Pierre's whole-patch cache key would repaint every file when one changes.
-export function buildFileDiffContentVersion(fileDiff: FileDiffMetadata): number {
-  let hash = FNV_OFFSET_BASIS_32;
-  const append = (value: string | number | boolean | undefined) => {
-    hash = hashFileDiffPart(hash, value);
-  };
+function computeFileDiffContentVersion(fileDiff: FileDiffMetadata): number {
+  let hash = FNV_OFFSET_BASIS_32 >>> 0;
 
-  append(fileDiff.name);
-  append(fileDiff.prevName);
-  append(fileDiff.lang);
-  append(fileDiff.newObjectId);
-  append(fileDiff.prevObjectId);
-  append(fileDiff.mode);
-  append(fileDiff.prevMode);
-  append(fileDiff.type);
-  append(fileDiff.isPartial);
-  append(fileDiff.splitLineCount);
-  append(fileDiff.unifiedLineCount);
+  hash = hashOptionalString(hash, fileDiff.name);
+  hash = hashOptionalString(hash, fileDiff.prevName);
+  hash = hashOptionalString(hash, fileDiff.lang);
+  hash = hashOptionalString(hash, fileDiff.newObjectId);
+  hash = hashOptionalString(hash, fileDiff.prevObjectId);
+  hash = hashOptionalString(hash, fileDiff.mode);
+  hash = hashOptionalString(hash, fileDiff.prevMode);
+  hash = hashOptionalString(hash, fileDiff.type);
+  hash = hashOptionalBoolean(hash, fileDiff.isPartial);
+  hash = hashOptionalNumber(hash, fileDiff.splitLineCount);
+  hash = hashOptionalNumber(hash, fileDiff.unifiedLineCount);
 
-  for (const line of fileDiff.additionLines) append(line);
-  for (const line of fileDiff.deletionLines) append(line);
+  hash = mixHashWord(hash, fileDiff.additionLines.length);
+  for (const line of fileDiff.additionLines) hash = hashOptionalString(hash, line);
+  hash = mixHashWord(hash, fileDiff.deletionLines.length);
+  for (const line of fileDiff.deletionLines) hash = hashOptionalString(hash, line);
+  hash = mixHashWord(hash, fileDiff.hunks.length);
   for (const hunk of fileDiff.hunks) {
-    append(hunk.collapsedBefore);
-    append(hunk.additionStart);
-    append(hunk.additionCount);
-    append(hunk.additionLines);
-    append(hunk.additionLineIndex);
-    append(hunk.deletionStart);
-    append(hunk.deletionCount);
-    append(hunk.deletionLines);
-    append(hunk.deletionLineIndex);
-    append(hunk.hunkContext);
-    append(hunk.hunkSpecs);
-    append(hunk.splitLineStart);
-    append(hunk.splitLineCount);
-    append(hunk.unifiedLineStart);
-    append(hunk.unifiedLineCount);
-    append(hunk.noEOFCRAdditions);
-    append(hunk.noEOFCRDeletions);
+    hash = hashOptionalNumber(hash, hunk.collapsedBefore);
+    hash = hashOptionalNumber(hash, hunk.additionStart);
+    hash = hashOptionalNumber(hash, hunk.additionCount);
+    hash = hashOptionalNumber(hash, hunk.additionLines);
+    hash = hashOptionalNumber(hash, hunk.additionLineIndex);
+    hash = hashOptionalNumber(hash, hunk.deletionStart);
+    hash = hashOptionalNumber(hash, hunk.deletionCount);
+    hash = hashOptionalNumber(hash, hunk.deletionLines);
+    hash = hashOptionalNumber(hash, hunk.deletionLineIndex);
+    hash = hashOptionalString(hash, hunk.hunkContext);
+    hash = hashOptionalString(hash, hunk.hunkSpecs);
+    hash = hashOptionalNumber(hash, hunk.splitLineStart);
+    hash = hashOptionalNumber(hash, hunk.splitLineCount);
+    hash = hashOptionalNumber(hash, hunk.unifiedLineStart);
+    hash = hashOptionalNumber(hash, hunk.unifiedLineCount);
+    hash = hashOptionalBoolean(hash, hunk.noEOFCRAdditions);
+    hash = hashOptionalBoolean(hash, hunk.noEOFCRDeletions);
+    hash = mixHashWord(hash, hunk.hunkContent.length);
     for (const content of hunk.hunkContent) {
-      append(content.type);
-      append(content.additionLineIndex);
-      append(content.deletionLineIndex);
-      append(content.type === "change" ? content.additions : content.lines);
-      append(content.type === "change" ? content.deletions : undefined);
+      hash = hashOptionalString(hash, content.type);
+      hash = hashOptionalNumber(hash, content.additionLineIndex);
+      hash = hashOptionalNumber(hash, content.deletionLineIndex);
+      hash = hashOptionalNumber(
+        hash,
+        content.type === "change" ? content.additions : content.lines,
+      );
+      hash = hashOptionalNumber(hash, content.type === "change" ? content.deletions : undefined);
     }
   }
 
   return hash;
+}
+
+// Undefined once Pierre has hydrated the clone in place, since its fields no longer match the template.
+function cachedFileMeta(fileDiff: FileDiffMetadata): FileDiffEntryMeta | undefined {
+  const template = cachedTemplateByHunks.get(fileDiff.hunks);
+  if (!template || !matchesCachedTemplateCore(fileDiff, template)) return undefined;
+  if (fileDiff.name === template.name && fileDiff.prevName === template.prevName) {
+    let meta = cachedTemplateMeta.get(template);
+    if (!meta) {
+      meta = {
+        fileKey: buildFileDiffIdentityKey(template),
+        fileVersion: computeFileDiffContentVersion(template),
+      };
+      cachedTemplateMeta.set(template, meta);
+    }
+    return meta;
+  }
+  const nameKey = `${fileDiff.name.length}:${fileDiff.name}:${fileDiff.prevName === undefined ? "u" : `s:${fileDiff.prevName}`}`;
+  let byName = cachedRenamedTemplateMeta.get(template);
+  if (!byName) {
+    byName = new Map();
+    cachedRenamedTemplateMeta.set(template, byName);
+  }
+  let meta = byName.get(nameKey);
+  if (!meta) {
+    meta = {
+      fileKey: buildFileDiffIdentityKey(fileDiff),
+      fileVersion: computeFileDiffContentVersion(fileDiff),
+    };
+    if (byName.size < 16) {
+      byName.set(nameKey, meta);
+    }
+  }
+  return meta;
+}
+
+export function buildFileDiffContentVersion(fileDiff: FileDiffMetadata): number {
+  return cachedFileMeta(fileDiff)?.fileVersion ?? computeFileDiffContentVersion(fileDiff);
 }
 
 const fileEntryCache = new WeakMap<
@@ -385,11 +592,14 @@ export function buildFileDiffEntries(files: ReadonlyArray<FileDiffMetadata>) {
   return files.map((fileDiff) => {
     let entry = fileEntryCache.get(fileDiff);
     if (!entry) {
-      entry = {
-        fileDiff,
-        fileKey: buildFileDiffIdentityKey(fileDiff),
-        fileVersion: buildFileDiffContentVersion(fileDiff),
-      };
+      const meta = cachedFileMeta(fileDiff);
+      entry = meta
+        ? { fileDiff, fileKey: meta.fileKey, fileVersion: meta.fileVersion }
+        : {
+            fileDiff,
+            fileKey: buildFileDiffIdentityKey(fileDiff),
+            fileVersion: computeFileDiffContentVersion(fileDiff),
+          };
       fileEntryCache.set(fileDiff, entry);
     }
     const occurrence = occurrences.get(entry.fileKey) ?? 0;

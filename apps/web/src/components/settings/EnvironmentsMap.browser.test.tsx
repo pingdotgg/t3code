@@ -13,7 +13,7 @@ import {
   type FleetEnvironmentInput,
   fleetEnvironmentNodeId,
   fleetStacks,
-} from "./environmentsMap.logic";
+} from "@t3tools/client-runtime/environments-map";
 
 vi.mock("../chat/GlobalVoiceInputIndicator", () => ({ GlobalVoiceInputIndicator: () => null }));
 // One linked machine on the map, so a search can reach a node that is not this browser.
@@ -28,6 +28,7 @@ vi.mock(import("../../state/environments"), async (original) => ({
         label: "Desk",
         displayUrl: "http://localhost:12345",
         relayManaged: false,
+        pinned: false,
         entry: {
           target: new PrimaryConnectionTarget({
             environmentId: EnvironmentId.make("desk"),
