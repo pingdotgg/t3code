@@ -93,8 +93,9 @@ const WORD_DRAWING_NAMESPACES = new Set([
   "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing",
   "http://purl.oclc.org/ooxml/drawingml/wordprocessingDrawing",
 ]);
+// A first folder of up to three words ("My Pictures") is a path; more words before it is prose.
 const IMAGE_PATH =
-  /^(?:file:|[a-z]:[\\/]|[\\/]|\.{1,2}[\\/])|^(?:\S+|[^\s\\/]+[\\/].*)\.(?:png|jpe?g|gif|bmp|svg|webp|tiff?|emf|wmf)$/iu;
+  /^(?:file:|[a-z]:[\\/]|[\\/]|\.{1,2}[\\/])|^(?:\S+|[^\s\\/]+(?:\s+[^\s\\/]+){0,2}[\\/].*)\.(?:png|jpe?g|gif|bmp|svg|webp|tiff?|emf|wmf)$/iu;
 // Only a lone file name or path: prose can mention a path, like "Wiring is in diagrams/flow.png".
 const IMAGE_FILE = /^\S+\.(?:png|jpe?g|gif|bmp|svg|webp|tiff?|emf|wmf)$/iu;
 const INLINE_HIDDEN_STYLE =

@@ -1071,6 +1071,7 @@ describe("DocumentText", () => {
               "<w:p><w:r><w:t>Open</w:t>" +
               picture('<wp:docPr name="Picture" descr="T3 &amp; Co"/>') +
               picture('<wp:docPr descr="./icon.png"/>') +
+              picture('<wp:docPr descr="My Pictures/flow.png"/>') +
               picture('<wp:docPr hidden="1" descr="Hidden"/>') +
               picture(
                 '<wp:docPr descr="Decoration"><a:extLst xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:ext><adec:decorative xmlns:adec="http://schemas.microsoft.com/office/drawing/2017/decorative" val="1"/></a:ext></a:extLst></wp:docPr>',
@@ -1143,6 +1144,7 @@ describe("DocumentText", () => {
           absent: [
             "$500",
             "icon.png",
+            "flow.png",
             "Picture",
             "Divider",
             "Logo\n\nLogo",
