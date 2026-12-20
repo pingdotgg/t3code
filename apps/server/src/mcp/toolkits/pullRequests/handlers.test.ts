@@ -18,7 +18,6 @@ import {
   type PullRequestDiffResult,
   type PullRequestListInput,
   type PullRequestRef,
-  type PullRequestSubmitReviewInput,
   type PullRequestSummary,
   type PullRequestThreadComment,
 } from "@t3tools/contracts/pullRequest";
