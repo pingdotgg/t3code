@@ -4668,6 +4668,23 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const isDefaultRefName = (name: string | null, base: string | null) =>
     name !== null && (name === base || (base === null && (name === "main" || name === "master")));
 
+  // Nested status inherits -c even if the submodule opted out. A gitlink can outlive
+  // .gitmodules, so check modes once per index version across the whole worktree.
+  const indexWithoutGitlinks = yield* Cache.makeWith(
+    ({ root }: { root: string; stamp: string }) =>
+      executeGit(
+        "GitVcsDriver.statusDetails.gitlinks",
+        root,
+        [...WORKSPACE_GIT_HARDENED_CONFIG_ARGS, "ls-files", "--format=%(objectmode)", "-z"],
+        { maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES },
+      ).pipe(
+        Effect.map(
+          ({ stdout, stdoutTruncated }) => !stdoutTruncated && !stdout.includes("160000\0"),
+        ),
+      ),
+    { capacity: STATUS_UPSTREAM_REFRESH_CACHE_CAPACITY },
+  );
+
   const readStatusDetailsLocal = Effect.fn("readStatusDetailsLocal")(function* (
     cwd: string,
     options?: GitVcsDriver.GitLocalStatusOptions,
@@ -4747,32 +4764,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       configLookupOk &&
       /^true$/i.test(configValues.get("core.trustctime")?.trim() ?? "true") &&
       /^default$/i.test(configValues.get("core.checkstat")?.trim() ?? "default");
-    // Recheck the executable on each eligible read. Before Git 2.37, "true" can run as a
-    // hook and hide edits. Pin the boolean so a config change cannot substitute a command.
-    const useBuiltinMonitor =
-      !includeDivergence &&
-      indexRefreshReusable &&
-      /^true$/i.test(configValues.get("core.fsmonitor") ?? "") &&
-      (yield* gitAtLeast(cwd, 37, true));
-    const statusConfig = useBuiltinMonitor
-      ? [
-          "-c",
-          "core.fsmonitor=true",
-          "-c",
-          /^true$/i.test(configValues.get("core.untrackedcache") ?? "")
-            ? "core.untrackedCache=true"
-            : "core.untrackedCache=false",
-        ]
-      : WORKSPACE_GIT_HARDENED_CONFIG_ARGS;
-    const statusArgs = [
-      ...statusConfig,
-      "status",
-      "--porcelain=2",
-      "--branch",
-      "-z",
-      ...(untrackedFilesHidden ? ["--untracked-files=normal"] : []),
-      ...(includeDivergence ? [] : ["--no-ahead-behind"]),
-    ];
     const fields = paths.stdout.replace(/\n$/, "").split("\n");
     const pinnedHead =
       pinHead && paths.exitCode === 0 && /^(?:[\da-f]{40}|[\da-f]{64})$/.test(fields.at(-1) ?? "")
@@ -4814,6 +4805,38 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         return yield* lockError;
       }
     }
+    // Recheck the executable on each eligible read. Before Git 2.37, "true" can run as a
+    // hook and hide edits. Pin the boolean so a config change cannot substitute a command.
+    const useBuiltinMonitor =
+      !includeDivergence &&
+      indexRefreshReusable &&
+      /^true$/i.test(configValues.get("core.fsmonitor") ?? "") &&
+      index !== undefined &&
+      root !== undefined &&
+      (yield* gitAtLeast(cwd, 37, true)) &&
+      (yield* readIndexStamp(cwd, index).pipe(
+        Effect.flatMap((stamp) => Cache.get(indexWithoutGitlinks, { root, stamp })),
+        Effect.orElseSucceed(() => false),
+      ));
+    const statusConfig = useBuiltinMonitor
+      ? [
+          "-c",
+          "core.fsmonitor=true",
+          "-c",
+          /^true$/i.test(configValues.get("core.untrackedcache") ?? "")
+            ? "core.untrackedCache=true"
+            : "core.untrackedCache=false",
+        ]
+      : WORKSPACE_GIT_HARDENED_CONFIG_ARGS;
+    const statusArgs = [
+      ...statusConfig,
+      "status",
+      "--porcelain=2",
+      "--branch",
+      "-z",
+      ...(untrackedFilesHidden ? ["--untracked-files=normal"] : []),
+      ...(includeDivergence ? [] : ["--no-ahead-behind"]),
+    ];
     const repositoryPaths =
       commonDir && root
         ? {
