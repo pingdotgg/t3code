@@ -560,8 +560,8 @@ describe("DocumentText", () => {
         ],
         [
           "raised-and-lowered",
-          String.raw`{\rtf1\ansi Area 10{\super 6} m, Ca{\super 2+}, H{\sub 2}O, x{\super n-1} and 10{\up6 -3}; E = mc\super 2\nosupersub  exactly\par}`,
-          "Area 10⁶ m, Ca²⁺, H₂O, xn-1 and 10⁻³; E = mc² exactly",
+          String.raw`{\rtf1\ansi Area 10{\super 6} m, Ca{\super 2+}, Fe{\super 3 +}, m{\super 2 }area, 10{\super  2}, H{\sub 2}O, H{\sub 2 }gas, 1{\super st }floor, x{\super n-1} and 10{\up6 -3}; E = mc\super 2 \nosupersub exactly\par}`,
+          "Area 10⁶ m, Ca²⁺, Fe³ ⁺, m² area, 10 ², H₂O, H₂ gas, 1st floor, xn-1 and 10⁻³; E = mc² exactly",
         ],
         [
           "libreoffice-raised-and-lowered",
@@ -589,7 +589,12 @@ describe("DocumentText", () => {
         const path = NodePath.join(config.attachmentsDir, `${name}.rtf`);
         NodeFS.writeFileSync(path, source);
         // Text cached before raised digits were kept is extracted again.
-        if (name === "raised-and-lowered") NodeFS.writeFileSync(path + "-v8.txt", "Area 106 m");
+        if (name === "raised-and-lowered") {
+          NodeFS.writeFileSync(path + "-v8.txt", "Area 106 m");
+          const stale = path + "-v13.txt";
+          NodeFS.writeFileSync(stale, "Fe3 +, m2 area, H2 gas");
+          expect(attachmentStoragePaths(path)).toContain(stale);
+        }
         if (name === "position-tabs")
           NodeFS.writeFileSync(path + "-v12.txt", "ABCDEFG, H₂₄O, H₂₄O, H₂₄O");
         if (name === "dos-us") NodeFS.writeFileSync(path + "-v9.txt", "R‚sum‚ 10›");

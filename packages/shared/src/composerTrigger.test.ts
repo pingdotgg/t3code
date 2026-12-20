@@ -126,6 +126,14 @@ describe("detectComposerTrigger", () => {
       rangeEnd: text.length,
     });
     expect(detectComposerTrigger("价格，$5", "价格，$5".length)).toBeNull();
+    const colon = "请用，:review";
+    expect(detectComposerTrigger(colon, colon.length)).toEqual({
+      kind: "skill",
+      query: "review",
+      rangeStart: "请用，".length,
+      rangeEnd: colon.length,
+    });
+    expect(detectComposerTrigger("请用，:review，再看", "请用，:review，再看".length)).toBeNull();
   });
 
   it("detects a path right after full-width punctuation", () => {
