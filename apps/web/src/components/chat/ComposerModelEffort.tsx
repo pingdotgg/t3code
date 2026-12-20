@@ -583,7 +583,7 @@ export function ComposerEffortColumn(props: { traits: TraitsSelectionInput | nul
       >
         {!picker.modelSelectedOnTab ? (
           <div className="flex h-8 items-center px-2 text-muted-foreground text-sm">
-            {gt`Choose a model`}
+            <T>Choose a model</T>
           </div>
         ) : activeTraits ? (
           <EffortLevels traits={activeTraits} />
