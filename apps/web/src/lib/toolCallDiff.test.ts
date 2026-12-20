@@ -176,6 +176,18 @@ describe("toolCallDiff", () => {
       "c:\\repo",
     ).patch;
     expect(paths(windows)).toEqual(["src\\a.ts"]);
+    // Non-ASCII workspace roots C-quoted as octal by `diff` (and Git), including Windows case mismatch.
+    for (const [workspace, fileName, expected] of [
+      ["/home/me/проект", "/home/me/проект/src/café.ts", "src/café.ts"],
+      ["c:\\users\\me\\проект", "C:\\Users\\Me\\Проект\\src\\a.ts", "src\\a.ts"],
+      ["c:\\users\\me\\проект", "C:\\Users\\Me\\Проект\\файл.ts", "файл.ts"],
+    ] as const) {
+      const synthesized = toolCallDiff(
+        { fileName, oldStr: "x\n", newStr: "y\n", status: "completed" },
+        workspace,
+      ).patch;
+      expect(paths(synthesized)).toEqual([expected]);
+    }
   });
 
   it("keeps multi-file OpenCode patches whole but wraps a lone added file's Index: contents", () => {

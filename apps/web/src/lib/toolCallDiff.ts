@@ -90,6 +90,15 @@ function toolCallPatch(
   return `diff --git ${JSON.stringify(`a/${oldPath}`)} ${JSON.stringify(`b/${newPath}`)}\n${mode}--- ${before}\n+++ ${after}\n${patch.trimStart()}`;
 }
 
+// diff and Git C-quote non-ASCII/control bytes as octal or C escapes in patch headers.
+const utf8 = new TextEncoder();
+const cQuote = (text: string) =>
+  Array.from(utf8.encode(text), (b) => {
+    const c = b >= 7 && b <= 13 ? "abtnvfr"[b - 7] : b === 34 ? '"' : b === 92 ? "\\" : "";
+    if (c) return `\\${c}`;
+    return b >= 0x20 && b <= 0x7e ? String.fromCharCode(b) : `\\${b.toString(8).padStart(3, "0")}`;
+  }).join("");
+
 // Claude records absolute paths; name files under the workspace relative to it, as other diffs do.
 // Only headers change: from the start, `diff --git`, `Index:`, or `---`/`+++` after an empty line.
 function relativeHeaderPaths(patch: string | undefined, workspaceRoot: string | undefined) {
@@ -99,14 +108,20 @@ function relativeHeaderPaths(patch: string | undefined, workspaceRoot: string | 
   if (!patch || !segments?.some(Boolean)) return patch;
   // A matching POSIX header must contain the last workspace segment, raw or Git-quoted.
   const leaf = segments.at(-1)!;
-  if (!windows && !patch.includes(leaf) && !patch.includes(JSON.stringify(leaf).slice(1, -1)))
-    return patch;
-  const separator = windows ? String.raw`[\\/]+` : "/+";
+  const leaves = [leaf, JSON.stringify(leaf).slice(1, -1), cQuote(leaf)];
+  if (!windows && !leaves.some((value) => patch.includes(value))) return patch;
   const headerPrefix = (quoted: boolean) => {
-    const root = segments
-      .map((segment) => (quoted ? JSON.stringify(segment).slice(1, -1) : segment))
-      .map((segment) => segment.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
-      .join(separator);
+    const separator = windows ? (quoted ? String.raw`(?:\\\\|/)+` : String.raw`[\\/]+`) : "/+";
+    const esc = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const quote = (segment: string) =>
+      Array.from(segment, (ch) => {
+        const alts = new Set([JSON.stringify(ch).slice(1, -1), cQuote(ch)]);
+        if (windows && ch > "\x7f")
+          for (const v of [ch.toLowerCase(), ch.toUpperCase()])
+            if (v !== ch && v.length === ch.length) alts.add(cQuote(v));
+        return alts.size === 1 ? esc([...alts][0]!) : `(?:${[...alts].map(esc).join("|")})`;
+      }).join("");
+    const root = segments.map((s) => (quoted ? quote(s) : esc(s))).join(separator);
     return new RegExp(`^(${quoted ? '"' : ""}(?:[ab]/)?)${root}${separator}`, windows ? "i" : "");
   };
   const rawPrefix = headerPrefix(false);
