@@ -117,10 +117,12 @@ export const buildWslRuntimePruneScript = (
   ].join("\n");
 
 export const WSL_RUNTIME_CACHE_IN_USE_EXIT_CODE = 3;
+export const WSL_RUNTIME_CACHE_LINKED_KEPT_EXIT_CODE = 4;
 
 /**
- * Removes the whole cache unless a process runs from it or an install holds a lock in it: the
- * desktop app's WSL backend and its `t3` command run from there. Runs under `sh`.
+ * Removes the cache unless a process runs from it or an install holds a lock in it: the desktop
+ * app's WSL backend runs from there. The desktop's `t3` command runs the linked runtime, so that
+ * one and the link stay. Runs under `sh`.
  */
 export const buildWslRuntimeRemoveScript = (t3Home: string): string =>
   [
@@ -139,5 +141,19 @@ export const buildWslRuntimeRemoveScript = (t3Home: string): string =>
     '  exec 9< "$install_lock"',
     `  flock -n 9 || exit ${String(WSL_RUNTIME_CACHE_IN_USE_EXIT_CODE)}`,
     "done",
-    'rm -rf -- "$runtime_parent"',
+    `linked_runtime=$(readlink "$runtime_parent/${WSL_RUNTIME_CURRENT_LINK}" 2>/dev/null || true)`,
+    'case "$linked_runtime" in',
+    "  */*) linked_runtime= ;;",
+    '  sha256-*) [ -d "$runtime_parent/$linked_runtime" ] || linked_runtime= ;;',
+    "  *) linked_runtime= ;;",
+    "esac",
+    'if [ -z "$linked_runtime" ]; then',
+    '  rm -rf -- "$runtime_parent"',
+    "  exit 0",
+    "fi",
+    'for entry in "$runtime_parent"/sha256-* "$runtime_parent"/.sha256-*; do',
+    '  [ "$entry" != "$runtime_parent/$linked_runtime" ] || continue',
+    '  rm -rf -- "$entry"',
+    "done",
+    `exit ${String(WSL_RUNTIME_CACHE_LINKED_KEPT_EXIT_CODE)}`,
   ].join("\n");

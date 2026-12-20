@@ -30,6 +30,7 @@ import {
   buildWslRuntimeRemoveScript,
   WSL_RUNTIME_CACHE_DIRECTORY,
   WSL_RUNTIME_CACHE_IN_USE_EXIT_CODE,
+  WSL_RUNTIME_CACHE_LINKED_KEPT_EXIT_CODE,
 } from "@t3tools/shared/wslRuntimeCache";
 import { findWindowsShim } from "./update.ts";
 
@@ -302,7 +303,7 @@ const runUninstall = Effect.fn("cli.uninstall.run")(function* (input: {
   }
   if (plan.wslRuntimeDir !== undefined) {
     yield* Console.log(
-      `  the WSL runtimes under ${plan.wslRuntimeDir}, unless a T3 Code backend is running from them`,
+      `  the WSL runtimes under ${plan.wslRuntimeDir}, except one the desktop app runs or its t3 command uses`,
     );
   }
   yield* Console.log(
@@ -386,6 +387,10 @@ const runUninstall = Effect.fn("cli.uninstall.run")(function* (input: {
     ).pipe(Effect.provide(ProcessRunner.layer), Effect.mapError(notRemoved));
     if (result.code === WSL_RUNTIME_CACHE_IN_USE_EXIT_CODE) {
       yield* Console.log(`Left ${wslRuntimeDir}: a T3 Code backend is running from it.`);
+    } else if (result.code === WSL_RUNTIME_CACHE_LINKED_KEPT_EXIT_CODE) {
+      yield* Console.log(
+        `Removed the unused WSL runtimes under ${wslRuntimeDir}. Kept the one the desktop app's t3 command uses.`,
+      );
     } else if (result.code !== 0) {
       return yield* notRemoved();
     } else {

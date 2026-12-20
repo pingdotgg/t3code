@@ -118,8 +118,17 @@ it.layer(layerTest)("t3 uninstall command", (it) => {
           yield* fs.makeDirectory(path.dirname(executable), { recursive: true });
           yield* fs.writeFileString(executable, "", { mode: 0o755 });
         }
+        // What the desktop app leaves in WSL: staged runtimes, their locks, and the link its own
+        // `t3` command runs.
         const wslRuntime = path.join(baseDir, "wsl-runtime");
-        yield* fs.makeDirectory(path.join(wslRuntime, "sha256-staged"), { recursive: true });
+        for (const id of ["sha256-old", "sha256-linked"]) {
+          yield* fs.makeDirectory(path.join(wslRuntime, id), { recursive: true });
+          yield* fs.writeFileString(path.join(wslRuntime, id, "t3"), "#!/bin/sh\nexit 0\n", {
+            mode: 0o755,
+          });
+          yield* fs.writeFileString(path.join(wslRuntime, `.${id}.install.lock`), "");
+        }
+        yield* fs.symlink("sha256-linked", path.join(wslRuntime, "current"));
         const binDir = path.join(home, ".local/bin");
         const launcher = path.join(binDir, "t3");
         yield* fs.makeDirectory(binDir, { recursive: true });
@@ -154,7 +163,15 @@ it.layer(layerTest)("t3 uninstall command", (it) => {
 
         assert.isFalse(yield* fs.exists(path.join(baseDir, "runtime")));
         if (HostProcess.Platform.defaultValue() === "linux") {
-          assert.isFalse(yield* fs.exists(wslRuntime));
+          assert.deepStrictEqual((yield* fs.readDirectory(wslRuntime)).toSorted(), [
+            ".prune.lock",
+            "current",
+            "sha256-linked",
+          ]);
+          assert.strictEqual(
+            NodeChildProcess.spawnSync(path.join(wslRuntime, "current", "t3")).status,
+            0,
+          );
         }
         assert.isFalse(yield* fs.exists(path.join(baseDir, "userdata")));
         assert.isFalse(yield* fs.readLink(launcher).pipe(Effect.isSuccess));
@@ -165,7 +182,7 @@ it.layer(layerTest)("t3 uninstall command", (it) => {
 it.layer(NodeServices.layer)("t3 uninstall WSL runtimes", (it) => {
   // The desktop app's WSL backend and its `t3` command run from this directory.
   it.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
-    "keeps the WSL runtimes while a process runs from them",
+    "removes unlinked WSL runtimes only once no process runs from them",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -185,6 +202,13 @@ it.layer(NodeServices.layer)("t3 uninstall WSL runtimes", (it) => {
         yield* Effect.addFinalizer(() => Effect.sync(() => backend.kill("SIGKILL")));
         assert.strictEqual(remove(), 3);
         assert.isTrue(yield* fs.exists(runtime));
+
+        yield* Effect.callback<void>((resume) => {
+          backend.once("exit", () => resume(Effect.void));
+          backend.kill("SIGKILL");
+        });
+        assert.strictEqual(remove(), 0);
+        assert.isFalse(yield* fs.exists(path.join(baseDir, "wsl-runtime")));
       }),
   );
 });
