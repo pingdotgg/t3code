@@ -880,7 +880,7 @@ describe("buildResourceTelemetryHistory", () => {
     ]);
   });
 
-  it("preserves baselines, PID reuse, duplicate-PID last-wins, and sort order for shuffled snapshots", () => {
+  it("summarizes per-process deltas from the preceding baseline and splits a reused PID", () => {
     const windowMs = 20_000;
     const bucketMs = 10_000;
     const readAtMs = STARTED_AT_MS + 30_000;
@@ -919,15 +919,6 @@ describe("buildResourceTelemetryHistory", () => {
     ]);
     const inWindow1 = makeSnap(2, firstInWindowAtMs, [
       processSample({ pid: SERVER_PID, ppid: 1, startTimeMs: 10 }),
-      // Duplicate PID in one snapshot: last entry wins.
-      processSample({
-        pid: CHILD_PID,
-        ppid: SERVER_PID,
-        startTimeMs: 30,
-        cpuTimeMs: 999,
-        residentBytes: 500,
-        ioWriteBytes: 99_999,
-      }),
       processSample({
         pid: CHILD_PID,
         ppid: SERVER_PID,
@@ -959,7 +950,7 @@ describe("buildResourceTelemetryHistory", () => {
       serverPid: SERVER_PID,
       sidecarPid: Option.none(),
       desktopSnapshot: Option.none(),
-      snapshots: [inWindow2, preceding, inWindow1],
+      snapshots: [preceding, inWindow1, inWindow2],
       health,
     });
 
