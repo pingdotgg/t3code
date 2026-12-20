@@ -554,6 +554,7 @@ export class EnvironmentAuth extends Context.Service<
       ServerAuthInvalidCredentialError | ServerAuthInternalError
     >;
     readonly createPairingLink: (input?: {
+      readonly callerSessionId?: AuthSessionId;
       readonly ttl?: Duration.Duration;
       readonly label?: string;
       readonly scopes?: ReadonlyArray<AuthEnvironmentScope>;
@@ -564,7 +565,9 @@ export class EnvironmentAuth extends Context.Service<
       readonly requiresConnectApproval?: boolean;
     }) => Effect.Effect<
       IssuedPairingLink,
-      ServerAuthInternalError | ManagedLimits.ManagedPolicyRefusedError
+      | ServerAuthInvalidCredentialError
+      | ServerAuthInternalError
+      | ManagedLimits.ManagedPolicyRefusedError
     >;
     /**
      * The one-time credential T3 Connect hands a device. With approval required, an untrusted
@@ -1309,8 +1312,11 @@ export const make = Effect.gen(function* () {
   const createPairingLink: EnvironmentAuth["Service"]["createPairingLink"] = Effect.fn(
     "EnvironmentAuth.createPairingLink",
   )(function* (input) {
-    return yield* createPairingLinkLocked(input).pipe(connectTrustLock.withPermits(1));
-  });
+    if (input?.callerSessionId !== undefined) {
+      yield* sessions.verifyActive(input.callerSessionId).pipe(mapSessionVerificationErrors);
+    }
+    return yield* createPairingLinkLocked(input);
+  }, connectTrustLock.withPermits(1));
 
   const listPairingLinks: EnvironmentAuth["Service"]["listPairingLinks"] = (input) =>
     bootstrapCredentials.listActive().pipe(
@@ -1489,28 +1495,24 @@ export const make = Effect.gen(function* () {
     proofKeyThumbprint?: string,
     callerSessionId?: AuthSessionId,
   ) {
-    return yield* Effect.gen(function* () {
-      if (callerSessionId !== undefined) {
-        yield* sessions.verifyActive(callerSessionId).pipe(mapSessionVerificationErrors);
-      }
-      const issued = yield* createPairingLinkLocked({
-        ...(proofKeyThumbprint ? { proofKeyThumbprint } : {}),
-        scopes: input?.access
-          ? mcpClientScopes(input.access)
-          : (input?.scopes ?? AuthStandardClientScopes),
-        subject:
-          input?.purpose === "peer-link" && input.access
-            ? `${PEER_LINK_PAIRING_SUBJECT_PREFIX}${input.access}`
-            : "one-time-token",
-        ...(input?.label ? { label: input.label } : {}),
-        ...(input?.access && input.purpose !== "peer-link" ? { mcpApproval: input.access } : {}),
-      });
-      return {
-        ...toPairingCredential(issued),
-        ...(input?.access ? { access: input.access } : {}),
-        ...(input?.access && input.purpose === "peer-link" ? { purpose: input.purpose } : {}),
-      };
-    }).pipe(connectTrustLock.withPermits(1));
+    const issued = yield* createPairingLink({
+      ...(callerSessionId !== undefined ? { callerSessionId } : {}),
+      ...(proofKeyThumbprint ? { proofKeyThumbprint } : {}),
+      scopes: input?.access
+        ? mcpClientScopes(input.access)
+        : (input?.scopes ?? AuthStandardClientScopes),
+      subject:
+        input?.purpose === "peer-link" && input.access
+          ? `${PEER_LINK_PAIRING_SUBJECT_PREFIX}${input.access}`
+          : "one-time-token",
+      ...(input?.label ? { label: input.label } : {}),
+      ...(input?.access && input.purpose !== "peer-link" ? { mcpApproval: input.access } : {}),
+    });
+    return {
+      ...toPairingCredential(issued),
+      ...(input?.access ? { access: input.access } : {}),
+      ...(input?.access && input.purpose === "peer-link" ? { purpose: input.purpose } : {}),
+    };
   }) as EnvironmentAuth["Service"]["issuePairingCredential"];
 
   const issueStartupPairingCredential: EnvironmentAuth["Service"]["issueStartupPairingCredential"] =
