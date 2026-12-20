@@ -1,6 +1,8 @@
 import type {
   EnvironmentId,
   MessageId,
+  NodeId,
+  OrchestrationV2Subagent,
   OrchestrationV2ThreadShell,
   OrchestrationV2TurnItem,
   RunId,
@@ -14,7 +16,8 @@ import * as Schema from "effect/Schema";
 
 import type { EditQueuedRunInput, StartThreadTurnInput } from "../operations/commands.ts";
 import { resolveThreadCurrentPullRequestLink } from "../threadPullRequests.ts";
-import type { EnvironmentThreadShell } from "./models.ts";
+import { threadKey } from "./entities.ts";
+import { delegatedChildIsWorking, type EnvironmentThreadShell } from "./models.ts";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
@@ -1051,6 +1054,38 @@ export interface BotTaskAgent {
   readonly group: BotAgentGroup;
   /** When the task's thread was settled, or null when unsettled or unrecorded. */
   readonly settledAt: string | null;
+}
+
+const EMPTY_REOPENED_REMOTE_TASK_IDS: ReadonlySet<NodeId> = new Set();
+
+/**
+ * Completed remote tasks whose target thread on a connected environment is working again without a
+ * newer task record. Mirrors the Agents panel's reopened-remote-task check so only the newest task
+ * per remote child thread is reopened.
+ */
+export function collectReopenedRemoteTaskIds(
+  tasks: ReadonlyArray<Pick<OrchestrationV2Subagent, "id" | "completedAt" | "remoteChild">>,
+  readRemoteShell: (child: ScopedThreadRef) => EnvironmentThreadShell | null | undefined,
+): ReadonlySet<NodeId> {
+  const reopened = new Set<NodeId>();
+  const seen = new Set<string>();
+  for (let index = tasks.length - 1; index >= 0; index -= 1) {
+    const task = tasks[index];
+    const child = task?.remoteChild;
+    if (task === undefined || child === undefined) continue;
+    const key = threadKey(child);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const shell = readRemoteShell(child);
+    if (
+      task.completedAt !== null &&
+      shell?.connectionPhase === "connected" &&
+      delegatedChildIsWorking(shell.source)
+    ) {
+      reopened.add(task.id);
+    }
+  }
+  return reopened.size === 0 ? EMPTY_REOPENED_REMOTE_TASK_IDS : reopened;
 }
 
 /**

@@ -29,6 +29,7 @@ import {
   botTaskAgent,
   botThreadAgent,
   canDeleteBotTodo,
+  collectReopenedRemoteTaskIds,
   countBotTodos,
   findBotQuestionMessage,
   formatBotQuestionAnswers,
@@ -48,6 +49,7 @@ import {
   type BotTodoCounts,
   type BotWorkTab,
 } from "@t3tools/client-runtime/state/bot-work";
+import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import {
   resolveThreadWorkingStartedAt,
   type EnvironmentThreadShell,
@@ -89,13 +91,14 @@ import {
   isManagedSettingPath,
   MessageId,
   type EnvironmentId,
+  type NodeId,
   type ScopedThreadRef,
   type ThreadId,
 } from "@t3tools/contracts";
 import { formatModelSlugName, resolveSelectableModel } from "@t3tools/shared/model";
 import { formatLiveDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import * as DateTime from "effect/DateTime";
-import { AsyncResult } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { part, plural, useGT, useMessages } from "gt-react-native";
 import { useEffect, useState, type ReactElement, type ReactNode } from "react";
 import {
@@ -438,6 +441,31 @@ const isoOf = (value: DateTime.Utc | null) => (value === null ? null : DateTime.
 const modelName = (slug: string | null | undefined) =>
   slug ? formatModelSlugName(slug.slice(slug.lastIndexOf("/") + 1)) : null;
 
+const EMPTY_REOPENED_REMOTE_TASKS: ReadonlySet<NodeId> = new Set();
+
+const reopenedRemoteTasksAtomFamily = Atom.family((key: string) => {
+  const ref = parseThreadKey(key);
+  let previous: ReadonlySet<NodeId> = EMPTY_REOPENED_REMOTE_TASKS;
+  return Atom.make((get) => {
+    const tasks = get(environmentThreadDetails.subagentsSourceAtom(ref))?.subagents ?? [];
+    const next = collectReopenedRemoteTaskIds(tasks, (child) =>
+      get(environmentThreadShells.quietThreadShellAtom(child)),
+    );
+    if (previous.size === next.size) {
+      let same = true;
+      for (const id of next) {
+        if (!previous.has(id)) {
+          same = false;
+          break;
+        }
+      }
+      if (same) return previous;
+    }
+    previous = next;
+    return next;
+  }).pipe(Atom.withLabel(`mobile-bot-reopened-remote-tasks:${key}`));
+});
+
 /** What the bot started, newest first, in the groups the web sidebar uses. */
 function useBotAgents(
   environmentId: EnvironmentId,
@@ -453,6 +481,7 @@ function useBotAgents(
   );
   const projection = useAtomValue(environmentThreadDetails.subagentsSourceAtom(botRef));
   const subagentShells = useAtomValue(environmentThreadShells.descendantSubagentsAtom(botRef));
+  const reopenedRemoteTasks = useAtomValue(reopenedRemoteTasksAtomFamily(threadKey(botRef)));
   const botGroupId = botShell?.group?.id ?? null;
 
   const agents: Agent[] = [];
@@ -482,6 +511,7 @@ function useBotAgents(
     currentThreadId: threadId,
     projection,
     shells: subagentShells,
+    reopenedRemoteTaskIds: reopenedRemoteTasks,
     childShellsComplete: familyRead === "settled",
     resolve: messages,
   });
@@ -507,7 +537,11 @@ function useBotAgents(
       at: timeOf(
         taskAgent.group === "settled"
           ? (taskAgent.settledAt ?? isoOf(row.completedAt ?? row.updatedAt))
-          : isoOf(row.active ? row.startedAt : (row.completedAt ?? row.updatedAt)),
+          : row.active
+            ? (isoOf(row.startedAt) ??
+              (remoteShell ? resolveThreadWorkingStartedAt(remoteShell) : null) ??
+              isoOf(row.updatedAt))
+            : isoOf(row.completedAt ?? row.updatedAt),
       ),
       settledAt: parsedTimeOf(taskAgent.settledAt),
       settledAtIso: taskAgent.settledAt,

@@ -80,6 +80,7 @@ import {
   useQuietThreadProjection,
   useQuietThreadShell,
   useQuietThreadShells,
+  useReopenedRemoteTasks,
 } from "../state/entities";
 import { useEnvironmentIdentities } from "../state/environments";
 import { useLinkedThreadOpener } from "../state/linkedThreadView";
@@ -282,6 +283,7 @@ function useBotAgents(target: BotTarget) {
   const shells = useQuietThreadShells();
   const projection = useQuietThreadProjection(botRef)?.projection ?? null;
   const subagentShells = useDescendantSubagentShells(botRef);
+  const reopenedRemoteTasks = useReopenedRemoteTasks(botRef);
   const botGroupId = botShell?.group?.id ?? null;
   const agents: Agent[] = [];
   const threadsById = new Map<string, EnvironmentThreadShell>();
@@ -313,6 +315,7 @@ function useBotAgents(target: BotTarget) {
     currentThreadId: target.threadId,
     projection,
     shells: subagentShells,
+    reopenedRemoteTaskIds: reopenedRemoteTasks,
     resolve: m,
   });
   for (const row of overview.rows) {
@@ -339,7 +342,11 @@ function useBotAgents(target: BotTarget) {
       at: timeOf(
         taskAgent.group === "settled"
           ? (taskAgent.settledAt ?? isoOf(row.completedAt ?? row.updatedAt))
-          : isoOf(row.active ? row.startedAt : (row.completedAt ?? row.updatedAt)),
+          : row.active
+            ? (isoOf(row.startedAt) ??
+              (remoteShell ? resolveThreadWorkingStartedAt(remoteShell) : null) ??
+              isoOf(row.updatedAt))
+            : isoOf(row.completedAt ?? row.updatedAt),
       ),
       settledAt: parsedTimeOf(taskAgent.settledAt),
       settledAtIso: taskAgent.settledAt,
