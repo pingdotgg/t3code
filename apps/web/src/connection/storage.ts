@@ -342,18 +342,19 @@ function replaceDatabaseValueOnConnection(
   value: unknown,
   replaces: (stored: unknown) => boolean,
 ) {
-  return Effect.callback<boolean, ConnectionTransientError>((resume) => {
+  type Result = { readonly wrote: boolean; readonly current: unknown };
+  return Effect.callback<Result, ConnectionTransientError>((resume) => {
     try {
       const transaction = database.transaction(storeName, "readwrite");
       const store = transaction.objectStore(storeName);
+      const read = store.get(key);
       let wrote = false;
       transaction.addEventListener("abort", () => {
         resume(catalogFailure("write", transaction.error, msg("Unknown IndexedDB write error")));
       });
       transaction.addEventListener("complete", () => {
-        resume(Effect.succeed(wrote));
+        resume(Effect.succeed({ wrote, current: read.result }));
       });
-      const read = store.get(key);
       read.addEventListener("success", () => {
         if (!replaces(read.result)) return;
         if (value === undefined) store.delete(key);
@@ -1146,24 +1147,30 @@ export const layer = Layer.effectContext(
           }).pipe(Effect.mapError((cause) => persistenceError("save-thread", cause)));
           if (Option.isNone(encoded) || !wanted()) return false;
           const key = threadCacheKey(environmentId, threadId);
-          const previous = yield* readDatabaseValue(database, THREAD_STORE_NAME, key);
-          // IndexedDB closes the transaction while a worker inflates the record. Compare the
-          // original bytes again in the write transaction, including after another tab cleared it.
-          const raw =
-            previous instanceof Uint8Array
-              ? yield* unpackThread(previous).pipe(Effect.orElseSucceed(() => null))
-              : previous;
-          if (!storedThreadIsOlderThan(raw, snapshot.snapshotSequence) || !wanted()) return false;
-          const packed = yield* packThread(encoded.value);
-          return yield* withDatabase(database, (opened) =>
-            replaceDatabaseValueOnConnection(
-              opened,
-              THREAD_STORE_NAME,
-              key,
-              packed,
-              (stored) => wanted() && sameThreadRecord(stored, previous),
-            ),
-          );
+          let previous = yield* readDatabaseValue(database, THREAD_STORE_NAME, key);
+          let packed: string | Uint8Array | undefined;
+          // IndexedDB closes the transaction during worker compression. If another tab wrote
+          // first, check its record outside the transaction, but never undo a clear.
+          while (wanted()) {
+            const raw =
+              previous instanceof Uint8Array
+                ? yield* unpackThread(previous).pipe(Effect.orElseSucceed(() => null))
+                : previous;
+            if (!storedThreadIsOlderThan(raw, snapshot.snapshotSequence) || !wanted()) return false;
+            packed ??= yield* packThread(encoded.value);
+            const { wrote, current } = yield* withDatabase(database, (opened) =>
+              replaceDatabaseValueOnConnection(
+                opened,
+                THREAD_STORE_NAME,
+                key,
+                packed,
+                (stored) => wanted() && sameThreadRecord(stored, previous),
+              ),
+            );
+            if (wrote || current === undefined) return wrote;
+            previous = current;
+          }
+          return false;
         },
         Effect.mapError((cause) =>
           cause._tag === "ConnectionPersistenceError"

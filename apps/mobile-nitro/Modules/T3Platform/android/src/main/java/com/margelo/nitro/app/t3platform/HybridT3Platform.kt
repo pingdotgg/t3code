@@ -211,10 +211,7 @@ class HybridT3Platform : HybridT3PlatformSpec() {
       val temp = File(file.parentFile, "${file.name}.tmp.${System.nanoTime()}")
       try {
         write(temp)
-        if (!temp.renameTo(file)) {
-          temp.copyTo(file, overwrite = true)
-          temp.delete()
-        }
+        check(temp.renameTo(file)) { "Could not replace cache file." }
       } catch (error: Throwable) {
         temp.delete()
         throw error
