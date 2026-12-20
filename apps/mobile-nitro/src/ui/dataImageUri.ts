@@ -74,7 +74,7 @@ export function decodeDataImageUri(url: string): ArrayBuffer | null {
   if (!isInlineSvgDataUrl(url)) {
     const binary = payload
       .split("#", 1)[0]!
-      .replace(/\P{ASCII}+/gu, encodeURIComponent)
+      .replace(/[^\x00-\x7f]+/g, encodeURIComponent)
       .replace(/%([\da-f]{2})/gi, (_, hex: string) =>
         String.fromCharCode(Number.parseInt(hex, 16)),
       );
