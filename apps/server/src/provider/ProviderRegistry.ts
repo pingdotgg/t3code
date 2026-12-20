@@ -422,6 +422,7 @@ const retainsReadyCatalog = (
   status: ServerProvider["status"],
   models: ServerProvider["models"],
 ): boolean =>
+  nextProvider.modelsRetained === undefined &&
   nextProvider.enabled &&
   nextProvider.installed &&
   (status === "error" || status === "warning") &&
@@ -436,16 +437,24 @@ export const mergeProviderSnapshot = (
   previousProvider: ServerProvider | undefined,
   nextProvider: ServerProvider,
 ): ServerProvider => {
+  // A usage-only switch can overtake the old account's queued copy of the same check.
+  if (
+    previousProvider?.modelsRetained === false &&
+    nextProvider.modelsRetained !== false &&
+    previousProvider.checkedAt === nextProvider.checkedAt &&
+    !sameCodexCatalog(previousProvider.auth, nextProvider.auth)
+  ) {
+    return previousProvider;
+  }
   if (
     !previousProvider ||
     previousProvider.auth.subscriptionSharing !== nextProvider.auth.subscriptionSharing ||
-    // A picker probe already chose the adapter's fallback using the discovery identity.
-    nextProvider.modelsRetained === false ||
-    // A failed CLI catalog can still identify a different account or endpoint at startup.
+    // A usage update or failed CLI probe can identify a different account or endpoint.
     (nextProvider.driver === ProviderDriverKind.make("codex") &&
       !nextProvider.auth.subscriptionSharing &&
       nextProvider.installed &&
-      (nextProvider.status === "warning" ||
+      (nextProvider.modelsRetained === false ||
+        nextProvider.status === "warning" ||
         (nextProvider.status === "error" &&
           (nextProvider.auth.status !== "unknown" || nextProvider.auth.endpoint !== undefined))) &&
       !nextProvider.modelsRetained &&
@@ -455,16 +464,22 @@ export const mergeProviderSnapshot = (
   }
   const savedAccount = carrySavedAntigravityAccount(previousProvider, nextProvider);
   const { message: _uncheckedMessage, ...nextWithoutMessage } = nextProvider;
-  const models = nextProvider.modelsRetained
-    ? nextProvider.models
-    : mergeProviderModels(nextProvider, previousProvider.models, nextProvider.models);
-  // Folder catalogs were compared with the old machine catalog, so every folder rescans.
-  const previousWorkspaceSnapshots = Equal.equals(models, previousProvider.models)
-    ? previousProvider.workspaceSnapshots
-    : previousProvider.workspaceSnapshots?.map((snapshot) => ({
-        ...snapshot,
-        modelsPending: true,
-      }));
+  const models =
+    nextProvider.modelsRetained === undefined
+      ? mergeProviderModels(nextProvider, previousProvider.models, nextProvider.models)
+      : nextProvider.models;
+  // A folder's models override the machine list even while its rescan is pending.
+  const previousWorkspaceSnapshots =
+    nextProvider.modelsRetained === false
+      ? previousProvider.workspaceSnapshots?.map(({ models: folderModels, ...snapshot }) =>
+          folderModels === undefined ? snapshot : { ...snapshot, modelsPending: true },
+        )
+      : Equal.equals(models, previousProvider.models)
+        ? previousProvider.workspaceSnapshots
+        : previousProvider.workspaceSnapshots?.map((snapshot) => ({
+            ...snapshot,
+            modelsPending: true,
+          }));
   const nextWorkspaceSnapshots = nextProvider.workspaceSnapshots;
   // A provider reports only folders its own sessions saw, so registry scans of other folders stay.
   const workspaceSnapshots =
