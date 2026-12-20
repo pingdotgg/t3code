@@ -24,7 +24,7 @@ const directoryTails = new Map<string, Promise<unknown>>();
 const waiting: Array<() => void> = [];
 let running = 0;
 
-// The `#!` interpreter of a script, which execve fails on as it would on the script itself.
+// The `#!` interpreter of a script.
 const shebangInterpreter = async (path: string | Buffer) => {
   const file = await NodeFSP.open(path, "r").catch(() => undefined);
   if (file === undefined) return undefined;
@@ -50,33 +50,27 @@ const access = async (path: string, mode: number, cwd: string | undefined) => {
   if (running < CHECK_LIMIT) running++;
   else await new Promise<void>((resume) => waiting.push(resume));
   try {
-    await NodeFSP.access(path, mode);
-    if (mode !== NodeFS.constants.X_OK) return undefined;
-    // X_OK passes on a searchable directory, which Linux execve refuses with EACCES.
-    const stats = await NodeFSP.stat(path);
-    if (stats.isDirectory()) {
-      return Object.assign(new Error(`access '${path}'`), { code: "EACCES" });
-    }
-    // Opening a FIFO would wait for a writer.
-    if (!stats.isFile()) return undefined;
-    const interpreter = await shebangInterpreter(path);
-    if (interpreter === undefined) return undefined;
-    const resolved =
-      cwd === undefined || interpreter[0] === 0x2f
-        ? interpreter
-        : Buffer.concat([Buffer.from(`${cwd}/`), interpreter]);
-    // Linux execve allows 5 scripts before a regular-file target fails with ELOOP.
-    for (let depth = 0, target = resolved; ; depth++) {
+    // Follows `#!` interpreters, each of which execve fails on as it would on the script itself.
+    for (let depth = 0, target: string | Buffer = path; ; depth++) {
       await NodeFSP.access(target, mode);
-      const targetStats = await NodeFSP.stat(target);
-      if (targetStats.isDirectory() || (targetStats.isFile() && depth > 4)) {
-        const code = targetStats.isDirectory() ? "EACCES" : "ELOOP";
-        return Object.assign(new Error(`access '${target}'`), { code });
+      if (mode !== NodeFS.constants.X_OK) return undefined;
+      const stats = await NodeFSP.stat(target);
+      // X_OK passes on a searchable directory, which Linux execve refuses with EACCES.
+      if (stats.isDirectory()) {
+        return Object.assign(new Error(`access '${target.toString()}'`), { code: "EACCES" });
       }
-      if (!targetStats.isFile()) return undefined;
-      const next = await shebangInterpreter(target);
-      if (next === undefined) return undefined;
-      target = cwd && next[0] !== 0x2f ? Buffer.concat([Buffer.from(`${cwd}/`), next]) : next;
+      // Opening a FIFO would wait for a writer.
+      if (!stats.isFile()) return undefined;
+      // Linux execve runs at most five scripts before the next file fails with ELOOP.
+      if (depth > 5) {
+        return Object.assign(new Error(`access '${target.toString()}'`), { code: "ELOOP" });
+      }
+      const interpreter = await shebangInterpreter(target);
+      if (interpreter === undefined) return undefined;
+      target =
+        cwd === undefined || interpreter[0] === 0x2f
+          ? interpreter
+          : Buffer.concat([Buffer.from(`${cwd}/`), interpreter]);
     }
   } catch (error) {
     return error as NodeJS.ErrnoException;
@@ -127,8 +121,8 @@ const spawnFailure = (command: ChildProcess.StandardCommand, code: "ENOENT" | "E
   });
 };
 
-// Node throws ENOTDIR synchronously, without the command, and Effect's spawner maps the throw.
-const notDirectoryFailure = (command: ChildProcess.StandardCommand, code = "ENOTDIR") =>
+// Node throws ENOTDIR and ELOOP synchronously, without the command, and Effect's spawner maps the throw.
+const thrownSpawnFailure = (command: ChildProcess.StandardCommand, code: "ENOTDIR" | "ELOOP") =>
   PlatformError.systemError({
     _tag: "BadResource",
     module: "ChildProcess",
@@ -186,12 +180,12 @@ const findExecutable = Effect.fnUntraced(function* (
       cwd,
     );
     const code = error?.code;
-    if (code === "ELOOP") return yield* notDirectoryFailure(command, "ELOOP");
+    if (code === "ELOOP") return yield* thrownSpawnFailure(command, "ELOOP");
     // Any other errno is left for `env` to report through its exit code.
     if (code !== "ENOENT" && code !== "EACCES" && code !== "ENOTDIR") return;
     if (failure !== "EACCES") failure = code;
   }
-  if (failure === "ENOTDIR") return yield* notDirectoryFailure(command);
+  if (failure === "ENOTDIR") return yield* thrownSpawnFailure(command, "ENOTDIR");
   return yield* spawnFailure(command, failure);
 });
 
@@ -226,7 +220,7 @@ const make = Effect.gen(function* () {
       if (error !== undefined) return yield* cwdFailure(givenCwd, error);
       // Resolving `.` fails as the child's chdir would: ENOTDIR on a file, EACCES unsearchable.
       const chdirError = yield* check(cwd, `${cwd}/.`, NodeFS.constants.F_OK);
-      if (chdirError?.code === "ENOTDIR") return yield* notDirectoryFailure(command);
+      if (chdirError?.code === "ENOTDIR") return yield* thrownSpawnFailure(command, "ENOTDIR");
       if (chdirError?.code === "EACCES") return yield* spawnFailure(command, "EACCES");
     }
     yield* findExecutable(ChildProcess.make(command.command, command.args, options), cwd);

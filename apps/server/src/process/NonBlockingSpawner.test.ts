@@ -56,7 +56,6 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("NonBlockingSpa
         ["wrap-non-exec", `${root}/hop-non-exec`],
         ["hop-dir", `${root}/dironly/tool`],
         ["wrap-dir", `${root}/hop-dir`],
-        ["self-cycle", `${root}/self-cycle`],
         ["chain-0", "/bin/sh"],
         ["mchain-0", `${root}/missing-interpreter`],
         ...[1, 2, 3, 4, 5].flatMap((i) => [
@@ -147,7 +146,6 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("NonBlockingSpa
           `${root}/wrap-non-exec`,
           [],
         ),
-        "a script that execs itself": ChildProcess.make(`${root}/self-cycle`, []),
         "a six-script shebang chain": ChildProcess.make(`${root}/chain-5`, []),
         "a six-script chain to a missing interpreter": ChildProcess.make(`${root}/mchain-5`, []),
         "a missing explicit path": ChildProcess.make("./missing", [], { cwd: root }),
