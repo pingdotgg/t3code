@@ -199,7 +199,7 @@ function PhoneDraftHandoff({
               projectId: project.id,
               text: composer.text,
               modelSelection,
-              runtimeMode: settings.runtimeMode ?? defaultNewThreadRuntimeMode(config, project),
+              runtimeMode: defaultNewThreadRuntimeMode(config, project, settings.runtimeMode),
               envMode: workspaceMode,
               branch: workspaceMode === "worktree" ? baseBranch : currentBranch,
               startFromOrigin,

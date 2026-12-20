@@ -46,7 +46,10 @@ import {
   threadHasStarted,
 } from "../lib/chatThreadActions";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { trackPendingWorkspaceDefault } from "../lib/draftWorkspaceDefaults";
+import {
+  readPendingWorkspaceDefault,
+  trackPendingWorkspaceDefault,
+} from "../lib/draftWorkspaceDefaults";
 import { peekT3ProjectFile, readT3ProjectFile } from "../lib/t3ProjectFileDefaults";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentSummaries } from "../state/presentation";
@@ -144,7 +147,11 @@ export function createNewThreadHandler(router: AnyRouter) {
       setPrompt,
     } = useComposerDraftStore.getState();
     const hasContent = (id: DraftId) =>
-      hasPendingKeys(id) || composerDraftHasUserContent(getComposerDraft(id));
+      hasPendingKeys(id) ||
+      composerDraftHasUserContent(getComposerDraft(id)) ||
+      (options?.phoneDraft !== undefined &&
+        (getDraftSession(id)?.checkoutPullRequest != null ||
+          readPendingWorkspaceDefault(id) !== null));
     // Never over text the user wrote: a draft can gain some while this awaits.
     const seedPrompt = (draftId: DraftId) => {
       const phone = options?.phoneDraft;
@@ -155,7 +162,6 @@ export function createNewThreadHandler(router: AnyRouter) {
           environmentSelection: "manual",
           ignoreWorktreeHistory: true,
           worktreeRepositories: phone.repositories ?? null,
-          checkoutPullRequest: null,
           runtimeMode: phone.runtimeMode,
           interactionMode: "default",
         });

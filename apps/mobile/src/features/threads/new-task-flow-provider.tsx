@@ -1025,7 +1025,7 @@ export function NewTaskFlowProvider(
     !attachments.length &&
     !selectedProjectDraft.context?.records.length &&
     !workspaceSelection.pullRequestReference &&
-    !selectedWorktreePath &&
+    (workspaceMode === "worktree" || !selectedWorktreePath) &&
     connectedEnvironments.some(
       (environment) =>
         environment.environmentId === selectedProject.environmentId &&

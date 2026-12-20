@@ -2268,10 +2268,10 @@ export function createServerEnvironmentAtoms<R, E>(
 type PhoneDraft = { readonly environmentId: EnvironmentId; readonly input: DraftHandoff };
 
 /** Each mounted new-thread composer owns its own timer and withdrawal token. */
-export function createDraftHandoffPublisher(
+export function createDraftHandoffPublisher<R, E>(
   registry: AtomRegistry.AtomRegistry,
   server: Pick<
-    ReturnType<typeof createServerEnvironmentAtoms>,
+    ReturnType<typeof createServerEnvironmentAtoms<R, E>>,
     "publishDraftHandoff" | "takeDraftHandoff"
   >,
   connectedEnvironmentIds: Atom.Atom<ReadonlyArray<EnvironmentId>>,
@@ -2285,19 +2285,10 @@ export function createDraftHandoffPublisher(
     const discard = AtomRegistry.toStream(registry, connectedEnvironmentIds).pipe(
       Stream.filter((ids) => ids.includes(environmentId)),
       Stream.runHead,
-      Effect.andThen(
-        Effect.promise((signal) =>
-          runAtomCommand(
-            registry,
-            server.takeDraftHandoff,
-            {
-              environmentId,
-              input: { id, discard: true },
-            },
-            { signal },
-          ),
-        ),
+      Effect.andThen(() =>
+        server.takeDraftHandoff.run(registry, { environmentId, input: { id, discard: true } }),
       ),
+      Effect.exit,
     );
     Effect.runFork(
       discard.pipe(

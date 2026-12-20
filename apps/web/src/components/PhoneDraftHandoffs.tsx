@@ -1,10 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { ChevronRightIcon, SmartphoneIcon, XIcon } from "lucide-react";
 import { useState } from "react";
-import { useNewThreadHandler } from "../hooks/useHandleNewThread";
+import type { NewThreadHandler } from "../hooks/useHandleNewThread";
 import { useProject } from "../state/entities";
 import { useEnvironmentQueryData } from "../state/query";
 import { serverEnvironment } from "../state/server";
@@ -15,7 +15,15 @@ import { Button } from "./ui/button";
 import { useSidebarMobile } from "./ui/sidebar";
 import { toastManager } from "./ui/toast";
 
-function PhoneDraftCard({ environmentId }: { environmentId: EnvironmentId }) {
+export function PhoneDraftCard({
+  environmentId,
+  scopedProjectKeys,
+  openDraft,
+}: {
+  environmentId: EnvironmentId;
+  scopedProjectKeys: ReadonlySet<string> | null;
+  openDraft: NewThreadHandler;
+}) {
   const gt = useGT();
   const supported = useAtomValue(
     serverEnvironment.configValueAtom(environmentId),
@@ -27,12 +35,14 @@ function PhoneDraftCard({ environmentId }: { environmentId: EnvironmentId }) {
       ? serverEnvironment.draftHandoffLive({ environmentId, input: {} })
       : null,
   );
-  const project = useProject(preview ? scopeProjectRef(environmentId, preview.projectId) : null);
+  const ref = preview ? scopeProjectRef(environmentId, preview.projectId) : null;
+  const project = useProject(
+    ref && (!scopedProjectKeys || scopedProjectKeys.has(scopedProjectKey(ref))) ? ref : null,
+  );
   const provider = useAtomValue(serverEnvironment.providersValueAtom(environmentId), (providers) =>
     preview ? providers?.find((entry) => entry.instanceId === preview.instanceId) : null,
   );
   const take = useAtomCommand(serverEnvironment.takeDraftHandoff);
-  const openDraft = useNewThreadHandler();
   const { isMobile, setOpenMobile } = useSidebarMobile();
   const [busy, setBusy] = useState(false);
   if (!preview || !project || project.archivedAt != null) return null;
@@ -108,14 +118,4 @@ function PhoneDraftCard({ environmentId }: { environmentId: EnvironmentId }) {
       </div>
     </div>
   );
-}
-
-export function PhoneDraftHandoffs({
-  environmentIds,
-}: {
-  environmentIds: readonly EnvironmentId[];
-}) {
-  return environmentIds.map((environmentId) => (
-    <PhoneDraftCard key={environmentId} environmentId={environmentId} />
-  ));
 }
