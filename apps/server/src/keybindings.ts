@@ -576,12 +576,13 @@ const make = Effect.gen(function* () {
       const matchedDefaults = pendingLateDefaults.filter(({ match }) =>
         customConfig.some((entry) => isSameKeybindingRule(entry, match)),
       );
-      for (const { add } of matchedDefaults) {
+      for (const { match, add } of matchedDefaults) {
         if (
           add &&
           !customConfig.some(
             (entry) =>
               hasSameShortcutContext(entry, add) ||
+              (entry.command === add.command && !isSameKeybindingRule(entry, match)) ||
               isSameKeybindingRule(entry, { ...add, when: "false" }),
           )
         ) {

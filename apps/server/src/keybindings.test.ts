@@ -336,6 +336,43 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
     }).pipe(Effect.provide(layerKeybindings())),
   );
 
+  it.effect("skips terminal history backfill when custom terminal overrides already exist", () =>
+    Effect.gen(function* () {
+      const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;
+      const back = { key: "mod+[", command: "navigation.back", when: "!terminalFocus" } as const;
+      const customBack = {
+        key: "alt+[",
+        command: "navigation.back",
+        when: "terminalFocus",
+      } as const;
+      const forward = {
+        key: "mod+]",
+        command: "navigation.forward",
+        when: "!terminalFocus",
+      } as const;
+      const customForward = {
+        key: "cmd+]",
+        command: "navigation.forward",
+        when: "terminalFocus",
+      } as const;
+      yield* writeKeybindingsConfig(keybindingsConfigPath, [
+        back,
+        customBack,
+        forward,
+        customForward,
+      ]);
+
+      const keybindings = yield* Keybindings.Keybindings;
+      yield* keybindings.syncDefaultKeybindingsOnStartup;
+
+      const persisted = yield* readKeybindingsConfig(keybindingsConfigPath);
+      assert.deepEqual(
+        persisted.filter((rule) => rule.command.startsWith("navigation.")),
+        [back, customBack, forward, customForward],
+      );
+    }).pipe(Effect.provide(layerKeybindings())),
+  );
+
   it.effect("skips conflicting default keybindings on startup and logs a detailed warning", () => {
     const messages: string[] = [];
     const logger = Logger.make(({ message }) => {
