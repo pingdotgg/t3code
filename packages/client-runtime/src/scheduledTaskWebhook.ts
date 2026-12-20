@@ -174,3 +174,16 @@ export function webhookFilterDraftsChanged(
     )
   );
 }
+
+/**
+ * A save leaves untouched filters and dedupe out for the server to keep, which it can only do
+ * while the task is still the webhook the form opened on. Once the schedule type changed on
+ * either side, nothing stored is the form's to inherit, so the save sends both whole, blanks
+ * included.
+ */
+export function cannotInheritWebhookSettings(
+  openedType: ScheduledTaskSchedule["type"] | undefined,
+  liveType: ScheduledTaskSchedule["type"] | undefined,
+): boolean {
+  return liveType !== undefined && !(openedType === "webhook" && liveType === "webhook");
+}

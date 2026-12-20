@@ -1,3 +1,4 @@
+import { ThreadGroupTint } from "./ThreadGroupEditSheet.tsx";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { canShareWithGuest } from "@t3tools/client-runtime/state/guest-share";
@@ -8,7 +9,7 @@ import {
   threadRuntimeIsActive,
   workingDurationShownMs,
 } from "@t3tools/client-runtime/state/models";
-import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
+import { threadCanChangeProject } from "@t3tools/client-runtime/state/peerLinks";
 import { canMarkThreadUnread } from "@t3tools/client-runtime/state/thread-selection";
 import type {
   EnvironmentProject,
@@ -34,10 +35,7 @@ import {
   type ThreadListThreadRow,
   type ThreadListVariant,
 } from "@t3tools/client-runtime/state/thread-list";
-import {
-  listedThreadGroups,
-  type ThreadGroupRow,
-} from "@t3tools/client-runtime/state/thread-groups";
+import type { ThreadGroupRow } from "@t3tools/client-runtime/state/thread-groups";
 import type { ThreadListProvider } from "@t3tools/client-runtime/state/thread-list-environments";
 import {
   providerInstanceNameLabel,
@@ -881,7 +879,7 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
               },
         environmentLabel: context.environmentLabel,
         environmentMachine: context.machine,
-        agents: provider && outline ? { ...provider, historyDrivers: [] } : provider,
+        agents: provider,
         subagents: thread.runningSubagentCount ?? 0,
         timeLabel: props.timeLabel,
       }}
@@ -1428,9 +1426,9 @@ function ThreadListRowView(props: ThreadRowData) {
     }
     if (id.startsWith("group:join:")) {
       const groupId = id.slice("group:join:".length);
-      const group = listedThreadGroups(
-        appAtomRegistry.get(environmentThreadShells.threadShellsAtom),
-      ).find((candidate) => candidate.id === groupId);
+      const group = appAtomRegistry
+        .get(environmentThreadShells.listedThreadGroupsAtom)
+        .find((candidate) => candidate.id === groupId);
       if (group) joinThreadGroup(thread, group);
       return;
     }
@@ -1469,8 +1467,7 @@ function ThreadListRowView(props: ThreadRowData) {
     const canMoveWorkspace =
       moveWorkspacePermitted &&
       config?.environment.capabilities.threadWorkspaceMoves === true &&
-      thread.lineage.relationshipToParent !== "subagent" &&
-      threadCanStartHandoff(thread.handoff) &&
+      threadCanChangeProject(thread) &&
       thread.archivedAt === null;
     const canContinueElsewhere =
       handoffPermitted &&
@@ -1479,7 +1476,7 @@ function ThreadListRowView(props: ThreadRowData) {
       thread.handoff?.state !== "departing";
     const canGroupThreads = canOperate && config?.settings.threadGroupsEnabled === true;
     const threadGroups = canGroupThreads
-      ? listedThreadGroups(appAtomRegistry.get(environmentThreadShells.threadShellsAtom))
+      ? appAtomRegistry.get(environmentThreadShells.listedThreadGroupsAtom)
       : [];
     const snoozeEntries = resolveSnoozeMenu(swipeActions, snoozeGateNow)?.entries ?? [];
     const menu = threadRowMenu({
@@ -1496,6 +1493,7 @@ function ThreadListRowView(props: ThreadRowData) {
       canMoveWorkspace,
       canContinueElsewhere,
       canTurnIntoProject:
+        thread.lineage.sideChat !== true &&
         thread.worktreePath !== null &&
         project?.isScratch === true &&
         config?.environment.capabilities.threadProjectFromScratch === true,
@@ -1603,6 +1601,7 @@ function ThreadListRowView(props: ThreadRowData) {
             scope: firstIssue.scope,
             issueKey: firstIssue.key,
             title: firstIssue.title,
+            url: firstIssue.url,
           });
         };
   const live: ThreadCardLive = {
@@ -1651,6 +1650,9 @@ function ThreadListRowView(props: ThreadRowData) {
     variant !== "card" &&
     firstIssue !== undefined &&
     !context.rowLayout.hidden.some((token) => token.id === "issues");
+  const showsSlimProjectIcon = !context.rowLayout.hidden.some(
+    (token) => token.id === "projectIcon",
+  );
   const grouped = outline !== undefined;
   const replacesProjectIcon =
     selectionMode &&
@@ -1732,7 +1734,7 @@ function ThreadListRowView(props: ThreadRowData) {
         ) : (
           <>
             {selectionCheckbox}
-            {inFolder || project === null ? null : (
+            {inFolder || project === null || !showsSlimProjectIcon ? null : (
               <ProjectFavicon
                 environmentId={thread.environmentId}
                 projectTitle={projectTitle}
@@ -1851,6 +1853,13 @@ function ThreadListRowView(props: ThreadRowData) {
       : rowStyles.screenBg;
   const rowContent = (
     <>
+      {outline?.color ? (
+        <ThreadGroupTint
+          color={outline.color}
+          end={item.item.groupEnd === true}
+          inset={sidebarPane ? 0 : 8}
+        />
+      ) : null}
       {grouped ? (
         <ThreadGroupRail
           end={item.item.groupEnd === true}
