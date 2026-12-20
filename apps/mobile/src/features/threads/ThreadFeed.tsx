@@ -405,7 +405,10 @@ import {
   resolveFileChipTarget,
   type FileChipTarget,
 } from "./fileChipMenu";
-import { findLatestTurnChangingFile } from "@t3tools/client-runtime/state/thread-checkpoints";
+import {
+  findLatestTurnChangingFile,
+  type ThreadCheckpointSummary,
+} from "@t3tools/client-runtime/state/thread-checkpoints";
 import { getReviewSectionIdForCheckpoint } from "../review/reviewModel";
 import { setReviewSelectedSectionIdForThread } from "../review/reviewState";
 import { mediaLibraryKind } from "../../lib/saveToMediaLibrary";
@@ -1347,7 +1350,13 @@ type MarkdownLinkReply = Pick<OrchestrationV2ProjectedTurnItem, "sourceThreadId"
 
 interface MarkdownLinkHandlers {
   readonly onLinkPress: (href: string, reply?: MarkdownLinkReply) => void;
-  readonly fileContextMenu: (href: string) => MarkdownFileContextMenu | undefined;
+  /** `checkpoints` are the thread's latest, for a menu that has to follow them (Open diff). */
+  readonly fileContextMenu: (
+    href: string,
+    checkpoints?: ReadonlyArray<ThreadCheckpointSummary>,
+  ) => MarkdownFileContextMenu | undefined;
+  /** The thread's checkpoint summaries, which a reply with file links subscribes to. */
+  readonly checkpointSummariesAtom?: Atom.Atom<ReadonlyArray<ThreadCheckpointSummary>>;
   readonly onFileContextMenuAction: (
     href: string,
     actionId: string,
@@ -1429,6 +1438,11 @@ function ArtifactTemplateCard(props: {
   );
 }
 
+const NO_CHECKPOINT_SUMMARIES_ATOM = Atom.make<ReadonlyArray<ThreadCheckpointSummary>>([]).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("mobile:thread-feed:checkpoint-summaries:null"),
+);
+
 const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
   readonly markdown: string;
   readonly environmentId: EnvironmentId;
@@ -1476,9 +1490,18 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
   const models = useModelMentions(props.environmentId, props.markdown);
   const threadIcons = useThreadChipIcons(props.environmentId, liveMarkdown);
   const withGallery = useFilePreviewGallery();
+  // A turn's checkpoint lands after its reply; iOS builds link menus on render, so Open diff
+  // follows it here. Only a reply that can hold a file link subscribes.
+  const checkpoints = useAtomValue(
+    (props.markdown.includes("](") || props.markdown.includes("`")) &&
+      props.linkHandlers.checkpointSummariesAtom
+      ? props.linkHandlers.checkpointSummariesAtom
+      : NO_CHECKPOINT_SUMMARIES_ATOM,
+  );
   const onImagePress = props.linkHandlers.onImagePress;
   const linkHandlers: MarkdownLinkHandlers = {
     ...props.linkHandlers,
+    fileContextMenu: (href) => props.linkHandlers.fileContextMenu(href, checkpoints),
     ...(onImagePress ? { onImagePress: (href: string) => onImagePress(href, withGallery) } : {}),
     onLinkPress: (href) => props.linkHandlers.onLinkPress(href, props.reply),
     onFileContextMenuAction: (href, actionId) =>
@@ -3821,10 +3844,14 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const readHomeDirectory = () =>
     appAtomRegistry.get(serverEnvironment.configValueAtom(props.environmentId))?.homeDirectory;
   // The review screen reads the thread's own folder, so a link outside it offers no diff.
-  const latestTurnChangingFile = (target: FileChipTarget) =>
+  const latestTurnChangingFile = (
+    target: FileChipTarget,
+    checkpoints?: ReadonlyArray<ThreadCheckpointSummary>,
+  ) =>
     props.detailRef && target.relativePath
       ? findLatestTurnChangingFile(
-          appAtomRegistry.get(environmentThreadDetails.checkpointSummariesAtom(props.detailRef)),
+          checkpoints ??
+            appAtomRegistry.get(environmentThreadDetails.checkpointSummariesAtom(props.detailRef)),
           target.relativePath,
         )
       : null;
@@ -4127,7 +4154,14 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     onImagePress: (href, withGallery) => onMarkdownLinkPress(href, true, undefined, withGallery),
     resolveImageSource,
     windowsDrivePaths,
-    fileContextMenu: (href) => {
+    ...(props.detailRef
+      ? {
+          checkpointSummariesAtom: environmentThreadDetails.checkpointSummariesAtom(
+            props.detailRef,
+          ),
+        }
+      : {}),
+    fileContextMenu: (href, checkpoints) => {
       const skill = enrichedSkillReference(href, props.skills);
       if (skill) {
         return {
@@ -4166,7 +4200,12 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       }
       const target = resolveFileChipTarget(href, props.workspaceRoot, readHomeDirectory());
       return target
-        ? fileChipMenu(target, m, mediaLibraryKind, latestTurnChangingFile(target) !== null)
+        ? fileChipMenu(
+            target,
+            m,
+            mediaLibraryKind,
+            latestTurnChangingFile(target, checkpoints) !== null,
+          )
         : undefined;
     },
     onFileContextMenuAction: (href, actionId, reply) => {

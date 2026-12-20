@@ -539,6 +539,13 @@ export function ReviewSheet(props: ReviewSheetProps) {
     repositorySelection !== null && repositorySelection.sectionId === selectedSection?.id
       ? (repositoryGroups?.find((group) => group.key === repositorySelection.key) ?? null)
       : null;
+  // A file link's Open diff names a file of one turn; it stays shown even as a hidden test file.
+  const initialFilePath =
+    initialTurnCount !== undefined &&
+    selectedSection?.id ===
+      getReviewSectionIdForCheckpoint({ checkpointTurnCount: initialTurnCount })
+      ? initialPath
+      : undefined;
   const {
     headerDiffSummary,
     nativeReviewDiffData,
@@ -556,6 +563,7 @@ export function ReviewSheet(props: ReviewSheetProps) {
     selectedSection,
     draftMessage,
     draftContext,
+    includePath: initialFilePath,
     repositoryFilter:
       selectedRepository === null || repositoryGroups === undefined
         ? null
@@ -588,11 +596,9 @@ export function ReviewSheet(props: ReviewSheetProps) {
   }
   const reviewFileNavigatorRef = useRef<ReviewFileNavigatorHandle>(null);
   const initialFileId =
-    initialTurnCount !== undefined &&
-    selectedSection?.id ===
-      getReviewSectionIdForCheckpoint({ checkpointTurnCount: initialTurnCount })
-      ? nativeReviewDiffData.files.find((file) => file.path === initialPath)?.id
-      : undefined;
+    initialFilePath === undefined
+      ? undefined
+      : nativeReviewDiffData.files.find((file) => file.path === initialFilePath)?.id;
   const reviewFiles = parsedDiff.kind === "files" ? parsedDiff.files : [];
   // Hidden files keep their viewed and expanded state for when they are shown again.
   const fileVisibility = useReviewFileVisibility({

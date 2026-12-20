@@ -176,6 +176,7 @@ describe("findLatestTurnChangingFile", () => {
       path: "demo/math.ts",
     });
     expect(findLatestTurnChangingFile([older, newer], "math.ts")?.path).toBe("demo/math.ts");
+    expect(findLatestTurnChangingFile([older, newer], "./demo/math.ts")?.path).toBe("demo/math.ts");
     expect(findLatestTurnChangingFile([older, newer], "lib/math.ts")).toBeNull();
     expect(
       findLatestTurnChangingFile([older, turn(["a/user.ts", "b/user.ts"])], "user.ts"),

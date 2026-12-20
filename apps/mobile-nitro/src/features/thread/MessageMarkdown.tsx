@@ -1033,12 +1033,12 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
     [navigation, onLinkPress, videoLinks],
   );
 
-  const hasLinkMenus = !props.streaming && (text.includes("](") || text.includes("://"));
+  // Inline code spans that name files are links too.
+  const hasLinkMenus =
+    !props.streaming && (text.includes("](") || text.includes("://") || text.includes("`"));
   // A turn's checkpoint lands after its reply, so a file link's Open diff follows it.
   const checkpoints = useOptionalAtomValue(
-    hasLinkMenus && text.includes("](")
-      ? environmentThreadDetails.checkpointSummariesAtom(threadRef)
-      : null,
+    hasLinkMenus ? environmentThreadDetails.checkpointSummariesAtom(threadRef) : null,
   );
   const linkMenusJson = useMemo(() => {
     const links = hasLinkMenus

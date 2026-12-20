@@ -129,7 +129,7 @@ export function deriveThreadCheckpointSummaries(
 /**
  * The latest turn that changed a chat file link's path, and that file's path in its diff. A bare
  * name (`user.ts`) can mean a file anywhere in the tree, as the files viewer reads it, so it counts
- * when exactly one changed file ends with it; a path must match exactly.
+ * when exactly one changed file ends with it; a path must match exactly, less any leading `./`.
  */
 export function findLatestTurnChangingFile<
   Summary extends Pick<ThreadCheckpointSummary, "files" | "filesTotal"> & {
@@ -139,8 +139,10 @@ export function findLatestTurnChangingFile<
   },
 >(
   summaries: ReadonlyArray<Summary>,
-  linkPath: string,
+  writtenPath: string,
 ): { readonly summary: Summary; readonly path: string } | null {
+  // Checkpoints list `src/foo.ts`; a link can say `./src/foo.ts`.
+  const linkPath = writtenPath.replace(/^(?:\.\/)+/, "");
   for (let index = summaries.length - 1; index >= 0; index--) {
     const summary = summaries[index]!;
     const paths = new Set([
