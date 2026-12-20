@@ -1,3 +1,5 @@
+import * as NodeUtil from "node:util";
+
 import type {
   ProviderApprovalOption,
   ProviderUserInputAnswers,
@@ -519,6 +521,9 @@ interface ToolPayloadBudget {
   images: number;
 }
 
+// An ID-only permission request inherits the bounded input, which can pass through this sanitizer twice.
+const INCOMPLETE_MCP_ARGUMENTS = Symbol("incompleteMcpArguments");
+
 const BASE64_PATTERN = /^[A-Za-z0-9+/]+={0,2}$/;
 
 const isKeptImageData = (value: unknown): value is string =>
@@ -587,7 +592,17 @@ function sanitizeToolValue(
     const sanitized = sanitizeToolValue(entry, budget, depth + 1, key);
     if (sanitized !== undefined) entries.push([key, sanitized]);
   }
-  return Object.fromEntries(entries);
+  const bounded = Object.fromEntries(entries);
+  if (
+    typeof value.ServerName === "string" &&
+    value.ServerName !== "t3-code" &&
+    typeof value.ToolName === "string" &&
+    (INCOMPLETE_MCP_ARGUMENTS in value ||
+      !NodeUtil.isDeepStrictEqual(value.Arguments, bounded.Arguments))
+  ) {
+    return { ...bounded, [INCOMPLETE_MCP_ARGUMENTS]: true };
+  }
+  return bounded;
 }
 
 export function sanitizeAntigravityToolPayload(payload: unknown): unknown {
@@ -1114,10 +1129,19 @@ export function antigravityApprovalPresentation(
     rawInput.ToolName.trim() &&
     (title === `MCP Tool ${rawInput.ToolName}` || title === `MCP Tool ${rawInput.ToolName}?`)
   ) {
+    const args = rawInput.Arguments === undefined ? {} : rawInput.Arguments;
+    const visible = sanitizeToolValue(args, { nodes: 512, text: 64_000, images: 0 }, 0);
+    const incomplete =
+      INCOMPLETE_MCP_ARGUMENTS in rawInput || !NodeUtil.isDeepStrictEqual(args, visible);
+    const json = JSON.stringify(visible);
     return {
       requestKind: "permission",
       appName: `${rawInput.ServerName}/${rawInput.ToolName}`,
-      prompt: JSON.stringify(rawInput.Arguments === undefined ? {} : rawInput.Arguments),
+      prompt: !incomplete
+        ? json
+        : json === undefined || json === "{}" || json === "[]"
+          ? "[Arguments omitted]"
+          : `[Some arguments omitted]\n\n${json}`,
     };
   }
   if (
