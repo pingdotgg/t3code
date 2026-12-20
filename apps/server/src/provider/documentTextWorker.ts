@@ -3204,6 +3204,7 @@ const RTF_SCRIPT_TEXT = /^(?:[+\u2212-]?\d+[+\u2212-]?|[+\u2212-])$/;
 function isRtfScriptNumber(run: string, uc: number) {
   let text = "";
   let fallback = 0;
+  let hidden = false;
   let i = 0;
   for (let token; (RTF_SCRIPT_TOKEN.lastIndex = i), (token = RTF_SCRIPT_TOKEN.exec(run));) {
     i = RTF_SCRIPT_TOKEN.lastIndex;
@@ -3220,10 +3221,12 @@ function isRtfScriptNumber(run: string, uc: number) {
     } else if (control === "uc") uc = Number(value);
     else if (control && RTF_SCRIPT_END.test(control + (value ?? "")))
       return RTF_SCRIPT_TEXT.test(text);
+    else if (control === "v") hidden = value !== "0";
     else if (control) {
-      // Font and formatting controls print nothing, so only text-producing ones split the number.
+      // Font, formatting and hidden controls print nothing, so only visible text ones split the number.
       if (
         text &&
+        !hidden &&
         (RTF_TEXT_CONTROL.test(control) || RTF_TAB.test(control) || RTF_SYMBOLS.has(control))
       )
         return false;

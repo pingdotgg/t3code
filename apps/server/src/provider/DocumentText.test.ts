@@ -382,8 +382,8 @@ describe("DocumentText", () => {
         ],
         [
           "position-tabs",
-          String.raw`{\rtf1\ansi A\pmartabql B\pmartabqc C\pmartabqr D\pindtabql E\pindtabqc F\pindtabqr G 10{\super 2\pmartabqr 3}}`,
-          "A\tB\tC\tD\tE\tF\tG 102\t3",
+          String.raw`{\rtf1\ansi A\pmartabql B\pmartabqc C\pmartabqr D\pindtabql E\pindtabqc F\pindtabqr G 10{\super 2\pmartabqr 3}, H{\sub 2\v\pmartabql\v0 4}O}`,
+          "A\tB\tC\tD\tE\tF\tG 102\t3, H₂₄O",
         ],
         [
           "tracked-deletion",
@@ -466,7 +466,7 @@ describe("DocumentText", () => {
         NodeFS.writeFileSync(path, source);
         // Text cached before raised digits were kept is extracted again.
         if (name === "raised-and-lowered") NodeFS.writeFileSync(path + "-v8.txt", "Area 106 m");
-        if (name === "position-tabs") NodeFS.writeFileSync(path + "-v12.txt", "ABCDEFG 10²³");
+        if (name === "position-tabs") NodeFS.writeFileSync(path + "-v12.txt", "ABCDEFG 10²³, H₂₄O");
         if (name === "dos-us") NodeFS.writeFileSync(path + "-v9.txt", "R‚sum‚ 10›");
         if (name === "libreoffice-symbol-font") {
           const stale = path + "-v11.txt";
