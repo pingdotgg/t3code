@@ -2284,6 +2284,7 @@ function PreviewTools(
 ) {
   const { m } = options;
   const unavailable = options.blank || options.unreachable;
+  const pickDisabled = unavailable && !model.picking;
   const icon = (node: LucideIconNode, tone: string | null) =>
     LucideIcon(h, node, { size: 14 }).attr(
       "class",
@@ -2301,10 +2302,17 @@ function PreviewTools(
         Button(h, {
           variant: model.picking ? "secondary" : "ghost",
           size: "icon-xs",
-          onPress: PreviewSurfaceMessage.PressedPick(),
-          disabled: unavailable && !model.picking,
+          // aria-disabled, not disabled: a disabled button gets no hover, so its reason never shows.
+          onPress: pickDisabled ? undefined : PreviewSurfaceMessage.PressedPick(),
           element: tooltip.trigger(h.button),
         })
+          .attr("aria-disabled", pickDisabled ? "true" : undefined)
+          .attr(
+            "aria-description",
+            pickDisabled && options.unreachable
+              ? m(msg("Page didn't load. Pick is unavailable until the page renders"))
+              : undefined,
+          )
           .attr(
             "aria-label",
             model.picking ? m(msg("Cancel annotation")) : m(msg("Annotate preview")),
