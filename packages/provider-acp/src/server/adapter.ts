@@ -3950,7 +3950,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             : Duration.toMillis(flavor.unsettledReplyVerifyGrace);
         // Each runtime owns its unanswered agent requests, so a dead process's leftovers
         // and late callbacks never reach its replacement.
-        let openAgentRequests = new Set<string>();
+        let openAgentRequests = new Map<string, "open" | "cancelled">();
         const notePromptProgress =
           /* Provider events include streaming deltas; avoid a span for each update. */
           Effect.fnUntraced(function* (notification?: EffectAcpSchema.SessionNotification) {
@@ -3977,7 +3977,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             }
             context.lastProgressAt = yield* Clock.currentTimeMillis;
           });
-        const closeAgentRequest = (agentRequests: Set<string>, requestId: string) =>
+        const closeAgentRequest = (agentRequests: typeof openAgentRequests, requestId: string) =>
           Effect.suspend(() =>
             agentRequests.delete(requestId) && agentRequests === openAgentRequests
               ? notePromptProgress()
@@ -4142,7 +4142,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         );
         const makeRuntimeInput = (
           runtimeGeneration: number,
-          agentRequests: Set<string>,
+          agentRequests: typeof openAgentRequests,
           mcpContext: AcpMcpContext,
           resumeSessionId?: string,
           onTermination: AcpAdapterRuntimeInput["onTermination"] = () =>
@@ -4175,14 +4175,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             clientInfo: { name: "t3-code", version: "0.0.0" },
             onTermination: (error) =>
               Effect.sync(() => agentRequests.clear()).pipe(Effect.andThen(onTermination(error))),
-            ...(promptInactivityTimeoutMillis === undefined
-              ? {}
-              : {
-                  onIncomingRequest: (requestId: string) =>
-                    Effect.sync(() => {
-                      agentRequests.add(requestId);
-                    }),
-                }),
+            // Notifications run on the reader, before the queued request handler may have started.
+            onIncomingRequest: (requestId) =>
+              Effect.sync(() => {
+                agentRequests.set(requestId, "open");
+              }),
             onUndecodableNotification: noteUndecodableNotification,
             onOutgoingResponseFailure: (requestId, error) =>
               Ref.modify(nativeResponseAcknowledgements, (current) => {
@@ -9191,6 +9188,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           generation: number,
           transportRequestId: string,
         ) {
+          if (openAgentRequests.get(transportRequestId) === "cancelled") return null;
           const context = yield* activeContext;
           const request = yield* makeRequest(context);
           yield* closeTextStreams(context);
@@ -9327,6 +9325,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             ).pipe(
               Effect.flatMap((pending) => {
                 if (Option.isNone(pending)) return Effect.never;
+                if (pending.value === null) {
+                  return Effect.succeed({ answers: null, acknowledgeNativeResponse: Effect.void });
+                }
                 const { answers, requestId, transportRequestId } = pending.value;
                 return Deferred.await(answers).pipe(
                   Effect.flatMap((result) =>
@@ -10138,14 +10139,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 Effect.gen(function* () {
                   if (requestId === null) return;
                   const id = EffectAcpProtocol.acpRequestIdentity(requestId);
-                  for (const request of (yield* Ref.get(pendingRuntimeRequests)).values()) {
-                    if (
-                      request.generation === handlerGeneration &&
-                      request.transportRequestId === id
-                    ) {
-                      return yield* cancelRuntimeRequests([request]);
-                    }
-                  }
+                  if (openAgentRequests.has(id)) openAgentRequests.set(id, "cancelled");
+                  const request = [...(yield* Ref.get(pendingRuntimeRequests)).values()].find(
+                    (entry) =>
+                      entry.generation === handlerGeneration && entry.transportRequestId === id,
+                  );
+                  if (request !== undefined) yield* cancelRuntimeRequests([request]);
                 }),
               ).pipe(Effect.asVoid),
           );
@@ -10228,6 +10227,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               const admitted = yield* runRuntimeCallbackAtGeneration(
                 handlerGeneration,
                 Effect.gen(function* () {
+                  if (openAgentRequests.get(transportRequestId) === "cancelled") {
+                    return {
+                      _tag: "Immediate",
+                      response: { outcome: { outcome: "cancelled" } },
+                    } as const;
+                  }
                   const context = followsAgentWorkState
                     ? yield* Ref.get(activeTurn)
                     : yield* activeContext;
@@ -10616,7 +10621,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const mcpContext = yield* readSessionMcpContext(threadId);
           runtimeMcpBridge = yield* makeRuntimeMcpBridge(mcpContext, runtimeScope);
           const runtimeGeneration = yield* Ref.get(runtimeCallbackGeneration);
-          openAgentRequests = new Set();
+          openAgentRequests = new Map();
           runtime = yield* flavor
             .makeRuntime(
               makeRuntimeInput(runtimeGeneration, openAgentRequests, mcpContext, resumeSessionId),
@@ -10664,7 +10669,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const replacementGeneration = yield* allocateRuntimeCallbackGeneration;
           const replacementScope = yield* Scope.make();
           const replacementStartedAt = yield* Clock.currentTimeMillis;
-          const replacementAgentRequests = new Set<string>();
+          const replacementAgentRequests: typeof openAgentRequests = new Map();
           type CandidateLifecycle =
             | { readonly _tag: "Starting" }
             | { readonly _tag: "Terminated"; readonly error: EffectAcpErrors.AcpError }
