@@ -32,6 +32,7 @@ export default function ThreadGroupIconEditor(props: {
         </Label>
         <Input
           id="thread-group-name"
+          dir="auto"
           autoFocus
           value={props.name}
           maxLength={80}

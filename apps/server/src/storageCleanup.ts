@@ -21,6 +21,7 @@ import type {
   TaskFolder,
   ThreadId,
 } from "@t3tools/contracts";
+import { usageLimitNoticeResetAt } from "@t3tools/shared/orchestrationV2ThreadError";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { unquoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 import { resolveWorktreeCleanup } from "@t3tools/shared/projectSettings";
@@ -218,24 +219,32 @@ function heldForLimitRecovery(
   if (
     thread.status !== "failed" ||
     thread.lastErrorClass !== "usage_limit" ||
-    !thread.usageLimitResetAt ||
     thread.archivedAt !== null ||
     thread.settledOverride === "settled"
   )
     return false;
-  const resetMs = Date.parse(thread.usageLimitResetAt);
+  const stoppedAtMs = DateTime.toEpochMillis(
+    thread.latestRunCompletedAt ?? thread.latestRunRequestedAt ?? thread.updatedAt,
+  );
   const recovery = thread.limitRecovery;
-  if (recovery?.runId === thread.latestRunId && recovery.resetAt === thread.usageLimitResetAt)
+  // A refused continuation's armed retry stands in for a missing or expired reset.
+  const resetAt = usageLimitNoticeResetAt({
+    runId: thread.latestRunId,
+    resetAt: thread.usageLimitResetAt,
+    stoppedAtMs,
+    recovery,
+    snoozedUntilMs: thread.snoozedUntil ? DateTime.toEpochMillis(thread.snoozedUntil) : null,
+    nowMs: now,
+  });
+  if (!resetAt) return false;
+  const resetMs = Date.parse(resetAt);
+  if (recovery?.runId === thread.latestRunId && recovery.resetAt === resetAt)
     // An auto-resume holds until its continuation replaces the failed run.
     return recovery.autoResume || (recovery.snooze === true && resetMs > now);
   // The recovery worker arms this failure on a later tick; hold it until then.
   // Like the worker, skip a reset that had already passed when the run ended
   // or that is too overdue to arm.
-  if (
-    !Number.isFinite(resetMs) ||
-    resetMs <= DateTime.toEpochMillis(thread.latestRunCompletedAt ?? thread.updatedAt) ||
-    now - resetMs > MAX_OVERDUE_ARM_MS
-  )
+  if (!Number.isFinite(resetMs) || resetMs <= stoppedAtMs || now - resetMs > MAX_OVERDUE_ARM_MS)
     return false;
   return settings.autoResumeLimitedThreads || (settings.snoozeLimitedThreads && resetMs > now);
 }
@@ -2562,7 +2571,7 @@ const make = Effect.gen(function* () {
       cwd: string | null;
       repositoryScope: number | null;
     }>`
-      WITH RECURSIVE retained_checkpoint_threads(thread_id) AS (
+      WITH RECURSIVE retained_checkpoint_threads(thread_id) AS MATERIALIZED (
         -- Only deleted threads are cleaned, so seed from what live run forks show.
         SELECT CASE WHEN json_valid(payload_json)
           THEN json_extract(payload_json, '$.forkedFrom.threadId') END
@@ -2585,7 +2594,9 @@ const make = Effect.gen(function* () {
       LEFT JOIN projection_projects p ON p.project_id = t.project_id
       LEFT JOIN orchestration_v2_projection_checkpoint_scopes s ON s.thread_id = t.thread_id
       WHERE t.deleted_at IS NOT NULL
-        AND NOT EXISTS (SELECT 1 FROM retained_checkpoint_threads WHERE thread_id = t.thread_id)
+        AND t.thread_id NOT IN (
+          SELECT thread_id FROM retained_checkpoint_threads WHERE thread_id IS NOT NULL
+        )
         AND NOT EXISTS (
           SELECT 1 FROM orchestration_v2_effect_outbox e
           WHERE e.thread_id = t.thread_id AND e.status IN ('pending', 'running')
@@ -2732,18 +2743,21 @@ const make = Effect.gen(function* () {
     for (let start = 0; start < cleaned.length; start += CHECKPOINT_ROW_BATCH_SIZE) {
       const batch = cleaned.slice(start, start + CHECKPOINT_ROW_BATCH_SIZE);
       // A re-import can restore the thread while Git runs; its rows then stay.
-      const stillDeleted = sql`thread_id IN (
-        SELECT thread_id FROM orchestration_v2_projection_threads WHERE deleted_at IS NOT NULL
+      const stillDeleted = (table: string) => sql`EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_threads t
+        WHERE t.thread_id = ${sql(table)}.thread_id AND t.deleted_at IS NOT NULL
       )`;
       yield* sql.withTransaction(
         Effect.gen(function* () {
           yield* sql`
             DELETE FROM orchestration_v2_projection_checkpoints
-            WHERE ${sql.in("scope_id", batch)} AND ${stillDeleted}
+            WHERE ${sql.in("scope_id", batch)}
+              AND ${stillDeleted("orchestration_v2_projection_checkpoints")}
           `;
           yield* sql`
             DELETE FROM orchestration_v2_projection_checkpoint_scopes
-            WHERE ${sql.in("scope_id", batch)} AND ${stillDeleted}
+            WHERE ${sql.in("scope_id", batch)}
+              AND ${stillDeleted("orchestration_v2_projection_checkpoint_scopes")}
           `;
         }),
       );
