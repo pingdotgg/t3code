@@ -490,7 +490,7 @@ it.effect(
             yield* withTerminalLease(worktreePath, Effect.void);
             yield* Deferred.succeed(entered, undefined);
             yield* Deferred.await(release);
-            yield* restore.setupDone(worktreePath);
+            yield* restore.setupDone(worktreePath).pipe(Effect.orDie);
             return "ran";
           }),
           onAwaitedSetupCompleted: Effect.succeed("awaited"),
