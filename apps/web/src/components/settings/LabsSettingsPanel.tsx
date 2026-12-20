@@ -9,6 +9,9 @@ import {
 } from "@t3tools/contracts";
 
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
+import { requestConfirmDialog } from "~/confirmDialog";
+import { sourceControlEnvironment } from "~/state/sourceControl";
+import { useAtomCommand } from "~/state/use-atom-command";
 import { useT3ConnectAuthPrompt } from "../clerk/useT3ConnectAuthPrompt";
 import { Button } from "../ui/button";
 import { NumberField, NumberFieldGroup, NumberFieldInput } from "../ui/number-field";
@@ -47,6 +50,7 @@ export function LabsSettingsPanel() {
         <WorkflowSkippedRunsRow />
         <McpGatewayRow />
         <SimlockHostsRow />
+        <MeituanIntegrationBetaRow />
       </SettingsSection>
     </SettingsPageContainer>
   );
@@ -361,6 +365,96 @@ function SimlockHostsRow() {
           }
           aria-label={t("Simlock device hosts")}
         />
+      }
+    />
+  );
+}
+
+function MeituanIntegrationBetaRow() {
+  const t = useUiTranslation();
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const refreshTools = useAtomCommand(sourceControlEnvironment.refreshTools, {
+    reportFailure: false,
+  });
+  const scope = useOptionalSettingsScope();
+  const canToggle =
+    !scope ||
+    scope.connectedEnvironments.length === 0 ||
+    scope.connectedEnvironments.every(
+      (environment) =>
+        environment.serverConfig?.environment.capabilities.meituanIntegration === true,
+    );
+
+  const handleCheckedChange = async (checked: boolean) => {
+    if (
+      !checked &&
+      !(await requestConfirmDialog(
+        t(
+          "Pause Meituan integration on this environment? Saved settings and history are retained. WeChat, GitHub and local tasks are unaffected.",
+        ),
+        { variant: "destructive" },
+      ))
+    ) {
+      return;
+    }
+    const legacyRescanEnvironmentIds =
+      checked && scope
+        ? scope.connectedEnvironments
+            .filter((environment) => {
+              const capabilities = environment.serverConfig?.environment.capabilities;
+              return (
+                capabilities?.sourceControlToolMaintenance === true &&
+                capabilities.toolStatusFollowsSettings !== true
+              );
+            })
+            .map((environment) => environment.environmentId)
+        : [];
+    updateSettings(
+      { meituanIntegrationEnabled: checked },
+      legacyRescanEnvironmentIds.length > 0
+        ? {
+            onSaved: () => {
+              for (const environmentId of legacyRescanEnvironmentIds) {
+                void refreshTools({ environmentId, input: {} });
+              }
+            },
+          }
+        : undefined,
+    );
+  };
+
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("meituan-integration-beta")}
+      settingKeys={["meituanIntegrationEnabled"]}
+      description={
+        settings.meituanIntegrationEnabled ? (
+          <>
+            {t("Connect Meituan Code, MEP ONES / MCM, DaXiang, Meituan Skills, and OIDC.")}{" "}
+            <Link to="/settings/meituan" className="underline underline-offset-2">
+              {t("Configure Meituan integration")}
+            </Link>
+          </>
+        ) : (
+          t(
+            "Connect Meituan Code, MEP ONES / MCM, DaXiang, Meituan Skills, and OIDC. Turning it off hides Meituan integration and pauses automatic activity while retaining saved settings and history.",
+          )
+        )
+      }
+      control={
+        canToggle ? (
+          <ScopedSwitch
+            settingKeys={["meituanIntegrationEnabled"]}
+            checked={settings.meituanIntegrationEnabled}
+            onCheckedChange={(checked) => void handleCheckedChange(Boolean(checked))}
+            aria-label={t("Enable Meituan integration")}
+          />
+        ) : (
+          <span className="text-xs text-muted-foreground">{t("Server update required")}</span>
+        )
       }
     />
   );

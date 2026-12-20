@@ -26,7 +26,7 @@ import {
   PauseIcon,
   RefreshCwIcon,
 } from "lucide-react";
-import { useNavigate, useLocation } from "@tanstack/react-router";
+import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 import { useUiTranslation } from "~/hooks/useUiTranslation";
 import { useEnvironmentSettings } from "~/hooks/useSettings";
 import { ServerBrowserSurface } from "~/browser/ServerBrowserSurface";
@@ -35,10 +35,8 @@ import { useEnvironmentQuery } from "~/state/query";
 import { serverEnvironment } from "~/state/server";
 import { sourceControlEnvironment } from "~/state/sourceControl";
 import { useAtomCommand } from "~/state/use-atom-command";
-import { requestConfirmDialog } from "~/confirmDialog";
 import { Button } from "../ui/button";
 import { Dialog, DialogFooter, DialogHeader, DialogPopup, DialogTitle } from "../ui/dialog";
-import { Label } from "../ui/label";
 import { Switch } from "../ui/switch";
 import { SettingsPageContainer } from "./settingsLayout";
 import { useSettingsScope } from "./SettingsScopeContext";
@@ -484,29 +482,6 @@ function EnvironmentMeituanSettings({
     const match = availableTools.find((tool) => tool.id === id);
     return match ? [match] : [];
   });
-  const saveEnabled = async (next: boolean) => {
-    if (!canToggle || !allowed || busy) return;
-    if (
-      !next &&
-      !(await requestConfirmDialog(
-        t(
-          "Pause Meituan integration on this environment? Saved settings and history are retained. WeChat, GitHub and local tasks are unaffected.",
-        ),
-        { variant: "destructive" },
-      ))
-    )
-      return;
-    setBusy(true);
-    await update({ environmentId, input: { patch: { meituanIntegrationEnabled: next } } });
-    setBusy(false);
-    discovery.refresh();
-    if (
-      next &&
-      capabilities.sourceControlToolMaintenance &&
-      !capabilities.toolStatusFollowsSettings
-    )
-      void refreshTools({ environmentId, input: {} });
-  };
   const saveService = async (service: "code" | "issues" | "daxiang" | "skills", value: boolean) => {
     if (
       !enabled ||
@@ -619,45 +594,33 @@ function EnvironmentMeituanSettings({
             />
           ) : null}
         </div>
-      ) : (
-        <>
-          <div className="flex min-h-20 items-center justify-between gap-4 border-b pb-5">
-            <div>
-              <Label htmlFor="meituan-integration">{t("Enable Meituan integration")}</Label>
-              <p className="mt-1 text-xs text-muted-foreground">
-                {t(enabled ? "Enabled" : "Disabled")}
-              </p>
-            </div>
-            {canToggle ? (
-              <Switch
-                id="meituan-integration"
-                checked={enabled}
-                disabled={!allowed || busy}
-                onCheckedChange={(value) => void saveEnabled(value)}
-              />
-            ) : (
-              <span className="text-xs text-muted-foreground">{t("Server update required")}</span>
-            )}
-          </div>
-          {capabilities.meituanOidcAuth === true ? (
-            <MeituanOidcAuthRow
-              key={environmentId}
-              environmentId={environmentId}
-              enabled={enabled}
-            />
-          ) : null}
-        </>
-      )}
+      ) : capabilities.meituanOidcAuth === true ? (
+        <MeituanOidcAuthRow key={environmentId} environmentId={environmentId} enabled={enabled} />
+      ) : null}
       {!activeEnabled ? (
         <p role="status" className="flex items-start gap-2 text-sm text-muted-foreground">
           <PauseIcon className="mt-0.5 size-4 shrink-0" />
-          {t(
-            active && enabled
-              ? "This service is disabled. Saved settings are retained."
-              : active
-                ? "Meituan integration is paused. Saved settings are read-only."
-                : "Automatic Meituan activity is paused. Saved settings and history are retained.",
-          )}
+          <span>
+            {t(
+              active && enabled
+                ? "This service is disabled. Saved settings are retained."
+                : active
+                  ? "Meituan integration is paused. Saved settings are read-only."
+                  : "Automatic Meituan activity is paused. Saved settings and history are retained.",
+            )}
+            {!enabled ? (
+              <>
+                {" "}
+                <Link
+                  to="/settings/labs"
+                  hash="meituan-integration-beta"
+                  className="text-foreground underline underline-offset-2"
+                >
+                  {t("Open Labs settings")}
+                </Link>
+              </>
+            ) : null}
+          </span>
         </p>
       ) : null}
       {!active ? (

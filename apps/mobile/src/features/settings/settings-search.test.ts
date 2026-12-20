@@ -95,4 +95,12 @@ describe("filterSettingsSections", () => {
       );
     }
   });
+
+  it("finds Maintenance by Meituan keywords even when the Meituan row is hidden", () => {
+    const sections = [{ rows: [{ id: "SettingsEnvironmentMaintenance", label: "Maintenance" }] }];
+    const t = translateUi.bind(null, "zh-CN");
+    for (const query of ["meituan", "美团", "daxiang", "大象"]) {
+      expect(filterSettingsSections(sections, query, t)).toEqual(sections);
+    }
+  });
 });

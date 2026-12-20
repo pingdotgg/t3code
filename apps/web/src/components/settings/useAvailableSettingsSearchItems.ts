@@ -45,6 +45,14 @@ export function useHasBotEnvironment() {
   return environments.some((environment) => environment.serverConfig?.settings.botEnabled === true);
 }
 
+/** Any environment whose server enables Meituan integration; gates the Meituan tab and search items. */
+export function useHasMeituanIntegrationEnvironment() {
+  const { environments } = useEnvironments();
+  return environments.some(
+    (environment) => environment.serverConfig?.settings.meituanIntegrationEnabled === true,
+  );
+}
+
 export function useAvailableSettingsSearchItems() {
   const { environments } = useEnvironments();
   // Explicit booleans keep flags out of the filter cache so environment updates do not rebuild the list.
@@ -79,6 +87,7 @@ export function useAvailableSettingsSearchItems() {
   const hasSecretProvidersEnvironment = useHasSecretProvidersEnvironment();
   const hasMcpGatewayEnvironment = useHasMcpGatewayEnvironment();
   const hasBotEnvironment = useHasBotEnvironment();
+  const hasMeituanIntegrationEnvironment = useHasMeituanIntegrationEnvironment();
   const hasThreadAutoSettlement =
     getThreadAutoSettlementSearchAvailability(environments).eligibleEnvironmentIds.length > 0;
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -109,5 +118,6 @@ export function useAvailableSettingsSearchItems() {
     hasSecretProvidersEnvironment,
     hasMcpGatewayEnvironment,
     hasBotEnvironment,
+    hasMeituanIntegrationEnvironment,
   });
 }

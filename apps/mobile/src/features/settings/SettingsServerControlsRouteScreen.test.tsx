@@ -10,12 +10,15 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-const { Children, mocks } = vi.hoisted(() => ({
+const { Children, mocks, refreshToolsCommand } = vi.hoisted(() => ({
   Children: ({ children }: { children?: ReactNode }) => children,
+  refreshToolsCommand: { __brand: "refreshTools" },
   mocks: {
     branchNaming: { onChange: (_patch: ServerSettingsPatch) => {} },
     updateSettings: vi.fn(),
+    refreshTools: vi.fn(),
     alert: vi.fn(),
+    confirm: vi.fn(),
     targets: [] as ReturnType<typeof environment>[],
     readOnly: new Set<string>(),
     projectSelected: false,
@@ -69,9 +72,17 @@ vi.mock("../../state/session", () => ({
     ),
 }));
 vi.mock("../../state/server", () => ({ serverEnvironment: { updateSettings: {} } }));
+vi.mock("../../state/sourceControl", () => ({
+  sourceControlEnvironment: { refreshTools: refreshToolsCommand },
+}));
 vi.mock("../../state/environments", () => ({ useEnvironments: () => ({ environments: [] }) }));
 vi.mock("../../state/use-atom-command", () => ({
-  useAtomCommand: () => mocks.updateSettings,
+  useAtomCommand: (command: unknown) =>
+    command === refreshToolsCommand ? mocks.refreshTools : mocks.updateSettings,
+}));
+vi.mock("../../components/ui/Dialog", () => ({
+  alert: (...args: unknown[]) => mocks.alert(...args),
+  confirm: (...args: unknown[]) => mocks.confirm(...args),
 }));
 vi.mock("../threads/thread-settings-options", () => ({
   RUNTIME_MODE_CHOICES: [],
@@ -129,7 +140,11 @@ vi.mock("./components/SettingsSwitchRow", () => ({
     </button>
   ),
 }));
-vi.mock("./components/SettingsRow", () => ({ SettingsRow: () => null }));
+vi.mock("./components/SettingsRow", () => ({
+  SettingsRow: ({ label, target }: { label: string; target?: string }) => (
+    <div data-settings-row-target={target}>{label}</div>
+  ),
+}));
 vi.mock("./components/BranchNamingSettings", () => ({
   BranchNamingSettings: (props: { onChange: (patch: ServerSettingsPatch) => void }) => {
     mocks.branchNaming.onChange = props.onChange;
@@ -155,6 +170,7 @@ vi.mock("./settings-environment-filter", () => ({
 }));
 
 import {
+  SettingsEnvironmentMaintenanceRouteScreen,
   SettingsThreadsRouteScreen,
   SettingsWorktreesRouteScreen,
 } from "./SettingsServerControlsRouteScreen";
@@ -175,6 +191,9 @@ function environment(environmentId: string, label: string) {
           projectSettingsOverrides: true,
           threadAutoSettlement: true,
           threadGroups: false,
+          meituanIntegration: false,
+          sourceControlToolMaintenance: false,
+          toolStatusFollowsSettings: false,
         },
       },
     },
@@ -192,8 +211,11 @@ beforeEach(() => {
   mocks.projectSelected = false;
   mocks.readOnly = new Set();
   mocks.alert.mockReset();
+  mocks.confirm.mockReset();
   mocks.updateSettings.mockReset();
   mocks.updateSettings.mockResolvedValue(AsyncResult.success(undefined));
+  mocks.refreshTools.mockReset();
+  mocks.refreshTools.mockResolvedValue(AsyncResult.success(undefined));
 });
 
 afterEach(() => {
@@ -353,6 +375,84 @@ describe("SettingsServerControlsRouteScreen", () => {
     expect(mocks.updateSettings).toHaveBeenCalledWith({
       environmentId: "remote",
       input: { patch: { revokeCodexMcpToolApprovals: [schedule] } },
+    });
+  });
+
+  it("gates Meituan integration on all selected environments and rescans legacy servers on enable", async () => {
+    const legacy = environment("legacy", "Legacy");
+    legacy.serverConfig.environment.capabilities.meituanIntegration = true;
+    legacy.serverConfig.environment.capabilities.sourceControlToolMaintenance = true;
+    legacy.serverConfig.environment.capabilities.toolStatusFollowsSettings = false;
+    const unsupported = environment("old", "Old");
+    unsupported.serverConfig.environment.capabilities.meituanIntegration = false;
+    mocks.targets = [legacy, unsupported];
+
+    act(() => root.render(<SettingsEnvironmentMaintenanceRouteScreen />));
+    const mixedSwitch = [...container.querySelectorAll<HTMLButtonElement>('[role="switch"]')].find(
+      (button) => button.textContent === "Enable Meituan integration",
+    )!;
+    expect(mixedSwitch.disabled).toBe(true);
+    expect(container.querySelector('[data-settings-row-target="SettingsMeituan"]')).toBeNull();
+
+    const modern = environment("modern", "Modern");
+    modern.serverConfig.environment.capabilities.meituanIntegration = true;
+    modern.serverConfig.environment.capabilities.sourceControlToolMaintenance = true;
+    modern.serverConfig.environment.capabilities.toolStatusFollowsSettings = true;
+    mocks.targets = [legacy, modern];
+
+    act(() => root.render(<SettingsEnvironmentMaintenanceRouteScreen key="capable" />));
+    const enabledSwitch = [
+      ...container.querySelectorAll<HTMLButtonElement>('[role="switch"]'),
+    ].find((button) => button.textContent === "Enable Meituan integration")!;
+    expect(enabledSwitch.disabled).toBe(false);
+
+    await act(async () => {
+      enabledSwitch.click();
+    });
+
+    expect(mocks.updateSettings).toHaveBeenCalledWith({
+      environmentId: "legacy",
+      input: { patch: { meituanIntegrationEnabled: true } },
+    });
+    expect(mocks.updateSettings).toHaveBeenCalledWith({
+      environmentId: "modern",
+      input: { patch: { meituanIntegrationEnabled: true } },
+    });
+    expect(mocks.refreshTools).toHaveBeenCalledExactlyOnceWith({
+      environmentId: "legacy",
+      input: {},
+    });
+  });
+
+  it("confirms before disabling Meituan integration and shows the configure link when enabled", async () => {
+    const local = environment("local", "Local");
+    local.serverConfig.environment.capabilities.meituanIntegration = true;
+    local.serverConfig.settings.meituanIntegrationEnabled = true;
+    mocks.targets = [local];
+
+    act(() => root.render(<SettingsEnvironmentMaintenanceRouteScreen />));
+    expect(
+      container.querySelector('[data-settings-row-target="SettingsMeituan"]')?.textContent,
+    ).toBe("Configure Meituan integration");
+
+    const toggle = [...container.querySelectorAll<HTMLButtonElement>('[role="switch"]')].find(
+      (button) => button.textContent === "Enable Meituan integration",
+    )!;
+    await act(async () => {
+      toggle.click();
+    });
+
+    expect(mocks.confirm).toHaveBeenCalledOnce();
+    expect(mocks.updateSettings).not.toHaveBeenCalled();
+
+    const request = mocks.confirm.mock.calls[0]?.[0] as { onConfirm: () => void };
+    await act(async () => {
+      request.onConfirm();
+    });
+
+    expect(mocks.updateSettings).toHaveBeenCalledExactlyOnceWith({
+      environmentId: "local",
+      input: { patch: { meituanIntegrationEnabled: false } },
     });
   });
 });
