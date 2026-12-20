@@ -115,6 +115,7 @@ const layerFoundation = Layer.mergeAll(
   Scheduler.layer,
 );
 
+// Fresh so a test that already provides its own Git driver does not lend it this config.
 const layerVcsBase = Layer.mergeAll(Layer.fresh(GitVcsDriver.layer), VcsDriverRegistry.layer).pipe(
   Layer.provideMerge(layerFoundation),
 );

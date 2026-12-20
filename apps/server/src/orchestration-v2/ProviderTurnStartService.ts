@@ -1463,6 +1463,8 @@ export const layer: Layer.Layer<
                   if (setup.status === "skipped-for-link") return;
                   if (setup.status === "started" && setup.completion) {
                     if (setup.async) {
+                      // Cleared first so a skipped run's re-mark lands after it.
+                      yield* worktreeRestore.setupDone(worktreePath);
                       yield* setup.completion.pipe(
                         Effect.tap((completion) =>
                           completion.skipped
@@ -1471,6 +1473,7 @@ export const layer: Layer.Layer<
                         ),
                         Effect.forkDetach,
                       );
+                      return;
                     } else {
                       const { exitCode, skipped } = yield* setup.completion;
                       if (skipped) return;

@@ -1184,6 +1184,7 @@ const make = Effect.gen(function* () {
               })
               .pipe(Effect.mapError(mapError(input, "update-thread", threadId)));
 
+      // Shares the prepareInBackground span.
       const runSetupScript = Effect.fnUntraced(function* (clearPendingSetup: boolean) {
         yield* reportSetupProgress;
         yield* setupTracker.stageStatus(threadId, "setup-script", "running");
@@ -1216,8 +1217,14 @@ const make = Effect.gen(function* () {
                 })
                 .pipe(Effect.mapError(mapError(input, "run-setup-script", threadId)));
 
+        // The marker is cleared only once this launch knows the setup ran.
+        const markSetupDone =
+          clearPendingSetup && worktreePath !== null
+            ? worktreeRestore
+                .setupDone(worktreePath)
+                .pipe(Effect.mapError(mapError(input, "run-setup-script", threadId)))
+            : Effect.void;
         let asyncSetupWait: Effect.Effect<void> = Effect.void;
-        let setupSkipped = !setupPermitted || setup.status === "skipped-for-link";
         if (setup.status === "started") {
           setupTerminalId = setup.terminalId;
           yield* setupTracker.update(threadId, (snapshot) => ({
@@ -1232,12 +1239,12 @@ const make = Effect.gen(function* () {
             const awaitCompletion = Effect.gen(function* () {
               const completion = yield* setup.completion!;
               if (completion.skipped) {
-                setupSkipped = true;
+                // An async setup cleared the marker when it started.
                 if (clearPendingSetup && setup.async && worktreePath !== null) {
                   yield* worktreeRestore.markSetupPending(worktreePath);
                 }
                 yield* setupTracker.stageStatus(threadId, "setup-script", "skipped");
-                return;
+                return false;
               }
               // A composer may have scanned the worktree before the script linked its skills.
               yield* providerRegistry.rescanWorkspace(setup.cwd);
@@ -1253,10 +1260,13 @@ const make = Effect.gen(function* () {
                   "run-setup-script",
                   threadId,
                 )(`Setup script exited with ${completion.exitCode ?? "no exit code"}.`);
+              return true;
             });
             if (setup.async) {
+              yield* markSetupDone;
               // Record the result when the script ends, not after the agent starts.
               const asyncSetup = yield* awaitCompletion.pipe(
+                Effect.asVoid,
                 Effect.catchCause((cause) =>
                   setupTracker.stageStatus(
                     threadId,
@@ -1268,19 +1278,16 @@ const make = Effect.gen(function* () {
                 Effect.forkChild,
               );
               asyncSetupWait = Fiber.join(asyncSetup);
-            } else {
-              yield* awaitCompletion;
+            } else if (yield* awaitCompletion) {
+              yield* markSetupDone;
             }
           } else {
+            // Unobserved, so the marker stays for a turn start that watches the setup.
             yield* setupTracker.stageStatus(threadId, "setup-script", "done");
           }
         } else {
           yield* setupTracker.stageStatus(threadId, "setup-script", "skipped");
-        }
-        if (clearPendingSetup && worktreePath !== null && !setupSkipped) {
-          yield* worktreeRestore
-            .setupDone(worktreePath)
-            .pipe(Effect.mapError(mapError(input, "run-setup-script", threadId)));
+          if (setupPermitted && setup.status === "no-script") yield* markSetupDone;
         }
         return asyncSetupWait;
       });
