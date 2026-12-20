@@ -683,9 +683,17 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
         .pipe(
           Effect.timeout("10 seconds"),
           Effect.tapErrorTag("TimeoutError", () => {
-            // The relay may have applied the change before its response stalled. A heartbeat
-            // only refreshes the timestamp, so its existing retry still needs the old identity.
+            // The relay may have applied the change before its response stalled.
             if (heartbeatDue) return Effect.void;
+            // A clear can hide working or waiting threads. Keep a finished run's
+            // identity so undoing settlement cannot announce the same result again.
+            if (
+              input.state === null &&
+              !heartbeatDueByWorkingThread.has(threadId) &&
+              !publishedWaitByThread.has(threadId)
+            ) {
+              return Effect.void;
+            }
             return Ref.update(publishedStateByThreadRef, (publishedStates) =>
               new Map(publishedStates).set(threadId, UNCONFIRMED_PUBLISH_IDENTITY),
             );
@@ -734,12 +742,13 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
     ) {
       if (Option.isNone(thread) || !terminalWorkSinceStart(thread.value, startedAt)) return;
     }
+    const previousIdentity = publishedStateByThread.get(threadId);
     const heartbeatDue =
       heartbeatDueByWorkingThread.get(threadId) === true &&
       isHeartbeatPhase(snapshot.state?.phase) &&
-      publishedStateByThread.get(threadId) === publishIdentity;
+      (previousIdentity === publishIdentity || previousIdentity === UNCONFIRMED_PUBLISH_IDENTITY);
     if (
-      publishedStateByThread.get(threadId) === publishIdentity &&
+      previousIdentity === publishIdentity &&
       !heartbeatDue &&
       // A held completion settled after an earlier clear still has to alert.
       !(snapshot.state === null && heldCompletions.has(threadId))
@@ -814,6 +823,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
           reason: unsettled.reason,
         }).pipe(withRelayClientTracing);
         heldCompletions.delete(threadId);
+        heartbeatDueByWorkingThread.delete(threadId);
         publishedWaitByThread.delete(threadId);
         publishConfirmDeadlines.set(threadId, nowMs + 5_000);
         yield* Ref.update(publishedStateByThreadRef, (publishedStates) =>
