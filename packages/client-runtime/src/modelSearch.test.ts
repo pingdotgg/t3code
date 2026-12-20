@@ -42,6 +42,7 @@ type CatalogModel = {
   providerDisplayName: string;
   name: string;
   slug?: string;
+  slugAliases?: ReadonlyArray<string>;
   subProvider?: string;
   isFavorite?: boolean;
 };
@@ -126,6 +127,21 @@ function search(query: string, models: ReadonlyArray<CatalogModel> = catalog): s
 }
 
 describe("rankModelPickerSearch", () => {
+  it("matches exact slug aliases below canonical IDs, even for favorites", () => {
+    const provider = { driverKind: "acpRegistry", providerDisplayName: "Agent" };
+    const alias = {
+      ...provider,
+      name: "Alias",
+      slug: "catalog-id",
+      slugAliases: ["session-id"],
+      isFavorite: true,
+    };
+    const exact = { ...provider, name: "Exact", slug: "session-id" };
+
+    expect(search(" SESSION-ID ", [alias, exact])).toEqual(["Exact", "Alias"]);
+    expect(search("sesion-id", [alias])).toEqual([]);
+  });
+
   it("keeps newest first when a version token narrows the family", () => {
     expect(search("opus 4")).toEqual([
       "Claude Opus 4.8",

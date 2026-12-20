@@ -1,4 +1,5 @@
 import {
+  DEFAULT_SERVER_SETTINGS,
   ProviderDriverKind,
   ProviderInstanceId,
   type ResolvedKeybindingsConfig,
@@ -10,7 +11,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import { OwnerWindowContext } from "../../lib/ownerWindow";
 import { act, render } from "../../../test/render";
-import { deriveProviderInstanceEntries } from "../../providerInstances";
+import { deriveProviderInstanceEntries, providerInstanceEntriesFor } from "../../providerInstances";
 import { PortalContainerContext } from "../ui/portal-container";
 import { ProviderModelPicker } from "./ProviderModelPicker";
 
@@ -59,6 +60,64 @@ function Picker({ keybindings = [] }: { keybindings?: ResolvedKeybindingsConfig 
     </>
   );
 }
+
+it("finds the Devin Fusion catalog model by a session ID with a different thinking level", async () => {
+  const devinId = ProviderInstanceId.make("devin-work");
+  const slug = "fusion-gpt-6-3-astra-high-sidekick-swe-2-1-medium";
+  const name = "Fusion (GPT-6.3 Astra High Thinking + SWE-2.1 Medium)";
+  const onInstanceModelChange = vi.fn();
+  const instanceEntries = providerInstanceEntriesFor(
+    [
+      {
+        instanceId: devinId,
+        driver: ProviderDriverKind.make("acpRegistry"),
+        enabled: true,
+        installed: true,
+        version: null,
+        status: "ready",
+        auth: { status: "authenticated" },
+        checkedAt: "2026-01-01T00:00:00.000Z",
+        models: [{ slug, name, isCustom: false, capabilities: null }],
+        slashCommands: [],
+        skills: [],
+      },
+    ],
+    {
+      ...DEFAULT_SERVER_SETTINGS,
+      providerInstances: {
+        [devinId]: {
+          driver: ProviderDriverKind.make("acpRegistry"),
+          enabled: true,
+          config: { agentId: "devin" },
+        },
+      },
+    },
+    null,
+  );
+  await using _screen = await render(
+    <ProviderModelPicker
+      environmentId={null}
+      activeInstanceId={devinId}
+      model={slug}
+      lockedProvider={null}
+      instanceEntries={instanceEntries}
+      keybindings={[]}
+      modelOptionsByInstance={new Map([[devinId, [{ slug, name }]]])}
+      triggerAriaLabel="Choose model"
+      onInstanceModelChange={onInstanceModelChange}
+    />,
+  );
+  await page.getByRole("button", { name: "Choose model" }).click();
+  const search = page.getByPlaceholder("Search models...");
+  await search.fill("fusion-gpt-6-3-astra-medium-sidekick-swe-2-1-high");
+  await expect.element(page.getByText("No models found")).toBeVisible();
+
+  await search.fill("fusion-gpt-6-3-astra-medium-sidekick-swe-2-1-medium");
+  const result = page.getByRole("option", { name: /Fusion/ });
+  await expect.element(result).toBeVisible();
+  await result.click();
+  expect(onInstanceModelChange).toHaveBeenCalledExactlyOnceWith(devinId, slug);
+});
 
 it("keeps composition keys out of model selection and dismissal", async () => {
   await using screen = await render(<Picker />);

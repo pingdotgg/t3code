@@ -8,6 +8,7 @@ export type ModelPickerSearchableModel = {
   providerDisplayName: string;
   name: string;
   slug?: string;
+  slugAliases?: ReadonlyArray<string>;
   shortName?: string;
   subProvider?: string;
   isFavorite?: boolean;
@@ -15,6 +16,7 @@ export type ModelPickerSearchableModel = {
 
 const MODEL_PICKER_FAVORITE_SCORE_BOOST = 24;
 const MODEL_PICKER_EXACT_NAME_SCORE = -1000;
+const MODEL_PICKER_SLUG_ALIAS_SCORE = 90;
 
 // Each field keeps its slot's weight even when an earlier optional field is missing.
 function getModelPickerSearchFields(model: ModelPickerSearchableModel) {
@@ -84,7 +86,9 @@ export function scoreModelPickerSearch(
   let score = 0;
 
   for (const token of tokens) {
-    let best = Number.POSITIVE_INFINITY;
+    let best = model.slugAliases?.some((alias) => normalizeModelSearchText(alias) === token)
+      ? MODEL_PICKER_SLUG_ALIAS_SCORE
+      : Number.POSITIVE_INFINITY;
     for (const [field, fieldBase] of fields) {
       // A field never scores below its base and bases ascend, so no later field can win.
       if (fieldBase >= best) break;

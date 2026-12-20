@@ -95,6 +95,18 @@ type ModelPickerItem = {
   isUnavailable?: boolean | undefined;
 };
 
+const DEVIN_FUSION_EFFORTS = ["low", "medium", "high"] as const;
+
+function devinFusionSlugAliases(model: ModelPickerItem): ReadonlyArray<string> {
+  if (model.acpRegistryAgentId !== "devin") return [];
+  const parts = /^(fusion-.+)-(low|medium|high)(-sidekick-.+)$/u.exec(model.slug);
+  if (!parts) return [];
+  const [, primary, currentEffort, sidekick] = parts;
+  return DEVIN_FUSION_EFFORTS.filter((effort) => effort !== currentEffort).map(
+    (effort) => `${primary}-${effort}${sidekick}`,
+  );
+}
+
 export function resolveModelPickerSelectedModel(input: {
   driverKind: ProviderDriverKind | undefined;
   model: string;
@@ -714,6 +726,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       return rankModelPickerSearch(candidates, searchQuery, (model) => ({
         name: model.name,
         slug: model.slug,
+        slugAliases: devinFusionSlugAliases(model),
         ...(model.shortName ? { shortName: model.shortName } : {}),
         ...(model.subProvider ? { subProvider: model.subProvider } : {}),
         driverKind: model.driverKind,
