@@ -71,7 +71,15 @@ export const WSL_RUNTIME_PRUNE_SCRIPT = [
   '    if [ -f "$selected_marker" ]; then',
   `      find "$selected_marker" -maxdepth 0 ! -mmin -${String(WSL_RUNTIME_SELECTION_GRACE_MINUTES)} -print -quit | grep -q . || exit 0`,
   "    fi",
-  '    rm -rf -- "$candidate"',
+  // An interrupted removal must not leave a partial cache that still passes the ready check.
+  '    stale=$(mktemp -d "$runtime_parent/.${candidate_name}.stale.XXXXXX")',
+  // Older coreutils can fall back to copying and deleting on EXDEV. Use rename directly there.
+  "    if mv --no-copy --version >/dev/null 2>&1; then",
+  '      mv -T --no-copy -- "$candidate" "$stale"',
+  "    else",
+  `      perl -e 'rename $ARGV[0], $ARGV[1] or die $!' -- "$candidate" "$stale"`,
+  '    fi || { rmdir -- "$stale"; exit 0; }',
+  '    rm -rf -- "$stale"',
   '  ) 9>> "$candidate_lock"',
   "done",
 ].join("\n");
