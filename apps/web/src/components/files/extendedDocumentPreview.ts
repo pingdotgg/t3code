@@ -519,8 +519,10 @@ function withOdsScriptNumbers(
   script: "sup" | "sub" | null = null,
 ): XmlNode {
   if (node.name === "#text") {
-    const value = script && scriptNumber(script, node.text);
-    return value ? { ...node, text: value } : node;
+    // A space formatted with the number, as in "6 ", stays beside the raised digits.
+    const number = node.text.trim();
+    const value = script && scriptNumber(script, number);
+    return value ? { ...node, text: node.text.replace(number, value) } : node;
   }
   const own =
     node.name === "text:span"
