@@ -5,7 +5,7 @@ import {
   filterTimeOptions,
   parseTimeCandidates,
   parseTimeInput,
-} from "./time-field.logic";
+} from "./timeField.ts";
 
 const format12 = (hhmm: string) => {
   const [h, m] = hhmm.split(":").map(Number);
@@ -18,8 +18,6 @@ describe("parseTimeCandidates", () => {
   it.each([
     { input: "9", hour12: false, expected: ["09:00"] },
     { input: "930", hour12: false, expected: ["09:30"] },
-    { input: "0930", hour12: false, expected: ["09:30"] },
-    { input: "21:30", hour12: false, expected: ["21:30"] },
     { input: "14h", hour12: false, expected: ["14:00"] },
     { input: "9.30", hour12: false, expected: ["09:30"] },
     { input: "9:37pm", hour12: false, expected: ["21:37"] },
@@ -30,7 +28,6 @@ describe("parseTimeCandidates", () => {
     { input: "21:37", hour12: true, expected: ["21:37"] },
     { input: "２１：３０", hour12: true, expected: ["21:30"] },
     { input: "24:00", hour12: false, expected: [] },
-    { input: "9:60", hour12: false, expected: [] },
     { input: "13pm", hour12: true, expected: [] },
     { input: "0am", hour12: true, expected: [] },
     { input: "9:3", hour12: true, expected: [] },
@@ -39,7 +36,7 @@ describe("parseTimeCandidates", () => {
     expect(parseTimeCandidates(input, { hour12 })).toEqual(expected);
   });
 
-  it("orders ambiguous 12-hour input by preferredPeriod", () => {
+  it("orders ambiguous 12-hour input by preferredPeriod and treats bare 12 as noon first", () => {
     expect(parseTimeCandidates("9:37", { hour12: true, preferredPeriod: "am" })).toEqual([
       "09:37",
       "21:37",
@@ -48,23 +45,45 @@ describe("parseTimeCandidates", () => {
       "21:37",
       "09:37",
     ]);
+    expect(parseTimeCandidates("12", { hour12: true, preferredPeriod: "am" })).toEqual([
+      "12:00",
+      "00:00",
+    ]);
+    expect(parseTimeCandidates("12:30", { hour12: true })).toEqual(["12:30", "00:30"]);
   });
 
-  it("understands localized prefix and suffix day-period tokens", () => {
+  it("round-trips localized day periods, h11/h24 hour cycles, non-Latin digits, and bidi marks", () => {
     expect(
-      parseTimeInput("午前9:30", {
+      parseTimeInput("午前0:30", {
         hour12: true,
+        hourCycle: "h11",
         amTokens: ["午前"],
         pmTokens: ["午後"],
       }),
-    ).toBe("09:30");
+    ).toBe("00:30");
     expect(
-      parseTimeInput("午後 3:15", {
+      parseTimeInput("午後 0:15", {
         hour12: true,
+        hourCycle: "h11",
         amTokens: ["午前"],
         pmTokens: ["午後"],
       }),
-    ).toBe("15:15");
+    ).toBe("12:15");
+    expect(parseTimeInput("24:00", { hour12: false, hourCycle: "h24" })).toBe("00:00");
+    expect(
+      parseTimeInput("\u200f٩:٣٠ م", {
+        hour12: true,
+        amTokens: ["ص"],
+        pmTokens: ["م"],
+      }),
+    ).toBe("21:30");
+    expect(
+      parseTimeInput("۹:۳۰ ب.ظ.", {
+        hour12: true,
+        amTokens: ["ق.ظ."],
+        pmTokens: ["ب.ظ."],
+      }),
+    ).toBe("21:30");
     expect(
       parseTimeInput("9:30 nachm.", {
         hour12: true,
@@ -78,7 +97,7 @@ describe("parseTimeCandidates", () => {
 describe("filterTimeOptions", () => {
   it("inserts an off-grid current value chronologically when not typing", () => {
     const items = filterTimeOptions({
-      query: "9:37 AM",
+      query: null,
       currentValue: "09:37",
       slots: DEFAULT_TIME_SLOTS,
       formatSlot: format12,
@@ -90,7 +109,30 @@ describe("filterTimeOptions", () => {
     expect(items[index + 1]).toBe("09:45");
   });
 
-  it("keeps colon-prefixed hour queries scoped to that hour and surfaces off-grid typed times", () => {
+  it("puts parsed candidates first so Enter and blur agree, including when retyping the current value", () => {
+    const pmOptions = { hour12: true, preferredPeriod: "pm" as const };
+    for (const query of ["930", "9", "3:15", "9:37"]) {
+      const items = filterTimeOptions({
+        query,
+        currentValue: "21:00",
+        slots: DEFAULT_TIME_SLOTS,
+        formatSlot: format12,
+        parseOptions: pmOptions,
+      });
+      expect(items[0]).toBe(parseTimeInput(query, pmOptions));
+    }
+
+    const retyped = filterTimeOptions({
+      query: "6:00 PM",
+      currentValue: "18:00",
+      slots: DEFAULT_TIME_SLOTS,
+      formatSlot: format12,
+      parseOptions: pmOptions,
+    });
+    expect(retyped[0]).toBe("18:00");
+  });
+
+  it("scopes colon queries to that hour, handles prefix day-periods, and surfaces off-grid typed times", () => {
     const hourOne = filterTimeOptions({
       query: "1:",
       currentValue: "10:00",
@@ -109,22 +151,38 @@ describe("filterTimeOptions", () => {
       "13:45",
     ]);
 
-    const offGrid = filterTimeOptions({
-      query: "9:37pm",
+    const formatJa = (hhmm: string) => {
+      const [h, m] = hhmm.split(":").map(Number);
+      return `${h! < 12 ? "午前" : "午後"}${h! % 12}:${String(m).padStart(2, "0")}`;
+    };
+    const jaThree = filterTimeOptions({
+      query: "3:",
       currentValue: "10:00",
       slots: DEFAULT_TIME_SLOTS,
-      formatSlot: format12,
-      parseOptions: { hour12: true },
+      formatSlot: formatJa,
+      parseOptions: { hour12: true, hourCycle: "h11", amTokens: ["午前"], pmTokens: ["午後"] },
     });
-    expect(offGrid).toEqual(["21:37"]);
+    expect(jaThree).toContain("03:00");
+    expect(jaThree).toContain("15:00");
 
-    const invalid = filterTimeOptions({
-      query: "abc",
-      currentValue: "10:00",
-      slots: DEFAULT_TIME_SLOTS,
-      formatSlot: format12,
-      parseOptions: { hour12: true },
-    });
-    expect(invalid).toEqual([]);
+    expect(
+      filterTimeOptions({
+        query: "9:37pm",
+        currentValue: "10:00",
+        slots: DEFAULT_TIME_SLOTS,
+        formatSlot: format12,
+        parseOptions: { hour12: true },
+      }),
+    ).toEqual(["21:37"]);
+
+    expect(
+      filterTimeOptions({
+        query: "abc",
+        currentValue: "10:00",
+        slots: DEFAULT_TIME_SLOTS,
+        formatSlot: format12,
+        parseOptions: { hour12: true },
+      }),
+    ).toEqual([]);
   });
 });

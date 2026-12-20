@@ -296,8 +296,13 @@ function SnoozePresetList(props: {
         const list = event.currentTarget;
         const next = event.relatedTarget;
         if (list.contains(next)) return;
-        // Select popups portal out of the list, so focus moving into one is not leaving it.
-        if (next instanceof Element && next.closest('[data-slot="select-popup"]')) return;
+        // Select and combobox popups portal out of the list, so focus moving into one is not leaving it.
+        if (
+          next instanceof Element &&
+          next.closest('[data-slot="select-popup"], [data-slot="combobox-popup"]')
+        ) {
+          return;
+        }
         // Waits for the amount field's blur commit, and skips its Enter blur-and-refocus.
         queueMicrotask(() => {
           if (!list.contains(document.activeElement)) props.onSettle();

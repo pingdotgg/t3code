@@ -1,12 +1,17 @@
+export type TimeHourCycle = "h11" | "h12" | "h23" | "h24";
+
 export interface TimeParseOptions {
   readonly hour12: boolean;
-  readonly amTokens?: ReadonlyArray<string>;
-  readonly pmTokens?: ReadonlyArray<string>;
-  readonly preferredPeriod?: "am" | "pm";
+  readonly hourCycle?: TimeHourCycle | undefined;
+  readonly amTokens?: ReadonlyArray<string> | undefined;
+  readonly pmTokens?: ReadonlyArray<string> | undefined;
+  readonly preferredPeriod?: "am" | "pm" | undefined;
 }
 
 const DEFAULT_AM_TOKENS = ["am", "a"] as const;
 const DEFAULT_PM_TOKENS = ["pm", "p"] as const;
+
+const BIDI_MARKS_RE = /[\u200e\u200f\u061c\u202a-\u202e\u2066-\u2069]/g;
 
 function formatHHMM(hours: number, minutes: number): string {
   return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`;
@@ -28,7 +33,7 @@ export function normalizeHHMM(value: string): string {
   return parsed ? formatHHMM(parsed.hours, parsed.minutes) : "";
 }
 
-export function buildTimeSlots(stepMinutes = 15): ReadonlyArray<string> {
+function buildTimeSlots(stepMinutes = 15): ReadonlyArray<string> {
   const step = Math.max(1, Math.min(60, Math.round(stepMinutes)));
   const slots: string[] = [];
   for (let total = 0; total < 24 * 60; total += step) {
@@ -52,24 +57,22 @@ function insertSortedTimeSlot(slots: ReadonlyArray<string>, value: string): Read
   return next;
 }
 
-function normalizeFullWidth(text: string): string {
+function normalizeDigitsAndMarks(text: string): string {
   return text
+    .replace(BIDI_MARKS_RE, "")
     .replace(/[０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0))
+    .replace(/[٠-٩]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0x0630))
+    .replace(/[۰-۹]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0x06c0))
+    .replace(/[०-९]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0x0936))
+    .replace(/[০-৯]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0x09b6))
     .replaceAll("：", ":")
     .replaceAll("．", ".");
 }
 
 function normalizeToken(text: string): string {
-  return normalizeFullWidth(text)
+  return normalizeDigitsAndMarks(text)
     .toLowerCase()
     .replace(/[\s.\u00a0\u202f]/g, "");
-}
-
-function normalizeComparable(text: string): string {
-  return normalizeFullWidth(text)
-    .toLowerCase()
-    .replace(/[\s\u00a0\u202f]+/g, " ")
-    .trim();
 }
 
 function collectPeriodTokens(
@@ -81,7 +84,7 @@ function collectPeriodTokens(
     const normalized = normalizeToken(token);
     if (normalized) set.add(normalized);
   }
-  return [...set].toSorted((a, b) => b.length - a.length);
+  return [...set].sort((a, b) => b.length - a.length);
 }
 
 function stripMeridiem(
@@ -89,14 +92,12 @@ function stripMeridiem(
   amTokens: ReadonlyArray<string>,
   pmTokens: ReadonlyArray<string>,
 ): { readonly core: string; readonly meridiem: "am" | "pm" | null } {
-  // Collapse internal spaces/dots inside trailing or leading meridiem tokens (e.g. "a. m.").
-  const trimmed = normalizeFullWidth(raw).trim();
+  const trimmed = normalizeDigitsAndMarks(raw).trim();
   const entries: ReadonlyArray<readonly [string, "am" | "pm"]> = [
     ...amTokens.map((token) => [token, "am"] as const),
     ...pmTokens.map((token) => [token, "pm"] as const),
-  ].toSorted((a, b) => b[0].length - a[0].length);
+  ].sort((a, b) => b[0].length - a[0].length);
 
-  // Split leading non-digit text, numeric core, and trailing non-digit text.
   const parts = /^([^\d]*?)(\d[\d:.\shH]*\d|\d\s*[hH]|\d)([^\d]*)$/.exec(trimmed);
   if (!parts) return { core: trimmed, meridiem: null };
 
@@ -132,11 +133,11 @@ function stripMeridiem(
 }
 
 /**
- * Parses typed time text (e.g. "9", "930", "9:37pm", "21:30", "午前9:30") into
- * candidate `"HH:MM"` values ordered by likelihood.
+ * Parses typed time text (e.g. "9", "930", "9:37pm", "21:30", "午前0:30", "٩:٣٠ م")
+ * into candidate `"HH:MM"` values ordered by likelihood.
  */
 export function parseTimeCandidates(raw: string, options: TimeParseOptions): ReadonlyArray<string> {
-  const trimmed = normalizeFullWidth(raw).trim();
+  const trimmed = normalizeDigitsAndMarks(raw).trim();
   if (!trimmed) return [];
 
   const amTokens = collectPeriodTokens(options.amTokens, DEFAULT_AM_TOKENS);
@@ -167,9 +168,14 @@ export function parseTimeCandidates(raw: string, options: TimeParseOptions): Rea
   if (minutes < 0 || minutes > 59) return [];
 
   if (meridiem !== null) {
-    if (hours < 1 || hours > 12) return [];
+    const minHour = options.hourCycle === "h11" ? 0 : 1;
+    if (hours < minHour || hours > 12) return [];
     const resolvedHour = (hours % 12) + (meridiem === "pm" ? 12 : 0);
     return [formatHHMM(resolvedHour, minutes)];
+  }
+
+  if (options.hourCycle === "h24" && hours === 24) {
+    return [formatHHMM(0, minutes)];
   }
 
   if (hours < 0 || hours > 23) return [];
@@ -178,8 +184,13 @@ export function parseTimeCandidates(raw: string, options: TimeParseOptions): Rea
     return [formatHHMM(hours, minutes)];
   }
 
-  const amValue = formatHHMM(hours % 12, minutes);
-  const pmValue = formatHHMM((hours % 12) + 12, minutes);
+  if (hours === 12) {
+    // Bare "12" in 12-hour mode means noon first; explicit "12am" selects midnight.
+    return [formatHHMM(12, minutes), formatHHMM(0, minutes)];
+  }
+
+  const amValue = formatHHMM(hours, minutes);
+  const pmValue = formatHHMM(hours + 12, minutes);
   return options.preferredPeriod === "pm" ? [pmValue, amValue] : [amValue, pmValue];
 }
 
@@ -188,15 +199,27 @@ export function parseTimeInput(raw: string, options: TimeParseOptions): string |
 }
 
 function squashForMatch(text: string, keepColon: boolean): string {
-  const normalized = normalizeFullWidth(text).toLowerCase();
+  const normalized = normalizeDigitsAndMarks(text).toLowerCase();
   if (keepColon) {
     return normalized.replaceAll(".", ":").replace(/[\s\u00a0\u202f]/g, "");
   }
   return normalized.replace(/[\s.:,\u00a0\u202f]/g, "");
 }
 
+function stripLeadingPeriodPrefix(
+  squashedLabel: string,
+  periodPrefixes: ReadonlyArray<string>,
+): string {
+  for (const prefix of periodPrefixes) {
+    if (squashedLabel.startsWith(prefix)) {
+      return squashedLabel.slice(prefix.length);
+    }
+  }
+  return squashedLabel;
+}
+
 export function filterTimeOptions(params: {
-  readonly query: string;
+  readonly query: string | null;
   readonly currentValue: string;
   readonly slots: ReadonlyArray<string>;
   readonly formatSlot: (value: string) => string;
@@ -204,10 +227,8 @@ export function filterTimeOptions(params: {
 }): ReadonlyArray<string> {
   const { query, currentValue, slots, formatSlot, parseOptions } = params;
   const normalizedCurrent = normalizeHHMM(currentValue);
-  const formattedCurrent = normalizedCurrent ? formatSlot(normalizedCurrent) : "";
-  const comparableQuery = normalizeComparable(query);
 
-  if (!comparableQuery || comparableQuery === normalizeComparable(formattedCurrent)) {
+  if (query === null || query.trim() === "") {
     return insertSortedTimeSlot(slots, normalizedCurrent);
   }
 
@@ -215,9 +236,15 @@ export function filterTimeOptions(params: {
   const squashedQuery = squashForMatch(query, hasSeparator);
   const hasDigits = /\d/.test(squashedQuery);
 
+  const periodPrefixes = [...(parseOptions.amTokens ?? []), ...(parseOptions.pmTokens ?? [])]
+    .map(normalizeToken)
+    .filter((token) => token.length > 0)
+    .sort((a, b) => b.length - a.length);
+
   const matches = slots.filter((slot) => {
     const formatted = formatSlot(slot);
     const squashedLabel = squashForMatch(formatted, hasSeparator);
+    const squashedLabelNoPrefix = stripLeadingPeriodPrefix(squashedLabel, periodPrefixes);
     const squashedRaw = squashForMatch(slot, hasSeparator);
     const squashedRawNoLeadingZero = squashedRaw.startsWith("0")
       ? squashedRaw.slice(1)
@@ -229,6 +256,7 @@ export function filterTimeOptions(params: {
 
     return (
       squashedLabel.startsWith(squashedQuery) ||
+      squashedLabelNoPrefix.startsWith(squashedQuery) ||
       squashedRaw.startsWith(squashedQuery) ||
       squashedRawNoLeadingZero.startsWith(squashedQuery)
     );
@@ -237,6 +265,7 @@ export function filterTimeOptions(params: {
   const candidates = parseTimeCandidates(query, parseOptions);
   if (candidates.length === 0) return matches;
 
-  const extraCandidates = candidates.filter((candidate) => !matches.includes(candidate));
-  return extraCandidates.length > 0 ? [...extraCandidates, ...matches] : matches;
+  // Put parsed candidates first in parser order so Enter and blur always commit the same time.
+  const remainingMatches = matches.filter((slot) => !candidates.includes(slot));
+  return [...candidates, ...remainingMatches];
 }

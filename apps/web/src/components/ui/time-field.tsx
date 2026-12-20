@@ -2,10 +2,18 @@ import { T, useGT } from "gt-react";
 import { ClockIcon } from "lucide-react";
 import { useRef, useState } from "react";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
+import {
+  DEFAULT_TIME_SLOTS,
+  filterTimeOptions,
+  normalizeHHMM,
+  parseHHMM,
+  parseTimeInput,
+  type TimeParseOptions,
+} from "@t3tools/client-runtime/time-field";
 
 import { useClientSettings } from "~/hooks/useSettings";
 import { cn } from "~/lib/utils";
-import { formatTimeOfDay, getTimeOfDayDayPeriods, resolveHour12 } from "~/timestampFormat";
+import { formatTimeOfDay, getTimeOfDayFormatInfo } from "~/timestampFormat";
 import {
   Combobox,
   ComboboxEmpty,
@@ -14,85 +22,76 @@ import {
   ComboboxList,
   ComboboxPopup,
 } from "./combobox";
-import {
-  buildTimeSlots,
-  DEFAULT_TIME_SLOTS,
-  filterTimeOptions,
-  normalizeHHMM,
-  parseHHMM,
-  parseTimeInput,
-} from "./time-field.logic";
 
 export interface TimeFieldProps {
   readonly id?: string | undefined;
-  readonly name?: string | undefined;
   readonly value: string;
   readonly onValueChange: (value: string) => void;
   readonly size?: "sm" | "default" | "lg" | undefined;
-  readonly stepMinutes?: number | undefined;
   readonly timestampFormat?: TimestampFormat | undefined;
-  readonly placeholder?: string | undefined;
-  readonly disabled?: boolean | undefined;
   readonly required?: boolean | undefined;
   readonly className?: string | undefined;
   readonly "aria-label"?: string | undefined;
   readonly "aria-describedby"?: string | undefined;
-  readonly "aria-invalid"?: boolean | undefined;
 }
 
 export function TimeField({
   id,
-  name,
   value,
   onValueChange,
   size = "default",
-  stepMinutes = 15,
   timestampFormat: timestampFormatProp,
-  placeholder,
-  disabled = false,
   required = false,
   className,
   "aria-label": ariaLabel,
   "aria-describedby": ariaDescribedBy,
-  "aria-invalid": ariaInvalid,
 }: TimeFieldProps) {
   const gt = useGT();
   const clientTimestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const timestampFormat = timestampFormatProp ?? clientTimestampFormat;
-  const hour12 = resolveHour12(timestampFormat);
-  const periods = getTimeOfDayDayPeriods(timestampFormat);
+  const formatInfo = getTimeOfDayFormatInfo(timestampFormat);
   const normalizedValue = normalizeHHMM(value);
   const parsedCurrent = parseHHMM(normalizedValue);
   const preferredPeriod: "am" | "pm" | undefined =
     parsedCurrent === null ? undefined : parsedCurrent.hours >= 12 ? "pm" : "am";
 
-  const slots = stepMinutes === 15 ? DEFAULT_TIME_SLOTS : buildTimeSlots(stepMinutes);
   const formatSlot = (slot: string) => (slot ? formatTimeOfDay(slot, timestampFormat) : "");
   const formattedValue = formatSlot(normalizedValue);
 
   const [draftQuery, setDraftQuery] = useState<string | null>(null);
+  // Mirror draftQuery synchronously so focus-out + blur in the same tick never commit twice.
+  const draftQueryRef = useRef<string | null>(null);
   const selectOnMouseUpRef = useRef(false);
   const hasScrolledOnOpenRef = useRef(false);
 
-  const parseOptions = {
-    hour12,
-    ...(periods.am ? { amTokens: [periods.am] } : {}),
-    ...(periods.pm ? { pmTokens: [periods.pm] } : {}),
+  const setDraft = (next: string | null) => {
+    draftQueryRef.current = next;
+    setDraftQuery(next);
+  };
+
+  const parseOptions: TimeParseOptions = {
+    hour12: formatInfo.hour12,
+    ...(formatInfo.hourCycle !== undefined ? { hourCycle: formatInfo.hourCycle } : {}),
+    ...(formatInfo.am ? { amTokens: [formatInfo.am] } : {}),
+    ...(formatInfo.pm ? { pmTokens: [formatInfo.pm] } : {}),
     ...(preferredPeriod !== undefined ? { preferredPeriod } : {}),
   };
 
   const items = filterTimeOptions({
-    query: draftQuery ?? "",
+    query: draftQuery,
     currentValue: normalizedValue,
-    slots,
+    slots: DEFAULT_TIME_SLOTS,
     formatSlot,
     parseOptions,
   });
 
+  const isInvalidDraft = draftQuery !== null && draftQuery.trim() !== "" && items.length === 0;
+
   const commitDraft = () => {
-    if (draftQuery === null) return;
-    const parsed = parseTimeInput(draftQuery, parseOptions);
-    setDraftQuery(null);
+    const pending = draftQueryRef.current;
+    if (pending === null) return;
+    setDraft(null);
+    const parsed = parseTimeInput(pending, parseOptions);
     if (parsed !== null && parsed !== normalizedValue) {
       onValueChange(parsed);
     }
@@ -100,14 +99,19 @@ export function TimeField({
 
   const scrollSelectedIntoView = (element: HTMLDivElement | null) => {
     if (!element || draftQuery !== null || hasScrolledOnOpenRef.current) return;
+    const viewport = element.closest<HTMLElement>('[data-slot="scroll-area-viewport"]');
+    if (!viewport) return;
     hasScrolledOnOpenRef.current = true;
+    const center = () => {
+      if (!element.isConnected || !viewport.isConnected) return;
+      const targetTop = element.offsetTop - viewport.clientHeight / 2 + element.offsetHeight / 2;
+      viewport.scrollTop = Math.max(0, targetTop);
+    };
     const win = element.ownerDocument.defaultView;
     if (win) {
-      win.requestAnimationFrame(() => {
-        element.scrollIntoView({ block: "center" });
-      });
+      win.requestAnimationFrame(center);
     } else {
-      element.scrollIntoView({ block: "center" });
+      center();
     }
   };
 
@@ -120,16 +124,15 @@ export function TimeField({
         inputValue={draftQuery ?? formattedValue}
         itemToStringLabel={formatSlot}
         autoHighlight
-        disabled={disabled}
         onInputValueChange={(next, details) => {
           if (details.reason === "input-change" || details.reason === "input-clear") {
-            setDraftQuery(next);
+            setDraft(next);
           } else if (details.reason === "item-press" || details.reason === "escape-key") {
-            setDraftQuery(null);
+            setDraft(null);
           }
         }}
         onValueChange={(next) => {
-          setDraftQuery(null);
+          setDraft(null);
           if (typeof next === "string" && next !== normalizedValue) {
             onValueChange(next);
           }
@@ -138,7 +141,7 @@ export function TimeField({
           if (!nextOpen) {
             hasScrolledOnOpenRef.current = false;
             if (details.reason === "escape-key" || details.reason === "item-press") {
-              setDraftQuery(null);
+              setDraft(null);
             } else {
               commitDraft();
             }
@@ -148,32 +151,46 @@ export function TimeField({
         <div className="relative w-full">
           <ComboboxInput
             id={id}
-            name={name}
             size={size}
             showTrigger={false}
             required={required}
             autoComplete="off"
             autoCorrect="off"
             spellCheck={false}
-            placeholder={placeholder ?? formatSlot("09:00")}
+            placeholder={formatSlot("09:00")}
             aria-label={ariaLabel}
             aria-describedby={ariaDescribedBy}
-            aria-invalid={ariaInvalid}
+            aria-invalid={isInvalidDraft || undefined}
             className={cn(
               "w-full [&_input]:tabular-nums",
               size === "sm" ? "[&_input]:pe-8" : "[&_input]:pe-9",
             )}
+            onMouseDown={(event) => {
+              const win = event.currentTarget.ownerDocument.defaultView;
+              if (
+                event.currentTarget.ownerDocument.activeElement !== event.currentTarget &&
+                win?.matchMedia("(pointer: fine)").matches
+              ) {
+                selectOnMouseUpRef.current = true;
+              }
+            }}
             onFocus={(event) => {
               const win = event.currentTarget.ownerDocument.defaultView;
               if (win?.matchMedia("(pointer: fine)").matches) {
                 event.currentTarget.select();
-                selectOnMouseUpRef.current = true;
               }
             }}
             onMouseUp={(event) => {
               if (selectOnMouseUpRef.current) {
                 event.preventDefault();
                 selectOnMouseUpRef.current = false;
+              }
+            }}
+            onKeyDown={(event) => {
+              selectOnMouseUpRef.current = false;
+              if (event.key === "Enter" && isInvalidDraft) {
+                // Keep Enter from submitting an enclosing form with the stale time while invalid text is shown.
+                event.preventDefault();
               }
             }}
             onBlur={() => {

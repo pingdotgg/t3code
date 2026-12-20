@@ -356,6 +356,10 @@
       "types": "./src/clock.ts",
       "default": "./src/clock.ts"
     },
+    "./time-field": {
+      "types": "./src/timeField.ts",
+      "default": "./src/timeField.ts"
+    },
     "./time-order": {
       "types": "./src/timeOrder.ts",
       "default": "./src/timeOrder.ts"
