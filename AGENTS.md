@@ -56,8 +56,8 @@ Of note: Most T3 Code contributions will come from T3 Code itself, often control
 The most common defect in this repo is a change that works on the path you tested and is missing everywhere else. Before calling any feature or fix done, walk this list and record which entries applied in the PR's **Surfaces** section (the `Surface Parity` review check reads it):
 
 - **Entry points.** Chat view, Settings, command palette, and keybindings. Fixing one is not fixing the feature.
-- **Clients.** Web, desktop (Electron shell/IPC), and both mobile clients: `apps/mobile` (React Native, shipping today) and `apps/mobile-nitro` (Nitro UI, the future mobile client that will supersede `apps/mobile`). A feature that exists on a client gets the change there too, in the same PR or a linked follow-up; leaving one out needs a stated reason (Electron windows, the browser panel, native-only APIs). Keyboard shortcuts for core commands belong on mobile too: iPad with a hardware keyboard is a supported setup.
-- **Shared logic.** Non-rendering logic (derivation, sorting, filtering, parsing, formatting, gating, drafts, model selection) goes in `packages/client-runtime`, never a new copy in an app. Before fixing such logic in one app, search the other clients for a copy: fix every copy, or better, replace them with the shared version.
+- **Clients.** Web, desktop (Electron shell/IPC), `apps/mobile` (React Native, shipping today) and `apps/mobile-nitro` (Nitro UI, the future mobile client). A change reaches every client that has the surrounding feature; leaving one out needs a stated reason. Core-command keyboard shortcuts count on iPad. See [18_client-parity.md](docs/internals/18_client-parity.md).
+- **Shared logic.** Non-rendering logic goes in `packages/client-runtime`, never a new copy in an app. Before fixing such logic in one app, search the other clients for a copy and fix every copy, or replace them with the shared version.
 - **Providers.** Every provider adapter needs a decision, even if the decision is "not supported here".
 - **Agents.** Capabilities a user triggers should be service methods reachable by MCP tools and scheduled tasks, not inline handler code. A new field on a user command reaches the matching MCP tool's input too.
 - **Contracts.** Wire changes go in `packages/contracts` so server, web, mobile, and desktop follow.
@@ -143,6 +143,7 @@ Read the matching doc before changing code in that area; code review enforces th
 | Writing & reviewing tests                  | [15_testing.md](docs/internals/15_testing.md)                                                                                                                                                     |
 | Wire budgets, server metrics & perf        | [16_performance-regressions.md](docs/internals/16_performance-regressions.md)                                                                                                                     |
 | Repo & package scripts                     | [17_scripts.md](docs/internals/17_scripts.md)                                                                                                                                                     |
+| Client parity across web and mobile        | [18_client-parity.md](docs/internals/18_client-parity.md)                                                                                                                                         |
 
 ## Taste
 
