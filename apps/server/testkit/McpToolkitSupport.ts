@@ -114,10 +114,9 @@ const layerFoundation = Layer.mergeAll(
   Scheduler.layer,
 );
 
-const layerVcsBase = Layer.mergeAll(
-  Layer.fresh(GitVcsDriver.layer),
-  VcsDriverRegistry.layer,
-).pipe(Layer.provideMerge(layerFoundation));
+const layerVcsBase = Layer.mergeAll(Layer.fresh(GitVcsDriver.layer), VcsDriverRegistry.layer).pipe(
+  Layer.provideMerge(layerFoundation),
+);
 
 const layerSourceControlDrivers = SourceControlBuiltInDrivers.layer.pipe(
   Layer.provideMerge(layerVcsBase),

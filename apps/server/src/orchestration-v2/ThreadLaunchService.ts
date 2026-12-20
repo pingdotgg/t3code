@@ -1208,32 +1208,33 @@ const make = Effect.gen(function* () {
       }
       yield* setupTracker.stageStatus(threadId, "setup-script", "running");
       const setupPermitted = worktreePath !== null && (yield* projectCommandsNow) === "permitted";
-      const setup = !setupPermitted
-        ? ({ status: "no-script" } as const)
-        : yield* setupScripts
-            .runForThread({
-              threadId,
-              projectId: input.projectId,
-              projectCwd: project.workspaceRoot,
-              worktreePath,
-              canWriteCommand: projectCommandsNow.pipe(
-                Effect.map((policy) => policy === "permitted"),
-              ),
-              ...(tracked
-                ? {
-                    observeCompletion: {
-                      onOutputLine: (line: string) =>
-                        setupTracker.appendTail(threadId, "setup-script", line),
-                    },
-                  }
-                : {}),
-              project: {
-                id: project.id,
-                workspaceRoot: project.workspaceRoot,
-                scripts: project.scripts,
-              },
-            })
-            .pipe(Effect.mapError(mapError(input, "run-setup-script", threadId)));
+      const setup =
+        worktreePath === null || !setupPermitted
+          ? ({ status: "no-script" } as const)
+          : yield* setupScripts
+              .runForThread({
+                threadId,
+                projectId: input.projectId,
+                projectCwd: project.workspaceRoot,
+                worktreePath,
+                canWriteCommand: projectCommandsNow.pipe(
+                  Effect.map((policy) => policy === "permitted"),
+                ),
+                ...(tracked
+                  ? {
+                      observeCompletion: {
+                        onOutputLine: (line: string) =>
+                          setupTracker.appendTail(threadId, "setup-script", line),
+                      },
+                    }
+                  : {}),
+                project: {
+                  id: project.id,
+                  workspaceRoot: project.workspaceRoot,
+                  scripts: project.scripts,
+                },
+              })
+              .pipe(Effect.mapError(mapError(input, "run-setup-script", threadId)));
 
       let awaitAsyncSetup = Effect.void;
       let setupSkipped = !setupPermitted || setup.status === "skipped-for-link";
