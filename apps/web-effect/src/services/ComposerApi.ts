@@ -2,6 +2,7 @@ import {
   AuthProvidersManageScope,
   isManagedDriverAllowed,
   CloudSpeechError,
+  EnvironmentInternalError,
   CloudSpeechKeys,
   type CloudSpeechProvider,
   type ProviderConsumeResetCreditInput,
@@ -60,7 +61,10 @@ import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { scopeThreadShell } from "@t3tools/client-runtime/state/models";
 import { ThreadOpens } from "@t3tools/client-runtime/state/thread-search";
 import { withDeviceHubQuery } from "@t3tools/client-runtime/device/hub-access";
-import { openSpeechStream } from "@t3tools/client-runtime/voice-input";
+import {
+  openSpeechStream,
+  speechModelDownloadErrorDetail,
+} from "@t3tools/client-runtime/voice-input";
 import { claimSpeechPrewarm, forgetSpeechPrewarm } from "./speechPrewarm.ts";
 import { isLostTransportCause } from "@t3tools/client-runtime/rpc";
 import * as Operations from "@t3tools/client-runtime/operations";
@@ -264,6 +268,7 @@ export const transcriptionRequest = (
   );
 
 const decodeCloudSpeechError = Schema.decodeUnknownOption(CloudSpeechError);
+const decodeInternalError = Schema.decodeUnknownOption(EnvironmentInternalError);
 
 /**
  * Sends one recording to be transcribed. A provider's refusal (a missing or rejected key, a
@@ -1958,7 +1963,26 @@ const make = Effect.gen(function* () {
       .http.execute(HttpClientRequest.post(path).pipe(HttpClientRequest.bodyJsonUnsafe(body)))
       .pipe(
         Effect.flatMap(HttpClientResponse.schemaBodyJson(schema)),
-        Effect.mapError((cause) => new VoiceCaptureError({ stage, cause })),
+        Effect.catch((cause) =>
+          Effect.gen(function* () {
+            // apps/web shows the environment's own reason a model download failed.
+            const response = cause._tag === "HttpClientError" ? cause.response : undefined;
+            const body =
+              stage !== "download" || response === undefined
+                ? Option.none()
+                : yield* Effect.option(response.json);
+            const detail = Option.getOrUndefined(
+              Option.flatMapNullishOr(body, (json) =>
+                speechModelDownloadErrorDetail(Option.getOrNull(decodeInternalError(json))),
+              ),
+            );
+            return yield* new VoiceCaptureError({
+              stage,
+              cause,
+              ...(detail === undefined ? {} : { reason: detail }),
+            });
+          }),
+        ),
       );
   const status = (environmentId: EnvironmentId | null) =>
     voiceRpc(environmentId)

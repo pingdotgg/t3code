@@ -11,7 +11,10 @@ import {
   SpeechSynthesisModelInstall,
   WORD_TIMING_MODEL_ID,
 } from "@t3tools/contracts";
-import { isSpeechModelBusyError } from "@t3tools/client-runtime/voice-input";
+import {
+  isSpeechModelBusyError,
+  speechModelDownloadErrorDetail,
+} from "@t3tools/client-runtime/voice-input";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -60,20 +63,37 @@ import {
 const PREVIEW_ID = "read-aloud-preview";
 const ModelAction = Schema.Literals(["download", "cancel", "remove"]);
 /** What a model action's failure says: its action's message, or that another one is running. */
-const ModelError = Schema.Literals(["download", "cancel", "remove", "busy"]);
+const ModelError = Schema.Union([
+  Schema.Literals(["download", "cancel", "remove", "busy"]),
+  /** The environment's own reason a download failed. */
+  Schema.Struct({ detail: Schema.String }),
+]);
 
 const BUSY_MESSAGE = msg(
   "Only one model can be downloaded or changed at a time. Wait for the current one to finish, then try again.",
 );
 
 const modelErrorText = (error: typeof ModelError.Type, m: M) =>
-  error === "busy"
-    ? m(BUSY_MESSAGE)
-    : error === "download"
-      ? m(msg("Could not download the model. Check the environment’s connection and disk space."))
-      : m(msg("Could not change the model. Try again."));
+  typeof error !== "string"
+    ? error.detail
+    : error === "busy"
+      ? m(BUSY_MESSAGE)
+      : error === "download"
+        ? m(msg("Could not download the model. Check the environment’s connection and disk space."))
+        : m(msg("Could not change the model. Try again."));
 
 const busyOf = (error: { readonly cause: unknown }) => isSpeechModelBusyError(error.cause);
+
+/** What a failed action shows: another change running, the server's reason, or the action's. */
+const modelErrorOf = (
+  action: typeof ModelAction.Type,
+  outcome: { readonly busy: boolean; readonly detail: string | null },
+): typeof ModelError.Type =>
+  outcome.busy
+    ? "busy"
+    : action === "download" && outcome.detail !== null
+      ? { detail: outcome.detail }
+      : action;
 
 const settingsOf = (
   settings: AsyncResult.AsyncResult<{ readonly readAloud: ReadAloudSettings }, unknown>,
@@ -123,11 +143,17 @@ const runModelAction = Effect.fn("ReadAloudSettings.runModelAction")(function* (
     Effect.map((catalog) => ({
       failed: false,
       busy: false,
+      detail: null,
       installed:
         catalog.models.find((entry) => entry.id === modelId)?.install?.state === "installed",
     })),
     Effect.catch((error) =>
-      Effect.succeed({ failed: true, busy: busyOf(error), installed: false }),
+      Effect.succeed({
+        failed: true,
+        busy: busyOf(error),
+        detail: speechModelDownloadErrorDetail(error.cause) ?? null,
+        installed: false,
+      }),
     ),
     Effect.tap(() => GetReadAloudCatalog.invalidate()),
   );
@@ -168,7 +194,12 @@ const progressLine = <Msg>(
 
 const WordTimingMessage = UiSchema.TaggedEnum({
   PressedAction: { action: ModelAction },
-  CompletedAction: { action: ModelAction, failed: Schema.Boolean, busy: Schema.Boolean },
+  CompletedAction: {
+    action: ModelAction,
+    failed: Schema.Boolean,
+    busy: Schema.Boolean,
+    detail: Schema.NullOr(Schema.String),
+  },
   TickedProgress: {},
 });
 
@@ -181,8 +212,8 @@ class RunWordTimingAction extends Command.Service<RunWordTimingAction>()(
       const context = yield* Effect.context<ReadAloud>();
       return ({ environmentId, action }) =>
         runModelAction(environmentId, action, WORD_TIMING_MODEL_ID).pipe(
-          Effect.map(({ failed, busy }) =>
-            WordTimingMessage.CompletedAction({ action, failed, busy }),
+          Effect.map(({ failed, busy, detail }) =>
+            WordTimingMessage.CompletedAction({ action, failed, busy, detail }),
           ),
           Effect.provideContext(context),
         );
@@ -210,8 +241,8 @@ const ReadAloudWordTiming = Html.component({
         $.set({ requesting: true, error: null }).run(
           RunWordTimingAction.make({ environmentId: $.props.environmentId, action }),
         ),
-      CompletedAction: ($, { action, failed, busy }) =>
-        $.set({ requesting: false, error: failed ? (busy ? "busy" : action) : null }),
+      CompletedAction: ($, { action, failed, busy, detail }) =>
+        $.set({ requesting: false, error: failed ? modelErrorOf(action, { busy, detail }) : null }),
       TickedProgress: ($) => $.run(RefreshReadAloudCatalog.make({})),
     },
     subscriptions: ({ model, props }) =>
@@ -313,13 +344,18 @@ const LocalModelsMessage = UiSchema.TaggedEnum({
   ToggledDownloadedOnly: {},
   UpdatedExistingPath: { value: Schema.String },
   SubmittedExistingPath: {},
-  CompletedLink: { failed: Schema.Boolean, busy: Schema.optional(Schema.Boolean) },
+  CompletedLink: {
+    failed: Schema.Boolean,
+    busy: Schema.optional(Schema.Boolean),
+    detail: Schema.optional(Schema.String),
+  },
   PressedModelAction: { action: ModelAction, modelId: Schema.String },
   CompletedModelAction: {
     action: ModelAction,
     modelId: Schema.String,
     failed: Schema.Boolean,
     busy: Schema.Boolean,
+    detail: Schema.NullOr(Schema.String),
     installed: Schema.Boolean,
   },
   PressedUseModel: { modelId: Schema.String },
@@ -364,8 +400,14 @@ class LinkLocalModels extends Command.Service<LinkLocalModels>()(
         readAloud.linkModels(environmentId, path).pipe(
           Effect.match({
             onSuccess: () => LocalModelsMessage.CompletedLink({ failed: false }),
-            onFailure: (error) =>
-              LocalModelsMessage.CompletedLink({ failed: true, busy: busyOf(error) }),
+            onFailure: (error) => {
+              const detail = speechModelDownloadErrorDetail(error.cause);
+              return LocalModelsMessage.CompletedLink({
+                failed: true,
+                busy: busyOf(error),
+                ...(detail === undefined ? {} : { detail }),
+              });
+            },
           }),
           Effect.tap(() => GetReadAloudCatalog.invalidate()),
         );
@@ -395,7 +437,11 @@ const ReadAloudLocalModels = Html.component({
     existingPath: Schema.String,
     linking: Schema.Boolean,
     /** Why linking failed: nothing at the path, or another model's change is running. */
-    linkFailed: Schema.Union([Schema.Boolean, Schema.Literal("busy")]),
+    linkFailed: Schema.Union([
+      Schema.Boolean,
+      Schema.Literal("busy"),
+      Schema.Struct({ detail: Schema.String }),
+    ]),
     requesting: Schema.Record(Schema.String, Schema.Boolean),
     errors: Schema.Record(Schema.String, ModelError),
   }),
@@ -447,10 +493,13 @@ const ReadAloudLocalModels = Html.component({
           LinkLocalModels.make({ environmentId: $.props.environmentId, path }),
         );
       },
-      CompletedLink: ($, { failed, busy }) =>
+      CompletedLink: ($, { failed, busy, detail }) =>
         $.evolve(
           failed
-            ? { linking: false, linkFailed: busy === true ? "busy" : true }
+            ? {
+                linking: false,
+                linkFailed: busy === true ? "busy" : detail === undefined ? true : { detail },
+              }
             : { linking: false, linkFailed: false, existingPath: "" },
         ),
       PressedModelAction: ($, { action, modelId }) =>
@@ -461,14 +510,14 @@ const ReadAloudLocalModels = Html.component({
             return rest;
           },
         }).run(RunLocalModelAction.make({ environmentId: $.props.environmentId, action, modelId })),
-      CompletedModelAction: ($, { action, modelId, failed, busy, installed }) => {
+      CompletedModelAction: ($, { action, modelId, failed, busy, detail, installed }) => {
         const step = $.evolve({
           requesting: (current) => {
             const { [modelId]: _done, ...rest } = current;
             return rest;
           },
           errors: (current) =>
-            failed ? { ...current, [modelId]: busy ? "busy" : action } : current,
+            failed ? { ...current, [modelId]: modelErrorOf(action, { busy, detail }) } : current,
         });
         // A cancelled download also resolves, with the model still downloadable.
         return action === "download" && installed
@@ -918,7 +967,9 @@ const ReadAloudLocalModels = Html.component({
                             .children(
                               model.linkFailed === "busy"
                                 ? m(BUSY_MESSAGE)
-                                : m(msg("No speech model file was found at that path.")),
+                                : typeof model.linkFailed === "object"
+                                  ? model.linkFailed.detail
+                                  : m(msg("No speech model file was found at that path.")),
                             )
                         : null,
                     ),
