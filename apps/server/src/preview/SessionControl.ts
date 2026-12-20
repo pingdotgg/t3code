@@ -46,6 +46,10 @@ export class SessionControl {
     return this.owner;
   }
 
+  get isOpen() {
+    return !this.closed;
+  }
+
   get generation() {
     return this.epoch;
   }
