@@ -430,17 +430,29 @@ describe("serverSettings helpers", () => {
 
   it("distinguishes older clients' project edits, paragraph selections and resets", () => {
     const project = ProjectId.make("demo");
+    const unchanged = ProjectId.make("unchanged");
     const current = {
       ...FOLDED_SERVER_SETTINGS,
       projectSettingsOverrides: {
         [project]: { responseStreamingMode: "smooth" as const, enableAgentBrowserAccess: true },
+        [unchanged]: {
+          responseStreamingMode: "smooth" as const,
+          worktreeSubmodules: "recursive" as const,
+        },
       },
     };
-    const entry = encodeServerSettingsFullWire(current).projectSettingsOverrides?.[project];
+    const overrides = encodeServerSettingsFullWire(current).projectSettingsOverrides;
+    const entry = overrides?.[project];
     const echoed = decodeServerSettingsPatch({
-      projectSettingsOverrides: { [project]: { ...entry, defaultAutoPull: true } },
+      projectSettingsOverrides: {
+        [project]: { ...entry, defaultAutoPull: true },
+        [unchanged]: { ...overrides?.[unchanged], worktreeSubmodules: "recursive" },
+      },
     });
     const updated = applyServerSettingsPatch(current, echoed);
+    expect(updated.projectSettingsOverrides[unchanged]).toEqual(
+      current.projectSettingsOverrides[unchanged],
+    );
     expect(updated.projectSettingsOverrides[project]).toEqual({
       responseStreamingMode: "smooth",
       enableAgentBrowserAccess: true,

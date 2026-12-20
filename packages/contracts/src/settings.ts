@@ -1798,8 +1798,8 @@ function withStreamingWire<S extends Schema.Constraint & { readonly Type: Stream
   })(schema);
 }
 
-// Older mobile clients echo unknown keys when replacing a project entry. Match
-// the result of their Threads page reset, including overrides from other pages.
+// Older mobile clients echo unknown keys on both edits and resets. With no
+// visible Threads override to remove, an unchanged echo must never match a reset.
 const legacyThreadKeys = [
   "defaultThreadEnvMode",
   "defaultRuntimeMode",
@@ -1826,7 +1826,9 @@ const projectOverridesWire = keepUnknownOverrideKeys(
       const { responseStreamingMode: _, ...rest } = value;
       return {
         ...rest,
-        smoothStreamingResetDigest: canonicalJsonDigest(Struct.omit(rest, legacyThreadKeys)),
+        smoothStreamingResetDigest: legacyThreadKeys.some((key) => rest[key] !== undefined)
+          ? canonicalJsonDigest(Struct.omit(rest, legacyThreadKeys))
+          : "",
       };
     }),
   }),
@@ -2439,7 +2441,8 @@ export const ServerSettingsPatch = Schema.Struct({
               if (value.smoothStreamingResetDigest === undefined) return value;
               const { smoothStreamingResetDigest, ...entry } = value;
               return entry.responseStreamingMode === undefined &&
-                canonicalJsonDigest(entry) !== smoothStreamingResetDigest
+                (smoothStreamingResetDigest === "" ||
+                  canonicalJsonDigest(entry) !== smoothStreamingResetDigest)
                 ? { ...entry, responseStreamingMode: "smooth" as const }
                 : entry;
             }),
