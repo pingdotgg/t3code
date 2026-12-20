@@ -19,6 +19,7 @@ import {
   parseBotTodoRuns,
   parseBotTodoTree,
   partitionBotSettledAgents,
+  partitionBotTodoChildren,
   toggleCollapsedBotTodo,
   totalBotTodoCount,
   type BotAgentGroup,
@@ -386,6 +387,17 @@ function BotWorkBoard({
     TodoIds,
   );
   const collapsedTodos = new Set(collapsedTodoIds);
+  const [expandedClosedTodoIds, setExpandedClosedTodoIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const toggleExpandedClosedTodos = (id: string) => {
+    setExpandedClosedTodoIds((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
   const renderAgent = (agent: Agent) =>
     agent.kind === "thread" ? (
       <ThreadAgentRow
@@ -415,9 +427,11 @@ function BotWorkBoard({
       parent={null}
       depth={0}
       collapsed={collapsedTodos}
+      expandedClosed={expandedClosedTodoIds}
       onToggle={(id) => {
         if (todos !== null) setCollapsedTodoIds(toggleCollapsedBotTodo(collapsedTodos, id, todos));
       }}
+      onToggleClosed={toggleExpandedClosedTodos}
       onContextMenu={(targetTodo, position, source) =>
         void openBotTodoContextMenu({
           botRef,
@@ -1094,7 +1108,9 @@ function TodoTree(props: {
   readonly parent: BotTodo | null;
   readonly depth: number;
   readonly collapsed: ReadonlySet<string>;
+  readonly expandedClosed: ReadonlySet<string>;
   readonly onToggle: (id: string) => void;
+  readonly onToggleClosed: (id: string) => void;
   readonly onContextMenu: (
     todo: BotTodo,
     position: { readonly x: number; readonly y: number },
@@ -1104,10 +1120,13 @@ function TodoTree(props: {
   readonly runs: Omit<ComponentProps<typeof TodoRuns>, "todoId"> | null;
 }) {
   const gt = useGT();
-  const { todo, depth, collapsed, onToggle, onContextMenu, runs } = props;
+  const { todo, depth, collapsed, expandedClosed, onToggle, onToggleClosed, onContextMenu, runs } =
+    props;
   const hasChildren = todo.children.length > 0;
   const expanded = hasChildren && !collapsed.has(todo.id);
   const deletable = canDeleteBotTodo(todo);
+  const { active, closed, closedCount } = partitionBotTodoChildren(todo);
+  const closedExpanded = expandedClosed.has(todo.id);
   return (
     <li className="list-none">
       <TodoRow
@@ -1149,11 +1168,78 @@ function TodoTree(props: {
             depth < TODO_INDENT_LEVELS && "ms-2.75 border-s border-border/60 ps-1",
           )}
         >
-          {todo.children.map((child) => (
+          {active.map((child) => (
             <TodoTree key={child.id} {...props} todo={child} parent={todo} depth={depth + 1} />
           ))}
+          {closed.length > 0 ? (
+            <>
+              <ClosedTodoGroupRow
+                count={closedCount}
+                expanded={closedExpanded}
+                under={depth + 1 > TODO_INDENT_LEVELS ? todo.title : null}
+                onToggle={() => onToggleClosed(todo.id)}
+              />
+              {closedExpanded
+                ? closed.map((child) => (
+                    <TodoTree
+                      key={child.id}
+                      {...props}
+                      todo={child}
+                      parent={todo}
+                      depth={depth + 1}
+                    />
+                  ))
+                : null}
+            </>
+          ) : null}
         </ul>
       ) : null}
+    </li>
+  );
+}
+
+function ClosedTodoGroupRow(props: {
+  readonly count: number;
+  readonly expanded: boolean;
+  readonly under: string | null;
+  readonly onToggle: () => void;
+}) {
+  const gt = useGT();
+  return (
+    <li className="list-none">
+      <button
+        type="button"
+        aria-expanded={props.expanded}
+        className="flex w-full min-w-0 cursor-pointer items-center gap-1 rounded-md py-0.5 ps-0.5 pe-2 text-left text-xs font-medium text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
+        onClick={props.onToggle}
+      >
+        <span className="flex size-5 shrink-0 items-center justify-center">
+          <ChevronRightIcon
+            aria-hidden
+            className={cn(
+              "size-3 transition-transform motion-reduce:transition-none",
+              props.expanded && "rotate-90",
+            )}
+          />
+        </span>
+        <span className="flex h-5 w-3.5 shrink-0 items-center justify-center">
+          <CircleCheckIcon aria-hidden className={cn("size-3", TODO_TONES.done)} />
+        </span>
+        <span className="min-w-0 flex-1 truncate ps-1 leading-4 tabular-nums">
+          {gt({
+            context: "toggle label for folded completed sub-to-dos",
+          })`${{ count: props.count }} completed`}
+        </span>
+        {props.under === null ? null : (
+          <span
+            aria-hidden
+            className="flex min-w-0 max-w-28 shrink items-center gap-1 text-2xs font-normal text-muted-foreground"
+          >
+            <CornerDownRightIcon className="size-3 shrink-0" />
+            <span className="truncate">{props.under}</span>
+          </span>
+        )}
+      </button>
     </li>
   );
 }
@@ -1175,9 +1261,14 @@ function TodoRow(props: {
   const [textOpen, setTextOpen] = useState(false);
   const Icon = TODO_ICONS[todo.status];
   const closed = isBotTodoClosed(todo.status);
+  const showContent = todo.content !== null && (!closed || textOpen);
+  const showDueAt = todo.dueAt !== null && (!closed || textOpen);
+  const showUnder = under !== null && (!closed || textOpen);
+  const inlineSummary = closed && !textOpen && summary !== null;
+  const showMetaRow = showUnder || showDueAt || (summary !== null && !inlineSummary);
   return (
     <div
-      className="flex items-start gap-1 py-1.5 ps-0.5 pe-2"
+      className={cn("flex items-start gap-1 ps-0.5 pe-2", closed ? "py-0.5" : "py-1.5")}
       onContextMenu={
         onContextMenu === undefined
           ? undefined
@@ -1189,28 +1280,39 @@ function TodoRow(props: {
       }
     >
       <span className="flex size-5 shrink-0 items-center justify-center">{props.toggle}</span>
-      <span className="flex h-5 shrink-0 items-center">
-        <Icon aria-hidden className={cn("size-3.5", TODO_TONES[todo.status])} />
+      <span className="flex h-5 w-3.5 shrink-0 items-center justify-center">
+        <Icon aria-hidden className={cn(closed ? "size-3" : "size-3.5", TODO_TONES[todo.status])} />
       </span>
-      <span className="flex min-w-0 flex-1 flex-col gap-1 ps-1">
+      <span className={cn("flex min-w-0 flex-1 flex-col ps-1", closed ? "gap-0.5" : "gap-1")}>
         <button
           type="button"
           aria-expanded={textOpen}
-          className="-mx-1 flex min-w-0 cursor-pointer flex-col gap-0.5 rounded-md px-1 text-left transition-colors hover:bg-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
+          className={cn(
+            "-mx-1 flex min-w-0 cursor-pointer flex-col gap-0.5 rounded-md px-1 text-left transition-colors hover:bg-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
+            closed && "py-0.5 text-muted-foreground/80 hover:text-foreground",
+          )}
           onClick={() => setTextOpen(!textOpen)}
           onKeyDown={onContextMenu === undefined ? undefined : openContextMenuFromKeyboard}
         >
-          <span
-            className={cn(
-              "text-sm font-medium",
-              textOpen ? "whitespace-pre-wrap wrap-anywhere" : "truncate",
-              closed ? "text-muted-foreground" : "text-foreground",
-              todo.status === "cancelled" && "line-through",
-            )}
-          >
-            {todo.title}
+          <span className="flex min-w-0 items-center gap-2">
+            <span
+              className={cn(
+                "min-w-0 flex-1",
+                closed ? "text-xs leading-4 font-normal" : "text-sm font-medium text-foreground",
+                textOpen ? "whitespace-pre-wrap wrap-anywhere" : "truncate",
+                closed && textOpen && "text-foreground/90",
+                todo.status === "cancelled" && "line-through",
+              )}
+            >
+              {todo.title}
+            </span>
+            {inlineSummary ? (
+              <span className="shrink-0 text-2xs text-muted-foreground">
+                <TodoSummary counts={summary} />
+              </span>
+            ) : null}
           </span>
-          {todo.content === null ? null : (
+          {showContent ? (
             <span
               className={cn(
                 "text-xs whitespace-pre-wrap text-muted-foreground wrap-anywhere",
@@ -1219,24 +1321,24 @@ function TodoRow(props: {
             >
               {todo.content}
             </span>
-          )}
+          ) : null}
         </button>
-        {todo.dueAt === null && summary === null && under === null ? null : (
+        {showMetaRow ? (
           <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-2xs text-muted-foreground">
-            {under === null ? null : (
+            {showUnder ? (
               <span aria-hidden className="flex min-w-0 max-w-full items-center gap-1">
                 <CornerDownRightIcon className="size-3 shrink-0" />
                 <span className="truncate">{under}</span>
               </span>
-            )}
-            {todo.dueAt === null ? null : (
+            ) : null}
+            {showDueAt ? (
               <time dateTime={todo.dueAt}>
                 {formatDateTimeTimestamp(todo.dueAt, timestampFormat)}
               </time>
-            )}
-            {summary === null ? null : <TodoSummary counts={summary} />}
+            ) : null}
+            {summary !== null && !inlineSummary ? <TodoSummary counts={summary} /> : null}
           </span>
-        )}
+        ) : null}
         {props.children}
       </span>
     </div>

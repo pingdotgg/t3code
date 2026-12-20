@@ -16958,6 +16958,7 @@
   "2cf70b56d2730517": "Copier l’ID de trace complet",
   "9af1bc483925f286": ["Réduire ", ["name"]],
   "5ea671b718c8311f": ["Développer ", ["name"]],
+  "7bf3de04eeab472b": [["count"], " terminées"],
   "c46e85ad555813b3": "Aucun processus descendant actif trouvé.",
   "37ebcf30468d3996": ["Processus racine ", ["name"]],
   "cbff403bb81f8934": ["Processus enfant ", ["name"]],

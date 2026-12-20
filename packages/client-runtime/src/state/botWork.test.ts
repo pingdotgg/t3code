@@ -38,7 +38,9 @@ import {
   parseBotTodoRuns,
   parseBotTodoTree,
   partitionBotSettledAgents,
+  partitionBotTodoChildren,
   visibleBotTodoRows,
+  type BotTodoRow,
   type BotQueuedRunCandidate,
   type BotQuestion,
   type BotTodo,
@@ -76,14 +78,33 @@ describe("parseBotTodoTree", () => {
     );
     expect(ids(tree?.open ?? [])).toEqual(["a", "b"]);
     expect(ids(tree?.closed ?? [])).toEqual(["d", "c"]);
-    const rows = visibleBotTodoRows(tree?.open ?? [], new Set(["a-wait-1"]));
-    expect(rows.map(({ todo, depth }) => [todo.id, depth])).toEqual([
+    const rowShape = (row: BotTodoRow) =>
+      row.kind === "todo"
+        ? [row.todo.id, row.depth]
+        : [`closed:${row.parent.id}:${row.count}:${row.expanded ? "open" : "folded"}`, row.depth];
+    expect(visibleBotTodoRows(tree?.open ?? [], new Set(["a-wait-1"])).map(rowShape)).toEqual([
       ["a", 0],
-      ["a-done", 1],
       ["a-wait", 1],
       ["a-wait-1", 2],
+      ["closed:a:1:folded", 1],
       ["b", 0],
       ["b-left", 1],
+    ]);
+    expect(
+      visibleBotTodoRows(tree?.open ?? [], new Set(["a-wait-1"]), new Set(["a"])).map(rowShape),
+    ).toEqual([
+      ["a", 0],
+      ["a-wait", 1],
+      ["a-wait-1", 2],
+      ["closed:a:1:open", 1],
+      ["a-done", 1],
+      ["b", 0],
+      ["b-left", 1],
+    ]);
+    expect(visibleBotTodoRows(tree?.closed ?? [], new Set()).map(rowShape)).toEqual([
+      ["d", 0],
+      ["c", 0],
+      ["c-dropped", 1],
     ]);
     expect(countBotTodos(tree?.open[0]?.children ?? [])).toEqual({
       open: 1,
@@ -92,6 +113,54 @@ describe("parseBotTodoTree", () => {
       done: 1,
       cancelled: 0,
     });
+  });
+
+  it("folds finished subtrees under an open parent, counts nested closed descendants, and avoids double-folding closed trees", () => {
+    const tree = parseBotTodoTree(
+      JSON.stringify([
+        todo("bundle", "open"),
+        todo("done-parent", "done", "bundle"),
+        todo("done-grand", "done", "done-parent"),
+        todo("done-leaf", "done", "bundle"),
+        todo("mixed", "done", "bundle"),
+        todo("mixed-open", "open", "mixed"),
+        todo("mixed-done", "done", "mixed"),
+        todo("all-done-children", "open"),
+        todo("only-done-1", "done", "all-done-children"),
+        todo("only-done-2", "done", "all-done-children"),
+      ]),
+    );
+    const [bundle, allDoneChildren] = tree?.open ?? [];
+    expect(bundle).toBeDefined();
+    expect(allDoneChildren).toBeDefined();
+    expect(partitionBotTodoChildren(bundle!)).toMatchObject({
+      active: [{ id: "mixed" }],
+      closed: [{ id: "done-parent" }, { id: "done-leaf" }],
+      closedCount: 3,
+    });
+    expect(partitionBotTodoChildren(allDoneChildren!)).toMatchObject({
+      active: [],
+      closed: [{ id: "only-done-1" }, { id: "only-done-2" }],
+      closedCount: 2,
+    });
+    const rowShape = (row: BotTodoRow) =>
+      row.kind === "todo"
+        ? [row.todo.id, row.depth]
+        : [`closed:${row.parent.id}:${row.count}:${row.expanded ? "open" : "folded"}`, row.depth];
+    expect(
+      visibleBotTodoRows(tree?.open ?? [], new Set(), new Set(["bundle"])).map(rowShape),
+    ).toEqual([
+      ["bundle", 0],
+      ["mixed", 1],
+      ["mixed-open", 2],
+      ["closed:mixed:1:folded", 2],
+      ["closed:bundle:3:open", 1],
+      ["done-parent", 1],
+      ["done-grand", 2],
+      ["done-leaf", 1],
+      ["all-done-children", 0],
+      ["closed:all-done-children:2:folded", 1],
+    ]);
   });
 
   it("shows a to-do whose parent left as a root, and a cycle or a self parent once", () => {

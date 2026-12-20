@@ -16786,6 +16786,7 @@
   "2cf70b56d2730517": "Kopiera hela spårnings-id:t",
   "9af1bc483925f286": ["Fäll ihop ", ["name"]],
   "5ea671b718c8311f": ["Fäll ut ", ["name"]],
+  "7bf3de04eeab472b": [["count"], " slutförda"],
   "c46e85ad555813b3": "Inga aktiva underordnade processer hittades.",
   "37ebcf30468d3996": ["Rotprocess ", ["name"]],
   "cbff403bb81f8934": ["Underordnad process ", ["name"]],
