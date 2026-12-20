@@ -2176,7 +2176,8 @@ function BotLiveStatusSection(props: {
 
   const [nowIso] = useState(() => new Date().toISOString());
   const snoozed = botShell !== null && effectiveSnoozed(botShell, { now: nowIso });
-  const lifecycleSnoozed = snoozed && botShell !== null && !threadLimitRecoveryOwnsSnooze(botShell);
+  const lifecycleSnoozed =
+    snoozed && botShell !== null && !threadLimitRecoveryOwnsSnooze(botShell, Date.parse(nowIso));
   const settled = botShell !== null && botShell.settledOverride === "settled";
   const wokeAt = botShell !== null ? threadWokeAt(botShell, { now: nowIso }) : null;
   const woke =

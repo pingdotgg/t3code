@@ -2,6 +2,7 @@ import { copySnapshot } from "./copySnapshot";
 import { composerRequiresModifier } from "@t3tools/client-runtime/composer-shortcut-context";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { recordingFile } from "../files/voiceWaveform";
+import { saveVoiceRecording } from "../../lib/voiceRecordingStore";
 import { VoiceInputSetup } from "./VoiceInputSetup";
 import { useComposerTypingGuard } from "./useComposerTypingGuard";
 import { insertAttachmentReferencesForDraft } from "./composerAttachmentReferences";
@@ -2256,8 +2257,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const speechInput = useEnvironmentSpeechInput({
     acceptsAudio,
     attachAudio: async (wav) => {
-      const { staged } = await stageComposerAttachments([recordingFile(wav)]);
+      const file = recordingFile(wav);
+      const { staged } = await stageComposerAttachments([file]);
       if (!staged) throw new Error(gt`Could not finish voice recording.`);
+      saveVoiceRecording(file);
     },
     environmentId,
     projectId: activeProjectId,
@@ -2411,6 +2414,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     </div>
   ) : null;
   const speechDownload = speechInput.state.phase === "idle" ? (speechInput.download ?? null) : null;
+  const downloadSpeechModel = useStableCallback(() => void speechInput.setup.download());
+  const cancelSpeechModelDownload = useStableCallback(
+    () => void speechInput.setup.cancelDownload(),
+  );
+  const startSetupRecording = useStableCallback(() => void speechInput.setup.startRecording());
   // Another draft's recording dims this mic in place, so the footer keeps its width.
   const showMic = speechInput.available || speechDownload || speechInput.busyElsewhere;
   const speechControls =
@@ -2735,6 +2743,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     setComposerHighlightedSearchKey(composerMenuSearchKey);
   };
   const onComposerMenuItemHighlightedStable = useStableCallback(onComposerMenuItemHighlighted);
+  const onDismissComposerMenuStable = useStableCallback(() => {
+    dismissComposerTrigger(composerTrigger);
+  });
 
   const nudgeComposerMenuHighlight = (key: "ArrowDown" | "ArrowUp") => {
     if (composerMenuItems.length === 0) return;
@@ -5016,6 +5027,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 {dictationPill}
                 <ComposerCommandMenu
                   listId={composerSuggestionListId}
+                  composerFormRef={composerFormRef}
                   items={composerMenuItems}
                   resolvedTheme={resolvedTheme}
                   isLoading={isComposerMenuLoading}
@@ -5024,6 +5036,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   activeItemId={activeComposerMenuItem?.id ?? null}
                   onHighlightedItemChange={onComposerMenuItemHighlightedStable}
                   onSelect={onSelectComposerItemStable}
+                  onDismiss={onDismissComposerMenuStable}
                 />
               </DeferredComposerCommandMenuLayer>
 
@@ -5283,9 +5296,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       error={speechInput.setup.error}
                       onOpenChange={speechInput.setup.setOpen}
                       onRetryCatalog={speechInput.setup.retryCatalog}
-                      onDownload={() => void speechInput.setup.download()}
-                      onCancelDownload={() => void speechInput.setup.cancelDownload()}
-                      onStartRecording={() => void speechInput.setup.startRecording()}
+                      onDownload={downloadSpeechModel}
+                      onCancelDownload={cancelSpeechModelDownload}
+                      onStartRecording={startSetupRecording}
                     />
                   </ComposerFooterPrimaryActions>
                 </div>

@@ -2676,6 +2676,9 @@
   "b069ded57ef01684": "Granska introduktionstexterna",
   "01f591cca48d38b4": "Uppgradera redigeraren till nya API:et",
   "10205cfa484b5416": "Ta reda på varför sidofältet hoppar när fönstret ändrar storlek i delad vy",
+  "d6064ab3de2ceb9b": "Glöm det här sändningsförsöket?",
+  "95f6e6eb39eb739a": "Leveransen har inte bekräftats. Det ursprungliga meddelandet kan fortfarande komma fram.",
+  "5862b59a59f2ffb3": "Ditt utkast finns kvar här. Om du glömmer det här försöket startar en ny sidochatt nästa gång du skickar meddelandet.",
   "df4fdf30955a7955": "Komprimerar innan cachen går ut…",
   "01072a167f10eb08": "Komprimerar…",
   "cd7b04b6cf312a8e": "Komprimerades automatiskt innan cachen gick ut",
@@ -5898,6 +5901,7 @@
   "68a6002c522ab033": ["Läste fil +", ["count"], " till"],
   "27b24e3e8eaada60": ["Läste ", ["path"], " +", ["count"], " till"],
   "1eda8f0046341481": ["Läste ", ["path"]],
+  "9934be8a15d616f3": [["amount"], " (delvis)"],
   "730cbd27813906fc": [
     [
       "count",
@@ -7920,6 +7924,7 @@
   "08ff4b5e32bc46b8": "Inga matchande projekt.",
   "6392f9e0f61ae70c": "Inga projekt än",
   "19df05d390e2c3ae": "Visa alla projekt",
+  "2c9a9539e606d4fd": "Inga trådar i de valda miljöerna",
   "84fa7d3765db7e84": "Inga trådar än",
   "5a1318ba39deca58": [
     {
@@ -8905,6 +8910,17 @@
   "3b890173a6021412": "Uppdatera den här miljöns server för att ändra ordning på aktiva trådar.",
   "54604e3f4e62f601": ["Lossa gruppen ”", ["name"], "”?"],
   "a7c968e6e1d16e87": "Det här flyttar gruppens trådar från dina fästa trådar.",
+  "7bac7ac07f4f49f6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Lossa ", ["count"], " tråd?"],
+        "other": ["Lossa ", ["count"], " trådar?"]
+      }
+    ]
+  ],
+  "d6c1accd646153b4": "Det här flyttar dessa trådar från dina fästa trådar.",
   "d1b05dce314d9c1e": "Lossa tråden ”den här tråden”?",
   "d76787f796274a3c": ["Lossa tråden ”", ["title"], "”?"],
   "6695b76e97426e7a": "Det här flyttar tråden från dina fästa trådar.",
@@ -10108,28 +10124,9 @@
   "af6bc7ae73374c91": "Läser in arbetshistorik",
   "015a485547489ae6": "Inga meddelanden än",
   "70267e0b78c1df51": "Skicka ett meddelande för att starta konversationen.",
-  "8c2d81e40e6a8454": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    {
-      "t": "ArrowRightIcon",
-      "i": 3
-    },
-    {
-      "i": 4,
-      "v": "v"
-    },
-    " token"
-  ],
-  "1ef62b9636671aea": [
-    "Kontexten komprimerades ",
+  "34cd7ecdba15034c": "Kontexten komprimerades",
+  "6e66ea25a61c51a4": [
+    "(",
     {
       "i": 1,
       "v": "v"
@@ -10142,7 +10139,7 @@
       "i": 3,
       "v": "v"
     },
-    " token"
+    " token)"
   ],
   "5e304d3afa0b58f1": "Avbröts av en omstyrning",
   "a060187e70ab99ff": "Ny modell",
@@ -10425,8 +10422,6 @@
   "ec4a8e73f4673cde": "Stäng meddelandet om grenbyte",
   "c186a804cc67f057": "Öppna godkännande",
   "f7a70ef48552c98f": "Öppna fråga",
-  "af5e130a92634d3d": "Boten väntar på dig. Dess begäran finns bland stegen.",
-  "36d7b7ccc946d61e": "Visa alla steg",
   "9ac6bebc42b426de": "Återuppta",
   "426354e32729bb5a": "Rensa",
   "0e3886b02fb92ae3": "Agenten svarar inte på Stoppa",
@@ -10504,7 +10499,6 @@
       "v": "v"
     }
   ],
-  "6c9d758466296e19": "Uppdaterar statusetiketter",
   "6cfcdea92cfd773f": "Versionshantering",
   "913eaa8bec3d6292": "Tryck på blanksteg eller Retur för att plocka upp ett block. Flytta det med piltangenterna, släpp det med blanksteg eller Retur och avbryt med Escape.",
   "aef65e1ba59f67a4": [["item"], " har plockats upp."],
@@ -10866,47 +10860,6 @@
   "649cf2b56d20bc6c": "Repon visas här när den här tråden ändrar dem.",
   "712008dc3d24f18f": "Den här tråden har inga repo-worktrees än.",
   "97979066245a093e": ["Visa ", ["count"], " till"],
-  "76f336fffe09d3f4": [["count"], " finns inte i listan"],
-  "1599432631d231b2": "Det gick inte att hitta meddelandet för den här frågan",
-  "80ef8d73a3ac3bea": "Det gick inte att skicka svaren.",
-  "32a0adeb7a2e63cf": "Skicka svar",
-  "6ed0d92c93f6b161": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Skicka ", ["count"], " svar"],
-        "other": ["Skicka ", ["count"], " svar"]
-      }
-    ]
-  ],
-  "ef5edd2b47698b04": "Väntar på ditt svar",
-  "c6fda216837ebf4e": "Skickat till boten",
-  "639348f571c60d8b": "Stängda frågor",
-  "80f7630ac601bc2b": "Visa i konversationen",
-  "1cb79e944d17b42f": ["Skickat ”", ["answer"], "”, väntar på att boten registrerar det"],
-  "64464b63d87c3af8": "Svara igen",
-  "8ae9247689a73694": "Utelämnas vid nästa sändning",
-  "72962eee84a18d12": "Ta med igen",
-  "e98f16604c716911": "Rekommenderat",
-  "321de757f3cb7b62": "Eget svar",
-  "52bf388a5df5047a": "Svara senare",
-  "79977d0c5da9592a": ["Avbruten: ", ["reason"]],
-  "8add4081e25298b3": "Besvarad",
-  "3c759bd460fcd593": ["Svar: ", ["answer"]],
-  "9198f59bd6ac1462": "Ta bort",
-  "d5e712feec1f55de": ["Ta bort ”", ["title"], "” och dess underuppgifter?"],
-  "55dfd39fbf5fc367": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " underuppgift under den tas också bort."],
-        "other": [["count"], " underuppgifter under den tas också bort."]
-      }
-    ]
-  ],
-  "b3f3e50ee53cad55": "Kunde inte ta bort uppgiften",
   "04abeda4a56d909d": "Andra repon...",
   "320889a026aa8c2a": ["Lägger till en worktree av ", ["name"], "..."],
   "e89974d6fdbe5552": "Ta bort från den här tråden",
@@ -11171,6 +11124,7 @@
       }
     }
   ],
+  "08e4f118ba567126": "Väntar på ett nytt försök",
   "46119b67f9a0235a": ["Återupptas ", ["time"]],
   "d476966d0432c477": ["Återställdes ", ["time"]],
   "48ccf4190b671dc7": ["Återställs ", ["time"]],
@@ -12743,10 +12697,6 @@
   "889dc706634b035f": "Det gick inte att läsa in mappen.",
   "fd0322cdd77dacec": "Förbereder filnedladdning…",
   "5b1c5de444b1e917": "Det gick inte att ladda ned filen",
-  "56f747a588f60aee": [["start"], " – ", ["end"]],
-  "4091556a6e33c267": ["Automatiseringen ”", ["title"], "” utlöstes"],
-  "c5b6652b6c185ba1": "Automatisering utlöst",
-  "9fe82cc5ff72fe82": "Fäll ihop",
   "d498e8e9a32fe62b": "Kunde inte nå servern.",
   "0f6d03b1323bca27": "Något gick fel. Försök igen.",
   "7227c80299491e90": "Skickat",
@@ -13860,6 +13810,7 @@
       }
     ]
   ],
+  "ddadb39f4b251309": [["count"], "+ filer"],
   "f192df1431dc553d": ["visade i ", ["app"]],
   "b220feac2662ad6e": "visade",
   "5ed25b84783d8069": "De här bockarna sparas här, inte på värden",
@@ -16830,7 +16781,6 @@
   "2cf70b56d2730517": "Kopiera hela spårnings-id:t",
   "9af1bc483925f286": ["Fäll ihop ", ["name"]],
   "5ea671b718c8311f": ["Fäll ut ", ["name"]],
-  "5d00c8c1b5dcd9e8": ["Öppna under: ", ["open"], " av ", ["total"]],
   "c46e85ad555813b3": "Inga aktiva underordnade processer hittades.",
   "37ebcf30468d3996": ["Rotprocess ", ["name"]],
   "cbff403bb81f8934": ["Underordnad process ", ["name"]],
@@ -21577,15 +21527,6 @@
   "f2c2d92538d121a6": "Misslyckades",
   "615d2fdc0a93bb24": "Väckt",
   "3289313a9cc92802": "Klar",
-  "ed00fa211322185b": "Att göra-listan är tom.",
-  "675facb6beaba3d0": "Trådar som boten startar visas här när den har en trådgrupp. Slå på Trådgrupper så får den en.",
-  "899141935676a9a0": "Boten har inte startat några agenter ännu.",
-  "00ee063e17a0585c": "Det gick inte att läsa att göra-listan.",
-  "0255ba24b382fc3e": "Botens mapp har ingen att göra-lista.",
-  "25c8f71c429af344": "Att göra-listan har ett format som den här versionen inte kan läsa.",
-  "e8d85f193aeeb470": "Boten har inga frågor till dig.",
-  "5ba76e9b0673d28f": "Det gick inte att läsa frågorna.",
-  "5239526f2074bd27": "Frågelistan har ett format som den här versionen inte kan läsa.",
   "915c92ecde05b381": "Väntar",
   "231c9f85d96ddef0": ["Ärende ", ["key"], ": ", ["title"], ", ", ["state"]],
   "aa39617918698ec0": [
@@ -22095,12 +22036,6 @@
   "9c015d3d034316cb": "Använd piltangenterna för att justera det fokuserade värdet. Håll ned Shift för större steg. Använd Home och End för minsta och högsta värde. Tryck Tab för att växla mellan mättnad och ljusstyrka.",
   "d1e37949be64f38d": "Stäng",
   "38f796092bf8ccab": "Stäng",
-  "26ea1bc60a71e117": "Väntar på ditt svar",
-  "dedfe7bf8e5fe003": "Körs",
-  "1477103e6c05821b": "Väntar på merge",
-  "47ef84545231e361": "Avslutade agenter",
-  "10de1d4b8c7547ac": "Öppna uppgifter",
-  "87ddfc273b3d53f4": "Stängda uppgifter",
   "01b207e2441ffb52": "Visa sidofältet",
   "5cf7212ba26f2046": "Ändra storlek på sidofältet",
   "8f4c3f16439debac": "Växla sidofält",
@@ -22470,7 +22405,6 @@
     ]
   ],
   "6e273cbecdaed47a": [["count"], " väntar på dig"],
-  "114fc31f51e825c1": "Agenter, frågor, uppgifter och tokenanvändning",
   "eea200a1bede92b3": [["count"], " väntar"],
   "417e75621733422e": [["count"], " besvarade"],
   "63b544ca065ab8d5": "Dölj överhoppade",
@@ -23742,6 +23676,73 @@
   "4b0d04596075e4c8": "Alla repon använder standardkontot. Lägg till en åsidosättning för att använda en annan inloggning för en ägare eller ett repo.",
   "1c62629150f90c20": "Alla repon som ägaren har",
   "d474542c17ada902": "Lägg till åsidosättning",
+  "8077d6efcae6cf94": "Läser in ärenden",
+  "cd87cdd348f8dc82": "Kunde inte läsa in ärenden",
+  "af5e130a92634d3d": "Boten väntar på dig. Dess begäran finns bland stegen.",
+  "36d7b7ccc946d61e": "Visa alla steg",
+  "6c9d758466296e19": "Uppdaterar statusetiketter",
+  "76f336fffe09d3f4": [["count"], " finns inte i listan"],
+  "1599432631d231b2": "Det gick inte att hitta meddelandet för den här frågan",
+  "80ef8d73a3ac3bea": "Det gick inte att skicka svaren.",
+  "32a0adeb7a2e63cf": "Skicka svar",
+  "6ed0d92c93f6b161": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Skicka ", ["count"], " svar"],
+        "other": ["Skicka ", ["count"], " svar"]
+      }
+    ]
+  ],
+  "ef5edd2b47698b04": "Väntar på ditt svar",
+  "c6fda216837ebf4e": "Skickat till boten",
+  "639348f571c60d8b": "Stängda frågor",
+  "80f7630ac601bc2b": "Visa i konversationen",
+  "1cb79e944d17b42f": ["Skickat ”", ["answer"], "”, väntar på att boten registrerar det"],
+  "64464b63d87c3af8": "Svara igen",
+  "8ae9247689a73694": "Utelämnas vid nästa sändning",
+  "72962eee84a18d12": "Ta med igen",
+  "e98f16604c716911": "Rekommenderat",
+  "321de757f3cb7b62": "Eget svar",
+  "52bf388a5df5047a": "Svara senare",
+  "79977d0c5da9592a": ["Avbruten: ", ["reason"]],
+  "8add4081e25298b3": "Besvarad",
+  "3c759bd460fcd593": ["Svar: ", ["answer"]],
+  "9198f59bd6ac1462": "Ta bort",
+  "d5e712feec1f55de": ["Ta bort ”", ["title"], "” och dess underuppgifter?"],
+  "55dfd39fbf5fc367": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " underuppgift under den tas också bort."],
+        "other": [["count"], " underuppgifter under den tas också bort."]
+      }
+    ]
+  ],
+  "b3f3e50ee53cad55": "Kunde inte ta bort uppgiften",
+  "56f747a588f60aee": [["start"], " – ", ["end"]],
+  "4091556a6e33c267": ["Automatiseringen ”", ["title"], "” utlöstes"],
+  "c5b6652b6c185ba1": "Automatisering utlöst",
+  "9fe82cc5ff72fe82": "Fäll ihop",
+  "5d00c8c1b5dcd9e8": ["Öppna under: ", ["open"], " av ", ["total"]],
+  "ed00fa211322185b": "Att göra-listan är tom.",
+  "675facb6beaba3d0": "Trådar som boten startar visas här när den har en trådgrupp. Slå på Trådgrupper så får den en.",
+  "899141935676a9a0": "Boten har inte startat några agenter ännu.",
+  "00ee063e17a0585c": "Det gick inte att läsa att göra-listan.",
+  "0255ba24b382fc3e": "Botens mapp har ingen att göra-lista.",
+  "25c8f71c429af344": "Att göra-listan har ett format som den här versionen inte kan läsa.",
+  "e8d85f193aeeb470": "Boten har inga frågor till dig.",
+  "5ba76e9b0673d28f": "Det gick inte att läsa frågorna.",
+  "5239526f2074bd27": "Frågelistan har ett format som den här versionen inte kan läsa.",
+  "26ea1bc60a71e117": "Väntar på ditt svar",
+  "dedfe7bf8e5fe003": "Körs",
+  "1477103e6c05821b": "Väntar på merge",
+  "47ef84545231e361": "Avslutade agenter",
+  "10de1d4b8c7547ac": "Öppna uppgifter",
+  "87ddfc273b3d53f4": "Stängda uppgifter",
+  "114fc31f51e825c1": "Agenter, frågor, uppgifter och tokenanvändning",
   "d7b3ff765acb3b58": "Delivery status",
   "1d062f0744be08a8": "No project (excluding agent-started)",
   "94b91221bc8d296a": [["first"], ", ", ["second"]],
@@ -24072,7 +24073,6 @@
   "ff51077f0799ab09": "Bot-fråga",
   "c004c3f562f4b092": "Skriv ett svar…",
   "3c1b66a2c683daa3": "Skicka",
-  "8077d6efcae6cf94": "Läser in ärenden",
   "43e339ae2aca0323": "Tokenanvändning de senaste 24 timmarna. Öppna fliken Token för att se fördelningen.",
   "185d528ed0bc588c": "24 h",
   "f40cc84709a16b01": ["På begäran ", ["tokens"]],

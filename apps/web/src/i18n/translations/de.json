@@ -2690,6 +2690,9 @@
   "b069ded57ef01684": "Die Onboarding-Texte prüfen",
   "01f591cca48d38b4": "Den Editor auf die neue API umstellen",
   "10205cfa484b5416": "Herausfinden, warum die Seitenleiste springt, wenn das Fenster in der geteilten Ansicht skaliert wird",
+  "d6064ab3de2ceb9b": "Diesen Sendeversuch vergessen?",
+  "95f6e6eb39eb739a": "Die Zustellung wurde nicht bestätigt. Die ursprüngliche Nachricht kann noch ankommen.",
+  "5862b59a59f2ffb3": "Dein Entwurf bleibt hier. Wenn du diesen Versuch vergisst, startet ein erneutes Senden einen separaten Nebenchat.",
   "df4fdf30955a7955": "Wird komprimiert, bevor der Cache abläuft…",
   "01072a167f10eb08": "Wird komprimiert…",
   "cd7b04b6cf312a8e": "Vor Ablauf des Caches automatisch komprimiert",
@@ -5988,6 +5991,7 @@
   "68a6002c522ab033": ["Datei gelesen +", ["count"], " weitere"],
   "27b24e3e8eaada60": [["path"], " gelesen +", ["count"], " weitere"],
   "1eda8f0046341481": [["path"], " gelesen"],
+  "9934be8a15d616f3": [["amount"], " (teilweise)"],
   "730cbd27813906fc": [
     [
       "count",
@@ -8044,6 +8048,7 @@
   "08ff4b5e32bc46b8": "Keine passenden Projekte.",
   "6392f9e0f61ae70c": "Noch keine Projekte",
   "19df05d390e2c3ae": "Alle Projekte anzeigen",
+  "2c9a9539e606d4fd": "Keine Threads in den ausgewählten Umgebungen",
   "84fa7d3765db7e84": "Noch keine Threads",
   "5a1318ba39deca58": [
     {
@@ -9036,6 +9041,17 @@
   "3b890173a6021412": "Aktualisiere den Server dieser Umgebung, um aktive Threads umzusortieren.",
   "54604e3f4e62f601": ["Gruppe „", ["name"], "“ loslösen?"],
   "a7c968e6e1d16e87": "Dadurch werden die Threads der Gruppe aus deinem Bereich „Angeheftet“ entfernt.",
+  "7bac7ac07f4f49f6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Thread loslösen?"],
+        "other": [["count"], " Threads loslösen?"]
+      }
+    ]
+  ],
+  "d6c1accd646153b4": "Dadurch werden diese Threads aus deinem Bereich „Angeheftet“ entfernt.",
   "d1b05dce314d9c1e": "Thread „dieser Thread“ loslösen?",
   "d76787f796274a3c": ["Thread „", ["title"], "“ loslösen?"],
   "6695b76e97426e7a": "Dadurch wird der Thread aus deinem Bereich „Angeheftet“ entfernt.",
@@ -10240,28 +10256,9 @@
   "af6bc7ae73374c91": "Arbeitsverlauf wird geladen",
   "015a485547489ae6": "Noch keine Nachrichten",
   "70267e0b78c1df51": "Sende eine Nachricht, um die Unterhaltung zu beginnen.",
-  "8c2d81e40e6a8454": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    {
-      "t": "ArrowRightIcon",
-      "i": 3
-    },
-    {
-      "i": 4,
-      "v": "v"
-    },
-    " Tokens"
-  ],
-  "1ef62b9636671aea": [
-    "Kontext komprimiert: ",
+  "34cd7ecdba15034c": "Kontext komprimiert",
+  "6e66ea25a61c51a4": [
+    "(",
     {
       "i": 1,
       "v": "v"
@@ -10274,7 +10271,7 @@
       "i": 3,
       "v": "v"
     },
-    " Tokens"
+    " Tokens)"
   ],
   "5e304d3afa0b58f1": "Durch Umlenken abgebrochen",
   "a060187e70ab99ff": "Neues Modell",
@@ -10568,8 +10565,6 @@
   "ec4a8e73f4673cde": "Hinweis zur Branch-Änderung schließen",
   "c186a804cc67f057": "Genehmigung öffnen",
   "f7a70ef48552c98f": "Frage öffnen",
-  "af5e130a92634d3d": "Der Bot wartet auf dich. Seine Anfrage steht bei den Schritten.",
-  "36d7b7ccc946d61e": "Alle Schritte anzeigen",
   "9ac6bebc42b426de": "Fortsetzen",
   "426354e32729bb5a": "Löschen",
   "0e3886b02fb92ae3": "Agent reagiert nicht auf Stopp",
@@ -10647,7 +10642,6 @@
       "v": "v"
     }
   ],
-  "6c9d758466296e19": "Statuslabels werden aktualisiert",
   "6cfcdea92cfd773f": "Versionskontrolle",
   "913eaa8bec3d6292": "Drücke Leertaste oder Eingabe, um einen Block aufzunehmen. Verschiebe ihn mit den Pfeiltasten, lege ihn mit Leertaste oder Eingabe ab und brich mit Escape ab.",
   "aef65e1ba59f67a4": [["item"], " aufgenommen."],
@@ -11032,47 +11026,6 @@
   "649cf2b56d20bc6c": "Repositorys erscheinen hier, sobald dieser Thread sie ändert.",
   "712008dc3d24f18f": "Dieser Thread hat noch keine Repository-Worktrees.",
   "97979066245a093e": [["count"], " weitere anzeigen"],
-  "76f336fffe09d3f4": [["count"], " nicht in der Liste"],
-  "1599432631d231b2": "Die Nachricht zu dieser Frage wurde nicht gefunden",
-  "80ef8d73a3ac3bea": "Die Antworten konnten nicht gesendet werden.",
-  "32a0adeb7a2e63cf": "Antworten senden",
-  "6ed0d92c93f6b161": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " Antwort senden"],
-        "other": [["count"], " Antworten senden"]
-      }
-    ]
-  ],
-  "ef5edd2b47698b04": "Wartet auf deine Antwort",
-  "c6fda216837ebf4e": "An den Bot gesendet",
-  "639348f571c60d8b": "Geschlossene Fragen",
-  "80f7630ac601bc2b": "Im Gespräch anzeigen",
-  "1cb79e944d17b42f": ["„", ["answer"], "“ gesendet, wartet darauf, dass der Bot sie erfasst"],
-  "64464b63d87c3af8": "Erneut antworten",
-  "8ae9247689a73694": "Wird beim nächsten Senden ausgelassen",
-  "72962eee84a18d12": "Wieder aufnehmen",
-  "e98f16604c716911": "Empfohlen",
-  "321de757f3cb7b62": "Eigene Antwort",
-  "52bf388a5df5047a": "Später antworten",
-  "79977d0c5da9592a": ["Abgebrochen: ", ["reason"]],
-  "8add4081e25298b3": "Beantwortet",
-  "3c759bd460fcd593": ["Antwort: ", ["answer"]],
-  "9198f59bd6ac1462": "Löschen",
-  "d5e712feec1f55de": ["„", ["title"], "“ und seine Unter-To-dos löschen?"],
-  "55dfd39fbf5fc367": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " Unter-To-do darunter wird ebenfalls gelöscht."],
-        "other": [["count"], " Unter-To-dos darunter werden ebenfalls gelöscht."]
-      }
-    ]
-  ],
-  "b3f3e50ee53cad55": "To-do konnte nicht gelöscht werden",
   "04abeda4a56d909d": "Weitere Repositorys...",
   "320889a026aa8c2a": ["Worktree von ", ["name"], " wird hinzugefügt..."],
   "e89974d6fdbe5552": "Aus diesem Thread entfernen",
@@ -11337,6 +11290,7 @@
       }
     }
   ],
+  "08e4f118ba567126": "Warten auf den nächsten Versuch",
   "46119b67f9a0235a": ["Wird ", ["time"], " fortgesetzt"],
   "d476966d0432c477": ["Wurde ", ["time"], " zurückgesetzt"],
   "48ccf4190b671dc7": ["Wird ", ["time"], " zurückgesetzt"],
@@ -12920,10 +12874,6 @@
   "889dc706634b035f": "Ordner kann nicht geladen werden.",
   "fd0322cdd77dacec": "Dateidownload wird vorbereitet…",
   "5b1c5de444b1e917": "Datei konnte nicht heruntergeladen werden",
-  "56f747a588f60aee": [["start"], " – ", ["end"]],
-  "4091556a6e33c267": ["Automatisierung „", ["title"], "“ ausgelöst"],
-  "c5b6652b6c185ba1": "Automatisierung ausgelöst",
-  "9fe82cc5ff72fe82": "Einklappen",
   "d498e8e9a32fe62b": "Der Server ist nicht erreichbar.",
   "0f6d03b1323bca27": "Etwas ist schiefgelaufen. Versuche es erneut.",
   "7227c80299491e90": "Gesendet",
@@ -14052,6 +14002,7 @@
       }
     ]
   ],
+  "ddadb39f4b251309": [["count"], "+ Dateien"],
   "f192df1431dc553d": ["in ", ["app"], " angesehen"],
   "b220feac2662ad6e": "angesehen",
   "5ed25b84783d8069": "Diese Häkchen werden hier gespeichert, nicht auf dem Host",
@@ -16991,7 +16942,6 @@
   "2cf70b56d2730517": "Vollständige Trace-ID kopieren",
   "9af1bc483925f286": [["name"], " einklappen"],
   "5ea671b718c8311f": [["name"], " ausklappen"],
-  "5d00c8c1b5dcd9e8": ["Offen darunter: ", ["open"], " von ", ["total"]],
   "c46e85ad555813b3": "Keine laufenden Unterprozesse gefunden.",
   "37ebcf30468d3996": ["Stammprozess ", ["name"]],
   "cbff403bb81f8934": ["Unterprozess ", ["name"]],
@@ -21770,15 +21720,6 @@
   "f2c2d92538d121a6": "Fehlgeschlagen",
   "615d2fdc0a93bb24": "Aufgeweckt",
   "3289313a9cc92802": "Fertig",
-  "ed00fa211322185b": "Die To-do-Liste ist leer.",
-  "675facb6beaba3d0": "Threads, die der Bot startet, erscheinen hier, sobald er eine Thread-Gruppe hat. Schalte Thread-Gruppen ein, damit er eine bekommt.",
-  "899141935676a9a0": "Der Bot hat noch keine Agenten gestartet.",
-  "00ee063e17a0585c": "Die To-do-Liste konnte nicht gelesen werden.",
-  "0255ba24b382fc3e": "Im Bot-Ordner gibt es keine To-do-Liste.",
-  "25c8f71c429af344": "Die To-do-Liste hat ein Format, das diese Version nicht lesen kann.",
-  "e8d85f193aeeb470": "Der Bot hat keine Fragen an dich.",
-  "5ba76e9b0673d28f": "Die Fragen konnten nicht gelesen werden.",
-  "5239526f2074bd27": "Die Fragenliste hat ein Format, das diese Version nicht lesen kann.",
   "915c92ecde05b381": "Ausstehend",
   "231c9f85d96ddef0": ["Issue ", ["key"], ": ", ["title"], ", ", ["state"]],
   "aa39617918698ec0": [
@@ -22299,12 +22240,6 @@
   "9c015d3d034316cb": "Verwende die Pfeiltasten, um den fokussierten Wert anzupassen. Halte Shift für größere Schritte. Pos1 und Ende setzen Minimum und Maximum. Mit Tab wechselst du zwischen Sättigung und Helligkeit.",
   "d1e37949be64f38d": "Schließen",
   "38f796092bf8ccab": "Schließen",
-  "26ea1bc60a71e117": "Wartet auf dich",
-  "dedfe7bf8e5fe003": "Läuft",
-  "1477103e6c05821b": "Wartet auf Merge",
-  "47ef84545231e361": "Beendete Agenten",
-  "10de1d4b8c7547ac": "Offene To-dos",
-  "87ddfc273b3d53f4": "Geschlossene To-dos",
   "01b207e2441ffb52": "Seitenleiste einblenden",
   "5cf7212ba26f2046": "Seitenleiste skalieren",
   "8f4c3f16439debac": "Seitenleiste umschalten",
@@ -22698,7 +22633,6 @@
     ]
   ],
   "6e273cbecdaed47a": [["count"], " warten auf dich"],
-  "114fc31f51e825c1": "Agenten, Fragen, To-dos und Token-Nutzung",
   "eea200a1bede92b3": [["count"], " wartend"],
   "417e75621733422e": [["count"], " beantwortet"],
   "63b544ca065ab8d5": "Übersprungene ausblenden",
@@ -23972,6 +23906,73 @@
   "4b0d04596075e4c8": "Jedes Repository verwendet das Standardkonto. Füge eine Überschreibung hinzu, um für einen Besitzer oder ein Repository eine andere Anmeldung zu verwenden.",
   "1c62629150f90c20": "Alle Repositorys dieses Besitzers",
   "d474542c17ada902": "Überschreibung hinzufügen",
+  "8077d6efcae6cf94": "Issues werden geladen",
+  "cd87cdd348f8dc82": "Issues konnten nicht geladen werden",
+  "af5e130a92634d3d": "Der Bot wartet auf dich. Seine Anfrage steht bei den Schritten.",
+  "36d7b7ccc946d61e": "Alle Schritte anzeigen",
+  "6c9d758466296e19": "Statuslabels werden aktualisiert",
+  "76f336fffe09d3f4": [["count"], " nicht in der Liste"],
+  "1599432631d231b2": "Die Nachricht zu dieser Frage wurde nicht gefunden",
+  "80ef8d73a3ac3bea": "Die Antworten konnten nicht gesendet werden.",
+  "32a0adeb7a2e63cf": "Antworten senden",
+  "6ed0d92c93f6b161": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Antwort senden"],
+        "other": [["count"], " Antworten senden"]
+      }
+    ]
+  ],
+  "ef5edd2b47698b04": "Wartet auf deine Antwort",
+  "c6fda216837ebf4e": "An den Bot gesendet",
+  "639348f571c60d8b": "Geschlossene Fragen",
+  "80f7630ac601bc2b": "Im Gespräch anzeigen",
+  "1cb79e944d17b42f": ["„", ["answer"], "“ gesendet, wartet darauf, dass der Bot sie erfasst"],
+  "64464b63d87c3af8": "Erneut antworten",
+  "8ae9247689a73694": "Wird beim nächsten Senden ausgelassen",
+  "72962eee84a18d12": "Wieder aufnehmen",
+  "e98f16604c716911": "Empfohlen",
+  "321de757f3cb7b62": "Eigene Antwort",
+  "52bf388a5df5047a": "Später antworten",
+  "79977d0c5da9592a": ["Abgebrochen: ", ["reason"]],
+  "8add4081e25298b3": "Beantwortet",
+  "3c759bd460fcd593": ["Antwort: ", ["answer"]],
+  "9198f59bd6ac1462": "Löschen",
+  "d5e712feec1f55de": ["„", ["title"], "“ und seine Unter-To-dos löschen?"],
+  "55dfd39fbf5fc367": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Unter-To-do darunter wird ebenfalls gelöscht."],
+        "other": [["count"], " Unter-To-dos darunter werden ebenfalls gelöscht."]
+      }
+    ]
+  ],
+  "b3f3e50ee53cad55": "To-do konnte nicht gelöscht werden",
+  "56f747a588f60aee": [["start"], " – ", ["end"]],
+  "4091556a6e33c267": ["Automatisierung „", ["title"], "“ ausgelöst"],
+  "c5b6652b6c185ba1": "Automatisierung ausgelöst",
+  "9fe82cc5ff72fe82": "Einklappen",
+  "5d00c8c1b5dcd9e8": ["Offen darunter: ", ["open"], " von ", ["total"]],
+  "ed00fa211322185b": "Die To-do-Liste ist leer.",
+  "675facb6beaba3d0": "Threads, die der Bot startet, erscheinen hier, sobald er eine Thread-Gruppe hat. Schalte Thread-Gruppen ein, damit er eine bekommt.",
+  "899141935676a9a0": "Der Bot hat noch keine Agenten gestartet.",
+  "00ee063e17a0585c": "Die To-do-Liste konnte nicht gelesen werden.",
+  "0255ba24b382fc3e": "Im Bot-Ordner gibt es keine To-do-Liste.",
+  "25c8f71c429af344": "Die To-do-Liste hat ein Format, das diese Version nicht lesen kann.",
+  "e8d85f193aeeb470": "Der Bot hat keine Fragen an dich.",
+  "5ba76e9b0673d28f": "Die Fragen konnten nicht gelesen werden.",
+  "5239526f2074bd27": "Die Fragenliste hat ein Format, das diese Version nicht lesen kann.",
+  "26ea1bc60a71e117": "Wartet auf dich",
+  "dedfe7bf8e5fe003": "Läuft",
+  "1477103e6c05821b": "Wartet auf Merge",
+  "47ef84545231e361": "Beendete Agenten",
+  "10de1d4b8c7547ac": "Offene To-dos",
+  "87ddfc273b3d53f4": "Geschlossene To-dos",
+  "114fc31f51e825c1": "Agenten, Fragen, To-dos und Token-Nutzung",
   "d7b3ff765acb3b58": "Delivery status",
   "1d062f0744be08a8": "No project (excluding agent-started)",
   "94b91221bc8d296a": [["first"], ", ", ["second"]],
@@ -24301,7 +24302,6 @@
   "ff51077f0799ab09": "Bot-Frage",
   "c004c3f562f4b092": "Antwort eingeben…",
   "3c1b66a2c683daa3": "Senden",
-  "8077d6efcae6cf94": "Issues werden geladen",
   "43e339ae2aca0323": "Token-Nutzung der letzten 24 Stunden. Öffne den Tab „Tokens“ für die Aufschlüsselung.",
   "185d528ed0bc588c": "24 Std.",
   "f40cc84709a16b01": ["Beauftragt ", ["tokens"]],

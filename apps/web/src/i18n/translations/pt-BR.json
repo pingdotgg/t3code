@@ -2669,6 +2669,9 @@
   "b069ded57ef01684": "Revisar os textos de boas-vindas",
   "01f591cca48d38b4": "Atualizar o editor para a nova API",
   "10205cfa484b5416": "Descobrir por que a barra lateral pula ao redimensionar a janela na tela dividida",
+  "d6064ab3de2ceb9b": "Esquecer esta tentativa de envio?",
+  "95f6e6eb39eb739a": "A entrega não foi confirmada. A mensagem original ainda pode chegar.",
+  "5862b59a59f2ffb3": "Seu rascunho ficará aqui. Se você esquecer esta tentativa, o próximo envio iniciará outro chat lateral.",
   "df4fdf30955a7955": "Compactando antes de o cache expirar…",
   "01072a167f10eb08": "Compactando…",
   "cd7b04b6cf312a8e": "Compactado automaticamente antes de o cache expirar",
@@ -5933,6 +5936,7 @@
   "68a6002c522ab033": ["Leu um arquivo e mais ", ["count"]],
   "27b24e3e8eaada60": ["Leu ", ["path"], " e mais ", ["count"]],
   "1eda8f0046341481": ["Leu ", ["path"]],
+  "9934be8a15d616f3": [["amount"], " (parcial)"],
   "730cbd27813906fc": [
     [
       "count",
@@ -7982,6 +7986,7 @@
   "08ff4b5e32bc46b8": "Nenhum projeto correspondente.",
   "6392f9e0f61ae70c": "Nenhum projeto ainda",
   "19df05d390e2c3ae": "Mostrar todos os projetos",
+  "2c9a9539e606d4fd": "Nenhuma thread nos ambientes selecionados",
   "84fa7d3765db7e84": "Nenhuma thread ainda",
   "5a1318ba39deca58": [
     {
@@ -8989,6 +8994,17 @@
   "3b890173a6021412": "Atualize o servidor deste ambiente para reordenar as threads ativas.",
   "54604e3f4e62f601": ["Desafixar o grupo \"", ["name"], "\"?"],
   "a7c968e6e1d16e87": "As threads do grupo sairão da seção de fixadas.",
+  "7bac7ac07f4f49f6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Desafixar ", ["count"], " thread?"],
+        "other": ["Desafixar ", ["count"], " threads?"]
+      }
+    ]
+  ],
+  "d6c1accd646153b4": "Essas threads sairão da seção de fixadas.",
   "d1b05dce314d9c1e": "Desafixar a thread \"esta thread\"?",
   "d76787f796274a3c": ["Desafixar a thread \"", ["title"], "\"?"],
   "6695b76e97426e7a": "A thread sairá da seção de fixadas.",
@@ -10188,28 +10204,9 @@
   "af6bc7ae73374c91": "Carregando o histórico de trabalho",
   "015a485547489ae6": "Nenhuma mensagem ainda",
   "70267e0b78c1df51": "Envie uma mensagem para iniciar a conversa.",
-  "8c2d81e40e6a8454": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    {
-      "t": "ArrowRightIcon",
-      "i": 3
-    },
-    {
-      "i": 4,
-      "v": "v"
-    },
-    " tokens"
-  ],
-  "1ef62b9636671aea": [
-    "Contexto compactado de ",
+  "34cd7ecdba15034c": "Contexto compactado",
+  "6e66ea25a61c51a4": [
+    "(",
     {
       "i": 1,
       "v": "v"
@@ -10222,7 +10219,7 @@
       "i": 3,
       "v": "v"
     },
-    " tokens"
+    " tokens)"
   ],
   "5e304d3afa0b58f1": "Interrompido por um redirecionamento",
   "a060187e70ab99ff": "Novo modelo",
@@ -10501,8 +10498,6 @@
   "ec4a8e73f4673cde": "Dispensar aviso de mudança de branch",
   "c186a804cc67f057": "Abrir aprovação",
   "f7a70ef48552c98f": "Abrir pergunta",
-  "af5e130a92634d3d": "O bot está esperando por você. A solicitação dele está entre as etapas.",
-  "36d7b7ccc946d61e": "Mostrar todas as etapas",
   "9ac6bebc42b426de": "Retomar",
   "426354e32729bb5a": "Limpar",
   "0e3886b02fb92ae3": "O agente não está respondendo ao Parar",
@@ -10580,7 +10575,6 @@
       "v": "v"
     }
   ],
-  "6c9d758466296e19": "Atualizando rótulos de status",
   "6cfcdea92cfd773f": "Controle de versão",
   "913eaa8bec3d6292": "Para pegar um bloco, pressione Espaço ou Enter. Mova-o com as setas, solte-o com Espaço ou Enter e cancele com Esc.",
   "aef65e1ba59f67a4": [["item"], " selecionado."],
@@ -10941,47 +10935,6 @@
   "649cf2b56d20bc6c": "Os repositórios aparecem aqui quando esta thread os altera.",
   "712008dc3d24f18f": "Esta thread ainda não tem worktrees de repositório.",
   "97979066245a093e": ["Mostrar mais ", ["count"]],
-  "76f336fffe09d3f4": [["count"], " fora da lista"],
-  "1599432631d231b2": "Não foi possível encontrar a mensagem desta pergunta",
-  "80ef8d73a3ac3bea": "Não foi possível enviar as respostas.",
-  "32a0adeb7a2e63cf": "Enviar respostas",
-  "6ed0d92c93f6b161": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Enviar ", ["count"], " resposta"],
-        "other": ["Enviar ", ["count"], " respostas"]
-      }
-    ]
-  ],
-  "ef5edd2b47698b04": "Aguardando sua resposta",
-  "c6fda216837ebf4e": "Enviadas ao bot",
-  "639348f571c60d8b": "Perguntas fechadas",
-  "80f7630ac601bc2b": "Mostrar na conversa",
-  "1cb79e944d17b42f": ["Enviado “", ["answer"], "”, aguardando o bot registrar"],
-  "64464b63d87c3af8": "Responder de novo",
-  "8ae9247689a73694": "Fica de fora do próximo envio",
-  "72962eee84a18d12": "Incluir de novo",
-  "e98f16604c716911": "Recomendada",
-  "321de757f3cb7b62": "Sua própria resposta",
-  "52bf388a5df5047a": "Responder depois",
-  "79977d0c5da9592a": ["Cancelada: ", ["reason"]],
-  "8add4081e25298b3": "Respondida",
-  "3c759bd460fcd593": ["Resposta: ", ["answer"]],
-  "9198f59bd6ac1462": "Excluir",
-  "d5e712feec1f55de": ["Excluir “", ["title"], "” e suas subtarefas?"],
-  "55dfd39fbf5fc367": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " subtarefa abaixo também será excluída."],
-        "other": [["count"], " subtarefas abaixo também serão excluídas."]
-      }
-    ]
-  ],
-  "b3f3e50ee53cad55": "Não foi possível excluir a tarefa",
   "04abeda4a56d909d": "Outros repositórios...",
   "320889a026aa8c2a": ["Adicionando um worktree de ", ["name"], "..."],
   "e89974d6fdbe5552": "Remover desta thread",
@@ -11246,6 +11199,7 @@
       }
     }
   ],
+  "08e4f118ba567126": "Aguardando nova tentativa",
   "46119b67f9a0235a": ["Retoma ", ["time"]],
   "d476966d0432c477": ["Renovado ", ["time"]],
   "48ccf4190b671dc7": ["Renova ", ["time"]],
@@ -12831,10 +12785,6 @@
   "889dc706634b035f": "Não foi possível carregar a pasta.",
   "fd0322cdd77dacec": "Preparando o download do arquivo…",
   "5b1c5de444b1e917": "Não foi possível baixar o arquivo",
-  "56f747a588f60aee": [["start"], " – ", ["end"]],
-  "4091556a6e33c267": ["Automação \"", ["title"], "\" acionada"],
-  "c5b6652b6c185ba1": "Automação acionada",
-  "9fe82cc5ff72fe82": "Recolher",
   "d498e8e9a32fe62b": "Não foi possível acessar o servidor.",
   "0f6d03b1323bca27": "Algo deu errado. Tente novamente.",
   "7227c80299491e90": "Enviada",
@@ -13958,6 +13908,7 @@
       }
     ]
   ],
+  "ddadb39f4b251309": [["count"], "+ arquivos"],
   "f192df1431dc553d": ["vistos no ", ["app"]],
   "b220feac2662ad6e": "vistos",
   "5ed25b84783d8069": "Estas marcações ficam aqui, não no host",
@@ -16957,7 +16908,6 @@
   "2cf70b56d2730517": "Copiar ID completo do trace",
   "9af1bc483925f286": ["Recolher ", ["name"]],
   "5ea671b718c8311f": ["Expandir ", ["name"]],
-  "5d00c8c1b5dcd9e8": ["Abertas abaixo: ", ["open"], " de ", ["total"]],
   "c46e85ad555813b3": "Nenhum processo descendente ativo encontrado.",
   "37ebcf30468d3996": ["Processo raiz ", ["name"]],
   "cbff403bb81f8934": ["Processo filho ", ["name"]],
@@ -21714,15 +21664,6 @@
   "f2c2d92538d121a6": "Falhou",
   "615d2fdc0a93bb24": "Despertou",
   "3289313a9cc92802": "Pronta",
-  "ed00fa211322185b": "A lista de tarefas está vazia.",
-  "675facb6beaba3d0": "As threads que o bot inicia aparecem aqui quando ele tem um grupo de threads. Ative Grupos de threads para que ele tenha um.",
-  "899141935676a9a0": "O bot ainda não iniciou nenhum agente.",
-  "00ee063e17a0585c": "Não foi possível ler a lista de tarefas.",
-  "0255ba24b382fc3e": "A pasta do bot não tem lista de tarefas.",
-  "25c8f71c429af344": "A lista de tarefas está em um formato que esta versão não consegue ler.",
-  "e8d85f193aeeb470": "O bot não tem perguntas para você.",
-  "5ba76e9b0673d28f": "Não foi possível ler as perguntas.",
-  "5239526f2074bd27": "A lista de perguntas está em um formato que esta versão não consegue ler.",
   "915c92ecde05b381": "Pendente",
   "231c9f85d96ddef0": ["Issue ", ["key"], ": ", ["title"], ", ", ["state"]],
   "aa39617918698ec0": [
@@ -22239,12 +22180,6 @@
   "9c015d3d034316cb": "Use as setas para ajustar o valor em foco. Segure Shift para passos maiores. Use Home e End para o mínimo e o máximo. Pressione Tab para alternar entre saturação e brilho.",
   "d1e37949be64f38d": "Fechar",
   "38f796092bf8ccab": "Fechar",
-  "26ea1bc60a71e117": "Aguardando sua resposta",
-  "dedfe7bf8e5fe003": "Em execução",
-  "1477103e6c05821b": "Aguardando o merge",
-  "47ef84545231e361": "Agentes concluídos",
-  "10de1d4b8c7547ac": "Tarefas abertas",
-  "87ddfc273b3d53f4": "Tarefas fechadas",
   "01b207e2441ffb52": "Mostrar barra lateral",
   "5cf7212ba26f2046": "Redimensionar barra lateral",
   "8f4c3f16439debac": "Alternar barra lateral",
@@ -22640,7 +22575,6 @@
     ]
   ],
   "6e273cbecdaed47a": [["count"], " esperando por você"],
-  "114fc31f51e825c1": "Agentes, perguntas, tarefas e uso de tokens",
   "eea200a1bede92b3": [["count"], " aguardando"],
   "417e75621733422e": [["count"], " respondidas"],
   "63b544ca065ab8d5": "Ocultar puladas",
@@ -23918,6 +23852,73 @@
   "4b0d04596075e4c8": "Todos os repositórios usam a conta padrão. Adicione uma substituição para usar outro login em um proprietário ou repositório.",
   "1c62629150f90c20": "Todos os repositórios deste proprietário",
   "d474542c17ada902": "Adicionar substituição",
+  "8077d6efcae6cf94": "Carregando issues",
+  "cd87cdd348f8dc82": "Não foi possível carregar as issues",
+  "af5e130a92634d3d": "O bot está esperando por você. A solicitação dele está entre as etapas.",
+  "36d7b7ccc946d61e": "Mostrar todas as etapas",
+  "6c9d758466296e19": "Atualizando rótulos de status",
+  "76f336fffe09d3f4": [["count"], " fora da lista"],
+  "1599432631d231b2": "Não foi possível encontrar a mensagem desta pergunta",
+  "80ef8d73a3ac3bea": "Não foi possível enviar as respostas.",
+  "32a0adeb7a2e63cf": "Enviar respostas",
+  "6ed0d92c93f6b161": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Enviar ", ["count"], " resposta"],
+        "other": ["Enviar ", ["count"], " respostas"]
+      }
+    ]
+  ],
+  "ef5edd2b47698b04": "Aguardando sua resposta",
+  "c6fda216837ebf4e": "Enviadas ao bot",
+  "639348f571c60d8b": "Perguntas fechadas",
+  "80f7630ac601bc2b": "Mostrar na conversa",
+  "1cb79e944d17b42f": ["Enviado “", ["answer"], "”, aguardando o bot registrar"],
+  "64464b63d87c3af8": "Responder de novo",
+  "8ae9247689a73694": "Fica de fora do próximo envio",
+  "72962eee84a18d12": "Incluir de novo",
+  "e98f16604c716911": "Recomendada",
+  "321de757f3cb7b62": "Sua própria resposta",
+  "52bf388a5df5047a": "Responder depois",
+  "79977d0c5da9592a": ["Cancelada: ", ["reason"]],
+  "8add4081e25298b3": "Respondida",
+  "3c759bd460fcd593": ["Resposta: ", ["answer"]],
+  "9198f59bd6ac1462": "Excluir",
+  "d5e712feec1f55de": ["Excluir “", ["title"], "” e suas subtarefas?"],
+  "55dfd39fbf5fc367": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " subtarefa abaixo também será excluída."],
+        "other": [["count"], " subtarefas abaixo também serão excluídas."]
+      }
+    ]
+  ],
+  "b3f3e50ee53cad55": "Não foi possível excluir a tarefa",
+  "56f747a588f60aee": [["start"], " – ", ["end"]],
+  "4091556a6e33c267": ["Automação \"", ["title"], "\" acionada"],
+  "c5b6652b6c185ba1": "Automação acionada",
+  "9fe82cc5ff72fe82": "Recolher",
+  "5d00c8c1b5dcd9e8": ["Abertas abaixo: ", ["open"], " de ", ["total"]],
+  "ed00fa211322185b": "A lista de tarefas está vazia.",
+  "675facb6beaba3d0": "As threads que o bot inicia aparecem aqui quando ele tem um grupo de threads. Ative Grupos de threads para que ele tenha um.",
+  "899141935676a9a0": "O bot ainda não iniciou nenhum agente.",
+  "00ee063e17a0585c": "Não foi possível ler a lista de tarefas.",
+  "0255ba24b382fc3e": "A pasta do bot não tem lista de tarefas.",
+  "25c8f71c429af344": "A lista de tarefas está em um formato que esta versão não consegue ler.",
+  "e8d85f193aeeb470": "O bot não tem perguntas para você.",
+  "5ba76e9b0673d28f": "Não foi possível ler as perguntas.",
+  "5239526f2074bd27": "A lista de perguntas está em um formato que esta versão não consegue ler.",
+  "26ea1bc60a71e117": "Aguardando sua resposta",
+  "dedfe7bf8e5fe003": "Em execução",
+  "1477103e6c05821b": "Aguardando o merge",
+  "47ef84545231e361": "Agentes concluídos",
+  "10de1d4b8c7547ac": "Tarefas abertas",
+  "87ddfc273b3d53f4": "Tarefas fechadas",
+  "114fc31f51e825c1": "Agentes, perguntas, tarefas e uso de tokens",
   "d7b3ff765acb3b58": "Delivery status",
   "1d062f0744be08a8": "No project (excluding agent-started)",
   "94b91221bc8d296a": [["first"], ", ", ["second"]],
@@ -24247,7 +24248,6 @@
   "ff51077f0799ab09": "Pergunta do Bot",
   "c004c3f562f4b092": "Digite uma resposta…",
   "3c1b66a2c683daa3": "Enviar",
-  "8077d6efcae6cf94": "Carregando issues",
   "43e339ae2aca0323": "Uso de tokens nas últimas 24 horas. Abra a aba Tokens para ver o detalhamento.",
   "185d528ed0bc588c": "24 h",
   "f40cc84709a16b01": ["A pedido ", ["tokens"]],
