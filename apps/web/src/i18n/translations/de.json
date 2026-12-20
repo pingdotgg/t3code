@@ -10272,7 +10272,6 @@
   "1b701d046029f013": "Datei kann nicht im Browser geöffnet werden",
   "e302f2ff8b95e12b": "Relativer Pfad konnte nicht kopiert werden",
   "62464c2e857ca14f": "Vollständiger Pfad konnte nicht kopiert werden",
-  "b0f0eb1ac68d5dc8": "Zwischenablage-API nicht verfügbar.",
   "c0da2587fc795ced": "Medienvorschau",
   "ca22903258f8a238": "Im integrierten Browser öffnen",
   "46377bad527326ed": "Herunterladen",
@@ -10380,42 +10379,6 @@
   "af6bc7ae73374c91": "Arbeitsverlauf wird geladen",
   "015a485547489ae6": "Noch keine Nachrichten",
   "70267e0b78c1df51": "Sende eine Nachricht, um die Unterhaltung zu beginnen.",
-  "8c2d81e40e6a8454": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    {
-      "t": "ArrowRightIcon",
-      "i": 3
-    },
-    {
-      "i": 4,
-      "v": "v"
-    },
-    " Tokens"
-  ],
-  "1ef62b9636671aea": [
-    "Kontext komprimiert: ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    {
-      "t": "ArrowRightIcon",
-      "i": 2
-    },
-    {
-      "i": 3,
-      "v": "v"
-    },
-    " Tokens"
-  ],
   "5e304d3afa0b58f1": "Durch Umlenken abgebrochen",
   "a060187e70ab99ff": "Neues Modell",
   "9c02cb24883723b8": "Neu",
@@ -20186,7 +20149,6 @@
     ", um seine Geheimnisanbieter zu verwalten."
   ],
   "13d4f258e93f1dc1": "Verbinde eine Umgebung, um die Geheimnisanbieter zu verwalten, aus denen ihre Anbietervariablen lesen.",
-  "88466f5a03be2419": "Umgebungsweite Einstellung. Wähle eine Umgebung, um sie zu ändern.",
   "086f5a6d6476d383": [
     {
       "i": 1,
@@ -22847,7 +22809,6 @@
   "e84e6c201ab89df1": "Auf übernommenen Wert zurücksetzen",
   "ee3a7b625ec7399d": "Dieser Verbindung fehlt die Berechtigung, Einstellungen in der primären Umgebung zu ändern.",
   "68449937bfdab97c": "Verbinde die ausgewählte Umgebung erneut, um diese Einstellung zu ändern.",
-  "2e31de228d8d4aa6": "Umgebungsweite Einstellung. Wähle eine Umgebung, um sie zu ändern.",
   "ef28651b439c7ef2": "Auf diesem Gerät gespeichert. Wähle „Alle Projekte“, um sie zu ändern.",
   "4bec371d2bc40155": "Unterschiedlich in den ausgewählten Umgebungen",
   "3e5dfaef8d5cc08a": "Für dieses Projekt überschrieben",
@@ -26264,5 +26225,46 @@
   "1c62629150f90c20": "Alle Repositorys dieses Besitzers",
   "d474542c17ada902": "Überschreibung hinzufügen",
   "b8121b7a84d31032": "Team-Bot",
-  "8446f1c8af494108": "Persönlicher Bot"
+  "8446f1c8af494108": "Persönlicher Bot",
+  "d6064ab3de2ceb9b": "Diesen Sendeversuch vergessen?",
+  "95f6e6eb39eb739a": "Die Zustellung wurde nicht bestätigt. Die ursprüngliche Nachricht kann noch ankommen.",
+  "5862b59a59f2ffb3": "Dein Entwurf bleibt hier. Wenn du diesen Versuch vergisst, startet ein erneutes Senden einen separaten Nebenchat.",
+  "9934be8a15d616f3": [["amount"], " (teilweise)"],
+  "2f138fe15b316411": "Summen werden geladen",
+  "2c9a9539e606d4fd": "Keine Threads in den ausgewählten Umgebungen",
+  "7bac7ac07f4f49f6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Thread loslösen?"],
+        "other": [["count"], " Threads loslösen?"]
+      }
+    ]
+  ],
+  "d6c1accd646153b4": "Dadurch werden diese Threads aus deinem Bereich „Angeheftet“ entfernt.",
+  "34cd7ecdba15034c": "Kontext komprimiert",
+  "6e66ea25a61c51a4": [
+    "(",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "ArrowRightIcon",
+      "i": 2
+    },
+    {
+      "i": 3,
+      "v": "v"
+    },
+    " Tokens)"
+  ],
+  "08e4f118ba567126": "Warten auf den nächsten Versuch",
+  "fd0322cdd77dacec": "Dateidownload wird vorbereitet…",
+  "ddadb39f4b251309": [["count"], "+ Dateien"],
+  "7baeba88b961ec4c": "Umgebungsweite Einstellung. Wähle „Alle Projekte“, um sie zu ändern.",
+  "613ad09677b05c45": "Umgebungsweite Einstellung. Wähle „Alle Projekte“, um sie zu ändern.",
+  "8077d6efcae6cf94": "Issues werden geladen",
+  "cd87cdd348f8dc82": "Issues konnten nicht geladen werden"
 }

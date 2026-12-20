@@ -52,7 +52,6 @@ import {
   type EnvironmentId,
   isThreadMoveMessage,
   MessageId,
-  type OrchestrationMessageContext,
   type OrchestrationV2ProjectedTurnItem,
   type ReviewCommentContextRecord,
   type RunId,
@@ -64,10 +63,7 @@ import {
   assistantCitationsToPlainText,
   collectAssistantCitations,
 } from "@t3tools/shared/assistantCitations";
-import {
-  collectComposerContextReferences,
-  replaceComposerContextReferences,
-} from "@t3tools/shared/composerContextReferences";
+import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t3tools/shared/proposedPlanText";
 import { hostedThreadLink } from "@t3tools/shared/threadLinks";
@@ -101,6 +97,7 @@ import { VoiceMessage } from "./AttachmentStrip.tsx";
 import {
   FileQuoteCard,
   openAssistantCitationSheet,
+  citeSelection,
   openQuoteAssistantMessageSheet,
 } from "./AssistantCitationSheet.tsx";
 import { ForkButton } from "./ForkButton.tsx";
@@ -108,7 +105,7 @@ import { GuestBubbleTint, GuestMessageName } from "./guestMessageStyle.tsx";
 import { MessageMarkdown, useThreadLinkPress } from "./MessageMarkdown.tsx";
 import { useLinkedThreadReach } from "./ThreadAgentsScreen.tsx";
 import { useThreadInspectorPreviewOpener } from "./threadInspectorContext.ts";
-import { userMessageMarkdown } from "./userMessageText.ts";
+import { inlineReferencedAttachmentIds, userMessageMarkdown } from "./userMessageText.ts";
 import { HomeWidgetCard } from "./HomeWidgetCard.tsx";
 import { TimelineHtmlRender } from "./HtmlRender.tsx";
 import { TimelineMcpApp } from "./McpApp.tsx";
@@ -455,24 +452,6 @@ export const CopyButton = memo(function CopyButton(props: {
     </Pressable>
   );
 });
-
-/** Attachments the message's text references as inline chips, which apps/mobile leaves out of its bubble. */
-function inlineReferencedAttachmentIds(message: {
-  readonly text: string;
-  readonly context?: OrchestrationMessageContext | undefined;
-}): ReadonlySet<string> {
-  const records = message.context?.records ?? [];
-  if (records.length === 0) return EMPTY_IDS;
-  const referenced = new Set(
-    collectComposerContextReferences(message.text).map((reference) => reference.contextId),
-  );
-  return new Set(
-    records.flatMap((record) =>
-      "attachmentId" in record && referenced.has(record.contextId) ? [record.attachmentId] : [],
-    ),
-  );
-}
-const EMPTY_IDS: ReadonlySet<string> = new Set();
 
 export function automationRowId(messageId: string): string {
   return `automation:${messageId}`;
@@ -902,6 +881,9 @@ const AssistantMessage = memo(function AssistantMessage(props: {
           text={text}
           streaming={message.streaming}
           mediaSizes={message.mediaSizes}
+          onCite={
+            canQuote ? citeSelection({ ...threadRef, messageId: message.id }, onQuote) : undefined
+          }
           reply={message.projectedItem}
         />
       ) : null}
@@ -1172,7 +1154,11 @@ const ThinkingRow = memo(function ThinkingRow(props: {
         paddingRight: 16,
       }}
     >
-      <ShimmerWorkContent active label={label} icon="brain" />
+      <ShimmerWorkContent
+        active
+        label={label}
+        icon={props.entry.waitingOnSubagents ? "robot" : "brain"}
+      />
     </View>
   );
 });
@@ -1379,8 +1365,8 @@ function WorkRowDetail(props: {
   const lines = call
     ? [
         call.command,
-        ...(call.args ?? []).map(({ key, text }) =>
-          isJsonToolText(text) ? `${key}\n${text}` : `${key} ${text}`,
+        ...(call.args ?? []).map(({ key, text, inlineJson }) =>
+          !inlineJson && isJsonToolText(text) ? `${key}\n${text}` : `${key} ${text}`,
         ),
         call.argsText,
       ].filter((line): line is string => Boolean(line))
@@ -1777,6 +1763,11 @@ function ProposedPlan(props: { readonly planId: string; readonly markdown: strin
         <MessageMarkdown
           threadRef={threadRef}
           workspaceRoot={workspaceRoot}
+          onCite={
+            canQuote
+              ? citeSelection({ ...threadRef, messageId: MessageId.make(props.planId) }, onQuote)
+              : undefined
+          }
           text={stripDisplayedPlanMarkdown(props.markdown)}
         />
         <View layout={{ flexDirection: "row" }}>
@@ -2037,7 +2028,16 @@ function SentMessageEntry(props: { readonly itemId: string; readonly text: strin
   const hasText = props.text.trim().length > 0;
   return (
     <View layout={SENT_MESSAGE_OUTER}>
-      <MessageMarkdown threadRef={threadRef} workspaceRoot={workspaceRoot} text={props.text} />
+      <MessageMarkdown
+        threadRef={threadRef}
+        workspaceRoot={workspaceRoot}
+        onCite={
+          canQuote
+            ? citeSelection({ ...threadRef, messageId: MessageId.make(props.itemId) }, onQuote)
+            : undefined
+        }
+        text={props.text}
+      />
       {hasText ? (
         <View layout={ASSISTANT_META_LAYOUT}>
           <CopyButton text={props.text} size={30} />

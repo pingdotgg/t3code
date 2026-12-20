@@ -252,15 +252,23 @@ it.effect("marks only requested forks as side chats and inherits parent permissi
     }
 
     const sideChatSource = makeSourceProjection(sourceRun);
+    const contextThreadId = ThreadId.make("thread:context-source");
     const sideChatProjection = {
       ...sideChatSource,
       thread: {
         ...sideChatSource.thread,
-        lineage: { ...sideChatSource.thread.lineage, sideChat: true },
+        lineage: {
+          rootThreadId: ThreadId.make("thread:family-root"),
+          parentThreadId: contextThreadId,
+          relationshipToParent: "fork" as const,
+          sideChat: true,
+        },
       },
     };
     const forkOfSideChat = yield* planFork(sourceRun, sideChatProjection);
     assert.isUndefined(forkOfSideChat.targetThread.lineage.sideChat);
+    assert.equal(forkOfSideChat.targetThread.lineage.sideChatContextThreadId, contextThreadId);
+    assert.equal(forkOfSideChat.targetThread.lineage.parentThreadId, sourceThreadId);
     assert.equal(forkOfSideChat.targetThread.runtimeMode, "full-access");
 
     const nested = yield* planFork(sourceRun, sideChatProjection, { sideChat: true }).pipe(

@@ -227,6 +227,8 @@ function terminalCellText(cell: GhosttyCell): string {
   return cell.text || " ";
 }
 
+let accessibleLineIds = 0;
+
 // The core replaces a row object whenever the row changes, so text can be cached by identity.
 const accessibleRows = new WeakMap<GhosttySnapshot["rowData"][number], string>();
 
@@ -237,6 +239,33 @@ function accessibleRowText(row: GhosttySnapshot["rowData"][number]): string {
   const line = row.wrapsToNext ? text : text.trimEnd() + "\n";
   accessibleRows.set(row, line);
   return line;
+}
+
+/** The cursor's line, joined across soft wraps, and the cursor's offset in it. */
+function terminalCursorLine(
+  rows: GhosttySnapshot["rowData"],
+  cursorX: number,
+  cursorY: number,
+): { readonly text: string; readonly caret: number } {
+  const cursorRow = rows[cursorY];
+  if (!cursorRow || cursorX < 0) return { text: "", caret: 0 };
+  let start = cursorY;
+  while (start > 0 && rows[start - 1]!.wrapsToNext) start -= 1;
+  let end = cursorY;
+  while (end < rows.length - 1 && rows[end]!.wrapsToNext) end += 1;
+  let text = "";
+  let caret = 0;
+  for (let y = start; y <= end; y += 1) {
+    if (y === cursorY) {
+      caret = text.length;
+      for (const cell of cursorRow.cells.slice(0, cursorX)) {
+        caret += cell.invisible ? 1 : terminalCellText(cell).length;
+      }
+    }
+    text += accessibleRowText(rows[y]!);
+  }
+  // Blank cells the cursor has passed are part of the line; the ones after it are not.
+  return { text: text.trimEnd().padEnd(caret), caret };
 }
 
 function terminalRowText(row: GhosttySnapshot["rowData"][number], trimRight: boolean): string {
@@ -440,6 +469,18 @@ export function isTerminalCompositionKey(
   return event.isComposing || composing || event.key === "Process" || event.keyCode === 229;
 }
 
+/** On-screen keyboards report no physical key: `code` is empty or "Unidentified". */
+function isTerminalHardwareKey(
+  event: Pick<KeyboardEvent, "code" | "isComposing" | "key" | "keyCode">,
+  composing: boolean,
+): boolean {
+  return (
+    event.code !== "" &&
+    event.code !== "Unidentified" &&
+    !isTerminalCompositionKey(event, composing)
+  );
+}
+
 function isTerminalAltGraphText(event: Pick<KeyboardEvent, "getModifierState" | "key">): boolean {
   return event.getModifierState("AltGraph") && [...event.key].length === 1;
 }
@@ -457,6 +498,7 @@ function isTerminalPrimaryPress(event: Pick<MouseEvent, "button" | "ctrlKey">): 
 }
 
 type TerminalMouseAction = "press" | "release" | "motion";
+type TerminalPress = Parameters<GhosttyHost["isPressMove"]>[0];
 type TerminalMouseReport = ReturnType<GhosttyTerminalCore["encodeMouse"]>;
 
 export function resolveTerminalMouseData(
@@ -663,7 +705,7 @@ export class GhosttyTerminalSurface {
   private forceFullRender = true;
   private scrollbarDirty = true;
   private scrollbarState: GhosttyScrollbar | null = null;
-  private scrollbarPointerId: number | null = null;
+  private scrollbarPress: TerminalPress | null = null;
   private scrollbarPointerOffset = 0;
   private disposed = false;
   private resizeNotifyTimer: number | null = null;
@@ -680,6 +722,8 @@ export class GhosttyTerminalSurface {
   private selectionScrollTimer: number | null = null;
   private selectionScrollDelta = 0;
   private selectionPointer: { x: number; y: number } | null = null;
+  // The non-touch press the canvas holds captured, whatever it is doing.
+  private canvasPress: TerminalPress | null = null;
   private mouseReportingPointerId: number | null = null;
   private mouseReportingButton: number | null = null;
   private linkActivationPointerId: number | null = null;
@@ -722,9 +766,17 @@ export class GhosttyTerminalSurface {
   private copyShortcutToken = 0;
   private clearSelectionAfterCopy = false;
   private primedCopySelection = "";
+  // The focused textarea is also the IME buffer, which has to be empty when text arrives in it.
+  // It holds the cursor's line for screen readers only while keys come from a hardware keyboard,
+  // which the terminal encodes itself; an on-screen keyboard or IME would edit a mirrored line.
+  private hardwareKeys = false;
+  // The cursor's line when Up or Down was sent to the shell, until the shell redraws it.
+  private lineBeforeHistoryKey: string | null = null;
+  private inputMirrored = false;
   // Firefox pastes PRIMARY after a middle click the terminal already pasted or reported.
   private middleClickHandled = false;
   private wheelRemainder = 0;
+  private wheelTarget: "viewport" | "mouse" | "alternate" | null = null;
   private touchScroll: {
     pointerId: number;
     startX: number;
@@ -746,6 +798,8 @@ export class GhosttyTerminalSurface {
     canvas: HTMLCanvasElement,
     input: HTMLTextAreaElement,
     private readonly accessibleOutput: HTMLPreElement,
+    private readonly accessibleLine: HTMLDivElement,
+    private readonly lineAnnouncement: HTMLDivElement,
     scrollbar: HTMLDivElement,
     scrollbarThumb: HTMLDivElement,
     context: CanvasRenderingContext2D,
@@ -820,7 +874,26 @@ export class GhosttyTerminalSurface {
     // Keep output available in browse mode without announcing every streaming write.
     const accessibleOutput = document.createElement("pre");
     accessibleOutput.className = "sr-only";
-    mount.replaceChildren(canvas, accessibleOutput, input, scrollbar);
+    // The input's description: the cursor's line while the input itself has to stay empty.
+    // Hidden, so browse mode reads the line once, in the output above.
+    const accessibleLine = document.createElement("div");
+    accessibleLine.id = `t3-ghostty-line-${++accessibleLineIds}`;
+    accessibleLine.hidden = true;
+    input.setAttribute("aria-describedby", accessibleLine.id);
+    // Speaks a recalled command: the shell redraws the line after the screen reader has
+    // already read the focused input for the arrow key.
+    const lineAnnouncement = document.createElement("div");
+    lineAnnouncement.className = "sr-only";
+    lineAnnouncement.setAttribute("aria-live", "polite");
+    lineAnnouncement.setAttribute("aria-atomic", "true");
+    mount.replaceChildren(
+      canvas,
+      accessibleOutput,
+      accessibleLine,
+      lineAnnouncement,
+      input,
+      scrollbar,
+    );
 
     const context = canvas.getContext("2d", { alpha: false });
     if (!context) throw new Error("Canvas 2D is unavailable");
@@ -860,6 +933,8 @@ export class GhosttyTerminalSurface {
         canvas,
         input,
         accessibleOutput,
+        accessibleLine,
+        lineAnnouncement,
         scrollbar,
         scrollbarThumb,
         context,
@@ -915,6 +990,8 @@ export class GhosttyTerminalSurface {
     if (this.disposed) return;
     this.cancelSynchronizedRenderTimer();
     this.lastMouseMotionData = null;
+    this.wheelRemainder = 0;
+    this.wheelTarget = null;
     this.findCache = null;
     this.core.resetAndWrite(data);
     this.synchronizeMouseTrackingState();
@@ -1314,6 +1391,8 @@ export class GhosttyTerminalSurface {
     ) {
       this.canvas.remove();
       this.accessibleOutput.remove();
+      this.accessibleLine.remove();
+      this.lineAnnouncement.remove();
       this.input.remove();
       this.scrollbar.remove();
     }
@@ -1322,6 +1401,8 @@ export class GhosttyTerminalSurface {
   private readonly onKeyDown = (event: KeyboardEvent) => {
     // A consumed repeat still owes the original encoded press a release.
     if (!event.repeat) this.encodedKeyCodes.delete(event.code);
+    this.setHardwareKeys(isTerminalHardwareKey(event, this.composing));
+    this.clearLineAnnouncement();
     if (isTerminalAltGraphText(event) || !this.options.beforeKey(event)) return;
     // IME candidates belong to the textarea, even if the key also resembles
     // a local shortcut. Safari signals the initial composition with code 229.
@@ -1462,6 +1543,22 @@ export class GhosttyTerminalSurface {
     this.encodedKeyCodes.add(event.code);
     event.preventDefault();
     event.stopPropagation();
+    const snapshot = this.snapshot;
+    if (
+      snapshot &&
+      (event.key === "ArrowUp" || event.key === "ArrowDown") &&
+      !event.altKey &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.shiftKey &&
+      !this.core.isAlternateScreen()
+    ) {
+      this.lineBeforeHistoryKey = terminalCursorLine(
+        snapshot.rowData,
+        snapshot.cursorX,
+        snapshot.cursorY,
+      ).text.trimEnd();
+    }
     this.options.onData(data);
   };
 
@@ -1496,7 +1593,16 @@ export class GhosttyTerminalSurface {
   // A fresh press proves a release was missed; repeats can span a focus round trip.
   private readonly onWindowKeyDown = (event: KeyboardEvent) => {
     if (!event.repeat) this.encodedKeyCodes.delete(event.code);
+    // The key that opens or focuses the terminal never reaches the input.
+    if (isTerminalHardwareKey(event, this.composing)) this.setHardwareKeys(true);
   };
+
+  private setHardwareKeys(hardwareKeys: boolean): void {
+    if (this.hardwareKeys === hardwareKeys) return;
+    this.hardwareKeys = hardwareKeys;
+    if (hardwareKeys) this.requestRender();
+    else this.clearInputMirror();
+  }
 
   private readonly onFocus = () => {
     this.setFocused(true);
@@ -1535,6 +1641,7 @@ export class GhosttyTerminalSurface {
 
   private primeCopy(selection: string): void {
     this.primedCopySelection = selection;
+    this.inputMirrored = false;
     primeTerminalCopyInput(this.input, selection);
   }
 
@@ -1544,7 +1651,7 @@ export class GhosttyTerminalSurface {
   }
 
   private readonly onCopyEvent = (event: ClipboardEvent) => {
-    const selection = this.getSelection() || this.input.value;
+    const selection = this.getSelection() || (this.inputMirrored ? "" : this.input.value);
     // Menu Copy skips keydown; prime the textarea even without clipboardData for the native action.
     this.primeCopy(selection);
     const result = applyTerminalCopyEvent(selection, event.clipboardData);
@@ -1580,7 +1687,60 @@ export class GhosttyTerminalSurface {
     this.options.onData(this.core.encodePaste(data));
   };
 
+  // Text is about to land in the textarea; the input handler reads the whole value as typed.
+  private readonly onBeforeInput = () => {
+    this.clearInputMirror();
+  };
+
+  private clearLineAnnouncement(): void {
+    this.lineBeforeHistoryKey = null;
+    if (this.lineAnnouncement.textContent !== "") this.lineAnnouncement.textContent = "";
+  }
+
+  private clearInputMirror(): void {
+    if (!this.inputMirrored) return;
+    this.inputMirrored = false;
+    this.input.value = "";
+  }
+
+  private syncInputMirror(snapshot: GhosttySnapshot): void {
+    if (this.composing || this.primedCopySelection.length > 0) return;
+    const { text, caret } = this.focused
+      ? terminalCursorLine(snapshot.rowData, snapshot.cursorX, snapshot.cursorY)
+      : { text: "", caret: 0 };
+    if (!this.focused) this.clearLineAnnouncement();
+    // Shells can move cursor-home, erase, and redraw across frames; ignore unchanged or blank frames.
+    if (this.lineBeforeHistoryKey !== null) {
+      if (this.core.isAlternateScreen()) {
+        this.clearLineAnnouncement();
+      } else {
+        const line = text.trimEnd();
+        if (line.length > 0 && line !== this.lineBeforeHistoryKey) {
+          this.lineBeforeHistoryKey = null;
+          this.lineAnnouncement.textContent = text;
+        }
+      }
+    }
+    // An on-screen keyboard or IME needs the value empty, so the line is the description instead.
+    const description = this.hardwareKeys ? "" : text;
+    if (this.accessibleLine.textContent !== description) {
+      this.accessibleLine.textContent = description;
+    }
+    if (!this.focused || !this.hardwareKeys) {
+      this.clearInputMirror();
+      return;
+    }
+    // A value left by anything else is typed text on its way to the input handler.
+    if (!this.inputMirrored && this.input.value.length > 0) return;
+    if (this.input.value !== text) this.input.value = text;
+    this.inputMirrored = text.length > 0;
+    if (this.input.selectionStart !== caret || this.input.selectionEnd !== caret) {
+      this.input.setSelectionRange(caret, caret);
+    }
+  }
+
   private readonly onCompositionStart = () => {
+    this.clearInputMirror();
     this.clearPrimedCopy();
     this.clearCompositionInputSuppression();
     this.composing = true;
@@ -1676,7 +1836,7 @@ export class GhosttyTerminalSurface {
       this.mouseReportingButton = button;
       this.sendMouse("press", button, event);
       this.middleClickHandled = event.button === 1;
-      this.canvas.setPointerCapture(event.pointerId);
+      this.captureCanvasPress(event);
       return;
     }
     if (event.button === 1 && isMiddleClickPastePlatform()) {
@@ -1698,13 +1858,18 @@ export class GhosttyTerminalSurface {
         y: event.clientY,
         clickCount,
       };
-      this.canvas.setPointerCapture(event.pointerId);
+      this.captureCanvasPress(event);
       return;
     }
     this.clearHoveredLink();
     this.beginSelection(event, clickCount);
-    this.canvas.setPointerCapture(event.pointerId);
+    this.captureCanvasPress(event);
   };
+
+  private captureCanvasPress(event: PointerEvent): void {
+    this.canvasPress = { pointerId: event.pointerId, pointerType: event.pointerType };
+    this.canvas.setPointerCapture(event.pointerId);
+  }
 
   private recordSelectionClick(
     event: Pick<PointerEvent, "clientX" | "clientY" | "timeStamp">,
@@ -1769,7 +1934,14 @@ export class GhosttyTerminalSurface {
       this.scrollRows(delta.rows, event);
       return;
     }
-    if (this.linkActivationPointerId === event.pointerId) {
+    const press = this.canvasPress;
+    const pressId =
+      press !== null &&
+      this.canvas.hasPointerCapture(press.pointerId) &&
+      this.host.isPressMove(press, event)
+        ? press.pointerId
+        : null;
+    if (pressId !== null && this.linkActivationPointerId === pressId) {
       const origin = this.linkActivationOrigin;
       if (
         origin === null ||
@@ -1794,8 +1966,9 @@ export class GhosttyTerminalSurface {
     // Only DEC 1003 reports hover motion without a captured pressed button.
     const anyEventTracking = this.synchronizeMouseTrackingState();
     if (
-      this.mouseReportingPointerId === event.pointerId ||
-      (!this.canvas.hasPointerCapture(event.pointerId) &&
+      (pressId !== null && this.mouseReportingPointerId === pressId) ||
+      (pressId === null &&
+        !this.canvas.hasPointerCapture(event.pointerId) &&
         shouldReportTerminalMouse(anyEventTracking, event))
     ) {
       event.preventDefault();
@@ -1806,7 +1979,7 @@ export class GhosttyTerminalSurface {
       return;
     }
     this.lastMouseMotionData = null;
-    if (!this.selectionAnchorScreen || !this.canvas.hasPointerCapture(event.pointerId)) {
+    if (!this.selectionAnchorScreen || pressId === null) {
       this.updateHoverCursor(event);
       return;
     }
@@ -1999,6 +2172,7 @@ export class GhosttyTerminalSurface {
       return;
     }
     this.setSelectionAutoscroll(0);
+    if (this.canvasPress?.pointerId === event.pointerId) this.canvasPress = null;
     if (this.linkActivationPointerId === event.pointerId) {
       event.preventDefault();
       event.stopPropagation();
@@ -2052,25 +2226,37 @@ export class GhosttyTerminalSurface {
   private readonly onWheel = (event: WheelEvent) => {
     if (event.deltaY === 0) return;
     event.preventDefault();
-    const delta = terminalWheelDeltaRows(
-      event,
-      this.metrics.height,
-      this.rows,
-      this.wheelRemainder,
-    );
+    const target = this.wheelScrollTarget(event);
+    const remainder = target === this.wheelTarget ? this.wheelRemainder : 0;
+    const delta = terminalWheelDeltaRows(event, this.metrics.height, this.rows, remainder);
+    this.wheelTarget = target;
     this.wheelRemainder = delta.remainder;
-    this.scrollRows(delta.rows, event);
+    this.scrollRows(delta.rows, event, target);
   };
 
-  private scrollRows(rows: number, event: MouseEvent): void {
+  private wheelScrollTarget(event: MouseEvent): "viewport" | "mouse" | "alternate" {
+    if (event.currentTarget === this.scrollbar && !this.scrollbar.hidden) {
+      // The visible scrollbar is a local scrollback control, not part of the
+      // application's mouse-reporting grid.
+      return "viewport";
+    }
+    if (shouldReportTerminalMouse(this.core.isMouseTracking(), event)) return "mouse";
+    if (this.core.isAlternateScreen()) return "alternate";
+    return "viewport";
+  }
+
+  private scrollRows(
+    rows: number,
+    event: MouseEvent,
+    target = this.wheelScrollTarget(event),
+  ): void {
     if (rows === 0) return;
-    const magnitude = Math.abs(rows);
-    if (shouldReportTerminalMouse(this.core.isMouseTracking(), event)) {
+    if (target === "mouse") {
       const button = rows < 0 ? 4 : 5;
-      this.sendMouse("press", button, event, magnitude);
+      this.sendMouse("press", button, event, Math.abs(rows));
       return;
     }
-    if (this.core.isAlternateScreen()) {
+    if (target === "alternate") {
       // Alternate screens have no scrollback; send arrow keys like xterm.
       this.options.onData(terminalWheelArrowData(rows, this.core.isApplicationCursorKeys()));
       return;
@@ -2114,29 +2300,43 @@ export class GhosttyTerminalSurface {
     if (geometry === null) return;
     event.preventDefault();
     event.stopPropagation();
-    this.scrollbarPointerId = event.pointerId;
+    this.scrollbarPress = { pointerId: event.pointerId, pointerType: event.pointerType };
     this.scrollbarPointerOffset =
       event.target === this.scrollbarThumb
         ? event.clientY - bounds.top - geometry.thumbTop
         : geometry.thumbHeight / 2;
     this.scrollbar.setPointerCapture(event.pointerId);
+    // WSLg moves arrive as an uncaptured pen that can leave the track, so follow them on the window.
+    this.view.addEventListener("pointermove", this.onScrollbarPointerMove, { capture: true });
     this.scrollbarToPointer(event.clientY, bounds);
   };
 
   private readonly onScrollbarPointerMove = (event: PointerEvent) => {
-    if (event.pointerId !== this.scrollbarPointerId || this.scrollbarState === null) return;
+    if (
+      this.scrollbarPress === null ||
+      this.scrollbarState === null ||
+      !this.host.isPressMove(this.scrollbarPress, event)
+    ) {
+      return;
+    }
     event.preventDefault();
+    event.stopPropagation();
     this.scrollbarToPointer(event.clientY, this.scrollbar.getBoundingClientRect());
   };
 
   private readonly onScrollbarPointerUp = (event: PointerEvent) => {
-    if (event.pointerId !== this.scrollbarPointerId) return;
+    if (event.pointerId !== this.scrollbarPress?.pointerId) return;
     event.preventDefault();
-    this.scrollbarPointerId = null;
+    this.endScrollbarPress();
     if (this.scrollbar.hasPointerCapture(event.pointerId)) {
       this.scrollbar.releasePointerCapture(event.pointerId);
     }
   };
+
+  private endScrollbarPress(): void {
+    this.scrollbarPress = null;
+    this.view.removeEventListener("pointermove", this.onScrollbarPointerMove, { capture: true });
+  }
 
   private readonly onScrollbarKeyDown = (event: KeyboardEvent) => {
     const state = this.readScrollbarState();
@@ -2177,6 +2377,7 @@ export class GhosttyTerminalSurface {
     this.view.addEventListener("keydown", this.onWindowKeyDown, { capture: true });
     this.input.addEventListener("focus", this.onFocus);
     this.input.addEventListener("blur", this.onBlur);
+    this.input.addEventListener("beforeinput", this.onBeforeInput);
     this.input.addEventListener("input", this.onInput);
     this.input.addEventListener("paste", this.onPaste);
     this.input.addEventListener("copy", this.onCopyEvent);
@@ -2209,6 +2410,7 @@ export class GhosttyTerminalSurface {
     this.view.removeEventListener("keydown", this.onWindowKeyDown, { capture: true });
     this.input.removeEventListener("focus", this.onFocus);
     this.input.removeEventListener("blur", this.onBlur);
+    this.input.removeEventListener("beforeinput", this.onBeforeInput);
     this.input.removeEventListener("input", this.onInput);
     this.input.removeEventListener("paste", this.onPaste);
     this.input.removeEventListener("copy", this.onCopyEvent);
@@ -2230,6 +2432,7 @@ export class GhosttyTerminalSurface {
     this.scrollbar.removeEventListener("pointerup", this.onScrollbarPointerUp);
     this.scrollbar.removeEventListener("pointercancel", this.onScrollbarPointerUp);
     this.scrollbar.removeEventListener("keydown", this.onScrollbarKeyDown);
+    this.endScrollbarPress();
     this.view.removeEventListener("pointerup", this.onWindowPointerRelease);
     this.view.removeEventListener("pointercancel", this.onWindowPointerRelease);
   }
@@ -2406,6 +2609,7 @@ export class GhosttyTerminalSurface {
         : {}),
     });
     this.positionInput();
+    this.syncInputMirror(this.snapshot);
     this.renderedCursorY =
       this.cursorOn && this.snapshot.cursorVisible && this.snapshot.cursorY >= 0
         ? this.snapshot.cursorY

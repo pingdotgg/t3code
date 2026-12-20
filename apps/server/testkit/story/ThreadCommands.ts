@@ -202,14 +202,21 @@ export const Thread = {
     } = {},
   ): CommandBuilder => ({
     _tag: "CommandBuilder",
-    label: `resume last ${options.from ?? "interrupted"} run`,
+    label:
+      options.from === undefined
+        ? "resume last interrupted or failed run"
+        : `resume last ${options.from} run`,
     threadId,
     build: Effect.fn("Story.Thread.continue")(function* (ctx, tid) {
       const { runs } = yield* projectionOf(ctx.orchestrator, tid);
-      const from = options.from ?? "interrupted";
+      const from = options.from;
       const source = yield* orFail(
-        runs.findLast((run) => run.status === from),
-        `Thread.continue: ${tid} has no ${from} run`,
+        runs.findLast((run) =>
+          from === undefined
+            ? run.status === "interrupted" || run.status === "failed"
+            : run.status === from,
+        ),
+        `Thread.continue: ${tid} has no ${from ?? "interrupted or failed"} run`,
       );
       const { from: _from, ...sendOptions } = options;
       return {

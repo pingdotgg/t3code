@@ -128,6 +128,7 @@ function commandPaletteRowsAreEqual(previous: CommandPaletteRow, next: CommandPa
 interface CommandPaletteVirtualizedResultsProps extends Omit<CommandPaletteResultsProps, "groups"> {
   rows: ReadonlyArray<CommandPaletteRow>;
   listRef: RefObject<LegendListRef | null>;
+  onHoverItem?: (value: string) => void;
 }
 
 /** Pass flat items with virtualized to Command, scroll highlights via listRef, and handle Enter for
@@ -136,6 +137,7 @@ export function CommandPaletteVirtualizedResults(props: CommandPaletteVirtualize
   const { listRef } = props;
   // The palette rebuilds its handler every render; a stable one keeps rows from re-rendering.
   const onExecuteItem = useStableCallback(props.onExecuteItem);
+  const onHoverItem = useStableCallback((value: string) => props.onHoverItem?.(value));
   const [scrollFade, setScrollFade] = useState({ top: false, bottom: false });
   const updateScrollFade = () => {
     const metrics = listRef.current?.getState();
@@ -183,6 +185,7 @@ export function CommandPaletteVirtualizedResults(props: CommandPaletteVirtualize
               isActive={props.highlightedItemValue === row.item.value}
               isPending={props.pendingItemValue === row.item.value}
               onExecuteItem={onExecuteItem}
+              onHoverItem={onHoverItem}
             />
           )
         }
@@ -269,7 +272,12 @@ function CommandPaletteResultContent({
             {title}
           </span>
           {inlineDescription ? (
-            <span className="min-w-0 max-w-[45%] shrink-0 truncate text-muted-foreground/70 text-xs">
+            <span
+              className="min-w-0 max-w-[45%] shrink-0 truncate text-muted-foreground/70 text-xs"
+              dir={
+                typeof inlineDescription === "string" ? textDirection(inlineDescription) : undefined
+              }
+            >
               {inlineDescription}
             </span>
           ) : null}
@@ -303,6 +311,7 @@ const CommandPaletteResultRow = memo(function CommandPaletteResultRow(props: {
     item: CommandPaletteActionItem | CommandPaletteSubmenuItem,
     event?: ReactMouseEvent<HTMLElement>,
   ) => void;
+  onHoverItem?: (value: string) => void;
 }) {
   const gt = useGT();
   const shortcutLabel = props.item.shortcutCommand
@@ -337,6 +346,10 @@ const CommandPaletteResultRow = memo(function CommandPaletteResultRow(props: {
               (typeof props.item.title === "string" ? props.item.title : "Thread"),
           );
         }
+      }}
+      // Base UI reports no hover on the row it already highlights, which can differ from the active row.
+      onMouseMove={() => {
+        if (!props.isActive) props.onHoverItem?.(props.item.value);
       }}
       onMouseDown={(event) => {
         event.preventDefault();

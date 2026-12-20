@@ -31,13 +31,15 @@ it("drops spans that ended outside the window and counts unreadable lines", () =
     "{not json",
     JSON.stringify({ name: "no-duration" }),
     JSON.stringify({ name: "far-future", durationMs: 1, endTimeUnixNano: "9".repeat(22) }),
+    JSON.stringify({ name: "blank-end", durationMs: 1, endTimeUnixNano: "" }),
+    JSON.stringify({ name: "space-end", durationMs: 1, endTimeUnixNano: "   " }),
     JSON.stringify({ name: "at-cutoff", durationMs: 4, endTimeUnixNano: String(cutoff) }),
     JSON.stringify({ name: "now", durationMs: 2, endTimeUnixNano: String(nextMs - 1n) }),
     JSON.stringify({ name: "next-ms", durationMs: 1, endTimeUnixNano: String(nextMs) }),
   ].forEach(summarizer.addLine);
   const summary = summarizer.finish();
 
-  assert.strictEqual(summary.skippedLineCount, 3);
+  assert.strictEqual(summary.skippedLineCount, 5);
   assert.deepStrictEqual(
     summary.spans.map((entry) => [entry.name, entry.count]),
     [

@@ -28,6 +28,7 @@ import { ServerSettingsService } from "../serverSettings.ts";
 import {
   backgroundCompactionApplyReason,
   backgroundCompactionMatches,
+  backgroundCompactionTokenCounts,
   invalidatesBackgroundCompaction,
   providerThreadUsageByRun,
   shouldPrepareBackgroundCompaction,
@@ -193,6 +194,8 @@ describe("invalidatesBackgroundCompaction", () => {
       event("provider-session.updated", { id: source.providerSessionId, status: "error" }),
       // Stop or Force stop, which can keep the session alive for a queued follow-up.
       event("run.updated", run(2, { status: "interrupted" })),
+      // Rollback discards runs the copy was built from, even with the same native session.
+      event("run.updated", run(2, { status: "rolled_back" })),
     ];
     for (const movedOn of moved) {
       expect(invalidatesBackgroundCompaction(source, movedOn), movedOn.type).toBe(true);
@@ -226,6 +229,10 @@ describe("invalidatesBackgroundCompaction", () => {
       event(
         "run.updated",
         run(2, { status: "interrupted", providerThreadId: ProviderThreadId.make("other") }),
+      ),
+      event(
+        "run.updated",
+        run(2, { status: "rolled_back", providerThreadId: ProviderThreadId.make("other") }),
       ),
     ];
     for (const kept of unchanged) {
@@ -296,6 +303,10 @@ describe("backgroundCompactionApplyReason", () => {
         message: "compaction",
         usageByRun: [usage(60_000, 2)],
       });
+    expect(backgroundCompactionTokenCounts(compaction, usage(60_000, 2))).toEqual({
+      beforeTokenCount: 60_000,
+      afterTokenCount: 23_000,
+    });
     expect(reason(8_000)).toBe("compaction_command");
     expect(reason(55_000)).toBe("does_not_fit");
     expect(reason(8_000, 1_000)).toBe("does_not_fit");
