@@ -337,6 +337,10 @@ export const pickFolder = DesktopIpc.makeIpcMethod({
       targetId.startsWith(DesktopWslBackend.WSL_INSTANCE_ID_PREFIX);
     // Match the orchestrator's persisted distro fallback for wsl:default.
     const wslDistro = useWsl ? (wslDistroFromTarget ?? settings.wslDistro) : null;
+    // The target can outlive WSL itself; without WSL the lookups below run its install stub.
+    if (useWsl && !(yield* wslEnvironment.recheckAvailability)) {
+      return null;
+    }
     const defaultPath = useWsl
       ? Option.fromNullishOr(
           resolveWslPickFolderDefaultPath(

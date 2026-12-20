@@ -19,7 +19,6 @@ import type {
   ComposerContextRecord,
   AppContextRecord,
   CuaApplication,
-  EnvironmentContextRecord,
   EnvironmentId,
   MachineMentionRecord,
   FileContextRecord,
@@ -54,7 +53,7 @@ import {
 import {
   type ComposerContextReference,
   producerIdFromComposerContextId,
-} from "./composerContextReferences";
+} from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import type { ComposerFileAttachment, ComposerImageAttachment } from "~/composerDraftStore";
 import type { AttachmentUploadState } from "./attachmentUploadState";
 import {
@@ -455,19 +454,6 @@ export function appContextRecord(
     name: app.name,
     ...(app.bundleId !== undefined ? { bundleId: app.bundleId } : {}),
     ...(app.launchPath !== undefined ? { launchPath: app.launchPath } : {}),
-  };
-}
-
-export function environmentContextRecord(
-  environmentId: EnvironmentId,
-  label: string,
-): EnvironmentContextRecord {
-  return {
-    version: 1,
-    kind: "environment",
-    contextId: toKindScopedComposerContextId("environment", environmentId),
-    label: sanitizeComposerContextLabel(label, "environment"),
-    environmentId,
   };
 }
 

@@ -115,6 +115,7 @@ export type TimelineEntry = (
       readonly createdAt: string;
       readonly message: ChatMessage;
       readonly projectedItem?: OrchestrationV2ProjectedTurnItem;
+      readonly optimistic?: true;
     }
   | {
       readonly id: string;
@@ -375,6 +376,7 @@ function projectedWorkEntryTone(item: OrchestrationV2TurnItem): WorkLogEntry["to
 function providerErrorPresentation(
   item: Extract<OrchestrationV2TurnItem, { readonly type: "error" }>,
   resolve: MessageResolver = mSource,
+  locale?: string,
 ): { readonly label: string; readonly detail: string } {
   if (item.retry === undefined) {
     return {
@@ -429,7 +431,7 @@ function providerErrorPresentation(
       ? item.retry.retryDelayMs < 1_000
         ? ` ${resolve(msg`Retrying in ${{ delay: item.retry.retryDelayMs }}ms.`)}`
         : ` ${resolve(
-            msg`Retrying in ${{ delay: (item.retry.retryDelayMs / 1_000).toFixed(1).replace(/\.0$/u, "") }}s.`,
+            msg`Retrying in ${{ delay: new Intl.NumberFormat(locale ?? "en-US", { maximumFractionDigits: 1, useGrouping: false }).format(item.retry.retryDelayMs / 1_000) }}s.`,
           )}`
       : "";
   return {
@@ -538,7 +540,7 @@ function projectedWorkEntry(
         ...(item.level === "info" ? {} : { sourceActivityKind: "runtime.warning" }),
       };
     case "error": {
-      const presentation = providerErrorPresentation(item, resolve);
+      const presentation = providerErrorPresentation(item, resolve, locale);
       return {
         ...common,
         ...presentation,
@@ -906,6 +908,7 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
       entries.push({
         id: message.id,
         kind: "message",
+        optimistic: true,
         createdAt: message.createdAt,
         message,
       });

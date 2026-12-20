@@ -39,6 +39,7 @@ Tools that act as a running T3 thread (`delegate_task`, `create_threads`, `reque
 
 - **Computer Use** (`computer_*`): apps your default permission profile does not cover are approved in your MCP client, which asks you. One approval lasts for that client's sign-in until the T3 Code server restarts. A client that cannot ask needs a per-app override in **Settings → Control** instead.
 - Use `t3_thread_launch` + `t3_thread_wait` / `t3_thread_read` to run and follow work.
+- If a launch reply is lost, call `t3_thread_list` from the same session with the original `clientRequestId`, project and environment. Use `allProjects: true` for Scratch. An empty list can mean the launch is still in flight. Retrying `t3_thread_launch` can start work if the first request never arrived.
 - Pass `projectId` or `threadId` explicitly (or `allProjects: true` on `t3_thread_list`).
 - **MCP Events (`io.modelcontextprotocol/events`)**: Bots can poll, stream, or subscribe via HTTPS webhooks (up to 1-hour leases; latest 1,000 milestones buffered in memory) for turn, approval, guest, PR watch, and workflow events. For local webhook testing, set `T3CODE_MCP_WEBHOOK_ALLOWED_HOSTS=localhost,127.0.0.1` on the server.
 

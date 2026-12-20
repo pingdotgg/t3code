@@ -42,6 +42,17 @@ describe("detectComposerTrigger", () => {
     }
   });
 
+  it("finds the last space before a mention in long unbroken text", () => {
+    const lengths = [1, 1022, 1023, 1024, 1025, 2047, 2048, 2049];
+    for (const before of lengths) {
+      for (const after of lengths) {
+        const prefix = `${"b".repeat(before)} `;
+        const text = `${prefix}@${"a".repeat(after)}`;
+        expect(detectComposerTrigger(text, text.length)?.rangeStart).toBe(prefix.length);
+      }
+    }
+  });
+
   it.each([
     ["Run /tmp/build.sh", "Run /tmp/build.sh".length],
     ["/etc/hosts", "/etc/hosts".length],
@@ -96,7 +107,7 @@ describe("detectComposerTrigger", () => {
     },
   );
 
-  it.each(["$"])("detects %s skill prefixes and their source range", (prefix) => {
+  it.each(["$", ":"])("detects %s skill prefixes and their source range", (prefix) => {
     const text = `Use ${prefix}review`;
     expect(detectComposerTrigger(text, text.length)).toEqual({
       kind: "skill",
@@ -141,6 +152,7 @@ describe("detectComposerTrigger", () => {
 
   it.each([
     "budget $9.99",
+    "[budget $50]",
     "*about $20/month*",
     "**Total: $5**",
     "~~was $10~~",
@@ -154,11 +166,14 @@ describe("detectComposerTrigger", () => {
     "worth $3tn.",
     "only $5+tax",
     "£20+VAT/month",
+    "at 12:30",
+    "smile :)",
+    "pause :...",
   ])("does not open the skill menu for the amount in %j", (text) =>
     expect(detectComposerTrigger(text, text.length)).toBeNull(),
   );
 
-  it.each(["$"])("still detects the skill prefix %j", (text) => {
+  it.each(["$", ":", ":2fa", ":123"])("still detects the skill prefix %j", (text) => {
     expect(detectComposerTrigger(text, text.length)).toMatchObject({
       kind: "skill",
       query: text.slice(1),
@@ -194,6 +209,8 @@ describe("parseSideChatCommand", () => {
       prompt: "why does this fail?\nline two",
     });
     expect(parseSideChatCommand("/btw check @src/a.ts")).toEqual({ prompt: "check @src/a.ts" });
+    expect(parseSideChatCommand("/btw /BTW why?")).toEqual({ prompt: "why?" });
+    expect(parseSideChatCommand("/side /btw returns 404")).toEqual({ prompt: "/btw returns 404" });
   });
 
   it("keeps the first line's indentation of a fragment on the lines after /side", () => {
