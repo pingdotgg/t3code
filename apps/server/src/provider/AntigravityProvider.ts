@@ -233,6 +233,7 @@ function isMissingInstallation(
 
 interface AntigravityProviderState {
   readonly draft: ServerProviderDraft;
+  readonly licenseError?: string | undefined;
   readonly authRevision: number;
   readonly supportsAudioInput: boolean;
 }
@@ -366,9 +367,14 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       yield* options.rememberRuntimeModes(next);
     }
   });
-  const getSnapshot = SubscriptionRef.get(metadata).pipe(
-    Effect.flatMap((state) => options.stampIdentity(state.draft)),
-  );
+  // A local health probe and session/new can succeed without a license to run a turn.
+  const stampSnapshot = ({ draft, licenseError }: AntigravityProviderState) =>
+    options.stampIdentity(
+      licenseError && draft.status === "ready"
+        ? { ...draft, status: "error", message: licenseError }
+        : draft,
+    );
+  const getSnapshot = SubscriptionRef.get(metadata).pipe(Effect.flatMap(stampSnapshot));
 
   // The quota read can take 30 seconds, so it never blocks readiness or a session start.
   // One read at a time; sign-in, sign-out and revoked access interrupt it, so no stale read lands.
@@ -415,6 +421,8 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
               ...state,
               // An older health check or session must not relabel these windows.
               authRevision: cliRead ? state.authRevision + 1 : state.authRevision,
+              licenseError:
+                cliRead && isOtherAccount(draft, cliEmail) ? undefined : state.licenseError,
               draft: {
                 ...draft,
                 auth: cliRead ? { ...draft.auth, email: cliEmail } : draft.auth,
@@ -511,6 +519,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
             : authUncheckedMessage);
       return {
         ...state,
+        licenseError: accountChanged ? undefined : state.licenseError,
         draft: {
           ...draft,
           auth: {
@@ -565,7 +574,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     if (initialized && (discarded || !(yield* PublishingUsage))) {
       yield* refreshUsage(!accountChanged);
     }
-    return yield* options.stampIdentity(next.draft);
+    return yield* stampSnapshot(next);
   });
 
   const resolveMaintenance =
@@ -593,11 +602,12 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         // Enrichment retains the published windows. Let the health check publish a new
         // identity and its windows together.
         Stream.runForEach(
-          Effect.fnUntraced(function* ({ draft }) {
+          Effect.fnUntraced(function* (state) {
+            const { draft } = state;
             const published = yield* getPublished;
             if (published.usageLimits?.windows.length && published.auth.email !== draft.auth.email)
               return;
-            yield* publishSnapshot(yield* options.stampIdentity(draft));
+            yield* publishSnapshot(yield* stampSnapshot(state));
           }),
         ),
       ),
@@ -643,6 +653,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         draft.slashCommands;
       const next = {
         authRevision: state.authRevision + 1,
+        licenseError: accountChanged ? undefined : state.licenseError,
         supportsAudioInput,
         draft: {
           ...draft,
@@ -865,6 +876,12 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       }),
     } satisfies ManagedServerProvider,
     onSessionStarted,
+    onLicenseError: (licenseError: string | undefined) =>
+      SubscriptionRef.updateSome(metadata, (state) =>
+        state.draft.auth.status === "authenticated" && state.licenseError !== licenseError
+          ? Option.some({ ...state, licenseError })
+          : Option.none(),
+      ),
     onConfigOptionsUpdated,
     onAvailableCommands,
     // The new sign-in may be another account. Clear and republish its limits so a failed read
@@ -873,7 +890,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       Effect.andThen(
         SubscriptionRef.update(metadata, (state) => {
           const { usageLimits: _previousAccount, ...draft } = state.draft;
-          return { ...state, draft };
+          return { ...state, draft, licenseError: undefined };
         }),
       ),
       Effect.andThen(

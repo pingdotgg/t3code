@@ -23,6 +23,10 @@ const errorPayload = (error: string) =>
       `Agent execution terminated due to error.\u0012agent executor error: ${error}: ${error}\n(1) attached stack trace\n  -- stack trace:`,
     ),
   ]);
+// Antigravity 1.6.1 returned end_turn for this 403 from a local Gemini endpoint.
+const LICENSE_ERROR = errorPayload(
+  "Error 403, Message: You do not have a valid license of this product. Please contact your administrator to request a license. If you are not an enterprise user and believe you are receiving this message as an error, please try using the latest version and logging in again. (#3501), Status: PERMISSION_DENIED, Details: []",
+);
 // An unparsable reset timestamp must not hide the reset delay, nor a retry delay outrank it.
 const QUOTA_ERROR = errorPayload(
   "Error 429, Message: Quota exhausted for test model., Status: RESOURCE_EXHAUSTED, Details: [map[@type:type.googleapis.com/google.rpc.RetryInfo retryDelay:42s] map[@type:type.googleapis.com/google.rpc.ErrorInfo domain:googleapis.com metadata:map[quotaResetDelay:3600s quotaResetTimeStamp:soon] reason:QUOTA_EXHAUSTED]]",
@@ -166,13 +170,22 @@ describe("watchAntigravityPromptOutcome", () => {
           database.close();
         }
       };
+      const licenseChanges: Array<string | undefined> = [];
       const turn = (
         steps: ReadonlyArray<readonly [number, Uint8Array]>,
         result: EffectAcpSchema.PromptResponse = { stopReason: "end_turn" },
         options?: { readonly retired?: boolean },
       ) =>
         Effect.gen(function* () {
-          const check = yield* watchAntigravityPromptOutcome(profileDirectory, sessionId);
+          const check = yield* watchAntigravityPromptOutcome(
+            profileDirectory,
+            sessionId,
+            undefined,
+            (message) =>
+              Effect.sync(() => {
+                licenseChanges.push(message);
+              }),
+          );
           appendSteps(steps);
           return failureOf(yield* check(result, options));
         });
@@ -180,12 +193,27 @@ describe("watchAntigravityPromptOutcome", () => {
       const reply = Buffer.from("FIXTURE_OK");
 
       // The first prompt creates the session log.
+      const licenseMessage =
+        "This Google account lacks a valid Antigravity license (#3501). Check your subscription or switch to a licensed account.";
+      assert.deepEqual(
+        yield* turn([
+          [USER_INPUT, input],
+          [ERROR_MESSAGE, LICENSE_ERROR],
+        ]),
+        reusable({
+          class: "permission_error",
+          code: "INVALID_LICENSE",
+          message: licenseMessage,
+          retryable: false,
+        }),
+      );
       assert.isUndefined(
         yield* turn([
           [USER_INPUT, input],
           [PLANNER_RESPONSE, reply],
         ]),
       );
+      assert.deepEqual(licenseChanges, [licenseMessage, undefined]);
       assert.deepEqual(
         yield* turn([
           [USER_INPUT, input],

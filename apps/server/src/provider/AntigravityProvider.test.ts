@@ -428,6 +428,33 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
     }),
   );
 
+  it.effect(
+    "keeps a license failure across local checks until a turn succeeds or the account changes",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness();
+        yield* harness.initialize;
+        yield* harness.provider.onSessionStarted(started, "/workspace");
+        const message = "Antigravity license required (#3501)";
+        const licenseFailure = yield* (yield* harness.nextPublish(
+          (snapshot) => snapshot.message === message,
+        )).pipe(Effect.forkChild({ startImmediately: true }));
+        yield* harness.provider.onLicenseError(message);
+        expect((yield* Fiber.join(licenseFailure)).status).toBe("error");
+        yield* harness.provider.onSessionStarted(started, "/workspace");
+        expect(yield* harness.provider.snapshot.refresh).toMatchObject({
+          status: "error",
+          auth: { status: "authenticated" },
+          message,
+        });
+        yield* harness.provider.onLicenseError(undefined);
+        expect((yield* harness.provider.snapshot.getSnapshot).status).toBe("ready");
+        yield* harness.provider.onLicenseError(message);
+        yield* harness.provider.onSignedIn;
+        expect((yield* harness.provider.snapshot.getSnapshot).message).not.toBe(message);
+      }),
+  );
+
   it.effect("clears all account metadata on authentication failure", () =>
     Effect.gen(function* () {
       const auth = { type: "gemini-api-key", label: "Gemini API key" };

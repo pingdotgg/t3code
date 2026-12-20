@@ -1236,6 +1236,7 @@ export const AntigravityDriver: ProviderDriver<
             provider
               .onSessionStarted(started, cwd, session)
               .pipe(Effect.andThen(authFlow.onSignedInElsewhere)),
+          onLicenseError: provider.onLicenseError,
           onSessionEvent: (event, cwd) => {
             if (event._tag === "ConfigOptionsUpdated") {
               return provider.onConfigOptionsUpdated(event.configOptions);

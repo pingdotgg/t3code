@@ -277,6 +277,20 @@ function turnFailure(
   const apiError = API_ERROR.exec(text) ?? statusError(text);
   const reusable = (failure: OrchestrationV2ProviderFailure) =>
     ({ failure, threadDisposition: "reusable" }) as const;
+  if (
+    text.includes("(#3501)") &&
+    text.includes("You do not have a valid license of this product")
+  ) {
+    return reusable(
+      makeProviderFailure({
+        class: "permission_error",
+        code: "INVALID_LICENSE",
+        message:
+          "This Google account lacks a valid Antigravity license (#3501). Check your subscription or switch to a licensed account.",
+        retryable: false,
+      }),
+    );
+  }
   if (stopReason === "refusal" || QUOTA_EXHAUSTED.test(text)) {
     return reusable(
       makeProviderFailure({
@@ -389,6 +403,7 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
   profileDirectory: string,
   sessionId: string,
   turnStart?: PromptOutcomeCheck,
+  onLicenseError?: (message: string | undefined) => Effect.Effect<void>,
 ) {
   const typedOnly: PromptOutcomeCheck = (result) =>
     DateTime.now.pipe(Effect.map((now) => turnFailure(result.stopReason, undefined, now)));
@@ -469,6 +484,13 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
     const retired = options?.retired === true;
     const now = retired ? undefined : yield* DateTime.now;
     const failure = turnFailure(result.stopReason, step, now);
+    if (onLicenseError && !retired) {
+      if (failure?.failure.code === "INVALID_LICENSE") {
+        yield* onLicenseError(failure.failure.message);
+      } else if (failure === undefined && step?.type === PLANNER_RESPONSE_STEP_TYPE) {
+        yield* onLicenseError(undefined);
+      }
+    }
     // The reply finished but session/prompt never answered.
     const finished = retired && failure === undefined && step?.plannerFinal === true;
     return finished ? ("completed" as const) : failure;
