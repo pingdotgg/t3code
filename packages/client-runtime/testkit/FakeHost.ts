@@ -225,6 +225,8 @@ export interface RecordedHostHttpRequest {
   readonly pathname: string;
   readonly headers: Readonly<Record<string, string>>;
   readonly body: string | null;
+  /** The body as sent, for binary payloads that `body`'s text decoding would garble. */
+  readonly bytes: Uint8Array | null;
   readonly aborted: boolean;
 }
 
@@ -233,6 +235,7 @@ export type HostHttpHandler = (request: {
   readonly method: string;
   readonly headers: Headers;
   readonly body: string | null;
+  readonly bytes: Uint8Array | null;
   readonly signal: AbortSignal | undefined;
 }) => Effect.Effect<Response, FakeHostNetworkError>;
 
@@ -396,6 +399,14 @@ export interface FakeHost {
   /** Wait for at least `count` sockets to have been created on this host. */
   awaitSocket: (index?: number) => Effect.Effect<FakeWebSocket>;
 }
+
+const readFetchBytes = (body: BodyInit | null | undefined): Uint8Array | null => {
+  if (body === null || body === undefined) return null;
+  if (typeof body === "string") return new TextEncoder().encode(body);
+  if (body instanceof Uint8Array) return body;
+  if (body instanceof ArrayBuffer) return new Uint8Array(body);
+  return null;
+};
 
 const readFetchBody = (body: BodyInit | null | undefined): string | null => {
   if (body === null || body === undefined) return null;
@@ -626,6 +637,7 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
     method: string,
     headers: Headers,
     body: string | null,
+    bytes: Uint8Array | null,
     behavior: HostEndpointBehavior,
   ): Effect.Effect<Response, FakeHostNetworkError> =>
     Effect.gen(function* () {
@@ -641,11 +653,11 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
 
       const custom = customHttpHandlers.get(url.pathname);
       if (custom !== undefined) {
-        return yield* custom({ url, method, headers, body, signal: undefined });
+        return yield* custom({ url, method, headers, body, bytes, signal: undefined });
       }
       for (const entry of customHttpPatternHandlers.values()) {
         if (entry.match(url.pathname)) {
-          return yield* entry.handler({ url, method, headers, body, signal: undefined });
+          return yield* entry.handler({ url, method, headers, body, bytes, signal: undefined });
         }
       }
 
@@ -806,19 +818,21 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
       headerRecord[key] = value;
     });
     const body = readFetchBody(init.body);
+    const bytes = readFetchBytes(init.body);
     const record = {
       method: (init.method ?? "GET").toUpperCase(),
       url: url.toString(),
       pathname: url.pathname,
       headers: headerRecord,
       body,
+      bytes,
       aborted: false,
     };
     httpRequests.push(record);
     return runAbortable(
       services,
       scope,
-      defaultHttpEffect(url, record.method, headers, body, behavior),
+      defaultHttpEffect(url, record.method, headers, body, bytes, behavior),
       init.signal ?? undefined,
       () => {
         record.aborted = true;

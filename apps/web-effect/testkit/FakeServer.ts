@@ -22,6 +22,7 @@ import {
 } from "@t3tools/contracts";
 import type { FakeHost } from "@t3tools/client-runtime/testkit/FakeHost";
 import { threadProjection } from "@t3tools/client-runtime/testkit/Orchestration";
+import { decodeSpeechPcmRequest } from "@t3tools/shared/speech";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -284,7 +285,18 @@ export const makeFakeServer = (host: FakeHost, options: FakeServerOptions = {}) 
 
   const voiceOptions = options.voice ?? {};
   const transcribe = voiceOptions.transcribe ?? (() => Effect.succeed("hello world"));
-  const transcriptions: Array<{ readonly cloudProvider: string | null }> = [];
+  // Each transcription as the server decodes it: its provider and the samples it heard.
+  const transcriptions: Array<{
+    readonly cloudProvider: string | null;
+    readonly samples: Float32Array;
+  }> = [];
+  const heard = (bytes: Uint8Array | null) => {
+    if (bytes === null) return new Float32Array();
+    const { pcm } = decodeSpeechPcmRequest(bytes);
+    return pcm instanceof Float32Array
+      ? pcm
+      : new Float32Array(pcm.buffer.slice(pcm.byteOffset, pcm.byteOffset + pcm.byteLength));
+  };
   let modelInstalled = voiceOptions.model !== "missing";
   const speechModels = () => ({
     models: [
@@ -324,8 +336,8 @@ export const makeFakeServer = (host: FakeHost, options: FakeServerOptions = {}) 
       ),
     ),
   };
-  route(host, "/api/voice/transcribe", () => {
-    transcriptions.push({ cloudProvider: null });
+  route(host, "/api/voice/transcribe", ({ bytes }) => {
+    transcriptions.push({ cloudProvider: null, samples: heard(bytes) });
     return orFailure(transcribe({ cloudProvider: null }), (text) =>
       Response.json(encodeTranscript({ text })),
     );
@@ -333,9 +345,9 @@ export const makeFakeServer = (host: FakeHost, options: FakeServerOptions = {}) 
   host.setHttpPatternHandler(
     "cloud-transcription",
     (pathname) => /^\/api\/voice\/cloud\/[^/]+\/transcribe$/.test(pathname),
-    ({ url }) => {
+    ({ url, bytes }) => {
       const cloudProvider = url.pathname.split("/")[4] ?? null;
-      transcriptions.push({ cloudProvider });
+      transcriptions.push({ cloudProvider, samples: heard(bytes) });
       return orFailure(transcribe({ cloudProvider }), (text) =>
         Response.json(encodeTranscript({ text })),
       );

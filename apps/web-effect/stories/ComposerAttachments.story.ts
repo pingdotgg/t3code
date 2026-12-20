@@ -884,22 +884,44 @@ it.effect("a side chat's generated title starts from its message, or names its p
   }).pipe(Effect.provide(playComposer())),
 );
 
-it.effect("a picture sent without text goes as apps/web sends it: a prompt and its record", () =>
-  Effect.gen(function* () {
-    const server = (yield* PlayServers).primary;
-    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
-    yield* play.click(HtmlLocator.role("button", { name: "Attach files" }));
-    yield* TestFiles.choose([pngFile("Screenshot.png")]);
-    yield* TestClock.adjust("1 second");
-    yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
-    const [sent] = server.messages();
-    assert.strictEqual(sent?.text, ATTACHMENT_ONLY_BOOTSTRAP_PROMPT);
-    // The picture has no chip in the text, yet its record goes, as apps/web's buildMessageContext.
-    assert.deepStrictEqual(
-      sent?.context?.records.map((record) => record.kind),
-      ["image"],
-    );
-  }).pipe(Effect.provide(Layer.merge(playComposer(), TestFiles.layer))),
+it.effect(
+  "a send with files but no text goes as apps/web sends it: a prompt, its files, and the picture's record",
+  () =>
+    Effect.gen(function* () {
+      const server = (yield* PlayServers).primary;
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      yield* play.click(HtmlLocator.role("button", { name: "Attach files" }));
+      yield* TestFiles.choose([pngFile("Screenshot.png")]);
+      yield* TestClock.adjust("1 second");
+      yield* play.mounted(MountPromptEditor, {
+        _tag: "PastedLongText",
+        text: "x".repeat(40_000),
+        selection: { start: 0, end: 0 },
+      });
+      yield* TestClock.adjust("1 second");
+      // The folded paste's chip is deleted from the text; its file stays attached.
+      yield* play.mounted(MountPromptEditor, edited(""));
+      yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
+      const [sent] = server.messages();
+      assert.strictEqual(sent?.text, ATTACHMENT_ONLY_BOOTSTRAP_PROMPT);
+      const [image, pasted] = sent?.attachments ?? [];
+      assert.isDefined(image);
+      assert.deepInclude(image, { type: "image", name: "Screenshot.png" });
+      assert.deepInclude(pasted, {
+        type: "file",
+        name: "pasted-text.txt",
+        source: { _tag: "pasted-text" },
+      });
+      // The picture has no chip in the text, yet its record goes and names its attachment, as
+      // apps/web's buildMessageContext; the pasted text has no record.
+      assert.deepStrictEqual(
+        sent?.context?.records.map((record) => [
+          record.kind,
+          "attachmentId" in record ? record.attachmentId : null,
+        ]),
+        [["image", image!.id]],
+      );
+    }).pipe(Effect.provide(Layer.merge(playComposer(), TestFiles.layer))),
 );
 
 it.effect("a reloaded draft still holds the terminal excerpt and thread its chips cite", () =>

@@ -4,7 +4,10 @@ import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Stream from "effect/Stream";
 
-import type { BrowserMicrophone } from "../src/domain/composer/microphones.ts";
+import {
+  type BrowserMicrophone,
+  preferredMicrophoneId,
+} from "../src/domain/composer/microphones.ts";
 import { Microphone, MicrophoneError } from "../src/services/Microphone.ts";
 
 const SAMPLE_RATE = 16_000;
@@ -21,6 +24,8 @@ export class FakeMicrophone extends Context.Service<
     readonly say: (samples: Float32Array) => void;
     /** How many recordings opened, stopped or not. */
     readonly opened: () => number;
+    /** The input each recording opened, as the browser picks it from the saved order; null is the default input. */
+    readonly openedDevices: () => ReadonlyArray<string | null>;
   }
 >()("@t3tools/web-effect/testkit/FakeMicrophone") {}
 
@@ -32,10 +37,11 @@ export const layer = Layer.effectContext(
     let nextFailure: string | null = null;
     const listeners = new Set<(samples: Float32Array, sampleRate: number) => void>();
     let opened = 0;
+    const openedDevices: Array<string | null> = [];
     const microphone = Microphone.of({
       devices: Effect.sync(() => devices),
       changes: Stream.fromPubSub(changes),
-      record: (_order, onSamples) =>
+      record: (order, onSamples) =>
         Effect.suspend(() => {
           const failure = nextFailure;
           nextFailure = null;
@@ -48,6 +54,7 @@ export const layer = Layer.effectContext(
             );
           }
           opened += 1;
+          openedDevices.push(preferredMicrophoneId(order, devices) || null);
           listeners.add(onSamples);
           return Effect.succeed({ stop: Effect.sync(() => void listeners.delete(onSamples)) });
         }),
@@ -65,6 +72,7 @@ export const layer = Layer.effectContext(
         for (const listener of listeners) listener(samples, SAMPLE_RATE);
       },
       opened: () => opened,
+      openedDevices: () => openedDevices,
     });
     return Context.make(Microphone, microphone).pipe(Context.add(FakeMicrophone, control));
   }),

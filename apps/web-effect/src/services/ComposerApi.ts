@@ -2051,7 +2051,9 @@ const make = Effect.gen(function* () {
       }));
       let level = 0;
       capture.recording = yield* microphone
-        .record(microphones, (chunk, sampleRate) => {
+        .record(microphones, (heard, sampleRate) => {
+          // A resampler can overshoot ±1, which the server rejects (apps/web).
+          const chunk = heard.map((sample) => Math.max(-1, Math.min(1, sample)));
           capture.chunks.push(chunk);
           capture.live?.feed(chunk);
           level = nextLevel(level, chunk, sampleRate);

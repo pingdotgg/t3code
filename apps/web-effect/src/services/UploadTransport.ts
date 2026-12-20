@@ -7,6 +7,21 @@ import { msg } from "gt-i18n";
 
 const UPLOAD_STALL_TIMEOUT_MS = 5 * 60_000;
 
+/**
+ * An XHR `timeout` counts from the start of the request. Moving it forward with each progress
+ * event lets a large file take as long as it needs and still ends one that stops moving.
+ */
+export const stallTimeoutAfter = (elapsedMs: number) =>
+  Math.ceil(elapsedMs) + UPLOAD_STALL_TIMEOUT_MS;
+
+/** The share of the file sent, when the browser knows the total. */
+export const uploadProgress = (event: {
+  readonly lengthComputable: boolean;
+  readonly loaded: number;
+  readonly total: number;
+}): number | null =>
+  event.lengthComputable && event.total > 0 ? event.loaded / event.total : null;
+
 export interface Upload {
   readonly file: Blob;
   readonly mimeType: string;
@@ -35,11 +50,9 @@ export const layerXhr = Layer.succeed(
         xhr.setRequestHeader("Content-Type", upload.mimeType);
         const startedAt = performance.now();
         xhr.upload.addEventListener("progress", (event) => {
-          // `timeout` counts from the start of the request. Moving it forward with each progress
-          // event lets a large file take as long as it needs and still ends one that stops moving.
-          xhr.timeout = Math.ceil(performance.now() - startedAt) + UPLOAD_STALL_TIMEOUT_MS;
-          if (event.lengthComputable && event.total > 0)
-            upload.onProgress(event.loaded / event.total);
+          xhr.timeout = stallTimeoutAfter(performance.now() - startedAt);
+          const progress = uploadProgress(event);
+          if (progress !== null) upload.onProgress(progress);
         });
         xhr.addEventListener("load", () =>
           xhr.status >= 200 && xhr.status < 300

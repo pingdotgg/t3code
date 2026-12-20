@@ -509,14 +509,20 @@ it.effect("a cloud choice records at once and transcribes with that provider", (
     yield* play.expect(Locator.text("Set up voice input")).toBeAbsent();
     assert.strictEqual(server.voice.statusReads.length, 0);
     assert.strictEqual(server.voice.cloudKeyReads.length, 1);
-    assert.deepStrictEqual(server.voice.transcriptions, [{ cloudProvider: "openai" }]);
+    assert.deepStrictEqual(
+      server.voice.transcriptions.map((transcription) => transcription.cloudProvider),
+      ["openai"],
+    );
 
     // Choosing another destination mid-recording drops audio still meant for OpenAI.
     yield* play.click(HtmlLocator.role("button", { name: "Start voice input" }));
     yield* speak;
     yield* chooseEnvironmentVoice;
     yield* play.click(HtmlLocator.role("button", { name: "Stop voice input" }));
-    assert.deepStrictEqual(server.voice.transcriptions, [{ cloudProvider: "openai" }]);
+    assert.deepStrictEqual(
+      server.voice.transcriptions.map((transcription) => transcription.cloudProvider),
+      ["openai"],
+    );
   }).pipe(Effect.provide(playComposer({ voice: { cloudKeys: { openai: true, xai: false } } }))),
 );
 
@@ -868,4 +874,88 @@ it.effect(
       yield* play.expect(Locator.inside(shownToast, hint)).toBeAbsent();
       yield* play.click(HtmlLocator.role("button", { name: "Stop voice input" }));
     }).pipe(Effect.provide(playComposerHearingAudio)),
+);
+
+it.effect(
+  "a Retry that fails again keeps the recording for the next, which transcribes it once",
+  () => {
+    let attempts = 0;
+    return Effect.gen(function* () {
+      yield* chooseEnvironmentVoice;
+      const server = (yield* PlayServers).primary;
+      const microphone = yield* FakeMicrophone.FakeMicrophone;
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      const retry = Locator.and(
+        HtmlLocator.role("button", { name: "Retry transcription" }),
+        Locator.className("ms-auto"),
+      );
+      yield* play.click(startVoice);
+      yield* speak;
+      yield* play.click(HtmlLocator.role("button", { name: "Stop voice input" }));
+      yield* play.click(retry);
+      // The second failure still holds the audio, so Retry needs no new recording.
+      yield* play.expect(Locator.text("Transcription failed")).toExist();
+      yield* play.click(retry);
+      yield* expectDraft(play, "hello world");
+      assert.strictEqual(server.voice.transcriptions.length, 3);
+      assert.strictEqual(microphone.opened(), 1);
+      // Taken once: nothing is left to transcribe again.
+      yield* play.expect(retry).toBeAbsent();
+      yield* play.expect(startVoice).toExist();
+    }).pipe(
+      Effect.provide(
+        playComposer({
+          voice: {
+            transcribe: () =>
+              attempts++ < 2 ? Effect.fail(new FakeUnavailable()) : Effect.succeed("hello world"),
+          },
+        }),
+      ),
+    );
+  },
+);
+
+it.effect(
+  "dictation records from the first saved microphone that is plugged in, else the default",
+  () =>
+    Effect.gen(function* () {
+      yield* chooseEnvironmentVoice;
+      const core = yield* SettingsCoreApi.SettingsCoreApi;
+      const microphone = yield* FakeMicrophone.FakeMicrophone;
+      yield* core.updateClientSettings({
+        voiceMicrophones: [
+          { kind: "device", deviceId: "usb-mic-1", label: "USB Mic" },
+          { kind: "default" },
+        ],
+      });
+      yield* microphone.setDevices([
+        { deviceId: "mic-1", label: "Microphone" },
+        { deviceId: "usb-mic-1", label: "USB Mic" },
+      ]);
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      const stop = HtmlLocator.role("button", { name: "Stop voice input" });
+      yield* play.click(startVoice);
+      yield* play.click(stop);
+      yield* play.expect(startVoice).toExist();
+      // Unplugged, it gives way to the next in the order: the default input.
+      yield* microphone.setDevices([{ deviceId: "mic-1", label: "Microphone" }]);
+      yield* play.click(startVoice);
+      yield* play.click(stop);
+      assert.deepStrictEqual(microphone.openedDevices(), ["usb-mic-1", null]);
+    }).pipe(Effect.provide(playComposer())),
+);
+
+it.effect("samples a resampler pushed past ±1 reach the server clamped, as apps/web", () =>
+  Effect.gen(function* () {
+    yield* chooseEnvironmentVoice;
+    const server = (yield* PlayServers).primary;
+    const microphone = yield* FakeMicrophone.FakeMicrophone;
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    yield* play.click(startVoice);
+    microphone.say(Float32Array.from([1.5, -2, 0.25]));
+    yield* play.click(HtmlLocator.role("button", { name: "Stop voice input" }));
+    yield* expectDraft(play, "hello world");
+    const [transcription] = server.voice.transcriptions;
+    assert.deepStrictEqual(Array.from(transcription?.samples ?? []), [1, -1, 0.25]);
+  }).pipe(Effect.provide(playComposer())),
 );

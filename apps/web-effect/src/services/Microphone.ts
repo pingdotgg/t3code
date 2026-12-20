@@ -87,13 +87,7 @@ export const layerBrowser = Layer.succeed(
           // Small buffers keep the level meter close to the voice.
           const processor = context.createScriptProcessor(1024, 1, 1);
           processor.onaudioprocess = (event) =>
-            // The browser's resampler can overshoot ±1, which the server rejects (apps/web).
-            onSamples(
-              event.inputBuffer
-                .getChannelData(0)
-                .map((sample) => Math.max(-1, Math.min(1, sample))),
-              context.sampleRate,
-            );
+            onSamples(event.inputBuffer.getChannelData(0).slice(), context.sampleRate);
           context.createMediaStreamSource(stream).connect(processor);
           processor.connect(context.destination);
           return {

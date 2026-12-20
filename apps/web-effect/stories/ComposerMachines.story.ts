@@ -15,6 +15,7 @@ import { AppRoute } from "../src/routes.ts";
 import { Locator } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -706,3 +707,36 @@ it.effect.each([
       ),
     ),
 );
+
+it.effect("a user who navigated away while a machine disconnects stays where they went", () => {
+  const held = Deferred.makeUnsafe<void>();
+  return Effect.gen(function* () {
+    const laptop = (yield* PlayServers).byId.get(LAPTOP)!;
+    const device = yield* PlayDevice;
+    const router = yield* Router.Router;
+    const play = yield* HtmlPlay.make(HostedComposer, {
+      ...threadComposerProps,
+      environmentId: LAPTOP,
+    });
+    yield* play.expect(HtmlLocator.label("Message")).toExist();
+    laptop.host.endpointBehavior().failSocketOpen = true;
+    laptop.host.dropSockets();
+    yield* play.expect(HtmlLocator.label("Message")).toExist();
+    yield* TestClock.adjust("20 seconds");
+    // Saving the switched-off connection is still on its way when the user moves on.
+    device.storage.beforeRegistrationSetEnabled = () => Deferred.await(held);
+    yield* play.click(HtmlLocator.role("button", { name: "Disconnect server" }));
+    yield* router.navigate("/settings");
+    yield* Deferred.succeed(held, undefined);
+    yield* play.expect(HtmlLocator.label("Message")).toExist();
+    assert.isTrue(device.storage.disabledEnvs.has(LAPTOP));
+    assert.strictEqual(router.location().url, "/settings");
+  }).pipe(
+    Effect.provide(
+      composerApp({
+        url: "/threads/thread-1",
+        saved: [{ environmentId: LAPTOP, label: "Laptop" }],
+      }),
+    ),
+  );
+});

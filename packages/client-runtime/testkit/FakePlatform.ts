@@ -116,6 +116,10 @@ export interface InMemoryStorage {
         environmentId: EnvironmentId,
       ) => Effect.Effect<void, Persistence.ConnectionPersistenceError>)
     | undefined;
+  /** Runs before a saved connection is switched on or off, so a test can hold the write. */
+  beforeRegistrationSetEnabled?:
+    | ((environmentId: EnvironmentId, enabled: boolean) => Effect.Effect<void>)
+    | undefined;
   beforeCredentialPut?:
     | ((
         connectionId: string,
@@ -318,10 +322,13 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
             }
           }),
           setEnabled: (environmentId, enabled) =>
-            Effect.sync(() => {
-              if (enabled) disabledEnvs.delete(environmentId);
-              else disabledEnvs.add(environmentId);
-            }),
+            Effect.andThen(
+              storage.beforeRegistrationSetEnabled?.(environmentId, enabled) ?? Effect.void,
+              Effect.sync(() => {
+                if (enabled) disabledEnvs.delete(environmentId);
+                else disabledEnvs.add(environmentId);
+              }),
+            ),
           forgetRemoved: Effect.sync(() => {
             removedEnvs.clear();
           }),

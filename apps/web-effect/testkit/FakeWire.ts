@@ -115,6 +115,7 @@ export interface HttpRequest {
   readonly url: URL;
   readonly headers: Headers;
   readonly body: string | null;
+  readonly bytes: Uint8Array | null;
 }
 
 /** Serves `pathname` on `host` with `reply` and returns the requests it got, in order. */
@@ -124,8 +125,8 @@ export const route = (
   reply: (request: HttpRequest) => Effect.Effect<Response>,
 ): Array<HttpRequest> => {
   const received: Array<HttpRequest> = [];
-  host.setHttpHandler(pathname, ({ url, method, headers, body }) => {
-    const request = { method, url, headers, body };
+  host.setHttpHandler(pathname, ({ url, method, headers, body, bytes }) => {
+    const request = { method, url, headers, body, bytes };
     received.push(request);
     return reply(request);
   });
