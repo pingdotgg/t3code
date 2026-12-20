@@ -123,6 +123,7 @@ function SheetContent(props: { readonly target: SheetTarget }) {
   const filled = source === null ? hasValue : reference.trim() !== "";
   // Both fields are uncontrolled and remount on a switch, so what they held is dropped with them.
   const selectSource = (id: SecretProviderId | null) => {
+    if (id === (source?.id ?? null)) return;
     setSourceId(id);
     value.current = "";
     setHasValue(false);
