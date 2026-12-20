@@ -530,6 +530,31 @@ describe("releaseManagedTunnelOnShutdown", () => {
     );
   });
 
+  it.effect("keeps a newer link's revoked flag when a stale recovery succeeds", () => {
+    const cfg = '{"providerKind":"cloudflare_tunnel","connectorToken":"t","tunnelId":"old"}';
+    const { store, values } = makeMemorySecretStore([
+      [CLOUD_ENDPOINT_RUNTIME_CONFIG, cfg],
+      [RELAY_URL_SECRET, "https://relay.example.test"],
+      [CLOUD_LINKED_USER_ID, "user-123"],
+      [RELAY_ENVIRONMENT_CREDENTIAL_SECRET, "old-credential"],
+    ]);
+    const onRequest = () =>
+      Effect.sync(() => {
+        values.set(RELAY_ENVIRONMENT_CREDENTIAL_SECRET, new TextEncoder().encode("new-credential"));
+        values.set(CLOUD_LINK_REVOKED, new TextEncoder().encode("true"));
+      });
+    const harness = { store, applyConfigCalls: [], requests: [], onRequest };
+    return Effect.gen(function* () {
+      const link = yield* CloudLink.CloudLink;
+      const result = yield* link.registerManagedTunnelRecovery("http://127.0.0.1:3773");
+      expect(result).toEqual({ status: "superseded" });
+      expect(values.has(CLOUD_LINK_REVOKED)).toBe(true);
+      expect(harness.applyConfigCalls).toEqual([]);
+    }).pipe(
+      provideReleaseHarness({ ...harness, respond: () => Response.json({ status: "ready" }) }),
+    );
+  });
+
   it.effect.each([
     {
       name: "replaces a revoked link to another account",
