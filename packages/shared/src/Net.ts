@@ -40,6 +40,17 @@ const isOptionalIpv6ProbeHost = (host: string): boolean => {
   return normalized === "::1" || normalized === "::";
 };
 
+/** @public */
+export const unwrapBracketedIpv6Host = (host: string): string => {
+  const trimmed = host.trim();
+  if (!trimmed.startsWith("[") || !trimmed.endsWith("]")) return host;
+  const inner = trimmed.slice(1, -1);
+  const zoneIndex = inner.indexOf("%");
+  const address = zoneIndex === -1 ? inner : inner.slice(0, zoneIndex);
+  if (zoneIndex !== -1 && !/^[^\s%]+$/u.test(inner.slice(zoneIndex + 1))) return host;
+  return NodeNet.isIPv6(address) ? inner : host;
+};
+
 const closeServer = (server: NodeNet.Server) => {
   try {
     server.close();
@@ -70,8 +81,12 @@ export class NetService extends Context.Service<NetService, NetServiceShape>()(
 
 /** @public */
 export const make = () => {
-  const probeListenOnHost = (port: number, host: string): Effect.Effect<boolean, NetListenError> =>
+  const probeListenOnHost = (
+    port: number,
+    rawHost: string,
+  ): Effect.Effect<boolean, NetListenError> =>
     Effect.callback<boolean, NetListenError>((resume) => {
+      const host = unwrapBracketedIpv6Host(rawHost);
       const server = NodeNet.createServer();
       let settled = false;
 
@@ -118,8 +133,9 @@ export const make = () => {
       Effect.catchTags({ NetListenError: () => Effect.succeed(false) }),
     );
 
-  const hasListenerOnHost = (port: number, host: string): Effect.Effect<boolean> =>
+  const hasListenerOnHost = (port: number, rawHost: string): Effect.Effect<boolean> =>
     Effect.callback<boolean>((resume) => {
+      const host = unwrapBracketedIpv6Host(rawHost);
       const socket = NodeNet.createConnection({ host, port });
       let settled = false;
 
@@ -182,8 +198,9 @@ export const make = () => {
     return yield* canListenOnHost(port, host);
   });
 
-  const reserveLoopbackPort = (host = "127.0.0.1"): Effect.Effect<number, NetError> =>
+  const reserveLoopbackPort = (rawHost = "127.0.0.1"): Effect.Effect<number, NetError> =>
     Effect.callback<number, NetError>((resume) => {
+      const host = unwrapBracketedIpv6Host(rawHost);
       const probe = NodeNet.createServer();
       let settled = false;
 
@@ -222,7 +239,7 @@ export const make = () => {
     reserveLoopbackPort,
     findAvailablePort: Effect.fn("Net.findAvailablePort")(function* (preferred, rawHost) {
       // Node resolves a bracketed IPv6 literal like "[::1]" through DNS and fails.
-      const host = rawHost === undefined ? undefined : normalizeHostname(rawHost);
+      const host = rawHost === undefined ? undefined : unwrapBracketedIpv6Host(rawHost);
       const wildcardHost =
         host !== undefined && (host === "" || isWildcardHost(host)) ? host : undefined;
       if (
