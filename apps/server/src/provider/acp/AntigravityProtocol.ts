@@ -1117,6 +1117,18 @@ export function antigravityApprovalPresentation(
       return { prompt: `Read ${path}` };
     }
   }
+  // call_mcp_tool's title names only the tool; the person approves the server and arguments too.
+  const mcpIdentity =
+    parsed.toolCall === undefined ? undefined : extractMcpToolCallIdentity(parsed.toolCall);
+  if (mcpIdentity !== undefined) {
+    const target = `${mcpIdentity.server}/${mcpIdentity.tool}`;
+    return {
+      prompt:
+        mcpIdentity.input === undefined || isEmptyRecord(mcpIdentity.input)
+          ? target
+          : `${target}\n${boundText(JSON.stringify(mcpIdentity.input, null, 2))}`,
+    };
+  }
   return undefined;
 }
 
