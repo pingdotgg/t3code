@@ -122,7 +122,7 @@ const DOC_RULES = [
     applyTo:
       "{apps/web/src,apps/desktop/src,apps/mobile/src,apps/mobile-nitro/src,packages/client-runtime/src,packages/contracts/src}/**/*.{ts,tsx}",
     instructions:
-      "Hold client changes to docs/internals/18_client-parity.md: a change reaches every client that has the surrounding feature unless the PR's Surfaces section gives a reason, and shared non-rendering logic lives in packages/client-runtime.",
+      "Hold client and contract changes to docs/internals/18_client-parity.md: a new feature ships on web/desktop, apps/mobile and apps/mobile-nitro in the same PR; a change to an existing feature reaches every client that has it, unless the PR's Surfaces section names a reason that page lists (never a follow-up, 'deferred', 'later' or 'separate PR'); shared non-rendering logic lives in packages/client-runtime; user-triggered capabilities reach an MCP tool.",
   },
   {
     files: "AGENTS.md",
