@@ -1290,14 +1290,14 @@ it.effect.each([
                   ),
                 }) as unknown as OrchestrationV2ThreadProjection,
             ),
-          dispatch: (command) =>
+          settleThreadIfUnchanged: (command) =>
             Effect.gen(function* () {
               if (followUp !== "none" && !raced) {
                 raced = true;
                 rejectedCommandId = command.commandId;
                 return yield* new Orchestrator.OrchestratorDispatchError({
                   commandId: command.commandId,
-                  commandType: command.type,
+                  commandType: "thread.settle",
                   cause: "Thread is still running",
                 });
               }
@@ -1305,12 +1305,12 @@ it.effect.each([
                 yield* Deferred.succeed(replayRejected, undefined);
                 return yield* new Orchestrator.OrchestratorCommandPreviouslyRejectedError({
                   commandId: command.commandId,
-                  commandType: command.type,
+                  commandType: "thread.settle",
                   detail: "Thread is still running",
                 });
               }
-              dispatched.push(command.type);
-              return { sequence: 1, storedEvents: [] } as never;
+              dispatched.push("thread.settle");
+              return "settled" as const;
             }),
         }),
       ),
