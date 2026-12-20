@@ -8,6 +8,7 @@ import {
   selectionTouchesMentionBoundary,
   splitPromptIntoComposerSegments,
 } from "@t3tools/client-runtime/composer-editor/mentions";
+import "./composer-markdown-math";
 import { formatTerminalContextReference } from "./lib/terminalContext";
 import { markdownMathRanges } from "./markdown/wordsHast";
 
@@ -70,6 +71,14 @@ describe("splitPromptIntoComposerSegments", () => {
     expect(
       segments.map((segment) => (segment.type === "text" ? segment.text : segment.source)).join(""),
     ).toBe(prompt);
+  });
+
+  it("keeps a saved key reference inside a display math block as text", () => {
+    const file = "/home/me/.t3/userdata/secrets/files/0439a05833b753350439a05833b75335";
+    for (const inner of ["@AGENTS.md please", pastedSecretReference("EXAMPLE", file)]) {
+      const prompt = `Before\n$$\n${inner}\n$$\nafter`;
+      expect(splitPromptIntoComposerSegments(prompt)).toEqual([{ type: "text", text: prompt }]);
+    }
   });
 
   it("does not turn normal web links into file mention segments", () => {
