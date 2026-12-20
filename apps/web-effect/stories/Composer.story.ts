@@ -53,6 +53,7 @@ import {
 } from "@t3tools/shared/keybindings";
 import {
   collectComposerContextReferences,
+  ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
   environmentContextRecord,
   formatComposerContextReference,
   threadContextRecord,
@@ -5912,4 +5913,22 @@ it.effect("disconnecting a machine that stayed unreachable hides its threads and
       }),
     ),
   ),
+);
+
+it.effect("a picture sent without text goes as apps/web sends it: a prompt and its record", () =>
+  Effect.gen(function* () {
+    const server = (yield* PlayServers).primary;
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    yield* play.click(HtmlLocator.role("button", { name: "Attach files" }));
+    yield* TestFiles.choose([pngFile("Screenshot.png")]);
+    yield* TestClock.adjust("1 second");
+    yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
+    const [sent] = server.messages();
+    assert.strictEqual(sent?.text, ATTACHMENT_ONLY_BOOTSTRAP_PROMPT);
+    // The picture has no chip in the text, yet its record goes, as apps/web's buildMessageContext.
+    assert.deepStrictEqual(
+      sent?.context?.records.map((record) => record.kind),
+      ["image"],
+    );
+  }).pipe(Effect.provide(Layer.merge(playComposer(), TestFiles.layer))),
 );

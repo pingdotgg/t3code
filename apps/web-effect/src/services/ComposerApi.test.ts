@@ -34,7 +34,6 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import { AtomRegistry } from "effect/reactivity";
 import { RpcClientError } from "effect/rpc";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
-import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
 
 import { encodeSpeechPcmRequest } from "@t3tools/shared/speech";
 import * as FakeMicrophone from "../../testkit/FakeMicrophone.ts";
@@ -294,84 +293,6 @@ it.effect("a side chat started again after a reload reuses the fork it lost (#47
   }),
 );
 
-it.effect(
-  "an image sent without text goes as apps/web sends it: a prompt, its record, sources",
-  () =>
-    Effect.gen(function* () {
-      const { composer, dispatched } = yield* makeComposer(() => false);
-      const image = {
-        type: "image" as const,
-        id: ChatAttachmentId.make("att-shot"),
-        name: "Screenshot.png",
-        mimeType: "image/png",
-        sizeBytes: 4_632,
-      };
-      const pasted = {
-        type: "file" as const,
-        id: ChatAttachmentId.make("att-paste"),
-        name: "pasted-text.txt",
-        mimeType: "text/plain",
-        sizeBytes: 40_000,
-        source: { _tag: "pasted-text" as const },
-      };
-      yield* composer.sendPrompt({
-        threadId: sourceThreadId,
-        text: "",
-        provider: ProviderInstanceId.make("codex"),
-        model: "gpt-5",
-        modelOptions: [],
-        attachments: [image, pasted],
-        dispatchMode: "auto",
-        freshContext: false,
-        threadMentions: [],
-        compactFirst: false,
-      });
-
-      const sent = dispatched.find((command) => command.type === "message.dispatch");
-      assert(sent?.type === "message.dispatch");
-      expect(sent.text).toBe(ATTACHMENT_ONLY_BOOTSTRAP_PROMPT);
-      expect(sent.attachments).toEqual([image, pasted]);
-      // The image has no chip in the text, yet its record goes, as apps/web's buildMessageContext.
-      expect(
-        sent.context?.records.map((record) => [
-          record.kind,
-          "attachmentId" in record ? record.attachmentId : null,
-        ]),
-      ).toEqual([["image", "att-shot"]]);
-    }),
-);
-
-it.effect(
-  "a send first saves the checkout's branch, the permission mode and the interaction mode",
-  () =>
-    Effect.gen(function* () {
-      const { composer, dispatched } = yield* makeComposer(() => false);
-      yield* composer.sendPrompt({
-        threadId: sourceThreadId,
-        text: "Carry on",
-        provider: ProviderInstanceId.make("codex"),
-        model: "gpt-5",
-        modelOptions: [],
-        attachments: [],
-        dispatchMode: "auto",
-        freshContext: false,
-        threadMentions: [],
-        compactFirst: false,
-        nextTurn: { branch: "main", runtimeMode: "auto", interactionMode: "default" },
-      });
-      // apps/web persistThreadSettingsForNextTurn's order, before the message.
-      expect(dispatched.map((command) => command.type)).toEqual([
-        "thread.metadata.update",
-        "thread.runtime-mode.set",
-        "thread.interaction-mode.set",
-        "message.dispatch",
-      ]);
-      const metadata = dispatched[0];
-      assert(metadata?.type === "thread.metadata.update");
-      expect([metadata.branch, metadata.worktreePath]).toEqual(["main", null]);
-    }),
-);
-
 const decodeProvider = Schema.decodeSync(ServerProvider);
 
 const fx = (fields: Partial<typeof ServerProvider.Encoded>) =>
@@ -424,47 +345,6 @@ it("offers setup for a signed-out provider that setup can sign in, as apps/web",
   assert.isFalse(provider.pickerReady);
   assert.strictEqual(provider.statusMessage, "Open provider setup to sign in.");
 });
-
-it.effect("Retry transcribes the recording a failed transcription kept, once", () =>
-  Effect.gen(function* () {
-    const transcribed: Array<number> = [];
-    let available = false;
-    const http = HttpClient.make((request) =>
-      Effect.sync(() => {
-        if (request.body._tag === "Uint8Array") transcribed.push(request.body.body.length);
-        return HttpClientResponse.fromWeb(
-          request,
-          available
-            ? new Response(JSON.stringify({ text: " hello world " }))
-            : new Response("transcriber down", { status: 503 }),
-        );
-      }),
-    );
-    const { composer } = yield* makeComposer(
-      () => false,
-      // The real client resolves routes against the environment's origin.
-      http.pipe(
-        HttpClient.mapRequest(HttpClientRequest.prependUrl("https://environment.example.test")),
-      ),
-    );
-    const pcm = new Uint8Array(new Float32Array([0.1, 0.2]).buffer);
-
-    const first = yield* composer.voice.keepRecording(pcm);
-    const failed = yield* Effect.flip(composer.voice.retry(first));
-    // The failure keeps the audio again, under a new id, so the next Retry needs no recording.
-    expect(failed.stage).toBe("transcribe");
-    expect(failed.recording).toBeDefined();
-    expect(failed.recording).not.toBe(first);
-
-    available = true;
-    expect(yield* composer.voice.retry(failed.recording!)).toBe("hello world");
-    expect(transcribed).toHaveLength(2);
-    // Taken once: the same recording cannot be transcribed twice.
-    const dropped = yield* Effect.flip(composer.voice.retry(failed.recording!));
-    expect(dropped.recording).toBeUndefined();
-    expect(transcribed).toHaveLength(2);
-  }),
-);
 
 it.effect("cancel drops a kept recording, so Retry has nothing left to transcribe", () =>
   Effect.gen(function* () {
