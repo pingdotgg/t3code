@@ -652,6 +652,27 @@ export const layer = Layer.effect(
         ensureInstalled: () => Effect.succeed({ state: "bundled" as const }),
       });
     }
+    // macOS grants Screen Recording and Accessibility to the app that started the driver, so a dev
+    // server or benchmark run attaches to one an installed T3 Code already runs.
+    const attachedSocket = Option.getOrUndefined(
+      yield* Config.String("T3CODE_CUA_DRIVER_SOCKET").pipe(Config.option),
+    )?.trim();
+    if (attachedSocket) {
+      const attached = { state: "installed" as const, detail: attachedSocket };
+      return yield* make(
+        Effect.succeed({
+          start: Effect.succeed({
+            command: "cua-driver",
+            args: [],
+            environment: [],
+            socketPath: attachedSocket,
+          }),
+          stop: Effect.void,
+          waitForExit: Effect.never,
+        }),
+        { status: Effect.succeed(attached), ensureInstalled: () => Effect.succeed(attached) },
+      );
+    }
     const override = Option.getOrUndefined(
       yield* Config.String("T3CODE_CUA_DRIVER_PATH").pipe(Config.option),
     )?.trim();
