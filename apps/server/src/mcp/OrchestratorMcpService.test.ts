@@ -6449,14 +6449,11 @@ describe("OrchestratorMcpService thread list", () => {
     }).pipe(Effect.provide(service)),
   );
 
-  it.effect("keeps a page within the result budget and resumes at the thread left out", () => {
-    // One page by `limit`, so only the size cap can split it.
-    const threads = Array.from({ length: 100 }, (_, index) =>
-      shell(`thread:paged-${index}`, "project:paged", false),
-    );
-    // The first thread has no shell, so the cursor runs one ahead of the rows listed.
-    const withShells = threads.slice(1);
-    const paged = layerOrchestratorService.pipe(
+  const layerListing = (
+    threads: ReadonlyArray<OrchestrationV2ThreadShell>,
+    withShells: ReadonlyArray<OrchestrationV2ThreadShell>,
+  ) =>
+    layerOrchestratorService.pipe(
       Layer.provide(
         Layer.mergeAll(
           NodeServices.layer,
@@ -6484,6 +6481,15 @@ describe("OrchestratorMcpService thread list", () => {
         ),
       ),
     );
+
+  it.effect("keeps a page within the result budget and resumes at the thread left out", () => {
+    // One page by `limit`, so only the size cap can split it.
+    const threads = Array.from({ length: 100 }, (_, index) =>
+      shell(`thread:paged-${index}`, "project:paged", false),
+    );
+    // The first thread has no shell, so the cursor runs one ahead of the rows listed.
+    const withShells = threads.slice(1);
+    const paged = layerListing(threads, withShells);
     return Effect.gen(function* () {
       const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
       const listed: Array<ThreadId> = [];
@@ -6508,6 +6514,31 @@ describe("OrchestratorMcpService thread list", () => {
       );
     }).pipe(Effect.provide(paged));
   });
+
+  it.effect(
+    "keeps a page within the result budget when one row's background command is long",
+    () => {
+      const threads = [
+        {
+          ...shell("thread:long-command", "project:long", false),
+          pendingBackgroundTasks: [
+            { taskId: "shell-1", kind: "command" as const, description: "x".repeat(40_000) },
+          ],
+        },
+        shell("thread:after-long-command", "project:long", false),
+      ];
+      const long = layerListing(threads, threads);
+      return Effect.gen(function* () {
+        const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const page = yield* mcp.listThreads(client, { allProjects: true, limit: 1 });
+        assert.deepStrictEqual(
+          [page.threads.map((thread) => thread.threadId), page.nextCursor],
+          [["thread:long-command"], 1],
+        );
+        assert.isAtMost(Buffer.byteLength(JSON.stringify(page), "utf8"), 30_000);
+      }).pipe(Effect.provide(long));
+    },
+  );
 });
 
 describe("OrchestratorMcpService live thread", () => {
