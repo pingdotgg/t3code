@@ -291,7 +291,10 @@ int main(int argc, char **argv) {
     watch_parent_exit(parent_pid);
 
     modifier_pair_init(&g_state, left | right, current_flags(), current_key_downs());
-    if (!install_event_tap()) {
+    if (install_event_tap()) {
+        /* Keys typed while the tap was being created never reached the callback. */
+        modifier_pair_resync(&g_state, current_flags(), current_key_downs());
+    } else {
         start_fallback_polling();
     }
 

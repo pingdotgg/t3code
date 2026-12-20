@@ -17,10 +17,33 @@ const CLANG_TARGETS = {
   universal: ["arm64", "x86_64"],
 } as const;
 
+const BUILD_FAILURE_MESSAGES = {
+  "not-macos": "The macOS modifier-pair helper can only be built on macOS.",
+  "unsupported-arch": "The macOS modifier-pair helper does not support this architecture.",
+  "build-failed":
+    "Building the macOS modifier-pair helper failed; it needs Xcode Command Line Tools.",
+} as const;
+
 export class MacModifierPairBuildError extends Schema.TaggedError<MacModifierPairBuildError>()(
   "MacModifierPairBuildError",
-  { message: Schema.String },
-) {}
+  {
+    reason: Schema.Literals(["not-macos", "unsupported-arch", "build-failed"]),
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {
+  override get message(): string {
+    return BUILD_FAILURE_MESSAGES[this.reason];
+  }
+}
+
+export class MacModifierPairCompileError extends Schema.TaggedError<MacModifierPairCompileError>()(
+  "MacModifierPairCompileError",
+  { tool: Schema.Literals(["clang", "lipo"]), exitCode: Schema.Int },
+) {
+  override get message(): string {
+    return `xcrun ${this.tool} exited with code ${this.exitCode}.`;
+  }
+}
 
 const modifiedAt = (fs: FileSystem.FileSystem, file: string) =>
   fs.stat(file).pipe(
@@ -36,14 +59,17 @@ const compile = Effect.fn("compileMacModifierPair")(function* (input: {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const run = Effect.fn("compileMacModifierPair.run")(function* (args: ReadonlyArray<string>) {
-    const exitCode = yield* spawner.exitCode(
-      ChildProcess.make("xcrun", args, { stdout: "inherit", stderr: "inherit" }),
+  const run = Effect.fn("compileMacModifierPair.run")(function* (
+    tool: "clang" | "lipo",
+    args: ReadonlyArray<string>,
+  ) {
+    const exitCode = Number(
+      yield* spawner.exitCode(
+        ChildProcess.make("xcrun", [tool, ...args], { stdout: "inherit", stderr: "inherit" }),
+      ),
     );
-    if (Number(exitCode) !== 0) {
-      return yield* new MacModifierPairBuildError({
-        message: `xcrun ${args[0]} exited with code ${exitCode}`,
-      });
+    if (exitCode !== 0) {
+      return yield* new MacModifierPairCompileError({ tool, exitCode });
     }
   });
 
@@ -54,8 +80,7 @@ const compile = Effect.fn("compileMacModifierPair")(function* (input: {
   });
   const slices = input.targets.map((target) => path.join(scratch, target));
   for (const [index, target] of input.targets.entries()) {
-    yield* run([
-      "clang",
+    yield* run("clang", [
       "-std=c11",
       "-O2",
       "-Wall",
@@ -76,7 +101,7 @@ const compile = Effect.fn("compileMacModifierPair")(function* (input: {
     ]);
   }
   const merged = path.join(scratch, "t3-mac-modifier-pair");
-  yield* run(["lipo", "-create", ...slices, "-output", merged]);
+  yield* run("lipo", ["-create", ...slices, "-output", merged]);
   yield* fs.rename(merged, input.output);
 }, Effect.scoped);
 
@@ -91,9 +116,7 @@ export const buildMacModifierPair = Effect.fn("buildMacModifierPair")(function* 
 
   if ((yield* HostProcess.Platform) !== "darwin") {
     if (required) {
-      return yield* new MacModifierPairBuildError({
-        message: "The macOS modifier-pair helper can only be built on macOS.",
-      });
+      return yield* new MacModifierPairBuildError({ reason: "not-macos" });
     }
     return;
   }
@@ -101,9 +124,7 @@ export const buildMacModifierPair = Effect.fn("buildMacModifierPair")(function* 
   const hostArch = yield* HostProcess.Architecture;
   const arch = Option.getOrElse(input.arch, () => hostArch);
   if (!Object.hasOwn(CLANG_TARGETS, arch)) {
-    return yield* new MacModifierPairBuildError({
-      message: `Unsupported macOS architecture: ${arch}`,
-    });
+    return yield* new MacModifierPairBuildError({ reason: "unsupported-arch" });
   }
   const targets = CLANG_TARGETS[arch as keyof typeof CLANG_TARGETS];
   const root = yield* path.fromFileUrl(
@@ -124,11 +145,7 @@ export const buildMacModifierPair = Effect.fn("buildMacModifierPair")(function* 
   yield* compile({ source, output, targets }).pipe(
     Effect.catch((cause) =>
       required
-        ? Effect.fail(
-            new MacModifierPairBuildError({
-              message: `Building the macOS modifier-pair helper requires Xcode Command Line Tools (${cause.message}).`,
-            }),
-          )
+        ? Effect.fail(new MacModifierPairBuildError({ reason: "build-failed", cause }))
         : Effect.logWarning(
             "Skipping the macOS modifier-pair helper; macOS SnapShot will fall back to osascript.",
           ),
