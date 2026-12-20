@@ -1369,6 +1369,8 @@ export const PreviewSurfaceNoDeps = Html.component({
             id: "float",
             label: m(msg("Float preview over chat")),
             onPress: PreviewSurfaceMessage.PressedFloat(),
+            // apps/web: nothing to float until a page loads, or while it can't be reached.
+            disabled: (blank && !loading) || failed !== null,
             size: "icon-xs",
             children: navIcon(PictureInPicture2),
           }),
