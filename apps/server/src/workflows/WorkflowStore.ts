@@ -216,8 +216,6 @@ export const detailCut = (text: string) => cutGraphemes(text, DETAIL_KEPT);
 const SIGNAL_IDS_KEPT = Duration.days(7);
 const REFERENCE_TITLE_KEPT = 300;
 const SUBJECT_TITLE_KEPT = 200;
-// Past this many runs, sorting a subject's runs costs more than walking the status index to them.
-export const SUBJECT_FIRST_MAX_RUNS = 500;
 const subjectTitle = (title: string) => cutGraphemes(title, SUBJECT_TITLE_KEPT);
 const idsKeptUntil = Effect.map(DateTime.now, (at) =>
   DateTime.formatIso(DateTime.addDuration(at, SIGNAL_IDS_KEPT)),
@@ -1830,34 +1828,17 @@ export const make = Effect.gen(function* () {
         filter.tag === undefined
           ? sql`r.run_id IN (SELECT w.run_id FROM workflow_waits w WHERE ${open(kind)})`
           : sql`EXISTS (SELECT 1 FROM workflow_waits w WHERE w.run_id = r.run_id AND ${open(kind)})`;
-      // Completed history is most runs, so its index walks unrelated runs between a subject's few.
-      // Unary plus hides the status from the planner, which then starts from the subject. That sorts
-      // every run of the subject on each page, so a subject with many runs keeps the status index.
-      const subjectFirst =
+      // Completed history is most runs. The walk along its status index tests each run's subject
+      // against rowids from the subject's indexes, since the subject columns sit past the run's
+      // result in its row and reading them reads the result. run_id comes before the result.
+      const subjectWalk =
         filter.status === "completed" &&
         filter.subject !== undefined &&
-        filter.workflow === undefined &&
-        // Counted apart: `run_id IN` would list every reference to the subject before any limit.
-        (yield* sql<{ readonly runs: number }>`
-          SELECT max(
-            (SELECT count(*) FROM (
-              SELECT 1 FROM workflow_runs WHERE ${subjectDeclared(filter.subject)}
-              LIMIT ${SUBJECT_FIRST_MAX_RUNS}
-            )),
-            (SELECT count(*) FROM (
-              SELECT 1 FROM workflow_run_references WHERE ${subjectTouched(filter.subject)}
-              LIMIT ${SUBJECT_FIRST_MAX_RUNS}
-            ))
-          ) AS runs
-        `)[0]!.runs < SUBJECT_FIRST_MAX_RUNS;
+        filter.workflow === undefined;
       // Only the filters given, so SQLite can use an index for them.
       const where = sql.and([
         ...(filter.workflow === undefined ? [] : [sql`workflow = ${filter.workflow}`]),
-        ...(filter.status === undefined
-          ? []
-          : subjectFirst
-            ? [sql`+r.status = ${filter.status}`]
-            : [sql`status = ${filter.status}`]),
+        ...(filter.status === undefined ? [] : [sql`status = ${filter.status}`]),
         // A range, not LIKE, which would read `%` and `_` in a key as patterns.
         ...(prefix === null ? [] : [sql`idempotency_key >= ${prefix}`]),
         ...(prefixEnd === null ? [] : [sql`idempotency_key < ${prefixEnd}`]),
@@ -1871,7 +1852,14 @@ export const make = Effect.gen(function* () {
           : [
               sql`EXISTS (SELECT 1 FROM json_each(r.tags_json) WHERE json_each.value = ${filter.tag})`,
             ]),
-        ...(filter.subject === undefined ? [] : [subjectMatch(filter.subject)]),
+        ...(filter.subject === undefined
+          ? []
+          : subjectWalk
+            ? [
+                sql`(r.rowid IN (SELECT rowid FROM workflow_runs WHERE ${subjectDeclared(filter.subject)})
+                  OR run_id IN (SELECT run_id FROM workflow_run_references WHERE ${subjectTouched(filter.subject)}))`,
+              ]
+            : [subjectMatch(filter.subject)]),
         ...(filter.kind === undefined ? [] : [openQuestionOf(filter.kind)]),
         ...(filter.before === undefined
           ? []
@@ -1883,11 +1871,12 @@ export const make = Effect.gen(function* () {
       ]);
       // SQLite picks workflow_runs_status_started, which reads every run of the status to get at
       // its tags; this index holds the tags itself, so only tagged runs are read.
-      const index =
-        filter.status !== undefined &&
-        filter.tag !== undefined &&
-        filter.workflow === undefined &&
-        filter.subject === undefined
+      const index = subjectWalk
+        ? sql`INDEXED BY workflow_runs_status_started`
+        : filter.status !== undefined &&
+            filter.tag !== undefined &&
+            filter.workflow === undefined &&
+            filter.subject === undefined
           ? sql`INDEXED BY workflow_runs_status_tags`
           : sql``;
       const columns = filter.omitResult ? sql`${runColumns}, NULL AS result_json` : summaryColumns;
@@ -1895,8 +1884,8 @@ export const make = Effect.gen(function* () {
         SELECT ${columns} FROM workflow_runs r ${index}
         WHERE ${where}
         ORDER BY started_at DESC, rowid DESC LIMIT ${filter.limit ?? 500}
-      `;
-    }, Effect.orDie),
+      `.pipe(Effect.orDie);
+    }),
     runs: Effect.fn("WorkflowStore.runs")(function* (status, result) {
       const columns = result === "preview" ? previewColumns : summaryColumns;
       const rows = yield* (

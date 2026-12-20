@@ -652,17 +652,17 @@ it.effect("reads that run on every change or sweep do not read every run", () =>
       yield* store.runTags("r2", ["pr"]);
       const pr = { kind: "pullRequest", key: "me/app#1", address: { n: 1 }, title: "Fix" };
       yield* store.runSubject("r2", { ...pr, url: "https://x/pr/1" });
-      // Runs that only touched the subject: a run keeps its references when its subject changes.
-      yield* sql`
-        WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ${WorkflowStore.SUBJECT_FIRST_MAX_RUNS})
-        INSERT INTO workflow_runs (run_id, workflow, version, engine_tag, idempotency_key, title, status, started_at, updated_at)
-        SELECT 'busy' || i, 'busy', 1, 'busy@1', 'busy' || i, 'busy', 'completed', '2000-01-01', '2000-01-01' FROM n
-      `;
-      yield* sql`
-        INSERT INTO workflow_run_references (run_id, kind, key, address_json, title, url, steps_json, origin, noted_at)
-        SELECT run_id, 'pullRequest', 'me/app#2', '{}', 'Busy', 'https://x/pr/2', '[]', 'step', started_at
-        FROM workflow_runs WHERE workflow = 'busy'
-      `;
+      // A run that only touched the subject: a run keeps its references when its subject changes.
+      yield* store.runStarted({
+        runId: "r4",
+        workflow: "review",
+        version: 1,
+        engineTag: "review@1",
+        idempotencyKey: "r4",
+        input: {},
+      });
+      yield* store.referenceNoted("r4", null, { ...pr, url: "https://x/pr/1" });
+      yield* store.runEnded("r4", "completed", null, null);
       const reads = {
         list: store.runs(undefined),
         listOfStatus: store.runs("skipped"),
@@ -674,10 +674,6 @@ it.effect("reads that run on every change or sweep do not read every run", () =>
         listOfCompletedSubjectUrl: store.runsWhere({
           status: "completed",
           subject: "https://x/pr/1",
-        }),
-        listOfCompletedBusySubject: store.runsWhere({
-          status: "completed",
-          subject: "https://x/pr/2",
         }),
         listOfCompletedSubjectKey: store.runsWhere({
           status: "completed",
@@ -729,32 +725,22 @@ it.effect("reads that run on every change or sweep do not read every run", () =>
         (yield* store.runsWhere({ status: "completed", tag: "pr" })).map((run) => run.run_id),
         ["r2"],
       );
-      // A subject's completed runs are found from the subject, not by walking all completed history.
+      // A subject's completed runs come in status-index order, tested against rowids read from the
+      // subject's indexes, so no run's row (and its result) is read unless it is on the page.
       for (const plan of [plans.listOfCompletedSubjectUrl!, plans.listOfCompletedSubjectKey!]) {
-        assert.isFalse(
-          plan.some((detail) => detail.includes("workflow_runs_status_started")),
+        assert.isTrue(
+          plan.some((detail) => detail.includes("workflow_runs_status_started")) &&
+            plan.some((detail) => detail.includes("INDEX workflow_runs_subject")) &&
+            plan.some((detail) => detail.includes("INDEX workflow_run_references_key")) &&
+            !plan.some((detail) => detail.includes("TEMP B-TREE")),
           JSON.stringify(plan),
         );
       }
-      // Except a subject with many runs, which is quicker found along the status index than sorted.
-      assert.isTrue(
-        plans.listOfCompletedBusySubject!.some((detail) =>
-          detail.includes("workflow_runs_status_started"),
-        ),
-        JSON.stringify(plans.listOfCompletedBusySubject),
-      );
-      // Choosing the plan never lists all of a busy subject's references; only the listing does.
-      assert.strictEqual(
-        plans.listOfCompletedBusySubject!.filter((detail) => detail.startsWith("LIST SUBQUERY"))
-          .length,
-        1,
-        JSON.stringify(plans.listOfCompletedBusySubject),
-      );
       assert.deepStrictEqual(
         (yield* store.runsWhere({ status: "completed", subject: "https://x/pr/1" })).map(
           (run) => run.run_id,
         ),
-        ["r2"],
+        ["r4", "r2"],
       );
       // The list leaves skipped runs to their own index-ordered half.
       assert.isTrue(
