@@ -874,7 +874,7 @@ export function createThreadOutboxDelivery(): {
 
   const sendQueuedMessage = Effect.fn("ThreadOutbox.sendQueuedMessage")(function* (
     queuedMessage: QueuedThreadMessage,
-    thread: EnvironmentThreadShell,
+    snapshot: EnvironmentThreadShell,
   ) {
     const initialMessages = yield* Effect.promise(() => getMessages());
     const hasAccess = () =>
@@ -884,6 +884,14 @@ export function createThreadOutboxDelivery(): {
       serverEnvironment.configValueAtom(queuedMessage.environmentId),
     );
     if (!serverConfig) return yield* retryDelivery;
+    // The thread can change while confirming the queued write or uploading attachments.
+    const inheritsModel = queuedMessage.dispatchMode === "queue" && !queuedMessage.modelSelection;
+    const readThread = () =>
+      inheritsModel
+        ? findThread(appAtomRegistry.get(environmentThreadShells.threadShellsAtom), queuedMessage)
+        : snapshot;
+    const thread = readThread();
+    if (!thread) return yield* retryDelivery;
     const settings = resolveQueuedThreadSettings(queuedMessage, thread, serverConfig.providers);
     if (isModelSelectionUnavailable(serverConfig, settings.modelSelection, thread.projectId)) {
       const { title, detail } = describeUnavailableModelSelection(
@@ -981,22 +989,24 @@ export function createThreadOutboxDelivery(): {
       serverEnvironment.configValueAtom(queuedMessage.environmentId),
     );
     if (!currentConfig) return yield* retryDelivery;
-    // A provider switch during upload can make the original model unavailable.
-    const inheritsModel = queuedMessage.dispatchMode === "queue" && !queuedMessage.modelSelection;
-    const currentSettings = inheritsModel
-      ? findThread(appAtomRegistry.get(environmentThreadShells.threadShellsAtom), queuedMessage)
-      : settings;
-    if (!currentSettings) return yield* retryDelivery;
+    const currentThread = readThread();
+    if (!currentThread) return yield* retryDelivery;
     const sendSettings = resolveQueuedThreadSettings(
       queuedMessage,
-      currentSettings,
+      currentThread,
       currentConfig.providers,
     );
-    if (isModelSelectionUnavailable(currentConfig, sendSettings.modelSelection, thread.projectId)) {
+    if (
+      isModelSelectionUnavailable(
+        currentConfig,
+        sendSettings.modelSelection,
+        currentThread.projectId,
+      )
+    ) {
       const { title, detail } = describeUnavailableModelSelection(
         currentConfig,
         sendSettings.modelSelection,
-        thread.projectId,
+        currentThread.projectId,
         m,
       );
       return yield* restoreQueuedMessage(persistedMessage, `${title}. ${detail}`);

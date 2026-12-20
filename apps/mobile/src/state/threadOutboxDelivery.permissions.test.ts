@@ -597,40 +597,66 @@ describe("queued delivery timing", () => {
     await settled.promise.finally(release);
   }
 
-  it.each(["inherited", "pinned"] as const)("rechecks the %s model after upload", async (mode) => {
-    setOperateGrant("secondary", true);
-    const current = { ...state.thread.modelSelection, model: "gpt-5.5" };
-    const pinned = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.3" };
-    const image = { type: "image" as const, name: "shot.png", mimeType: "image/png", sizeBytes: 1 };
-    await state.manager.enqueue(
-      message({
-        dispatchMode: "queue",
-        ...(mode === "pinned" ? { modelSelection: pinned } : {}),
-        attachments: [{ ...image, id: "shot", previewUri: "file:///shot.png" }],
-      }),
-    );
-    state.prepare.mockImplementationOnce(({ attachments }) => {
-      appAtomRegistry.set(state.threadShells, [{ ...state.thread, modelSelection: current }]);
-      return Effect.succeed({
-        status: "ready",
-        attachments: [{ ...image, id: "uploaded" }],
-        draftAttachments: attachments,
-        pendingAttachmentIds: [],
+  it.each(["inherited", "pinned"] as const)(
+    "checks the %s model before and after upload",
+    async (mode) => {
+      setOperateGrant("secondary", true);
+      const beforeUpload = { ...state.thread.modelSelection, model: "gpt-5.6" };
+      const afterUpload = { ...state.thread.modelSelection, model: "gpt-5.5" };
+      const pinned = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.3" };
+      const image = {
+        type: "image" as const,
+        name: "shot.png",
+        mimeType: "image/png",
+        sizeBytes: 1,
+      };
+      await state.manager.enqueue(
+        message({
+          dispatchMode: "queue",
+          ...(mode === "pinned" ? { modelSelection: pinned } : {}),
+          attachments: [{ ...image, id: "shot", previewUri: "file:///shot.png" }],
+        }),
+      );
+      const confirm = state.manager.confirmQueued;
+      const spy = vi
+        .spyOn(state.manager, "confirmQueued")
+        .mockImplementationOnce(async (queued) => {
+          const confirmed = await confirm(queued);
+          appAtomRegistry.set(state.threadShells, [
+            { ...state.thread, modelSelection: beforeUpload },
+          ]);
+          return confirmed;
+        });
+      state.cleanups.push(() => spy.mockRestore());
+      state.prepare.mockImplementationOnce(({ attachments }) => {
+        appAtomRegistry.set(state.threadShells, [{ ...state.thread, modelSelection: afterUpload }]);
+        return Effect.succeed({
+          status: "ready",
+          attachments: [{ ...image, id: "uploaded" }],
+          draftAttachments: attachments,
+          pendingAttachmentIds: [],
+        });
       });
-    });
-    await runDrain();
-    expect(state.modelUnavailable).toHaveBeenNthCalledWith(
-      2,
-      state.config,
-      mode === "pinned" ? pinned : current,
-      state.thread.projectId,
-    );
-    expect(state.start).toHaveBeenCalledOnce();
-    expect(state.start.mock.calls[0]?.[0].input.modelSelection).toEqual(
-      mode === "pinned" ? pinned : undefined,
-    );
-    expect(remaining()).toEqual([]);
-  });
+      await runDrain();
+      expect(state.modelUnavailable).toHaveBeenNthCalledWith(
+        1,
+        state.config,
+        mode === "pinned" ? pinned : beforeUpload,
+        state.thread.projectId,
+      );
+      expect(state.modelUnavailable).toHaveBeenNthCalledWith(
+        2,
+        state.config,
+        mode === "pinned" ? pinned : afterUpload,
+        state.thread.projectId,
+      );
+      expect(state.start).toHaveBeenCalledOnce();
+      expect(state.start.mock.calls[0]?.[0].input.modelSelection).toEqual(
+        mode === "pinned" ? pinned : undefined,
+      );
+      expect(remaining()).toEqual([]);
+    },
+  );
 
   it("starts a thread's next message only after its interrupted send has finished", async () => {
     setOperateGrant("secondary", true);
