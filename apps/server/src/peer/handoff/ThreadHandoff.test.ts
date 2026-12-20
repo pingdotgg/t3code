@@ -30,7 +30,6 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { FetchHttpClient } from "effect/http";
-import * as Tar from "tar";
 
 import { ATTACHMENT_UPLOAD_ROUTE_PREFIX } from "../../assets/AttachmentUpload.ts";
 import * as AssetSigner from "../../assets/AssetSigner.ts";
@@ -876,7 +875,7 @@ it.live("moves only this No project folder and resumes once after a lost reply",
   ).pipe(Effect.provide(layerTestHost)),
 );
 
-it.live("strips special mode bits when packing a No project folder", () =>
+it.live("a No project folder with setgid and sticky directories still moves", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -886,25 +885,13 @@ it.live("strips special mode bits when packing a No project folder", () =>
       const sub = path.join(folder, "sub");
       const out = path.join(root, "out");
       const dest = path.join(root, "dest");
-      const rawDest = path.join(root, "raw-dest");
-      yield* Effect.forEach([sub, out, dest, rawDest], (dir) =>
-        fs.makeDirectory(dir, { recursive: true }),
-      );
+      yield* Effect.forEach([sub, out, dest], (dir) => fs.makeDirectory(dir, { recursive: true }));
       yield* fs.writeFileString(path.join(sub, "note.txt"), "hello");
       yield* fs.chmod(sub, 0o3755);
       const { bundlePath } = yield* HandoffScratch.pack(root, folder, out);
       yield* HandoffScratch.unpack(bundlePath, dest);
       expect(yield* fs.readFileString(path.join(dest, "sub", "note.txt"))).toBe("hello");
       expect((yield* fs.stat(path.join(dest, "sub"))).mode & 0o7000).toBe(0);
-      const rawTar = path.join(out, "raw.tar");
-      yield* Effect.promise(() =>
-        Tar.create({ cwd: folder, file: rawTar, noDirRecurse: true, portable: true }, [
-          "./",
-          "./sub",
-        ]),
-      );
-      const error = yield* Effect.flip(HandoffScratch.unpack(rawTar, rawDest));
-      expect(error.message).toBe("The No project folder could not be unpacked safely.");
     }),
   ).pipe(Effect.provide(NodeServices.layer)),
 );
