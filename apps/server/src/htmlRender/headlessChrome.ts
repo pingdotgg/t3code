@@ -156,29 +156,48 @@ const consoleMessageFromEvent = (method: string, params: unknown): ConsoleMessag
 // Wait for fonts and two paint frames to capture late layout.
 const SETTLE_EXPRESSION =
   "document.fonts.ready.then(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)))))";
-// A label hidden at preview width may appear in full screen. Follow local <use>
+// A label hidden at preview width may appear in full screen. Follow local
 // references instead of testing visibility or counting every definition.
-const PREVIEW_EXPRESSION = `${SETTLE_EXPRESSION}.then(() => {
+const PREVIEW_EXPRESSION = String.raw`${SETTLE_EXPRESSION}.then(() => {
   const stretch = 'svg[viewBox][preserveAspectRatio~="none"]';
   if (!document.querySelector(stretch)) return false;
-  const roots = new Set(document.querySelectorAll(
-    ':is(use, ' + stretch + '):not(defs *, symbol *, clipPath *)'
-  ));
+  const resources = "pattern, mask, marker";
+  const hasResources = document.querySelector(resources);
+  const roots = new Set(document.querySelectorAll("svg:not(svg svg)"));
   // The same target can be used both inside and outside a stretching SVG.
   const stretched = new Set();
   for (const nodes of [roots, stretched]) {
     for (const node of nodes) {
       if (nodes === stretched && node instanceof SVGTextElement) return true;
-      if (node instanceof SVGUseElement) {
-        const href = node.href.baseVal;
-        const target = href.startsWith("#") && document.getElementById(href.slice(1));
-        if (target) nodes.add(target);
-        continue;
-      }
       if (node.matches("defs, clipPath")) continue;
       const children = node.matches(stretch) ? stretched : nodes;
+      const use = node instanceof SVGUseElement;
+      if (hasResources && node instanceof SVGGraphicsElement) {
+        const style = getComputedStyle(node);
+        const paints = [[style.maskImage, "mask"]];
+        if (use || node instanceof SVGGeometryElement || node instanceof SVGTextContentElement) {
+          paints.push([style.fill, "pattern"], [style.stroke, "pattern"]);
+        }
+        if (use || node.matches("path, line, polyline, polygon")) {
+          paints.push([style.markerStart, "marker"], [style.markerMid, "marker"], [style.markerEnd, "marker"]);
+        }
+        for (const [paint, type] of paints) {
+          for (const [, id] of paint.matchAll(/url\("#([^"]+)"\)/g)) {
+            const target = document.getElementById(id);
+            if (target?.localName === type) children.add(target);
+          }
+        }
+      }
+      if (use || (node instanceof SVGPatternElement && !node.firstElementChild)) {
+        const href = node.href.baseVal;
+        const target = href.startsWith("#") && document.getElementById(href.slice(1));
+        if (target && (use ? !target.matches(resources) : target instanceof SVGPatternElement)) {
+          nodes.add(target);
+        }
+        continue;
+      }
       for (const child of node.children) {
-        if (!child.matches("symbol")) children.add(child);
+        if (!child.matches("symbol, " + resources)) children.add(child);
       }
     }
   }
