@@ -114,7 +114,6 @@ function projectWorkspaceMatchesSnapshot(
 const BACKFILL_ATTEMPTS = 5;
 const BACKFILL_THREADS = 64;
 const REPOSITORY_LOOKUP_CONCURRENCY = 4;
-const GITLAB_BRANCH_RECHECK_SWEEPS = 5;
 
 interface RefreshRequest {
   readonly threadId: ThreadId | null;
@@ -134,7 +133,7 @@ export const make = Effect.gen(function* () {
   const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
   const pendingBackfill = new Map<ThreadId, number>();
   const noPullRequestRechecks = makeNoPullRequestRechecks();
-  let gitLabSweep = 0;
+  let sweep = 0;
 
   const finishBackfill = (threads: ReadonlyArray<Pick<OrchestrationV2ThreadShell, "id">>) => {
     for (const thread of threads) pendingBackfill.delete(thread.id);
@@ -302,7 +301,7 @@ export const make = Effect.gen(function* () {
 
     // A thread's own events and a backfill read at once; only scheduled sweeps wait.
     const periodic = request.threadId === null && !request.backfill;
-    if (periodic) gitLabSweep = (gitLabSweep + 1) % GITLAB_BRANCH_RECHECK_SWEEPS;
+    if (periodic) sweep++;
     const scheduled = new Map(
       request.threadId !== null
         ? []
@@ -330,19 +329,20 @@ export const make = Effect.gen(function* () {
           const project = projects.get(first.projectId);
           if (project === undefined) return finishBackfill(group);
           if (scheduled.has(key) && !scheduledLookups.has(key)) return;
-          // glab lists each branch separately. Spread checks for replacement MRs over
-          // five sweeps while the linked MR's own status keeps syncing independently.
+          // A host that reads each branch separately looks for a replacement change request
+          // on a share of the sweeps; the linked one keeps syncing on its own.
+          const spread = Math.min(
+            ...group.map((thread) =>
+              thread.branchPullRequest == null || pendingBackfill.has(thread.id)
+                ? 1
+                : (sourceControlDefinitions.findByChangeRequestUrl(thread.branchPullRequest.url)
+                    ?.linkedBranchRecheckSweeps ?? 1),
+            ),
+          );
           if (
             periodic &&
             first.branch !== null &&
-            Math.abs(Hash.string(key)) % GITLAB_BRANCH_RECHECK_SWEEPS !== gitLabSweep &&
-            group.every(
-              (thread) =>
-                !pendingBackfill.has(thread.id) &&
-                thread.branchPullRequest != null &&
-                sourceControlDefinitions.findByChangeRequestUrl(thread.branchPullRequest.url)
-                  ?.kind === "gitlab",
-            )
+            Math.abs(Hash.string(key)) % spread !== sweep % spread
           ) {
             return;
           }

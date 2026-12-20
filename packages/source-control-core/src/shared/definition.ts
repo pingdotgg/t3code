@@ -318,6 +318,11 @@ export interface SourceControlDefinition {
   readonly publishHost: (signedInHost: string | null) => string | null;
   readonly newRepositoryOwner: (account: string | null) => { readonly owner: string | null } | null;
   readonly defaultCloneTransport: "https" | "ssh";
+  /**
+   * Scheduled sweeps a branch's change request lookup is spread over once its threads have one,
+   * for a host that reads each branch separately. The linked change request syncs every sweep.
+   */
+  readonly linkedBranchRecheckSweeps?: number;
   readonly changeRequestUrl: (input: ChangeRequestUrlInput) => string | null;
   readonly commitUrl?: (input: CommitUrlInput) => string | null;
   /** `known` is set when the caller already knows this host serves the URL's repository. */
