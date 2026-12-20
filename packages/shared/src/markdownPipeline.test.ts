@@ -158,6 +158,54 @@ it.each([["default", CHAT_MARKDOWN_REMARK_PLUGINS]] as const)(
         "https://x.com/a_ https://x.com/b_",
         `${link("https://x.com/a_")} ${link("https://x.com/b_")}`,
       ],
+      [
+        "> [!NOTE]\n> See https://a.com，https://b.com，then",
+        `See ${link("https://a.com")}，${link("https://b.com")}，then`,
+      ],
+      [
+        "> line0\n> **https://a.com，https://b.com**。next",
+        `line0\n**${link("https://a.com")}，${link("https://b.com")}**。next`,
+      ],
+      [
+        "- > q\n  > https://a.com，https://b.com，c",
+        `q\n${link("https://a.com")}，${link("https://b.com")}，c`,
+      ],
+      [
+        "10. > q\n    > https://a.com，https://b.com，c",
+        `q\n${link("https://a.com")}，https://b.com，c`,
+      ],
+      [
+        "> 10. > q\n>     > https://a.com，https://b.com，c",
+        `q\n${link("https://a.com")}，https://b.com，c`,
+      ],
+      [
+        "> - > q\n>     > https://a.com，https://b.com，c",
+        `q\n${link("https://a.com")}，https://b.com，c`,
+      ],
+      [
+        "> - a `x\n>   y` https://a.com，https://b.com，c",
+        `a \`x\ny\` ${link("https://a.com")}，https://b.com，c`,
+      ],
+      [
+        "- > q\n\t> https://a.com，https://b.com，c",
+        `q\n${link("https://a.com")}，https://b.com，c`,
+      ],
+      [
+        "text\thttps://a.com，https://b.com，end",
+        `text\t${link("https://a.com")}，${link("https://b.com")}，end`,
+      ],
+      [
+        "| a |\n| --- |\n| `x\\|y` https://a.com，https://b.com，end |",
+        `a\`x|y\` ${link("https://a.com")}，${link("https://b.com")}，end`,
+      ],
+      [
+        Array.from({ length: 20 }, (_, i) => `https://example.com/${i}`).join("，"),
+        Array.from({ length: 20 }, (_, i) => link(`https://example.com/${i}`)).join("，"),
+      ],
+      [
+        Array.from({ length: 20 }, (_, i) => `www.example.com/${i}`).join("，"),
+        Array.from({ length: 20 }, (_, i) => link(`www.example.com/${i}`)).join("，"),
+      ],
     ] as const) {
       expect(shape(processor.runSync(processor.parse(markdown), markdown) as Root), markdown).toBe(
         expected,

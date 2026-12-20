@@ -31,9 +31,21 @@ export function isBareLink(link: Link, source: string): boolean {
 /** Source offsets of the marks that tokenized bare URLs run past. */
 function scriptPunctuationOffsets(node: RootContent, source: string): number[] {
   if (node.type === "link") {
-    const index = scriptPunctuationIndex(node);
+    const label = node.children[0];
+    let index = scriptPunctuationIndex(node);
     const start = node.position?.start.offset;
-    return index > 0 && start !== undefined && isBareLink(node, source) ? [start + index] : [];
+    if (index <= 0 || start === undefined || label?.type !== "text" || !isBareLink(node, source))
+      return [];
+    const offsets: number[] = [];
+    for (let cursor = 0; index > 0;) {
+      offsets.push(start + cursor + index);
+      const tail = label.value.slice((cursor += index));
+      const next = tail.search(/(?:https?:\/\/|www\.)/i);
+      if (next < 0 || /[`<]|\]\(/.test(tail.slice(0, next))) break;
+      cursor += next;
+      index = scriptPunctuationAfterAscii(tail.slice(next));
+    }
+    return offsets;
   }
   return "children" in node && node.type !== "linkReference"
     ? (node.children as RootContent[]).flatMap((child) => scriptPunctuationOffsets(child, source))
@@ -62,13 +74,14 @@ function countBelow(sorted: readonly number[], value: number): number {
  * Parses the block's text again with a tab before each mark. The tab ends the URL as a space would,
  * so emphasis around the URL closes and later URLs and code get their own nodes. The tabs are then
  * dropped and positions mapped back to the source. Returns false and leaves the block alone when its
- * text would parse differently on its own, as a quote's continuation lines do.
+ * text would parse differently on its own, as a list's indented code span does.
  */
 function reparseAtScriptPunctuation(
   processor: Processor,
   block: Paragraph | Heading | TableCell,
   source: string,
   offsets: number[],
+  quoteDepth: number,
 ): boolean {
   // A task item's paragraph starts at its checkbox; its first child starts after it.
   const from = block.children[0]?.position?.start;
@@ -76,28 +89,32 @@ function reparseAtScriptPunctuation(
   if (from?.offset === undefined || to?.offset === undefined || hasReference(block)) return false;
   const base = from.offset;
   const text = source.slice(base, to.offset);
-  // A tab is the marker, a quote's `>` on a later line would read as a new quote, a list's
-  // indentation would join a code span, and only a table unescapes `\|` in code.
-  if (
-    text.includes("\t") ||
-    /[\r\n][ ]*>/.test(text) ||
-    (/[\r\n] /.test(text) && text.includes("`")) ||
-    (block.type === "tableCell" && text.includes("\\|"))
-  ) {
-    return false;
-  }
+  const quoteLine = /[\r\n][ \t]*>/.test(text);
+  const wide = quoteLine && /[\r\n](?:[ ]{0,3}>)*(?:[ ]{4,}|[ ]*\t)[ \t]*>/.test(text);
+  const quote = block.type === "paragraph" && quoteDepth > 0 && quoteLine && !wide;
+  const isPipe = block.type === "tableCell" && text.includes("\\|");
+  const code = text.includes("`") && /[\r\n](?:[ \t]|(?:>[ ]?)*>(?:[ ]{2,}|[ ]?\t))/.test(text);
+  if ((quoteLine && !quote) || code) return false;
+  const hasTab = text.includes("\t");
+  const shift = isPipe ? 2 : quote ? quoteDepth * 2 : 0;
   const marks = offsets.map((offset) => offset - base);
   // Each pass finds the next URL in a run with no spaces, like `http://a，http://b，http://c`.
   for (let attempt = 0; attempt < 16; attempt++) {
     marks.sort((a, b) => a - b);
     const tabs = marks.map((mark, index) => mark + index);
-    const unmarked = (offset: number) => offset - countBelow(tabs, offset);
+    const unmarked = (offset: number) => offset - shift - countBelow(tabs, offset - shift);
     const marked = [0, ...marks]
       .map((start, index) => text.slice(start, marks[index] ?? text.length))
       .join("\t");
-    const [paragraph, ...rest] = (processor.parse(marked) as Root).children;
-    if (paragraph?.type !== "paragraph" || rest.length > 0) return false;
-    const more = scriptPunctuationOffsets(paragraph, marked);
+    const wrapped = isPipe ? `| ${marked} |\n| - |` : `${"> ".repeat(shift / 2)}${marked}`;
+    const [first, ...rest] = (processor.parse(wrapped) as Root).children;
+    const only = (n: RootContent | undefined, t: string) =>
+      n?.type === t && "children" in n && n.children.length === 1 ? n.children[0] : undefined;
+    let paragraph: RootContent | undefined = rest.length === 0 ? first : undefined;
+    for (let d = 0; quote && d < quoteDepth; d++) paragraph = only(paragraph, "blockquote");
+    if (isPipe) paragraph = only(only(paragraph, "table"), "tableRow");
+    if (paragraph?.type !== (isPipe ? "tableCell" : "paragraph")) return false;
+    const more = scriptPunctuationOffsets(paragraph, wrapped);
     if (more.length > 0) {
       marks.push(...more.map(unmarked));
       continue;
@@ -106,23 +123,33 @@ function reparseAtScriptPunctuation(
     let tabCount = 0;
     const moved = new Set<object>();
     const restore = (node: RootContent): boolean => {
+      const s = node.position?.start.offset ?? -1;
+      const e = node.position?.end.offset ?? -1;
+      const added = s < 0 || e < 0 ? -1 : countBelow(tabs, e - shift) - countBelow(tabs, s - shift);
       for (const point of node.position ? [node.position.start, node.position.end] : []) {
         const offset = point.offset;
         if (offset === undefined || moved.has(point)) continue;
         moved.add(point);
-        const tabsOnLine = countBelow(tabs, offset) - countBelow(tabs, offset - point.column + 1);
-        point.column = (point.line === 1 ? from.column - 1 : 0) + point.column - tabsOnLine;
+        const col = point.line === 1 ? point.column - shift : point.column;
+        const local = offset - shift;
+        const tabsOnLine = countBelow(tabs, local) - countBelow(tabs, local - col + 1);
+        point.column = (point.line === 1 ? from.column - 1 : 0) + col - tabsOnLine;
         point.line += from.line - 1;
         point.offset = base + unmarked(offset);
       }
-      if (node.type === "text") {
-        tabCount += node.value.split("\t").length - 1;
-        node.value = node.value.replaceAll("\t", "");
-      } else if (
-        ("value" in node && node.value.includes("\t")) ||
-        ("url" in node && node.url.includes("\t"))
-      ) {
-        return false;
+      if (node.type === "text" && added !== 0 && node.value.includes("\t")) {
+        const hits = node.value.split("\t").length - 1;
+        if (hits === added || (!hasTab && added < 0)) {
+          tabCount += hits;
+          node.value = node.value.replaceAll("\t", "");
+        } else if (added > 0 && wrapped.slice(s, e) === node.value) {
+          node.value = node.value.replace(/\t/g, (m, i: number) =>
+            tabs[countBelow(tabs, s - shift + i)] === s - shift + i ? (++tabCount, "") : m,
+          );
+        } else return false;
+      } else if (node.type !== "text" && added !== 0) {
+        const field = "value" in node ? node.value : "url" in node ? node.url : undefined;
+        if (field !== undefined && (added > 0 || field.includes("\t"))) return false;
       }
       if (!("children" in node)) return true;
       const children = node.children as RootContent[];
@@ -186,13 +213,16 @@ export function remarkEndAutolinksAtScriptPunctuation(this: Processor): Transfor
     // Positions skip a leading BOM, so the source they index must too.
     const source = String(file).replace(/^\uFEFF/, "");
     if (!SCRIPT_PUNCTUATION.test(source)) return;
+    let quoteDepth = 0;
     const visit = (node: RootContent) => {
       if (node.type === "paragraph" || node.type === "heading" || node.type === "tableCell") {
         const offsets = scriptPunctuationOffsets(node, source);
-        if (offsets.length > 0) reparseAtScriptPunctuation(this, node, source, offsets);
+        if (offsets.length > 0) reparseAtScriptPunctuation(this, node, source, offsets, quoteDepth);
         splitAtScriptPunctuation(node, source);
       } else if ("children" in node) {
+        if (node.type === "blockquote") quoteDepth++;
         (node.children as RootContent[]).forEach(visit);
+        if (node.type === "blockquote") quoteDepth--;
       }
     };
     tree.children.forEach(visit);
