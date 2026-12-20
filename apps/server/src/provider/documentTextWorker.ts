@@ -2296,8 +2296,11 @@ function* text(node: XmlNode): Generator<TextPart, void> {
         continue;
       }
       if (child.odtTable) {
-        yield* table(child);
-        seenParagraph = false;
+        // A table without rows or a caption emits nothing, so it ends no line.
+        for (const part of table(child)) {
+          seenParagraph = false;
+          yield part;
+        }
         continue;
       }
       if (child.name === "p" || child.name === "h") {
