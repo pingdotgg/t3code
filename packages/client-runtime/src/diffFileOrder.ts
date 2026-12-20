@@ -155,7 +155,7 @@ function importedPaths(
       if (target !== undefined && target !== path) imported.add(target);
     }
   };
-  // A path on the line after `import`, `from` or `} from` belongs to it, unless a new hunk starts
+  // A path on the line after `import`, `import(`, `from` or `} from` belongs to it, unless a new hunk starts
   // there and the previous line is unrelated code.
   const scanSide = (
     file: OrderableDiffFile,
@@ -163,10 +163,12 @@ function importedPaths(
     hunkStart: "additionLineIndex" | "deletionLineIndex",
   ) => {
     lines.forEach((line, index) => {
+      const previous = lines[index - 1];
       const continuesImport =
-        index > 0 &&
+        previous !== undefined &&
         QUOTED_LINE_START.test(line) &&
-        DANGLING_IMPORT.test(lines[index - 1]!) &&
+        (DANGLING_IMPORT.test(previous) ||
+          (/\bimport\s*\(\s*$/.test(previous) && !COMMENT_LINE.test(previous))) &&
         !file.hunks?.some((hunk) => hunk[hunkStart] === index);
       scan(continuesImport ? `import ${line.trimStart()}` : line);
     });
