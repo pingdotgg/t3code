@@ -17,16 +17,25 @@ export function parseMarkdownWithMath(
   parser: Pick<typeof mathParser, "parse"> = mathParser,
 ) {
   const tree = parser.parse(source);
-  if (!source.includes("$") || !source.includes("](")) return tree;
+  const hasReference = source.includes("]:");
+  if (!source.includes("$") || (!source.includes("](") && !hasReference)) return tree;
   // Remark positions start after the optional byte order mark.
   const markdown = source.startsWith("\uFEFF") ? source.slice(1) : source;
+  const definitions = new Map<string, string>();
+  const collectDefinitions = (node: Root | Root["children"][number]) => {
+    if (node.type === "definition") {
+      if (!definitions.has(node.identifier)) definitions.set(node.identifier, node.url);
+    } else if ("children" in node) node.children.forEach(collectDefinitions);
+  };
+  if (hasReference) collectDefinitions(tree);
   const visit = (node: Root | Root["children"][number]) => {
-    if (node.type === "link") {
-      const value = literalFileLinkLabel(markdown, node.url, node.children);
+    if (node.type === "link" || node.type === "linkReference") {
+      const url = node.type === "link" ? node.url : definitions.get(node.identifier);
       const start = node.children[0]?.position?.start;
       const end = node.children.at(-1)?.position?.end;
-      if (value !== null && start && end) {
-        node.children = [{ type: "text", value, position: { start, end } }];
+      if (url !== undefined && start && end) {
+        const value = literalFileLinkLabel(markdown, url, node.children);
+        if (value !== null) node.children = [{ type: "text", value, position: { start, end } }];
       }
     } else if ("children" in node) node.children.forEach(visit);
   };
