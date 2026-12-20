@@ -975,17 +975,15 @@ it.effect("runs artifact reads inside the repository's configured GitHub account
           }),
           Layer.mock(GitHubRequestPolicy.GitHubRequestPolicy)({
             withRepositoryAccount: (repository, effect) =>
-              Effect.acquireUseRelease(
-                Effect.sync(() => {
-                  const previous = active;
-                  active = repository;
-                  return previous;
-                }),
-                () => effect,
-                (previous) =>
+              Effect.sync(() => {
+                active = repository;
+              }).pipe(
+                Effect.andThen(effect),
+                Effect.ensuring(
                   Effect.sync(() => {
-                    active = previous;
+                    active = null;
                   }),
+                ),
               ),
           }),
         ),
