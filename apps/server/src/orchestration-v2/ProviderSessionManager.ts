@@ -4009,6 +4009,7 @@ export const layerWithOptions = (
                         instanceId: runtime.instanceId,
                         operation: "reload-user-config",
                         detail: error.detail,
+                        cause: error,
                       }),
                   ),
                 );

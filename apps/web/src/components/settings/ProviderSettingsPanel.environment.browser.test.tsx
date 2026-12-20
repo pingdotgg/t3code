@@ -481,7 +481,7 @@ describe("EnvironmentProviderSettings instance removal", () => {
     await expect.element(page.getByText(detail)).toBeVisible();
     expect(appAtomRegistry.get(stamp)).toEqual(before);
     await userEvent.click(refresh);
-    await expect.poll(() => appAtomRegistry.get(stamp)).not.toEqual(before);
+    await vi.waitFor(() => expect(appAtomRegistry.get(stamp)).not.toEqual(before));
   });
 
   it("records the latest server checkedAt on refresh completion after a concurrent provider push", async () => {
