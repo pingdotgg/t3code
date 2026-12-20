@@ -7,7 +7,6 @@ import {
   AuthRelayWriteScope,
   type AuthSessionState,
   type EnvironmentId,
-  type ServerConfig,
 } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg, T, useGT, useMessages } from "gt-react";
@@ -65,14 +64,6 @@ type OnboardingStep = "publish" | "devices";
 
 const EMPTY_SESSION_STATE_ATOM = Atom.make(AsyncResult.initial<AuthSessionState>());
 
-function selectHasEnvironments(catalog: { readonly entries: { readonly size: number } }): boolean {
-  return catalog.entries.size > 0;
-}
-
-function selectRequireConnectDeviceApproval(config: ServerConfig | null): boolean {
-  return config?.settings.requireConnectDeviceApproval === true;
-}
-
 function canPublishOnEnvironment(id: EnvironmentId | null): boolean {
   return (
     id !== null &&
@@ -94,7 +85,10 @@ function ConfiguredConnectOnboardingDialog() {
   );
 
   const environmentsReady = useEnvironmentCatalogReady();
-  const hasEnvironments = useAtomValue(environmentCatalog.catalogValueAtom, selectHasEnvironments);
+  const hasEnvironments = useAtomValue(
+    environmentCatalog.catalogValueAtom,
+    (catalog) => catalog.entries.size > 0,
+  );
   // The empty hosted home already adds account computers after sign-in.
   const homeScreenAddsComputers = isHostedStaticApp() && environmentsReady && !hasEnvironments;
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -113,7 +107,7 @@ function ConfiguredConnectOnboardingDialog() {
   const canRequireDeviceApproval = useEnvironmentScope(primaryEnvironmentId, AuthAccessWriteScope);
   const deviceApprovalRequired = useAtomValue(
     primaryServerConfigAtom,
-    selectRequireConnectDeviceApproval,
+    (config) => config?.settings.requireConnectDeviceApproval === true,
   );
   const updatePrimarySettings = useUpdatePrimarySettings();
   const sessionScopesKnown =
