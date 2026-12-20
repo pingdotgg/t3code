@@ -256,7 +256,7 @@ describe("DocumentText", () => {
         "Angle \u03b1 = 5\u00b12 \uf061\u2192 \uf061\u2264\u2265\uf0b1 \u2192(\uf061)";
       expect(yield* Effect.promise(() => extractDocumentText(path, ".odt"))).toBe(expected);
       const sidecar = yield* documents.ensure(path);
-      expect(sidecar).toBe(path + "-v13.txt");
+      expect(sidecar).toBe(path + "-v14.txt");
       expect(NodeFS.readFileSync(sidecar!, "utf8")).toBe(expected);
       expect(attachmentStoragePaths(path)).toContain(stale);
       // A font-face declared only in styles.xml still names the family for content.xml.
@@ -298,6 +298,29 @@ describe("DocumentText", () => {
         expect(yield* Effect.promise(() => extractDocumentText(file, extension))).toContain(
           "5\u00b12",
         );
+      }
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("keeps paragraphs apart around an empty table in an inline ODT text box", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const documents = yield* DocumentText.DocumentText;
+      const box = (middle: string) =>
+        '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0">' +
+        `<office:body><office:text><text:p>Lead <draw:frame text:anchor-type="as-char"><draw:text-box><text:p>Before</text:p>${middle}<text:p>After</text:p></draw:text-box></draw:frame> tail.</text:p></office:text></office:body></office:document-content>`;
+      for (const [name, middle] of [
+        ["no-table.odt", ""],
+        ["empty-table.odt", '<table:table table:name="Empty"><table:table-column/></table:table>'],
+      ] as const) {
+        const path = NodePath.join(config.attachmentsDir, name);
+        const zip = buildZip({ "content.xml": box(middle) });
+        NodeFS.writeFileSync(path, Buffer.concat([...zip.local, ...zip.central, zip.end]));
+        expect(yield* Effect.promise(() => extractDocumentText(path, ".odt"))).toBe(
+          "Lead Before\nAfter tail.",
+        );
+        const sidecar = yield* documents.ensure(path);
+        expect(NodeFS.readFileSync(sidecar!, "utf8")).toBe("Lead Before\nAfter tail.");
       }
     }).pipe(Effect.provide(layer)),
   );
@@ -1169,7 +1192,7 @@ describe("DocumentText", () => {
               '<text:p>Fee <office:annotation><text:p>Reviewer note</text:p></office:annotation>$700<text:note text:note-class="footnote"><text:note-citation>1</text:note-citation><text:note-body><text:p>Includes freight.</text:p></text:note-body></text:note></text:p>' +
               '<text:p>10<text:span text:style-name="Raised">3</text:span><text:span text:style-name="Hidden">4</text:span> L vs 103 L and 10<text:span text:style-name="Shift">−12</text:span> L, ' +
               '10<text:span text:style-name="Raised"><text:a>2</text:a></text:span> m and 10<text:span text:style-name="Raised">−</text:span><text:span text:style-name="Raised">6</text:span> m</text:p>' +
-              '<text:p>log<text:span text:style-name="Lowered">2</text:span>16 = 4; H<text:span text:style-name="Drop">2</text:span>O; Ca<text:span text:style-name="Raised">2+</text:span></text:p>' +
+              '<text:p>log<text:span text:style-name="Lowered">2</text:span>16 = 4; H<text:span text:style-name="Drop">2</text:span>O; Ca<text:span text:style-name="Raised">2+</text:span>; Fe<text:span text:style-name="Raised">3 +</text:span>; m<text:span text:style-name="Raised">2 </text:span>area; H<text:span text:style-name="Lowered">2 </text:span>gas; 1<text:span text:style-name="Raised">st </text:span>floor</text:p>' +
               `<text:p>Before <draw:frame text:anchor-type="as-char"><draw:text-box><text:p>Sales</text:p>${odtSalesTable}<text:p>Net sales.</text:p></draw:text-box></draw:frame> after.</text:p>` +
               '<text:p>Energy is <draw:frame text:anchor-type="as-char"><draw:object xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="./Object 1" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/><draw:image xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="./ObjectReplacements/Object 1" xlink:type="simple"/></draw:frame> here.</text:p>' +
               '<text:p>Let <draw:frame text:anchor-type="as-char"><draw:object xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="././Object 2/" xlink:type="simple"/></draw:frame> be real, <draw:frame text:anchor-type="as-char"><draw:object xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="./Object 2"/></draw:frame> too.</text:p>' +
@@ -1183,7 +1206,7 @@ describe("DocumentText", () => {
           },
           expected: [
             "Fee $700[1: Includes freight.]",
-            "10³ L vs 103 L and 10⁻¹² L, 10² m and 10⁻⁶ m\nlog₂16 = 4; H₂O; Ca²⁺",
+            "10³ L vs 103 L and 10⁻¹² L, 10² m and 10⁻⁶ m\nlog₂16 = 4; H₂O; Ca²⁺; Fe³ ⁺; m² area; H₂ gas; 1st floor",
             "Before Sales\nItem\tQ1\tQ2\nRevenue\t100\t200\nNet sales. after.\nEnergy is E=m c^2 here.\nLet [x]_i be real, [x]_i too.\nCost[2: [x]_i]",
           ],
           absent: ["$500", "Reviewer note", "StarMath", "{c}"],
@@ -1196,11 +1219,11 @@ describe("DocumentText", () => {
               '<office:automatic-styles><style:style style:name="T1" style:family="text"><style:text-properties style:text-position="super 58%"/></style:style>' +
               '<style:style style:name="T2" style:family="text"><style:text-properties text:display="none"/></style:style></office:automatic-styles>' +
               '<table:table table:name="Cargo&#xD;&#xA;East"><table:table-row><table:table-cell><text:p>Violet</text:p></table:table-cell><table:table-cell office:value="19"/>' +
-              '<table:table-cell><text:p>10<text:span text:style-name="T1">6</text:span><text:span text:style-name="T2">Draft</text:span> m</text:p></table:table-cell></table:table-row><table:table-row table:number-rows-repeated="1048575"><table:table-cell/></table:table-row></table:table>' +
+              '<table:table-cell><text:p>10<text:span text:style-name="T1">6</text:span><text:span text:style-name="T2">Draft</text:span> m, m<text:span text:style-name="T1">2 </text:span>area</text:p></table:table-cell></table:table-row><table:table-row table:number-rows-repeated="1048575"><table:table-cell/></table:table-row></table:table>' +
               '<table:table table:name="Second"><table:table-row><table:table-cell><text:p>South</text:p></table:table-cell></table:table-row></table:table>' +
               "</office:document>",
           },
-          expected: ["## Sheet: Cargo East\nViolet\t19\t10⁶ m", "## Sheet: Second\nSouth"],
+          expected: ["## Sheet: Cargo East\nViolet\t19\t10⁶ m, m² area", "## Sheet: Second\nSouth"],
           absent: ["[Extracted text truncated", "Draft"],
         },
         {
@@ -1211,7 +1234,7 @@ describe("DocumentText", () => {
               '<office:automatic-styles><style:style style:name="T1" style:family="text"><style:text-properties style:text-position="33% 58%"/></style:style></office:automatic-styles>' +
               '<office:body><office:presentation><draw:page draw:name="Q4 &amp; Results">' +
               '<draw:custom-shape><text:p><loext:page-name xmlns:loext="urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0">&lt;slide-name&gt;</loext:page-name> / <text:page-number>&lt;number&gt;</text:page-number></text:p></draw:custom-shape>' +
-              '<draw:custom-shape draw:name="Visible"><text:p>Visible slide text</text:p><text:p>10<text:span text:style-name="T1">6</text:span> vs 106 users, 10<text:span text:style-name="T1">−3</text:span> s</text:p></draw:custom-shape>' +
+              '<draw:custom-shape draw:name="Visible"><text:p>Visible slide text</text:p><text:p>10<text:span text:style-name="T1">6</text:span> vs 106 users, 10<text:span text:style-name="T1">−3</text:span> s, m<text:span text:style-name="T1">2 </text:span>area, Fe<text:span text:style-name="T1">3 +</text:span></text:p></draw:custom-shape>' +
               '<draw:custom-shape draw:name="Draft" ooo:display="none"><text:p>Hidden draft</text:p></draw:custom-shape>' +
               // Impress saves an inserted formula as an object frame; its MathML is in its own folder.
               '<draw:frame xmlns:xlink="http://www.w3.org/1999/xlink"><draw:object xlink:href="./Object 1" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"><loext:p xmlns:loext="urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0"/></draw:object><draw:image xlink:href="./ObjectReplacements/Object 1" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/></draw:frame>' +
@@ -1221,7 +1244,7 @@ describe("DocumentText", () => {
               '<?xml version="1.0" encoding="UTF-8"?><math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><semantics><mrow><mrow><mi>E</mi><mo stretchy="false">=</mo><mi>m</mi></mrow><msup><mi>c</mi><mn>2</mn></msup></mrow><annotation encoding="StarMath 5.0">E = m c^2</annotation></semantics></math>',
           },
           expected: [
-            "## Slide 1\nQ4 & Results / 1\nVisible slide text\n10⁶ vs 106 users, 10⁻³ s\nE=m c^2\n\nNotes:\nSpeaker notes",
+            "## Slide 1\nQ4 & Results / 1\nVisible slide text\n10⁶ vs 106 users, 10⁻³ s, m² area, Fe³ ⁺\nE=m c^2\n\nNotes:\nSpeaker notes",
             "## Slide 2\nSlide 2 / Cached title",
           ],
           absent: ["Hidden draft", "StarMath"],
@@ -1407,6 +1430,7 @@ describe("DocumentText", () => {
             NodeFS.writeFileSync(path + "-v6.txt", "Energy is  here.");
             NodeFS.writeFileSync(path + "-v7.txt", "Integral: ∫^¯.");
             NodeFS.writeFileSync(path + "-v8.txt", "Rows: 123≠123≠1.5≠1.5≠123.");
+            NodeFS.writeFileSync(path + "-v13.txt", "Fe3 +; m2 area; H2 gas");
           }
           if (item.ext === "odp") {
             NodeFS.writeFileSync(path + "-v5.txt", "a/b′");
@@ -1415,6 +1439,7 @@ describe("DocumentText", () => {
             NodeFS.writeFileSync(path + "-v2.txt", "106 vs 106 users");
             NodeFS.writeFileSync(path + "-v3.txt", "Slide text\n\nphoto.png");
             NodeFS.writeFileSync(path + "-v4.txt", "Visible slide text\n10⁶ vs 106 users");
+            NodeFS.writeFileSync(path + "-v9.txt", "m2 area, Fe3 +");
           }
           if (item.ext === "xlsx" || item.ext === "ods")
             NodeFS.writeFileSync(path + ".txt", "Stale text");
@@ -1426,6 +1451,7 @@ describe("DocumentText", () => {
           if (item.ext === "ods") {
             NodeFS.writeFileSync(path + "-v2.txt", "106 mDraft");
             NodeFS.writeFileSync(path + "-v3.txt", "Sheet text\n\nchart.png");
+            NodeFS.writeFileSync(path + "-v6.txt", "10⁶ m, m2 area");
           }
           if (item.ext === "pptx") {
             NodeFS.writeFileSync(path + "-v22.txt", "a/b′");
@@ -1472,16 +1498,23 @@ describe("DocumentText", () => {
           }
           const sidecar =
             item.ext === "odt"
-              ? path + "-v13.txt"
-              : item.ext === "docx"
-                ? path + "-v31.txt"
-                : item.ext === "pptx"
-                  ? path + "-v26.txt"
-                  : item.ext === "epub"
-                    ? path + "-v24.txt"
-                    : extractedTextPath(path);
+              ? path + "-v14.txt"
+              : item.ext === "odp"
+                ? path + "-v10.txt"
+                : item.ext === "ods"
+                  ? path + "-v7.txt"
+                  : item.ext === "docx"
+                    ? path + "-v31.txt"
+                    : item.ext === "pptx"
+                      ? path + "-v26.txt"
+                      : item.ext === "epub"
+                        ? path + "-v24.txt"
+                        : extractedTextPath(path);
           expect(yield* documents.ensure(path)).toBe(sidecar);
           expect(NodeFS.readFileSync(sidecar, "utf8")).toBe(extracted);
+          if (item.ext === "odt") expect(attachmentStoragePaths(path)).toContain(path + "-v13.txt");
+          if (item.ext === "odp") expect(attachmentStoragePaths(path)).toContain(path + "-v9.txt");
+          if (item.ext === "ods") expect(attachmentStoragePaths(path)).toContain(path + "-v6.txt");
         }
 
         if (caseIndex === 0) {
@@ -1707,7 +1740,7 @@ describe("DocumentText", () => {
         const expectedOdt = "## Revenue\nQ4 summary.";
         expect(yield* Effect.promise(() => extractDocumentText(odtPath, ".odt"))).toBe(expectedOdt);
         const odtSidecar = yield* documents.ensure(odtPath);
-        expect(odtSidecar).toBe(odtPath + "-v13.txt");
+        expect(odtSidecar).toBe(odtPath + "-v14.txt");
         expect(NodeFS.readFileSync(odtSidecar!, "utf8")).toBe(expectedOdt);
         expect(attachmentStoragePaths(odtPath)).toContain(staleOdt);
       }).pipe(Effect.provide(layer)),
