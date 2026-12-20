@@ -513,6 +513,15 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
       return Math.max(0, Math.ceil(measured.result.value));
     });
 
+    const hasStretchableSvgText = send(
+      "Runtime.evaluate",
+      {
+        expression: `document.querySelector('svg[viewBox][preserveAspectRatio~="none"] text') !== null`,
+      },
+      Schema.Struct({ result: RemoteObject }),
+      sessionId,
+    );
+
     const screenshot = (height: number) =>
       send(
         "Page.captureScreenshot",
@@ -541,7 +550,7 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
       Effect.ignore,
     );
 
-    return { load, screenshot, consoleMessages, close };
+    return { load, screenshot, hasStretchableSvgText, consoleMessages, close };
   });
 
   // Each capture opens one page per browser, so this note belongs to that page alone.
@@ -588,13 +597,16 @@ export const captureHtmlScreenshot = Effect.fn("headlessChrome.captureHtmlScreen
     const page = yield* browser.openPage(input.width, input.appearance);
     const contentHeight = yield* page.load(pageBody(input.html), input.urlFragment);
     const capturedHeight = Math.max(1, Math.min(contentHeight, MAX_CAPTURE_HEIGHT));
+    const { result } = yield* page.hasStretchableSvgText;
     const png = yield* page.screenshot(capturedHeight);
-    return {
-      png,
-      contentHeight,
-      capturedHeight,
-      consoleMessages: [...page.consoleMessages(), ...browser.fakeIpNote()],
-    };
+    const consoleMessages = [...page.consoleMessages(), ...browser.fakeIpNote()];
+    if (result.value === true) {
+      consoleMessages.push({
+        level: "warning",
+        text: 'SVG preserveAspectRatio="none" can stretch text in full screen or squeeze it on phones. Omit the attribute for uniform scaling or position labels outside the SVG.',
+      });
+    }
+    return { png, contentHeight, capturedHeight, consoleMessages };
   },
   Effect.scoped,
   Effect.timeoutOrElse({
