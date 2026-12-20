@@ -853,30 +853,30 @@ const make = Effect.gen(function* () {
     startFromOrigin: boolean,
     baseBranch?: string,
   ) {
-    // Clients send `HEAD` when no base was chosen; as a name it would match `origin/HEAD`.
-    const wanted = baseBranch?.replace(/^refs\/heads\//, "").replace(/^origin\//, "");
-    const defaultBranch =
-      wanted !== undefined &&
-      wanted !== "" &&
-      wanted !== "HEAD" &&
-      ((yield* git.hasCommit({ cwd, refName: `refs/heads/${wanted}` })) ||
-        (yield* git.hasCommit({ cwd, refName: `refs/remotes/origin/${wanted}` })))
-        ? wanted
-        : ((yield* gitDriver.resolveDefaultBranchName(cwd, "origin")) ??
-          (yield* git.currentBranch(cwd)));
-    let baseRef = "HEAD";
-    if (defaultBranch !== null) {
-      if (yield* git.hasCommit({ cwd, refName: `refs/heads/${defaultBranch}` }))
-        baseRef = defaultBranch;
-      else if (yield* git.hasCommit({ cwd, refName: `refs/remotes/origin/${defaultBranch}` }))
-        baseRef = `origin/${defaultBranch}`;
-    }
-    const remoteBase =
-      startFromOrigin && baseRef !== "HEAD"
-        ? yield* git.fetchWorktreeBaseCommit({ cwd, refName: baseRef })
+    // Fetch resolves upstreams by short name. Checkout needs the full ref when a tag shares it.
+    const findBranch = Effect.fnUntraced(function* (name: string | null | undefined) {
+      // Clients send `HEAD` when no base was chosen; as a name it would match `origin/HEAD`.
+      if (!name || name === "HEAD") return null;
+      const local = `refs/heads/${name}`;
+      if (yield* git.hasCommit({ cwd, refName: local })) return { ref: local, name };
+      const remote = `refs/remotes/origin/${name}`;
+      return (yield* git.hasCommit({ cwd, refName: remote }))
+        ? { ref: remote, name: `origin/${name}` }
         : null;
+    });
+    const wanted = baseBranch?.replace(/^refs\/heads\//, "").replace(/^origin\//, "");
+    const base =
+      (yield* findBranch(wanted)) ??
+      (yield* findBranch(
+        (yield* gitDriver.resolveDefaultBranchName(cwd, "origin")) ??
+          (yield* git.currentBranch(cwd)),
+      ));
+    if (base === null) return { refName: "HEAD", baseRefName: "HEAD" };
+    const remoteBase = startFromOrigin
+      ? yield* git.fetchWorktreeBaseCommit({ cwd, refName: base.name })
+      : null;
     return remoteBase === null
-      ? { refName: baseRef, baseRefName: baseRef }
+      ? { refName: base.ref, baseRefName: base.ref }
       : { refName: remoteBase.commitSha, baseRefName: `refs/remotes/${remoteBase.remoteRefName}` };
   });
 
