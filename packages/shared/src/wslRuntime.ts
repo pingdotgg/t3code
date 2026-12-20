@@ -16,13 +16,20 @@ export const WSL_RUNTIME_PRUNE_SCRIPT = [
   // Without /proc, retention cannot distinguish caches used by live backends.
   "[ -r /proc/1/cmdline ] && [ -e /proc/self/exe ] || exit 0",
   "runtime_in_use() {",
-  // A process started through a symlink may only have "t3" in its command line.
-  "  for exe in /proc/[0-9]*/exe; do",
-  '    [ "$exe" -ef "$1/t3" ] && return 0',
-  "  done",
+  '  runtime="$1"',
   // A PID can exit between glob and read. Retry once, and keep the cache on read errors.
   "  for attempt in 1 2; do",
-  '    grep -qF -- "$1/" /proc/[0-9]*/cmdline 2>/dev/null && return 0',
+  "    set --",
+  "    for exe in /proc/[0-9]*/exe; do",
+  '      [ "$exe" -ef "$runtime/t3" ] && return 0',
+  '      [ -e "$exe" ] || set -- "$@" "${exe%/*}/cmdline"',
+  "    done",
+  // A live t3 behind a switched symlink may expose only its arguments during startup.
+  '    if [ "$#" -gt 0 ]; then',
+  `      grep -zEq '(^|/)t3$' "$@" 2>/dev/null && return 0`,
+  '      [ "$?" -eq 1 ] || continue',
+  "    fi",
+  '    grep -qF -- "$runtime/" /proc/[0-9]*/cmdline 2>/dev/null && return 0',
   '    [ "$?" -eq 1 ] && return 1',
   "  done",
   "  return 0",
@@ -72,7 +79,7 @@ export const WSL_RUNTIME_PRUNE_SCRIPT = [
   `      find "$selected_marker" -maxdepth 0 ! -mmin -${String(WSL_RUNTIME_SELECTION_GRACE_MINUTES)} -print -quit | grep -q . || exit 0`,
   "    fi",
   // An interrupted removal must not leave a partial cache that still passes the ready check.
-  '    stale=$(mktemp -d "$runtime_parent/.${candidate_name}.stale.XXXXXX")',
+  '    stale=$(mktemp -d "$runtime_parent/.${candidate_name}.stale.XXXXXX") || exit 1',
   // Older coreutils can fall back to copying and deleting on EXDEV. Use rename directly there.
   "    if mv --no-copy --version >/dev/null 2>&1; then",
   '      mv -T --no-copy -- "$candidate" "$stale"',
@@ -82,6 +89,7 @@ export const WSL_RUNTIME_PRUNE_SCRIPT = [
   `      perl -e 'rename $ARGV[0], $ARGV[1] or die $!' -- "$candidate" "$stale"`,
   '    fi || { rmdir -- "$stale"; exit 1; }',
   '    rm -rf -- "$stale"',
-  '  ) 9>> "$candidate_lock"',
+  // Report failure after the remaining candidates and desktop scratch cleanup have run.
+  `  ) 9>> "$candidate_lock" || trap 'exit 1' EXIT`,
   "done",
 ].join("\n");
