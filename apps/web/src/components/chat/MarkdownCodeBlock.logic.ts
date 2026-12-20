@@ -18,7 +18,8 @@ export function highlighterLanguageOf(language: string): string {
 
 const FENCE_TITLE_ATTR_REGEX =
   /(?:^|\s)(?:title|file(?:name)?)=(?:"(?!\s*")([^"]+)"|'(?!\s*')([^']+)'|([^\s"']\S*))/i;
-const FENCE_FILENAME_TOKEN_REGEX = /^(?:\/|(?:\.{1,2}\/)*)[\w@][\w@./-]*\.[A-Za-z0-9]+$/;
+const FENCE_FILENAME_TOKEN_REGEX =
+  /^(?:\/|(?:\.{1,2}\/)*)[\p{L}\p{N}_@][\p{L}\p{M}\p{N}_@./-]*\.[A-Za-z0-9]+$/u;
 
 export function extractFenceTitle(meta: string | undefined): string | null {
   if (!meta) return null;
