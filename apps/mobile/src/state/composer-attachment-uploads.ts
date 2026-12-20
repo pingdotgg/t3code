@@ -1,6 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
 import { AuthOrchestrationOperateScope, type EnvironmentId } from "@t3tools/contracts";
+import type { Marked } from "@t3tools/client-runtime/errors";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import {
   attachmentUploadError,
@@ -86,6 +88,11 @@ export function composerAttachmentUploadRequests(input: {
   readonly knownEnvironmentIds: Iterable<EnvironmentId>;
   readonly connectedEnvironmentIds: ReadonlySet<EnvironmentId>;
   readonly operableEnvironmentIds: ReadonlySet<EnvironmentId>;
+  readonly onOfflineDraft?: (
+    key: string,
+    environmentId: EnvironmentId,
+    attachments: ReadonlyArray<DraftComposerAttachment>,
+  ) => void;
   readonly serverConfigs: ReadonlyMap<
     EnvironmentId,
     Parameters<typeof canUploadComposerAttachment>[1]
@@ -95,21 +102,26 @@ export function composerAttachmentUploadRequests(input: {
   const uploadable = (
     environmentId: EnvironmentId | null,
     attachments: ReadonlyArray<DraftComposerAttachment>,
-  ): ReadonlyArray<ComposerAttachmentUploadRequest> =>
-    environmentId === null ||
-    !input.connectedEnvironmentIds.has(environmentId) ||
-    !input.operableEnvironmentIds.has(environmentId)
-      ? []
-      : attachments
-          .filter((attachment) =>
-            canUploadComposerAttachment(attachment, input.serverConfigs.get(environmentId)),
-          )
-          .map((attachment) => ({ environmentId, attachment }));
+    draftKey?: string,
+  ): ReadonlyArray<ComposerAttachmentUploadRequest> => {
+    if (environmentId === null || attachments.length === 0) return [];
+    if (!input.connectedEnvironmentIds.has(environmentId)) {
+      if (draftKey) input.onOfflineDraft?.(draftKey, environmentId, attachments);
+      return [];
+    }
+    if (!input.operableEnvironmentIds.has(environmentId)) return [];
+    return attachments
+      .filter((attachment) =>
+        canUploadComposerAttachment(attachment, input.serverConfigs.get(environmentId)),
+      )
+      .map((attachment) => ({ environmentId, attachment }));
+  };
   return [
     ...Object.entries(input.drafts).flatMap(([key, draft]) =>
       uploadable(
         composerDraftEnvironmentId(key, input.knownEnvironmentIds, queued, draft),
         draft.attachments,
+        key,
       ),
     ),
     // Sending mid-upload hands the attachment to the outbox; requesting it here keeps that
@@ -174,7 +186,7 @@ const recordQueuedAttachmentUpload = Effect.fn("ComposerAttachments.recordQueued
 
 // Each connected environment's session is read here so a granted or revoked
 // operate scope re-syncs the queue.
-const composerAttachmentUploadRequestsAtom = Atom.make((get) => {
+const composerAttachmentUploadPlanAtom = Atom.make((get) => {
   const environments = get(workspaceConnections.environmentsAtom);
   const connected = environments.filter(
     (environment) => environment.connectionState === "connected",
@@ -190,8 +202,23 @@ const composerAttachmentUploadRequestsAtom = Atom.make((get) => {
       operableEnvironmentIds.add(environmentId);
     }
   }
-  return composerAttachmentUploadRequests({
+  const offline = new Map<string, Map<string, Marked>>();
+  const previous = Option.getOrUndefined(get.self<{ offline: typeof offline }>());
+  const requests = composerAttachmentUploadRequests({
     drafts: get(composerDraftUploadSourcesAtom),
+    // Snapshot advice before sync releases the last upload hold. Never hold a transfer offline.
+    onOfflineDraft(key, environmentId, attachments) {
+      const states = get.once(composerAttachmentUploadsAtom);
+      const failures = new Map<string, Marked>();
+      for (const attachment of attachments) {
+        const id = composerAttachmentUploadKey(environmentId, attachment.id);
+        const state = states[id];
+        if (state && state.status !== "failed") continue;
+        const advice = state?.advice ?? previous?.offline.get(key)?.get(id);
+        if (advice) failures.set(id, advice);
+      }
+      if (failures.size) offline.set(key, failures);
+    },
     queuedMessagesByThreadKey: get(threadOutboxManager.queuedMessagesByThreadKeyAtom),
     editingQueuedMessageIds: get(editingQueuedMessageIdsAtom),
     knownEnvironmentIds: environments.map((environment) => environment.environmentId),
@@ -199,7 +226,19 @@ const composerAttachmentUploadRequestsAtom = Atom.make((get) => {
     operableEnvironmentIds,
     serverConfigs: get(environmentServerConfigsAtom),
   });
+  return { requests, offline };
 }).pipe(Atom.withLabel("mobile:composer-attachment-upload-requests"));
+
+const composerAttachmentUploadRequestsAtom = Atom.map(
+  composerAttachmentUploadPlanAtom,
+  (plan) => plan.requests,
+);
+export const offlineAttachmentAdviceAtom = Atom.family((draftKey: string) =>
+  Atom.map(
+    composerAttachmentUploadPlanAtom,
+    (plan) => plan.offline.get(draftKey)?.values().next().value,
+  ),
+);
 
 /** Saves a finished upload's id on every draft and queued message holding the attachment. */
 const recordComposerAttachmentUpload = Effect.fn("ComposerAttachments.recordUpload")(function* (
