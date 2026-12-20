@@ -56,6 +56,12 @@ import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as SurfaceMediaHub from "../surface/SurfaceMediaHub.ts";
 import * as SurfacePolicy from "../surface/SurfacePolicy.ts";
+import {
+  isSystemSettingsWindow,
+  SYSTEM_SETTINGS_UNVERIFIED,
+  systemSettingsDenyReason,
+  systemSettingsPaneArgs,
+} from "./SystemSettingsPane.ts";
 
 export const COMPUTER_MEDIA_STREAM_ID = "computer:local";
 const COMPUTER_DISABLED_DETAIL = "Computer Use is disabled. Enable it in Settings → Control.";
@@ -155,7 +161,7 @@ const boundsContainPoint = (
   point.y >= bounds.y &&
   point.y <= bounds.y + bounds.height;
 
-const hardDenyReasonForWindow = (win: ComputerWindow): string | null =>
+const baseHardDenyReasonForWindow = (win: ComputerWindow): string | null =>
   SurfacePolicy.checkHardDeny({
     surface: "computer",
     target: win.bundleId ?? win.appName,
@@ -163,7 +169,13 @@ const hardDenyReasonForWindow = (win: ComputerWindow): string | null =>
     windowTitle: win.title,
   });
 
+// System Settings stays protected wherever its open pane has not just been checked.
+const hardDenyReasonForWindow = (win: ComputerWindow): string | null =>
+  baseHardDenyReasonForWindow(win) ??
+  (isSystemSettingsWindow(win) ? SYSTEM_SETTINGS_UNVERIFIED : null);
+
 const isHardDeniedWindow = (win: ComputerWindow): boolean => hardDenyReasonForWindow(win) !== null;
+const isListedWindow = (win: ComputerWindow): boolean => baseHardDenyReasonForWindow(win) === null;
 
 // Blocks desktop input onto protected windows: normal-layer (layer === 0) for keyboard focus,
 // all visible layers for pointer hit-testing, and fail-closed on incomplete stacking order.
@@ -174,7 +186,10 @@ export const checkDesktopTargetSafe = (
   raisedWindowId?: string,
 ): string | null => {
   const visible = liveWindows.filter(isWindowVisibleOnScreen);
-  const protectedVisible = visible.filter(isHardDeniedWindow);
+  // The caller has already verified the raised target itself.
+  const isProtected = (win: ComputerWindow): boolean =>
+    win.windowId !== raisedWindowId && isHardDeniedWindow(win);
+  const protectedVisible = visible.filter(isProtected);
   if (protectedVisible.length === 0) return null;
 
   const allHaveZIndex = visible.every((win) => getWindowStackMeta(win)?.zIndex != null);
@@ -204,7 +219,7 @@ export const checkDesktopTargetSafe = (
     if (frontmost === undefined) {
       return "Desktop input blocked because frontmost window could not be verified.";
     }
-    if (isHardDeniedWindow(frontmost)) {
+    if (isProtected(frontmost)) {
       return (
         hardDenyReasonForWindow(frontmost) ??
         "Desktop input blocked because a protected window is currently in front."
@@ -234,7 +249,7 @@ export const checkDesktopTargetSafe = (
           topAtPoint = win;
         }
       }
-      if (topAtPoint !== undefined && isHardDeniedWindow(topAtPoint)) {
+      if (topAtPoint !== undefined && isProtected(topAtPoint)) {
         return (
           hardDenyReasonForWindow(topAtPoint) ??
           "Desktop pointer input blocked because the target point is inside a protected window."
@@ -256,7 +271,7 @@ export const checkDesktopTargetSafe = (
   if (focused === undefined) {
     return "Desktop input blocked because window stacking order is unavailable while a protected window is on screen.";
   }
-  if (isHardDeniedWindow(focused)) {
+  if (isProtected(focused)) {
     return (
       hardDenyReasonForWindow(focused) ??
       "Desktop input blocked because a protected window is currently focused."
@@ -1585,6 +1600,19 @@ const make = Effect.fn("ComputerControlService.make")(function* (
     }
   });
 
+  // Read on the viewer's driver session: a read on the agent's would stale its element tokens.
+  const readSystemSettingsDenyReason = (win: ComputerWindow) =>
+    withDriverClient(
+      (client) => client.callTool("get_window_state", systemSettingsPaneArgs(win)),
+      undefined,
+      "viewer",
+    ).pipe(
+      Effect.map((result) =>
+        systemSettingsDenyReason(result.isError ? undefined : result.structuredJson),
+      ),
+      Effect.orElseSucceed(() => systemSettingsDenyReason(undefined)),
+    );
+
   const verifyLiveTargetSafety = Effect.fn("ComputerControlService.verifyLiveTargetSafety")(
     function* (
       win: ComputerWindow | undefined,
@@ -1592,6 +1620,8 @@ const make = Effect.fn("ComputerControlService.make")(function* (
       options?: {
         readonly checkForegroundStack?: boolean | undefined;
         readonly blockAnyVisibleProtected?: boolean | undefined;
+        /** Launching, focusing or quitting System Settings never touches its open pane. */
+        readonly skipSettingsPane?: boolean | undefined;
       },
     ): Effect.fn.Return<ComputerWindow | undefined, ComputerControlError> {
       const liveWindows = yield* listLiveWindowsOrFail().pipe(
@@ -1612,7 +1642,11 @@ const make = Effect.fn("ComputerControlService.make")(function* (
             detail: `Target window '${win.appName}' is no longer open.`,
           });
         }
-        const liveDeny = hardDenyReasonForWindow(liveWin);
+        const liveDeny =
+          baseHardDenyReasonForWindow(liveWin) ??
+          (isSystemSettingsWindow(liveWin) && options?.skipSettingsPane !== true
+            ? yield* readSystemSettingsDenyReason(liveWin)
+            : null);
         if (liveDeny !== null) {
           return yield* new ComputerControlError({
             code: "policy-denied",
@@ -2063,7 +2097,7 @@ const make = Effect.fn("ComputerControlService.make")(function* (
     if (controlState.activeWindowId === undefined && controlState.activeApp === undefined) {
       return undefined;
     }
-    const windows = (yield* listWindowsCached(false)).filter((win) => !isHardDeniedWindow(win));
+    const windows = (yield* listWindowsCached(false)).filter(isListedWindow);
     if (controlState.activeWindowId !== undefined) {
       const active = windows.find((win) => win.windowId === controlState.activeWindowId);
       if (active !== undefined) {
@@ -2165,7 +2199,7 @@ const make = Effect.fn("ComputerControlService.make")(function* (
       if (fallback !== undefined) {
         return { kind: "window", window: fallback };
       }
-      const windows = (yield* listWindowsCached(false)).filter((win) => !isHardDeniedWindow(win));
+      const windows = (yield* listWindowsCached(false)).filter(isListedWindow);
       const focusedOrFirst = windows.find((win) => win.focused) ?? windows[0];
       return focusedOrFirst !== undefined
         ? { kind: "window", window: focusedOrFirst }
@@ -3154,7 +3188,8 @@ const make = Effect.fn("ComputerControlService.make")(function* (
               if (currentWin === undefined) {
                 return `Target window '${win.appName}' closed mid-action.`;
               }
-              const liveDeny = hardDenyReasonForWindow(currentWin);
+              // verifyLiveTargetSafety checked a System Settings pane just before this.
+              const liveDeny = baseHardDenyReasonForWindow(currentWin);
               if (liveDeny !== null) return liveDeny;
               if (deliveryMode === "foreground") {
                 return checkDesktopTargetSafe(windowsNow, [], win.windowId);
@@ -3341,7 +3376,7 @@ const make = Effect.fn("ComputerControlService.make")(function* (
     if (options.action === "list") {
       const allWindows = yield* listWindowsCached(true);
       const allApps = yield* listAppsCached(true, allWindows);
-      const windows = allWindows.filter((win) => !isHardDeniedWindow(win));
+      const windows = allWindows.filter(isListedWindow);
       const apps = allApps.filter((app) => !isHardDeniedApp(app));
       return {
         ok: true,
@@ -3447,7 +3482,7 @@ const make = Effect.fn("ComputerControlService.make")(function* (
     yield* assertRemoteAllowed(caller);
     yield* assertAgentMayOperate(caller);
     if (resolvedWindow !== undefined) {
-      yield* verifyLiveTargetSafety(resolvedWindow);
+      yield* verifyLiveTargetSafety(resolvedWindow, [], { skipSettingsPane: true });
     }
 
     let toolName: string;
@@ -3661,7 +3696,7 @@ const make = Effect.fn("ComputerControlService.make")(function* (
         break;
       }
       case "watch": {
-        const windows = (yield* listWindowsCached(true)).filter((win) => !isHardDeniedWindow(win));
+        const windows = (yield* listWindowsCached(true)).filter(isListedWindow);
         const matched =
           (input.windowId ? windows.find((win) => win.windowId === input.windowId) : undefined) ??
           (input.app ? windows.find((win) => windowMatchesAppHint(win, input.app!)) : undefined) ??

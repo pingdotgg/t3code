@@ -9,6 +9,7 @@ import { McpSchema } from "effect/ai";
 import * as McpClientInput from "../mcp/McpClientInput.ts";
 
 import { evaluateSurfacePolicy, checkHardDeny } from "../surface/SurfacePolicy.ts";
+import { systemSettingsDenyReason } from "./SystemSettingsPane.ts";
 import {
   encodeSurfaceMediaRecord,
   make as makeSurfaceMediaHub,
@@ -97,6 +98,48 @@ function makeFilteredRgbPng(
 }
 
 describe("SurfacePolicy", () => {
+  it("allows only everyday System Settings panes, read from the selected sidebar row", () => {
+    const rows = [
+      ["Accessibility", "com.apple.Accessibility-Settings.extension"],
+      ["Privacy & Security", "com.apple.settings.PrivacySecurity.extension"],
+      ["General", "com.apple.systempreferences.GeneralSettings"],
+    ];
+    const state = (selected: string, windowTitle: string) =>
+      JSON.stringify({
+        window_title: windowTitle,
+        elements: [
+          { element_index: 0, role: "AXWindow" },
+          { element_index: 1, parent_index: 0, role: "AXOutline" },
+          ...rows.flatMap(([label], i) => [
+            {
+              element_index: 2 + i * 2,
+              parent_index: 1,
+              role: "AXRow",
+              selected: label === selected,
+            },
+            { element_index: 3 + i * 2, parent_index: 2 + i * 2, role: "AXStaticText", label },
+          ]),
+          // A selected checkbox row in the pane's content is not the sidebar.
+          { element_index: 9, parent_index: 0, role: "AXRow", selected: true },
+        ],
+        tree_markdown: [
+          "- [0] AXWindow [id=main]",
+          "  - [1] AXOutline (Sidebar)",
+          ...rows.flatMap(([label, id], i) => [
+            `    - [${2 + i * 2}] AXRow`,
+            `        - [${3 + i * 2}] AXStaticText = "${label}" [id=${id}]`,
+          ]),
+        ].join("\n"),
+      });
+    expect(systemSettingsDenyReason(state("Accessibility", "Hover Text"))).toBeNull();
+    // Privacy & Security › Accessibility is also titled "Accessibility".
+    expect(systemSettingsDenyReason(state("Privacy & Security", "Accessibility"))).not.toBeNull();
+    expect(systemSettingsDenyReason(state("General", ""))).toBeNull();
+    expect(systemSettingsDenyReason(state("General", "Sharing"))).not.toBeNull();
+    expect(systemSettingsDenyReason(state("", "Appearance"))).not.toBeNull();
+    expect(systemSettingsDenyReason("not json")).not.toBeNull();
+  });
+
   it("hard-denies all shipped T3 Code variants, browser windows showing T3 Code, password managers, and internal origins", () => {
     expect(checkHardDeny({ surface: "computer", target: "com.t3tools.t3code" })).not.toBeNull();
     expect(checkHardDeny({ surface: "computer", target: "T3 Code" })).not.toBeNull();
@@ -116,9 +159,6 @@ describe("SurfacePolicy", () => {
     expect(checkHardDeny({ surface: "computer", target: "SecurityAgent" })).not.toBeNull();
     expect(
       checkHardDeny({ surface: "computer", target: "com.apple.keychainaccess" }),
-    ).not.toBeNull();
-    expect(
-      checkHardDeny({ surface: "computer", target: "com.apple.systemsettings" }),
     ).not.toBeNull();
     expect(
       checkHardDeny({ surface: "browser", target: "https://app.t3.codes/settings" }),

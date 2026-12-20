@@ -72,8 +72,8 @@ const HARD_DENY_APP_PATTERNS: ReadonlyArray<{ readonly pattern: RegExp; readonly
     },
     {
       pattern:
-        /(?:com\.apple\.systempreferences|com\.apple\.systemsettings|system\s+settings|system\s+preferences|windows\s+security|loginwindow|screensaverengine|lockapp|consent\.exe|credentialuibroker|polkit|pkexec|gcr-prompter|gnome-screensaver)/i,
-      label: "System security, lock screens, and privacy settings cannot be controlled by agents.",
+        /(?:windows\s+security|loginwindow|screensaverengine|lockapp|consent\.exe|credentialuibroker|polkit|pkexec|gcr-prompter|gnome-screensaver)/i,
+      label: "System security prompts and lock screens cannot be controlled by agents.",
     },
   ];
 

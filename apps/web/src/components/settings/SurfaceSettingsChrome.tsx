@@ -475,7 +475,7 @@ export function SurfaceGrantsSection({
 
       <SettingsRow
         title={gt`Always protected`}
-        description={gt`T3 Code's own windows, password managers, system keychains, lock screens, and system security prompts can never be controlled by agents.`}
+        description={gt`T3 Code's own windows, password managers, system keychains, lock screens, system security prompts, and the security, privacy, account, network, and sharing panes of System Settings can never be controlled by agents.`}
         control={
           <Badge variant="outline" size="sm">
             <ShieldCheckIcon className="size-3" />
