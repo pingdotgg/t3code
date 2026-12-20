@@ -113,6 +113,11 @@ function createSafeAreaStore(
  * are 0.
  */
 export function useSafeArea(...edges: ReadonlyArray<Edge>): EdgeInsets {
+  return useSafeAreaEdges(edges);
+}
+
+/** Only for ./bottomInsets.ts. */
+export function useSafeAreaEdges(edges: ReadonlyArray<Edge>): EdgeInsets {
   const viewController = useRootContext();
   const key = edges.join(",");
   const store = useMemo(
