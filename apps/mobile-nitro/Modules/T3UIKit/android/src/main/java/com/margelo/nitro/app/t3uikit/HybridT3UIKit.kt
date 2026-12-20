@@ -45,6 +45,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.fragment.app.FragmentActivity
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
@@ -85,6 +87,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.resume
 import kotlin.math.abs
+import kotlin.math.max
 import org.json.JSONObject
 
 class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
@@ -1343,8 +1346,9 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
 
   override fun isListScrolling(): Boolean = ListScrollActivity.isScrolling
 
-  override fun androidBottomChromeLine(): Double =
-    AndroidNavigationChrome.bottomChromeLinePx / Resources.getSystem().displayMetrics.density.toDouble()
+  override fun bottomBarLine(): Double? =
+    AndroidNavigationChrome.bottomChromeLinePx.takeIf { it >= 0 }
+      ?.let { it / Resources.getSystem().displayMetrics.density.toDouble() }
 
   override fun waitForScrollIdle(): Promise<Unit> {
     if (!ListScrollActivity.isScrolling) return Promise.resolved(Unit)
@@ -1365,6 +1369,21 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
   ) {
     enabledHardwareCommands = enabledCommands.toSet()
     hardwareCommandCallback = onCommand
+  }
+
+  // Like apps/mobile's dictation pill: 16 dp above a composer's height over the navigation bar, or
+  // above the tab bar and compose button where they reach higher.
+  private fun voicePillBottom(decor: View, dp: (Int) -> Int): Int {
+    val nav =
+      ViewCompat.getRootWindowInsets(decor)?.getInsets(WindowInsetsCompat.Type.navigationBars())?.bottom ?: 0
+    var top = nav + dp(72)
+    val at = IntArray(2)
+    for (chrome in listOfNotNull(AndroidNavigationChrome.bottomBar?.get(), AndroidNavigationChrome.composeFab?.get())) {
+      if (!chrome.isShown) continue
+      chrome.getLocationInWindow(at)
+      top = max(top, decor.height - at[1])
+    }
+    return top + dp(16)
   }
 
   override fun showVoicePill(
@@ -1404,11 +1423,16 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
           ViewGroup.LayoutParams.WRAP_CONTENT,
           dp(36),
           Gravity.END or Gravity.BOTTOM,
-        ).apply {
-          bottomMargin = dp(88)
-        }
+        )
         decor.addView(this, params)
         voicePillView = this
+      }
+      (pill.layoutParams as? FrameLayout.LayoutParams)?.let {
+        val bottom = voicePillBottom(decor, dp)
+        if (it.bottomMargin != bottom) {
+          it.bottomMargin = bottom
+          pill.layoutParams = it
+        }
       }
 
       pill.removeAllViews()

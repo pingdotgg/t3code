@@ -1,4 +1,4 @@
-import { graphemeSegmenter } from "../utils/graphemePrefix.ts";
+import { graphemePrefix, graphemeSegmenter } from "../utils/graphemePrefix.ts";
 
 import {
   CommandId,
@@ -1044,6 +1044,12 @@ function threadSnooze(
   };
 }
 
+// Providers report whole shell commands here; uncut, one row can outgrow THREAD_RESULT_MAX_BYTES.
+function backgroundTaskDescription(description: string): string {
+  if (description.length <= DEFAULT_THREAD_ITEM_MAX_CHARS) return description;
+  return `${graphemePrefix(description, DEFAULT_THREAD_ITEM_MAX_CHARS - 3).trimEnd()}...`;
+}
+
 // Provider-internal links (parentTaskId, providerInstanceId) stay out of agent results.
 function threadBackgroundWork(
   thread: Pick<OrchestrationV2ThreadShell, "blockedOnThreadWait" | "pendingBackgroundTasks">,
@@ -1054,7 +1060,9 @@ function threadBackgroundWork(
       taskId: task.taskId,
       ...(task.runId === undefined ? {} : { runId: task.runId }),
       kind: task.kind,
-      ...(task.description === undefined ? {} : { description: task.description }),
+      ...(task.description === undefined
+        ? {}
+        : { description: backgroundTaskDescription(task.description) }),
       ...(task.awaited === undefined ? {} : { awaited: task.awaited }),
       ...(task.kind === "subagent" && task.childThreadId !== undefined
         ? { childThreadId: task.childThreadId }
