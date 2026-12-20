@@ -48,6 +48,7 @@ import {
   formatCpuTime,
   formatDurationMicros,
   formatDurationSeconds,
+  formatFixed,
   formatHistoryWindowLabel,
   formatRate,
 } from "./DataFormat.ts";
@@ -882,7 +883,7 @@ export const ResourceMonitorSections = <M>(
               value: snapshot
                 ? speedLimit === null
                   ? m(msg("Unknown"))
-                  : `${speedLimit.toFixed(0)}%`
+                  : `${formatFixed(speedLimit, 0)}%`
                 : "...",
               detail: snapshot
                 ? m(msg`${{ thermalState: snapshot.power.thermalState }} thermal state`)

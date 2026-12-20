@@ -9,7 +9,7 @@ import { formatRelativeTime } from "../../lib/time.ts";
 
 const formats = new Map<string, Intl.NumberFormat>();
 
-function formatFixed(value: number, digits: number): string {
+export function formatFixed(value: number, digits: number): string {
   const locale = currentLocale();
   const key = `${locale}:${digits}`;
   let format = formats.get(key);
@@ -69,7 +69,7 @@ export const formatDurationSeconds = (value: number) => formatTrimmed(value, 2);
 
 export function formatDurationMicros(value: number): string {
   // Pick the unit after rounding so 999,995 µs never renders as "1000 ms".
-  if (Math.round(value) < 1_000) return `${Math.round(value)} µs`;
+  if (Math.round(value) < 1_000) return `${formatFixed(Math.round(value), 0)} µs`;
   const milliseconds = value / 1_000;
   if (Number(milliseconds.toFixed(2)) < 1_000) return `${formatDurationSeconds(milliseconds)} ms`;
   return `${formatDurationSeconds(value / 1_000_000)} s`;
@@ -77,7 +77,7 @@ export function formatDurationMicros(value: number): string {
 
 export function formatDiagnosticsDuration(value: number): string {
   const milliseconds = Math.round(value);
-  if (milliseconds < 1_000) return `${milliseconds} ms`;
+  if (milliseconds < 1_000) return `${formatFixed(milliseconds, 0)} ms`;
   return `${formatTrimmed(value / 1_000, value >= 10_000 ? 1 : 2)} s`;
 }
 
