@@ -1314,4 +1314,25 @@ describe("pullRequestLinkSubject", () => {
     });
     expect(excerpt(`${"<div>".repeat(10_000)}deep`)).toMatchObject({ excerpt: "deep" });
   });
+
+  it("keeps task list markers in a linked comment's excerpt, as the comment shows them", () => {
+    const url = "https://github.com/acme/app/pull/7#issuecomment-5";
+    const subject = pullRequestLinkSubject(url, {
+      comments: [
+        {
+          id: "c5",
+          kind: "issue-comment",
+          author: null,
+          body: "- [x] Ran the tests\n- [ ] Update the docs",
+          createdAt: "2026-12-01T00:00:00Z",
+          url,
+          path: null,
+          reviewState: null,
+        },
+      ],
+      reviewThreads: [],
+      commits: [],
+    });
+    expect(subject).toMatchObject({ excerpt: "[x] Ran the tests [ ] Update the docs" });
+  });
 });
