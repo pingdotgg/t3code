@@ -16,7 +16,7 @@ import type { SurfaceProvenance } from "../../../surface/SurfacePolicy.ts";
 import * as SurfaceProofRecorder from "../../../surface/SurfaceProofRecorder.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
-import { ComputerImageToolkit, ComputerStandardToolkit } from "./tools.ts";
+import { ComputerImageToolkit, ComputerStandardToolkit, computerActRetryHint } from "./tools.ts";
 
 const isInteractiveRun = Effect.fn("ComputerToolkit.isInteractiveRun")(
   function* (threadId: ThreadId, runId: RunId) {
@@ -300,6 +300,8 @@ const actHandler = McpToolAccess.operatesComputer(
               })
               .pipe(Effect.result)
           : undefined;
+      const retryHint = computerActRetryHint(result.unverified, params.dispatch);
+      const actHint = [hint, retryHint].filter((part) => part !== undefined).join(" ") || undefined;
       return {
         ok: result.ok,
         completedCount: result.completedCount,
@@ -309,7 +311,8 @@ const actHandler = McpToolAccess.operatesComputer(
         ...(result.replayedFromBatchId !== undefined
           ? { replayedFromBatchId: result.replayedFromBatchId }
           : {}),
-        ...(hint !== undefined ? { hint } : {}),
+        ...(result.unverified !== undefined ? { unverified: result.unverified } : {}),
+        ...(actHint !== undefined ? { hint: actHint } : {}),
         ...(after === undefined
           ? {}
           : Result.isSuccess(after)

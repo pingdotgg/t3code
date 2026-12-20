@@ -859,6 +859,8 @@ export interface ComputerActOutput {
   readonly error?: string | undefined;
   readonly generation: number;
   readonly replayedFromBatchId?: boolean | undefined;
+  /** Indexes of actions the driver sent but could not confirm landed. */
+  readonly unverified?: ReadonlyArray<number> | undefined;
 }
 
 export interface ComputerAppOperation {
@@ -1064,6 +1066,21 @@ const extractToolResultError = (
     return "Take a computer_snapshot of this window before clicking coordinates.";
   }
   return text;
+};
+
+const isUnverifiedToolResult = (result: object): boolean => {
+  if (!("structuredJson" in result) || typeof result.structuredJson !== "string") return false;
+  try {
+    const parsed: unknown = JSON.parse(result.structuredJson);
+    return (
+      typeof parsed === "object" &&
+      parsed !== null &&
+      "effect" in parsed &&
+      parsed.effect === "unverifiable"
+    );
+  } catch {
+    return false;
+  }
 };
 
 export class ComputerControlService extends Context.Service<
@@ -2974,6 +2991,7 @@ const make = Effect.fn("ComputerControlService.make")(function* (
       let completedCount = 0;
       let failedIndex: number | undefined;
       let errorDetail: string | undefined;
+      const unverified: Array<number> = [];
 
       for (let i = 0; i < options.actions.length; i++) {
         const remoteErr = yield* assertRemoteAllowed(caller).pipe(Effect.result);
@@ -3214,6 +3232,7 @@ const make = Effect.fn("ComputerControlService.make")(function* (
           errorDetail = toolErr;
           break;
         }
+        if (isUnverifiedToolResult(stepResult.success)) unverified.push(i);
         completedCount += 1;
       }
 
@@ -3239,6 +3258,7 @@ const make = Effect.fn("ComputerControlService.make")(function* (
         ...(failedIndex !== undefined ? { failedIndex } : {}),
         ...(errorDetail !== undefined ? { error: errorDetail } : {}),
         generation: controlState.generation,
+        ...(unverified.length > 0 ? { unverified } : {}),
       };
 
       if (cacheKey !== undefined && output.ok) {
@@ -3380,7 +3400,7 @@ const make = Effect.fn("ComputerControlService.make")(function* (
     if (options.action === "launch") {
       toolName = "launch_app";
       toolArgs = {
-        ...(resolvedLaunchPath ? { launch_path: resolvedLaunchPath } : {}),
+        ...(resolvedLaunchPath && platform === "linux" ? { launch_path: resolvedLaunchPath } : {}),
         ...(resolvedBundleId ? { bundle_id: resolvedBundleId } : {}),
         ...(resolvedLabel ? { name: resolvedLabel } : {}),
       };

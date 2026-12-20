@@ -70,6 +70,7 @@ import { AttachmentToolkit } from "../../apps/server/src/mcp/toolkits/attachment
 import {
   ComputerImageToolkit,
   ComputerStandardToolkit,
+  computerActRetryHint,
 } from "../../apps/server/src/mcp/toolkits/computer/tools.ts";
 import { DeviceToolkit } from "../../apps/server/src/mcp/toolkits/device/tools.ts";
 import { FeedbackToolkit } from "../../apps/server/src/mcp/toolkits/feedback/tools.ts";
@@ -2602,7 +2603,16 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
   ) {
     return failed("Give `themeId`, `appearance`, or both. `theme` needs a `themeId`.");
   }
-  const mock = nextMock(sample, name, testCase.setup.mocks?.[name], input);
+  const rawMock = nextMock(sample, name, testCase.setup.mocks?.[name], input);
+  // T3's act handler adds its retry hint to an unverified result; a mocked result gets it too.
+  const actHint =
+    name === "computer_act" && isRecord(rawMock) && Array.isArray(rawMock.unverified)
+      ? computerActRetryHint(
+          rawMock.unverified,
+          input.dispatch === "foreground" ? "foreground" : undefined,
+        )
+      : undefined;
+  const mock = actHint !== undefined && isRecord(rawMock) ? { ...rawMock, hint: actHint } : rawMock;
   if (isT3Name(call.name) && PREVIEW_TOOLS.has(name)) {
     if (testCase.setup.world?.browserAgentAccess === false)
       return failed(

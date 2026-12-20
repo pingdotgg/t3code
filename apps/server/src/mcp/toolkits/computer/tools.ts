@@ -74,6 +74,11 @@ export const ComputerActToolResult = Schema.Struct({
   error: Schema.optionalKey(Schema.String),
   generation: Schema.Number,
   replayedFromBatchId: Schema.optionalKey(Schema.Boolean),
+  unverified: Schema.optionalKey(
+    Schema.Array(Schema.Number).annotate({
+      description: "Actions sent but unconfirmed. Check the screenshot before repeating one.",
+    }),
+  ),
   hint: Schema.optionalKey(Schema.String),
   /** The window after the actions, when `snapshot` was set. Its refs replace earlier ones. */
   snapshot: Schema.optionalKey(
@@ -100,6 +105,15 @@ export const ComputerAppToolResult = Schema.Struct({
   apps: Schema.optionalKey(Schema.Array(CuaApplication)),
   windows: Schema.optionalKey(Schema.Array(ComputerWindow)),
 });
+
+/** The act result's nudge to keep retries in the background, so the agent rarely takes the user's focus. */
+export const computerActRetryHint = (
+  unverified: ReadonlyArray<number> | undefined,
+  dispatch: "background" | "foreground" | undefined,
+): string | undefined =>
+  unverified !== undefined && unverified.length > 0 && dispatch !== "foreground"
+    ? 'If the screenshot shows it did not land, retry the same way in the background first. dispatch:"foreground" takes the user\'s focus; use it only when that retry fails too.'
+    : undefined;
 
 const ComputerStatusTool = Tool.make("computer_status", {
   description:
@@ -144,7 +158,7 @@ export const ComputerSnapshotTool = Tool.make("computer_snapshot", {
 
 export const ComputerActTool = Tool.make("computer_act", {
   description:
-    "Run 1-12 native actions until first error. Prefer computer_snapshot refs. Use batchId for idempotent retries. Set snapshot:true to see the window after the actions.",
+    "Run 1-12 native actions until first error. Prefer computer_snapshot refs. Use batchId for idempotent retries. Set snapshot:true to see the window after the actions. Runs in the background without taking the user's focus; hover menus do not open there. dispatch:\"foreground\" takes the user's focus; it is a last resort.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     actions: Schema.Array(ComputerActionItem),
