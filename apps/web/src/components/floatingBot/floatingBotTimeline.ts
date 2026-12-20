@@ -76,6 +76,7 @@ export type FloatingBotBubble =
       readonly tone: "failure" | "limit";
       /** How many times in a row the error came, with no message in between. */
       readonly count: number;
+      readonly createdAt: string;
     }
   | {
       readonly kind: "automation";
@@ -252,7 +253,7 @@ export function deriveFloatingBotBubbles(input: {
         streaming: false,
         ...(meta !== undefined ? { botMessage: meta } : {}),
         ...(item.mediaSizes !== undefined ? { mediaSizes: item.mediaSizes } : {}),
-        createdAt,
+        createdAt: DateTime.formatIso(item.updatedAt),
       });
     } else if (item.type === "proposed_plan") {
       bubbles.push({
@@ -261,7 +262,7 @@ export function deriveFloatingBotBubbles(input: {
         runId: item.runId,
         text: item.markdown,
         streaming: item.streaming,
-        createdAt,
+        createdAt: DateTime.formatIso(item.updatedAt),
       });
     } else if (item.type === "dynamic_tool" && item.status === "completed") {
       const sentMessage = sentMessageFromToolItem(item);
@@ -284,9 +285,9 @@ export function deriveFloatingBotBubbles(input: {
       const index = lastBubbleIndexPast(bubbles, "automation");
       const previous = bubbles[index];
       if (previous?.kind === "error" && previous.message === message && previous.tone === tone) {
-        bubbles[index] = { ...previous, count: previous.count + 1 };
+        bubbles[index] = { ...previous, count: previous.count + 1, createdAt };
       } else {
-        bubbles.push({ kind: "error", id: item.id, message, tone, count: 1 });
+        bubbles.push({ kind: "error", id: item.id, message, tone, count: 1, createdAt });
       }
     }
   }

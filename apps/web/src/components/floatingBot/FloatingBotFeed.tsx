@@ -3,6 +3,7 @@ import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { ProviderMentionSkill } from "@t3tools/client-runtime/providerSkills";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { useGT, useMessages } from "gt-react";
 import { AlertCircleIcon, ArrowDownIcon, CheckIcon, CopyIcon, RotateCwIcon } from "lucide-react";
@@ -24,6 +25,7 @@ import {
 import { useAssetUrls } from "../../assets/assetUrls";
 import { flashBotMessage } from "../../botMessageJump";
 import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
+import { useClientSettings } from "../../hooks/useSettings";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import {
   computeFloatingBotFeedFade,
@@ -70,6 +72,7 @@ import {
 import { UserMessageContextReferenceChip } from "../chat/UserMessageContextChips";
 import { InlineAudioPreview } from "../files/InlineAudioPreview";
 import { Spinner } from "../ui/spinner";
+import { formatBotMessageTimestamp, is24HourFromTimestampFormat } from "./botMessageTimestamp";
 import { FloatingBotAutomationRow } from "./FloatingBotAutomationRow";
 import {
   computePreservedUpwardScrollTop,
@@ -241,6 +244,7 @@ export function FloatingBotFeed({
   const gt = useGT();
   const m = useMessages();
   const ownerWindow = useOwnerWindow();
+  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const botBubbleThemeStyle = useBotBubbleThemeStyle();
   const visibleTurnItems = useTimelineVisibleTurnItems(threadRef);
   const projection = useQuietThreadProjection(threadRef)?.projection ?? null;
@@ -958,6 +962,7 @@ export function FloatingBotFeed({
                       threadRef={threadRef}
                       workspaceRoot={workspaceRoot}
                       pane={pane}
+                      timestampFormat={timestampFormat}
                       onExpandImage={onExpandImage}
                       onOpenFile={onOpenFile}
                     />
@@ -967,7 +972,7 @@ export function FloatingBotFeed({
                       {bubbleDeliveryStatus === null ? (
                         row
                       ) : (
-                        <div className="flex max-w-full flex-col items-start gap-1.5">
+                        <div className="flex w-full max-w-full flex-col items-start gap-1.5">
                           {row}
                           <div className="px-1">
                             <MessageDeliveryStatusLabels
@@ -1069,11 +1074,72 @@ function FeedBandBlurFilter({
   );
 }
 
+function BotBubbleTimestamp({
+  createdAt,
+  timestampFormat,
+  pane,
+  side,
+  afterCopyButton = false,
+}: {
+  readonly createdAt: string;
+  readonly timestampFormat: TimestampFormat;
+  readonly pane: boolean;
+  readonly side: "left" | "right";
+  readonly afterCopyButton?: boolean;
+}) {
+  const parts = formatBotMessageTimestamp(createdAt, {
+    is24Hour: is24HourFromTimestampFormat(timestampFormat),
+  });
+  if (parts === null) return null;
+  const sideGapClass =
+    side === "left"
+      ? pane
+        ? "mr-2"
+        : "mr-1.5"
+      : afterCopyButton
+        ? pane
+          ? "ml-7.5"
+          : "ml-7"
+        : pane
+          ? "ml-2"
+          : "ml-1.5";
+  return (
+    <div
+      className={cn(
+        "pointer-events-none relative min-w-0 flex-1 self-end opacity-0 transition-opacity duration-150 motion-reduce:transition-none peer-hover:opacity-100 peer-focus-within:opacity-100",
+        sideGapClass,
+      )}
+    >
+      <time
+        dateTime={createdAt}
+        data-slot="floating-bot-bubble-timestamp"
+        className={cn(
+          "absolute max-w-full leading-tight text-muted-foreground tabular-nums select-none",
+          pane
+            ? "bottom-2 text-2xs"
+            : "bottom-1 rounded-md border border-border/60 bg-popover/88 px-1 py-0.5 text-3xs shadow-xs backdrop-blur-md",
+          side === "left" ? "right-0 text-right" : "left-0 text-left",
+        )}
+      >
+        {parts.date !== null ? (
+          <>
+            <span className="whitespace-nowrap">{parts.date}</span>{" "}
+            <span className="whitespace-nowrap">{parts.time}</span>
+          </>
+        ) : (
+          <span className="whitespace-nowrap">{parts.time}</span>
+        )}
+      </time>
+    </div>
+  );
+}
+
 function FloatingBotBubbleRow({
   bubble,
   threadRef,
   workspaceRoot,
   pane,
+  timestampFormat,
   onExpandImage,
   onOpenFile,
 }: {
@@ -1081,6 +1147,7 @@ function FloatingBotBubbleRow({
   readonly threadRef: ScopedThreadRef;
   readonly workspaceRoot: string | null;
   readonly pane: boolean;
+  readonly timestampFormat: TimestampFormat;
   readonly onExpandImage: (preview: ExpandedImagePreview) => void;
   readonly onOpenFile: (file: ChatFileAttachment) => void;
 }) {
@@ -1092,6 +1159,7 @@ function FloatingBotBubbleRow({
           threadRef={threadRef}
           workspaceRoot={workspaceRoot}
           pane={pane}
+          timestampFormat={timestampFormat}
           onExpandImage={onExpandImage}
           onOpenFile={onOpenFile}
         />
@@ -1103,30 +1171,43 @@ function FloatingBotBubbleRow({
           threadRef={threadRef}
           workspaceRoot={workspaceRoot}
           pane={pane}
+          timestampFormat={timestampFormat}
         />
       );
     case "error":
       return (
-        <div
-          data-floating-bubble-id={bubble.id}
-          data-floating-glass-rect="bubble"
-          data-floating-glass-radius="12"
-          className={cn(
-            "floating-bot-glass-island self-start max-w-[92%] rounded-xl",
-            bubble.tone === "limit" ? "floating-bot-bubble-limit" : "floating-bot-bubble-error",
-            pane ? "px-3.5 py-2 text-sm" : "px-2.5 py-1.5 text-2xs",
-          )}
-        >
-          <span className="inline-flex items-start gap-1.5">
-            <AlertCircleIcon
-              aria-hidden
-              className={cn("mt-0.5 shrink-0", pane ? "size-4" : "size-3")}
-            />
-            <span className="wrap-anywhere">{bubble.message}</span>
-            {bubble.count > 1 ? (
-              <span className="shrink-0 font-medium tabular-nums opacity-70">×{bubble.count}</span>
-            ) : null}
-          </span>
+        <div className="flex w-full items-end justify-start">
+          <div
+            data-floating-bubble-id={bubble.id}
+            data-floating-glass-rect="bubble"
+            data-floating-glass-radius="12"
+            className={cn(
+              "floating-bot-glass-island peer min-w-0 rounded-xl",
+              bubble.tone === "limit" ? "floating-bot-bubble-limit" : "floating-bot-bubble-error",
+              pane
+                ? "max-w-[min(86%,calc(100%-4rem))] px-3.5 py-2 text-sm"
+                : "max-w-[min(82%,calc(100%-4rem))] px-2.5 py-1.5 text-2xs",
+            )}
+          >
+            <span className="inline-flex items-start gap-1.5">
+              <AlertCircleIcon
+                aria-hidden
+                className={cn("mt-0.5 shrink-0", pane ? "size-4" : "size-3")}
+              />
+              <span className="wrap-anywhere">{bubble.message}</span>
+              {bubble.count > 1 ? (
+                <span className="shrink-0 font-medium tabular-nums opacity-70">
+                  ×{bubble.count}
+                </span>
+              ) : null}
+            </span>
+          </div>
+          <BotBubbleTimestamp
+            createdAt={bubble.createdAt}
+            timestampFormat={timestampFormat}
+            pane={pane}
+            side="right"
+          />
         </div>
       );
     case "automation":
@@ -1150,6 +1231,7 @@ function FloatingBotUserBubble({
   threadRef,
   workspaceRoot,
   pane,
+  timestampFormat,
   onExpandImage,
   onOpenFile,
 }: {
@@ -1157,6 +1239,7 @@ function FloatingBotUserBubble({
   readonly threadRef: ScopedThreadRef;
   readonly workspaceRoot: string | null;
   readonly pane: boolean;
+  readonly timestampFormat: TimestampFormat;
   readonly onExpandImage: (preview: ExpandedImagePreview) => void;
   readonly onOpenFile: (file: ChatFileAttachment) => void;
 }) {
@@ -1210,84 +1293,94 @@ function FloatingBotUserBubble({
   );
 
   return (
-    <div
-      data-slot="floating-bot-user-bubble"
-      data-floating-bubble-id={bubble.id}
-      data-floating-glass-rect="bubble"
-      data-floating-glass-radius="16"
-      className={cn(
-        "floating-bot-glass-island floating-bot-bubble-user self-end max-w-[84%] min-w-0 rounded-2xl *:last:mb-0",
-        pane ? "px-3.5 py-2 text-sm leading-relaxed" : "px-2.5 py-1.5 text-xs leading-snug",
-        bubble.pending && "opacity-75",
-      )}
-    >
-      <UserMessageMediaGrid
-        images={regularImages}
-        videos={userVideos}
-        standalone={false}
-        environmentId={environmentId}
-        onImageExpand={onExpandImage}
-      />
-      {userAudio.length > 0 ? (
-        <div className="mb-2 flex max-w-full flex-col gap-1">
-          {userAudio.map((file) => (
-            <InlineAudioPreview
-              key={file.id}
-              name={file.name}
-              voiceDuration={voiceMessageDuration(file)}
-              variant="chip"
-              environmentId={environmentId}
-              resource={
-                file.downloadable === false
-                  ? undefined
-                  : {
-                      _tag: "attachment",
-                      attachmentId: file.id,
-                      fileName: file.name,
-                      mimeType: file.mimeType,
-                      disposition: "inline",
-                    }
-              }
-              onOpen={file.downloadable === false ? undefined : () => onOpenFile(file)}
-            />
-          ))}
-        </div>
-      ) : null}
-      {unchippedFiles.length > 0 || unknownAttachments.length > 0 ? (
-        // A file the text does not name shows as the chip its reference would have drawn.
-        <div className="mb-1.5 flex min-w-0 flex-wrap items-center gap-1">
-          {unchippedFiles.map((file) => {
-            const record = attachmentContextRecord({ attachment: file, attachmentId: file.id });
-            return (
-              <UserMessageContextReferenceChip
+    <div className="flex w-full flex-row-reverse items-end justify-start">
+      <div
+        data-slot="floating-bot-user-bubble"
+        data-floating-bubble-id={bubble.id}
+        data-floating-glass-rect="bubble"
+        data-floating-glass-radius="16"
+        className={cn(
+          "floating-bot-glass-island floating-bot-bubble-user peer min-w-0 rounded-2xl *:last:mb-0",
+          pane
+            ? "max-w-[84%] px-3.5 py-2 text-sm leading-relaxed"
+            : "max-w-[min(82%,calc(100%-4rem))] px-2.5 py-1.5 text-xs leading-snug",
+          bubble.pending && "opacity-75",
+        )}
+      >
+        <UserMessageMediaGrid
+          images={regularImages}
+          videos={userVideos}
+          standalone={false}
+          environmentId={environmentId}
+          onImageExpand={onExpandImage}
+        />
+        {userAudio.length > 0 ? (
+          <div className="mb-2 flex max-w-full flex-col gap-1">
+            {userAudio.map((file) => (
+              <InlineAudioPreview
                 key={file.id}
-                reference={record}
-                record={record}
-                annotationImage={null}
-                attachment={file}
-                onExpandImage={(image) => {
-                  const preview = buildExpandedImagePreview(userImages, image.id);
-                  if (preview) onExpandImage(preview);
-                }}
-                onExpandVideo={expandVideo}
-                onOpenFile={onOpenFile}
+                name={file.name}
+                voiceDuration={voiceMessageDuration(file)}
+                variant="chip"
+                environmentId={environmentId}
+                resource={
+                  file.downloadable === false
+                    ? undefined
+                    : {
+                        _tag: "attachment",
+                        attachmentId: file.id,
+                        fileName: file.name,
+                        mimeType: file.mimeType,
+                        disposition: "inline",
+                      }
+                }
+                onOpen={file.downloadable === false ? undefined : () => onOpenFile(file)}
               />
-            );
-          })}
-          {unknownAttachments.map((attachment) => (
-            <span key={attachment.id} className="min-w-0 truncate opacity-80">
-              {attachment.name}
-            </span>
-          ))}
-        </div>
-      ) : null}
-      <UserMessageBody
-        text={resolvedContext.text}
-        renderContextReference={renderContextReference}
-        skills={NO_SKILLS}
-        markdownCwd={workspaceRoot ?? undefined}
-        threadRef={threadRef}
-        className={cn("text-inherit", !pane && "floating-bot-md text-xs! leading-snug!")}
+            ))}
+          </div>
+        ) : null}
+        {unchippedFiles.length > 0 || unknownAttachments.length > 0 ? (
+          // A file the text does not name shows as the chip its reference would have drawn.
+          <div className="mb-1.5 flex min-w-0 flex-wrap items-center gap-1">
+            {unchippedFiles.map((file) => {
+              const record = attachmentContextRecord({ attachment: file, attachmentId: file.id });
+              return (
+                <UserMessageContextReferenceChip
+                  key={file.id}
+                  reference={record}
+                  record={record}
+                  annotationImage={null}
+                  attachment={file}
+                  onExpandImage={(image) => {
+                    const preview = buildExpandedImagePreview(userImages, image.id);
+                    if (preview) onExpandImage(preview);
+                  }}
+                  onExpandVideo={expandVideo}
+                  onOpenFile={onOpenFile}
+                />
+              );
+            })}
+            {unknownAttachments.map((attachment) => (
+              <span key={attachment.id} className="min-w-0 truncate opacity-80">
+                {attachment.name}
+              </span>
+            ))}
+          </div>
+        ) : null}
+        <UserMessageBody
+          text={resolvedContext.text}
+          renderContextReference={renderContextReference}
+          skills={NO_SKILLS}
+          markdownCwd={workspaceRoot ?? undefined}
+          threadRef={threadRef}
+          className={cn("text-inherit", !pane && "floating-bot-md text-xs! leading-snug!")}
+        />
+      </div>
+      <BotBubbleTimestamp
+        createdAt={bubble.createdAt}
+        timestampFormat={timestampFormat}
+        pane={pane}
+        side="left"
       />
     </div>
   );
@@ -1298,11 +1391,13 @@ function FloatingBotAssistantBubble({
   threadRef,
   workspaceRoot,
   pane,
+  timestampFormat,
 }: {
   readonly bubble: Extract<FloatingBotBubble, { readonly kind: "assistant" }>;
   readonly threadRef: ScopedThreadRef;
   readonly workspaceRoot: string | null;
   readonly pane: boolean;
+  readonly timestampFormat: TimestampFormat;
 }) {
   const gt = useGT();
   const ownerWindow = useOwnerWindow();
@@ -1333,60 +1428,78 @@ function FloatingBotAssistantBubble({
 
   if (text.trim().length === 0 && !bubble.streaming) return null;
 
+  const showCopy = !bubble.streaming && text.length > 0;
+
   return (
-    <div
-      data-slot="floating-bot-assistant-bubble"
-      data-floating-bubble-id={bubble.id}
-      data-floating-glass-rect="bubble"
-      data-floating-glass-radius="16"
-      className={cn(
-        "floating-bot-glass-island floating-bot-bubble-assistant group relative self-start max-w-[min(94%,calc(100%-1.5rem))] rounded-2xl text-foreground",
-        pane ? "px-3.5 py-2 text-sm leading-relaxed" : "px-2.5 py-1.5 text-xs leading-snug",
-      )}
-    >
-      <div className="flex items-start gap-1">
-        {bubble.botMessage !== undefined ? (
-          <BotEmotionDotButton
-            meta={bubble.botMessage}
-            expanded={inspectorOpen}
-            onToggle={() => setInspectorOpen((open) => !open)}
-            className={pane ? "mt-[3px] -ml-0.5" : "-ml-0.5"}
-          />
-        ) : null}
-        <div className={cn("min-w-0 flex-1", bubble.botMessage?.final === false && "opacity-80")}>
-          {text.length > 0 ? (
-            <ChatMarkdown
-              text={text}
-              cwd={workspaceRoot ?? undefined}
-              environmentId={threadRef.environmentId}
-              threadRef={threadRef}
-              isStreaming={bubble.streaming}
-              mediaSizes={bubble.mediaSizes}
-              {...(pane ? {} : { className: "floating-bot-md text-xs! leading-snug!" })}
+    <div className="flex w-full items-end justify-start">
+      <div
+        data-slot="floating-bot-assistant-bubble"
+        data-floating-bubble-id={bubble.id}
+        data-floating-glass-rect="bubble"
+        data-floating-glass-radius="16"
+        className={cn(
+          "floating-bot-glass-island floating-bot-bubble-assistant peer group relative min-w-0 rounded-2xl text-foreground",
+          pane
+            ? "max-w-[min(86%,calc(100%-5.5rem))] px-3.5 py-2 text-sm leading-relaxed"
+            : "max-w-[min(78%,calc(100%-5.25rem))] px-2.5 py-1.5 text-xs leading-snug",
+        )}
+      >
+        <div className="flex items-start gap-1">
+          {bubble.botMessage !== undefined ? (
+            <BotEmotionDotButton
+              meta={bubble.botMessage}
+              expanded={inspectorOpen}
+              onToggle={() => setInspectorOpen((open) => !open)}
+              className={pane ? "mt-[3px] -ml-0.5" : "-ml-0.5"}
             />
-          ) : (
-            <span className="inline-flex items-center gap-1.5 text-2xs text-muted-foreground">
-              <Spinner size="xs" tone="muted" />
-              {gt`Thinking…`}
+          ) : null}
+          <div className={cn("min-w-0 flex-1", bubble.botMessage?.final === false && "opacity-80")}>
+            {text.length > 0 ? (
+              <ChatMarkdown
+                text={text}
+                cwd={workspaceRoot ?? undefined}
+                environmentId={threadRef.environmentId}
+                threadRef={threadRef}
+                isStreaming={bubble.streaming}
+                mediaSizes={bubble.mediaSizes}
+                {...(pane ? {} : { className: "floating-bot-md text-xs! leading-snug!" })}
+              />
+            ) : (
+              <span className="inline-flex items-center gap-1.5 text-2xs text-muted-foreground">
+                <Spinner size="xs" tone="muted" />
+                {gt`Thinking…`}
+              </span>
+            )}
+            {bubble.botMessage !== undefined && inspectorOpen ? (
+              <BotEmotionInspector meta={bubble.botMessage} />
+            ) : null}
+          </div>
+          {showCopy ? (
+            <span
+              className={cn(
+                "absolute left-full flex items-center pl-1 opacity-0 transition-opacity duration-150 motion-reduce:transition-none group-hover:opacity-100 focus-within:opacity-100",
+                pane ? "bottom-1.5" : "bottom-1",
+              )}
+            >
+              <button
+                type="button"
+                onClick={handleCopy}
+                aria-label={copied ? gt`Copied` : gt`Copy message`}
+                className="inline-flex size-5 cursor-pointer items-center justify-center rounded-md border border-border/80 bg-popover/92 text-muted-foreground shadow-sm backdrop-blur-md hover:text-foreground"
+              >
+                {copied ? <CheckIcon className="size-3" /> : <CopyIcon className="size-3" />}
+              </button>
             </span>
-          )}
-          {bubble.botMessage !== undefined && inspectorOpen ? (
-            <BotEmotionInspector meta={bubble.botMessage} />
           ) : null}
         </div>
-        {!bubble.streaming && text.length > 0 ? (
-          <span className="absolute top-0 left-full flex h-7 items-center pl-1 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
-            <button
-              type="button"
-              onClick={handleCopy}
-              aria-label={copied ? gt`Copied` : gt`Copy message`}
-              className="inline-flex size-5 cursor-pointer items-center justify-center rounded-md border border-border/80 bg-popover/92 text-muted-foreground shadow-sm backdrop-blur-md hover:text-foreground"
-            >
-              {copied ? <CheckIcon className="size-3" /> : <CopyIcon className="size-3" />}
-            </button>
-          </span>
-        ) : null}
       </div>
+      <BotBubbleTimestamp
+        createdAt={bubble.createdAt}
+        timestampFormat={timestampFormat}
+        pane={pane}
+        side="right"
+        afterCopyButton={showCopy}
+      />
     </div>
   );
 }
