@@ -12,6 +12,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../../test/render";
 import { BotInboxPanel } from "./BotInboxPanel";
+import { BotEnvironmentSwitcher } from "./BotEnvironmentSwitcher";
 import { DraftBotSupervisionToggle } from "./DraftBotSupervisionToggle";
 import { BotQueueDock } from "./BotQueueDock";
 import { BotRouterHeaderAddon, BotRouterHeaderTrailing } from "./BotRouterHeader";
@@ -1341,4 +1342,241 @@ it("localizes the continue_thread toast instead of showing the server message", 
   await vi.waitFor(() => expect(state.toastAdd).toHaveBeenCalled());
   const toast = state.toastAdd.mock.calls.at(-1)?.[0] as { readonly description?: string };
   expect(toast.description).toBe("The issue was sent to the existing thread.");
+});
+
+it("renders a collapsed inline pill switcher that expands on click or hover and hides when single", async () => {
+  const onSelect = vi.fn();
+  const envA = EnvironmentId.make("env:a");
+  const envB = EnvironmentId.make("env:b");
+  const envC = EnvironmentId.make("env:c");
+
+  await using single = await render(
+    <div className="@container/chat-header" style={{ width: 720 }}>
+      <BotEnvironmentSwitcher
+        items={[
+          {
+            environmentId: envA,
+            label: "GM5pro",
+            status: { tone: "working", pendingCount: 0 },
+          },
+        ]}
+        activeEnvironmentId={envA}
+        onSelectEnvironment={onSelect}
+      />
+    </div>,
+    { router: false },
+  );
+  expect(single.container.textContent).toBe("");
+
+  const items = [
+    {
+      environmentId: envA,
+      label: "GM5pro",
+      status: { tone: "working" as const, pendingCount: 0 },
+    },
+    {
+      environmentId: envB,
+      label: "MacMini",
+      status: { tone: "attention" as const, pendingCount: 2 },
+    },
+    {
+      environmentId: envC,
+      label: "Cloud-VPS",
+      status: { tone: "idle" as const, pendingCount: 0 },
+    },
+  ];
+
+  await using screen = await render(
+    <div className="@container/chat-header flex items-center gap-4" style={{ width: 720 }}>
+      <BotEnvironmentSwitcher
+        items={items}
+        activeEnvironmentId={envA}
+        onSelectEnvironment={onSelect}
+      />
+      <button type="button" data-testid="outside-hover-target">
+        Outside
+      </button>
+    </div>,
+    { router: false },
+  );
+
+  const switcher = page.getByTestId("bot-environment-switcher");
+  const trigger = page.getByRole("button", {
+    name: "Switch Bot machine, GM5pro, 2 pending elsewhere",
+  });
+  await expect.element(switcher).toHaveAttribute("data-expanded", "false");
+  await expect.element(trigger).toHaveAttribute("aria-expanded", "false");
+
+  // Click expands sibling machines horizontally on the same row.
+  await userEvent.click(trigger);
+  await expect.element(switcher).toHaveAttribute("data-expanded", "true");
+  await expect.element(trigger).toHaveAttribute("aria-expanded", "true");
+  const macMiniBtn = page.getByRole("button", { name: "MacMini, 2 pending" });
+  await expect.element(macMiniBtn).toBeVisible();
+
+  // Escape collapses and returns focus to the active machine pill.
+  await userEvent.keyboard("{Escape}");
+  await expect.element(switcher).toHaveAttribute("data-expanded", "false");
+  await expect.element(trigger).toHaveFocus();
+
+  // ArrowRight expands and moves keyboard focus across sibling machines; Enter selects.
+  await userEvent.keyboard("{ArrowRight}");
+  await expect.element(switcher).toHaveAttribute("data-expanded", "true");
+  await expect.element(macMiniBtn).toHaveFocus();
+  await userEvent.keyboard("{End}");
+  await expect.element(page.getByRole("button", { name: "Cloud-VPS" })).toHaveFocus();
+  await userEvent.keyboard("{Home}");
+  await expect.element(trigger).toHaveFocus();
+  await userEvent.keyboard("{ArrowRight}{Enter}");
+  expect(onSelect).toHaveBeenCalledWith(envB);
+  await expect.element(switcher).toHaveAttribute("data-expanded", "false");
+
+  // Mouse hover opens the horizontal strip after the short hover delay; clicking the active pill
+  // while hover-open pins it open instead of collapsing under the cursor.
+  const outside = page.getByTestId("outside-hover-target");
+  await userEvent.hover(outside);
+  await userEvent.hover(trigger);
+  await expect.element(switcher).toHaveAttribute("data-expanded", "true");
+  await userEvent.click(trigger);
+  await userEvent.hover(outside);
+  await expect.element(switcher).toHaveAttribute("data-expanded", "true");
+
+  // Clicking outside dismisses the pinned switcher.
+  await userEvent.click(outside);
+  await expect.element(switcher).toHaveAttribute("data-expanded", "false");
+
+  // Mouse hover leave without pinning collapses cleanly.
+  await userEvent.hover(trigger);
+  await expect.element(switcher).toHaveAttribute("data-expanded", "true");
+  await userEvent.hover(outside);
+  await expect.element(switcher).toHaveAttribute("data-expanded", "false");
+  void screen;
+});
+
+it("keeps the inline switcher readable beside StatusPill in a narrow header and supports RTL", async () => {
+  const onSelect = vi.fn();
+  const fiveItems = [
+    {
+      environmentId: EnvironmentId.make("env:1"),
+      label: "GM5pro",
+      status: { tone: "working" as const, pendingCount: 0 },
+    },
+    {
+      environmentId: EnvironmentId.make("env:2"),
+      label: "MacMini",
+      status: { tone: "attention" as const, pendingCount: 2 },
+    },
+    {
+      environmentId: EnvironmentId.make("env:3"),
+      label: "Cloud-VPS",
+      status: { tone: "danger" as const, pendingCount: 1 },
+    },
+    {
+      environmentId: EnvironmentId.make("env:4"),
+      label: "Build-Box",
+      status: { tone: "idle" as const, pendingCount: 0 },
+    },
+    {
+      environmentId: EnvironmentId.make("env:5"),
+      label: "Lab-Node",
+      status: { tone: "idle" as const, pendingCount: 0 },
+    },
+  ];
+
+  const onOpenMissionPanel = vi.fn();
+  await using narrowScreen = await render(
+    <div
+      className="@container/chat-header flex items-center gap-2 overflow-hidden"
+      style={{ width: 420 }}
+    >
+      <BotRouterHeaderAddon
+        pendingCount={2}
+        runningCount={1}
+        supervisedCount={3}
+        environmentSelector={
+          <BotEnvironmentSwitcher
+            items={fiveItems}
+            activeEnvironmentId={fiveItems[0]!.environmentId}
+            onSelectEnvironment={onSelect}
+          />
+        }
+        onOpenMissionPanel={onOpenMissionPanel}
+      />
+    </div>,
+    { router: false },
+  );
+
+  const switcher = page.getByTestId("bot-environment-switcher");
+  const trigger = page.getByRole("button", {
+    name: "Switch Bot machine, GM5pro, 3 pending and error elsewhere",
+  });
+  await userEvent.click(trigger);
+  await expect.element(switcher).toHaveAttribute("data-expanded", "true");
+
+  // Clicking StatusPill while expanded delivers its click and collapses the switcher.
+  await userEvent.click(page.getByRole("button", { name: "1 active · 2 needs your call" }));
+  expect(onOpenMissionPanel).toHaveBeenCalledWith("queue");
+  await expect.element(switcher).toHaveAttribute("data-expanded", "false");
+
+  // Re-expand and pick a sibling machine from the scrollable strip.
+  await userEvent.click(trigger);
+  const cloudVps = page.getByRole("button", { name: "Cloud-VPS, 1 pending, error" });
+  await expect.element(cloudVps).toBeVisible();
+  await userEvent.click(cloudVps);
+  expect(onSelect).toHaveBeenCalledWith(fiveItems[2]!.environmentId);
+  void narrowScreen;
+
+  // RTL uses ArrowLeft to expand and navigate forward.
+  await using rtlScreen = await render(
+    <div dir="rtl" className="@container/chat-header" style={{ width: 640 }}>
+      <BotEnvironmentSwitcher
+        items={fiveItems.slice(0, 2)}
+        activeEnvironmentId={fiveItems[0]!.environmentId}
+        onSelectEnvironment={onSelect}
+      />
+    </div>,
+    { router: false },
+  );
+  const rtlTrigger = page.getByRole("button", {
+    name: "Switch Bot machine, GM5pro, 2 pending elsewhere",
+  });
+  (rtlTrigger.element() as HTMLButtonElement).focus();
+  await userEvent.keyboard("{ArrowLeft}");
+  await expect.element(page.getByRole("button", { name: "MacMini, 2 pending" })).toHaveFocus();
+  void rtlScreen;
+});
+
+it("announces danger elsewhere on the collapsed switcher when no pending items exist", async () => {
+  const onSelect = vi.fn();
+  const items = [
+    {
+      environmentId: EnvironmentId.make("env:1"),
+      label: "GM5pro",
+      status: { tone: "idle" as const, pendingCount: 0 },
+    },
+    {
+      environmentId: EnvironmentId.make("env:2"),
+      label: "MacMini",
+      status: { tone: "danger" as const, pendingCount: 0 },
+    },
+  ];
+
+  await using dangerScreen = await render(
+    <div className="@container/chat-header" style={{ width: 720 }}>
+      <BotEnvironmentSwitcher
+        items={items}
+        activeEnvironmentId={items[0]!.environmentId}
+        onSelectEnvironment={onSelect}
+      />
+    </div>,
+    { router: false },
+  );
+  const trigger = page.getByRole("button", {
+    name: "Switch Bot machine, GM5pro, error elsewhere",
+  });
+  await expect.element(trigger).toBeVisible();
+  await userEvent.click(trigger);
+  await userEvent.click(page.getByRole("button", { name: "MacMini, error" }));
+  expect(onSelect).toHaveBeenCalledWith(items[1]!.environmentId);
+  void dangerScreen;
 });

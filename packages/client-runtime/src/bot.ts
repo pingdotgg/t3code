@@ -275,7 +275,13 @@ export function summarizeBotStatus(input: {
   let workingSupervisedCount = 0;
 
   for (const thread of threads) {
-    if (thread.environmentId !== environmentId || thread.archivedAt !== null) continue;
+    if (
+      thread.environmentId !== environmentId ||
+      thread.archivedAt !== null ||
+      thread.deletedAt !== null
+    ) {
+      continue;
+    }
     if (settings.botThreadId !== null && thread.id === settings.botThreadId) {
       botThread = thread;
       continue;
@@ -302,6 +308,71 @@ export function summarizeBotStatus(input: {
     pendingSupervisedCount,
     workingSupervisedCount,
   };
+}
+
+export type BotEnvironmentSwitcherTone = "danger" | "attention" | "working" | "idle";
+
+export interface BotEnvironmentSwitcherStatus {
+  readonly tone: BotEnvironmentSwitcherTone;
+  readonly pendingCount: number;
+}
+
+/**
+ * Compact status dot and pending count for one environment in the Bot switcher, derived from
+ * already-loaded thread shells plus optional overview totals for the open environment.
+ */
+export function resolveBotEnvironmentSwitcherStatus(input: {
+  readonly environmentId: EnvironmentId;
+  readonly settings: ServerSettings;
+  readonly threads: readonly EnvironmentThreadShell[];
+  readonly connected?: boolean;
+  readonly overviewPendingCount?: number;
+  readonly overviewHasDanger?: boolean;
+}): BotEnvironmentSwitcherStatus {
+  if (input.connected === false) {
+    return { tone: "idle", pendingCount: 0 };
+  }
+  const summary = summarizeBotStatus({
+    environmentId: input.environmentId,
+    settings: input.settings,
+    threads: input.threads,
+  });
+  let hasFailed = false;
+  for (const thread of input.threads) {
+    if (
+      thread.environmentId !== input.environmentId ||
+      thread.archivedAt !== null ||
+      thread.deletedAt !== null
+    ) {
+      continue;
+    }
+    const liveStatus = thread.source.activityRunStatus ?? thread.source.status;
+    if (input.settings.botThreadId !== null && thread.id === input.settings.botThreadId) {
+      if (liveStatus === "failed") hasFailed = true;
+      continue;
+    }
+    if (
+      isBotSupervisionEligible(thread, input.settings) &&
+      isThreadSupervisedByBot(thread.id, input.settings) &&
+      liveStatus === "failed"
+    ) {
+      hasFailed = true;
+    }
+  }
+  const threadPending = summary.pendingSupervisedCount + (summary.botNeedsInput ? 1 : 0);
+  const pendingCount =
+    input.overviewPendingCount !== undefined
+      ? Math.max(input.overviewPendingCount, threadPending)
+      : threadPending;
+  const hasDanger = input.overviewHasDanger === true || hasFailed;
+  const tone: BotEnvironmentSwitcherTone = hasDanger
+    ? "danger"
+    : pendingCount > 0
+      ? "attention"
+      : summary.botWorking || summary.workingSupervisedCount > 0
+        ? "working"
+        : "idle";
+  return { tone, pendingCount };
 }
 
 export interface LaneContractSummary {

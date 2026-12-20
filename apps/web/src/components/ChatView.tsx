@@ -4521,7 +4521,7 @@ export default function ChatView(props: ChatViewProps) {
           >
             {botPage ? (
               <div className="flex min-w-0 flex-1 items-center justify-between gap-3">
-                <div className="flex min-w-0 items-center gap-2">
+                <div className="flex min-w-0 items-center gap-2 overflow-hidden">
                   <BotPetIcon
                     icon={settings.botIcon}
                     status={

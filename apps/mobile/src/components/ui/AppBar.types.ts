@@ -60,6 +60,16 @@ export interface AppBarMenu {
   readonly items: ReadonlyArray<AppBarMenuItem>;
 }
 
+export interface AppBarPillMenu {
+  readonly title: string;
+  readonly label: string;
+  readonly accessibilityLabel: string;
+  readonly dotTone: "idle" | "working" | "attention" | "danger";
+  readonly badgeCount?: number;
+  readonly badgeDanger?: boolean;
+  readonly items: ReadonlyArray<AppBarMenuItem>;
+}
+
 export interface AppBarConfirm {
   readonly label: string;
   readonly onPress: () => void;
@@ -96,6 +106,8 @@ export interface AppBarProps {
   };
   /** Android: replaces the title text, such as the brand title. iOS ignores it. */
   readonly titleContent?: ReactNode;
+  /** iOS: compact pill menu rendered before trailing actions in the top bar. Android ignores it. */
+  readonly pillMenu?: AppBarPillMenu;
   readonly subtitle?: string | null;
   /** Draws the subtitle in the accent color. */
   readonly subtitleAccent?: boolean;

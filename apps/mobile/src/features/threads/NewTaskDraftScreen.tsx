@@ -967,7 +967,7 @@ export function NewTaskDraftScreen(props: {
       ? (() => {
           const supervised = flow.botSupervision ?? botSettings.botGlobalSupervision;
           const botName = effectiveBotName(botSettings.botName);
-          const label = gt`${{ name: botName }} supervision`;
+          const accessibilityLabel = gt`${{ name: botName }} supervision`;
           return (
             <View className="min-w-0 shrink">
               <ComposerInlineControl
@@ -976,7 +976,7 @@ export function NewTaskDraftScreen(props: {
                     ? gt`Pauses ${{ name: botName }} supervision for this new thread`
                     : gt`Enables ${{ name: botName }} supervision for this new thread`
                 }
-                accessibilityLabel={label}
+                accessibilityLabel={accessibilityLabel}
                 disabled={isComposerInteractionLocked || !canUpdateBotSettings}
                 renderIcon={(size) => (
                   <BotPetIcon
@@ -989,19 +989,17 @@ export function NewTaskDraftScreen(props: {
                     }
                   />
                 )}
-                label={label}
+                label={gt({ context: "draft thread bot supervision toggle" })`Supervise`}
                 maxWidth="100%"
                 selected={supervised}
                 showChevron={false}
                 suffix={
                   <View
                     className={cn(
-                      "h-3.5 w-6 flex-row items-center rounded-full p-0.5",
-                      supervised ? "justify-end bg-primary" : "justify-start bg-foreground/20",
+                      "-ms-0.5 size-1.5 rounded-full",
+                      supervised ? "bg-adaptive-emerald-600-400" : "bg-foreground/25",
                     )}
-                  >
-                    <View className="size-2.5 rounded-full bg-background" />
-                  </View>
+                  />
                 }
                 onPress={() => {
                   void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);

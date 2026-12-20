@@ -48,9 +48,11 @@ function StatusPill({
       onClick={() => onOpenMissionPanel(needsAttention ? "queue" : "fleet")}
     >
       <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", dotClass)} />
-      <span className="max-sm:hidden">{label}</span>
+      <span className="max-sm:hidden @max-[520px]/chat-header:hidden">{label}</span>
       {narrowCount > 0 ? (
-        <span className="hidden tabular-nums max-sm:inline">{narrowCount}</span>
+        <span className="hidden tabular-nums max-sm:inline @max-[520px]/chat-header:inline">
+          {narrowCount}
+        </span>
       ) : null}
     </Button>
   );
@@ -73,6 +75,7 @@ export function BotRouterHeaderAddon({
 }) {
   return (
     <span className="flex min-w-0 items-center gap-2">
+      {environmentSelector}
       <StatusPill
         pendingCount={pendingCount}
         runningCount={runningCount}
@@ -80,7 +83,6 @@ export function BotRouterHeaderAddon({
         hasDanger={hasDanger}
         onOpenMissionPanel={onOpenMissionPanel}
       />
-      {environmentSelector}
     </span>
   );
 }

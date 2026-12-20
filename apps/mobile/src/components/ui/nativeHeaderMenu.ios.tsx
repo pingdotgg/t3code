@@ -2,13 +2,15 @@ import { View } from "react-native";
 
 import { perfProbe } from "../../features/development/perf-probe-hooks";
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
+import { NATIVE_LIQUID_GLASS_SUPPORTED } from "../../native/native-glass";
 import { SymbolView } from "./AppSymbol";
+import { AppText } from "./AppText";
 import { Menu } from "./Menu";
 import { findAppBarMenuItem, menuActionsFromAppBarItems } from "./menuActionItems";
 import { Toolbar } from "./Toolbar";
 import { useControlTheme } from "./useControlTheme";
 
-import type { AppBarMenu, AppBarMenuItem } from "./AppBar.types";
+import type { AppBarMenu, AppBarMenuItem, AppBarPillMenu } from "./AppBar.types";
 
 function renderMenuItems(items: ReadonlyArray<AppBarMenuItem>) {
   const probe = perfProbe;
@@ -93,6 +95,77 @@ function IosCustomHeaderMenuButton({ menu }: { readonly menu: AppBarMenu }) {
         </View>
       </View>
     </Menu>
+  );
+}
+
+function IosHeaderPillMenuButton({ pill }: { readonly pill: AppBarPillMenu }) {
+  const dotClass =
+    pill.dotTone === "danger"
+      ? "bg-danger-foreground"
+      : pill.dotTone === "attention"
+        ? "bg-warning-foreground"
+        : pill.dotTone === "working"
+          ? "bg-adaptive-emerald-600-400"
+          : "bg-foreground/25";
+
+  return (
+    <Menu
+      title={pill.title}
+      actions={menuActionsFromAppBarItems(pill.items)}
+      onPressAction={({ nativeEvent }) => {
+        const item = findAppBarMenuItem(pill.items, nativeEvent.event);
+        if (item && !item.disabled) item.onPress();
+      }}
+    >
+      <View
+        accessible
+        accessibilityRole="button"
+        accessibilityLabel={pill.accessibilityLabel}
+        className={
+          NATIVE_LIQUID_GLASS_SUPPORTED
+            ? "h-9 flex-row items-center gap-1.5 px-2.5"
+            : "h-8 flex-row items-center gap-1.5 rounded-full border border-border-subtle bg-thread-selected px-2.5"
+        }
+      >
+        <View className={`size-1.5 shrink-0 rounded-full ${dotClass}`} />
+        <AppText
+          textRole="caption"
+          numberOfLines={1}
+          data-privacy="project"
+          className="max-w-[96px] font-t3-medium text-header-foreground"
+        >
+          {pill.label}
+        </AppText>
+        {pill.badgeCount !== undefined && pill.badgeCount > 0 ? (
+          <View
+            className={`min-h-4 min-w-4 shrink-0 items-center justify-center rounded-full px-1 py-0.5 ${
+              pill.badgeDanger ? "bg-danger" : "bg-warning"
+            }`}
+          >
+            <AppText
+              textRole="caption"
+              maxFontSizeMultiplier={1.2}
+              className={`font-t3-semibold ${
+                pill.badgeDanger ? "text-danger-foreground" : "text-warning-foreground"
+              }`}
+            >
+              {pill.badgeCount > 99 ? "99+" : pill.badgeCount}
+            </AppText>
+          </View>
+        ) : pill.badgeDanger ? (
+          <View className="size-1.5 shrink-0 rounded-full bg-danger-foreground" />
+        ) : null}
+        <SymbolView name="chevron.down" size={10} tintColorClassName="accent-icon-muted" />
+      </View>
+    </Menu>
+  );
+}
+
+export function createNativeHeaderPillMenu(pill: AppBarPillMenu) {
+  return (
+    <Toolbar.Custom key={`pill:${pill.title}`}>
+      <IosHeaderPillMenuButton pill={pill} />
+    </Toolbar.Custom>
   );
 }
 
