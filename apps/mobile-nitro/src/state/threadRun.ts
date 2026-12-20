@@ -456,6 +456,7 @@ export async function saveQueuedRunEdit(
   text: string,
   added: ReadonlyArray<ChatAttachment>,
   addedRecords: ReadonlyArray<ComposerContextRecord>,
+  releasePending?: () => void,
 ): Promise<string | null> {
   const key = threadKey(ref);
   const edit = queuedRunEdits.get(key);
@@ -507,6 +508,7 @@ export async function saveQueuedRunEdit(
     },
   });
   if (result._tag === "Success") {
+    releasePending?.();
     if (finish(true)) discardEditDraft(ref, edit.runId);
     return null;
   }

@@ -1157,6 +1157,7 @@ export const Composer = memo(function Composer(props: {
       return;
     }
     let references: ReadonlyArray<ChatAttachment> = [];
+    let releasePending: (() => void) | undefined;
     if (sending.length > 0 && props.onSend === undefined) {
       setUploading(true);
       const uploaded = await uploadAttachmentsForSend(environmentId, sending);
@@ -1168,11 +1169,18 @@ export const Composer = memo(function Composer(props: {
         return;
       }
       references = uploaded.references;
+      releasePending = uploaded.releasePending;
     }
     if (queuedEdit !== null) {
       // The edit's draft keeps its text and attachments until the save lands, so an edit whose
       // message started meanwhile still has them to hand back to the thread's draft.
-      const failure = await saveQueuedRunEdit(props.threadRef, text, references, records);
+      const failure = await saveQueuedRunEdit(
+        props.threadRef,
+        text,
+        references,
+        records,
+        releasePending,
+      );
       if (failure !== null) setError(failure);
       return;
     }
@@ -1180,6 +1188,7 @@ export const Composer = memo(function Composer(props: {
     const settle = (failure: string | null) => {
       release();
       if (failure === null) {
+        releasePending?.();
         discardAttachmentFiles(sending);
         return;
       }

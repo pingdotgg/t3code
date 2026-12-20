@@ -495,6 +495,7 @@ export async function uploadAttachmentsForSend(
   | {
       readonly _tag: "Ready";
       readonly references: ReadonlyArray<ChatImageAttachment | ChatFileAttachment>;
+      readonly releasePending?: () => void;
     }
   | { readonly _tag: "Failed"; readonly message: string; readonly temporary: boolean }
 > {
@@ -521,7 +522,22 @@ export async function uploadAttachmentsForSend(
       ),
     ).pipe(
       Effect.match({
-        onSuccess: (references) => ({ _tag: "Ready" as const, references }),
+        onSuccess: (references) => ({
+          _tag: "Ready" as const,
+          references,
+          // The server copies uploads on claim. Keep the retry source until it accepts the send.
+          releasePending() {
+            for (const attachment of references) {
+              if (attachment.sizeBytes <= PROVIDER_SEND_TURN_MAX_FILE_BYTES) continue;
+              deletePendingAttachmentUpload({
+                registry: appAtomRegistry,
+                remove: attachmentCommands.remove,
+                environmentId,
+                attachmentId: attachment.id,
+              });
+            }
+          },
+        }),
         onFailure: (error) => ({
           _tag: "Failed" as const,
           message: error.message,

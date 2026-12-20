@@ -380,6 +380,7 @@ async function deliver(chat: QueuedNewChat) {
       { reportFailure: false },
     );
     if (result._tag === "Success") {
+      uploaded.releasePending?.();
       await finish(chat, uploaded.references);
       return;
     }
