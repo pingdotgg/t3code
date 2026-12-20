@@ -1,20 +1,3 @@
-import { assert, describe, it } from "@effect/vitest";
-import {
-  CommandId,
-  EventId,
-  MessageId,
-  NodeId,
-  ProjectId,
-  ProviderThreadId,
-  RunId,
-  ThreadId,
-} from "@t3tools/contracts/baseSchemas";
-import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts/chatAttachment";
-import type {
-  OrchestrationV2DomainEvent,
-  OrchestrationV2Notification,
-} from "@t3tools/contracts/orchestrationV2";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -25,14 +8,19 @@ import * as Ref from "effect/Ref";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
-import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
+import { assert, describe, it } from "@effect/vitest";
+import { CommandId, EventId, MessageId, NodeId, ProjectId, ProviderThreadId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts/chatAttachment";
+import type { OrchestrationV2DomainEvent, OrchestrationV2Notification } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
+
 
 const driver = ProviderDriverKind.make("codex");
 const instanceId = ProviderInstanceId.make("codex");
@@ -177,6 +165,40 @@ describe("ProviderContinuationService", () => {
       assert.isTrue(message.text.startsWith("report report "));
       assert.include(message.text, "Shortened from 140,000 characters");
     }).pipe(Effect.provide(harnessLayer("continuation-over-limit")), Effect.scoped),
+  );
+
+  it.effect.each(["message_text", "adapter_buffered"] as const)(
+    "dispatches a %s voice request as the user's own message",
+    (delivery) =>
+      Effect.gen(function* () {
+        yield* createThread(threadId);
+        const messageCommitted = yield* awaitEvent(
+          (event) => event.type === "message.updated" && event.threadId === threadId,
+        );
+        const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
+        yield* requests.offer({
+          threadId,
+          providerThreadId,
+          driver,
+          detail: "run the tests",
+          delivery,
+          origin: "voice",
+        });
+        yield* Fiber.join(messageCommitted);
+
+        const projection = yield* (yield* Orchestrator.OrchestratorV2).getThreadProjection(
+          threadId,
+        );
+        const message = projection.messages[0];
+        assert.isDefined(message);
+        assert.equal(message.createdBy, "user");
+        assert.equal(
+          message.creationSource,
+          delivery === "adapter_buffered" ? "provider" : "server",
+        );
+        assert.equal(message.text, "run the tests");
+        assert.isUndefined(message.notification);
+      }).pipe(Effect.provide(harnessLayer(`continuation-voice-${delivery}`)), Effect.scoped),
   );
 
   it.effect(

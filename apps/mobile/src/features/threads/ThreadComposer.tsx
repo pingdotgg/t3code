@@ -159,6 +159,9 @@ import { hasEnvironmentVoiceCapture } from "../voice-input/voiceDestination";
 import { resolveVoiceComposerPresentation } from "../voice-input/voiceInputPresentation";
 import type { ExistingThreadSettingsRouteParams } from "./ThreadSettingsSheet";
 import { perfProbe } from "../development/perf-probe-hooks";
+import { ComposerVoiceModeButton, ComposerVoiceStrip } from "../voice-mode/ComposerVoiceMode";
+import { useVoiceModePhase, useVoiceModeThreadLifecycle } from "../voice-mode/useVoiceMode";
+import { voiceMode, voiceModeSupported } from "../voice-mode/voiceMode";
 import {
   useThreadSettingsSheetPresentation,
   type NavigationWithFinishTransitioning,
@@ -554,8 +557,13 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     findSelectedModel(selectedProviderStatus ?? undefined, currentModelSelection.model)
       ?.supportsAudioInput === true;
   const composerLocked = props.interactionLocked === true || queuedEdit?.saving === true;
+  const voiceTarget = { environmentId: props.environmentId, threadId: props.selectedThread.id };
+  const voicePhase = useVoiceModePhase(voiceTarget);
+  useVoiceModeThreadLifecycle(voiceTarget);
+  // Dictation and a voice conversation both need the microphone.
+  const voiceConversationLive = voicePhase !== "idle";
   const voiceInput = useVoiceInputController({
-    disabled: composerLocked,
+    disabled: composerLocked || voiceConversationLive,
     ownerKey: composerDraftKey,
     recordingHandler:
       acceptsAudio && rawAudioEnabled
@@ -633,6 +641,20 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   };
   const isEditorLocked = composerLocked || voiceInput.freezesEditor;
   const isSubmissionLocked = composerLocked || voiceInput.blocksSubmission;
+  const offersVoiceConversation =
+    voiceModeSupported &&
+    props.serverConfig?.providers.find(
+      (provider) => provider.instanceId === props.selectedThread.providerInstanceId,
+    )?.supportsVoice === true;
+  // The server attaches voice to the thread's provider thread, which the first
+  // run creates. An optimistic pending thread already has a message timestamp.
+  const canToggleVoiceConversation =
+    voiceConversationLive ||
+    (props.connectionState === "connected" &&
+      props.canOperateThread &&
+      props.selectedThread.activeProviderThreadId !== null &&
+      !voiceInput.isGloballyBusy);
+  const toggleVoiceConversation = () => voiceMode.toggle(voiceTarget);
   const voicePresentation = resolveVoiceComposerPresentation(
     voiceInput.state,
     messages,
@@ -655,6 +677,14 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const editorPlaceholder = offeredPromptSuggestion ?? props.placeholder;
   const editorPlaceholderHint = offeredPromptSuggestion === null ? undefined : gt`Space to use`;
   const { usesLargeControls, paddingVertical: surfacePaddingVertical } = useComposerChrome();
+  const voiceModeButton = offersVoiceConversation ? (
+    <ComposerVoiceModeButton
+      size={usesLargeControls ? "large" : "regular"}
+      phase={voicePhase}
+      disabled={!canToggleVoiceConversation}
+      onPress={toggleVoiceConversation}
+    />
+  ) : null;
   const showsCommandMenu =
     !isEditorLocked &&
     composerMenu.trigger !== null &&
@@ -1073,6 +1103,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
             {selectedProviderStatus.compatibilityAdvisory.message}
           </Text>
         ) : null}
+
+        {voiceConversationLive ? <ComposerVoiceStrip /> : null}
+
         {/* The menu owns the popover. Let silence wait, but keep other errors dismissible. */}
         {dictationError && !showsCommandMenu ? (
           <ComposerPopoverAnchor passthrough={voiceInput.state.errorCode === "no-speech"}>
@@ -1355,13 +1388,14 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   {compactControl}
                   {modelControl}
                 </Animated.View>
+                {voiceModeButton}
                 <ComposerDictationButton
                   size={usesLargeControls ? "large" : "regular"}
                   state={voiceInput.state}
                   statusLabel={voicePresentation.statusLabel}
                   rawAudio={acceptsAudio && rawAudioEnabled === true}
                   isAvailable={voiceInput.isAvailable}
-                  disabled={isSubmissionLocked}
+                  disabled={isSubmissionLocked || voiceConversationLive}
                   onStart={startVoiceInput}
                   onStop={voiceInput.stop}
                   onCancel={voiceInput.cancel}

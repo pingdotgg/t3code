@@ -1,60 +1,22 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- reuse keys need a synchronous SHA-256; Crypto.digest is effectful.
 import * as NodeCrypto from "node:crypto";
-
-import {
-  CheckpointId,
-  MessageId,
-  NodeId,
-  PositiveInt,
-  ProviderSessionId,
-  ProviderThreadId,
-  ProviderTurnId,
-  RuntimeRequestId,
-  RunAttemptId,
-  RunId,
-  ThreadId,
-  TurnItemId,
-} from "@t3tools/contracts/baseSchemas";
-import { ChatAttachment } from "@t3tools/contracts/chatAttachment";
-import { ModelSelection } from "@t3tools/contracts/modelSelection";
-import {
-  type OrchestrationV2HistoricalMessage,
-  OrchestrationV2AppThread,
-  OrchestrationV2ConversationMessage,
-  OrchestrationV2ExecutionNode,
-  OrchestrationV2PendingBackgroundTask,
-  OrchestrationV2ProviderSession,
-  OrchestrationV2PlanArtifact,
-  OrchestrationV2ProviderCapabilities,
-  OrchestrationV2ProviderFailure,
-  OrchestrationV2ProviderRetry,
-  OrchestrationV2ProviderThread,
-  OrchestrationV2ProviderTurn,
-  OrchestrationV2RuntimeRequest,
-  OrchestrationV2Subagent,
-  OrchestrationV2TurnItem,
-} from "@t3tools/contracts/orchestrationV2";
-import { ProviderMcpSignInError } from "@t3tools/contracts/provider";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import {
-  ProviderApprovalDecision,
-  ProviderInteractionMode,
-  ProviderUserInputAnswers,
-  RuntimeMode,
-} from "@t3tools/contracts/providerPolicy";
-import type { ServerProviderAuth } from "@t3tools/contracts/server";
-import type { AgentFeedbackMode } from "@t3tools/contracts/settings";
 import * as Context from "effect/Context";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import type * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";
 import type * as Stream from "effect/Stream";
+import { CheckpointId, MessageId, NodeId, PositiveInt, ProviderSessionId, ProviderThreadId, ProviderTurnId, RuntimeRequestId, RunAttemptId, RunId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { type OrchestrationV2HistoricalMessage, OrchestrationV2AppThread, OrchestrationV2ConversationMessage, OrchestrationV2ExecutionNode, OrchestrationV2PendingBackgroundTask, OrchestrationV2ProviderSession, OrchestrationV2PlanArtifact, OrchestrationV2ProviderCapabilities, OrchestrationV2ProviderFailure, OrchestrationV2ProviderRetry, OrchestrationV2ProviderThread, OrchestrationV2ProviderTurn, OrchestrationV2RuntimeRequest, OrchestrationV2Subagent, OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
+import { ProviderMcpSignInError, type ProviderVoiceSessionEvent } from "@t3tools/contracts/provider";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderApprovalDecision, ProviderInteractionMode, ProviderUserInputAnswers, RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import type { ServerProviderAuth } from "@t3tools/contracts/server";
+import type { AgentFeedbackMode } from "@t3tools/contracts/settings";
+import type { ProviderSelectionTransitionInput, ProviderSelectionTransitionPlan } from "./selectionTransition.ts";
 
-import type {
-  ProviderSelectionTransitionInput,
-  ProviderSelectionTransitionPlan,
-} from "./selectionTransition.ts";
 
 /** The folders of a multi-folder thread besides `cwd`. Single-folder threads omit it. */
 export const ProviderAdapterRuntimeWorkspace = Schema.Struct({
@@ -1150,6 +1112,14 @@ export interface ProviderAdapterSessionRuntime {
   readonly mcpApps?: ProviderAdapterMcpApps;
   /** Absent when the agent has no way to sign an MCP server in. */
   readonly mcpSignIn?: ProviderAdapterMcpSignIn;
+  /**
+   * Providers with realtime voice (Codex) hold a voice conversation on the
+   * thread. Interrupting the stream ends the conversation.
+   */
+  readonly startVoiceSession?: (input: {
+    readonly providerThread: OrchestrationV2ProviderThread;
+    readonly offerSdp: string;
+  }) => Stream.Stream<ProviderVoiceSessionEvent, ProviderAdapterError>;
   readonly rollbackThread: (
     input: ProviderAdapterRollbackThreadInput,
   ) => Effect.Effect<ProviderAdapterThreadSnapshot, ProviderAdapterError>;

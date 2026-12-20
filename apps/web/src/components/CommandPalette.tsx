@@ -1,3 +1,4 @@
+import { threadShortcutContext } from "./Sidebar.logic";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { type MessageResolver } from "../i18n/messages";
@@ -64,6 +65,7 @@ import {
   ArrowLeftIcon,
   BotIcon,
   BugIcon,
+  AudioLinesIcon,
   ChartNoAxesColumnIcon,
   GiftIcon,
   CheckIcon,
@@ -76,6 +78,8 @@ import {
   MessageSquareDashedIcon,
   LinkIcon,
   MessageSquareIcon,
+  MicIcon,
+  MicOffIcon,
   PaletteIcon,
   RotateCcwIcon,
   SettingsIcon,
@@ -205,6 +209,8 @@ import {
   newProjectId,
 } from "../lib/utils";
 import { buildThreadRouteParams } from "../threadRoutes";
+import { resolveThreadVoiceAvailability } from "../voice/voiceAvailability";
+import { toggleThreadVoice, useVoiceModeState, voiceMode } from "../voice/voiceMode";
 import {
   applyWslEnvironmentConfiguration,
   parseWslUncPath,
@@ -561,6 +567,7 @@ function OpenCommandPaletteDialog(props: {
   const canShareActiveThreadWithGuest = useAtomValue(
     canShareWithGuestAtom(activeThread?.environmentId ?? ("" as EnvironmentId)),
   );
+  const voiceState = useVoiceModeState();
   const activeThreadReferenceCopyTarget = useActiveCopyReferenceTarget({
     panelRef: referencePanelRef,
     fallbackEnvironmentId: pathname === "/issues" ? issuesPanelEnvironmentId : null,
@@ -1852,6 +1859,71 @@ function OpenCommandPaletteDialog(props: {
   }
 
   actionItems.push(...currentThreadActionItems);
+  const canStartVoice = useEnvironmentScope(
+    activeThread?.environmentId ?? null,
+    AuthOrchestrationOperateScope,
+  );
+  const voiceEngaged = voiceState.phase !== "idle";
+  const voiceTarget = activeThread
+    ? scopeThreadRef(activeThread.environmentId, activeThread.id)
+    : null;
+  const voiceOnActiveThread = voiceTarget !== null && voiceMode.isActiveFor(voiceTarget);
+  if (activeThread !== null && voiceTarget !== null && !voiceOnActiveThread) {
+    const voiceAvailability = resolveThreadVoiceAvailability(
+      activeThread,
+      // Read when the palette renders, not subscribed: provider pushes must not re-render it.
+      readEnvironmentProviders(activeThread.environmentId) ?? [],
+      canStartVoice,
+    );
+    if (voiceAvailability.kind !== "unsupported") {
+      actionItems.push({
+        kind: "action",
+        value: "action:voice-start",
+        searchTerms: ["voice", "talk", "speak", "conversation", "microphone", "realtime"],
+        title: gt`Start voice conversation`,
+        description:
+          voiceAvailability.kind === "unavailable" ? voiceAvailability.reason : undefined,
+        disabled: voiceAvailability.kind === "unavailable",
+        icon: <AudioLinesIcon className={ITEM_ICON_CLASS} />,
+        shortcutCommand: "voice.toggle",
+        run: async () => {
+          toggleThreadVoice(voiceTarget, voiceAvailability);
+        },
+      });
+    }
+  }
+  // Stop and mute act on the one conversation, wherever it runs.
+  if (voiceEngaged) {
+    actionItems.push(
+      {
+        kind: "action",
+        value: "action:voice-stop",
+        searchTerms: ["voice", "stop", "end", "conversation", "hang up"],
+        title: gt`Stop voice conversation`,
+        icon: <AudioLinesIcon className={ITEM_ICON_CLASS} />,
+        // F8 toggles the current thread, so it only stops a conversation held here.
+        ...(voiceOnActiveThread ? { shortcutCommand: "voice.toggle" as const } : {}),
+        run: async () => {
+          voiceMode.stop();
+        },
+      },
+      {
+        kind: "action",
+        value: "action:voice-mute",
+        searchTerms: ["voice", "mute", "unmute", "microphone"],
+        title: voiceState.muted ? gt`Unmute voice` : gt`Mute voice`,
+        icon: voiceState.muted ? (
+          <MicIcon className={ITEM_ICON_CLASS} />
+        ) : (
+          <MicOffIcon className={ITEM_ICON_CLASS} />
+        ),
+        shortcutCommand: "voice.toggleMute",
+        run: async () => {
+          voiceMode.toggleMuted();
+        },
+      },
+    );
+  }
 
   actionItems.push({
     kind: "action",
@@ -3171,7 +3243,11 @@ function OpenCommandPaletteDialog(props: {
 
     const command = resolveShortcutCommand(event, keybindings, {
       platform: navigator.platform,
-      context: { modelPickerOpen: false, editableFocus: true },
+      context: {
+        ...threadShortcutContext(previewPanelThreadRef),
+        editableFocus: true,
+        draftThreadRoute: paletteRouteTarget?.kind === "draft",
+      },
     });
     if (command === "thread.pin") {
       const highlightedItem = findHighlightedCommandPaletteItem(
@@ -3195,7 +3271,10 @@ function OpenCommandPaletteDialog(props: {
         command === "chat.newLocal" ||
         command === "chat.newWithoutProject");
     const matchingItem =
-      isJump || isNewThread
+      isJump ||
+      isNewThread ||
+      (!(event.nativeEvent.isComposing || event.keyCode === 229) &&
+        (command === "voice.toggle" || command === "voice.toggleMute"))
         ? displayedGroups
             // A setting row only shows its keybinding; pressing those keys never opens the setting.
             .flatMap((group) => (group.value === "settings-search" ? [] : group.items))

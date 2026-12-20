@@ -5,22 +5,12 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import { composerRequiresModifier } from "@t3tools/client-runtime/composer-shortcut-context";
 import type { ComposerPathSearchTarget } from "@t3tools/client-runtime/state/threads";
-import {
-  serializeAssistantCitation,
-  withAssistantCitationComment,
-} from "@t3tools/shared/assistantCitations";
+import { serializeAssistantCitation, withAssistantCitationComment } from "@t3tools/shared/assistantCitations";
 import type { ComposerContextReferenceOccurrence } from "@t3tools/shared/composerContextReferences";
 import { detectComposerTrigger, type ComposerTrigger } from "@t3tools/shared/composerTrigger";
-import {
-  splitPromptIntoComposerSegments,
-  type ComposerPromptSegment,
-} from "@t3tools/client-runtime/composer-editor/mentions";
+import { splitPromptIntoComposerSegments, type ComposerPromptSegment } from "@t3tools/client-runtime/composer-editor/mentions";
+import { resolveShortcutCommand, type ShortcutEventLike, type ShortcutMatchContext } from "./keybindings";
 
-import {
-  resolveShortcutCommand,
-  type ShortcutEventLike,
-  type ShortcutMatchContext,
-} from "./keybindings";
 
 export {
   detectComposerTrigger,
@@ -34,7 +24,8 @@ export type ComposerSlashCommand =
   | "btw"
   | "clear"
   | "fork"
-  | "wrapped";
+  | "wrapped"
+  | "voice";
 export type ComposerSubmissionIntent = "foreground" | "background" | "next" | "alternate";
 
 /** Past a space, an `@` search that no name fits may be prose, so it shows no menu and owns no keys. */
@@ -288,6 +279,10 @@ export function composerStateAtPromptEnd(
     cursor,
     trigger: literalText ? null : detectComposerTrigger(text, text.length),
   };
+}
+
+export function parseStandaloneComposerSlashCommand(text: string): "voice" | null {
+  return /^\/voice\s*$/i.test(text.trim()) ? "voice" : null;
 }
 
 /**

@@ -1,25 +1,22 @@
-import { CommandId, type MessageId, type ThreadId } from "@t3tools/contracts/baseSchemas";
-import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts/chatAttachment";
-import type {
-  OrchestrationV2Run,
-  OrchestrationV2ThreadProjection,
-} from "@t3tools/contracts/orchestrationV2";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
-
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
-import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
-import { graphemePrefix } from "@t3tools/shared/graphemes";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import type * as Orchestrator from "./Orchestrator.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
+import { CommandId, type MessageId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts/chatAttachment";
+import type { OrchestrationV2Run, OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
+import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
+import { graphemePrefix } from "@t3tools/shared/graphemes";
 import { delegatedCompletionText, isUndeliveredMailboxSteer } from "./NotificationMailbox.ts";
 import { forkParked } from "../serverActivation.ts";
+
 
 const CONTINUATION_MESSAGE_TEXT = "Background task completed.";
 
@@ -274,23 +271,37 @@ export const layer = Layer.effectDiscard(
         const commandId = CommandId.make(`provider-continuation:${messageId}`);
         const detail = request.detail ?? CONTINUATION_MESSAGE_TEXT;
         const dispatch = threads
-          .dispatch({
-            type: "message.dispatch",
-            commandId,
-            threadId: request.threadId,
-            messageId,
-            text: request.delivery === "message_text" ? detail : bufferedWakeText(detail),
-            notification: request.notification ?? {
-              source: { kind: "background_task" },
-              outcome: "updated",
-              summary: "Background activity updated",
-            },
-            attachments: [],
-            dispatchMode: { type: "queue_after_active" },
-            createdBy: "agent",
-            // Only buffered wakes use creationSource "provider"; Claude would drain an empty buffer instead of prompting message_text.
-            creationSource: request.delivery === "message_text" ? "server" : "provider",
-          })
+          .dispatch(
+            request.origin === "voice"
+              ? {
+                  type: "message.dispatch",
+                  commandId,
+                  threadId: request.threadId,
+                  messageId,
+                  text: request.detail ?? "",
+                  attachments: [],
+                  dispatchMode: { type: "queue_after_active" },
+                  createdBy: "user",
+                  creationSource: request.delivery === "adapter_buffered" ? "provider" : "server",
+                }
+              : {
+                  type: "message.dispatch",
+                  commandId,
+                  threadId: request.threadId,
+                  messageId,
+                  text: request.delivery === "message_text" ? detail : bufferedWakeText(detail),
+                  notification: request.notification ?? {
+                    source: { kind: "background_task" },
+                    outcome: "updated",
+                    summary: "Background activity updated",
+                  },
+                  attachments: [],
+                  dispatchMode: { type: "queue_after_active" },
+                  createdBy: "agent",
+                  // Only buffered wakes use creationSource "provider"; Claude would drain an empty buffer instead of prompting message_text.
+                  creationSource: request.delivery === "message_text" ? "server" : "provider",
+                },
+          )
           .pipe(Effect.tap((dispatched) => followRun(request, messageId, dispatched)));
         yield* (request.dispatchIfCurrent ?? Effect.asSome)(dispatch).pipe(
           // Catch after dispatchIfCurrent so adapters see raw failures first; clearIfCurrent is idempotent and covers others.

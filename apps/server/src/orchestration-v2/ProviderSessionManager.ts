@@ -1,33 +1,5 @@
 import * as NodeUtil from "node:util";
-import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
-import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
-import {
-  CommandId,
-  ProviderSessionId,
-  ThreadId,
-  type RunId,
-  type ProviderThreadId,
-  type ProviderTurnId,
-} from "@t3tools/contracts/baseSchemas";
-import { managedCapabilityDenial } from "@t3tools/contracts/managedPolicy";
-import { ModelSelection } from "@t3tools/contracts/modelSelection";
-import {
-  isOrchestrationV2WorkActive,
-  OrchestrationV2DomainEvent,
-  OrchestrationV2ProviderSession,
-  OrchestrationV2RuntimeRequest,
-  OrchestrationV2Subagent,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2PromptSuggestion,
-  type OrchestrationV2RestartCancelledBackgroundWork as Work,
-  type OrchestrationV2ProviderThread,
-  type OrchestrationV2Run,
-  type OrchestrationV2TurnItem,
-} from "@t3tools/contracts/orchestrationV2";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ServerSettings as ServerSettingsValue } from "@t3tools/contracts/settings";
-import type { ThreadPullRequestWatch } from "@t3tools/contracts/threadPullRequest";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -50,63 +22,52 @@ import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-
-import { normalizeModelMetricLabel } from "../observability/Attributes.ts";
-import {
-  providerSessionsTotal,
-  providerTurnDuration,
-  providerTurnsTotal,
-  withMetrics,
-} from "../observability/Metrics.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
-import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as PortScanner from "../preview/PortScanner.ts";
 import * as ProjectService from "../project/ProjectService.ts";
-import { isUnreachableFolder } from "../workspace/WorkspacePaths.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import {
-  EMPTY_MCP_PROVIDER_SESSION_TOOLS,
-  type McpProviderSessionConfig,
-  type McpProviderSessionTools,
-} from "@t3tools/provider-core/server/mcpSession";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { isNetworkPath } from "@t3tools/shared/path";
 import * as CommandRelay from "../mcp/CommandRelay.ts";
 import * as McpGateway from "../mcp/McpGateway.ts";
-import { agentTools, resolveAgentTools } from "../mcp/resolveAgentTools.ts";
-import {
-  environmentReferenceNames,
-  expandEnvironmentReferences,
-} from "../mcp/mcpEnvironmentReferences.ts";
-import { readLoginShellVariables } from "../os-jank.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as AgentPullRequestEnds from "./AgentPullRequestEnds.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
-import {
-  awaitingProviderThreadId,
-  cancelledRosterTaskWork,
-  cancelledTurnItemWork,
-  latestStartedRun,
-  mergeRestartCancelledBackgroundWork,
-} from "./RestartBackgroundNote.ts";
 import * as CommandOutputHub from "./CommandOutputHub.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
-import {
-  endOrphanedNativeSubagent,
-  endRunlessRootTurns,
-} from "@t3tools/provider-core/server/subagentProjection";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
-import { pullRequestWatchWillWake } from "./pullRequestWatch.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ThreadViewers from "./ThreadViewers.ts";
+import { AgentScope } from "@t3tools/shared/AgentScope";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { CommandId, ProviderSessionId, ThreadId, type RunId, type ProviderThreadId, type ProviderTurnId } from "@t3tools/contracts/baseSchemas";
+import { managedCapabilityDenial } from "@t3tools/contracts/managedPolicy";
+import { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { isOrchestrationV2WorkActive, OrchestrationV2DomainEvent, OrchestrationV2ProviderSession, OrchestrationV2RuntimeRequest, OrchestrationV2Subagent, type OrchestrationV2AppThread, type OrchestrationV2PromptSuggestion, type OrchestrationV2RestartCancelledBackgroundWork as Work, type OrchestrationV2ProviderThread, type OrchestrationV2Run, type OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerSettings as ServerSettingsValue } from "@t3tools/contracts/settings";
+import type { ThreadPullRequestWatch } from "@t3tools/contracts/threadPullRequest";
+import { normalizeModelMetricLabel } from "../observability/Attributes.ts";
+import { providerSessionsTotal, providerTurnDuration, providerTurnsTotal, withMetrics } from "../observability/Metrics.ts";
+import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
+import { isUnreachableFolder } from "../workspace/WorkspacePaths.ts";
+import { EMPTY_MCP_PROVIDER_SESSION_TOOLS, type McpProviderSessionConfig, type McpProviderSessionTools } from "@t3tools/provider-core/server/mcpSession";
+import { isNetworkPath } from "@t3tools/shared/path";
+import { agentTools, resolveAgentTools } from "../mcp/resolveAgentTools.ts";
+import { environmentReferenceNames, expandEnvironmentReferences } from "../mcp/mcpEnvironmentReferences.ts";
+import { readLoginShellVariables } from "../os-jank.ts";
+import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
+import { awaitingProviderThreadId, cancelledRosterTaskWork, cancelledTurnItemWork, latestStartedRun, mergeRestartCancelledBackgroundWork } from "./RestartBackgroundNote.ts";
+import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
+import { endOrphanedNativeSubagent, endRunlessRootTurns } from "@t3tools/provider-core/server/subagentProjection";
+import { pullRequestWatchWillWake } from "./pullRequestWatch.ts";
+import { ProviderVoiceSessionError, type ProviderVoiceSessionEvent } from "@t3tools/contracts/provider";
+
 
 const DEFAULT_IDLE_TIMEOUT_MS = 2 * 60 * 1000;
 // A runtime that cannot restore its session comes back as a summary of the thread, so it stays longer.
@@ -290,6 +251,10 @@ export const ProviderSessionManagerV2Error = Schema.Union([
 export type ProviderSessionManagerV2Error = typeof ProviderSessionManagerV2Error.Type;
 
 export interface ProviderSessionManagerV2Shape {
+  readonly startVoiceSession: (input: {
+    readonly threadId: ThreadId;
+    readonly offerSdp: string;
+  }) => Stream.Stream<ProviderVoiceSessionEvent, ProviderVoiceSessionError>;
   readonly shutdown: Effect.Effect<void>;
   readonly open: (input: {
     readonly threadId: ThreadId;
@@ -4038,6 +4003,7 @@ export const layerWithOptions = (
         ),
       );
 
+      let nextVoiceOrdinal = -1;
       const checkDriver = (
         input: {
           readonly providerSessionId: ProviderSessionId;
@@ -4070,6 +4036,82 @@ export const layerWithOptions = (
         );
 
       return ProviderSessionManagerV2.of({
+        startVoiceSession: (input) =>
+          Stream.unwrap(
+            Effect.gen(function* () {
+              const projection = yield* projectionStore.getThreadRecords(input.threadId, [
+                "providerThreads",
+              ]);
+              const providerThread = projection.providerThreads.find(
+                (thread) => thread.id === projection.thread.activeProviderThreadId,
+              );
+              const entry = providerThread?.providerSessionId
+                ? (yield* Ref.get(sessions)).get(sessionKey(providerThread.providerSessionId))
+                : undefined;
+              const runtime = entry?.exposedRuntime;
+              if (!providerThread || !entry || !runtime)
+                return yield* new ProviderVoiceSessionError({
+                  threadId: input.threadId,
+                  detail: "The provider session is no longer running. Send a message first.",
+                });
+              if (!runtime.startVoiceSession)
+                return yield* new ProviderVoiceSessionError({
+                  threadId: input.threadId,
+                  detail: `Provider '${runtime.driver}' does not support voice conversations.`,
+                });
+              const providerSessionId = runtime.providerSessionId;
+              const voiceOrdinal = nextVoiceOrdinal--;
+              yield* holdThreadLoaded({
+                providerSessionId,
+                threadId: input.threadId,
+                providerThread,
+              });
+              yield* Effect.acquireRelease(
+                markBusy(
+                  providerSessionId,
+                  busyTurnKey(providerThread.id, voiceOrdinal),
+                  entry.runtime,
+                ).pipe(
+                  Effect.flatMap((marked) =>
+                    marked
+                      ? Effect.void
+                      : Effect.fail(
+                          new ProviderVoiceSessionError({
+                            threadId: input.threadId,
+                            detail:
+                              "The provider session was released while voice started. Send a message first.",
+                          }),
+                        ),
+                  ),
+                ),
+                () =>
+                  markIdle(providerSessionId, providerThread.id, voiceOrdinal, entry.runtime).pipe(
+                    Effect.ignore,
+                  ),
+              );
+              const loadedThread = yield* runtime.resumeThread({
+                providerThread,
+                threadId: input.threadId,
+              });
+              return runtime.startVoiceSession({
+                providerThread: loadedThread,
+                offerSdp: input.offerSdp,
+              });
+            }),
+          ).pipe(
+            Stream.mapError((cause) =>
+              cause._tag === "ProviderVoiceSessionError"
+                ? cause
+                : new ProviderVoiceSessionError({
+                    threadId: input.threadId,
+                    detail:
+                      cause._tag === "ProviderAdapterProtocolError"
+                        ? cause.detail
+                        : "The voice conversation could not continue.",
+                    cause,
+                  }),
+            ),
+          ),
         shutdown,
         checkCompatible: Effect.fn("ProviderSessionManagerV2.checkCompatible")(function* (input) {
           const live = (yield* Ref.get(sessions)).get(sessionKey(input.providerSessionId));
