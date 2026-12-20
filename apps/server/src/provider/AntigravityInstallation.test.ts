@@ -1393,6 +1393,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
         expect(renameTargets).toEqual([
           path.join(installation.managedDirectory, "active.json"),
           path.join(installation.managedDirectory, "active.json"),
+          expect.stringContaining(path.join("versions", ".remove-")),
         ]);
       }),
   );
