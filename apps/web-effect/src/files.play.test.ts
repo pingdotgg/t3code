@@ -145,6 +145,19 @@ it.effect("the + button's tooltip names its shortcut, as apps/web's (#53210)", (
   }).pipe(Effect.provide(testLayer)),
 );
 
+it.effect(
+  "the Diff scope menu has no Latest turn before a turn completes, as apps/web (#60417)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedDiffView, { ...panelProps, turnCount: 0 });
+
+      yield* play.click(HtmlLocator.role("button", { name: /^Diff/ }));
+      yield* play.click(HtmlLocator.role("button", { name: "Diff scope: Changes" }));
+      yield* play.expect(HtmlLocator.role("menuitemradio", { name: "Uncommitted" })).toExist();
+      yield* play.expect(HtmlLocator.role("menuitemradio", { name: "Latest turn" })).toBeAbsent();
+    }).pipe(Effect.provide(testLayer)),
+);
+
 it.effect("reviews branch and uncommitted diffs with test files hidden", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(HostedDiffView, panelProps);

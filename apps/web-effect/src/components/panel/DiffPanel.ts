@@ -2051,7 +2051,8 @@ export const DiffPanelNoDeps = Html.component({
             { value: "branch", label: m(msg("Changes")) },
             { value: "unstaged", label: m(msg("Uncommitted")) },
           ]),
-      { value: LATEST_TURN_ITEM, label: m(msg("Latest turn")) },
+      // apps/web: there is no latest turn to pick before one completes.
+      ...(latestTurn >= 1 ? [{ value: LATEST_TURN_ITEM, label: m(msg("Latest turn")) }] : []),
     ];
     const scopeItems = [
       ...topItems.map((item) => ({
