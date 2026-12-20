@@ -165,8 +165,15 @@ describe("ssh config", () => {
           "  Include extra.conf",
           "Host prod-*",
           "  Include extra.conf",
+          ...Array.from({ length: 16 }, (_, n) => `Host dev${n}-*\n  Include shared.conf`),
+          "Host *",
+          "  Include shared.conf",
           "",
         ].join("\n"),
+      );
+      yield* fs.writeFileString(
+        path.join(sshDir, "shared.conf"),
+        "Host prod-db\n  HostName db.example.com\n",
       );
       yield* fs.writeFileString(
         path.join(sshDir, "extra.conf"),
@@ -203,6 +210,13 @@ describe("ssh config", () => {
         {
           alias: "prod-1",
           hostname: "prod-1.example.com",
+          username: null,
+          port: null,
+          source: "ssh-config",
+        },
+        {
+          alias: "prod-db",
+          hostname: "prod-db",
           username: null,
           port: null,
           source: "ssh-config",

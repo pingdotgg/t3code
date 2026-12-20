@@ -245,15 +245,18 @@ const collectSshConfigAliasesFromFile = Effect.fnUntraced(function* (
     .join("");
   const contexts = state.visited.get(resolvedPath);
   if (contexts?.has(contextKey)) return;
-  // A file is read once per distinct Host context so its aliases are filtered by that context;
-  // the per-file context limit bounds diamond-shaped include graphs.
-  if (
-    state.active.has(resolvedPath) ||
-    state.active.size > 16 ||
-    (contexts !== undefined && contexts.size >= 16)
-  ) {
+  if (state.active.has(resolvedPath) || state.active.size > 16) {
     hostNameRules.push({ conditions: inheritedConditions, directive: null, value: null });
     return;
+  }
+  // A file is read once per distinct Host context so its aliases are filtered by that context.
+  // Past the limit, one read under an unknown context lists every alias with an uncertain
+  // hostname, so the bound on diamond-shaped include graphs can over-list but never hide a host.
+  if (contexts !== undefined && contexts.size >= 16 && contextKey !== "!") {
+    hostNameRules.push({ conditions: inheritedConditions, directive: null, value: null });
+    return yield* collectSshConfigAliasesFromFile(file, state, homeDir, aliases, hostNameRules, [
+      null,
+    ]);
   }
   const kind = yield* resolveEntryType(fs, resolvedPath, file.type).pipe(
     Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined),
