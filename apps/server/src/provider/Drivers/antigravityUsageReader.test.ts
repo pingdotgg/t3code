@@ -666,4 +666,188 @@ describe("readAntigravityUsage", () => {
       assert.isFalse(cache.dirty);
     }).pipe(Effect.provide(NodeServices.layer)),
   );
+
+  it.effect(
+    "counts transcript-only subagents and rewound brain transcript turns without double-counting database calls",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.realPath(yield* tempDir);
+        const conversations = path.join(root, "conversations");
+        const brain = path.join(root, "brain");
+        yield* fs.makeDirectory(conversations, { recursive: true });
+
+        const survivingUsage = [
+          ...protoNumber(2, 100),
+          ...protoNumber(3, 40),
+          ...protoNumber(5, 20),
+          ...protoNumber(9, 10),
+          ...protoText(11, "surviving-1"),
+        ];
+        const stamp = [...protoNumber(1, 1780000120), ...protoNumber(2, 500_000_000)];
+        yield* seedDatabase(path.join(conversations, "parent-session.db"), (db) =>
+          Effect.gen(function* () {
+            yield* createTables(db);
+            yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
+              0,
+              new Uint8Array(
+                protoBytes(1, [
+                  ...protoBytes(4, survivingUsage),
+                  ...protoText(19, "gemini-4-hydrogen-high"),
+                  ...protoBytes(9, protoBytes(4, stamp)),
+                ]),
+              ),
+            ]);
+            yield* db.run("INSERT INTO steps VALUES (?, ?)", [
+              0,
+              new Uint8Array([...protoBytes(9, survivingUsage), ...protoBytes(8, stamp)]),
+            ]);
+          }),
+        );
+
+        const parentLogs = path.join(brain, "parent-session", ".system_generated", "logs");
+        yield* fs.makeDirectory(parentLogs, { recursive: true });
+        yield* fs.writeFileString(
+          path.join(parentLogs, "transcript.jsonl"),
+          [
+            JSON.stringify({
+              step_index: 1,
+              source: "USER",
+              type: "USER_INPUT",
+              content: '{"input_tokens":999999}',
+            }),
+            JSON.stringify({
+              step_index: 2,
+              source: "MODEL",
+              type: "PLANNER_RESPONSE",
+              status: "DONE",
+              created_at: "2026-05-27T21:20:00Z",
+              model: "gemini-4-neon-high",
+              input_tokens: 80,
+              cache_read_tokens: 0,
+              output_tokens: 15,
+            }),
+            JSON.stringify({
+              step_index: 2,
+              source: "MODEL",
+              type: "PLANNER_RESPONSE",
+              status: "DONE",
+              created_at: "2026-05-27T21:22:00Z",
+              model: "gemini-4-hydrogen-high",
+              input_tokens: 100,
+              cache_read_tokens: 20,
+              output_tokens: 40,
+            }),
+          ].join("\n") + "\n",
+        );
+
+        const childLogs = path.join(brain, "subagent-only", ".system_generated", "logs");
+        yield* fs.makeDirectory(childLogs, { recursive: true });
+        yield* fs.writeFileString(
+          path.join(childLogs, "transcript_full.jsonl"),
+          [
+            JSON.stringify({
+              step_index: 1,
+              source: "SYSTEM",
+              type: "CHECKPOINT",
+              status: "DONE",
+              created_at: "2026-05-27T21:24:00Z",
+              input_tokens: 30,
+              cache_read_tokens: 0,
+              output_tokens: 6,
+            }),
+            JSON.stringify({
+              step_index: 2,
+              source: "MODEL",
+              type: "PLANNER_RESPONSE",
+              status: "DONE",
+              created_at: "2026-05-27T21:25:00Z",
+              model: "gemini-4-argon-high",
+              input_tokens: 50,
+              cache_read_tokens: 120,
+              output_tokens: 12,
+            }),
+          ].join("\n"),
+        );
+
+        const cache = makeAntigravityUsageCache();
+        const scanned = yield* readAntigravityUsage(conversations, 0, cache);
+        assert.deepStrictEqual(scanned.errors, []);
+        assert.isTrue(scanned.files.every((file) => file.root === conversations));
+
+        const resolved = records(scanned);
+        assert.deepStrictEqual(
+          resolved.map((record) => ({
+            sessionId: record.sessionId,
+            model: record.model,
+            rateModel: record.rateModel,
+            totals: record.totals,
+          })),
+          [
+            {
+              sessionId: "parent-session",
+              model: "gemini-4-hydrogen-high",
+              rateModel: "gemini-4-hydrogen",
+              totals: {
+                uncachedInputTokens: 100,
+                cachedInputTokens: 20,
+                cacheCreationTokens: 0,
+                outputTokens: 40,
+                reasoningTokens: 10,
+              },
+            },
+            {
+              sessionId: "parent-session",
+              model: "gemini-4-neon-high",
+              rateModel: "gemini-4-neon",
+              totals: {
+                uncachedInputTokens: 80,
+                cachedInputTokens: 0,
+                cacheCreationTokens: 0,
+                outputTokens: 15,
+                reasoningTokens: 0,
+              },
+            },
+            {
+              sessionId: "subagent-only",
+              model: "gemini-4-argon-high",
+              rateModel: "gemini-4-argon",
+              totals: {
+                uncachedInputTokens: 30,
+                cachedInputTokens: 0,
+                cacheCreationTokens: 0,
+                outputTokens: 6,
+                reasoningTokens: 0,
+              },
+            },
+            {
+              sessionId: "subagent-only",
+              model: "gemini-4-argon-high",
+              rateModel: "gemini-4-argon",
+              totals: {
+                uncachedInputTokens: 50,
+                cachedInputTokens: 120,
+                cacheCreationTokens: 0,
+                outputTokens: 12,
+                reasoningTokens: 0,
+              },
+            },
+          ],
+        );
+
+        const reloaded = makeAntigravityUsageCache();
+        for (const [canonical, entry] of decodeAntigravityUsageCache(
+          JSON.parse(encodeAntigravityUsageCache(cache)),
+        )) {
+          reloaded.databases.set(canonical, entry);
+        }
+        const fromMemory = yield* readAntigravityUsageFromCache([conversations], 0, reloaded);
+        assert.deepStrictEqual(records(fromMemory), resolved);
+        const { resolutions } = yield* countResolutions(
+          readAntigravityUsage(conversations, 0, reloaded),
+        );
+        assert.strictEqual(resolutions, 0);
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
 });
