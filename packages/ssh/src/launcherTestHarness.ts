@@ -259,7 +259,7 @@ esac
     using _serving = options.serviceServing
       ? holdLock(NodePath.join(runtime, "service-serving.lock"))
       : undefined;
-    const userdata = NodePath.join(home, ".t3/userdata");
+    const userdata = NodePath.join(home, `${INSTALL_IDENTITY.homeDirName}/userdata`);
     const machines = NodePath.join(userdata, "server-owner-machines");
     if (options.serverOwner) NodeFS.mkdirSync(machines, { recursive: true });
     using _owner = options.serverOwner
