@@ -133,7 +133,9 @@ export function createCsvPreviewDetector({ stripBom = true } = {}) {
     }
     if (!content) return;
     dataRecords++;
-    if (recordSemicolons !== headerSemicolons) return ",";
+    // Comma-free records that both hold semicolons are a ragged semicolon file, not one column.
+    if (recordSemicolons !== headerSemicolons)
+      return headerCommas === 0 && recordCommas === 0 && recordSemicolons > 0 ? ";" : ",";
     if (headerCommas === 0 || recordCommas !== headerCommas) return ";";
   }
 
