@@ -304,7 +304,13 @@ export const make = DesktopLifecycle.of({
       );
     });
     yield* electronApp.on("before-quit", (event: Electron.Event) => {
-      handleBeforeQuit(event, runEffect, quit, () => Effect.runSyncWith(context)(isInstallActive));
+      // Linux runs dpkg asynchronously. On macOS and Windows, hold-to-quit has already hidden the windows.
+      handleBeforeQuit(
+        event,
+        runEffect,
+        quit,
+        () => environment.platform === "linux" && Effect.runSyncWith(context)(isInstallActive),
+      );
     });
     yield* electronApp.on("activate", () => {
       void runEffect(
