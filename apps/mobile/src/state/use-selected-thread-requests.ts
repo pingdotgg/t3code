@@ -191,7 +191,7 @@ function returnUnsentAnswersToThreadDraft(
   const attachments = Object.entries(drafts).flatMap(([key, draft]) =>
     otherRequestKeys.has(key) ? [] : draft.attachments,
   );
-  appendUnsentQuestionAttachments(threadKey, attachments);
+  appendUnsentQuestionAttachments(threadKey, attachments, { restore: true });
 }
 
 // Resolution can come from anywhere: another device, an interrupt, the turn

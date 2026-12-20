@@ -552,6 +552,14 @@ export function useThreadComposerState(input: {
       );
       return;
     }
+    const attachmentError = getProviderAttachmentLimitError([
+      ...keptAttachments,
+      ...draft.attachments,
+    ]);
+    if (attachmentError) {
+      Dialog.alert(resolve(msg("Attachments are not ready")), attachmentError);
+      return;
+    }
     // A queued message stays in its thread, so saving `/side` would send it to main.
     if (parseSideChatCommand(text)) {
       Dialog.alert(
@@ -727,6 +735,20 @@ export function useThreadComposerState(input: {
       return null;
     }
 
+    const draftChanged = () => {
+      if (appAtomRegistry.get(composerContextImportsAtom)[threadKey]) return true;
+      const current = getComposerDraftSnapshot(threadKey);
+      return (
+        current.text !== draft.text ||
+        JSON.stringify(current.context) !== JSON.stringify(draft.context) ||
+        JSON.stringify(current.modelSelection) !== JSON.stringify(draft.modelSelection) ||
+        current.runtimeMode !== draft.runtimeMode ||
+        current.interactionMode !== draft.interactionMode ||
+        current.attachments.length !== attachments.length ||
+        current.attachments.some((attachment, index) => attachment.id !== attachments[index]?.id)
+      );
+    };
+
     // A redirect's text answers its approval, so `/side` there is that text, not the command.
     const sideChatCommand = beforeDispatch === undefined ? parseSideChatCommand(text) : null;
     if (sideChatCommand) {
@@ -745,12 +767,11 @@ export function useThreadComposerState(input: {
         alertModelUnavailable();
       } else {
         startingSideChatRef.current = true;
-        // Cleared at send, like a queued message, so nothing in it can vanish mid-start. The
-        // holds keep the local files until the side chat has them or the draft has them back.
+        // Keep the draft through preparation so the upload worker can save each replacement id.
+        let clearedAttachments: typeof attachments | undefined;
         const fileHolds = attachments
           .filter(isFileBackedComposerAttachment)
           .map(retainComposerAttachmentFileForPreview);
-        clearComposerDraftContent(threadKey, { deferAttachmentCleanup: true });
         const started = await settlePromise(async () => {
           const prepared = await Effect.runPromise(
             prepareTurnAttachments({
@@ -761,7 +782,9 @@ export function useThreadComposerState(input: {
                 uploadComposerAttachmentShared(thread.environmentId, attachment),
             }),
           );
-          if (prepared.status !== "ready") return false;
+          if (prepared.status !== "ready" || draftChanged()) return false;
+          clearedAttachments = getComposerDraftSnapshot(threadKey).attachments;
+          clearComposerDraftContent(threadKey, { deferAttachmentCleanup: true });
           return input.startSideChat(
             { environmentId: thread.environmentId, threadId: thread.id },
             {
@@ -784,9 +807,9 @@ export function useThreadComposerState(input: {
             },
           );
         });
-        if (AsyncResult.isSuccess(started) && started.value) {
-          scheduleUnusedComposerAttachmentCleanup(attachments);
-        } else {
+        if (clearedAttachments && AsyncResult.isSuccess(started) && started.value) {
+          scheduleUnusedComposerAttachmentCleanup(clearedAttachments);
+        } else if (clearedAttachments) {
           // Restore with uncapped append; a capped merge could drop attachments added meanwhile.
           // A failed disk write still leaves the merged draft in memory, and the append saves again.
           await mergeComposerDraftContent(threadKey, {
@@ -794,15 +817,15 @@ export function useThreadComposerState(input: {
             context: draft.context,
             attachments: [],
           }).catch(() => undefined);
-          appendComposerDraftAttachments(threadKey, attachments, { restore: true });
-          if (AsyncResult.isFailure(started)) {
-            const error = squashAtomCommandFailure(started);
-            const m = await getMessages();
-            Dialog.alert(
-              m(msg("Side chat not started")),
-              errorDisplayMessage(error, m) ?? m(msg("Could not start a side chat.")),
-            );
-          }
+          appendComposerDraftAttachments(threadKey, clearedAttachments, { restore: true });
+        }
+        if (AsyncResult.isFailure(started)) {
+          const error = squashAtomCommandFailure(started);
+          const m = await getMessages();
+          Dialog.alert(
+            m(msg("Side chat not started")),
+            errorDisplayMessage(error, m) ?? m(msg("Could not start a side chat.")),
+          );
         }
         startingSideChatRef.current = false;
         for (const release of fileHolds) release();
@@ -884,18 +907,7 @@ export function useThreadComposerState(input: {
       if (!response) return null;
       // A context paste still landing, or any draft or settings change while approvals were
       // declined, means this snapshot is no longer what the user sent.
-      if (appAtomRegistry.get(composerContextImportsAtom)[threadKey]) return null;
-      const current = getComposerDraftSnapshot(threadKey);
-      if (
-        current.text !== draft.text ||
-        JSON.stringify(current.context) !== JSON.stringify(draft.context) ||
-        JSON.stringify(current.modelSelection) !== JSON.stringify(draft.modelSelection) ||
-        current.runtimeMode !== draft.runtimeMode ||
-        current.interactionMode !== draft.interactionMode ||
-        current.attachments.length !== attachments.length ||
-        current.attachments.some((attachment, index) => attachment.id !== attachments[index]?.id)
-      )
-        return null;
+      if (draftChanged()) return null;
       if (response === "responded") {
         clearComposerDraftContent(threadKey);
         return null;

@@ -168,7 +168,12 @@ export async function importComposerContextClipboard(
       try {
         if (existingCount + attachments.length >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS)
           throw new Error(m(msg("Attachment limit reached")));
-        const file = await importAttachment(record, fragment.source.environmentId, signal);
+        const file = await importAttachment(
+          record,
+          fragment.source.environmentId,
+          signal,
+          destinationEnvironmentId,
+        );
         attachments.push(file);
         records.push({ ...record, attachmentId: file.id });
       } catch (error) {
@@ -201,6 +206,7 @@ async function importAttachment(
   record: Extract<ComposerContextRecord, { attachmentId: string }>,
   environmentId: EnvironmentId,
   signal: AbortSignal,
+  destination?: EnvironmentId,
 ): Promise<DraftComposerAttachment> {
   const m = await getMessages();
   await waitForComposerDraftsLoaded();
@@ -227,7 +233,7 @@ async function importAttachment(
       );
       if (!preview) throw new Error("Context import cancelled");
       try {
-        return await persistImportedAttachment(record, preview.uri, signal);
+        return await persistImportedAttachment(record, preview.uri, signal, destination);
       } finally {
         preview.dispose();
       }
@@ -258,7 +264,7 @@ async function importAttachment(
   });
   if (!temporary) throw new Error("Attachment import cancelled");
   try {
-    return await persistImportedAttachment(record, temporary.uri, signal);
+    return await persistImportedAttachment(record, temporary.uri, signal, destination);
   } finally {
     temporary.dispose();
   }
@@ -268,13 +274,15 @@ async function persistImportedAttachment(
   record: Extract<ComposerContextRecord, { attachmentId: string }>,
   uri: string,
   signal: AbortSignal,
+  destination?: EnvironmentId,
 ): Promise<DraftComposerAttachment> {
   const fileUri = await persistComposerAttachmentFile(
     uri,
     record.name,
     record.kind === "image"
       ? PROVIDER_SEND_TURN_MAX_IMAGE_BYTES
-      : PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+      : ((await import("../state/entities")).readFileUploadLimit(destination ?? null) ??
+          PROVIDER_SEND_TURN_MAX_FILE_BYTES),
   );
   if (signal.aborted) {
     await removePersistedComposerAttachmentFile(fileUri);

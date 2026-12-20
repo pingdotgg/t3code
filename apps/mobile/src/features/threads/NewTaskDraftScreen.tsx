@@ -37,6 +37,7 @@ import { KeyboardController, KeyboardStickyView } from "react-native-keyboard-co
 import {
   AuthOrchestrationOperateScope,
   DEFAULT_PROVIDER_INTERACTION_MODE,
+  getProviderAttachmentLimitError,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   resolveEnvironmentMachineKind,
 } from "@t3tools/contracts";
@@ -676,6 +677,11 @@ export function NewTaskDraftScreen(props: {
       return null;
     }
 
+    const attachmentError = getProviderAttachmentLimitError(draft.attachments);
+    if (attachmentError) {
+      Dialog.alert(gt`Attachments are not ready`, attachmentError);
+      return null;
+    }
     const contextBlockReason = composerContextSendBlockReason(draft.context, m);
     if (contextBlockReason) {
       Dialog.alert(gt`Too much context`, contextBlockReason);

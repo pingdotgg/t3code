@@ -54,6 +54,7 @@ export function startQuestionImagePreparation(key: string, waitingForSelection =
       const append =
         target === key ? appendComposerDraftAttachments : appendUnsentQuestionAttachments;
       const rejected = append(target, result.attachments, {
+        restore: target !== key,
         maxAttachments: PROVIDER_SEND_TURN_MAX_ATTACHMENTS - other.length,
         accept: (next) => {
           const error = getProviderAttachmentLimitError([...other, ...next]);
@@ -61,6 +62,9 @@ export function startQuestionImagePreparation(key: string, waitingForSelection =
           return !error;
         },
       });
+      if (target !== key && result.attachments.length > 0) {
+        problem = getProviderAttachmentLimitError(getComposerDraftSnapshot(target).attachments);
+      }
       if (rejected && !problem) problem = (await getMessages())(msg("Too many attachments."));
       return [result.error, problem].filter(Boolean).join("\n\n") || null;
     },

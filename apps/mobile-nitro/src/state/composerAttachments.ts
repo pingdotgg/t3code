@@ -414,7 +414,9 @@ function discardDraftAttachments(
     ) {
       releasePendingUploads(environmentId, [upload.id]);
     }
-    discardAttachmentFiles([attachment]);
+    if (!drafts.some((draft) => draft.attachments.some((item) => item.path === attachment.path))) {
+      discardAttachmentFiles([attachment]);
+    }
   }
 }
 
@@ -448,10 +450,18 @@ clearWhenEnvironmentRemoved((environmentId) => {
 /** Moves `from`'s attachments behind `to`'s, keeping their files and uploads. */
 export function moveDraftAttachments(from: string, to: string, environmentId: EnvironmentId): void {
   appAtomRegistry.set(pendingImportsAtom(from), []);
-  const attachments = readDraftAttachments(from);
-  if (attachments.length === 0) return;
-  setDraft(to, environmentId, [...readDraftAttachments(to), ...attachments]);
-  setDraft(from, environmentId, EMPTY);
+  const source = appAtomRegistry.get(draftsAtom)[from];
+  if (!source) return;
+  // Upload ids belong to one machine. The destination keeps the cache file but needs its own upload.
+  const moved =
+    source.environmentId === environmentId
+      ? source.attachments
+      : source.attachments.map((attachment) => ({ ...attachment }));
+  setDraft(to, environmentId, [...readDraftAttachments(to), ...moved]);
+  setDraft(from, source.environmentId, EMPTY);
+  if (source.environmentId !== environmentId) {
+    discardDraftAttachments(source.environmentId, source.attachments);
+  }
 }
 
 /** Puts attachments back in the draft ahead of any picked since, e.g. after a failed send. */
