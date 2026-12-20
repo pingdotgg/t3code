@@ -273,6 +273,14 @@ it.each([
   ]);
 });
 
+it("joins soft line breaks when an insight appears only inside a code block", () => {
+  const text = "```text\n`★ Insight ─────`\n```\n\nWrapped\nprose.";
+  expect(searchableMessageSegments({ role: "assistant", text, streaming: false })).toEqual([
+    "`★ Insight ─────`\n",
+    "Wrapped prose.",
+  ]);
+});
+
 it("matches plain-text paragraph and line-break splitting across user and assistant messages", () => {
   expect(searchableMessageSegments({ role: "user", text: "", streaming: false })).toEqual([]);
   expect(
@@ -315,16 +323,16 @@ it("skips the hidden delimiter row of a one-column table without pipes", () => {
   ).toEqual(["Name", "Ada"]);
 });
 
-it("keeps inline drive paths as code on a host that cannot open them", () => {
+it("keeps inline and prose drive paths as written on a host that cannot open them", () => {
   const message = {
     role: "assistant",
-    text: "Open `C:\\work\\app.ts:42` and `src/app.ts`.",
+    text: "Open `C:\\work\\app.ts:42`, C:\\work\\.t3\\a.md and `src/app.ts`.",
     streaming: false,
   } as const;
   expect(searchableMessageSegments(message, "/work", [], undefined, false)).toEqual([
-    "Open C:\\work\\app.ts:42 and app.ts.",
+    "Open C:\\work\\app.ts:42, C:\\work\\.t3\\a.md and app.ts.",
   ]);
   expect(searchableMessageSegments(message, "/work", [], undefined, true)).toEqual([
-    "Open app.ts · C:/work · L42 and app.ts · work/src.",
+    "Open app.ts · C:/work · L42, a.md and app.ts · work/src.",
   ]);
 });

@@ -14,6 +14,8 @@ import {
   type ProviderInstanceConfigMap,
   type ResolvedProviderInstanceEnvironment,
   ProviderInstanceId,
+  ProviderSessionId,
+  ThreadId,
   SecretProviderId,
   SettingsSecretValue,
   type SecretReference,
@@ -175,7 +177,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
     NodeCrypto.layer,
     layerTestHttpClient,
     ModelManifest.layerTest,
-    ServerSettings.layerTest(),
+    ServerSettings.layerTest({ enableProviderUpdateChecks: false }),
     Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
       getEnvironmentId: Effect.succeed(EnvironmentId.make("00000000-0000-4000-8000-000000000001")),
     }),
@@ -184,14 +186,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       ProviderEventLoggers.ProviderEventLoggers,
       ProviderEventLoggers.NoOpProviderEventLoggers,
     ),
-    // A real lookup runs `npm view` with its cache in the temp base dir and can outlive that
-    // dir's removal at teardown; no test here checks version advisories.
-    Layer.succeed(ProviderLatestVersions.ProviderLatestVersions, {
-      cached: () => Effect.succeed(null),
-      lastKnown: () => Effect.succeed(null),
-      invalidate: () => Effect.void,
-      invalidateAll: Effect.void,
-    }),
+    ProviderLatestVersions.layer,
     McpProviderSessions.layer,
     ProviderInstallationGate.layer,
     ResetCreditCoordinator.layerTest,
@@ -359,6 +354,91 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       const writerSnapshot = yield* (yield* registry.getInstance(writer))!.snapshot.getSnapshot;
       expect(readerSnapshot.investigatesCheckout).toBe(true);
       expect(writerSnapshot.investigatesCheckout).toBe(false);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  const drainCases = ["last session", "removal", "failed swap", "access change", "rotated secret"];
+  it.effect.each(drainCases)("drains old catalogs on %s", (reason) =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("account-a");
+      let failCreate = false;
+      const driver: typeof CodexDriver = {
+        ...CodexDriver,
+        create: (input) => {
+          if (failCreate) {
+            return Effect.fail(
+              new ProviderDriverError({
+                driver: CodexDriver.driverKind,
+                instanceId,
+                detail: "failed swap",
+              }),
+            );
+          }
+          return CodexDriver.create(input).pipe(
+            Effect.map((instance) => ({
+              ...instance,
+              orchestrationAdapter: {
+                ...instance.orchestrationAdapter,
+                openSession: () => Effect.never,
+              },
+            })),
+          );
+        },
+      };
+      const rotate = reason === "rotated secret";
+      const secret = { provider: SecretProviderId.make("personal"), reference: "key" };
+      const entry = {
+        driver: driver.driverKind,
+        enabled: rotate,
+        ...(rotate && { environment: [{ name: "KEY", value: secret, sensitive: true }] }),
+        ...(reason !== "last session" && { config: { customModels: ["old"] } }),
+      };
+      const { registry, mutator } = yield* makeProviderInstanceRegistry({
+        drivers: [driver],
+        configMap: {},
+      }).pipe(
+        Effect.provideService(SecretResolver.SecretResolver, {
+          label: (provider) => Effect.succeed(provider),
+          read: () => Effect.succeed([rotate && failCreate ? "new-key" : "old-key"]),
+          invalidate: () => Effect.void,
+        }),
+      );
+      yield* mutator.reconcile({ [instanceId]: entry });
+      const first = (yield* registry.getInstance(instanceId))!.orchestrationAdapter;
+      const ended = yield* first.retired!.pipe(Effect.forkChild({ startImmediately: true }));
+      const open = (id: string) =>
+        first
+          .openSession({
+            threadId: ThreadId.make(id),
+            providerSessionId: ProviderSessionId.make(id),
+            modelSelection: { instanceId, model: "old" },
+            runtimePolicy: { runtimeMode: "full-access", interactionMode: "default", cwd: null },
+          })
+          .pipe(Effect.scoped);
+      const a = yield* open("a").pipe(Effect.forkChild({ startImmediately: true }));
+      const b = yield* open("b").pipe(Effect.forkChild({ startImmediately: true }));
+      const next = { ...entry, config: { customModels: ["new"] } };
+      if (reason === "failed swap" || rotate) {
+        failCreate = true;
+        yield* mutator.reconcile({ [instanceId]: next });
+        expect(yield* registry.getInstance(instanceId)).toBeUndefined();
+        if (rotate) return yield* Fiber.join(ended);
+        failCreate = false;
+      }
+      yield* mutator.reconcile({ [instanceId]: next });
+      expect((yield* registry.getInstance(instanceId))!.orchestrationAdapter).not.toBe(first);
+      yield* first.superseded!;
+      yield* Fiber.interrupt(a);
+      expect(ended.pollUnsafe()).toBeUndefined();
+      expect(yield* Effect.flip(open("stale"))).toMatchObject({
+        _tag: "ProviderAdapterOpenSessionError",
+        providerSessionId: "stale",
+      });
+      if (reason === "removal") yield* mutator.reconcile({});
+      else if (reason === "access change") {
+        yield* mutator.reconcile({ [instanceId]: { ...next, usageAccess: "allowed" } });
+      } else yield* Fiber.interrupt(b);
+      yield* Fiber.join(ended);
     }).pipe(Effect.provide(layerTest)),
   );
 

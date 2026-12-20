@@ -538,6 +538,8 @@ export default function PdfViewer(props: {
     // Several pinch events can arrive before React commits the previous zoom.
     const pending = zoomAnchor.current;
     const from = pending?.zoom ?? scale;
+    // Fit width can sit outside the manual range; a pinch farther out would clamp to the limit and leave Fit.
+    if (factor === 1 || (factor < 1 ? from <= PDF_MIN_ZOOM : from >= PDF_MAX_ZOOM)) return;
     const next = Math.min(PDF_MAX_ZOOM, Math.max(PDF_MIN_ZOOM, from * factor));
     if (next === from) return;
     if (pending) {
@@ -683,9 +685,9 @@ export default function PdfViewer(props: {
       clearTimeout(timer);
     };
   }, [pdf, query]);
-  const nextMatch = () => {
+  const moveMatch = (direction: -1 | 1) => {
     if (!matches.length) return;
-    const next = (match + 1) % matches.length;
+    const next = (match + direction + matches.length) % matches.length;
     setMatch(next);
     showPage(matches[next]!);
   };
@@ -804,7 +806,7 @@ export default function PdfViewer(props: {
                     return;
                   event.preventDefault();
                   event.stopPropagation();
-                  nextMatch();
+                  moveMatch(event.shiftKey ? -1 : 1);
                 }}
               />
               <InputGroupAddon align="inline-end" inset="pill">
@@ -821,7 +823,7 @@ export default function PdfViewer(props: {
                     variant="ghost"
                     aria-label={gt`Next matching page`}
                     disabled={!matches.length}
-                    onClick={nextMatch}
+                    onClick={() => moveMatch(1)}
                   >
                     <ChevronDownIcon />
                   </Button>

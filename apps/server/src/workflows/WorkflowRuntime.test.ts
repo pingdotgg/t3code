@@ -42,11 +42,39 @@ workflow("greet", { version: 1, payload: Schema.Struct({}), returns: Schema.Stri
 );
 `;
 
-const unusedAgents = WorkflowAgents.of({
-  start: () => Effect.die(new Error("Unexpected call to WorkflowAgents.start")),
-  result: () => Effect.die(new Error("Unexpected call to WorkflowAgents.result")),
-  interrupt: () => Effect.die(new Error("Unexpected call to WorkflowAgents.interrupt")),
-});
+const makeInMemoryAgents = () => {
+  const turns = new Map<string, Deferred.Deferred<AgentResult>>();
+  const turn = (key: string) => {
+    const existing = turns.get(key);
+    if (existing !== undefined) return existing;
+    const created = Deferred.makeUnsafe<AgentResult>();
+    turns.set(key, created);
+    return created;
+  };
+  return WorkflowAgents.of({
+    start: (input) =>
+      Effect.sync(() => {
+        turn(input.key);
+        return {
+          threadId: input.thread ?? `thread-${input.key}`,
+          turnId: input.key,
+          ...(input.environment === undefined ? {} : { environment: input.environment }),
+        };
+      }),
+    result: (started) => Deferred.await(turn(started.turnId)),
+    interrupt: (thread) =>
+      Effect.suspend(() => {
+        const key = thread.turnId;
+        const pending = key === undefined ? undefined : turns.get(key);
+        if (pending === undefined) return Effect.succeed("ended" as const);
+        return Deferred.succeed(pending, {
+          ending: "stopped",
+          detail: "interrupted",
+          reply: "",
+        }).pipe(Effect.map((stopped) => (stopped ? ("stopped" as const) : ("ended" as const))));
+      }),
+  });
+};
 
 const waitForProblem = (
   workflows: Workflows.Workflows["Service"],
@@ -97,7 +125,7 @@ const setup = Effect.fn("setup")(function* (
   const made = WorkflowRuntime.make(
     Effect.succeed((definitions) =>
       WorkflowEngine.layer(definitions, options.store).pipe(
-        Layer.provide(Layer.succeed(WorkflowAgents, options.agents ?? unusedAgents)),
+        Layer.provide(Layer.succeed(WorkflowAgents, options.agents ?? makeInMemoryAgents())),
         Layer.provide(database),
         Layer.provide(NodeCrypto.layer),
       ),
@@ -170,6 +198,11 @@ it.effect(
           'T3.workflow("late", { version: 1, payload: T3.Tick, triggers: [T3.daily("9am")] }, () => Effect.void);\n',
         );
         assert.include(late.problems[0]?.message ?? "", "24-hour time");
+        const weekday = yield* definitions.save(
+          "weekday.ts",
+          'T3.workflow("weekday", { version: 1, payload: T3.Tick, triggers: [T3.daily("09:00", 1)] }, () => Effect.void);\n',
+        );
+        assert.include(weekday.problems[0]?.message ?? "", "options must be an object");
         const banana = yield* definitions.save(
           "banana.ts",
           'T3.workflow("banana", { version: 1, payload: T3.Tick, triggers: [T3.every("banana")] }, () => Effect.void);\n',

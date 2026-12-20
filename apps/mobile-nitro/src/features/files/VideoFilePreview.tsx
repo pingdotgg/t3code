@@ -11,6 +11,7 @@ import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { useFloatingBottom } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { mediaLibraryKind, videoPoster } from "../../ui/uikit.ts";
@@ -300,7 +301,8 @@ export function VideoFilePreview(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
-  const insets = useSafeArea("bottom", "left", "right");
+  const insets = useSafeArea("left", "right");
+  const controlsBottom = useFloatingBottom(12);
   const [attempt, setAttempt] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [aspect, setAspect] = useState<number>(16 / 9);
@@ -430,7 +432,7 @@ export function VideoFilePreview(props: {
         <View
           layout={{
             paddingTop: 12,
-            paddingBottom: insets.bottom + 12,
+            paddingBottom: controlsBottom,
             paddingLeft: insets.left + 16,
             paddingRight: insets.right + 16,
           }}

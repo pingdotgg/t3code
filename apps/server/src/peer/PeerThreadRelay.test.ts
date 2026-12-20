@@ -420,18 +420,18 @@ it.effect(
         const defaultFirst = yield* Queue.take(defaultReceived);
         expect(defaultFirst.kind).toBe("snapshot");
         if (defaultFirst.kind === "snapshot") {
+          expect(defaultFirst.snapshotHash).toBeUndefined();
           expect(defaultFirst.turnItemsOmitLocalVisible).toBeUndefined();
           expect(defaultFirst.projection.turnItems).toHaveLength(1);
         }
         yield* Fiber.interrupt(defaultSub);
 
         const received = yield* Queue.unbounded<OrchestrationV2ThreadStreamItem>();
-        const subscription = yield* a.relay
-          .subscribe({ ...input, acceptCompactTurnItems: true, acceptDedupedBodies: true })
-          .pipe(
-            Stream.runForEach((item) => Queue.offer(received, item)),
-            Effect.forkScoped,
-          );
+        const compact = { ...input, acceptCompactTurnItems: true, acceptDedupedBodies: true };
+        const subscription = yield* a.relay.subscribe({ ...compact, ifSnapshotMatches: null }).pipe(
+          Stream.runForEach((item) => Queue.offer(received, item)),
+          Effect.forkScoped,
+        );
 
         const first = yield* Queue.take(received);
         expect(first.kind).toBe("snapshot");
@@ -441,6 +441,20 @@ it.effect(
           const restored = boundedSnapshotProjection(first);
           expect(restored.turnItems).toHaveLength(1);
           expect(restored.turnItems[0]?.id).toBe(turnItem.id);
+          const ifSnapshotMatches = first.snapshotHash;
+          if (!ifSnapshotMatches) throw new Error("Missing linked snapshot hash");
+          const next = (acceptCompactTurnItems: boolean) =>
+            a.relay
+              .subscribe({ ...compact, acceptCompactTurnItems, ifSnapshotMatches })
+              .pipe(Stream.take(1), Stream.runCollect);
+          expect(yield* next(true)).toEqual([{ kind: "synchronized" }]);
+          expect((yield* Ref.get(seenUrls)).at(-1)).toContain(
+            `ifSnapshotMatches=${ifSnapshotMatches}`,
+          );
+          // A different wire representation at the same sequence must replace the snapshot.
+          expect(yield* next(false)).toMatchObject([
+            { kind: "snapshot", snapshotSequence: first.snapshotSequence },
+          ]);
         }
 
         // Live event must flush immediately through HTTP compression while the SSE stream stays open.
@@ -477,7 +491,87 @@ it.effect(
         expect(compactStreamUrl).toContain("compactTurnItems=1");
         expect(compactStreamUrl).toContain("dedupeBodies=1");
         expect(compactStreamUrl).toContain("compactIds=1");
+        expect(compactStreamUrl).not.toContain("ifSnapshotMatches");
         expect(historyUrl).toContain("compactIds=1");
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("streams linked text ticks as text-delta when the client opts in", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const now = DateTime.makeUnsafe("2026-10-05T00:00:00.000Z");
+      const later = DateTime.makeUnsafe("2026-10-05T00:00:01.000Z");
+      const prefix = "Linked thread streams this sentence. ".repeat(40);
+      const chunk = " and then a short tail";
+      const replyEvent = (id: string, text: string, updatedAt: DateTime.Utc) =>
+        decodeTurnItem({
+          id: "item:peer-stream-1",
+          threadId: boxThread,
+          runId: null,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 1,
+          type: "assistant_message",
+          status: "running",
+          title: null,
+          messageId: "msg:peer-stream-1",
+          text,
+          streaming: true,
+          startedAt: now,
+          completedAt: null,
+          updatedAt,
+        }).pipe(
+          Effect.map((payload): OrchestrationV2DomainEvent => ({
+            id: EventId.make(id),
+            type: "turn-item.updated",
+            threadId: boxThread,
+            occurredAt: updatedAt,
+            payload,
+          })),
+        );
+      const seenUrls = yield* Ref.make<ReadonlyArray<string>>([]);
+      const recordUrls = HttpRouter.middleware(
+        (httpEffect) =>
+          Effect.flatMap(HttpServerRequest.HttpServerRequest, (request) =>
+            Ref.update(seenUrls, (urls) => [...urls, request.url]).pipe(Effect.andThen(httpEffect)),
+          ),
+        { global: true },
+      );
+      const b = yield* serveBox({ routes: recordUrls });
+      const a = yield* makeLaptop;
+      yield* linkTo(a.links, b, "read-only");
+      const received = yield* Queue.unbounded<OrchestrationV2ThreadStreamItem>();
+      const sub = yield* a.relay
+        .subscribe({ ...input, acceptTextDeltas: true, acceptCompactItemBodies: true })
+        .pipe(
+          Stream.runForEach((item) => Queue.offer(received, item)),
+          Effect.forkScoped,
+        );
+      expect((yield* Queue.take(received)).kind).toBe("snapshot");
+      yield* b.publish(yield* replyEvent("event:stream-1", prefix, now));
+      yield* b.publish(archivedEvent("event:flush-1"));
+      yield* Queue.take(received);
+      yield* Queue.take(received);
+      yield* b.publish(yield* replyEvent("event:stream-2", `${prefix}${chunk}`, later));
+      yield* b.publish(archivedEvent("event:flush-2"));
+      const deltaTick = yield* Queue.take(received);
+      yield* Fiber.interrupt(sub);
+
+      const streamUrl = (yield* Ref.get(seenUrls)).find((url) =>
+        url.startsWith(PEER_LINK_THREAD_STREAM_ROUTE),
+      );
+      expect(streamUrl).toContain("textDeltas=1");
+      expect(streamUrl).toContain("compactItemBodies=1");
+      expect(deltaTick).toMatchObject({
+        kind: "text-delta",
+        target: "turn-item",
+        offset: prefix.length,
+        chunk,
+      });
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
