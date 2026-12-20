@@ -315,11 +315,18 @@ function terminalColumnAtOffset(row: GhosttySnapshot["rowData"][number], offset:
   return Math.max(0, row.cells.length - 1);
 }
 
+type TerminalLinkExtractor = (
+  line: string,
+  folder: string | undefined,
+  continues: boolean,
+) => readonly TerminalLinkMatch[];
+
 export function terminalLinkAtPositionWithRange(
   rows: GhosttySnapshot["rowData"],
   rowIndex: number,
   column: number,
   folder?: string,
+  extract: TerminalLinkExtractor = extractTerminalLinks,
 ): TerminalLinkWithRange | null {
   if (rows[rowIndex]?.cells[column]?.wide === GHOSTTY_CELL_WIDE.spacerHead) return null;
   const wrappedLine = collectWrappedTerminalLinkLine(rowIndex + 1, (index) => {
@@ -380,9 +387,7 @@ export function terminalLinkAtPositionWithRange(
     const fallback = shorter && contains(shorter) ? linkOf({ kind: "path", ...shorter }) : null;
     return { text: match.text, range, ...(fallback ? { fallback } : {}) };
   };
-  const match = extractTerminalLinks(wrappedLine.text, folder, continuesBelowViewport).find(
-    contains,
-  );
+  const match = extract(wrappedLine.text, folder, continuesBelowViewport).find(contains);
   if (!match || (match.end === wrappedLine.text.length && continuesBelowViewport)) return null;
   return linkOf(match);
 }
@@ -737,6 +742,13 @@ export class GhosttyTerminalSurface {
   } | null = null;
   private hoveredLink: TerminalLinkWithRange | null = null;
   private explicitHoverRange: TerminalLinkWithRange | null = null;
+  // Pointer moves and repaints rescan the same wrapped line; extraction depends only on its key.
+  private hoverLinkScan: {
+    readonly line: string;
+    readonly folder: string | undefined;
+    readonly continues: boolean;
+    readonly matches: readonly TerminalLinkMatch[];
+  } | null = null;
   private hoverPointer: { x: number; y: number } | null = null;
   private linkHoverCandidate: TerminalLinkWithRange | null = null;
   private linkHoverTimer: number | null = null;
@@ -776,6 +788,7 @@ export class GhosttyTerminalSurface {
   // Firefox pastes PRIMARY after a middle click the terminal already pasted or reported.
   private middleClickHandled = false;
   private wheelRemainder = 0;
+  private wheelTarget: "viewport" | "mouse" | "alternate" | null = null;
   private touchScroll: {
     pointerId: number;
     startX: number;
@@ -989,6 +1002,8 @@ export class GhosttyTerminalSurface {
     if (this.disposed) return;
     this.cancelSynchronizedRenderTimer();
     this.lastMouseMotionData = null;
+    this.wheelRemainder = 0;
+    this.wheelTarget = null;
     this.findCache = null;
     this.core.resetAndWrite(data);
     this.synchronizeMouseTrackingState();
@@ -1554,7 +1569,7 @@ export class GhosttyTerminalSurface {
         snapshot.rowData,
         snapshot.cursorX,
         snapshot.cursorY,
-      ).text;
+      ).text.trimEnd();
     }
     this.options.onData(data);
   };
@@ -1706,9 +1721,17 @@ export class GhosttyTerminalSurface {
       ? terminalCursorLine(snapshot.rowData, snapshot.cursorX, snapshot.cursorY)
       : { text: "", caret: 0 };
     if (!this.focused) this.clearLineAnnouncement();
-    if (this.lineBeforeHistoryKey !== null && text !== this.lineBeforeHistoryKey) {
-      this.lineBeforeHistoryKey = null;
-      this.lineAnnouncement.textContent = text;
+    // Shells can move cursor-home, erase, and redraw across frames; ignore unchanged or blank frames.
+    if (this.lineBeforeHistoryKey !== null) {
+      if (this.core.isAlternateScreen()) {
+        this.clearLineAnnouncement();
+      } else {
+        const line = text.trimEnd();
+        if (line.length > 0 && line !== this.lineBeforeHistoryKey) {
+          this.lineBeforeHistoryKey = null;
+          this.lineAnnouncement.textContent = text;
+        }
+      }
     }
     // An on-screen keyboard or IME needs the value empty, so the line is the description instead.
     const description = this.hardwareKeys ? "" : text;
@@ -2060,6 +2083,7 @@ export class GhosttyTerminalSurface {
 
   private clearHoveredLink(cursor = ""): void {
     this.hoverPointer = null;
+    this.hoverLinkScan = null;
     this.updateLinkHover(null);
     this.setHoveredLink(null);
     this.canvas.style.cursor = cursor;
@@ -2215,31 +2239,37 @@ export class GhosttyTerminalSurface {
   private readonly onWheel = (event: WheelEvent) => {
     if (event.deltaY === 0) return;
     event.preventDefault();
-    const delta = terminalWheelDeltaRows(
-      event,
-      this.metrics.height,
-      this.rows,
-      this.wheelRemainder,
-    );
+    const target = this.wheelScrollTarget(event);
+    const remainder = target === this.wheelTarget ? this.wheelRemainder : 0;
+    const delta = terminalWheelDeltaRows(event, this.metrics.height, this.rows, remainder);
+    this.wheelTarget = target;
     this.wheelRemainder = delta.remainder;
+    this.scrollRows(delta.rows, event, target);
+  };
+
+  private wheelScrollTarget(event: MouseEvent): "viewport" | "mouse" | "alternate" {
     if (event.currentTarget === this.scrollbar && !this.scrollbar.hidden) {
       // The visible scrollbar is a local scrollback control, not part of the
       // application's mouse-reporting grid.
-      this.scrollViewport(delta.rows);
-    } else {
-      this.scrollRows(delta.rows, event);
+      return "viewport";
     }
-  };
+    if (shouldReportTerminalMouse(this.core.isMouseTracking(), event)) return "mouse";
+    if (this.core.isAlternateScreen()) return "alternate";
+    return "viewport";
+  }
 
-  private scrollRows(rows: number, event: MouseEvent): void {
+  private scrollRows(
+    rows: number,
+    event: MouseEvent,
+    target = this.wheelScrollTarget(event),
+  ): void {
     if (rows === 0) return;
-    const magnitude = Math.abs(rows);
-    if (shouldReportTerminalMouse(this.core.isMouseTracking(), event)) {
+    if (target === "mouse") {
       const button = rows < 0 ? 4 : 5;
-      this.sendMouse("press", button, event, magnitude);
+      this.sendMouse("press", button, event, Math.abs(rows));
       return;
     }
-    if (this.core.isAlternateScreen()) {
+    if (target === "alternate") {
       // Alternate screens have no scrollback; send arrow keys like xterm.
       this.options.onData(terminalWheelArrowData(rows, this.core.isApplicationCursorKeys()));
       return;
@@ -2733,6 +2763,16 @@ export class GhosttyTerminalSurface {
     return allowValidation && this.options.validateLink ? link : this.activatableLink(link);
   }
 
+  private readonly extractHoverLinks: TerminalLinkExtractor = (line, folder, continues) => {
+    const scan = this.hoverLinkScan;
+    if (scan?.line === line && scan.folder === folder && scan.continues === continues) {
+      return scan.matches;
+    }
+    const matches = extractTerminalLinks(line, folder, continues);
+    this.hoverLinkScan = { line, folder, continues, matches };
+    return matches;
+  };
+
   private findLinkAt(
     clientX: number,
     clientY: number,
@@ -2799,6 +2839,7 @@ export class GhosttyTerminalSurface {
       cell.y,
       cell.x,
       this.options.linkFolder,
+      hover ? this.extractHoverLinks : extractTerminalLinks,
     );
   }
 

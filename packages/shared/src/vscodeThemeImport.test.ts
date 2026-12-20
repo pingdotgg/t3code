@@ -184,6 +184,52 @@ describe("VS Code theme import", () => {
     expect(getThemeColorsForMode(themes[2]!, "light")).toBeNull();
   });
 
+  it("pairs light and dark files whose shared name is reserved", () => {
+    const make = (name: string, type: "light" | "dark") =>
+      parseVsCodeThemeFile({
+        name,
+        type,
+        colors: {
+          "editor.background": type === "dark" ? "#101014" : "#fdfdfd",
+          "editor.foreground": type === "dark" ? "#e6e6e6" : "#1f1f1f",
+        },
+      });
+    const themes = pairVsCodeThemes([make("Ocean Light", "light"), make("Ocean Dark", "dark")]);
+
+    expect(themes).toHaveLength(1);
+    expect(themes[0]).toMatchObject({ id: "ocean-vscode", label: "Ocean", appearance: "light" });
+    expect(getThemeColorsForMode(themes[0]!, "light")).not.toBeNull();
+    expect(getThemeColorsForMode(themes[0]!, "dark")).not.toBeNull();
+  });
+
+  it("cleans leftover delimiters and separators when pairing themes", () => {
+    const make = (name: string, type: "light" | "dark") =>
+      parseVsCodeThemeFile({
+        name,
+        type,
+        colors: {
+          "editor.background": type === "dark" ? "#101014" : "#fdfdfd",
+          "editor.foreground": type === "dark" ? "#e6e6e6" : "#1f1f1f",
+        },
+      });
+    const pairLabels = (lightName: string, darkName: string) =>
+      pairVsCodeThemes([make(lightName, "light"), make(darkName, "dark")]).map(
+        (theme) => theme.label,
+      );
+
+    expect(pairLabels("Solarized (Light)", "Solarized (Dark)")).toEqual(["Solarized"]);
+    expect(pairLabels("One - Light", "One - Dark")).toEqual(["One"]);
+    expect(pairLabels("GitHub (Light Default)", "GitHub (Dark Default)")).toEqual([
+      "GitHub (Default)",
+    ]);
+    expect(pairLabels("Catppuccin (Light)", "Catppuccin Dark")).toEqual(["Catppuccin"]);
+    expect(pairLabels("Gruvbox-Material Light", "Gruvbox-Material Dark")).toEqual([
+      "Gruvbox-Material",
+    ]);
+    expect(pairLabels("(Light)", "(Dark)")).toEqual(["(Light)", "(Dark)"]);
+    expect(pairLabels("- Custom", "- Custom")).toEqual(["- Custom", "- Custom"]);
+  });
+
   it("tells same-named variants apart by their file names", () => {
     // Both Dracula theme files declare the same internal name.
     const css = ".app { outline: 1px solid red; }";

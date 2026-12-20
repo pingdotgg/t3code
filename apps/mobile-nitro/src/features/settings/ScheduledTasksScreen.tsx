@@ -12,6 +12,7 @@ import {
 } from "@t3tools/client-runtime/scheduled-task-webhook";
 import { nextLocalHour } from "@t3tools/client-runtime/scheduled-task-time-zone";
 import { weekdayShortLabel } from "@t3tools/client-runtime/weekday-label";
+import { scheduledTaskDefaultModel } from "@t3tools/client-runtime/scheduled-task-model";
 import { scheduledTaskWorktreeBaseRef } from "@t3tools/client-runtime/scheduled-task-worktree";
 import {
   SCHEDULED_TASK_SEND_MODE_COPY,
@@ -75,7 +76,6 @@ import {
   readScheduledTaskEditorSession,
   rebaseScheduledTaskEditorSession,
   resolveWorktreeBranchLabel,
-  scheduledTaskDefaultModel,
   scheduledTaskEditorAtom,
   setScheduledTaskEditorSession,
   unbindDraftFromThread,

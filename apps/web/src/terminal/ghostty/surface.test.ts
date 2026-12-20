@@ -12,6 +12,7 @@ import {
   type GhosttyCell,
   type GhosttyRow,
 } from "@t3tools/terminal-ghostty/core";
+import { extractTerminalLinks } from "@t3tools/terminal-ghostty/links";
 import {
   advanceTerminalSelectionClickSequence,
   applyTerminalCopyEvent,
@@ -29,6 +30,10 @@ vi.mock("@t3tools/terminal-ghostty/vendor/ghostty-vt.wasm?url", async () => ({
 vi.mock("@t3tools/terminal-ghostty/vendor/ghostty-write-pty.wasm?url&no-inline", async () => ({
   default: (await import("@t3tools/terminal-ghostty/vendor/ghostty-write-pty.wasm?inline")).default,
 }));
+vi.mock("@t3tools/terminal-ghostty/links", async (importOriginal) => {
+  const links = await importOriginal<typeof import("@t3tools/terminal-ghostty/links")>();
+  return { ...links, extractTerminalLinks: vi.fn(links.extractTerminalLinks) };
+});
 
 describe("GhosttyTerminalSurface visibility", () => {
   const surfaces = new Set<GhosttyTerminalSurface>();
@@ -379,6 +384,32 @@ describe("GhosttyTerminalSurface visibility", () => {
     surface.input.dispatchEvent(new Event("blur"));
     harness.flushFrame();
     expect([input.value, description?.textContent]).toEqual(["", ""]);
+  });
+
+  it("announces a recalled line redrawn over several frames, but not a full-screen program", async () => {
+    vi.stubGlobal("navigator", { platform: "Linux x86_64" });
+    const harness = createHarness();
+    const surface = await harness.create({ beforeKey: () => true });
+    const announcement = harness.mount.children.filter((child) => child.className === "sr-only")[1];
+    surface.focus();
+    surface.write("> ");
+    harness.flushFrame();
+
+    // Cursor-home and erase can each land in their own frame before the redraw.
+    key(surface, "ArrowUp", "ArrowUp");
+    surface.write("\x1b[1G");
+    harness.flushFrame();
+    surface.write("\x1b[0J");
+    harness.flushFrame();
+    expect(announcement?.textContent).toBe("");
+    surface.write("> echo hi\x1b[10G");
+    harness.flushFrame();
+    expect(announcement?.textContent).toBe("> echo hi");
+
+    key(surface, "ArrowUp", "ArrowUp");
+    surface.write("\x1b[?1049hvim");
+    harness.flushFrame();
+    expect(announcement?.textContent).toBe("");
   });
 
   it("preserves shell Ctrl+A and ordinary application navigation", async () => {
@@ -927,6 +958,40 @@ describe("GhosttyTerminalSurface visibility", () => {
     expect(lookup).toHaveBeenCalledTimes(1);
   });
 
+  // The harness grid is 20 columns of 8px by 6 rows of 16px inside 4px of padding.
+  const hoverCell = (harness: ReturnType<typeof createHarness>, column: number, row = 0) =>
+    harness.pointer("pointermove", 9 + column * 8, 0, {}, 0, 9 + row * 16);
+
+  it("parses a hovered line's links once across pointer moves and unrelated repaints", async () => {
+    const hovers: (string | null)[] = [];
+    const harness = createHarness();
+    const surface = await harness.create({ onLinkHover: (text) => hovers.push(text) });
+    surface.write("see src/main.ts ok\r\nprogress 0");
+    harness.flushFrame();
+    vi.mocked(extractTerminalLinks).mockClear();
+    for (let column = 4; column <= 14; column += 1) hoverCell(harness, column);
+    expect(harness.canvas.style.cursor).toBe("pointer");
+    for (let tick = 1; tick <= 5; tick += 1) {
+      surface.write(`\r\x1b[2Kprogress ${tick}`);
+      harness.flushFrame();
+    }
+    expect(
+      vi.mocked(extractTerminalLinks).mock.calls.length,
+      "link scans while hovering unchanged text",
+    ).toBe(1);
+
+    // A stationary pointer follows a change to the next wrapped row.
+    surface.resetAndWrite("x https://example.com/a");
+    harness.flushFrame();
+    hoverCell(harness, 5);
+    vi.advanceTimersByTime(250);
+    expect(hovers.at(-1)).toBe("https://example.com/a");
+    surface.write("\x1b[2;3Hb");
+    harness.flushFrame();
+    vi.advanceTimersByTime(250);
+    expect(hovers.at(-1)).toBe("https://example.com/b");
+  });
+
   it("scrolls a visible scrollbar even when the terminal program tracks the mouse", async () => {
     const harness = createHarness();
     const surface = await harness.create();
@@ -1146,6 +1211,22 @@ describe("terminalLinkAtPositionWithRange", () => {
         start: { x: 0, y: 0 },
         end: { x: 12, y: 1 },
       },
+    });
+  });
+
+  it("links the whole spaced document path of an xmllint error", () => {
+    const line = "/tmp/my app/x.xml:5: namespace error : Namespace prefix a is not defined";
+    const rows: GhosttyRow[] = [
+      {
+        cells: Array.from(line, (character) => cell(character)),
+        text: line,
+        isWrapContinuation: false,
+        wrapsToNext: false,
+      },
+    ];
+    expect(terminalLinkAtPositionWithRange(rows, 0, 14, "/work")).toEqual({
+      text: "/tmp/my app/x.xml:5",
+      range: { start: { x: 0, y: 0 }, end: { x: 18, y: 0 } },
     });
   });
 });

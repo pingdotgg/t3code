@@ -170,13 +170,29 @@ describe("UsageAggregator", () => {
     ]);
   });
 
-  it("counts tokens but not cost for a model with no rate", () => {
+  it("keeps reported costs separate from cache savings coverage without a model rate", () => {
     const result = aggregate([record({ model: "kimi-k3" })]);
 
     expect(result.buckets[0]?.costUsd).toBe(0);
     expect(result.buckets[0]?.costSource).toBe("unpriced");
     expect(result.buckets[0]?.unpricedRecords).toBe(1);
     expect(result.buckets[0]?.totals.outputTokens).toBe(50);
+
+    const reported = record({ model: "kimi-k3", reportedCostUsd: 2 });
+    const rows = [reported, { ...reported, rateModel: "claude-fable-5" }];
+    const options = { timeZone: "UTC", rates, sinceDay: "2026-08-01", untilDay: "2026-08-31" };
+    const cached = new UsageAggregator(options);
+    for (const entry of preAggregateFileRecords(rows, options).buckets) {
+      cached.addPreAggregated(entry);
+    }
+    const direct = aggregate(rows).buckets;
+    expect(cached.finish().buckets).toEqual(direct);
+    expect(direct[0]).toMatchObject({
+      costUsd: 4,
+      unpricedRecords: 0,
+      pricedCachedInputTokens: 1000,
+      cacheSavingsUsd: expect.closeTo(0.009),
+    });
   });
 
   it("folds a mapped model into its target and prices it there", () => {

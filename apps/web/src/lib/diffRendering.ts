@@ -151,7 +151,7 @@ interface RenderablePatchOptions {
 }
 
 // Only what `git diff -w` ignores: Unicode spaces and the byte-order mark are real changes.
-const GIT_IGNORED_WHITESPACE = /[ \t\r\n]/g;
+export const GIT_IGNORED_WHITESPACE = /[ \t\r\n]/g;
 
 function hideWhitespaceChanges(file: FileDiffMetadata): FileDiffMetadata {
   let splitDelta = 0;
