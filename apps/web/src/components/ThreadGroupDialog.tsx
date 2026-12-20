@@ -209,9 +209,8 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
   const groupName = threadGroupName(name);
   // Only this dialog's own creation can be retried outside the list of offered groups.
   const namedGroup =
-    retryGroup && retryGroup.name === groupName && created?.name === groupName
-      ? retryGroup
-      : groups.find((g) => g.name.toLowerCase() === groupName?.toLowerCase());
+    groups.find((g) => g.name.toLowerCase() === groupName?.toLowerCase()) ??
+    (retryGroup?.name === groupName ? retryGroup : undefined);
 
   const apply = async (target: ThreadGroup | null) => {
     setSaving(true);
