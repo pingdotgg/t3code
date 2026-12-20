@@ -14438,6 +14438,10 @@
   "d7b3ff765acb3b58": "Delivery status",
   "cc53b5d390836046": ["Ton i botmeddelande: ", ["emotion"]],
   "4f5a45f5f3469dc0": "Detaljer om botmeddelande",
+  "b0b03d9ef98b8f7d": "Dölj meddelandeåtgärder",
+  "396a4af8cc1c0d56": "Visa meddelandeåtgärder",
+  "9544a2196a5527ec": ["Idag ", ["time"]],
+  "cd278159c6ea394d": ["Igår ", ["time"]],
   "9c9acca28d90618a": "Sök projekt…",
   "aa98c8fd1a96f74e": "Fästa",
   "ca4dac899e7cd15d": "Andra projekt",
@@ -14478,6 +14482,8 @@
   "40f6c92c89d88553": "Tar bort det här meddelandet och senare svar och lägger tillbaka prompten i inmatningsfältet.",
   "95021203628e2378": "Återställ även filer",
   "d8af9ef5b1e4d98d": "Komprimering är inte tillgänglig just nu",
+  "c19929cba539edc1": "Modell och resonemang",
+  "490f48bca6eedfb9": "Botalternativ",
   "17e070feffc35cfc": "Spolar tillbaka…",
   "6e597eeb80483dda": "Redigera härifrån",
   "a68d5d74846411f7": "Komprimera kontext",
@@ -14512,6 +14518,7 @@
       }
     ]
   ],
+  "99f2e82d703c209d": [["label"], ", arbetar"],
   "8d7f717587d4fea0": "Öppna boten",
   "0cbf3fb2f9d45aad": "Bot",
   "5ce81af614a59854": "Välj botens dator",

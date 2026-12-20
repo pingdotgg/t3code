@@ -725,6 +725,8 @@ function ThreadDetailBody(
   const turnSubagents = useThreadTurnSubagents(props.selectedThreadDetailRef);
   // The turn still names an archived child; the agents sheet leaves it out.
   const agentsSegment = hasSubagents ? resolveSubagentPillSegment(turnSubagents, messages) : null;
+  const botCleanViewOn = useAtomValue(botCleanViewAtom);
+  const isBotCleanView = botCleanViewOn && isBotThreadId(props.selectedThread.id);
   const defaultComposerEditorRef = useRef<ComposerEditorHandle>(null);
   const composerEditorRef = props.draftMode?.editorRef ?? defaultComposerEditorRef;
   const isProviderSubagent = isProviderNativeSubagentThread(props.selectedThread.source);
@@ -1020,7 +1022,11 @@ function ThreadDetailBody(
       },
     };
   })();
-  const statusLines = [userActionLine, lifecycleLine].filter((line) => line !== null);
+  const statusLines = isBotCleanView
+    ? userActionLine !== null
+      ? [userActionLine]
+      : []
+    : [userActionLine, lifecycleLine].filter((line) => line !== null);
   const goalPresentation =
     props.selectedThread.goal !== null && contentPresentationKind === "ready"
       ? presentProviderGoal(props.selectedThread.goal, props.activeThreadBusy, messages)
@@ -1145,13 +1151,26 @@ function ThreadDetailBody(
     }
     return null;
   })();
-  const showWorkingControl = floatingStatus !== null;
+  const effectiveFloatingStatus =
+    isBotCleanView &&
+    floatingStatus !== null &&
+    floatingStatus.kind !== "connection" &&
+    floatingStatus.kind !== "child-input" &&
+    !(floatingStatus.kind === "stop" && floatingStatus.unresponsive)
+      ? null
+      : floatingStatus;
+  const effectiveExtensionStatus = isBotCleanView ? null : extensionStatus;
+  const effectiveAgentsSegment = isBotCleanView ? null : agentsSegment;
+  const effectiveQueuedCount = isBotCleanView ? 0 : queuedCount;
+  const effectiveDevicePreviewCount = isBotCleanView ? 0 : devicePreviewCount;
+  const effectiveBrowserTabCount = isBotCleanView ? 0 : browserTabCount;
+  const showWorkingControl = effectiveFloatingStatus !== null;
   const showFloatingStatus =
     showWorkingControl ||
-    queuedCount > 0 ||
-    agentsSegment !== null ||
-    devicePreviewCount > 0 ||
-    browserTabCount > 0;
+    effectiveQueuedCount > 0 ||
+    effectiveAgentsSegment !== null ||
+    effectiveDevicePreviewCount > 0 ||
+    effectiveBrowserTabCount > 0;
   const selectedThreadFeed = props.selectedThreadFeed;
   const quietVisibleTurnItems = useQuietVisibleTurnItems(
     selectedThreadFeed === undefined ? props.selectedThreadDetailRef : null,
@@ -2074,26 +2093,26 @@ function ThreadDetailBody(
                 <View className="w-full self-center" style={{ maxWidth: contentMaxWidth }}>
                   <FloatingWorkingControl
                     colorScheme={isDarkMode ? "dark" : "light"}
-                    status={floatingStatus}
+                    status={effectiveFloatingStatus}
                     extensionStatus={
-                      floatingStatus !== null && floatingStatus.kind === "goal"
-                        ? extensionStatus
+                      effectiveFloatingStatus !== null && effectiveFloatingStatus.kind === "goal"
+                        ? effectiveExtensionStatus
                         : null
                     }
                     lift={floatingControlLift}
                     devicePreview={
-                      devicePreviewCount > 0
-                        ? { count: devicePreviewCount, onPress: openDevicePreview }
+                      effectiveDevicePreviewCount > 0
+                        ? { count: effectiveDevicePreviewCount, onPress: openDevicePreview }
                         : null
                     }
                     browserPreview={
-                      browserTabCount > 0
-                        ? { count: browserTabCount, onPress: () => openBrowserPreview() }
+                      effectiveBrowserTabCount > 0
+                        ? { count: effectiveBrowserTabCount, onPress: () => openBrowserPreview() }
                         : null
                     }
                     showScrollToEnd={showScrollToEndButton}
                     onScrollToEnd={handleScrollToEnd}
-                    agents={agentsSegment}
+                    agents={effectiveAgentsSegment}
                     onOpenAgents={() => {
                       Keyboard.dismiss();
                       if (props.onOpenAgentsInspector) {
@@ -2105,7 +2124,7 @@ function ThreadDetailBody(
                         threadId: props.selectedThread.id,
                       });
                     }}
-                    queuedCount={queuedCount}
+                    queuedCount={effectiveQueuedCount}
                     onOpenQueue={() => {
                       Keyboard.dismiss();
                       navigation.navigate("ThreadQueue", {
@@ -2154,21 +2173,25 @@ function ThreadDetailBody(
                       threadRef={props.selectedThreadDetailRef}
                       maxHeight={pendingUserInputMaxHeight}
                     />
-                    <RefreshedThreadDeliveryStatusBar
-                      threadRef={props.selectedThreadDetailRef}
-                      deliveryStatus={props.selectedThread.deliveryStatus}
-                    />
-                    <ThreadGuestShareBar
-                      threadRef={props.selectedThreadDetailRef}
-                      canOperateThread={props.canOperateThread}
-                    />
-                    {props.sideChats?.length ? (
+                    {!isBotCleanView ? (
+                      <RefreshedThreadDeliveryStatusBar
+                        threadRef={props.selectedThreadDetailRef}
+                        deliveryStatus={props.selectedThread.deliveryStatus}
+                      />
+                    ) : null}
+                    {!isBotCleanView ? (
+                      <ThreadGuestShareBar
+                        threadRef={props.selectedThreadDetailRef}
+                        canOperateThread={props.canOperateThread}
+                      />
+                    ) : null}
+                    {!isBotCleanView && props.sideChats?.length ? (
                       <ThreadSideChatsRow
                         sideChats={props.sideChats}
                         onClose={props.onCloseSideChats}
                       />
                     ) : null}
-                    {props.onCloseBackground && backgroundLine ? (
+                    {!isBotCleanView && props.onCloseBackground && backgroundLine ? (
                       <ThreadStatusLine
                         line={backgroundLine}
                         iconColor={themeVariables["--color-icon-subtle"]}
@@ -2182,10 +2205,10 @@ function ThreadDetailBody(
                         onDismiss={() => props.onDismissFeedback(submission.id)}
                       />
                     ))}
-                    {freshSessionAvailable ? (
+                    {!isBotCleanView && freshSessionAvailable ? (
                       <FreshSessionNotice threadKey={selectedThreadKey} />
                     ) : null}
-                    {props.canOperateThread ? (
+                    {!isBotCleanView && props.canOperateThread ? (
                       <ManagedRuntimeModeNotice
                         threadKey={selectedThreadKey}
                         threadRuntimeMode={props.selectedThread.runtimeMode}
@@ -2354,6 +2377,7 @@ function ThreadDetailBody(
                     <>
                       <ThreadComposer
                         isDraft={Boolean(props.draftMode)}
+                        minimalControls={isBotCleanView}
                         canOperateThread={props.canOperateThread}
                         reportedModelSelection={reportedModelSelection}
                         editorRef={composerEditorRef}

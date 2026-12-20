@@ -14352,6 +14352,10 @@
   "d7b3ff765acb3b58": "Delivery status",
   "cc53b5d390836046": ["Bot message tone: ", ["emotion"]],
   "4f5a45f5f3469dc0": "Bot message details",
+  "b0b03d9ef98b8f7d": "Hide message actions",
+  "396a4af8cc1c0d56": "Show message actions",
+  "9544a2196a5527ec": ["Today ", ["time"]],
+  "cd278159c6ea394d": ["Yesterday ", ["time"]],
   "9c9acca28d90618a": "Search projects…",
   "aa98c8fd1a96f74e": "Pinned",
   "ca4dac899e7cd15d": "Other projects",
@@ -14392,6 +14396,8 @@
   "40f6c92c89d88553": "Remove this message and later replies, and return the prompt to the composer.",
   "95021203628e2378": "Revert files too",
   "d8af9ef5b1e4d98d": "Compacting is unavailable right now",
+  "c19929cba539edc1": "Model & reasoning",
+  "490f48bca6eedfb9": "Bot options",
   "17e070feffc35cfc": "Rewinding…",
   "6e597eeb80483dda": "Edit from here",
   "a68d5d74846411f7": "Compact context",
@@ -14426,6 +14432,7 @@
       }
     ]
   ],
+  "99f2e82d703c209d": [["label"], ", working"],
   "8d7f717587d4fea0": "Open bot",
   "0cbf3fb2f9d45aad": "Bot",
   "5ce81af614a59854": "Choose the bot's machine",

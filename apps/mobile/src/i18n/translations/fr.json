@@ -14634,6 +14634,10 @@
   "d7b3ff765acb3b58": "Delivery status",
   "cc53b5d390836046": ["Ton du message du bot : ", ["emotion"]],
   "4f5a45f5f3469dc0": "Détails du message du bot",
+  "b0b03d9ef98b8f7d": "Masquer les actions du message",
+  "396a4af8cc1c0d56": "Afficher les actions du message",
+  "9544a2196a5527ec": ["Aujourd’hui ", ["time"]],
+  "cd278159c6ea394d": ["Hier ", ["time"]],
   "9c9acca28d90618a": "Rechercher des projets…",
   "aa98c8fd1a96f74e": "Épinglés",
   "ca4dac899e7cd15d": "Autres projets",
@@ -14674,6 +14678,8 @@
   "40f6c92c89d88553": "Supprime ce message et les réponses suivantes, et renvoie le prompt dans la zone de saisie.",
   "95021203628e2378": "Annuler aussi les fichiers",
   "d8af9ef5b1e4d98d": "Le compactage n’est pas disponible pour le moment",
+  "c19929cba539edc1": "Modèle et raisonnement",
+  "490f48bca6eedfb9": "Options du bot",
   "17e070feffc35cfc": "Retour en arrière…",
   "6e597eeb80483dda": "Modifier à partir d’ici",
   "a68d5d74846411f7": "Compacter le contexte",
@@ -14708,6 +14714,7 @@
       }
     ]
   ],
+  "99f2e82d703c209d": [["label"], ", en cours"],
   "8d7f717587d4fea0": "Ouvrir le bot",
   "0cbf3fb2f9d45aad": "Bot",
   "5ce81af614a59854": "Choisir la machine du bot",

@@ -7,6 +7,11 @@ import {
 } from "@t3tools/client-runtime/environment";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
+  BOT_ACTIVITY_TURN_ITEM_TAIL,
+  findLatestActiveBotAssistantItemId,
+  resolveBotAgentText,
+} from "@t3tools/client-runtime/state/bot";
+import {
   BOT_QUESTIONS_FILE,
   BOT_TODO_FILE,
   BOT_TODO_SUMMARY_ORDER,
@@ -48,7 +53,22 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import {
+  formatModelSelectionEffort,
+  presentProviderGoal,
+  splitPendingBackgroundWork,
+  threadLimitRecoveryOwnsSnooze,
+} from "@t3tools/client-runtime/state/thread-execution";
+import {
+  effectiveSnoozed,
+  isIndefiniteSnooze,
+  isThreadWokeUnseen,
+  snoozeWakeLabel,
+  threadWokeAt,
+} from "@t3tools/client-runtime/state/thread-settled";
+import { resolveThreadListStatus } from "@t3tools/client-runtime/state/thread-status";
+import {
   deriveThreadSubagentsOverview,
+  resolveSubagentPillSegment,
   subagentThreadTarget,
   type SubagentThreadTarget,
   type ThreadSubagentOverviewRow,
@@ -57,11 +77,14 @@ import { subagentRequest, threadFamilyRead } from "@t3tools/client-runtime/state
 import { resolveThreadCurrentPullRequestLink } from "@t3tools/client-runtime/thread-pull-requests";
 import {
   AuthOrchestrationOperateScope,
+  hasAnyThreadDeliveryStatus,
+  isManagedSettingPath,
   MessageId,
   type EnvironmentId,
+  type ScopedThreadRef,
   type ThreadId,
 } from "@t3tools/contracts";
-import { formatModelSlugName } from "@t3tools/shared/model";
+import { formatModelSlugName, resolveSelectableModel } from "@t3tools/shared/model";
 import { formatLiveDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import * as DateTime from "effect/DateTime";
 import { AsyncResult } from "effect/reactivity";
@@ -93,19 +116,23 @@ import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
+import * as Dialog from "../../components/ui/Dialog";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { LIST_SECTION_RADIUS } from "../../components/ui/ListSection";
+import { Menu } from "../../components/ui/Menu";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { cn } from "../../lib/cn";
 import { MOBILE_MOTION } from "../../lib/designTokens";
 import { uuidv4 } from "../../lib/uuid";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { botCleanViewAtom } from "../../state/bot";
 import { useEnvironmentServerConfig, useProject, useQuietThreadShell } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
 import { useLinkedThreadReach } from "../../state/linkedThread";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { projectEnvironment } from "../../state/projects";
 import { useEnvironmentQuery } from "../../state/query";
+import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import {
   environmentThreadDetails,
@@ -114,8 +141,21 @@ import {
   threadFamilies,
 } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
+import {
+  useAssistantMessageText,
+  useTimelineVisibleTurnItemsWithLiveReasoning,
+} from "../../state/use-thread-detail";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
-import { useSubagentElapsed } from "../threads/ThreadAgentsSheet";
+import { WorkingDots } from "../threads/BotFeedBubbles";
+import { ComposerContextWindowMeter } from "../threads/ComposerContextWindowMeter";
+import {
+  useSubagentElapsed,
+  useThreadHasSubagents,
+  useThreadTurnSubagents,
+} from "../threads/ThreadAgentsSheet";
+import { ThreadDeliveryStatusBar } from "../threads/ThreadDeliveryStatusBar";
+import { useThreadQueuedCount } from "../threads/ThreadQueueControl";
+import type { ExistingThreadSettingsRouteParams } from "../threads/ThreadSettingsSheet";
 import { requestThreadMessageJump } from "../threads/threadMessageJump";
 import { useVisibleElapsedClock } from "../threads/use-visible-second-clock";
 import { useOpenLinkedThreadRead } from "../threads/useOpenLinkedThread";
@@ -233,11 +273,12 @@ export function useBotWorkDrawer() {
 
 type BotWorkDrawer = ReturnType<typeof useBotWorkDrawer>;
 
-/** The drawer over the bot's conversation: what the bot started, its to-do list, and its tokens. */
+/** The drawer over the bot's conversation: live status, agents, questions, to-dos, tokens, and controls. */
 export function BotWorkPanel(props: {
   readonly drawer: BotWorkDrawer;
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
+  readonly onCloseSheet: () => void;
 }) {
   const { drawer } = props;
   const gt = useGT();
@@ -251,7 +292,7 @@ export function BotWorkPanel(props: {
   return (
     <GestureDetector gesture={drawer.gestures.close}>
       <View
-        className="absolute inset-0"
+        className="absolute inset-0 z-20"
         pointerEvents={drawer.shown ? "box-none" : "none"}
         accessibilityViewIsModal={drawer.shown}
       >
@@ -283,6 +324,7 @@ export function BotWorkPanel(props: {
               threadId={props.threadId}
               width={drawer.width}
               onCloseDrawer={drawer.close}
+              onCloseSheet={props.onCloseSheet}
             />
           ) : null}
         </Animated.View>
@@ -410,10 +452,12 @@ function BotWorkContent(props: {
   readonly threadId: ThreadId;
   readonly width: number;
   readonly onCloseDrawer: () => void;
+  readonly onCloseSheet: () => void;
 }) {
   const { width } = props;
   const gt = useGT();
-  const botShell = useQuietThreadShell(scopeThreadRef(props.environmentId, props.threadId));
+  const botRef = scopeThreadRef(props.environmentId, props.threadId);
+  const botShell = useQuietThreadShell(botRef);
   const { agents, botGroupId } = useBotAgents(props.environmentId, props.threadId, botShell);
   const todoFile = useBotFolderFile(props.environmentId, botShell, BOT_TODO_FILE);
   const questions = useBotQuestions(props.environmentId, botShell);
@@ -637,6 +681,13 @@ function BotWorkContent(props: {
 
   return (
     <View className="flex-1">
+      <BotControlsHeader
+        environmentId={props.environmentId}
+        threadId={props.threadId}
+        botRef={botRef}
+        botShell={botShell}
+        onCloseSheet={props.onCloseSheet}
+      />
       <View className="min-h-12 justify-center px-5">
         <SegmentedControl
           role="tab"
@@ -675,6 +726,12 @@ function BotWorkContent(props: {
           ]}
         />
       </View>
+      <BotLiveStatusSection
+        environmentId={props.environmentId}
+        threadId={props.threadId}
+        botRef={botRef}
+        botShell={botShell}
+      />
       <View className="flex-1 overflow-hidden">
         <Animated.View
           className="flex-1 flex-row"
@@ -1562,5 +1619,467 @@ function MessageMissing() {
     <Text textRole="label" className="text-danger-foreground">
       {gt`Could not find the message for this question`}
     </Text>
+  );
+}
+
+/** Model picker, context meter, folder, view mode, and close controls moved out of the chat chrome. */
+function BotControlsHeader(props: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly botRef: ScopedThreadRef;
+  readonly botShell: EnvironmentThreadShell | null;
+  readonly onCloseSheet: () => void;
+}) {
+  const gt = useGT();
+  const messages = useMessages();
+  const navigation = useNavigation();
+  const { environments } = useEnvironments();
+  const current = environments.find((entry) => entry.environmentId === props.environmentId);
+  const config = useEnvironmentServerConfig(props.environmentId);
+  const canUpdate = useAtomValue(
+    serverEnvironment.updateSettings.permissionAtom(props.environmentId),
+  );
+  const canOperate = useEnvironmentScope(props.environmentId, AuthOrchestrationOperateScope);
+  const updateSettings = useAtomCommand(serverEnvironment.updateSettings);
+  const startTurn = useAtomCommand(threadEnvironment.startTurn, { reportFailure: false });
+  const cleanView = useAtomValue(botCleanViewAtom);
+  const savePreferences = useAtomCommand(saveMobilePreferences);
+
+  const folderLocked =
+    !canUpdate ||
+    current?.connection.phase !== "connected" ||
+    !config ||
+    isManagedSettingPath(config.managedPolicy, "botDirectory");
+
+  const editFolder = () => {
+    if (!config) return;
+    Dialog.prompt({
+      title: gt`Bot folder`,
+      message: gt`The folder the bot works in. Leave empty to use the default folder.`,
+      initialValue: config.settings.botDirectory,
+      placeholder: config.settings.botDirectory ? gt`Default folder` : config.bot?.workspaceRoot,
+      confirmText: gt`Save`,
+      onConfirm: async (value) => {
+        const botDirectory = value.trim();
+        if (botDirectory === config.settings.botDirectory) return;
+        const result = await updateSettings({
+          environmentId: props.environmentId,
+          input: { patch: { botDirectory } },
+        });
+        if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+          Dialog.alert(
+            gt`Could not save settings`,
+            errorDisplayMessage(squashAtomCommandFailure(result), messages),
+          );
+        }
+      },
+    });
+  };
+
+  const selection = props.botShell?.modelSelection ?? null;
+  const provider =
+    selection === null
+      ? null
+      : (config?.providers.find((entry) => entry.instanceId === selection.instanceId) ?? null);
+  const resolvedModelSlug =
+    selection === null || provider === null
+      ? null
+      : resolveSelectableModel(provider.driver, selection.model, provider.models);
+  const catalogModel =
+    resolvedModelSlug === null || provider === null
+      ? null
+      : (provider.models.find((entry) => entry.slug === resolvedModelSlug) ?? null);
+  const modelBase =
+    selection === null ? gt`Model` : (catalogModel?.name ?? formatModelSlugName(selection.model));
+  const effort =
+    selection === null ? null : formatModelSelectionEffort(selection, provider?.models);
+  const modelLabel = effort ? `${modelBase} · ${effort}` : modelBase;
+
+  const listStatus = props.botShell === null ? "ready" : resolveThreadListStatus(props.botShell);
+  const busy = listStatus === "working" || listStatus === "preparing";
+  const compactSupported =
+    provider?.slashCommands.some((command) => command.name === "compact") ?? false;
+  const compactDisabledReason = !canOperate
+    ? gt`This connection cannot change threads.`
+    : busy || props.botShell === null
+      ? gt`Compacting is unavailable right now`
+      : null;
+
+  const compactContext = () => {
+    if (props.botShell === null || !canOperate) return;
+    void startTurn({
+      environmentId: props.environmentId,
+      input: {
+        threadId: props.threadId,
+        message: {
+          messageId: MessageId.make(uuidv4()),
+          role: "user",
+          text: "/compact",
+          attachments: [],
+        },
+        modelSelection: props.botShell.modelSelection,
+        runtimeMode: props.botShell.runtimeMode,
+        interactionMode: props.botShell.interactionMode,
+        dispatchMode: "queue",
+      },
+    });
+  };
+
+  const openModelSettings = () => {
+    if (props.botShell === null) return;
+    Keyboard.dismiss();
+    navigation.dispatch(
+      StackActions.push("ThreadSettingsSheet", {
+        environmentId: props.environmentId,
+        threadId: props.threadId,
+        draftKey: scopedThreadKey(props.botRef),
+      } satisfies ExistingThreadSettingsRouteParams),
+    );
+  };
+
+  return (
+    <View className="flex-row items-center gap-2 px-5 pb-1 pt-3.5">
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={gt`Model & reasoning`}
+        accessibilityValue={{ text: modelLabel }}
+        disabled={props.botShell === null}
+        onPress={openModelSettings}
+        className="h-9 min-w-0 flex-1 flex-row items-center gap-1.5 rounded-full bg-grouped-card px-3 active:opacity-70 disabled:opacity-50"
+      >
+        <SymbolView name="slider.horizontal.3" size={14} tintColorClassName="accent-icon-muted" />
+        <Text numberOfLines={1} className="min-w-0 flex-1 font-t3-medium text-xs text-foreground">
+          {modelLabel}
+        </Text>
+        <SymbolView name="chevron.down" size={10} tintColorClassName="accent-icon-subtle" />
+      </Pressable>
+      <ComposerContextWindowMeter
+        threadRef={props.botRef}
+        compactSupported={compactSupported}
+        compactDisabledReason={compactDisabledReason}
+        onCompact={compactContext}
+      />
+      <Menu
+        accessibilityLabel={gt`Bot options`}
+        actions={[
+          {
+            id: "bot-folder",
+            title: gt`Bot folder`,
+            ...(config?.settings.botDirectory ? { subtitle: config.settings.botDirectory } : {}),
+            ...(folderLocked ? { attributes: { disabled: true } } : {}),
+          },
+          {
+            id: "messages-only",
+            title: gt`Messages only`,
+            state: cleanView ? "on" : "off",
+          },
+          {
+            id: "close-bot",
+            title: gt`Close bot`,
+          },
+        ]}
+        onPressAction={({ nativeEvent }) => {
+          if (nativeEvent.event === "bot-folder") {
+            editFolder();
+          } else if (nativeEvent.event === "messages-only") {
+            void savePreferences({ botCleanView: !cleanView });
+          } else if (nativeEvent.event === "close-bot") {
+            props.onCloseSheet();
+          }
+        }}
+      >
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={gt`Bot options`}
+          className="size-9 items-center justify-center rounded-full bg-grouped-card active:opacity-70"
+        >
+          <SymbolView name="ellipsis" size={16} tintColorClassName="accent-foreground" />
+        </Pressable>
+      </Menu>
+    </View>
+  );
+}
+
+/**
+ * Live status moved out of the conversation and composer bar: working activity, active subagents,
+ * queued messages, background work, delivery labels, goals, and snooze/settle state.
+ */
+function BotLiveStatusSection(props: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly botRef: ScopedThreadRef;
+  readonly botShell: EnvironmentThreadShell | null;
+}) {
+  const { botShell, botRef } = props;
+  const gt = useGT();
+  const messages = useMessages();
+  const navigation = useNavigation();
+  const canOperate = useEnvironmentScope(props.environmentId, AuthOrchestrationOperateScope);
+  const unsnoozeThread = useAtomCommand(threadEnvironment.unsnooze, { reportFailure: false });
+  const unsettleThread = useAtomCommand(threadEnvironment.unsettle, { reportFailure: false });
+  const visitThread = useAtomCommand(threadEnvironment.visit, { reportFailure: false });
+  const [lifecyclePending, setLifecyclePending] = useState(false);
+
+  const listStatus = botShell === null ? "ready" : resolveThreadListStatus(botShell);
+  const working = listStatus === "working" || listStatus === "preparing";
+  const anyRunStop = useAtomValue(environmentThreadDetails.runStopAtom(botRef));
+  const runStop =
+    anyRunStop?.background && (botShell?.pendingBackgroundTasks.length ?? 0) === 0
+      ? null
+      : anyRunStop;
+  const hasSubagents = useThreadHasSubagents(botRef);
+  const turnSubagents = useThreadTurnSubagents(botRef);
+  const agentsSegment = hasSubagents ? resolveSubagentPillSegment(turnSubagents, messages) : null;
+  const queuedCount = useThreadQueuedCount(botRef);
+  const tasks = botShell?.pendingBackgroundTasks ?? [];
+  const { background } = splitPendingBackgroundWork(tasks, messages);
+  const hasDelivery = hasAnyThreadDeliveryStatus(botShell?.deliveryStatus);
+  const goalPresentation =
+    botShell?.goal != null ? presentProviderGoal(botShell.goal, working, messages) : null;
+
+  const [nowIso] = useState(() => new Date().toISOString());
+  const snoozed = botShell !== null && effectiveSnoozed(botShell, { now: nowIso });
+  const lifecycleSnoozed = snoozed && botShell !== null && !threadLimitRecoveryOwnsSnooze(botShell);
+  const settled = botShell !== null && botShell.settledOverride === "settled";
+  const wokeAt = botShell !== null ? threadWokeAt(botShell, { now: nowIso }) : null;
+  const woke =
+    botShell !== null &&
+    isThreadWokeUnseen({
+      wokeAt,
+      settled,
+      lastVisitedAt: botShell.lastVisitedAt,
+      latestRunCompletedAt: botShell.latestRun?.completedAt ?? null,
+    });
+  const hasLifecycle = lifecycleSnoozed || settled || woke;
+
+  if (
+    !working &&
+    runStop === null &&
+    agentsSegment === null &&
+    queuedCount === 0 &&
+    background === null &&
+    !hasDelivery &&
+    goalPresentation === null &&
+    !hasLifecycle
+  ) {
+    return null;
+  }
+
+  const snoozedUntil = botShell?.snoozedUntil ?? null;
+  const wakeLabel =
+    lifecycleSnoozed &&
+    snoozedUntil !== null &&
+    !isIndefiniteSnooze(snoozedUntil) &&
+    Date.parse(snoozedUntil) > Date.parse(nowIso)
+      ? snoozeWakeLabel(snoozedUntil, { now: nowIso }, messages)
+      : null;
+
+  const runLifecycleAction = async () => {
+    if (!canOperate || lifecyclePending) return;
+    setLifecyclePending(true);
+    const target = { environmentId: props.environmentId, input: { threadId: props.threadId } };
+    const result = lifecycleSnoozed
+      ? await unsnoozeThread({ ...target, input: { ...target.input, reason: "user" } })
+      : settled
+        ? await unsettleThread({ ...target, input: { ...target.input, reason: "user" } })
+        : await visitThread({
+            ...target,
+            input: { ...target.input, visitedAt: wokeAt ?? nowIso },
+          });
+    setLifecyclePending(false);
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      Dialog.alert(
+        gt`Could not update thread`,
+        errorDisplayMessage(squashAtomCommandFailure(result), messages) ?? gt`Try again.`,
+      );
+    }
+  };
+
+  return (
+    <View className="mx-5 mb-2 gap-1.5 rounded-2xl bg-grouped-card px-3.5 py-2.5">
+      {working || runStop !== null ? (
+        <BotWorkingStatusRow
+          botRef={botRef}
+          listStatus={listStatus}
+          startedAt={botShell ? resolveThreadWorkingStartedAt(botShell) : null}
+          stoppingLabel={
+            runStop === null
+              ? null
+              : runStop.state === "unresponsive"
+                ? gt`Not responding to Stop`
+                : gt`Stopping…`
+          }
+        />
+      ) : null}
+      {agentsSegment !== null ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={gt`Open agents, ${{ agents: agentsSegment.accessibilityLabel }}`}
+          onPress={() => {
+            Keyboard.dismiss();
+            navigation.dispatch(
+              StackActions.push("ThreadAgents", {
+                environmentId: props.environmentId,
+                threadId: props.threadId,
+              }),
+            );
+          }}
+          className="min-h-8 flex-row items-center gap-2 active:opacity-70"
+        >
+          <SymbolView name="person.2" size={14} tintColorClassName="accent-icon-muted" />
+          <Text numberOfLines={1} className="min-w-0 flex-1 font-t3-medium text-xs text-foreground">
+            {gt`Agents`}
+          </Text>
+          <Text className="font-t3-medium text-xs tabular-nums text-foreground-muted">
+            {agentsSegment.label}
+          </Text>
+          <SymbolView name="chevron.right" size={11} tintColorClassName="accent-icon-subtle" />
+        </Pressable>
+      ) : null}
+      {queuedCount > 0 ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={gt`${plural(
+            { count: queuedCount },
+            {
+              one: part`Open queue, ${{ count: queuedCount }} message`,
+              other: part`Open queue, ${{ count: queuedCount }} messages`,
+            },
+          )}`}
+          onPress={() => {
+            Keyboard.dismiss();
+            navigation.dispatch(
+              StackActions.push("ThreadQueue", {
+                environmentId: props.environmentId,
+                threadId: props.threadId,
+              }),
+            );
+          }}
+          className="min-h-8 flex-row items-center gap-2 active:opacity-70"
+        >
+          <SymbolView name="list.number" size={14} tintColorClassName="accent-icon-muted" />
+          <Text
+            numberOfLines={1}
+            className="min-w-0 flex-1 font-t3-medium text-xs tabular-nums text-foreground"
+          >
+            {gt`${plural(
+              { count: queuedCount },
+              {
+                other: part`${{ count: queuedCount }} queued`,
+              },
+            )}`}
+          </Text>
+          <SymbolView name="chevron.right" size={11} tintColorClassName="accent-icon-subtle" />
+        </Pressable>
+      ) : null}
+      {background !== null ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={background.title}
+          onPress={() => {
+            Keyboard.dismiss();
+            navigation.dispatch(
+              StackActions.push("ThreadBackgroundWork", {
+                environmentId: props.environmentId,
+                threadId: props.threadId,
+              }),
+            );
+          }}
+          className="min-h-8 flex-row items-center gap-2 active:opacity-70"
+        >
+          <SymbolView
+            name={background.waiting ? "person.2" : "terminal"}
+            size={14}
+            tintColorClassName="accent-icon-muted"
+          />
+          <Text numberOfLines={1} className="min-w-0 flex-1 font-t3-medium text-xs text-foreground">
+            {background.title}
+          </Text>
+          <SymbolView name="chevron.right" size={11} tintColorClassName="accent-icon-subtle" />
+        </Pressable>
+      ) : null}
+      {goalPresentation !== null ? (
+        <View className="min-h-8 flex-row items-center gap-2">
+          <SymbolView name="target" size={14} tintColorClassName="accent-icon-muted" />
+          <Text
+            numberOfLines={1}
+            className="min-w-0 flex-1 font-t3-medium text-xs tabular-nums text-foreground"
+          >
+            {goalPresentation.title}
+            {goalPresentation.usage !== null ? ` · ${goalPresentation.usage}` : ""}
+          </Text>
+        </View>
+      ) : null}
+      {hasLifecycle ? (
+        <View className="min-h-8 flex-row items-center gap-2">
+          <SymbolView
+            name={settled && !lifecycleSnoozed ? "checkmark.circle" : "alarm"}
+            size={14}
+            tintColorClassName="accent-icon-muted"
+          />
+          <Text numberOfLines={1} className="min-w-0 flex-1 font-t3-medium text-xs text-foreground">
+            {lifecycleSnoozed
+              ? wakeLabel === null
+                ? gt({ context: "thread state" })`Snoozed`
+                : gt`Snoozed, ${{ time: wakeLabel }} left`
+              : settled
+                ? gt({ context: "thread state" })`Settled`
+                : gt`Woke from snooze`}
+          </Text>
+          <Pressable
+            accessibilityRole="button"
+            disabled={!canOperate || lifecyclePending}
+            onPress={() => void runLifecycleAction()}
+            className="rounded-full bg-subtle-strong px-2.5 py-1 active:opacity-70 disabled:opacity-50"
+          >
+            <Text className="font-t3-medium text-xs text-foreground">
+              {lifecycleSnoozed
+                ? gt`Wake now`
+                : settled
+                  ? gt({ context: "verb, thread action" })`Un-settle`
+                  : gt`Dismiss`}
+            </Text>
+          </Pressable>
+        </View>
+      ) : null}
+      {hasDelivery ? (
+        <View className="-mx-4 -mb-1.5 pt-0.5">
+          <ThreadDeliveryStatusBar deliveryStatus={botShell?.deliveryStatus} />
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+/** Mounted only while the bot is working, so an idle drawer never subscribes to streaming deltas. */
+function BotWorkingStatusRow(props: {
+  readonly botRef: ScopedThreadRef;
+  readonly listStatus: ReturnType<typeof resolveThreadListStatus>;
+  readonly startedAt: string | null;
+  readonly stoppingLabel: string | null;
+}) {
+  const gt = useGT();
+  const turnItems = useTimelineVisibleTurnItemsWithLiveReasoning(props.botRef);
+  const tail = turnItems.slice(-BOT_ACTIVITY_TURN_ITEM_TAIL);
+  const latestAssistantItemId = findLatestActiveBotAssistantItemId(tail);
+  const liveAssistantText = useAssistantMessageText(props.botRef, latestAssistantItemId);
+  const { text, hasReasoning } = resolveBotAgentText(
+    tail,
+    latestAssistantItemId,
+    liveAssistantText,
+  );
+  const label =
+    props.stoppingLabel ??
+    text ??
+    (hasReasoning ? gt`Thinking` : props.listStatus === "preparing" ? gt`Starting…` : gt`Thinking`);
+
+  return (
+    <View accessible accessibilityLabel={label} className="min-h-8 flex-row items-center gap-2.5">
+      <WorkingDots />
+      <Text numberOfLines={1} className="min-w-0 flex-1 font-t3-medium text-xs text-foreground">
+        {label}
+      </Text>
+      {props.startedAt !== null ? <WorkingFor startedAt={props.startedAt} /> : null}
+    </View>
   );
 }

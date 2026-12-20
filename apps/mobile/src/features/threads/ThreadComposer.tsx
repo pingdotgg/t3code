@@ -219,6 +219,8 @@ export interface ThreadComposerProps {
   readonly editorRef?: RefObject<ComposerEditorHandle | null>;
   /** Raises the keyboard when the editor mounts. */
   readonly autoFocus?: boolean;
+  /** Keeps the pill to attachment, editor, dictation, and send, moving model settings into `+`. */
+  readonly minimalControls?: boolean;
   readonly onChangeDraftMessage: (value: string) => void;
   readonly onPickDraftMedia: (source: ComposerMediaSource) => Promise<void>;
   readonly onPickDraftFiles: () => Promise<void>;
@@ -413,7 +415,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       : null;
   // Sits before the send controls in the composer row, which stays mounted in both its
   // compact and expanded layouts, so only one copy subscribes to the thread's usage.
-  const contextWindowMeter = (
+  const contextWindowMeter = props.minimalControls ? null : (
     <ComposerContextWindowMeter
       compactSupported={compactSupported}
       compactDisabledReason={compactDisabledReason}
@@ -930,7 +932,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     </>
   ) : null;
 
-  const modelControl = (
+  const modelControl = props.minimalControls ? null : (
     // Only the expanded label can truncate; shrinking the icon-only control clips the icon.
     <View className={compactEditor.isExpanded ? "min-w-0 shrink" : "shrink-0"}>
       <ComposerModelControl
@@ -948,7 +950,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   );
 
   const compactBeforeSend =
-    props.compactBeforeSend && !showResumeAction && queuedEdit === null
+    !props.minimalControls && props.compactBeforeSend && !showResumeAction && queuedEdit === null
       ? props.compactBeforeSend
       : null;
   const compactTokens = compactBeforeSend ? formatTokens(compactBeforeSend.tokens) : null;
@@ -1119,6 +1121,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                 }
                 onPickMedia={props.onPickDraftMedia}
                 onPickFiles={props.onPickDraftFiles}
+                onOpenModelSettings={props.minimalControls ? openSettings : undefined}
               />
               <Animated.View
                 ref={rowRef}
