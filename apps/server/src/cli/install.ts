@@ -80,45 +80,46 @@ export const installCli = Effect.fn("cli.install.install")(function* () {
   const link = path.join(binDir, name);
   const failed = (reason: string) => (cause: unknown) => new CliInstallError({ reason, cause });
 
-  // Resolve from the deepest existing ancestor so a pruned or symlinked T3 home still counts as
-  // ours; reject dot segments before normalization so symlinked parents cannot escape.
+  // Walk the target a segment at a time from a real directory, as the kernel does, so `..` after
+  // a symlinked directory leaves that symlink's target. Past the first missing segment nothing can
+  // be resolved (a pruned version), so a `..` there is refused rather than guessed.
   const baseDir = path.dirname(runtimeDir);
   const realVersionsDir = yield* fs
     .realPath(versionsDir)
     .pipe(Effect.orElseSucceed(() => versionsDir));
   const realBaseDir = yield* fs.realPath(baseDir).pipe(Effect.orElseSucceed(() => baseDir));
-  const isDot = (segment: string) => segment === "." || segment === "..";
   const resolveTarget = Effect.fn("cli.install.resolve_target")(function* (
     target: string | undefined,
-    from?: string,
+    from = ".",
   ) {
     if (target === undefined) return undefined;
+    const root = path.parse(target).root;
+    const start = yield* fs.realPath(root === "" ? from : root).pipe(Effect.option);
+    if (Option.isNone(start)) return undefined;
+    let resolved = start.value;
+    let missing = false;
     // A backslash is an ordinary filename character on POSIX.
-    const raw = target.split(windows ? /[\\/]/ : "/");
-    let base: string | undefined;
-    let rest = raw;
-    if (from !== undefined && !path.isAbsolute(target)) {
-      const realFrom = yield* fs.realPath(from).pipe(Effect.option);
-      if (Option.isNone(realFrom)) return undefined;
-      base = realFrom.value;
-      let i = 0;
-      while (i < raw.length && (raw[i] === "" || isDot(raw[i]!))) {
-        if (raw[i] === "..") base = path.dirname(base);
-        i++;
+    for (const segment of target.slice(root.length).split(windows ? /[\\/]/ : "/")) {
+      if (segment === "" || segment === ".") continue;
+      if (segment === "..") {
+        if (missing) return undefined;
+        resolved = path.dirname(resolved);
+        continue;
       }
-      rest = raw.slice(i);
+      const next = path.join(resolved, segment);
+      if (!missing) {
+        const real = yield* fs.realPath(next).pipe(Effect.option);
+        if (Option.isSome(real)) {
+          resolved = real.value;
+          continue;
+        }
+        // A dangling link points somewhere else, not at this path.
+        if (Option.isSome(yield* fs.readLink(next).pipe(Effect.option))) return undefined;
+        missing = true;
+      }
+      resolved = next;
     }
-    if (rest.some(isDot)) return undefined;
-    const full = base === undefined ? target : path.join(base, ...rest);
-    const trailing: Array<string> = [];
-    for (let cursor = full; ; cursor = path.dirname(cursor)) {
-      const real = yield* fs.realPath(cursor).pipe(Effect.option);
-      if (Option.isSome(real)) return path.join(real.value, ...trailing);
-      const [parent, segment] = [path.dirname(cursor), path.basename(cursor)];
-      if (parent === cursor) return undefined;
-      if (Option.isSome(yield* fs.readLink(cursor).pipe(Effect.option))) return undefined;
-      trailing.unshift(segment);
-    }
+    return resolved;
   });
   const current = windows
     ? yield* fs

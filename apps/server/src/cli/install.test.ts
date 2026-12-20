@@ -241,14 +241,30 @@ it.layer(NodeServices.layer)("t3 install", (it) => {
         yield* replaced(fs.writeFileString(link, posixLauncherScript(pruned)));
         yield* replaced(fs.symlink(path.relative(binDir, pruned), link));
         yield* replaced(fs.symlink(desktop, link));
+        // install.sh writes `/cwd/./home/...` for a relative T3CODE_HOME.
+        yield* replaced(
+          fs.writeFileString(
+            link,
+            posixLauncherScript(`${root}/./.t3/runtime/versions/${VERSION}/t3`),
+          ),
+        );
+        yield* replaced(
+          fs.writeFileString(
+            link,
+            posixLauncherScript(`${root}/bin/../.t3/runtime/versions/${VERSION}/t3`),
+          ),
+        );
+        yield* replaced(fs.symlink(`../alias/runtime/./versions/${VERSION}/t3`, link));
 
         const rejected = [
           // `..` after a symlinked directory leaves it in the kernel's walk, not the lexical one.
           `${alias}/runtime/versions/evil/../0.0.1/t3`,
+          `${alias}/runtime/versions/evil/../${VERSION}/t3`,
           `${alias}/runtime/versions/evil/../../../bin/t3`,
           `${alias}/runtime/versions/missing/../0.0.1/t3`,
           // On POSIX this is one literal filename in binDir, not a path up to the runtime.
           "..\\.t3\\runtime\\versions\\0.0.1\\t3",
+          "../alias/runtime/versions/0.0.1\\t3",
           path.join(outside, "t3"),
         ];
         for (const bad of rejected) {
