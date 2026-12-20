@@ -28,6 +28,8 @@ describe("terminalOutputCollapseRedraws", () => {
     ["12345\r进度", "进度5"],
     ["a\r\nxy\rz\rw\nkeep\nb\rc\r", "a\nwy\nkeep\nc"],
     ["lint:   FAIL\r\tPASS", "lint:   PASS"],
+    // Fields of one redraw cut wide glyphs: a cut glyph's cells turn blank and its mark goes.
+    ["0123456进\u0301 9abcde进\u0301x\r01234567\tZ", "01234567  9abcdeZ x"],
   ])("uses terminal columns for a saved redraw: %j", (input, expected) => {
     expect(terminalOutputCollapseRedraws(input)).toBe(expected);
     expect(terminalOutputPlainText(feed([input]).text)).toBe(expected);

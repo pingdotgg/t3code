@@ -269,6 +269,117 @@ function expandTabs(text: string): string {
   return expanded;
 }
 
+// Bounds the layout redone when a pass stops early at a trim or a flatten.
+const MAX_TAB_FIELDS = 1_024;
+
+/** A field of a printable span between tabs: the columns its tabs skip, then its text. */
+interface TabField {
+  readonly gap: number;
+  readonly text: string;
+  /** Column after the text. */
+  readonly end: number;
+  /** Position among the span's fields. */
+  readonly index: number;
+}
+
+/** Walks a row forward by column, keeping or dropping cells as `sliceLine` would, so the fields
+ * of a tabbed redraw cross the row once instead of rescanning it for each field. */
+class CellCursor {
+  /** UTF-16 units dropped from the row so far. */
+  removed = 0;
+  private run = 0;
+  private offset = 0;
+  private ascii: boolean | undefined;
+  /** Pen of a wide glyph cut in half, whose other cell is still ahead as a space. */
+  private half: string | undefined;
+  private keepMarks = false;
+  private readonly runs: Line;
+
+  constructor(runs: Line) {
+    this.runs = runs;
+  }
+
+  /** Moves `count` columns on, appending their cells to `out` if given; returns the columns the row lacks. */
+  advance(count: number, out?: Array<Run>): number {
+    for (;;) {
+      const run = this.runs[this.run];
+      if (run !== undefined && this.offset >= run.text.length) {
+        this.run += 1;
+        this.offset = 0;
+        this.ascii = undefined;
+        continue;
+      }
+      let character = "";
+      if (run !== undefined && !(this.ascii ??= ASCII.test(run.text))) {
+        character = String.fromCodePoint(run.text.codePointAt(this.offset)!);
+        if (characterWidth(character) === 0) {
+          // Marks stay with their base: kept when it was, also past the last column asked for.
+          if (this.keepMarks && out) pushRun(out, { pen: run.pen, text: character });
+          else this.removed += character.length;
+          this.offset += character.length;
+          continue;
+        }
+      }
+      if (count === 0) return 0;
+      if (this.half !== undefined) {
+        if (out) pushRun(out, { pen: this.half, text: " " });
+        else this.removed += 1;
+        this.half = undefined;
+        count -= 1;
+        continue;
+      }
+      if (run === undefined) return count;
+      const { pen, text } = run;
+      this.keepMarks = out !== undefined;
+      if (character === "") {
+        const size = Math.min(count, text.length - this.offset);
+        if (out) pushRun(out, { pen, text: text.slice(this.offset, this.offset + size) });
+        else this.removed += size;
+        this.offset += size;
+        count -= size;
+        continue;
+      }
+      const width = characterWidth(character);
+      if (width > count) {
+        // Each half of a cut wide glyph becomes a space, and its marks go.
+        if (out) pushRun(out, { pen, text: " " });
+        this.removed += character.length - (out ? 2 : 1);
+        this.half = pen;
+        this.keepMarks = false;
+        count = 0;
+      } else {
+        if (out) pushRun(out, { pen, text: character });
+        else this.removed += character.length;
+        count -= width;
+      }
+      this.offset += character.length;
+    }
+  }
+
+  /** How many runs `rest` adds after a run of `pen`, and the pen of the last. */
+  restRuns(pen: string | undefined): [count: number, pen: string | undefined] {
+    let count = 0;
+    if (this.half !== undefined) {
+      if (this.half !== pen) count += 1;
+      pen = this.half;
+    }
+    const spent = this.run < this.runs.length && this.offset >= this.runs[this.run]!.text.length;
+    const first = this.run + (spent ? 1 : 0);
+    if (first >= this.runs.length) return [count, pen];
+    if (this.runs[first]!.pen !== pen) count += 1;
+    return [count + this.runs.length - first - 1, this.runs.at(-1)!.pen];
+  }
+
+  /** Appends everything not yet passed. */
+  rest(out: Array<Run>): void {
+    if (this.half !== undefined) pushRun(out, { pen: this.half, text: " " });
+    for (let index = this.run; index < this.runs.length; index += 1) {
+      const { pen, text } = this.runs[index]!;
+      pushRun(out, { pen, text: index === this.run ? text.slice(this.offset) : text });
+    }
+  }
+}
+
 /** Mutates only lines owned by this feed. */
 function trimLineStart(runs: Array<Run>, count: number): number {
   const width = lineWidth(runs);
@@ -618,6 +729,43 @@ class Terminal {
       this.owned.add(line);
     }
     if (!insert) this.col += width;
+    this.lines[this.row] = this.bound(line);
+  }
+
+  /** Writes the fields of a printable span from `index` on; returns how many fields it passed. */
+  private writeFields(fields: ReadonlyArray<string>, index: number): number {
+    const line = this.lines[this.row]!;
+    const plan: Array<TabField> = [];
+    if (this.owned.has(line) && this.col < lineWidth(line)) {
+      let col = this.col;
+      let gap = 0;
+      for (let next = index; plan.length < MAX_TAB_FIELDS;) {
+        const text = fields[next]!;
+        const end = col + textWidth(text);
+        plan.push({ gap, text, end, index: next });
+        col = end;
+        do {
+          col = Math.min(MAX_COLUMN, (Math.floor(col / SAVED_TAB_WIDTH) + 1) * SAVED_TAB_WIDTH);
+          next += 1;
+        } while (fields[next] === "");
+        // Past the column cap a tab moves back, which one forward pass cannot follow.
+        if (next >= fields.length || col < end) break;
+        gap = col - end;
+      }
+    }
+    const written = plan.length > 1 ? this.overwrite(line as Array<Run>, "", 0, plan) : 0;
+    if (written === 0) {
+      this.write(fields[index]!);
+      return 1;
+    }
+    const last = plan[written - 1]!;
+    this.col = last.end;
+    this.lines[this.row] = this.bound(line);
+    return last.index - index + 1;
+  }
+
+  /** Keeps a written line within the run and output budgets. */
+  private bound(line: Line): Line {
     if (line.length > MAX_LINE_RUNS) {
       // Flatten old runs so later trimming stays cheap.
       const keep = line.length - MAX_LINE_RUNS / 8;
@@ -643,17 +791,25 @@ class Terminal {
         this.saved = { ...this.saved, col: Math.max(0, this.saved.col - removed) };
       }
     }
-    this.lines[this.row] = line;
+    return line;
   }
 
   /**
    * Overwrites an owned line in place, replacing only the runs the text covers, so a redraw that
    * changes colour every cell stays linear. Matches `writeLine` run for run on merged lines.
+   * With `fields` it writes those instead of `text`, exactly as one write per field would, and
+   * stops after the field that takes the line over budget. Returns the writes it stood for.
    */
-  private overwrite(runs: Array<Run>, text: string, width: number): boolean {
+  private overwrite(
+    runs: Array<Run>,
+    text: string,
+    width: number,
+    fields?: ReadonlyArray<TabField>,
+  ): number {
     // A flatten can leave its plain run unmerged with the next; only `writeLine` re-merges that.
-    if (runs.length > 1 && runs[0]!.pen === runs[1]!.pen) return false;
+    if (runs.length > 1 && runs[0]!.pen === runs[1]!.pen) return 0;
     const col = this.col;
+    if (fields) width = fields.at(-1)!.end - col;
     let index = 0;
     let start = 0;
     if (this.runHint?.line === runs && this.runHint.col <= col) {
@@ -682,10 +838,39 @@ class Terminal {
     const from = Math.max(0, index - 1);
     const to = Math.min(runs.length, last + 1);
     const replacement: Array<Run> = index > 0 ? [runs[index - 1]!] : [];
-    for (const run of sliceLine(covered, 0, col - start, true)) pushRun(replacement, run);
-    pushRun(replacement, { pen: this.pen, text });
-    for (const run of sliceLine(covered, col + width - start, end - start, false)) {
-      pushRun(replacement, run);
+    const kept = sliceLine(covered, 0, col - start, true);
+    for (const run of kept) pushRun(replacement, run);
+    let written = 1;
+    if (fields === undefined) {
+      pushRun(replacement, { pen: this.pen, text });
+      for (const run of sliceLine(covered, col + width - start, end - start, false)) {
+        pushRun(replacement, run);
+      }
+    } else {
+      const old = sliceLine(covered, col - start, end - start, false);
+      const cursor = new CellCursor(old);
+      // The line's length after each field, as that field's own write would leave it.
+      let total = lineLength(runs) - lineLength(covered) + lineLength(kept) + lineLength(old);
+      for (written = 0; written < fields.length;) {
+        const field = fields[written]!;
+        const blank = cursor.advance(field.gap, replacement);
+        if (blank > 0) pushRun(replacement, { pen: "", text: " ".repeat(blank) });
+        cursor.advance(field.end - (written === 0 ? col : fields[written - 1]!.end) - field.gap);
+        pushRun(replacement, { pen: this.pen, text: field.text });
+        total += blank + field.text.length;
+        written += 1;
+        width = field.end - col;
+        // Trimming moves the cursor, and with it every later tab stop; flattening restyles runs.
+        // Both happen after the write that crosses their limit, so the pass ends there.
+        const [more, pen] = cursor.restRuns(replacement.at(-1)!.pen);
+        const after = last < runs.length && runs[last]!.pen !== pen ? 1 : 0;
+        if (
+          total - cursor.removed > this.maxChars ||
+          runs.length - (to - from) + replacement.length + more + after > MAX_LINE_RUNS
+        )
+          break;
+      }
+      cursor.rest(replacement);
     }
     if (last < runs.length) pushRun(replacement, runs[last]!);
     // Widths are known in total; measure all but the longest run so a big merged run is not rescanned.
@@ -711,7 +896,7 @@ class Terminal {
     runs.splice(from, to - from, ...replacement);
     lineWidths.set(runs, Math.max(length, col + width));
     lineLengths.set(runs, units);
-    return true;
+    return written;
   }
 
   newline(): void {
@@ -938,7 +1123,7 @@ class Terminal {
     const fields = text.split("\t");
     for (let i = 0; i < fields.length; i += 1) {
       if (i > 0) this.control(0x09);
-      if (fields[i]) this.write(fields[i]!);
+      if (fields[i]) i += this.writeFields(fields, i) - 1;
     }
   }
 
@@ -985,11 +1170,11 @@ class Terminal {
     }
     let printable = 0;
     const flush = (end: number) => {
-      if (end > printable) this.write(input.slice(printable, end));
+      if (end > printable) this.writeTabbed(input.slice(printable, end));
     };
     for (let index = 0; index < input.length; index += 1) {
       const code = input.charCodeAt(index);
-      if (code >= 0x20 && code !== 0x7f && (code < 0x80 || code > 0x9f)) {
+      if (code === 0x09 || (code >= 0x20 && code !== 0x7f && (code < 0x80 || code > 0x9f))) {
         continue;
       }
       flush(index);
