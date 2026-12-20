@@ -1,7 +1,6 @@
 import { EnvironmentThemeFile, ServerSettingsError } from "@t3tools/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -10,7 +9,6 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "./config.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
@@ -280,18 +278,15 @@ describe("environment theme", () => {
             .apply({ themeId: "a-overflow", theme: SHARED_THEME })
             .pipe(Effect.flip);
           assert.equal(refused._tag, "EnvironmentThemeRefusedError");
-          yield* TestClock.adjust(Duration.millis(200));
-          assert.equal(yield* Queue.size(seen), 0);
+
+          // The next broadcast is the valid update, so the refused set never reached subscribers.
+          yield* themes.apply({ themeId: "t00", theme: SHARED_THEME });
+          const updated = yield* Queue.take(seen);
           assert.deepEqual(
-            (yield* themes.current).map((theme) => theme.id),
+            updated.map((theme) => theme.id),
             expectedIds,
           );
-
-          yield* themes.apply({ themeId: "t00", theme: SHARED_THEME });
-          assert.equal(
-            (yield* Queue.take(seen)).find((theme) => theme.id === "t00")?.name,
-            "Shared Light",
-          );
+          assert.equal(updated.find((theme) => theme.id === "t00")?.name, "Shared Light");
 
           failSelect = true;
           const unselected = yield* themes
