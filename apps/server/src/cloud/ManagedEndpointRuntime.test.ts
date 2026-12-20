@@ -1240,9 +1240,9 @@ describe("CloudManagedEndpointRuntime", () => {
     Effect.gen(function* () {
       const olderClient = {
         status: "available",
-        executablePath: "/managed/2026.10.3/cloudflared",
+        executablePath: "/managed/2025.9.0/cloudflared",
         source: "managed",
-        version: "2026.10.3",
+        version: "2025.9.0",
       } as const;
       const pinnedClient = {
         status: "available",
