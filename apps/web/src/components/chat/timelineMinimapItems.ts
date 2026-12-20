@@ -142,6 +142,25 @@ function isInlineImage(node: Nodes | undefined): boolean {
   return children.length === 1 && child?.type === "element" && child.tagName === "img";
 }
 
+// Labels of neighbouring badge images get a space; an empty image neither adds nor breaks one.
+function inlineChildrenText(children: ReadonlyArray<Nodes>): string {
+  let text = "";
+  let afterLabeledImage = false;
+  for (const child of children) {
+    const value = markdownNodeText(child);
+    if (child.type === "element" && BLOCK_CHILDREN.has(child.tagName)) {
+      text += ` ${value} `;
+      afterLabeledImage = false;
+      continue;
+    }
+    const image = isInlineImage(child);
+    if (image && value === "") continue;
+    text += image && afterLabeledImage ? ` ${value}` : value;
+    afterLabeledImage = image;
+  }
+  return text;
+}
+
 function markdownNodeText(node: Nodes): string {
   if (node.type === "text") return node.value;
   if (node.type === "element" && node.tagName === "br") return " ";
@@ -174,18 +193,7 @@ function markdownNodeText(node: Nodes): string {
   }
   const text =
     node.type === "element" && INLINE_PARENTS.has(node.tagName)
-      ? node.children
-          .map((child, index, siblings) => {
-            const value = markdownNodeText(child);
-            if (child.type === "element" && BLOCK_CHILDREN.has(child.tagName)) return ` ${value} `;
-            return value !== "" &&
-              index > 0 &&
-              isInlineImage(child) &&
-              isInlineImage(siblings[index - 1])
-              ? ` ${value}`
-              : value;
-          })
-          .join("")
+      ? inlineChildrenText(node.children)
       : node.children.map(markdownNodeText).join(" ");
   // Like copied text: 10<sup>6</sup> is not 106.
   if (node.type === "element" && node.children.every((child) => child.type === "text")) {
