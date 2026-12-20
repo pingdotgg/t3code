@@ -97,7 +97,7 @@ import * as ProcessRunner from "../processRunner.ts";
 import * as WindowsProcessTable from "../process/windowsProcessTable.ts";
 import * as PortScanner from "../preview/PortScanner.ts";
 import * as NativeTelemetryClient from "../resourceTelemetry/NativeTelemetryClient.ts";
-import { lineEditorReading } from "./shellReadiness.ts";
+import { lineEditorReading, waitForShellQuiet } from "./shellReadiness.ts";
 import { terminalOutputStream } from "./OutputProtocol.ts";
 import * as PtyAdapter from "@t3tools/shared/PtyAdapter";
 
@@ -166,7 +166,7 @@ class TerminalSubprocessCheckError extends Schema.TaggedError<TerminalSubprocess
   "TerminalSubprocessCheckError",
   {
     cause: Schema.optional(Schema.Defect()),
-    command: Schema.Literals(["powershell", "ps"]),
+    command: Schema.Literals(["powershell", "ps", "resource-monitor"]),
     exitCode: Schema.optional(Schema.NullOr(Schema.Number)),
     timedOut: Schema.optional(Schema.Boolean),
     stdoutTruncated: Schema.optional(Schema.Boolean),
@@ -722,7 +722,7 @@ interface QuietTerminalSession {
 function finishShellStartup(session: TerminalSessionState, result: ShellStartupResult): void {
   const startup = session.shellStartup;
   session.shellStartup = result === "cancelled" ? newShellStartup() : null;
-  if (startup?.waiting) Deferred.doneUnsafe(startup.ready, Effect.succeed(result));
+  if (startup) Deferred.doneUnsafe(startup.ready, Effect.succeed(result));
 }
 
 function cleanupProcessHandles(session: TerminalSessionState): void {
@@ -2164,7 +2164,10 @@ interface TerminalManagerOptions {
   /** What integrated terminals get as BROWSER unless they already have one. */
   browserCommand?: string;
   subprocessInspector?: TerminalSubprocessInspector;
-  processTable?: NativeTelemetryClient.NativeTelemetryClient["Service"]["processTable"];
+  processTable?: Effect.Effect<
+    ReadonlyArray<ResourceMonitorProcessTableEntry>,
+    TerminalSubprocessCheckError
+  >;
   foregroundProcessGroup?: (terminalPid: number) => Effect.Effect<number | null>;
   canonicalInput?: (process: PtyAdapter.PtyProcess) => Effect.Effect<boolean | undefined>;
   subprocessPollIntervalMs?: number;
@@ -2307,7 +2310,11 @@ export const make = Effect.fn("TerminalManager.make")(function* (
   return yield* makeWithOptions({
     logsDir: terminalLogsDir,
     ptyAdapter,
-    processTable: nativeTelemetry.processTable,
+    processTable: nativeTelemetry.processTable.pipe(
+      Effect.mapError(
+        (cause) => new TerminalSubprocessCheckError({ cause, command: "resource-monitor" }),
+      ),
+    ),
     managedBinaryCacheDir: providerStatusCacheDir,
     managedBinaryToolsDir: path.join(baseDir, "tools"),
     ...(browserCommand === undefined ? {} : { browserCommand }),
@@ -2378,17 +2385,28 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     fallbackTimeout: Duration.Input,
   ): Effect.Effect<{
     readonly snapshot: Result.Result<TerminalProcessTableSnapshot, TerminalSubprocessCheckError>;
+    readonly snapshotSucceeded: boolean;
     readonly queryElapsedMs: number;
   }> =>
     options.processTable
       ? options.processTable.pipe(
           Effect.map((entries) => ({
             snapshot: Result.succeed(processTableSnapshotFromProcesses(entries)),
+            snapshotSucceeded: true,
             queryElapsedMs: 0,
           })),
-          Effect.catch(() => fallbackProcessTableSnapshot(fallbackTimeout)),
+          Effect.catch(() =>
+            fallbackProcessTableSnapshot(fallbackTimeout).pipe(
+              Effect.map((fallback) => ({ ...fallback, snapshotSucceeded: false })),
+            ),
+          ),
         )
-      : fallbackProcessTableSnapshot(fallbackTimeout);
+      : fallbackProcessTableSnapshot(fallbackTimeout).pipe(
+          Effect.map((fallback) => ({
+            ...fallback,
+            snapshotSucceeded: Result.isSuccess(fallback.snapshot),
+          })),
+        );
   const foregroundProcessGroup =
     options.foregroundProcessGroup ??
     ((terminalPid: number) =>
@@ -2443,34 +2461,40 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     fallbackTimeout: Duration.Input,
   ): Effect.Effect<{
     readonly inspector: Result.Result<TerminalSubprocessInspector, TerminalSubprocessCheckError>;
+    readonly snapshotSucceeded: boolean;
     readonly queryElapsedMs: number;
   }> =>
     customSubprocessInspector !== undefined
       ? Effect.succeed({
           inspector: Result.succeed(customSubprocessInspector),
+          snapshotSucceeded: true,
           queryElapsedMs: 0,
         })
-      : Effect.map(fetchProcessTableSnapshot(fallbackTimeout), ({ snapshot, queryElapsedMs }) => ({
-          inspector: Result.map(
-            snapshot,
-            (table): TerminalSubprocessInspector =>
-              (terminalPid, shell) => {
-                const result = deriveSubprocessInspectResult(table, terminalPid, shell, platform);
-                // Only shell-named childless children are ambiguous; read the foreground group for those alone.
-                if (
-                  result.hasRunningSubprocess ||
-                  platform === "win32" ||
-                  (table.childrenByParent.get(terminalPid)?.length ?? 0) === 0
-                ) {
-                  return Effect.succeed(result);
-                }
-                return Effect.map(foregroundProcessGroup(terminalPid), (group) =>
-                  deriveSubprocessInspectResult(table, terminalPid, shell, platform, group),
-                );
-              },
-          ),
-          queryElapsedMs,
-        }));
+      : Effect.map(
+          fetchProcessTableSnapshot(fallbackTimeout),
+          ({ snapshot, snapshotSucceeded, queryElapsedMs }) => ({
+            inspector: Result.map(
+              snapshot,
+              (table): TerminalSubprocessInspector =>
+                (terminalPid, shell) => {
+                  const result = deriveSubprocessInspectResult(table, terminalPid, shell, platform);
+                  // Only shell-named childless children are ambiguous; read the foreground group for those alone.
+                  if (
+                    result.hasRunningSubprocess ||
+                    platform === "win32" ||
+                    (table.childrenByParent.get(terminalPid)?.length ?? 0) === 0
+                  ) {
+                    return Effect.succeed(result);
+                  }
+                  return Effect.map(foregroundProcessGroup(terminalPid), (group) =>
+                    deriveSubprocessInspectResult(table, terminalPid, shell, platform, group),
+                  );
+                },
+            ),
+            snapshotSucceeded,
+            queryElapsedMs,
+          }),
+        );
   const subprocessPollIntervalMs =
     options.subprocessPollIntervalMs ?? DEFAULT_SUBPROCESS_POLL_INTERVAL_MS;
   const processKillGraceMs = options.processKillGraceMs ?? DEFAULT_PROCESS_KILL_GRACE_MS;
@@ -3892,7 +3916,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     }
     skippedQuietTicks = 0;
 
-    const { inspector, queryElapsedMs } = yield* acquireSubprocessInspector(
+    const { inspector, snapshotSucceeded, queryElapsedMs } = yield* acquireSubprocessInspector(
       PROCESS_TABLE_QUERY_TIMEOUT,
     );
     if (Result.isFailure(inspector)) {
@@ -3981,30 +4005,24 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       const processKey = next.hasRunningSubprocess
         ? `${nextChildLabel}:${next.processIds.toSorted((a, b) => a - b).join(",")}`
         : null;
-      const stable =
-        previous?.process === process &&
-        previous.mark === mark &&
-        previous.processKey === processKey;
-      const idle = stable && !next.hasRunningSubprocess;
-      // A startup file can be waiting in a shell builtin like `read` with no child process.
       if (
-        idle &&
-        session.shellStartup?.waiting &&
-        process &&
-        (yield* canonicalInput(process)) === true
-      ) {
-        return;
-      }
-      if (
+        snapshotSucceeded &&
         session.status === "running" &&
         session.pid === terminalPid &&
         session.process === process &&
         terminalActivityMark(session) === mark
       ) {
-        quietSessions.set(session, { process, mark, processKey, idleSnapshots: stable ? 2 : 1 });
-        if (session.shellStartup && idle) {
-          finishShellStartup(session, "ready");
-        }
+        quietSessions.set(session, {
+          process,
+          mark,
+          processKey,
+          idleSnapshots:
+            previous?.process === process &&
+            previous.mark === mark &&
+            previous.processKey === processKey
+              ? 2
+              : 1,
+        });
       }
     });
 
@@ -4013,7 +4031,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       discard: true,
     });
 
-    return { snapshotSucceeded: true, queryElapsedMs };
+    return { snapshotSucceeded, queryElapsedMs };
   });
 
   let subprocessSnapshotFailureCount = 0;
@@ -4815,13 +4833,36 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     // A startup program such as fastfetch can enter raw mode and flush unread input.
     const startup = session.shellStartup;
     if (startup && input.afterShellStartup) {
-      startup.waiting++;
-      const result = yield* Deferred.await(startup.ready).pipe(
+      // Share one quiet period so a later script cannot overtake the first.
+      const ready = Deferred.await(startup.ready);
+      const watch =
+        startup.waiting++ === 0
+          ? waitForShellQuiet(
+              () => terminalActivityMark(session),
+              () => session.hasRunningSubprocess,
+            ).pipe(
+              Effect.raceFirst(ready),
+              Effect.map((result) => {
+                if (result === "quiet" && session.shellStartup === startup) {
+                  finishShellStartup(session, "ready");
+                }
+              }),
+              Effect.forkIn(workerScope, { startImmediately: true }),
+            )
+          : Effect.void;
+      const result = yield* watch.pipe(
+        Effect.andThen(ready),
         Effect.timeoutOrElse({
           duration: rawInputWait,
           orElse: () => Effect.fail(writeError("Shell startup timed out")),
         }),
-        Effect.ensuring(Effect.sync(() => startup.waiting--)),
+        Effect.ensuring(
+          Effect.sync(() => {
+            if (--startup.waiting === 0 && session.shellStartup === startup) {
+              finishShellStartup(session, "cancelled");
+            }
+          }),
+        ),
       );
       if (result === "cancelled") {
         return yield* writeError("Input cancelled before the shell was ready");

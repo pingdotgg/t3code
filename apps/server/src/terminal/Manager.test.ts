@@ -54,7 +54,6 @@ import * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ProcessRunner from "../processRunner.ts";
-import * as NativeTelemetryClient from "../resourceTelemetry/NativeTelemetryClient.ts";
 import * as WindowsProcessTable from "../process/windowsProcessTable.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
@@ -242,7 +241,10 @@ interface CreateManagerOptions {
     readonly processIds: ReadonlyArray<number>;
   }>;
   // `null` reads ps or WMI through the provided ProcessRunner.
-  processTable?: NativeTelemetryClient.NativeTelemetryClient["Service"]["processTable"] | null;
+  processTable?: Effect.Effect<
+    ReadonlyArray<{ readonly pid: number; readonly ppid: number; readonly name: string }>,
+    never
+  > | null;
   foregroundProcessGroup?: (terminalPid: number) => Effect.Effect<number | null>;
   canonicalInput?: (process: PtyAdapter.PtyProcess) => Effect.Effect<boolean | undefined>;
   subprocessPollIntervalMs?: number;
@@ -1009,12 +1011,17 @@ it.layer(
     }).pipe(Effect.provide(TestClock.layer())),
   );
 
-  it.effect.each(["prompt", "quiet", "close", "interrupt"] as const)(
+  it.effect.each(["prompt", "quiet", "busy", "close", "interrupt"] as const)(
     "holds scripts during startup but passes through user input (%s)",
     (outcome) =>
       Effect.gen(function* () {
+        let busy = outcome === "busy";
         const { manager, ptyAdapter } = yield* createManager(5, {
-          shellResolver: () => "/bin/fish",
+          shellResolver: () => (outcome === "quiet" ? "/bin/bash" : "/bin/fish"),
+          canonicalInput: () => Effect.succeed(true),
+          processTable: Effect.sync(() =>
+            busy ? [{ pid: 9001, ppid: 9000, name: "fastfetch" }] : [],
+          ),
         });
         yield* manager.open(openInput());
         const target = { threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID };
@@ -1038,8 +1045,21 @@ it.layer(
         const next = yield* manager
           .write({ ...target, data: "test\r", afterShellStartup: true })
           .pipe(Effect.forkScoped({ startImmediately: true }));
-        if (outcome === "quiet") yield* TestClock.adjust("3 seconds");
-        else {
+        if (outcome === "busy") {
+          yield* TestClock.adjust("7 seconds");
+          expect(shell.writes).toEqual(["y\r"]);
+          busy = false;
+          shell.emitData("ready> ");
+          yield* TestClock.adjust("6 seconds");
+          expect(shell.writes).toEqual(["y\r", "dev\r", "test\r"]);
+        } else if (outcome === "quiet") {
+          yield* TestClock.adjust("2 seconds");
+          shell.emitData("custom> ");
+          yield* TestClock.adjust("2 seconds");
+          expect(shell.writes).toEqual(["y\r"]);
+          yield* TestClock.adjust("2 seconds");
+          expect(shell.writes).toEqual(["y\r", "dev\r", "test\r"]);
+        } else {
           shell.emitData("prompt\x1b[?20");
           shell.emitData("04h");
         }
@@ -1048,55 +1068,6 @@ it.layer(
         yield* script;
         expect(shell.writes).toEqual(["y\r", "dev\r", "test\r", "dev\r"]);
       }).pipe(Effect.provide([TestClock.layer(), layerWithHostPlatform("linux")])),
-  );
-
-  it.effect("uses ps to release a script after startup when native telemetry is unavailable", () =>
-    Effect.gen(function* () {
-      let busy = true;
-      let canonical = false;
-      const { manager, ptyAdapter } = yield* createManager(5, {
-        shellResolver: () => "/bin/bash",
-        canonicalInput: () => Effect.succeed(canonical),
-        processTable: Effect.fail(
-          new NativeTelemetryClient.NativeTelemetryUnavailable({ reason: "unavailable" }),
-        ),
-      }).pipe(
-        Effect.provideService(ProcessRunner.ProcessRunner, {
-          run: () =>
-            Effect.sync(() => ({
-              stdout: busy ? "9000 1 bash\n9001 9000 fastfetch\n" : "9000 1 bash\n",
-              stderr: "",
-              code: ChildProcessSpawner.ExitCode(0),
-              timedOut: false,
-              stdoutTruncated: false,
-              stderrTruncated: false,
-              stdoutInvalidUtf8: false,
-              stderrInvalidUtf8: false,
-            })),
-        }),
-      );
-      yield* manager.open(openInput());
-      const shell = ptyAdapter.processes[0]!;
-      shell.onKill = () => shell.emitExit({ exitCode: 0, signal: 0 });
-      const pending = yield* manager
-        .write({
-          threadId: "thread-1",
-          terminalId: DEFAULT_TERMINAL_ID,
-          data: "dev\r",
-          afterShellStartup: true,
-        })
-        .pipe(Effect.forkScoped({ startImmediately: true }));
-      yield* TestClock.adjust("3 seconds");
-      expect(shell.writes).toEqual([]);
-      busy = false;
-      canonical = true;
-      yield* TestClock.adjust("10 seconds");
-      expect(shell.writes).toEqual([]);
-      canonical = false;
-      yield* TestClock.adjust("3 seconds");
-      expect(shell.writes).toEqual(["dev\r"]);
-      yield* Fiber.join(pending);
-    }).pipe(Effect.provide([TestClock.layer(), layerWithHostPlatform("linux")])),
   );
 
   it.effect.each(["raw", "close", "deadline"] as const)(

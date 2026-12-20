@@ -22,7 +22,11 @@ import * as Schema from "effect/Schema";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
-import { BRACKETED_PASTE_ON, lineEditorReading } from "../terminal/shellReadiness.ts";
+import {
+  BRACKETED_PASTE_ON,
+  lineEditorReading,
+  waitForShellQuiet,
+} from "../terminal/shellReadiness.ts";
 import * as ProjectService from "./ProjectService.ts";
 import { cutGraphemes } from "./WorktreeSetupTracker.ts";
 
@@ -164,9 +168,6 @@ function stripTerminalControl(text: string): string {
     )
     .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, "");
 }
-
-// Longer than one subprocess poll plus its ps timeout, so a startup prompt is seen as busy first.
-const SHELL_QUIET_FALLBACK = "3 seconds";
 
 type CompletionShell = "posix" | "fish" | "nushell" | "powershell";
 
@@ -433,16 +434,11 @@ export const make = Effect.gen(function* () {
         }
         return reading ? Deferred.succeed(outcome, "ready").pipe(Effect.asVoid) : Effect.void;
       });
-      // A startup prompt runs as a child process, so a busy shell keeps waiting for the user.
-      const quiet = Effect.gen(function* () {
-        while (true) {
-          const seen = activity;
-          yield* Effect.sleep(SHELL_QUIET_FALLBACK);
-          if (activity !== seen) continue;
-          if (!busy) return "quiet" as const;
-          yield* input.onStartupPrompt;
-        }
-      });
+      const quiet = waitForShellQuiet(
+        () => activity,
+        () => busy,
+        input.onStartupPrompt,
+      );
       // Restored history can hold a previous shell's line editor state, so only live output counts.
       const wait = Deferred.await(outcome).pipe(Effect.raceFirst(quiet));
       return { wait, unsubscribe };
