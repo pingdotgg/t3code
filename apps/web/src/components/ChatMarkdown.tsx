@@ -257,6 +257,7 @@ import {
   nodeToPlainText,
 } from "./chat/MarkdownCodeBlock.logic";
 import { reportMarkdownActionFailure } from "./chat/markdownActionFailure";
+import { isMarkdownCodeBlock } from "../markdown/wordsHast";
 
 const isAssetNotFoundError = Schema.is(AssetWorkspaceAssetNotFoundError);
 
@@ -2238,8 +2239,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
       return <pre {...props}>{children}</pre>;
     }
 
-    // Words gives generated Markdown blocks a source position and leaves raw HTML unpositioned.
-    const rawHtml = !node?.position;
+    const rawHtml = !isMarkdownCodeBlock(node);
     const language = extractFenceLanguage(codeBlock.className);
     const fenceTitle = extractFenceTitle(extractPreCodeMeta(node));
     const highlightedCode = (

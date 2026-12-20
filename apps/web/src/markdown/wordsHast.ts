@@ -176,15 +176,23 @@ interface Tokenized {
   readonly root: Root;
   /** Elements with a `data-sourcepos`, which raw HTML can write too. */
   readonly positioned: Element[];
+  /** `<pre>` elements in document order, and whether each had `data-sourcepos`. */
+  readonly codeBlocks: Array<{ readonly element: Element; readonly positioned: boolean }>;
   /** `<br />` elements followed by `\n`; raw `<br />\n` can match this shape until filtered. */
   readonly hardBreaks: Array<{ readonly element: Element; readonly raw: boolean }>;
 }
 
 const markdownHardBreaks = new WeakSet<Element>();
+const markdownCodeBlocks = new WeakSet<Element>();
 
 /** Whether `node` is a Markdown hard line break from Words, not a raw HTML `<br>`. */
 export function isMarkdownHardBreak(node: ElementContent | undefined): boolean {
   return node?.type === "element" && markdownHardBreaks.has(node);
+}
+
+/** Whether `node` is a Markdown code block from Words, not a raw HTML `<pre>`. */
+export function isMarkdownCodeBlock(node: ElementContent | undefined): boolean {
+  return node?.type === "element" && markdownCodeBlocks.has(node);
 }
 
 /**
@@ -198,6 +206,7 @@ function tokenize(
 ): Tokenized {
   const root: Root = { type: "root", children: [] };
   const positioned: Element[] = [];
+  const codeBlocks: Array<{ readonly element: Element; readonly positioned: boolean }> = [];
   const hardBreaks: Array<{ readonly element: Element; readonly raw: boolean }> = [];
   const stack: Array<Root | Element> = [root];
   let svgDepth = 0;
@@ -347,7 +356,8 @@ function tokenize(
       children: [],
     };
     const sourcepos = element.properties.dataSourcepos;
-    if (typeof sourcepos === "string") {
+    const hasSourcepos = typeof sourcepos === "string";
+    if (hasSourcepos) {
       delete element.properties.dataSourcepos;
       const [start, end] = sourcepos.split("-").map((byte) => offsetOf(Number(byte)));
       element.position = {
@@ -355,6 +365,9 @@ function tokenize(
         end: { line: 1, column: end! + 1, offset: end! },
       };
       positioned.push(element);
+    }
+    if (!inSvg && tagName === "pre") {
+      codeBlocks.push({ element, positioned: hasSourcepos });
     }
     const parent = stack.at(-1)!;
     (parent.children as ElementContent[]).push(element);
@@ -418,7 +431,7 @@ function tokenize(
     end.value = end.value.replace(/\n$/, "");
     if (end.value.trim() === "") root.children.pop();
   }
-  return { root, positioned, hardBreaks };
+  return { root, positioned, codeBlocks, hardBreaks };
 }
 
 const positionKey = (node: Element) =>
@@ -449,18 +462,18 @@ function hasRawHeading(source: string, options: RenderOptions): boolean {
  */
 function parse(markdown: string, options: RenderOptions): Root {
   const offsetOf = utf16Offsets(markdown);
-  const render = (escapeHtml?: true) =>
+  const render = (override?: Partial<RenderOptions>) =>
     tokenize(
       decoder.decode(
         renderToHtml(markdown, {
           ...options,
-          ...(escapeHtml ? { escapeHtml } : {}),
           sourcePositions: true,
+          ...override,
         }),
       ),
       offsetOf,
     );
-  const { root, positioned, hardBreaks } = render();
+  const { root, positioned, codeBlocks, hardBreaks } = render();
   // Only alert detection asks which breaks are Markdown's, so skip the probe render without a marker.
   if (hardBreaks.length > 0 && markdown.includes("[!")) {
     if (options.escapeHtml || options.skipHtml || !markdown.includes("<br />")) {
@@ -483,8 +496,30 @@ function parse(markdown: string, options: RenderOptions): Root {
       }
     }
   }
-  if (!options.escapeHtml && !options.skipHtml && /data-sourcepos/i.test(markdown)) {
-    verifyPositions(positioned, render(true).positioned);
+  const hasRawSourcepos =
+    !options.escapeHtml && !options.skipHtml && /data-sourcepos/i.test(markdown);
+  if (hasRawSourcepos) {
+    verifyPositions(positioned, render({ escapeHtml: true }).positioned);
+  }
+  if (codeBlocks.some((block) => block.positioned)) {
+    if (!hasRawSourcepos) {
+      for (const block of codeBlocks) {
+        if (block.positioned) markdownCodeBlocks.add(block.element);
+      }
+    } else {
+      const unpositioned = render({ sourcePositions: false }).codeBlocks;
+      if (unpositioned.length === codeBlocks.length) {
+        for (let index = 0; index < codeBlocks.length; index++) {
+          if (codeBlocks[index]!.positioned && !unpositioned[index]!.positioned) {
+            markdownCodeBlocks.add(codeBlocks[index]!.element);
+          }
+        }
+      } else {
+        for (const block of codeBlocks) {
+          if (block.element.position) markdownCodeBlocks.add(block.element);
+        }
+      }
+    }
   }
   if (options.math && markdown.includes("$")) {
     for (const node of positioned) {
@@ -1558,6 +1593,42 @@ function applyFootnoteMode(hast: Root, mode: NonNullable<MarkdownExtensions["foo
   hast.children = kept;
 }
 
+function markMarkdownCodeBlocks(tree: Root): string | null {
+  let marker: string | null = null;
+  const visit = (node: Root | Element) => {
+    for (const child of node.children) {
+      if (child.type !== "element") continue;
+      if (child.tagName === "pre" && markdownCodeBlocks.has(child)) {
+        marker ??= `t3-md-pre-${Math.random().toString(36).slice(2)}`;
+        child.properties.id = marker;
+      } else {
+        visit(child);
+      }
+    }
+  };
+  visit(tree);
+  return marker;
+}
+
+function restoreMarkdownCodeBlocks(hast: Root, marker: string) {
+  const visit = (node: Root | Element) => {
+    for (const child of node.children) {
+      if (child.type !== "element") continue;
+      if (
+        child.tagName === "pre" &&
+        typeof child.properties.id === "string" &&
+        child.properties.id.replace(/^user-content-/, "") === marker
+      ) {
+        delete child.properties.id;
+        markdownCodeBlocks.add(child);
+      } else {
+        visit(child);
+      }
+    }
+  };
+  visit(hast);
+}
+
 /** ChatMarkdown's sanitized hast for `text`, rendered by Words. */
 export function wordsHast(text: string, options: WordsHastOptions): Root {
   const { extensions } = options;
@@ -1609,7 +1680,9 @@ export function wordsHast(text: string, options: WordsHastOptions): Root {
   transform(tree, walk, false, false);
   preserveImageSourceMeta(tree as never);
   normalizeLocalFileLinks(tree as never);
+  const codeBlockMarker = markMarkdownCodeBlocks(tree);
   const hast = sanitizeChatHast(tree);
+  if (codeBlockMarker) restoreMarkdownCodeBlocks(hast, codeBlockMarker);
   if (insights) {
     restorePositions(hast, insights.toOriginal);
     // Stashed math sits outside the tree, and its wrapper copies the offsets when restored.
