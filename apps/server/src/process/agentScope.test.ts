@@ -206,11 +206,27 @@ describe("AgentScope service", () => {
   it.effect(
     "keeps shared Codex scopes running without attributing their OOM to the launch thread",
     () =>
-      withFakeSystemd(({ scope, units, calls }) =>
+      withFakeSystemd(({ scope, units, calls, stateDir, cgroupRoot }) =>
         Effect.gen(function* () {
           const agent = yield* scope.wrap({ command: "agent", args: [], name: "t", threadId: "a" });
-          expect(agent.args).toContain("--property=OOMPolicy=stop");
-          units.set(unitOf(agent), { activeState: "failed", result: "oom-kill" });
+          const agentUnit = unitOf(agent);
+          expect(agent.args).toContain("--property=OOMPolicy=continue");
+          expect(agent.args).not.toContain("--property=OOMPolicy=stop");
+          expect(agent.args).not.toContain("--collect");
+          const ownedControlGroup = `/agents/${ownedAgentSlice(stateDir)}`;
+          units.set("app-t3code-agents.slice", {
+            activeState: "active",
+            result: "success",
+            controlGroup: "/agents",
+          });
+          NodeFS.mkdirSync(NodePath.join(cgroupRoot, ownedControlGroup, agentUnit), {
+            recursive: true,
+          });
+          expect(yield* scope.controlGroups).toEqual({
+            slice: "/agents",
+            scopes: [{ path: `${ownedControlGroup}/${agentUnit}`, threadId: "a", agent: "t" }],
+          });
+          units.set(agentUnit, { activeState: "failed", result: "oom-kill" });
           expect(yield* scope.oomKilled("a")).toBe(true);
 
           const executable = String(agent.args.at(-1));
@@ -234,6 +250,80 @@ describe("AgentScope service", () => {
           ).toEqual([]);
         }),
       ),
+  );
+
+  it.effect(
+    "keeps a per-thread continuing scope owned after a child OOM kill without polling",
+    () =>
+      withFakeSystemd(({ scope, units, calls, cgroupRoot }) =>
+        Effect.gen(function* () {
+          const agent = yield* scope.wrap({ command: "agent", args: [], name: "t", threadId: "a" });
+          const unit = unitOf(agent);
+          const showCount = (target: string) =>
+            calls.filter(([, verb, arg]) => verb === "show" && arg === target).length;
+
+          exitedAgent(units, cgroupRoot, unit, {
+            populated: true,
+            oomKills: 1,
+            oomPolicy: "continue",
+          });
+          const showsBefore = showCount(unit);
+          expect(yield* scope.oomKilled("a")).toBe(false);
+          expect(showCount(unit) - showsBefore).toBe(1);
+
+          yield* scope.stop(unit);
+          expect(stopsOf(calls)).toEqual([["--user", "stop", "--no-block", unit]]);
+
+          expect(yield* scope.kill("a")).toBe(true);
+          expect(NodeFS.readFileSync(NodePath.join(cgroupRoot, unit, "cgroup.kill"), "utf8")).toBe(
+            "1",
+          );
+
+          // Continuing scopes never record Result=oom-kill, so empty or deactivating
+          // scopes return false in one read instead of polling.
+          const emptyUnit = unitOf(
+            yield* scope.wrap({ command: "agent", args: [], name: "t", threadId: "b" }),
+          );
+          exitedAgent(units, cgroupRoot, emptyUnit, {
+            populated: false,
+            oomKills: 1,
+            oomPolicy: "continue",
+          });
+          const emptyShowsBefore = showCount(emptyUnit);
+          expect(yield* scope.oomKilled("b")).toBe(false);
+          expect(showCount(emptyUnit) - emptyShowsBefore).toBe(1);
+
+          const deactivatingUnit = unitOf(
+            yield* scope.wrap({ command: "agent", args: [], name: "t", threadId: "c" }),
+          );
+          exitedAgent(units, cgroupRoot, deactivatingUnit, {
+            populated: true,
+            oomKills: 1,
+            oomPolicy: "continue",
+          });
+          units.get(deactivatingUnit)!.activeState = "deactivating";
+          const deactivatingShowsBefore = showCount(deactivatingUnit);
+          expect(yield* scope.oomKilled("c")).toBe(false);
+          expect(showCount(deactivatingUnit) - deactivatingShowsBefore).toBe(1);
+        }),
+      ),
+  );
+
+  it.effect("omits OOMPolicy and keeps oom-kill labeling on older systemd", () =>
+    withFakeSystemd(
+      ({ scope, units }) =>
+        Effect.gen(function* () {
+          const agent = yield* scope.wrap({ command: "agent", args: [], name: "t", threadId: "a" });
+          const unit = unitOf(agent);
+          expect(agent.args.some((arg) => String(arg).startsWith("--property=OOMPolicy="))).toBe(
+            false,
+          );
+          expect(agent.args).not.toContain("--collect");
+          units.set(unit, { activeState: "failed", result: "oom-kill", oomPolicy: "stop" });
+          expect(yield* scope.oomKilled("a")).toBe(true);
+        }),
+      { oomPolicy: false },
+    ),
   );
 
   it.effect.each([{ oomPolicy: true }, { oomPolicy: false }])(

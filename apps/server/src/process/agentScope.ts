@@ -59,7 +59,7 @@ export interface ScopeState {
   readonly populated: boolean | undefined;
 }
 
-/** Pipes can close before systemd records oom-kill; stopping, empty or OOM-counted scopes remain pending. */
+/** Pipes can close before systemd records oom-kill; continuing scopes never record one. */
 function classifyScope(state: ScopeState): "oom-killed" | "gone" | "running" | "stopping" {
   if (state.result === "oom-kill") return "oom-killed";
   if (
@@ -68,6 +68,9 @@ function classifyScope(state: ScopeState): "oom-killed" | "gone" | "running" | "
     state.activeState === "failed"
   ) {
     return "gone";
+  }
+  if (state.oomPolicy === "continue") {
+    return state.activeState === "deactivating" || state.populated === false ? "gone" : "running";
   }
   if (
     state.activeState === "deactivating" ||
@@ -436,10 +439,10 @@ export const make = Effect.gen(function* () {
       state.populated === false
     )
       return;
-    // The kernel counts OOM kills before signaling the victim. Let OOMPolicy
-    // record the result before a manual stop can overwrite it; an unreadable
-    // counter cannot rule out that race. Older managers need us to stop it, and
-    // a continuing shared scope records no OOM result: a tool's past kill stays counted.
+    // For legacy OOMPolicy=stop scopes, the kernel counts OOM kills before signaling
+    // the victim: let systemd record oom-kill before a manual stop can overwrite it.
+    // Continuing scopes record no OOM result and keep past tool kills counted, so stop
+    // them (and older managers without OOMPolicy) to reap lingering descendants.
     if (
       scope.supportsOomPolicy &&
       state.oomPolicy !== "continue" &&
@@ -550,8 +553,7 @@ export const make = Effect.gen(function* () {
       const unit = unitName(name, "scope");
       // A continuing shared scope cannot attribute a tool's OOM to one thread.
       // Clear the launch thread's previous scope instead.
-      const continuing = shared === true && scope.supportsOomPolicy;
-      const owned = threadId !== undefined && !continuing;
+      const owned = threadId !== undefined && !(shared === true && scope.supportsOomPolicy);
       if (threadId !== undefined)
         yield* track(scope.systemctl, threadId, owned ? unit : undefined, shared === true);
       const systemdScope: AgentSystemdScope = {
@@ -563,9 +565,7 @@ export const make = Effect.gen(function* () {
         // unload the unit even when it fails.
         options: [
           ...SCOPE_OPTIONS,
-          ...(scope.supportsOomPolicy
-            ? [`--property=OOMPolicy=${continuing ? "continue" : "stop"}`]
-            : []),
+          ...(scope.supportsOomPolicy ? ["--property=OOMPolicy=continue"] : []),
           ...(owned ? [] : ["--collect"]),
         ],
       };
