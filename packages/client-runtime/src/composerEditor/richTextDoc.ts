@@ -570,7 +570,7 @@ const ComposerHorizontalRuleExtension = HorizontalRule.extend({
   },
 });
 
-function isTrailingLineAfterRule(doc: ProseMirrorNode, index: number): boolean {
+export function isTrailingLineAfterRule(doc: ProseMirrorNode, index: number): boolean {
   const block = doc.child(index);
   return (
     index === doc.childCount - 1 &&

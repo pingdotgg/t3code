@@ -109,6 +109,7 @@ import {
   ComposerTaskListExtension,
   flatToMarkdown,
   flatToPm,
+  isTrailingLineAfterRule,
   markdownToFlat,
   pmToFlat,
   renumberFollowingItems,
@@ -195,6 +196,7 @@ import {
   type ComposerAttachmentInsertion,
 } from "@t3tools/client-runtime/composer-editor/attachment-insertion";
 import type { ComposerDraftContextRecords } from "./composerContextPresentation";
+import type { VoiceDraftSnapshot } from "@t3tools/client-runtime/voice-input";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
 export interface ComposerPromptEditorHandle {
@@ -202,7 +204,7 @@ export interface ComposerPromptEditorHandle {
   focusAt: (cursor: number) => void;
   focusAtEnd: () => void;
   pasteAtCodeBlockEnd: (text: string) => boolean;
-  readSelectionRange: (purpose?: "dictation") => { start: number; end: number };
+  readSelectionRange: (purpose?: "dictation") => VoiceDraftSnapshot["selection"];
   captureAttachmentInsertion: () => ComposerAttachmentInsertion | undefined;
   waitForComposition: (signal: AbortSignal) => Promise<void> | undefined;
   requestSelectionRange: (value: string, range: { start: number; end: number }) => void;
@@ -2582,15 +2584,23 @@ function ComposerPromptEditorTiptapInner(
         const { value } = readSnapshot();
         if (purpose === "dictation" && richText && editor) {
           const { doc, selection } = editor.state;
-          // Native Select All selects the text, leaving Markdown prefixes outside mapped offsets.
+          // Native Select All spans editable text, skipping Markdown prefixes and leading rules.
+          const range = TextSelection.between(doc.resolve(0), doc.resolve(doc.content.size));
           if (
             selection instanceof AllSelection ||
             (selection instanceof TextSelection &&
               !selection.empty &&
-              selection.from === TextSelection.atStart(doc).from &&
-              selection.to === TextSelection.atEnd(doc).to)
+              selection.from === range.from &&
+              selection.to === range.to)
           ) {
-            return { start: 0, end: value.length };
+            const last = doc.lastChild;
+            return {
+              start: 0,
+              end: value.length,
+              appendOnNewLine:
+                (last?.type.name === "codeBlock" && Boolean(last.attrs.close)) ||
+                isTrailingLineAfterRule(doc, doc.childCount - 1),
+            };
           }
         }
         return selectionRangeRef.current;

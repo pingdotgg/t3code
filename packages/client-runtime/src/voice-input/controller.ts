@@ -91,7 +91,11 @@ export function voiceInputBlocksSubmission(state: VoiceInputState): boolean {
 export type VoiceDraftSnapshot = {
   readonly ownerKey: string;
   readonly text: string;
-  readonly selection: { readonly start: number; readonly end: number };
+  readonly selection: {
+    readonly start: number;
+    readonly end: number;
+    readonly appendOnNewLine?: boolean;
+  };
 };
 
 export type VoiceRecorderStatus = {
@@ -227,7 +231,9 @@ export function resolveTranscriptCommit(
   const isEmptySelection = start === end;
   const language = locale.split(/[-_]/)[0]!.toLowerCase();
   let insertion = replacement;
-  if (isEmptySelection && !WORD_SPACELESS_LANGUAGES.has(language)) {
+  if (keepsDraft && captured.selection.appendOnNewLine) {
+    insertion = `\n${replacement}`;
+  } else if (isEmptySelection && !WORD_SPACELESS_LANGUAGES.has(language)) {
     const auto = language === "auto";
     // Auto has no resolved locale: space known word-separated scripts without changing CJK.
     // Bengali and Devanagari vowel signs also match \p{M}; (?!\p{M}) keeps the base match linear,
