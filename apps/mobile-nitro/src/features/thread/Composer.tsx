@@ -1003,16 +1003,9 @@ export const Composer = memo(function Composer(props: {
     keptAttachments.length > 0 ||
     (queuedEdit === null && reviewCommentCount > 0);
   const workspaceBlocked = props.workspaceMissing === true && queuedEdit === null;
-  const sendOpen =
-    !workspaceBlocked &&
-    !importsPending &&
-    attachmentBlock === null &&
-    !operateDenied &&
-    !modelUnavailable &&
-    !savingEdit &&
-    !uploading &&
-    !handingOff &&
-    !sendInFlight;
+  const sendBlocked =
+    workspaceBlocked || attachmentBlock !== null || operateDenied || modelUnavailable;
+  const sendOpen = !sendBlocked && !importsPending && canEdit && !sendInFlight;
   const canSend = hasContent && sendOpen && !dictating;
   // Send stops the microphone. Check the draft again once the recording or transcript lands.
   const canSendDictation =
@@ -1345,13 +1338,13 @@ export const Composer = memo(function Composer(props: {
       queuedFollowUp.current = { draftKey, followUp };
     }
   };
-  // A blocked attachment needs editing again, even while the transcript is still on its way.
+  // Cancel only the queued send so the transcript can still reach the editable draft.
   useEffect(() => {
-    if (dictation.sendQueued && attachmentBlock !== null) {
+    if (dictation.sendQueued && sendBlocked) {
       queuedFollowUp.current = null;
       globalVoiceSession.cancelPendingSend(composerKey);
     }
-  }, [dictation.sendQueued, attachmentBlock, composerKey]);
+  }, [dictation.sendQueued, sendBlocked, composerKey]);
   const sendAfterDictation = useEffectEvent(() => {
     if (!sendOpen || sendInFlightRef.current || !attachmentsCurrent()) return;
     const queued = queuedFollowUp.current;
