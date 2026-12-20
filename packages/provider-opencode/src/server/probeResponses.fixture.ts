@@ -19,6 +19,11 @@ export const OPENCODE_2_RESPONSES = {
     body: '{"version":"2.0.18","pid":2393556,"urls":["http://127.0.0.1:48771"],"paths":{"tmp":"/tmp/opencode"}}',
   },
   "/global/health": { status: 200, contentType: "text/html", body: SPA_HTML },
+  "/api/plugin": {
+    status: 200,
+    contentType: "application/json",
+    body: '{"location":{"directory":"/work"},"data":[{"id":"opencode.config.provider","source":{"type":"builtin"},"features":{"server":true},"state":{"status":"active"}}]}',
+  },
   unauthorized: {
     status: 401,
     contentType: "application/json",

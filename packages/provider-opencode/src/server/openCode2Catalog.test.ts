@@ -9,6 +9,7 @@ import { HttpClient, HttpClientResponse } from "effect/http";
 import { describe } from "vite-plus/test";
 
 import { loadOpenCode2Catalog, loadOpenCode2DirectoryCatalog } from "./openCode2Catalog.ts";
+import { OPENCODE_2_RESPONSES } from "./probeResponses.fixture.ts";
 import { makeOpenCode2ModelLoader, readSettledOpenCode2Catalog } from "./status.ts";
 import * as OpenCode2Client from "./v2/OpenCode2Client.ts";
 
@@ -33,7 +34,10 @@ const layerServerReplying = (
         if (hanging.includes(path)) {
           return yield* Effect.never;
         }
-        const recorded = bodies[path];
+        const recorded =
+          path === "/api/plugin" && !("/api/plugin" in bodies)
+            ? OPENCODE_2_RESPONSES["/api/plugin"].body
+            : bodies[path];
         const reply = Effect.isEffect(recorded) ? yield* recorded : recorded;
         const { status, body } =
           reply === undefined
@@ -99,6 +103,58 @@ describe("loadOpenCode2Catalog", () => {
         models.map((model) => model.isDefault),
         [undefined, true],
       );
+    }),
+  );
+
+  // regression: #44343 a cold location serves only built-in models until its plugins activate
+  it.effect("lists custom and account models once a cold location's plugins activate", () =>
+    Effect.gen(function* () {
+      const activatedAt = (yield* Clock.currentTimeMillis) + 2_000;
+      const activated = <A>(before: A, after: A) =>
+        Effect.map(Clock.currentTimeMillis, (now) => (now >= activatedAt ? after : before));
+      const builtinModels = JSON.stringify({
+        ...JSON.parse(MODELS_BODY),
+        data: JSON.parse(MODELS_BODY).data.slice(1),
+      });
+      const load = yield* makeOpenCode2ModelLoader(
+        readCatalog({
+          "/api/plugin": activated(
+            '{"location":{"directory":"/project"},"data":[]}',
+            OPENCODE_2_RESPONSES["/api/plugin"].body,
+          ),
+          "/api/model": activated(builtinModels, MODELS_BODY),
+          "/api/provider": PROVIDERS_BODY,
+        }),
+      );
+      const fiber = yield* Effect.forkChild(load);
+      yield* TestClock.adjust("10 seconds");
+
+      assert.deepStrictEqual(
+        (yield* Fiber.join(fiber)).map((model) => model.providerID),
+        ["opencode-go", "opencode"],
+      );
+    }),
+  );
+
+  it.effect.each([
+    { name: "without the plugin route", plugins: { status: 404, body: "{}" }, wait: "0 millis" },
+    {
+      name: "that never lists a plugin",
+      plugins: '{"location":{"directory":"/project"},"data":[]}',
+      wait: "5 seconds",
+    },
+  ] as const)("lists models from a server $name", ({ plugins, wait }) =>
+    Effect.gen(function* () {
+      const fiber = yield* Effect.forkChild(
+        readCatalog({
+          "/api/plugin": plugins,
+          "/api/model": MODELS_BODY,
+          "/api/provider": PROVIDERS_BODY,
+        }),
+      );
+      yield* TestClock.adjust(wait);
+
+      assert.strictEqual((yield* Fiber.join(fiber)).length, 2);
     }),
   );
 
