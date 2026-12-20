@@ -328,7 +328,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     const probedSnapshot = yield* input.checkProvider.pipe(
       Effect.provideService(DeferringFailedCheck, options?.deferFailure === true),
     );
-    // One failed periodic check over a ready provider is often transient; recheck before showing it.
+    // One failed check over a ready provider is often transient; recheck before showing it.
     if (
       options?.deferFailure === true &&
       probedSnapshot.status === "error" &&
@@ -337,6 +337,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       const { snapshot } = yield* Ref.get(snapshotStateRef);
       if (snapshot.enabled && snapshot.status === "ready") {
         yield* Ref.set(recheckPendingRef, true);
+        yield* Queue.offer(refreshIntervalChanges, undefined);
         return snapshot;
       }
     }
@@ -406,8 +407,8 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
           ] as const;
         });
         yield* Ref.set(settingsRef, nextSettings);
-        if (input.retryCheckSoon !== undefined) {
-          const retry = input.retryCheckSoon(snapshot);
+        if (input.retryCheckSoon !== undefined || input.modelCatalogMaxAge !== undefined) {
+          const retry = input.retryCheckSoon?.(snapshot) ?? false;
           // Wake the interval loop so its next sleep matches this check, wherever the check ran.
           if ((yield* Ref.getAndSet(recheckPendingRef, retry)) !== retry) {
             yield* Queue.offer(refreshIntervalChanges, undefined);
@@ -509,7 +510,10 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
           if (!snapshot.enabled || snapshot.status !== "ready") return;
           const cutoff = DateTime.subtractDuration(yield* DateTime.now, modelCatalogMaxAge);
           if (snapshot.checkedAt <= DateTime.formatIso(cutoff)) {
-            yield* applySnapshotBase(yield* input.getSettings, { forceRefresh: true });
+            yield* applySnapshotBase(yield* input.getSettings, {
+              forceRefresh: true,
+              deferFailure: !(yield* Ref.get(recheckPendingRef)),
+            });
           }
         }),
       )
@@ -654,15 +658,18 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     input.refreshOnInterval !== false &&
     (typeof input.refreshOnInterval !== "function" || input.refreshOnInterval(snapshot));
 
-  const refreshOnInterval = Effect.fn("ManagedServerProvider.refreshOnInterval")(function* (
-    deferFailure: boolean,
-  ) {
+  const refreshOnInterval = Effect.fn("ManagedServerProvider.refreshOnInterval")(function* () {
     const { snapshot } = yield* Ref.get(snapshotStateRef);
     if (!snapshot.enabled) return;
-    const usageRead = intervalUsageRead(snapshot);
+    // A deferred probe leaves a ready snapshot that would normally skip the full check.
+    const recheck = yield* Ref.getAndSet(recheckPendingRef, false);
+    const usageRead = recheck ? undefined : intervalUsageRead(snapshot);
     if (!usageRead) {
-      if (needsProviderRefresh(snapshot)) {
-        yield* applySnapshotBase(yield* input.getSettings, { forceRefresh: true, deferFailure });
+      if (recheck || needsProviderRefresh(snapshot)) {
+        yield* applySnapshotBase(yield* input.getSettings, {
+          forceRefresh: true,
+          deferFailure: !recheck,
+        });
       }
       return;
     }
@@ -675,7 +682,9 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     // republish a snapshot that differs in checkedAt.
     if (
       !state.snapshot.enabled ||
-      (!intervalUsageRead(state.snapshot) && !needsProviderRefresh(state.snapshot))
+      (!(yield* Ref.get(recheckPendingRef)) &&
+        !intervalUsageRead(state.snapshot) &&
+        !needsProviderRefresh(state.snapshot))
     ) {
       return false;
     }
@@ -739,11 +748,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
               ? shouldRefreshOnInterval.pipe(
                   Effect.flatMap((shouldRefresh) =>
                     shouldRefresh
-                      ? Ref.set(recheckPendingRef, false).pipe(
-                          Effect.andThen(
-                            refreshSemaphore.withPermits(1)(refreshOnInterval(!recheckPending)),
-                          ),
-                        )
+                      ? refreshSemaphore.withPermits(1)(refreshOnInterval())
                       : Effect.void,
                   ),
                 )
