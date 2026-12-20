@@ -1,10 +1,18 @@
 import type {
+  OrchestrationV2ProviderThread,
   OrchestrationV2Run,
   OrchestrationV2ThreadProjection,
+  OrchestrationV2TurnItem,
   ScheduledTaskId,
 } from "@t3tools/contracts";
 
 import { cancelledBeforeStart } from "./RestartBackgroundNote.ts";
+
+type Prompt = Extract<OrchestrationV2TurnItem, { type: "user_message" }>;
+type PromptIndex = { byRun: Map<string, Prompt>; byMessage: Map<string, Prompt> };
+
+// Projection turnItems arrays are replaced rather than mutated in place, so each list is indexed once.
+const promptIndexes = new WeakMap<ReadonlyArray<OrchestrationV2TurnItem>, PromptIndex>();
 
 /** A fresh-session schedule run starts a side conversation; the thread's own one continues past it. */
 export function isScheduledFreshRun(
@@ -21,16 +29,21 @@ export function scheduledRunTaskId(
 ): ScheduledTaskId | undefined {
   // A steering restart replaces userMessageId; the run's first prompt still records its origin.
   // A command read loads these prompts for every fresh-context run and the thread's first run.
-  let prompt: OrchestrationV2ThreadProjection["turnItems"][number] | undefined;
-  for (const item of turnItems) {
-    if (item.type !== "user_message") continue;
-    if (item.runId === run.id) {
-      if (prompt?.runId !== run.id || item.ordinal < prompt.ordinal) prompt = item;
-    } else if (prompt === undefined && item.messageId === run.userMessageId) {
-      prompt = item;
+  if (turnItems.length === 0) return undefined;
+  let index = promptIndexes.get(turnItems);
+  if (index === undefined) {
+    index = { byRun: new Map(), byMessage: new Map() };
+    for (const item of turnItems) {
+      if (item.type !== "user_message") continue;
+      if (item.runId !== null) {
+        const first = index.byRun.get(item.runId);
+        if (first === undefined || item.ordinal < first.ordinal) index.byRun.set(item.runId, item);
+      }
+      if (!index.byMessage.has(item.messageId)) index.byMessage.set(item.messageId, item);
     }
+    promptIndexes.set(turnItems, index);
   }
-  return prompt?.type === "user_message" ? prompt.scheduledTaskId : undefined;
+  return (index.byRun.get(run.id) ?? index.byMessage.get(run.userMessageId))?.scheduledTaskId;
 }
 
 /** Ordinal of the latest started, not rolled back, fresh-context run. Runs before it never reach a provider again. */
@@ -66,4 +79,53 @@ export function turnItemsSinceContextBoundary(
     boundary,
     turnItems: projection.turnItems.filter((item) => item.runId !== null && kept.has(item.runId)),
   };
+}
+
+/**
+ * Root provider threads another one has compacted past: resuming one would bring back the
+ * history that compaction dropped, so a switch back starts a new session from a handoff instead.
+ */
+export function providerThreadsRetiredByCompaction(
+  projection: Pick<
+    OrchestrationV2ThreadProjection,
+    "thread" | "providerThreads" | "runs" | "turnItems"
+  >,
+  completedCompactions: ReadonlyArray<OrchestrationV2TurnItem>,
+): ReadonlySet<OrchestrationV2ProviderThread["id"]> {
+  const roots = projection.providerThreads.filter(
+    (providerThread) =>
+      providerThread.appThreadId === projection.thread.id && providerThread.ownerNodeId === null,
+  );
+  const rootIds = new Set(roots.map((providerThread) => providerThread.id));
+  // A fresh-session schedule run compacts its own side conversation, not the thread's.
+  const ordinalOf = new Map(
+    projection.runs.flatMap((run) =>
+      run.status === "rolled_back" || isScheduledFreshRun(run, projection.turnItems)
+        ? []
+        : [[run.id, run.ordinal] as const],
+    ),
+  );
+  const compactedAt = new Map<OrchestrationV2ProviderThread["id"], number>();
+  for (const item of completedCompactions) {
+    if (item.type !== "compaction" || item.status !== "completed") continue;
+    if (item.providerThreadId === null || !rootIds.has(item.providerThreadId)) continue;
+    const ordinal = item.runId === null ? undefined : ordinalOf.get(item.runId);
+    if (ordinal === undefined) continue;
+    compactedAt.set(
+      item.providerThreadId,
+      Math.max(ordinal, compactedAt.get(item.providerThreadId) ?? 0),
+    );
+  }
+  const retired = new Set<OrchestrationV2ProviderThread["id"]>();
+  for (const providerThread of roots) {
+    const lastRunOrdinal = providerThread.lastRunOrdinal;
+    if (lastRunOrdinal === null) continue;
+    for (const [compactedId, ordinal] of compactedAt) {
+      if (compactedId !== providerThread.id && ordinal > lastRunOrdinal) {
+        retired.add(providerThread.id);
+        break;
+      }
+    }
+  }
+  return retired;
 }
