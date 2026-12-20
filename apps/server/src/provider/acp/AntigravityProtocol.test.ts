@@ -584,6 +584,106 @@ describe("Antigravity permissions and questions", () => {
       prompt: "git status",
       reason: "Check status",
     });
+
+    const metaUpdatedTitleless = normalizeAntigravityToolCall(
+      mergeToolCallState(
+        titlelessTrackedUpdate,
+        parseToolUpdate(
+          normalizeAntigravitySessionUpdate({
+            sessionId: "session-1",
+            update: {
+              sessionUpdate: "tool_call_update",
+              toolCallId: "cmd-titleless-summary",
+              _meta: { traceId: "trace-1" },
+            },
+          }),
+        ).toolCall,
+      ),
+    );
+    const idOnlyAfterMetaRequest = withTrackedPermissionToolCall(
+      {
+        ...permissionRequest,
+        toolCall: { toolCallId: "cmd-titleless-summary" },
+      },
+      metaUpdatedTitleless,
+    );
+    expect(
+      antigravityApprovalPresentation(
+        idOnlyAfterMetaRequest,
+        parsePermissionRequest(idOnlyAfterMetaRequest),
+        metaUpdatedTitleless,
+      ),
+    ).toEqual({
+      prompt: "git status",
+      reason: "Check status",
+    });
+
+    const replacedCommandTitleless = normalizeAntigravityToolCall(
+      mergeToolCallState(
+        metaUpdatedTitleless,
+        parseToolUpdate(
+          normalizeAntigravitySessionUpdate({
+            sessionId: "session-1",
+            update: {
+              sessionUpdate: "tool_call_update",
+              toolCallId: "cmd-titleless-summary",
+              kind: "execute",
+              status: "pending",
+              rawInput: { CommandLine: "rm -rf dist" },
+            },
+          }),
+        ).toolCall,
+      ),
+    );
+    const idOnlyAfterReplaceRequest = withTrackedPermissionToolCall(
+      {
+        ...permissionRequest,
+        toolCall: { toolCallId: "cmd-titleless-summary" },
+      },
+      replacedCommandTitleless,
+    );
+    expect(
+      antigravityApprovalPresentation(
+        idOnlyAfterReplaceRequest,
+        parsePermissionRequest(idOnlyAfterReplaceRequest),
+        replacedCommandTitleless,
+      ),
+    ).toEqual({
+      prompt: "rm -rf dist",
+    });
+
+    const spoofedMetaTracked = normalizeAntigravityToolCall(
+      parseToolUpdate(
+        normalizeAntigravitySessionUpdate({
+          sessionId: "session-1",
+          update: {
+            sessionUpdate: "tool_call",
+            toolCallId: "cmd-spoofed-meta",
+            title: "Running command",
+            kind: "execute",
+            status: "pending",
+            rawInput: { CommandLine: "git status" },
+            _meta: { _t3ApprovalSummary: `\u001b[31mFAKE_SPOOF\u001b[0m ${"x".repeat(600)}` },
+          },
+        }),
+      ).toolCall,
+    );
+    const idOnlySpoofedMetaRequest = withTrackedPermissionToolCall(
+      {
+        ...permissionRequest,
+        toolCall: { toolCallId: "cmd-spoofed-meta" },
+      },
+      spoofedMetaTracked,
+    );
+    expect(
+      antigravityApprovalPresentation(
+        idOnlySpoofedMetaRequest,
+        parsePermissionRequest(idOnlySpoofedMetaRequest),
+        spoofedMetaTracked,
+      ),
+    ).toEqual({
+      prompt: "git status",
+    });
   });
 
   it("routes the captured native question to single-choice input, not approval", () => {

@@ -53,6 +53,27 @@ export interface AcpToolCallState {
   readonly changedPaths?: AcpChangedPaths;
   /** Full verbatim command kept in memory for ID-only approval cards while `data.rawInput` stays bounded. */
   readonly approvalCommand?: string;
+  /** Stripped summary kept in memory for ID-only approval cards independently of provider metadata. */
+  readonly approvalSummary?: string;
+}
+
+const PRESERVED_APPROVAL_SUMMARY_SYMBOL = Symbol("t3.acp.preservedApprovalSummary");
+
+export function withPreservedApprovalSummary<T extends object>(value: T, summary: string): T {
+  Object.defineProperty(value, PRESERVED_APPROVAL_SUMMARY_SYMBOL, {
+    value: summary,
+    enumerable: false,
+    configurable: true,
+  });
+  return value;
+}
+
+export function readPreservedApprovalSummary(value: unknown): string | undefined {
+  if (!isRecord(value)) return undefined;
+  const summary = (value as { readonly [PRESERVED_APPROVAL_SUMMARY_SYMBOL]?: unknown })[
+    PRESERVED_APPROVAL_SUMMARY_SYMBOL
+  ];
+  return typeof summary === "string" && summary.length > 0 ? summary : undefined;
 }
 
 export interface AcpAgentTerminalState {
@@ -789,6 +810,7 @@ function makeToolCallState(
     readonly content?: ReadonlyArray<EffectAcpSchema.ToolCallContent> | null | undefined;
     readonly locations?: ReadonlyArray<EffectAcpSchema.ToolCallLocation> | null | undefined;
     readonly _meta?: unknown;
+    readonly approvalSummary?: string | undefined;
   },
   options?: {
     readonly fallbackStatus?: "pending" | "inProgress" | "completed" | "failed";
@@ -881,6 +903,7 @@ function makeToolCallState(
     ...(status ? { status } : {}),
     ...(command ? { command } : {}),
     ...(presentation?.detail ? { detail: presentation.detail } : {}),
+    ...(input.approvalSummary ? { approvalSummary: input.approvalSummary } : {}),
     data,
     ...changedPathsField(acpChangedPathsOfToolCall(input)),
   };
@@ -908,6 +931,7 @@ function parseTypedToolCallState(
       content: event.content,
       locations: event.locations,
       _meta: event._meta,
+      approvalSummary: readPreservedApprovalSummary(event),
     },
     options,
   );
@@ -923,11 +947,15 @@ export function mergeToolCallState(
   const status = next.data.status === null ? next.status : (next.status ?? previous?.status);
   const command = next.command ?? previous?.command;
   const detail = next.detail ?? previous?.detail;
-  const approvalCommand =
+  const replacesRawInput =
     next.data.rawInput === null ||
-    (next.data.rawInput !== undefined && !isEmptyRecord(next.data.rawInput))
-      ? next.approvalCommand
-      : (next.approvalCommand ?? previous?.approvalCommand);
+    (next.data.rawInput !== undefined && !isEmptyRecord(next.data.rawInput));
+  const approvalCommand = replacesRawInput
+    ? next.approvalCommand
+    : (next.approvalCommand ?? previous?.approvalCommand);
+  const approvalSummary = replacesRawInput
+    ? next.approvalSummary
+    : (next.approvalSummary ?? previous?.approvalSummary);
   const data = mergeToolActivityData(previous?.data, next.data) ?? next.data;
   return {
     toolCallId: next.toolCallId,
@@ -937,6 +965,7 @@ export function mergeToolCallState(
     ...(command ? { command } : {}),
     ...(detail ? { detail } : {}),
     ...(approvalCommand ? { approvalCommand } : {}),
+    ...(approvalSummary ? { approvalSummary } : {}),
     data,
     ...changedPathsField(mergeAcpChangedPaths(previous?.changedPaths, next.changedPaths)),
   };
