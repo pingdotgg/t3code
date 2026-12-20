@@ -96,18 +96,24 @@ const isLeftoverWorktreeFolder = (
     Effect.orElseSucceed(() => false),
   );
 
+const isRemovedWorktree = (
+  fileSystem: FileSystem.FileSystem,
+  path: Path.Path,
+  worktreePath: string,
+) =>
+  fileSystem.exists(worktreePath).pipe(
+    Effect.orElseSucceed(() => true),
+    Effect.flatMap((exists) =>
+      exists ? isLeftoverWorktreeFolder(fileSystem, path, worktreePath) : Effect.succeed(true),
+    ),
+  );
+
 // A checkout that is gone or holds only leftovers, which restoring would check out again.
 export const makeFindRemovedWorktree = Effect.fn("makeFindRemovedWorktree")(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const taskFolders = yield* TaskFolders.TaskFolders;
-  const isRemoved = (worktreePath: string) =>
-    fileSystem.exists(worktreePath).pipe(
-      Effect.orElseSucceed(() => true),
-      Effect.flatMap((exists) =>
-        exists ? isLeftoverWorktreeFolder(fileSystem, path, worktreePath) : Effect.succeed(true),
-      ),
-    );
+  const isRemoved = (worktreePath: string) => isRemovedWorktree(fileSystem, path, worktreePath);
   return Effect.fn("findRemovedWorktree")(function* (
     thread: Pick<WorktreeThread, "worktreePath" | "branch">,
   ) {
@@ -324,12 +330,7 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
     // A task folder can miss one repository's worktree while the thread's own folder is there.
     const taskFolder = yield* taskFolders.find(worktreePath).pipe(Effect.orElseSucceed(() => null));
     if (taskFolder !== null) {
-      const folderRemoved = fileSystem.exists(worktreePath).pipe(
-        Effect.orElseSucceed(() => true),
-        Effect.flatMap((exists) =>
-          exists ? isLeftoverFolder(worktreePath) : Effect.succeed(true),
-        ),
-      );
+      const folderRemoved = isRemovedWorktree(fileSystem, path, worktreePath);
       // Setup ran in the thread's own folder, so only that folder coming back needs it again.
       const removed = yield* folderRemoved;
       yield* taskFolders
