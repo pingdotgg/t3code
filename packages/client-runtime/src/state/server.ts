@@ -1170,10 +1170,10 @@ export function createServerEnvironmentAtoms<R, E>(
   const hiddenThreadTagsAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
       const settings = get(settingsValueAtom(environmentId));
-      // A replacement's cache can predate the last live filter, even when its shell is current.
-      const previous = Option.getOrNull(get.self<ReadonlyArray<string> | null>());
+      // Only an unknown filter (undefined) may use a replacement cache. Null means hiding is off.
+      const previous = Option.getOrUndefined(get.self<ReadonlyArray<string> | null | undefined>());
       if (settings === null) return previous;
-      if (previous !== null && get(options.initialConfigValueAtom(environmentId)) === null) {
+      if (previous !== undefined && get(options.initialConfigValueAtom(environmentId)) === null) {
         const projection = get(configProjectionFamily(environmentId));
         if (!AsyncResult.isSuccess(projection) || projection.value.source === "cache")
           return previous;
@@ -1184,6 +1184,7 @@ export function createServerEnvironmentAtoms<R, E>(
       return tags.length > 0 ? tags : null;
     }).pipe(
       Atom.setIdleTTL(0),
+      Atom.map((tags) => tags ?? null),
       // Trimming makes a new array on every settings push; keep equal lists stable.
       Atom.withEquality(
         (a: ReadonlyArray<string> | null, b: ReadonlyArray<string> | null) =>

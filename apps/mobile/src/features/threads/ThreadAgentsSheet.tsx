@@ -235,7 +235,7 @@ const NO_FAMILY_MOUNT_ATOM = Atom.make(null).pipe(
   Atom.withLabel("mobile-thread-family-mount:empty"),
 );
 
-function useMountThreadFamily(target: AgentsTarget | null, scope: "badge" | "sheet"): void {
+export function useMountThreadFamily(target: AgentsTarget | null, scope: "badge" | "sheet"): void {
   useAtomMount(
     target === null
       ? NO_FAMILY_MOUNT_ATOM

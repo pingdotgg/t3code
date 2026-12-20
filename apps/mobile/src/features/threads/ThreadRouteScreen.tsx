@@ -107,7 +107,11 @@ import { ThreadScreenBinding, ThreadScreenFallback, ThreadScreenHost } from "./T
 import { draftRouteIdentity } from "./thread-route-state";
 import { NewTaskDraftRouteScreen, type NewTaskDraftRouteParams } from "./NewTaskDraftRouteScreen";
 import { GitOverviewSheet } from "./git/GitOverviewSheet";
-import { ThreadAgentsSheet, useThreadHasSubagents } from "./ThreadAgentsSheet";
+import {
+  ThreadAgentsSheet,
+  useMountThreadFamily,
+  useThreadHasSubagents,
+} from "./ThreadAgentsSheet";
 import { useHardwareKeyboardCommand } from "../keyboard/hardwareKeyboardCommands";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useSelectedThreadGitActions } from "../../state/use-selected-thread-git-actions";
@@ -125,6 +129,7 @@ import {
 import { resolveLatestMergeBackRun } from "@t3tools/client-runtime/state/thread-workflows";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import {
+  environmentThreadDetails,
   environmentThreadShells,
   threadEnvironment,
   unconfirmedEnvironmentAtom,
@@ -493,13 +498,26 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
   const {
     selectedThread: selection,
     selectedThreadRef,
+    selectedThreadDetailRef,
     selectedThreadListed,
   } = useThreadSelection();
+  // The route needs the family even while hiding the content that normally mounts it.
+  const hiding = useAtomValue(environmentThreadShells.anyEnvironmentHidingAtom);
+  useMountThreadFamily(hiding ? selectedThreadDetailRef : null, "badge");
   const hidden = useAtomValue(
     environmentThreadShells.hiddenThreadKeysAtom,
     (keys) => selectedThreadRef !== null && keys.has(threadKey(selectedThreadRef)),
   );
-  const selectedThread = hidden ? null : selection;
+  const hiddenDetail = useAtomValue(
+    selectedThreadListed || selectedThreadDetailRef === null
+      ? NO_ENVIRONMENT_ATOM
+      : environmentThreadShells.hiddenThreadDetailAtom(
+          environmentThreadDetails.quietThreadAtom(selectedThreadDetailRef),
+        ),
+  );
+  const removedDetail =
+    !selectedThreadListed && (selection?.archivedAt != null || selection?.deletedAt != null);
+  const selectedThread = hidden || hiddenDetail || removedDetail ? null : selection;
   const params = props.route.params ?? {};
   const environmentIdRaw = firstRouteParam(params.environmentId);
   const threadIdRaw = firstRouteParam(params.threadId);
@@ -519,9 +537,7 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
       ? scopedThreadKey(environmentId, ThreadId.make(threadIdRaw))
       : null;
   const selectedThreadKey =
-    selectedThread === null
-      ? null
-      : scopedThreadKey(selectedThread.environmentId, selectedThread.id);
+    selection === null ? null : scopedThreadKey(selection.environmentId, selection.id);
   const detailStatus = useSelectedThreadDetailStatus();
   const detailError = useSelectedThreadDetailError();
   const [errorBeforeConnected, setErrorBeforeConnected] = useState(() =>
@@ -622,7 +638,7 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
         connectionState: routeConnectionState,
         detailStatus,
         detailHasError,
-        thread: routeThreadShown ? selectedThread : null,
+        thread: selectedThreadKey === routeThreadKey ? selection : null,
       })
     : "keep";
   if (reopened === "close") {
