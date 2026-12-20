@@ -30,7 +30,8 @@ export function SecretTextInput({
         autoCorrect={false}
         autoCapitalize="none"
         autoComplete="off"
-        textContentType="none"
+        // With "none", iOS can pair independent secrets as a new password and its confirmation.
+        textContentType={secret && props.hasMultipleSecrets ? "oneTimeCode" : "none"}
         importantForAutofill="no"
         spellCheck={false}
         returnKeyType={returnKeyType}
