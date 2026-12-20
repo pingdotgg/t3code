@@ -31,6 +31,7 @@ import * as Option from "effect/Option";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
+import { askedForLinkedMachine } from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 
@@ -473,19 +474,6 @@ const make = Effect.gen(function* () {
 
   return PeerLinkRequests.of({ request, answer });
 });
-
-const normalizeHint = (text: string | undefined) => text?.trim().toLowerCase() ?? "";
-
-/** Matches Orchestrator's older-card cancellation rule for a newer linked card. */
-const askedForLinkedMachine = (card: LinkRequestItem, linked: LinkRequestItem): boolean => {
-  if (card.requestedAccess !== linked.requestedAccess) return false;
-  if (card.environmentId !== undefined) return card.environmentId === linked.linkedEnvironmentId;
-  if (card.url !== undefined) return linked.url !== undefined && card.url === linked.url;
-  const hint = normalizeHint(card.hint);
-  return (
-    hint !== "" && hint === normalizeHint(linked.hint) && hint === normalizeHint(linked.linkedLabel)
-  );
-};
 
 /**
  * Turn item ids are global; scope the key to this thread and provider session,
