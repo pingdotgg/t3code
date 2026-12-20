@@ -15,6 +15,7 @@ const ASCII = /^[\x00-\x7f]*$/;
 const COMBINING_ACCENTS = /[\u0300-\u036f\u1ab0-\u1aff\u1dc0-\u1dff\ufe20-\ufe2f]/g;
 
 function foldCharacter(char: string) {
+  if (char.length === 1 && char <= "\x7f") return char;
   return char.normalize("NFD").replace(COMBINING_ACCENTS, "").replace("ς", "σ");
 }
 

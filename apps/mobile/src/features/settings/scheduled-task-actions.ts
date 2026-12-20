@@ -1,8 +1,8 @@
-import { useGT } from "gt-react-native";
+import { getMessages, useGT } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
 import {
   isAtomCommandInterrupted,
-  squashAtomCommandFailure,
+  atomCommandFailureMessage,
 } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthOrchestrationOperateScope,
@@ -69,14 +69,14 @@ export function useScheduledTaskActions(environmentId: EnvironmentId) {
         return next;
       });
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-      const error = squashAtomCommandFailure(result);
+      const resolveMessage = await getMessages();
       Dialog.alert(
         action === "run"
           ? gt`Could not run task`
           : action === "toggle"
             ? gt`Could not update task`
             : gt`Could not delete task`,
-        String(error),
+        atomCommandFailureMessage(result, resolveMessage),
       );
     }
   };

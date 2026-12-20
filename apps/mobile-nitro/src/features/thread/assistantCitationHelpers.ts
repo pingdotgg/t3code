@@ -14,6 +14,12 @@ export function assistantCitationDraftWithinLimit(text: string): boolean {
   );
 }
 
+export function selectedCitationPassage(text: string, anchor: number, focus: number) {
+  const start = Math.min(anchor, focus);
+  const end = Math.max(anchor, focus);
+  return { text: text.slice(start, end), start, end };
+}
+
 /** Splits assistant markdown into clean plain-text passages that can be quoted accurately. */
 export function extractQuotablePassages(markdown: string): ReadonlyArray<{
   readonly text: string;

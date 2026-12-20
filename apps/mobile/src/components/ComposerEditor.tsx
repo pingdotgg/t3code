@@ -1,4 +1,9 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { providerSkillHasFile } from "@t3tools/client-runtime/providerSkills";
+import {
+  pastedSecretReferenceFiles,
+  secretRequestPrivacyNote,
+} from "@t3tools/client-runtime/secret-request";
 import * as Dialog from "./ui/Dialog";
 import { ComposerContextId } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
@@ -222,6 +227,10 @@ export function ComposerEditor({
   const selectedSkill = selectedSkillName
     ? props.skills?.find((skill) => skill.name === selectedSkillName)
     : undefined;
+  const selectedSkillPath =
+    selectedSkill?.path && providerSkillHasFile({ path: selectedSkill.path })
+      ? selectedSkill.path
+      : undefined;
   const record = draft.context?.records.find(
     (entry) => entry.contextId === selectedReference?.contextId,
   );
@@ -247,9 +256,10 @@ export function ComposerEditor({
     const next = serializeAssistantCitation(
       withAssistantCitationComment(selectedCitation, comment),
     );
+    const hasTrailingSpace = range.current[range.end] === " ";
     return {
       text: range.current.slice(0, range.start) + next + range.current.slice(range.end),
-      cursor: range.start + next.length,
+      cursor: range.start + next.length + (hasTrailingSpace ? 1 : 0),
     };
   };
   const commentSelectedCitation =
@@ -293,6 +303,11 @@ export function ComposerEditor({
           const path = composerMentionPath(selection.source, draft.context);
           if (path && onOpenMention) {
             onOpenMention(path);
+            return;
+          }
+          const [secret] = pastedSecretReferenceFiles(selection.source);
+          if (secret) {
+            Dialog.alert(secret.name, secretRequestPrivacyNote({ delivery: "file" }, m));
             return;
           }
           const model = enrichedModelReference(selection.source, models);
@@ -359,11 +374,11 @@ export function ComposerEditor({
               : undefined)
           }
           {...(selectedSkill?.description ? { skillDescription: selectedSkill.description } : {})}
-          {...(selectedSkill?.path && onOpenMention
+          {...(selectedSkillPath && onOpenMention
             ? {
                 onOpenSkill: () => {
                   setOpened(null);
-                  onOpenMention(selectedSkill.path!);
+                  onOpenMention(selectedSkillPath);
                 },
               }
             : {})}

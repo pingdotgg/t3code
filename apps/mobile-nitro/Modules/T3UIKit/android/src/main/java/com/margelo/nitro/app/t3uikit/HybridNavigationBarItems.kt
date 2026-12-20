@@ -134,6 +134,7 @@ private constructor(
   private var onTitleMenuSelected: Callback<(id: String) -> Unit>? = null
   private var onSearchTextChanged: Callback<(text: String) -> Unit>? = null
   private var onSearchActiveChanged: Callback<(active: Boolean) -> Unit>? = null
+  private var onSearchSubmitted: Callback<(text: String) -> Unit>? = null
   private var onFilterSelected: Callback<(id: String) -> Unit>? = null
   private var onActionSelected: Callback<(id: String) -> Unit>? = null
   private var onStatusTitlePressed: Callback<() -> Unit>? = null
@@ -215,6 +216,10 @@ private constructor(
 
   override fun setOnSearchActiveChanged(listener: Callback<(active: Boolean) -> Unit>?) {
     onSearchActiveChanged = listener
+  }
+
+  override fun setOnSearchSubmitted(listener: Callback<(text: String) -> Unit>?) {
+    onSearchSubmitted = listener
   }
 
   override fun setSearchText(text: String) {
@@ -464,7 +469,7 @@ private constructor(
     toolbar.setTitleTextColor(palette.headerFg)
     toolbar.setSubtitleTextColor(palette.headerMuted)
     toolbar.navigationIcon?.mutate()?.setTint(palette.headerFg)
-    toolbar.overflowIcon?.mutate()?.setTint(palette.headerFg)
+    toolbar.overflowIcon = tintedIcon(toolbar.context, "ic_t3_more", palette.headerFg) ?: toolbar.overflowIcon
     (toolbar.parent as? View)?.setBackgroundColor(headerBg)
     for (i in 0 until toolbar.childCount) {
       val child = toolbar.getChildAt(i)
@@ -491,6 +496,7 @@ private constructor(
       palette,
       searchPlaceholder ?: "",
       onText = { onSearchTextChanged?.callAndForget(it) },
+      onSubmit = { onSearchSubmitted?.callAndForget(it) },
       onClosed = { onSearchClosed(toolbar, opened) },
     )
     searchByToolbar[toolbar] = opened
