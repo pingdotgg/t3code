@@ -688,6 +688,7 @@ const make = Effect.gen(function* () {
     let createdWorktreePath: string | null = null;
     let createdBranch: string | null = null;
     let createdTaskFolder: string | null = null;
+    let linkedProjectPath: string | undefined;
     let launchRepositories: ReadonlySet<string> | undefined;
     let setupTerminalId: string | null = null;
     let workspaceRecorded = false;
@@ -987,6 +988,7 @@ const make = Effect.gen(function* () {
                   Effect.map((created) => {
                     // A repository added later can check out a branch the user already had.
                     launchRepositories = created.createdBranchIn;
+                    linkedProjectPath = created.linkedProjectPath;
                     leftOutDetail = TaskFolders.leftOutRepositoriesDetail(
                       created.skippedRepositories,
                     );
@@ -1305,6 +1307,10 @@ const make = Effect.gen(function* () {
             const removedPath = createdWorktreePath;
             const removedBranch = createdBranch;
             const removedTaskFolder = createdTaskFolder;
+            const projectOwner =
+              workspaceRecorded && linkedProjectPath !== undefined && removedBranch !== null
+                ? { path: linkedProjectPath, branch: removedBranch, threadIds: new Set([threadId]) }
+                : undefined;
             const checkUnused = taskFolders.checkUnused(removedTaskFolder ?? removedPath, threadId);
             const remove = Effect.suspend(
               (): Effect.Effect<void, GitCommandError | TaskFolderError> =>
@@ -1332,6 +1338,7 @@ const make = Effect.gen(function* () {
                   : taskFolders
                       .remove({
                         root: removedTaskFolder,
+                        projectOwner,
                         checkUnused,
                         force: true,
                         forget: true,

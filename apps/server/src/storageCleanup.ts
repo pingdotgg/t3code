@@ -1834,8 +1834,9 @@ const make = Effect.gen(function* () {
         const taskFolder = yield* taskFolders.find(worktreePath);
         // Terminals, sessions and project folders anywhere in a task folder protect all of it.
         const guardedPath = taskFolder?.root ?? worktreePath;
-        const guardedPaths =
+        const folderPaths =
           taskFolder === null ? worktreePaths : [guardedPath, yield* canonical(guardedPath)];
+        const guardedPaths = taskFolder === null ? worktreePaths : [...folderPaths, worktreeKey];
         const exists = yield* fs.exists(guardedPath).pipe(
           // A stored path under a regular file cannot exist, but access() fails with ENOTDIR.
           Effect.catchIf(
@@ -2121,7 +2122,7 @@ const make = Effect.gen(function* () {
                   !deleted &&
                   thread.branch !== null &&
                   worktreePath === taskFolder.projectPath &&
-                  !guardedPaths.some(
+                  !folderPaths.some(
                     (root) => pathKey(root) === worktreeKey || inside(root, worktreeKey),
                   )
                     ? {

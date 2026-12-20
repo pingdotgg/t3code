@@ -22,6 +22,7 @@ import {
   trimAsciiWhitespace,
 } from "@t3tools/contracts";
 import { isNetworkPath, isSameOrInsideProjectPath, isWslSharePath } from "@t3tools/shared/path";
+import { decodeJsonResult } from "@t3tools/shared/schemaJson";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   flattenTemporaryWorktreeBranchName,
@@ -43,6 +44,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
 import * as ServerConfig from "../config.ts";
@@ -193,6 +195,7 @@ export class TaskFolders extends Context.Service<
         readonly branch: string;
         /** The project's own command made the checkouts, from whatever start it chose. */
         readonly laidOutByProject: boolean;
+        readonly linkedProjectPath?: string | undefined;
         /** Only branches this creation made are eligible for rollback. */
         readonly createdBranchIn: ReadonlySet<string>;
         /** A repository's worktree starts from the commit just fetched from its remote. */
@@ -298,6 +301,46 @@ export class TaskFolders extends Context.Service<
     ) => Effect.Effect<WorkspaceLayoutCommandsResult, TaskFolderError>;
   }
 >()("t3/workspace/TaskFolders") {}
+
+const decodeGitEvent = decodeJsonResult(
+  Schema.Struct({
+    event: Schema.String,
+    sid: Schema.String,
+    argv: Schema.optional(Schema.Array(Schema.String)),
+    worktree: Schema.optional(Schema.String),
+    code: Schema.optional(Schema.Number),
+  }),
+);
+
+// Git's worktree add -b runs "git branch [--quiet] <name> <start>". Only that command's
+// successful exit proves creation. A layout can also check out a concurrently created branch.
+function layoutBranchRepositories(trace: string, branch: string) {
+  const pending = new Map<string, string | null>();
+  const created = new Set<string>();
+  for (const line of trace.split("\n")) {
+    const record = decodeGitEvent(line);
+    if (Result.isFailure(record)) continue;
+    const { event, sid, argv, worktree, code } = record.success;
+    const start = argv?.at(-1);
+    if (
+      event === "start" &&
+      argv !== undefined &&
+      argv[1] === "branch" &&
+      (argv.length === 4 || (argv.length === 5 && argv[2] === "--quiet")) &&
+      argv.at(-2) === branch &&
+      start !== undefined &&
+      !start.startsWith("-")
+    ) {
+      pending.set(sid, null);
+    } else if (event === "def_repo" && pending.has(sid) && typeof worktree === "string") {
+      pending.set(sid, worktree);
+    } else if (event === "exit" && code === 0) {
+      const cwd = pending.get(sid);
+      if (cwd) created.add(cwd);
+    }
+  }
+  return created;
+}
 
 const isTaskFolderError = Schema.is(TaskFolderError);
 
@@ -625,6 +668,7 @@ const make = Effect.gen(function* () {
      * longer wanted: it is then left unrun.
      */
     inItsTurn: Effect.Effect<(() => void) | null, TaskFolderError> = Effect.succeed(() => {}),
+    tracePath?: string,
   ) =>
     layoutLocks.withLock(
       taskFolder.projectRoot,
@@ -657,6 +701,7 @@ const make = Effect.gen(function* () {
               ...hostEnvironment,
               // A `GIT_DIR` the server inherited would point the command's Git at another repository.
               ...VcsProcess.unsetInheritedRepositoryEnv(hostEnvironment, hostPlatform),
+              ...(tracePath === undefined ? {} : { GIT_TRACE2_EVENT: tracePath }),
               T3_PROJECT_ROOT: taskFolder.projectRoot,
               T3_WORKTREE_ROOT: taskFolder.root,
               T3_WORKTREE_PROJECT_PATH: taskFolder.projectPath,
@@ -1253,14 +1298,19 @@ const make = Effect.gen(function* () {
         if (projectGone && remaining.length > 0) yield* forgetWithin(projectPath);
       }
     } else if (!projectHoldsKept) {
+      // Removing a link unlinks it, but removing through a linked parent affects its destination.
+      const checkProject = Effect.gen(function* () {
+        const parent = yield* real(path.dirname(projectPath));
+        return yield* removalBlock(projectPath, path.join(parent, path.basename(projectPath)));
+      });
       // A folder that stays keeps its links: restoring relinks only a folder that is gone.
       if (yield* holdsOnlyLinks(projectPath).pipe(Effect.orElseSucceed(() => false))) {
-        if ((yield* removalBlock(projectPath)) !== null) return { removed, kept };
+        if ((yield* checkProject) !== null) return { removed, kept };
         projectGone = yield* removeLinks(projectPath).pipe(Effect.orElseSucceed(() => false));
       }
       if (!projectGone && input.force && input.inspect === undefined) {
         // Forced: what is left are files the thread wrote beside the links.
-        if ((yield* removalBlock(projectPath)) !== null) return { removed, kept };
+        if ((yield* checkProject) !== null) return { removed, kept };
         projectGone = yield* fileSystem.remove(projectPath, { recursive: true, force: true }).pipe(
           Effect.as(true),
           Effect.orElseSucceed(() => false),
@@ -1434,6 +1484,9 @@ const make = Effect.gen(function* () {
           });
         }
         if (layout !== null) {
+          const tracePath = yield* fileSystem
+            .makeTempFileScoped({ prefix: "t3code-layout-" })
+            .pipe(Effect.orElseSucceed(() => undefined));
           const ran = yield* Effect.exit(
             runLayoutCommand(
               "create",
@@ -1442,29 +1495,36 @@ const make = Effect.gen(function* () {
               branch,
               input.baseBranch,
               taskPlan.repositories.map((repository) => repository.path),
-              // Listed only now: a branch that appeared during the wait is not this attempt's to
-              // delete. Noted only once the command is cleared: one refused after its wait made
-              // nothing to roll back.
-              branchNames(checkedOutFrom).pipe(
-                Effect.mapError(listFailed),
-                Effect.map((before) => () => {
-                  for (const [index, repositoryPath] of checkedOutFrom.entries()) {
-                    if (!before[index]!.includes(branch)) branchMadeIn.add(repositoryPath);
-                  }
-                  layoutStarted = true;
-                }),
-              ),
+              Effect.succeed(() => {
+                layoutStarted = true;
+              }),
+              tracePath,
             ),
           );
+          const trace =
+            tracePath === undefined
+              ? ""
+              : yield* fileSystem.readFileString(tracePath).pipe(Effect.orElseSucceed(() => ""));
+          const made = layoutBranchRepositories(trace, branch);
           // Whatever the command checked out where a repository belongs is the thread's. Adopted
           // even when the command failed, so the rollback removes it instead of leaking it.
           const refused: string[] = [];
-          for (const repositoryPath of taskPlan.trackedRepositories) {
+          let linkedProjectPath: string | undefined;
+          for (const repositoryPath of checkedOutFrom) {
             const checkout = { repositoryPath, worktreePath: mapped(empty, repositoryPath) };
             if (!(yield* isRepository(checkout.worktreePath))) continue;
             const reason = yield* unadoptable(checkout, branch);
-            if (reason === null) created.push({ ...checkout, name: path.basename(repositoryPath) });
-            else refused.push(reason);
+            if (reason !== null) {
+              refused.push(reason);
+              continue;
+            }
+            if (made.has(yield* real(repositoryPath))) branchMadeIn.add(repositoryPath);
+            if (repositoryPath === taskPlan.projectRoot) {
+              const resolved = yield* real(checkout.worktreePath);
+              if (!isWithinRoot(path, resolved, yield* real(root))) linkedProjectPath = resolved;
+            } else {
+              created.push({ ...checkout, name: path.basename(repositoryPath) });
+            }
           }
           if (Exit.isFailure(ran)) return yield* Effect.failCause(ran.cause);
           if (!(yield* exists(empty.projectPath))) {
@@ -1472,13 +1532,6 @@ const make = Effect.gen(function* () {
               operation: "create",
               detail: `The project's worktree layout command left no folder at ${empty.projectPath}.`,
             });
-          }
-          if (taskPlan.projectIsRepository && (yield* isRepository(empty.projectPath))) {
-            const reason = yield* unadoptable(
-              { repositoryPath: taskPlan.projectRoot, worktreePath: empty.projectPath },
-              branch,
-            );
-            if (reason !== null) refused.push(reason);
           }
           if (refused.length > 0) {
             return yield* new TaskFolderError({
@@ -1496,9 +1549,8 @@ const make = Effect.gen(function* () {
             taskFolder,
             branch,
             laidOutByProject: true,
-            createdBranchIn: branchMadeIn.intersection(
-              new Set([taskPlan.projectRoot, ...created.map((entry) => entry.repositoryPath)]),
-            ),
+            linkedProjectPath,
+            createdBranchIn: branchMadeIn,
             repositoriesStartedFromOrigin: false,
             skippedRepositories: [],
           };
@@ -1646,6 +1698,7 @@ const make = Effect.gen(function* () {
           skippedRepositories: leftOut,
         };
       }).pipe(
+        Effect.scoped,
         Effect.onError(() =>
           // Recorded first: a checkout the rollback cannot remove must still be known afterwards.
           Effect.sync(() => failedCreations.set(root, { layoutStarted, branchMadeIn })).pipe(
