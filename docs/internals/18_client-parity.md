@@ -8,14 +8,15 @@ T3 Code is one product on every client. The most common defect in this repo is a
 - **`apps/mobile`**, the React Native app shipping today.
 - **`apps/mobile-nitro`**, the Nitro UI client that will supersede `apps/mobile`. New mobile work lands there too, not only in `apps/mobile`.
 
-A change to something a user does or sees goes to every client that already has the surrounding feature (the same settings page, menu, sheet or list), in the same PR or a linked follow-up. A client that lacks the whole feature is a gap to note, not a blocker for the PR.
+A new feature, or a change to something a user does or sees, ships on every client in the same PR (a stack of PRs that lands together is fine). A follow-up, "deferred", "later", "separate PR" or "out of scope" is not a way to leave a client out: if the work is too large for one PR, the PR is too large, not the client optional.
 
 ## What may stay on one client
 
-Leaving a client out needs a reason in the PR's **Surfaces** section. These are reasons on their face:
+Leaving a client out needs a reason in the PR's **Surfaces** section, and only these count:
 
 - Desktop and web: Electron windows and pop-outs, the browser panel, desktop install and update flows, hover, drag and drop.
 - Mobile: haptics, widgets, Live Activities, camera, swipe gestures, native navigation.
+- Any client: it does not have the feature being changed at all (a fix to a settings page that client never had). Name what it lacks; reviewers check it. A _new_ feature never uses this reason: it is built on every client.
 
 Keyboard shortcuts are not on this list. A shortcut for a core command (send, new thread, switch threads, stop, model or effort) belongs on mobile too, because iPad with a hardware keyboard is supported. Only shortcuts for desktop-only features stay on web.
 
@@ -35,4 +36,4 @@ A capability a user triggers is a service method that an MCP tool (`apps/server/
 
 ## The Surfaces section
 
-Every PR that touches a client, a contract or a user-triggered capability fills in the template's **Surfaces** section: one line each for web/desktop, `apps/mobile`, `apps/mobile-nitro`, `client-runtime` and agents, saying "done", a linked follow-up, or why it does not apply. "N/A" with no reason is not one.
+Every PR that touches a client, a contract or a user-triggered capability fills in the template's **Surfaces** section: one line each for web/desktop, `apps/mobile`, `apps/mobile-nitro`, `client-runtime` and agents, saying "done" or which of the reasons above applies. "N/A", a follow-up link, or "deferred" is not a reason.
