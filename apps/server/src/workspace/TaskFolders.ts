@@ -1312,6 +1312,8 @@ const make = Effect.gen(function* () {
         ? requested
         : freeBranchName(requested, [...names, projectNames]);
       const root = yield* allocateRoot(taskPlan, branch);
+      // A failed store removal can leave rollback state behind after the directory is gone.
+      failedCreations.delete(root);
       const empty: TaskFolder = {
         root,
         projectId: taskPlan.projectId,
