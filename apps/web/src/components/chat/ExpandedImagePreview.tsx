@@ -33,6 +33,7 @@ export interface ExpandedImageItem {
   ownsSrc?: boolean;
   source?: SnapShotSource;
   onCopySnapshot?: (() => Promise<void>) | undefined;
+  onCopyImageReference?: (() => Promise<void>) | undefined;
   /** Draft images can be drawn on in place; only they have bytes to replace. */
   edit?: ImageAnnotationTarget | undefined;
   autoPlay?: boolean;
@@ -174,7 +175,10 @@ export function buildExpandedImagePreview(
   images: ReadonlyArray<ChatImageAttachment | ComposerFileAttachment>,
   selectedImageId: string,
   onCopySnapshot?: (id: string) => Promise<void>,
-  onSaveImageEdit?: (id: string, file: File) => Promise<EditedImage | null>,
+  draft?: {
+    saveEdit: (id: string, file: File) => Promise<EditedImage | null>;
+    copyReference: (id: string) => Promise<void>;
+  },
 ): ExpandedImagePreview | null {
   const selected = images.find((image) => image.id === selectedImageId);
   if (selected?.type === "file" && selected.file && isVideoAttachment(selected)) {
@@ -223,13 +227,14 @@ export function buildExpandedImagePreview(
       src: image.src,
       name: image.name,
       mimeType: image.mimeType,
-      ...(onSaveImageEdit && image.file
+      onCopyImageReference: draft ? () => draft.copyReference(image.id) : undefined,
+      ...(draft && image.file
         ? {
             edit: {
               file: image.file,
               name: image.name,
               mimeType: image.mimeType,
-              save: (file: File) => onSaveImageEdit(image.id, file),
+              save: (file: File) => draft.saveEdit(image.id, file),
             },
           }
         : {}),

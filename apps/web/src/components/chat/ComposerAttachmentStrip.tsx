@@ -61,7 +61,6 @@ import {
   buildExpandedImagePreview,
   type ExpandedImagePreview,
 } from "./ExpandedImagePreview";
-import type { EditedImage } from "./ImageAnnotationOverlay";
 import { PierreEntryIcon } from "./PierreEntryIcon";
 import {
   SNAP_SHOT_ATTACHMENT_FRAME_CLASS,
@@ -190,7 +189,6 @@ function SnapShotAttachmentFrame({
 
 /** Image, SnapShot and video tiles above the composer editor. */
 export function ComposerAttachmentMediaRow({
-  images,
   expandedImages,
   preparingImages,
   videos,
@@ -206,12 +204,11 @@ export function ComposerAttachmentMediaRow({
   canOperateThread,
   onExpandImage,
   onCopySnapshot,
-  onSaveImageEdit,
+  onExpandVideo,
   onFileOpen,
   onRemoveImage,
   onRemoveFile,
 }: {
-  readonly images: ReadonlyArray<ComposerImageAttachment>;
   readonly expandedImages: ReadonlyArray<ComposerImageAttachment>;
   readonly preparingImages: ReadonlyArray<PreparingComposerImage>;
   readonly videos: ReadonlyArray<ComposerFileAttachment>;
@@ -226,8 +223,8 @@ export function ComposerAttachmentMediaRow({
   readonly attachmentDraftTarget: ScopedThreadRef | DraftId;
   readonly canOperateThread: boolean;
   readonly onCopySnapshot: (imageId: string) => Promise<void>;
-  readonly onSaveImageEdit: (imageId: string, file: File) => Promise<EditedImage | null>;
-  readonly onExpandImage: (preview: ExpandedImagePreview) => void;
+  readonly onExpandImage: (imageId: string) => void;
+  readonly onExpandVideo: (preview: ExpandedImagePreview) => void;
   readonly onFileOpen: (attachment: ChatFileAttachment) => void;
   readonly onRemoveImage: (imageId: string) => void;
   readonly onRemoveFile: (fileId: string) => void;
@@ -285,16 +282,7 @@ export function ComposerAttachmentMediaRow({
                   className={cn("h-full w-full", ready && "cursor-zoom-in")}
                   aria-label={gt`Preview ${{ name: image.name }}`}
                   disabled={!ready}
-                  onClick={() => {
-                    const preview = buildExpandedImagePreview(
-                      images,
-                      image.id,
-                      onCopySnapshot,
-                      onSaveImageEdit,
-                    );
-                    if (!preview) return;
-                    onExpandImage(preview);
-                  }}
+                  onClick={() => onExpandImage(image.id)}
                 >
                   <ComposerImageThumbnail
                     file={image.file}
@@ -444,7 +432,7 @@ export function ComposerAttachmentMediaRow({
               onClick={() => {
                 if (file.file !== null) {
                   const preview = buildExpandedImagePreview([file], file.id);
-                  if (preview) onExpandImage(preview);
+                  if (preview) onExpandVideo(preview);
                   return;
                 }
                 if (!file.uploadedAttachmentId) return;
@@ -662,19 +650,13 @@ export function ComposerFilePreviewDialog({
 /** Thumbnails beside the single-line prompt while the composer rests. */
 export function ComposerRestingImagePreviews({
   images,
-  allImages,
   resolvedTheme,
   onExpandImage,
-  onCopySnapshot,
-  onSaveImageEdit,
   onShowMore,
 }: {
   readonly images: ReadonlyArray<ComposerImageAttachment>;
-  readonly allImages: ReadonlyArray<ComposerImageAttachment>;
   readonly resolvedTheme: "light" | "dark";
-  readonly onCopySnapshot: (imageId: string) => Promise<void>;
-  readonly onSaveImageEdit: (imageId: string, file: File) => Promise<EditedImage | null>;
-  readonly onExpandImage: (preview: ExpandedImagePreview) => void;
+  readonly onExpandImage: (imageId: string) => void;
   readonly onShowMore: () => void;
 }) {
   const gt = useGT();
@@ -689,15 +671,7 @@ export function ComposerRestingImagePreviews({
           className="relative size-7 shrink-0 cursor-zoom-in overflow-hidden rounded-md border border-border/70 bg-muted/60"
           aria-label={gt`Preview ${{ name: image.name }}`}
           onPointerDown={(event) => event.preventDefault()}
-          onClick={() => {
-            const preview = buildExpandedImagePreview(
-              allImages,
-              image.id,
-              onCopySnapshot,
-              onSaveImageEdit,
-            );
-            if (preview) onExpandImage(preview);
-          }}
+          onClick={() => onExpandImage(image.id)}
         >
           {image.previewUrl ? (
             <ComposerImageThumbnail

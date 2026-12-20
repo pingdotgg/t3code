@@ -215,7 +215,6 @@ import {
 } from "../../lib/terminalContext";
 import {
   environmentContextRecord,
-  formatComposerContextReference,
   threadContextRecord,
   toKindScopedComposerContextId,
 } from "@t3tools/shared/composerContextReferences";
@@ -245,6 +244,7 @@ import {
 import {
   attachmentContextRecord,
   copyableAttachmentContextRecord,
+  imageContextReference,
   previewAnnotationContextId,
   previewAnnotationContextRecord,
   reviewCommentContextId,
@@ -260,7 +260,11 @@ import { useThreadContextDrop, threadContextDropTargetProps } from "./threadCont
 import { droppedThreadContextRecord } from "./threadContextDrop.logic";
 import { readThreadShell } from "~/state/entities";
 import { useLinkedEnvironments } from "~/state/peerLinks";
-import { encodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
+import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
+import {
+  COMPOSER_CONTEXT_CLIPBOARD_MIME,
+  encodeComposerContextFragment,
+} from "@t3tools/shared/composerContextClipboard";
 import type {
   ComposerContextRecord,
   OrchestrationV2Run,
@@ -999,12 +1003,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const previewFile = composerFiles.find((file) => file.id === previewFileId);
   const expandComposerImage = (imageId: string) => {
     const preview =
-      buildExpandedImagePreview(
-        composerImages,
-        imageId,
-        copyComposerSnapshotStable,
-        saveComposerImageEditStable,
-      ) ??
+      buildExpandedImagePreview(composerImages, imageId, copyComposerSnapshotStable, {
+        saveEdit: saveComposerImageEditStable,
+        copyReference: copyImageReferenceStable,
+      }) ??
       buildExpandedImagePreview(
         (activeEditingQueuedAttachments ?? []).flatMap(({ attachment, url }) =>
           isQueuedImageAttachment(attachment) && url ? [{ ...attachment, previewUrl: url }] : [],
@@ -1803,19 +1805,25 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     if (fragment) rememberCopiedComposerAttachments(environmentId, copiedFiles);
     return fragment;
   };
-  const copyComposerSnapshot = async (imageId: string) => {
+  const composerImageClipboard = (imageId: string) => {
     const image = composerImages.find((candidate) => candidate.id === imageId);
-    if (!image) throw new Error(gt`Snapshot is no longer available.`);
-    const contextId = toKindScopedComposerContextId("image", image.id);
-    const fragment = buildContextClipboardFragment([contextId]);
-    if (!fragment || !image.previewUrl) throw new Error(gt`The snapshot is not ready to copy.`);
-    await copySnapshot(
-      image.previewUrl,
-      formatComposerContextReference({ kind: "image", contextId, label: image.name }),
-      fragment,
-    );
+    if (!image) return null;
+    const reference = imageContextReference(image);
+    const fragment = buildContextClipboardFragment([reference.contextId]);
+    return fragment ? { image, fragment, text: formatInlineContextReference(reference) } : null;
   };
-  const copyComposerSnapshotStable = useStableCallback(copyComposerSnapshot);
+  const copyImageReferenceStable = useStableCallback(async (imageId: string) => {
+    const clipboard = composerImageClipboard(imageId);
+    if (!clipboard) throw new Error(gt`This image is no longer available.`);
+    await writeTextToClipboard(clipboard.text, undefined, {
+      [COMPOSER_CONTEXT_CLIPBOARD_MIME]: clipboard.fragment,
+    });
+  });
+  const copyComposerSnapshotStable = useStableCallback(async (imageId: string) => {
+    const clipboard = composerImageClipboard(imageId);
+    if (!clipboard?.image.previewUrl) throw new Error(gt`The snapshot is not ready to copy.`);
+    await copySnapshot(clipboard.image.previewUrl, clipboard.text, clipboard.fragment);
+  });
   const saveComposerImageEdit = async (imageId: string, file: File) => {
     if (questionAttachmentTarget && activePendingIsResponding) return null;
     const prepared = await prepareImageForAttachment(file, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES, {
@@ -3381,11 +3389,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     standaloneComposerImages.length > 0 ? (
       <ComposerRestingImagePreviews
         images={standaloneComposerImages}
-        allImages={composerImages}
         resolvedTheme={resolvedTheme}
-        onExpandImage={onExpandImage}
-        onCopySnapshot={copyComposerSnapshotStable}
-        onSaveImageEdit={saveComposerImageEditStable}
+        onExpandImage={expandImageStable}
         onShowMore={expandMobileComposer}
       />
     ) : null;
@@ -4902,7 +4907,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       standaloneComposerImages.length > 0 ||
       preparingComposerImages.length > 0) ? (
       <ComposerAttachmentMediaRow
-        images={composerImages}
         expandedImages={standaloneComposerImages}
         preparingImages={preparingComposerImages}
         videos={composerVideos}
@@ -4917,8 +4921,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         attachmentDraftTarget={attachmentDraftTarget}
         canOperateThread={canOperateThread}
         onCopySnapshot={copyComposerSnapshotStable}
-        onSaveImageEdit={saveComposerImageEditStable}
-        onExpandImage={onExpandImage}
+        onExpandImage={expandImageStable}
+        onExpandVideo={onExpandImage}
         onFileOpen={onFileOpen}
         onRemoveImage={removeComposerImage}
         onRemoveFile={removeComposerFileFromDraft}

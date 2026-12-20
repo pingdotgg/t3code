@@ -141,10 +141,12 @@ export function MediaActions({
   source,
   children,
   showTooltip = true,
+  onCopyImageReference,
 }: {
   source: MediaActionSource;
   children: ReactElement;
   showTooltip?: boolean;
+  onCopyImageReference?: (() => Promise<void>) | undefined;
 }) {
   const m = useMessages();
   const { save, copyImage, canReadMedia, assertCanReadMedia } = useMediaActions(source);
@@ -192,10 +194,18 @@ export function MediaActions({
           label: m(msg("Copy image")),
           disabled: unavailable || !canCopyImage,
         });
+        if (onCopyImageReference) {
+          items.push({ id: "copy-image-reference", label: m(msg("Copy image reference")) });
+        }
       }
 
       const action = await api.contextMenu.show(items, position, menuSource);
       if (!action) return;
+      if (action === "copy-image-reference" && onCopyImageReference) {
+        failureTitle = m(msg("Could not copy image reference"));
+        await onCopyImageReference();
+        return;
+      }
       failureTitle =
         action === "copy-full-path"
           ? m(msg("Could not copy full path"))
