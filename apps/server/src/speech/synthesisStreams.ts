@@ -150,6 +150,9 @@ const make = Effect.gen(function* () {
       everRead: false,
       idle: 0,
     };
+    // Registered before synthesis runs so a failure at any point removes it; the token is only
+    // handed out once the first audio exists.
+    jobs.set(token, job);
     const publishWords = (words: ReadonlyArray<SpeechSynthesisWord>) =>
       words.length
         ? Effect.sync(() => job.words.push(...words)).pipe(
@@ -336,8 +339,10 @@ const make = Effect.gen(function* () {
       Effect.forkIn(scope),
     );
     const synthesis = job.fiber;
-    yield* Deferred.await(first).pipe(Effect.onInterrupt(() => Fiber.interrupt(synthesis)));
-    jobs.set(token, job);
+    yield* Deferred.await(first).pipe(
+      Effect.onInterrupt(() => Fiber.interrupt(synthesis)),
+      Effect.onError(() => Effect.sync(() => jobs.delete(token))),
+    );
     yield* expireWhenIdle(token, job).pipe(Effect.forkIn(scope));
     return token;
   });
