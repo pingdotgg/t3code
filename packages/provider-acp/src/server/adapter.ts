@@ -830,6 +830,8 @@ export interface AcpAdapterFlavor {
   readonly postSettleCommandHold?: {
     readonly timeout: Duration.Input;
     readonly isCommand: (toolCall: AcpToolCallState) => boolean;
+    /** A longer hold a detached awaited command declares for itself; the default is the floor. */
+    readonly detachedTimeout?: (toolCall: AcpToolCallState) => Duration.Input | undefined;
   };
   readonly isProviderWakeNotification?: (
     notification: EffectAcpSchema.SessionNotification,
@@ -11892,50 +11894,61 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         ) {
           const hold = flavor.postSettleCommandHold;
           if (hold === undefined) return;
-          const timeoutMillis = Duration.toMillis(hold.timeout);
+          const defaultTimeoutMillis = Duration.toMillis(hold.timeout);
+          const timeoutFor = (tool: AcpToolCallState | undefined) => {
+            const declared = tool === undefined ? undefined : hold.detachedTimeout?.(tool);
+            return declared === undefined
+              ? defaultTimeoutMillis
+              : Math.max(defaultTimeoutMillis, Duration.toMillis(declared));
+          };
           while (true) {
-            const awaited = yield* Ref.get(detachedAwaitedToolIds);
-            const watched = toolCallIds.flatMap((toolCallId) => {
-              const progressAt = awaited.get(toolCallId);
-              return progressAt === undefined ? [] : [{ toolCallId, progressAt }];
-            });
-            if (watched.length === 0) return;
             const now = yield* Clock.currentTimeMillis;
-            const remaining =
-              Math.min(...watched.map(({ progressAt }) => progressAt)) + timeoutMillis - now;
-            if (remaining > 0) {
-              yield* Effect.sleep(Duration.millis(remaining));
-              continue;
-            }
             // Read the running turn inside the update so one that starts meanwhile still pauses.
-            const { released, busyTurn } = yield* Ref.modify(detachedAwaitedToolIds, (current) => {
-              const active = Ref.getUnsafe(activeTurn);
-              const owners = Ref.getUnsafe(detachedUnawaitedTools);
-              const busy = active !== null && !active.finalized ? active : null;
-              const expired = new Set<string>();
-              let paused = false;
-              for (const { toolCallId } of watched) {
-                const progressAt = current.get(toolCallId);
-                if (progressAt === undefined || progressAt + timeoutMillis > now) continue;
-                const threadId =
-                  owners.get(toolCallId)?.nativeThreadId ??
-                  (busy?.tools.has(toolCallId) ? busy.nativeThreadId : undefined);
-                if (busy !== null && threadId === busy.nativeThreadId) {
-                  paused = true;
-                  continue;
+            const { released, busyTurn, nextDeadline } = yield* Ref.modify(
+              detachedAwaitedToolIds,
+              (current) => {
+                const active = Ref.getUnsafe(activeTurn);
+                const owners = Ref.getUnsafe(detachedUnawaitedTools);
+                const busy = active !== null && !active.finalized ? active : null;
+                const expired = new Set<string>();
+                let paused = false;
+                let next: number | undefined;
+                for (const toolCallId of toolCallIds) {
+                  const progressAt = current.get(toolCallId);
+                  if (progressAt === undefined) continue;
+                  const owner =
+                    owners.get(toolCallId) ?? (busy?.tools.has(toolCallId) ? busy : undefined);
+                  const deadline = progressAt + timeoutFor(owner?.tools.get(toolCallId));
+                  if (busy !== null && owner?.nativeThreadId === busy.nativeThreadId) {
+                    if (deadline <= now) paused = true;
+                    else next = Math.min(next ?? deadline, deadline);
+                  } else if (deadline <= now) {
+                    expired.add(toolCallId);
+                  } else {
+                    next = Math.min(next ?? deadline, deadline);
+                  }
                 }
-                expired.add(toolCallId);
-              }
-              const next = new Map(current);
-              for (const toolCallId of expired) next.delete(toolCallId);
-              return [
-                { released: expired, busyTurn: paused ? busy : null },
-                expired.size > 0 ? next : current,
-              ] as const;
-            });
+                const remaining = new Map(current);
+                for (const toolCallId of expired) remaining.delete(toolCallId);
+                return [
+                  { released: expired, busyTurn: paused ? busy : null, nextDeadline: next },
+                  expired.size > 0 ? remaining : current,
+                ] as const;
+              },
+            );
             if (released.size === 0) {
-              if (busyTurn === null) continue;
-              yield* Deferred.await(busyTurn.completed);
+              const sleep =
+                nextDeadline === undefined
+                  ? undefined
+                  : Effect.sleep(Duration.millis(nextDeadline - now));
+              if (busyTurn !== null) {
+                const turnEnds = Deferred.await(busyTurn.completed);
+                yield* sleep === undefined ? turnEnds : Effect.raceFirst(turnEnds, sleep);
+              } else if (sleep !== undefined) {
+                yield* sleep;
+              } else {
+                return;
+              }
               continue;
             }
             yield* Effect.logWarning("orchestration-v2.acp-detached-awaited-command-released", {
@@ -14252,26 +14265,66 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   ) {
                     return { matched: [] };
                   }
-                  const runningOutliving = [...context.tools.values()].filter(
-                    (tool) => toolStatus(tool.status) === "running" && outlives(tool),
-                  );
+                  const requested = [...new Set(taskIds)];
+                  // A command an earlier turn detached is only ever named by its exact tool call id.
+                  const owners = yield* Ref.get(detachedUnawaitedTools);
+                  const detachedIds = requested.filter((taskId) => {
+                    const owner = owners.get(taskId);
+                    const tool = owner?.tools.get(taskId);
+                    return (
+                      owner?.nativeThreadId === context.nativeThreadId &&
+                      tool !== undefined &&
+                      toolStatus(tool.status) === "running" &&
+                      outlives(tool)
+                    );
+                  });
+                  const activeIds = requested.filter((taskId) => !detachedIds.includes(taskId));
+                  if (detachedIds.length > 0) {
+                    if (awaited) {
+                      const awaitedAt = yield* Clock.currentTimeMillis;
+                      yield* Ref.update(detachedAwaitedToolIds, (current) => {
+                        const next = new Map(current);
+                        for (const toolCallId of detachedIds) next.set(toolCallId, awaitedAt);
+                        return next;
+                      });
+                      for (const toolCallId of detachedIds)
+                        holdExpiredCommandIds.delete(toolCallId);
+                      yield* releaseSilentDetachedAwaitedCommands(detachedIds).pipe(
+                        Effect.forkIn(sessionScope),
+                      );
+                    } else {
+                      yield* Ref.update(detachedAwaitedToolIds, (current) => {
+                        const next = new Map(current);
+                        for (const toolCallId of detachedIds) next.delete(toolCallId);
+                        return next;
+                      });
+                    }
+                  }
+                  // This turn's commands keep their own ids, so the rest apply to all of them.
+                  const runningOutliving =
+                    activeIds.length === 0
+                      ? []
+                      : [...context.tools.values()].filter(
+                          (tool) => toolStatus(tool.status) === "running" && outlives(tool),
+                        );
                   if (awaited) {
-                    if (runningOutliving.length === 0) return { matched: [] };
                     for (const tool of runningOutliving) {
                       context.unawaitedToolCallIds.delete(tool.toolCallId);
                     }
-                    return { matched: [...new Set(taskIds)] };
+                    return {
+                      matched: runningOutliving.length === 0 ? detachedIds : requested,
+                    };
                   }
                   const held = runningOutliving.filter(
                     (tool) => !context.unawaitedToolCallIds.has(tool.toolCallId),
                   );
-                  if (held.length === 0) return { matched: [] };
+                  if (held.length === 0) return { matched: detachedIds };
                   for (const tool of held) {
                     context.unawaitedToolCallIds.add(tool.toolCallId);
                   }
                   yield* rearmDeferredFinalize(context);
                   yield* scheduleUnsettledReplyVerification(context);
-                  return { matched: [...new Set(taskIds)] };
+                  return { matched: requested };
                 }),
               }),
           interruptTurn: Effect.fn("AcpAdapter.interruptTurn")(
