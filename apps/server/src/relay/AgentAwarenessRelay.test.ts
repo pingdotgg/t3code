@@ -221,7 +221,7 @@ const makeTestRelay = Effect.fnUntraced(function* (
             Effect.andThen(options.readShell?.(threadId) ?? Ref.get(currentShell)),
             Effect.map((thread) => ({ threads: thread === null ? [] : [thread] })),
           ),
-    streamDomainEvents: options.domainEvents ?? Stream.empty,
+    streamReactorEvents: () => options.domainEvents ?? Stream.empty,
   };
   const publications: Array<{
     readonly url: string;

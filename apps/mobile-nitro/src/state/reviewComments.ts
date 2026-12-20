@@ -15,7 +15,6 @@ import {
 import {
   buildReviewCommentContextRecord,
   relocateReviewComment,
-  type ReviewCommentLine,
   type ReviewCommentTarget,
 } from "@t3tools/shared/reviewCommentFormat";
 import { Atom } from "effect/reactivity";
@@ -244,7 +243,10 @@ export function addPullRequestContext(
 export function relocateReviewComments(
   ref: ScopedThreadRef,
   sectionId: string,
-  files: ReadonlyArray<{ readonly path: string; readonly lines: ReadonlyArray<ReviewCommentLine> }>,
+  files: ReadonlyArray<{
+    readonly path: string;
+    readonly rows: Parameters<typeof relocateReviewComment>[1];
+  }>,
 ): void {
   const key = threadKey(ref);
   const current = readPending(key);
@@ -254,7 +256,7 @@ export function relocateReviewComments(
       return comment;
     }
     const file = files.find((candidate) => candidate.path === comment.record.filePath);
-    const record = file && relocateReviewComment(comment.record, file.lines);
+    const record = file && relocateReviewComment(comment.record, file.rows);
     if (!record) return comment;
     moved = true;
     return { reference: formatComposerContextReference(record), record };

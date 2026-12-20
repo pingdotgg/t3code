@@ -146,6 +146,7 @@ const PPTX_DRAWING_PROPERTIES = new Map([
   ["cxnSp", "nvCxnSpPr"],
 ]);
 const MARKUP_COMPATIBILITY_NS = "http://schemas.openxmlformats.org/markup-compatibility/2006";
+const MICROSOFT_OFFICE_NS = "urn:schemas-microsoft-com:office:office";
 const EPUB_TEXT_MEDIA_TYPES = new Set(["application/xhtml+xml", "image/svg+xml"]);
 const EPUB_OPS_NS = "http://www.idpf.org/2007/ops";
 const MATHML_NS = "http://www.w3.org/1998/Math/MathML";
@@ -1267,9 +1268,10 @@ function xml(
   // Where a form field's added check box mark or drop-down choice sits, until the next text settles it.
   let formMark: { run: XmlNode; at: number } | undefined;
   let formChoice: { run: XmlNode; at: number } | undefined;
-  const odtCheckBoxes = new Map<string, string>();
-  // Every control repeats its box's label, so the copies share one budget before output limits apply.
-  let odtCheckBoxChars = 0;
+  const odtControls = new Map<string, string>();
+  const odtListOptions = new WeakMap<XmlNode, string>();
+  // Every control repeats its field's text, so the copies share one budget before output limits apply.
+  let odtControlChars = 0;
   let rootTagName: string | undefined;
   let nodes = 0;
   const openTags: SaxesTagPlain[] = [];
@@ -1812,7 +1814,10 @@ function xml(
         !/^until-found$/i.test(String(tag.attributes.hidden))) ||
       ((epubRoot === "html" || epubRoot === "svg") &&
         hasImportantDisplayNone(tag.attributes.style ?? "")) ||
-      (extension === ".docx" && node.name === "del") ||
+      (extension === ".docx" &&
+        (node.name === "del" ||
+          (node.name === "OLEObject" &&
+            namespaceOf(tag.name, [...stack, node]) === MICROSOFT_OFFICE_NS))) ||
       wordRunHidden ||
       (odf && node.name === "annotation" && parent.name !== "semantics") ||
       // LibreOffice saves objects hidden on screen, such as hidden PowerPoint objects, this way.
@@ -2068,16 +2073,35 @@ function xml(
       namespaceOf(tag.name, [...stack, node]) === ODF_FORM_NS
     ) {
       const mark = (node.attrs["current-state"] ?? node.attrs.state) === "checked" ? "☒" : "☐";
-      odtCheckBoxes.set(node.attrs.id, `${mark} ${node.attrs.label ?? ""}`.trimEnd());
+      odtControls.set(node.attrs.id, `${mark} ${node.attrs.label ?? ""}`.trimEnd());
     }
-    const checkBox = node.name === "control" && odtCheckBoxes.get(node.attrs.control ?? "");
+    // A list box shows its selected options and a combo box its current text; a cleared field shows nothing.
     if (
-      checkBox &&
-      odtCheckBoxChars + checkBox.length <= MAX_OUTPUT &&
+      extension === ".odt" &&
+      (node.name === "option" || node.name === "listbox" || node.name === "combobox") &&
+      namespaceOf(tag.name, [...stack, node]) === ODF_FORM_NS
+    ) {
+      if (node.name === "option" && parent.name === "listbox") {
+        const label = XML_SCHEMA_TRUE.test(node.attrs["current-selected"] ?? "")
+          ? node.attrs.label?.trim()
+          : undefined;
+        const prev = odtListOptions.get(parent);
+        if (label && (prev ? prev.length + label.length + 2 : label.length) <= MAX_OUTPUT)
+          odtListOptions.set(parent, prev ? `${prev}, ${label}` : label);
+      } else if (node.name !== "option" && node.attrs.id) {
+        const choice =
+          node.name === "listbox" ? odtListOptions.get(node) : node.attrs["current-value"]?.trim();
+        if (choice) odtControls.set(node.attrs.id, choice);
+      }
+    }
+    const control = node.name === "control" && odtControls.get(node.attrs.control ?? "");
+    if (
+      control &&
+      odtControlChars + control.length <= MAX_OUTPUT &&
       namespaceOf(tag.name, [...stack, node]) === ODF_DRAW_NS
     ) {
-      odtCheckBoxChars += checkBox.length;
-      node.children.unshift(` ${checkBox} `);
+      odtControlChars += control.length;
+      node.children.unshift(` ${control} `);
       node.hasText = true;
     }
     if (odf && node.name !== "page" && namespaceOf(tag.name, [...stack, node]) === ODF_DRAW_NS) {
@@ -4102,6 +4126,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
       } catch {}
       if (hasLazyPackage(rootfile)) await loadEpubTextPart(rootfile);
       const packageXml = read(rootfile);
+      const packageDir = NodePath.posix.dirname(rootfile);
       const items = new Map(
         [...all(packageXml, "item")].flatMap((item) => {
           const id = item.attrs.id?.trim();
@@ -4131,16 +4156,22 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
           skip(`chapter ${index}`);
           continue;
         }
-        let decoded: string;
+        const rawPath = href.split(/[?#]/, 1)[0]!;
+        const literal = NodePath.posix.join(packageDir, rawPath);
+        const available = (entry: string) =>
+          has(entry) || (isTextDocument && hasEpubTextPart(entry));
+        let name: string;
         try {
-          decoded = decodeURIComponent(href.split(/[?#]/, 1)[0]!);
+          name = NodePath.posix.join(packageDir, decodeURIComponent(rawPath));
         } catch {
-          skip(`chapter ${index}`);
-          continue;
+          if (!available(literal)) {
+            skip(`chapter ${index}`);
+            continue;
+          }
+          name = literal;
         }
-        const name = NodePath.posix.normalize(
-          NodePath.posix.join(NodePath.posix.dirname(rootfile), decoded),
-        );
+        // Like the preview, prefer decoded paths but allow a literal % in a ZIP entry.
+        if (name !== literal && !available(name) && available(literal)) name = literal;
         if (isTextDocument) await loadEpubTextPart(name);
         const chapter = readText(name);
         yield* separateMathExpressions(paragraphs(chapter));
