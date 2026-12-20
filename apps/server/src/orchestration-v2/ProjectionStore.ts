@@ -555,6 +555,7 @@ const PROMPT_NARROWING_BLOCKING_FILTERS = [
   "runIds",
   "runForMessageId",
   "scheduledRunMessageId",
+  "cancelledPromptMessageIds",
   "runStatuses",
   "latestRunLimit",
   "delegatedDeliveriesOnly",
@@ -600,6 +601,8 @@ export interface ProjectionRecordFilter {
   readonly firstUserMessageItemForMessageId?: MessageId;
   /** Keeps only the earliest run started by this scheduled task message. */
   readonly scheduledRunMessageId?: MessageId;
+  /** Latest started, cancelled run per prompt, before an interrupted retry. */
+  readonly cancelledPromptMessageIds?: ReadonlyArray<MessageId>;
   /** Reads through a status index and sorts the matches, so keep it to statuses few runs hold. */
   readonly runStatuses?: ReadonlyArray<OrchestrationV2Run["status"]>;
   /** Keeps the thread's highest-ordinal run even when `runStatuses` excludes it. */
@@ -5646,7 +5649,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               filter?.latestRunLimit === undefined &&
                 filter?.includeLatestExecutedRun !== true &&
                 !(filter?.runStatuses !== undefined && filter.includeLatestRun === true)
-                ? (selectedRunIds ?? (filter?.runForMessageId === undefined ? undefined : []))
+                ? (selectedRunIds ??
+                    filter?.cancelledPromptMessageIds ??
+                    (filter?.runForMessageId === undefined ? undefined : []))
                 : [],
             )} = ${threadId}
               ${
@@ -5675,6 +5680,21 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       SELECT run_id FROM orchestration_v2_projection_messages
                       WHERE +thread_id = ${threadId} AND message_id = ${filter.runForMessageId}
                       LIMIT 1
+                    )`
+              }
+              ${
+                filter?.cancelledPromptMessageIds === undefined
+                  ? sql``
+                  : sql`AND rowid IN (
+                      SELECT (
+                        SELECT rowid FROM orchestration_v2_projection_runs
+                          INDEXED BY orchestration_v2_projection_runs_cancelled_prompt_idx
+                        WHERE thread_id = ${threadId} AND status = 'cancelled' AND json_valid(payload_json)
+                          AND json_extract(payload_json, '$.startedAt') IS NOT NULL
+                          AND json_extract(payload_json, '$.userMessageId') = +message.value
+                        ORDER BY ordinal DESC LIMIT 1
+                      )
+                      FROM json_each(${encodeIdList(filter.cancelledPromptMessageIds)}) AS message
                     )`
               }
               ${

@@ -574,7 +574,7 @@ export const make = Effect.gen(function* () {
           ? { turnItems: [], runs: [] }
           : yield* projections
               .getThreadRecords(projection.thread.id, ["turnItems", "runs"], {
-                runStatuses: ["cancelled"],
+                cancelledPromptMessageIds: retryableRuns.map((run) => run.userMessageId),
                 turnItemTypes: ["user_message"],
                 turnItemRunIds: retryableRuns.map((run) => run.id),
               })
@@ -611,9 +611,8 @@ export const make = Effect.gen(function* () {
         ...retryableRuns.map((run) => {
           // Starting a recovered user prompt drops its continuation link. If setup was cut
           // short, the cancelled run still owns the same original message id.
-          const source = cancelledRuns.findLast(
-            (candidate) =>
-              candidate.userMessageId === run.userMessageId && candidate.startedAt !== null,
+          const source = cancelledRuns.find(
+            (candidate) => candidate.userMessageId === run.userMessageId,
           );
           return source === undefined ? run : { ...run, restartContinuationOfRunId: source.id };
         }),
