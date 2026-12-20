@@ -92,6 +92,10 @@
       "types": "./src/modelSearch.ts",
       "default": "./src/modelSearch.ts"
     },
+    "./speech-model-search": {
+      "types": "./src/speechModelSearch.ts",
+      "default": "./src/speechModelSearch.ts"
+    },
     "./upload-progress": {
       "types": "./src/uploadProgress.ts",
       "default": "./src/uploadProgress.ts"
@@ -323,6 +327,10 @@
     "./clock": {
       "types": "./src/clock.ts",
       "default": "./src/clock.ts"
+    },
+    "./time-order": {
+      "types": "./src/timeOrder.ts",
+      "default": "./src/timeOrder.ts"
     },
     "./delayed-status": {
       "types": "./src/delayedStatus.ts",
@@ -831,6 +839,10 @@
     "./pull-request-reviewers": {
       "types": "./src/pullRequestReviewers.ts",
       "default": "./src/pullRequestReviewers.ts"
+    },
+    "./checkout-branch": {
+      "types": "./src/checkoutBranch.ts",
+      "default": "./src/checkoutBranch.ts"
     },
     "./issue-links": {
       "types": "./src/issueLinks.ts",
