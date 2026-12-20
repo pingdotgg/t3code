@@ -1810,11 +1810,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     if (!image) return null;
     const reference = imageContextReference(image);
     const fragment = buildContextClipboardFragment([reference.contextId]);
-    return fragment ? { image, fragment, text: formatInlineContextReference(reference) } : null;
+    return { image, fragment, text: formatInlineContextReference(reference) };
   };
   const copyImageReferenceStable = useStableCallback(async (imageId: string) => {
     const clipboard = composerImageClipboard(imageId);
-    if (!clipboard) throw new Error(gt`This image is no longer available.`);
+    if (!clipboard?.fragment) throw new Error(gt`This image is no longer available.`);
     await writeTextToClipboard(
       clipboard.text,
       undefined,
@@ -1824,7 +1824,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   });
   const copyComposerSnapshotStable = useStableCallback(async (imageId: string) => {
     const clipboard = composerImageClipboard(imageId);
-    if (!clipboard?.image.previewUrl) throw new Error(gt`The snapshot is not ready to copy.`);
+    if (!clipboard) throw new Error(gt`Snapshot is no longer available.`);
+    if (!clipboard.fragment || !clipboard.image.previewUrl) {
+      throw new Error(gt`The snapshot is not ready to copy.`);
+    }
     await copySnapshot(clipboard.image.previewUrl, clipboard.text, clipboard.fragment);
   });
   const saveComposerImageEdit = async (imageId: string, file: File) => {
