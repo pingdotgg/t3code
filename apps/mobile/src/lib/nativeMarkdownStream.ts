@@ -85,7 +85,10 @@ function findMatchingCache(markdown: string, options: NativeMarkdownOptions): nu
   return bestIndex;
 }
 
-function prepareWhole(markdown: string, options: NativeMarkdownOptions): PreparedNativeMarkdown {
+export function prepareWholeNativeMarkdown(
+  markdown: string,
+  options: NativeMarkdownOptions,
+): PreparedNativeMarkdown {
   if (!options.fileEmbedLabel) {
     return {
       markdown: markdownWithTextDirection(
@@ -131,7 +134,7 @@ export function prepareNativeMarkdown(
   let hrefs: ReadonlySet<string>;
   if (split === null) {
     chunks = [];
-    const whole = prepareWhole(markdown, options);
+    const whole = prepareWholeNativeMarkdown(markdown, options);
     markdownOut = whole.markdown;
     hrefs = whole.fileHrefs;
   } else {
@@ -142,11 +145,11 @@ export function prepareNativeMarkdown(
       nextChunks.push(
         cached !== undefined && cached.source === source
           ? cached
-          : { source, ...prepareWhole(source, options) },
+          : { source, ...prepareWholeNativeMarkdown(source, options) },
       );
     }
     chunks = nextChunks;
-    const tail = prepareWhole(split.tail, options);
+    const tail = prepareWholeNativeMarkdown(split.tail, options);
     const parts: string[] = [];
     const merged = new Set<string>();
     for (const chunk of nextChunks) {
