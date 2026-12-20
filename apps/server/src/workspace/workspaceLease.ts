@@ -113,6 +113,26 @@ const withSharedWorkspaceLease = <A, E, R>(
   effect: Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E, R> => workspaceLease(cwd, 1, effect);
 
+// Aliases can name the same non-reentrant lease, and projects can list checkouts in opposite orders.
+export const withTurnStartLeases = <A, E, R>(
+  roots: ReadonlyArray<string>,
+  effect: Effect.Effect<A, E, R>,
+): Effect.Effect<A, E, R> => {
+  if (roots.length === 1) return withTurnStartLease(roots[0]!, effect);
+  return Effect.forEach(roots, (root) => withCanonicalKey(root, Effect.succeed), {
+    concurrency: 8,
+  }).pipe(
+    Effect.flatMap((keys) =>
+      [...new Set(keys)]
+        .sort()
+        .reduceRight(
+          (next, key) => withSharedWorkspaceLease(key, turnStartLease(key, EXCLUSIVE, next)),
+          effect,
+        ),
+    ),
+  );
+};
+
 // Turn startup can recreate the checkout. Keep it apart from terminal startup
 // and local Git changes, but let it overlap publishing an already prepared branch.
 export const withTurnStartLease = <A, E, R>(
