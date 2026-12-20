@@ -561,6 +561,9 @@ export const layer: Layer.Layer<
               occurredAt: now,
               payload: {
                 ...snapshot.providerThread,
+                // A rewind can replace the native session. Queued and starting runs still point at this row.
+                id: providerThread.id,
+                createdAt: providerThread.createdAt,
                 // Usage measured before the rewind counts discarded turns; the kept turns' reports remain.
                 contextUsage: null,
                 ...(intermediateBaseline
@@ -589,7 +592,7 @@ export const layer: Layer.Layer<
                 occurredAt: now,
                 payload: {
                   ...handoff,
-                  toProviderThreadId: snapshot.providerThread.id,
+                  toProviderThreadId: providerThread.id,
                   updatedAt: now,
                 },
               }),
