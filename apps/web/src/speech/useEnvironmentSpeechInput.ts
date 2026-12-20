@@ -260,7 +260,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     readonly value: EnvironmentSpeechStatus | null;
   } | null>(null);
   const [setup, setSetup] = useState(INITIAL_SETUP);
-  // The draft whose granted press has yet to reach a recording or a model download.
+  // The draft whose press is still finding out whether to record or download a model first.
   const [startingOwner, setStartingOwner] = useState<string | null>(null);
   const [previousDestination, setPreviousDestination] = useState({ prepared, grantId });
   const [previousOwner, setPreviousOwner] = useState({
@@ -270,6 +270,8 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   if (previousDestination.prepared !== prepared || previousDestination.grantId !== grantId) {
     setPreviousDestination({ prepared, grantId });
     setSetup(INITIAL_SETUP);
+    // A first press's own grant only adds a connection; losing one abandons the press.
+    if (previousDestination.prepared) setStartingOwner(null);
   }
   if (previousOwner.key !== input.ownerKey || previousOwner.disabled !== input.disabled) {
     setPreviousOwner({ key: input.ownerKey, disabled: input.disabled });
@@ -316,6 +318,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     const press = grantedPressRef.current;
     if (!press || (owner !== undefined && press.owner !== owner)) return;
     grantedPressRef.current = null;
+    setStartingOwner(null);
     press.settle();
   };
   const latestSetupRef = useRef(setup);
@@ -663,12 +666,8 @@ export function useEnvironmentSpeechInput(input: HookInput) {
         // release still lands after preparation.
         const environmentId = destination.localDefaultEnvironmentId;
         dropGrantedPress();
-        await new Promise<void>((resolve) => {
-          const settle = () => {
-            setStartingOwner(null);
-            resolve();
-          };
-          setStartingOwner(latestRef.current.input.ownerKey);
+        setStartingOwner(latestRef.current.input.ownerKey);
+        await new Promise<void>((settle) => {
           const press = { owner: latestRef.current.input.ownerKey, settle };
           grantedPressRef.current = press;
           window.setTimeout(() => {
@@ -724,29 +723,33 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       }
     };
 
-    if (currentStatus?.supported && currentStatus.state === "missing-model") {
+    const statusKnown = status?.prepared === prepared;
+    if (!statusKnown || (currentStatus?.supported && currentStatus.state === "missing-model")) {
       // Setup must remain usable without opening the microphone.
+      setStartingOwner(owner);
       const target = destinationSession.getSnapshot().target;
       const probeCurrent = () =>
         stillCurrent() && destinationSession.getSnapshot().target === target;
-      const latestStatus = await probeSpeechStatus(prepared, true).catch((error: unknown) => {
-        if (probeCurrent()) {
-          toastManager.add({
-            type: "error",
-            title: m(msg("Could not start voice input")),
-            description: error instanceof Error ? error.message : String(error),
-          });
-        }
-        return null;
-      });
-      setStartingOwner(null);
+      const latestStatus = await probeSpeechStatus(prepared, statusKnown).catch(
+        (error: unknown) => {
+          if (probeCurrent()) {
+            toastManager.add({
+              type: "error",
+              title: m(msg("Could not start voice input")),
+              description: error instanceof Error ? error.message : String(error),
+            });
+          }
+          return null;
+        },
+      );
+      // A newer press shows its own progress.
+      if (request === startRequestRef.current) setStartingOwner(null);
       if (!probeCurrent() || !latestStatus) return;
       await handleStatus(latestStatus);
       if (!latestStatus.supported || latestStatus.state === "missing-model" || !probeCurrent())
         return;
     }
 
-    setStartingOwner(null);
     await destinationSession.start(
       createTarget(),
       (latestStatus) => void handleStatus(latestStatus),
@@ -765,6 +768,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     )
       return;
     grantedPressRef.current = null;
+    setStartingOwner(null);
     if (canResume) void start().finally(press.settle);
     else press.settle();
   }, [
@@ -793,6 +797,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   const { inline: inlineSetup, ...setupState } = setup;
   const starting =
     state.phase === "idle" &&
+    !busyElsewhere &&
     (startingOwner === input.ownerKey || (inlineSetup && !setup.downloading));
   return {
     available:
@@ -840,7 +845,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       : {}),
     // Display only: blocksSubmission and freezesEditor still follow the session, so Send works.
     state: starting ? STARTING_VOICE_STATE : state,
-    /** A first press on this machine is still choosing between a recording and a model download. */
+    /** A press is still choosing between a recording and a model download. */
     starting,
     preview: state.phase === "recording" || state.phase === "transcribing" ? preview : null,
     level,
