@@ -67,6 +67,25 @@ it.live("keeps file filters and whitespace in regex searches", () =>
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
 
+it.live.each(["", "src/ "])("matches two spaces in the regex %s^  hello", (filter) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const cwd = yield* fs.makeTempDirectoryScoped();
+    yield* fs.makeDirectory(path.join(cwd, "src"));
+    yield* fs.writeFileString(path.join(cwd, "src/app.ts"), " HELLO\n  HELLO\n");
+    const index = yield* WorkspaceSearchIndex.make(cwd, "content");
+    const result = yield* index.searchContents({
+      query: `${filter}^  hello`,
+      limit: 10,
+      caseSensitive: false,
+      wholeWord: false,
+      useRegex: true,
+    });
+    expect(result.matches.map((match) => match.lineNumber)).toEqual([2]);
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
 it.live("skips .git segments but keeps .gitignore and .github searchable", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
