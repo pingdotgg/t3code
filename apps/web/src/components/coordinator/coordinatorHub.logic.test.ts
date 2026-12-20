@@ -1942,9 +1942,29 @@ describe("watchdog alert derivation", () => {
       updatedAt: createdAt,
     };
 
+    const rawLiveClearedRemote = {
+      ...makeRawWaitingShell("worker-remote-live-cleared", REMOTE_ENV, true),
+      watchdog: null,
+    };
+    const presentedLiveClearedRemote = presentThreadShell(REMOTE_ENV, rawLiveClearedRemote);
+    const staleSubagentWithLiveClearedShell: OrchestrationV2Subagent = {
+      ...remoteSyncedSubagent,
+      id: NodeId.make("task-remote-live-cleared"),
+      remoteChild: {
+        environmentId: REMOTE_ENV,
+        threadId: presentedLiveClearedRemote.id,
+        label: "GCP-DevBox",
+        title: "Remote Live Cleared Worker",
+      },
+      title: "Remote Live Cleared Worker",
+      // Stale alert still lingering on subagent record while connected childShell has watchdog cleared.
+      watchdog,
+    };
+
     const allThreadShellByKey = new Map<string, EnvironmentThreadShell>([
       [`${ENV}:${presentedDescendant.id}`, presentedDescendant],
       [`${REMOTE_ENV}:${presentedRemote.id}`, presentedRemote],
+      [`${REMOTE_ENV}:${presentedLiveClearedRemote.id}`, presentedLiveClearedRemote],
     ]);
 
     const cards = deriveProjectWorkerCards({
@@ -1954,7 +1974,7 @@ describe("watchdog alert derivation", () => {
         thread: coordinator,
         runs: [],
         nodes: [],
-        subagents: [remoteSyncedSubagent],
+        subagents: [remoteSyncedSubagent, staleSubagentWithLiveClearedShell],
         runtimeRequests: [],
         plans: [],
         checkpoints: [],
@@ -1989,6 +2009,14 @@ describe("watchdog alert derivation", () => {
       expect(card?.column, `card ${id} column`).toBe("running");
       expect(card?.watchdogAlert, `card ${id} watchdogAlert`).toEqual(expectedAlert);
     }
+
+    // Connected live childShell with cleared watchdog MUST NOT be overridden by stale subagent.watchdog.
+    const liveClearedCard = cards.find(
+      (candidate) => candidate.id === `${REMOTE_ENV}:worker-remote-live-cleared`,
+    );
+    expect(liveClearedCard).toBeDefined();
+    expect(liveClearedCard?.active).toBe(true);
+    expect(liveClearedCard?.watchdogAlert).toBeNull();
 
     expect(resolveShellWatchdogAlert(presentedDescendant, false)).toBeNull();
     expect(

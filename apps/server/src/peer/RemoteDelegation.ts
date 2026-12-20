@@ -1156,6 +1156,11 @@ const make = Effect.gen(function* () {
         creationSource: "server",
       })
       .pipe(
+        Effect.tap(() =>
+          Effect.sync(() => {
+            alertedSilentSince.add(remoteWatchdog.silentSince);
+          }),
+        ),
         Effect.catchCause((cause) =>
           Effect.logWarning("remote-delegation.watchdog-alert-failed", {
             parentThreadId,
@@ -1165,7 +1170,6 @@ const make = Effect.gen(function* () {
           }),
         ),
       );
-    alertedSilentSince.add(remoteWatchdog.silentSince);
   });
 
   /**

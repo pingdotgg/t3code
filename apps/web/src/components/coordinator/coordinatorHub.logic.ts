@@ -915,11 +915,7 @@ export function deriveProjectWorkerCards(input: {
             : subagent.status;
       const attentionKind = shellLive ? resolveShellAttention(childShell) : null;
       const watchdogSource = shellLive
-        ? childShell.watchdog != null
-          ? childShell
-          : subagent.watchdog != null
-            ? subagent
-            : null
+        ? childShell
         : subagent.watchdog != null
           ? subagent
           : childShell;

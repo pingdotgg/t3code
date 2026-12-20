@@ -1532,7 +1532,7 @@ const make = Effect.gen(function* () {
       ...("pendingQuestionRequestIds" in current
         ? { pendingQuestionRequestIds: current.pendingQuestionRequestIds }
         : {}),
-      ...(current.watchdog !== null || initialWatchdogAlertKey !== null
+      ...(untilDelegatedWorkSettled || current.watchdog !== null || initialWatchdogAlertKey !== null
         ? { watchdog: current.watchdog }
         : {}),
       ...(current.resultRun === undefined ? {} : { resultRun: current.resultRun }),

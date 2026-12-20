@@ -166,7 +166,12 @@ interface BoxThread {
   /** Once set, the box's thread calls go to this real orchestration. */
   readonly real: Ref.Ref<ThreadManagement.ThreadManagementService["Service"] | null>;
   /** Optional queued watchdog payloads returned early by mocked waitForThread. */
-  readonly watchdogPayloads: Ref.Ref<ReadonlyArray<OrchestrationV2ThreadWatchdog | null>>;
+  readonly watchdogPayloads: Ref.Ref<
+    ReadonlyArray<{
+      readonly payload: OrchestrationV2ThreadWatchdog | null;
+      readonly release?: Deferred.Deferred<void>;
+    }>
+  >;
 }
 
 const makeBoxThread = Effect.gen(function* () {
@@ -206,7 +211,12 @@ const makeBoxThread = Effect.gen(function* () {
     queuedStarted: yield* Deferred.make<void>(),
     afterLaunch: yield* Ref.make<Effect.Effect<void>>(Effect.void),
     real: yield* Ref.make<ThreadManagement.ThreadManagementService["Service"] | null>(null),
-    watchdogPayloads: yield* Ref.make<ReadonlyArray<OrchestrationV2ThreadWatchdog | null>>([]),
+    watchdogPayloads: yield* Ref.make<
+      ReadonlyArray<{
+        readonly payload: OrchestrationV2ThreadWatchdog | null;
+        readonly release?: Deferred.Deferred<void>;
+      }>
+    >([]),
   } satisfies BoxThread;
 });
 
@@ -392,11 +402,14 @@ const boxToolkitLayer = (
           items.length === 0 ? [undefined, items] : [items[0], items.slice(1)],
         );
         if (queuedWatchdog !== undefined) {
+          if (queuedWatchdog.release !== undefined) {
+            yield* Deferred.await(queuedWatchdog.release);
+          }
           return {
             threadId: input.threadId,
             run: runOf("completed", input.runId ?? runId),
             timedOut: true,
-            watchdog: queuedWatchdog,
+            watchdog: queuedWatchdog.payload,
           };
         }
         // The queued run's own task stays open while the follow-up ahead of it settles.
@@ -3041,8 +3054,13 @@ it.effect(
           alertedAt: IsoDateTime.make("2026-12-20T11:00:00.000Z"),
           exhausted: true,
         };
-        // Emit the same alerted watchdog twice to prove deduplication on the parent Coordinator.
-        yield* Ref.set(thread.watchdogPayloads, [alertedWatchdog, alertedWatchdog]);
+        const recoverGate = yield* Deferred.make<void>();
+        // Emit the same alerted watchdog twice to prove deduplication, then emit explicit `null` once released.
+        yield* Ref.set(thread.watchdogPayloads, [
+          { payload: alertedWatchdog },
+          { payload: alertedWatchdog },
+          { payload: null, release: recoverGate },
+        ]);
         const b = yield* serveBox(thread);
         const offers = yield* SubscriptionRef.make<
           ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
@@ -3089,7 +3107,20 @@ it.effect(
         expect(alerts[0]?.notification?.source.kind).toBe("system");
         expect(alerts[0]?.notification?.outcome).toBe("updated");
 
-        // Completing the remote task afterward clears synced watchdog state and settles normally.
+        // When the remote thread recovers and clears its watchdog while still running,
+        // the next poll's explicit `watchdog: null` clears local subagent.watchdog without ending the task.
+        yield* Deferred.succeed(recoverGate, undefined);
+        yield* Effect.repeat(a.threads.getThreadRecords(parentThreadId, ["subagents"]), {
+          until: ({ subagents }) =>
+            subagents.some((s) => s.id === payload.taskId && s.watchdog === undefined),
+        });
+        const afterRecover = yield* a.threads.getThreadRecords(parentThreadId, ["subagents"]);
+        const recoveredTask = afterRecover.subagents.find((s) => s.id === payload.taskId);
+        expect(recoveredTask?.status).toBe("running");
+        expect(recoveredTask?.result).toBeNull();
+        expect(recoveredTask?.watchdog).toBeUndefined();
+
+        // Completing the remote task afterward settles normally.
         yield* Ref.set(thread.status, "completed");
         yield* Deferred.succeed(thread.finished, undefined);
         expect(yield* taskResult(a, payload.taskId)).toMatchObject({ status: "completed" });
