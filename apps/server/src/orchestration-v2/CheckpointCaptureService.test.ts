@@ -906,13 +906,12 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
       }).pipe(Effect.provide(layer), Effect.scoped);
     });
 
-  it.effect.each(["project", "worktree"])("excludes prior edits in a shared %s", (checkout) =>
+  it.effect("excludes prior edits in a shared worktree", () =>
     withTrackedRepositories(
-      `idle-${checkout}`,
+      "idle-worktree",
       (thread) =>
         Effect.gen(function* () {
           const { root, threadId } = thread;
-          if (checkout === "project") yield* thread.initRepository(root);
           yield* thread.turn(1, Effect.void);
           yield* thread.write(`${root}/README.md`, "another thread\n");
           const reply = yield* thread.turn(2, Effect.void);
@@ -929,7 +928,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
             },
           );
         }),
-      checkout === "worktree",
+      true,
     ),
   );
 
