@@ -293,7 +293,8 @@ function sourceControlPlace(host: string, path: ReadonlyArray<string>) {
   if (kind === "issues" && id) return `${repo} issue ${id}`;
   if (kind === "commit" && id) return `${repo} commit ${id.slice(0, 7)}`;
   const filename = rest.at(-1);
-  if (kind === "blob" && filename) return `${safeDecodeURIComponent(filename)} in ${repo}`;
+  if (kind === "blob" && filename)
+    return `${safeDecodeURIComponent(filename).replace(/\p{Cc}+/gu, " ")} in ${repo}`;
   return `${repo} on ${site}`;
 }
 
