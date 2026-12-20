@@ -140,6 +140,7 @@ export interface RightPanelTabsHandle {
 export interface RightPanelTabsProps {
   ref?: Ref<RightPanelTabsHandle>;
   mode: PreviewPanelMode;
+  ownsDesktopTitleBar?: boolean;
   maximized?: boolean;
   open?: boolean;
   restoreFocusOnUnmount?: (origin: HTMLElement | null) => HTMLElement | null;
@@ -1289,7 +1290,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
   const gt = useGT();
   const messages = useMessages();
   const focusedSurface = props.surfaces.find((surface) => surface.id === props.activeSurfaceId);
-  const ownsDesktopTitleBar = isElectron && props.mode === "inline";
+  const ownsDesktopTitleBar = isElectron && (props.ownsDesktopTitleBar ?? props.mode === "inline");
   const browserProfiles = useBrowserDefaults().profiles;
   const { resolvedTheme } = useTheme();
   const tabListRef = useRef<HTMLDivElement>(null);
@@ -1970,7 +1971,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
         {ownsDesktopTitleBar && !props.layoutControls ? (
           <span aria-hidden className="hidden w-24 shrink-0 wco:block" />
         ) : null}
-        {ownsDesktopTitleBar ? (
+        {ownsDesktopTitleBar && !props.layoutControls ? (
           <span
             aria-hidden
             className="pointer-events-none fixed top-[var(--workspace-controls-top)] right-[var(--workspace-controls-right)] h-[var(--workspace-topbar-height)] w-28 [-webkit-app-region:no-drag]"

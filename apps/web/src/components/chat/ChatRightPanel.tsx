@@ -8,6 +8,7 @@ import { RightPanelTabs, type RightPanelTabsProps } from "../RightPanelTabs";
 type ChatRightPanelProps = Omit<
   RightPanelTabsProps,
   | "mode"
+  | "ownsDesktopTitleBar"
   | "inlineSize"
   | "maximized"
   | "previewSessions"
@@ -17,6 +18,7 @@ type ChatRightPanelProps = Omit<
 > & {
   readonly threadRef: ScopedThreadRef;
   readonly sheet: boolean;
+  readonly docked?: boolean;
   readonly maximized: boolean;
   readonly workspaceLayoutElement: HTMLElement | null;
   readonly widthStorageKey: string | undefined;
@@ -25,14 +27,15 @@ type ChatRightPanelProps = Omit<
 };
 
 /**
- * The right panel, inline beside the chat column or as a sheet on narrow
- * layouts. Resize drag width and browser preview session state live here rather
- * than in ChatView so frequent updates stay localized to the panel.
+ * The right panel, inline beside the chat column, docked into a host right column,
+ * or as a sheet on narrow layouts. Resize drag width and browser preview session state
+ * live here rather than in ChatView so frequent updates stay localized to the panel.
  */
 export function ChatRightPanel(props: ChatRightPanelProps) {
   const {
     threadRef,
     sheet,
+    docked = false,
     workspaceLayoutElement,
     widthStorageKey,
     sheetAnimationDurationMs,
@@ -42,12 +45,27 @@ export function ChatRightPanel(props: ChatRightPanelProps) {
     ...tabs
   } = props;
   const inlineSize = usePreviewPanelInlineSize({
-    container: workspaceLayoutElement,
+    enabled: !sheet && !docked,
+    container: sheet || docked ? null : workspaceLayoutElement,
     widthStorageKey,
   });
   const previewState = useThreadPreviewState(threadRef);
   const resolvePreviewRuntimeTabId = (tabId: string) =>
     previewRuntimeTabId(threadRef, previewState.serverEpoch, tabId);
+  if (docked) {
+    return (
+      <RightPanelTabs
+        {...tabs}
+        mode="sidebar"
+        ownsDesktopTitleBar
+        inlineSize={inlineSize}
+        layoutControls={layoutControls}
+        previewSessions={previewState.sessions}
+        desktopByTabId={previewState.desktopByTabId}
+        previewRuntimeTabId={resolvePreviewRuntimeTabId}
+      />
+    );
+  }
   if (!sheet) {
     return (
       <RightPanelTabs

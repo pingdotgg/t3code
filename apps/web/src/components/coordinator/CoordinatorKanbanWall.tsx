@@ -526,8 +526,13 @@ export function CoordinatorKanbanWall(props: CoordinatorKanbanWallProps) {
         }) ?? null)
       : null;
 
+  const hasActiveProjectContext =
+    props.projectContextSnapshot !== null &&
+    (props.projectContextSnapshot.instructions.trim().length > 0 ||
+      props.projectContextSnapshot.memories.some((entry) => entry.status === "active"));
+
   const panelTabs = !isDrillIn ? (
-    <div className="min-w-0 max-w-full overflow-hidden @max-[24rem]/board:[&_[data-slot=toggle]]:gap-1 @max-[24rem]/board:[&_[data-slot=toggle]]:px-1.5">
+    <div className="w-fit min-w-0 max-w-full overflow-hidden [-webkit-app-region:no-drag] [&_[data-slot=toggle]]:gap-1 [&_[data-slot=toggle]]:px-1.5 [&_[data-slot=toggle][data-pressed]]:px-2">
       <ToggleGroup
         aria-label={gt`Right panel view`}
         variant="segmented"
@@ -545,46 +550,79 @@ export function CoordinatorKanbanWall(props: CoordinatorKanbanWallProps) {
           }
         }}
       >
-        <Toggle value="board" aria-label={gt`Desks`} title={gt`Desks`}>
-          <LayoutGridIcon aria-hidden className="size-3.5" />
-          <span className="hidden @min-[24rem]/board:inline [[data-pressed]_&]:inline">
-            <T>Desks</T>
-          </span>
-          <span className="text-2xs tabular-nums text-muted-foreground">{cards.length}</span>
-        </Toggle>
-        <Toggle
-          value="diff"
-          aria-label={gt`Diff`}
-          title={gt`Diff`}
-          disabled={mode.kind !== "diff" && firstDiffable === null}
+        <SharedTooltipTrigger
+          render={<span className="inline-flex" />}
+          label={gt`Desks`}
+          side="bottom"
         >
-          <FileDiffIcon aria-hidden className="size-3.5" />
-          <span className="hidden @min-[24rem]/board:inline [[data-pressed]_&]:inline">
-            <T>Diff</T>
-          </span>
-        </Toggle>
-        <Toggle value="library" aria-label={gt`Library`} title={gt`Library`}>
-          <BookMarkedIcon aria-hidden className="size-3.5" />
-          <span className="hidden @min-[24rem]/board:inline [[data-pressed]_&]:inline">
-            <T>Library</T>
-          </span>
-          {activeLibraryCount > 0 ? (
-            <span className="text-2xs tabular-nums text-muted-foreground">
-              {activeLibraryCount}
-            </span>
-          ) : null}
-        </Toggle>
-        <Toggle value="context" aria-label={gt`Context`} title={gt`Context`}>
-          <BookTextIcon aria-hidden className="size-3.5" />
-          <span className="hidden @min-[24rem]/board:inline [[data-pressed]_&]:inline">
-            <T>Context</T>
-          </span>
-          {props.projectContextSnapshot !== null &&
-          (props.projectContextSnapshot.instructions.trim().length > 0 ||
-            props.projectContextSnapshot.memories.some((entry) => entry.status === "active")) ? (
-            <span aria-hidden className="size-1.5 rounded-full bg-primary" />
-          ) : null}
-        </Toggle>
+          <Toggle value="board" aria-label={gt`Desks`}>
+            <LayoutGridIcon aria-hidden className="size-3.5" />
+            {mode.kind === "board" ? (
+              <>
+                <span>
+                  <T>Desks</T>
+                </span>
+                <span className="text-2xs tabular-nums text-muted-foreground">{cards.length}</span>
+              </>
+            ) : null}
+          </Toggle>
+        </SharedTooltipTrigger>
+        <SharedTooltipTrigger
+          render={<span className="inline-flex" />}
+          label={gt`Diff`}
+          side="bottom"
+        >
+          <Toggle
+            value="diff"
+            aria-label={gt`Diff`}
+            disabled={mode.kind !== "diff" && firstDiffable === null}
+          >
+            <FileDiffIcon aria-hidden className="size-3.5" />
+            {mode.kind === "diff" ? (
+              <span>
+                <T>Diff</T>
+              </span>
+            ) : null}
+          </Toggle>
+        </SharedTooltipTrigger>
+        <SharedTooltipTrigger
+          render={<span className="inline-flex" />}
+          label={gt`Library`}
+          side="bottom"
+        >
+          <Toggle value="library" aria-label={gt`Library`}>
+            <BookMarkedIcon aria-hidden className="size-3.5" />
+            {mode.kind === "library" ? (
+              <>
+                <span>
+                  <T>Library</T>
+                </span>
+                {activeLibraryCount > 0 ? (
+                  <span className="text-2xs tabular-nums text-muted-foreground">
+                    {activeLibraryCount}
+                  </span>
+                ) : null}
+              </>
+            ) : null}
+          </Toggle>
+        </SharedTooltipTrigger>
+        <SharedTooltipTrigger
+          render={<span className="inline-flex" />}
+          label={gt`Context`}
+          side="bottom"
+        >
+          <Toggle value="context" aria-label={gt`Context`}>
+            <BookTextIcon aria-hidden className="size-3.5" />
+            {mode.kind === "context" ? (
+              <span>
+                <T>Context</T>
+              </span>
+            ) : null}
+            {hasActiveProjectContext ? (
+              <span aria-hidden className="size-1.5 rounded-full bg-primary" />
+            ) : null}
+          </Toggle>
+        </SharedTooltipTrigger>
       </ToggleGroup>
     </div>
   ) : null;
@@ -601,7 +639,7 @@ export function CoordinatorKanbanWall(props: CoordinatorKanbanWallProps) {
           applyWcoHeaderReserve && "wco:pr-(--workspace-native-controls-inset)",
         )}
       >
-        <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden [-webkit-app-region:no-drag]">
+        <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
           {mode.kind === "thread" ? (
             <>
               <SharedTooltipTrigger
@@ -740,69 +778,7 @@ export function CoordinatorKanbanWall(props: CoordinatorKanbanWallProps) {
               ) : null}
             </>
           ) : (
-            <>
-              <div
-                className={cn(
-                  "min-w-0 flex-1 overflow-hidden",
-                  applyWcoHeaderReserve && "wco:hidden",
-                )}
-              >
-                {panelTabs}
-              </div>
-              {applyWcoHeaderReserve ? (
-                <div className="hidden min-w-0 flex-1 items-center gap-1.5 text-xs font-medium text-foreground wco:flex">
-                  {mode.kind === "board" ? (
-                    <>
-                      <LayoutGridIcon
-                        aria-hidden
-                        className="size-3.5 shrink-0 text-muted-foreground"
-                      />
-                      <span className="truncate">
-                        <T>Desks</T>
-                      </span>
-                      <span className="shrink-0 text-2xs tabular-nums text-muted-foreground">
-                        {cards.length}
-                      </span>
-                    </>
-                  ) : mode.kind === "diff" ? (
-                    <>
-                      <FileDiffIcon
-                        aria-hidden
-                        className="size-3.5 shrink-0 text-muted-foreground"
-                      />
-                      <span className="truncate">
-                        <T>Diff</T>
-                      </span>
-                    </>
-                  ) : mode.kind === "library" ? (
-                    <>
-                      <BookMarkedIcon
-                        aria-hidden
-                        className="size-3.5 shrink-0 text-muted-foreground"
-                      />
-                      <span className="truncate">
-                        <T>Library</T>
-                      </span>
-                      {activeLibraryCount > 0 ? (
-                        <span className="shrink-0 text-2xs tabular-nums text-muted-foreground">
-                          {activeLibraryCount}
-                        </span>
-                      ) : null}
-                    </>
-                  ) : (
-                    <>
-                      <BookTextIcon
-                        aria-hidden
-                        className="size-3.5 shrink-0 text-muted-foreground"
-                      />
-                      <span className="truncate">
-                        <T>Context</T>
-                      </span>
-                    </>
-                  )}
-                </div>
-              ) : null}
-            </>
+            panelTabs
           )}
         </div>
 
@@ -885,12 +861,6 @@ export function CoordinatorKanbanWall(props: CoordinatorKanbanWallProps) {
           />
         </div>
       </header>
-
-      {!isDrillIn && applyWcoHeaderReserve ? (
-        <div className="hidden shrink-0 items-center border-b border-border/60 px-2.5 py-1.5 wco:flex">
-          {panelTabs}
-        </div>
-      ) : null}
 
       {mode.kind === "board" ? (
         <>

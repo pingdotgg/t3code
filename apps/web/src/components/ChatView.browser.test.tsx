@@ -10,10 +10,14 @@ import {
   AuthTerminalOperateScope,
   AuthTerminalReadScope,
   ORCHESTRATION_V2_WS_METHODS,
+  ProjectId,
+  ProjectLibraryItemId,
   ProviderInstanceId,
   RunId,
+  SourceControlProviderKind,
   ThreadId,
   WS_METHODS,
+  type IssueDetail,
   type OrchestrationV2ThreadLaunchInput,
   type TerminalOpenInput,
   type TerminalWriteInput,
@@ -28,6 +32,7 @@ import * as Stream from "effect/Stream";
 import { expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
+import appCss from "~/index.css?inline";
 import { AppRoot } from "~/AppRoot";
 // The route loads ChatView lazily, and its first transform (React Compiler over ~4k lines)
 // takes 6-11s; importing it here keeps that out of the test's timeout.
@@ -1191,10 +1196,18 @@ it("opens and dismisses host files in the Coordinator Hub without leaving the bo
   await using _app = await render(<AppRoot router={router} />, { router: false });
   await page.getByText("Smoke checklist").click();
   await expect.element(page.getByText("Smoke passed")).toBeVisible();
-  await userEvent.keyboard("{Escape}");
   await expect
     .element(page.getByRole("dialog", { name: "Workspace panel" }))
     .not.toBeInTheDocument();
+  await expect.element(page.getByTestId("coordinator-auxiliary-panel-slot")).toBeVisible();
+  await expect
+    .element(page.getByTestId("coordinator-board-layer"))
+    .toHaveAttribute("aria-hidden", "true");
+  await userEvent.click(page.getByRole("button", { name: "Close right panel" }));
+  await expect.element(page.getByTestId("coordinator-auxiliary-panel-slot")).not.toBeVisible();
+  await expect
+    .element(page.getByTestId("coordinator-board-layer"))
+    .not.toHaveAttribute("aria-hidden");
   await page.getByText("Line seven").click();
   await expect.element(page.getByText("Smoke passed")).toBeVisible();
   const panel = selectThreadRightPanelState(
@@ -1207,6 +1220,272 @@ it("opens and dismisses host files in the Coordinator Hub without leaving the bo
     revealLine: 7,
   });
   await expect.element(page.getByTestId("project-coordinator-hub")).toBeInTheDocument();
+});
+
+it("renders compact single-row Coordinator right tabs and mutually excludes the board when opening an Issue drawer", async () => {
+  const issueProjectId = ProjectId.make("project-coord-issue-layout");
+  const history = threadWithHistory("coord-issue-layout", 1);
+  const coordinator = {
+    ...history,
+    projectId: issueProjectId,
+    title: "[Coordinator] t3code",
+    items: history.items.map((item) =>
+      item.type === "assistant_message"
+        ? {
+            ...item,
+            text: "Review [Issue #28](https://github.com/SHKinsem/t3code/issues/28) before starting.",
+          }
+        : item,
+    ),
+  };
+  const workers = Array.from({ length: 16 }, (_, index) => ({
+    ...threadWithHistory(`coord-layout-worker-${index + 1}`, 1),
+    projectId: issueProjectId,
+    title: `Worker task ${index + 1}`,
+    providerSubagentOf: coordinator.id,
+  }));
+  const projectKey = "github.com/SHKinsem/t3code";
+  const coordRef = scopeThreadRef(ENVIRONMENT_ID, coordinator.id);
+  const issueDetail = {
+    tracker: "github",
+    host: "github.com",
+    scope: "SHKinsem/t3code",
+    key: "28",
+    displayKey: "#28",
+    title: "Coordinator issue takeover",
+    url: "https://github.com/SHKinsem/t3code/issues/28",
+    author: null,
+    state: { category: "open", name: "Open" },
+    createdAt: "2026-12-20T10:00:00.000Z",
+    updatedAt: "2026-12-20T10:00:00.000Z",
+    closedAt: null,
+    assignees: [],
+    labels: [],
+    commentCount: 0,
+    projectId: issueProjectId,
+    projectTitle: "t3code",
+    writable: false,
+    capabilities: {
+      create: false,
+      edit: false,
+      comment: false,
+      labels: false,
+      assignees: false,
+      reactions: false,
+      templates: false,
+      linkedPullRequests: false,
+      events: false,
+      search: false,
+    },
+    viewerPermissions: {
+      setState: false,
+      comment: false,
+      edit: false,
+      labels: false,
+      assignees: false,
+    },
+    states: [],
+    viewer: null,
+    body: "Mutually exclusive issue drawer takeover.",
+    comments: [],
+    commentsCursor: null,
+    events: [],
+    linkedPullRequests: [],
+  } as unknown as IssueDetail;
+
+  using cleanup = new DisposableStack();
+  const style = document.createElement("style");
+  style.textContent = appCss;
+  document.head.append(style);
+  document.documentElement.classList.add("wco");
+  cleanup.defer(() => {
+    document.documentElement.classList.remove("wco");
+    style.remove();
+    useRightPanelStore.getState().removeThread(coordRef);
+    useCoordinatorHubStore.getState().clearProjectCoordinator(projectKey);
+  });
+  useRightPanelStore.getState().removeThread(coordRef);
+  useCoordinatorHubStore.setState({
+    coordinatorByProjectKey: {
+      [projectKey]: {
+        environmentId: ENVIRONMENT_ID,
+        threadId: coordinator.id,
+      },
+    },
+    boardOpenByProjectKey: { [projectKey]: true },
+  });
+  using _contextChanges = answerRpc(WS_METHODS.projectContextSubscribeChanges, () =>
+    Stream.make(1),
+  );
+  using _context = answerRpc(WS_METHODS.projectContextGet, () =>
+    Effect.succeed({
+      projectId: issueProjectId,
+      instructions: "Always keep the right panel clean.",
+      instructionsUpdatedAt: "2026-12-20T10:00:00.000Z",
+      lastMemoryAuditAt: null,
+      memories: [],
+      libraryItems: [
+        {
+          id: ProjectLibraryItemId.make("lib-1"),
+          projectId: issueProjectId,
+          kind: "report",
+          origin: "user_pinned",
+          title: "Design spec",
+          summary: null,
+          filePath: "docs/spec.md",
+          url: null,
+          environmentId: ENVIRONMENT_ID,
+          threadId: coordinator.id,
+          archivedAt: null,
+          createdAt: "2026-12-20T10:00:00.000Z",
+          updatedAt: "2026-12-20T10:00:00.000Z",
+        },
+      ],
+    }),
+  );
+  using _issue = answerRpc(WS_METHODS.issuesDetail, () => Effect.succeed(issueDetail));
+  using _environment = installFakeEnvironment([coordinator, ...workers], {
+    supportsIssues: true,
+    extraProjects: [
+      {
+        id: issueProjectId,
+        title: "t3code",
+        repositoryIdentity: {
+          canonicalKey: "github.com/SHKinsem/t3code",
+          locator: {
+            source: "git-remote",
+            remoteName: "origin",
+            remoteUrl: "https://github.com/SHKinsem/t3code.git",
+          },
+          provider: SourceControlProviderKind.make("github"),
+          displayName: "SHKinsem/t3code",
+          owner: "SHKinsem",
+          name: "t3code",
+        },
+      },
+    ],
+  });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  await page.viewport(1400, 900);
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/coordinator/${encodeURIComponent(projectKey)}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+
+  const wall = page.getByTestId("coordinator-kanban-wall");
+  await expect.element(wall).toBeVisible();
+
+  // Single merged header under WCO: one tab group inside <header>, no duplicate static title row.
+  const wallEl = wall.element();
+  const tabGroups = wallEl.querySelectorAll('[aria-label="Right panel view"]');
+  expect(tabGroups).toHaveLength(1);
+  expect(wallEl.querySelector("header")?.contains(tabGroups[0]!)).toBe(true);
+
+  const tabGroup = wall.getByRole("group", { name: "Right panel view" });
+  const visibleSpansOf = (button: HTMLElement) =>
+    [...button.querySelectorAll("span")].filter(
+      (span) => getComputedStyle(span).display !== "none",
+    );
+  const desksButton = tabGroup.getByRole("button", { name: "Desks" }).element() as HTMLElement;
+  const diffButton = tabGroup.getByRole("button", { name: "Diff" }).element() as HTMLElement;
+  const libraryButton = tabGroup.getByRole("button", { name: "Library" }).element() as HTMLElement;
+  const contextButton = tabGroup.getByRole("button", { name: "Context" }).element() as HTMLElement;
+
+  // Wait for project context snapshot so the Library count and Context dot are populated.
+  await vi.waitFor(() => {
+    expect(contextButton.querySelector("span.rounded-full")).not.toBeNull();
+  });
+
+  // At default desktop width, only the active tab shows its text + count; inactive tabs stay icon-only (+ Context dot).
+  expect(visibleSpansOf(desksButton).map((span) => span.textContent)).toEqual(["Desks", "16"]);
+  expect(visibleSpansOf(diffButton)).toHaveLength(0);
+  expect(visibleSpansOf(libraryButton)).toHaveLength(0);
+  expect(visibleSpansOf(contextButton)).toHaveLength(1);
+  expect(visibleSpansOf(contextButton)[0]?.textContent).toBe("");
+
+  // Switching tabs flips which tab shows its label and count.
+  await userEvent.click(libraryButton);
+  await vi.waitFor(() => {
+    expect(visibleSpansOf(libraryButton).map((span) => span.textContent)).toEqual(["Library", "1"]);
+  });
+  expect(visibleSpansOf(desksButton)).toHaveLength(0);
+
+  await userEvent.click(desksButton);
+  await vi.waitFor(() => {
+    expect(visibleSpansOf(desksButton).map((span) => span.textContent)).toEqual(["Desks", "16"]);
+  });
+
+  // Preserve board local state (collapsed column) & scroll position across an Issue drawer takeover.
+  const completedHeader = wall.getByRole("button", { name: /Ready for review/ });
+  await expect.element(completedHeader).toHaveAttribute("aria-expanded", "true");
+  await userEvent.click(completedHeader);
+  await expect.element(completedHeader).toHaveAttribute("aria-expanded", "false");
+  await expect.element(wall.getByText("Worker task 1")).not.toBeInTheDocument();
+
+  // Click Issue #28 in Coordinator chat: right column mutually excludes Desks without a modal Sheet.
+  await userEvent.click(page.getByText("Issue #28"));
+  const auxSlot = page.getByTestId("coordinator-auxiliary-panel-slot");
+  await expect.element(auxSlot).toBeVisible();
+  await expect.element(auxSlot.getByText("Coordinator issue takeover")).toBeVisible();
+  await expect
+    .element(page.getByRole("dialog", { name: "Workspace panel" }))
+    .not.toBeInTheDocument();
+
+  const boardLayer = page.getByTestId("coordinator-board-layer");
+  await expect.element(boardLayer).toHaveAttribute("aria-hidden", "true");
+  expect(boardLayer.element().hasAttribute("inert")).toBe(true);
+  expect(getComputedStyle(boardLayer.element()).visibility).toBe("hidden");
+
+  const columnRect = page.getByTestId("coordinator-right-column").element().getBoundingClientRect();
+  const auxRect = auxSlot.element().getBoundingClientRect();
+  expect(Math.abs(auxRect.left - columnRect.left)).toBeLessThanOrEqual(1);
+  expect(Math.abs(auxRect.width - columnRect.width)).toBeLessThanOrEqual(1);
+  expect(Math.abs(auxRect.height - columnRect.height)).toBeLessThanOrEqual(1);
+
+  // Closing via the panel close button restores Desks with local collapsed state intact.
+  await userEvent.click(auxSlot.getByRole("button", { name: "Close right panel" }));
+  await expect.element(auxSlot).not.toBeVisible();
+  await expect.element(boardLayer).not.toHaveAttribute("aria-hidden");
+  expect(getComputedStyle(boardLayer.element()).visibility).toBe("visible");
+  await expect.element(completedHeader).toHaveAttribute("aria-expanded", "false");
+
+  // Expand cards, scroll down, open Issue #28, close via tab close button, and verify scroll retention.
+  await userEvent.click(completedHeader);
+  await expect.element(wall.getByText("Worker task 16")).toBeInTheDocument();
+  const scrollViewport = wallEl.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')!;
+  scrollViewport.scrollTop = 64;
+  const savedScrollTop = scrollViewport.scrollTop;
+  expect(savedScrollTop).toBeGreaterThan(0);
+
+  await userEvent.click(page.getByText("Issue #28"));
+  await expect.element(auxSlot).toBeVisible();
+  await userEvent.click(auxSlot.getByRole("button", { name: "Close #28" }));
+  await expect.element(auxSlot).not.toBeVisible();
+  expect(scrollViewport.scrollTop).toBe(savedScrollTop);
+
+  // Collapsed board + Issue link opens the right column for Issue, and closing collapses it again.
+  await userEvent.click(wall.getByRole("button", { name: "Hide worker board" }));
+  await expect.element(page.getByTestId("coordinator-right-column")).not.toBeInTheDocument();
+  await userEvent.click(page.getByText("Issue #28"));
+  await expect.element(page.getByTestId("coordinator-right-column")).toBeVisible();
+  await expect.element(page.getByTestId("coordinator-board-layer")).not.toBeInTheDocument();
+  await expect.element(auxSlot.getByText("Coordinator issue takeover")).toBeVisible();
+  await userEvent.click(auxSlot.getByRole("button", { name: "Close right panel" }));
+  await expect.element(page.getByTestId("coordinator-right-column")).not.toBeInTheDocument();
+
+  // Narrow viewport falls back to Sheet mode without regressing Escape dismissal.
+  await page.viewport(640, 900);
+  await userEvent.click(page.getByText("Issue #28"));
+  await expect.element(page.getByRole("dialog", { name: "Workspace panel" })).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect
+    .element(page.getByRole("dialog", { name: "Workspace panel" }))
+    .not.toBeInTheDocument();
+  await page.viewport(1400, 900);
 });
 
 it("runs Coordinator shell code blocks in the embedded terminal drawer and toggles via button and shortcut", async () => {

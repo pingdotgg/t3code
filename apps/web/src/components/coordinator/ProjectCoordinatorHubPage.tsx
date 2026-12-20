@@ -69,7 +69,7 @@ import { orchestrationEnvironment, useWakeCheckPermittedEnvironments } from "~/s
 import { useProjectContextSnapshot } from "~/state/projectContext";
 import { usePanelAnimationSettings } from "~/panelAnimations";
 import { useDiffPanelStore, type ToolCallDiffTarget } from "~/diffPanelStore";
-import { useRightPanelStore } from "~/rightPanelStore";
+import { selectThreadRightPanelState, useRightPanelStore } from "~/rightPanelStore";
 import { useEnvironmentScope, useEnvironmentsWithScope } from "~/state/session";
 import { threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -239,15 +239,7 @@ export function ProjectCoordinatorHubPage(props: {
     setSheetOpen(false);
   }
   const boardDocked = boardOpen && boardFits;
-  const openRightBoard = () => {
-    if (boardFits) {
-      if (projectGroup) {
-        useCoordinatorHubStore.getState().setBoardOpen(projectGroup.projectKey, true);
-      }
-    } else {
-      setSheetOpen(true);
-    }
-  };
+  const [dockedPanelSlotElement, setDockedPanelSlotElement] = useState<HTMLDivElement | null>(null);
   const storedBoardScope = useCoordinatorHubStore((state) =>
     projectGroup ? (state.boardScopeByProjectKey[projectGroup.projectKey] ?? null) : null,
   );
@@ -364,6 +356,22 @@ export function ProjectCoordinatorHubPage(props: {
   const coordinatorRef = coordinatorThread
     ? scopeThreadRef(coordinatorThread.environmentId, coordinatorThread.id)
     : null;
+  const auxiliaryPanelOpen = useRightPanelStore((state) =>
+    coordinatorRef ? selectThreadRightPanelState(state.byThreadKey, coordinatorRef).isOpen : false,
+  );
+  const rightColumnDocked = boardFits && (boardOpen || auxiliaryPanelOpen);
+  const openRightBoard = () => {
+    if (coordinatorRef) {
+      useRightPanelStore.getState().close(coordinatorRef);
+    }
+    if (boardFits) {
+      if (projectGroup) {
+        useCoordinatorHubStore.getState().setBoardOpen(projectGroup.projectKey, true);
+      }
+    } else {
+      setSheetOpen(true);
+    }
+  };
   const coordinatorKey = coordinatorRef ? scopedThreadKey(coordinatorRef) : null;
   const coordinatorProjection = useQuietThreadProjection(coordinatorRef)?.projection ?? null;
   const descendantSubagents = useDescendantSubagentShells(coordinatorRef);
@@ -1002,7 +1010,7 @@ export function ProjectCoordinatorHubPage(props: {
           <WorkspacePageHeader
             data-chat-header
             electron={isElectron}
-            reserveNativeControls={isElectron && !boardDocked}
+            reserveNativeControls={isElectron && !rightColumnDocked}
             className="gap-2 bg-background"
           >
             <div className="flex min-w-0 flex-1 items-center gap-2 [-webkit-app-region:no-drag]">
@@ -1306,7 +1314,10 @@ export function ProjectCoordinatorHubPage(props: {
                     threadId={coordinatorRef.threadId}
                     routeKind="server"
                     embedded={hubParentPanel}
-                    embeddedPanelSheet
+                    embeddedPanelHost={{
+                      docked: boardFits,
+                      container: dockedPanelSlotElement,
+                    }}
                     extraBubbledThreads={extraBubbledThreads}
                     onInspectChildThread={handleInspectBubbledThread}
                     embeddedUsage={{ handle: usageHandle, workers: workerModels }}
@@ -1600,8 +1611,9 @@ export function ProjectCoordinatorHubPage(props: {
           />
         </div>
 
-        {boardDocked ? (
+        {rightColumnDocked ? (
           <div
+            data-testid="coordinator-right-column"
             className="relative flex h-full min-h-0 shrink-0"
             style={{ width: `min(${boardWidthPx}px, max(300px, calc(100% - 360px)))` }}
           >
@@ -1622,49 +1634,73 @@ export function ProjectCoordinatorHubPage(props: {
                 className="pointer-events-none absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-transparent transition-colors duration-150 group-hover:bg-primary/50 group-active:bg-primary/70"
               />
             </div>
-            <div className="flex h-full min-h-0 w-full flex-col">
-              <CoordinatorKanbanWall
-                electron={isElectron}
-                visible={!background}
-                mode={rightPaneMode}
-                scope={effectiveBoardScope}
-                coordinatorRef={coordinatorRef}
-                cards={visibleCards}
-                dispatchedCount={dispatchedCards.length}
-                projectTotalCount={allProjectCards.length}
-                providerEntriesByEnvironment={providerEntriesByEnvironment}
-                ownEnvironmentsById={ownEnvironmentsById}
-                linkedEnvironmentLabels={linkedEnvironmentLabels}
-                operableEnvironmentIds={operableEnvironmentIds}
-                wakeCheckEnvironmentIds={wakeCheckEnvironmentIds}
-                stoppingCardId={stoppingCardId}
-                wakingCardIds={wakingCardIds}
-                canOperate={canOperate}
-                parentPanel={hubParentPanel}
-                onRunShellCommand={coordinatorTerminal.onRunShellCommand}
-                contextEnvironmentId={targetEnvironmentId}
-                contextProjectId={targetProjectId}
-                environments={libraryEnvironments}
-                projectContextSnapshot={projectContextQuery.data}
-                projectContextPending={projectContextQuery.isPending}
-                projectContextError={projectContextQuery.error}
-                onRefreshProjectContext={projectContextQuery.refresh}
-                onOpenLibraryFile={handleOpenLibraryFile}
-                onOpenLibraryThread={handleOpenLibraryThread}
-                onScopeChange={(scope) =>
-                  useCoordinatorHubStore.getState().setBoardScope(projectGroup.projectKey, scope)
-                }
-                onModeChange={setRightPaneMode}
-                onBackFromDrillIn={handleBackFromDrillIn}
-                onCollapse={() =>
-                  useCoordinatorHubStore.getState().setBoardOpen(projectGroup.projectKey, false)
-                }
-                onOpenMainView={openThreadInMainView}
-                onStopWorker={(card) => void handleStopWorker(card)}
-                onWakeCheckWorker={(card) => void handleWakeCheckWorker(card)}
-                resolveFilePreviewTarget={resolveFilePreviewTarget}
-                resolveRemoteCoordinator={resolveRemoteCoordinator}
-                onJumpToRemoteCoordinator={handleJumpToRemoteCoordinator}
+            <div className="relative flex h-full min-h-0 w-full flex-col overflow-hidden">
+              {boardOpen ? (
+                <div
+                  data-testid="coordinator-board-layer"
+                  aria-hidden={auxiliaryPanelOpen || undefined}
+                  inert={auxiliaryPanelOpen || undefined}
+                  className={cn(
+                    "flex h-full min-h-0 w-full flex-col",
+                    auxiliaryPanelOpen && "pointer-events-none invisible",
+                  )}
+                >
+                  <CoordinatorKanbanWall
+                    electron={isElectron}
+                    visible={!background && !auxiliaryPanelOpen}
+                    mode={rightPaneMode}
+                    scope={effectiveBoardScope}
+                    coordinatorRef={coordinatorRef}
+                    cards={visibleCards}
+                    dispatchedCount={dispatchedCards.length}
+                    projectTotalCount={allProjectCards.length}
+                    providerEntriesByEnvironment={providerEntriesByEnvironment}
+                    ownEnvironmentsById={ownEnvironmentsById}
+                    linkedEnvironmentLabels={linkedEnvironmentLabels}
+                    operableEnvironmentIds={operableEnvironmentIds}
+                    wakeCheckEnvironmentIds={wakeCheckEnvironmentIds}
+                    stoppingCardId={stoppingCardId}
+                    wakingCardIds={wakingCardIds}
+                    canOperate={canOperate}
+                    parentPanel={hubParentPanel}
+                    onRunShellCommand={coordinatorTerminal.onRunShellCommand}
+                    contextEnvironmentId={targetEnvironmentId}
+                    contextProjectId={targetProjectId}
+                    environments={libraryEnvironments}
+                    projectContextSnapshot={projectContextQuery.data}
+                    projectContextPending={projectContextQuery.isPending}
+                    projectContextError={projectContextQuery.error}
+                    onRefreshProjectContext={projectContextQuery.refresh}
+                    onOpenLibraryFile={handleOpenLibraryFile}
+                    onOpenLibraryThread={handleOpenLibraryThread}
+                    onScopeChange={(scope) =>
+                      useCoordinatorHubStore
+                        .getState()
+                        .setBoardScope(projectGroup.projectKey, scope)
+                    }
+                    onModeChange={setRightPaneMode}
+                    onBackFromDrillIn={handleBackFromDrillIn}
+                    onCollapse={() =>
+                      useCoordinatorHubStore.getState().setBoardOpen(projectGroup.projectKey, false)
+                    }
+                    onOpenMainView={openThreadInMainView}
+                    onStopWorker={(card) => void handleStopWorker(card)}
+                    onWakeCheckWorker={(card) => void handleWakeCheckWorker(card)}
+                    resolveFilePreviewTarget={resolveFilePreviewTarget}
+                    resolveRemoteCoordinator={resolveRemoteCoordinator}
+                    onJumpToRemoteCoordinator={handleJumpToRemoteCoordinator}
+                  />
+                </div>
+              ) : null}
+              <div
+                ref={setDockedPanelSlotElement}
+                data-testid="coordinator-auxiliary-panel-slot"
+                hidden={!auxiliaryPanelOpen}
+                className={cn(
+                  "flex h-full min-h-0 w-full flex-col border-l border-border/60 bg-background",
+                  boardOpen && "absolute inset-0 z-10",
+                  !auxiliaryPanelOpen && "hidden",
+                )}
               />
             </div>
           </div>
@@ -1672,14 +1708,14 @@ export function ProjectCoordinatorHubPage(props: {
 
         {!boardFits ? (
           <RightPanelSheet
-            open={sheetOpen && !background}
+            open={sheetOpen && !auxiliaryPanelOpen && !background}
             animationDurationMs={panelAnimationDurationMs}
             onClose={() => setSheetOpen(false)}
           >
             <CoordinatorKanbanWall
               electron={isElectron}
               inSheet
-              visible={sheetOpen && !background}
+              visible={sheetOpen && !auxiliaryPanelOpen && !background}
               mode={rightPaneMode}
               scope={effectiveBoardScope}
               coordinatorRef={coordinatorRef}
