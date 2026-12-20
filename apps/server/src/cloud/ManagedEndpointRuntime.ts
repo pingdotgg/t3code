@@ -416,7 +416,37 @@ export const make = Effect.gen(function* () {
     }
     yield* stopConnector(previous);
     return null;
-  });
+  }, Effect.uninterruptible);
+
+  const handoffConnector = (
+    config: RelayManagedEndpointRuntimeConfig,
+    detachPrevious: Effect.Effect<ActiveConnector | null>,
+    onStartFailure: (status: CloudManagedEndpointRuntimeStatus) => Effect.Effect<void> = () =>
+      Effect.void,
+  ) =>
+    Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        const previous = yield* detachPrevious;
+        const status = yield* restore(reconcileConfig(config, previous)).pipe(
+          Effect.onInterrupt(() =>
+            Ref.get(activeRef).pipe(
+              Effect.flatMap((current) =>
+                current === null ? stopConnector(previous) : Effect.void,
+              ),
+            ),
+          ),
+        );
+        const next = yield* Ref.get(activeRef);
+        if (!next) {
+          yield* onStartFailure(status);
+          if (yield* restorePreviousConnector(previous, null)) {
+            return;
+          }
+          yield* stopConnector(previous);
+          yield* Queue.offer(recoveryRequests, config);
+        }
+      }),
+    );
 
   // Lives until connector exit and starts replacements; avoid nested lifetime spans.
   const superviseConnector = Effect.fnUntraced(
@@ -583,23 +613,12 @@ export const make = Effect.gen(function* () {
                         version: installed.version,
                         previousVersion: active?.executable.version,
                       });
-                      const previous = yield* Ref.getAndSet(activeRef, null);
-                      const status = yield* reconcileConfig(desiredConfig, previous).pipe(
-                        Effect.onInterrupt(() => stopConnector(previous)),
+                      yield* handoffConnector(
+                        desiredConfig,
+                        Ref.getAndSet(activeRef, null),
+                        (status) =>
+                          Effect.logWarning("Relay client did not start after the update", status),
                       );
-                      const next = yield* Ref.get(activeRef);
-                      if (!next) {
-                        yield* Effect.logWarning(
-                          "Relay client did not start after the update",
-                          status,
-                        );
-                        if (yield* restorePreviousConnector(previous, null)) {
-                          return;
-                        }
-                        yield* stopConnector(previous);
-                        yield* Queue.offer(recoveryRequests, desiredConfig);
-                        return;
-                      }
                     }),
                   ),
                 ),
@@ -784,12 +803,10 @@ export const make = Effect.gen(function* () {
       tunnelName: connector.config.tunnelName,
     });
     // Shutdown must not interrupt cleanup after active ownership is cleared.
-    yield* Effect.uninterruptible(stopActive);
-    const status = yield* reconcileConfig(desiredConfig);
-    // A failed spawn has no supervisor to request recovery.
-    if (status.status !== "running") {
-      yield* Queue.offer(recoveryRequests, desiredConfig);
-    }
+    yield* handoffConnector(
+      desiredConfig,
+      Ref.getAndSet(connector.superseded, null).pipe(Effect.tap(() => stopActive)),
+    );
   }, reconcileSemaphore.withPermits(1));
 
   const noteQuicStartupFailure = Effect.fnUntraced(function* (connector: ActiveConnector) {
