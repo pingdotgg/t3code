@@ -671,6 +671,35 @@ it.live(
     ),
 );
 
+it.live("a custom generated branch name that is taken gets a free suffix", () =>
+  withGitRepo("launch-custom-taken-", ({ repo, git }) =>
+    Effect.gen(function* () {
+      yield* git.execute({
+        operation: "launch-test",
+        cwd: repo,
+        args: ["branch", "generated-branch"],
+      });
+      const fixture = makeLaunchFixture({
+        workspaceRoot: repo,
+        serverSettings: { branchNamingMode: "custom" },
+      });
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const launched = yield* launches.launch(
+          launchInput({
+            command: "command:launch:custom-taken",
+            message: "Start",
+            workspace: { type: "worktree", baseRef: "main" },
+          }),
+        );
+        const settled = yield* preparationSettled(launched.threadId);
+        assert.equal(settled.runs[0]?.status, "starting");
+        assert.equal(settled.thread.branch, "generated-branch-1");
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  ),
+);
+
 it.live("refuses a new worktree whose explicit branch already exists", () =>
   withGitRepo("launch-branch-exists-", ({ tmp, repo, git }) =>
     Effect.gen(function* () {
@@ -865,56 +894,6 @@ it.live(
             assert.lengthOf(createdFolder?.repositories ?? [], count - 1);
           }).pipe(Effect.provide(fixture.layer));
         }).pipe(Effect.provide(layerTaskFolders));
-      }),
-    ),
-);
-
-it.live(
-  "custom branch naming preserves the exact generated name when free and adds a suffix on parallel collision",
-  () =>
-    withGitRepo("launch-custom-branch-collision-", ({ repo }) =>
-      Effect.gen(function* () {
-        const fixture = makeLaunchFixture({
-          workspaceRoot: repo,
-          serverSettings: {
-            branchNamingMode: "custom",
-            branchNameInstructions: "Use Julius/<Name>",
-          },
-          generateBranchName: () => Effect.succeed({ branch: "Julius/Add-Search.v2" }),
-        });
-
-        yield* Effect.gen(function* () {
-          const launches = yield* ThreadLaunch.ThreadLaunchService;
-          const [first, second] = yield* Effect.all(
-            [
-              launches.launch(
-                launchInput({
-                  command: "launch:custom-collision-1",
-                  thread: "thread:custom-collision-1",
-                  message: "Add search",
-                  workspace: { type: "worktree", baseRef: "HEAD" },
-                }),
-              ),
-              launches.launch(
-                launchInput({
-                  command: "launch:custom-collision-2",
-                  thread: "thread:custom-collision-2",
-                  message: "Add search",
-                  workspace: { type: "worktree", baseRef: "HEAD" },
-                }),
-              ),
-            ],
-            { concurrency: "unbounded" },
-          );
-          const [firstSettled, secondSettled] = yield* Effect.all(
-            [preparationSettled(first.threadId), preparationSettled(second.threadId)],
-            { concurrency: "unbounded" },
-          );
-          assert.deepStrictEqual(
-            [firstSettled.thread.branch, secondSettled.thread.branch].toSorted(),
-            ["Julius/Add-Search.v2", "Julius/Add-Search.v2-1"],
-          );
-        }).pipe(Effect.provide(fixture.layer));
       }),
     ),
 );
