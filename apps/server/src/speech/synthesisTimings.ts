@@ -53,7 +53,7 @@ function frameAt(bytes: Uint8Array, at: number) {
  * Byte length of an ID3v2 tag (header, body, and optional ID3v2.4 footer) at `at`, or undefined
  * when no valid ID3v2 header starts there.
  */
-function id3v2Size(bytes: Uint8Array, at: number): number | undefined {
+function id3v2Size(bytes: Uint8Array, at: number) {
   if (
     at + 10 > bytes.length ||
     bytes[at] !== 0x49 ||

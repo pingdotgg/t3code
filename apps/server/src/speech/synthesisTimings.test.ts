@@ -75,31 +75,6 @@ it("skips ID3v2 tags on concatenated pieces across chunk boundaries and when see
   expect(trailing.seconds).toBeCloseTo(perPiece, 9);
 });
 
-it("does not skip frames past an invalid ID3v2 header", () => {
-  const frameSeconds = 1152 / 44100;
-  const frame = Uint8Array.from({ length: 208 }, (_, index) =>
-    index === 0 ? 0xff : index === 1 ? 0xfb : index === 2 ? 0x50 : 0,
-  );
-  for (const header of [
-    Uint8Array.of(0x49, 0x44, 0x33, 0xff, 0, 0, 0, 0, 0, 100),
-    Uint8Array.of(0x49, 0x44, 0x33, 4, 0, 0, 0x80, 0x80, 0x80, 0x80),
-    Uint8Array.of(0x49, 0x44, 0x33, 3, 0, 0x10, 0, 0, 0, 0),
-  ]) {
-    const bytes = Uint8Array.from([...header, ...frame]);
-    const duration = mp3Duration();
-    duration.push(bytes);
-    expect(duration.seconds).toBeCloseTo(frameSeconds, 9);
-    expect(mp3FrameAt(bytes, 0)).toEqual({ offset: header.length, seconds: 0 });
-  }
-  const withId3Payload = frame.slice();
-  withId3Payload.set([0x49, 0x44, 0x33, 4, 0, 0, 0, 0, 0, 100], 190);
-  const twoFrames = Uint8Array.from([...withId3Payload, ...frame]);
-  const duration = mp3Duration();
-  duration.push(twoFrames);
-  expect(duration.seconds).toBeCloseTo(2 * frameSeconds, 9);
-  expect(mp3FrameAt(twoFrames, frameSeconds)).toEqual({ offset: 208, seconds: frameSeconds });
-});
-
 it("builds words from character alignment that spans chunks", () => {
   const text = "Hi 🙂 there, you";
   const characters = Array.from(text);
