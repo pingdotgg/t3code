@@ -168,6 +168,11 @@ describe("rankAccounts", () => {
       now,
     );
     expect(ids(ranked)).toEqual(["api-left", "auto-left", "both-spent"]);
+    const nearlySpent = {
+      checkedAt,
+      windows: [pool("autoPercentUsed", 99.4), pool("apiPercentUsed", 99)],
+    };
+    expect(isAccountSpent(ProviderDriverKind.make("cursor"), nearlySpent, now)).toBe(false);
   });
 
   it("ranks API keys and proxies with unknown accounts, below any account with room", () => {

@@ -17,7 +17,6 @@ import {
   type LimitPresentations,
   accountKey,
   providersWithLimits,
-  remainingPercent,
   resetMillis,
 } from "./usageLimits.ts";
 
@@ -208,8 +207,7 @@ function headroomWindows(
   // A pool past its reset is full again, which leaves the account room.
   if (windows.some((window) => (resetMillis(window) ?? Infinity) <= now)) return [];
   const roomiest = windows.reduce<ServerProviderUsageWindow | undefined>(
-    (best, window) =>
-      best === undefined || remainingPercent(window) > remainingPercent(best) ? window : best,
+    (best, window) => (best === undefined || window.usedPercent < best.usedPercent ? window : best),
     undefined,
   );
   return roomiest ? [roomiest] : [];
