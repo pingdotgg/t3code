@@ -50,6 +50,7 @@ const failedExecutionDetail = (error: {
   ) {
     return "The model provider rejected the credentials. Check the provider's sign-in or API key in OpenCode.";
   }
+  // Matches the chat adapter: a quota answered with HTTP 402 is an empty balance, not a limit.
   if (
     LIMIT_TYPES.has(error.type) ||
     error.status === 429 ||
