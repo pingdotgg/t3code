@@ -42,6 +42,7 @@ function textSidecars(path: string): [string, ...string[]] {
     ];
   if (extension === ".ipynb")
     return [
+      `${base}-v9.txt`,
       `${base}-v8.txt`,
       `${base}-v7.txt`,
       `${base}-v6.txt`,

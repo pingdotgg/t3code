@@ -1258,6 +1258,9 @@ class Terminal {
         printable = end;
       } else if (code === 0x85) {
         this.newline(); // NEL is the C1 form of ESC E.
+      } else if (code === 0x84 || code === 0x8d) {
+        // IND and RI are the C1 forms of ESC D and ESC M.
+        this.escape(`${ESC}${code === 0x84 ? "D" : "M"}`);
       } else {
         this.control(code);
       }
