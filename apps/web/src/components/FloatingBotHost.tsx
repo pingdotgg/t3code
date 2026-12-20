@@ -84,6 +84,7 @@ import {
 } from "./floatingBot/FloatingBotDock";
 import { FloatingBotFeed } from "./floatingBot/FloatingBotFeed";
 import { FloatingBotPendingRequests } from "./floatingBot/FloatingBotPendingRequests";
+import { BotQuestionCards } from "./botWork/BotQuestions";
 import type { FloatingBotOptimisticMessage } from "./floatingBot/floatingBotTimeline";
 import { Button } from "./ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "./ui/empty";
@@ -108,7 +109,7 @@ const FLOATING_OPEN_POPUP_SELECTOR = [
 ].join(",");
 
 const DOCK_CONTROL_SELECTOR =
-  "button, a, input, textarea, [contenteditable='true'], [role='menuitem'], [role='button']";
+  "button, a, input, textarea, label, [contenteditable='true'], [role='menuitem'], [role='button'], [role='radio']";
 const PRESS_CONTROL_SELECTOR = `[data-floating-bot-resize], video, ${DOCK_CONTROL_SELECTOR}`;
 const IN_PAGE_PADDING = { x: 12, y: 6 } as const;
 // Keep in step with `.floating-bot-box-outline` in index.css: the backdrop fills that outline.
@@ -1236,6 +1237,7 @@ function FloatingBotAirFloatShell({
                   </div>
                 ) : null}
                 <FloatingBotPendingRequests threadRef={threadRef} onError={showHudError} />
+                <BotQuestionCards botRef={threadRef} floating />
                 <FloatingBotComposer
                   threadRef={threadRef}
                   status={status}
