@@ -51,6 +51,7 @@ import {
   CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL,
 } from "./Adapters/ClaudeAdapterSupport.ts";
 import { withTurnStartLease, withTurnStartReservation } from "../workspace/workspaceLease.ts";
+import { projectFolders } from "../workspace/WorkspaceFolders.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import type * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
@@ -3515,6 +3516,31 @@ export const layer: Layer.Layer<
       });
     });
 
+    const sharedCheckoutRoots = Effect.fn("ProviderTurnStartService.sharedCheckoutRoots")(
+      function* (project: ProjectStore.ProjectRow) {
+        const folders = yield* projectFolders(project).pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, path),
+        );
+        const roots = yield* Effect.forEach(
+          [project.workspaceRoot, ...folders.map((folder) => folder.path)],
+          (folder) => {
+            const cwd = path.resolve(folder);
+            return gitWorkflow.repositoryRoot(cwd).pipe(
+              Effect.orElseSucceed(() => null),
+              Effect.flatMap((root) => {
+                const target = root ?? cwd;
+                return fileSystem.realPath(target).pipe(Effect.orElseSucceed(() => target));
+              }),
+            );
+          },
+          { concurrency: 8 },
+        );
+        // Nested folders can share a lease, and projects can list the same checkouts in opposite orders.
+        return [...new Set(roots)].sort();
+      },
+    );
+
     const startWithWorkspaceLease: ProviderTurnStartServiceV2Shape["start"] = Effect.fn(
       "ProviderTurnStartService.start",
     )(
@@ -3556,11 +3582,13 @@ export const layer: Layer.Layer<
               );
             }
           }
-          const cwd =
-            thread.worktreePath ??
-            (yield* projects
-              .get(thread.projectId, { includeDeleted: true })
-              .pipe(Effect.map((project) => Option.getOrUndefined(project)?.workspaceRoot)));
+          const project =
+            thread.worktreePath === null
+              ? yield* projects
+                  .get(thread.projectId, { includeDeleted: true })
+                  .pipe(Effect.map(Option.getOrUndefined))
+              : undefined;
+          const cwd = thread.worktreePath ?? project?.workspaceRoot;
           // Settling a turn a restart cut off, or moving to a compacted session, changes what a
           // start reads, so it starts again; each can happen once.
           const startAttempt = start(input, captureStartingRun, admission?.valid);
@@ -3575,26 +3603,17 @@ export const layer: Layer.Layer<
             ),
             Effect.map((started) => (started === CUT_TURN_SETTLED ? undefined : started)),
           );
-          const resolvedCwd = cwd === undefined ? undefined : path.resolve(cwd);
-          const sharedCheckoutRoot =
-            resolvedCwd !== undefined && thread.worktreePath === null
-              ? yield* gitWorkflow.repositoryRoot(resolvedCwd).pipe(
-                  Effect.orElseSucceed(() => null),
-                  Effect.flatMap((root) => {
-                    const target = root ?? resolvedCwd;
-                    return fileSystem.realPath(target).pipe(Effect.orElseSucceed(() => target));
-                  }),
-                )
-              : undefined;
-          const withLease =
-            resolvedCwd === undefined
-              ? startSettled
-              : withTurnStartReservation(
-                  fileSystem,
-                  path,
-                  resolvedCwd,
-                  withTurnStartLease(sharedCheckoutRoot ?? resolvedCwd, startSettled),
-                );
+          let withLease = startSettled;
+          if (cwd !== undefined) {
+            const resolvedCwd = path.resolve(cwd);
+            const roots = project ? yield* sharedCheckoutRoots(project) : [resolvedCwd];
+            withLease = withTurnStartReservation(
+              fileSystem,
+              path,
+              resolvedCwd,
+              roots.reduceRight((effect, root) => withTurnStartLease(root, effect), startSettled),
+            );
+          }
           // Keep the checkout's queue position across setup, without holding the git lease.
           let providerTurn = yield* withLease;
           while (
