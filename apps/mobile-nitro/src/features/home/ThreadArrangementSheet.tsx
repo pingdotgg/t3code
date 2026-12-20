@@ -19,7 +19,10 @@ import {
   type ThreadMoveDestination,
 } from "@t3tools/client-runtime/state/thread-order";
 import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
-import { sortSettledThreads } from "@t3tools/client-runtime/state/thread-sort";
+import {
+  sortPinnedThreadsByOrderKey,
+  sortSettledThreads,
+} from "@t3tools/client-runtime/state/thread-sort";
 import { msg, part, plural } from "gt-i18n";
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useNavigation } from "nitro-ui-navigation";
@@ -85,6 +88,7 @@ type Drag = {
   readonly thread: EnvironmentThreadShell;
   readonly startY: number;
   destination: Destination | null;
+  pinKeys?: ReadonlyMap<string, string> | undefined;
 };
 
 const SECTION_LABELS = {
@@ -252,6 +256,7 @@ export function ThreadArrangementSheet() {
     return {
       pinned: adjacentGroupMembers([...pinned, ...followers]),
       arrangeablePinned: pinned,
+      followers,
       active: boringSidebarEnabled
         ? sortWorkingThreadsBySend(active)
         : workingShelfEnabled
@@ -359,6 +364,7 @@ export function ThreadArrangementSheet() {
     const target =
       currentRows.find((row) => contentY < row.offset + row.height) ?? currentRows.at(-1);
     let destination: Destination | null = null;
+    let assignments: ReturnType<typeof planners.pinned> = null;
     if (
       target &&
       y >= 0 &&
@@ -390,10 +396,9 @@ export function ThreadArrangementSheet() {
         ) {
           destination = { section: target.section, targetId: null, placement: "before" };
         }
-      } else if (
-        latest.current.planners[target.section](keyOf(current.thread), candidate) !== null
-      ) {
-        destination = candidate;
+      } else {
+        assignments = latest.current.planners[target.section](keyOf(current.thread), candidate);
+        if (assignments) destination = candidate;
       }
     }
     if (
@@ -402,7 +407,11 @@ export function ThreadArrangementSheet() {
       current.destination?.placement !== destination?.placement
     ) {
       current.destination = destination;
-      setPreview({ ...current });
+      const pinKeys =
+        destination?.section === "pinned" && assignments
+          ? new Map(assignments.map(({ id, orderKey }) => [id, orderKey]))
+          : undefined;
+      setPreview({ ...current, pinKeys });
     }
   };
 
@@ -439,25 +448,30 @@ export function ThreadArrangementSheet() {
     ? rows.find((row) => row.key === keyOf(visiblePreview.thread))
     : undefined;
   const destination = visiblePreview?.destination;
-  let gapIndex = destination
-    ? rows.findIndex(
+  const targetRow = destination
+    ? rows.find(
         (row) =>
           row.section === destination.section &&
           row.key === (destination.targetId ?? destination.section),
       )
-    : -1;
-  // After the last pin and before the next pin are the same slot in the saved order.
-  if (destination?.section === "pinned") {
-    const sourceGroup = sourceRow?.thread?.group?.id;
-    if (destination.placement === "after") {
-      if (rows[gapIndex]?.thread?.group?.id !== sourceGroup) {
-        while (rows[gapIndex + 1]?.thread?.pinnedAt === null) gapIndex += 1;
-      }
-    } else if (rows[gapIndex - 1]?.thread?.group?.id === sourceGroup) {
-      while (rows[gapIndex - 1]?.thread?.pinnedAt === null) gapIndex -= 1;
-    }
+    : undefined;
+  // Pins that look adjacent can have other groups' keys between them. Preview the actual writes.
+  const pinKeys = visiblePreview?.pinKeys;
+  let pinnedTops: Map<string, number> | undefined;
+  if (pinKeys && sourceRow?.thread) {
+    const pins = [...sections.arrangeablePinned];
+    if (sourceRow.section !== "pinned") pins.push(sourceRow.thread);
+    const ordered = sortPinnedThreadsByOrderKey(
+      pins.map((thread) => {
+        const pinOrderKey = pinKeys.get(keyOf(thread));
+        return pinOrderKey === undefined ? thread : { ...thread, pinOrderKey };
+      }),
+    );
+    const grouped = adjacentGroupMembers([...ordered, ...sections.followers]);
+    pinnedTops = new Map(
+      grouped.map((thread, index) => [keyOf(thread), HEADER_HEIGHT + index * ROW_HEIGHT]),
+    );
   }
-  const targetRow = rows[gapIndex];
   const insertionOffset = targetRow
     ? targetRow.offset +
       (!targetRow.thread || destination?.placement === "after" ? targetRow.height : 0)
@@ -557,15 +571,18 @@ export function ThreadArrangementSheet() {
                 }
               }
 
+              const pinnedTop = item.key === sourceRow?.key ? undefined : pinnedTops?.get(item.key);
               const gapOffset =
-                sourceRow && insertionOffset !== undefined
-                  ? threadDragGapOffset(
-                      item.offset,
-                      sourceRow.offset,
-                      sourceRow.height,
-                      insertionOffset,
-                    )
-                  : 0;
+                pinnedTop !== undefined
+                  ? pinnedTop - item.offset
+                  : sourceRow && insertionOffset !== undefined
+                    ? threadDragGapOffset(
+                        item.offset,
+                        sourceRow.offset,
+                        sourceRow.height,
+                        insertionOffset,
+                      )
+                    : 0;
 
               const handleDisabled =
                 dropBusy ||
