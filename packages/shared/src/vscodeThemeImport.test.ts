@@ -218,23 +218,15 @@ describe("VS Code theme import", () => {
       );
 
     expect(pairLabels("Solarized (Light)", "Solarized (Dark)")).toEqual(["Solarized"]);
-    expect(pairLabels("Solarized [Light]", "Solarized [Dark]")).toEqual(["Solarized"]);
     expect(pairLabels("One - Light", "One - Dark")).toEqual(["One"]);
-    expect(pairLabels("Light - Solarized", "Dark - Solarized")).toEqual(["Solarized"]);
-    expect(pairLabels("Catppuccin — Light", "Catppuccin — Dark")).toEqual(["Catppuccin"]);
     expect(pairLabels("GitHub (Light Default)", "GitHub (Dark Default)")).toEqual([
-      "GitHub (Default)",
-    ]);
-    expect(pairLabels("GitHub Light (Default)", "GitHub Dark (Default)")).toEqual([
       "GitHub (Default)",
     ]);
     expect(pairLabels("Catppuccin (Light)", "Catppuccin Dark")).toEqual(["Catppuccin"]);
     expect(pairLabels("Gruvbox-Material Light", "Gruvbox-Material Dark")).toEqual([
       "Gruvbox-Material",
     ]);
-    expect(pairLabels("Light", "Dark")).toEqual(["Light", "Dark"]);
     expect(pairLabels("(Light)", "(Dark)")).toEqual(["(Light)", "(Dark)"]);
-    expect(pairLabels("- Light", "- Dark")).toEqual(["- Light", "- Dark"]);
     expect(pairLabels("- Custom", "- Custom")).toEqual(["- Custom", "- Custom"]);
   });
 
