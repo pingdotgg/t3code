@@ -519,13 +519,19 @@ function FloatingBotAirFloatShell({
   const fitWindowHeight = useStableCallback(
     (stack: HTMLElement, composerOnlyHeight: number | null): number | null => {
       if (!useFloatingBotStore.getState().open) return fitRef.current?.height ?? null;
+      // A window resize can arrive before its headroom IPC, briefly collapsing the box to 0px.
+      if (boxRef.current !== null && boxRef.current.offsetHeight <= 0) {
+        return fitRef.current?.height ?? null;
+      }
       const popupOpen = popupContainer.childElementCount > 0 && hasOpenPopup(ownerWindow.document);
+      const resizing = gestureRef.current !== null && gestureRef.current !== "move";
       const input = isComposerOnly
         ? {
             contentHeight:
               composerOnlyHeight === null || holdsWholeBox || popupOpen ? null : composerOnlyHeight,
             active: false,
             loadingHistory: false,
+            resizing,
             immediateGrow: true,
             now: performance.now(),
           }
@@ -536,6 +542,7 @@ function FloatingBotAirFloatShell({
                 content === null || holdsWholeBox || popupOpen ? null : content.offsetHeight,
               active,
               loadingHistory: content?.hasAttribute("data-loading-history") === true,
+              resizing,
               now: performance.now(),
             };
           })();
@@ -577,18 +584,6 @@ function FloatingBotAirFloatShell({
       errorTimerRef.current = null;
       setHudError(null);
     }, 5000);
-  });
-
-  const endGesture = useStableCallback(() => {
-    const gesture = gestureRef.current;
-    if (gesture === null) return;
-    gestureRef.current = null;
-    stackRef.current?.removeAttribute("data-moving");
-    window.desktopBridge?.setFloatingBotGesture?.(null);
-    if (gesture !== "move") void commitFloatingBotResize(resizeStartSizeRef.current);
-    const landed = landedStashRef.current;
-    landedStashRef.current = null;
-    if (landed !== null) stashFloatingBot(landed);
   });
 
   const readIsDark = () => ownerWindow.document.documentElement.classList.contains("dark");
@@ -772,6 +767,21 @@ function FloatingBotAirFloatShell({
       geometryRafIdRef.current = null;
       syncGlassFrameNow(openSpringRef.current.x);
     });
+  });
+
+  const endGesture = useStableCallback(() => {
+    const gesture = gestureRef.current;
+    if (gesture === null) return;
+    gestureRef.current = null;
+    stackRef.current?.removeAttribute("data-moving");
+    window.desktopBridge?.setFloatingBotGesture?.(null);
+    if (gesture !== "move") {
+      void commitFloatingBotResize(resizeStartSizeRef.current);
+      scheduleGeometrySync();
+    }
+    const landed = landedStashRef.current;
+    landedStashRef.current = null;
+    if (landed !== null) stashFloatingBot(landed);
   });
 
   const setPointerInside = useStableCallback((inside: boolean) => {
