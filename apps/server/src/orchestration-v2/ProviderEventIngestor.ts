@@ -289,6 +289,8 @@ export const layer: Layer.Layer<
     const idAllocator = yield* IdAllocator.IdAllocatorV2;
     const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
     const agentScope = yield* AgentScope;
+    // Events built here pass the domain schema; events assembled elsewhere (rewind retirements) do not.
+    const decodedEvents = new WeakSet<OrchestrationV2DomainEvent>();
 
     const makeDomainEvent =
       /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
@@ -309,7 +311,7 @@ export const layer: Layer.Layer<
           providerSessionId: input.providerSessionId,
         });
         const occurredAt = payloadInput.occurredAt ?? (yield* DateTime.now);
-        return yield* decodeDomainEvent(
+        const event = yield* decodeDomainEvent(
           compactUndefined({
             id: eventId,
             type: payloadInput.type,
@@ -323,6 +325,8 @@ export const layer: Layer.Layer<
             payload: payloadInput.payload,
           }),
         );
+        decodedEvents.add(event);
+        return event;
       });
 
     const dismissNativeRequests = Effect.fn("ProviderEventIngestor.dismissNativeRequests")(
@@ -975,6 +979,7 @@ export const layer: Layer.Layer<
               return yield* eventSink
                 .write({
                   ...(compareAtCommit && { skipUnchangedNode: true }),
+                  ...(events.every((event) => decodedEvents.has(event)) && { decoded: true }),
                   ...(input.keepLaterEnd === true && {
                     onlyIf: endedAfterSnapshot(input).pipe(
                       Effect.map((ended) => !ended),
