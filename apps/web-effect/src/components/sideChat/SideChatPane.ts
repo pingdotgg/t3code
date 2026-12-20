@@ -53,6 +53,7 @@ import * as ThreadApi from "../../services/ThreadApi.ts";
 import { Button, ConfirmDialog, LucideIcon, Toast } from "../../ui/index.ts";
 import { Composer } from "../Composer.ts";
 import { ComposerAsk, ComposerRequest } from "../composer/composerState.ts";
+import { FORK_UNAVAILABLE } from "@t3tools/client-runtime/state/composer-dispatch";
 import { FileDropOverlay } from "../composer/FileDropOverlay.ts";
 import { closedTooltip, IconButton, OpenTooltip, type Tips, WithTooltip } from "../panel/chrome.ts";
 import { OpenExternal } from "../pullRequest/listShared.ts";
@@ -189,6 +190,18 @@ const SideChatPaneModel = Schema.Struct({
   /** A subagent's standing, for apps/web SideThreadPane's subagent header. */
   subagentPane: Schema.optional(Schema.NullOr(SubagentPane)),
   stoppingSubagent: Schema.optional(Schema.Boolean),
+  /** As ThreadView's: the composer's `/fork` while its reply is found. */
+  forkRequest: Schema.optional(
+    Schema.NullOr(
+      Schema.Struct({
+        expected: Schema.String,
+        rangeStart: Schema.Number,
+        rangeEnd: Schema.Number,
+        state: Schema.Literals(["pending", "loading", "paged"]),
+        cursor: Schema.NullOr(Schema.String),
+      }),
+    ),
+  ),
 });
 
 export const SideChatPaneMessage = UiSchema.TaggedEnum({
@@ -265,6 +278,15 @@ export const SideChatPaneMessage = UiSchema.TaggedEnum({
   /** Escape in the side chat or the bar's close button. */
   ClosedFind: {},
   ScrolledTimeline: { firstRowId: Schema.NullOr(Schema.String) },
+  /** apps/web: a side chat forks as a regular thread, which opens on the main screen. */
+  PressedForkFromRun: { runId: RunId, sourceThreadId: Schema.optional(ThreadId) },
+  RequestedForkLatest: {
+    expected: Schema.String,
+    rangeStart: Schema.Number,
+    rangeEnd: Schema.Number,
+  },
+  LoadedForkPage: { failed: Schema.Boolean },
+  SucceededForkFromRun: { threadId: ThreadId },
 });
 type SideChatPaneMessage = typeof SideChatPaneMessage.Type;
 
@@ -289,6 +311,8 @@ export const SideChatPaneEvents = UiSchema.TaggedEnum({
   RequestedOpenAttachment: { attachment: AttachmentTarget },
   /** A link pressed in the side chat, opened in its parent's panel as apps/web's rightPanelHostRef. */
   RequestedPanelAsk: { ask: PanelAsk },
+  /** The side chat forked into a regular thread, which the main screen opens. */
+  CreatedFork: { threadId: ThreadId },
 });
 export type SideChatPaneEvents = typeof SideChatPaneEvents.Type;
 
@@ -501,6 +525,68 @@ class UpdateQueuedRun extends Command.Service<UpdateQueuedRun>()("t3/sideChat/Up
   );
 }
 
+class ForkSideChat extends Command.Service<ForkSideChat>()("t3/sideChat/Fork", {
+  args: { sourceThreadId: ThreadId, runId: RunId, title: Schema.optional(Schema.String) },
+  success: SideChatPaneMessage,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* ThreadApi.ThreadApi;
+      return (args) =>
+        api.forkFromRun(args).pipe(
+          Effect.match({
+            onSuccess: (threadId) => SideChatPaneMessage.SucceededForkFromRun({ threadId }),
+            onFailure: (error) =>
+              SideChatPaneMessage.FailedAction({ message: ThreadApi.threadApiErrorText(error) }),
+          }),
+        );
+    }),
+  );
+}
+
+/** ThreadView's LoadForkPage: a page of history toward `/fork`'s reply. */
+class LoadSideChatForkPage extends Command.Service<LoadSideChatForkPage>()(
+  "t3/sideChat/LoadForkPage",
+  {
+    args: { threadId: ThreadId, gapSeamItemId: Schema.optional(Schema.String) },
+    success: SideChatPaneMessage,
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* ThreadApi.ThreadApi;
+      return ({ threadId, gapSeamItemId }) =>
+        api.loadEarlier(threadId, gapSeamItemId === undefined ? {} : { gapSeamItemId }).pipe(
+          Effect.match({
+            onSuccess: () => SideChatPaneMessage.LoadedForkPage({ failed: false }),
+            onFailure: () => SideChatPaneMessage.LoadedForkPage({ failed: true }),
+          }),
+        );
+    }),
+  );
+}
+
+/** apps/web ChatView's canForkInView: of the threads a pane shows, only a side chat forks. */
+const forksInPane = (snapshot: ThreadSnapshot | null): snapshot is ThreadSnapshot =>
+  snapshot?.meta.parentLink === "sideChat";
+
+/** ThreadView's forkPropOf, for a side chat. */
+const forkPropOf = (
+  model: typeof SideChatPaneModel.Type,
+  snapshot: ThreadSnapshot | null,
+): { readonly fork?: boolean } =>
+  !forksInPane(snapshot) ||
+  model.editingQueuedRunId !== null ||
+  snapshot.meta.pendingQuestions.length > 0 ||
+  snapshot.rows.some((row) => row._tag === "ApprovalRequest" && row.status === "pending")
+    ? {}
+    : {
+        fork:
+          model.operateGranted !== false &&
+          snapshot.meta.forkTarget !== undefined &&
+          snapshot.meta.forkTarget !== null,
+      };
+
 const tabState = (snapshot: ThreadSnapshot): SideChatTabState => {
   if (snapshot.rows.some((row) => row._tag === "ApprovalRequest" && row.status === "pending")) {
     return "needs approval";
@@ -627,7 +713,12 @@ const SideChatPaneBase = Html.component({
       if (snapshot === null) return $.model;
       // The server's find match lands with its loaded turns; reveal it then.
       const landed = landedFindPatch($.model, snapshot);
-      return reportTab(landed === null ? $ : $.evolve(landed), snapshot);
+      return resolveForkRequest(
+        reportTab(landed === null ? $ : $.evolve(landed), snapshot),
+        snapshot,
+        $.props.threadId,
+        messagesFor($.reads.i18n.locale),
+      );
     },
     CitedSelection: ($, { citation }) =>
       $.run(DeliverCitation.make({ threadId: $.props.threadId, citation })),
@@ -663,6 +754,40 @@ const SideChatPaneBase = Html.component({
         }),
       ),
     PressedLoadEarlier: ($) => $.run(LoadEarlier.make({ threadId: $.props.threadId })),
+    PressedForkFromRun: ($, { runId, sourceThreadId }) => {
+      const snapshot = snapshotOf($.queries.thread);
+      if (!forksInPane(snapshot)) return $.model;
+      const title = snapshot.detail.title;
+      return $.evolve({ actionError: null }).run(
+        ForkSideChat.make({
+          sourceThreadId: sourceThreadId ?? $.props.threadId,
+          runId,
+          ...(title ? { title: `${title} fork` } : {}),
+        }),
+      );
+    },
+    SucceededForkFromRun: ($, { threadId }) => $.emit(SideChatPaneEvents.CreatedFork({ threadId })),
+    RequestedForkLatest: ($, { expected, rangeStart, rangeEnd }) =>
+      resolveForkRequest(
+        $.evolve({
+          forkRequest: { expected, rangeStart, rangeEnd, state: "pending", cursor: null },
+        }),
+        snapshotOf($.queries.thread),
+        $.props.threadId,
+        messagesFor($.reads.i18n.locale),
+      ),
+    LoadedForkPage: ($, { failed }) => {
+      const request = $.model.forkRequest;
+      if (request?.state !== "loading") return $.model;
+      return failed
+        ? forkUnavailable($.evolve({ forkRequest: null }), messagesFor($.reads.i18n.locale))
+        : resolveForkRequest(
+            $.evolve({ forkRequest: { ...request, state: "paged" } }),
+            snapshotOf($.queries.thread),
+            $.props.threadId,
+            messagesFor($.reads.i18n.locale),
+          );
+    },
     PressedAddToChat: ($) => {
       const snapshot = snapshotOf($.queries.thread);
       return snapshot !== null && hasMessages(snapshot)
@@ -1335,6 +1460,10 @@ const SideChatPaneBase = Html.component({
                                 });
                               case "RequestedLoadEarlier":
                                 return SideChatPaneMessage.PressedLoadEarlier();
+                              case "RequestedFork":
+                                return SideChatPaneMessage.PressedForkFromRun({
+                                  runId: event.runId,
+                                });
                               case "RequestedSendAppMessage":
                                 return SideChatPaneMessage.RequestedSendAppMessage({
                                   text: event.text,
@@ -1436,6 +1565,7 @@ const SideChatPaneBase = Html.component({
                 hasQueuedMessages: snapshot.meta.queued.length > 0,
                 pendingQuestion: snapshot.meta.pendingQuestions[0] ?? null,
                 answeringQuestion: h.isRunning(Respond),
+                ...forkPropOf(model, snapshot),
               },
               onEmit: (event) => {
                 switch (event._tag) {
@@ -1471,6 +1601,10 @@ const SideChatPaneBase = Html.component({
                     });
                   case "DismissedQuestion":
                     return SideChatPaneMessage.DismissedQuestion({ requestId: event.requestId });
+                  case "RequestedFork":
+                    return SideChatPaneMessage.RequestedForkLatest(event);
+                  case "ConfirmedFork":
+                    return SideChatPaneMessage.PressedForkFromRun(event);
                   default:
                     return undefined;
                 }
@@ -1592,6 +1726,49 @@ function reportTab<R, L>(step: SideChatPaneStep<R, L>, snapshot: ThreadSnapshot)
 }
 
 /** Hands the composer an ask. */
+const forkUnavailable = <R, L>(step: SideChatPaneStep<R, L>, m: M) =>
+  step.send(
+    Toast.Owner,
+    Toast.add({ id: "thread-fork-latest", variant: "info", title: m(FORK_UNAVAILABLE) }),
+  );
+
+/** ThreadView's resolveForkRequest: load history until the last completed reply is known. */
+function resolveForkRequest<R, L>(
+  step: SideChatPaneStep<R, L>,
+  snapshot: ThreadSnapshot | null,
+  threadId: ThreadId,
+  m: M,
+) {
+  const request = step.model.forkRequest ?? null;
+  if (request === null || request.state === "loading" || snapshot === null) return step;
+  if (request.state === "paged" && snapshot.meta.loadingEarlier) return step;
+  const target =
+    forkPropOf(step.model, snapshot).fork === true ? (snapshot.meta.forkTarget ?? null) : null;
+  if (target?._tag === "load" && target.cursor !== request.cursor) {
+    return step
+      .evolve({ forkRequest: { ...request, state: "loading", cursor: target.cursor } })
+      .run(
+        LoadSideChatForkPage.make({
+          threadId,
+          ...(target.gapSeamItemId === undefined ? {} : { gapSeamItemId: target.gapSeamItemId }),
+        }),
+      );
+  }
+  const done = step.evolve({ forkRequest: null });
+  return target?._tag === "run"
+    ? askComposer(
+        done,
+        ComposerAsk.ConsumeFork({
+          expected: request.expected,
+          rangeStart: request.rangeStart,
+          rangeEnd: request.rangeEnd,
+          sourceThreadId: target.sourceThreadId,
+          runId: target.runId,
+        }),
+      )
+    : forkUnavailable(done, m);
+}
+
 function askComposer<R, L>(step: SideChatPaneStep<R, L>, ask: ComposerAsk) {
   const seq = step.model.requestSeq + 1;
   return step.evolve({ requestSeq: seq, composerRequest: { seq, ask } });
@@ -1619,6 +1796,8 @@ function startQueued<R, L>(
 export const SideChatPane = SideChatPaneBase.pipe(
   Component.provide(Respond.layer),
   Component.provide(LoadEarlier.layer),
+  Component.provide(ForkSideChat.layer),
+  Component.provide(LoadSideChatForkPage.layer),
   Component.provide(SearchSideChatFind.layer),
   Component.provide(Configure.layer),
   Component.provide(DeleteSideChat.layer),

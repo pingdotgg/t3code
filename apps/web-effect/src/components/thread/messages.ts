@@ -238,6 +238,7 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   HandledComposerRequest: { seq: Schema.Number },
   ReceivedFavicon: { url: Schema.NullOr(Schema.String) },
   ReceivedParentTitle: { title: Schema.String },
+  ReceivedContextTitle: { title: Schema.String },
   /** apps/web useProactivePanels: the thread's latest run started, or completed with a diff to show. */
   ObservedProactiveRun: { running: Schema.Boolean, runId: RunId },
   /** apps/web useProactivePanels: the thread's visible pull requests, offered once per set. */

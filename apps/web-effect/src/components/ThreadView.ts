@@ -596,6 +596,8 @@ export const ThreadViewModel = Schema.Struct({
   faviconUrl: Schema.NullOr(Schema.String),
   /** The parent's title for a side chat's or subagent's "Context from" divider. */
   parentTitle: Schema.NullOr(Schema.String),
+  /** A side chat fork's context thread title, for its "Context from" divider. */
+  contextTitle: Schema.optional(Schema.NullOr(Schema.String)),
   /** The checkout and workspace revision git status was last read under, as apps/web keys it. */
   statusRead: Schema.NullOr(
     Schema.Struct({ cwd: Schema.String, revision: Schema.NullOr(Schema.String) }),
@@ -3576,6 +3578,7 @@ const ThreadViewBase = Html.component({
         ),
       ReceivedFavicon: ($, { url }) => $.evolve({ faviconUrl: url }),
       ReceivedParentTitle: ($, { title }) => $.evolve({ parentTitle: title }),
+      ReceivedContextTitle: ($, { title }) => $.evolve({ contextTitle: title }),
       // apps/web's revisioned git status: the agent may have changed the checkout since its read.
       ObservedProactiveRun: ($, { running, runId }) =>
         running
@@ -4198,6 +4201,18 @@ const ThreadViewBase = Html.component({
                 api
                   .threadTitle(parentId)
                   .pipe(Stream.map((title) => ThreadViewMessage.ReceivedParentTitle({ title }))),
+              ),
+            ),
+          ),
+        snapshot !== null &&
+          snapshot.meta.parentLink === null &&
+          snapshot.meta.contextThreadId != null &&
+          Subscription.make("context-title", snapshot.meta.contextThreadId, (contextId) =>
+            Stream.unwrap(
+              Effect.map(ThreadApi.ThreadApi, (api) =>
+                api
+                  .threadTitle(contextId)
+                  .pipe(Stream.map((title) => ThreadViewMessage.ReceivedContextTitle({ title }))),
               ),
             ),
           ),
@@ -4860,6 +4875,7 @@ const ThreadViewBase = Html.component({
                                                         snapshot,
                                                         model.parentTitle,
                                                         m,
+                                                        model.contextTitle ?? null,
                                                       ),
                                                       snapshot.meta.workflowOpening,
                                                       h.props.threadId,
@@ -7143,7 +7159,7 @@ function clientSetting<
 }
 
 /** A thread the app's list has not delivered yet: enough for the title menu's rows. */
-/** apps/web's move menu rule: the machine allows it, and the thread is no subagent and not moving. */
+/** apps/web's move menu rule: the machine allows it; no subagent or side chat, and not moving. */
 function canMoveWorkspace(
   model: ThreadViewModel,
   snapshot: ThreadSnapshot | null,
@@ -7154,7 +7170,7 @@ function canMoveWorkspace(
     model.workspaceAccess?.canMove === true &&
     (meta === undefined
       ? props.fallbackThread?.handoffActive !== true
-      : meta.parentLink !== "subagent" && !meta.handoffActive)
+      : meta.parentLink === null && !meta.handoffActive)
   );
 }
 

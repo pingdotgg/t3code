@@ -878,6 +878,8 @@ export const ThreadMeta = Schema.Struct({
   startsSideChats: Schema.Boolean,
   /** How the thread hangs off its parent, for the "Context from" / "Subagent of" divider. */
   parentLink: Schema.NullOr(Schema.Literals(["sideChat", "subagent"])),
+  /** A regular fork of a side chat: the thread that gave the side chat its context. */
+  contextThreadId: Schema.optional(Schema.NullOr(ThreadId)),
   /**
    * A provider's own subagent, which takes no messages: its read-only bar shows this status in
    * place of the composer (`status` null while it starts).
@@ -3916,6 +3918,10 @@ export function projectThreadSnapshot(
             : projection.thread.lineage.relationshipToParent === "subagent"
               ? "subagent"
               : null,
+      contextThreadId:
+        projection.thread.lineage.sideChat === true
+          ? null
+          : (projection.thread.lineage.sideChatContextThreadId ?? null),
       providerSubagent: providerSubagentOf(projection),
       missingWorkspace:
         missingPath === undefined
