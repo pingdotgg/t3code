@@ -112,7 +112,8 @@ it("advertises instanceId as a required string wherever an agent picks a model",
     [ProjectToolkit.tools.t3_project_create, "defaultModelSelection"],
     [ProjectToolkit.tools.t3_project_update, "defaultModelSelection"],
   ] as const) {
-    const selection = advertisedOptions(tool, [key]);
+    const advertised = advertisedOptions(tool, [key]) as { anyOf?: Array<unknown> };
+    const selection = advertised.anyOf?.[0] ?? advertised;
     expect(selection, tool.name).toMatchObject({
       properties: { instanceId: { type: "string" }, model: { type: "string" } },
       required: ["instanceId", "model"],
@@ -128,11 +129,23 @@ it("advertises instanceId as a required string wherever an agent picks a model",
   }
 });
 
-it("advertises null for t3_queue beforeRunId, which moves a queued message to the end", () => {
-  const schema = advertisedJsonSchema(ThreadToolkit.tools.t3_queue) as {
-    properties: Record<string, unknown>;
+it("advertises null where it clears a value, keeping a tagged union merged", () => {
+  for (const [tool, key] of [
+    [ThreadToolkit.tools.t3_queue, "beforeRunId"],
+    [ProjectToolkit.tools.t3_project_update, "faviconPath"],
+    [ProjectToolkit.tools.t3_project_update, "projectIcon"],
+    [ProjectToolkit.tools.t3_project_update, "defaultModelSelection"],
+    [ProjectToolkit.tools.t3_project_update, "defaultThreadEnvMode"],
+  ] as const) {
+    const { anyOf } = advertisedOptions(tool, [key]) as { anyOf: Array<unknown> };
+    expect(anyOf, `${tool.name}.${key}`).toHaveLength(2);
+    expect(anyOf[1], `${tool.name}.${key}`).toEqual({ type: "null" });
+  }
+  const icon = advertisedOptions(ProjectToolkit.tools.t3_project_update, ["projectIcon"]) as {
+    anyOf: Array<unknown>;
   };
-  expect(schema.properties.beforeRunId).toEqual({
-    anyOf: [{ type: "string" }, { type: "null" }],
+  expect(icon.anyOf[0]).toMatchObject({
+    properties: { kind: { enum: ["lucide", "emoji", "monogram"] } },
+    required: ["kind"],
   });
 });
