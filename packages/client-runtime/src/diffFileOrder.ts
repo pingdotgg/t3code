@@ -125,25 +125,38 @@ const DANGLING_IMPORT = /^\s*(?:import|(?:import|export)\b[^;]*\bfrom|\}\s*from)
 const DANGLING_DYNAMIC_IMPORT = /\bimport\s*\(\s*$/;
 // Ends a member access or private name (`obj.import(`, `this.#import(`) or a JSDoc `*` margin.
 const NOT_AN_IMPORT_PREFIX = /[.#$*]\s*$/;
-const COMMENT_OR_STRING = /\/[/*]|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`/g;
 
 // Where `text` ends: in code, after a `//`, or inside a block comment. Strings are skipped so a
-// path such as "/api/*" does not open a comment.
+// path such as "/api/*" does not open a comment; one left open ends with the line. Each character
+// is read once, so a long line of escaped quotes stays linear.
 function commentStateAfter(text: string, inBlockComment: boolean): "code" | "line" | "block" {
   let position = 0;
-  for (;;) {
-    if (inBlockComment) {
-      const close = text.indexOf("*/", position);
+  if (inBlockComment) {
+    const close = text.indexOf("*/");
+    if (close === -1) return "block";
+    position = close + 2;
+  }
+  while (position < text.length) {
+    const char = text[position]!;
+    if (char === '"' || char === "'" || char === "`") {
+      position++;
+      while (position < text.length && text[position] !== char) {
+        position += text[position] === "\\" ? 2 : 1;
+      }
+      position++;
+    } else if (char !== "/") {
+      position++;
+    } else if (text[position + 1] === "/") {
+      return "line";
+    } else if (text[position + 1] === "*") {
+      const close = text.indexOf("*/", position + 2);
       if (close === -1) return "block";
       position = close + 2;
+    } else {
+      position++;
     }
-    COMMENT_OR_STRING.lastIndex = position;
-    const token = COMMENT_OR_STRING.exec(text)?.[0];
-    if (token === undefined) return "code";
-    if (token === "//") return "line";
-    position = COMMENT_OR_STRING.lastIndex;
-    inBlockComment = token === "/*";
   }
+  return "code";
 }
 
 function importedPaths(

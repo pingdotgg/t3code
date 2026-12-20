@@ -199,6 +199,7 @@ describe("orderDiffFilesForReview", () => {
       ["const z = await import(", '  "./z"', ");"],
       ['router.get("/api/*", () => import(', '  "./z"', "));"],
       ["/* lazy */ type Z = typeof import (", "  './z'", ");"],
+      ['const s = "\\"//"; const z = import(', '  "./z"', ");"],
     ]) {
       expect(order([file("src/a.ts", lines), file("src/z.ts")])).toEqual(["src/z.ts", "src/a.ts"]);
     }
