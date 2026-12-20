@@ -151,10 +151,7 @@ export function useThreadTerminalActions(threadRef: ScopedThreadRef | null) {
           input: { threadId, terminalId, data: chunk, ...framing },
         });
         const phase = framing?.plainWrite ?? framing?.bracketedPaste;
-        if (
-          phase !== "abort" &&
-          (phase === undefined || phase === "end" || result._tag === "Failure")
-        ) {
+        if (phase === undefined || phase === "end" || result._tag === "Failure") {
           results.push(result);
         }
         return result._tag === "Success";
