@@ -10,6 +10,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
 import { antigravityPlannerStepHasToolCalls } from "./AntigravityChildWork.ts";
@@ -666,54 +667,61 @@ export const watchAntigravityRunningOutputTokens = Effect.fn(
     ));
   if (initialIndex === undefined) return empty;
 
+  const readLock = yield* Semaphore.make(1);
   let fileIdentity = before.identity;
   let lastIndex = initialIndex;
   let accumulatedOutputTokens = 0;
 
-  return Effect.gen(function* () {
-    const after = yield* Effect.tryPromise({
-      try: () => antigravityManagedPath(before.root, segments, "file"),
-      catch: sessionLogError,
-    }).pipe(Effect.orElseSucceed(() => undefined));
-    const sameFile =
-      after !== undefined &&
-      (fileIdentity === undefined ||
-        (after.info.dev === fileIdentity.dev && after.info.ino === fileIdentity.ino));
-    if (!sameFile) return accumulatedOutputTokens > 0 ? accumulatedOutputTokens : undefined;
-    fileIdentity ??= after.info;
-    // Page one row at a time (`idx` is `INTEGER PRIMARY KEY`, aliasing rowid) so multi-MB blobs do not stall the thread.
-    const delta = yield* withGenMetadataDatabase(after.path, (database) =>
+  return readLock
+    .withPermit(
       Effect.gen(function* () {
-        const statement = yield* Effect.try({
-          try: () =>
-            database.prepare(
-              "SELECT idx, data FROM gen_metadata WHERE idx > ? ORDER BY idx ASC LIMIT 1",
-            ),
+        const after = yield* Effect.tryPromise({
+          try: () => antigravityManagedPath(before.root, segments, "file"),
           catch: sessionLogError,
-        });
-        let nextIndex = lastIndex;
-        let added = 0;
-        while (true) {
-          const row = yield* Effect.try({
-            try: () => statement.get(nextIndex),
-            catch: sessionLogError,
-          });
-          if (row === undefined || typeof row["idx"] !== "number") break;
-          nextIndex = row["idx"];
-          if (row["data"] instanceof Uint8Array) {
-            added += genMetadataOutputTokens(row["data"]);
-          }
-          yield* Effect.yieldNow;
+        }).pipe(Effect.orElseSucceed(() => undefined));
+        const sameFile =
+          after !== undefined &&
+          (fileIdentity === undefined ||
+            (after.info.dev === fileIdentity.dev && after.info.ino === fileIdentity.ino));
+        if (!sameFile) return accumulatedOutputTokens > 0 ? accumulatedOutputTokens : undefined;
+        fileIdentity ??= after.info;
+        // Page one row at a time (`idx` is `INTEGER PRIMARY KEY`, aliasing rowid) so multi-MB blobs do not stall the thread.
+        const delta = yield* withGenMetadataDatabase(after.path, (database) =>
+          Effect.gen(function* () {
+            const statement = yield* Effect.try({
+              try: () =>
+                database.prepare(
+                  "SELECT idx, data FROM gen_metadata WHERE idx > ? ORDER BY idx ASC LIMIT 1",
+                ),
+              catch: sessionLogError,
+            });
+            let nextIndex = lastIndex;
+            let added = 0;
+            while (true) {
+              const row = yield* Effect.try({
+                try: () => statement.get(nextIndex),
+                catch: sessionLogError,
+              });
+              if (row === undefined || typeof row["idx"] !== "number") break;
+              nextIndex = row["idx"];
+              if (row["data"] instanceof Uint8Array) {
+                added += genMetadataOutputTokens(row["data"]);
+              }
+              yield* Effect.yieldNow;
+            }
+            return { nextIndex, added };
+          }),
+        ).pipe(Effect.orElseSucceed(() => undefined));
+        if (delta !== undefined) {
+          lastIndex = delta.nextIndex;
+          accumulatedOutputTokens += delta.added;
         }
-        return { nextIndex, added };
+        return accumulatedOutputTokens > 0 ? accumulatedOutputTokens : undefined;
       }),
-    ).pipe(Effect.orElseSucceed(() => undefined));
-    if (delta !== undefined) {
-      lastIndex = delta.nextIndex;
-      accumulatedOutputTokens += delta.added;
-    }
-    return accumulatedOutputTokens > 0 ? accumulatedOutputTokens : undefined;
-  }).pipe(
-    Effect.withSpan("AntigravityTurnOutcome.readRunningOutputTokens", { attributes: routineSpan }),
-  );
+    )
+    .pipe(
+      Effect.withSpan("AntigravityTurnOutcome.readRunningOutputTokens", {
+        attributes: routineSpan,
+      }),
+    );
 });

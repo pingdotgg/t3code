@@ -2157,6 +2157,8 @@ interface ActiveAcpTurn {
   turnOutcomeCheck: AcpPromptOutcomeCheck | undefined;
   readRunningOutputTokens: Effect.Effect<number | undefined> | undefined;
   lastEmittedTurnOutputTokens: number;
+  runningOutputTokensRetryGeneration: number;
+  runningOutputTokensRetryFiber: Fiber.Fiber<void> | undefined;
   /** Per-turn steer boundary classifier supplied by `flavor.promptSteerBoundary`. */
   readonly steerBoundary: AcpPromptSteerBoundary | undefined;
   /** Prompt-steers deferred until the agent finishes its prior reply and starts answering them. */
@@ -2171,6 +2173,12 @@ interface ActiveAcpTurn {
 const PROMPT_OUTCOME_CHECK_TIMEOUT = Duration.seconds(5);
 /** Bounds `readPromptBackgroundActivity`; send and steer hold runtime permits while it runs. */
 const PROMPT_BACKGROUND_ACTIVITY_READ_TIMEOUT = Duration.seconds(5);
+// Antigravity emits `usage_update` slightly before flushing `gen_metadata` to SQLite.
+const RUNNING_OUTPUT_TOKENS_RETRY_DELAYS = [
+  Duration.millis(150),
+  Duration.millis(600),
+  Duration.millis(1500),
+] as const;
 
 type AcpRuntimeTeardownState =
   | { readonly _tag: "Idle" }
@@ -3773,6 +3781,109 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           if (fiber !== undefined) {
             yield* Fiber.interrupt(fiber).pipe(Effect.forkDetach, Effect.asVoid);
           }
+        });
+        const cancelRunningOutputTokensRetry = Effect.fnUntraced(function* (
+          context: ActiveAcpTurn,
+        ) {
+          context.runningOutputTokensRetryGeneration += 1;
+          const fiber = context.runningOutputTokensRetryFiber;
+          context.runningOutputTokensRetryFiber = undefined;
+          if (fiber !== undefined) {
+            yield* Fiber.interrupt(fiber).pipe(Effect.forkDetach, Effect.asVoid);
+          }
+        });
+        const emitRunningOutputTokensIfIncreased = Effect.fnUntraced(function* (
+          context: ActiveAcpTurn,
+          usage: ThreadTokenUsageSnapshot,
+          turnOutputTokens: number | undefined,
+        ) {
+          const normalizedOutputTokens =
+            turnOutputTokens !== undefined && Number.isFinite(turnOutputTokens)
+              ? Math.trunc(turnOutputTokens)
+              : undefined;
+          const updatedAt = DateTime.formatIso(yield* DateTime.now);
+          if (
+            !context.finalized &&
+            (yield* Ref.get(activeTurn)) === context &&
+            normalizedOutputTokens !== undefined &&
+            normalizedOutputTokens > context.lastEmittedTurnOutputTokens
+          ) {
+            context.lastEmittedTurnOutputTokens = normalizedOutputTokens;
+            yield* emitProviderEvent({
+              type: "provider_turn.updated",
+              driver,
+              threadId: context.input.threadId,
+              providerTurn: {
+                ...providerTurnPayload(context, "running", null),
+                tokenUsage: {
+                  usedTokens: Math.max(0, Math.trunc(usage.usedTokens)),
+                  maxTokens:
+                    usage.maxTokens === undefined ? null : Math.max(0, Math.trunc(usage.maxTokens)),
+                  turnOutputTokens: normalizedOutputTokens,
+                  updatedAt,
+                },
+              },
+            });
+            return true;
+          }
+          return false;
+        });
+        const scheduleRunningOutputTokensRetry = Effect.fnUntraced(function* (
+          context: ActiveAcpTurn,
+        ) {
+          yield* cancelRunningOutputTokensRetry(context);
+          const readRunningOutputTokens = context.readRunningOutputTokens;
+          if (
+            context.finalized ||
+            readRunningOutputTokens === undefined ||
+            (yield* Ref.get(activeTurn)) !== context
+          ) {
+            return;
+          }
+          const retryGeneration = context.runningOutputTokensRetryGeneration;
+          const runtimeGeneration = yield* Ref.get(runtimeCallbackGeneration);
+          context.runningOutputTokensRetryFiber = yield* Effect.gen(function* () {
+            for (const delay of RUNNING_OUTPUT_TOKENS_RETRY_DELAYS) {
+              yield* Effect.sleep(delay);
+              if (
+                context.finalized ||
+                context.runningOutputTokensRetryGeneration !== retryGeneration ||
+                (yield* Ref.get(activeTurn)) !== context
+              ) {
+                return;
+              }
+              const turnOutputTokens = yield* readRunningOutputTokens;
+              const done = yield* runRuntimeCallbackAtGeneration(
+                runtimeGeneration,
+                Effect.gen(function* () {
+                  if (
+                    context.finalized ||
+                    context.runningOutputTokensRetryGeneration !== retryGeneration ||
+                    context.contextUsage === null
+                  ) {
+                    return true;
+                  }
+                  return yield* emitRunningOutputTokensIfIncreased(
+                    context,
+                    context.contextUsage,
+                    turnOutputTokens,
+                  );
+                }),
+              );
+              if (Option.isNone(done) || done.value) {
+                return;
+              }
+            }
+          }).pipe(
+            Effect.ensuring(
+              Effect.sync(() => {
+                if (context.runningOutputTokensRetryGeneration === retryGeneration) {
+                  context.runningOutputTokensRetryFiber = undefined;
+                }
+              }),
+            ),
+            Effect.forkIn(sessionScope),
+          );
         });
         let refreshModelSwitchCapability: Effect.Effect<void> = Effect.void;
         let reportStartupPhase: (phase: string | undefined) => Effect.Effect<void> = () =>
@@ -8421,37 +8532,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               if (context?.nativeThreadId === notification.sessionId) {
                 context.contextUsage = stateEvent.usage;
                 if (!context.finalized && context.readRunningOutputTokens !== undefined) {
+                  yield* cancelRunningOutputTokensRetry(context);
                   const turnOutputTokens = yield* context.readRunningOutputTokens;
-                  const normalizedOutputTokens =
-                    turnOutputTokens !== undefined && Number.isFinite(turnOutputTokens)
-                      ? Math.trunc(turnOutputTokens)
-                      : undefined;
-                  const updatedAt = DateTime.formatIso(yield* DateTime.now);
-                  if (
-                    !context.finalized &&
-                    (yield* Ref.get(activeTurn)) === context &&
-                    normalizedOutputTokens !== undefined &&
-                    normalizedOutputTokens > context.lastEmittedTurnOutputTokens
-                  ) {
-                    context.lastEmittedTurnOutputTokens = normalizedOutputTokens;
-                    yield* emitProviderEvent({
-                      type: "provider_turn.updated",
-                      driver,
-                      threadId: context.input.threadId,
-                      providerTurn: {
-                        ...providerTurnPayload(context, "running", null),
-                        tokenUsage: {
-                          usedTokens: Math.max(0, Math.trunc(stateEvent.usage.usedTokens)),
-                          maxTokens:
-                            stateEvent.usage.maxTokens === undefined
-                              ? null
-                              : Math.max(0, Math.trunc(stateEvent.usage.maxTokens)),
-                          turnOutputTokens: normalizedOutputTokens,
-                          updatedAt,
-                        },
-                      },
-                    });
-                  }
+                  yield* emitRunningOutputTokensIfIncreased(
+                    context,
+                    stateEvent.usage,
+                    turnOutputTokens,
+                  );
+                  yield* scheduleRunningOutputTokensRetry(context);
                 }
               }
             } else {
@@ -11565,6 +11653,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           context.finalizedStatus = settledStatus;
           context.finalized = true;
           yield* cancelUnsettledReplyVerification(context);
+          yield* cancelRunningOutputTokensRetry(context);
           const watchdog = context.inactivityWatchdog;
           context.inactivityWatchdog = undefined;
           if (watchdog !== undefined) {
@@ -13150,6 +13239,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               turnOutcomeCheck: undefined,
               readRunningOutputTokens: undefined,
               lastEmittedTurnOutputTokens: 0,
+              runningOutputTokensRetryGeneration: 0,
+              runningOutputTokensRetryFiber: undefined,
               steerBoundary: flavor.promptSteerBoundary?.(),
               pendingPromptSteers: [],
               completedPreSteerStep: null,
