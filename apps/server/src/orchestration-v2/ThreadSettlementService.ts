@@ -925,23 +925,18 @@ export const make = Effect.gen(function* () {
         observeCompletion: {},
       });
       settleActionRunAt.set(threadId, settledAtMs);
-      const siblings = [...worktree.threads, ...worktree.archivedThreads];
-      const coveredSiblings: Array<{ readonly id: ThreadId; readonly settledAtMs: number }> = [];
-      // Mark queued siblings before releasing settleScriptSlot so they cannot run the script again.
-      for (const other of siblings) {
-        if (
-          other.id === threadId ||
-          other.settledAt === null ||
-          !pendingSettleScripts.isQueued(other.id, other.settledAt)
-        ) {
-          continue;
+      const covered = [{ id: threadId, settledAt }];
+      // The snapshot can include a committed settlement before its event reaches the queue.
+      // Claim those exact settlements while holding the slot, even if the shell is still starting.
+      for (const other of [...worktree.threads, ...worktree.archivedThreads]) {
+        if (other.id === threadId || other.settledAt === null) continue;
+        const at = DateTime.toEpochMillis(other.settledAt);
+        if (settleActionRunAt.get(other.id) === at) continue;
+        settleActionRunAt.set(other.id, at);
+        covered.push({ id: other.id, settledAt: other.settledAt });
+        if (toMillis(heldSettleScripts.get(other.id)?.settledAt) === at) {
+          heldSettleScripts.delete(other.id);
         }
-        const otherSettledAtMs = DateTime.toEpochMillis(other.settledAt);
-        if (settleActionRunAt.get(other.id) !== otherSettledAtMs) {
-          settleActionRunAt.set(other.id, otherSettledAtMs);
-          coveredSiblings.push({ id: other.id, settledAtMs: otherSettledAtMs });
-        }
-        heldSettleScripts.delete(other.id);
       }
       yield* (
         run.status === "started"
@@ -950,39 +945,17 @@ export const make = Effect.gen(function* () {
       ).pipe(
         // An unwritten command stays queued: a re-emitted settlement or a restart retries it.
         Effect.flatMap((written) =>
-          written
-            ? // The script that ran is for the thread's current settlement, which may be newer.
-              pendingSettleScripts.settle(threadId, settledAt).pipe(
-                Effect.andThen(
-                  Effect.forEach(
-                    siblings,
-                    (other) => {
-                      if (
-                        other.id === threadId ||
-                        other.settledAt === null ||
-                        !pendingSettleScripts.isQueued(other.id, other.settledAt)
-                      ) {
-                        return Effect.void;
-                      }
-                      // Covered like its own run: a repeated settle event must not queue it again.
-                      settleActionRunAt.set(other.id, DateTime.toEpochMillis(other.settledAt));
-                      heldSettleScripts.delete(other.id);
-                      return pendingSettleScripts.settle(other.id, other.settledAt);
-                    },
-                    { discard: true },
-                  ),
-                ),
-              )
-            : Effect.sync(() => {
-                if (settleActionRunAt.get(threadId) === settledAtMs) {
-                  settleActionRunAt.delete(threadId);
-                }
-                for (const sibling of coveredSiblings) {
-                  if (settleActionRunAt.get(sibling.id) === sibling.settledAtMs) {
-                    settleActionRunAt.delete(sibling.id);
-                  }
-                }
-              }),
+          Effect.forEach(
+            covered,
+            ({ id, settledAt }) => {
+              if (written) return pendingSettleScripts.settle(id, settledAt);
+              if (settleActionRunAt.get(id) === DateTime.toEpochMillis(settledAt)) {
+                settleActionRunAt.delete(id);
+              }
+              return Effect.void;
+            },
+            { discard: true },
+          ),
         ),
         FiberSet.run(settleScriptRuns),
       );
