@@ -958,3 +958,51 @@ describe("listChangeRequestsAcross", () => {
     }),
   );
 });
+
+it.effect("runs artifact reads inside the repository's configured GitHub account", () =>
+  Effect.gen(function* () {
+    let active: { readonly host: string; readonly repository: string | null } | null = null;
+    let seen: { readonly host: string; readonly repository: string | null } | null = null;
+    const provider = yield* make.pipe(
+      Effect.provide(
+        Layer.merge(
+          mockGitHubPullRequestApi({
+            getPullRequestArtifacts: () =>
+              Effect.sync(() => {
+                seen = active;
+                return { items: [], hasNextPage: false };
+              }),
+          }),
+          Layer.mock(GitHubRequestPolicy.GitHubRequestPolicy)({
+            withRepositoryAccount: (repository, effect) =>
+              Effect.acquireUseRelease(
+                Effect.sync(() => {
+                  const previous = active;
+                  active = repository;
+                  return previous;
+                }),
+                () => effect,
+                (previous) =>
+                  Effect.sync(() => {
+                    active = previous;
+                  }),
+              ),
+          }),
+        ),
+      ),
+    );
+    const getArtifacts = provider.getChangeRequestArtifacts;
+    if (getArtifacts === undefined) {
+      return yield* Effect.die("getChangeRequestArtifacts was not implemented");
+    }
+    const result = yield* getArtifacts({
+      cwd: "/w",
+      host: "github.com",
+      repository: "acme/private-app",
+      number: 7,
+      page: 1,
+    });
+    expect(result).toEqual({ items: [], hasNextPage: false });
+    expect(seen).toEqual({ host: "github.com", repository: "acme/private-app" });
+  }),
+);
