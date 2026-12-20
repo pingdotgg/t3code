@@ -1063,6 +1063,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   const symbolNamedFonts = new Set<number>();
   // A font entry's own text up to its ";", not its nested {\*\panose} or {\*\falt} groups.
   let fontName: { depth: number; text: string } | undefined;
+  let dropDown: { result: number; default: number; entry: number; shown: boolean } | undefined;
   const symbolCharacter = (code: number) =>
     symbolNamedFonts.has(state.font) ? symbolGlyph(code) : undefined;
   let defaultFont = 0;
@@ -1315,6 +1316,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         }
       } else if (word === "fldinst") {
         state.skip = true;
+        dropDown = { result: 25, default: 0, entry: 0, shown: false };
         // LibreOffice saves a placeholder as a MACROBUTTON field with no result; Word and LibreOffice show its text.
         const button = macroButtonHeader.exec(source.slice(i, i + 4096));
         const field = stack.at(-1);
@@ -1359,6 +1361,14 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
             rtfStyleFlag(characterStyles, arg, "hiddenText") ?? state.inheritedHidden;
         }
       } else if (word === "sbasedon" && state.definedStyle) state.definedStyle.basedOn = arg;
+      // A drop-down form field keeps its entries in \ffl and its choice in \ffres (25 means \ffdefres).
+      // LibreOffice leaves the result empty, so show the chosen entry, and Word's cached copy only once.
+      else if (word === "ffres" && dropDown) dropDown.result = arg;
+      else if (word === "ffdefres" && dropDown) dropDown.default = arg;
+      else if (word === "ffl" && dropDown) {
+        const chosen = dropDown.result === 25 ? dropDown.default : dropDown.result;
+        if (dropDown.entry++ === chosen) state.skip = !(dropDown.shown = true);
+      } else if (word === "fldrslt" && dropDown?.shown) state.skip = true;
       else if (word === "mac") state.decoder = new TextDecoder("macintosh");
       else if (word === "pc") state.decoder = RTF_DOS_DECODERS[437]!;
       else if (word === "pca") state.decoder = RTF_DOS_DECODERS[850]!;
