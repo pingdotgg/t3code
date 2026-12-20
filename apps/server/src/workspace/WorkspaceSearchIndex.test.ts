@@ -59,6 +59,8 @@ it.live("keeps file filters and whitespace in regex searches", () =>
     });
     expect(caseSensitive.matches.map((match) => match.path)).toEqual(["src/app.ts"]);
     expect(yield* paths("src/ hello")).toEqual(["src/app.ts"]);
+    expect(yield* paths("^  hello src/")).toEqual(["src/app.ts"]);
+    expect(yield* paths("other/  hello")).toEqual(["other/app.js"]);
     expect(yield* paths("!other/ hello")).toEqual(["src/app.ts"]);
     expect(yield* paths("*.js hel+o")).toEqual(["other/app.js"]);
     expect(yield* paths("Api/uSERS")).toEqual(["src/api.ts"]);
