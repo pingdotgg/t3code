@@ -54,6 +54,7 @@ function makeSnapshotAtom(resolve: MessageResolver) {
       "t3nitro://settings/usage?tab=limits",
       Platform.OS === "android" ? Infinity : 6,
       resolve,
+      get(preferencesAtom).usageLimitsShowUsed,
     ),
   ).pipe(Atom.withEquality((a, b) => JSON.stringify(a) === JSON.stringify(b)));
 }

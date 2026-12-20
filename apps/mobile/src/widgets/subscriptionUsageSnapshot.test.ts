@@ -80,8 +80,16 @@ describe("subscription widget snapshots", () => {
       },
     });
     const snapshot = buildSubscriptionUsageSnapshot(input, deepLink);
+    expect(snapshot.showUsed).toBe(false);
     expect(snapshot.providers[0]?.detail).toBe("Subscription remaining");
     expect(snapshot.providers[0]?.windows[0]?.remaining).toBe(20);
+
+    const usedSnapshot = buildSubscriptionUsageSnapshot(input, deepLink, 6, undefined, true);
+    expect(usedSnapshot.showUsed).toBe(true);
+    expect(usedSnapshot.providers[0]?.detail).toBe("Subscription used");
+    expect(usedSnapshot.providers[0]?.windows[0]?.remaining).toBe(20);
+    expect(usedSnapshot.text?.percentUsed).toBe("{used}% used");
+    expect(usedSnapshot.text?.used).toBe("used");
   });
   it("extends widget expiry after unchanged polls via check-stamp deltas without resending catalogs", () => {
     const farReset = "2026-09-05T18:00:00.000Z";

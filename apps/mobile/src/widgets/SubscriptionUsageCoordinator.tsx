@@ -6,6 +6,7 @@ import { useEffect, useEffectEvent } from "react";
 import { Platform } from "react-native";
 import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
 import { environmentCatalog } from "../connection/catalog";
+import { usageLimitsShowUsedAtom } from "../state/preferences";
 import { environmentPresentations } from "../state/presentation";
 import { republishAgentActivityWidget } from "./publishAgentActivityWidget";
 import { publishSubscriptionUsage } from "./publishSubscriptionUsage";
@@ -25,6 +26,7 @@ function makeSnapshotAtom(resolve: MessageResolver) {
       Linking.createURL("settings/usage", { queryParams: { tab: "limits" } }),
       Platform.OS === "android" ? Infinity : 6,
       resolve,
+      get(usageLimitsShowUsedAtom) === true,
     ),
   ).pipe(Atom.withEquality((a, b) => JSON.stringify(a) === JSON.stringify(b)));
 }
@@ -52,11 +54,12 @@ function SubscriptionUsagePublisher({
     isReady: appearanceReady,
   } = useAppearancePreferences();
   const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
+  const showUsed = useAtomValue(usageLimitsShowUsedAtom);
   const snapshot = useAtomValue(snapshotAtom(locale, resolve));
   const androidAppearance = Platform.OS === "android" ? themeAppearance : null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes subscription usage and theme to the native home screen widget
   useEffect(() => {
-    if (!catalog.isReady || !appearanceReady) return;
+    if (!catalog.isReady || !appearanceReady || showUsed === null) return;
     void Promise.resolve()
       .then(() =>
         publishSubscriptionUsage({
@@ -70,6 +73,7 @@ function SubscriptionUsagePublisher({
   }, [
     catalog.isReady,
     appearanceReady,
+    showUsed,
     snapshot,
     themeMode,
     themeVariablesByAppearance,

@@ -61,6 +61,7 @@ class SubscriptionUsageWidgetProvider : AppWidgetProvider() {
       views.setInt(R.id.widget_root, "setBackgroundColor", surfaceColor)
     }
 
+    val showUsed = snapshot?.optBoolean("showUsed", false) ?: false
     val textObj = snapshot?.optJSONObject("text")
     val refreshLabel = textObj?.optString("refresh")?.takeIf { it.isNotBlank() } ?: "Open T3 to refresh"
     val asOfTemplate = textObj?.optString("asOf")?.takeIf { it.isNotBlank() } ?: "As of {time}"
@@ -126,12 +127,13 @@ class SubscriptionUsageWidgetProvider : AppWidgetProvider() {
           rowView.setViewVisibility(R.id.row_progress, View.GONE)
         }
         is WidgetLine.Window -> {
+          val displayed = (if (showUsed) 100 - line.remaining else line.remaining).coerceIn(0, 100)
           rowView.setTextViewText(R.id.row_label, line.label)
           rowView.setTextColor(R.id.row_label, secondaryColor)
-          rowView.setTextViewText(R.id.row_value, "${line.remaining}%")
+          rowView.setTextViewText(R.id.row_value, "$displayed%")
           rowView.setTextColor(R.id.row_value, if (line.remaining <= 10) dangerColor else foregroundColor)
           rowView.setViewVisibility(R.id.row_progress, View.VISIBLE)
-          rowView.setProgressBar(R.id.row_progress, 100, line.remaining, false)
+          rowView.setProgressBar(R.id.row_progress, 100, displayed, false)
           if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             rowView.setColorStateList(
               R.id.row_progress,

@@ -54,14 +54,19 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
         track: material.surfaceVariant,
         error: material.error,
       };
+  const showUsed = props.showUsed === true;
+  const displayPercent = (remaining: number) =>
+    Math.max(0, Math.min(100, showUsed ? 100 - remaining : remaining));
   // English until the app publishes its first snapshot in the UI language.
   const text = props.text ?? {
     refresh: "Open T3 to refresh",
     left: "left",
+    used: "used",
     asOf: "As of {time}",
     tapToConnect: "Tap to connect in T3",
     moreInApp: {} as Record<string, string>,
   };
+  const metricSuffix = showUsed ? (text.used ?? "used") : text.left;
   const providers = props.providers ?? [
     // oxlint-disable-next-line t3code/no-untranslated-copy -- widget fallback until the app publishes translated text
     { name: "Codex", detail: "Open T3 to connect", windows: [], expiresAt: 0, totalWindows: 0 },
@@ -158,7 +163,7 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
   };
   const stackedHeaderGap = 6;
   const showStackedLeft =
-    contentWidth - 48 - estimateSuffixWidth(`${text.left} ↗`) - stackedHeaderGap >= 64;
+    contentWidth - 48 - estimateSuffixWidth(`${metricSuffix} ↗`) - stackedHeaderGap >= 64;
 
   const low = (remaining: number) => remaining <= 10;
   const timeLeft = (account: WidgetLimitAccount) =>
@@ -191,7 +196,8 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
       : [size(safeWidth, barHeight)];
     if (account.remaining === undefined)
       return <Spacer key={account.name} modifiers={frameModifiers} />;
-    const fill = Math.max(0, Math.min(safeWidth, (safeWidth * account.remaining) / 100));
+    const shownPercent = displayPercent(account.remaining);
+    const fill = Math.max(0, Math.min(safeWidth, (safeWidth * shownPercent) / 100));
     const refill = Math.max(
       0,
       Math.min(
@@ -199,15 +205,17 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
         (safeWidth * Math.min(100 - account.remaining, account.refill ?? 0)) / 100,
       ),
     );
+    const refillOffset = Math.max(0, fill - refill);
     const left = timeLeft(account);
+    const pacePosition = left === null ? null : showUsed ? 1 - left : left;
     const tick =
-      left === null || safeWidth < 5
+      pacePosition === null || safeWidth < 5
         ? null
-        : Math.max(0, Math.min(safeWidth - 5, safeWidth * left - 2.5));
+        : Math.max(0, Math.min(safeWidth - 5, safeWidth * pacePosition - 2.5));
     const resetPillWidth = account.reset ? account.reset.length * 5.6 + 20 : 0;
     const showReset = Boolean(labels.reset && account.reset && safeWidth >= resetPillWidth + 24);
     const showTick = tick !== null && (!showReset || tick + 5 < safeWidth - resetPillWidth - 4);
-    const fullFill = fillWidth && account.remaining >= 100;
+    const fullFill = fillWidth && shownPercent >= 100;
     return (
       <Box
         key={account.name}
@@ -223,15 +231,28 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
           />
         ) : null}
         {refill > 0 ? (
-          <Box contentAlignment="centerEnd" modifiers={[fillMaxSize()]}>
-            <Image
-              source={{ uri: "t3_widget_hatch" }}
-              tint={color}
-              alpha={0.22}
-              contentScale="fillBounds"
-              modifiers={[size(refill, barHeight)]}
-            />
-          </Box>
+          showUsed ? (
+            <Row modifiers={[fillMaxSize()]}>
+              {refillOffset > 0 ? <Spacer modifiers={[width(refillOffset)]} /> : null}
+              <Image
+                source={{ uri: "t3_widget_hatch" }}
+                tint={color}
+                alpha={0.22}
+                contentScale="fillBounds"
+                modifiers={[size(refill, barHeight)]}
+              />
+            </Row>
+          ) : (
+            <Box contentAlignment="centerEnd" modifiers={[fillMaxSize()]}>
+              <Image
+                source={{ uri: "t3_widget_hatch" }}
+                tint={color}
+                alpha={0.22}
+                contentScale="fillBounds"
+                modifiers={[size(refill, barHeight)]}
+              />
+            </Box>
+          )
         ) : null}
         {showTick ? (
           <Row modifiers={[fillMaxSize()]}>
@@ -262,7 +283,7 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
               maxLines={1}
               style={{ fontSize: 10, fontWeight: "bold" }}
             >
-              {`${account.remaining}%`}
+              {`${shownPercent}%`}
             </Text>
           </Row>
         ) : null}
@@ -338,7 +359,7 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
       maxLines={1}
       style={{ fontSize, fontWeight: "bold" }}
     >
-      {`${remaining}%`}
+      {`${displayPercent(remaining)}%`}
     </Text>
   );
 
@@ -383,8 +404,9 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
     }
     if (layout === "stacked") {
       const arrow = paceArrow(line.window.accounts ?? []);
-      const suffix = showStackedLeft ? `${text.left}${arrow}` : arrow.trim();
-      const metricWidth = `${line.window.remaining}%`.length * 10 + 8 + estimateSuffixWidth(suffix);
+      const suffix = showStackedLeft ? `${metricSuffix}${arrow}` : arrow.trim();
+      const metricWidth =
+        `${displayPercent(line.window.remaining)}%`.length * 10 + 8 + estimateSuffixWidth(suffix);
       const stackedLabelWidth = Math.max(0, contentWidth - metricWidth - stackedHeaderGap);
       return (
         <Column
@@ -437,7 +459,7 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
               style={{ fontSize: 10 }}
               modifiers={[padding(3, 0, 0, 3)]}
             >
-              {`${text.left}${paceArrow(line.window.accounts ?? [])}`}
+              {`${metricSuffix}${paceArrow(line.window.accounts ?? [])}`}
             </Text>
           </Row>
         </Column>
