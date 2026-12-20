@@ -562,7 +562,8 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
                 DialogInterface.BUTTON_POSITIVE -> builder.setPositiveButton(button.title, listener)
                 else -> builder.setNeutralButton(button.title, listener)
               }
-              if (button.style == "destructive") destructive.add(which)
+              // Buttons sharing a slot replace each other, so the last one decides its color.
+              if (button.style == "destructive") destructive.add(which) else destructive.remove(which)
             }
           } else {
             val labels = buttons.map { it.title }.toTypedArray()
