@@ -488,6 +488,12 @@ export function detectPastedSecrets(text: string, formatted = text) {
   return secrets.length === 0 ? null : { secrets, text: remaining.trim() ? remaining : "" };
 }
 
+/** A key name must work as an env var and must not itself look like a key. */
+export function pastedSecretNameProblem(name: string, taken: readonly string[]) {
+  if (!/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(name) || detectPastedSecret(name)) return "invalid";
+  return taken.includes(name) ? "taken" : null;
+}
+
 /** What the message carries in place of a stored key; the file path is all the agent needs. */
 export const pastedSecretReference = (name: string, file: string) =>
   `${name} (saved in \`${file}\`; read it inside commands and never print it)`;

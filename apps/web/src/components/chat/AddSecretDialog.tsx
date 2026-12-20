@@ -1,5 +1,6 @@
 import {
   detectPastedSecret,
+  pastedSecretNameProblem,
   secretRequestPrivacyNote,
 } from "@t3tools/client-runtime/secret-request";
 import { T, useGT, useMessages } from "gt-react";
@@ -17,7 +18,6 @@ import {
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { SecretInput } from "../settings/SecretInput";
-import { keyNameProblem } from "./PastedSecretChips";
 
 const EXAMPLE_KEY_NAME = "API_KEY";
 
@@ -34,7 +34,7 @@ export function AddSecretDialog(props: {
   const [name, setName] = useState("");
   const [nameEdited, setNameEdited] = useState(false);
   const trimmedValue = value.trim();
-  const problem = name === "" ? null : keyNameProblem(name, props.takenNames);
+  const problem = name === "" ? null : pastedSecretNameProblem(name, props.takenNames);
   const canAdd = trimmedValue !== "" && name !== "" && problem === null;
   return (
     <Dialog open onOpenChange={(open) => !open && props.close()}>
