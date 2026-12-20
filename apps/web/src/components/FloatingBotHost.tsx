@@ -39,10 +39,13 @@ import {
   destroyFloatingBotSurface,
   ensureFloatingBotSurface,
   focusedFloatingBotWindow,
+  getFloatingBotHeadroom,
   markFloatingBotClosed,
   readFloatingBotContentSize,
+  setFloatingBotComposerOnly,
   setFloatingBotExpanded,
   stashFloatingBot,
+  subscribeFloatingBotHeadroom,
   toggleFloatingBot,
   unstashFloatingBot,
   useFloatingBotStore,
@@ -106,6 +109,8 @@ import { Spinner } from "./ui/spinner";
 
 const DRAG_THRESHOLD_PX = 3;
 const DRAG_BAR_HEIGHT_PX = 28;
+const COMPOSER_ONLY_GAP_PX = 6;
+const UNFOLD_HEADROOM_FALLBACK_MS = 100;
 const CLICK_THROUGH_APPROACH_PAD_PX = 16;
 
 const FLOATING_OPEN_POPUP_SELECTOR = [
@@ -415,6 +420,8 @@ function FloatingBotAirFloatShell({
   const router = useRouter();
   const open = useFloatingBotStore((state) => state.open);
   const expanded = useFloatingBotStore((state) => state.expanded);
+  const composerOnly = useFloatingBotStore((state) => state.composerOnly);
+  const isComposerOnly = desktopPanel && composerOnly;
   const nativeGlassKind = useFloatingBotStore((state) => state.nativeGlassKind);
   const stash = useFloatingBotStore((state) => state.stash);
   // What the stash spring last settled on. Both the panel and the button stay mounted between.
@@ -430,6 +437,7 @@ function FloatingBotAirFloatShell({
   const stackRef = useRef<HTMLDivElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
+  const feedRevealRef = useRef<HTMLDivElement>(null);
   const stashButtonRef = useRef<HTMLButtonElement>(null);
   const focusGainedAtRef = useRef(Number.NEGATIVE_INFINITY);
   const pressedSinceFocusRef = useRef(false);
@@ -454,6 +462,14 @@ function FloatingBotAirFloatShell({
 
   const openSpringRef = useRef<SpringState>({ x: 0, v: 0, target: 0 });
   const stashSpringRef = useRef<SpringState>({ x: 0, v: 0, target: 0 });
+  const unfoldSpringRef = useRef<SpringState>({
+    x: isComposerOnly ? 0 : 1,
+    v: 0,
+    target: isComposerOnly ? 0 : 1,
+  });
+  const prevComposerOnlyRef = useRef(isComposerOnly);
+  const waitingForUnfoldHeadroomRef = useRef(false);
+  const unfoldWaitTimerRef = useRef<number | null>(null);
   const rafIdRef = useRef<number | null>(null);
   const geometryRafIdRef = useRef<number | null>(null);
   const lastFrameTimeRef = useRef<number | null>(null);
@@ -500,33 +516,57 @@ function FloatingBotAirFloatShell({
     poppedOut || expandedImage !== null || openedFile !== null || buttonStash !== null;
 
   /** How much of the box, from its bottom, the window shows; null for the whole box. */
-  const fitWindowHeight = useStableCallback((stack: HTMLElement): number | null => {
-    if (!useFloatingBotStore.getState().open) return fitRef.current?.height ?? null;
-    // A window resize can arrive before its headroom IPC, briefly collapsing the box to 0px.
-    if (boxRef.current !== null && boxRef.current.offsetHeight <= 0) {
-      return fitRef.current?.height ?? null;
+  const fitWindowHeight = useStableCallback(
+    (stack: HTMLElement, composerOnlyHeight: number | null): number | null => {
+      if (!useFloatingBotStore.getState().open) return fitRef.current?.height ?? null;
+      // A window resize can arrive before its headroom IPC, briefly collapsing the box to 0px.
+      if (boxRef.current !== null && boxRef.current.offsetHeight <= 0) {
+        return fitRef.current?.height ?? null;
+      }
+      const popupOpen = popupContainer.childElementCount > 0 && hasOpenPopup(ownerWindow.document);
+      const resizing = gestureRef.current !== null && gestureRef.current !== "move";
+      const input = isComposerOnly
+        ? {
+            contentHeight:
+              composerOnlyHeight === null || holdsWholeBox || popupOpen ? null : composerOnlyHeight,
+            active: false,
+            loadingHistory: false,
+            resizing,
+            immediateGrow: true,
+            now: performance.now(),
+          }
+        : (() => {
+            const content = stack.querySelector<HTMLElement>("[data-floating-bot-feed-content]");
+            return {
+              contentHeight:
+                content === null || holdsWholeBox || popupOpen ? null : content.offsetHeight,
+              active,
+              loadingHistory: content?.hasAttribute("data-loading-history") === true,
+              resizing,
+              now: performance.now(),
+            };
+          })();
+      const fit = nextFloatingBotFit(fitRef.current, input);
+      fitRef.current = fit;
+      if (fitTimerRef.current !== null) ownerWindow.clearTimeout(fitTimerRef.current);
+      const waitMs = floatingBotFitWaitMs(fit, input);
+      fitTimerRef.current =
+        waitMs === null
+          ? null
+          : ownerWindow.setTimeout(() => {
+              fitTimerRef.current = null;
+              setFitWaitsDone((count) => count + 1);
+            }, waitMs);
+      return fit.height;
+    },
+  );
+
+  const clearUnfoldWait = useStableCallback(() => {
+    waitingForUnfoldHeadroomRef.current = false;
+    if (unfoldWaitTimerRef.current !== null) {
+      ownerWindow.clearTimeout(unfoldWaitTimerRef.current);
+      unfoldWaitTimerRef.current = null;
     }
-    const content = stack.querySelector<HTMLElement>("[data-floating-bot-feed-content]");
-    const popupOpen = popupContainer.childElementCount > 0 && hasOpenPopup(ownerWindow.document);
-    const input = {
-      contentHeight: content === null || holdsWholeBox || popupOpen ? null : content.offsetHeight,
-      active,
-      loadingHistory: content?.hasAttribute("data-loading-history") === true,
-      resizing: gestureRef.current !== null && gestureRef.current !== "move",
-      now: performance.now(),
-    };
-    const fit = nextFloatingBotFit(fitRef.current, input);
-    fitRef.current = fit;
-    if (fitTimerRef.current !== null) ownerWindow.clearTimeout(fitTimerRef.current);
-    const waitMs = floatingBotFitWaitMs(fit, input);
-    fitTimerRef.current =
-      waitMs === null
-        ? null
-        : ownerWindow.setTimeout(() => {
-            fitTimerRef.current = null;
-            setFitWaitsDone((count) => count + 1);
-          }, waitMs);
-    return fit.height;
   });
 
   const clearHudError = useStableCallback(() => {
@@ -580,6 +620,16 @@ function FloatingBotAirFloatShell({
       stashButton.style.transform = `scale(${stashVisuals.buttonScale.toFixed(4)})`;
       stashButton.style.opacity = stashVisuals.buttonOpacity.toFixed(4);
     }
+    const unfoldSpring = unfoldSpringRef.current;
+    const unfoldVisuals = computeFloatingBotOpenVisuals(unfoldSpring.x, readReducedMotion());
+    const feedReveal = feedRevealRef.current;
+    if (feedReveal !== null) {
+      const settled = unfoldSpring.x === 1 && unfoldSpring.v === 0;
+      feedReveal.style.transform = settled
+        ? ""
+        : `translate3d(0, ${unfoldVisuals.translateY.toFixed(2)}px, 0) scale(${unfoldVisuals.scale.toFixed(4)})`;
+      feedReveal.style.opacity = settled ? "" : unfoldVisuals.opacity.toFixed(4);
+    }
 
     if (!desktopPanel) return;
 
@@ -614,13 +664,18 @@ function FloatingBotAirFloatShell({
         width: rect.width,
         height: rect.height,
         cornerRadius,
-        opacity: node === stashButton ? stashVisuals.buttonOpacity : stashVisuals.panelOpacity,
+        opacity:
+          node === stashButton
+            ? stashVisuals.buttonOpacity
+            : role === "bubble"
+              ? stashVisuals.panelOpacity * unfoldVisuals.opacity
+              : stashVisuals.panelOpacity,
       });
     }
 
-    const feedBounds = stack
-      .querySelector("[data-floating-bot-feed-viewport]")
-      ?.getBoundingClientRect();
+    const feedBounds = isComposerOnly
+      ? undefined
+      : stack.querySelector("[data-floating-bot-feed-viewport]")?.getBoundingClientRect();
     const feedClip =
       feedBounds !== undefined && feedBounds.height > 0
         ? {
@@ -629,6 +684,16 @@ function FloatingBotAirFloatShell({
             fade: feedFadeRef.current,
           }
         : null;
+
+    const composerNode = stack.querySelector<HTMLElement>('[data-slot="floating-bot-composer"]');
+    const errorNode = stack.querySelector<HTMLElement>('[data-slot="floating-bot-error"]');
+    const composerOnlyHeight =
+      composerNode === null
+        ? null
+        : DRAG_BAR_HEIGHT_PX +
+          COMPOSER_ONLY_GAP_PX +
+          composerNode.offsetHeight +
+          (errorNode !== null ? errorNode.offsetHeight + COMPOSER_ONLY_GAP_PX : 0);
 
     const boxElement = boxRef.current;
     // A stashed panel takes the mouse on its button alone; the rest of its window lets clicks through.
@@ -685,7 +750,9 @@ function FloatingBotAirFloatShell({
               height: box.height + BOX_OUTLINE_INSET_PX * 2,
               cornerRadius: BOX_OUTLINE_RADIUS_PX,
             },
-      fitHeight: fitWindowHeight(stack),
+      fitHeight: fitWindowHeight(stack, composerOnlyHeight),
+      composerOnlyHeight,
+      composerOnly: isComposerOnly,
       openOpacity: visuals.opacity,
       isDark: readIsDark(),
     });
@@ -749,17 +816,26 @@ function FloatingBotAirFloatShell({
       const dt = prev === null ? 1 / 120 : (timestamp - prev) / 1000;
       const spring = openSpringRef.current;
       const stashSpring = stashSpringRef.current;
+      const unfoldSpring = unfoldSpringRef.current;
 
       let settled = false;
-      if (readReducedMotion()) {
+      if (ownerWindow.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true) {
         spring.x = spring.target;
         spring.v = 0;
         stashSpring.x = stashSpring.target;
         stashSpring.v = 0;
+        if (!waitingForUnfoldHeadroomRef.current) {
+          unfoldSpring.x = unfoldSpring.target;
+          unfoldSpring.v = 0;
+        }
         settled = true;
       } else {
         const openSettled = stepSpring(spring, dt, 1.0, 0.22);
-        settled = stepSpring(stashSpring, dt, 1.0, 0.3) && openSettled;
+        const stashSettled = stepSpring(stashSpring, dt, 1.0, 0.3);
+        const unfoldSettled = waitingForUnfoldHeadroomRef.current
+          ? true
+          : stepSpring(unfoldSpring, dt, 1.0, 0.22);
+        settled = openSettled && stashSettled && unfoldSettled;
       }
 
       syncGlassFrameNow(spring.x);
@@ -789,6 +865,7 @@ function FloatingBotAirFloatShell({
   useEffect(() => {
     lastIgnoreMouseRef.current = null;
     if (!open) {
+      clearUnfoldWait();
       pointerSessionRef.current = null;
       pointerRef.current = null;
       endGesture();
@@ -806,7 +883,71 @@ function FloatingBotAirFloatShell({
       return () => ownerWindow.clearTimeout(focusTimer);
     }
     return undefined;
-  }, [open, ownerWindow, kickSpringLoop, endGesture, setPointerInside]);
+  }, [open, ownerWindow, clearUnfoldWait, kickSpringLoop, endGesture, setPointerInside]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hides newly mounted feed at frame 0 when unfolding from composer-only and starts its spring once the window grows
+  useLayoutEffect(() => {
+    const wasComposerOnly = prevComposerOnlyRef.current;
+    prevComposerOnlyRef.current = isComposerOnly;
+    if (wasComposerOnly === isComposerOnly) return;
+    clearUnfoldWait();
+    if (isComposerOnly) {
+      unfoldSpringRef.current.x = 0;
+      unfoldSpringRef.current.v = 0;
+      unfoldSpringRef.current.target = 0;
+      fitRef.current = null;
+      syncGlassFrameNow(openSpringRef.current.x);
+      return;
+    }
+    const now = performance.now();
+    // Hold the full pre-collapse box immediately when unfolding outside a drag (e.g. send or Expand).
+    fitRef.current =
+      gestureRef.current === null
+        ? { height: null, contentHeight: null, active: true, changedAt: now, movedAt: now }
+        : null;
+    if (ownerWindow.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true) {
+      unfoldSpringRef.current.x = 1;
+      unfoldSpringRef.current.v = 0;
+      unfoldSpringRef.current.target = 1;
+      syncGlassFrameNow(openSpringRef.current.x);
+      return;
+    }
+    unfoldSpringRef.current.x = 0;
+    unfoldSpringRef.current.v = 0;
+    unfoldSpringRef.current.target = 1;
+    const waitForResize =
+      desktopPanel && gestureRef.current === null && getFloatingBotHeadroom() < 0;
+    waitingForUnfoldHeadroomRef.current = waitForResize;
+    syncGlassFrameNow(openSpringRef.current.x);
+    if (waitForResize) {
+      unfoldWaitTimerRef.current = ownerWindow.setTimeout(() => {
+        unfoldWaitTimerRef.current = null;
+        if (!waitingForUnfoldHeadroomRef.current) return;
+        waitingForUnfoldHeadroomRef.current = false;
+        kickSpringLoop();
+      }, UNFOLD_HEADROOM_FALLBACK_MS);
+    } else {
+      kickSpringLoop();
+    }
+  }, [
+    isComposerOnly,
+    desktopPanel,
+    ownerWindow,
+    clearUnfoldWait,
+    syncGlassFrameNow,
+    kickSpringLoop,
+  ]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- begins the unfold spring as soon as the main process grows the window out of negative headroom
+  useEffect(() => {
+    if (!desktopPanel) return undefined;
+    return subscribeFloatingBotHeadroom((headroom) => {
+      if (waitingForUnfoldHeadroomRef.current && headroom >= 0) {
+        clearUnfoldWait();
+        kickSpringLoop();
+      }
+    });
+  }, [desktopPanel, clearUnfoldWait, kickSpringLoop]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives the interruptible spring between the panel and its stash button, and hands the keys back to the composer when the panel returns
   useEffect(() => {
@@ -842,7 +983,7 @@ function FloatingBotAirFloatShell({
     scheduleGeometrySync();
   }, [threadKey, clearHudError, scheduleGeometrySync]);
 
-  const geometryTrigger = `${expanded ? "1" : "0"}:${nativeGlassKind}:${active ? "1" : "0"}:${holdsWholeBox ? "1" : "0"}:${fitWaitsDone}`;
+  const geometryTrigger = `${expanded ? "1" : "0"}:${isComposerOnly ? "1" : "0"}:${nativeGlassKind}:${active ? "1" : "0"}:${holdsWholeBox ? "1" : "0"}:${fitWaitsDone}`;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- re-measures multi-bubble glass rects when window height toggles or native glass attaches, and refits the native window when a run, a draft or a preview stops holding its height or a wait to follow the conversation ran out
   useEffect(() => {
     if (geometryTrigger.length > 0 && openSpringRef.current.x > 0) {
@@ -869,6 +1010,7 @@ function FloatingBotAirFloatShell({
         ownerWindow.clearTimeout(fitTimerRef.current);
         fitTimerRef.current = null;
       }
+      clearUnfoldWait();
       pointerSessionRef.current = null;
       endGesture();
       if (desktopPanel) {
@@ -881,7 +1023,7 @@ function FloatingBotAirFloatShell({
         void window.desktopBridge?.hideFloatingBot?.();
       }
     };
-  }, [ownerWindow, desktopPanel, endGesture]);
+  }, [ownerWindow, desktopPanel, clearUnfoldWait, endGesture]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps native NSGlassEffectView appearance and bubble rects synced across theme changes and window resizes
   useEffect(() => {
@@ -1211,7 +1353,8 @@ function FloatingBotAirFloatShell({
 
   const handleDockDoubleClick = (event: ReactMouseEvent<HTMLDivElement>) => {
     if (!isDockSurface(event)) return;
-    setFloatingBotExpanded(!useFloatingBotStore.getState().expanded);
+    const state = useFloatingBotStore.getState();
+    setFloatingBotExpanded(isComposerOnly || !state.expanded);
   };
   const dockDragHandlers: FloatingBotDockDragHandlers = {
     onPointerDown: handleDockPointerDown,
@@ -1229,7 +1372,8 @@ function FloatingBotAirFloatShell({
   };
 
   const toggleExpanded = () => {
-    setFloatingBotExpanded(!useFloatingBotStore.getState().expanded);
+    const state = useFloatingBotStore.getState();
+    setFloatingBotExpanded(isComposerOnly || !state.expanded);
   };
 
   // The panel is small, so a preview fills the panel; closing it hands the keys back to the dock.
@@ -1259,6 +1403,9 @@ function FloatingBotAirFloatShell({
 
   const addOptimisticMessage = useStableCallback(
     (targetThreadKey: string, message: FloatingBotOptimisticMessage) => {
+      if (desktopPanel && useFloatingBotStore.getState().composerOnly) {
+        setFloatingBotComposerOnly(false);
+      }
       optimisticMessagesRef.current = [...optimisticMessagesRef.current, message];
       setOptimisticByThread((current) => ({
         ...current,
@@ -1303,7 +1450,7 @@ function FloatingBotAirFloatShell({
       threadRef={threadRef}
       environmentId={target.environmentId}
       status={status}
-      expanded={expanded}
+      expanded={!isComposerOnly && expanded}
       onToggleExpanded={toggleExpanded}
       onOpenMain={openInMainApp}
     />
@@ -1335,6 +1482,7 @@ function FloatingBotAirFloatShell({
         data-slot="floating-bot-air-stack"
         data-floating-bot-surface=""
         data-expanded={expanded ? "true" : "false"}
+        data-composer-only={isComposerOnly ? "true" : "false"}
         data-native-glass={nativeGlassKind}
         onPointerDown={handleStackPointerDown}
         onPointerMove={handlePanelDragMove}
@@ -1437,6 +1585,8 @@ function FloatingBotAirFloatShell({
                 open={open}
                 desktopPanel={desktopPanel}
                 keepPlace
+                feedVisible={!isComposerOnly}
+                feedRevealRef={feedRevealRef}
                 optimisticMessages={optimisticMessages}
                 working={status === "working" || status === "preparing"}
                 onPruneOptimisticMessages={pruneOptimisticMessages}
@@ -1451,6 +1601,7 @@ function FloatingBotAirFloatShell({
                     {hudError !== null ? (
                       <div
                         role="alert"
+                        data-slot="floating-bot-error"
                         data-floating-glass-rect="pending"
                         data-floating-glass-radius="12"
                         className="floating-bot-glass-island floating-bot-bubble-error pointer-events-auto flex shrink-0 items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-2xs text-error-foreground"
@@ -1467,7 +1618,9 @@ function FloatingBotAirFloatShell({
                         </button>
                       </div>
                     ) : null}
-                    <FloatingBotPendingRequests threadRef={threadRef} onError={showHudError} />
+                    {isComposerOnly ? null : (
+                      <FloatingBotPendingRequests threadRef={threadRef} onError={showHudError} />
+                    )}
                     <FloatingBotComposer
                       threadRef={threadRef}
                       status={status}

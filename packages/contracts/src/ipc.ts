@@ -161,6 +161,13 @@ export interface FloatingBotGlassFrame {
    * once it settles. Null shows the whole box. Only frames with an `interactiveRect` set it.
    */
   readonly fitHeight: number | null;
+  /**
+   * Content height of the composer-only state (drag bar, gap, and composer), or null when the
+   * panel has no composer to collapse to. Only frames with an `interactiveRect` set it.
+   */
+  readonly composerOnlyHeight: number | null;
+  /** Whether the panel currently shows only the composer, hiding the conversation feed. */
+  readonly composerOnly: boolean;
   readonly isDark: boolean;
 }
 
@@ -1264,6 +1271,8 @@ export interface DesktopBridge {
   onFloatingBotHeadroom?: (listener: (headroom: number) => void) => () => void;
   /** A move released fast enough flew the panel against a screen edge, where it shows as a button. */
   onFloatingBotStash?: (listener: (stash: FloatingBotStash) => void) => () => void;
+  /** A height drag crossed into or out of the composer-only state. */
+  onFloatingBotComposerOnly?: (listener: (composerOnly: boolean) => void) => () => void;
   setFloatingBotShortcut?: (accelerator: string | null) => Promise<boolean>;
   /** The global bot shortcut fired. A focused app window gets its pane, anything else the panel. */
   onBotShortcut?: (listener: (target: BotShortcutTarget) => void) => () => void;

@@ -188,6 +188,14 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     ipcRenderer.on(IpcChannels.FLOATING_BOT_STASH_CHANNEL, handler);
     return () => ipcRenderer.removeListener(IpcChannels.FLOATING_BOT_STASH_CHANNEL, handler);
   },
+  onFloatingBotComposerOnly: (listener) => {
+    const handler = (_event: Electron.IpcRendererEvent, composerOnly: unknown) => {
+      if (typeof composerOnly === "boolean") listener(composerOnly);
+    };
+    ipcRenderer.on(IpcChannels.FLOATING_BOT_COMPOSER_ONLY_CHANNEL, handler);
+    return () =>
+      ipcRenderer.removeListener(IpcChannels.FLOATING_BOT_COMPOSER_ONLY_CHANNEL, handler);
+  },
   setFloatingBotShortcut: (accelerator) =>
     ipcRenderer.invoke(IpcChannels.SET_FLOATING_BOT_SHORTCUT_CHANNEL, accelerator),
   onBotShortcut: (listener) => {
