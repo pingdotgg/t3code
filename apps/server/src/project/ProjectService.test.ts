@@ -235,6 +235,33 @@ const layerProjectServiceDependencies = Layer.mergeAll(
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
 );
 
+it.effect("preserves a concurrent project override when saving project settings", () =>
+  Effect.gen(function* () {
+    const settings = yield* ServerSettings.ServerSettingsService;
+    const projectId = ProjectId.make("project:override-race");
+    const saveOther = settings.updateProjectSettingsOverrides(projectId, (current) => ({
+      ...current,
+      defaultRuntimeMode: "approval-required",
+    }));
+    const service = yield* ProjectService.make.pipe(
+      Effect.provideService(ServerSettings.ServerSettingsService, {
+        ...settings,
+        getSettings: settings.getSettings.pipe(Effect.tap(() => saveOther)),
+        updateProjectSettingsOverrides: (id, update, patch) =>
+          saveOther.pipe(
+            Effect.andThen(settings.updateProjectSettingsOverrides(id, update, patch)),
+          ),
+      }),
+    );
+    const cmd = (suffix: string) => CommandId.make(`command:override-race:${suffix}`);
+    yield* service.create({ commandId: cmd("c"), projectId, title: "Race", workspaceRoot: "/w" });
+    yield* service.update({ commandId: cmd("u"), projectId, autoPull: true });
+    assert.deepEqual((yield* settings.getSettings).projectSettingsOverrides[projectId], {
+      defaultAutoPull: true,
+      defaultRuntimeMode: "approval-required",
+    });
+  }).pipe(Effect.provide(layerProjectServiceDependencies)),
+);
 const waitForProject = Effect.fn("ProjectServiceTest.waitForProject")(function* (
   service: ProjectService.ProjectService["Service"],
   projectId: ProjectId,
