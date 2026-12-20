@@ -1,84 +1,10 @@
-import { RegistryContext } from "@effect/atom-react";
 import type { DesktopBridge, DesktopPasswordResult } from "@t3tools/contracts";
-import * as Option from "effect/Option";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
 import { act, render } from "../../../test/render";
 import { OwnerWindowContext } from "../../lib/ownerWindow";
-import { LocalPassword, LoginChoice } from "./LocalPassword";
-
-// Enough of a live card for the main window to mount the login controls. Values are synthetic.
-const fixture = vi.hoisted(() => ({
-  card: {
-    id: "card",
-    threadId: "thread",
-    runId: "run",
-    secretStatus: "pending" as const,
-    label: "Staging password",
-  },
-  connection: {
-    generation: 1,
-    connection: {
-      environmentId: "office-id",
-      label: "Office",
-      socketUrl: "wss://office.example/ws",
-      httpBaseUrl: "https://office.example",
-      target: { _tag: "BearerConnectionTarget", environmentId: "office-id" },
-    },
-    session: {
-      authenticated: true,
-      auth: { policy: "remote-reachable" },
-      sessionId: "session",
-      permissions: ["orchestration:operate"],
-    },
-  },
-  shell: {
-    environmentId: "office-id",
-    id: "thread",
-    projectId: "project",
-    title: "Staging server",
-    runtime: { activeRunId: "run" },
-  },
-}));
-
-vi.mock(import("../../state/session"), async (original) => {
-  const actual = await original();
-  const connectionAtom = Atom.make(fixture.connection);
-  return {
-    ...actual,
-    environmentSession: {
-      ...actual.environmentSession,
-      localPasswordConnectionAtom: (() => connectionAtom) as never,
-    },
-  };
-});
-vi.mock(import("../../state/threads"), async (original) => {
-  const actual = await original();
-  const shellAtom = Atom.make(fixture.shell);
-  const threadAtom = Atom.make(
-    AsyncResult.success({
-      status: "live",
-      data: Option.some({
-        visibleTurnItems: [
-          {
-            visibility: "local",
-            item: { ...fixture.card, type: "secret_request" },
-          },
-        ],
-      }),
-    } as never),
-  );
-  return {
-    ...actual,
-    environmentThreadShells: {
-      ...actual.environmentThreadShells,
-      threadShellAtom: (() => shellAtom) as never,
-    },
-    environmentThreadStateAtom: (() => threadAtom) as never,
-  };
-});
+import { LoginChoice, MainWindowOnly } from "./LocalPassword";
 
 it("requires a click for each send and discards a result arriving after the card closes", async () => {
   using focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
@@ -184,20 +110,26 @@ it("shows instructions in a pop-out and only invokes 1Password in the main windo
   const invoke = vi.fn<NonNullable<DesktopBridge["localPassword"]>>().mockResolvedValue({
     type: "unavailable",
   });
-  const registry = AtomRegistry.make();
-  using _registry = { [Symbol.dispose]: () => registry.dispose() };
   const view = (owner: Window | null) => (
-    <RegistryContext.Provider value={registry}>
-      <OwnerWindowContext value={owner}>
-        <LocalPassword
-          environmentId={"office-id" as never}
-          item={fixture.card as never}
+    <OwnerWindowContext value={owner}>
+      <MainWindowOnly>
+        <LoginChoice
+          destination={
+            {
+              label: "Office",
+              threadTitle: "Staging server",
+              host: "office.example",
+              route: "HTTPS",
+              environmentId: "env",
+              projectId: "project",
+            } as never
+          }
           invoke={invoke}
           onInterrupted={() => {}}
           onSend={() => {}}
         />
-      </OwnerWindowContext>
-    </RegistryContext.Provider>
+      </MainWindowOnly>
+    </OwnerWindowContext>
   );
   const popout = { name: "thread-popout" } as Window;
   await using screen = await render(view(popout), { router: false });

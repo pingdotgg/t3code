@@ -16,7 +16,7 @@ import {
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { T, useGT, useMessages } from "gt-react";
-import { useContext, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, useContext, useLayoutEffect, useRef, useState } from "react";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import { environmentSession } from "../../state/session";
@@ -41,9 +41,6 @@ export function LocalPassword({
   readonly onInterrupted: () => void;
   readonly onSend: (password: string, generation: number) => void;
 }) {
-  // A thread pop-out is drawn by this page. Native password actions answer only while the main
-  // window is focused, so that window is where these controls belong.
-  const inMainWindow = useOwnerWindow() === window;
   const registry = useContext(RegistryContext);
   const connectionAtom = environmentSession.localPasswordConnectionAtom(environmentId);
   const shellAtom = environmentThreadShells.threadShellAtom(
@@ -58,34 +55,44 @@ export function LocalPassword({
       ? localPasswordDestination(item, current.connection, current.session, shell)
       : null;
   if (!current || !destination) return null;
-  if (!inMainWindow) {
+  return (
+    <MainWindowOnly>
+      <LoginChoice
+        key={JSON.stringify([current.generation, destination.key])}
+        destination={destination}
+        invoke={invoke}
+        onInterrupted={onInterrupted}
+        onSend={(password) => {
+          const live = registry.get(connectionAtom);
+          if (
+            !localPasswordPending(item, registry.get(threadAtom)) ||
+            live?.generation !== current.generation ||
+            localPasswordDestination(item, live.connection, live.session, registry.get(shellAtom))
+              ?.key !== destination.key
+          ) {
+            onInterrupted();
+            return;
+          }
+          onSend(password, live.generation);
+        }}
+      />
+    </MainWindowOnly>
+  );
+}
+
+/**
+ * A thread pop-out is drawn by this page. Native password actions answer only while the main
+ * window is focused, so that window is where the login controls belong.
+ */
+export function MainWindowOnly({ children }: { readonly children: ReactNode }) {
+  if (useOwnerWindow() !== window) {
     return (
       <p className="border-t border-border px-1 pt-2 text-xs text-foreground">
         <T>Return to the main window to use 1Password for this request.</T>
       </p>
     );
   }
-  return (
-    <LoginChoice
-      key={JSON.stringify([current.generation, destination.key])}
-      destination={destination}
-      invoke={invoke}
-      onInterrupted={onInterrupted}
-      onSend={(password) => {
-        const live = registry.get(connectionAtom);
-        if (
-          !localPasswordPending(item, registry.get(threadAtom)) ||
-          live?.generation !== current.generation ||
-          localPasswordDestination(item, live.connection, live.session, registry.get(shellAtom))
-            ?.key !== destination.key
-        ) {
-          onInterrupted();
-          return;
-        }
-        onSend(password, live.generation);
-      }}
-    />
-  );
+  return children;
 }
 
 export function LoginChoice({
