@@ -32,8 +32,11 @@ export function withWholeMissingGlyphs(
     for (const primitive of primitives) {
       const previous = joined.at(-1);
       if (
-        missing(previous) &&
-        (missing(primitive) || joins(previous, primitive)) &&
+        previous?.kind === "glyphRun" &&
+        primitive.kind === "glyphRun" &&
+        (missing(previous)
+          ? missing(primitive) || joins(previous, primitive)
+          : keycap(previous, primitive)) &&
         continues(previous, primitive)
       ) {
         if (!active) {
@@ -94,16 +97,23 @@ function missing(primitive: DisplayPrimitive | undefined): primitive is GlyphRun
 
 /**
  * The engine sets zero-width joiners and variation selectors apart from the emoji or conjunct they belong to, and an
- * emoji half after a joiner too when a bundled face has it, as with ♀ and ♂. They join whatever their face.
+ * emoji half after a joiner too when a bundled face has it, as with ♀, ♂, ↔ and ↕ (with or without the joiner in
+ * the same run). They join whatever their face.
  */
 function joins(previous: GlyphRunPrimitive, next: DisplayPrimitive): next is GlyphRunPrimitive {
   return (
     next.kind === "glyphRun" &&
     !next.rtl &&
     (/^[\u200D\uFE0E\uFE0F]+$/u.test(next.text) ||
+      /^\u200D\p{Extended_Pictographic}[\uFE0E\uFE0F]?$/u.test(next.text) ||
       (previous.text.endsWith("\u200D") &&
         /^\p{Extended_Pictographic}[\uFE0E\uFE0F]?$/u.test(next.text)))
   );
+}
+
+/** Bundled faces cover ASCII keycap bases but miss U+20E3, so join the pair across faces. */
+function keycap(a: GlyphRunPrimitive, b: GlyphRunPrimitive) {
+  return !a.rtl && /^[0-9#*]$/u.test(a.text) && missing(b) && /^\uFE0F\u20E3$/u.test(b.text);
 }
 
 /** Neighbours in the document on one baseline whose runs differ only in their text and where it sits. */
@@ -112,7 +122,7 @@ function continues(previous: GlyphRunPrimitive, next: GlyphRunPrimitive) {
     previous.docEnd !== undefined &&
     previous.docEnd === next.docStart &&
     previous.glyphs[0]?.y === next.glyphs[0]?.y &&
-    (joins(previous, next) || style(previous) === style(next))
+    (joins(previous, next) || keycap(previous, next) || style(previous) === style(next))
   );
 }
 
