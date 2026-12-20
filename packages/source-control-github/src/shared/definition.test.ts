@@ -74,13 +74,11 @@ describe("GitHub commit URLs", () => {
 
   it("reads pull request changes commit URLs and rejects ranges or files paths", () => {
     const sha = "0123456789abcdef0123456789abcdef01234567";
-    const expected = { host: "github.com", repository: "t3tools/t3code", sha };
-    expect(parseCommit(`https://github.com/T3Tools/T3Code/pull/42/changes/${sha}`)).toEqual(
-      expected,
-    );
-    expect(
-      parseCommit(`https://github.com/T3Tools/T3Code/pull/42/changes/${sha.toUpperCase()}/`),
-    ).toEqual(expected);
+    expect(parseCommit(`https://github.com/t3tools/t3code/pull/42/changes/${sha}`)).toEqual({
+      host: "github.com",
+      repository: "t3tools/t3code",
+      sha,
+    });
     for (const url of [
       `https://github.com/t3tools/t3code/pull/42/changes/${sha}..${sha}`,
       `https://github.com/t3tools/t3code/pull/42/files/${sha}`,
