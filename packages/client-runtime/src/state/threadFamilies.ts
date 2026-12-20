@@ -277,8 +277,8 @@ export function createThreadFamilyAtoms<R, ER, E>(
       if (snapshot === null || state === null) return null;
       const previous = Option.getOrNull(get.self<FamilySnapshot | null>());
       // Keep only the contributions of surviving mounts while the replacement waits to read.
-      const retained = state.generation === 0 && previous?.snapshot === snapshot ? previous : null;
-      if (retained?.mounts === mounts) return retained;
+      const retained = state.generation === 0 ? previous : null;
+      if (retained?.mounts === mounts && retained.snapshot === snapshot) return retained;
       // A read from before the latest authoritative snapshot can hold threads removed before it,
       // and that snapshot cleared those removals; such reads (a cached search) wait for new ones.
       const cut = snapshot.olderSettled?.asOfSequence ?? 0;

@@ -1403,6 +1403,10 @@ export function createEnvironmentThreadShellAtoms(input: {
     );
   });
 
+  const removalsAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) => get(input.shellStateAtom(environmentId)).removedAt),
+  );
+
   // A replacement family can lag parent detail. Remember only children already known to be
   // missing, so new children that finished offline can show before the family catches up.
   const excludedSubagentIds = Atom.family((key: string) => {
@@ -1410,15 +1414,16 @@ export function createEnvironmentThreadShellAtoms(input: {
     return Atom.make((get): ReadonlySet<ThreadId> | null => {
       if (!input.subagentsSourceAtom || get(environmentRemovedAtom(ref.environmentId))) return null;
       const read = threadFamilyRead(get(input.threadFamilyAtom(ref.environmentId, ref.threadId)));
-      if (read === "failed") return null;
-      if (read === "pending") return Option.getOrNull(get.self<ReadonlySet<ThreadId> | null>());
+      const previous = Option.getOrNull(get.self<ReadonlySet<ThreadId> | null>());
+      const removals = read === "settled" ? null : get(removalsAtom(ref.environmentId));
       const source = get(input.subagentsSourceAtom(ref));
-      if (!source?.subagents.length) return null;
+      if (!source?.subagents.length) return read === "settled" ? null : previous;
       const present = new Set(get(descendantSubagentsAtomFamily(key)).map((shell) => shell.id));
       const excluded = new Set<ThreadId>();
       for (const { childThreadId, status } of source.subagents) {
         if (
           childThreadId !== null &&
+          (removals === null || removals.has(childThreadId) || previous?.has(childThreadId)) &&
           !present.has(childThreadId) &&
           !isOrchestrationV2WorkActive(status)
         ) {

@@ -3,6 +3,7 @@ import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/e
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import {
   threadErrorText,
+  threadFamilyRead,
   type ThreadSyncError,
   visibilityParentKey,
 } from "@t3tools/client-runtime/state/threads";
@@ -37,7 +38,7 @@ import {
   type ThreadRouteTarget,
 } from "../threadRoutes";
 
-const NO_REMOVAL = Atom.make(undefined);
+const NO_THREAD = Atom.make(undefined);
 
 /**
  * Keeps the family of an open thread the shell leaves out (an older settled thread) in the shell
@@ -169,9 +170,15 @@ export function ThreadRouteView({
       unlistedParentShell !== null &&
       !hiddenKeys.has(unlistedParentKey)
     );
+  const checkingVisibility = useAtomValue(
+    offShellBlocked
+      ? threadFamilies.familyAtom(unlistedThreadRef.environmentId, unlistedThreadRef.threadId)
+      : NO_THREAD,
+    (family) => family !== undefined && threadFamilyRead(family) === "pending",
+  );
   const removedAt = useAtomValue(
     unlistedThreadRef === null
-      ? NO_REMOVAL
+      ? NO_THREAD
       : environmentShell.stateValueAtom(unlistedThreadRef.environmentId),
     (shell) => shell?.removedAt.get(unlistedThreadRef!.threadId),
   );
@@ -278,8 +285,10 @@ export function ThreadRouteView({
   } else if (loadFailure !== null) {
     view = <ThreadLoadFailedState error={loadFailure} />;
   } else if (offShellBlocked) {
-    // Before the shell bootstraps, a listed visible thread can still look off-shell.
-    if (bootstrapComplete && unlistedThread !== null) redirect = <Navigate to="/" replace />;
+    // A fresh shell can omit a visible settled root until its family arrives.
+    if (bootstrapComplete && unlistedThread !== null && !checkingVisibility) {
+      redirect = <Navigate to="/" replace />;
+    }
   } else if (poppedOut) {
     view = (
       <>

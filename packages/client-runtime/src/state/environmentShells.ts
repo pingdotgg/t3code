@@ -258,7 +258,9 @@ interface LiveShell {
   readonly origin: Persistence.ShellCacheOrigin | undefined;
 }
 
-export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")(function* () {
+export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")(function* (
+  removedAt = EMPTY_REMOVALS,
+) {
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
   const cache = yield* Persistence.EnvironmentCacheStore;
   const snapshotLoader = yield* ShellSnapshotLoader.ShellSnapshotLoader;
@@ -289,6 +291,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
   );
   const state = yield* SubscriptionRef.make<EnvironmentShellState>({
     ...EMPTY_SHELL_STATE,
+    removedAt,
     snapshot: cachedSnapshot,
     status: shellStatusForSnapshot(cachedSnapshot),
   });
@@ -1350,23 +1353,28 @@ const make = Effect.gen(function* () {
     lookup: Effect.fn("EnvironmentShells.sync")(function* (environmentId: EnvironmentId) {
       const state = yield* SubscriptionRef.make(EMPTY_SHELL_STATE);
       const sync = Effect.gen(function* () {
-        const shell = yield* makeEnvironmentShellState();
-        // Only rows already visible when this supervisor starts need protection from stale disk
-        // data. The initial cache can still fill in its deferred pull request links.
-        const replacing = Option.isSome((yield* SubscriptionRef.get(state)).snapshot);
+        let held = yield* SubscriptionRef.get(state);
+        const shell = yield* makeEnvironmentShellState(held.removedAt);
         yield* SubscriptionRef.changes(shell).pipe(
-          Stream.runForEach((next) =>
-            SubscriptionRef.update(state, (previous) =>
-              replacing && next.generation === 0
-                ? {
-                    ...next,
-                    snapshot: previous.snapshot,
-                    removedAt: previous.removedAt,
-                    status: next.status === "empty" ? "cached" : next.status,
-                  }
-                : next,
-            ),
-          ),
+          Stream.runForEach((next) => {
+            // A resume can deliver removals before its completion marker. Keep the visible
+            // rows only until a new removal advances past them or the shell catches up.
+            if (
+              next.generation === 0 &&
+              Option.isSome(held.snapshot) &&
+              (next.removedAt === held.removedAt ||
+                (shellSnapshotSequence(next) ?? 0) <= held.snapshot.value.snapshotSequence)
+            ) {
+              return SubscriptionRef.set(state, {
+                ...next,
+                snapshot: held.snapshot,
+                removedAt: held.removedAt,
+                status: next.status === "empty" ? "cached" : next.status,
+              });
+            }
+            held = EMPTY_SHELL_STATE;
+            return SubscriptionRef.set(state, next);
+          }),
         );
       }).pipe(Effect.scoped);
       yield* followStreamInEnvironment(environmentId, Stream.fromEffect(sync), {
