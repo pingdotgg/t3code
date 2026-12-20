@@ -3332,6 +3332,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ...remotes.map((remoteName) => resolveDefaultBranchName(cwd, remoteName)),
       ...DEFAULT_BASE_BRANCH_CANDIDATES.map(Effect.succeed),
     ];
+    // Covered by findBaseBranchForNoUpstream's span.
     const findRemoteCopy = Effect.fnUntraced(function* (refName: string) {
       const [copy, otherCopy] = (yield* Effect.filter(remotes, (remoteName) =>
         remoteBranchExists({ cwd, remoteName, refName }),
@@ -3388,6 +3389,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     return null;
   });
 
+  // Covered by the enclosing base-resolution or status-input span; executeGit traces each git call.
   const isOtherCopyNearer = Effect.fnUntraced(function* (
     cwd: string,
     head: string,
@@ -3403,7 +3405,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           ["rev-list", "--count", "--end-of-options", `${ref}..${head}`],
           { allowNonZeroExit: true },
         ).pipe(
-          Effect.map((result) => (result.exitCode === 0 ? Number(result.stdout.trim()) : Infinity)),
+          Effect.map((result) => {
+            if (result.exitCode !== 0) return Infinity;
+            const trimmed = result.stdout.trim();
+            return /^\d+$/.test(trimmed) ? Number(trimmed) : Infinity;
+          }),
+          Effect.catchTags({ GitCommandError: () => Effect.succeed(Infinity) }),
         ),
       { concurrency: 2 },
     );
