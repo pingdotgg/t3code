@@ -208,3 +208,18 @@ export const CLEAN_MAIN_CHECKOUT: VcsStatusStreamEvent = {
   },
   remote: { hasUpstream: false, aheadCount: 0, behindCount: 0, pr: null },
 };
+
+/** The local speech model `READY_SPEECH_STATUS` names, as the model catalog lists it. */
+export const SPEECH_MODEL = {
+  id: "base-en",
+  name: "Base (English)",
+  description: "Fast and small.",
+  size: 150_000_000,
+  languages: ["en"],
+  accuracy: 0.8,
+  speed: 0.9,
+  recommended: true,
+  supportsStreaming: false,
+  supportsLanguageDetection: false,
+  supportsTranslation: false,
+};

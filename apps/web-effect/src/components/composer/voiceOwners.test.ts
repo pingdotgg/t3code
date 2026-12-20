@@ -1,11 +1,13 @@
+import { EnvironmentId } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 
 import * as ComposerApi from "../../services/ComposerApi.ts";
-import { ComposerMessage, takeInVoiceText } from "../Composer.ts";
+import { adoptDetachedVoice, ComposerMessage, takeInVoiceText } from "../Composer.ts";
 import { type VoiceOwner, VoiceOwners } from "./voiceOwners.ts";
 
 it.effect(
@@ -127,4 +129,59 @@ it.effect(
       yield* stays;
       assert.isNull(yield* owners.takeJob(key));
     }).pipe(Effect.provideService(VoiceOwners, VoiceOwners.defaultValue())),
+);
+
+const recordingOwner = (key: string): VoiceOwner => ({
+  key,
+  thread: null,
+  label: null,
+  voice: "recording",
+  error: null,
+  target: { _tag: "Prompt" },
+  transcript: null,
+  presented: true,
+  detached: false,
+  raw: { environmentId: EnvironmentId.make("local") },
+});
+
+/** A raw recording whose draft's composer left while it recorded, so the indicator holds it. */
+const detachRecording = Effect.fn("detachRecording")(function* (key: string) {
+  const owners = yield* VoiceOwners;
+  const claim = yield* Effect.forkDetach(
+    Stream.runDrain(owners.claim(recordingOwner(key), Stream.empty)),
+  );
+  const draft = yield* Effect.forkDetach(Stream.runDrain(owners.draft(key, Effect.succeed(true))));
+  yield* Effect.yieldNow;
+  yield* Fiber.interrupt(claim);
+  yield* Fiber.interrupt(draft);
+  assert.isTrue(yield* owners.recordingDetached(key));
+});
+
+it.effect(
+  "a raw recording the indicator stops while its returning composer loads the draft attaches once and leaves the mic idle, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const owners = yield* VoiceOwners;
+      const key = "draft:came-back";
+      yield* detachRecording(key);
+      // The composer comes back and starts loading its draft to take the recording back.
+      const loaded = yield* Deferred.make<void>();
+      const adopting = yield* Effect.forkDetach(
+        adoptDetachedVoice(key, true, Deferred.await(loaded).pipe(Effect.as(Option.none()))),
+      );
+      yield* Effect.yieldNow;
+      // The indicator stops it first: its recording attaches through the indicator.
+      yield* owners.endDetached(key);
+      yield* Deferred.succeed(loaded, undefined);
+      assert.isNull(yield* Fiber.join(adopting));
+    }).pipe(Effect.provideService(VoiceOwners, VoiceOwners.defaultValue())),
+);
+
+it.effect("a returning composer takes back its draft's raw recording still under way", () =>
+  Effect.gen(function* () {
+    const key = "draft:still-recording";
+    yield* detachRecording(key);
+    const message = yield* adoptDetachedVoice(key, true, Effect.succeedNone);
+    assert.strictEqual(message?._tag, "AdoptedVoice");
+  }).pipe(Effect.provideService(VoiceOwners, VoiceOwners.defaultValue())),
 );

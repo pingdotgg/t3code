@@ -29,6 +29,7 @@ import {
   project,
   PULL_REQUESTS,
   READY_SPEECH_STATUS,
+  SPEECH_MODEL,
   thread,
   WORKSPACE_FILES,
 } from "./fixtures/ServerData.ts";
@@ -49,6 +50,8 @@ export interface FakeVoice {
   ) => Effect.Effect<string, FakeUnavailable>;
   /** Which cloud providers hold a key on this environment; none unless set. */
   readonly cloudKeys?: CloudSpeechKeys;
+  /** The environment's local model: downloaded and selected unless `missing`. */
+  readonly model?: "ready" | "missing";
 }
 
 export interface FakeServerOptions {
@@ -240,12 +243,36 @@ export const makeFakeServer = (host: FakeHost, options: FakeServerOptions = {}) 
   const voiceOptions = options.voice ?? {};
   const transcribe = voiceOptions.transcribe ?? (() => Effect.succeed("hello world"));
   const transcriptions: Array<{ readonly cloudProvider: string | null }> = [];
+  let modelInstalled = voiceOptions.model !== "missing";
+  const speechModels = () => ({
+    models: [
+      {
+        ...SPEECH_MODEL,
+        active: modelInstalled,
+        state: modelInstalled ? "installed" : "downloadable",
+      },
+    ],
+  });
   const voice = {
     statusReads: route(host, "/api/voice/status", () =>
-      Effect.succeed(Response.json(READY_SPEECH_STATUS)),
+      Effect.sync(() =>
+        Response.json({
+          ...READY_SPEECH_STATUS,
+          state: modelInstalled ? "ready" : "missing-model",
+        }),
+      ),
     ),
     prepares: route(host, "/api/voice/models/prepare", () =>
       Effect.succeed(Response.json({ prepared: true })),
+    ),
+    modelReads: route(host, "/api/voice/models", () =>
+      Effect.sync(() => Response.json(speechModels())),
+    ),
+    downloads: route(host, "/api/voice/models/download", () =>
+      Effect.sync(() => {
+        modelInstalled = true;
+        return Response.json(speechModels());
+      }),
     ),
     transcriptions,
     cleanups: [] as Array<EnvironmentSpeechPostProcessingRequest>,

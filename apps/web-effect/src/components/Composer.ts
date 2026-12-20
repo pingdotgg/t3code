@@ -8382,6 +8382,24 @@ const voiceBusyMessages = (key: string) =>
     ),
   );
 
+/**
+ * A returning composer takes back its draft's detached recording, unless the indicator stopped
+ * it while the draft loaded.
+ */
+export const adoptDetachedVoice = Effect.fn("Composer.adoptDetachedVoice")(function* (
+  key: string,
+  raw: boolean,
+  loadDraft: Effect.Effect<Option.Option<StoredDraft>>,
+) {
+  const owners = yield* VoiceOwners;
+  const draft = yield* loadDraft;
+  if (!(yield* owners.recordingDetached(key))) return null;
+  return ComposerMessage.AdoptedVoice({
+    draftHadText: Option.exists(draft, (saved) => saved.text.trim().length > 0),
+    raw,
+  });
+});
+
 /** A draft composer's part in its draft's detached dictation, as `VoiceOwners.draft`. */
 const voiceDraftMessages = (key: string) =>
   Stream.unwrap(
@@ -8403,15 +8421,7 @@ const voiceDraftMessages = (key: string) =>
                 ComposerMessage.ReceivedVoiceRecording({ file: delivery.file }),
               );
             case "Adopt":
-              return Effect.gen(function* () {
-                const draft = yield* api.loadDraft(key);
-                // The indicator may have stopped it while the draft loaded.
-                if (!(yield* owners.recordingDetached(key))) return null;
-                return ComposerMessage.AdoptedVoice({
-                  draftHadText: Option.exists(draft, (saved) => saved.text.trim().length > 0),
-                  raw: delivery.raw,
-                });
-              });
+              return adoptDetachedVoice(key, delivery.raw, api.loadDraft(key));
           }
         }),
         Stream.filter((message) => message !== null),

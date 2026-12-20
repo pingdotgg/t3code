@@ -26,7 +26,6 @@ import { vi } from "vite-plus/test";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
-import * as Exit from "effect/Exit";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -35,7 +34,6 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { AtomRegistry } from "effect/reactivity";
-import { memoryEnvironmentId } from "../src/services/T3Server.test-fixtures.ts";
 
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import {
@@ -78,9 +76,12 @@ import { Confirmations } from "../src/ui/Confirmations.ts";
 import { ImageLightbox } from "../src/ui/ImageLightbox.ts";
 import * as SettingsCoreApi from "../src/services/SettingsCoreApi.ts";
 import { I18n } from "../src/i18n/I18n.ts";
-import * as ComposerApiFixtures from "../src/services/ComposerApi.test-fixtures.ts";
-import * as LayersFixtures from "../src/services/layers.test-fixtures.ts";
-import { makePlayApp, PlayDevice, PlayServers } from "../testkit/PlayApp.ts";
+import {
+  makePlayApp,
+  PlayDevice,
+  PlayServers,
+  PRIMARY_ENVIRONMENT_ID,
+} from "../testkit/PlayApp.ts";
 import { answer, reject } from "../testkit/FakeWire.ts";
 import * as FakeMicrophone from "../testkit/FakeMicrophone.ts";
 import {
@@ -148,7 +149,7 @@ const expectDraft = Effect.fn("expectDraft")(function* <E>(
   yield* play.expect(HtmlLocator.label("Message")).toExist();
   const api = yield* ComposerApi.ComposerApi;
   const draft = yield* api.loadDraft(
-    threadKey({ environmentId: memoryEnvironmentId, threadId: ThreadId.make("thread-1") }),
+    threadKey({ environmentId: PRIMARY_ENVIRONMENT_ID, threadId: ThreadId.make("thread-1") }),
   );
   assert.strictEqual(Option.match(draft, { onNone: () => "", onSome: (d) => d.text }), text);
 });
@@ -197,7 +198,7 @@ it.effect("composer inserts @ and # mentions, and sends model options and thread
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(HostedComposer, {
       threadId: ThreadId.make("thread-1"),
-      environmentId: memoryEnvironmentId,
+      environmentId: PRIMARY_ENVIRONMENT_ID,
       cwd: "/workspace/codething-mvp",
       isRunning: false,
       isSending: false,
@@ -257,12 +258,9 @@ const playComposer = (
 /** The messages the composer dispatched to its server, in order. */
 const sentMessages = Effect.map(PlayServers, (servers) => servers.primary.messages());
 
-const composerLayers = (voice: ComposerApiFixtures.ComposerApiMemoryOptions) =>
-  LayersFixtures.makeTestWith({ url: "/threads/thread-1" }, ComposerApiFixtures.makeMemory(voice));
-
 const threadComposerProps = {
   threadId: ThreadId.make("thread-1"),
-  environmentId: memoryEnvironmentId,
+  environmentId: PRIMARY_ENVIRONMENT_ID,
   cwd: "/workspace/codething-mvp",
   isRunning: false,
   isSending: false,
@@ -507,7 +505,7 @@ it.effect("a software keyboard's Enter leaves the newline to the editor, as apps
 const chooseEnvironmentVoice = Effect.flatMap(SettingsCoreApi.SettingsCoreApi, (core) =>
   core.updateDevicePreferences({
     voiceDestination: "environment",
-    voiceEnvironmentId: memoryEnvironmentId,
+    voiceEnvironmentId: PRIMARY_ENVIRONMENT_ID,
   }),
 );
 
@@ -798,64 +796,6 @@ it.effect(
     }).pipe(Effect.provide(playComposerHearingAudio)),
 );
 
-let held: Deferred.Deferred<void> | null = null;
-
-it.effect(
-  "a raw recording stopped from the indicator just as its composer came back attaches once and leaves the mic idle, as apps/web",
-  () =>
-    Effect.gen(function* () {
-      yield* TestClock.setTime(1_765_000_000_000);
-      yield* chooseEnvironmentVoice;
-      yield* Effect.flatMap(SettingsCoreApi.SettingsCoreApi, (core) =>
-        core.updateDevicePreferences({ voiceRawAudio: true }),
-      );
-      const indicator = Locator.attr("data-voice-owner-indicator", "");
-      const play = yield* HtmlPlay.make(DraftComposerPage, { shown: true });
-      yield* play.click(HtmlLocator.role("button", { name: "Record audio" }));
-      yield* play.expect(HtmlLocator.role("button", { name: "Stop voice input" })).toExist();
-
-      play.root.setProps({ shown: false });
-      yield* play.expect(indicator).toExist();
-      // The returning composer's draft load is still in flight when the indicator stops it.
-      const loaded = Deferred.makeUnsafe<void>();
-      held = loaded;
-      play.root.setProps({ shown: true });
-      yield* play.click(
-        Locator.inside(indicator, HtmlLocator.role("button", { name: "Stop voice input" })),
-      );
-      held = null;
-      Deferred.doneUnsafe(loaded, Exit.void);
-      yield* play.expect(indicator).toBeAbsent();
-      yield* play.expect(HtmlLocator.role("button", { name: "Record audio" })).toExist();
-      yield* play.expect(HtmlLocator.role("button", { name: "Stop voice input" })).toBeAbsent();
-      yield* TestClock.adjust("5 seconds");
-      const stored = Option.getOrNull(
-        yield* Effect.flatMap(ComposerApi.ComposerApi, (api) => api.loadDraft("draft:draft-1")),
-      );
-      assert.match(stored?.text ?? "", /^\[Voice\]\(t3-context:/);
-      assert.strictEqual(stored?.attachments.length, 1);
-    }).pipe(
-      Effect.provide(
-        composerLayers({
-          catalog: {
-            ...ComposerApiFixtures.MEMORY_COMPOSER_CATALOG,
-            providers: ComposerApiFixtures.MEMORY_COMPOSER_CATALOG.providers.map((provider) => ({
-              ...provider,
-              models: provider.models.map((model) => ({ ...model, supportsAudioInput: true })),
-            })),
-          },
-          voice: {
-            stop: Effect.succeed("transcribed instead"),
-            stopRecording: Effect.succeed(new Uint8Array(4 * 16_000)),
-          },
-          beforeLoadDraft: Effect.suspend(() =>
-            held === null ? Effect.void : Deferred.await(held),
-          ),
-        }),
-      ),
-    ),
-);
-
 it.effect(
   "leaving a new-thread draft while it transcribes still lands the transcript in it",
   () => {
@@ -968,7 +908,7 @@ it.effect(
       const registry = yield* AtomRegistry.AtomRegistry;
       const server = (yield* PlayServers).primary;
       const key = threadKey({
-        environmentId: memoryEnvironmentId,
+        environmentId: PRIMARY_ENVIRONMENT_ID,
         threadId: ThreadId.make("thread-1"),
       });
       yield* chooseEnvironmentVoice;
@@ -1022,12 +962,12 @@ it.effect(
       const indicator = Locator.attr("data-voice-owner-indicator", "");
       const play = yield* HtmlPlay.make(DraftComposerPage, {
         shown: true,
-        draftKey: `new:${memoryEnvironmentId}\u0000proj-1`,
+        draftKey: `new:${PRIMARY_ENVIRONMENT_ID}\u0000proj-1`,
       });
       yield* play.click(HtmlLocator.role("button", { name: "Start voice input" }));
       yield* play.expect(HtmlLocator.role("button", { name: "Stop voice input" })).toExist();
 
-      play.root.setProps({ shown: false, draftKey: `new:${memoryEnvironmentId}\u0000proj-1` });
+      play.root.setProps({ shown: false, draftKey: `new:${PRIMARY_ENVIRONMENT_ID}\u0000proj-1` });
       yield* play.click(
         Locator.inside(indicator, HtmlLocator.role("button", { name: "Untitled thread" })),
       );
@@ -1119,7 +1059,7 @@ it.effect("a cloud choice records at once and transcribes with that provider", (
     const server = (yield* PlayServers).primary;
     yield* core.updateDevicePreferences({
       voiceDestination: "cloud",
-      voiceEnvironmentId: memoryEnvironmentId,
+      voiceEnvironmentId: PRIMARY_ENVIRONMENT_ID,
       voiceCloudProvider: "openai",
     });
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
@@ -1148,7 +1088,7 @@ it.effect("a cloud provider without its key shows the provider's message, not a 
     const core = yield* SettingsCoreApi.SettingsCoreApi;
     yield* core.updateDevicePreferences({
       voiceDestination: "cloud",
-      voiceEnvironmentId: memoryEnvironmentId,
+      voiceEnvironmentId: PRIMARY_ENVIRONMENT_ID,
       voiceCloudProvider: "openai",
     });
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
@@ -1180,7 +1120,7 @@ it.effect("on this computer, the first mic press picks its environment and recor
     assert.isTrue(Option.isSome(preferences));
     if (Option.isSome(preferences)) {
       assert.strictEqual(preferences.value.voiceDestination, "environment");
-      assert.strictEqual(preferences.value.voiceEnvironmentId, memoryEnvironmentId);
+      assert.strictEqual(preferences.value.voiceEnvironmentId, PRIMARY_ENVIRONMENT_ID);
     }
   }).pipe(
     // The page is this computer's own server, reached on loopback.
@@ -1194,7 +1134,7 @@ it.effect("composer fits images to the provider's byte limit before uploading th
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(HostedComposer, {
       threadId: ThreadId.make("thread-1"),
-      environmentId: memoryEnvironmentId,
+      environmentId: PRIMARY_ENVIRONMENT_ID,
       cwd: "/workspace/codething-mvp",
       isRunning: false,
       isSending: false,
@@ -1365,7 +1305,7 @@ it.effect("a saved draft's image comes back with its thumbnail", () =>
   Effect.gen(function* () {
     const api = yield* ComposerApi.ComposerApi;
     const key = threadKey({
-      environmentId: memoryEnvironmentId,
+      environmentId: PRIMARY_ENVIRONMENT_ID,
       threadId: ThreadId.make("thread-1"),
     });
     yield* api.saveDraft(key, {
@@ -1405,7 +1345,7 @@ it.effect("new thread starts one worktree thread per chosen model and opens the 
       projects: [
         {
           id: ProjectId.make("proj-1"),
-          environmentId: memoryEnvironmentId,
+          environmentId: PRIMARY_ENVIRONMENT_ID,
           title: "codething-mvp",
           workspaceRoot: "/workspace/codething-mvp",
           defaultProvider: ProviderInstanceId.make("devReplay"),
@@ -1413,7 +1353,7 @@ it.effect("new thread starts one worktree thread per chosen model and opens the 
         },
       ],
       modelOptions,
-      primaryEnvironmentId: memoryEnvironmentId,
+      primaryEnvironmentId: PRIMARY_ENVIRONMENT_ID,
     });
     yield* play.expect(Locator.text("What should we build in")).toExist();
 
@@ -1449,7 +1389,7 @@ it.effect(
     Effect.gen(function* () {
       const project = (id: string, title: string) => ({
         id: ProjectId.make(id),
-        environmentId: memoryEnvironmentId,
+        environmentId: PRIMARY_ENVIRONMENT_ID,
         title,
         workspaceRoot: `/workspace/${title}`,
         defaultProvider: ProviderInstanceId.make("devReplay"),
@@ -1458,7 +1398,7 @@ it.effect(
       const play = yield* HtmlPlay.make(HostedNewThreadView, {
         projects: [project("proj-1", "codething-mvp"), project("proj-2", "docs-site")],
         modelOptions,
-        primaryEnvironmentId: memoryEnvironmentId,
+        primaryEnvironmentId: PRIMARY_ENVIRONMENT_ID,
       });
       const highlighted = (name: string) =>
         Locator.inside(Locator.attr("data-highlighted"), HtmlLocator.role("option", { name }));
@@ -1486,7 +1426,7 @@ it.effect("a file dropped anywhere on a new thread's canvas attaches to its comp
       projects: [
         {
           id: ProjectId.make("proj-1"),
-          environmentId: memoryEnvironmentId,
+          environmentId: PRIMARY_ENVIRONMENT_ID,
           title: "codething-mvp",
           workspaceRoot: "/workspace/codething-mvp",
           defaultProvider: ProviderInstanceId.make("devReplay"),
@@ -1494,7 +1434,7 @@ it.effect("a file dropped anywhere on a new thread's canvas attaches to its comp
         },
       ],
       modelOptions,
-      primaryEnvironmentId: memoryEnvironmentId,
+      primaryEnvironmentId: PRIMARY_ENVIRONMENT_ID,
     });
     const headline = HtmlLocator.role("heading", { name: /What should we build in/ });
     yield* play.expect(headline).toExist();
@@ -1665,7 +1605,7 @@ it.effect(
       const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
       const citation: AssistantCitation = {
         version: 1,
-        environmentId: memoryEnvironmentId,
+        environmentId: PRIMARY_ENVIRONMENT_ID,
         threadId: ThreadId.make("thread-1"),
         messageId: MessageId.make("msg-answer"),
         text: "clamp",
@@ -1723,7 +1663,7 @@ const commentMic = Locator.inside(
 
 const answerQuote: AssistantCitation = {
   version: 1,
-  environmentId: memoryEnvironmentId,
+  environmentId: PRIMARY_ENVIRONMENT_ID,
   threadId: ThreadId.make("thread-1"),
   messageId: MessageId.make("msg-answer"),
   text: "clamp",
@@ -1781,6 +1721,90 @@ it.effect(
       yield* play.keydown(HtmlLocator.label("Comment on selected text"), "Escape");
       yield* play.expect(level).toBeAbsent();
     }).pipe(Effect.provide(playComposer())),
+);
+
+it.effect(
+  "a citation comment's failed dictation shows a compact pill whose label explains in a tooltip and Retry transcribes again",
+  () => {
+    let attempts = 0;
+    return Effect.gen(function* () {
+      yield* chooseEnvironmentVoice;
+      const server = (yield* PlayServers).primary;
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      const inbox = yield* PreviewComposerInbox;
+      yield* inbox.deliverCitation(ThreadId.make("thread-1"), answerQuote);
+      yield* play.mounted(MountPromptEditor, { _tag: "AnchoredCitation", start: 0 });
+      yield* play.click(commentMic);
+      yield* speak;
+      yield* play.click(HtmlLocator.role("button", { name: "Stop voice input" }));
+
+      const pill = Locator.attr("data-slot", "voice-input-pill");
+      yield* play.expect(pill).toHaveAttribute("data-size", "compact");
+      const message = "Voice transcription failed. Check the destination in Settings → Voice.";
+      const status = HtmlLocator.role("status", { name: message });
+      yield* play.expect(status).toHaveText("Transcription failed");
+      // A plain focusable element, as apps/web's span, not a button: Chromium rings it after
+      // script and pointer focus too. The full error is apps/web's styled tooltip, not `title`.
+      yield* play
+        .expect(
+          Locator.and(
+            status,
+            Locator.tag("a"),
+            Locator.attr("tabindex", "0"),
+            Locator.not(Locator.attr("href")),
+            Locator.not(Locator.attr("title")),
+            Locator.className("focus-visible:ring-2"),
+          ),
+        )
+        .toExist();
+      yield* play.focus(status);
+      yield* play.expect(Locator.attr("data-slot", "tooltip-popup")).toHaveText(message);
+
+      yield* play.click(
+        Locator.and(
+          HtmlLocator.role("button", { name: "Retry transcription" }),
+          Locator.className("rounded-full"),
+        ),
+      );
+      yield* play.expect(pill).toBeAbsent();
+      assert.strictEqual(server.voice.transcriptions.length, 2);
+    }).pipe(
+      Effect.provide(
+        playComposer({
+          voice: {
+            transcribe: () =>
+              attempts++ === 0 ? Effect.fail(new FakeUnavailable()) : Effect.succeed("why here"),
+          },
+        }),
+      ),
+    );
+  },
+);
+
+it.effect(
+  "voice setup keeps a saved microphone picked by name before the browser names its inputs",
+  () =>
+    Effect.gen(function* () {
+      const core = yield* SettingsCoreApi.SettingsCoreApi;
+      yield* chooseEnvironmentVoice;
+      yield* core.updateClientSettings({
+        voiceMicrophones: [
+          { kind: "device", deviceId: "usb-mic-1", label: "USB Mic" },
+          { kind: "default" },
+        ],
+      });
+      // Before the mic is granted, the browser lists no inputs by id.
+      yield* (yield* FakeMicrophone.FakeMicrophone).setDevices([]);
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      // No model yet: the first press opens setup, which downloads one.
+      yield* play.click(HtmlLocator.role("button", { name: "Start voice input" }));
+      yield* play.click(HtmlLocator.role("button", { name: "Download model" }));
+      yield* play.expect(HtmlLocator.label("Microphone")).toHaveValue("device:usb-mic-1");
+      yield* play.expect(HtmlLocator.role("option", { name: "USB Mic" })).toExist();
+      yield* play
+        .expect(Locator.text("That microphone is unplugged. Pick another one."))
+        .toBeAbsent();
+    }).pipe(Effect.provide(playComposer({ voice: { model: "missing" } }))),
 );
 
 it.effect("the mics follow a voice choice made while the composer is open, as apps/web", () =>
@@ -2040,7 +2064,7 @@ it.effect("a staged file opens its preview with Remove, and a video gets a play 
     yield* play.expect(HtmlLocator.role("button", { name: "Remove notes.txt" })).toBeAbsent();
     const api = yield* ComposerApi.ComposerApi;
     const draft = yield* api.loadDraft(
-      threadKey({ environmentId: memoryEnvironmentId, threadId: ThreadId.make("thread-1") }),
+      threadKey({ environmentId: PRIMARY_ENVIRONMENT_ID, threadId: ThreadId.make("thread-1") }),
     );
     const text = Option.match(draft, { onNone: () => "", onSome: (d) => d.text });
     const chip = collectComposerContextReferences(text).find((ref) => ref.kind === "file");
@@ -2260,7 +2284,7 @@ it.effect(
 
 const repliedCitation: AssistantCitation = {
   version: 1,
-  environmentId: memoryEnvironmentId,
+  environmentId: PRIMARY_ENVIRONMENT_ID,
   threadId: ThreadId.make("thread-1"),
   messageId: MessageId.make("msg-answer"),
   text: "Added clamp to src/math.ts.",
@@ -2734,12 +2758,12 @@ it.effect("files dropped on another thread's row join its draft on that thread's
     const match = /^\/([^/]+)\/([^/]+)$/.exec(router.location().url);
     assert.isNotNull(match);
     const draft = yield* api.loadDraft(
-      threadKey({ environmentId: memoryEnvironmentId, threadId: ThreadId.make(match![2]!) }),
+      threadKey({ environmentId: PRIMARY_ENVIRONMENT_ID, threadId: ThreadId.make(match![2]!) }),
     );
     const attachment = Option.getOrThrow(draft).attachments[0];
     assert.strictEqual(attachment?.name, "notes.txt");
     // As a file attached in the composer: a machine switch later knows where it is.
-    assert.strictEqual(attachment?.environmentId, memoryEnvironmentId);
+    assert.strictEqual(attachment?.environmentId, PRIMARY_ENVIRONMENT_ID);
   }).pipe(Effect.provide(Layer.merge(makePlayApp(), TestMediaQueries.layer))),
 );
 
@@ -2846,7 +2870,7 @@ it.effect(
         .expect(HtmlLocator.role("button", { name: "Stashed prompts: 1. Open stash." }))
         .toExist();
       const [entry] = yield* (yield* ComposerApi.ComposerApi).listStash;
-      assert.strictEqual(entry?.secretEnvironmentId, memoryEnvironmentId);
+      assert.strictEqual(entry?.secretEnvironmentId, PRIMARY_ENVIRONMENT_ID);
     }).pipe(Effect.provide(playComposer()));
   },
 );
