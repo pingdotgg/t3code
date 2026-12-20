@@ -2948,6 +2948,78 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("accepts trailing size-0 moov boxes and rejects nested size-0 boxes in M4A", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const dir = yield* fs.makeTempDirectoryScoped();
+      const box0 = (type: string, data: string | Buffer = "") => {
+        const payload = Buffer.isBuffer(data) ? data : Buffer.from(data, "latin1");
+        const header = Buffer.alloc(8);
+        header.writeUInt32BE(0, 0);
+        header.write(type, 4, 4, "latin1");
+        return Buffer.concat([header, payload]);
+      };
+      const check = (bytes: Buffer, size = bytes.length) =>
+        fs.writeFile(`${dir}/sample.m4a`, bytes).pipe(
+          Effect.andThen(fs.open(`${dir}/sample.m4a`)),
+          Effect.flatMap((file) => isCodexAudio(file, ".m4a", size)),
+          Effect.scoped,
+        );
+      const ftyp = Buffer.from(box("ftyp", "isom\0\0\0\0"), "latin1");
+      const mdat = Buffer.from(box("mdat", "abc"), "latin1");
+      const sounHdlr = "\0".repeat(8) + "soun";
+      const videHdlr = "\0".repeat(8) + "vide";
+      const sounMinf0Track = Buffer.from(
+        box("trak", box("mdia", box("hdlr", sounHdlr) + box0("minf", "abc").toString("latin1"))),
+        "latin1",
+      );
+      const videTrack = Buffer.from(track("vide"), "latin1");
+      const audioFirstMinf0 = Buffer.concat([sounMinf0Track, videTrack]);
+      assert.isTrue(yield* check(Buffer.concat([ftyp, mdat, box0("moov", track("soun"))])));
+      assert.isFalse(
+        yield* check(
+          Buffer.concat([
+            ftyp,
+            mdat,
+            box0("moov", box0("trak", box0("mdia", box0("hdlr", sounHdlr)))),
+          ]),
+        ),
+      );
+      assert.isFalse(
+        yield* check(
+          Buffer.concat([
+            ftyp,
+            mdat,
+            Buffer.from(box("moov", audioFirstMinf0.toString("latin1")), "latin1"),
+          ]),
+        ),
+      );
+      assert.isFalse(yield* check(Buffer.concat([ftyp, mdat, box0("moov", audioFirstMinf0)])));
+      assert.isFalse(
+        yield* check(Buffer.concat([ftyp, mdat, box0("moov", track("soun") + track("vide"))])),
+      );
+      assert.isFalse(
+        yield* check(Buffer.concat([ftyp, mdat, box0("moov", box0("hdlr", videHdlr))])),
+      );
+      assert.isFalse(yield* check(Buffer.concat([ftyp, mdat, box0("moov")])));
+      assert.isFalse(
+        yield* check(
+          Buffer.concat([
+            ftyp,
+            box0("mdat", "abc"),
+            Buffer.from(box("moov", track("soun")), "latin1"),
+          ]),
+        ),
+      );
+      assert.isFalse(yield* check(Buffer.concat([ftyp, mdat, box0("moov").subarray(0, 4)])));
+      assert.isFalse(
+        yield* check(Buffer.concat([ftyp, mdat, box0("moov", track("soun") + "free")])),
+      );
+      const valid = Buffer.concat([ftyp, mdat, box0("moov", track("soun"))]);
+      assert.isFalse(yield* check(valid, ftyp.length + mdat.length + 4));
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #60027 five 16 kHz recordings fit in 50 MiB on disk but not Codex's decoded budget
   it.effect.each(["wav", "mp3"])("skips over-budget native audio (%s)", (format) =>
     Effect.gen(function* () {
