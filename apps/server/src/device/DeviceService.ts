@@ -1122,16 +1122,23 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
     ready: DeviceReadiness,
     deviceId: DeviceId,
     platform: DevicePlatform,
+    ending?: ReadonlyArray<DeviceSession>,
   ) {
-    yield* ready.devices.shutdown({ id: deviceId, platform });
-    yield* publish((state) => ({
+    const shutdown = ready.devices.shutdown({ id: deviceId, platform });
+    const retire = publish((state) => ({
       ...state,
+      sessions: ending
+        ? state.sessions.filter((session) => !ending.includes(session))
+        : state.sessions,
       devices: state.devices.map((device) =>
         device.hostId === ready.hostId && device.id === deviceId
           ? { ...device, booted: false }
           : device,
       ),
     }));
+    yield* (ending ? shutdownWithLaunchers(ending, shutdown) : shutdown).pipe(
+      Effect.onExitIf(Exit.isSuccess, () => Effect.asVoid(retire)),
+    );
   });
 
   const close: DeviceService["Service"]["close"] = Effect.fn("DeviceService.close")(
@@ -1188,39 +1195,24 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
             }
           }
           if (input.shutdown) {
-            const retired: DeviceSession[] = [];
-            yield* Effect.gen(function* () {
-              for (const session of closing) {
-                const ready = yield* currentReadiness(session.hostId);
-                if (!ready)
-                  return yield* new DeviceHostUnavailableError({
-                    hostId: session.hostId,
-                    reason: "Device host is not running. Reconnect before retrying close.",
-                  });
-                const deviceSessions = ending.filter(
-                  (entry) => entry.hostId === session.hostId && entry.deviceId === session.deviceId,
-                );
-                yield* shutdownWithLaunchers(
-                  deviceSessions,
-                  shutdownDevice(ready, session.deviceId, session.platform),
-                );
-                retired.push(...deviceSessions);
-              }
-            }).pipe(
-              Effect.tapError(() =>
-                retired.length === 0
-                  ? Effect.void
-                  : publish((current) => ({
-                      ...current,
-                      sessions: current.sessions.filter((session) => !retired.includes(session)),
-                    })),
-              ),
-            );
+            for (const session of closing) {
+              const ready = yield* currentReadiness(session.hostId);
+              if (!ready)
+                return yield* new DeviceHostUnavailableError({
+                  hostId: session.hostId,
+                  reason: "Device host is not running. Reconnect before retrying close.",
+                });
+              const deviceSessions = ending.filter(
+                (entry) => entry.hostId === session.hostId && entry.deviceId === session.deviceId,
+              );
+              yield* shutdownDevice(ready, session.deviceId, session.platform, deviceSessions);
+            }
+          } else {
+            yield* publish((current) => ({
+              ...current,
+              sessions: current.sessions.filter((session) => !ending.includes(session)),
+            }));
           }
-          yield* publish((current) => ({
-            ...current,
-            sessions: current.sessions.filter((session) => !ending.includes(session)),
-          }));
           return closing;
         }),
       );
