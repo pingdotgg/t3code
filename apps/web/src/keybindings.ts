@@ -326,23 +326,35 @@ export function resolveChatShortcutCommand(
   activeKeybindings: ResolvedKeybindingsConfig,
   options?: ShortcutResolveOptions,
 ): KeybindingCommand | null {
-  const primaryCommand = resolveShortcutCommand(event, primaryKeybindings, options);
+  const runsScript = (command: KeybindingCommand) =>
+    projectScriptIdFromCommand(command) !== null && (options?.matchCommand?.(command) ?? true);
+  // Projects can bind the same keys to their own scripts; another project's script steps aside.
+  const skipCommand = (command: KeybindingCommand) =>
+    (options?.skipCommand?.(command) ?? false) ||
+    (projectScriptIdFromCommand(command) !== null && !runsScript(command));
+
+  const primaryCommand = resolveShortcutCommand(event, primaryKeybindings, {
+    ...options,
+    skipCommand,
+  });
   if (primaryCommand !== null && projectScriptIdFromCommand(primaryCommand) === null) {
     return primaryCommand;
   }
 
-  const runsScript = (command: KeybindingCommand) =>
-    projectScriptIdFromCommand(command) !== null && (options?.matchCommand?.(command) ?? true);
   const activeCommand = resolveShortcutCommand(event, activeKeybindings, {
     ...options,
     matchCommand: runsScript,
-    // Projects can bind the same keys to their own scripts; another project's script steps aside.
-    skipCommand: (command) => projectScriptIdFromCommand(command) !== null && !runsScript(command),
+    skipCommand,
   });
   if (activeCommand === null || projectScriptIdFromCommand(activeCommand) === null) return null;
   // An app shortcut the caller ignores must still shadow a script bound to the same keys.
   const { matchCommand: _, ...unfiltered } = options ?? {};
-  const shadow = primaryCommand ?? resolveShortcutCommand(event, primaryKeybindings, unfiltered);
+  const shadow =
+    primaryCommand ??
+    resolveShortcutCommand(event, primaryKeybindings, {
+      ...unfiltered,
+      skipCommand,
+    });
   return shadow !== null && projectScriptIdFromCommand(shadow) === null ? shadow : activeCommand;
 }
 

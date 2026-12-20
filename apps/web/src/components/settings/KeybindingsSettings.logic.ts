@@ -344,6 +344,7 @@ export function buildKeybindingRows(
   for (const composerRequiresModifier of modifierModes) {
     const laterBindings = new Set<string>();
     const laterAppBindings = new Set<string>();
+    const laterScriptBindings = new Map<KeybindingCommand, Set<string>>();
     for (let index = keybindings.length - 1; index >= 0; index--) {
       const binding = keybindings[index]!;
       const when = whenAstToExpression(binding.whenAst);
@@ -353,12 +354,26 @@ export function buildKeybindingRows(
       const conditionKey = `${key}:${when === "true" ? "" : when}`;
       const runsScript = isScriptCommand(binding.command);
       const shadowing = runsScript ? laterAppBindings : laterBindings;
+      const sameScript = runsScript ? laterScriptBindings.get(binding.command) : undefined;
       // Distinct conditions may still apply in other focus contexts.
-      if (!shadowing.has(`${key}:`) && !shadowing.has(conditionKey)) {
+      if (
+        !shadowing.has(`${key}:`) &&
+        !shadowing.has(conditionKey) &&
+        !sameScript?.has(`${key}:`) &&
+        !sameScript?.has(conditionKey)
+      ) {
         previewLabels[index]!.add(formatShortcutLabel(shortcut, platform));
       }
       laterBindings.add(conditionKey);
-      if (!runsScript) laterAppBindings.add(conditionKey);
+      if (runsScript) {
+        if (sameScript) {
+          sameScript.add(conditionKey);
+        } else {
+          laterScriptBindings.set(binding.command, new Set([conditionKey]));
+        }
+      } else {
+        laterAppBindings.add(conditionKey);
+      }
     }
   }
   const rowsById = new Map<string, KeybindingRow>();
