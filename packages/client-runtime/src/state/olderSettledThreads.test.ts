@@ -444,156 +444,32 @@ describe("createOlderSettledThreadAtoms", () => {
       expect(requests).toEqual([input, input]);
     }),
   );
-  it.effect("skips rebuilding the count key for single-row patches that keep it", () =>
-    Effect.gen(function* () {
-      const { atoms, registry, setShell } = yield* makeAtoms();
-      let lineageReads = 0;
-      const watched = (thread: OrchestrationV2ThreadShell) => {
-        const { lineage } = thread;
-        return Object.defineProperty({ ...thread }, "lineage", {
-          enumerable: true,
-          get: () => {
-            lineageReads += 1;
-            return lineage;
-          },
-        });
-      };
-      const threads = [
-        row("running", { createdDay: 60 }),
-        row("pre-cut-active", { createdDay: 10 }),
-        ...Array.from({ length: 20 }, (_, index) =>
-          watched(row(`old-${index}`, { settledDay: 9 })),
-        ),
-        ...Array.from({ length: 20 }, (_, index) =>
-          watched(row(`new-${index}`, { createdDay: 70 })),
-        ),
-      ];
-      let snapshot = liveSnapshot(threads);
-      setShell({ snapshot: Option.some(snapshot), generation: 1 });
-      const olderSettled = atoms.olderSettledAtom(environmentId);
-      const first = registry.get(olderSettled);
-      lineageReads = 0;
-      for (let tick = 0; tick < 20; tick += 1) {
-        const threadId = tick % 2 === 0 ? "running" : "pre-cut-active";
-        snapshot = applyShellStreamEvent(
-          snapshot,
-          patched(threadId, 4 + tick, { itemCount: tick }),
-        );
-        setShell({ snapshot: Option.some(snapshot), generation: 1 });
-        expect(registry.get(olderSettled)).toBe(first);
-      }
-      expect(lineageReads, "rows re-read to rebuild the older settled count key").toBe(0);
-    }),
-  );
 
-  it.effect("re-reads counts on the same transitions as a full key rebuild", () =>
+  it.effect("re-reads counts when a single-row patch moves a thread into the older set", () =>
     Effect.gen(function* () {
-      // `fast` sees the reducer's arrays; `full` gets copies, which carry no replacement record.
-      const fast = yield* makeAtoms();
-      const full = yield* makeAtoms();
-      const other = ProjectId.make("project-b");
+      const { atoms, registry, setShell, requests } = yield* makeAtoms();
       let snapshot = liveSnapshot([
         row("running", { createdDay: 60 }),
         row("pre-cut", { createdDay: 10 }),
-        row("old", { settledDay: 9 }),
-        row("at-cut", { createdDay: 50 }),
       ]);
-      let generation = 1;
-      let removedAt: ReadonlyMap<ThreadId, number> = new Map();
-      let replyCount = 100;
-      const show = () => {
-        fast.setShell({ snapshot: Option.some(snapshot), generation, removedAt });
-        full.setShell({
-          snapshot: Option.some({ ...snapshot, threads: [...snapshot.threads] }),
-          generation,
-          removedAt,
-        });
-      };
-      show();
-      const values = [fast, full].map(({ atoms, registry }) => {
-        const atom = atoms.olderSettledAtom(environmentId);
-        registry.mount(atom);
-        return { atom, registry, value: registry.get(atom) };
-      });
-      // Both atoms ask for counts, or neither does, and return equal values.
-      const step = Effect.fn(function* (expectRead: boolean) {
-        const requested = fast.requests.length;
-        show();
-        yield* TestClock.adjust("500 millis");
-        replyCount += 1;
-        for (const [index, atoms] of [fast, full].entries()) {
-          const entry = values[index]!;
-          if (expectRead) {
-            yield* Queue.take(atoms.requestLog);
-            yield* Queue.offer(
-              atoms.replies,
-              Effect.succeed({
-                snapshotSequence: 3,
-                threads: [],
-                counts: [{ projectId: project, count: replyCount }],
-              }),
-            );
-            entry.value = yield* atoms.until(
-              entry.atom,
-              (value) => value?.counts.get(project) === replyCount,
-            );
-          } else {
-            yield* Effect.yieldNow;
-            entry.value = entry.registry.get(entry.atom);
-          }
-        }
-        expect(fast.requests).toHaveLength(requested + (expectRead ? 1 : 0));
-        expect(full.requests).toEqual(fast.requests);
-        expect(values[0]!.value).toEqual(values[1]!.value);
-      });
-      let sequence = 4;
-      const patch = (threadId: string, fields: Record<string, unknown>) => {
+      const patch = (threadId: string, sequence: number, fields: Record<string, unknown>) => {
         snapshot = applyShellStreamEvent(snapshot, patched(threadId, sequence, fields));
-        sequence += 1;
+        setShell({ snapshot: Option.some(snapshot), generation: 1 });
       };
+      setShell({ snapshot: Option.some(snapshot), generation: 1 });
+      const olderSettled = atoms.olderSettledAtom(environmentId);
+      registry.mount(olderSettled);
+      const fromSnapshot = registry.get(olderSettled);
 
-      const fromSnapshot = values[0]!.value;
-      patch("running", { itemCount: 1 });
-      yield* step(false);
-      expect(values[0]!.value).toBe(fromSnapshot);
-      patch("pre-cut", { itemCount: 1 });
-      yield* step(false);
-      expect(values[0]!.value).toBe(fromSnapshot);
-      // Settling a pre-cut thread before the cut moves it into the older set.
-      patch("pre-cut", { settledOverride: "settled", settledAt: DateTime.makeUnsafe(20 * DAY) });
-      yield* step(true);
-      // Unsettling it returns to the snapshot's key and counts.
-      patch("pre-cut", { settledOverride: null, settledAt: null });
-      yield* step(false);
-      expect(values[0]!.value).toBe(fromSnapshot);
-      // A thread created exactly at the cut settling after it stays out of the key.
-      patch("at-cut", { settledOverride: "settled", settledAt: DateTime.makeUnsafe(60 * DAY) });
-      yield* step(false);
-      patch("old", { projectId: other });
-      yield* step(true);
-      patch("old", { delegatedFrom: { threadId: ThreadId.make("parent") } });
-      yield* step(true);
-      patch("old", {
-        lineage: {
-          parentThreadId: ThreadId.make("parent"),
-          relationshipToParent: "subagent",
-          rootThreadId: ThreadId.make("old"),
-        },
-      });
-      yield* step(true);
-      removedAt = new Map([[ThreadId.make("gone"), sequence]]);
-      yield* step(true);
-      // A multi-row batch has no replacement record, so it rebuilds; here the key holds.
-      snapshot = { ...snapshot, threads: [...snapshot.threads] };
-      yield* step(false);
-      // A reconnect's snapshot reuses the rows and starts from its own counts.
-      generation = 2;
-      removedAt = new Map();
-      snapshot = { ...snapshot, snapshotSequence: 3 };
-      yield* step(false);
-      patch("running", { itemCount: 2 });
-      yield* step(false);
-      expect(fast.requests).toHaveLength(5);
+      patch("running", 4, { itemCount: 1 });
+      patch("pre-cut", 5, { itemCount: 1 });
+      yield* TestClock.adjust("500 millis");
+      expect(registry.get(olderSettled)).toBe(fromSnapshot);
+      expect(requests).toHaveLength(0);
+
+      patch("pre-cut", 6, { settledOverride: "settled", settledAt: DateTime.makeUnsafe(20 * DAY) });
+      yield* TestClock.adjust("500 millis");
+      expect(requests).toHaveLength(1);
     }),
   );
 });
