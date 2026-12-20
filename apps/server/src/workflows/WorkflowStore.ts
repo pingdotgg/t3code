@@ -211,6 +211,11 @@ const STEP_RESULT_KEPT = 8_000;
 const stepResultCut = (text: string) => `${cutGraphemes(text, STEP_RESULT_KEPT)}…`;
 /** The most runs waiting on a person the whole list holds, newest first. */
 export const WAITING_LISTED = 500;
+/**
+ * A subject named by at most this many runs and references has all of its runs read and sorted
+ * for a list. Past it, a list reads runs in start order until its page is full.
+ */
+export const SUBJECT_RUNS_SORTED = 500;
 const DETAIL_KEPT = 2_000;
 export const detailCut = (text: string) => cutGraphemes(text, DETAIL_KEPT);
 const SIGNAL_IDS_KEPT = Duration.days(7);
@@ -603,16 +608,46 @@ export const make = Effect.gen(function* () {
   const waitColumns = sql`run_id, name, token, schema_json, request_json, watch_json, deadline, opened_at, woke_json`;
   // A run is also about each issue and pull request it touched, such as one it opened.
   const touchedKinds = [WorkflowReferenceKind.issue, WorkflowReferenceKind.pullRequest];
-  const subjectMatch = (subject: { readonly kind: string; readonly key: string } | string) =>
+  type SubjectFilter = { readonly kind: string; readonly key: string } | string;
+  const subjectDeclared = (subject: SubjectFilter) =>
     typeof subject === "string"
-      ? sql`(subject_url = ${subject} OR subject_key = ${subject} OR run_id IN (
+      ? sql`subject_url = ${subject} OR subject_key = ${subject}`
+      : sql`subject_kind = ${subject.kind} AND subject_key = ${subject.key}`;
+  const subjectTouched = (subject: SubjectFilter) =>
+    typeof subject === "string"
+      ? sql`
           SELECT run_id FROM workflow_run_references
           WHERE ${sql.in("kind", touchedKinds)} AND (url = ${subject} OR key = ${subject})
-        ))`
-      : sql`((subject_kind = ${subject.kind} AND subject_key = ${subject.key}) OR run_id IN (
+        `
+      : sql`
           SELECT run_id FROM workflow_run_references
           WHERE ${sql.in("kind", touchedKinds)} AND kind = ${subject.kind} AND key = ${subject.key}
-        ))`;
+        `;
+  const subjectMatch = (subject: SubjectFilter) =>
+    sql`((${subjectDeclared(subject)}) OR run_id IN (${subjectTouched(subject)}))`;
+  // The same runs by rowid, read from the subject's index entries alone.
+  const subjectRuns = (subject: SubjectFilter) => sql`
+    SELECT rowid FROM workflow_runs WHERE ${subjectDeclared(subject)}
+    UNION
+    SELECT rowid FROM workflow_runs WHERE run_id IN (${subjectTouched(subject)})
+  `;
+  // Whether a subject has few enough index entries to read and sort all of its runs. Counting
+  // stops past the bound, and counts a run once for each entry that names the subject.
+  const subjectIsSparse = Effect.fn("WorkflowStore.subjectIsSparse")(function* (
+    subject: SubjectFilter,
+  ) {
+    const text = typeof subject === "string" ? subject : subject.key;
+    const rows = yield* sql<{ readonly entries: number | bigint }>`
+      SELECT count(*) AS entries FROM (
+        SELECT 1 FROM workflow_runs WHERE subject_key = ${text}
+        UNION ALL SELECT 1 FROM workflow_runs WHERE subject_url = ${text}
+        UNION ALL SELECT 1 FROM workflow_run_references WHERE key = ${text}
+        UNION ALL SELECT 1 FROM workflow_run_references WHERE url = ${text}
+        LIMIT ${SUBJECT_RUNS_SORTED + 1}
+      )
+    `.pipe(Effect.orDie);
+    return Number(rows[0]!.entries) <= SUBJECT_RUNS_SORTED;
+  });
   const runColumns = sql`run_id, workflow, idempotency_key, version, engine_tag, title, status, detail, parent_run_id, parent_wait, pauses, held, tags_json, subject_json, started_at, updated_at, ended_at`;
   const summaryColumns = sql`${runColumns}, result_json`;
   const previewColumns = sql`${runColumns}, COALESCE(
@@ -1826,6 +1861,14 @@ export const make = Effect.gen(function* () {
         filter.tag === undefined
           ? sql`r.run_id IN (SELECT w.run_id FROM workflow_waits w WHERE ${open(kind)})`
           : sql`EXISTS (SELECT 1 FROM workflow_waits w WHERE w.run_id = r.run_id AND ${open(kind)})`;
+      // A list ordered by start reads runs newest first until the page is full, which for a
+      // subject with few runs, or none, is the whole history on every page. Those few are read
+      // from the subject instead. A subject with many fills a page early in start order, where
+      // reading all of its runs to sort them would cost more.
+      const sparseSubject =
+        filter.subject !== undefined && (yield* subjectIsSparse(filter.subject))
+          ? filter.subject
+          : undefined;
       // Only the filters given, so SQLite can use an index for them.
       const where = sql.and([
         ...(filter.workflow === undefined ? [] : [sql`workflow = ${filter.workflow}`]),
@@ -1843,7 +1886,11 @@ export const make = Effect.gen(function* () {
           : [
               sql`EXISTS (SELECT 1 FROM json_each(r.tags_json) WHERE json_each.value = ${filter.tag})`,
             ]),
-        ...(filter.subject === undefined ? [] : [subjectMatch(filter.subject)]),
+        ...(sparseSubject !== undefined
+          ? [sql`r.rowid IN (${subjectRuns(sparseSubject)})`]
+          : filter.subject === undefined
+            ? []
+            : [subjectMatch(filter.subject)]),
         ...(filter.kind === undefined ? [] : [openQuestionOf(filter.kind)]),
         ...(filter.before === undefined
           ? []
@@ -1863,10 +1910,24 @@ export const make = Effect.gen(function* () {
           ? sql`INDEXED BY workflow_runs_status_tags`
           : sql``;
       const columns = filter.omitResult ? sql`${runColumns}, NULL AS result_json` : summaryColumns;
+      const limit = filter.limit ?? 500;
+      if (sparseSubject !== undefined) {
+        // NOT INDEXED leaves only the lookup by rowid, so no other filter's index is walked
+        // instead. The page is chosen before its results are read, so the sort carries none.
+        return yield* sql<RunSummaryRow>`
+          SELECT ${columns} FROM workflow_runs
+          WHERE rowid IN (
+            SELECT r.rowid FROM workflow_runs r NOT INDEXED
+            WHERE ${where}
+            ORDER BY r.started_at DESC, r.rowid DESC LIMIT ${limit}
+          )
+          ORDER BY started_at DESC, rowid DESC
+        `.pipe(Effect.orDie);
+      }
       return yield* sql<RunSummaryRow>`
         SELECT ${columns} FROM workflow_runs r ${index}
         WHERE ${where}
-        ORDER BY started_at DESC, rowid DESC LIMIT ${filter.limit ?? 500}
+        ORDER BY started_at DESC, rowid DESC LIMIT ${limit}
       `.pipe(Effect.orDie);
     }),
     runs: Effect.fn("WorkflowStore.runs")(function* (status, result) {

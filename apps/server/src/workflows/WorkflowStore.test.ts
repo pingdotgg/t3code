@@ -20,6 +20,7 @@ import WorkflowPoolsMigration from "../persistence/Migrations/118_WorkflowPools.
 import WorkflowRunSubjectMigration from "../persistence/Migrations/119_WorkflowRunSubject.ts";
 import WorkflowOpenedRunReceiptsMigration from "../persistence/Migrations/122_WorkflowOpenedRunReceipts.ts";
 import WorkflowRunTagIndexMigration from "../persistence/Migrations/123_WorkflowRunTagIndex.ts";
+import WorkflowRunReferenceLookupMigration from "../persistence/Migrations/125_WorkflowRunReferenceLookup.ts";
 import WorkflowRunResultPreviewsMigration from "../persistence/Migrations/131_WorkflowRunResultPreviews.ts";
 import WorkflowRunsByWorkflowIndexMigration from "../persistence/Migrations/154_WorkflowRunsByWorkflowIndex.ts";
 import WorkflowExpiryIndexesMigration from "../persistence/Migrations/155_WorkflowExpiryIndexes.ts";
@@ -50,6 +51,7 @@ const withStore = <A, E>(
         Effect.andThen(WorkflowRunSubjectMigration),
         Effect.andThen(WorkflowOpenedRunReceiptsMigration),
         Effect.andThen(WorkflowRunTagIndexMigration),
+        Effect.andThen(WorkflowRunReferenceLookupMigration),
         Effect.andThen(WorkflowRunResultPreviewsMigration),
         Effect.andThen(WorkflowRunsByWorkflowIndexMigration),
         Effect.andThen(WorkflowExpiryIndexesMigration),
@@ -885,6 +887,110 @@ it.effect("pages of runs, each after the last run of the one before, list every 
       }
       // Runs started in the same instant are still told apart, so none is skipped or repeated.
       assert.deepStrictEqual(paged, all);
+    }),
+  ),
+);
+
+it.effect("lists a subject's runs from the subject while few name it, in start order after", () =>
+  withStore(
+    Effect.gen(function* () {
+      const store = yield* WorkflowStore.WorkflowStore;
+      const sql = yield* SqlClient.SqlClient;
+      const pull = {
+        kind: "pullRequest",
+        key: "acme/app#7",
+        address: { scope: "acme/app", key: "7" },
+        title: "Fix",
+        url: "https://github.com/acme/app/pull/7",
+      };
+      const begin = (runId: string) =>
+        store.runStarted({
+          runId,
+          workflow: "intake",
+          version: 1,
+          engineTag: "intake@1",
+          idempotencyKey: runId,
+          input: {},
+        });
+      // All in one instant, so a page ends between runs that only the order of starting tells apart.
+      const made = {
+        declared: { subject: pull, status: "completed" },
+        touched: { touched: pull, status: "completed" },
+        both: { subject: pull, touched: pull, status: "completed" },
+        cancelled: { subject: pull, status: "cancelled" },
+        other: { subject: { ...pull, key: "acme/app#8", url: null }, status: "completed" },
+        machine: { touched: { ...pull, kind: "machine", url: null }, status: "completed" },
+        latest: { subject: pull, status: "completed" },
+      } satisfies Record<
+        string,
+        {
+          readonly subject?: WorkflowStore.ReferenceInput;
+          readonly touched?: WorkflowStore.ReferenceInput;
+          readonly status: "completed" | "cancelled";
+        }
+      >;
+      for (const [runId, run] of Object.entries(made)) {
+        yield* begin(runId);
+        if ("subject" in run) yield* store.runSubject(runId, run.subject);
+        if ("touched" in run) yield* store.referenceNoted(runId, null, run.touched);
+        yield* store.runEnded(runId, run.status, null, null);
+      }
+      const completed = Effect.fnUntraced(function* (
+        subject: string | { readonly kind: string; readonly key: string },
+      ) {
+        const statements: Array<readonly [string, ReadonlyArray<unknown>]> = [];
+        const ids: Array<string> = [];
+        let before: string | undefined;
+        while (true) {
+          const page = yield* store
+            .runsWhere({ status: "completed", subject, before, limit: 2 })
+            .pipe(
+              Effect.provideService(Statement.CurrentTransformer, (statement) => {
+                statements.push(statement.compile());
+                return Effect.succeed(statement);
+              }),
+            );
+          ids.push(...page.map((run) => run.run_id));
+          if (page.length < 2) break;
+          before = page.at(-1)!.run_id;
+        }
+        const plan = (yield* Effect.forEach(statements, ([query, params]) =>
+          sql.unsafe<{ detail: string }>(`EXPLAIN QUERY PLAN ${query}`, params),
+        )).flatMap((rows) => rows.map((row) => row.detail));
+        return { ids, reads: plan.filter((detail) => /^(SCAN|SEARCH) r( |$)/.test(detail)) };
+      });
+      const subjects = [pull.url, pull.key, { kind: pull.kind, key: pull.key }];
+      for (const subject of subjects) {
+        const { ids, reads } = yield* completed(subject);
+        assert.deepStrictEqual(ids, ["latest", "both", "touched", "declared"]);
+        // Each run read is one of the subject's, however many other completed runs there are.
+        assert.deepStrictEqual(
+          [...new Set(reads)],
+          ["SEARCH r USING INTEGER PRIMARY KEY (rowid=?)"],
+          JSON.stringify(subject),
+        );
+      }
+      assert.deepStrictEqual((yield* completed("acme/app#9")).ids, []);
+
+      // Sorting every run of a subject that many name would cost each page all of them.
+      const many = Array.from(
+        { length: WorkflowStore.SUBJECT_RUNS_SORTED / 2 },
+        (_, index) => `many${index}`,
+      );
+      yield* Effect.forEach(many, (runId) =>
+        begin(runId).pipe(
+          Effect.andThen(store.runSubject(runId, pull)),
+          Effect.andThen(store.referenceNoted(runId, null, pull)),
+        ),
+      );
+      for (const subject of subjects) {
+        const { ids, reads } = yield* completed(subject);
+        assert.deepStrictEqual(ids, ["latest", "both", "touched", "declared"]);
+        assert.isTrue(
+          reads.every((detail) => detail.includes("workflow_runs_status_started")),
+          JSON.stringify(reads),
+        );
+      }
     }),
   ),
 );
