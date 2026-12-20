@@ -4023,6 +4023,7 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
               : fs.open(path, options),
         },
       });
+      yield* Effect.addFinalizer(() => Deferred.succeed(release, undefined));
       const turn = yield* h.startTurn("Review the change");
       yield* h.steerTurn(turn, "Include the tests");
       yield* h.harness.awaitEventOf("steer.updated", (event) => event.status === "pending");
@@ -4034,9 +4035,7 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
         .pipe(Effect.forkChild);
       yield* Deferred.await(entered);
       yield* TestClock.adjust("1 second");
-      const terminal = h.harness.terminals()[0];
-      yield* Deferred.succeed(release, undefined);
-      assert.equal(terminal?.status, "interrupted");
+      assert.equal(h.harness.terminals()[0]?.status, "interrupted");
       yield* Fiber.join(stop);
       assert.equal(h.harness.eventsOf("steer.updated").at(-1)?.status, "cancelled");
       yield* h.startTurn("Continue");
