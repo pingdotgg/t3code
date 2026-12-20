@@ -228,7 +228,7 @@ function openLinkRequestSheet(target: SheetTarget) {
   // Connect hosts are listed only once something asked for them, so ask on open.
   const discovery = appAtomRegistry.get(relayEnvironmentDiscovery.stateValueAtom);
   if (discovery.environments.size === 0 && !discovery.refreshing) {
-    void runAtomCommand(appAtomRegistry, relayEnvironmentDiscovery.refresh, undefined, {
+    void runAtomCommand(appAtomRegistry, relayEnvironmentDiscovery.refreshOnOpen, undefined, {
       reportFailure: false,
     });
   }

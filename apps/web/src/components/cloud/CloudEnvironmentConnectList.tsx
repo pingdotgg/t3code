@@ -111,7 +111,7 @@ export function CloudEnvironmentConnectRows({
   const registerEnvironment = useAtomCommand(environmentCatalog.register, {
     reportFailure: false,
   });
-  const refreshRelayEnvironments = useAtomCommand(relayEnvironmentDiscovery.refresh, {
+  const refreshRelayEnvironments = useAtomCommand(relayEnvironmentDiscovery.refreshOnOpen, {
     reportFailure: false,
   });
   const refreshDiscoveryWhenIdle = useEffectEvent(async () => {

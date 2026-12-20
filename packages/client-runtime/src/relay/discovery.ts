@@ -465,7 +465,7 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* (
           ).pipe(Effect.andThen(startFocusCooldown(generation))),
         );
       }
-      yield* refresh;
+      yield* refreshOnOpen;
     },
     Effect.catch((error) =>
       Effect.logDebug("Relay foreground registration check failed", { error }),
