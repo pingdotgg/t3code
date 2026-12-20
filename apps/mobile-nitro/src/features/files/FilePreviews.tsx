@@ -134,7 +134,7 @@ export function SystemFilePreview(props: { readonly url: string | null; readonly
           controller.abort(),
         );
         if (bytes === null) {
-          setState({ error: null });
+          setState({ error: m(msg("This file is too large to preview.")) });
           return;
         }
         await t3Platform().writeCacheFileBytes(path, bytes.buffer);
