@@ -330,6 +330,7 @@ function SummaryRow(
   model: BrowserModel,
   catalog: CoreSpeechCatalog,
   language: string,
+  locale: string,
 ) {
   const { status, models } = catalog;
   const title = m(msg({ context: "speech-to-text model setting" })`Model`);
@@ -382,7 +383,7 @@ function SummaryRow(
       .children(
         [
           name,
-          ...(size > 0 ? [formatModelSize(size)] : []),
+          ...(size > 0 ? [formatModelSize(size, locale)] : []),
           ...(stateLabel ? [stateLabel] : []),
         ].join(" · "),
       ),
@@ -602,7 +603,8 @@ export const VoiceModelBrowser = Html.component({
       // As apps/web: nothing until the catalog arrives; Voice shows the Language placeholder.
       if (catalog === null) return h.div.class("contents");
       const status = catalog.status;
-      if (h.props.part === "summary") return SummaryRow(h, m, model, catalog, h.props.language);
+      if (h.props.part === "summary")
+        return SummaryRow(h, m, model, catalog, h.props.language, locale);
       if (!status.supported) {
         if (h.props.part === "engine") return h.div.class("contents");
         return withSearchFallbacks(

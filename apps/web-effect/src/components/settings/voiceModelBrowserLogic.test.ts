@@ -4,6 +4,7 @@ import type { CoreSpeechModel } from "../../domain/settings/CoreSettingsDomain.t
 import {
   filterSpeechModels,
   formatBenchmarkNumber,
+  formatModelSize,
   orderSpeechLanguages,
   searchSpeechLanguages,
 } from "./voiceModelBrowserLogic.ts";
@@ -101,6 +102,20 @@ describe("Voice model browser, as apps/web's", () => {
     assert.deepStrictEqual(ids(filterSpeechModels(models, { ...options, search: "small" })), []);
   });
 
+  it("matches ASCII and Turkish capital I queries", () => {
+    const italian = [{ ...model, description: "Fast Italian recognition" }];
+    const options = {
+      languages: [],
+      downloadedOnly: false,
+      sort: "size",
+      accuracyLanguage: "en",
+      benchmarkTier: "accelerated",
+    } as const;
+    for (const search of ["ITALIAN", "İtalian"]) {
+      assert.deepStrictEqual(ids(filterSpeechModels(italian, { ...options, search })), ["active"]);
+    }
+  });
+
   it("orders languages by preference, then common, then name in the UI locale", () => {
     assert.deepStrictEqual(orderSpeechLanguages(["fo", "fil", "fi"], [], "sv"), [
       "fil",
@@ -121,5 +136,12 @@ describe("formatBenchmarkNumber", () => {
   it("uses the app language's decimal separator", () => {
     assert.strictEqual(formatBenchmarkNumber(1.256, "de"), "1,26");
     assert.strictEqual(formatBenchmarkNumber(4.5, "en"), "4.5");
+  });
+});
+
+describe("formatModelSize", () => {
+  it("writes whole megabytes in the app language's digits, ungrouped", () => {
+    assert.strictEqual(formatModelSize(1536 * 1024 * 1024, "en"), "1536 MB");
+    assert.strictEqual(formatModelSize(75 * 1024 * 1024, "ar-EG"), "٧٥ MB");
   });
 });

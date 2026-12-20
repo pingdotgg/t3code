@@ -313,7 +313,7 @@ const ReadAloudWordTiming = Html.component({
                 onPress: WordTimingMessage.PressedAction({ action: "download" }),
               }).children(
                 LucideIcon(h, Download, { size: 16 }),
-                m(msg`Download ${{ size: formatModelSize(install.size) }}`),
+                m(msg`Download ${{ size: formatModelSize(install.size, h.reads.i18n.locale) }}`),
               ),
       });
     },
@@ -808,7 +808,7 @@ const ReadAloudLocalModels = Html.component({
                           : languagesOf[0] !== undefined
                             ? h.span.children(languageLabel(languagesOf[0], locale))
                             : null,
-                        h.span.children(formatModelSize(install.size)),
+                        h.span.children(formatModelSize(install.size, locale)),
                       ),
                     install.linkedFrom !== undefined &&
                       h.p
