@@ -160,8 +160,8 @@ describe("pull request body segmentation", () => {
     expect(segments).toMatchObject([
       {
         kind: "details",
-        summary: "<b>Outer</b>",
-        summaryHtml: true,
+        summary: "Outer",
+        summaryHtml: "<b>Outer</b>",
         segments: [
           {
             kind: "details",
@@ -173,6 +173,27 @@ describe("pull request body segmentation", () => {
         ],
       },
       expect.objectContaining({ kind: "attachment", url: "https://example.com/outside.mp4" }),
+    ]);
+  });
+
+  it("provides decoded text for native summary labels", () => {
+    expect(
+      split(
+        "<details>\n<summary><b>A &amp; B</b></summary>\n\nhttps://example.com/a.mp4\n\n</details>",
+      )[0],
+    ).toMatchObject({
+      kind: "details",
+      summary: "A & B",
+      summaryHtml: "<b>A &amp; B</b>",
+    });
+  });
+
+  it("keeps over-depth media in Markdown and extracts later siblings", () => {
+    const fold =
+      "<details>\n".repeat(33) + "\nhttps://example.com/a.mp4\n\n" + "</details>\n".repeat(33);
+    expect(split(fold + "\nhttps://example.com/b.mp4")).toMatchObject([
+      { kind: "markdown" },
+      { kind: "attachment", url: "https://example.com/b.mp4" },
     ]);
   });
 

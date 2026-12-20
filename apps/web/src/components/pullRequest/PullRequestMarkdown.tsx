@@ -130,7 +130,15 @@ function PullRequestBodySegmentView({
         {segment.summary === undefined ? null : (
           <summary>
             {segment.summaryHtml ? (
-              <ChatMarkdown text={segment.summary} cwd={cwd} environmentId={environmentId} inline />
+              <ChatMarkdown
+                text={segment.summaryHtml}
+                {...(context
+                  ? { extensions: { githubEmoji: context.extensions.githubEmoji ?? false } }
+                  : {})}
+                cwd={cwd}
+                environmentId={environmentId}
+                inline
+              />
             ) : context?.extensions.githubEmoji ? (
               expandGithubEmojiAliases(segment.summary)
             ) : (

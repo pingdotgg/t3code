@@ -25,7 +25,7 @@ async function renderBody(
 ) {
   const { repository = null, text = "first line\nsecond line", ...props } = options;
   const context = {
-    extensions: {},
+    extensions: { githubEmoji: host === "github" },
     lineBreaks: sourceControlClients.get(host).hardLineBreaks ?? false,
     threadRef: null,
     repository,
@@ -91,7 +91,7 @@ it("renders formatted summaries while keeping nested media in its fold", async (
   await using screen = await renderBody("github", {
     text: [
       "<details>",
-      "<summary><b>Outer</b></summary>",
+      "<summary><b>:rocket: Outer</b></summary>",
       "",
       "<details>",
       "<summary>Inner</summary>",
@@ -102,9 +102,9 @@ it("renders formatted summaries while keeping nested media in its fold", async (
       "</details>",
     ].join("\n"),
   });
-  const outer = screen.getByRole("button", { name: "Outer" });
+  const outer = screen.getByRole("button", { name: "🚀 Outer" });
   expect(screen.container.querySelector("[data-markdown-details-summary] b")).toHaveTextContent(
-    "Outer",
+    "🚀 Outer",
   );
   await expect.element(outer).toHaveAttribute("aria-expanded", "false");
   await userEvent.click(outer);

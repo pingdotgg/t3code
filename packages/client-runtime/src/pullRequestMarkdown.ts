@@ -36,7 +36,7 @@ export type PullRequestBodySegment =
       readonly id: string;
       readonly kind: "details";
       readonly summary?: string;
-      readonly summaryHtml?: boolean;
+      readonly summaryHtml?: string;
       readonly open: boolean;
       readonly segments: ReadonlyArray<PullRequestBodySegment>;
     };
@@ -298,6 +298,7 @@ function detailsAt(
   const opening = DETAILS_START_PATTERN.exec(lines[start]!);
   if (opening === null) return null;
   let depth = 1;
+  let overflow = false;
   let fence:
     | { readonly marker: string; readonly itemIndent: number; readonly flushLeft: boolean }
     | undefined;
@@ -369,16 +370,17 @@ function detailsAt(
     }
     if (DETAILS_STRUCTURE_START_PATTERN.test(line) && !/<\/details[ \t]*>/iu.test(line)) {
       // Bound recursive rendering for deeply nested, untrusted descriptions.
-      if (++depth > 32) return null;
+      if (++depth > 32) overflow = true;
     } else if (DETAILS_END_PATTERN.test(line) && --depth === 0) {
       let contentStart = start + 1;
       let summary = opening[1];
-      let supported = true;
+      let supported = !overflow;
       if (summary === undefined) {
         while (contentStart < end && BLANK_LINE_PATTERN.test(lines[contentStart]!))
           contentStart += 1;
         summary = DETAILS_SUMMARY_PATTERN.exec(lines[contentStart] ?? "")?.[1];
-        supported = summary !== undefined || !/^ {0,3}<summary\b/iu.test(lines[contentStart] ?? "");
+        supported &&=
+          summary !== undefined || !/^ {0,3}<summary\b/iu.test(lines[contentStart] ?? "");
         if (summary !== undefined) contentStart += 1;
       }
       const tag = opening[0].slice(0, opening[0].indexOf(">") + 1);
@@ -388,18 +390,18 @@ function detailsAt(
       return {
         end,
         contentStart,
-        // Preserve markup for the inline Markdown renderer; plain summaries are shown as text.
+        // Native labels need plain text. Keep the original markup for the web renderer.
         summary:
-          summary === undefined || summaryHtml
-            ? summary
-            : decodeMarkdownString(summary.replace(/\\/gu, "\\\\")),
-        summaryHtml,
+          summary === undefined
+            ? undefined
+            : decodeMarkdownString(summary.replace(/<[^<>]*>/gu, "").replace(/\\/gu, "\\\\")),
+        summaryHtml: summaryHtml ? summary : undefined,
         supported,
         open: /\sopen(?:\s|=|>)/iu.test(tag),
       };
     }
   }
-  return null;
+  return overflow ? { end: lines.length - 1, supported: false as const } : null;
 }
 
 function containsAttachment(segments: ReadonlyArray<PullRequestBodySegment>): boolean {
@@ -758,7 +760,7 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
         // A later complete block can still be extracted. The depth limit bounds retries.
         detailsScannedThrough = index;
       } else if (!details.supported) {
-        // Keep unsupported summaries and their contents together as Markdown.
+        // Keep unsupported or over-depth folds and their contents together as Markdown.
         // Splitting their children would detach media from the enclosing fold.
         for (; index < details.end; index += 1) {
           markdown.push(lines[index]!);
@@ -780,7 +782,7 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
             id: `details:${segments.length}`,
             kind: "details",
             ...(details.summary === undefined ? {} : { summary: details.summary }),
-            ...(details.summaryHtml ? { summaryHtml: true } : {}),
+            ...(details.summaryHtml ? { summaryHtml: details.summaryHtml } : {}),
             open: details.open,
             segments: children,
           });
