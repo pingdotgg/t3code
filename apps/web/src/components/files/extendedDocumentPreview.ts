@@ -984,6 +984,12 @@ const RTF_DOS_DECODERS: Record<number, RtfDecoder> = {
 const rtfCodePageDecoder = (codePage: number): RtfDecoder =>
   RTF_DOS_DECODERS[codePage] ?? new TextDecoder(rtfCodePageLabel(codePage), { ignoreBOM: true });
 
+interface RtfCharacterStyle {
+  basedOn?: number;
+  hiddenText?: boolean;
+  deleted?: boolean;
+}
+
 export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   // Keep byte offsets intact for binary destinations and multibyte code pages.
   const input = new Uint8Array(bytes);
@@ -1008,7 +1014,22 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
     fontTable: false,
     fontFile: false,
     listText: false,
+    stylesheet: false,
+    definedStyle: undefined as RtfCharacterStyle | undefined,
     decoder: new TextDecoder("windows-1252") as RtfDecoder,
+  };
+  // A run that names a character style (\csN) inherits the style's hidden and deleted flags.
+  const characterStyles = new Map<number, RtfCharacterStyle>();
+  const styleFlag = (id: number, flag: "hiddenText" | "deleted") => {
+    const visited = new Set<number>();
+    for (let style = characterStyles.get(id); style && !visited.has(id);) {
+      if (style[flag] !== undefined) return style[flag];
+      visited.add(id);
+      if (style.basedOn === undefined) return false;
+      id = style.basedOn;
+      style = characterStyles.get(id);
+    }
+    return false;
   };
   // A font's \cpg, else its \fcharset, encodes the bytes written in that font. A \cpg inside
   // \fontfile encodes the font's file name instead.
@@ -1139,6 +1160,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   const enterGroup = () => {
     if (stack.length > 100) throw new PreviewError({ code: "rtf-too-deep" });
     stack.push({ ...state });
+    state.definedStyle = undefined;
   };
   for (let i = 0; i < source.length;) {
     const char = source[i++];
@@ -1299,8 +1321,16 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
           "datastore",
           "themedata",
         ].includes(word!)
-      )
+      ) {
         state.skip = true;
+        if (word === "stylesheet") state.stylesheet = true;
+      } else if (word === "cs" && match[2] !== undefined) {
+        if (state.stylesheet) characterStyles.set(arg, (state.definedStyle = {}));
+        else {
+          if (styleFlag(arg, "deleted")) state.deleted = true;
+          if (styleFlag(arg, "hiddenText")) state.hiddenText = true;
+        }
+      } else if (word === "sbasedon" && state.definedStyle) state.definedStyle.basedOn = arg;
       else if (word === "mac") state.decoder = new TextDecoder("macintosh");
       else if (word === "pc") state.decoder = RTF_DOS_DECODERS[437]!;
       else if (word === "pca") state.decoder = RTF_DOS_DECODERS[850]!;
@@ -1321,8 +1351,8 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
       // \up and \dn raise or lower by half-points; LibreOffice writes them for x² and H₂O.
       else if (word === "up" || word === "dn")
         state.script = arg === 0 ? null : word === "up" ? "sup" : "sub";
-      else if (word === "deleted") state.deleted = arg !== 0;
-      else if (word === "v") state.hiddenText = arg !== 0;
+      else if (word === "deleted") (state.definedStyle ?? state).deleted = arg !== 0;
+      else if (word === "v") (state.definedStyle ?? state).hiddenText = arg !== 0;
       // \intbl is a paragraph property, so it lasts until \pard resets the paragraph.
       else if (word === "intbl" || word === "pard") {
         state.inTable = word === "intbl";

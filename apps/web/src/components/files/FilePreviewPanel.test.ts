@@ -232,6 +232,14 @@ describe("document preview contents", () => {
     expect(result.pages[0]!.html).toBe(
       "<p data-rtf-whitespace>Payment due within 14 days.<br></p>",
     );
+
+    const suppressed = openRtf(
+      bytes(
+        String.raw`{\rtf1\ansi{\stylesheet{\*\cs8\v Hidden;}{\*\cs9\deleted Deleted;}{\*\cs10\sbasedon8 Based;}}Total: {\*\cs8 draft }{\*\cs9 $500 }{\*\cs10 note }$700.}`,
+      ),
+    );
+    if (suppressed.type !== "document") throw new Error("Expected document");
+    expect(suppressed.pages[0]!.html).toBe("<p data-rtf-whitespace>Total: $700.</p>");
   });
 
   it("decodes Mac Cyrillic RTF text with the Microsoft CP10007 mapping", () => {
