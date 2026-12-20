@@ -12,7 +12,7 @@ import {
   shareBranchPullRequestLinks,
 } from "../threadPullRequests.ts";
 import { type AtomCommand, provideAtomRuntime } from "./runtime.ts";
-import { getShellArrayReplacementIndex, replaceAt } from "./shellReducer.ts";
+import { getShellArrayReplacementIndex, replaceShellArrayAt } from "./shellReducer.ts";
 import {
   applyPendingThreadUpdates,
   type PendingThreadUpdate,
@@ -63,7 +63,7 @@ function replacedRow(previous: Filtered, source: Threads): Threads | undefined {
   shareBranchPullRequestLinks(previous.source, source);
   if (previous.threads === previous.source) return source;
   const suppressed = previous.threads[index] !== before;
-  const threads = replaceAt(previous.threads, index, suppressed ? released(thread) : thread);
+  const threads = replaceShellArrayAt(previous.threads, index, suppressed ? released(thread) : thread);
   shareBranchPullRequestLinks(source, threads);
   return threads;
 }
