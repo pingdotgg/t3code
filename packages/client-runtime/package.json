@@ -840,6 +840,10 @@
       "types": "./src/pullRequestReviewers.ts",
       "default": "./src/pullRequestReviewers.ts"
     },
+    "./checkout-branch": {
+      "types": "./src/checkoutBranch.ts",
+      "default": "./src/checkoutBranch.ts"
+    },
     "./issue-links": {
       "types": "./src/issueLinks.ts",
       "default": "./src/issueLinks.ts"
