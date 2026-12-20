@@ -263,7 +263,6 @@ export class TaskFolders extends Context.Service<
       readonly root: string;
       readonly oldBranch: string;
       readonly newBranch: string;
-      readonly exactName?: boolean;
     }) => Effect.Effect<{ readonly branch: string }, TaskFolderError>;
     /**
      * Puts back whatever is missing; `recreate` checks a branch out again at a path. When the
@@ -1900,15 +1899,12 @@ const make = Effect.gen(function* () {
     if (cwds.length === 0 || input.oldBranch === input.newBranch)
       return { branch: input.oldBranch };
     const renameFailed = fail("create", "Could not rename the branch");
-    const branch =
-      input.exactName === true
-        ? input.newBranch
-        : freeBranchName(
-            input.newBranch,
-            (yield* branchNames(cwds).pipe(Effect.mapError(renameFailed))).map((list) =>
-              list.filter((existing) => existing !== input.oldBranch),
-            ),
-          );
+    const branch = freeBranchName(
+      input.newBranch,
+      (yield* branchNames(cwds).pipe(Effect.mapError(renameFailed))).map((list) =>
+        list.filter((existing) => existing !== input.oldBranch),
+      ),
+    );
     const renamed: string[] = [];
     yield* Effect.forEach(
       cwds,
