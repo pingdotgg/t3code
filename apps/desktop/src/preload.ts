@@ -122,6 +122,11 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     ipcRenderer.on(IpcChannels.SYSTEM_RESUME_CHANNEL, handler);
     return () => ipcRenderer.removeListener(IpcChannels.SYSTEM_RESUME_CHANNEL, handler);
   },
+  onSafeStorageAvailable: (listener) => {
+    const handler = () => listener();
+    ipcRenderer.on(IpcChannels.SAFE_STORAGE_AVAILABLE_CHANNEL, handler);
+    return () => ipcRenderer.removeListener(IpcChannels.SAFE_STORAGE_AVAILABLE_CHANNEL, handler);
+  },
   onTrackpadScrollBegin: (listener) => {
     const handler = () => listener();
     ipcRenderer.on(IpcChannels.TRACKPAD_SCROLL_BEGIN_CHANNEL, handler);

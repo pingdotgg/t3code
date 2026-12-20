@@ -9,6 +9,7 @@ export type ConnectionWakeup =
   | "application-focused"
   | "credentials-changed"
   | "network-changed"
+  | "secure-storage-available"
   | { readonly type: "host-key-changed" | "relay-policy-changed"; readonly environmentId: string };
 
 function isApplicationActiveWakeup(reason: ConnectionWakeup): boolean {
@@ -42,7 +43,15 @@ export function shouldRelistAccountAfterWakeup(reason: ConnectionWakeup): boolea
 
 // Focus fires on every window switch; any wakeup would arm a running probe's silent-socket check.
 export function reachesConnectionSupervisor(reason: ConnectionWakeup): boolean {
-  return reason !== "application-focused";
+  return reason !== "application-focused" && reason !== "secure-storage-available";
+}
+
+export function shouldRetryCatalogHydrationAfterWakeup(reason: ConnectionWakeup): boolean {
+  return (
+    reason === "secure-storage-available" ||
+    reason === "application-focused" ||
+    isApplicationActiveWakeup(reason)
+  );
 }
 
 export class ConnectionWakeups extends Context.Service<

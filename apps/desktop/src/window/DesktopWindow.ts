@@ -23,6 +23,7 @@ import * as DesktopState from "../app/DesktopState.ts";
 import * as ElectronMenu from "../electron/ElectronMenu.ts";
 import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
 import { getDesktopOrigin, getDesktopUrl } from "../electron/ElectronProtocol.ts";
+import * as ElectronSafeStorage from "../electron/ElectronSafeStorage.ts";
 import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as ElectronTheme from "../electron/ElectronTheme.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
@@ -31,6 +32,7 @@ import {
   MENU_ACTION_CHANNEL,
   MUSIC_PLAYBACK_CHANNEL,
   QUIT_SHORTCUT_CHANNEL,
+  SAFE_STORAGE_AVAILABLE_CHANNEL,
   SYSTEM_RESUME_CHANNEL,
   TRACKPAD_SCROLL_BEGIN_CHANNEL,
   TRACKPAD_SCROLL_END_CHANNEL,
@@ -1375,6 +1377,13 @@ export const make = Effect.gen(function* () {
   yield* powerMonitor.onSimpleEvent("resume", () => {
     runFork(dispatchRendererEvent(SYSTEM_RESUME_CHANNEL, undefined, { reveal: false }));
   });
+
+  const safeStorage = yield* Effect.serviceOption(ElectronSafeStorage.ElectronSafeStorage);
+  if (Option.isSome(safeStorage) && safeStorage.value.onEncryptionAvailable !== undefined) {
+    yield* safeStorage.value.onEncryptionAvailable(() => {
+      runFork(dispatchRendererEvent(SAFE_STORAGE_AVAILABLE_CHANNEL, undefined, { reveal: false }));
+    });
+  }
 
   return DesktopWindow.of({
     createMain: createMain.pipe(Effect.flatMap(requireWindow)),
