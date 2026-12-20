@@ -21,3 +21,24 @@ export function quoteColonPlainScalars(frontmatter: string): string {
     },
   );
 }
+
+/**
+ * Quotes single-line `key: value` values with YAML special characters that Claude Code accepts.
+ * Leaves comments, tags, anchors, aliases, block headers, quotes, and indented lines untouched.
+ */
+export function quoteSpecialValues(frontmatter: string): string {
+  return frontmatter.replace(
+    /^([a-zA-Z_-]+:[ \t]+)(\S[^\r\n]*)/gm,
+    (line, prefix: string, value: string) => {
+      const trimmed = value.trimEnd();
+      const isBlock = /^[|>](?:[1-9][+-]?|[+-][1-9]?)?(?:[ \t]+#.*)?$/.test(trimmed);
+      const isQuoted = /^(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*')(?:[ \t]+#.*)?$/.test(trimmed);
+      if (isBlock || isQuoted || /^(?:#|(?:!!?\S*|[&*]\S+)(?:\s|$))/.test(trimmed)) return line;
+      const commentIndex = trimmed.search(/[ \t]#/);
+      const scalar =
+        commentIndex === -1 ? trimmed : trimmed.slice(0, commentIndex).replace(/[ \t]+$/, "");
+      if (!/[{}[\]*&#!|>%@`]|:[ \t]/.test(scalar)) return line;
+      return `${prefix}${JSON.stringify(scalar)}${trimmed.slice(scalar.length)}`;
+    },
+  );
+}
