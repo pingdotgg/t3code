@@ -329,8 +329,12 @@ function sliceWithoutMarks(text: string, start: number, end: number): string {
   const to = Math.max(end, Math.min(text.length, ...breaks.filter((index) => index !== -1)));
   const context = text.slice(from, to);
   const blocks = fencedBlocks(text, to).filter((block) => block.end > from);
-  const inBlock = (at: number) =>
-    blocks.some((block) => from + at >= block.start && from + at < block.end);
+  // Marks and blocks both arrive in text order, so one cursor keeps this linear.
+  let block = 0;
+  const inBlock = (at: number) => {
+    while (block < blocks.length && blocks[block]!.end <= from + at) block++;
+    return block < blocks.length && blocks[block]!.start <= from + at;
+  };
   // A block ends the paragraph around it, so inline marks never pair across one.
   const marks = [
     ...Array.from(context.matchAll(SNIPPET_MARKS), (found) => ({
