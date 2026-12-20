@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import { ChildProcessSpawner } from "effect/process";
 
 import {
   mergeProviderInstanceEnvironment,
@@ -11,6 +12,7 @@ import {
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
+import { readLoginShellVariables } from "../../os-jank.ts";
 import { parseGitfileTarget } from "../../project/worktreeContainer.ts";
 import { readClaudeSettingsEnv } from "./ClaudeSkills.ts";
 
@@ -66,6 +68,93 @@ const CLAUDE_HOST_SESSION_VARIABLES = [
   "CLAUDE_AGENT_SDK_VERSION",
 ];
 
+// Claude Code's cloud backends, keyed by the switch that selects each, with the settings that
+// backend reads. Model pins name a cloud deployment or inference profile, so they travel too.
+const CLAUDE_CLOUD_BACKENDS = {
+  CLAUDE_CODE_USE_BEDROCK: [
+    "AWS_REGION",
+    "AWS_DEFAULT_REGION",
+    "AWS_PROFILE",
+    "AWS_CONFIG_FILE",
+    "AWS_SHARED_CREDENTIALS_FILE",
+    "AWS_ACCESS_KEY_ID",
+    "AWS_SECRET_ACCESS_KEY",
+    "AWS_SESSION_TOKEN",
+    "AWS_BEARER_TOKEN_BEDROCK",
+    "ANTHROPIC_BEDROCK_BASE_URL",
+    "CLAUDE_CODE_SKIP_BEDROCK_AUTH",
+  ],
+  CLAUDE_CODE_USE_VERTEX: [
+    "CLOUD_ML_REGION",
+    "ANTHROPIC_VERTEX_PROJECT_ID",
+    "ANTHROPIC_VERTEX_BASE_URL",
+    "GOOGLE_APPLICATION_CREDENTIALS",
+    "CLAUDE_CODE_SKIP_VERTEX_AUTH",
+  ],
+  CLAUDE_CODE_USE_FOUNDRY: [
+    "ANTHROPIC_FOUNDRY_RESOURCE",
+    "ANTHROPIC_FOUNDRY_BASE_URL",
+    "ANTHROPIC_FOUNDRY_API_KEY",
+    "ANTHROPIC_FOUNDRY_AUTH_TOKEN",
+    // Entra ID service principal, read by Azure's DefaultAzureCredential when no key is set.
+    "AZURE_TENANT_ID",
+    "AZURE_CLIENT_ID",
+    "AZURE_CLIENT_SECRET",
+    "AZURE_CLIENT_CERTIFICATE_PATH",
+    "CLAUDE_CODE_SKIP_FOUNDRY_AUTH",
+  ],
+} as const;
+const CLAUDE_CLOUD_SWITCHES = Object.keys(CLAUDE_CLOUD_BACKENDS) as Array<
+  keyof typeof CLAUDE_CLOUD_BACKENDS
+>;
+const CLAUDE_MODEL_PINS = [
+  "ANTHROPIC_MODEL",
+  "ANTHROPIC_DEFAULT_OPUS_MODEL",
+  "ANTHROPIC_DEFAULT_SONNET_MODEL",
+  "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+  "ANTHROPIC_DEFAULT_FABLE_MODEL",
+] as const;
+const CLAUDE_CLOUD_PROFILE_NAMES = [
+  ...CLAUDE_CLOUD_SWITCHES,
+  ...Object.values(CLAUDE_CLOUD_BACKENDS).flat(),
+  ...CLAUDE_MODEL_PINS,
+];
+
+// Claude Code's own reading of a switch: "0" or "false" leaves the backend off.
+const isClaudeEnvTruthy = (value: string | undefined) =>
+  ["1", "true", "yes", "on"].includes(value?.trim().toLowerCase() ?? "");
+
+/**
+ * A desktop, WSL or service launch reads no shell profile, so a cloud backend exported there leaves
+ * Claude on first-party Anthropic, signed out. Only when neither the instance, the host nor Claude's
+ * settings pick a backend does the profile's choice apply, and only its own settings come along.
+ */
+const withProfileCloudBackend = Effect.fn("withProfileCloudBackend")(function* (
+  environment: NodeJS.ProcessEnv,
+  settingsEnv: Partial<Record<(typeof CLAUDE_CLOUD_SWITCHES)[number], unknown>>,
+) {
+  // A switch already set, even to "0", is that layer's choice; the profile does not override it.
+  if (CLAUDE_CLOUD_SWITCHES.some((name) => environment[name] || settingsEnv[name] !== undefined)) {
+    return environment;
+  }
+  const spawner = yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner);
+  if (spawner._tag === "None") return environment;
+  const shell = yield* readLoginShellVariables(CLAUDE_CLOUD_PROFILE_NAMES).pipe(
+    Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner.value),
+  );
+  const selected = CLAUDE_CLOUD_SWITCHES.filter((name) => isClaudeEnvTruthy(shell[name]));
+  if (selected.length === 0) return environment;
+  const next: NodeJS.ProcessEnv = { ...environment };
+  for (const name of [
+    ...selected,
+    ...selected.flatMap((name) => CLAUDE_CLOUD_BACKENDS[name]),
+    ...CLAUDE_MODEL_PINS,
+  ]) {
+    if (next[name] === undefined && shell[name] !== undefined) next[name] = shell[name];
+  }
+  return next;
+});
+
 /**
  * Base env for the Claude processes T3 Code runs, before `makeClaudeEnvironment`.
  * Claude Code reads its entrypoint from the process env, not its settings `env`, so T3 Code applies that override itself.
@@ -88,11 +177,11 @@ export const mergeClaudeProcessEnvironment = Effect.fn("mergeClaudeProcessEnviro
   );
   // A turned-off Claude never runs, so its settings stay unread.
   if (!config.enabled) return environment;
-  const settingsEntrypoint = (yield* readClaudeSettingsEnv(config, undefined, environment))
-    .CLAUDE_CODE_ENTRYPOINT;
-  return settingsEntrypoint
-    ? { ...environment, CLAUDE_CODE_ENTRYPOINT: settingsEntrypoint }
-    : environment;
+  const settingsEnv = yield* readClaudeSettingsEnv(config, undefined, environment);
+  const withBackend = yield* withProfileCloudBackend(environment, settingsEnv);
+  return settingsEnv.CLAUDE_CODE_ENTRYPOINT
+    ? { ...withBackend, CLAUDE_CODE_ENTRYPOINT: settingsEnv.CLAUDE_CODE_ENTRYPOINT }
+    : withBackend;
 });
 
 /** managed-mcp.json excludes other MCP config and forbids --strict-mcp-config; omit the flag when present. */

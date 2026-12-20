@@ -27,64 +27,6 @@ it.effect("hydrates PATH when the desktop handoff is absent", () =>
   }),
 );
 
-it.effect(
-  "brings a Claude cloud backend from the login shell to a server launched without it",
-  () =>
-    Effect.gen(function* () {
-      const shellValues: Record<string, string> = {
-        PATH: "/usr/bin",
-        CLAUDE_CODE_USE_FOUNDRY: "1",
-        ANTHROPIC_FOUNDRY_RESOURCE: "my-resource",
-        ANTHROPIC_FOUNDRY_API_KEY: "foundry-key",
-        ANTHROPIC_DEFAULT_SONNET_MODEL: "my-sonnet-deployment",
-        AWS_PROFILE: "unrelated",
-      };
-      const shellOutput = Object.entries(shellValues)
-        .map(
-          ([name, value]) => `__T3CODE_ENV_${name}_START__\n${value}\n__T3CODE_ENV_${name}_END__`,
-        )
-        .join("\n");
-      // As a WSL backend starts: wsl.exe --exec passes PATH and nothing from the profile.
-      const env: NodeJS.ProcessEnv = { SHELL: "/bin/bash", PATH: "/usr/bin" };
-
-      yield* fixPath().pipe(
-        Effect.provideService(HostProcess.Platform, "linux"),
-        Effect.provideService(HostProcess.Environment, env),
-        Effect.provideService(PosixShellProbeExecFile, () => shellOutput),
-        Effect.provide(NodeServices.layer),
-      );
-
-      assert.equal(env.CLAUDE_CODE_USE_FOUNDRY, "1");
-      assert.equal(env.ANTHROPIC_FOUNDRY_RESOURCE, "my-resource");
-      assert.equal(env.ANTHROPIC_FOUNDRY_API_KEY, "foundry-key");
-      assert.equal(env.ANTHROPIC_DEFAULT_SONNET_MODEL, "my-sonnet-deployment");
-      assert.isUndefined(env.AWS_PROFILE);
-    }),
-);
-
-it.effect("leaves a Claude cloud backend the login shell turns off", () =>
-  Effect.gen(function* () {
-    const shellOutput = [
-      ["PATH", "/usr/bin"],
-      ["CLAUDE_CODE_USE_BEDROCK", "0"],
-      ["AWS_PROFILE", "work"],
-    ]
-      .map(([name, value]) => `__T3CODE_ENV_${name}_START__\n${value}\n__T3CODE_ENV_${name}_END__`)
-      .join("\n");
-    const env: NodeJS.ProcessEnv = { SHELL: "/bin/bash", PATH: "/usr/bin" };
-
-    yield* fixPath().pipe(
-      Effect.provideService(HostProcess.Platform, "linux"),
-      Effect.provideService(HostProcess.Environment, env),
-      Effect.provideService(PosixShellProbeExecFile, () => shellOutput),
-      Effect.provide(NodeServices.layer),
-    );
-
-    assert.isUndefined(env.CLAUDE_CODE_USE_BEDROCK);
-    assert.isUndefined(env.AWS_PROFILE);
-  }),
-);
-
 // The inherited PATH already holds the absolute fallback dirs, so each case only
 // depends on whether the fixture HOME has ~/.local/bin, not on this host.
 it.effect("falls back to existing CLI dirs when probes return no PATH", () =>

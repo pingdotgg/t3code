@@ -5,6 +5,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import {
   makeClaudeCapabilitiesCacheKey,
@@ -97,6 +98,62 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
           (yield* mergeClaudeProcessEnvironment({ homePath, enabled: false }, instance, host))
             .CLAUDE_CODE_ENTRYPOINT,
         ).toBe("instance");
-      }),
+      }).pipe(Effect.provideService(HostProcess.Environment, { SHELL: "/bin/false" })),
+  );
+
+  it.effect("takes a cloud backend from the login profile only when nothing else picks one", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const homePath = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-home-" });
+      const profile = (values: Record<string, string>) =>
+        Object.entries(values)
+          .map(
+            ([name, value]) => `__T3CODE_ENV_${name}_START__\n${value}\n__T3CODE_ENV_${name}_END__`,
+          )
+          .join("\n");
+      const merge = Effect.fn(function* (
+        values: Record<string, string>,
+        instance?: Array<{ name: string; value: string; sensitive: boolean }>,
+      ) {
+        const shell = path.join(homePath, "profile-shell");
+        yield* fileSystem.writeFileString(
+          shell,
+          `#!/bin/sh\ncat <<'EOF'\n${profile(values)}\nEOF\n`,
+        );
+        yield* fileSystem.chmod(shell, 0o755);
+        return yield* mergeClaudeProcessEnvironment({ homePath, enabled: true }, instance, {}).pipe(
+          Effect.provideService(HostProcess.Platform, "linux"),
+          Effect.provideService(HostProcess.Environment, { SHELL: shell }),
+        );
+      });
+      const foundryProfile = {
+        CLAUDE_CODE_USE_FOUNDRY: "1",
+        ANTHROPIC_FOUNDRY_RESOURCE: "profile-resource",
+        ANTHROPIC_FOUNDRY_API_KEY: "profile-key",
+        ANTHROPIC_DEFAULT_SONNET_MODEL: "profile-sonnet",
+        AWS_PROFILE: "unrelated",
+      };
+
+      // A desktop or WSL launch: the server's environment has none of it.
+      const launched = yield* merge(foundryProfile);
+      expect(launched.CLAUDE_CODE_USE_FOUNDRY).toBe("1");
+      expect(launched.ANTHROPIC_FOUNDRY_RESOURCE).toBe("profile-resource");
+      expect(launched.ANTHROPIC_FOUNDRY_API_KEY).toBe("profile-key");
+      expect(launched.ANTHROPIC_DEFAULT_SONNET_MODEL).toBe("profile-sonnet");
+      expect(launched.AWS_PROFILE).toBeUndefined();
+
+      // An instance that picks its own backend keeps the profile's credentials out.
+      const configured = yield* merge(foundryProfile, [
+        { name: "CLAUDE_CODE_USE_FOUNDRY", value: "1", sensitive: false },
+        { name: "ANTHROPIC_FOUNDRY_RESOURCE", value: "instance-resource", sensitive: false },
+      ]);
+      expect(configured.ANTHROPIC_FOUNDRY_RESOURCE).toBe("instance-resource");
+      expect(configured.ANTHROPIC_FOUNDRY_API_KEY).toBeUndefined();
+
+      const disabled = yield* merge({ CLAUDE_CODE_USE_BEDROCK: "0", AWS_PROFILE: "work" });
+      expect(disabled.CLAUDE_CODE_USE_BEDROCK).toBeUndefined();
+      expect(disabled.AWS_PROFILE).toBeUndefined();
+    }),
   );
 });
