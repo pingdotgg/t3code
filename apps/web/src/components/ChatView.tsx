@@ -478,7 +478,7 @@ import type { RightPanelTabsHandle } from "./RightPanelTabs";
 import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
 import { useDraftEnvironmentRouting } from "./chat/useDraftEnvironmentRouting";
 import { branchMismatchBannerItem, extensionStatusBannerItem } from "./chat/ThreadActivityBanners";
-import { ThreadNow, ThreadSyncStatus } from "./chat/ThreadNow";
+import { ThreadBottomStatusBar } from "./chat/ThreadBottomStatusBar";
 import { threadRuntimeIsActive, type ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import { resolveUnstartedThreadModelSelection } from "@t3tools/client-runtime/state/unstarted-thread-model";
 import { useDelayedStatus } from "../hooks/useDelayedStatus";
@@ -3920,7 +3920,6 @@ export default function ChatView(props: ChatViewProps) {
   ]);
 
   const shownThreadSyncPhase = activeEnvironmentUnavailable ? null : delayedThreadSyncPhase;
-  const hasThreadNow = attentionNow !== null || workNow !== null || goalNow !== null;
   const queuedRunCount = serverProjection ? getUserQueuedThreadRuns(serverProjection).length : 0;
   // The queue control is mounted for every server thread but joins the footer only while it shows
   // something, by its own rule: an optimistic message stops counting once the server has it.
@@ -3953,22 +3952,14 @@ export default function ChatView(props: ChatViewProps) {
         trailing={<ThreadDeliveryStatusRefreshSpinner threadRef={routeThreadRef} />}
       />
     ) : null;
-  // The end of the timeline holds the thread's present and next turns: what it is doing now,
-  // its lifecycle status, guest messages awaiting you, then your queued messages.
+  // The end of the timeline holds handoff notices, guest messages awaiting you, queued turns, and
+  // workspace warnings; status lines and delivery labels live in the bottom status bar.
   const timelineFooter =
-    !hasThreadNow &&
-    threadDeliveryStatusLine === null &&
-    threadStatusLine === null &&
-    pendingGuestMessageCount === 0 &&
-    !hasQueuedTurns &&
-    missingWorkspace === null ? (
+    pendingGuestMessageCount === 0 && !hasQueuedTurns && missingWorkspace === null ? (
       pendingHandoff
     ) : (
       <>
         {pendingHandoff}
-        {threadDeliveryStatusLine}
-        <ThreadNow key={routeThreadKey} attention={attentionNow} work={workNow} goal={goalNow} />
-        {threadStatusLine}
         {pendingGuestMessageCount > 0 && isServerThread && activeThread ? (
           <GuestPendingMessages
             threadRef={scopeThreadRef(activeThread.environmentId, activeThread.id)}
@@ -4342,11 +4333,7 @@ export default function ChatView(props: ChatViewProps) {
                   {...(onOpenWorktreeSetupTerminal ? { onOpenWorktreeSetupTerminal } : {})}
                   isPreparingWorktree={isPreparingWorktree}
                   footer={timelineFooter}
-                  footerStatus={
-                    shownThreadSyncPhase === null ? null : (
-                      <ThreadSyncStatus phase={shownThreadSyncPhase} />
-                    )
-                  }
+                  footerStatus={null}
                   listRef={legendListRef}
                   runs={serverProjection?.runs ?? []}
                   latestRun={activeActivityRun}
@@ -4884,6 +4871,16 @@ export default function ChatView(props: ChatViewProps) {
         {activeThreadRef && !embedded ? (
           <RightPanelTerminalReconciler threadRef={activeThreadRef} />
         ) : null}
+        <ThreadBottomStatusBar
+          threadKey={routeThreadKey}
+          deliveryStatus={threadDeliveryStatusLine}
+          attention={attentionNow}
+          work={workNow}
+          goal={goalNow}
+          threadStatusLine={threadStatusLine}
+          syncPhase={shownThreadSyncPhase}
+          embedded={embedded !== undefined}
+        />
       </div>
 
       {rightPanelPresent && activeThreadRef && !embedded ? (

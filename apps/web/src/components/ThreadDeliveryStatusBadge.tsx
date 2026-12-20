@@ -232,8 +232,7 @@ export function ThreadDeliveryStatusLabels(props: {
 
   return (
     <div
-      // The bot's messages-only view pins this row above its composer, so there it stays one line.
-      className="mx-auto flex w-full min-w-0 max-w-(--chat-content-max-width) flex-wrap items-center gap-1.5 px-1 pb-2 in-data-[slot=bot-clean-feed]:flex-nowrap in-data-[slot=bot-clean-feed]:overflow-hidden"
+      className="flex min-w-0 flex-wrap items-center gap-1.5"
       data-testid="thread-delivery-status-labels"
     >
       {status.matches.map((match) => {
