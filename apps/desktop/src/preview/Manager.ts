@@ -543,7 +543,7 @@ const isPreviewRefreshShortcut = (input: Electron.Input, platform: NodeJS.Platfo
     altKey: input.alt,
   }).has("r");
 
-const isPreviewEditingShortcut = (input: Electron.Input, platform: NodeJS.Platform): boolean => {
+const isPreviewMenuShortcut = (input: Electron.Input, platform: NodeJS.Platform): boolean => {
   const isMac = platform === "darwin";
   if (isMac ? !input.meta || input.control : !input.control || input.meta) return false;
 
@@ -555,6 +555,7 @@ const isPreviewEditingShortcut = (input: Electron.Input, platform: NodeJS.Platfo
   if (key === "z") return !input.shift || platform !== "win32";
   if (input.shift) return false;
   return (
+    key === "," ||
     key === "a" ||
     key === "c" ||
     key === "v" ||
@@ -1659,7 +1660,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     const syncMenuShortcuts = (contents: Electron.WebContents, input: Electron.Input): void => {
       if (input.type !== "keyDown") return;
       contents.setIgnoreMenuShortcuts(
-        !isPreviewEditingShortcut(input, hostPlatform) || !holdsKeyboardFocus(contents),
+        !isPreviewMenuShortcut(input, hostPlatform) || !holdsKeyboardFocus(contents),
       );
     };
     // Popups inherit Electron's unrestricted window handler; block nested popups to bound the chain.

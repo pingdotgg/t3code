@@ -165,7 +165,10 @@ export function resolveEventKeys(
   const typesCharacter = event.key.length === 1 || event.key === "Dead";
   const letterCode = typesCharacter ? event.code?.match(/^Key([A-Z])$/)?.[1] : undefined;
   const shortcutKey = shortcutKeyFromEvent(event, keyboardLayoutMap);
-  if (letterCode && !/^[a-z]$/.test(shortcutKey)) {
+  // On Dvorak, the Settings shortcut types a comma on KeyW. Falling back to W closes the tab.
+  const settingsShortcut =
+    layoutKey === "," && event.metaKey !== event.ctrlKey && !event.altKey && !event.shiftKey;
+  if (letterCode && !settingsShortcut && !/^[a-z]$/.test(shortcutKey)) {
     keys.add(letterCode.toLowerCase());
   }
   keys.add(shortcutKey);
