@@ -51,16 +51,17 @@ const encoder = new TextEncoder();
  * conflicts, sparse entries, split indexes and fsmonitor data, returns null so callers use Git.
  */
 export function parseIndex(bytes: Uint8Array): ParsedIndex | null {
-  const scan = scanIndex(bytes, true);
+  const scan = scanIndex(bytes, true, UNSAFE_EXTENSIONS);
   return scan === null || scan.flagged ? null : { bytes, entries: scan.entries };
 }
 
 /**
  * Whether a SHA-1 v2/v3 index has an assume-unchanged or skip-worktree entry, read without
- * `git ls-files -v`. Null for an index `parseIndex` would also refuse, so callers ask Git.
+ * `git ls-files -v`. Allows cache extensions such as `UNTR` and `FSMN` that never hold entry
+ * flags; returns null for conflicts, v4, split, or sparse indexes so callers ask Git.
  */
 export function indexHasFlaggedEntries(bytes: Uint8Array): boolean | null {
-  return scanIndex(bytes, false)?.flagged ?? null;
+  return scanIndex(bytes, false, ENTRY_LIST_UNSAFE_EXTENSIONS)?.flagged ?? null;
 }
 
 /**
@@ -321,6 +322,7 @@ function startsWithByteRange(
 function scanIndex(
   bytes: Uint8Array,
   withPaths: boolean,
+  unsafeExtensions: ReadonlySet<string>,
 ): (ParsedIndex & { readonly flagged: boolean }) | null {
   const cursor = openIndex(bytes);
   if (cursor === null) return null;
@@ -334,7 +336,7 @@ function scanIndex(
       });
     }
   }
-  return validateIndexExtensions(cursor, UNSAFE_EXTENSIONS)
+  return validateIndexExtensions(cursor, unsafeExtensions)
     ? { bytes, entries, flagged: cursor.flagged }
     : null;
 }

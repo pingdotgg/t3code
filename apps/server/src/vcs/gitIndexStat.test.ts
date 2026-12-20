@@ -166,6 +166,66 @@ describe("indexHasFlaggedEntries", () => {
         assert.isNull(indexHasFlaggedEntries(NodeFS.readFileSync(indexPath)));
       }),
   );
+
+  it.effect(
+    "scans UNTR and FSMN indexes in-process while parseIndex and sparse indexes still fall back",
+    () =>
+      Effect.gen(function* () {
+        const root = yield* Effect.acquireRelease(
+          Effect.sync(() => NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "git-index-ext-"))),
+          (dir) => Effect.sync(() => NodeFS.rmSync(dir, { recursive: true, force: true })),
+        );
+        const repo = NodePath.join(root, "repo");
+        NodeFS.mkdirSync(NodePath.join(repo, "sparse"), { recursive: true });
+        git(repo, ["init", "-q"]);
+        NodeFS.writeFileSync(NodePath.join(repo, "a.txt"), "alpha\n");
+        NodeFS.writeFileSync(NodePath.join(repo, "b.txt"), "beta\n");
+        NodeFS.writeFileSync(NodePath.join(repo, "sparse", "c.txt"), "gamma\n");
+        git(repo, ["add", "."]);
+        git(repo, ["-c", "user.name=T", "-c", "user.email=t@t", "commit", "-qm", "init"]);
+        const indexPath = NodePath.join(repo, ".git", "index");
+
+        git(repo, ["config", "core.untrackedCache", "true"]);
+        git(repo, ["update-index", "--untracked-cache"]);
+        git(repo, ["status"]);
+        const untrClean = NodeFS.readFileSync(indexPath);
+        assert.isTrue(untrClean.includes("UNTR"));
+        assert.isNull(parseIndex(untrClean));
+        assert.strictEqual(indexHasFlaggedEntries(untrClean), false);
+
+        git(repo, ["update-index", "--assume-unchanged", "a.txt"]);
+        assert.strictEqual(indexHasFlaggedEntries(NodeFS.readFileSync(indexPath)), true);
+        git(repo, ["update-index", "--no-assume-unchanged", "a.txt"]);
+
+        git(repo, ["update-index", "--skip-worktree", "b.txt"]);
+        assert.strictEqual(indexHasFlaggedEntries(NodeFS.readFileSync(indexPath)), true);
+        git(repo, ["update-index", "--no-skip-worktree", "b.txt"]);
+
+        git(repo, ["config", "core.fsmonitor", "printf tok1\\\\0"]);
+        git(repo, ["update-index", "--fsmonitor"]);
+        git(repo, ["status"]);
+        const untrAndFsmn = NodeFS.readFileSync(indexPath);
+        assert.isTrue(untrAndFsmn.includes("UNTR"));
+        assert.isTrue(untrAndFsmn.includes("FSMN"));
+        assert.isNull(parseIndex(untrAndFsmn));
+        assert.strictEqual(indexHasFlaggedEntries(untrAndFsmn), false);
+
+        git(repo, ["update-index", "--assume-unchanged", "a.txt"]);
+        assert.strictEqual(indexHasFlaggedEntries(NodeFS.readFileSync(indexPath)), true);
+        git(repo, ["update-index", "--no-assume-unchanged", "a.txt"]);
+
+        git(repo, ["update-index", "--skip-worktree", "b.txt"]);
+        assert.strictEqual(indexHasFlaggedEntries(NodeFS.readFileSync(indexPath)), true);
+        git(repo, ["update-index", "--no-skip-worktree", "b.txt"]);
+
+        git(repo, ["config", "--unset", "core.fsmonitor"]);
+        git(repo, ["update-index", "--no-fsmonitor"]);
+        git(repo, ["sparse-checkout", "init", "--cone", "--sparse-index"]);
+        const sparseIndex = NodeFS.readFileSync(indexPath);
+        assert.isTrue(sparseIndex.includes("sdir"));
+        assert.isNull(indexHasFlaggedEntries(sparseIndex));
+      }),
+  );
 });
 
 describe("indexHasAdditionalEntries", () => {
