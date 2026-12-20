@@ -12784,6 +12784,8 @@
   "dff03ea9a1e7f90c": "Rechtes Panel schließen",
   "06dea1c0b1c820eb": "Subagenten im Panel öffnen",
   "ab3eb29c2afd79f9": "Eingabe erforderlich",
+  "af6000719e009287": "Frühere Agents ausblenden",
+  "5936354821638c52": [["count", "plural", { "one": ["Frühere Agents (", ["count"], ")"], "other": ["Frühere Agents (", ["count"], ")"] }]],
   "bb587c71ad619254": "Subagenten konnten nicht geladen werden",
   "56a3cb02e961194c": "Noch keine Subagenten",
   "1108860eb12b1a2c": "Subagenten-, Pull-Request- und Änderungs-Panels proaktiv öffnen",

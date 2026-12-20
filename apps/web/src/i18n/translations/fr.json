@@ -12608,6 +12608,8 @@
   "dff03ea9a1e7f90c": "Fermer le panneau de droite",
   "06dea1c0b1c820eb": "Ouvrir les sous-agents dans le panneau",
   "ab3eb29c2afd79f9": "Réponse requise",
+  "af6000719e009287": "Masquer les agents précédents",
+  "5936354821638c52": [["count", "plural", { "one": ["Agents précédents (", ["count"], ")"], "other": ["Agents précédents (", ["count"], ")"] }]],
   "bb587c71ad619254": "Impossible de charger les sous-agents",
   "56a3cb02e961194c": "Aucun sous-agent pour le moment",
   "1108860eb12b1a2c": "Ouvrir proactivement les panneaux des sous-agents, des pull requests et des modifications",

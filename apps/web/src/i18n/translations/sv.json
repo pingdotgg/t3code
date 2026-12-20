@@ -12282,6 +12282,8 @@
   "dff03ea9a1e7f90c": "Stäng högerpanelen",
   "06dea1c0b1c820eb": "Öppna subagenter i panelen",
   "ab3eb29c2afd79f9": "Behöver svar",
+  "af6000719e009287": "Dölj tidigare agenter",
+  "5936354821638c52": [["count", "plural", { "one": ["Tidigare agenter (", ["count"], ")"], "other": ["Tidigare agenter (", ["count"], ")"] }]],
   "bb587c71ad619254": "Kunde inte läsa in subagenter",
   "56a3cb02e961194c": "Inga subagenter ännu",
   "1108860eb12b1a2c": "Öppna panelerna för subagenter, pull requests och ändringar proaktivt",

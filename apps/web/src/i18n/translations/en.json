@@ -12008,6 +12008,8 @@
   "dff03ea9a1e7f90c": "Close right panel",
   "06dea1c0b1c820eb": "Open subagents in panel",
   "ab3eb29c2afd79f9": "Needs input",
+  "af6000719e009287": "Hide earlier agents",
+  "5936354821638c52": [["count", "plural", { "one": ["Earlier agents (", ["count"], ")"], "other": ["Earlier agents (", ["count"], ")"] }]],
   "bb587c71ad619254": "Could not load subagents",
   "56a3cb02e961194c": "No subagents yet",
   "1108860eb12b1a2c": "Open subagents, pull requests, and changes panels proactively",

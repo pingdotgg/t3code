@@ -12535,6 +12535,8 @@
   "dff03ea9a1e7f90c": "Cerrar el panel derecho",
   "06dea1c0b1c820eb": "Abrir subagentes en el panel",
   "ab3eb29c2afd79f9": "Necesita respuesta",
+  "af6000719e009287": "Ocultar agentes anteriores",
+  "5936354821638c52": [["count", "plural", { "one": ["Agentes anteriores (", ["count"], ")"], "other": ["Agentes anteriores (", ["count"], ")"] }]],
   "bb587c71ad619254": "No se pudieron cargar los subagentes",
   "56a3cb02e961194c": "Aún no hay subagentes",
   "1108860eb12b1a2c": "Abrir los paneles de subagentes, pull requests y cambios de forma proactiva",

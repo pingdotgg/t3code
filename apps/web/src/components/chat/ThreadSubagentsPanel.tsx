@@ -847,6 +847,18 @@ export function ThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
   );
 }
 
+const EARLIER_SUBAGENTS_PAGE_SIZE = 20;
+
+type SubagentsPanelListItem =
+  | { readonly kind: "row"; readonly key: string; readonly row: ThreadSubagentOverviewRow }
+  | {
+      readonly kind: "earlier-toggle";
+      readonly key: "earlier-toggle";
+      readonly count: number;
+      readonly expanded: boolean;
+      readonly separated: boolean;
+    };
+
 function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
   const gt = useGT();
   const m = useMessages();
@@ -874,6 +886,8 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
     orchestrationEnvironment.stopWorkflow.permissionAtom(environmentId),
   );
   const [stoppingId, setStoppingId] = useState<string | null>(null);
+  const [showEarlier, setShowEarlier] = useState(false);
+  const [earlierLimit, setEarlierLimit] = useState(EARLIER_SUBAGENTS_PAGE_SIZE);
   // Rows unmount as they scroll out of view, so what the user opened and closed is kept here.
   const [expandedWorkflows, setExpandedWorkflows] = useState<ReadonlyMap<string, boolean>>(
     () => new Map(),
@@ -891,6 +905,8 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
     reopenedRemoteTaskIds: reopenedRemoteTasks,
     isThreadHidden: (targetId) => hiddenKeys.has(threadKey({ environmentId, threadId: targetId })),
     childShellsComplete: familyReadState === "settled",
+    includeEarlier: showEarlier,
+    earlierLimit,
     resolve: m,
   });
 
@@ -938,7 +954,7 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
     }
   };
 
-  if (overview.rows.length === 0) {
+  if (overview.primaryRows.length === 0 && overview.earlierCount === 0) {
     const loadingEmpty =
       familyReadState === "pending" ||
       (familyReadState !== "failed" &&
@@ -977,6 +993,26 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
         )}
       </div>
     );
+  }
+
+  const listItems: SubagentsPanelListItem[] = overview.primaryRows.map((row) => ({
+    kind: "row",
+    key: row.key,
+    row,
+  }));
+  if (overview.earlierCount > 0) {
+    listItems.push({
+      kind: "earlier-toggle",
+      key: "earlier-toggle",
+      count: overview.earlierCount,
+      expanded: showEarlier,
+      separated: overview.primaryRows.length > 0,
+    });
+    if (showEarlier) {
+      for (const row of overview.earlierRows) {
+        listItems.push({ kind: "row", key: row.key, row });
+      }
+    }
   }
 
   return (
@@ -1024,7 +1060,7 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
         }}
       >
         <div data-testid="thread-subagents-panel" className="flex h-full min-h-0 flex-col">
-          <ScrollArea scrollFade className="min-h-0 flex-1">
+          <ScrollArea scrollFade observeContent className="min-h-0 flex-1">
             <div
               ref={(node) =>
                 setScrollElement(
@@ -1035,13 +1071,57 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
             >
               {/* A long-running thread keeps every agent it ever started; only the rows in view
                 are mounted. */}
-              <LegendList<ThreadSubagentOverviewRow>
+              <LegendList<SubagentsPanelListItem>
                 role="list"
                 aria-label={gt`Subagents`}
                 scrollElement={scrollElement}
-                data={overview.rows}
-                keyExtractor={(row) => row.key}
-                renderItem={({ item: row }) => <SubagentRowItem row={row} />}
+                data={listItems}
+                keyExtractor={(item) => item.key}
+                onEndReached={
+                  showEarlier && overview.remainingEarlierCount > 0
+                    ? () => setEarlierLimit((current) => current + EARLIER_SUBAGENTS_PAGE_SIZE)
+                    : undefined
+                }
+                onEndReachedThreshold={0.4}
+                renderItem={({ item }) =>
+                  item.kind === "row" ? (
+                    <SubagentRowItem row={item.row} />
+                  ) : (
+                    <div
+                      role="listitem"
+                      className={cn(
+                        "flex flex-col",
+                        item.separated && "mt-1.5 border-t border-border/60 pt-1.5",
+                      )}
+                    >
+                      <Button
+                        size="compact"
+                        variant="ghost-muted"
+                        aria-expanded={item.expanded}
+                        onClick={() => setShowEarlier((current) => !current)}
+                      >
+                        <ChevronDownIcon
+                          aria-hidden
+                          className={cn(
+                            "size-3.5 shrink-0 transition-transform",
+                            !item.expanded && "-rotate-90",
+                          )}
+                        />
+                        <span className="min-w-0 flex-1 truncate text-left">
+                          {item.expanded
+                            ? gt`Hide earlier agents`
+                            : gt`${plural(
+                                { count: item.count },
+                                {
+                                  one: part`Earlier agents (${{ count: item.count }})`,
+                                  other: part`Earlier agents (${{ count: item.count }})`,
+                                },
+                              )}`}
+                        </span>
+                      </Button>
+                    </div>
+                  )
+                }
                 estimatedItemSize={48}
                 drawDistance={480}
               />
