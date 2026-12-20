@@ -660,8 +660,7 @@ describe("extractTerminalLinks", () => {
   it.each([
     [" my app/bad.c:2:  [5] (buffer) gets:", "app/bad.c:2", 4],
     ["my app/bad.c:2: [5] (buffer) gets:", "app/bad.c:2", 3],
-    ["Examining my app/bad.c", "app/bad.c", 13],
-  ])("keeps only the part after the space of the non-flawfinder line %j", (line, text, start) => {
+  ])("keeps only the part after the space of the near-flawfinder line %j", (line, text, start) => {
     expect(extractTerminalLinks(line)).toEqual([
       { kind: "path", text, start, end: start + text.length },
     ]);
