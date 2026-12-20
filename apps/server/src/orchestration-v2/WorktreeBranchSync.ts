@@ -127,10 +127,6 @@ const makeWith = Effect.fn("WorktreeBranchSync.makeWith")(function* (
   return { reconcile, backfill };
 });
 
-export const makeReconcile = Effect.flatMap(GitWorkflowService.GitWorkflowService, (git) =>
-  makeWith((cwd) => git.currentBranch(cwd)).pipe(Effect.map(({ reconcile }) => reconcile)),
-);
-
 export const backfillWith = (currentBranch: WorktreeBranchSyncDependencies["currentBranch"]) =>
   Effect.flatMap(makeWith(currentBranch), ({ backfill }) => backfill());
 

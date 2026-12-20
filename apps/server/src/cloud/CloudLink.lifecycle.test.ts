@@ -3,6 +3,7 @@ import { DESKTOP_UPDATE_RESTART_MARKER_FILE } from "@t3tools/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -160,8 +161,10 @@ describe("releaseManagedTunnelOnShutdown", () => {
     const markerPath = path.join(runtimeDir, markerFile);
     yield* fs.makeDirectory(runtimeDir, { recursive: true });
     yield* fs.writeFileString(markerPath, "");
-    const { mtime } = yield* fs.stat(markerPath);
-    return Option.getOrThrow(mtime).getTime();
+    // Jumping TestClock to the real mtime would run decades of the link's timers.
+    // Node reads numeric file times as seconds.
+    const nowSeconds = (yield* Clock.currentTimeMillis) / 1000;
+    yield* fs.utimes(markerPath, nowSeconds, nowSeconds);
   });
 
   const provideReleaseHarness =
@@ -422,7 +425,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
     const requests: Array<HttpClientRequest.HttpClientRequest> = [];
     return Effect.gen(function* () {
       const link = yield* CloudLink.CloudLink;
-      yield* TestClock.setTime(yield* writeRestartMarker(SERVICE_RESTART_INTENT_FILE));
+      yield* writeRestartMarker(SERVICE_RESTART_INTENT_FILE);
       expect(yield* link.releaseManagedTunnelOnShutdown()).toBe(false);
       expect(applyConfigCalls).toEqual([]);
       expect(requests).toEqual([]);
@@ -438,8 +441,8 @@ describe("releaseManagedTunnelOnShutdown", () => {
     const requests: Array<HttpClientRequest.HttpClientRequest> = [];
     return Effect.gen(function* () {
       const link = yield* CloudLink.CloudLink;
-      const writtenAt = yield* writeRestartMarker(SERVICE_RESTART_INTENT_FILE);
-      yield* TestClock.setTime(writtenAt + Duration.toMillis(Duration.minutes(2)));
+      yield* writeRestartMarker(SERVICE_RESTART_INTENT_FILE);
+      yield* TestClock.adjust(Duration.minutes(2));
       expect(yield* link.releaseManagedTunnelOnShutdown()).toBe(true);
       expect(requests).toHaveLength(1);
     }).pipe(provideReleaseHarness({ store, applyConfigCalls, requests }));

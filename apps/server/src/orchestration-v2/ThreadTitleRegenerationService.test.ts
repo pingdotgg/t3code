@@ -64,6 +64,9 @@ function makeHarness(
       databaseLayer: layerDatabase,
       runEffectWorker: false,
       textGeneration: { generateThreadTitle },
+      ...(options.autoGenerateThreadTitles === undefined
+        ? {}
+        : { settings: { autoGenerateThreadTitles: options.autoGenerateThreadTitles } }),
     },
   );
   const createdAt = "2026-06-20T00:00:00.000Z";

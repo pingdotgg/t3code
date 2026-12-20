@@ -198,8 +198,10 @@ export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () 
           void handleNewThread(scopedProjectRef);
           return;
         }
+        // Like a plain New click, the shortcut keeps the current project unless an environment filter is active.
         if (
           !legacySidebarEnabled &&
+          hasEnvironmentFilter &&
           !shouldCreateNewThreadInCurrentProject(
             hasEnvironmentFilter,
             visibleGroups.length,
