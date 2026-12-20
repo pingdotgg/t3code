@@ -66,6 +66,106 @@ describe("toChecks", () => {
     });
     expect(Json.parseCiJobUrl("https://coderabbit.ai", HOST)).toBeNull();
   });
+
+  it("keeps an unfinished check re-run without timestamps over an older completed run", () => {
+    const failed = run({
+      jobId: "old",
+      name: "test (shard: 1)",
+      status: "completed",
+      conclusion: "failure",
+      startedAt: 10,
+      completedAt: 20,
+    });
+    const passed = run({ ...failed, conclusion: "success" });
+    const queued = run({
+      jobId: "new",
+      name: "test (shard: 1)",
+      status: "queued",
+      conclusion: null,
+      startedAt: null,
+      completedAt: null,
+    });
+    const waiting = run({
+      jobId: "new",
+      name: "test (shard: 1)",
+      status: "waiting",
+      conclusion: null,
+      startedAt: undefined,
+      completedAt: undefined,
+    });
+    const checksOf = (runs: ReadonlyArray<Json.SourceCheckRun>) =>
+      Json.toChecks({
+        runs,
+        jobs: new Map([
+          ["old", job],
+          ["new", job],
+        ]),
+        required: new Set(),
+      });
+
+    for (const runs of [
+      [failed, queued],
+      [queued, failed],
+      [passed, queued],
+      [queued, passed],
+    ]) {
+      const checks = checksOf(runs);
+      expect(checks.map((check) => [check.name, check.status])).toEqual([
+        ["pr/test (shard: 1)", "pending"],
+      ]);
+      expect(Json.checksStateOf(checks)).toBe("pending");
+    }
+
+    for (const runs of [
+      [failed, waiting],
+      [waiting, failed],
+    ]) {
+      const checks = checksOf(runs);
+      expect(checks.map((check) => [check.name, check.status])).toEqual([
+        ["pr/test (shard: 1)", "action-required"],
+      ]);
+      expect(Json.checksStateOf(checks)).toBe("pending");
+    }
+
+    // Among unfinished runs, the one with a newer timestamp wins.
+    const inProgress = run({
+      jobId: "new",
+      name: "test (shard: 1)",
+      status: "in_progress",
+      conclusion: null,
+      startedAt: 30,
+      completedAt: null,
+    });
+    for (const runs of [
+      [waiting, inProgress],
+      [inProgress, waiting],
+    ]) {
+      expect(checksOf(runs).map((check) => check.status)).toEqual(["pending"]);
+    }
+
+    // GitHub-synced checks without a jobId also stay pending while a re-run is queued.
+    const syncedFailed = run({
+      name: "CodeRabbit",
+      status: "completed",
+      conclusion: "failure",
+      startedAt: 10,
+      completedAt: 20,
+      url: "https://coderabbit.ai",
+      source: "github",
+    });
+    const syncedQueued = run({
+      name: "CodeRabbit",
+      status: "queued",
+      conclusion: null,
+      startedAt: null,
+      completedAt: null,
+      url: "https://coderabbit.ai",
+      source: "github",
+    });
+    expect(checksOf([syncedFailed, syncedQueued]).map((check) => check.status)).toEqual([
+      "pending",
+    ]);
+  });
 });
 
 describe("toReviewComment", () => {

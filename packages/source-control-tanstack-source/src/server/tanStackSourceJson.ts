@@ -337,21 +337,32 @@ export function parseCiJobUrl(
 
 /**
  * Source lists every run of a commit's checks, so a re-run arrives beside the run it replaced.
- * The newest run of a name is the check's state; an older failure is history.
+ * Unfinished runs (which may carry no timestamps yet) outrank completed ones; among runs in
+ * the same phase, the newest wins.
  */
 export function toChecks(input: {
   readonly runs: ReadonlyArray<SourceCheckRun>;
   readonly jobs: ReadonlyMap<string, SourceCiJob>;
   readonly required: ReadonlySet<string>;
 }): ReadonlyArray<PullRequestCheck> {
-  const newest = new Map<string, { readonly run: SourceCheckRun; readonly at: number }>();
+  const newest = new Map<
+    string,
+    { readonly run: SourceCheckRun; readonly unfinished: boolean; readonly at: number }
+  >();
   for (const run of input.runs) {
     if (run.view === "superseded") continue;
     const job = run.jobId ? input.jobs.get(run.jobId) : undefined;
     const name = job === undefined ? run.name : `${job.workflow}/${run.name}`;
+    const unfinished = run.status !== "completed";
     const at = run.startedAt ?? run.completedAt ?? 0;
     const held = newest.get(name);
-    if (held === undefined || at > held.at) newest.set(name, { run, at });
+    if (
+      held === undefined ||
+      (unfinished && !held.unfinished) ||
+      (unfinished === held.unfinished && at > held.at)
+    ) {
+      newest.set(name, { run, unfinished, at });
+    }
   }
   return sortChecks(
     [...newest.entries()].map(([name, { run }]) => {
