@@ -209,7 +209,7 @@ function readSessionClerkToken(
 }
 
 const SIGN_IN_BEFORE = {
-  deregister: msg("Sign in to T3 Connect before deregistering an environment."),
+  deregister: msg("Sign in to T3 Connect before removing an environment from it."),
   "link-t3chat": msg("Sign in to T3 Connect before linking T3 Chat."),
   "unlink-t3chat": msg("Sign in to T3 Connect before unlinking T3 Chat."),
   "decide-host-request": msg("Sign in to T3 Connect before adding or rejecting a machine."),
@@ -227,15 +227,24 @@ function requireSessionClerkToken(
   return readSessionClerkToken(session);
 }
 
+/**
+ * Removes the environment from the T3 Connect account. `false` means the relay kept a link made
+ * again since `linkedAt`, or had none, so nothing was removed.
+ */
 export const deregisterManagedRelayEnvironment = Effect.fn(
   "clientRuntime.managedRelaySession.deregisterEnvironment",
 )(function* (
   registry: AtomRegistry.AtomRegistry,
-  input: { readonly accountId: string; readonly environmentId: EnvironmentId },
+  input: {
+    readonly accountId: string;
+    readonly environmentId: EnvironmentId;
+    readonly linkedAt: string;
+  },
 ) {
   const clerkToken = yield* requireSessionClerkToken(registry, input.accountId, "deregister");
   const relay = yield* ManagedRelay.ManagedRelayClient;
-  yield* relay.unlinkEnvironment({ clerkToken, environmentId: input.environmentId });
+  const { ok } = yield* relay.unlinkEnvironment({ ...input, clerkToken });
+  return ok;
 });
 
 /** Returns the T3 Chat page URL where the signed-in user confirms the link. */

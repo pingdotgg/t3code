@@ -503,7 +503,7 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
   );
 
   it.effect(
-    "surfaces answered direct auth refusal over silent alternate route and removes environment only on last route",
+    "surfaces answered direct auth refusal over silent alternate route and never removes the environment with its last route",
     () => {
       const dualDirect = Story.Host.define("env-dual-direct", {
         label: "Dual Direct",
@@ -541,7 +541,11 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         Connection.removeRoute(dualDirect, dualRoute2),
         Connection.expectEntry(dualDirect, { present: true }),
         Connection.expectStorage(dualDirect, { hasServerConfigCache: true }),
+        // A confirmation opened while another route existed must not delete the environment.
         Connection.removeRoute(dualDirect, dualRoute1),
+        Connection.expectEntry(dualDirect, { present: true }),
+        Connection.expectStorage(dualDirect, { hasServerConfigCache: true }),
+        Story.Client.remove(dualDirect),
         Connection.expectEntry(dualDirect, { present: false }),
         Connection.expectStorage(dualDirect, { hasServerConfigCache: false }),
       );

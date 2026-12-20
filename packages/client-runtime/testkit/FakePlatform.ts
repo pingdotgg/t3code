@@ -30,7 +30,7 @@ import {
   type PersistedConnectionTarget,
 } from "../src/connection/model.ts";
 import * as ConnectionProfileStore from "../src/connection/profileStore.ts";
-import { connectionRouteId } from "../src/connection/routes.ts";
+import { connectionRouteId, routesAfterSignOut } from "../src/connection/routes.ts";
 import {
   makePullRequestRoutingPermissions,
   PullRequestRoutingPermissions,
@@ -299,16 +299,36 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
               yield* storage.beforeRegistrationRemove(environmentId);
             }
             const prevRoutes = targetsByEnv.get(environmentId) ?? [];
+            const detach = options?.detach === true;
+            // Mirrors `removeConnectionFromCatalog`: a detach keeps what is not T3 Connect's.
+            const kept = detach
+              ? routesAfterSignOut(
+                  prevRoutes.map((target) => ({
+                    target,
+                    profile: Option.fromNullishOr(
+                      "connectionId" in target ? profiles.get(target.connectionId) : undefined,
+                    ),
+                  })),
+                ).map((route) => route.target)
+              : [];
             for (const prev of prevRoutes) {
-              if (prev._tag === "BearerConnectionTarget" || prev._tag === "SshConnectionTarget") {
+              if (
+                (prev._tag === "BearerConnectionTarget" || prev._tag === "SshConnectionTarget") &&
+                !kept.includes(prev)
+              ) {
                 profiles.delete(prev.connectionId);
                 credentials.delete(prev.connectionId);
               }
             }
+            if (kept.length > 0) {
+              targetsByEnv.set(environmentId, kept);
+              return;
+            }
             targetsByEnv.delete(environmentId);
-            disabledEnvs.delete(environmentId);
             dpopTokens.delete(environmentId);
             lastConnectedRoutes.delete(environmentId);
+            if (detach) return;
+            disabledEnvs.delete(environmentId);
             removedEnvs.add(environmentId);
             if (options?.preservePin !== true) {
               pinnedEnvs.delete(environmentId);

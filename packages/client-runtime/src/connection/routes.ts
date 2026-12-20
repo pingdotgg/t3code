@@ -6,6 +6,7 @@ import {
   normalizeHostname,
 } from "@t3tools/shared/hostClassification";
 import type { DesktopSshEnvironmentTarget } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 
 import {
@@ -23,6 +24,7 @@ import {
 } from "./model.ts";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
+import { isTrustedListing, type RelayEnvironmentDiscoveryState } from "../relay/discovery.ts";
 
 export type ConnectionRouteKind =
   | "relay"
@@ -528,9 +530,9 @@ export function isPairedOverConnect(route: ConnectionRoute): boolean {
  * What a T3 Connect sign-out leaves: no Connect route, nothing learned through it, and no
  * address paired with a code minted over it, so the next account inherits none of them.
  */
-export function routesAfterSignOut(
-  routes: ReadonlyArray<ConnectionRoute>,
-): ReadonlyArray<ConnectionRoute> {
+export function routesAfterSignOut<R extends ConnectionRoute>(
+  routes: ReadonlyArray<R>,
+): ReadonlyArray<R> {
   return routes
     .filter((route) => route.target._tag === "RelayConnectionTarget" || isPairedOverConnect(route))
     .reduce(
@@ -545,10 +547,10 @@ export function routesAfterSignOut(
  * through it, and removing a paired address removes routes that borrow its
  * token.
  */
-export function routesAfterRemoving(
-  routes: ReadonlyArray<ConnectionRoute>,
+export function routesAfterRemoving<R extends ConnectionRoute>(
+  routes: ReadonlyArray<R>,
   removedId: string,
-): ReadonlyArray<ConnectionRoute> {
+): ReadonlyArray<R> {
   const removed = routes.find((route) => connectionRouteId(route.target) === removedId);
   if (removed === undefined) return routes;
   return routes.filter((route) => {
@@ -594,6 +596,46 @@ export function pendingRouteOrder(
 /** Whether a T3 Connect sign-out removes the whole environment. */
 export function removedWithRelay(entry: ConnectionCatalogEntry): boolean {
   return routesAfterSignOut(connectionRoutes(entry)).length === 0;
+}
+
+/** Whether the environment has a route a T3 Connect sign-out would remove. */
+export function hasConnectOwnedRoute(entry: ConnectionCatalogEntry): boolean {
+  const routes = connectionRoutes(entry);
+  return routesAfterSignOut(routes).length !== routes.length;
+}
+
+/**
+ * Which Remove actions a saved environment offers. `account` removes it from the T3 Connect
+ * account whose current listing has it. `device` forgets it here, only without a T3 Connect route: that
+ * would delete data the account still decides on. With neither, Off still works.
+ */
+export function removalOptions(
+  entry: ConnectionCatalogEntry,
+  discovery: Pick<RelayEnvironmentDiscoveryState, "environments" | "listed" | "offline" | "error">,
+): { readonly account: boolean; readonly device: boolean } {
+  return {
+    account: isTrustedListing(discovery) && discovery.environments.has(entry.target.environmentId),
+    device: !hasConnectOwnedRoute(entry),
+  };
+}
+
+/** The copy for removing an environment from T3 Connect, the same on every surface. */
+export const relayRemovalCopy = {
+  title: (name: string) => msg`Remove ${{ name }} from ${{ connect: "T3 Connect" }}?`,
+  warning: msg`Your devices will stop connecting to it through ${{ connect: "T3 Connect" }}, including routes made with Pair directly. Connections added without ${{ connect: "T3 Connect" }} stay. To add it back, link it again from that machine.`,
+  unavailableTitle: (name: string) => msg`Can't remove ${{ name }} right now`,
+  unavailable: msg`We couldn't check your ${{ connect: "T3 Connect" }} list. Sign in or reconnect, then try again. Switch it off to stop using it here.`,
+};
+
+/** Date and time to the second, so two hosts of one name linked the same day can be told apart. */
+export function relayLinkedAtLabel(linkedAt: string, resolve: M, locale?: string): string {
+  return Option.match(DateTime.make(linkedAt), {
+    onNone: () => resolve(msg("Link date unavailable")),
+    onSome: (date) =>
+      resolve(
+        msg`Linked ${{ date: new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "medium" }).format(DateTime.toEpochMillis(date)) }}`,
+      ),
+  });
 }
 
 export function sshTargetKey(target: DesktopSshEnvironmentTarget): string {

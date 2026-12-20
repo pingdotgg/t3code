@@ -12,6 +12,7 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { relayLinkedAtLabel, relayRemovalCopy } from "@t3tools/client-runtime/connection";
 import type { EnvironmentId } from "@t3tools/contracts";
 import type { RelayClientEnvironmentRecord, RelayHostRequest } from "@t3tools/contracts/relay";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -19,7 +20,13 @@ import { msg } from "gt-i18n";
 import { type ReactNode, useRef, useState } from "react";
 import { renderRoot, Text, View, ViewController } from "nitro-ui-renderer";
 
-import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";
+import {
+  currentFormattingLocale,
+  m as mNow,
+  type MessageResolver,
+  useFormattingLocale,
+  useMessages,
+} from "../../i18n/messages.ts";
 import { copyText } from "../../platform/native.ts";
 import { relativeTime } from "../home/threadRowStatus.ts";
 import { useNowMinuteMs } from "../usage/UsageLimits.tsx";
@@ -39,15 +46,6 @@ import { useAppearanceTypography } from "../../ui/fonts.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { requestConnectOnboarding } from "./connectOnboarding.ts";
 import { chooseOption, confirmAlert, showAlert } from "../../ui/uikit.ts";
-
-const linkedAtFormatter = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
-
-function linkedAtLabel(value: string, resolve: MessageResolver): string {
-  const linkedAt = new Date(value);
-  return Number.isNaN(linkedAt.getTime())
-    ? resolve(msg("Link date unavailable"))
-    : resolve(msg`Linked ${{ date: linkedAtFormatter.format(linkedAt) }}`);
-}
 
 function endpointLabel(
   environment: RelayClientEnvironmentRecord,
@@ -230,6 +228,7 @@ function HostRequestRows() {
 function T3ConnectProfilePage() {
   const theme = useTheme();
   const m = useMessages();
+  const locale = useFormattingLocale();
   const environmentsState = useManagedRelayEnvironments();
   const sheetOpen = useAtomValue(accountSheetOpenAtom);
   const [deregisteringId, setDeregisteringId] = useState<EnvironmentId | null>(null);
@@ -248,33 +247,39 @@ function T3ConnectProfilePage() {
     const result = await runAtomCommand(appAtomRegistry, deregisterRelayEnvironment, {
       accountId,
       environmentId: environment.environmentId,
+      linkedAt: environment.linkedAt,
     });
     pending.current = false;
     setDeregisteringId(null);
+    if (isAtomCommandInterrupted(result)) return;
+    // A failed request may still have removed it, so both lists reload either way.
+    environmentsState.refresh();
+    void runAtomCommand(appAtomRegistry, relayEnvironmentDiscovery.refreshAfterMutation, undefined);
+    if (result._tag === "Success" && !result.value) {
+      await showAlert(
+        mNow(msg("This list was out of date")),
+        mNow(msg`${{ name: environment.label }} was already removed or linked again.`),
+        [{ title: mNow(msg("OK")), style: "cancel" }],
+      );
+      return;
+    }
     if (result._tag === "Success") {
       setRemoved((current) => {
         const linkedAtById = new Map(current.accountId === accountId ? current.linkedAtById : []);
         linkedAtById.set(environment.environmentId, environment.linkedAt);
         return { accountId, linkedAtById };
       });
-      environmentsState.refresh();
-      void runAtomCommand(
-        appAtomRegistry,
-        relayEnvironmentDiscovery.refreshAfterMutation,
-        undefined,
-      );
       return;
     }
-    if (isAtomCommandInterrupted(result)) return;
     const cause = squashAtomCommandFailure(result);
     const message =
       cause instanceof Error
-        ? (errorDisplayMessage(cause) ?? cause.message)
-        : mNow(msg("Could not deregister the server."));
+        ? (errorDisplayMessage(cause, mNow) ?? cause.message)
+        : mNow(msg("An error occurred."));
     const traceId = findErrorTraceId(cause);
     const ok = { title: mNow(msg("OK")), style: "cancel" as const };
     const choice = await showAlert(
-      mNow(msg("Could not deregister server")),
+      mNow(msg`Could not remove ${{ name: environment.label }} from ${{ connect: "T3 Connect" }}`),
       traceId
         ? mNow(msg`${{ message }}
 
@@ -287,16 +292,13 @@ Trace ID: ${{ traceId }}`)
 
   const openActions = async (environment: RelayClientEnvironmentRecord) => {
     if (deregisteringId !== null) return;
-    const index = await chooseOption(environment.label, [
-      { title: mNow(msg("Deregister")), selected: false },
-    ]);
+    const removeTitle = mNow(msg`Remove from ${{ connect: "T3 Connect" }}`);
+    const index = await chooseOption(environment.label, [{ title: removeTitle, selected: false }]);
     if (index !== 0) return;
     const confirmed = await confirmAlert({
-      title: mNow(msg("Deregister server?")),
-      message: mNow(
-        msg`“${{ environment: environment.label }}” will be removed from this account. ${{ product: "T3 Connect" }} access will be revoked, any managed tunnel will be removed, and a host space will become available. Local connections on your devices are not changed.`,
-      ),
-      confirmTitle: mNow(msg("Deregister")),
+      title: mNow(relayRemovalCopy.title(environment.label)),
+      message: `${relayLinkedAtLabel(environment.linkedAt, mNow, currentFormattingLocale())}\n\n${mNow(relayRemovalCopy.warning)}`,
+      confirmTitle: removeTitle,
       destructive: true,
     });
     if (confirmed) void deregister(environment);
@@ -359,11 +361,11 @@ Trace ID: ${{ traceId }}`)
         <ClerkRow
           key={environment.environmentId}
           title={environment.label}
-          subtitle={`${linkedAtLabel(environment.linkedAt, m)} · ${endpointLabel(environment, m)}`}
+          subtitle={`${relayLinkedAtLabel(environment.linkedAt, m, locale)} · ${endpointLabel(environment, m)}`}
           accessory={
             busy ? (
               <Text fontSize={14} color={theme.clerkForegroundMuted}>
-                {m(msg("Deregistering…"))}
+                {m(msg("Removing…"))}
               </Text>
             ) : (
               <Pressable

@@ -9,26 +9,44 @@ import {
   hasSavedBearerRoute,
   hostFreezeNotice,
   orchestrationProtocolCompatibilityError,
+  relayLinkedAtLabel,
+  relayRemovalCopy,
+  removalOptions,
 } from "@t3tools/client-runtime/connection";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { Discovery, relayOfflineReasonMessage } from "@t3tools/client-runtime/relay";
-import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import {
+  Discovery,
+  managedRelaySessionAtom,
+  relayOfflineReasonMessage,
+} from "@t3tools/client-runtime/relay";
+import {
+  isAtomCommandInterrupted,
+  runAtomCommand,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import {
   type EnvironmentId,
   type EnvironmentMachineKind,
   resolveEnvironmentMachineKind,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
-import { msg, type Msg } from "gt-i18n";
+import { msg } from "gt-i18n";
 import { useState } from "react";
 import { Text, TextInput, View } from "nitro-ui-renderer";
 
-import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";
+import {
+  currentFormattingLocale,
+  m as mNow,
+  type MessageResolver,
+  useMessages,
+} from "../../i18n/messages.ts";
 import { copyText, openUrl } from "../../platform/native.ts";
 import {
   availableRelayEnvironmentsAtom,
   cloudAccountAtom,
   connectRelayEnvironment,
+  deregisterRelayEnvironment,
+  managedRelayQueries,
   relayEnvironmentDiscovery,
 } from "../../state/cloud.ts";
 import {
@@ -48,7 +66,6 @@ import {
   environmentStatusText,
   phaseColor,
 } from "./environmentStatus.ts";
-import { openAccount } from "./T3ConnectProfilePage.tsx";
 
 export const MACHINE_SYMBOLS: Record<EnvironmentMachineKind, string> = {
   server: "server.rack",
@@ -93,56 +110,90 @@ export function setEnvironmentPinned(environmentId: EnvironmentId, pinned: boole
   void runAtomCommand(appAtomRegistry, environmentCatalog.setPinned, { environmentId, pinned });
 }
 
-const RELAY_REMOVAL_ACCOUNT_NOTE: Record<Discovery.RelayEnvironmentRegistration, string | Msg> = {
-  registered: msg`It stays on your ${{ connect: "T3 Connect" }} account and keeps its host space. Deregister it under ${{ account: "T3 Account" }} → ${{ connect: "T3 Connect" }} to free it.`,
-  unregistered: msg`It's no longer on your ${{ connect: "T3 Connect" }} account.`,
-  unknown: msg`This doesn't change your ${{ connect: "T3 Connect" }} account. To deregister it there, use ${{ account: "T3 Account" }} → ${{ connect: "T3 Connect" }}.`,
-};
-
-/** apps/mobile's onRemoveEnvironmentPress: confirms, and resolves whether it removed. */
+/**
+ * apps/mobile's onRemoveEnvironmentPress: confirms, and resolves whether this device forgot it.
+ * Removing it from T3 Connect resolves `false`: the refreshed listing then detaches it here.
+ */
 export async function removeEnvironment(environmentId: EnvironmentId): Promise<boolean> {
   const presentation = appAtomRegistry.get(
     environmentPresentations.presentationAtom(environmentId),
   );
   if (presentation === null) return false;
   const name = presentation.entry.target.label;
-  let removeIndex = 1;
-  let choice: number;
-  if (hasRelayRoute(presentation.entry)) {
-    const registration = Discovery.relayEnvironmentRegistration(
-      appAtomRegistry.get(relayEnvironmentDiscovery.stateValueAtom),
-      environmentId,
-    );
-    const withAccount = registration !== "unregistered";
-    removeIndex = withAccount ? 2 : 1;
-    choice = await showAlert(
-      mNow(msg("Remove from this device?")),
-      `${mNow(msg`Forget ${{ name }} and its cached threads on this device.`)}\n\n${mNow(RELAY_REMOVAL_ACCOUNT_NOTE[registration])}`,
-      [
-        { title: mNow(msg("Cancel")), style: "cancel" },
-        ...(withAccount ? [{ title: mNow(msg`Open ${{ account: "T3 Account" }}`) }] : []),
-        { title: mNow(msg("Remove")), style: "destructive" },
-      ],
-    );
-    if (withAccount && choice === 1) {
-      openAccount();
-      return false;
-    }
-  } else {
-    choice = await showAlert(
+  const discovery = appAtomRegistry.get(relayEnvironmentDiscovery.stateValueAtom);
+  const options = removalOptions(presentation.entry, discovery);
+  // Bound to what the user saw, so a refresh while the alert is open cannot retarget it.
+  const accountId = appAtomRegistry.get(managedRelaySessionAtom)?.accountId;
+  const linkedAt = discovery.environments.get(environmentId)?.environment.linkedAt;
+  const cancel = { title: mNow(msg("Cancel")), style: "cancel" } as const;
+  const ok = [{ title: mNow(msg("OK")), style: "cancel" }] as const;
+  const showFailure = (title: string, result: Parameters<typeof squashAtomCommandFailure>[0]) =>
+    showAlert(title, errorDisplayMessage(squashAtomCommandFailure(result), mNow) ?? "", ok);
+  // The registry refuses it if a T3 Connect route was saved meanwhile.
+  const removeHere = async () => {
+    const result = await runAtomCommand(appAtomRegistry, environmentCatalog.remove, environmentId, {
+      reportFailure: false,
+    });
+    if (result._tag === "Success") return true;
+    if (!isAtomCommandInterrupted(result))
+      await showFailure(mNow(msg("An error occurred.")), result);
+    return false;
+  };
+  const confirmRemoveHere = async () => {
+    const choice = await showAlert(
       mNow(msg("Remove from this device?")),
       mNow(
         msg`Forget ${{ name }} and its cached threads on this device. Switch it off instead to keep it saved.`,
       ),
+      [cancel, { title: mNow(msg("Remove")), style: "destructive" }],
+    );
+    return choice === 1 && (await removeHere());
+  };
+  if (options.account && accountId !== undefined && linkedAt !== undefined) {
+    const choice = await showAlert(
+      mNow(relayRemovalCopy.title(name)),
+      `${relayLinkedAtLabel(linkedAt, mNow, currentFormattingLocale())}\n\n${mNow(relayRemovalCopy.warning)}`,
       [
-        { title: mNow(msg("Cancel")), style: "cancel" },
-        { title: mNow(msg("Remove")), style: "destructive" },
+        cancel,
+        ...(options.device ? [{ title: mNow(msg("Remove from this device")) }] : []),
+        { title: mNow(msg`Remove from ${{ connect: "T3 Connect" }}`), style: "destructive" },
       ],
     );
+    if (options.device && choice === 1) return confirmRemoveHere();
+    if (choice !== (options.device ? 2 : 1)) return false;
+    const result = await runAtomCommand(
+      appAtomRegistry,
+      deregisterRelayEnvironment,
+      { accountId, environmentId, linkedAt },
+      { reportFailure: false },
+    );
+    if (isAtomCommandInterrupted(result)) return false;
+    // A failed request may still have removed it, so both lists reload either way.
+    void runAtomCommand(appAtomRegistry, relayEnvironmentDiscovery.refreshAfterMutation, undefined);
+    managedRelayQueries.refreshEnvironments(appAtomRegistry, accountId);
+    if (result._tag === "Failure") {
+      await showFailure(
+        mNow(msg`Could not remove ${{ name }} from ${{ connect: "T3 Connect" }}`),
+        result,
+      );
+    } else if (!result.value) {
+      await showAlert(
+        mNow(msg("This list was out of date")),
+        mNow(msg`${{ name }} was already removed or linked again.`),
+        ok,
+      );
+    }
+    return false;
   }
-  if (choice !== removeIndex) return false;
-  const result = await runAtomCommand(appAtomRegistry, environmentCatalog.remove, environmentId);
-  return result._tag === "Success";
+  if (!options.device) {
+    await showAlert(
+      mNow(relayRemovalCopy.unavailableTitle(name)),
+      mNow(relayRemovalCopy.unavailable),
+      ok,
+    );
+    return false;
+  }
+  return confirmRemoveHere();
 }
 
 /** apps/mobile's ConnectionDiagnosisDetails: the hops, what to try, the facts and copy. */

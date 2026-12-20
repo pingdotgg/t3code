@@ -223,6 +223,50 @@ describe("ConnectionCatalogDocument", () => {
     expect(registerConnectionInCatalog(removed, registration).removedEnvironmentIds).toEqual([]);
   });
 
+  it("detaches only T3 Connect routes from the saved document and writes no tombstone", () => {
+    const paired = new BearerConnectionTarget({ ...BEARER_TARGET, connectionId: "paired" });
+    let document = registerConnectionInCatalog(
+      { ...EMPTY_CONNECTION_CATALOG_DOCUMENT, remoteDpopTokens: [REMOTE_TOKEN] },
+      new BearerConnectionRegistration({
+        target: BEARER_TARGET,
+        profile: BEARER_PROFILE,
+        credential: BEARER_CREDENTIAL,
+      }),
+    );
+    document = registerConnectionInCatalog(
+      document,
+      new BearerConnectionRegistration({
+        target: paired,
+        profile: new BearerConnectionProfile({
+          ...BEARER_PROFILE,
+          connectionId: "paired",
+          pairedOver: "t3-connect",
+        }),
+        credential: BEARER_CREDENTIAL,
+      }),
+      [RELAY_TARGET, paired, BEARER_TARGET],
+    );
+    document = setConnectionPinnedInCatalog(document, ENVIRONMENT_ID, true);
+    document = setConnectionEnabledInCatalog(document, ENVIRONMENT_ID, false);
+
+    const detached = removeConnectionFromCatalog(document, ENVIRONMENT_ID, { detach: true });
+    expect(catalogRoutes(detached, ENVIRONMENT_ID)).toEqual([BEARER_TARGET]);
+    expect(detached.profiles).toEqual([BEARER_PROFILE]);
+    expect(detached.credentials).toHaveLength(1);
+    expect(detached.remoteDpopTokens).toEqual([]);
+
+    const gone = removeConnectionFromCatalog(
+      setRoutesInCatalog(document, ENVIRONMENT_ID, [RELAY_TARGET, paired]),
+      ENVIRONMENT_ID,
+      { detach: true },
+    );
+    expect(gone.targets).toEqual([]);
+    expect(gone.credentials).toEqual([]);
+    expect(gone.removedEnvironmentIds ?? []).toEqual([]);
+    expect(gone.pinnedEnvironmentIds).toEqual([ENVIRONMENT_ID]);
+    expect(gone.disabledEnvironmentIds).toEqual([ENVIRONMENT_ID]);
+  });
+
   it("stores a DPoP token for a registered relay environment", () => {
     const registered = registerConnectionInCatalog(
       EMPTY_CONNECTION_CATALOG_DOCUMENT,

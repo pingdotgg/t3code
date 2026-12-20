@@ -1,5 +1,6 @@
 import { EnvironmentId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import {
@@ -8,7 +9,7 @@ import {
   ConnectionProfile,
 } from "../connection/catalog.ts";
 import { type ConnectionTarget, PersistedConnectionTarget } from "../connection/model.ts";
-import { connectionRouteId } from "../connection/routes.ts";
+import { connectionRouteId, routesAfterSignOut } from "../connection/routes.ts";
 import * as TokenStore from "../authorization/tokenStore.ts";
 import { StoredPullRequestRoutingPermission } from "../connection/pullRequestRoutingPermissions.ts";
 
@@ -181,32 +182,52 @@ export function registerConnectionInCatalog(
   }
 }
 
-/** Records the removal, so T3 Connect discovery does not add the environment back. */
+/**
+ * Records the removal, so T3 Connect discovery does not add the environment back. `detach` drops
+ * only the T3 Connect routes, judged on this document so a route another tab saved stays; with
+ * none left it goes without a removal record and keeps its pin and Off for a later relink.
+ */
 export function removeConnectionFromCatalog(
   document: ConnectionCatalogDocument,
   environmentId: EnvironmentId,
-  options?: { readonly preservePin?: boolean },
+  options?: { readonly preservePin?: boolean; readonly detach?: boolean },
 ): ConnectionCatalogDocument {
+  const detach = options?.detach === true;
+  if (detach) {
+    const saved = catalogRoutes(document, environmentId).map((target) => ({
+      target,
+      profile: Option.fromNullishOr(
+        document.profiles.find((profile) => profile.connectionId === connectionIdOf(target)),
+      ),
+    }));
+    const kept = routesAfterSignOut(saved).map((route) => route.target);
+    if (kept.length > 0) return setRoutesInCatalog(document, environmentId, kept);
+  }
   const next = setRoutesInCatalog(document, environmentId, []);
   return {
     ...next,
-    removedEnvironmentIds: [
-      ...(next.removedEnvironmentIds ?? []).filter((id) => id !== environmentId),
-      environmentId,
-    ],
+    ...(detach
+      ? {}
+      : {
+          removedEnvironmentIds: [
+            ...(next.removedEnvironmentIds ?? []).filter((id) => id !== environmentId),
+            environmentId,
+          ],
+          disabledEnvironmentIds: removeCatalogValue(
+            next.disabledEnvironmentIds,
+            (value) => value,
+            environmentId,
+          ),
+        }),
     remoteDpopTokens: removeCatalogValue(
       next.remoteDpopTokens,
       (value) => value.environmentId,
       environmentId,
     ),
-    disabledEnvironmentIds: removeCatalogValue(
-      next.disabledEnvironmentIds,
-      (value) => value,
-      environmentId,
-    ),
-    pinnedEnvironmentIds: options?.preservePin
-      ? next.pinnedEnvironmentIds
-      : removeCatalogValue(next.pinnedEnvironmentIds, (value) => value, environmentId),
+    pinnedEnvironmentIds:
+      options?.preservePin || detach
+        ? next.pinnedEnvironmentIds
+        : removeCatalogValue(next.pinnedEnvironmentIds, (value) => value, environmentId),
     ...(next.githubRoutingPermissions === undefined
       ? {}
       : {

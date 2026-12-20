@@ -483,6 +483,7 @@ const revokeEnvironmentLinkRecord = Effect.fn("relay.api.client.revokeEnvironmen
     readonly userId: string;
     readonly environmentId: string;
     readonly environmentPublicKey: string;
+    readonly linkedAt?: string | undefined;
   }) {
     const transactions = yield* RelayDb.RelayTransactions;
     const links = yield* EnvironmentLinks.EnvironmentLinks;
@@ -492,6 +493,7 @@ const revokeEnvironmentLinkRecord = Effect.fn("relay.api.client.revokeEnvironmen
         const revoked = yield* links.revokeForUser({
           userId: input.userId,
           environmentId: input.environmentId,
+          ...(input.linkedAt === undefined ? {} : { linkedAt: input.linkedAt }),
         });
         if (revoked) {
           yield* credentials.revokeForEnvironmentPublicKey({
@@ -511,6 +513,8 @@ export const unlinkEnvironmentRecord = Effect.fn("relay.api.client.unlinkEnviron
     readonly environmentId: string;
     readonly managedEndpointNamespace?: string | undefined;
     readonly forceDisconnect?: boolean;
+    /** The link the client saw. Any other link, or none, changes nothing. */
+    readonly linkedAt?: string | undefined;
   }) {
     const links = yield* EnvironmentLinks.EnvironmentLinks;
     const managedEndpointProvider = yield* ManagedEndpointProvider.ManagedEndpointProvider;
@@ -518,10 +522,12 @@ export const unlinkEnvironmentRecord = Effect.fn("relay.api.client.unlinkEnviron
       userId: input.userId,
       environmentId: input.environmentId,
     });
+    // Read after the target, so a link made again while it loaded is seen here and left alone.
     const link = yield* links.getForUser({
       userId: input.userId,
       environmentId: input.environmentId,
     });
+    if (input.linkedAt !== undefined && link?.linkedAt !== input.linkedAt) return false;
     const unlinked =
       link === null
         ? false
@@ -529,7 +535,10 @@ export const unlinkEnvironmentRecord = Effect.fn("relay.api.client.unlinkEnviron
             userId: input.userId,
             environmentId: link.environmentId,
             environmentPublicKey: link.environmentPublicKey,
+            linkedAt: input.linkedAt,
           });
+    // A link made again between the lookup and the revocation stays, with its tunnel.
+    if (input.linkedAt !== undefined && !unlinked) return false;
     // Cleared before teardown, which can fail: a later link under another key shares this inbox.
     const endpointKey =
       deprovisionTarget && input.managedEndpointNamespace
@@ -557,7 +566,8 @@ export const unlinkEnvironmentRecord = Effect.fn("relay.api.client.unlinkEnviron
       target: deprovisionTarget,
       forceDisconnect,
     });
-    if (!deprovisioned) {
+    // A guarded request skips the fallback: the allocation it lost may be a relink's, not saved yet.
+    if (!deprovisioned && input.linkedAt === undefined) {
       const key = { userId: input.userId, environmentId: input.environmentId };
       const retryTarget = yield* managedEndpointProvider.prepareDeprovision(key);
       if (retryTarget !== null && (yield* links.getForUser(key)) === null) {
@@ -1185,12 +1195,15 @@ export const layerClientApi = HttpApiBuilder.group(
       .handle(
         "unlinkEnvironment",
         Effect.fn("relay.api.client.unlinkEnvironment")(function* (args) {
-          const { params } = args;
+          const { params, query } = args;
           const { userId } = yield* RelayClientPrincipal;
           const unlinked = yield* unlinkEnvironmentRecord({
             userId,
             environmentId: params.environmentId,
             managedEndpointNamespace: config.managedEndpointNamespace,
+            linkedAt: query.linkedAt,
+            // A removal from the account drops an online host's connector, which would block it.
+            forceDisconnect: query.linkedAt !== undefined,
           }).pipe(
             Effect.catchTags({
               SqlError: () => relayInternalErrorResponse("internal_error"),
