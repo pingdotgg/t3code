@@ -286,7 +286,10 @@ export function takeReviewComments(
       .join("\n\n"),
     context,
     restore: () => {
-      if (finish()) setPending(key, mergePendingComments(comments, readPending(key)));
+      if (!finish()) return;
+      const merged = [...comments, ...readPending(key)];
+      const byId = new Map(merged.map((item) => [item.record.contextId, item]));
+      setPending(key, [...byId.values()]);
     },
     commit: finish,
   };
