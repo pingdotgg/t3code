@@ -1596,10 +1596,13 @@ function PullRequestCodeTab({
         <PullRequestMetaLine>
           <span className="flex shrink-0 items-center gap-1.5">
             <span className="tabular-nums">
-              {gt("{count, plural, one {{count} file} other {{count} files}}", {
-                count: fileCount,
-              })}
-              {fileCountSuffix}
+              {fileCountSuffix === ""
+                ? gt("{count, plural, one {{count} file} other {{count} files}}", {
+                    count: fileCount,
+                  })
+                : gt("{count, plural, one {{count}+ files} other {{count}+ files}}", {
+                    count: fileCount,
+                  })}
             </span>
             {hiddenTestFilesLabel !== null && (files.length > 0 || nextCursor !== null) ? (
               <span className="hidden items-center gap-1.5 @2xl:flex">
