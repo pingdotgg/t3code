@@ -24,6 +24,8 @@ import type {
 import { decodeJsonResult } from "@t3tools/shared/schemaJson";
 import type { TrackerIssueSummary } from "@t3tools/source-control-core/server/IssueTracker";
 
+import { noteIdOf, RawAwardEmojiNodesSchema, toReactions } from "./gitLabMergeRequestJson.ts";
+
 /** GitLab's ceiling on `per_page`, which is what every bounded read asks for. */
 export const PAGE_SIZE = 100;
 
@@ -365,6 +367,7 @@ export function decodeIssueNotesJson(raw: string): Result.Result<GitLabIssueNote
         body,
         createdAt: value.created_at,
         url: null,
+        reactions: [],
       });
     }
     return { comments, events, rawCount: rows.length };
@@ -519,18 +522,59 @@ export function decodeTemplateJson(
   }));
 }
 
-/**
- * Match the REST comment page. Alias the issue and backward pagination fields so the merge
- * request decoder can read them. GitLab exposes awards on the issue itself only through REST.
- */
-export const ISSUE_AWARD_EMOJI_GRAPHQL_QUERY = `query($fullPath: ID!, $iid: String!, $cursor: String) {
+// Reading both on one connection keeps reactions attached when newer notes appear or disappear.
+export const ISSUE_COMMENTS_GRAPHQL_QUERY = `query($fullPath: ID!, $iid: String!, $cursor: String) {
   currentUser { username }
   project(fullPath: $fullPath) {
-    mergeRequest: issue(iid: $iid) {
+    issue(iid: $iid) {
       notes(filter: ONLY_COMMENTS, last: ${PAGE_SIZE}, before: $cursor) {
-        pageInfo { hasNextPage: hasPreviousPage endCursor: startCursor }
-        nodes { id awardEmoji { nodes { name user { username } } } }
+        pageInfo { hasPreviousPage startCursor }
+        nodes {
+          id body created_at: createdAt author { username name avatar_url: avatarUrl }
+          awardEmoji { nodes { name user { username } } }
+        }
       }
     }
   }
 }`;
+
+const CommentSchema = Schema.Struct({
+  ...RawNoteSchema.fields,
+  id: Schema.String,
+  awardEmoji: RawAwardEmojiNodesSchema,
+});
+const NotesSchema = Schema.Struct({
+  pageInfo: Schema.Struct({
+    hasPreviousPage: Schema.Boolean,
+    startCursor: Schema.NullOr(Schema.String),
+  }),
+  nodes: Schema.Array(CommentSchema),
+});
+const decodeComments = decodeJsonResult(
+  Schema.Struct({
+    data: Schema.Struct({
+      currentUser: Schema.NullOr(RawUserSchema),
+      project: Schema.Struct({ issue: Schema.Struct({ notes: NotesSchema }) }),
+    }),
+  }),
+);
+
+export function decodeIssueCommentsJson(raw: string) {
+  return Result.map(decodeComments(raw), ({ data }) => {
+    const { nodes, pageInfo } = data.project.issue.notes;
+    const comments: IssueComment[] = [];
+    for (const note of nodes) {
+      const id = noteIdOf(note.id);
+      if (id === null) continue;
+      comments.push({
+        id,
+        author: toActor(note.author),
+        body: note.body ?? "",
+        createdAt: note.created_at,
+        url: null,
+        reactions: toReactions(note.awardEmoji, data.currentUser?.username ?? null),
+      });
+    }
+    return { comments, nextCursor: pageInfo.hasPreviousPage ? pageInfo.startCursor : null };
+  });
+}

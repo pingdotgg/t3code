@@ -1174,7 +1174,7 @@ export const AWARD_EMOJI_GRAPHQL_QUERY = `query($fullPath: ID!, $iid: String!, $
   }
 }`;
 
-const RawAwardEmojiNodesSchema = Schema.optional(
+export const RawAwardEmojiNodesSchema = Schema.optional(
   Schema.NullOr(
     Schema.Struct({
       nodes: Schema.optional(
@@ -1254,7 +1254,7 @@ const RawAwardEmojiPageSchema = Schema.Struct({
 
 const decodeAwardEmojiPage = decodeJsonResult(RawAwardEmojiPageSchema);
 
-function toReactions(
+export function toReactions(
   nodes: typeof RawAwardEmojiNodesSchema.Type,
   viewer: string | null,
 ): ReadonlyArray<PullRequestReaction> {
@@ -1303,7 +1303,7 @@ function textEditedAt(
     : null;
 }
 
-function noteIdOf(gid: string | null | undefined): string | null {
+export function noteIdOf(gid: string | null | undefined): string | null {
   const id = trimmed(gid)?.split("/").at(-1);
   return id !== undefined && /^\d+$/.test(id) ? id : null;
 }

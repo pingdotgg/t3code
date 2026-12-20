@@ -1,7 +1,5 @@
 /**
- * GitLab's issue tracker over `glab api`. GitLab pages by offset, so every cursor is a page
- * number. Notes, label events, linked merge requests and awards are separate endpoints, joined
- * into the detail.
+ * GitLab's issue tracker over `glab api`. Comments use a GraphQL cursor and REST pages are numbered.
  */
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
@@ -34,14 +32,14 @@ import {
   decodeStateEventsJson,
   decodeTemplateEntriesJson,
   decodeTemplateJson,
-  ISSUE_AWARD_EMOJI_GRAPHQL_QUERY,
+  decodeIssueCommentsJson,
+  ISSUE_COMMENTS_GRAPHQL_QUERY,
   ISSUE_STATES,
   PAGE_SIZE,
   type GitLabTemplateEntry,
 } from "./gitLabIssueJson.ts";
 import {
   awardReactions,
-  decodeAwardEmojiJson,
   decodeAwardListJson,
   decodeOwnAwardIdJson,
   decodeViewerJson,
@@ -103,20 +101,12 @@ function parsePage(cursor: string | undefined): number | null {
   return /^[1-9]\d{0,6}$/.test(cursor) ? Number(cursor) : null;
 }
 
-/**
- * A comments cursor: the next REST page of notes and, after a colon, where GraphQL's awards for
- * that page start. The two page alike, so a page of comments is joined with its own awards.
- */
+/** Keep the REST page alongside the GraphQL cursor in case the host rejects the query. */
 function parseCommentsCursor(
   cursor: string,
-): { readonly page: number; readonly awards: string | null } | null {
+): { readonly page: number; readonly cursor: string | undefined } | null {
   const match = /^([1-9]\d{0,6})(?::(.{1,512}))?$/.exec(cursor);
-  return match === null ? null : { page: Number(match[1]), awards: match[2] ?? null };
-}
-
-function commentsCursor(notesNext: string | null, awardsNext: string | null): string | null {
-  if (notesNext === null) return null;
-  return awardsNext === null ? notesNext : `${notesNext}:${awardsNext}`;
+  return match === null ? null : { page: Number(match[1]), cursor: match[2] };
 }
 
 /**
@@ -418,36 +408,43 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
       return events;
     });
 
-    const awards = (input: {
+    const commentsPage = (input: {
+      readonly path: string;
+      readonly page: number;
       readonly cwd: string;
       readonly host: string;
       readonly scope: string;
       readonly number: number;
       readonly operation: string;
       readonly cursor?: string | undefined;
-    }) =>
-      read({
+    }) => {
+      const fallback = () =>
+        notesPage(input).pipe(Effect.map(({ comments, nextCursor }) => ({ comments, nextCursor })));
+      if (input.page > 1 && !input.cursor) return fallback();
+      return read({
         cwd: input.cwd,
         host: input.host,
         operation: input.operation,
         path: "graphql",
         method: "POST",
         body: {
-          query: ISSUE_AWARD_EMOJI_GRAPHQL_QUERY,
+          query: ISSUE_COMMENTS_GRAPHQL_QUERY,
           variables: {
             fullPath: input.scope.trim(),
             iid: String(input.number),
             cursor: input.cursor ?? null,
           },
         },
-        decode: decodeAwardEmojiJson,
+        decode: decodeIssueCommentsJson,
       }).pipe(
+        Effect.map(({ comments, nextCursor }) => ({
+          comments,
+          nextCursor: nextCursor === null ? null : `${input.page + 1}:${nextCursor}`,
+        })),
         // GitLab before 16.1 has no `Note.awardEmoji`; comments then load without reactions.
-        Effect.catchIf(
-          (error) => error.reason === "failed",
-          () => Effect.succeed(null),
-        ),
+        Effect.catchIf((error) => error.reason === "failed", fallback),
       );
+    };
 
     const linked = (input: {
       readonly cwd: string;
@@ -584,7 +581,9 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
                   ),
                 ),
                 viewer({ cwd: input.cwd, host: input.host, operation: "getIssue" }),
-                notesPage({
+                commentsPage({
+                  scope: input.scope,
+                  number,
                   cwd: input.cwd,
                   host: input.host,
                   path,
@@ -611,13 +610,6 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
                   path,
                   endpoint: "related_merge_requests",
                 }),
-                awards({
-                  cwd: input.cwd,
-                  host: input.host,
-                  scope: input.scope,
-                  number,
-                  operation: "getIssue",
-                }),
                 read({
                   cwd: input.cwd,
                   host: input.host,
@@ -639,7 +631,6 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
               stateEvents,
               closing,
               related,
-              awardPage,
               issueAwards,
             ]) => {
               const closingKeys = new Set(
@@ -651,11 +642,8 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
                 viewerPermissions: VIEWER_PERMISSIONS,
                 states: ISSUE_STATES,
                 reactions: awardReactions(issueAwards, viewerLogin),
-                comments: notes.comments.map((comment) => ({
-                  ...comment,
-                  reactions: awardPage?.reactionsByNoteId.get(comment.id) ?? [],
-                })),
-                commentsCursor: commentsCursor(notes.nextCursor, awardPage?.nextCursor ?? null),
+                comments: notes.comments,
+                commentsCursor: notes.nextCursor,
                 events: [
                   ...systemEvents.map((event) =>
                     withMentionReference(event, issue.url, input.scope),
@@ -681,37 +669,8 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
           ? Effect.fail(refused("getComments", "The cursor was not one GitLab handed out."))
           : issuePath(input, "getComments").pipe(
               Effect.flatMap(({ number, path }) =>
-                Effect.all(
-                  [
-                    notesPage({
-                      cwd: input.cwd,
-                      host: input.host,
-                      path,
-                      page: cursor.page,
-                      operation: "getComments",
-                    }),
-                    // Without its awards cursor a later page's awards cannot be found.
-                    cursor.awards === null && cursor.page > 1
-                      ? Effect.succeed(null)
-                      : awards({
-                          cwd: input.cwd,
-                          host: input.host,
-                          scope: input.scope,
-                          number,
-                          operation: "getComments",
-                          cursor: cursor.awards ?? undefined,
-                        }),
-                  ],
-                  { concurrency: 2 },
-                ),
+                commentsPage({ ...input, ...cursor, number, path, operation: "getComments" }),
               ),
-              Effect.map(([notes, awardPage]) => ({
-                comments: notes.comments.map((comment) => ({
-                  ...comment,
-                  reactions: awardPage?.reactionsByNoteId.get(comment.id) ?? [],
-                })),
-                nextCursor: commentsCursor(notes.nextCursor, awardPage?.nextCursor ?? null),
-              })),
             );
       },
 

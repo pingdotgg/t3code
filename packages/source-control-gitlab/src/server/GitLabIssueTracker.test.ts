@@ -40,12 +40,6 @@ function answer(path: string): string {
   if (path.startsWith("projects/acme%2Fweb/issues/42/notes")) {
     return encode([
       {
-        id: 7,
-        body: "Repro attached.",
-        author: { username: "julius" },
-        created_at: "2026-07-02T00:00:00Z",
-      },
-      {
         id: 8,
         body: "unassigned @theo",
         author: { username: "theo" },
@@ -125,12 +119,15 @@ function answer(path: string): string {
       data: {
         currentUser: { username: "julius" },
         project: {
-          mergeRequest: {
+          issue: {
             notes: {
-              pageInfo: { hasNextPage: false },
+              pageInfo: { hasPreviousPage: false, startCursor: null },
               nodes: [
                 {
                   id: "gid://gitlab/Note/7",
+                  body: "Repro attached.",
+                  author: { username: "julius" },
+                  created_at: "2026-07-02T00:00:00Z",
                   awardEmoji: {
                     nodes: [
                       { name: "thumbsup", user: { username: "julius" } },
