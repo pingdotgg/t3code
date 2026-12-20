@@ -177,7 +177,7 @@ export function buildExpandedImagePreview(
   onCopySnapshot?: (id: string) => Promise<void>,
   draft?: {
     saveEdit: (id: string, file: File) => Promise<EditedImage | null>;
-    copyReference: (id: string) => Promise<void>;
+    copyReference: ((id: string) => Promise<void>) | undefined;
   },
 ): ExpandedImagePreview | null {
   const selected = images.find((image) => image.id === selectedImageId);
@@ -222,12 +222,13 @@ export function buildExpandedImagePreview(
   if (selectedIndex < 0) {
     return null;
   }
+  const copyReference = draft?.copyReference;
   return {
     images: previewableImages.map((image) => ({
       src: image.src,
       name: image.name,
       mimeType: image.mimeType,
-      onCopyImageReference: draft ? () => draft.copyReference(image.id) : undefined,
+      onCopyImageReference: copyReference ? () => copyReference(image.id) : undefined,
       ...(draft && image.file
         ? {
             edit: {

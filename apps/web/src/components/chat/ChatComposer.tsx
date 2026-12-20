@@ -1005,7 +1005,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     const preview =
       buildExpandedImagePreview(composerImages, imageId, copyComposerSnapshotStable, {
         saveEdit: saveComposerImageEditStable,
-        copyReference: copyImageReferenceStable,
+        copyReference: questionAttachmentTarget === null ? copyImageReferenceStable : undefined,
       }) ??
       buildExpandedImagePreview(
         (activeEditingQueuedAttachments ?? []).flatMap(({ attachment, url }) =>
