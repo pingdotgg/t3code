@@ -558,7 +558,7 @@ export function createEnvironmentThreadShellAtoms(input: {
       thread.settledOverride === null &&
       thread.pinnedAt == null &&
       get(input.catalogValueAtom).entries.get(handoff.environmentId)?.enabled === true &&
-      !get(environmentThreadIndexAtom(handoff.environmentId)).has(handoff.threadId);
+      get(continuationMissingAtom(threadKey(handoff)));
     const key = `${environmentId}:${request ?? ""}:${remote}:${fallback}`;
     let value = byEnvironment.get(key);
     if (value === undefined) {
@@ -1231,25 +1231,35 @@ export function createEnvironmentThreadShellAtoms(input: {
       );
     });
   });
+  const shellLiveAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) => get(input.shellStateAtom(environmentId)).status === "live"),
+  );
   let previousMovedCopyKeys: ReadonlySet<string> = NO_HIDDEN_THREADS;
   const movedCopyKeysAtom = Atom.make((get) => {
     const next = new Set<string>();
+    let predecessors: Map<string, string> | undefined;
     const enabled = new Set(enabledEnvironmentIds(get(input.catalogValueAtom)));
     for (const environmentId of enabled) {
       for (const thread of get(environmentThreadsAtom(environmentId))) {
         const handoff = thread.handoff;
-        if (
-          handoff?.state === "departed" &&
-          enabled.has(handoff.environmentId) &&
-          !get(environmentThreadIndexAtom(handoff.environmentId)).has(handoff.threadId) &&
-          get(
-            continuationGoneAtom(
-              threadKey({ environmentId: handoff.environmentId, threadId: handoff.threadId }),
-            ),
-          )
-        ) {
+        if (handoff?.state !== "departed" || !enabled.has(handoff.environmentId)) continue;
+        const target = get(environmentThreadIndexAtom(handoff.environmentId)).get(handoff.threadId);
+        if (target === undefined && get(continuationGoneAtom(threadKey(handoff)))) {
           next.add(threadKey({ environmentId, threadId: thread.id }));
+        } else if (
+          target?.handoff?.state === "departed" &&
+          get(shellLiveAtom(handoff.environmentId))
+        ) {
+          predecessors ??= new Map();
+          predecessors.set(threadKey(handoff), threadKey({ environmentId, threadId: thread.id }));
         }
+      }
+    }
+    // Follow confirmed removals back through live moves. A cached hop keeps its recovery copy.
+    if (predecessors) {
+      for (const removed of next) {
+        const previous = predecessors.get(removed);
+        if (previous !== undefined) next.add(previous);
       }
     }
     if (
@@ -1261,6 +1271,17 @@ export function createEnvironmentThreadShellAtoms(input: {
     previousMovedCopyKeys = next;
     return next;
   }).pipe(Atom.withLabel("environment-moved-copy-keys"));
+
+  const continuationMissingAtom = Atom.family((key: string) => {
+    const { environmentId, threadId } = parseThreadKey(key);
+    return Atom.make((get) => {
+      const target = get(environmentThreadIndexAtom(environmentId)).get(threadId);
+      return (
+        target === undefined ||
+        (target.handoff?.state === "departed" && get(movedCopyKeysAtom).has(key))
+      );
+    });
+  });
 
   const anyEnvironmentHidingAtom = Atom.make((get) =>
     Array.from(enabledEnvironmentIds(get(input.catalogValueAtom))).some(
