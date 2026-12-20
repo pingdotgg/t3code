@@ -97,17 +97,16 @@ export function pdfPageText(
 // to σ because lowercasing a whole page turns a word-final Σ into ς, but a lone run's into σ.
 // Lowercasing İ adds a combining dot; dropping it lets a typed "i" find Turkish İ, as Find in
 // thread does.
-function foldPdfFindCharacters(text: string) {
+function foldPdfFindCharacters(text: string, dropTurkishDot = true) {
   // NFC makes a letter and its separate accent the one character a query types. It follows the
   // lowercasing, which lets more compose (capital iota takes a diaeresis, lowercase an acute too),
   // and the dropped dot, which lets the marks behind it join the i.
   // Limit NFKC to fullwidth letters and digits and Latin ligatures: 10² is not 102.
-  return text
+  const normalized = text
     .toLowerCase()
     .replace(/[\uff10-\uff19\uff41-\uff5a\ufb00-\ufb06]/g, (char) => char.normalize("NFKC"))
-    .normalize("NFC")
-    .replace(/i\u0307/g, "i")
-    .normalize("NFC")
+    .normalize("NFC");
+  return (dropTurkishDot ? normalized.replace(/i\u0307/g, "i").normalize("NFC") : normalized)
     .replace(/ς/g, "σ")
     .replace(/[\u2010\u2011]/g, "-")
     .replace(/[\u2018-\u201b]/g, "'")
@@ -177,18 +176,40 @@ function foldPdfFindGroup(parts: readonly { text: string; run: number }[]) {
   const sources = new Map<string, { runs: number[]; next: number }>();
   for (const part of parts)
     for (const char of part.text)
-      for (const unit of foldPdfFindCharacters(char).normalize("NFD")) {
+      for (const unit of foldPdfFindCharacters(char, false).normalize("NFD")) {
         const source = sources.get(unit) ?? { runs: [], next: 0 };
         source.runs.push(part.run);
         sources.set(unit, source);
       }
-  const joined = foldPdfFindCharacters(parts.map((part) => part.text).join(""));
-  return Array.from(joined, (char) => {
+  const unfolded = foldPdfFindCharacters(parts.map((part) => part.text).join(""), false);
+  const chars = Array.from(unfolded, (char) => {
     const runs: number[] = [];
     for (const unit of char.normalize("NFD")) {
       const source = sources.get(unit);
       const run = source?.runs[source.next++];
       if (run !== undefined && !runs.includes(run)) runs.push(run);
+    }
+    return { char, runs: runs.length > 0 ? runs : [parts[0]!.run] };
+  });
+  if (!unfolded.includes("i\u0307")) return chars;
+  // Merge a dropped Turkish dot onto its i after tracing so a split dot run stays highlighted.
+  for (let index = 0; index + 1 < chars.length; index++) {
+    if (chars[index]!.char !== "i" || chars[index + 1]!.char !== "\u0307") continue;
+    for (const run of chars[index + 1]!.runs)
+      if (!chars[index]!.runs.includes(run)) chars[index]!.runs.push(run);
+    chars.splice(index + 1, 1);
+  }
+  const recomposed = Array.from(unfolded.replace(/i\u0307/g, "i").normalize("NFC"));
+  if (recomposed.length === chars.length) return chars;
+  const merged = chars.flatMap(({ char, runs }) =>
+    Array.from(char.normalize("NFD"), (unit) => ({ unit, runs })),
+  );
+  return recomposed.map((char) => {
+    const runs: number[] = [];
+    for (const unit of char.normalize("NFD")) {
+      const hit = merged.findIndex((entry) => entry.unit === unit);
+      if (hit !== -1)
+        for (const run of merged.splice(hit, 1)[0]!.runs) if (!runs.includes(run)) runs.push(run);
     }
     return { char, runs: runs.length > 0 ? runs : [parts[0]!.run] };
   });
