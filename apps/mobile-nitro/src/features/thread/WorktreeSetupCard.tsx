@@ -32,6 +32,7 @@ import { useTheme } from "../../ui/theme.ts";
 import { resolveWorktreeSetupSnapshot, worktreeSetupCardMode } from "./worktreeSetupState.ts";
 
 export interface WorktreeSetupCardProps {
+  readonly threadKey: string;
   readonly snapshot: WorktreeSetupSnapshot;
   readonly turnStarted: boolean;
   readonly onCancel: () => void;
@@ -149,9 +150,9 @@ let detailsNative: T3UIKit | undefined;
 let detailsSessions = 0;
 const uikit = () => (detailsNative ??= new T3UIKit());
 
-export function syncWorktreeSetupDetails(props: WorktreeSetupCardProps | null) {
+export function syncWorktreeSetupDetails(threadKey: string, props: WorktreeSetupCardProps | null) {
   const current = appAtomRegistry.get(detailsAtom);
-  if (current === null) return;
+  if (current?.threadKey !== threadKey) return;
   if (props === null) {
     appAtomRegistry.set(detailsAtom, null);
     uikit().dismissSheet();

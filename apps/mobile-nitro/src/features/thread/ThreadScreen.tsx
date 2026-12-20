@@ -1634,7 +1634,8 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
       }),
   );
 
-  const pendingMessage = useAtomValue(threadPendingMessageAtom(scopedThreadKey(threadRef)));
+  const threadKey = scopedThreadKey(threadRef);
+  const pendingMessage = useAtomValue(threadPendingMessageAtom(threadKey));
   const outboxEntry = useMemo(
     () => (pendingMessage === null ? null : pendingMessageEntry(pendingMessage)),
     [pendingMessage],
@@ -1682,6 +1683,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
       worktreeSetupSnapshot === null
         ? null
         : {
+            threadKey,
             snapshot: worktreeSetupSnapshot,
             turnStarted: setupTurnStarted,
             onCancel: () =>
@@ -1693,7 +1695,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
               ),
             onWorkLocally: null,
           },
-    [worktreeSetupSnapshot, setupTurnStarted, environmentId, threadId],
+    [worktreeSetupSnapshot, setupTurnStarted, environmentId, threadId, threadKey],
   );
   const preparingWorktree =
     worktreeSetupProps === null && (latestRun?.status === "preparing" || shellPreparing);
@@ -1705,9 +1707,10 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
       (latestRun?.status === "preparing" || worktreeSetupSnapshot?.phase === "running"));
   useEffect(() => {
     syncWorktreeSetupDetails(
+      threadKey,
       !setupLive && worktreeSetupProps?.snapshot.phase === "running" ? null : worktreeSetupProps,
     );
-  }, [setupLive, worktreeSetupProps]);
+  }, [threadKey, setupLive, worktreeSetupProps]);
 
   const prewarmedEntriesRef = useRef<{
     readonly environmentId: string;
