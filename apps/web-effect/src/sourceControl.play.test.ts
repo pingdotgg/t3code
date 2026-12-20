@@ -773,6 +773,21 @@ it.effect(
       yield* play.click(option);
       yield* play.expect(comment).toHaveValue("Thanks @theo, see #138 ");
 
+      // A mention completes inside parentheses, and the list stays closed after it.
+      const inParens = "Thanks @theo, see #138 (@th)";
+      yield* play.fire(comment, "input", {
+        value: inParens,
+        selectionStart: inParens.length - 1,
+        selectionEnd: inParens.length - 1,
+        composing: false,
+        inputType: "insertText",
+      });
+      yield* TestClock.adjust("200 millis");
+      yield* play.keydown(comment, "Enter");
+      yield* play.expect(comment).toHaveValue("Thanks @theo, see #138 (@theo)");
+      yield* TestClock.adjust("200 millis");
+      yield* play.expect(HtmlLocator.role("option", { name: /theo/ })).toBeAbsent();
+
       // Escape closes the list for the token being typed, without leaving the box.
       yield* typed("Thanks @theo, see #138 and @");
       yield* TestClock.adjust("200 millis");
