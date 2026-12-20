@@ -176,13 +176,16 @@ describe("DocumentText", () => {
           `${box("<w:checked/>")}<w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>Shown</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>` +
           '<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> IF </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>' +
           `${box("<w:checked/>")}<w:r><w:t>Inner</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>` +
+          // The whole field, with its cached result, can sit in one run.
+          '<w:p><w:r><w:t>One:</w:t><w:fldChar w:fldCharType="begin"><w:ffData><w:ddList><w:result w:val="1"/><w:listEntry w:val="Small"/><w:listEntry w:val="Large"/></w:ddList></w:ffData></w:fldChar>' +
+          '<w:instrText xml:space="preserve"> FORMDROPDOWN </w:instrText><w:fldChar w:fldCharType="separate"/><w:t>Large</w:t><w:fldChar w:fldCharType="end"/></w:r></w:p>' +
           "</w:body></w:document>",
       });
       NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
       const stale = path + "-v30.txt";
       NodeFS.writeFileSync(stale, "Paid\nShipped");
       const expected =
-        "☒ Paid\n☐ Shipped\n☒ Signed\n☐ Filed\nSize: Large Red\nSecret\n☐ Open\nWord: Large\nSplit: Large\n☒ Seen\n☒ Late\nHid: Large\nRange: x\nEmpty: x\nKept\nShown\n☒ Inner";
+        "☒ Paid\n☐ Shipped\n☒ Signed\n☐ Filed\nSize: Large Red\nSecret\n☐ Open\nWord: Large\nSplit: Large\n☒ Seen\n☒ Late\nHid: Large\nRange: x\nEmpty: x\nKept\nShown\n☒ Inner\nOne:Large";
       expect(yield* Effect.promise(() => extractDocumentText(path, ".docx"))).toBe(expected);
       const sidecar = yield* documents.ensure(path);
       expect(sidecar).toBe(path + "-v31.txt");

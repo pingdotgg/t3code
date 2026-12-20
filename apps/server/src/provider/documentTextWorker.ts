@@ -1849,46 +1849,45 @@ function xml(
       }
       return;
     }
-    // The next visible text settles an open form field: a drop-down result that already holds the
-    // choice (Word) replaces the added one, and a space after a check box replaces the mark's own.
+    // Legacy form fields keep their shown value only in ffData. Word also caches a drop-down's choice
+    // as result text, which then replaces the added one; a space typed after a check box replaces the
+    // mark's own. A run can hold a whole field, so its parts are read in order.
     if (extension === ".docx" && node.name === "r" && !stack.some((c) => c.name === "del")) {
-      const shown = children(node)
-        .filter((c) => c.name === "t")
-        .flatMap((c) => c.children)
-        .join("");
-      if (shown) {
-        if (formChoice && /\S/.test(shown))
-          formChoice = void formChoice.run.children.splice(formChoice.at, 1);
-        if (formMark && /^\s/.test(shown))
-          formMark.run.children[formMark.at] = (
-            formMark.run.children[formMark.at] as string
-          ).trimEnd();
-        formMark = undefined;
-      }
-      if (children(node).some((c) => c.name === "fldChar" && c.attrs.fldCharType === "end"))
-        formChoice = undefined;
-    }
-    // Legacy form fields keep the shown check box state or drop-down choice in ffData; Word fills a
-    // drop-down's result with the choice, LibreOffice leaves it empty, and a check box has none.
-    if (extension === ".docx" && node.name === "r") {
-      const begin = children(node).find(
-        (c) => c.name === "fldChar" && c.attrs.fldCharType === "begin",
-      );
-      const data = childNamed(begin, "ffData");
-      const box = childNamed(data, "checkBox");
-      const list = childNamed(data, "ddList");
-      const state = childNamed(box, "checked") ?? childNamed(box, "default");
-      const choice = childNamed(list, "result") ?? childNamed(list, "default");
-      const value = box
-        ? (state && wordVanish(state.attrs) ? "☒" : "☐") + " "
-        : children(list).filter((c) => c.name === "listEntry")[Number(choice?.attrs.val ?? 0)]
-            ?.attrs.val;
-      if (value) {
-        const field = { run: node, at: node.children.indexOf(begin!) };
-        node.children.splice(field.at, 0, value);
-        node.hasText = true;
-        if (box) formMark = field;
-        else formChoice = field;
+      for (let at = 0; at < node.children.length; at++) {
+        const part = node.children[at]!;
+        if (typeof part === "string") continue;
+        if (part.name === "t") {
+          const shown = part.children.join("");
+          if (!shown) continue;
+          if (formChoice && /\S/.test(shown)) {
+            formChoice.run.children.splice(formChoice.at, 1);
+            if (formChoice.run === node) at--;
+            formChoice = undefined;
+          }
+          if (formMark && /^\s/.test(shown))
+            formMark.run.children[formMark.at] = (
+              formMark.run.children[formMark.at] as string
+            ).trimEnd();
+          formMark = undefined;
+        } else if (part.name === "fldChar" && part.attrs.fldCharType === "end") {
+          formChoice = undefined;
+        } else if (part.name === "fldChar" && part.attrs.fldCharType === "begin") {
+          const data = childNamed(part, "ffData");
+          const box = childNamed(data, "checkBox");
+          const list = childNamed(data, "ddList");
+          const state = childNamed(box, "checked") ?? childNamed(box, "default");
+          const choice = childNamed(list, "result") ?? childNamed(list, "default");
+          const value = box
+            ? (state && wordVanish(state.attrs) ? "☒" : "☐") + " "
+            : children(list).filter((c) => c.name === "listEntry")[Number(choice?.attrs.val ?? 0)]
+                ?.attrs.val;
+          if (!value) continue;
+          node.children.splice(at, 0, value);
+          node.hasText = true;
+          if (box) formMark = { run: node, at };
+          else formChoice = { run: node, at };
+          at++;
+        }
       }
     }
     if (
