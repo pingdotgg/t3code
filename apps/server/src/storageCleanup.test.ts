@@ -1344,6 +1344,88 @@ it.live("removes a task folder's clean worktrees and keeps the one with uncommit
   ),
 );
 
+it.live("keeps a task folder a thread starts using while its teardown command runs", () =>
+  runCleanupTest(
+    Effect.gen(function* () {
+      const { service, fs, repo, command, setTaskFolders, setThreads } = yield* cleanupFixture();
+      const folder = `${repo}/dist/api`;
+      yield* fs.makeDirectory(folder, { recursive: true });
+      yield* command(folder, ["init", "-b", "main"]);
+      yield* command(folder, ["config", "user.email", "cleanup@example.test"]);
+      yield* command(folder, ["config", "user.name", "Cleanup test"]);
+      yield* fs.writeFileString(`${folder}/tracked.txt`, "original\n");
+      yield* command(folder, ["add", "."]);
+      yield* command(folder, ["commit", "-m", "initial"]);
+      yield* fs.writeFileString(
+        `${repo}/t3.json`,
+        JSON.stringify({
+          worktreeLayout: {
+            create:
+              'git worktree add -q -b "$T3_WORKTREE_BRANCH" "$T3_WORKTREE_PROJECT_PATH" main && git -C dist/api worktree add -q -b "$T3_WORKTREE_BRANCH" "$T3_WORKTREE_PROJECT_PATH/dist/api" main',
+            remove: "true",
+          },
+        }),
+      );
+      yield* command(repo, ["add", "t3.json"]);
+      yield* command(repo, ["commit", "-m", "teardown"]);
+      const context = yield* Layer.build(
+        layerTaskFoldersWithGit({
+          workspaceRoot: repo,
+          trackedFolders: [{ name: "api", path: folder }],
+          thread: null,
+        }).pipe(Layer.provide(NodeCrypto.layer)),
+      );
+      yield* Effect.provideContext(approveLayoutCommands, context);
+      const taskFolders = Context.get(context, TaskFolders.TaskFolders);
+      const plan = yield* taskFolders.plan({ projectId: ProjectId.make("project-1") });
+      const { taskFolder } = yield* taskFolders.create({
+        plan: plan!,
+        branch: "task",
+        projectStart: { refName: "main", baseRefName: "main" },
+        startFromOrigin: false,
+        projectCommands: "permitted",
+      });
+      const root = taskFolder.root;
+      const idle = shell({ branch: "task", worktreePath: taskFolder.projectPath });
+      const joined = shell({
+        id: ThreadId.make("thread-joined"),
+        branch: "task",
+        worktreePath: root,
+        lineage: {
+          rootThreadId: ThreadId.make("thread-joined"),
+          parentThreadId: null,
+          relationshipToParent: null,
+        },
+        createdAt: at(0),
+        updatedAt: at(0),
+      });
+      setThreads([idle]);
+      // A new thread starts at the folder's root while the project's teardown runs.
+      setTaskFolders({
+        find: taskFolders.find,
+        remove: (input) =>
+          taskFolders.remove({
+            ...input,
+            inspect: (checkout, phase) => {
+              if (phase === "teardown") setThreads([idle, joined]);
+              return input.inspect!(checkout, phase);
+            },
+          }),
+      });
+
+      const report = yield* service.runNow;
+
+      expect(
+        report.entries.filter(
+          (entry) => entry.path?.startsWith(root) && entry.outcome === "removed",
+        ),
+      ).toEqual([]);
+      expect(yield* fs.exists(`${root}/dist/api/tracked.txt`)).toBe(true);
+      expect(yield* fs.exists(taskFolder.projectPath)).toBe(true);
+    }),
+  ),
+);
+
 it.live.each([
   {
     name: "removes a task folder whose thread's pull request was merged",
