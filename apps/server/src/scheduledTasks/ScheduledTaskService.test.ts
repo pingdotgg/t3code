@@ -1028,6 +1028,125 @@ it.effect("a one-time task is removed once its turn completes", () =>
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
+it.effect("a one-time task whose run stopped on a usage limit follows the resumed run", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse("2026-11-01T07:00:00.000Z"));
+    const sql = yield* SqlClient.SqlClient;
+    const projectId = ProjectId.make("project:test");
+    const threadId = ThreadId.make("thread:once-limited");
+    const layer = makeScheduledTaskServiceLayer({ sql });
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      yield* seedThread(threadId, projectId);
+      const { task } = yield* service.upsert({
+        id: ScheduledTaskId.make("task:once-limited"),
+        title: "Release notes",
+        prompt: "Draft the release notes",
+        enabled: true,
+        schedule: { type: "once", runAt: "2026-11-01T07:01:00.000Z" },
+        projectId,
+        threadId,
+        workspaceStrategy: { type: "root" },
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+      });
+      const dispatched = service.subscribeList().pipe(
+        Stream.map(({ tasks }) => tasks.find((candidate) => candidate.id === task.id)),
+        Stream.filter((current) => current?.lastRunStatus === "succeeded"),
+        Stream.runHead,
+      );
+      const recordedFailure = service.subscribeList().pipe(
+        Stream.map(({ tasks }) => tasks.find((candidate) => candidate.id === task.id)),
+        Stream.filter((current) => current?.lastRunStatus === "failed"),
+        Stream.runHead,
+      );
+      const recorded = yield* Effect.forkChild(dispatched);
+      yield* TestClock.adjust("2 minutes");
+      yield* Fiber.join(recorded);
+      const failed = yield* Effect.forkChild(recordedFailure);
+      const { runs } = yield* threadManagement.getThreadRecords(threadId, ["runs"]);
+      const run = runs[0]!;
+      const limitedAt = yield* DateTime.now;
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("seed:once-limited:error-item"),
+            type: "turn-item.updated",
+            threadId,
+            occurredAt: limitedAt,
+            payload: {
+              id: TurnItemId.make("turn-item:once-limited:error"),
+              threadId,
+              runId: run.id,
+              nodeId: run.rootNodeId!,
+              providerThreadId: run.providerThreadId,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 99,
+              status: "failed",
+              title: null,
+              startedAt: limitedAt,
+              completedAt: limitedAt,
+              updatedAt: limitedAt,
+              type: "error",
+              failure: {
+                class: "usage_limit",
+                message: "Claude API rate limit reached. Try again later.",
+                code: null,
+                retryable: true,
+              },
+            },
+          },
+          {
+            id: EventId.make("seed:once-limited:failed-run"),
+            type: "run.updated",
+            threadId,
+            occurredAt: limitedAt,
+            payload: { ...run, status: "failed", completedAt: limitedAt },
+          },
+        ],
+      });
+      yield* Fiber.join(failed);
+
+      // Resume at reset continues the thread with its own message in a new run.
+      const resumedAt = yield* DateTime.now;
+      const resumedRunId = RunId.make("run:once-limited:resumed");
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("seed:once-limited:resumed-run"),
+            type: "run.created",
+            threadId,
+            occurredAt: resumedAt,
+            payload: makeRun(threadId, resumedRunId, resumedAt, {
+              ordinal: run.ordinal + 1,
+              status: "completed",
+              userMessageId: MessageId.make("limit-resume:once-limited"),
+            }),
+          },
+        ],
+      });
+      const gone = yield* Effect.forkChild(
+        service.subscribeList().pipe(
+          Stream.filter(({ tasks }) => tasks.every((candidate) => candidate.id !== task.id)),
+          Stream.runHead,
+          Effect.timeoutOption("1 minute"),
+        ),
+      );
+      yield* TestClock.adjust("1 minute");
+      const remaining = (yield* service.list()).tasks.find((candidate) => candidate.id === task.id);
+      assert.isTrue(
+        Option.isSome(yield* Fiber.join(gone)),
+        `the one-time task still reads ${remaining?.lastRunStatus}: ${remaining?.lastRunError}`,
+      );
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
 it.effect("a declined steer reads as queued until its own run starts, however long it waits", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
