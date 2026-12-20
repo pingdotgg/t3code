@@ -34,6 +34,11 @@ vi.mock("../platform/native.ts", () => ({
           "env:idle~queued-edit~run-1": {
             text: "Unsaved edit [notes.txt](t3-context://v1/file/att-1)",
           },
+          "env:stale": {
+            text: "",
+            context: { version: 1, records: [threadContextRecord(ref, "Build")] },
+          },
+          "env:stale~queued-edit~run-3": { text: "Recovered over a deleted mention" },
           "env:typing": { text: "Unsent draft" },
           "env:typing~queued-edit~run-2": { text: "Other unsaved edit" },
         },
@@ -43,6 +48,8 @@ vi.mock("../platform/native.ts", () => ({
   }),
 }));
 vi.mock("./registry.ts", () => ({ appAtomRegistry: AtomRegistry.make() }));
+
+const ref = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
 
 const {
   addComposerDraftRecord,
@@ -55,8 +62,6 @@ const {
   setNewChatTarget,
   waitForComposerDraftsLoaded,
 } = await import("./composerDrafts.ts");
-
-const ref = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
 
 it("sends the renamed thread's record for a chip written before the rename", () => {
   const before = threadContextRecord(ref, "Old title");
@@ -93,6 +98,7 @@ it("returns an edit left open at quit to its thread's composer only when that is
   // The queued message keeps its attachment, so its chip stays behind.
   expect(readComposerDraft("env:idle").text).toBe("Unsaved edit ");
   expect(readComposerDraft("env:idle~queued-edit~run-1").text).toBe("");
+  expect(readComposerDraft("env:stale").text).toBe("Recovered over a deleted mention");
   expect(readComposerDraft("env:typing").text).toBe("Unsent draft");
   expect(readComposerDraft("env:typing~queued-edit~run-2").text).toBe("");
 });

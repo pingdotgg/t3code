@@ -315,6 +315,41 @@ it("leaves an Escape the composer does not handle unclaimed for app commands", a
   expect(reached).toEqual([false]);
 });
 
+it("leaves an Escape to the input method while the editor is composing", async () => {
+  const reached: boolean[] = [];
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.key === "Escape") reached.push(event.defaultPrevented);
+  };
+  window.addEventListener("keydown", onKeyDown);
+  using _listener = { [Symbol.dispose]: () => window.removeEventListener("keydown", onKeyDown) };
+  let composerCalls = 0;
+  await using screen = await mountEditor("", true, [], undefined, () => {
+    composerCalls += 1;
+    return false;
+  });
+  const { editor } = screen;
+  await act(async () => {
+    editor.view.focus();
+    editor.view.dom.dispatchEvent(new CompositionEvent("compositionstart"));
+  });
+  expect(editor.view.composing).toBe(true);
+  // Some browsers report isComposing false on an Escape the input method still owns.
+  await act(async () => {
+    editor.view.dom.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Escape",
+        code: "Escape",
+        keyCode: 27,
+        isComposing: false,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+  expect(composerCalls).toBe(0);
+  expect(reached.every((claimed) => claimed)).toBe(true);
+});
+
 it.each([true])(
   "composes an umlaut without wrapping the preedit text (rich text: %s)",
   async (richTextEnabled) => {
