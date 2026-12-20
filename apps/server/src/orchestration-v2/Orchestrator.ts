@@ -8015,14 +8015,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           toProviderInstanceId: input.modelSelection.instanceId,
           coveredRunOrdinals: { from: Math.max(1, contextBoundary), to: targetRun.ordinal },
           strategy: "full_thread_summary",
-          items: yield* readHandoffItems(
-            input.command.threadId,
-            contextBoundary === 0
-              ? undefined
-              : input.projection.runs
-                  .filter((run) => run.ordinal >= contextBoundary)
-                  .map((run) => run.id),
-          ),
+          items: yield* readHandoffItems(input.command.threadId, [
+            ...(contextBoundary === 0 ? [null] : []),
+            ...input.projection.runs
+              .filter(
+                (run) =>
+                  run.ordinal >= contextBoundary &&
+                  (run.id === targetRun.id || isHandoffSourceRun(run)),
+              )
+              .map((run) => run.id),
+          ]),
           runs: input.projection.runs,
           createdAt: now,
         })
@@ -8581,12 +8583,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         return;
       }
       const turn = latestProviderTurnForAttempt(projection.providerTurns, source.activeAttemptId);
+      const steeringRestart =
+        projection.attempts.find((attempt) => attempt.id === source.activeAttemptId)?.reason ===
+        "steering_restart";
       const resumed =
         source.status === "cancelled" &&
         turn?.nativeTurnRef?.strength === "weak" &&
         source.manualContinuationOfRunId !== undefined &&
-        projection.attempts.find((attempt) => attempt.id === source.activeAttemptId)?.reason !==
-          "steering_restart"
+        !steeringRestart
           ? unsentManualContinuationSource(
               source,
               yield* projectionStore
@@ -8618,6 +8622,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         if (
           turnItems.every(
             (item) =>
+              // A steer replaces the prompt and root but keeps the run, including earlier output.
+              (steeringRestart &&
+                (item.providerTurnId === null
+                  ? item.nodeId !== source.rootNodeId
+                  : item.providerTurnId !== turn.id)) ||
               (item.type === "user_message" && item.messageId === prompt.id) ||
               (item.providerTurnId === null &&
                 (item.type === "system_notice" ||
@@ -8692,6 +8701,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             steerFollowUpOfRunId: source.id,
             steerFollowUpAfterRunOrdinal: 0,
             messageId: prompt.id,
+            freshContext: (resumed ?? source).freshContext,
             text: prompt.text,
             context: prompt.context,
             attachments: prompt.attachments,
@@ -9408,7 +9418,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.steerFollowUpOfRunId === undefined
         ? undefined
         : projection.runs.find((run) => run.id === command.steerFollowUpOfRunId);
-    const queueBehindRun = activeRun ?? worktreeMissingRun ?? steerFollowUpSource;
+    const heldPrompt = projection.runs.find(
+      (run) =>
+        run.status === "queued" &&
+        run.queueHeld === true &&
+        run.restartContinuationOfRunId !== undefined &&
+        userMessages.some((msg) => msg.id === run.userMessageId && msg.createdBy === "user"),
+    );
+    const queueBehindRun =
+      activeRun ??
+      worktreeMissingRun ??
+      steerFollowUpSource ??
+      (delegatedCompletion === undefined ? undefined : heldPrompt);
     const pendingMergeBackTransfers = pendingMergeBackTransfersForThread(projection);
     const startsOrQueuesRun =
       dispatchMode.type === "defer_start" ||
@@ -9451,18 +9472,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.createdBy === "user" &&
       (command.creationSource === "web" || command.creationSource === "mobile") &&
       command.scheduledTaskId === undefined;
-    const heldRuns =
-      sentByUserFromClient && startsOrQueuesRun && !worktreeSetupUnresolved
+    // A fresh question does not authorize replaying an unconfirmed prompt or skipping past it.
+    const heldRunsToRelease =
+      sentByUserFromClient && startsOrQueuesRun && !worktreeSetupUnresolved && !heldPrompt
         ? projection.runs.filter((run) => run.status === "queued" && run.queueHeld === true)
         : [];
-    // A fresh question does not authorize replaying an unconfirmed prompt or skipping past it.
-    const heldRunsToRelease = heldRuns.some(
-      (run) =>
-        run.restartContinuationOfRunId !== undefined &&
-        userMessages.some((msg) => msg.id === run.userMessageId && msg.createdBy === "user"),
-    )
-      ? []
-      : heldRuns;
     const releasedAt = yield* DateTime.now;
     for (const held of heldRunsToRelease) {
       yield* emit(
@@ -19667,37 +19681,39 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ) {
       yield* awaitLatestRunCapture(command.sourceThreadId);
     }
-    if (
+    const startsOrQueuesMessage =
       command.type === "message.dispatch" &&
       (command.dispatchMode.type === "start_immediately" ||
-        command.dispatchMode.type === "queue_after_active")
-    ) {
-      yield* ensureLaunchWorktree(command);
-      // The restart worker needs the same lock. Let it restore the hold before a new
-      // client send can release followers and supersede the cancelled run.
-      if (
+        command.dispatchMode.type === "queue_after_active");
+    if (startsOrQueuesMessage) yield* ensureLaunchWorktree(command);
+    // The restart worker needs the same lock. Let it restore the hold before a send
+    // or a recovered delegated completion can supersede the cancelled run.
+    if (
+      command.type === "queued-run.start" ||
+      command.type === "queue.resume" ||
+      (startsOrQueuesMessage &&
         command.steerFollowUpOfRunId === undefined &&
         command.restartContinuationOfRunId === undefined &&
-        command.createdBy === "user" &&
-        (command.creationSource === "web" || command.creationSource === "mobile")
+        (command.delegatedCompletion !== undefined ||
+          (command.createdBy === "user" &&
+            (command.creationSource === "web" || command.creationSource === "mobile"))))
+    ) {
+      const { runs } = yield* projectionStore
+        .getThreadRecords(command.threadId, ["runs"], {
+          runStatuses: [],
+          includeLatestExecutedRun: true,
+        })
+        .pipe(mapDispatchError(command));
+      const latest = runs[0];
+      if (
+        latest?.status === "cancelled" &&
+        (yield* awaitsRestartContinuation(latest).pipe(mapDispatchError(command))) &&
+        (yield* providerAdapters.get(latest.providerInstanceId).pipe(mapDispatchError(command)))
+          .holdUnconfirmedRestartPrompt
       ) {
-        const { runs } = yield* projectionStore
-          .getThreadRecords(command.threadId, ["runs"], {
-            runStatuses: [],
-            includeLatestExecutedRun: true,
-          })
+        yield* effectOutbox
+          .awaitSettled(`effect:restart-continuation:${latest.id}`)
           .pipe(mapDispatchError(command));
-        const latest = runs[0];
-        if (
-          latest?.status === "cancelled" &&
-          (yield* awaitsRestartContinuation(latest).pipe(mapDispatchError(command))) &&
-          (yield* providerAdapters.get(latest.providerInstanceId).pipe(mapDispatchError(command)))
-            .holdUnconfirmedRestartPrompt
-        ) {
-          yield* effectOutbox
-            .awaitSettled(`effect:restart-continuation:${latest.id}`)
-            .pipe(mapDispatchError(command));
-        }
       }
     }
     const dispatch = threadDispatch.withLock(
