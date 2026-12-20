@@ -42,12 +42,8 @@ function* planHeadings(lines: readonly string[]) {
       .find((line, index) => index > titleLine && line.trim())
       ?.trim()
       .toLowerCase() !== "summary";
-  const source = titleOnly
-    ? titleLine === 0
-      ? first
-      : lines.slice(0, titleLine + 1).join("\n")
-    : lines.join("\n");
-  for (const node of planParser.parse(source).children) {
+  const source = titleOnly ? lines.slice(0, titleLine + 1) : lines;
+  for (const node of planParser.parse(source.join("\n")).children) {
     if (node.type !== "heading" || !node.position) continue;
     const index = node.position.start.line - 1;
     const end = node.position.end.line - 1;
