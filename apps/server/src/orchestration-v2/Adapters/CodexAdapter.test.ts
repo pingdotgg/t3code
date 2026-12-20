@@ -2510,6 +2510,48 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect(
+    "judges a late MCP startup report by Codex alone once the thread switched instance",
+    () =>
+      Effect.gen(function* () {
+        const sessions = yield* McpProviderSessions.McpProviderSessions;
+        // The thread's session now belongs to another instance, whose binding routes the server.
+        yield* sessions.set({
+          environmentId: EnvironmentId.make("test"),
+          threadId: ThreadId.make("thread-mcp-startup-switched"),
+          providerSessionId: "provider-session-switched",
+          providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+          endpoint: "http://127.0.0.1:43123/mcp",
+          authorizationHeader: "Bearer test",
+          browserToolsAvailable: true,
+          gatewaySignInRequired: () => Effect.succeed(false),
+        });
+        const { thread, controller, nativeThreadId } = yield* openCodexHarness({
+          scenario: "mcp-startup-switched",
+        });
+        yield* controller.emitNotification("mcpServer/startupStatus/updated", {
+          threadId: nativeThreadId(),
+          name: "login_mcp",
+          status: "failed",
+          error: "The login_mcp MCP server is not logged in. Run `codex mcp login login_mcp`.",
+          failureReason: null,
+        });
+        const failures = yield* sessions.startupFailureChanges.pipe(
+          Stream.filter((current) => current.length === 1),
+          Stream.runHead,
+        );
+        assert.deepEqual(
+          Option.getOrThrow(failures).map(({ name, signIn }) => [name, signIn]),
+          [
+            [
+              "login_mcp",
+              { threadId: thread.threadId, providerThreadId: thread.currentProviderThread().id },
+            ],
+          ],
+        );
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("stops asking for commands the user allowed for the session", () =>
     Effect.gen(function* () {
       const decisions: Array<[string, unknown]> = [];

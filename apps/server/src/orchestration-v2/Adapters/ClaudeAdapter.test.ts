@@ -48,7 +48,7 @@ import {
   type OrchestrationV2PendingBackgroundTask,
   OrchestrationV2ProviderThread,
 } from "@t3tools/contracts/orchestrationV2";
-import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { ClaudeSettings } from "@t3tools/contracts/settings";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -5609,6 +5609,38 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
                 ["relayed", false],
                 ["direct", true],
               ],
+            );
+          }),
+        ).pipe(Effect.provide(layerAdapterTest));
+
+        // A late report after the thread switched instance is judged by the provider alone
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const sessions = yield* McpProviderSessions.McpProviderSessions;
+            const h = yield* makeClaudeHarness({
+              query: {
+                mcp: {
+                  mcpServerStatus: Effect.succeed([{ name: "relayed", status: "needs-auth" }]),
+                },
+              },
+            });
+            yield* sessions.set(
+              makeMcpSession(h.threadId, {
+                providerInstanceId: ProviderInstanceId.make("codex"),
+                gatewaySignInRequired: () => Effect.succeed(false),
+              }),
+            );
+            yield* h.startTurn("Read the logs");
+            yield* h.claude.emitAndWait(
+              F.init({ mcp_servers: [{ name: "relayed", status: "needs-auth" }] }),
+            );
+            yield* h.finishTurn();
+            assert.deepEqual(
+              (yield* sessions.startupFailures).map(({ name, signIn }) => [
+                name,
+                signIn !== undefined,
+              ]),
+              [["relayed", true]],
             );
           }),
         ).pipe(Effect.provide(layerAdapterTest));

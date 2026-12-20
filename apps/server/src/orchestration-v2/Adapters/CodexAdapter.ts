@@ -2491,15 +2491,16 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
   // The elicitation handler shows T3 Code's own requests and passes on the person's answer to each.
   yield* mcpSessions.showsApprovalRequests(adapterOptions.instanceId);
   const gatewaySignInRequired = (threadId: ThreadId, server: string) =>
-    mcpSessions
-      .read(threadId)
-      .pipe(
-        Effect.flatMap((session) =>
-          session?.gatewaySignInRequired === undefined
-            ? Effect.undefined
-            : session.gatewaySignInRequired(server),
-        ),
-      );
+    mcpSessions.read(threadId).pipe(
+      Effect.flatMap((session) =>
+        // The thread's session may already belong to the instance it switched to; a late
+        // report from this one is then the provider's own to judge.
+        session?.gatewaySignInRequired === undefined ||
+        session.providerInstanceId !== adapterOptions.instanceId
+          ? Effect.undefined
+          : session.gatewaySignInRequired(server),
+      ),
+    );
   const readMcpSession = (threadId: ThreadId | null) =>
     threadId === null ? Effect.undefined : mcpSessions.read(threadId);
   const { clientFactory, digest, fileSystem, idAllocator, serverConfig } = adapterOptions;
