@@ -1919,6 +1919,20 @@ export const layer = Layer.effect(
                 UPDATE scheduled_tasks
                 SET last_run_status = 'failed',
                     last_run_error = 'Run was interrupted by a server restart.',
+                    -- Only a still-running, unedited launch can be missing its first binding.
+                    -- The queued snapshot predates the mode chosen at dispatch.
+                    thread_id = CASE WHEN thread_id IS NULL AND thread_mode != 'new_thread'
+                      AND enabled = 1 AND updated_at = last_run_at AND last_run_webhook_delivery_id IS NOT NULL
+                    THEN (
+                      SELECT t.thread_id FROM scheduled_task_webhook_pending p
+                      JOIN orchestration_command_receipts r
+                        ON r.command_id = 'scheduled-task:' || p.task_id || ':webhook:' || p.delivery_id
+                      JOIN orchestration_v2_projection_threads t ON t.thread_id = r.aggregate_id
+                      WHERE p.delivery_id = scheduled_tasks.last_run_webhook_delivery_id
+                        AND p.task_id = scheduled_tasks.task_id AND p.state = 'running'
+                        AND r.status = 'accepted' AND r.command_type = 'thread.create'
+                        AND t.project_id = scheduled_tasks.project_id AND t.deleted_at IS NULL
+                    ) ELSE thread_id END,
                     next_run_at = ${retry && Option.isSome(retryAt) ? iso(retryAt.value) : keepCadence ? nextRunAfterRun(task, now, task.nextRunAt) : next},
                     updated_at = ${iso(now)},
                     run_count = run_count + CASE WHEN ${retry ? 1 : 0} = 1 THEN 0 WHEN EXISTS (
@@ -3195,20 +3209,13 @@ export const layer = Layer.effect(
               // Finish its bookkeeping before parsing or dispatching the pending request again.
               if (entry.state === "running") {
                 const fireKey = `${taskId}:webhook:${entry.delivery_id}`;
-                const [receipt] = yield* sql<{ aggregate_id: ThreadId; command_type: string }>`
-                  SELECT aggregate_id, command_type FROM orchestration_command_receipts
+                const [receipt] = yield* sql<{ aggregate_id: ThreadId }>`
+                  SELECT aggregate_id FROM orchestration_command_receipts
                   WHERE command_id = ${`scheduled-task:${fireKey}`} AND status = 'accepted'
                 `.pipe(NodeSqliteClient.readOnly);
                 if (receipt !== undefined) {
                   const threadId = receipt.aggregate_id;
                   const messageId = MessageId.make(`scheduled-task-message:${fireKey}`);
-                  if (receipt.command_type === "thread.create") {
-                    const task = yield* decodePendingTask(entry.task_json).pipe(
-                      Effect.orElseSucceed(() => null),
-                    );
-                    if (task !== null && scheduledTaskThreadMode(task) !== "new_thread")
-                      yield* bindThread(task, threadId);
-                  }
                   const [recorded] = yield* sql.withTransaction(
                     Effect.gen(function* () {
                       yield* sql`UPDATE scheduled_task_webhook_deliveries SET outcome = 'accepted', error = NULL
