@@ -1,4 +1,5 @@
 import { UiSchema } from "effect/ui";
+import { textDirection } from "@t3tools/shared/textDirection";
 import { Html } from "effect/ui/html";
 import { idleCompactionModeLabel } from "@t3tools/client-runtime/contract-labels";
 import {
@@ -88,7 +89,7 @@ const WRITING_STYLE_LABELS: Record<string, string> = {
   custom: msg("Custom instructions"),
 };
 
-/** The agent feedback picker's labels in Labs, which its inherited values show too. */
+/** The agent feedback picker's labels in Maintenance, which its inherited values show too. */
 export const AGENT_FEEDBACK_MODE_LABELS: Record<AgentFeedbackMode, string> = {
   off: msg("Off"),
   "on-request": msg("When I ask"),
@@ -453,7 +454,10 @@ export const SettingInheritance = Html.component({
                                     "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 px-2 py-1",
                                   )
                                   .children(
-                                    h.span.class("truncate").children(project.label),
+                                    h.span
+                                      .class("truncate")
+                                      .attr("dir", textDirection(project.label))
+                                      .children(project.label),
                                     h.span
                                       .class("max-w-32 truncate text-muted-foreground tabular-nums")
                                       .children(project.value),

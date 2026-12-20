@@ -2,6 +2,7 @@ import {
   ClientSettingsSchema,
   DEFAULT_CLIENT_SETTINGS,
   WS_METHODS,
+  EnvironmentInternalError,
   ClientServerSettingsPatch,
   type ClientSettings,
   type ClientSettingsPatch,
@@ -50,6 +51,7 @@ import {
   activeAudioChoice,
   AudioChoice,
   pendingAudioGrant,
+  speechModelDownloadErrorDetail,
   voiceAudioGrantSavedKey,
 } from "@t3tools/client-runtime/voice-input";
 import {
@@ -106,6 +108,8 @@ import * as ServerConfig from "./ServerConfig.ts";
 import * as ServerSettingsApi from "./ServerSettingsApi.ts";
 import * as T3Rpc from "./T3Rpc.ts";
 import { keybindingOverridesReply, keybindingsOfReply } from "./serverSettingsWire.ts";
+
+const decodeInternalError = Schema.decodeUnknownOption(EnvironmentInternalError);
 
 class SettingsServerStateError extends Schema.TaggedError<SettingsServerStateError>()(
   "SettingsServerStateError",
@@ -1238,7 +1242,21 @@ const make = Effect.gen(function* () {
       .http.execute(HttpClientRequest.post(path).pipe(HttpClientRequest.bodyJsonUnsafe(body)))
       .pipe(
         Effect.asVoid,
-        Effect.mapError((cause) => new SpeechRequestError({ path, cause })),
+        Effect.catch((cause) =>
+          Effect.gen(function* () {
+            // A failed model download names its reason, which the toast shows in place of the status.
+            const response = cause._tag === "HttpClientError" ? cause.response : undefined;
+            const body =
+              response === undefined ? Option.none() : yield* Effect.option(response.json);
+            const internal = Option.flatMap(body, decodeInternalError).pipe(
+              Option.filter((error) => speechModelDownloadErrorDetail(error) !== undefined),
+            );
+            return yield* new SpeechRequestError({
+              path,
+              cause: Option.getOrElse(internal, () => cause),
+            });
+          }),
+        ),
       );
 
   /** The connection's failure and the call's both surface as this operation's failure. */

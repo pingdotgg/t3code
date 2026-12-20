@@ -557,6 +557,17 @@ it.effect("maintenance turns on a cleanup rule, runs cleanup and opens diagnosti
   }).pipe(Effect.provide(makeTestLayer(undefined, "/settings/maintenance"))),
 );
 
+it.effect("maintenance offers agent feedback, When I ask by default, as apps/web (#59839)", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(underI18n(MaintenanceSettings), props);
+    const picker = HtmlLocator.role("combobox", { name: "Agent feedback" });
+    yield* play.expect(picker).toHaveText("When I ask");
+    yield* play.click(picker);
+    yield* play.click(HtmlLocator.role("option", { name: "Off" }));
+    assert.strictEqual((yield* currentSettings).agentFeedback.mode, "off");
+  }).pipe(Effect.provide(makeTestLayer(undefined, "/settings/maintenance"))),
+);
+
 it.effect("the cleanup report counts use the app language's thousands separator", () =>
   Effect.gen(function* () {
     yield* loadLocale("de");

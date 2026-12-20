@@ -88,6 +88,7 @@ const DATA_SETTINGS_KEYS = [
   "keepAwakeWhileAgentsWork",
   "backgroundActivity",
   "promptSuggestionsEnabled",
+  "agentFeedback",
   "projectSettingsOverrides",
 ] as const;
 

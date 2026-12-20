@@ -1,7 +1,6 @@
 import { backgroundCompactionDescription } from "@t3tools/client-runtime/contract-labels";
 import { msg } from "gt-i18n";
 import {
-  AgentFeedbackMode,
   DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT,
   MAX_WORKFLOW_SKIPPED_RUNS_KEPT,
   type ServerSettings,
@@ -18,24 +17,13 @@ import {
 } from "./CoreSettingsForm.ts";
 import { InlineLinks } from "./CoreSettingsUi.ts";
 import { settingTitle } from "./CoreSettingsSearch.ts";
-import { SettingsSelect } from "./DataSelect.ts";
-import { AGENT_FEEDBACK_MODE_LABELS, InheritanceBadge } from "./DataSettingInheritance.ts";
+import { InheritanceBadge } from "./DataSettingInheritance.ts";
 import { hasCloudPublicConfig } from "../../cloud/publicConfig.ts";
 import { isElectron } from "../../lib/desktop.ts";
 import { Button, Input, LucideIcon, Settings, Switch } from "../../ui/index.ts";
 import { FlaskConical } from "lucide";
 
 // Port of apps/web/src/components/settings/LabsSettingsPanel.tsx. /settings/beta redirects here.
-
-const AGENT_FEEDBACK_MODE_DESCRIPTIONS: Record<AgentFeedbackMode, string> = {
-  off: msg("Agents send no feedback to the T3 team."),
-  "on-request": msg(
-    "When you ask, agents show you a short report about T3 Code and send it to the T3 team if you approve.",
-  ),
-  auto: msg(
-    "Agents also report T3 Code problems they hit on their own, such as a T3 tool that failed.",
-  ),
-};
 
 function SectionLink(h: CoreFormH, section: string, label: string) {
   return h.button
@@ -418,29 +406,6 @@ function LabsSettingsContent(
                 m(msg("Fast worktree checkout")),
                 model.savingServer,
               ),
-            })
-          : null,
-        server?.agentFeedback && settings
-          ? Settings.Row(h, {
-              id: "agent-feedback",
-              title: settingTitle("agent-feedback", m),
-              badge: layers("agentFeedback"),
-              description: m(AGENT_FEEDBACK_MODE_DESCRIPTIONS[settings.agentFeedback.mode]),
-              control: SettingsSelect(h, {
-                key: "agent-feedback",
-                value: settings.agentFeedback.mode,
-                label: m(msg("Agent feedback")),
-                disabled: model.savingServer,
-                options: AgentFeedbackMode.literals.map((mode) => ({
-                  value: mode,
-                  label: m(AGENT_FEEDBACK_MODE_LABELS[mode]),
-                })),
-                onChange: (value) => {
-                  const mode = AgentFeedbackMode.literals.find((candidate) => candidate === value);
-                  return mode ? setServer({ agentFeedback: { mode } }) : undefined;
-                },
-                width: "w-full sm:w-40",
-              }),
             })
           : null,
       ],

@@ -1369,6 +1369,8 @@ export const PreviewSurfaceNoDeps = Html.component({
             id: "float",
             label: m(msg("Float preview over chat")),
             onPress: PreviewSurfaceMessage.PressedFloat(),
+            // apps/web: nothing to float until a page loads, or while it can't be reached.
+            disabled: (blank && !loading) || failed !== null,
             size: "icon-xs",
             children: navIcon(PictureInPicture2),
           }),
@@ -1466,6 +1468,12 @@ export const PreviewSurfaceNoDeps = Html.component({
                       sizeField("width", m(msg("Viewport width"))),
                       h.span.class("text-xs text-muted-foreground").children("×"),
                       sizeField("height", m(msg("Viewport height"))),
+                      // A form with two fields submits on Enter only when it has a submit button.
+                      h.button
+                        .attr("type", "submit")
+                        .attr("tabindex", "-1")
+                        .attr("aria-hidden", "true")
+                        .class("sr-only"),
                     ),
                   WithTooltip(h, tips, {
                     id: "aspect-lock",
@@ -2276,6 +2284,7 @@ function PreviewTools(
 ) {
   const { m } = options;
   const unavailable = options.blank || options.unreachable;
+  const pickDisabled = unavailable && !model.picking;
   const icon = (node: LucideIconNode, tone: string | null) =>
     LucideIcon(h, node, { size: 14 }).attr(
       "class",
@@ -2293,10 +2302,17 @@ function PreviewTools(
         Button(h, {
           variant: model.picking ? "secondary" : "ghost",
           size: "icon-xs",
-          onPress: PreviewSurfaceMessage.PressedPick(),
-          disabled: unavailable && !model.picking,
+          // aria-disabled, not disabled: a disabled button gets no hover, so its reason never shows.
+          onPress: pickDisabled ? undefined : PreviewSurfaceMessage.PressedPick(),
           element: tooltip.trigger(h.button),
         })
+          .attr("aria-disabled", pickDisabled ? "true" : undefined)
+          .attr(
+            "aria-description",
+            pickDisabled && options.unreachable
+              ? m(msg("Page didn't load. Pick is unavailable until the page renders"))
+              : undefined,
+          )
           .attr(
             "aria-label",
             model.picking ? m(msg("Cancel annotation")) : m(msg("Annotate preview")),

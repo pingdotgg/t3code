@@ -125,7 +125,7 @@ export const modelCard = <Msg, R = never>(
       : model.benchmark
         ? []
         : [languageLabel(model.languages[0] ?? "", locale)]),
-    formatModelSize(model.size),
+    formatModelSize(model.size, locale),
   ];
   return h.div.class("@container/model px-3 py-3").children(
     h.div

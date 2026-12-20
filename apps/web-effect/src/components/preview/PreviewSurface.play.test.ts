@@ -122,6 +122,24 @@ it.effect("a blank tab offers the live local servers to open", () =>
   }).pipe(Effect.provide(LayersFixtures.makeTest({ url: "/" }))),
 );
 
+it.effect("Float preview stays off until a tab loads a page, as apps/web (#60451)", () =>
+  Effect.gen(function* () {
+    const float = HtmlLocator.role("button", { name: "Float preview over chat" });
+    const idle = yield* HtmlPlay.make(HostedPreview, {
+      threadId,
+      snapshot: tab({ _tag: "Idle" }),
+      keybindings: DEFAULT_RESOLVED_KEYBINDINGS,
+    });
+    yield* idle.expect(float).toBeDisabled();
+    const loaded = yield* HtmlPlay.make(HostedPreview, {
+      threadId,
+      snapshot: tab({ _tag: "Success", url: "http://localhost:3000/", title: "App" }),
+      keybindings: DEFAULT_RESOLVED_KEYBINDINGS,
+    });
+    yield* loaded.expect(float).toBeDisabled(false);
+  }).pipe(Effect.provide(LayersFixtures.makeTest({ url: "/" }))),
+);
+
 it.effect("a blank tab offers the pages apps/web's tabs visited for the thread's project", () =>
   Effect.gen(function* () {
     // As apps/web's browserHistoryStore left it in localStorage (where IndexedDB is denied).

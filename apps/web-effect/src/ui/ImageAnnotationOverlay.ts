@@ -1,4 +1,5 @@
 import { Mount } from "effect/ui";
+import { textDirection } from "@t3tools/shared/textDirection";
 import { Html } from "effect/ui/html";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
@@ -263,7 +264,7 @@ export const measureLabelText = (text: string, size: number): TextExtent => {
   if (surface === null) return { left: 0, right: 0, ascent: 0, descent: 0 };
   const { context } = surface;
   context.font = labelFont(size);
-  context.direction = "ltr";
+  context.direction = labelDirection(text);
   context.textAlign = "left";
   const metrics = context.measureText(text);
   return {
@@ -297,7 +298,7 @@ export async function flattenAnnotatedImage(
     for (const mark of marks) {
       if (mark.kind === "text") {
         context.font = labelFont(mark.size);
-        context.direction = "ltr";
+        context.direction = labelDirection(mark.text);
         context.textAlign = "left";
         context.lineWidth = labelOutlineWidth(mark.size);
         context.strokeStyle = mark.outline;
@@ -349,6 +350,9 @@ export const LabelInputRef = Html.ref("ImageAnnotationLabel", "input");
 /** Done, which takes focus so Enter saves the drawing. */
 export const DoneButtonRef = Html.ref("ImageAnnotationDone", "button");
 
+// Labels stay left-aligned at `x`; only the bidi order follows the text.
+const labelDirection = (text: string) => textDirection(text) ?? "ltr";
+
 const textLabel = <M>(h: Html.H<M>, label: TextLabel) =>
   h
     .el("text")
@@ -362,7 +366,8 @@ const textLabel = <M>(h: Html.H<M>, label: TextLabel) =>
       "font-family": LABEL_FONT_FAMILY,
       "font-weight": String(LABEL_FONT_WEIGHT),
       "font-size": String(label.size),
-      direction: "ltr",
+      direction: labelDirection(label.text),
+      "text-anchor": labelDirection(label.text) === "rtl" ? "end" : "start",
     })
     .attr("class", "whitespace-pre [paint-order:stroke]")
     .children(label.text);
@@ -463,6 +468,7 @@ export const AnnotationOverlay = <M>(
             .attr("type", "text")
             .attr("aria-label", m(msg("Text label")))
             .attr("placeholder", m(msg("Text label")))
+            .attr("dir", textDirection(label.input))
             .class(inputClass({ size: "compact" }))
             .value(label.input)
             .on("input", ({ value }) => on.changedLabel(value))

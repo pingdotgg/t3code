@@ -344,7 +344,14 @@ const fetchTimeline = (windowMs: number) => {
 const isStaleProcessSignalMessage = (message: string | null) =>
   message?.includes("not a live descendant") ?? false;
 
-function formatProcessName(command: string): string {
+function formatProcessName({
+  command,
+  name,
+}: {
+  readonly command: string;
+  readonly name?: string | undefined;
+}): string {
+  if (name) return name;
   const firstToken = command.trim().split(/\s+/)[0];
   if (!firstToken) return command;
   const normalized = firstToken.replace(/^['"]|['"]$/g, "");
@@ -353,8 +360,11 @@ function formatProcessName(command: string): string {
 
 const processNameGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
-export function formatShortProcessName(command: string): string {
-  const name = formatProcessName(command);
+export function formatShortProcessName(process: {
+  readonly command: string;
+  readonly name?: string | undefined;
+}): string {
+  const name = formatProcessName(process);
   if (name.length <= 42) return name;
   // Never end inside a flag, emoji or other multi-unit character.
   const end = processNameGraphemes.segment(name).containing(39)?.index ?? 39;
@@ -909,7 +919,7 @@ export const DiagnosticsSettings = Html.component({
         DiagnosticsSettingsMessage.PressedSignal({ source, pid, startTimeMs, signal: signalName });
 
       const processRow = (process: SettingsDataApi.DataProcess) => {
-        const name = formatProcessName(process.command);
+        const name = formatProcessName(process);
         const isExpanded = !collapsedPids.has(process.pid);
         return h.tr
           .key(String(process.pid))
@@ -1272,7 +1282,7 @@ export const DiagnosticsSettings = Html.component({
                 ),
                 row: (index) => {
                   const process = historyProcesses[index]!;
-                  const name = formatShortProcessName(process.command);
+                  const name = formatShortProcessName(process);
                   const visualDepth =
                     process.isServerRoot || shallowestChildDepth === null
                       ? 0

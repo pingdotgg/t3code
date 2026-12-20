@@ -54,7 +54,20 @@ describe("DiagnosticsSettings resource history", () => {
 describe("DiagnosticsSettings process names", () => {
   it("keeps a flag whole when a long name is shortened", () => {
     const prefix = "n".repeat(37);
-    assert.strictEqual(formatShortProcessName(`/tmp/${prefix}🇨🇦-longer`), `${prefix}...`);
+    assert.strictEqual(
+      formatShortProcessName({ command: `/tmp/${prefix}🇨🇦-longer` }),
+      `${prefix}...`,
+    );
+  });
+
+  it("shows a reported name that contains spaces in full", () => {
+    assert.strictEqual(
+      formatShortProcessName({
+        command: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome --type=gpu",
+        name: "Google Chrome Helper",
+      }),
+      "Google Chrome Helper",
+    );
   });
 });
 

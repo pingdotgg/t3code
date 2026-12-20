@@ -168,6 +168,8 @@ const VoiceNoteMessage = UiSchema.TaggedEnum({
 });
 
 const initialPlayback = {
+  /** The URL that is playing, kept while it plays when the host renews the note's link. */
+  playingSrc: null as string | null,
   ready: false,
   playing: false,
   wantsPlaying: false,
@@ -184,6 +186,7 @@ export const VoiceNote = Html.component({
   model: Schema.Struct({
     visible: Schema.Boolean,
     failedSrc: Schema.NullOr(Schema.String),
+    playingSrc: Schema.NullOr(Schema.String),
     ready: Schema.Boolean,
     playing: Schema.Boolean,
     wantsPlaying: Schema.Boolean,
@@ -219,7 +222,10 @@ export const VoiceNote = Html.component({
           ? $.emit(VoiceNoteEvents.RequestedVoiceOpen())
           : $.evolve({ failedSrc: null, attempt: (attempt) => attempt + 1, ...initialPlayback });
       }
-      return $.model.ready ? $.evolve({ wantsPlaying: !$.model.playing }) : $;
+      if (!$.model.ready) return $;
+      return $.model.playing
+        ? $.evolve({ wantsPlaying: false })
+        : $.evolve({ wantsPlaying: true, playingSrc: $.props.src });
     },
     PressedTime: ($) =>
       $.props.openable === "true"
@@ -237,7 +243,12 @@ export const VoiceNote = Html.component({
         duration: (current) => (duration === null || duration === 0 ? current : duration),
       }),
     AdvancedTime: ($, { elapsed }) => $.evolve({ elapsed }),
-    ChangedPlaying: ($, { playing }) => $.evolve({ playing, wantsPlaying: playing }),
+    ChangedPlaying: ($, { playing }) =>
+      $.evolve({
+        playing,
+        wantsPlaying: playing,
+        playingSrc: playing ? ($.model.playingSrc ?? $.props.src) : null,
+      }),
     ReadPeaks: ($, { peaks }) => $.evolve({ peaks }),
     FailedAudio: ($, { src }) => $.evolve({ failedSrc: src, ...initialPlayback }),
   },
@@ -245,7 +256,8 @@ export const VoiceNote = Html.component({
     const props = h.props;
     const m = messagesFor(props.locale || DEFAULT_LOCALE);
     const failed = isFailed(props, model);
-    const src = model.visible && props.src !== "" ? props.src : null;
+    const playable = model.playingSrc ?? props.src;
+    const src = model.visible && playable !== "" ? playable : null;
     const loading = !failed && !model.ready;
     const total = model.duration || props.seconds;
     const position = model.elapsed >= total && !model.playing ? 0 : model.elapsed;
@@ -356,6 +368,21 @@ export const VoiceNote = Html.component({
               .class("absolute inset-0 m-0 w-full cursor-pointer opacity-0")
               .on("input", ({ value }) =>
                 VoiceNoteMessage.SeekedPlayback({ position: Number(value) }),
+              )
+              // The range's own arrow step is a hundredth of a second; apps/web steps 5 seconds,
+              // from the shown position, so a finished recording steps from its start.
+              .on(
+                "keydown",
+                ({ key, alt, ctrl, meta, shift }) => {
+                  if (alt || ctrl || meta || shift) return undefined;
+                  const delta = key === "ArrowRight" ? 5 : key === "ArrowLeft" ? -5 : 0;
+                  return delta === 0
+                    ? undefined
+                    : VoiceNoteMessage.SeekedPlayback({
+                        position: Math.max(0, Math.min(total, position + delta)),
+                      });
+                },
+                { preventDefault: true },
               ),
           ),
         h.button

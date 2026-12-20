@@ -909,7 +909,7 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
   {
     id: "agent-feedback",
     title: msg("Agent feedback"),
-    to: "labs",
+    to: "maintenance",
     scope: "environment-defaults",
     searchTerms: [
       msg("report bug problem t3 team send feedback agents tools automatic when i ask"),
