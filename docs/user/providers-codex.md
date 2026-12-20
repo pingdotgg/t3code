@@ -13,6 +13,18 @@ Click **Set up** next to Codex on the Welcome page, or **Add provider → Codex 
 
 If provider status checks time out on a slower machine, set `T3CODE_CODEX_PROBE_TIMEOUT_MS=60000` in the server environment and restart. See [Provider check timeouts](./install.md#provider-check-timeouts).
 
+## Discover models from a custom gateway
+
+In **Settings → Providers**, choose a manually configured Codex instance that already uses your gateway for inference. Discovery changes the model list and leaves the inference URL alone.
+
+1. Set **Model catalog URL** to the full endpoint, such as `https://gateway.example/v1/models`.
+2. If the endpoint needs authentication, add the key to this instance's [environment](./provider-secrets.md) and enter its variable name in **Model catalog API key variable**. Use a trusted HTTPS endpoint because it receives the bearer token.
+3. Turn on **Auto-discover models** and open the model picker in a new session.
+
+T3 refreshes the list during provider checks and keeps the last saved list if discovery fails. Models pinned with `-c model_catalog_json` in **Launch arguments** stay first. Turn discovery off to use the original configuration again.
+
+Gateways can list models without reporting their capabilities. T3 skips models marked as lacking chat or tool support. Check that your chosen model supports the Responses API and tools before relying on it.
+
 ## Use multiple accounts
 
 Configure multiple CLI logins with a **shadow home** so work and personal accounts can continue the same threads:

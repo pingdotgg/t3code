@@ -10,16 +10,22 @@ import * as Stream from "effect/Stream";
 import * as ProviderHost from "./ProviderHost.ts";
 import type { ManagedServerProvider } from "./snapshot.ts";
 
-class ModelCatalogError extends Schema.TaggedError<ModelCatalogError>()("ModelCatalogError", {
-  reason: Schema.String,
-}) {}
+export class ModelCatalogError extends Schema.TaggedError<ModelCatalogError>()(
+  "ModelCatalogError",
+  {
+    reason: Schema.String,
+  },
+) {}
 
 const REFRESH_MS = 30_000;
 const MAX_BYTES = 262_144;
-interface CatalogModel {
+export interface CatalogModel {
   readonly id: string;
   readonly name: string;
   readonly aliases: ReadonlyArray<string>;
+  readonly contextLength?: number;
+  readonly supportsChat?: boolean;
+  readonly supportsTools?: boolean;
 }
 const text = (value: unknown): value is string =>
   typeof value === "string" && value.length > 0 && value.length <= 256 && !/\p{Cc}/u.test(value);
@@ -64,13 +70,63 @@ async function readCatalog(response: Response): Promise<ReadonlyArray<CatalogMod
     const model = object(row);
     if (!model || !text(model.id)) return [];
     const aliases = model.aliases ?? object(object(model.meta)?.llamaswap)?.aliases;
+    const contextLength = [model.context_length, model.context_window].find(
+      (length): length is number =>
+        typeof length === "number" && Number.isSafeInteger(length) && length > 0,
+    );
     return [
       {
         id: model.id,
+        ...(contextLength !== undefined ? { contextLength } : {}),
+        ...(typeof model.supports_chat === "boolean" ? { supportsChat: model.supports_chat } : {}),
+        ...(typeof model.supports_tools === "boolean"
+          ? { supportsTools: model.supports_tools }
+          : {}),
         name: text(model.name) ? model.name : model.id,
         aliases: Array.isArray(aliases) ? aliases.slice(0, 64).filter(text) : [],
       },
     ];
+  });
+}
+
+export function fetchConfiguredModels(
+  settings: ModelCatalogSettings,
+  environment: NodeJS.ProcessEnv,
+  request: typeof globalThis.fetch = globalThis.fetch,
+): Effect.Effect<ReadonlyArray<CatalogModel>, ModelCatalogError> {
+  return Effect.tryPromise({
+    try: async (signal) => {
+      if (!settings.modelCatalogUrl)
+        throw new ModelCatalogError({ reason: "Missing catalog URL." });
+      const url = new URL(settings.modelCatalogUrl);
+      if (
+        !["http:", "https:"].includes(url.protocol) ||
+        url.username ||
+        url.password ||
+        url.search ||
+        url.hash
+      )
+        throw new ModelCatalogError({ reason: "Invalid catalog URL." });
+      const token = settings.modelCatalogApiKeyEnv
+        ? environment[settings.modelCatalogApiKeyEnv]
+        : undefined;
+      if (settings.modelCatalogApiKeyEnv && (!token || /[\r\n]/.test(token)))
+        throw new ModelCatalogError({ reason: "Catalog authentication unavailable." });
+      return readCatalog(
+        await request(url.href, {
+          method: "GET",
+          redirect: "error",
+          credentials: "omit",
+          cache: "no-store",
+          signal: AbortSignal.any([signal, AbortSignal.timeout(2000)]),
+          headers: {
+            Accept: "application/json",
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+        }),
+      );
+    },
+    catch: () => new ModelCatalogError({ reason: "Model catalog unavailable." }),
   });
 }
 
@@ -89,38 +145,9 @@ export function makeModelCatalogResolver(
     if (!configuredUrl || models.length === 0) return models;
     const now = yield* Clock.currentTimeMillis;
     if (fresh || !cached || cached.until <= now) {
-      const catalog = yield* Effect.tryPromise({
-        try: async (signal) => {
-          const url = new URL(configuredUrl);
-          if (
-            !["http:", "https:"].includes(url.protocol) ||
-            url.username ||
-            url.password ||
-            url.search ||
-            url.hash
-          )
-            throw new ModelCatalogError({ reason: "Invalid catalog URL." });
-          const token = settings.modelCatalogApiKeyEnv
-            ? environment[settings.modelCatalogApiKeyEnv]
-            : undefined;
-          if (settings.modelCatalogApiKeyEnv && (!token || /[\r\n]/.test(token)))
-            throw new ModelCatalogError({ reason: "Catalog authentication unavailable." });
-          return readCatalog(
-            await request(url.href, {
-              method: "GET",
-              redirect: "error",
-              credentials: "omit",
-              cache: "no-store",
-              signal: AbortSignal.any([signal, AbortSignal.timeout(2000)]),
-              headers: {
-                Accept: "application/json",
-                ...(token ? { Authorization: `Bearer ${token}` } : {}),
-              },
-            }),
-          );
-        },
-        catch: () => new ModelCatalogError({ reason: "Model catalog unavailable." }),
-      }).pipe(Effect.orElseSucceed(() => null));
+      const catalog = yield* fetchConfiguredModels(settings, environment, request).pipe(
+        Effect.orElseSucceed(() => null),
+      );
       cached = { until: now + REFRESH_MS, models: catalog };
     }
     const catalog = cached.models;

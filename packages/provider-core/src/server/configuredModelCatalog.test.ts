@@ -14,7 +14,11 @@ import type { ManagedServerProvider } from "./snapshot.ts";
 import { describe, expect, it } from "@effect/vitest";
 import type { ModelCatalogSettings, ServerProviderModel } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
-import { makeModelCatalogResolver, withModelCatalog } from "./configuredModelCatalog.ts";
+import {
+  fetchConfiguredModels,
+  makeModelCatalogResolver,
+  withModelCatalog,
+} from "./configuredModelCatalog.ts";
 
 const testHost = (activeScope: string | null | undefined) =>
   Layer.succeed(
@@ -59,6 +63,54 @@ const response = (data: unknown) =>
   new Response(JSON.stringify({ data }), { headers: { "Content-Type": "application/json" } });
 
 describe("configured model catalog", () => {
+  it.effect(
+    "preserves model identifiers and distinguishes unknown capabilities from explicit exclusions",
+    () =>
+      Effect.gen(function* () {
+        const rows = yield* fetchConfiguredModels(settings, {}, async () =>
+          response([
+            {
+              id: "org/models/v1",
+              context_length: 32768,
+              supports_chat: true,
+              supports_tools: false,
+            },
+            { id: "fallback", context_length: 0, context_window: 8192 },
+            {
+              id: "unknown",
+              context_length: -1,
+              context_window: 0.5,
+              supports_chat: "false",
+              supports_tools: 1,
+            },
+            { id: "invalid\n" },
+          ]),
+        );
+        expect(rows).toStrictEqual([
+          {
+            id: "org/models/v1",
+            name: "org/models/v1",
+            aliases: [],
+            contextLength: 32768,
+            supportsChat: true,
+            supportsTools: false,
+          },
+          { id: "fallback", name: "fallback", aliases: [], contextLength: 8192 },
+          { id: "unknown", name: "unknown", aliases: [] },
+        ]);
+      }),
+  );
+
+  it.effect("keeps failed discovery distinct from a successful empty catalog", () =>
+    Effect.gen(function* () {
+      expect(yield* fetchConfiguredModels(settings, {}, async () => response([]))).toEqual([]);
+      const failure = yield* Effect.flip(
+        fetchConfiguredModels(settings, {}, async () => response({ unexpected: true })),
+      );
+      expect(failure._tag).toBe("ModelCatalogError");
+    }),
+  );
+
   it.effect(
     "refreshes names across releases without changing selectable models or capabilities",
     () =>

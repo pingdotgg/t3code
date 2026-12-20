@@ -18,6 +18,27 @@ import {
 } from "./ProviderSettingsForm";
 
 describe("ProviderSettingsForm helpers", () => {
+  it("keeps catalog discovery opt-in for existing Codex installations", () => {
+    const codex = providerClients.get(ProviderDriverKind.make("codex"))!;
+    const fields = deriveProviderSettingsFields(codex, {});
+    const toggle = fields.find((field) => field.key === "autoDiscoverModels")!;
+    expect(toggle.control).toBe("switch");
+    const catalog = {
+      modelCatalogUrl: "https://gateway.example/v1/models",
+      modelCatalogApiKeyEnv: "MODEL_TOKEN",
+    };
+    const enabled = nextProviderConfigWithFieldValue(catalog, toggle, true);
+    expect(enabled).toEqual({ ...catalog, autoDiscoverModels: true });
+    expect(nextProviderConfigWithFieldValue(enabled, toggle, false)).toEqual(catalog);
+    expect(fields.find((field) => field.key === "modelCatalogUrl")).toMatchObject({
+      label: "Model catalog URL",
+      description: expect.stringContaining("/v1/models"),
+    });
+    expect(fields.some((field) => field.key === "modelCatalogApiKeyEnv")).toBe(true);
+    const managed = deriveProviderSettingsFields(codex, { ...enabled, setupMode: "managed" });
+    expect(managed.some((field) => field.key in enabled!)).toBe(false);
+  });
+
   it("shows catalog endpoint and authentication settings for local ACP providers", () => {
     const acp = providerClients.get(ProviderDriverKind.make("acpRegistry"))!;
     const keys = deriveProviderSettingsFields(acp, { source: "local" }).map((field) => field.key);

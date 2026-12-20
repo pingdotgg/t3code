@@ -44,6 +44,7 @@ import {
   DEFAULT_TEXT_GENERATION_REASONING_EFFORT,
   ProviderOptionSelections,
 } from "./model.ts";
+import { ModelCatalogSettingsFields } from "./modelCatalog.ts";
 import { ModelSelection } from "./modelSelection.ts";
 import { ProjectScript, type ProjectMutation } from "./project.ts";
 import { DEFAULT_RUNTIME_MODE, RuntimeMode } from "./providerPolicy.ts";
@@ -827,6 +828,19 @@ export const CodexSettings = makeProviderSettingsSchema(
         description: "Additional CLI arguments passed to codex app-server on session start.",
       }),
     ),
+    autoDiscoverModels: Schema.optionalKey(Schema.Boolean).pipe(
+      Schema.annotateKey({
+        title: "Auto-discover models",
+        description: "Add compatible models from the catalog to the Codex model picker.",
+        providerSettingsForm: { control: "switch", clearWhenEmpty: "omit" },
+      }),
+    ),
+    modelCatalogUrl: ModelCatalogSettingsFields.modelCatalogUrl.pipe(
+      Schema.annotateKey({
+        description: "Full URL of this provider’s OpenAI-compatible /v1/models endpoint.",
+      }),
+    ),
+    modelCatalogApiKeyEnv: ModelCatalogSettingsFields.modelCatalogApiKeyEnv,
     customModels: Schema.Array(CustomModelSetting).pipe(
       Schema.withDecodingDefault(Effect.succeed([])),
       Schema.annotateKey({ providerSettingsForm: { hidden: true } }),

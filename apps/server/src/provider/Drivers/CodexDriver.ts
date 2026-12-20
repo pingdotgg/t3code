@@ -51,6 +51,7 @@ import {
 } from "../../watchDirectoryReplacements.ts";
 import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
 import * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
+import { makeCodexDiscovery } from "../codexDiscovery.ts";
 import { applyCodexModelCatalog } from "../codexModelCatalog.ts";
 import type { ProviderDriver, ProviderInstance } from "@t3tools/provider-core/server/driver";
 import { withInstanceIdentity } from "@t3tools/provider-core/server/instanceIdentity";
@@ -274,6 +275,13 @@ export const CodexDriver: ProviderDriver<
       homePath: homeLayout.effectiveHomePath ?? "",
       launchArgs: codexHomeLaunchArgs(pathService, homeLayout, config.launchArgs),
     } satisfies CodexSettings;
+    const discovery = yield* makeCodexDiscovery({
+      config: effectiveConfig,
+      instanceId,
+      cacheDir: host.paths.providerStatusCacheDir,
+      environment: processEnv,
+      credentials: Object.fromEntries(environment.map(({ name, value }) => [name, value])),
+    });
     const resolveInstallation = yield* makeCachedProviderMaintenanceResolution(
       resolveProviderMaintenanceCapabilitiesEffect(
         makeCodexMaintenanceResolver(homeLayout.sharedHomePath),
@@ -315,6 +323,7 @@ export const CodexDriver: ProviderDriver<
           {
             onUsageLimits: (update) => snapshot.applyUsageLimits(update),
             usageLogin: () => login,
+            ...(config.autoDiscoverModels ? { sessionSettings: discovery.settings } : {}),
             models: Effect.suspend(() => snapshot.getSnapshot).pipe(
               Effect.map((value) => value.models),
             ),
@@ -328,9 +337,17 @@ export const CodexDriver: ProviderDriver<
     const checkProvider = modelCatalog.refreshInBackground.pipe(
       Effect.andThen(
         Effect.zipWith(
-          checkCodexProviderStatus(effectiveConfig, undefined, processEnv).pipe(
-            Effect.provideService(Scope.Scope, providerScope),
-          ),
+          Effect.gen(function* () {
+            const warning = yield* discovery.refresh;
+            const draft = yield* checkCodexProviderStatus(
+              discovery.settings(),
+              undefined,
+              processEnv,
+            );
+            return warning && draft.status === "ready"
+              ? { ...draft, status: "warning" as const, message: warning }
+              : draft;
+          }).pipe(Effect.provideService(Scope.Scope, providerScope)),
           currentCatalog,
           (draft, catalog) => stampIdentity(applyCodexModelCatalog(draft, catalog)),
           { concurrent: true },
@@ -354,7 +371,8 @@ export const CodexDriver: ProviderDriver<
       getSettings: snapshotSettings.getSettings,
       streamSettings: snapshotSettings.streamSettings,
       haveSettingsChanged: haveProviderSnapshotSettingsChanged,
-      refreshOnInterval: shouldRefreshCodexProviderOnInterval,
+      refreshOnInterval:
+        config.autoDiscoverModels && enabled ? true : shouldRefreshCodexProviderOnInterval,
       initialSnapshot: (settings) =>
         Effect.zipWith(
           makePendingCodexProvider(settings.provider),

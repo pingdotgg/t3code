@@ -346,4 +346,9 @@ export const collectStreamAsString = <E>(
 ): Effect.Effect<string, E> =>
   collectUint8StreamText({ stream, ...options }).pipe(Effect.map((collected) => collected.text));
 
-export { withModelCatalog } from "./configuredModelCatalog.ts";
+export {
+  type CatalogModel,
+  fetchConfiguredModels,
+  ModelCatalogError,
+  withModelCatalog,
+} from "./configuredModelCatalog.ts";
