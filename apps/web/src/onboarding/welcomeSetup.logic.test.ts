@@ -274,6 +274,22 @@ describe("agentSetupSteps", () => {
     expect(steps("done", null).current).toBe(2);
   });
 
+  it("keeps provider progress while sign-in has no interaction", () => {
+    for (const phase of ["starting", "waiting", "verifying"] as const) {
+      const { steps: setupSteps, current } = agentSetupSteps({
+        phase: "signIn",
+        auth: auth({ phase, message: "Waiting for the provider." }),
+        marks: NO_SETUP_MARKS,
+        canAuthenticate: true,
+      });
+      expect(setupSteps[current]).toEqual({
+        kind: "signIn",
+        status: phase === "verifying" ? "verifying" : "starting",
+        message: "Waiting for the provider.",
+      });
+    }
+  });
+
   it("falls back to a terminal for what an older server cannot do", () => {
     expect(steps("terminalInstall", null, {}, false)).toEqual({
       kinds: ["terminalInstall", "terminalSignIn"],
