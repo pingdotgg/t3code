@@ -92,3 +92,14 @@ it("opens a saved Devin preference", async () => {
     input: { cwd: "/work", editor: "devin" },
   });
 });
+
+it("opens a saved Gram preference", async () => {
+  state.allowed.add(secondary);
+  state.getPreference.mockReturnValue("gram");
+  const open = useOpenInPreferredEditor(secondary, ["gram", "vscode", "file-manager"]);
+  expect(await open("/work")).toMatchObject({ _tag: "Success", value: "gram" });
+  expect(state.run).toHaveBeenCalledExactlyOnceWith({
+    environmentId: secondary,
+    input: { cwd: "/work", editor: "gram" },
+  });
+});

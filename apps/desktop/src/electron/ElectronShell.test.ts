@@ -28,15 +28,19 @@ describe("ElectronShell", () => {
     Effect.gen(function* () {
       openExternalMock.mockResolvedValue(undefined);
 
-      const electronShell = yield* ElectronShell.ElectronShell;
-      const result = yield* electronShell.openExternal(
+      const urls = [
         "vscode://vscode-remote/ssh-remote+user%40example.com/home/user/project",
-      );
+        "zed://ssh/user@example.com/home/user/project",
+        "gram://ssh/user@example.com/home/user/project",
+      ];
+      const electronShell = yield* ElectronShell.ElectronShell;
+      const results = yield* Effect.forEach(urls, (url) => electronShell.openExternal(url));
 
-      assert.equal(result, true);
-      assert.deepEqual(openExternalMock.mock.calls, [
-        ["vscode://vscode-remote/ssh-remote+user%40example.com/home/user/project"],
-      ]);
+      assert.deepEqual(results, [true, true, true]);
+      assert.deepEqual(
+        openExternalMock.mock.calls,
+        urls.map((url) => [url]),
+      );
     }).pipe(Effect.provide(ElectronShell.layer)),
   );
 
@@ -78,13 +82,14 @@ describe("ElectronShell", () => {
           "cursor:file/Users/me/repo/file.md",
           "foo://file/Users/me/repo/file.md",
           "zed://file/Users/me/repo/file.md",
+          "gram://file/Users/me/repo/file.md",
           "jetbrains://file/Users/me/repo/file.md",
           "javascript:alert(1)",
         ],
         (url) => electronShell.openExternal(url),
       );
 
-      assert.deepEqual(results, Array(12).fill(false));
+      assert.deepEqual(results, Array(13).fill(false));
       assert.equal(openExternalMock.mock.calls.length, 0);
     }).pipe(Effect.provide(ElectronShell.layer)),
   );
@@ -96,13 +101,14 @@ describe("ElectronShell", () => {
       const electronShell = yield* ElectronShell.ElectronShell;
       const results = yield* Effect.all([
         electronShell.openExternal("zed://extension/attacker"),
+        electronShell.openExternal("gram://extension/attacker"),
         electronShell.openExternal("vscode://ssh/example.com/home/user/project"),
         electronShell.openExternal("jetbrains://idea/navigate/reference?project=x&path=y"),
         electronShell.openExternal("jetbrains://gateway/ssh/environment?launchIde=true"),
         electronShell.openExternal("jetbrains://gateway/com.example.provider/connect?h=x"),
       ]);
 
-      assert.deepEqual(results, [false, false, false, false, false]);
+      assert.deepEqual(results, [false, false, false, false, false, false]);
       assert.equal(openExternalMock.mock.calls.length, 0);
     }).pipe(Effect.provide(ElectronShell.layer)),
   );

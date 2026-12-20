@@ -1728,3 +1728,114 @@ it.effect("opens JetBrains IDEs on Windows through idea64.exe when bin is on PAT
     );
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
+
+const assertDiscoversAndOpensGram = ({
+  platform,
+  install,
+}: {
+  readonly platform: "linux" | "darwin" | "win32";
+  readonly install: string;
+}) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-gram-editor-" });
+    const executable = path.join(home, install);
+    yield* fs.makeDirectory(path.dirname(executable), { recursive: true });
+    yield* fs.writeFileString(executable, "#!/bin/sh\n");
+    yield* fs.chmod(executable, 0o755);
+    let spawned: ChildProcess.StandardCommand | undefined;
+    yield* Effect.gen(function* () {
+      const launcher = yield* ExternalLauncher.ExternalLauncher;
+      assert.include(yield* launcher.resolveAvailableEditors(), "gram");
+      yield* launcher.launchEditor({
+        editor: "gram",
+        cwd: "/workspace with spaces/file.ts:12:4",
+      });
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          platform,
+          env: { HOME: home, LOCALAPPDATA: home, PATH: "", PATHEXT: ".EXE;.CMD" },
+          path: withSystemBin(path, path.join(home, "system-bin")),
+          onSpawn: (command) => {
+            spawned = command;
+          },
+        }),
+      ),
+    );
+    assert.ok(spawned);
+    assert.equal(spawned.command, executable);
+    assert.deepEqual(spawned.args, ["/workspace with spaces/file.ts:12:4"]);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer));
+
+it.effect.each([
+  { platform: "win32", install: "Programs/Gram/bin/gram.exe" },
+  { platform: "win32", install: "Programs/Gram/gram.exe" },
+] as const)("discovers and opens Gram on $platform ($install)", assertDiscoversAndOpensGram);
+
+it.effect.skipIf(windowsHost)("discovers and opens Gram on linux and darwin", () =>
+  Effect.forEach(
+    [
+      { platform: "linux", install: ".local/bin/gram" },
+      { platform: "darwin", install: "Applications/Gram.app/Contents/MacOS/cli" },
+    ] as const,
+    assertDiscoversAndOpensGram,
+    { discard: true },
+  ),
+);
+
+it.effect.skipIf(windowsHost)(
+  "keeps Gram positioned targets literal when the path collides with a file or numeric colon",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const binDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-gram-bin-" });
+      const project = yield* fs.makeTempDirectoryScoped({ prefix: "t3-gram-project-" });
+      const gramBin = path.join(binDir, "gram");
+      yield* fs.writeFileString(gramBin, "#!/bin/sh\n");
+      yield* fs.chmod(gramBin, 0o755);
+
+      const exactFile = path.join(project, "a:12");
+      yield* fs.writeFileString(exactFile, "exact");
+      const positionedFile = path.join(project, "position.txt");
+      yield* fs.writeFileString(positionedFile, "position");
+      yield* fs.writeFileString(`${positionedFile}:7`, "collision");
+
+      const spawned: ChildProcess.StandardCommand[] = [];
+      yield* Effect.gen(function* () {
+        const launcher = yield* ExternalLauncher.ExternalLauncher;
+        yield* launcher.launchEditor({ editor: "gram", cwd: exactFile, position: { line: 5 } });
+        yield* launcher.launchEditor({
+          editor: "gram",
+          cwd: positionedFile,
+          position: { line: 5, column: 3 },
+        });
+        yield* launcher.launchEditor({
+          editor: "gram",
+          cwd: positionedFile,
+          position: { line: 7 },
+        });
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            platform: "linux",
+            env: { PATH: binDir },
+            onSpawn: (command) => {
+              spawned.push(command);
+            },
+          }),
+        ),
+      );
+
+      assert.deepEqual(
+        spawned.map((command) => [command.command, ...command.args]),
+        [
+          ["gram", exactFile],
+          ["gram", `${positionedFile}:5:3`],
+          ["gram", positionedFile],
+        ],
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);

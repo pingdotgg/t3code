@@ -84,6 +84,9 @@ describe("resolveRemoteOpenState", () => {
       buildRemoteOpenUrl({ editor: "zed", ...state.host, absolutePath: "/work/project" }),
     ).toBe("zed://ssh/sol/work/project");
     expect(
+      buildRemoteOpenUrl({ editor: "gram", ...state.host, absolutePath: "/work/project" }),
+    ).toBe("gram://ssh/sol/work/project");
+    expect(
       buildRemoteOpenUrl({ editor: "idea", ...state.host, absolutePath: "/work/project" }),
     ).toBe(
       "jetbrains://gateway/ssh/environment?h=sol&launchIde=true&ideHint=IU&projectHint=%2Fwork%2Fproject",
@@ -109,6 +112,9 @@ describe("resolveRemoteOpenState", () => {
     expect(
       buildRemoteOpenUrl({ editor: "zed", ...state.host, absolutePath: "/work/project" }),
     ).toBe("zed://ssh/admin-user@server/work/project");
+    expect(
+      buildRemoteOpenUrl({ editor: "gram", ...state.host, absolutePath: "/work/project" }),
+    ).toBe("gram://ssh/admin-user@server/work/project");
     expect(
       buildRemoteOpenUrl({ editor: "idea", ...state.host, absolutePath: "/work/project" }),
     ).toBe(
@@ -156,6 +162,7 @@ describe("buildRemoteOpenUrl", () => {
         "vscode://vscode-remote/ssh-remote+sol/tmp/my%20file.md?windowId=_blank",
       ],
       ["zed", true, "zed://ssh/sol/tmp/my%20file.md"],
+      ["gram", true, "gram://ssh/sol/tmp/my%20file.md"],
       [
         "pycharm",
         true,
@@ -174,5 +181,16 @@ describe("buildRemoteOpenUrl", () => {
         `${editor}, isFile=${isFile}`,
       ).toBe(expected);
     }
+  });
+
+  it("strips the Windows system drive prefix for Zed and Gram SSH URLs", () => {
+    expect(
+      buildRemoteOpenUrl({
+        editor: "gram",
+        host: "sol",
+        username: "me",
+        absolutePath: "C:\\Users\\me\\my project",
+      }),
+    ).toBe("gram://ssh/me@sol/Users/me/my%20project");
   });
 });

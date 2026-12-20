@@ -55,6 +55,13 @@ export const EDITORS = [
     remoteScheme: "zed",
   },
   {
+    id: "gram",
+    label: "Gram",
+    commands: ["gram"],
+    launchStyle: "direct-path",
+    remoteScheme: "gram",
+  },
+  {
     id: "antigravity",
     label: "Antigravity",
     // The IDE ships antigravity-ide; agy is the standalone CLI.
@@ -226,11 +233,11 @@ export const buildRemoteOpenUrl = (input: {
   const posixPath = input.absolutePath.replaceAll("\\", "/");
   const rootedPath = posixPath.startsWith("/") ? posixPath : `/${posixPath}`;
   const encodedHost = encodeURIComponent(input.host);
-  if (input.editor === "zed") {
-    // Zed roots paths on the system drive, so omit the Windows drive prefix.
+  if (input.editor === "zed" || input.editor === "gram") {
+    // Zed and Gram root paths on the system drive, so omit the Windows drive prefix.
     const zedPath = /^[Cc]:[\\/]/.test(input.absolutePath) ? rootedPath.slice(3) : rootedPath;
     const encodedZedPath = zedPath.split("/").map(encodeURIComponent).join("/");
-    // Zed reads this segment as ssh URL userinfo, so the `@` stays literal.
+    // Zed and Gram read this segment as ssh URL userinfo, so the `@` stays literal.
     const zedDestination =
       input.username === undefined
         ? encodedHost

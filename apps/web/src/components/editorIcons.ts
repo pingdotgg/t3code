@@ -8,6 +8,7 @@ import {
   DevinIcon,
   FileExplorerIcon,
   FinderIcon,
+  GramIcon,
   type Icon,
   KiroIcon,
   TraeIcon,
@@ -73,6 +74,11 @@ export function editorIconOptions(platform: string): ReadonlyArray<EditorIconOpt
     {
       Icon: Zed,
       value: "zed",
+      kind: "brand",
+    },
+    {
+      Icon: GramIcon,
+      value: "gram",
       kind: "brand",
     },
     {
