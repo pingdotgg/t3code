@@ -488,4 +488,27 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
         }),
     ),
   );
+
+  it.effect("keeps unrecognized Codex error text out of the failure detail", () =>
+    withFakeCodexEnv(
+      {
+        output: JSON.stringify({ branch: "unused" }),
+        failStderr: "ERROR: network failure url: https://example.invalid/path?example=private",
+      },
+      (textGeneration) =>
+        Effect.gen(function* () {
+          const error = yield* textGeneration
+            .generateBranchName({
+              cwd: process.cwd(),
+              message: "start the game",
+              modelSelection: DEFAULT_TEST_MODEL_SELECTION,
+            })
+            .pipe(Effect.flip);
+          expect(error.detail).toBe("Codex CLI command failed with code 1.");
+          expect(error.cause).toEqual(
+            new Error("network failure url: https://example.invalid/path?example=private"),
+          );
+        }),
+    ),
+  );
 });

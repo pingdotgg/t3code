@@ -93,23 +93,24 @@ const codexThreadSourceArgs = (
 };
 
 const CODEX_AUTH_FAILURE = /\b401 Unauthorized\b|\b(?:sign|log) in again\b/iu;
-const MAX_FAILURE_DETAIL_LENGTH = 300;
+const CODEX_ACCESS_FAILURE = /\b403 Forbidden\b/iu;
+const CODEX_LIMIT_FAILURE = /\bquota\b|\busage limit\b/iu;
 
-// Codex's stderr also carries its session banner and the echoed prompt; keep only its final error.
-const codexFailureDetail = (stderr: string, stdout: string, exitCode: number) => {
+// Codex's stderr also carries its session banner and the echoed prompt; only its final error
+// line is read, and only to pick a fixed message. The refusal messages keep the markers
+// ThreadTitleRegenerationService matches to skip retries.
+const codexFailure = (stderr: string, stdout: string, exitCode: number) => {
   const lines = (stderr.trim() || stdout.trim()).split("\n");
   const errorLine = lines.findLast((line) => line.startsWith("ERROR: "));
-  const detail = (errorLine?.slice("ERROR: ".length) ?? lines.at(-1) ?? "").trim();
-  if (detail.length === 0) return `Codex CLI command failed with code ${exitCode}.`;
-  if (CODEX_AUTH_FAILURE.test(detail)) {
-    return "Codex's sign-in was rejected (401 Unauthorized). Sign in again in Settings → Providers → Codex.";
-  }
-  const chars = Array.from(detail);
-  return `Codex CLI command failed: ${
-    chars.length > MAX_FAILURE_DETAIL_LENGTH
-      ? `${chars.slice(0, MAX_FAILURE_DETAIL_LENGTH - 1).join("")}…`
-      : detail
-  }`;
+  const output = (errorLine?.slice("ERROR: ".length) ?? lines.at(-1) ?? "").trim();
+  const detail = CODEX_AUTH_FAILURE.test(output)
+    ? "Codex's sign-in was rejected (401 Unauthorized). Sign in again in Settings → Providers → Codex."
+    : CODEX_ACCESS_FAILURE.test(output)
+      ? "Codex's account was refused access (403 Forbidden). Check it in Settings → Providers → Codex."
+      : CODEX_LIMIT_FAILURE.test(output)
+        ? "Codex's usage limit or quota was reached. Try again later."
+        : `Codex CLI command failed with code ${exitCode}.`;
+  return output.length > 0 ? { detail, cause: new Error(output) } : { detail };
 };
 
 export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(function* (
@@ -449,7 +450,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
       if (exitCode !== 0) {
         return yield* new TextGenerationError({
           operation,
-          detail: codexFailureDetail(stderr, stdout, exitCode),
+          ...codexFailure(stderr, stdout, exitCode),
         });
       }
     });
