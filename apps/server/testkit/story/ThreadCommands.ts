@@ -192,15 +192,37 @@ export const Thread = {
       }),
   }),
 
-  send: (threadId: ThreadId, text: string, options: SendOptions = {}): CommandBuilder => ({
-    _tag: "CommandBuilder",
-    label: `send ${quote(text)}`,
-    threadId,
-    build: (ctx, tid) =>
-      Effect.succeed(
-        dispatchMessage(ctx, tid, "send", text, { type: "start_immediately" }, options),
-      ),
-  }),
+  send: (threadId: ThreadId, text: string, options: SendOptions = {}): CommandBuilder =>
+    options.senderThreadId === undefined
+      ? {
+          _tag: "CommandBuilder",
+          label: `send ${quote(text)}`,
+          threadId,
+          build: (ctx, tid) =>
+            Effect.succeed(
+              dispatchMessage(ctx, tid, "send", text, { type: "start_immediately" }, options),
+            ),
+        }
+      : {
+          _tag: "CommandBuilder",
+          label: `send ${quote(text)}`,
+          threadId,
+          peerId: options.senderThreadId,
+          build: (ctx, tid, senderThreadId) =>
+            Effect.succeed(
+              dispatchMessage(
+                ctx,
+                tid,
+                "send",
+                text,
+                { type: "start_immediately" },
+                {
+                  ...options,
+                  senderThreadId,
+                },
+              ),
+            ),
+        },
 
   continue: (threadId: ThreadId): CommandBuilder => ({
     _tag: "CommandBuilder",
@@ -219,15 +241,37 @@ export const Thread = {
     }),
   }),
 
-  queue: (threadId: ThreadId, text: string, options: SendOptions = {}): CommandBuilder => ({
-    _tag: "CommandBuilder",
-    label: `queue ${quote(text)}`,
-    threadId,
-    build: (ctx, tid) =>
-      Effect.succeed(
-        dispatchMessage(ctx, tid, "queue", text, { type: "queue_after_active" }, options),
-      ),
-  }),
+  queue: (threadId: ThreadId, text: string, options: SendOptions = {}): CommandBuilder =>
+    options.senderThreadId === undefined
+      ? {
+          _tag: "CommandBuilder",
+          label: `queue ${quote(text)}`,
+          threadId,
+          build: (ctx, tid) =>
+            Effect.succeed(
+              dispatchMessage(ctx, tid, "queue", text, { type: "queue_after_active" }, options),
+            ),
+        }
+      : {
+          _tag: "CommandBuilder",
+          label: `queue ${quote(text)}`,
+          threadId,
+          peerId: options.senderThreadId,
+          build: (ctx, tid, senderThreadId) =>
+            Effect.succeed(
+              dispatchMessage(
+                ctx,
+                tid,
+                "queue",
+                text,
+                { type: "queue_after_active" },
+                {
+                  ...options,
+                  senderThreadId,
+                },
+              ),
+            ),
+        },
 
   steer: (threadId: ThreadId, text: string, options: SendOptions = {}): CommandBuilder => ({
     _tag: "CommandBuilder",

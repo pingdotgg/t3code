@@ -491,7 +491,12 @@ export const make = Effect.gen(function* () {
       for (const run of resendCandidates) {
         if (
           restartContinuationBlocked(projection, run, now, false) ||
-          (yield* restartStopRequested(projections.getThreadRecords, projection.thread, run).pipe(
+          (yield* restartStopRequested(
+            projections.getThreadRecords,
+            projection.thread,
+            run,
+            projections.findAppOwnedTaskThreadId,
+          ).pipe(
             Effect.mapError(
               (cause) =>
                 new ProviderRuntimeRecoveryError({

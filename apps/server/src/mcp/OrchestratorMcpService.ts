@@ -827,20 +827,22 @@ function directAppOwnedChildTasks(
   target: Pick<OrchestrationV2ThreadProjection, "thread" | "runs">,
   returnedRunIds: ReadonlySet<RunId | null>,
 ): ReadonlyArray<OrchestrationV2Subagent> {
-  if (
-    target.thread.lineage.parentThreadId !== parent.thread.id ||
-    target.thread.lineage.relationshipToParent !== "subagent"
-  ) {
+  if (target.thread.lineage.relationshipToParent !== "subagent") {
     return [];
   }
-  const original = parent.subagents.find(
-    (task) =>
-      task.origin === "app_owned" &&
-      task.threadId === parent.thread.id &&
-      task.id ===
-        (target.thread.forkedFrom?.type === "node" ? target.thread.forkedFrom.nodeId : undefined) &&
-      task.childThreadId === target.thread.id,
-  );
+  const original =
+    target.thread.lineage.parentThreadId === parent.thread.id
+      ? parent.subagents.find(
+          (task) =>
+            task.origin === "app_owned" &&
+            task.threadId === parent.thread.id &&
+            task.id ===
+              (target.thread.forkedFrom?.type === "node"
+                ? target.thread.forkedFrom.nodeId
+                : undefined) &&
+            task.childThreadId === target.thread.id,
+        )
+      : undefined;
   const taskIds = new Set(
     target.runs
       .filter((run) => returnedRunIds.has(run.id))
@@ -850,6 +852,7 @@ function directAppOwnedChildTasks(
     (task) =>
       taskIds.has(task.id) &&
       task.origin === "app_owned" &&
+      task.threadId === parent.thread.id &&
       task.childThreadId === target.thread.id,
   );
 }
@@ -1954,11 +1957,23 @@ const make = Effect.gen(function* () {
     }
     const input = { projectId: shell.projectId, threadId: shell.id };
     // Acknowledging a caller's child-task result matches it against every run and transfer.
-    if (
+    const ownsTargetChildTask =
       parent !== undefined &&
-      shell.lineage.parentThreadId === parent.thread.id &&
-      shell.lineage.relationshipToParent === "subagent"
-    ) {
+      shell.lineage.relationshipToParent === "subagent" &&
+      (shell.lineage.parentThreadId === parent.thread.id ||
+        (yield* threadManagement
+          .getThreadRecords(parent.thread.id, ["subagents"], {
+            subagentChildThreadIds: [shell.id],
+          })
+          .pipe(
+            Effect.map(({ subagents }) =>
+              subagents.some(
+                (task) => task.origin === "app_owned" && task.childThreadId === shell.id,
+              ),
+            ),
+            Effect.mapError(threadManagementFailure),
+          )));
+    if (ownsTargetChildTask) {
       const target = yield* threadManagement
         .getProjectThreadRecords(input, [
           "runs",

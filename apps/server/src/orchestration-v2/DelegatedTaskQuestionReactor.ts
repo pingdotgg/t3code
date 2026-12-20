@@ -189,13 +189,8 @@ const make = Effect.gen(function* () {
         return;
       }
       const child = yield* projections.getThread(event.threadId);
-      const parentThreadId = child.lineage.parentThreadId;
-      if (parentThreadId === null) return;
-      const request = yield* projections.getRuntimeRequest(event.threadId, event.payload.id);
-      if (event.payload.status !== "pending" || request?.status !== "pending") {
-        yield* cancelQueuedWakes(parentThreadId, [event.payload.id]);
-        return;
-      }
+      const lineageParentId = child.lineage.parentThreadId;
+      if (lineageParentId === null) return;
       const {
         runs: [askingRun],
       } = yield* projections.getThreadRecords(child.id, ["runs"], {
@@ -207,12 +202,23 @@ const make = Effect.gen(function* () {
       const taskId =
         run?.delegatedTaskId ??
         (child.forkedFrom?.type === "node" ? child.forkedFrom.nodeId : undefined);
+      const ownerThreadId =
+        run?.delegatedTaskId === undefined
+          ? lineageParentId
+          : ((yield* projections.findAppOwnedTaskThreadId(run.delegatedTaskId)) ?? lineageParentId);
+      const request = yield* projections.getRuntimeRequest(event.threadId, event.payload.id);
+      if (event.payload.status !== "pending" || request?.status !== "pending") {
+        yield* cancelQueuedWakes(ownerThreadId, [event.payload.id]);
+        return;
+      }
       if (taskId === undefined) return;
-      const parent = yield* projections.getThreadRecords(parentThreadId, ["subagents", "runs"], {
+      const parent = yield* projections.getThreadRecords(ownerThreadId, ["subagents", "runs"], {
         subagentIds: [taskId],
         runStatuses: ["preparing", "starting", "running"],
       });
-      const task = parent.subagents.find((candidate) => candidate.origin === "app_owned");
+      const task = parent.subagents.find(
+        (candidate) => candidate.origin === "app_owned" && candidate.id === taskId,
+      );
       if (
         task === undefined ||
         parent.thread.archivedAt !== null ||
@@ -241,24 +247,36 @@ const make = Effect.gen(function* () {
       ),
   );
 
-  // Every wake and cancel goes to the parent, so keying by it keeps a question's wake ahead of
-  // its task's cancel while a busy parent's lock delays only that parent's reactions.
-  const parentOf = (event: OrchestrationV2DomainEvent) => {
+  // Every wake and cancel goes to the task owner, so keying by it keeps a question's wake ahead of
+  // its task's cancel while a busy owner's lock delays only that owner's reactions.
+  // Untraced: runs for every domain event on the stream.
+  const parentOf = Effect.fnUntraced(function* (event: OrchestrationV2DomainEvent) {
     switch (event.type) {
       case "run.updated":
-        return Effect.succeed(event.threadId);
+        return event.threadId;
       case "subagent.updated":
-        return Effect.succeed(event.payload.threadId);
-      case "runtime-request.updated":
-        return event.payload.kind === "user_input"
-          ? projections
-              .getThread(event.threadId)
-              .pipe(Effect.map((child) => child.lineage.parentThreadId))
-          : Effect.succeed(null);
+        return event.payload.threadId;
+      case "runtime-request.updated": {
+        if (event.payload.kind !== "user_input") return null;
+        const child = yield* projections.getThread(event.threadId);
+        if (child.lineage.parentThreadId === null) return null;
+        const run =
+          (event.runId != null
+            ? yield* projections.getRun(event.threadId, event.runId)
+            : undefined) ??
+          (yield* projections.getThreadRecords(event.threadId, ["runs"])).runs.toSorted(
+            (a, b) => b.ordinal - a.ordinal,
+          )[0];
+        if (run?.delegatedTaskId !== undefined) {
+          const owner = yield* projections.findAppOwnedTaskThreadId(run.delegatedTaskId);
+          if (owner !== null) return owner;
+        }
+        return child.lineage.parentThreadId;
+      }
       default:
-        return Effect.succeed(null);
+        return null;
     }
-  };
+  });
 
   const start: DelegatedTaskQuestionReactor["Service"]["start"] = Effect.fn(
     "DelegatedTaskQuestionReactor.start",

@@ -807,4 +807,206 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
       }),
     );
   });
+
+  it.effect(
+    "[#58127] wakes the initiating fork (and nested fork) when reusing a parent's subagent without waking the idle original parent",
+    () => {
+      const parent = Thread.ref("fork-reuse-parent");
+      const child = Thread.ref("fork-reuse-child");
+      const fork = Thread.ref("fork-reuse-fork");
+      const nestedFork = Thread.ref("fork-reuse-nested-fork");
+      const forkStory = Story.make({
+        name: "delegated-fork-reuse",
+        continueThreadsAfterServerUpdate: true,
+      });
+      let childId: string | undefined;
+      return forkStory(
+        Story.runningTurn(parent, "delegate initial analysis"),
+        Story.when(
+          Thread.delegate(parent, "analyze repo", { as: child, completionWake: "always" }),
+        ),
+        Story.turnStarts(child, /analyze repo/),
+        Story.emit(Provider.turnCompleted(parent)),
+
+        Story.emit(Provider.assistantMessage(child, "INITIAL_ANALYSIS")),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.turnStarts(parent, /INITIAL_ANALYSIS/),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.runs(parent, ["completed", "completed"]),
+        Story.projection(child, (p) => {
+          childId = p.thread.id;
+        }),
+
+        // Fork the idle parent, start a turn in the fork, and reuse the parent's subagent.
+        Story.when(Thread.fork(parent, fork, { title: "Forked investigation" })),
+        Story.when(Thread.send(fork, "follow up with subagent")),
+        Story.call(Provider.forkThread, { threadId: fork }),
+        Story.succeed(Provider.forkThread),
+        Story.turnStarts(fork, /follow up with subagent/),
+
+        Story.when(
+          Thread.send(child, "check fork edge case", {
+            createdBy: "agent",
+            creationSource: "mcp",
+            senderThreadId: fork,
+            deliveryIntent: "auto",
+          }),
+        ),
+        Story.turnStarts(child, /check fork edge case/),
+        Story.emit(Provider.turnCompleted(fork)),
+
+        // Child finishes -> wakes the fork, NOT the idle original parent.
+        Story.emit(Provider.assistantMessage(child, "FORK_FOLLOWUP_RESULT")),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.turnStarts(fork, /FORK_FOLLOWUP_RESULT/),
+        Story.emit(Provider.turnCompleted(fork)),
+
+        Story.runs(parent, ["completed", "completed"]),
+        Story.runs(fork, ["completed", "completed"]),
+        Story.projection(parent, (p) => {
+          assert.lengthOf(p.subagents, 1);
+          assert.equal(p.subagents[0]?.result, "INITIAL_ANALYSIS");
+        }),
+        Story.projection(fork, (p) => {
+          assert.lengthOf(p.subagents, 1);
+          assert.equal(p.subagents[0]?.childThreadId, childId);
+          assert.equal(p.subagents[0]?.status, "completed");
+          assert.equal(p.subagents[0]?.result, "FORK_FOLLOWUP_RESULT");
+          assert.equal(p.subagents[0]?.completionDelivery?.state, "delivered");
+        }),
+        Story.projection(child, (p) => {
+          assert.equal(p.thread.lineage.parentThreadId, parent);
+          assert.equal(p.thread.lineage.relationshipToParent, "subagent");
+        }),
+
+        // Fork of a fork reusing the same subagent survives restart recovery and wakes only the nested fork.
+        Story.when(Thread.fork(fork, nestedFork, { title: "Nested fork" })),
+        Story.when(Thread.send(nestedFork, "check nested case")),
+        Story.call(Provider.forkThread, { threadId: nestedFork }),
+        Story.succeed(Provider.forkThread),
+        Story.turnStarts(nestedFork, /check nested case/),
+
+        Story.when(
+          Thread.send(child, "nested fork follow-up", {
+            createdBy: "agent",
+            creationSource: "mcp",
+            senderThreadId: nestedFork,
+            deliveryIntent: "auto",
+          }),
+        ),
+        Story.turnStarts(child, /nested fork follow-up/),
+        Story.emit(Provider.turnCompleted(nestedFork)),
+
+        // Server restarts while child runs the nested fork's follow-up -> continues and wakes nestedFork.
+        Story.reconcile("startup"),
+        Story.turnStarts(child),
+        Story.emit(Provider.assistantMessage(child, "NESTED_FORK_RESULT")),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.turnStarts(nestedFork, /NESTED_FORK_RESULT/),
+        Story.emit(Provider.turnCompleted(nestedFork)),
+
+        Story.runs(parent, ["completed", "completed"]),
+        Story.runs(fork, ["completed", "completed"]),
+        Story.runs(nestedFork, ["completed", "completed"]),
+
+        // Original parent sending a follow-up still wakes the original parent.
+        Story.when(
+          Thread.send(child, "original parent follow-up", {
+            createdBy: "agent",
+            creationSource: "mcp",
+            senderThreadId: parent,
+            deliveryIntent: "auto",
+          }),
+        ),
+        Story.turnStarts(child, /original parent follow-up/),
+        Story.emit(Provider.assistantMessage(child, "PARENT_FOLLOWUP_RESULT")),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.turnStarts(parent, /PARENT_FOLLOWUP_RESULT/),
+        Story.emit(Provider.turnCompleted(parent)),
+
+        Story.runs(parent, ["completed", "completed", "completed"]),
+        Story.runs(fork, ["completed", "completed"]),
+        Story.runs(nestedFork, ["completed", "completed"]),
+        Story.projection(parent, (p) => {
+          assert.lengthOf(p.subagents, 2);
+          assert.equal(p.subagents[1]?.result, "PARENT_FOLLOWUP_RESULT");
+        }),
+      );
+    },
+  );
+
+  it.effect(
+    "[#58127] keeps sibling subagent follow-ups on the shared parent and does not wake the parent for unrelated threads",
+    () => {
+      const parent = Thread.ref("sibling-and-unrelated-parent");
+      const child = Thread.ref("sibling-and-unrelated-child");
+      const sibling = Thread.ref("sibling-and-unrelated-sibling");
+      const unrelated = Thread.ref("sibling-and-unrelated-other");
+      const routingStory = Story.make({ name: "delegated-sibling-and-unrelated" });
+      return routingStory(
+        Story.runningTurn(parent, "spawn two siblings"),
+        Story.when(Thread.delegate(parent, "worker A", { as: child, completionWake: "always" })),
+        Story.turnStarts(child, /worker A/),
+        Story.when(Thread.delegate(parent, "worker B", { as: sibling, completionWake: "always" })),
+        Story.turnStarts(sibling, /worker B/),
+        Story.emit(Provider.turnCompleted(parent)),
+
+        // First worker finishes and wakes parent while sibling is still running.
+        Story.emit(Provider.assistantMessage(child, "WORKER_A_DONE")),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.turnStarts(parent, /WORKER_A_DONE/),
+        Story.emit(Provider.turnCompleted(parent)),
+
+        // Sibling subagent sends a follow-up to the finished child -> counts as parent's work.
+        Story.when(
+          Thread.send(child, "sibling follow-up task", {
+            createdBy: "agent",
+            creationSource: "mcp",
+            senderThreadId: sibling,
+            deliveryIntent: "auto",
+          }),
+        ),
+        Story.turnStarts(child, /sibling follow-up task/),
+        Story.emit(Provider.assistantMessage(child, "SIBLING_FOLLOWUP_DONE")),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.turnStarts(parent, /SIBLING_FOLLOWUP_DONE/),
+        Story.emit(Provider.turnCompleted(parent)),
+
+        // Finish sibling so parent is completely idle.
+        Story.emit(Provider.assistantMessage(sibling, "WORKER_B_DONE")),
+        Story.emit(Provider.turnCompleted(sibling)),
+        Story.turnStarts(parent, /WORKER_B_DONE/),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.runs(parent, ["completed", "completed", "completed", "completed"]),
+
+        // An unrelated top-level thread messaging the subagent must NOT wake the idle parent (or itself).
+        Story.runningTurn(unrelated, "unrelated conversation"),
+        Story.when(
+          Thread.send(child, "unrelated message", {
+            createdBy: "agent",
+            creationSource: "mcp",
+            senderThreadId: unrelated,
+            deliveryIntent: "auto",
+          }),
+        ),
+        Story.turnStarts(child, /unrelated message/),
+        Story.emit(Provider.turnCompleted(unrelated)),
+
+        Story.emit(Provider.assistantMessage(child, "UNRELATED_REPLY")),
+        Story.emit(Provider.turnCompleted(child)),
+
+        Story.runs(parent, ["completed", "completed", "completed", "completed"]),
+        Story.runs(unrelated, ["completed"]),
+        Story.projection(parent, (p) => {
+          assert.lengthOf(p.subagents, 3);
+        }),
+        Story.projection(unrelated, (p) => {
+          assert.lengthOf(p.subagents, 0);
+        }),
+        Story.projection(child, (p) => {
+          assert.isUndefined(p.runs.at(-1)?.delegatedTaskId);
+        }),
+      );
+    },
+  );
 });

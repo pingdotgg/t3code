@@ -55,6 +55,9 @@ export const restartStopRequested = Effect.fn("RestartContinuation.restartStopRe
     ) => Effect.Effect<ProjectionRecords<K>, E>,
     thread: Pick<ProjectionRuntimeRecoveryState["thread"], "id" | "lineage" | "forkedFrom">,
     source: Pick<OrchestrationV2Run, "id" | "delegatedTaskId">,
+    findAppOwnedTaskThreadId?: (
+      taskId: NonNullable<OrchestrationV2Run["delegatedTaskId"]>,
+    ) => Effect.Effect<ThreadId | null, E>,
   ) {
     const { turnItems } = yield* getThreadRecords(thread.id, ["turnItems"], {
       turnItemRunIds: [source.id],
@@ -72,7 +75,11 @@ export const restartStopRequested = Effect.fn("RestartContinuation.restartStopRe
       taskId === undefined
     )
       return false;
-    const task = (yield* getThreadRecords(lineage.parentThreadId, ["subagents"], {
+    const ownerThreadId =
+      source.delegatedTaskId !== undefined && findAppOwnedTaskThreadId !== undefined
+        ? ((yield* findAppOwnedTaskThreadId(source.delegatedTaskId)) ?? lineage.parentThreadId)
+        : lineage.parentThreadId;
+    const task = (yield* getThreadRecords(ownerThreadId, ["subagents"], {
       subagentIds: [taskId],
     })).subagents.find((candidate) => candidate.id === taskId);
     // A settled task no longer owns later work in its thread.
@@ -84,7 +91,7 @@ export const restartStopRequested = Effect.fn("RestartContinuation.restartStopRe
     )
       return false;
     return (
-      (yield* getThreadRecords(lineage.parentThreadId, ["turnItems"], {
+      (yield* getThreadRecords(ownerThreadId, ["turnItems"], {
         turnItemTypes: ["run_interrupt_request"],
         turnItemStatuses: ["completed"],
         turnItemRunIds: [task.runId],
@@ -271,7 +278,14 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
         reason: "restart-limit",
       });
     }
-    if (yield* restartStopRequested(threads.getThreadRecords, projection.thread, source))
+    if (
+      yield* restartStopRequested(
+        threads.getThreadRecords,
+        projection.thread,
+        source,
+        threads.findAppOwnedTaskThreadId,
+      )
+    )
       return yield* skip("stop-requested");
     const sourceMessage = (yield* threads.getThreadRecords(input.threadId, ["messages"], {
       messageIds: [source.userMessageId],

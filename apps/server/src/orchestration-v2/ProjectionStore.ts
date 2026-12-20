@@ -939,6 +939,10 @@ export interface ProjectionStoreV2Shape {
   readonly findAppOwnedTaskThreadId: (
     taskId: NodeId,
   ) => Effect.Effect<ThreadId | null, ProjectionStoreV2Error>;
+  /** Threads owning an unsettled or undelivered app-owned task on this child thread. */
+  readonly listPendingAppOwnedTaskOwnerThreadIds: (
+    childThreadId: ThreadId,
+  ) => Effect.Effect<ReadonlyArray<ThreadId>, ProjectionStoreV2Error>;
   /** Undeleted subagents and side chats in the thread's root family, archived or not, with their parent. */
   readonly listLiveNestedThreads: (
     threadId: ThreadId,
@@ -14644,6 +14648,20 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         Effect.mapError(shellSnapshotReadError),
       );
 
+    const listPendingAppOwnedTaskOwnerThreadIds: ProjectionStoreV2Shape["listPendingAppOwnedTaskOwnerThreadIds"] =
+      (childThreadId) =>
+        sql<{ readonly thread_id: string }>`SELECT DISTINCT thread_id
+          FROM orchestration_v2_projection_subagents
+          WHERE child_thread_id = ${childThreadId}
+            AND origin = 'app_owned'
+            AND (
+              json_extract(payload_json, '$.result') IS NULL
+              OR completion_delivery_state IN ('pending', 'claimed')
+            )`.pipe(
+          Effect.map((rows) => rows.map((row) => ThreadId.make(row.thread_id))),
+          Effect.mapError(controlReadError(childThreadId)),
+        );
+
     const countThreads = Effect.fn("ProjectionStore.countThreads")(function* () {
       const rows = yield* sql<{ readonly count: number }>`
         SELECT COUNT(*) AS count FROM orchestration_v2_projection_threads WHERE deleted_at IS NULL
@@ -15120,6 +15138,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       listAppOwnedChildThreadIds: readOnReader(listAppOwnedChildThreadIds),
       listIdleAppOwnedChildThreadIds: readOnReader(listIdleAppOwnedChildThreadIds),
       findAppOwnedTaskThreadId: readOnReader(findAppOwnedTaskThreadId),
+      listPendingAppOwnedTaskOwnerThreadIds: readOnReader(listPendingAppOwnedTaskOwnerThreadIds),
       listLiveNestedThreads: readOnReader(listLiveNestedThreads),
       hasPendingDelegatedCompletion: readOnReader(hasPendingDelegatedCompletion),
       getNextTurnItemOrdinal: readOnReader(getNextTurnItemOrdinal),
