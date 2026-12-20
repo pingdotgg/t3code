@@ -94,7 +94,7 @@ export type VoiceDraftSnapshot = {
   readonly selection: {
     readonly start: number;
     readonly end: number;
-    readonly appendOnNewLine?: boolean;
+    readonly appendBoundary?: "line" | "mark";
   };
 };
 
@@ -212,12 +212,13 @@ export function resolveTranscriptCommit(
   // ambiguous over repeated text, so insert after the selection under both extreme alignments.
   const unchanged = text === captured.text;
   // A select-all is usually left over from copying the draft, not a request to replace it.
-  const coversDraft = ({ start, end }: VoiceDraftSnapshot["selection"]) =>
-    text.length > 0 && start === 0 && end === text.length;
-  const keepsDraft = unchanged && coversDraft(captured.selection);
+  const coversDraft = ({ text, selection }: VoiceDraftSnapshot) =>
+    text.length > 0 && selection.start === 0 && selection.end === text.length;
+  const fullSelection = coversDraft(captured);
+  const keepsDraft = unchanged && fullSelection;
   // Leave the transcript with the caret after it, unless a native paste still targets the selection.
   const selection =
-    keepsDraft && !edit && coversDraft(current.selection)
+    keepsDraft && !edit && coversDraft(current)
       ? { start: text.length, end: text.length }
       : current.selection;
   const end = unchanged
@@ -231,7 +232,11 @@ export function resolveTranscriptCommit(
   const isEmptySelection = start === end;
   const language = locale.split(/[-_]/)[0]!.toLowerCase();
   let insertion = replacement;
-  if (keepsDraft && captured.selection.appendOnNewLine) {
+  const boundary =
+    fullSelection &&
+    end === text.length &&
+    (unchanged ? captured : current).selection.appendBoundary;
+  if (boundary === "line") {
     insertion = `\n${replacement}`;
   } else if (isEmptySelection && !WORD_SPACELESS_LANGUAGES.has(language)) {
     const auto = language === "auto";
@@ -265,7 +270,9 @@ export function resolveTranscriptCommit(
         /^(?!\p{P})[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Hebrew}\p{Script=Hangul}\p{Script=Bengali}\p{Script=Devanagari}\p{Script=Arabic}\p{N}]/u.test(
           replacement,
         )) &&
-      (leftEdge.test(left) || (closesQuote.test(left) && !/^\p{P}/u.test(replacement))) &&
+      (boundary === "mark" ||
+        leftEdge.test(left) ||
+        (closesQuote.test(left) && !/^\p{P}/u.test(replacement))) &&
       (!right || /^\s/.test(right));
     const rightNeedsBoundary =
       (!auto ||

@@ -2586,22 +2586,33 @@ function ComposerPromptEditorTiptapInner(
           const { doc, selection } = editor.state;
           // Native Select All spans editable text, skipping Markdown prefixes and leading rules.
           const range = TextSelection.between(doc.resolve(0), doc.resolve(doc.content.size));
-          if (
+          const fullSelection =
             selection instanceof AllSelection ||
             (selection instanceof TextSelection &&
               !selection.empty &&
               selection.from === range.from &&
-              selection.to === range.to)
+              selection.to === range.to);
+          const offsets = fullSelection
+            ? { start: 0, end: value.length }
+            : selectionRangeRef.current;
+          const last = doc.lastChild;
+          if (
+            (last?.type.name === "codeBlock" && (last.attrs.close || !last.content.size)) ||
+            isTrailingLineAfterRule(doc, doc.childCount - 1)
           ) {
-            const last = doc.lastChild;
-            return {
-              start: 0,
-              end: value.length,
-              appendOnNewLine:
-                (last?.type.name === "codeBlock" && Boolean(last.attrs.close)) ||
-                isTrailingLineAfterRule(doc, doc.childCount - 1),
-            };
+            return { ...offsets, appendBoundary: "line" };
           }
+          const tail = range.$to.nodeBefore;
+          if (
+            tail?.marks.some(
+              (mark) =>
+                mark.type.name !== MARKDOWN_SOURCE_MARK ||
+                inlineMarkdownUnitMarks(tail.textContent).at(-1) === null,
+            )
+          ) {
+            return { ...offsets, appendBoundary: "mark" };
+          }
+          return offsets;
         }
         return selectionRangeRef.current;
       },
