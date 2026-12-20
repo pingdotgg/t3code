@@ -436,7 +436,7 @@ describe("deriveThreadSubagentsOverview", () => {
         currentThreadId: parentId,
         projection: { runs, subagents },
         shells,
-        settledChildIds: childShellsComplete ? new Set([keptId]) : null,
+        excludedChildIds: childShellsComplete ? new Set([archivedId]) : null,
       });
 
     const settled = derive(true);

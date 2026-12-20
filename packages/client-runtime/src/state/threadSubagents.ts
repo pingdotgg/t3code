@@ -558,7 +558,7 @@ export function hasAnyThreadSubagents(input: {
   readonly currentThreadId: ThreadId;
   readonly projection: Pick<Projection, "runs" | "subagents"> | null | undefined;
   readonly shells: ReadonlyArray<OrchestrationV2ThreadShell>;
-  readonly settledChildIds?: ReadonlySet<ThreadId> | null;
+  readonly excludedChildIds?: ReadonlySet<ThreadId> | null;
 }): boolean {
   const projection = input.projection;
   let rolledBackRunIds: Set<RunId> | null = null;
@@ -575,9 +575,9 @@ export function hasAnyThreadSubagents(input: {
       // Matches deriveThreadSubagentsOverview: a settled child missing from a settled family read
       // was archived or deleted.
       if (
-        input.settledChildIds != null &&
+        input.excludedChildIds != null &&
         subagent.childThreadId !== null &&
-        !input.settledChildIds.has(subagent.childThreadId) &&
+        input.excludedChildIds.has(subagent.childThreadId) &&
         !isOrchestrationV2WorkActive(normalizeSubagentStatus(subagent.status))
       ) {
         shellIds ??= new Set(input.shells.map((shell) => shell.id));
@@ -648,7 +648,7 @@ export function deriveThreadSubagentsOverview(input: {
   readonly shells: ReadonlyArray<OrchestrationV2ThreadShell>;
   readonly reopenedRemoteTaskIds?: ReadonlySet<NodeId> | undefined;
   readonly isThreadHidden?: ((threadId: ThreadId) => boolean) | undefined;
-  readonly settledChildIds?: ReadonlySet<ThreadId> | null;
+  readonly excludedChildIds?: ReadonlySet<ThreadId> | null;
   readonly includeEarlier?: boolean | undefined;
   readonly focusedSettledLimit?: number | undefined;
   readonly earlierLimit?: number | undefined;
@@ -669,11 +669,11 @@ export function deriveThreadSubagentsOverview(input: {
   // Archived and deleted children leave the active shells, but the parent keeps its record. Only a
   // settled family read proves absence; a live child stays, since its record can precede its shell.
   const goneChildThreadIds = new Set<ThreadId>();
-  if (input.settledChildIds != null) {
+  if (input.excludedChildIds != null) {
     const shellIds = new Set(input.shells.map((shell) => shell.id));
     for (const [childThreadId, subagent] of latestByChildThread) {
       if (
-        !input.settledChildIds.has(childThreadId) &&
+        input.excludedChildIds.has(childThreadId) &&
         !shellIds.has(childThreadId) &&
         !isOrchestrationV2WorkActive(normalizeSubagentStatus(subagent.status))
       ) {

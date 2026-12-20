@@ -81,7 +81,7 @@ const EMPTY_SUBAGENTS_SOURCE_ATOM = Atom.make<Pick<
 > | null>(null);
 const EMPTY_DESCENDANT_SUBAGENTS_ATOM = Atom.make<ReadonlyArray<OrchestrationV2ThreadShell>>([]);
 const EMPTY_THREAD_SHELL_ATOM = Atom.make<EnvironmentThreadShell | null>(null);
-const NO_SETTLED_CHILDREN = Atom.make(null);
+const NO_EXCLUDED_CHILDREN = Atom.make(null);
 const NO_FAMILY_MOUNT_ATOM = Atom.make(null);
 const NO_PRESENTATIONS_ATOM: typeof environmentPresentations.presentationsAtom = Atom.make(
   new Map(),
@@ -101,10 +101,10 @@ function useMountThreadFamily(threadRef: ScopedThreadRef | null, scope: "badge" 
 
 export function useThreadHasSubagents(threadRef: ScopedThreadRef | null): boolean {
   useMountThreadFamily(threadRef, "badge");
-  const settledChildIds = useAtomValue(
+  const excludedChildIds = useAtomValue(
     threadRef === null
-      ? NO_SETTLED_CHILDREN
-      : environmentThreadShells.settledSubagentIdsAtom(threadRef),
+      ? NO_EXCLUDED_CHILDREN
+      : environmentThreadShells.excludedSubagentIdsAtom(threadRef),
   );
   const subagentsSource = useAtomValue(
     threadRef === null
@@ -129,9 +129,9 @@ export function useThreadHasSubagents(threadRef: ScopedThreadRef | null): boolea
       currentThreadId: threadRef.threadId,
       projection: subagentsSource,
       shells: descendantShells,
-      settledChildIds,
+      excludedChildIds,
     });
-  }, [descendantShells, settledChildIds, hasRunningSubagent, subagentsSource, threadRef]);
+  }, [descendantShells, excludedChildIds, hasRunningSubagent, subagentsSource, threadRef]);
 }
 
 /**
@@ -428,7 +428,7 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
   }));
 
   useMountThreadFamily(threadRef, "sheet");
-  const settledChildIds = useAtomValue(environmentThreadShells.settledSubagentIdsAtom(threadRef));
+  const excludedChildIds = useAtomValue(environmentThreadShells.excludedSubagentIdsAtom(threadRef));
 
   const subagentsSource = useAtomValue(environmentThreadDetails.subagentsSourceAtom(threadRef));
   const descendantShells = useAtomValue(environmentThreadShells.descendantSubagentsAtom(threadRef));
@@ -462,10 +462,10 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
         currentThreadId: threadRef.threadId,
         projection: subagentsSource,
         shells: descendantShells,
-        settledChildIds,
+        excludedChildIds,
         resolve: m,
       }),
-    [descendantShells, settledChildIds, m, subagentsSource, threadRef.threadId],
+    [descendantShells, excludedChildIds, m, subagentsSource, threadRef.threadId],
   );
   const sections = useMemo(() => agentSections(overview.rows), [overview.rows]);
   const reachSubagents = useMemo(

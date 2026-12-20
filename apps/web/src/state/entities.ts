@@ -645,9 +645,9 @@ const threadNeedsFamilyAtomFamily = Atom.family((key: string) => {
   ).pipe(Atom.withLabel(`web-thread-subagents-needs-family:${key}`));
 });
 
-const NO_SETTLED_CHILDREN = Atom.make(null);
+const NO_EXCLUDED_CHILDREN = Atom.make(null);
 
-export function useSettledSubagentIds(ref: ScopedThreadRef | null) {
+export function useExcludedSubagentIds(ref: ScopedThreadRef | null) {
   const key = ref === null ? null : threadKey(ref);
   const needsFamily = useAtomValue(
     key === null ? NO_SUBAGENTS_ATOM : threadNeedsFamilyAtomFamily(key),
@@ -659,8 +659,8 @@ export function useSettledSubagentIds(ref: ScopedThreadRef | null) {
   );
   return useAtomValue(
     ref === null || !needsFamily
-      ? NO_SETTLED_CHILDREN
-      : environmentThreadShells.settledSubagentIdsAtom(ref),
+      ? NO_EXCLUDED_CHILDREN
+      : environmentThreadShells.excludedSubagentIdsAtom(ref),
   );
 }
 
@@ -671,8 +671,8 @@ const threadHasSubagentsAtomFamily = Atom.family((key: string) => {
       currentThreadId: ref.threadId,
       projection: get(environmentThreadDetails.quietThreadAtom(ref))?.projection ?? null,
       shells: get(environmentThreadShells.descendantSubagentsAtom(ref)),
-      settledChildIds: get(threadNeedsFamilyAtomFamily(key))
-        ? get(environmentThreadShells.settledSubagentIdsAtom(ref))
+      excludedChildIds: get(threadNeedsFamilyAtomFamily(key))
+        ? get(environmentThreadShells.excludedSubagentIdsAtom(ref))
         : null,
     }),
   ).pipe(Atom.withLabel(`web-thread-has-subagents:${key}`));
@@ -680,7 +680,7 @@ const threadHasSubagentsAtomFamily = Atom.family((key: string) => {
 
 /** Whether the thread's projection or child shells show a subagent; holds while that answer does. */
 export function useThreadHasSubagents(ref: ScopedThreadRef | null): boolean {
-  useSettledSubagentIds(ref);
+  useExcludedSubagentIds(ref);
   return useAtomValue(
     ref === null ? NO_SUBAGENTS_ATOM : threadHasSubagentsAtomFamily(threadKey(ref)),
   );

@@ -229,7 +229,7 @@ const EMPTY_DESCENDANT_SUBAGENTS_ATOM = Atom.make<ReadonlyArray<OrchestrationV2T
 const EMPTY_THREAD_SHELL_ATOM = Atom.make<EnvironmentThreadShell | null>(null).pipe(
   Atom.withLabel("mobile-thread-running-subagents:empty"),
 );
-const NO_SETTLED_CHILDREN = Atom.make(null);
+const NO_EXCLUDED_CHILDREN = Atom.make(null);
 const NO_FAMILY_MOUNT_ATOM = Atom.make(null).pipe(
   Atom.withLabel("mobile-thread-family-mount:empty"),
 );
@@ -252,8 +252,10 @@ export function useThreadTurnSubagents(target: AgentsTarget | null): ThreadTurnS
 
 export function useThreadHasSubagents(target: AgentsTarget | null): boolean {
   useMountThreadFamily(target, "badge");
-  const settledChildIds = useAtomValue(
-    target === null ? NO_SETTLED_CHILDREN : environmentThreadShells.settledSubagentIdsAtom(target),
+  const excludedChildIds = useAtomValue(
+    target === null
+      ? NO_EXCLUDED_CHILDREN
+      : environmentThreadShells.excludedSubagentIdsAtom(target),
   );
   const subagentsSource = useAtomValue(
     target === null
@@ -277,7 +279,7 @@ export function useThreadHasSubagents(target: AgentsTarget | null): boolean {
     currentThreadId: target.threadId,
     projection: subagentsSource,
     shells: descendantShells,
-    settledChildIds,
+    excludedChildIds,
   });
 }
 
@@ -293,7 +295,7 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
   const messages = useMessages();
 
   useMountThreadFamily(target, "sheet");
-  const settledChildIds = useAtomValue(environmentThreadShells.settledSubagentIdsAtom(target));
+  const excludedChildIds = useAtomValue(environmentThreadShells.excludedSubagentIdsAtom(target));
 
   const subagentsSource = useAtomValue(environmentThreadDetails.subagentsSourceAtom(target));
   const descendantShells = useAtomValue(environmentThreadShells.descendantSubagentsAtom(target));
@@ -318,7 +320,7 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
     currentThreadId: target.threadId,
     projection: subagentsSource,
     shells: descendantShells,
-    settledChildIds,
+    excludedChildIds,
     resolve: messages,
   });
   const reachSubagents = [
