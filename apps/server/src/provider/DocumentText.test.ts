@@ -123,7 +123,7 @@ describe("DocumentText", () => {
       const expected = "## Slide 1\nAngle α = 5±2 \uf0ae\uf0e0\uf0e0\uf081";
       expect(yield* Effect.promise(() => extractDocumentText(path, ".pptx"))).toBe(expected);
       const sidecar = yield* documents.ensure(path);
-      expect(sidecar).toBe(path + "-v25.txt");
+      expect(sidecar).toBe(path + "-v26.txt");
       expect(NodeFS.readFileSync(sidecar!, "utf8")).toBe(expected);
       expect(attachmentStoragePaths(path)).toContain(stale);
     }).pipe(Effect.provide(layer)),
@@ -234,8 +234,8 @@ describe("DocumentText", () => {
         expect(extracted).toBe(expected);
         NodeFS.writeFileSync(path + "-v15.txt", "Price: $5\n3412\n56\n78\n90");
         const documents = yield* DocumentText.DocumentText;
-        expect(yield* documents.ensure(path)).toBe(path + "-v23.txt");
-        expect(NodeFS.readFileSync(path + "-v23.txt", "utf8")).toBe(expected);
+        expect(yield* documents.ensure(path)).toBe(path + "-v24.txt");
+        expect(NodeFS.readFileSync(path + "-v24.txt", "utf8")).toBe(expected);
         expect(attachmentStoragePaths(path)).toContain(path + "-v15.txt");
       }).pipe(Effect.provide(layer)),
   );
@@ -381,6 +381,11 @@ describe("DocumentText", () => {
           "Pages 1–5—‘left’“right”•\tα",
         ],
         [
+          "position-tabs",
+          String.raw`{\rtf1\ansi{\stylesheet{\*\cs8\v Hidden;}{\*\cs9\v0 Visible;}}A\pmartabql B\pmartabqc C\pmartabqr D\pindtabql E\pindtabqc F\pindtabqr G, H{\sub 2\v\pmartabql\v0 4}O, H{\sub 2\deleted\pmartabql\deleted0 4}O, H{\sub 2\cs8\pmartabql\cs9 4}O}`,
+          "A\tB\tC\tD\tE\tF\tG, H₂₄O, H₂₄O, H₂₄O",
+        ],
+        [
           "tracked-deletion",
           String.raw`{\rtf1\ansi The fee is {\deleted\revauthdel1\revdttmdel1 $500}{\revised\revauth1 $700}.}`,
           "The fee is $700.",
@@ -461,6 +466,8 @@ describe("DocumentText", () => {
         NodeFS.writeFileSync(path, source);
         // Text cached before raised digits were kept is extracted again.
         if (name === "raised-and-lowered") NodeFS.writeFileSync(path + "-v8.txt", "Area 106 m");
+        if (name === "position-tabs")
+          NodeFS.writeFileSync(path + "-v12.txt", "ABCDEFG, H₂₄O, H₂₄O, H₂₄O");
         if (name === "dos-us") NodeFS.writeFileSync(path + "-v9.txt", "R‚sum‚ 10›");
         if (name === "libreoffice-symbol-font") {
           const stale = path + "-v11.txt";
@@ -807,7 +814,7 @@ describe("DocumentText", () => {
         NodeFS.writeFileSync(stale, "([a+b])^2");
         const expected = (word ? "" : "## Slide 1\n") + cases.map(([, text]) => text).join("\n");
         expect(yield* Effect.promise(() => extractDocumentText(path, extension))).toBe(expected);
-        const current = path + (word ? "-v29.txt" : "-v25.txt");
+        const current = path + (word ? "-v29.txt" : "-v26.txt");
         expect(yield* documents.ensure(path)).toBe(current);
         expect(NodeFS.readFileSync(current, "utf8")).toBe(expected);
         expect(attachmentStoragePaths(path)).toContain(stale);
@@ -979,18 +986,21 @@ describe("DocumentText", () => {
             "xl/sharedStrings.xml":
               "<sst><si><t>Lantern</t></si>" +
               '<si><r><rPr><sz val="10"/></rPr><t xml:space="preserve">Cells (×10</t></r><r><rPr><vertAlign val="superscript"/><sz val="10"/></rPr><t xml:space="preserve">6</t></r><r><rPr><sz val="10"/></rPr><t xml:space="preserve">) vs 106</t></r></si>' +
-              '<si><r><t>H</t></r><r><rPr><vertAlign val="subscript"/></rPr><t>2</t></r><r><t>O, 1</t></r><r><rPr><vertAlign val="superscript"/></rPr><t>st</t></r></si></sst>',
+              '<si><r><t>H</t></r><r><rPr><vertAlign val="subscript"/></rPr><t>2</t></r><r><t>O, 1</t></r><r><rPr><vertAlign val="superscript"/></rPr><t>st</t></r></si>' +
+              // Excel keeps characters it shows in the Symbol font as U+F020 to U+F0FF, as Word does.
+              '<si><r><t>Angle </t></r><r><rPr><rFont val="Symbol"/></rPr><t>\uf061</t></r><r><t> = 5</t></r><r><rPr><rFont val="Symbol"/><vertAlign val="superscript"/></rPr><t>\uf0b1</t></r><r><t>2 \uf061</t></r><r><rPr><rFont val="Wingdings"/></rPr><t>\uf0e0</t></r></si></sst>',
             "xl/styles.xml":
               '<styleSheet><numFmts><numFmt numFmtId="164" formatCode="yyyy-mm-dd&#xA;&#x9;hh:mm"/></numFmts><cellXfs><xf numFmtId="0"/><xf numFmtId="164"/></cellXfs></styleSheet>',
             "xl/worksheets/a.xml":
               '<worksheet><row><c t="s"><v>0</v></c><c><f>SUM(11,22)</f><v>33</v></c></row>' +
-              '<row><c t="s"><v>1</v></c><c t="s"><v>2</v></c></row></worksheet>',
+              '<row><c t="s"><v>1</v></c><c t="s"><v>2</v></c></row>' +
+              '<row><c t="s"><v>3</v></c><c t="inlineStr"><is><r><rPr><rFont val="Symbol"/></rPr><t>\uf0b3</t></r><r><t> 1</t></r></is></c></row></worksheet>',
             "xl/worksheets/b.xml":
               '<worksheet><row><c r="A1" t="b"><v>1</v></c><c r="B1" t="b"><v>0</v></c></row>' +
               '<row><c s="1"><v>46023.5</v></c><c><v>3</v></c></row></worksheet>',
           },
           expected: [
-            "## Sheet: Inventory West 9\nLantern\t33\nCells (×10⁶) vs 106\tH₂O, 1st",
+            "## Sheet: Inventory West 9\nLantern\t33\nCells (×10⁶) vs 106\tH₂O, 1st\nAngle \u03b1 = 5\u00b12 \uf061\uf0e0\t\u2265 1",
             "## Sheet: Flags",
             "true\tfalse",
             "46023.5 [Excel numFmtId=164; format=yyyy-mm-dd hh:mm; date system 1900]\t3",
@@ -1011,6 +1021,7 @@ describe("DocumentText", () => {
               // Impress saves a charge sign formatted apart from its digits as its own raised run.
               '<a:p><a:r><a:t>Fe</a:t></a:r><a:r><a:rPr baseline="33000"/><a:t>3</a:t></a:r><a:r><a:rPr baseline="33000"/><a:t>+</a:t></a:r></a:p>' +
               '<a:p><a:r><a:t>Na</a:t></a:r><a:r><a:rPr baseline="30000"/><a:t>+</a:t></a:r></a:p>' +
+              '<a:p><a:r><a:t>m</a:t></a:r><a:r><a:rPr baseline="30000"/><a:t>2 </a:t></a:r><a:r><a:t>area</a:t></a:r></a:p>' +
               '<a:p><a:r><a:t>10</a:t></a:r><a:r><a:rPr baseline="-25000"/><a:t>2</a:t></a:r><a:r><a:t> vs 102</a:t></a:r></a:p>' +
               `<a:p><a:r><a:t>Scale by </a:t></a:r><eq:oMath>${compound}</eq:oMath></a:p>` +
               `<a:p><eq:oMath>${power(mathRun("2"), half)}${mathRun("x")}</eq:oMath></a:p>` +
@@ -1038,7 +1049,7 @@ describe("DocumentText", () => {
               '<p:notes xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:sp><p:nvSpPr><p:cNvPr id="2" name="Notes"/><p:cNvSpPr/><p:nvPr><p:ph type="body"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:r><a:t>Confirm the due date.</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:notes>',
           },
           expected: [
-            "## Slide 1\nTitle One\nInvoice INV-0042\n10⁶ vs 106 requests\n10⁻³ vs 10−3\nCa²⁺\nFe³⁺\nNa⁺\n10₂ vs 102\nScale by (a+b)/(2c)\n2^(1/2) x\nx_i^2\nx^2\n{}^(2j+1) (T+U)\naccent[◌\u0302](x+y) vs x\u20D7\naccent[◌\u0305](x+y) vs x+y\nmax_(x∈S) vs y^2\nexp(x+y) vs sin(cos(x))\n∫_0^1 x\n[[, 123], [4, 5]]\n[0,1)\n2x=4; y=3x\nroot[3](125)\n1/𝑥 𝑦 vs 1/𝑥𝑦\nWeekly deliveries rose from 22 to 31\nNotes:\nConfirm the due date.",
+            "## Slide 1\nTitle One\nInvoice INV-0042\n10⁶ vs 106 requests\n10⁻³ vs 10−3\nCa²⁺\nFe³⁺\nNa⁺\nm² area\n10₂ vs 102\nScale by (a+b)/(2c)\n2^(1/2) x\nx_i^2\nx^2\n{}^(2j+1) (T+U)\naccent[◌\u0302](x+y) vs x\u20D7\naccent[◌\u0305](x+y) vs x+y\nmax_(x∈S) vs y^2\nexp(x+y) vs sin(cos(x))\n∫_0^1 x\n[[, 123], [4, 5]]\n[0,1)\n2x=4; y=3x\nroot[3](125)\n1/𝑥 𝑦 vs 1/𝑥𝑦\nWeekly deliveries rose from 22 to 31\nNotes:\nConfirm the due date.",
           ],
           absent: ["Hidden numbers", "Only decoration", "UnnamedImage.png"],
         },
@@ -1309,6 +1320,7 @@ describe("DocumentText", () => {
           if (item.ext === "xlsx") {
             NodeFS.writeFileSync(path + "-v2.txt", "## Sheet: Inventory\nWest\t9");
             NodeFS.writeFileSync(path + "-v3.txt", "Cells (×106) vs 106\tH2O, 1st");
+            NodeFS.writeFileSync(path + "-v5.txt", "Angle \uf061 = 5\uf0b12");
           }
           if (item.ext === "ods") {
             NodeFS.writeFileSync(path + "-v2.txt", "106 mDraft");
@@ -1363,9 +1375,9 @@ describe("DocumentText", () => {
               : item.ext === "docx"
                 ? path + "-v29.txt"
                 : item.ext === "pptx"
-                  ? path + "-v25.txt"
+                  ? path + "-v26.txt"
                   : item.ext === "epub"
-                    ? path + "-v23.txt"
+                    ? path + "-v24.txt"
                     : extractedTextPath(path);
           expect(yield* documents.ensure(path)).toBe(sidecar);
           expect(NodeFS.readFileSync(sidecar, "utf8")).toBe(extracted);
@@ -1515,7 +1527,7 @@ describe("DocumentText", () => {
     }).pipe(Effect.provide(layer)),
   );
 
-  it.effect("reads EPUB chapters whose manifest href has surrounding spaces", () =>
+  it.effect("reads EPUB chapters whose manifest hrefs and IDs have surrounding spaces", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
       const path = NodePath.join(config.attachmentsDir, "padded.epub");
@@ -1525,14 +1537,15 @@ describe("DocumentText", () => {
           '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0"><rootfiles><rootfile full-path="EPUB/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>',
         "EPUB/content.opf":
           '<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">' +
-          '<manifest><item id="ch" href=" text/ch001.xhtml#start " media-type="application/xhtml+xml"/></manifest>' +
-          '<spine><itemref idref="ch"/></spine></package>',
+          '<manifest><item id=" ch " href=" text/ch001.xhtml#start " media-type="application/xhtml+xml"/>' +
+          '<item id=" map " href="map.bin" media-type="application/octet-stream" fallback="ch "/></manifest>' +
+          '<spine><itemref idref="ch"/><itemref idref="map "/></spine></package>',
         "EPUB/text/ch001.xhtml":
           '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Harbor opens at dawn.</p></body></html>',
       });
       NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
       expect(yield* Effect.promise(() => extractDocumentText(path, ".epub"))).toBe(
-        "## Chapter 1\nHarbor opens at dawn.",
+        "## Chapter 1\nHarbor opens at dawn.\n\n## Chapter 2\nHarbor opens at dawn.",
       );
     }).pipe(Effect.provide(layer)),
   );
