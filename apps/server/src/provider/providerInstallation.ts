@@ -54,6 +54,10 @@ export class ProviderInstallation extends Context.Service<
     readonly subscribe: (
       input: ProviderSetupInput,
     ) => Stream.Stream<ProviderInstallState, ProviderSetupError>;
+    /** The instance's latest install state, without the update check `subscribe` starts. */
+    readonly state: (
+      input: ProviderSetupInput,
+    ) => Effect.Effect<ProviderInstallState, ProviderSetupError>;
     readonly remove: (
       input: ProviderSetupInput,
     ) => Effect.Effect<ProviderInstallState, ProviderSetupError>;
@@ -353,6 +357,17 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
       ),
     );
 
+  const state = Effect.fn("ProviderInstallation.state")(function* (input: ProviderSetupInput) {
+    const { route } = yield* requireRoute(input.instanceId, "observe-install");
+    const current = yield* Stream.runHead(route.changes);
+    if (Option.isSome(current)) return current.value;
+    return yield* new ProviderSetupError({
+      instanceId: input.instanceId,
+      operation: "observe-install",
+      detail: "The installation state is unavailable.",
+    });
+  });
+
   const remove = Effect.fn("ProviderInstallation.remove")(function* (input: ProviderSetupInput) {
     const { route, driver } = yield* requireRoute(input.instanceId, "remove-install", true);
     if (!route.remove) {
@@ -387,7 +402,7 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
     return state;
   });
 
-  return { start, cancel, subscribe, remove };
+  return { start, cancel, subscribe, state, remove };
 });
 
 export const layer = Layer.effect(ProviderInstallation, make());

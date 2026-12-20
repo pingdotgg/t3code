@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
+import { resolveT3McpSummaryAction } from "@t3tools/shared/t3McpToolPresentation";
+
 import { summarizeT3ToolCalls, type T3ToolSummaryCall } from "./t3ToolSummary.ts";
 
 function completed(input: unknown, output?: unknown): T3ToolSummaryCall {
@@ -51,5 +53,19 @@ describe("summarizeT3ToolCalls", () => {
       label: "Waited on 1 thread",
       failedCount: 0,
     });
+  });
+
+  it("reads a provider install as an install, finished only once it succeeded", () => {
+    const input = { instanceId: "codex" };
+    const action = resolveT3McpSummaryAction("mcp__t3-code__t3_provider_install", input)!;
+    expect(summarizeT3ToolCalls(action, [completed(input, { phase: "downloading" })]).label).toBe(
+      "Started installing 1 provider CLI",
+    );
+    expect(
+      summarizeT3ToolCalls(action, [
+        completed(input, { phase: "downloading" }),
+        completed(input, { phase: "succeeded" }),
+      ]).label,
+    ).toBe("Installed 1 provider CLI");
   });
 });

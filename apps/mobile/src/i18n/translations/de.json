@@ -14686,5 +14686,50 @@
   "35191466396e93e0": ["+", ["percent"], " % jetzt"],
   "eb1790e015a8b351": ["+", ["percent"], " % Wird gleich zurückgesetzt"],
   "8e371011c030c973": ["+", ["percent"], " % in ", ["duration"]],
-  "69b9a667f6add019": ["Referenz in ", ["source"]]
+  "69b9a667f6add019": ["Referenz in ", ["source"]],
+  "dfa093e2e29e708f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Installation von ", ["count"], " Anbieter-CLI versucht"],
+        "other": ["Installation von ", ["count"], " Anbieter-CLIs versucht"]
+      }
+    ]
+  ],
+  "cd4ee2b42d9bf8b2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["", ["count"], " Anbieter-CLI installiert"],
+        "other": ["", ["count"], " Anbieter-CLIs installiert"]
+      }
+    ]
+  ],
+  "fea1df082d87879a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Installation von ", ["count"], " Anbieter-CLI gestartet"],
+        "other": ["Installation von ", ["count"], " Anbieter-CLIs gestartet"]
+      }
+    ]
+  ],
+  "d0f8f10671a8154f": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Anbieter-CLI installiert",
+        "declined": "Installieren der Anbieter-CLI abgelehnt",
+        "failed": "Anbieter-CLI konnte nicht installiert werden",
+        "inProgress": "Anbieter-CLI wird installiert",
+        "other": "Anbieter-CLI wird installiert",
+        "stopped": "Installieren der Anbieter-CLI abgebrochen"
+      }
+    ]
+  ],
+  "fdfe58c7e63a0fd2": "Anbieter-CLI installieren"
 }

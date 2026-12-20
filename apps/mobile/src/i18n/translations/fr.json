@@ -14698,5 +14698,50 @@
   "35191466396e93e0": ["+", ["percent"], " % maintenant"],
   "eb1790e015a8b351": ["+", ["percent"], " % Réinitialisation imminente"],
   "8e371011c030c973": ["+", ["percent"], " % dans ", ["duration"]],
-  "69b9a667f6add019": ["Référence dans ", ["source"]]
+  "69b9a667f6add019": ["Référence dans ", ["source"]],
+  "dfa093e2e29e708f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative d’installation de ", ["count"], " CLI de fournisseur"],
+        "other": ["Tentative d’installation de ", ["count"], " CLI de fournisseurs"]
+      }
+    ]
+  ],
+  "cd4ee2b42d9bf8b2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " CLI de fournisseur installée"],
+        "other": [["count"], " CLI de fournisseurs installées"]
+      }
+    ]
+  ],
+  "fea1df082d87879a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Installation de ", ["count"], " CLI de fournisseur lancée"],
+        "other": ["Installation de ", ["count"], " CLI de fournisseurs lancée"]
+      }
+    ]
+  ],
+  "d0f8f10671a8154f": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "CLI de fournisseur installée",
+        "declined": "Installation d’une CLI de fournisseur refusée",
+        "failed": "Impossible d’installer une CLI de fournisseur",
+        "inProgress": "Installation d’une CLI de fournisseur",
+        "other": "Installation d’une CLI de fournisseur",
+        "stopped": "Installation d’une CLI de fournisseur arrêtée"
+      }
+    ]
+  ],
+  "fdfe58c7e63a0fd2": "Installer une CLI de fournisseur"
 }

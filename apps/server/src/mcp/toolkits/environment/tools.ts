@@ -159,7 +159,7 @@ const ProviderInstallTool = Tool.make("t3_provider_install", {
   ...shared,
   dependencies: [...shared.dependencies, ProviderInstallation.ProviderInstallation],
   description:
-    "Install the CLI behind a provider instance that `orchestrator_capabilities` lists as not installed (Claude, Codex or Antigravity), as Settings does. Live full-access or default caller only. Returns at once; call again to see the running install's `phase`. Signing in stays with the user in Settings.",
+    "Install the CLI of a provider instance `orchestrator_capabilities` lists as not installed (Claude, Codex, Antigravity). Live full-access or default caller only. Returns at once; call again for its `phase`. Sign-in stays with the user.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     instanceId: ProviderInstanceId,

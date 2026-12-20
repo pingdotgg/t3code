@@ -23596,5 +23596,50 @@
     ]
   ],
   "945d51eefb352167": "A guest sent this thread a message. Review it before snoozing the thread.",
-  "1e7db752035af50b": "This thread is still starting a turn. Try again once it's running."
+  "1e7db752035af50b": "This thread is still starting a turn. Try again once it's running.",
+  "dfa093e2e29e708f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to install ", ["count"], " provider CLI"],
+        "other": ["Tried to install ", ["count"], " provider CLIs"]
+      }
+    ]
+  ],
+  "cd4ee2b42d9bf8b2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Installed ", ["count"], " provider CLI"],
+        "other": ["Installed ", ["count"], " provider CLIs"]
+      }
+    ]
+  ],
+  "fea1df082d87879a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Started installing ", ["count"], " provider CLI"],
+        "other": ["Started installing ", ["count"], " provider CLIs"]
+      }
+    ]
+  ],
+  "d0f8f10671a8154f": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Installed a provider CLI",
+        "declined": "Declined to install a provider CLI",
+        "failed": "Failed to install a provider CLI",
+        "inProgress": "Installing a provider CLI",
+        "other": "Installing a provider CLI",
+        "stopped": "Stopped installing a provider CLI"
+      }
+    ]
+  ],
+  "fdfe58c7e63a0fd2": "Install a provider CLI"
 }

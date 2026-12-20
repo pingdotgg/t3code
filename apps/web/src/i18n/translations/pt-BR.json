@@ -23913,5 +23913,50 @@
     ]
   ],
   "945d51eefb352167": "Um convidado enviou uma mensagem para esta thread. Revise-a antes de adiar a thread.",
-  "1e7db752035af50b": "Esta thread ainda está iniciando um turno. Tente novamente quando ela estiver em execução."
+  "1e7db752035af50b": "Esta thread ainda está iniciando um turno. Tente novamente quando ela estiver em execução.",
+  "dfa093e2e29e708f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou instalar ", ["count"], " CLI de provedor"],
+        "other": ["Tentou instalar ", ["count"], " CLIs de provedores"]
+      }
+    ]
+  ],
+  "cd4ee2b42d9bf8b2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Instalou ", ["count"], " CLI de provedor"],
+        "other": ["Instalou ", ["count"], " CLIs de provedores"]
+      }
+    ]
+  ],
+  "fea1df082d87879a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Começou a instalar ", ["count"], " CLI de provedor"],
+        "other": ["Começou a instalar ", ["count"], " CLIs de provedores"]
+      }
+    ]
+  ],
+  "d0f8f10671a8154f": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Instalou uma CLI de provedor",
+        "declined": "Recusou instalar uma CLI de provedor",
+        "failed": "Não foi possível instalar uma CLI de provedor",
+        "inProgress": "Instalando uma CLI de provedor",
+        "other": "Instalando uma CLI de provedor",
+        "stopped": "Parou de instalar uma CLI de provedor"
+      }
+    ]
+  ],
+  "fdfe58c7e63a0fd2": "Instalar uma CLI de provedor"
 }

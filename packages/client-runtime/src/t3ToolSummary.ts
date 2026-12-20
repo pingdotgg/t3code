@@ -1758,6 +1758,45 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+    case "provider-install": {
+      const instanceIds = entityIds("instanceId");
+      const count = countEntities(instanceIds);
+      // A call returns once the install starts, so each instance reads as its latest call left it.
+      const latestPhase = new Map(
+        selected.map((call, index) => [instanceIds[index] ?? index, call.output?.phase]),
+      );
+      const installed = [...latestPhase.values()].every((phase) => phase === "succeeded");
+      label = !done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to install ${{ count }} provider CLI`,
+                other: part`Tried to install ${{ count }} provider CLIs`,
+              },
+            )}`,
+          )
+        : installed
+          ? resolve(
+              msg`${plural(
+                { count },
+                {
+                  one: part`Installed ${{ count }} provider CLI`,
+                  other: part`Installed ${{ count }} provider CLIs`,
+                },
+              )}`,
+            )
+          : resolve(
+              msg`${plural(
+                { count },
+                {
+                  one: part`Started installing ${{ count }} provider CLI`,
+                  other: part`Started installing ${{ count }} provider CLIs`,
+                },
+              )}`,
+            );
+      break;
+    }
     case "environment-links": {
       const count = selected.length;
       label = done

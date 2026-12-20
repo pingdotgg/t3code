@@ -391,8 +391,13 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
     }),
   ),
   t3_provider_install: McpToolAccess.writesEnvironment(({ instanceId }) =>
-    ProviderInstallation.ProviderInstallation.pipe(
-      Effect.flatMap((installation) => installation.start({ instanceId })),
+    Effect.gen(function* () {
+      const installation = yield* ProviderInstallation.ProviderInstallation;
+      const current = yield* installation.state({ instanceId });
+      // A repeated call reports a finished install instead of starting another.
+      if (current.phase === "succeeded") return current;
+      return yield* installation.start({ instanceId });
+    }).pipe(
       Effect.mapError(
         (error) =>
           new OrchestratorMcpFailure({ code: "orchestration_error", message: error.detail }),
