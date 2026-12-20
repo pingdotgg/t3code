@@ -69,8 +69,10 @@ export const withChatGptSessionLock = <A, E, R>(
         Scope.provide(yield* Effect.scope),
         Effect.asVoid,
       );
-      const body = typeof task === "function" ? task(assertHeld, reacquire) : task;
-      return yield* Effect.raceFirst(body, Deferred.await(compromised));
+      // A task given the lease checks owns them and may reacquire; racing it would discard
+      // that recovery and interrupt a single-use refresh exchange mid-flight.
+      if (typeof task === "function") return yield* task(assertHeld, reacquire);
+      return yield* Effect.raceFirst(task, Deferred.await(compromised));
     }),
   );
 };
