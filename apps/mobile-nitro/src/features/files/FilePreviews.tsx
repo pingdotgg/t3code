@@ -59,8 +59,10 @@ export function ExternalFilePreview(props: {
   readonly icon: string;
   readonly title: string;
   readonly detail: string;
+  /** Replaces Open in Safari with the caller's own way to open the file. */
+  readonly onOpen?: () => void;
 }) {
-  const { url } = props;
+  const { url, onOpen } = props;
   const m = useMessages();
   const insets = useSafeArea("left", "right");
   return (
@@ -77,12 +79,23 @@ export function ExternalFilePreview(props: {
       <ListMessage icon={props.icon} title={props.title} detail={props.detail} />
       {url === null ? null : (
         <View layout={{ flexDirection: "row", gap: 12 }}>
-          <Button
-            label={Platform.OS === "android" ? m(msg("Open in Browser")) : m(msg("Open in Safari"))}
-            icon="safari"
-            tone="primary"
-            onPress={() => openUrl(url)}
-          />
+          {onOpen ? (
+            <Button
+              label={m(msg({ context: "verb, opens a file" })`Open`)}
+              icon="doc"
+              tone="primary"
+              onPress={onOpen}
+            />
+          ) : (
+            <Button
+              label={
+                Platform.OS === "android" ? m(msg("Open in Browser")) : m(msg("Open in Safari"))
+              }
+              icon="safari"
+              tone="primary"
+              onPress={() => openUrl(url)}
+            />
+          )}
           <Button
             label={m(msg("Share"))}
             icon="square.and.arrow.up"
@@ -161,12 +174,12 @@ export function SystemFilePreview(props: { readonly url: string | null; readonly
     );
   }
   return (
-    <ListMessage
+    <ExternalFilePreview
+      url={url}
       icon="doc"
       title={name}
       detail={m(msg("This file opens in the file viewer."))}
-      actionLabel={m(msg({ context: "verb, opens a file" })`Open`)}
-      onAction={() => setState("opening")}
+      onOpen={() => setState("opening")}
     />
   );
 }
