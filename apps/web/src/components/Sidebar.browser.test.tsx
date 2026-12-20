@@ -53,7 +53,8 @@ import {
 } from "../state/entities";
 import { projectFaviconUrlAtom } from "../state/assets";
 import { useEnvironmentIdentities } from "../state/environments";
-import { useEnvironmentScope } from "../state/session";
+import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
+import { threadEnvironment } from "../state/threads";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useThreadRunningTerminalIds } from "../state/terminalSessions";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
@@ -229,6 +230,18 @@ it("tracks sidebar swipes through cancellation, reversal, grouping and an immedi
   const { threads } = setupProjectPicker(stack, 59);
   vi.mocked(useEnvironmentScope).mockReturnValue(true);
   stack.defer(() => vi.mocked(useEnvironmentScope).mockRestore());
+  const unpin = vi.fn().mockResolvedValue(AsyncResult.success(undefined));
+  vi.mocked(readEnvironmentScope).mockReturnValue(true);
+  vi.mocked(readEnvironmentServerConfigLoaded).mockReturnValue(true);
+  vi.mocked(useOrchestrationCommand).mockImplementation((command) =>
+    command === threadEnvironment.unpin ? unpin : vi.fn(),
+  );
+  stack.defer(() => {
+    vi.mocked(readEnvironmentScope).mockRestore();
+    vi.mocked(readEnvironmentServerConfigLoaded).mockRestore();
+    vi.mocked(useOrchestrationCommand).mockRestore();
+    ThreadUndo.invalidate("pin", "local:thread-0");
+  });
   const first = threads[0]!;
   vi.mocked(useQuietThreadShells).mockReturnValue([
     { ...first, pinnedAt: first.createdAt },
@@ -435,6 +448,8 @@ it("tracks sidebar swipes through cancellation, reversal, grouping and an immedi
     },
     true,
   );
+  const selection = useThreadSelectionStore.getState();
+  stack.defer(() => selection.clearSelection());
   const press = async (
     distance: number,
     side: "incoming" | "outgoing",
@@ -446,7 +461,6 @@ it("tracks sidebar swipes through cancellation, reversal, grouping and an immedi
     const from = list.textContent!.includes("Thread 0") ? 0 : 1;
     const direction = from === 0 ? 1 : -1;
     const expected = side === "incoming" ? 1 - from : from;
-    const selection = useThreadSelectionStore.getState();
     if (action === "select") await act(() => selection.toggleThread("local:thread-200"));
     begin();
     wheel(-direction * 40);
@@ -492,6 +506,10 @@ it("tracks sidebar swipes through cancellation, reversal, grouping and an immedi
   };
   await press(124, "outgoing", "settling", "select");
   await press(10, "outgoing", "dragging", "unpin");
+  expect(unpin).toHaveBeenCalledExactlyOnceWith({
+    environmentId: first.environmentId,
+    input: { threadId: first.id },
+  });
   // Either side can still be visible just below or above the 120px commit threshold.
   for (const phase of ["dragging", "settling"] as const) {
     for (const distance of [116, 124]) {
@@ -499,6 +517,21 @@ it("tracks sidebar swipes through cancellation, reversal, grouping and an immedi
       await press(distance, "incoming", phase);
     }
   }
+  vi.mocked(useQuietThreadShells).mockReturnValue([first]);
+  await swipe(140, 1);
+  await vi.waitFor(() => expect(list.textContent).toContain("Show all projects"));
+  begin();
+  wheel(-50);
+  const button = outgoing(list).querySelector("button")!.getBoundingClientRect();
+  const box = panel.getBoundingClientRect();
+  await userEvent.click(panel, {
+    position: {
+      x: button.left + button.width / 2 - box.left,
+      y: button.top + button.height / 2 - box.top,
+    },
+  });
+  expect(scope()).toEqual([]);
+  end();
 });
 
 it("offers a way back when the environment filter hides every thread", async () => {
