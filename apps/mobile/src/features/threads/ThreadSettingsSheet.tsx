@@ -7,7 +7,11 @@ import { T, useGT, useLocale, useMessages, plural, part } from "gt-react-native"
 import * as Dialog from "../../components/ui/Dialog";
 import { createV5StackNavigator as createNativeStackNavigator } from "../../native/createV5StackNavigator";
 import { useSheetStackOptions } from "../layout/nested-stacks";
-import { DEFAULT_SERVER_SETTINGS, ProviderInstanceId } from "@t3tools/contracts";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  isProviderNativeSubagentThread,
+  ProviderInstanceId,
+} from "@t3tools/contracts";
 import {
   modelFavoriteChanges,
   modelPreferencesMigrationPatch,
@@ -307,6 +311,8 @@ type ThreadSettingsSessionProps = {
   readonly onUpdateOptionSelections: (selections: ReadonlyArray<ProviderOptionSelection>) => void;
   readonly runtimeMode: RuntimeMode;
   readonly onUpdateRuntimeMode: (mode: RuntimeMode) => void;
+  /** Set for a provider-run subagent, whose permissions follow its parent. */
+  readonly hidesRuntimeMode?: boolean;
 };
 
 /** The composer draft the sheet edits: the thread's own, or a queued message being edited. */
@@ -325,6 +331,7 @@ type ThreadSettingsSessionValue = {
   readonly toggleFavorite: (option: ModelOption) => void;
   readonly runtimeMode: RuntimeMode;
   readonly runtimeModeChoices: ReadonlyArray<RuntimeModeChoice>;
+  readonly hidesRuntimeMode: boolean;
   readonly onUpdateRuntimeMode: (mode: RuntimeMode) => void;
   readonly displayedDescriptors: ReadonlyArray<ProviderOptionDescriptor>;
   readonly promptTraits: ReturnType<typeof getPromptControlledTraits>;
@@ -588,6 +595,7 @@ function ThreadSettingsSessionProvider(
     providerGroups,
     runtimeMode: compatibleRuntimeMode,
     runtimeModeChoices,
+    hidesRuntimeMode: props.hidesRuntimeMode === true,
     onUpdateRuntimeMode: props.onUpdateRuntimeMode,
     displayedDescriptors,
     promptTraits,
@@ -914,26 +922,28 @@ function ThreadSettingsOptionsItem(props: {
             </Animated.View>
           );
         })}
-        <Animated.View layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}>
-          <OptionMenu
-            isLast
-            label={gt({ context: "agent permission mode setting" })`Runtime`}
-            value={(() => {
-              const label = session.runtimeModeChoices.find(
-                (choice) => choice.mode === session.runtimeMode,
-              )?.label;
-              return label === undefined ? undefined : m(label);
-            })()}
-            choices={session.runtimeModeChoices.map((choice) => ({
-              id: choice.mode,
-              label: m(choice.label),
-              description: choice.disabledReason ?? m(choice.description),
-              disabled: choice.disabledReason !== undefined,
-              selected: choice.mode === session.runtimeMode,
-              onPress: () => session.onUpdateRuntimeMode(choice.mode),
-            }))}
-          />
-        </Animated.View>
+        {session.hidesRuntimeMode ? null : (
+          <Animated.View layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}>
+            <OptionMenu
+              isLast
+              label={gt({ context: "agent permission mode setting" })`Runtime`}
+              value={(() => {
+                const label = session.runtimeModeChoices.find(
+                  (choice) => choice.mode === session.runtimeMode,
+                )?.label;
+                return label === undefined ? undefined : m(label);
+              })()}
+              choices={session.runtimeModeChoices.map((choice) => ({
+                id: choice.mode,
+                label: m(choice.label),
+                description: choice.disabledReason ?? m(choice.description),
+                disabled: choice.disabledReason !== undefined,
+                selected: choice.mode === session.runtimeMode,
+                onPress: () => session.onUpdateRuntimeMode(choice.mode),
+              }))}
+            />
+          </Animated.View>
+        )}
       </Animated.View>
     </View>
   );
@@ -1310,12 +1320,12 @@ export function ExistingThreadSettingsRouteScreen({
     selectedThreadCwd,
   );
   const modelSelection = draftSettings.modelSelection ?? selectedThread.modelSelection;
-  const lockedProviderInstanceId = threadAllowsProviderSwitch({
-    thread: selectedThread,
-    projection: structure?.projection,
-  })
-    ? undefined
-    : modelSelection.instanceId;
+  const isProviderSubagent = isProviderNativeSubagentThread(selectedThread.source);
+  const lockedProviderInstanceId =
+    !isProviderSubagent &&
+    threadAllowsProviderSwitch({ thread: selectedThread, projection: structure?.projection })
+      ? undefined
+      : modelSelection.instanceId;
   const modelOptions = buildModelOptions(
     serverConfig,
     modelSelection,
@@ -1348,7 +1358,10 @@ export function ExistingThreadSettingsRouteScreen({
         updateModelSelection({ ...modelSelection, options });
       }}
       runtimeMode={threadDraftSettings.runtimeMode ?? selectedThread.runtimeMode}
-      onUpdateRuntimeMode={(runtimeMode) => updateComposerDraftSettings(threadKey, { runtimeMode })}
+      onUpdateRuntimeMode={(runtimeMode) => {
+        if (!isProviderSubagent) updateComposerDraftSettings(threadKey, { runtimeMode });
+      }}
+      hidesRuntimeMode={isProviderSubagent}
       onClose={() => navigation.goBack()}
     />
   );

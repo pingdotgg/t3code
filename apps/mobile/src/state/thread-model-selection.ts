@@ -7,6 +7,7 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   AuthOrchestrationOperateScope,
   type EnvironmentId,
+  isProviderNativeSubagentThread,
   type ModelSelection,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -63,6 +64,10 @@ export function selectThreadModel(
     if (result._tag === "Success") {
       releaseComposerDraftModelSelection(threadKey, modelSelection);
     } else if (!isAtomCommandInterrupted(result)) {
+      // No later message would carry a provider-run subagent's refused pick.
+      if (isProviderNativeSubagentThread(thread.source)) {
+        releaseComposerDraftModelSelection(threadKey, modelSelection);
+      }
       const error = squashAtomCommandFailure(result);
       Dialog.alert(
         m(msg("Could not apply model selection")),

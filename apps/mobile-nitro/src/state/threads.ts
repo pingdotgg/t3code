@@ -22,10 +22,16 @@ import {
   unloadedOlderSettledCount,
 } from "@t3tools/client-runtime/state/threads";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import {
+  isAtomCommandInterrupted,
+  runAtomCommand,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import {
   type ChatAttachment,
   type EnvironmentId,
+  isProviderNativeSubagentThread,
   MessageId,
   type ModelSelection,
   type OrchestrationMessageContext,
@@ -33,6 +39,7 @@ import {
   type RuntimeMode,
   type ThreadId,
 } from "@t3tools/contracts";
+import { msg } from "gt-i18n";
 import { restoreAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
 import { draftModelPickMatchesThread, modelSelectionsEqual } from "@t3tools/shared/model";
 import * as Option from "effect/Option";
@@ -41,6 +48,8 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import { createForegroundReturnTracker } from "../connection/appStateWakeups.ts";
 import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { currentAppState, onAppStateChange } from "../platform/deviceSignals.ts";
+import { m } from "../i18n/messages.ts";
+import { showAlert } from "../ui/uikit.ts";
 import { randomUUID } from "../platform/native.ts";
 import { environmentCatalog, environmentPresentations, environmentShell } from "./environments.ts";
 import { readPreferences } from "./preferences.ts";
@@ -301,8 +310,16 @@ export function selectThreadModel(ref: ThreadRef, modelSelection: ModelSelection
     environmentId: ref.environmentId,
     input: { threadId: ref.threadId, modelSelection: pick },
   }).then((result) => {
-    // Released on the reply, so a later pick from another client shows.
-    if (result._tag !== "Success") return;
+    // Released on the reply, so a later pick from another client shows. No later message would
+    // carry a provider-run subagent's refused pick, so that one is released too.
+    const refused = result._tag === "Failure" && isProviderNativeSubagentThread(thread.source);
+    if (result._tag !== "Success" && !refused) return;
+    if (refused && !isAtomCommandInterrupted(result)) {
+      void showAlert(
+        m(msg("Could not apply model selection")),
+        errorDisplayMessage(squashAtomCommandFailure(result), m) ?? m(msg("Try again.")),
+      );
+    }
     updateComposerSettings(ref, ({ modelSelection: current, ...rest }) =>
       current === pick ? rest : { ...rest, ...(current ? { modelSelection: current } : {}) },
     );

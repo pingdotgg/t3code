@@ -1,5 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
-import { deriveReportedModelSelection } from "@t3tools/client-runtime/state/thread-execution";
+import {
+  deriveReportedModelSelection,
+  subagentModelCanChange,
+} from "@t3tools/client-runtime/state/thread-execution";
 
 import { appAtomRegistry } from "./atom-registry";
 import type {
@@ -280,6 +283,16 @@ export function useServerConfigs(): ReadonlyMap<EnvironmentId, ServerConfig> {
 
 const selectReportedModelSelection = (thread: EnvironmentThread | null) =>
   thread === null ? null : deriveReportedModelSelection(thread.projection);
+
+const selectSubagentModelCanChange = (thread: EnvironmentThread | null) =>
+  thread !== null && subagentModelCanChange(thread.projection);
+
+export function useSubagentModelCanChange(ref: ScopedThreadRef | null) {
+  return useAtomValue(
+    ref === null ? EMPTY_THREAD_ATOM : environmentThreadDetails.threadAtom(ref),
+    selectSubagentModelCanChange,
+  );
+}
 
 export function useThreadReportedModelSelection(ref: ScopedThreadRef | null) {
   return useAtomValue(

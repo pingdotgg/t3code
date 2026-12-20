@@ -11,6 +11,8 @@ import { useMessages } from "../../i18n/messages.ts";
 import { useSecondClock } from "../../lib/useSecondClock.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { Button } from "../../ui/Button.tsx";
+import { Icon } from "../../ui/Icon.tsx";
+import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import { ReadOnlyComposerBar } from "./ReadOnlyComposerBar.tsx";
@@ -24,6 +26,8 @@ export function ProviderSubagentBar(props: {
   readonly modelLabel: string;
   readonly effortLabel: string | null;
   readonly status: ProviderSubagentStatus | null;
+  /** Set when the provider lets a person change this subagent's model. */
+  readonly onChangeModel: (() => void) | null;
   readonly onOpenParent: (() => void) | null;
   /** Set for providers whose children T3 reads on demand instead of streaming. */
   readonly inspect: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId } | null;
@@ -41,7 +45,11 @@ export function ProviderSubagentBar(props: {
 
   return (
     <ReadOnlyComposerBar>
-      <View layout={{ flex: 1, minWidth: 0, gap: 2 }}>
+      <Pressable
+        disabled={props.onChangeModel === null}
+        onPress={() => props.onChangeModel?.()}
+        layout={{ flex: 1, minWidth: 0, gap: 2 }}
+      >
         <View layout={{ flexDirection: "row", alignItems: "center", gap: 6, minWidth: 0 }}>
           {props.provider ? (
             <ProviderIcon
@@ -65,6 +73,9 @@ export function ProviderSubagentBar(props: {
               {props.effortLabel}
             </Text>
           )}
+          {props.onChangeModel === null ? null : (
+            <Icon name="chevron.down" size={10} color={theme.secondary} />
+          )}
         </View>
         {/* Nitro Text has no accessibilityLabel. The mask keeps the clock outside VoiceOver's tree. */}
         <MaskedView
@@ -84,7 +95,7 @@ export function ProviderSubagentBar(props: {
             {m(msg`${{ statusLabel }}. It runs on its own and cannot take messages.`)}
           </Text>
         </MaskedView>
-      </View>
+      </Pressable>
       {props.inspect ? (
         <Button
           label={m(msg({ context: "noun, opens the subagent's work log" })`Work`)}

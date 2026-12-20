@@ -5,8 +5,9 @@ import {
 import { isOrchestrationV2WorkActive, type EnvironmentId, type ThreadId } from "@t3tools/contracts";
 import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
-import { View } from "react-native";
+import { Pressable, View } from "react-native";
 
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { Button } from "../../components/ui/Button";
@@ -19,6 +20,8 @@ export function ProviderSubagentBar(props: {
   readonly modelLabel: string;
   readonly effortLabel: string | null;
   readonly status: ProviderSubagentStatus | null;
+  /** Set when the provider lets a person change this subagent's model. */
+  readonly onChangeModel: (() => void) | null;
   readonly onOpenParent: (() => void) | null;
   /** Set for providers whose children T3 reads on demand instead of streaming. */
   readonly inspect: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId } | null;
@@ -38,8 +41,14 @@ export function ProviderSubagentBar(props: {
 
   return (
     <ReadOnlyComposerBar>
-      <View
+      <Pressable
         accessible
+        disabled={props.onChangeModel === null}
+        onPress={props.onChangeModel ?? undefined}
+        accessibilityRole={props.onChangeModel === null ? undefined : "button"}
+        accessibilityHint={
+          props.onChangeModel === null ? undefined : gt`Model and reasoning settings`
+        }
         accessibilityLabel={gt`${{ modelDescription }} subagent, ${{ statusLabel }}. It runs on its own and cannot take messages.`}
         className="min-w-0 flex-1 gap-0.5"
       >
@@ -62,6 +71,9 @@ export function ProviderSubagentBar(props: {
               {props.effortLabel}
             </Text>
           )}
+          {props.onChangeModel === null ? null : (
+            <SymbolView name="chevron.down" size={11} tintColorClassName="accent-icon-muted" />
+          )}
         </View>
         <Text
           numberOfLines={1}
@@ -70,7 +82,7 @@ export function ProviderSubagentBar(props: {
         >
           {visibleStatus}
         </Text>
-      </View>
+      </Pressable>
       {props.inspect ? (
         <Button
           label={gt({ context: "noun, opens the subagent's work log" })`Work`}

@@ -12,6 +12,7 @@ import {
   type ProviderOptionDescriptor,
   type RuntimeMode,
   type ThreadId,
+  isProviderNativeSubagentThread,
 } from "@t3tools/contracts";
 import {
   getProviderOptionCurrentLabel,
@@ -531,24 +532,26 @@ function OptionsCardView(props: { readonly state: OptionsState; readonly bottomI
       });
     }
   }
-  rows.push({
-    key: "runtime",
-    node: (
-      <OptionMenuRow
-        label={runtimeTitle}
-        value={runtimeLabel === undefined ? state.runtimeMode : m(runtimeLabel)}
-        items={state.runtimeModes.map((choice) => ({
-          id: choice.mode,
-          title: m(choice.label),
-          on: choice.mode === state.runtimeMode,
-        }))}
-        onSelect={(id) => {
-          const choice = state.runtimeModes.find((candidate) => candidate.mode === id);
-          if (choice) actions?.current.setRuntimeMode(choice.mode);
-        }}
-      />
-    ),
-  });
+  if (state.runtimeModes.length > 0) {
+    rows.push({
+      key: "runtime",
+      node: (
+        <OptionMenuRow
+          label={runtimeTitle}
+          value={runtimeLabel === undefined ? state.runtimeMode : m(runtimeLabel)}
+          items={state.runtimeModes.map((choice) => ({
+            id: choice.mode,
+            title: m(choice.label),
+            on: choice.mode === state.runtimeMode,
+          }))}
+          onSelect={(id) => {
+            const choice = state.runtimeModes.find((candidate) => candidate.mode === id);
+            if (choice) actions?.current.setRuntimeMode(choice.mode);
+          }}
+        />
+      ),
+    });
+  }
 
   return (
     <View
@@ -642,7 +645,19 @@ function ModelPickerContent() {
     ? findModelOption(draftConfig, draftOptions, draftTarget.selection)
     : null;
   const config = draftTarget ? draftConfig : threadPicks.config;
-  const options = draftTarget ? draftOptions : threadPicks.options;
+  const threadShell = useAtomValue(
+    threadTarget ? environmentThreadShells.threadShellAtom(threadTarget) : NO_SHELL,
+  );
+  // A provider-run subagent stays on its provider, and its permissions follow its parent.
+  const subagentInstanceId =
+    threadShell !== null && isProviderNativeSubagentThread(threadShell.source)
+      ? threadShell.modelSelection.instanceId
+      : null;
+  const offered = draftTarget ? draftOptions : threadPicks.options;
+  const options =
+    subagentInstanceId === null
+      ? offered
+      : offered.filter((option) => option.selection.instanceId === subagentInstanceId);
   const selection = draftTarget ? draftTarget.selection : threadPicks.selection;
   const current = draftTarget ? draftCurrent : threadPicks.current;
   const runtimeMode = draftTarget ? draftTarget.runtimeMode : threadPicks.runtimeMode;
@@ -697,6 +712,7 @@ function ModelPickerContent() {
   const descriptors = optionDescriptors(current, selection);
   const runtimeModes = RUNTIME_MODE_CHOICES.filter(
     (choice) =>
+      subagentInstanceId === null &&
       (current?.supportedRuntimeModes === undefined ||
         current.supportedRuntimeModes.includes(choice.mode)) &&
       (managedRuntimeModeDenial(config?.managedPolicy, choice.mode) === undefined ||

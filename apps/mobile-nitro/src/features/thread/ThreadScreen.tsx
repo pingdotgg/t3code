@@ -30,6 +30,7 @@ import {
   deriveThreadActivityRun,
   deriveThreadRuntime,
   deriveThreadStructureRuntime,
+  subagentModelCanChange,
   formatModelSelectionEffort,
   threadRuntimeHasInterruptibleRun,
 } from "@t3tools/client-runtime/state/thread-execution";
@@ -152,6 +153,7 @@ import { useThreadGitMenu } from "./git/useThreadGitMenu.ts";
 import { useThreadTitleMenu } from "./useThreadTitleMenu.ts";
 import { LinkedThreadScreen } from "./LinkedThreadScreen.tsx";
 import { threadLinkStep } from "./messageLinks.ts";
+import { openModelPicker } from "../modelPicker/ModelPicker.tsx";
 import { ProviderSubagentBar } from "./ProviderSubagentBar.tsx";
 import { PendingApprovalCard } from "./RequestCards.tsx";
 import {
@@ -1141,27 +1143,34 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       : []),
   ];
 
-  const { latestRun, runlessWorkStartedAt, activeWorkStartedAt, providerSubagentStatus } =
-    useMemo(() => {
-      if (projection === null) {
-        return {
-          latestRun: null,
-          runlessWorkStartedAt: null,
-          activeWorkStartedAt: null,
-          providerSubagentStatus: null,
-        };
-      }
-      const latestRun = deriveThreadActivityRun(projection, providers ?? undefined);
-      const runtime = deriveThreadStructureRuntime(projection);
-      const runlessWorkStartedAt = deriveRunlessWorkStartedAt(projection);
+  const {
+    latestRun,
+    runlessWorkStartedAt,
+    activeWorkStartedAt,
+    providerSubagentStatus,
+    canChangeSubagentModel,
+  } = useMemo(() => {
+    if (projection === null) {
       return {
-        latestRun,
-        runlessWorkStartedAt,
-        activeWorkStartedAt:
-          resolveThreadWorkingStartedAt({ latestRun, runtime }) ?? runlessWorkStartedAt,
-        providerSubagentStatus: deriveProviderSubagentStatus(projection),
+        latestRun: null,
+        runlessWorkStartedAt: null,
+        activeWorkStartedAt: null,
+        providerSubagentStatus: null,
+        canChangeSubagentModel: false,
       };
-    }, [projection, providers]);
+    }
+    const latestRun = deriveThreadActivityRun(projection, providers ?? undefined);
+    const runtime = deriveThreadStructureRuntime(projection);
+    const runlessWorkStartedAt = deriveRunlessWorkStartedAt(projection);
+    return {
+      latestRun,
+      runlessWorkStartedAt,
+      activeWorkStartedAt:
+        resolveThreadWorkingStartedAt({ latestRun, runtime }) ?? runlessWorkStartedAt,
+      providerSubagentStatus: deriveProviderSubagentStatus(projection),
+      canChangeSubagentModel: subagentModelCanChange(projection),
+    };
+  }, [projection, providers]);
 
   const providerSubagentProvider =
     isProviderSubagent && shell
@@ -1418,6 +1427,9 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                 providerSubagentProvider?.models,
               )}
               status={providerSubagentStatus}
+              onChangeModel={
+                canChangeSubagentModel && canOperate ? () => openModelPicker(threadRef) : null
+              }
               inspect={
                 providerSubagentProvider?.driver === "antigravity"
                   ? { environmentId, threadId }
