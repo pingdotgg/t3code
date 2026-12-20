@@ -17,6 +17,7 @@ import {
   ScheduledTaskId,
   ThreadId,
   type OrchestrationV2Subagent,
+  type ResponseContextRecord,
   DEFAULT_CLIENT_SETTINGS,
 } from "@t3tools/contracts";
 import { type LegendListRef } from "@legendapp/list/react";
@@ -38,6 +39,7 @@ import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentThreadDetails } from "../../state/threads";
 import { act, fakeTimers, render, stubGlobal } from "../../../test/render";
 import { observeResize } from "~/lib/observeResize";
+import { findAssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
 import { RevertConfirmHost, openRevertConfirm } from "./ChatOverlayHosts";
 import { MessagesTimeline } from "./MessagesTimeline";
 import { TimelineMinimap } from "./TimelineMinimap";
@@ -2950,4 +2952,86 @@ it("restores timeline minimap interactivity after mouse release in a thread pop-
   await vi.waitFor(() => {
     expect(rail.className).toContain("pointer-events-auto");
   });
+});
+
+it("captures rendered opening text when replying to a formatted response in a thread pop-out", async () => {
+  const popoutWindow = window.open("about:blank", "", "popup,width=640,height=480");
+  if (popoutWindow === null) throw new Error("expected pop-out window to open");
+  using _popout = { [Symbol.dispose]: () => popoutWindow.close() };
+  Object.defineProperties(popoutWindow.document, {
+    createElement: { value: document.createElement.bind(document) },
+    createElementNS: { value: document.createElementNS.bind(document) },
+    createTextNode: { value: document.createTextNode.bind(document) },
+    createComment: { value: document.createComment.bind(document) },
+    createDocumentFragment: { value: document.createDocumentFragment.bind(document) },
+  });
+
+  const markdown = "## Summary\n\nFixed **clamp** in [foo.ts](https://example.com).";
+  const at = DateTime.makeUnsafe(CREATED_AT);
+  const makeEntries = (id: string) =>
+    deriveTimelineEntriesFromVisibleTurnItems({
+      visibleTurnItems: [
+        v2Item("assistant_message", {
+          id,
+          messageId: MessageId.make(id),
+          text: markdown,
+          streaming: false,
+          startedAt: at,
+          completedAt: at,
+          updatedAt: at,
+        }),
+      ],
+      optimisticMessages: [],
+    });
+
+  const popoutReplies: ResponseContextRecord[] = [];
+  await using _popoutScreen = await render(
+    createPortal(
+      <OwnerWindowContext value={popoutWindow}>
+        <PortalContainerContext value={popoutWindow.document.body}>
+          <div
+            style={{ height: "600px", width: "600px", display: "flex", flexDirection: "column" }}
+          >
+            <MessagesTimeline
+              {...baseProps()}
+              timelineEntries={makeEntries("popout-reply")}
+              onReplyToResponse={(record) => {
+                popoutReplies.push(record);
+                return true;
+              }}
+            />
+          </div>
+        </PortalContainerContext>
+      </OwnerWindowContext>,
+      popoutWindow.document.body,
+    ),
+  );
+
+  const popoutReplyButton = await vi.waitFor(() => {
+    const button = popoutWindow.document.querySelector<HTMLButtonElement>(
+      'button[aria-label="Reply to this response"]',
+    );
+    expect(button).not.toBeNull();
+    expect(popoutWindow.document.querySelector("[data-assistant-citation-source]")).not.toBeNull();
+    return button!;
+  });
+  await click(popoutReplyButton);
+
+  expect(popoutReplies).toHaveLength(1);
+  const popoutCitation = popoutReplies[0]!.citation;
+  expect(popoutCitation.text).toBe("Summary\n\n\nFixed clamp in foo.ts.");
+  expect(findAssistantCitationSourceAnchor(popoutWindow.document, popoutCitation)).not.toBeNull();
+
+  // Main-window control: replying to the same formatted message produces the same rendered text.
+  const mainReplies: ResponseContextRecord[] = [];
+  await using mainScreen = await renderTimeline(makeEntries("main-reply"), {
+    onReplyToResponse: (record) => {
+      mainReplies.push(record);
+      return true;
+    },
+  });
+  const mainReplyButton = await vi.waitFor(() => mainScreen.button("Reply to this response"));
+  await click(mainReplyButton);
+  expect(mainReplies).toHaveLength(1);
+  expect(mainReplies[0]!.citation.text).toBe(popoutCitation.text);
 });
