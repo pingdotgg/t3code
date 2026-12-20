@@ -2761,50 +2761,71 @@ describe("UsageService", () => {
       }),
   );
 
-  it.effect("hedges to the GitHub API when raw GitHub stalls", () =>
-    Effect.gen(function* () {
-      yield* TestClock.setTime(Date.parse("2026-08-02T00:00:00Z"));
-      const { transcript, settings, home } = yield* setup;
-      yield* Effect.promise(() => NodeFSP.writeFile(transcript, claudeLine(1, 5)));
-      const primaryStarted = yield* Deferred.make<void>();
-      const requests: HttpClientRequest.HttpClientRequest[] = [];
-      const ratesDocument = {
-        "claude-fable-5": { input_cost_per_token: 1e-5, output_cost_per_token: 5e-5 },
-      };
-      const service = yield* UsageService.make.pipe(
-        Effect.provide(
-          layerService({
-            prefix: "usage-service-rates-hedge-test",
-            home,
-            settings,
-            onRatesFetch: (request) => requests.push(request),
-            ratesResponse: (request) => {
-              if (request.url.startsWith("https://api.github.com/")) {
-                return Effect.succeed(Response.json(ratesDocument));
-              }
-              return Deferred.succeed(primaryStarted, undefined).pipe(Effect.andThen(Effect.never));
-            },
-          }),
-        ),
-      );
+  it.effect(
+    "hedges to the GitHub API when raw GitHub stalls and revalidates via awaitRefresh",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse("2026-08-02T00:00:00Z"));
+        const { transcript, settings, home } = yield* setup;
+        yield* Effect.promise(() => NodeFSP.writeFile(transcript, claudeLine(1, 5)));
+        const primaryStarted = yield* Deferred.make<void>();
+        const fallbackStarted = yield* Deferred.make<void>();
+        const releaseFallback = yield* Deferred.make<void>();
+        const requests: HttpClientRequest.HttpClientRequest[] = [];
+        const ratesDocument = {
+          "claude-fable-5": { input_cost_per_token: 1e-5, output_cost_per_token: 5e-5 },
+        };
+        const service = yield* UsageService.make.pipe(
+          Effect.provide(
+            layerService({
+              prefix: "usage-service-rates-hedge-test",
+              home,
+              settings,
+              onRatesFetch: (request) => requests.push(request),
+              ratesResponse: (request) => {
+                if (request.url.startsWith("https://api.github.com/")) {
+                  return Deferred.succeed(fallbackStarted, undefined).pipe(
+                    Effect.andThen(Deferred.await(releaseFallback)),
+                    Effect.as(Response.json(ratesDocument)),
+                  );
+                }
+                return Deferred.succeed(primaryStarted, undefined).pipe(
+                  Effect.andThen(Effect.never),
+                );
+              },
+            }),
+          ),
+        );
 
-      const summaryFiber = yield* service.readSummary(WINDOW).pipe(Effect.forkChild);
-      yield* Deferred.await(primaryStarted);
-      assert.strictEqual(requests.length, 1);
+        const summaryFiber = yield* service.readSummary(WINDOW).pipe(Effect.forkChild);
+        yield* Deferred.await(primaryStarted);
+        assert.strictEqual(requests.length, 1);
 
-      // Advance past the 2.5s hedge delay: the GitHub API fallback succeeds without waiting 10s.
-      yield* TestClock.adjust("2500 millis");
-      const summary = yield* Fiber.join(summaryFiber);
-      assert.strictEqual(summary.pricing.status, "fresh");
-      assert.closeTo(summary.buckets[0]?.costUsd ?? -1, 0.00035, 1e-12);
-      assert.deepStrictEqual(
-        requests.map((request) => request.url),
-        [
-          "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json",
-          "https://api.github.com/repos/BerriAI/litellm/contents/model_prices_and_context_window.json?ref=main",
-        ],
-      );
-    }),
+        // At 2.5s the hedged GitHub API request starts while the cold scan returns local tokens
+        // marked refreshing so the client revalidates once the in-flight fetch finishes.
+        yield* TestClock.adjust("2500 millis");
+        const initial = yield* Fiber.join(summaryFiber);
+        yield* Deferred.await(fallbackStarted);
+        assert.strictEqual(initial.pricing.status, "unavailable");
+        assert.strictEqual(initial.sources[0]?.refreshing, true);
+        assert.strictEqual(initial.buckets[0]?.totals.outputTokens, 5);
+
+        const revalidatedFiber = yield* service
+          .readSummary({ ...WINDOW, awaitRefresh: true })
+          .pipe(Effect.forkChild);
+        yield* Deferred.succeed(releaseFallback, undefined);
+        const summary = yield* Fiber.join(revalidatedFiber);
+        assert.strictEqual(summary.pricing.status, "fresh");
+        assert.strictEqual(summary.sources[0]?.refreshing, undefined);
+        assert.closeTo(summary.buckets[0]?.costUsd ?? -1, 0.00035, 1e-12);
+        assert.deepStrictEqual(
+          requests.map((request) => request.url),
+          [
+            "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json",
+            "https://api.github.com/repos/BerriAI/litellm/contents/model_prices_and_context_window.json?ref=main",
+          ],
+        );
+      }),
   );
 
   it.effect("does not orphan an in-flight scan when its first caller is interrupted", () =>
@@ -3400,6 +3421,7 @@ describe("UsageService", () => {
         yield* TestClock.adjust("2500 millis");
         const cold = yield* Fiber.join(coldFiber);
         assert.strictEqual(cold.pricing.status, "unavailable");
+        assert.strictEqual(cold.sources[0]?.refreshing, true);
         assert.strictEqual(cold.buckets[0]?.totals.outputTokens, 5);
 
         // An immediate follow-up read shares the same in-flight fetch without waiting again.
@@ -3450,6 +3472,7 @@ describe("UsageService", () => {
           })
           .pipe(Effect.withTracer(tracer));
         assert.strictEqual(triggering.pricing.status, "unavailable");
+        assert.strictEqual(triggering.sources[0]?.refreshing, undefined);
         yield* Deferred.await(primaryRequests[2]!);
         yield* Deferred.succeed(releaseRecovery, undefined);
         yield* Deferred.await(attemptEnded[2]!);

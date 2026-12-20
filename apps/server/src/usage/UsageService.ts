@@ -689,6 +689,7 @@ export const make = Effect.gen(function* () {
 
   const ensureRates = Effect.fn("UsageService.ensureRates")(function* (
     mode: "automatic" | "unlisted" | "manual",
+    options?: { readonly awaitInFlight?: boolean },
   ) {
     yield* loadSavedRates;
     const now = yield* Clock.currentTimeMillis;
@@ -704,6 +705,11 @@ export const make = Effect.gen(function* () {
 
     const inFlight = yield* startRatesFetch;
     if (backgroundOnly) return;
+
+    if (options?.awaitInFlight) {
+      yield* Deferred.await(inFlight.done);
+      return;
+    }
 
     const remainingWaitMs = inFlight.startedAtMs + RATES_FOREGROUND_WAIT_MS - now;
     if (remainingWaitMs > 0) {
@@ -2048,7 +2054,10 @@ export const make = Effect.gen(function* () {
       };
     });
     const [{ scannedDirs, effectiveScannedAtMs, fromMemory, skipsPricing }] = yield* Effect.all(
-      [collect, provisional ? Effect.void : ensureRates("automatic")],
+      [
+        collect,
+        provisional ? Effect.void : ensureRates("automatic", { awaitInFlight: awaitRefresh }),
+      ],
       { concurrency: 2 },
     );
 
@@ -2225,6 +2234,14 @@ export const make = Effect.gen(function* () {
     const scanRatesVersion = ratesVersion;
     const scanRollupRatesVersion = rollupRatesVersion;
     const summaryPricing = pricing();
+    // A cold scan whose first pricing fetch is still in flight marks counted sources refreshing
+    // so clients show local tokens immediately and follow up with awaitRefresh once rates land.
+    const pricingRefreshing =
+      !awaitRefresh &&
+      ratesConsecutiveFailures === 0 &&
+      scanRates.size === 0 &&
+      rateModels.size > 0 &&
+      inFlightRatesFetch !== null;
     const rateModelResolver = (provider: UsageProviderKind, model: string) =>
       providerRateModels.get(provider)?.(model);
 
@@ -2506,9 +2523,10 @@ export const make = Effect.gen(function* () {
                 .filter(Boolean)
                 .join(" ")
             : sourceMessage,
-        // A saved answer misses what changed since its scan, so the client must ask again. An
-        // empty source stays unmarked: it would only flash a loading row.
-        ...(refreshing || (fromMemory && counted && transcriptFormats.has(provider))
+        // A saved answer misses what changed since its scan, and a cold scan whose pricing fetch
+        // is still running needs an awaitRefresh follow-up. Empty sources stay unmarked.
+        ...(refreshing ||
+        (counted && (pricingRefreshing || (fromMemory && transcriptFormats.has(provider))))
           ? { refreshing: true }
           : {}),
       });
