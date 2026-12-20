@@ -325,7 +325,7 @@ export function resolveEffectiveDefaultModelSelection(
 }
 
 /** Compare the model and all options in the destination's instance namespace. */
-export function sameScopedModelSelection(
+function sameScopedModelSelection(
   selection: ModelSelection | null,
   from: ScopedModelTarget,
   other: ModelSelection | null,

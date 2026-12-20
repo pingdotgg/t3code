@@ -1,3 +1,4 @@
+import { scopedProjectKey } from "@t3tools/client-runtime/environment";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   ClientSettingsSchema,
@@ -368,7 +369,8 @@ export function planScopedSettingsPatch(
     refusesClientKeys ? [] : Object.entries(patch).filter(([key]) => clientKeys.includes(key)),
   ) as ClientSettingsPatch;
   // Resolve before planning any writes. A missing or ambiguous account must not leave a partial save.
-  const patches = new Map<EnvironmentId, ServerSettingsPatch>();
+  // Checkouts on the same server can enable different instances.
+  const patches = new Map<string, ServerSettingsPatch>();
   const source = options?.modelSource;
   if (source && unscopableKeys.length === 0) {
     for (const key of MODEL_KEYS) {
@@ -412,8 +414,10 @@ export function planScopedSettingsPatch(
           };
         }
         if (local.instanceId !== selection.instanceId) {
-          patches.set(environmentId, {
-            ...(patches.get(environmentId) ?? sharedPatch),
+          const target =
+            projectId === null ? environmentId : scopedProjectKey({ environmentId, projectId });
+          patches.set(target, {
+            ...(patches.get(target) ?? sharedPatch),
             [key]: { ...selection, instanceId: local.instanceId },
           });
         }
@@ -428,7 +432,9 @@ export function planScopedSettingsPatch(
           ? []
           : projectOverrideWrites(scope, environments, (current, settings, member) => {
               const projectId = member.id;
-              const serverPatch = patches.get(member.environmentId) ?? sharedPatch;
+              const serverPatch =
+                patches.get(scopedProjectKey({ environmentId: member.environmentId, projectId })) ??
+                sharedPatch;
               // Override entries store whole objects; complete partial patches from each target's effective
               // value.
               const effective = resolveProjectSettings(settings, projectId).settings;
