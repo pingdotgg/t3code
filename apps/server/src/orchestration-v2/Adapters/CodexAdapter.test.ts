@@ -6275,13 +6275,13 @@ describe("CodexAdapter subagents, rollback, fork & unconfirmed Stop", () => {
         "provider_thread.updated",
         (e) => e.providerThread.nativeMetadata?.subagentModelSwitch === true,
       );
-      const apply = (model: string) =>
+      const apply = (model: string, options: NonNullable<ModelSelection["options"]> = []) =>
         harness.session.applySubagentModelSelection!({
           providerThread,
           modelSelection: {
             instanceId: CODEX_DEFAULT_INSTANCE_ID,
             model,
-            options: [{ id: "reasoningEffort", value: "low" }],
+            options: [{ id: "reasoningEffort", value: "low" }, ...options],
           },
         });
       yield* apply("gpt-5.5");
@@ -6293,6 +6293,10 @@ describe("CodexAdapter subagents, rollback, fork & unconfirmed Stop", () => {
       });
       const refused = yield* apply("refused").pipe(Effect.flip);
       assert.include(refused.message, "Codex did not change this subagent's model.");
+      const unsent = yield* apply("gpt-5.5", [
+        { id: "cyberAccessProgram", value: "daybreak" },
+      ]).pipe(Effect.flip);
+      assert.include(unsent.message, "Codex cannot change Cyber Access");
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 

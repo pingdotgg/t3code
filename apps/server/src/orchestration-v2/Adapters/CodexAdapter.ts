@@ -10238,6 +10238,21 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               const threadId = yield* getNativeThreadId(providerThread);
               const models =
                 adapterOptions.models === undefined ? [] : yield* adapterOptions.models;
+              // `thread/settings/update` has no Cyber Access field, so a change would be lost.
+              const program = getModelSelectionStringOptionValue(
+                modelSelection,
+                "cyberAccessProgram",
+              );
+              const child = (yield* Ref.get(subagentThreads)).get(threadId)?.childThread;
+              const currentProgram =
+                getModelSelectionStringOptionValue(child?.modelSelection, "cyberAccessProgram") ??
+                codexCyberAccess(models, modelSelection.model)?.defaultProgram;
+              if (program !== undefined && program !== currentProgram) {
+                return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+                  driver: CODEX_PROVIDER,
+                  detail: "Codex cannot change Cyber Access on a running subagent.",
+                });
+              }
               const effort = codexReasoningEffort(models, modelSelection);
               const serviceTier = getCodexServiceTierOptionValue(modelSelection);
               yield* client

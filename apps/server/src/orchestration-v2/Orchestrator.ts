@@ -396,7 +396,7 @@ export class OrchestratorSubagentModelRefusedError extends Schema.TaggedError<Or
   { commandId: CommandId, threadId: ThreadId, cause: Schema.Defect() },
 ) {
   override get message(): string {
-    return "The provider did not accept this model for the subagent. It keeps its current model.";
+    return "The provider did not accept this model or option for the subagent. It keeps its current settings.";
   }
 }
 
