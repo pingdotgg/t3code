@@ -542,12 +542,17 @@ describe("readAntigravityUsage", () => {
         assert.include(afterCorrupt.errors, path.join(dir, "cached-session.db"));
         assert.isFalse(reloadedCache.databases.has(path.join(dir, "cached-session.db")));
 
-        // A database removed between the provisional and exact reads forces a fresh resolution.
+        // A database removed past retention between the provisional and exact reads forces a fresh resolution.
         const removedCache = reloadCache(reloadedCache);
         yield* readAntigravityUsageFromCache([dir, emptyRoot], 0, removedCache);
         yield* fs.remove(path.join(nestedDir, "nested.db"));
         const afterRemoval = yield* countResolutions(
-          readAntigravityUsage([dir, emptyRoot], 1780400000000, removedCache),
+          readAntigravityUsage(
+            [dir, emptyRoot],
+            1780400000000,
+            removedCache,
+            Number.MAX_SAFE_INTEGER,
+          ),
         );
         assert.strictEqual(afterRemoval.resolutions, 1);
         assert.deepStrictEqual(
