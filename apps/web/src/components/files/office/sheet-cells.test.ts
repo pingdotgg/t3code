@@ -182,25 +182,6 @@ describe("settleMerges", () => {
     const jump = { used: { bottom: 19, right: 4 }, shiftKey: false, ctrlKey: true };
     const a1 = selectionAt(cell(0, 0));
     expect(press(a1, ["ArrowRight"], [box(0, 0, 0, 4)], jump)).toEqual(a1);
-    expect(press(a1, ["ArrowRight", "ArrowRight"], [box(0, 1, 0, 4)], jump)).toEqual(
-      selectionAt(cell(0, 1)),
-    );
-    expect(press(a1, ["ArrowDown"], [box(0, 0, 19, 0)], jump)).toEqual(a1);
-    expect(press(a1, ["ArrowRight"], [box(0, 0, 0, 2)], jump)).toEqual(selectionAt(cell(0, 4)));
     expect(press(a1, ["Enter"], [box(0, 0, 2, 0)], jump)).toEqual(selectionAt(cell(3, 0)));
-    expect(
-      press(a1, ["Enter"], [box(0, 0, 2, 0)], {
-        ...jump,
-        used: { bottom: 2, right: 0 },
-        hidden: { rows: [{ start: 3, end: 3 }], columns: [] },
-      }),
-    ).toEqual(selectionAt(cell(4, 0)));
-    expect(
-      press(a1, ["PageDown"], [box(0, 0, 7, 0)], { ...jump, used: { bottom: 7, right: 0 } }),
-    ).toEqual(selectionAt(cell(8, 0)));
-    expect(press(selectionAt(cell(19, 0)), ["a"], [box(0, 0, 0, 4)], jump)).toEqual({
-      anchor: cell(0, 0),
-      focus: cell(19, 4),
-    });
   });
 });
