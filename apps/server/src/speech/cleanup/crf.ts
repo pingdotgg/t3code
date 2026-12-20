@@ -71,13 +71,17 @@ function viterbi(crf: Crf, emissions: ReadonlyArray<ReadonlyArray<number>>): num
     const row = emissions[t]!;
     const pointers: number[] = [];
     prev = c.in.map(([from, w], j) => {
-      let [best, score] = [0, NEG];
+      let best = 0;
+      let score = NEG;
       for (let k = 0; k < from.length; k += 1) {
         const v = prev[from[k]!]! + w[k]!;
-        if (v > score) [best, score] = [from[k]!, v];
+        if (v > score) {
+          best = from[k]!;
+          score = v;
+        }
       }
       pointers.push(best);
-      return (score === NEG ? prev[0]! + crf.trans[0]![j]! : score) + row[j]!;
+      return score + row[j]!;
     });
     back.push(pointers);
   }
