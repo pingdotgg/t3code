@@ -1,6 +1,9 @@
 import { expect, it } from "vite-plus/test";
 
+import { atomize, DASHES } from "./atoms.ts";
 import { formatClockText } from "./clock.ts";
+import type { Asr, Config } from "./config.ts";
+import { decodeLine, type Logits } from "./decode.ts";
 import { ProtectedTerms } from "./safety.ts";
 
 const format = (text: string) => formatClockText(text, new ProtectedTerms());
@@ -100,4 +103,109 @@ it("keeps the start of a military range that has no opener, zone or valid end", 
 it("formats a military time or split range after a label that ends in a version word", () => {
   expect(format("Time of release: 1830 UTC.")).toBe("Time of release: 18:30 UTC.");
   expect(format("Time of release: 18 to 20, 30 UTC.")).toBe("Time of release: 18:00 to 20:30 UTC.");
+});
+
+const zeros = (length: number) => Array<number>(length).fill(0);
+const oneHot = (length: number, index: number) => {
+  const values = zeros(length);
+  values[index] = 20;
+  return values;
+};
+
+const decodeWithPunctEdit = (
+  text: string,
+  edit: number,
+  options?: { asr?: Asr; targetAtom?: number; dropAtom?: number },
+) => {
+  const atoms = atomize(text);
+  const target =
+    options?.targetAtom ??
+    atoms.items.findIndex((item) => [...DASHES].some((ch) => item.trailingSep.includes(ch)));
+  const weight = Array.from({ length: 9 }, () => zeros(131));
+  const bias = zeros(9);
+  weight[edit]![0] = 20;
+  const config: Config = {
+    maxSeqLen: 64,
+    expectedFoldedMatmuls: 0,
+    actionCrf: {
+      start: zeros(15),
+      end: zeros(15),
+      trans: Array.from({ length: 15 }, () => zeros(15)),
+    },
+    punctPair: { weight, bias },
+    prefixTokens: false,
+    decode: () => ({
+      keepBias: 0,
+      minSpanProb: 0.5,
+      minPunctEditProb: 0.95,
+      minNonseamPunctEditProb: 0.85,
+      minCaseEditProb: 0.95,
+      deleteOpeners: false,
+      useItn: true,
+    }),
+  };
+  const logits: Logits[] = atoms.items.map((_, index) => {
+    const left = zeros(64);
+    if (index === target) left[0] = 1;
+    return {
+      action: oneHot(15, options?.dropAtom === index ? 3 : 0),
+      left,
+      right: zeros(64),
+      case: oneHot(4, 0),
+      span: oneHot(11, 0),
+    };
+  });
+  return decodeLine(atoms, logits, config, options?.asr ?? "qwen3", new ProtectedTerms()).text;
+};
+
+it("avoids double spaces when replacing or dropping a spaced dash", () => {
+  expect(decodeWithPunctEdit("We should ship it — then rest.", 2)).toBe(
+    "We should ship it, then rest.",
+  );
+  expect(decodeWithPunctEdit("We should ship it – then rest.", 3)).toBe(
+    "We should ship it. then rest.",
+  );
+  expect(decodeWithPunctEdit("We should ship it — then rest.", 1)).toBe(
+    "We should ship it then rest.",
+  );
+  expect(decodeWithPunctEdit("We should ship it — then rest.", 2, { asr: "apple" })).toBe(
+    "We should ship it, then rest.",
+  );
+  expect(decodeWithPunctEdit("We should ship it — — then rest.", 2)).toBe(
+    "We should ship it, then rest.",
+  );
+  expect(decodeWithPunctEdit("We should ship it  —  then rest.", 2)).toBe(
+    "We should ship it, then rest.",
+  );
+  expect(decodeWithPunctEdit("We should ship it\t—\tthen rest.", 2)).toBe(
+    "We should ship it, then rest.",
+  );
+  expect(decodeWithPunctEdit("We should ship it — um then rest.", 2, { dropAtom: 4 })).toBe(
+    "We should ship it, then rest.",
+  );
+  expect(
+    decodeWithPunctEdit("We should ship it — um then rest.", 2, { asr: "parakeet", dropAtom: 4 }),
+  ).toBe("We should ship it, then rest.");
+  expect(decodeWithPunctEdit("We should ship it —", 2)).toBe("We should ship it,");
+  expect(decodeWithPunctEdit("We should ship it — ", 1)).toBe("We should ship it");
+  expect(decodeWithPunctEdit("We should ship it — then rest.", 0)).toBe(
+    "We should ship it — then rest.",
+  );
+});
+
+it("keeps unspaced dash, CJK, quote, and non-dash double-space behavior", () => {
+  expect(decodeWithPunctEdit("We should ship it—then rest.", 2)).toBe(
+    "We should ship it, then rest.",
+  );
+  expect(decodeWithPunctEdit("We should ship it—then rest.", 1)).toBe(
+    "We should ship it then rest.",
+  );
+  expect(decodeWithPunctEdit("你好—世界", 2)).toBe("你好—世界");
+  expect(decodeWithPunctEdit("ship—世界", 2)).toBe("ship,世界");
+  expect(decodeWithPunctEdit("ship — 世界", 2)).toBe("ship, 世界");
+  expect(decodeWithPunctEdit("café — naïve", 2)).toBe("café, naïve");
+  expect(decodeWithPunctEdit('ship "it" — then rest.', 2)).toBe('ship "it," then rest.');
+  expect(decodeWithPunctEdit("— then rest.", 0)).toBe("— then rest.");
+  expect(decodeWithPunctEdit("a,  b — c", 3, { targetAtom: 0 })).toBe("a.  b — c");
+  expect(decodeWithPunctEdit("a  b", 2, { targetAtom: 0, asr: "parakeet" })).toBe("a,  b");
 });

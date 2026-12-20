@@ -16,6 +16,7 @@ import {
   containsAny,
   endsWithAny,
   firstChar,
+  isWhitespace,
   lastChar,
   trimEndChars,
   trimStartChars,
@@ -79,6 +80,8 @@ function punctuation(core: string, sep: string, edit: number, next: string | und
     const right = firstChar(next);
     const left = lastChar(bare);
     if (!(right !== undefined && isCjk(right)) && !(left !== undefined && isCjk(left))) gap = " ";
+  } else if (gap !== sep && chars(gap).every(isWhitespace)) {
+    gap = next === undefined ? "" : " ";
   }
   return { core: out, sep: gap };
 }
