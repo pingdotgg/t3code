@@ -27,7 +27,7 @@ export function filterBotCleanFeedEntries(
   });
 }
 
-function feedRowBubbleTimestamp(entry: ThreadFeedRow): string | null {
+export function feedRowBubbleTimestamp(entry: ThreadFeedRow): string | null {
   if (entry.type === "message") {
     return entry.message.role === "assistant"
       ? entry.message.updatedAt || entry.message.createdAt
@@ -35,6 +35,15 @@ function feedRowBubbleTimestamp(entry: ThreadFeedRow): string | null {
   }
   if (entry.type === "sent-message") {
     return entry.createdAt;
+  }
+  if (
+    entry.type === "activity-group" &&
+    entry.activities.length > 0 &&
+    entry.activities.every(
+      ({ projectedItem: { item } }) => item.type === "error" && item.status === "failed",
+    )
+  ) {
+    return entry.activities.at(-1)?.createdAt ?? entry.createdAt;
   }
   return null;
 }

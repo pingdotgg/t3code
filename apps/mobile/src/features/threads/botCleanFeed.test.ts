@@ -5,6 +5,7 @@ import {
   BOT_TIMESTAMP_GAP_MS,
   classifyBotTimestampDay,
   computeBotTimestampSeparators,
+  feedRowBubbleTimestamp,
   filterBotCleanFeedEntries,
 } from "./botCleanFeed";
 import type { ThreadFeedRow } from "./pending-thread-feed";
@@ -155,6 +156,53 @@ describe("computeBotTimestampSeparators", () => {
     });
 
     expect([...separators.keys()]).toEqual(["u1", "u3", "u4"]);
+  });
+
+  it("extracts timestamps for user, assistant, sent-message, and failed error rows only", () => {
+    expect(feedRowBubbleTimestamp(userRow("u1", "2026-06-10T10:00:00.000Z"))).toBe(
+      "2026-06-10T10:00:00.000Z",
+    );
+    expect(
+      feedRowBubbleTimestamp(
+        assistantRow("a1", "2026-06-10T10:00:00.000Z", "2026-06-10T10:02:00.000Z"),
+      ),
+    ).toBe("2026-06-10T10:02:00.000Z");
+    expect(feedRowBubbleTimestamp(sentRow("s1", "2026-06-10T10:01:00.000Z"))).toBe(
+      "2026-06-10T10:01:00.000Z",
+    );
+    expect(feedRowBubbleTimestamp(compactionGroup("c1", "failed"))).toBeNull();
+    const errorGroup = {
+      ...compactionGroup("e1", "failed"),
+      activities: [
+        {
+          id: "act-e1",
+          createdAt: "2026-06-10T10:05:00.000Z",
+          summary: "Rate limited",
+          prominent: true,
+          workEntry: { id: "act-e1", itemType: "error", label: "Rate limited", status: "failed" },
+          projectedItem: {
+            sourceThreadId: threadId,
+            sourceItemId: TurnItemId.make("item-e1"),
+            item: {
+              id: TurnItemId.make("item-e1"),
+              ordinal: 1,
+              type: "error",
+              status: "failed",
+              runId,
+              startedAt: "2026-06-10T10:05:00.000Z",
+              updatedAt: "2026-06-10T10:05:00.000Z",
+              failure: {
+                class: "usage_limit",
+                message: "Rate limited",
+                code: null,
+                retryable: null,
+              },
+            },
+          },
+        },
+      ],
+    } as unknown as ThreadFeedRow;
+    expect(feedRowBubbleTimestamp(errorGroup)).toBe("2026-06-10T10:05:00.000Z");
   });
 });
 
