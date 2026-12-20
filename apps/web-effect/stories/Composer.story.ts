@@ -72,7 +72,7 @@ import {
   shownToast,
   submitRequested,
   threadComposerProps,
-} from "./ComposerPlay.ts";
+} from "../testkit/ComposerHost.ts";
 
 const HostedNewThreadView = Html.component({
   name: "HostedNewThreadView",

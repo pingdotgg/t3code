@@ -70,7 +70,7 @@ import {
   submitRequested,
   surface,
   threadComposerProps,
-} from "./ComposerPlay.ts";
+} from "../testkit/ComposerHost.ts";
 
 const copiedFile = (attachmentId: string) => ({
   version: 1 as const,

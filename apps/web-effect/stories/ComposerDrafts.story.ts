@@ -54,7 +54,7 @@ import {
   sentMessages,
   submitRequested,
   threadComposerProps,
-} from "./ComposerPlay.ts";
+} from "../testkit/ComposerHost.ts";
 
 const repliedCitation: AssistantCitation = {
   version: 1,

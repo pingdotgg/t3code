@@ -46,7 +46,7 @@ import {
   speak,
   submitRequested,
   threadComposerProps,
-} from "./ComposerPlay.ts";
+} from "../testkit/ComposerHost.ts";
 
 const dictationLevel = Locator.attr("data-chat-composer-dictation-level", "true");
 const dictationPill = Locator.attr("data-chat-composer-dictation-pill", "true");

@@ -36,7 +36,7 @@ import {
   sentMessages,
   submitRequested,
   threadComposerProps,
-} from "./ComposerPlay.ts";
+} from "../testkit/ComposerHost.ts";
 
 // apps/web's /usage-limits: the selected provider's limits open in the banner dock.
 const codexWithLimits = (usageLimits: boolean, resetCredits = 0) =>

@@ -66,7 +66,7 @@ import {
   surface,
   threadComposerProps,
   withoutUploads,
-} from "./ComposerPlay.ts";
+} from "../testkit/ComposerHost.ts";
 
 const answerQuestion: PendingQuestion = {
   requestId: RuntimeRequestId.make("req-voice"),

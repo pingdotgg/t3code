@@ -59,7 +59,7 @@ import {
   surface,
   threadComposerProps,
   withoutUploads,
-} from "./ComposerPlay.ts";
+} from "../testkit/ComposerHost.ts";
 
 const decodeThreadShell = Schema.decodeSync(OrchestrationV2ThreadShell);
 

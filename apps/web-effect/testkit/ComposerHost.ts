@@ -43,15 +43,15 @@ import {
   type PlayAppOptions,
   PlayServers,
   PRIMARY_ENVIRONMENT_ID,
-} from "../testkit/PlayApp.ts";
-import * as FakeMicrophone from "../testkit/FakeMicrophone.ts";
+} from "./PlayApp.ts";
+import * as FakeMicrophone from "./FakeMicrophone.ts";
 import {
   CODEX_ENCODED,
   type FakeServer,
   type FakeServerOptions,
   provider,
   replay,
-} from "../testkit/FakeServer.ts";
+} from "./FakeServer.ts";
 
 const HostMessage = UiSchema.TaggedEnum({ Forwarded: { event: ComposerEvents } });
 
