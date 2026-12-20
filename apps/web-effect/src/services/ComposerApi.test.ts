@@ -709,6 +709,30 @@ it.effect(
     }),
 );
 
+it.effect(
+  "an unsent draft follows its thread to another machine, unless one waits there, as apps/web (#59951)",
+  () =>
+    Effect.gen(function* () {
+      const stored = (key: string) => `t3code.effect.draft.${key}`;
+      const { storage, values } = memoryStorage({
+        [stored("here")]: JSON.stringify({ text: "unsent", attachments: [] }),
+        [stored("busy")]: JSON.stringify({ text: "mine", attachments: [] }),
+        [stored("taken")]: JSON.stringify({ text: "theirs", attachments: [] }),
+      });
+      vi.stubGlobal("window", { localStorage: storage });
+      yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllGlobals()));
+      const { composer } = yield* makeComposer(() => false);
+
+      yield* composer.moveDraft("here", "there");
+      assert.isFalse(values.has(stored("here")));
+      assert.strictEqual(ComposerApi.readStoredDraft("there")?.text, "unsent");
+
+      yield* composer.moveDraft("busy", "taken");
+      assert.strictEqual(ComposerApi.readStoredDraft("busy")?.text, "mine");
+      assert.strictEqual(ComposerApi.readStoredDraft("taken")?.text, "theirs");
+    }),
+);
+
 it("files up to 2 GiB attach on this machine and over Tailscale, the usual cap elsewhere, as apps/web", () => {
   const at = (httpBaseUrl: string) => ({
     target: new PrimaryConnectionTarget({

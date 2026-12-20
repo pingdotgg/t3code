@@ -1744,6 +1744,22 @@ export class ClearFailedHandoff extends Command.Service<ClearFailedHandoff>()(
 }
 
 /** apps/web useThreadHandoffBannerItem's Keep it here and Make it a normal thread. */
+/** apps/web subscribeMovedComposerDrafts: the unsent message goes where the thread continues. */
+export class MoveDepartedDraft extends Command.Service<MoveDepartedDraft>()(
+  "t3/MoveDepartedDraft",
+  {
+    args: { from: Schema.String, to: Schema.String },
+    success: Component.Noop,
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* ComposerApi.ComposerApi;
+      return ({ from, to }) => api.moveDraft(from, to).pipe(Effect.as(Component.noop));
+    }),
+  );
+}
+
 export class RunHandoffAction extends Command.Service<RunHandoffAction>()(
   "t3/thread/RunHandoffAction",
   {
@@ -2535,6 +2551,10 @@ const ThreadViewBase = Html.component({
         if (turnedOff || handoff?.state !== "departed" || $.props.onScreen === false) return $;
         // App opens it in place where this client is connected to that machine.
         return $.run(
+          MoveDepartedDraft.make({
+            from: threadKey({ environmentId: $.props.environmentId, threadId: $.props.threadId }),
+            to: threadKey({ environmentId: handoff.environmentId, threadId: handoff.threadId }),
+          }),
           Router.replace(
             AppRoute,
             AppRoute.LinkedThread({
@@ -5477,6 +5497,7 @@ const ThreadViewBase = Html.component({
       FindChatFileLink.layer,
       PreviewMedia.layer,
       ForkFromRun.layer,
+      MoveDepartedDraft.layer,
       RetryWorkspacePreparation.layer,
       StartSideChatDraft.layer,
       RewindThread.layer,

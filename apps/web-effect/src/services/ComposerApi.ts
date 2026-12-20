@@ -342,6 +342,11 @@ export class ComposerApi extends Context.Service<
     readonly loadDraft: (key: string) => Effect.Effect<Option.Option<StoredDraft>>;
     readonly saveDraft: (key: string, draft: StoredDraft) => Effect.Effect<void>;
     /**
+     * apps/web's moveComposerContent: an unsent draft follows its thread to the key it continues
+     * under. Both stay as they are when `to` already holds a draft of its own.
+     */
+    readonly moveDraft: (from: string, to: string) => Effect.Effect<void>;
+    /**
      * The composer's save: images still uploading keep their bytes in the draft, as apps/web's.
      * When storage can't hold them, the draft is kept without them; answers those images' ids.
      */
@@ -2394,6 +2399,14 @@ const make = Effect.gen(function* () {
     voice,
     loadDraft: (key) => Effect.sync(() => Option.fromNullishOr(readStoredDraft(key))),
     saveDraft,
+    moveDraft: Effect.fn("ComposerApi.moveDraft")(function* (from: string, to: string) {
+      const draft = readStoredDraft(from);
+      if (!hasDraftContent(draft) || hasDraftContent(readStoredDraft(to))) return;
+      if (!(yield* writeDraft(to, draft))) return;
+      draftBaselines.set(to, draft);
+      yield* draftStore(from).remove;
+      draftBaselines.set(from, null);
+    }),
     persistDraft,
     listStash: readStash,
     saveStash: Effect.fn("ComposerApi.saveStash")(function* (input) {
