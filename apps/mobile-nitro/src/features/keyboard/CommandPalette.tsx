@@ -304,6 +304,7 @@ function OpenCommandPaletteContent() {
   const projects = useAtomValue(environmentProjects.projectsAtom);
   const projectGroupingMode = useAtomValue(preferencesAtom, (p) => p.projectGroupingMode);
   const threads = useAtomValue(paletteThreadShellsAtom);
+  const navigationThreads = useAtomValue(environmentThreadShells.navigationThreadShellsAtom);
   const draft = useAtomValue(newChatDraftAtom);
   const boringSidebarEnabled = useAtomValue(preferencesAtom, (prefs) =>
     prefs.labsWarningAccepted ? prefs.boringSidebarEnabled : null,
@@ -591,10 +592,9 @@ function OpenCommandPaletteContent() {
       }
     }
 
-    const listedThreads = filterSearchableThreads(threads);
     const projectGroups = sortHomeProjectScopes({
       scopes: buildHomeProjectScopes({ projects, environmentId: null, projectGroupingMode }, m),
-      threads: listedThreads,
+      threads: navigationThreads,
       pendingTasks: [],
       projectSortOrder: "updated_at",
     }).map(({ projectRefs, pinned, archived }) => ({
@@ -623,7 +623,7 @@ function OpenCommandPaletteContent() {
         };
       });
 
-    const threadItems: CommandPaletteItem[] = listedThreads.map((thread) => {
+    const threadItems: CommandPaletteItem[] = filterSearchableThreads(threads).map((thread) => {
       const project = projectByKey.get(scopedKey(thread.environmentId, thread.projectId));
       const environment =
         labelByEnvironmentId.get(thread.environmentId) ?? String(thread.environmentId);
@@ -669,6 +669,7 @@ function OpenCommandPaletteContent() {
     canTriage,
     labelByEnvironmentId,
     m,
+    navigationThreads,
     presentations.length,
     projectGroupingMode,
     projects,
