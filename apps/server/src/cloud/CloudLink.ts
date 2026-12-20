@@ -76,6 +76,7 @@ import {
 } from "./CliState.ts";
 import * as CliTokenManager from "./CliTokenManager.ts";
 import {
+  AGENT_ACTIVITY_PENDING_REMOVALS_SECRET,
   CLOUD_ENDPOINT_CONFIRMED_ORIGIN,
   CLOUD_ENDPOINT_RUNTIME_CONFIG,
   CLOUD_LINK_REVOKED,
@@ -1488,6 +1489,7 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
               secrets.remove(CLOUD_ENDPOINT_RUNTIME_CONFIG),
               secrets.remove(CLOUD_ENDPOINT_CONFIRMED_ORIGIN),
               secrets.remove(PUBLISH_AGENT_ACTIVITY_SECRET),
+              secrets.remove(AGENT_ACTIVITY_PENDING_REMOVALS_SECRET),
               secrets.remove(HOLD_WEBHOOKS_WHILE_OFFLINE_SECRET),
               secrets.remove(CLOUD_LINK_REVOKED),
             ],
