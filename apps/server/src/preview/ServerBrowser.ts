@@ -2490,10 +2490,11 @@ const make = Effect.gen(function* () {
             () => "",
           ).then((title) => title || null),
     ]);
+    tab.control.assertOpen();
     // Viewers and desktop reports can change during the title and viewport reads.
     const visible = isVisible(tab, explicitReveal);
     const notVisibleReason =
-      agentSessionId && tab.control.agentCanActNow(agentSessionId)
+      !tab.dialog && agentSessionId && tab.control.agentCanActNow(agentSessionId)
         ? NOT_VISIBLE_WITH_GUIDANCE
         : NOT_VISIBLE_REASON;
     return {
