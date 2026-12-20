@@ -12,6 +12,7 @@ import {
   VoiceTranscriptionError,
   voiceDestinationDisconnected,
   voiceInputBlocksSubmission,
+  type VoiceInputState,
 } from "@t3tools/client-runtime/voice-input";
 import type {
   EnvironmentPresentation as BaseEnvironmentPresentation,
@@ -98,6 +99,8 @@ function probeSpeechStatus(prepared: PreparedConnection, refresh = false) {
 
 // A mic press that granted the local destination is dropped if recording cannot start this soon.
 const GRANT_RESUME_WINDOW_MS = 5_000;
+
+const STARTING_VOICE_STATE: VoiceInputState = { ...IDLE_VOICE_STATE, phase: "preparing" };
 
 type DraftInput = Pick<VoiceDraftSnapshot, "text" | "selection">;
 
@@ -257,6 +260,8 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     readonly value: EnvironmentSpeechStatus | null;
   } | null>(null);
   const [setup, setSetup] = useState(INITIAL_SETUP);
+  // The draft whose granted press has yet to reach a recording or a model download.
+  const [startingOwner, setStartingOwner] = useState<string | null>(null);
   const [previousDestination, setPreviousDestination] = useState({ prepared, grantId });
   const [previousOwner, setPreviousOwner] = useState({
     key: input.ownerKey,
@@ -654,7 +659,12 @@ export function useEnvironmentSpeechInput(input: HookInput) {
         // release still lands after preparation.
         const environmentId = destination.localDefaultEnvironmentId;
         dropGrantedPress();
-        await new Promise<void>((settle) => {
+        await new Promise<void>((resolve) => {
+          const settle = () => {
+            setStartingOwner(null);
+            resolve();
+          };
+          setStartingOwner(latestRef.current.input.ownerKey);
           const press = { owner: latestRef.current.input.ownerKey, settle };
           grantedPressRef.current = press;
           window.setTimeout(() => {
@@ -725,12 +735,14 @@ export function useEnvironmentSpeechInput(input: HookInput) {
         }
         return null;
       });
+      setStartingOwner(null);
       if (!probeCurrent() || !latestStatus) return;
       await handleStatus(latestStatus);
       if (!latestStatus.supported || latestStatus.state === "missing-model" || !probeCurrent())
         return;
     }
 
+    setStartingOwner(null);
     await destinationSession.start(
       createTarget(),
       (latestStatus) => void handleStatus(latestStatus),
@@ -770,8 +782,14 @@ export function useEnvironmentSpeechInput(input: HookInput) {
         destination.disconnectedLabel !== undefined ||
         (prepared !== null &&
           (cloudProvider !== undefined ||
-            (status?.prepared === prepared && status.value?.supported !== false)));
+            // This machine offers its mic before a grant, so the first probe must not withdraw it.
+            (status?.prepared === prepared
+              ? status.value?.supported !== false
+              : destination.clientHost === true)));
   const { inline: inlineSetup, ...setupState } = setup;
+  const starting =
+    state.phase === "idle" &&
+    (startingOwner === input.ownerKey || (inlineSetup && !setup.downloading));
   return {
     available:
       (rawAudio || destinationReady) &&
@@ -816,7 +834,10 @@ export function useEnvironmentSpeechInput(input: HookInput) {
           },
         }
       : {}),
-    state,
+    // Display only: blocksSubmission and freezesEditor still follow the session, so Send works.
+    state: starting ? STARTING_VOICE_STATE : state,
+    /** A first press on this machine is still choosing between a recording and a model download. */
+    starting,
     preview: state.phase === "recording" || state.phase === "transcribing" ? preview : null,
     level,
     recordingStartedAt: owns ? snapshot.recordingStartedAt : null,
