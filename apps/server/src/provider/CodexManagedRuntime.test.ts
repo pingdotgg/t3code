@@ -277,12 +277,12 @@ it.live.each([
             const fallback = yield* runtime.resolve;
             failCatalog = false;
             assert.equal(fallback.revision, effective.revision);
-            assert.notInclude(fallback.config.launchArgs, "model_catalog_json");
-            assert.include(
+            // A failed refresh keeps the last audio-free catalog instead of Codex's own fetch.
+            assert.equal(
               codexAppServerArgs(fallback.config.launchArgs).find((arg) =>
-                arg.startsWith("model_providers.openai_token_sharing="),
-              )!,
-              'model_catalog_url="https://api.openai.com/v1/models"',
+                arg.startsWith("model_catalog_json="),
+              ),
+              args.find((arg) => arg.startsWith("model_catalog_json=")),
             );
             const replaced = yield* encodeJson({ ...saved, subject: "replacement-user" });
             yield* store.set(new TextEncoder().encode(replaced));

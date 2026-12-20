@@ -75,9 +75,6 @@ export const makeCodexManagedRuntime = Effect.fn("makeCodexManagedRuntime")(func
   const homePath = homeLayout.effectiveHomePath ?? homeLayout.sharedHomePath;
   const prepareModelCatalog = Effect.fn("CodexManagedRuntime.prepareModelCatalog")(
     function* (accessToken: string, clientVersion: string, profileKey: string) {
-      const rawCatalog = yield* fetchChatGptCatalog(accessToken, { clientVersion });
-      const catalog = stripAudioFromModelCatalog(rawCatalog);
-      if (catalog === null) return undefined;
       const catalogPath = path.resolve(
         config.stateDir,
         "providers",
@@ -85,20 +82,31 @@ export const makeCodexManagedRuntime = Effect.fn("makeCodexManagedRuntime")(func
         options.instanceId,
         `model-catalog-${profileKey}.json`,
       );
-      const contents = yield* encodeCatalogJson(catalog);
-      yield* writeFileStringAtomically({
-        filePath: catalogPath,
-        contents,
-      });
-      return catalogPath;
+      // Never fail runtime resolution or log tokens/bodies on catalog fetch or write errors.
+      const refreshed = yield* fetchChatGptCatalog(accessToken, { clientVersion }).pipe(
+        Effect.map(stripAudioFromModelCatalog),
+        Effect.flatMap((catalog) =>
+          catalog === null
+            ? Effect.succeed(false)
+            : encodeCatalogJson(catalog).pipe(
+                Effect.flatMap((contents) =>
+                  writeFileStringAtomically({ filePath: catalogPath, contents }),
+                ),
+                Effect.as(true),
+              ),
+        ),
+        Effect.orElseSucceed(() => false),
+      );
+      // Without a catalog Codex fetches its own, which brings audio back; reuse the last one.
+      const usable =
+        refreshed || (yield* fs.exists(catalogPath).pipe(Effect.orElseSucceed(() => false)));
+      return usable ? catalogPath : undefined;
     },
     (effect) =>
       effect.pipe(
         Effect.provideService(HttpClient.HttpClient, http),
         Effect.provideService(FileSystem.FileSystem, fs),
         Effect.provideService(Path.Path, path),
-        // Never fail runtime resolution or log tokens/bodies on catalog fetch or write errors.
-        Effect.orElseSucceed(() => undefined),
       ),
   );
   const resolve = Effect.gen(function* () {
