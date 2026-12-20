@@ -13,6 +13,7 @@ import { contextBridge, ipcRenderer, webFrame, webUtils } from "electron";
 
 import * as IpcChannels from "./ipc/channels.ts";
 import { mergeLegacyLocalStorage } from "./legacyLocalStorageMerge.ts";
+import type { InputPipeProbeReply, InputPipeProbeRequest } from "./window/InputPipeWatchdog.ts";
 
 declare const __T3CODE_BUILD_CONNECT_CONFIG__: NonNullable<DesktopBridge["connectConfig"]> | null;
 
@@ -88,6 +89,59 @@ if (!primaryPasteEnabled) {
     true,
   );
 }
+
+// Track trusted renderer input for main-process input-pipe wedge detection.
+let inputSeq = 0;
+let lastInputMs: number | null = null;
+const recordInput = (e: Event) => {
+  if (!e.isTrusted) return;
+  inputSeq += 1;
+  lastInputMs = performance.now();
+};
+for (const type of ["mousedown", "mouseup", "pointerdown", "pointerup", "keydown", "wheel"]) {
+  window.addEventListener(type, recordInput, { capture: true, passive: true });
+}
+let moveArmed = false;
+const onMove = (e: Event) => {
+  if (!e.isTrusted) return;
+  moveArmed = false;
+  window.removeEventListener("mousemove", onMove, true);
+  recordInput(e);
+};
+const armMove = () => {
+  if (moveArmed) return;
+  moveArmed = true;
+  window.addEventListener("mousemove", onMove, { capture: true, passive: true });
+};
+window.addEventListener("focus", armMove);
+ipcRenderer.on(IpcChannels.SYSTEM_RESUME_CHANNEL, () => {
+  lastInputMs = null;
+});
+
+const EMBEDDED_TAGS = new Set(["WEBVIEW", "IFRAME", "OBJECT", "EMBED"]);
+const targetsApp = (x: number, y: number): boolean => {
+  if (document.visibilityState !== "visible") return false;
+  const z = webFrame.getZoomFactor();
+  const s = Number.isFinite(z) && z > 0 ? z : 1;
+  const hit = document.elementFromPoint(x / s, y / s);
+  return (
+    hit !== null && hit.ownerDocument === document && !EMBEDDED_TAGS.has(hit.tagName.toUpperCase())
+  );
+};
+
+ipcRenderer.on(IpcChannels.INPUT_PIPE_PROBE_CHANNEL, (_e, req: InputPipeProbeRequest) => {
+  const msSince =
+    lastInputMs === null ? null : Math.max(0, Math.round(performance.now() - lastInputMs));
+  const fresh = req.freshWindowMs !== null && msSince !== null && msSince <= req.freshWindowMs;
+  const ok = req.canaryPoint !== null && !fresh && targetsApp(req.canaryPoint.x, req.canaryPoint.y);
+  if (ok && req.freshWindowMs !== null) armMove();
+  ipcRenderer.send(IpcChannels.INPUT_PIPE_PROBE_REPLY_CHANNEL, {
+    probeId: req.probeId,
+    trustedInputSeq: inputSeq,
+    msSinceLastTrustedInput: msSince,
+    canaryTargetsApp: ok,
+  } satisfies InputPipeProbeReply);
+});
 
 function unwrapEnsureSshEnvironmentResult(result: unknown) {
   if (

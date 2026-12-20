@@ -259,7 +259,9 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
           Layer.mock(DesktopThreadNotifications.DesktopThreadNotifications, {}),
           Layer.mock(DesktopWebLinks.DesktopWebLinks, {}),
           Layer.mock(DesktopWslEnvironment.DesktopWslEnvironment, {}),
-          Layer.mock(ElectronMenu.ElectronMenu, {}),
+          Layer.mock(ElectronMenu.ElectronMenu, {
+            getPopupState: () => ({ open: false, seq: 0 }),
+          }),
           Layer.mock(ElectronShell.ElectronShell, {}),
           Layer.mock(ElectronTheme.ElectronTheme, {}),
           Layer.mock(ElectronWindow.ElectronWindow, {}),
