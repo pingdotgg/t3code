@@ -420,7 +420,10 @@ export function UsageLimitsSection({
             ...presentation,
             serverConfig: {
               ...config,
-              providers: config.providers.filter((provider) => isVisible(provider.driver)),
+              // Keep hidden bindings recognizable so they don't reappear as unbound HTTP quotas.
+              providers: config.providers.map((provider) =>
+                isVisible(provider.driver) ? provider : { ...provider, enabled: false },
+              ),
               usageLimitSources: config.usageLimitSources?.flatMap((source) => {
                 const accounts = source.accounts.filter((account) => isVisible(account.driver));
                 return accounts.length === 0 && source.accounts.length > 0
