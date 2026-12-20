@@ -87,7 +87,7 @@ describe("DocumentText", () => {
       const expected = "α = 5±2®";
       expect(yield* Effect.promise(() => extractDocumentText(path, ".docx"))).toBe(expected);
       const sidecar = yield* documents.ensure(path);
-      expect(sidecar).toBe(path + "-v32.txt");
+      expect(sidecar).toBe(path + "-v33.txt");
       expect(NodeFS.readFileSync(sidecar!, "utf8")).toBe(expected);
       expect(attachmentStoragePaths(path)).toContain(stale);
     }).pipe(Effect.provide(layer)),
@@ -188,7 +188,7 @@ describe("DocumentText", () => {
         "☒ Paid\n☐ Shipped\n☒ Signed\n☐ Filed\nSize: Large Red\nSecret\n☐ Open\nWord: Large\nSplit: Large\n☒ Seen\n☒ Late\nHid: Large\nRange: x\nEmpty: x\nKept\nShown\n☒ Inner\nOne:Large";
       expect(yield* Effect.promise(() => extractDocumentText(path, ".docx"))).toBe(expected);
       const sidecar = yield* documents.ensure(path);
-      expect(sidecar).toBe(path + "-v32.txt");
+      expect(sidecar).toBe(path + "-v33.txt");
       expect(NodeFS.readFileSync(sidecar!, "utf8")).toBe(expected);
       expect(attachmentStoragePaths(path)).toContain(stale);
     }).pipe(Effect.provide(layer)),
@@ -224,7 +224,7 @@ describe("DocumentText", () => {
       const expected = "## Slide 1\nAngle α = 5±2 \uf0ae\uf0e0\uf0e0\uf081";
       expect(yield* Effect.promise(() => extractDocumentText(path, ".pptx"))).toBe(expected);
       const sidecar = yield* documents.ensure(path);
-      expect(sidecar).toBe(path + "-v27.txt");
+      expect(sidecar).toBe(path + "-v28.txt");
       expect(NodeFS.readFileSync(sidecar!, "utf8")).toBe(expected);
       expect(attachmentStoragePaths(path)).toContain(stale);
     }).pipe(Effect.provide(layer)),
@@ -983,7 +983,7 @@ describe("DocumentText", () => {
         NodeFS.writeFileSync(stale, "([a+b])^2");
         const expected = (word ? "" : "## Slide 1\n") + cases.map(([, text]) => text).join("\n");
         expect(yield* Effect.promise(() => extractDocumentText(path, extension))).toBe(expected);
-        const current = path + (word ? "-v32.txt" : "-v27.txt");
+        const current = path + (word ? "-v33.txt" : "-v28.txt");
         expect(yield* documents.ensure(path)).toBe(current);
         expect(NodeFS.readFileSync(current, "utf8")).toBe(expected);
         expect(attachmentStoragePaths(path)).toContain(stale);
@@ -1562,9 +1562,9 @@ describe("DocumentText", () => {
                   : item.ext === "xlsx"
                     ? path + "-v7.txt"
                     : item.ext === "docx"
-                      ? path + "-v32.txt"
+                      ? path + "-v33.txt"
                       : item.ext === "pptx"
-                        ? path + "-v27.txt"
+                        ? path + "-v28.txt"
                         : item.ext === "epub"
                           ? path + "-v25.txt"
                           : extractedTextPath(path);
@@ -1661,6 +1661,64 @@ describe("DocumentText", () => {
       NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
       const extracted = yield* Effect.promise(() => extractDocumentText(path, ".docx"));
       expect(extracted).toBe("H₂O and x², 104 and 10⁵ and th 6 and 123 and Na¹ ⁺\nCO₂");
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("keeps Word and PowerPoint picture descriptions that mention an image path", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const kept = [
+        "See diagrams/flow.png",
+        "Figure 3 overview/flow.png",
+        "Disconnect the red wire as shown in diagrams/flow.png",
+      ];
+      const omitted = [
+        "photo.png",
+        "media/image1.png",
+        "./My Pictures/photo 1.png",
+        "C:\\Users\\Ada\\My Pictures\\Picture 1.jpg",
+      ];
+      const descriptions = [...kept, ...omitted];
+      const word = buildZip({
+        "word/document.xml":
+          '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><w:body>' +
+          "<w:p><w:r><w:t>Installation</w:t></w:r></w:p>" +
+          descriptions
+            .map(
+              (description) =>
+                `<w:p><w:r><w:drawing><wp:inline><wp:docPr descr="${description}"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic/></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`,
+            )
+            .join("") +
+          "</w:body></w:document>",
+      });
+      const slides = buildZip({
+        "ppt/presentation.xml":
+          '<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:sldIdLst><p:sldId id="256" r:id="a"/></p:sldIdLst></p:presentation>',
+        "ppt/_rels/presentation.xml.rels":
+          '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="a" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/></Relationships>',
+        "ppt/slides/slide1.xml":
+          '<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree>' +
+          "<p:sp><p:txBody><a:p><a:r><a:t>Installation</a:t></a:r></a:p></p:txBody></p:sp>" +
+          descriptions
+            .map(
+              (description, index) =>
+                `<p:pic><p:nvPicPr><p:cNvPr id="${index + 2}" name="Picture" descr="${description}"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr></p:pic>`,
+            )
+            .join("") +
+          "</p:spTree></p:cSld></p:sld>",
+      });
+      for (const [extension, zip] of [
+        [".docx", word],
+        [".pptx", slides],
+      ] as const) {
+        const path = NodePath.join(config.attachmentsDir, `picture-path-prose${extension}`);
+        NodeFS.writeFileSync(path, Buffer.concat([...zip.local, ...zip.central, zip.end]));
+        const extracted = yield* Effect.promise(() => extractDocumentText(path, extension));
+        expect(extracted.split("\n").filter((line) => line && !line.startsWith("## "))).toEqual([
+          "Installation",
+          ...kept,
+        ]);
+      }
     }).pipe(Effect.provide(layer)),
   );
 
@@ -1808,7 +1866,7 @@ describe("DocumentText", () => {
           expectedDocx,
         );
         const docxSidecar = yield* documents.ensure(docxPath);
-        expect(docxSidecar).toBe(docxPath + "-v32.txt");
+        expect(docxSidecar).toBe(docxPath + "-v33.txt");
         expect(NodeFS.readFileSync(docxSidecar!, "utf8")).toBe(expectedDocx);
         expect(attachmentStoragePaths(docxPath)).toContain(staleDocx);
 
