@@ -163,7 +163,10 @@ export function resolveEventKeys(
   if (bracketKey) keys.add(bracketKey);
   // Named keys (a Neo/Bone navigation layer's arrows on letter keys) keep their own name.
   const typesCharacter = event.key.length === 1 || event.key === "Dead";
-  const letterCode = typesCharacter ? event.code?.match(/^Key([A-Z])$/)?.[1] : undefined;
+  // Dvorak types "," on KeyW: Cmd+, is Settings, not Cmd+W. Option layers keep the fallback.
+  const typesAsciiSymbol = !event.altKey && /^[!-@[-`{-~]$/.test(event.key);
+  const letterCode =
+    typesCharacter && !typesAsciiSymbol ? event.code?.match(/^Key([A-Z])$/)?.[1] : undefined;
   const shortcutKey = shortcutKeyFromEvent(event, keyboardLayoutMap);
   if (letterCode && !/^[a-z]$/.test(shortcutKey)) {
     keys.add(letterCode.toLowerCase());

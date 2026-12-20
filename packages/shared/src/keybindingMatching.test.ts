@@ -26,9 +26,9 @@ const shortcut = (key: string) => ({
 });
 
 describe("resolveEventKeys", () => {
-  it("adds the physical letter when the layout types punctuation there", () => {
-    const keys = resolveEventKeys(event(",", { code: "KeyW" }));
-    expect(keys.has(",")).toBe(true);
+  it("adds the physical letter when the layout types a non-Latin letter there", () => {
+    const keys = resolveEventKeys(event("\u0446", { code: "KeyW" }));
+    expect(keys.has("\u0446")).toBe(true);
     expect(keys.has("w")).toBe(true);
   });
 
