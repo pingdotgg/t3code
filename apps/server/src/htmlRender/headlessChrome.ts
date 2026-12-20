@@ -159,8 +159,9 @@ const SETTLE_EXPRESSION =
 // A label hidden at preview width may appear in full screen. Follow local
 // references instead of testing visibility or counting every definition.
 const PREVIEW_EXPRESSION = String.raw`${SETTLE_EXPRESSION}.then(() => {
-  const stretch = 'svg[viewBox][preserveAspectRatio~="none"]';
+  const stretch = ':is(svg, symbol)[viewBox][preserveAspectRatio~="none"]';
   if (!document.querySelector(stretch)) return false;
+  const localPrefix = location.href.split("#", 1)[0] + "#";
   const resources = "pattern, mask, marker";
   const hasResources = document.querySelector(resources);
   const roots = new Set(document.querySelectorAll("svg:not(svg svg)"));
@@ -172,6 +173,7 @@ const PREVIEW_EXPRESSION = String.raw`${SETTLE_EXPRESSION}.then(() => {
       if (node.matches("defs, clipPath")) continue;
       const children = node.matches(stretch) ? stretched : nodes;
       const use = node instanceof SVGUseElement;
+      const references = [];
       if (hasResources && node instanceof SVGGraphicsElement) {
         const style = getComputedStyle(node);
         const paints = [[style.maskImage, "mask"]];
@@ -182,20 +184,31 @@ const PREVIEW_EXPRESSION = String.raw`${SETTLE_EXPRESSION}.then(() => {
           paints.push([style.markerStart, "marker"], [style.markerMid, "marker"], [style.markerEnd, "marker"]);
         }
         for (const [paint, type] of paints) {
-          for (const [, id] of paint.matchAll(/url\("#([^"]+)"\)/g)) {
-            const target = document.getElementById(id);
-            if (target?.localName === type) children.add(target);
+          for (const [, href] of paint.matchAll(/url\("([^"]+)"\)/g)) {
+            references.push([href, type]);
           }
         }
       }
       if (use || (node instanceof SVGPatternElement && !node.firstElementChild)) {
-        const href = node.href.baseVal;
-        const target = href.startsWith("#") && document.getElementById(href.slice(1));
-        if (target && (use ? !target.matches(resources) : target instanceof SVGPatternElement)) {
-          nodes.add(target);
-        }
-        continue;
+        references.push([node.href.baseVal, use ? "use" : "pattern"]);
       }
+      for (const [href, type] of references) {
+        if (!href.includes("#")) continue;
+        // Bare fragments stay local even with a different <base>.
+        const url = URL.parse(href, href.startsWith("#") ? localPrefix : document.baseURI);
+        if (!url?.href.startsWith(localPrefix)) continue;
+        let id = url.hash.slice(1);
+        try {
+          id = decodeURIComponent(id);
+        } catch {
+          // Chromium also accepts a literal % in an id.
+        }
+        const target = document.getElementById(id);
+        if (target && (type === "use" ? !target.matches(resources) : target.localName === type)) {
+          children.add(target);
+        }
+      }
+      if (use) continue;
       for (const child of node.children) {
         if (!child.matches("symbol, " + resources)) children.add(child);
       }
