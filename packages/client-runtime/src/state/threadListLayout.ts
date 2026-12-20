@@ -1002,6 +1002,27 @@ function threadTimeLabelTimestamp(
   return timestamp;
 }
 
+/**
+ * Resolves row time labels for one list build. Rows share few distinct elapsed times, so each
+ * is translated once per resolver; make a new one per build so the clock and language stay current.
+ */
+export function createThreadListTimeLabelResolver(resolve: M) {
+  const elapsedLabels = new Map<string, string>();
+  return (item: ThreadListItem, showSnoozeWakeLabel: boolean): string => {
+    if (showSnoozeWakeLabel || (item.variant !== "slim" && item.wokeAt !== null)) return "";
+    const timestamp = threadTimeLabelTimestamp(item.thread, item.variant, item.snoozed);
+    if (timestamp === null) return "";
+    const elapsed = elapsedTime(timestamp, Date.now());
+    const key = `${elapsed.unit}:${elapsed.count}`;
+    let label = elapsedLabels.get(key);
+    if (label === undefined) {
+      label = formatElapsedTime(elapsed, resolve);
+      elapsedLabels.set(key, label);
+    }
+    return label;
+  };
+}
+
 export function buildThreadListRowItems<P extends ThreadListPendingTask>(input: {
   readonly items: ReadonlyArray<ThreadListItem>;
   readonly pendingTasks: ReadonlyArray<P>;
@@ -1030,21 +1051,7 @@ export function buildThreadListRowItems<P extends ThreadListPendingTask>(input: 
   const sharedWakeGroups = new Set(
     headings.flatMap(({ heading }) => (heading.sharedWakeAt !== null ? [heading.group.id] : [])),
   );
-  // Rows share few distinct elapsed times; translate each once per build, never across builds.
-  const elapsedLabels = new Map<string, string>();
-  const timeLabel = (item: ThreadListItem, showSnoozeWakeLabel: boolean) => {
-    if (showSnoozeWakeLabel || (item.variant !== "slim" && item.wokeAt !== null)) return "";
-    const timestamp = threadTimeLabelTimestamp(item.thread, item.variant, item.snoozed);
-    if (timestamp === null) return "";
-    const elapsed = elapsedTime(timestamp, Date.now());
-    const key = `${elapsed.unit}:${elapsed.count}`;
-    let label = elapsedLabels.get(key);
-    if (label === undefined) {
-      label = formatElapsedTime(elapsed, resolve);
-      elapsedLabels.set(key, label);
-    }
-    return label;
-  };
+  const timeLabel = createThreadListTimeLabelResolver(resolve);
   const threadItems = input.items.map((item): ThreadListRowItem<P> => {
     const snoozeWakeLabelText =
       item.snoozed &&
