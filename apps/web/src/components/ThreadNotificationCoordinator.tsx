@@ -46,7 +46,7 @@ import {
   type ThreadNotificationObservation,
 } from "./ThreadNotificationCoordinator.logic";
 import { isThreadPoppedOut, isThreadPopoutFocused, revealThreadPopout } from "../threadPopoutStore";
-import { closeBotPane, isBotPaneOpen, openBotPane } from "../botPane";
+import { closeBotPane, isBotPaneOpen, openBotPane, subscribeBotPaneOpen } from "../botPane";
 import { botTargetAtom } from "../state/bot";
 import { toastManager } from "./ui/toast";
 import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
@@ -137,11 +137,13 @@ export function startThreadNotifications(
       openToasts.delete(key);
     }
   };
-  const activeThread = () =>
-    (router.state.matches.at(-1)?.params ?? {}) as {
-      environmentId?: EnvironmentId;
-      threadId?: ThreadId;
-    };
+  const activeThread = (): { environmentId?: EnvironmentId; threadId?: ThreadId } =>
+    isBotPaneOpen()
+      ? (registry.get(botTargetAtom) ?? {})
+      : ((router.state.matches.at(-1)?.params ?? {}) as {
+          environmentId?: EnvironmentId;
+          threadId?: ThreadId;
+        });
   const closeOpenedThreadToasts = () => {
     const { environmentId, threadId } = activeThread();
     if (environmentId === undefined || threadId === undefined) return;
@@ -566,6 +568,7 @@ export function startThreadNotifications(
     registry.subscribe(environmentThreadShells.threadRefsAtom, closeHiddenPending),
   ];
   const unsubscribeRoute = router.subscribe("onResolved", closeOpenedThreadToasts);
+  const unsubscribeBotPane = subscribeBotPaneOpen(closeOpenedThreadToasts);
   onSettings();
 
   return () => {
@@ -575,6 +578,7 @@ export function startThreadNotifications(
     unsubscribeEnvironmentIds();
     for (const unsubscribe of unsubscribeHidden) unsubscribe();
     unsubscribeRoute();
+    unsubscribeBotPane();
     for (const entry of watched.values()) entry.unsubscribe();
     watched.clear();
     stopModeListeners();
