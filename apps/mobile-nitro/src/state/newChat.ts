@@ -402,18 +402,17 @@ export async function startNewChat(input: {
       : {}),
     createdAt: new Date().toISOString(),
   }).catch((error: unknown) => {
-    // setOutbox publishes before writing, so a write rejection leaves this chat in memory.
-    chips.commit();
+    chips.restore();
     throw error;
   });
+  if (outcome === null) chips.restore();
+  else chips.commit();
   if (outcome === null || outcome === "removed") {
-    if (outcome === null) chips.restore();
     return {
       failure: mNow(msg("The task could not be saved to the outbox.")),
       discardDraft: outcome === "removed",
     };
   }
-  chips.commit();
   if (!appAtomRegistry.get(unsentNewChatsReadyAtom)) void restoreUnsentNewChats();
   armLiveActivityForLocalWork({
     environmentId,

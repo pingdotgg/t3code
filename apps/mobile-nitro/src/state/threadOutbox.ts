@@ -195,13 +195,17 @@ export function withLaunchingThreads(
 }
 
 let mutations: Promise<void> = Promise.resolve();
-const removalEpochs = new Map<EnvironmentId, number>();
+const removalControllers = new Map<EnvironmentId, AbortController>();
 let pendingDiskCleanup: Array<QueuedNewChat["attachments"][number]> | undefined;
 
 // Removal invalidates work immediately, even while cleanup waits for a pending write.
-function watchRemoval(environmentId: EnvironmentId) {
-  const epoch = removalEpochs.get(environmentId);
-  return () => removalEpochs.get(environmentId) !== epoch;
+function removalSignal(environmentId: EnvironmentId) {
+  let controller = removalControllers.get(environmentId);
+  if (!controller) {
+    controller = new AbortController();
+    removalControllers.set(environmentId, controller);
+  }
+  return controller.signal;
 }
 
 function runSerialized<T>(fn: () => Promise<T>): Promise<T> {
@@ -338,7 +342,7 @@ function fail(chat: QueuedNewChat, message: string) {
  * as apps/mobile's outbox delivers a new task. A thread the server already has was delivered.
  */
 async function deliver(chat: QueuedNewChat) {
-  const removed = watchRemoval(chat.environmentId);
+  const signal = removalSignal(chat.environmentId);
   inFlight.add(chat.messageId);
   try {
     const delivered = appAtomRegistry
@@ -348,15 +352,15 @@ async function deliver(chat: QueuedNewChat) {
       await finish(chat);
       return;
     }
-    const uploaded = await uploadAttachmentsForSend(chat.environmentId, chat.attachments);
-    if (removed()) return;
+    const uploaded = await uploadAttachmentsForSend(chat.environmentId, chat.attachments, signal);
+    if (signal.aborted) return;
     if (uploaded._tag === "Failed") {
       if (uploaded.temporary || !readEnvironmentReady(chat.environmentId)) scheduleRetry(chat);
       else await fail(chat, uploaded.message);
       return;
     }
-    const workspace = await pullRequestWorkspace(chat, removed);
-    if (workspace === null || removed()) return;
+    const workspace = await pullRequestWorkspace(chat, signal);
+    if (workspace === null || signal.aborted) return;
     const isWorktree = workspace.workspaceMode === "worktree";
     const result = await runAtomCommand(
       appAtomRegistry,
@@ -406,14 +410,16 @@ async function deliver(chat: QueuedNewChat) {
           createdAt: chat.createdAt,
         },
       },
-      { reportFailure: false },
+      { reportFailure: false, signal },
     );
-    if (removed()) return;
+    if (signal.aborted) return;
     if (result._tag === "Success") {
       await finish(chat, uploaded.references);
       return;
     }
     await retryOrFail(chat, result.cause, mNow(msg("The thread could not be started.")));
+  } catch (error) {
+    if (!signal.aborted) throw error;
   } finally {
     inFlight.delete(chat.messageId);
   }
@@ -435,7 +441,7 @@ function retryOrFail(chat: QueuedNewChat, cause: Cause.Cause<unknown>, fallback:
  * Where the thread runs. A thread started from a pull request first gets the PR's worktree at its
  * head, as apps/mobile's outbox prepares it; null when that failed and the chat was settled.
  */
-async function pullRequestWorkspace(chat: QueuedNewChat, removed: () => boolean) {
+async function pullRequestWorkspace(chat: QueuedNewChat, signal: AbortSignal) {
   // Older builds saved the pull request even for a Current checkout chat.
   if (chat.pullRequestReference === undefined || chat.workspaceMode !== "worktree")
     return { workspaceMode: chat.workspaceMode, branch: chat.branch, worktreePath: null };
@@ -446,9 +452,9 @@ async function pullRequestWorkspace(chat: QueuedNewChat, removed: () => boolean)
       environmentId: chat.environmentId,
       input: { cwd: chat.projectCwd, reference: chat.pullRequestReference, mode: "worktree" },
     },
-    { reportFailure: false },
+    { reportFailure: false, signal },
   );
-  if (removed()) return null;
+  if (signal.aborted) return null;
   if (checkout._tag !== "Success") {
     await retryOrFail(
       chat,
@@ -540,11 +546,11 @@ export function startThreadOutbox(): Promise<boolean> {
 export async function enqueueNewChat(
   chat: QueuedNewChat,
 ): Promise<{ readonly queued: boolean } | "removed" | null> {
-  const removed = watchRemoval(chat.environmentId);
-  if (!(await startThreadOutbox())) return removed() ? "removed" : null;
+  const signal = removalSignal(chat.environmentId);
+  if (!(await startThreadOutbox())) return signal.aborted ? "removed" : null;
   return runSerialized(async () => {
     const pairings = await readPairings();
-    if (removed()) return "removed";
+    if (signal.aborted) return "removed";
     if (pairings === null) return null;
     const pairingId = pairings.get(chat.environmentId);
     if (pairingId === undefined) return "removed";
@@ -552,9 +558,9 @@ export async function enqueueNewChat(
     try {
       await writeOutbox(next);
     } catch {
-      return removed() ? "removed" : null;
+      return signal.aborted ? "removed" : null;
     }
-    if (removed()) {
+    if (signal.aborted) {
       // Draft cleanup owns the attachments. The queued removal retries a failed rollback.
       pendingDiskCleanup = [];
       await writeOutbox(readOutbox()).catch(() => undefined);
@@ -614,7 +620,8 @@ export async function removeQueuedChat(messageId: MessageId): Promise<boolean> {
 
 // A removed environment's chats are never sent, even if that machine is paired again.
 clearWhenEnvironmentRemoved(async (environmentId) => {
-  removalEpochs.set(environmentId, (removalEpochs.get(environmentId) ?? 0) + 1);
+  removalControllers.get(environmentId)?.abort();
+  removalControllers.delete(environmentId);
   // An outbox that could not be read is never written, so its file is not overwritten unread.
   if (!(await startThreadOutbox())) return;
   await settleChats((chat) => chat.environmentId === environmentId);

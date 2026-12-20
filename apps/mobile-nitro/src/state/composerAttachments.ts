@@ -492,6 +492,7 @@ const uploadForSend = Effect.fn("ComposerAttachments.uploadForSend")(function* (
 export async function uploadAttachmentsForSend(
   environmentId: EnvironmentId,
   attachments: ReadonlyArray<DraftAttachment>,
+  signal?: AbortSignal,
 ): Promise<
   | {
       readonly _tag: "Ready";
@@ -528,6 +529,7 @@ export async function uploadAttachmentsForSend(
         }),
       }),
     ),
+    { signal },
   );
 }
 
