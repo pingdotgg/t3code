@@ -1335,4 +1335,25 @@ describe("pullRequestLinkSubject", () => {
     });
     expect(subject).toMatchObject({ excerpt: "[x] Ran the tests [ ] Update the docs" });
   });
+
+  it("does not let a task list tick decide an excerpt's direction", () => {
+    const url = "https://github.com/acme/app/pull/7#issuecomment-6";
+    const subject = pullRequestLinkSubject(url, {
+      comments: [
+        {
+          id: "c6",
+          kind: "issue-comment",
+          author: null,
+          body: "- [x] مراجعة",
+          createdAt: "2026-12-01T00:00:00Z",
+          url,
+          path: null,
+          reviewState: null,
+        },
+      ],
+      reviewThreads: [],
+      commits: [],
+    });
+    expect(subject).toMatchObject({ excerpt: "[x] مراجعة", direction: "rtl" });
+  });
 });
