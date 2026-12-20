@@ -586,39 +586,44 @@ export const layer: Layer.Layer<
                 Effect.timeout(BASELINE_CAPTURE_BUDGET),
                 Effect.orElseSucceed(() => false),
               ));
-          let baselineRef = checkpointRef;
-          if (exists || copied) {
-            if (!shared) return;
-            baselineRef = turnStartRef(
-              yield* checkpointRefFor({
-                scopeId: input.scope.id,
-                ordinalWithinScope: input.ordinalWithinScope + 1,
-              }),
-            );
-            // Steering restarts the same run. Keep edits from its earlier attempts in the diff.
-            if (
-              yield* checkpointStore.hasCheckpointRef({
-                cwd: input.scope.cwd,
-                checkpointRef: baselineRef,
-              })
-            )
-              return;
-          }
+          const startRef = shared
+            ? turnStartRef(
+                yield* checkpointRefFor({
+                  scopeId: input.scope.id,
+                  ordinalWithinScope: input.ordinalWithinScope + 1,
+                }),
+              )
+            : undefined;
+          // Steering restarts the same run: an existing start keeps its earlier attempts' edits in
+          // the diff. The start goes first, so a restart after a baseline made here still finds it.
+          const refs = [
+            ...(startRef !== undefined &&
+            !(yield* checkpointStore.hasCheckpointRef({
+              cwd: input.scope.cwd,
+              checkpointRef: startRef,
+            }))
+              ? [startRef]
+              : []),
+            ...(exists || copied ? [] : [checkpointRef]),
+          ];
+          if (refs.length === 0) return;
 
           if (yield* skipBaselineAfterRepeatedTimeouts(input)) return;
 
-          yield* captureWorkspaceCheckpoint(
-            {
-              cwd: input.scope.cwd,
-              checkpointRef: baselineRef,
-              ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
-            },
-            true,
-          ).pipe(
-            Effect.catchTags({
-              VcsUnsupportedOperationError: () => Effect.void,
-            }),
-          );
+          for (const ref of refs) {
+            yield* captureWorkspaceCheckpoint(
+              {
+                cwd: input.scope.cwd,
+                checkpointRef: ref,
+                ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
+              },
+              true,
+            ).pipe(
+              Effect.catchTags({
+                VcsUnsupportedOperationError: () => Effect.void,
+              }),
+            );
+          }
         }),
       ).pipe(
         Effect.mapError(

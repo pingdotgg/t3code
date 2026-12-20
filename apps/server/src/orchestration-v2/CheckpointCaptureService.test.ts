@@ -918,6 +918,11 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
         assert.strictEqual((yield* patch(1, 2)).diff, "");
 
         yield* thread.write(`${root}/README.md`, "before turn three\n");
+        // A steer left turn two without a completion, so turn three's baseline is made from scratch.
+        const refs = yield* thread.git(root, "for-each-ref", "--format=%(refname)");
+        for (const ref of refs.split("\n").filter((ref) => ref.endsWith("/ordinal/2"))) {
+          yield* thread.git(root, "update-ref", "-d", ref);
+        }
         const restarted = yield* thread.turn(
           3,
           Effect.gen(function* () {
