@@ -1,7 +1,4 @@
-import {
-  DeferringFailedCheck,
-  PreviousModelCatalog,
-} from "@t3tools/provider-core/server/managedProvider";
+import { PreviousModelCatalog } from "@t3tools/provider-core/server/managedProvider";
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
 import { pipe } from "effect/Function";
 import * as DateTime from "effect/DateTime";
@@ -14,6 +11,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as RcMap from "effect/RcMap";
+import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Schedule from "effect/Schedule";
@@ -1242,6 +1240,7 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
   > = probeCodexAppServerProvider,
   environment?: NodeJS.ProcessEnv,
   managedAuth?: ServerProvider["auth"],
+  discovery?: Ref.Ref<Pick<ServerProvider, "auth" | "models"> | undefined>,
 ): Effect.fn.Return<
   ServerProviderDraft,
   ServerSettingsError,
@@ -1352,13 +1351,18 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
       );
   // The adapter reads this snapshot directly, before the registry restores missing models.
   const previous = snapshot.models === undefined ? yield* PreviousModelCatalog : undefined;
+  const cached = previous && discovery ? yield* Ref.get(discovery) : undefined;
   const sameCatalog =
-    previous && sameCodexCatalog(previous.auth, accountStatus.auth, snapshot.endpoint);
+    previous &&
+    cached &&
+    sameCodexCatalog(cached.auth, previous.auth) &&
+    sameCodexCatalog(previous.auth, accountStatus.auth, snapshot.endpoint);
   const endpoint =
     sameCatalog && snapshot.endpoint === null ? previous.auth.endpoint : snapshot.endpoint;
   const auth = endpoint ? { ...accountStatus.auth, endpoint } : accountStatus.auth;
-  const catalogTimeoutStatus = sameCatalog && (yield* DeferringFailedCheck) ? "error" : "warning";
-  const models = snapshot.models ?? (sameCatalog ? previous.models.filter((m) => !m.isCustom) : []);
+  // Configured defaults overwrite the CLI defaults, including Blue-only and priority models.
+  if (discovery && snapshot.models) yield* Ref.set(discovery, { auth, models: snapshot.models });
+  const models = snapshot.models ?? (sameCatalog ? cached.models : []);
   // Sign-in guidance still applies when Codex itself says it needs an OpenAI login.
   const usageLimits =
     !snapshot.nativeUsage && !accountStatus.message
@@ -1377,7 +1381,7 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
             checkedAt,
           });
 
-  return buildServerProvider({
+  const provider = buildServerProvider({
     presentation: snapshot.supportedRuntimeModes
       ? { ...CODEX_PRESENTATION, supportedRuntimeModes: snapshot.supportedRuntimeModes }
       : CODEX_PRESENTATION,
@@ -1394,7 +1398,7 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
     probe: {
       installed: true,
       version: snapshot.version ?? null,
-      status: snapshot.models === undefined ? catalogTimeoutStatus : accountStatus.status,
+      status: snapshot.models === undefined ? "warning" : accountStatus.status,
       auth,
       ...(accountStatus.message
         ? { message: accountStatus.message }
@@ -1404,6 +1408,7 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
       ...(managedAuth ? {} : { usageLimits }),
     },
   });
+  return sameCatalog ? { ...provider, modelsRetained: true } : provider;
 });
 
 // Each check starts a codex app-server whose startup work outlives the probe. Healthy and

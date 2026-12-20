@@ -343,13 +343,20 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     // One failed check over a ready provider is often transient; recheck before showing it.
     if (
       deferFailure &&
-      probedSnapshot.status === "error" &&
+      (probedSnapshot.status === "error" ||
+        (check === "catalog" && probedSnapshot.modelsRetained)) &&
       probedSnapshot.auth.status !== "unauthenticated"
     ) {
-      const { snapshot } = yield* Ref.get(snapshotStateRef);
+      const { snapshot, enrichmentGeneration } = yield* Ref.get(snapshotStateRef);
       if (snapshot.enabled && snapshot.status === "ready") {
         yield* Ref.set(recheckPendingRef, check);
         yield* Queue.offer(refreshIntervalChanges, undefined);
+        // A missing list can still bring new defaults from a successful config read.
+        if (probedSnapshot.modelsRetained) {
+          const retained = { ...snapshot, models: probedSnapshot.models };
+          yield* publishEnrichedSnapshot(enrichmentGeneration, retained);
+          return retained;
+        }
         return snapshot;
       }
     }
