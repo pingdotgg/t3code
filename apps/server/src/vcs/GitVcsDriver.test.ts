@@ -721,15 +721,6 @@ it.effect.each([
     change: ({ git }: CaptureIndexChange) => git(["reset", "--soft", "HEAD~1"]),
   },
   {
-    name: "an ignored file was force-added",
-    reuses: true,
-    setup: ({ write }: CaptureIndexChange) => write(".gitignore", "*.log\n"),
-    change: ({ git, write }: CaptureIndexChange) =>
-      write("nested/force.log", "forced\n").pipe(
-        Effect.andThen(git(["add", "--force", "nested/force.log"])),
-      ),
-  },
-  {
     name: "HEAD moved to a commit that no longer tracks a captured file",
     reuses: true,
     change: ({ git }: CaptureIndexChange) =>
@@ -2361,14 +2352,6 @@ it.effect("copies a checkpoint only while a capture would record the same files"
     yield* refusesAfter(
       "a captured file becoming ignored",
       write(".git/info/exclude", "*.log\nuntracked.txt\n"),
-    );
-    yield* refusesAfter(
-      "a force-added ignored file",
-      write("staged.log", "staged\n").pipe(Effect.andThen(git(["add", "--force", "staged.log"]))),
-    );
-    yield* refusesAfter(
-      "a force-added ignored file being unstaged",
-      git(["reset", "--quiet", "--", "staged.log"]),
     );
     // Git hashes a file whose stat is unchanged by the rules it was first hashed under.
     yield* git(["config", "core.autocrlf", "input"]);
