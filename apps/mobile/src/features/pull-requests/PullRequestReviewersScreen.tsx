@@ -3,6 +3,7 @@ import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import { AppBar, type AppBarSearch } from "../../components/ui/AppBar";
 import { AsyncResult } from "effect/reactivity";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
+import { KeyboardPaddedBody } from "../../components/ui/KeyboardPaddedBody";
 import { usePullRequestConnected } from "./usePullRequestConnected";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
@@ -23,9 +24,8 @@ import {
 } from "@t3tools/client-runtime/pull-request-selection";
 import type { PullRequestReviewerCandidate } from "@t3tools/contracts";
 import { msg, T, useGT, useMessages, select } from "gt-react-native";
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Platform, Pressable, ScrollView, View } from "react-native";
-import { KeyboardAvoidingView } from "react-native-keyboard-controller";
+import { useEffect, useRef, useState } from "react";
+import { Pressable, ScrollView, View } from "react-native";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { useContentTopInset, useSearchToolbarInset } from "../../components/ui/useBarInset";
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
@@ -228,7 +228,7 @@ export function PullRequestReviewersScreen({ route }: StaticScreenProps<PullRequ
         closeAccessibilityLabel={gt`Close request review`}
         search={reviewerSearch}
       />
-      <ReviewerSheetBody>
+      <KeyboardPaddedBody>
         {listCandidates ? (
           <LegendList
             ref={listRef}
@@ -407,17 +407,7 @@ export function PullRequestReviewersScreen({ route }: StaticScreenProps<PullRequ
             )}
           </ScrollView>
         )}
-      </ReviewerSheetBody>
+      </KeyboardPaddedBody>
     </View>
-  );
-}
-
-function ReviewerSheetBody(props: { readonly children: ReactNode }) {
-  return Platform.OS === "android" ? (
-    <KeyboardAvoidingView automaticOffset behavior="padding" className="flex-1">
-      {props.children}
-    </KeyboardAvoidingView>
-  ) : (
-    props.children
   );
 }

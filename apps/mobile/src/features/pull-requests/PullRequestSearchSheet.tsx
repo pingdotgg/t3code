@@ -1,9 +1,9 @@
 import { useNavigation } from "@react-navigation/native";
 import type { ReactNode } from "react";
-import { Platform, View } from "react-native";
-import { KeyboardAvoidingView } from "react-native-keyboard-controller";
+import { View } from "react-native";
 
 import { AppBar } from "../../components/ui/AppBar";
+import { KeyboardPaddedBody } from "../../components/ui/KeyboardPaddedBody";
 import type { AppBarSearch } from "../../components/ui/AppBar.types";
 import { useSearchToolbarInset, useUnadjustedBottomInset } from "../../components/ui/useBarInset";
 
@@ -30,10 +30,6 @@ export function PullRequestSearchSheet(props: {
   // The compact search toolbar floats over the end of the list.
   const searchToolbarInset = useSearchToolbarInset(search);
   const bottomInset = useUnadjustedBottomInset();
-  const content = props.children({
-    // Android's bottom inset also covers the floating workspace tabs while Settings is open.
-    paddingBottom: bottomInset + searchToolbarInset + 16,
-  });
   return (
     <View className="flex-1 bg-sheet" collapsable={false}>
       <AppBar
@@ -43,13 +39,12 @@ export function PullRequestSearchSheet(props: {
         hideBottomBorder
         search={search}
       />
-      {Platform.OS === "android" ? (
-        <KeyboardAvoidingView automaticOffset behavior="padding" className="flex-1">
-          {content}
-        </KeyboardAvoidingView>
-      ) : (
-        content
-      )}
+      <KeyboardPaddedBody>
+        {props.children({
+          // Android's bottom inset also covers the floating workspace tabs while Settings is open.
+          paddingBottom: bottomInset + searchToolbarInset + 16,
+        })}
+      </KeyboardPaddedBody>
     </View>
   );
 }

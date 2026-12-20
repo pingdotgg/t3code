@@ -1,8 +1,8 @@
 import type { ReactNode } from "react";
 import { Platform, View, type LayoutChangeEvent } from "react-native";
-import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 
 import { useAdaptiveWorkspaceLayout } from "../../features/layout/adaptive-workspace-context";
+import { KeyboardPaddedBody } from "./KeyboardPaddedBody";
 
 const SURFACE_CLASS_NAMES = {
   sheet: "bg-sheet-solid",
@@ -56,9 +56,7 @@ export function ScreenContent({
         }}
       >
         {avoidsKeyboard && !fitToContents ? (
-          <KeyboardAvoidingView automaticOffset behavior="padding" className="flex-1">
-            {children}
-          </KeyboardAvoidingView>
+          <KeyboardPaddedBody>{children}</KeyboardPaddedBody>
         ) : (
           children
         )}
