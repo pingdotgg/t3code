@@ -12,6 +12,7 @@ import {
   type EnvironmentScopeRequiredError,
 } from "@t3tools/contracts";
 import * as HttpObservability from "@t3tools/shared/httpObservability";
+import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -207,27 +208,43 @@ const failRemoteRequest = (
   );
 };
 
-const REMOTE_REQUEST_HEDGE_DELAY = Duration.seconds(2);
+export const NetworkHandoff = Context.Reference<boolean>(
+  "@t3tools/client-runtime/rpc/http/NetworkHandoff",
+  { defaultValue: () => false },
+);
 
-/**
- * Starts one identical attempt if an idempotent request has not settled after
- * `REMOTE_REQUEST_HEDGE_DELAY`: Tailscale can black-hole the first connection after a wake.
- * Once both run, the first success wins; it fails only when both attempts fail.
- */
+// A transport failure leaves the other attempt a chance. A rejected credential or
+// the original request's deadline must reach the caller even if the other path stalls.
+const handoffResponse = <A, E, R>(request: Effect.Effect<A, E, R>) =>
+  request.pipe(
+    Effect.map(Effect.succeed),
+    Effect.catchIf(
+      (error) =>
+        isRemoteEnvironmentAuthTimeoutError(error) ||
+        (isEnvironmentHttpCommonError(error) && error._tag === "EnvironmentAuthInvalidError"),
+      (error) => Effect.succeed(Effect.fail(error)),
+    ),
+  );
+
+// Tailscale can strand a pooled connection after a wake or an interface change.
 export const hedgeIdempotentRequest = <A, E, R>(
   request: Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E, R> =>
-  Effect.scopedWith((scope) =>
-    Effect.forkIn(request, scope, { startImmediately: true }).pipe(
-      Effect.flatMap((first) =>
-        Fiber.join(first).pipe(
-          Effect.timeoutOrElse({
-            duration: REMOTE_REQUEST_HEDGE_DELAY,
-            orElse: () => Effect.race(Fiber.join(first), request),
-          }),
-        ),
-      ),
-    ),
+  Effect.scopedWith(
+    Effect.fnUntraced(function* (scope) {
+      const first = yield* Effect.forkIn(request, scope, { startImmediately: true });
+      const original = Fiber.join(first);
+      const handoff = yield* NetworkHandoff;
+      return yield* original.pipe(
+        Effect.timeoutOrElse({
+          duration: handoff ? "1 second" : "2 seconds",
+          orElse: () =>
+            handoff
+              ? Effect.flatten(Effect.race(handoffResponse(original), handoffResponse(request)))
+              : Effect.race(original, request),
+        }),
+      );
+    }),
   );
 
 export const executeEnvironmentHttpRequest = <A, E, R>(

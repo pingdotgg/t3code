@@ -33,6 +33,8 @@ import {
   type DirectDpopConnection,
 } from "../connection/model.ts";
 import { isNearbyAddress } from "../connection/routes.ts";
+import { ConnectionWakeups } from "../connection/wakeups.ts";
+import { NetworkHandoff } from "../rpc/http.ts";
 import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
 import { environmentEndpointUrl } from "../environment/endpoint.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
@@ -47,6 +49,7 @@ import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
 import * as HttpClient from "effect/http/HttpClient";
 
 import {
@@ -138,6 +141,7 @@ export class RemoteEnvironmentAuthorization extends Context.Service<
 >()("@t3tools/client-runtime/authorization/service/RemoteEnvironmentAuthorization") {}
 
 const CACHED_ENDPOINT_SOCKET_TIMEOUT_MS = 3_000;
+const HANDOFF_WINDOW_NANOS = BigInt(CACHED_ENDPOINT_SOCKET_TIMEOUT_MS) * 1_000_000n;
 const DPOP_AUTHORIZATION_TIMEOUT_MS = 30_000;
 const CHECKED_DESCRIPTOR_TTL_NANOS = 5_000_000_000n;
 // A loopback or LAN host answers well inside this, so a dead one frees its attempt sooner.
@@ -196,6 +200,16 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
   const tokenStore = yield* TokenStore.RemoteDpopAccessTokenStore;
   const credentials = yield* ConnectionCredentialStore.ConnectionCredentialStore;
   const httpClient = yield* HttpClient.HttpClient;
+  const wakeups = yield* ConnectionWakeups;
+  let lastPathChange: bigint | undefined;
+  yield* wakeups.changes.pipe(
+    Stream.runForEach(
+      Effect.fnUntraced(function* (event) {
+        if (event === "network-changed") lastPathChange = yield* Clock.monotonicTimeNanos;
+      }),
+    ),
+    Effect.forkScoped,
+  );
   const tokenLock = yield* Semaphore.make(1);
   const directTokenLocks = yield* KeyedLock.make<string>();
   const tokenOwners = new Map<
@@ -767,7 +781,16 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
     });
     let selected = yield* getDpopToken(input);
     if (selected.fromCache) {
-      const cachedSocket = yield* openSocket(selected, CACHED_ENDPOINT_SOCKET_TIMEOUT_MS);
+      // A network switch can leave the ticket or the descriptor on a dead connection.
+      // Bring forward their existing retries only for a cached T3 Connect session.
+      const handoff =
+        endpoint === undefined &&
+        lastPathChange !== undefined &&
+        (yield* Clock.monotonicTimeNanos) - lastPathChange <= HANDOFF_WINDOW_NANOS;
+      const cached = openSocket(selected, CACHED_ENDPOINT_SOCKET_TIMEOUT_MS);
+      const cachedSocket = yield* handoff
+        ? Effect.provideService(cached, NetworkHandoff, true)
+        : cached;
       if (Result.isSuccess(cachedSocket)) {
         yield* assertSession(selected.identity);
         return cachedSocket.success;

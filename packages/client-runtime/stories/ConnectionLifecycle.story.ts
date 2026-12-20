@@ -91,6 +91,20 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         Story.advance("1 second"),
         Story.Client.awaitConnected(remote, { minGeneration: 2 }),
         Connection.expectStorage(remote, { hasServerConfigCache: true }),
+
+        // The next socket dies during a network switch. Old requests hang, new ones can reach it.
+        Auth.rememberCounts(remote),
+        Story.Host.setHttpSilent(remote, true),
+        Story.Host.dropSockets(remote, { code: 1012 }),
+        Story.Client.awaitPhase(remote, "backoff"),
+        Story.Network.wakeup("network-changed"),
+        Story.advance("500 millis"),
+        Auth.expectCounts(remote, { wsTicketFetchesDelta: 1 }),
+        Story.Host.setHttpSilent(remote, false),
+        Story.advance("1 second"),
+        Auth.expectCounts(remote, { wsTicketFetchesDelta: 2, descriptorFetchesDelta: 2 }),
+        Story.Client.awaitConnected(remote, { minGeneration: 3 }),
+        Auth.expectCounts(remote, { relayConnectsDelta: 0, socketsDelta: 1 }),
       );
     },
   );
