@@ -69,6 +69,13 @@ export interface FakeServerOptions {
   readonly suggestion?: string;
   readonly pullRequests?: ReadonlyArray<PullRequestListEntry>;
   readonly voice?: FakeVoice;
+  /** Attachments the server holds, by id, served from their asset URLs; any other id is a 404. */
+  readonly attachments?: Readonly<
+    Record<
+      string,
+      string | Uint8Array<ArrayBuffer> | Effect.Effect<string | Uint8Array<ArrayBuffer>>
+    >
+  >;
   /**
    * The server's answer to each command it is sent, after a fork's side chat joins the shell;
    * accepted unless set.
@@ -259,6 +266,21 @@ export const makeFakeServer = (host: FakeHost, options: FakeServerOptions = {}) 
     expiresAt: Number.MAX_SAFE_INTEGER,
   }));
   const deletedAttachments = answer(host, WS_METHODS.attachmentsDelete, () => undefined);
+  const assetReads: Array<string> = [];
+  host.setHttpPatternHandler(
+    "attachment-assets",
+    (pathname) => pathname.startsWith("/api/assets/token/"),
+    ({ url }) => {
+      const id = decodeURIComponent(url.pathname.slice("/api/assets/token/".length));
+      assetReads.push(id);
+      const held = options.attachments?.[id];
+      if (held === undefined) return Effect.succeed(new Response("not found", { status: 404 }));
+      return Effect.map(
+        Effect.isEffect(held) ? held : Effect.succeed(held),
+        (body) => new Response(body),
+      );
+    },
+  );
 
   const voiceOptions = options.voice ?? {};
   const transcribe = voiceOptions.transcribe ?? (() => Effect.succeed("hello world"));
@@ -428,6 +450,7 @@ export const makeFakeServer = (host: FakeHost, options: FakeServerOptions = {}) 
     reads,
     uploads,
     deletedAttachments,
+    assetReads,
     storedSecrets,
     voice,
     commands,

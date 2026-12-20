@@ -1,9 +1,13 @@
 import {
   type AssistantCitation,
   ChatAttachmentId,
+  ComposerContextId,
   type DesktopSnapShot,
   type DesktopSnapShotEvent,
   EnvironmentId,
+  type FileContextRecord,
+  type ImageContextRecord,
+  type TerminalContextRecord,
   MessageId,
   OrchestrationV2ThreadShell,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
@@ -5097,4 +5101,376 @@ it.effect("deleting the last stashed prompt closes the drawer, as apps/web", () 
       .toBeAbsent();
     yield* play.expect(HtmlLocator.role("button", { name: /^Stashed prompts/ })).toBeAbsent();
   }).pipe(Effect.provide(playComposer())),
+);
+
+// Context copied from a message on the laptop: a picture and a terminal excerpt, with their chips.
+const COPIED_SHOT = {
+  version: 1 as const,
+  kind: "image" as const,
+  contextId: ComposerContextId.make("image_att-1"),
+  label: "shot.png",
+  attachmentId: "att-1",
+  name: "shot.png",
+  mimeType: "image/png",
+  sizeBytes: ONE_PIXEL_PNG.length,
+};
+const COPIED_TERMINAL = {
+  version: 1 as const,
+  kind: "terminal" as const,
+  contextId: ComposerContextId.make("terminal_t-1"),
+  label: "Terminal 1 line 3",
+  terminalId: "term-1",
+  terminalLabel: "Terminal 1",
+  lineStart: 3,
+  lineEnd: 3,
+  text: "npm ERR!",
+};
+const copiedFile = (attachmentId: string) => ({
+  version: 1 as const,
+  kind: "file" as const,
+  contextId: ComposerContextId.make(`file_${attachmentId}`),
+  label: "notes.txt",
+  attachmentId,
+  name: "notes.txt",
+  mimeType: "text/plain",
+  sizeBytes: 5,
+});
+const pastedFrom = (
+  draft: string,
+  records: ReadonlyArray<ImageContextRecord | FileContextRecord | TerminalContextRecord>,
+  source: EnvironmentId = LAPTOP,
+): PromptEditorEvent => ({
+  _tag: "PastedContext",
+  text: records.map((record) => formatComposerContextReference(record)).join(" and "),
+  context: { version: 1, source: { environmentId: source }, records },
+  selection: { start: draft.length, end: draft.length },
+});
+const laptopHolding = (attachments: NonNullable<FakeServerOptions["attachments"]>) =>
+  composerApp({
+    url: "/threads/thread-1",
+    saved: [{ environmentId: LAPTOP, label: "Laptop", attachments }],
+  });
+
+it.effect(
+  "pasted context brings its records back with their chips and reads the picture from its machine",
+  () =>
+    Effect.gen(function* () {
+      const servers = yield* PlayServers;
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      yield* play.mounted(MountPromptEditor, edited("Hi "));
+      yield* play.mounted(MountPromptEditor, pastedFrom("Hi ", [COPIED_SHOT, COPIED_TERMINAL]));
+      yield* TestClock.adjust("1 second");
+      yield* play.expect(HtmlLocator.label("Message")).toExist();
+      assert.match(yield* editorValue, /^Hi !\[shot\.png\]\([^)]+\) and \[Terminal 1 line 3\]/);
+      assert.deepStrictEqual(servers.byId.get(LAPTOP)?.assetReads, ["att-1"]);
+      // Read from the laptop, the picture is attached again on this thread's machine.
+      assert.lengthOf(servers.primary.uploads, 1);
+      yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
+      const [sent] = servers.primary.messages();
+      assert.deepStrictEqual(
+        sent?.context?.records.map((record) => record.kind),
+        ["image", "terminal"],
+      );
+    }).pipe(Effect.provide(laptopHolding({ "att-1": ONE_PIXEL_PNG }))),
+);
+
+it.effect(
+  "a pasted picture from a machine this browser cannot reach says why and stops holding the send",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      yield* play.mounted(
+        MountPromptEditor,
+        pastedFrom("", [COPIED_SHOT], EnvironmentId.make("gone")),
+      );
+      yield* play.expect(Locator.text("Couldn't bring shot.png into this message")).toExist();
+      yield* play
+        .expect(
+          Locator.text(
+            "The environment it came from is not reachable right now. Remove the chip or attach the file again.",
+          ),
+        )
+        .toExist();
+      yield* play.mounted(MountPromptEditor, edited(`${yield* editorValue} please`));
+      yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
+      assert.lengthOf((yield* PlayServers).primary.messages(), 1);
+    }).pipe(Effect.provide(playComposer())),
+);
+
+it.effect(
+  "a file with a held file's name, type and size is taken once, but a pasted chip keeps its own copy, as apps/web [#52922]",
+  () => {
+    const imported = Deferred.makeUnsafe<void>();
+    return Effect.gen(function* () {
+      const api = yield* ComposerApi.ComposerApi;
+      const servers = yield* PlayServers;
+      // A reloaded draft's notes.txt, whose bytes this page never read.
+      yield* api.saveDraft(
+        threadKey({ environmentId: PRIMARY_ENVIRONMENT_ID, threadId: ThreadId.make("thread-1") }),
+        {
+          text: "",
+          attachments: [
+            {
+              type: "file",
+              id: ChatAttachmentId.make("att-notes"),
+              name: "notes.txt",
+              mimeType: "text/plain",
+              sizeBytes: 5,
+              environmentId: PRIMARY_ENVIRONMENT_ID,
+            },
+          ],
+        },
+      );
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      yield* play.mounted(MountPromptEditor, edited("See "));
+      // A chip pasted from a message whose notes.txt was edited to the same size.
+      yield* play.mounted(MountPromptEditor, pastedFrom("See ", [copiedFile("att-edited")]));
+      yield* play.expect(HtmlLocator.label("Message")).toExist();
+      const notes = () => new File(["hello"], "notes.txt", { type: "text/plain" });
+      yield* play.click(HtmlLocator.role("button", { name: "Attach files" }));
+      yield* TestFiles.choose([
+        notes(),
+        notes(),
+        new File(["other file"], "other.txt", { type: "text/plain" }),
+      ]);
+      yield* play.expect(HtmlLocator.label("Message")).toExist();
+      assert.deepStrictEqual(
+        servers.primary.uploads.map((upload) => upload.size),
+        [10],
+      );
+      yield* Deferred.succeed(imported, undefined);
+      yield* play.expect(HtmlLocator.label("Message")).toExist();
+      // The pasted chip's notes.txt, read from the laptop, uploads as its own copy.
+      assert.deepStrictEqual(
+        servers.primary.uploads.map((upload) => upload.size),
+        [10, 5],
+      );
+    }).pipe(
+      Effect.provide(
+        Layer.merge(
+          laptopHolding({ "att-edited": Effect.as(Deferred.await(imported), "HELLO") }),
+          TestFiles.layer,
+        ),
+      ),
+    );
+  },
+);
+
+it.effect(
+  "a chosen file with a held file's name, type and size is kept when its bytes differ, as apps/web [#58010]",
+  () =>
+    Effect.gen(function* () {
+      const servers = yield* PlayServers;
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      const notes = (text: string) => new File([text], "notes.txt", { type: "text/plain" });
+      yield* play.click(HtmlLocator.role("button", { name: "Attach files" }));
+      yield* TestFiles.choose([notes("hello")]);
+      yield* play.expect(HtmlLocator.label("Message")).toExist();
+      yield* play.click(HtmlLocator.role("button", { name: "Attach files" }));
+      yield* TestFiles.choose([notes("hello"), notes("world")]);
+      yield* play.expect(HtmlLocator.label("Message")).toExist();
+      yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
+      const [sent] = servers.primary.messages();
+      // The copy with the held bytes goes once; the edit with new bytes goes too.
+      assert.lengthOf(sent?.attachments ?? [], 2);
+    }).pipe(Effect.provide(Layer.merge(playComposer(), TestFiles.layer))),
+);
+
+it.effect(
+  "a re-pasted file with the held file's bytes points its chip at the held one, as apps/web [#52922]",
+  () =>
+    Effect.gen(function* () {
+      const servers = yield* PlayServers;
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      yield* play.click(HtmlLocator.role("button", { name: "Attach files" }));
+      yield* TestFiles.choose([new File(["hello"], "notes.txt", { type: "text/plain" })]);
+      yield* play.expect(HtmlLocator.label("Message")).toExist();
+      yield* play.mounted(MountPromptEditor, edited("See "));
+      yield* play.mounted(
+        MountPromptEditor,
+        pastedFrom("See ", [copiedFile("att-same"), copiedFile("att-edit")]),
+      );
+      yield* play.expect(HtmlLocator.label("Message")).toExist();
+      yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
+      const [sent] = servers.primary.messages();
+      const attachmentIds = (sent?.attachments ?? []).map((attachment) => attachment.id);
+      // The same bytes point at the file already attached; the edit is its own attachment.
+      assert.lengthOf(attachmentIds, 2);
+      assert.deepStrictEqual(collectComposerContextReferences(sent?.text ?? "").length, 2);
+    }).pipe(
+      Effect.provide(
+        Layer.merge(laptopHolding({ "att-same": "hello", "att-edit": "world" }), TestFiles.layer),
+      ),
+    ),
+);
+
+it.effect(
+  "a re-pasted picture's chip points at the copy the draft holds, as apps/web [#52456]",
+  () =>
+    Effect.gen(function* () {
+      const servers = yield* PlayServers;
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      yield* play.drop(surface, { files: [pngFile("shot.png")] });
+      yield* TestClock.adjust("1 second");
+      yield* play.mounted(MountPromptEditor, edited(`${yield* editorValue}again `));
+      yield* play.mounted(MountPromptEditor, pastedFrom(yield* editorValue, [COPIED_SHOT]));
+      yield* TestClock.adjust("1 second");
+      yield* play.expect(HtmlLocator.label("Message")).toExist();
+      yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
+      const [sent] = servers.primary.messages();
+      assert.lengthOf(sent?.attachments ?? [], 1);
+    }).pipe(Effect.provide(laptopHolding({ "att-1": ONE_PIXEL_PNG }))),
+);
+
+const copiedShot = (id: string) => ({
+  ...COPIED_SHOT,
+  contextId: ComposerContextId.make(`image_${id}`),
+  label: `${id}.png`,
+  attachmentId: id,
+  name: `${id}.png`,
+});
+const pastedIntoAnswer = (answer: string, id: string): PromptEditorEvent => ({
+  _tag: "PastedContext",
+  text: `Like ${formatComposerContextReference(copiedShot(id))}`,
+  context: { version: 1, source: { environmentId: LAPTOP }, records: [copiedShot(id)] },
+  selection: { start: answer.length, end: answer.length },
+});
+const answerFiles = (play: {
+  readonly root: { readonly emitted: ReadonlyArray<ComposerEvents> };
+}) =>
+  answeredQuestions(play).flatMap((answered) =>
+    Object.values(answered.attachments).flatMap((files) => files.map((file) => file.name)),
+  );
+
+it.effect(
+  "a paste into an answer puts the text in the answer and the downloaded picture in its files",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedComposer, askedProps);
+      yield* play.mounted(MountPromptEditor, pastedIntoAnswer("", "one"));
+      yield* TestClock.adjust("1 second");
+      yield* play.expect(HtmlLocator.label("Message")).toExist();
+      assert.strictEqual(yield* editorValue, "Like ");
+      assert.strictEqual(yield* threadDraftText, "");
+      yield* play.keydown(HtmlLocator.label("Message"), "Enter", { code: "Enter" });
+      yield* play.mounted(MountPromptEditor, submitRequested(1, "Like "));
+      yield* play.click(option("unit"));
+      yield* play.click(HtmlLocator.role("button", { name: "Submit" }));
+      assert.deepStrictEqual(answerFiles(play), ["one.png"]);
+    }).pipe(Effect.provide(laptopHolding({ one: ONE_PIXEL_PNG }))),
+);
+
+it.effect(
+  "an option picked while a pasted screenshot downloads keeps it off the question [#49639]",
+  () => {
+    const downloaded = Deferred.makeUnsafe<void>();
+    return Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedComposer, askedProps);
+      yield* play.mounted(MountPromptEditor, pastedIntoAnswer("", "one"));
+      yield* play.click(option("Postgres"));
+      yield* Deferred.succeed(downloaded, undefined);
+      yield* TestClock.adjust("1 second");
+      yield* TestClock.adjust("200 millis");
+      yield* play.click(option("unit"));
+      yield* play.click(HtmlLocator.role("button", { name: "Submit" }));
+      assert.deepStrictEqual(answerFiles(play), []);
+      assert.lengthOf((yield* PlayServers).primary.uploads, 0);
+    }).pipe(
+      Effect.provide(laptopHolding({ one: Effect.as(Deferred.await(downloaded), ONE_PIXEL_PNG) })),
+    );
+  },
+);
+
+it.effect("a screenshot set aside by an option stays out of a replacement answer [#49906]", () => {
+  const stale = Deferred.makeUnsafe<void>();
+  const current = Deferred.makeUnsafe<void>();
+  return Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, askedProps);
+    yield* play.mounted(MountPromptEditor, pastedIntoAnswer("", "one"));
+    yield* play.click(option("Postgres"));
+    yield* TestClock.adjust("200 millis");
+    yield* play.click(HtmlLocator.role("button", { name: "Previous question" }));
+    yield* play.mounted(MountPromptEditor, edited("Other "));
+    yield* play.mounted(MountPromptEditor, pastedIntoAnswer("Other ", "two"));
+    yield* Deferred.succeed(stale, undefined);
+    yield* TestClock.adjust("1 second");
+    yield* Deferred.succeed(current, undefined);
+    yield* TestClock.adjust("1 second");
+    yield* play.expect(HtmlLocator.label("Message")).toExist();
+    yield* play.keydown(HtmlLocator.label("Message"), "Enter", { code: "Enter" });
+    yield* play.mounted(MountPromptEditor, submitRequested(1, yield* editorValue));
+    yield* play.click(option("unit"));
+    yield* play.click(HtmlLocator.role("button", { name: "Submit" }));
+    assert.deepStrictEqual(answerFiles(play), ["two.png"]);
+  }).pipe(
+    Effect.provide(
+      laptopHolding({
+        one: Effect.as(Deferred.await(stale), ONE_PIXEL_PNG),
+        two: Effect.as(Deferred.await(current), ONE_PIXEL_PNG),
+      }),
+    ),
+  );
+});
+
+it.effect(
+  "an answer's picture set aside while it prepares calls off the draft's held send [#51677]",
+  () => {
+    const uploaded = Deferred.makeUnsafe<void>();
+    return Effect.gen(function* () {
+      const draft = draftComposerProps(PRIMARY_ENVIRONMENT_ID);
+      const play = yield* HtmlPlay.make(HostedComposer, draft);
+      yield* play.mounted(MountPromptEditor, edited("Look at this"));
+      yield* play.drop(surface, { files: [pngFile("shot.png")] });
+      yield* TestClock.adjust("1 second");
+      yield* play.keydown(HtmlLocator.label("Message"), "Enter", { code: "Enter" });
+      yield* play.mounted(MountPromptEditor, submitRequested(1, yield* editorValue));
+      play.root.setProps({ ...draft, pendingQuestion: askedQuestion });
+      yield* play.expect(HtmlLocator.label("Message")).toExist();
+      // The question waits out the typing pause before it takes the prompt.
+      yield* TestClock.adjust("1500 millis");
+      yield* play.expect(Locator.text("Which database?")).toExist();
+      yield* play.mounted(MountPromptEditor, edited("Like this"));
+      yield* play.drop(surface, { files: [pngFile("answer.png")] });
+      // The picked option sets the answer and its picture aside into the draft, ending the hold.
+      yield* play.click(option("Postgres"));
+      yield* Deferred.succeed(uploaded, undefined);
+      yield* TestClock.adjust("1 second");
+      yield* play.expect(Locator.text("Which suites?")).toExist();
+      assert.isFalse(play.root.emitted.some((event) => event._tag === "SubmittedPrompt"));
+    }).pipe(
+      Effect.provide(playComposer({ upload: () => Effect.as(Deferred.await(uploaded), 200) })),
+    );
+  },
+);
+
+it.effect(
+  "restoring a custom answer brings back a picture set aside while it uploads [#49643]",
+  () => {
+    const uploaded = Deferred.makeUnsafe<void>();
+    return Effect.gen(function* () {
+      const api = yield* ComposerApi.ComposerApi;
+      const play = yield* HtmlPlay.make(HostedComposer, askedProps);
+      yield* play.mounted(MountPromptEditor, edited("Like this"));
+      yield* play.drop(surface, { files: [pngFile("shot.png")] });
+      yield* play.click(option("Postgres"));
+      yield* TestClock.adjust("200 millis");
+      // Back on the question, undo brings the answer back while the picture is still uploading.
+      yield* play.click(HtmlLocator.role("button", { name: "Previous question" }));
+      yield* play.mounted(MountPromptEditor, edited("Like this"));
+      yield* Deferred.succeed(uploaded, undefined);
+      yield* TestClock.adjust("1 second");
+      yield* play.expect(HtmlLocator.label("Message")).toExist();
+      const saved = yield* api.loadDraft(
+        threadKey({ environmentId: PRIMARY_ENVIRONMENT_ID, threadId: ThreadId.make("thread-1") }),
+      );
+      assert.lengthOf(Option.getOrNull(saved)?.attachments ?? [], 0);
+      yield* play.keydown(HtmlLocator.label("Message"), "Enter", { code: "Enter" });
+      yield* play.mounted(MountPromptEditor, submitRequested(1, "Like this"));
+      yield* play.click(option("unit"));
+      yield* play.click(HtmlLocator.role("button", { name: "Submit" }));
+      assert.deepStrictEqual(answerFiles(play), ["shot.png"]);
+    }).pipe(
+      Effect.provide(playComposer({ upload: () => Effect.as(Deferred.await(uploaded), 200) })),
+    );
+  },
 );
