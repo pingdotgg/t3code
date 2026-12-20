@@ -181,6 +181,7 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
         "src/svc/.git",
         "tree",
         ".hidden/.git",
+        ".cache/inner/.git",
         "node_modules/.git",
         "../outside/.git",
       ]) {
@@ -280,6 +281,13 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
           },
           { path: outside, name: "outside", isGitRepository: true, source: "code-workspace" },
           { path: path.join(root, padded), name: "🚀", isGitRepository: true, source: "child" },
+          // A dot-folder that owns its `.git` is a repository; one without is not looked inside.
+          {
+            path: path.join(root, ".hidden"),
+            name: ".hidden",
+            isGitRepository: true,
+            source: "child",
+          },
           {
             path: path.join(root, cut),
             name: "a".repeat(127),
@@ -340,6 +348,31 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
       for (const folder of ["src/api/.git", "src/notes", "docs/.git", "vendor/big/.git", "tree"]) {
         yield* fileSystem.makeDirectory(path.join(workspaceRoot, folder), { recursive: true });
       }
+      // A separate Git directory owns its history even though the checkout's .git is a file.
+      const checkout = path.join(workspaceRoot, "separate");
+      const gitDir = path.join(tmp, "metadata");
+      yield* fileSystem.makeDirectory(checkout);
+      for (const entry of ["objects", "refs"]) {
+        yield* fileSystem.makeDirectory(path.join(gitDir, entry), { recursive: true });
+      }
+      yield* fileSystem.writeFileString(path.join(gitDir, "HEAD"), "ref: refs/heads/main\n");
+      yield* fileSystem.writeFileString(path.join(gitDir, "config"), "[core]\n\tbare = false\n");
+      yield* fileSystem.writeFileString(
+        path.join(checkout, ".git"),
+        `gitdir: ${path.relative(checkout, gitDir)}\n`,
+      );
+      // A submodule's owning Git project may sit above the selected T3 project.
+      const submodule = path.join(workspaceRoot, "submodule");
+      yield* fileSystem.makeDirectory(submodule);
+      yield* fileSystem.makeDirectory(path.join(tmp, ".git"));
+      yield* fileSystem.writeFileString(
+        path.join(tmp, ".gitmodules"),
+        '[submodule "submodule"]\n\tpath = wrapper/submodule\n',
+      );
+      yield* fileSystem.writeFileString(
+        path.join(submodule, ".git"),
+        `gitdir: ${path.relative(submodule, gitDir)}\n`,
+      );
       // A worktree of `docs` follows that repository, even when a workspace file lists it.
       yield* fileSystem.writeFileString(
         path.join(workspaceRoot, "tree", ".git"),
@@ -369,6 +402,7 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
         );
         assert.deepEqual(yield* listed, [
           ["docs", path.join(workspaceRoot, "docs")],
+          ["separate", checkout],
           ["api", repository("api")],
           ["Outside", outside],
         ]);
@@ -376,6 +410,7 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
         yield* fileSystem.remove(repository("api"), { recursive: true });
         assert.deepEqual(yield* listed, [
           ["docs", path.join(workspaceRoot, "docs")],
+          ["separate", checkout],
           ["web", repository("web")],
           ["Outside", outside],
         ]);
@@ -577,6 +612,8 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
             },
           ],
         };
+        // A lookup on the empty table first, so the write has to clear what it learned.
+        assert.isNull(yield* taskFolders.findContaining(path.join(taskRoot, "app")));
         yield* taskFolders.put(taskFolder);
         const expected = {
           folders: [
