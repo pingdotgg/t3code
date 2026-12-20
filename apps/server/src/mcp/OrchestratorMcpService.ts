@@ -1730,6 +1730,7 @@ const make = Effect.gen(function* () {
   const loadTargetThread = Effect.fn("OrchestratorMcpService.loadTargetThread")(function* (
     scope: McpInvocationScope,
     threadId: ThreadId,
+    turnItemId?: TurnItemId,
   ) {
     const shell = yield* threadManagement
       .getThreadShell(threadId)
@@ -1742,9 +1743,12 @@ const make = Effect.gen(function* () {
         `Thread ${threadId} was not found.`,
       );
     }
-    // Keeps legacy import and project validation; callers read only the thread row.
     return yield* threadManagement
-      .getProjectThreadRecords({ projectId: shell.projectId, threadId }, [])
+      .getProjectThreadRecords(
+        { projectId: shell.projectId, threadId },
+        turnItemId === undefined ? [] : ["turnItems"],
+        turnItemId === undefined ? undefined : { turnItemId },
+      )
       .pipe(Effect.mapError(threadManagementFailure));
   });
 
@@ -4124,7 +4128,7 @@ const make = Effect.gen(function* () {
       const limit = input.limit ?? DEFAULT_THREAD_READ_LIMIT;
       const maxChars = input.maxCharsPerItem ?? DEFAULT_THREAD_ITEM_MAX_CHARS;
       const newestFirst = input.beforePosition !== undefined || input.afterPosition === undefined;
-      let timeline = yield* threadManagement
+      const visible = yield* threadManagement
         .getTimelinePage(shell.id, {
           ...(input.afterPosition === undefined ? {} : { afterPosition: input.afterPosition }),
           ...(newestFirst
@@ -4135,45 +4139,46 @@ const make = Effect.gen(function* () {
           ...(input.itemId === undefined ? {} : { itemId: input.itemId }),
         })
         .pipe(Effect.mapError(threadManagementFailure));
-      // Side chats and their forks hide the context prefix that a mixed handoff can name.
       const { itemId } = input;
       const exactActivity = view === "activity" && itemId !== undefined;
-      const contextThreadId = sideChatContextThreadId(target.thread.lineage);
-      const hasTimelineItems = timeline.items.length > 0;
+      let timeline = visible;
       if (
         exactActivity &&
-        !hasTimelineItems &&
-        contextThreadId !== null &&
+        visible.items.length === 0 &&
+        sideChatContextThreadId(target.thread.lineage) !== null &&
         target.thread.forkedFrom?.type === "run"
       ) {
         const { contextHandoffs } = yield* threadManagement
-          .getThreadRecords(shell.id, ["contextHandoffs"])
+          .getThreadRecords(shell.id, ["contextHandoffs"], { fullHandoffOmittingItemId: itemId })
           .pipe(Effect.mapError(threadManagementFailure));
-        if (
-          contextHandoffs.some(
-            (handoff) =>
-              handoff.strategy === "full_thread_summary" &&
-              (handoff.delivery?.omittedItemIds ?? handoff.history?.omittedItemIds)?.includes(
-                itemId,
-              ),
-          )
-        ) {
-          const source = yield* loadTargetThread(scope, contextThreadId).pipe(
-            Effect.andThen(
-              threadManagement
-                .getTimelinePage(contextThreadId, { itemId, view, limit: 1 })
-                .pipe(Effect.mapError(threadManagementFailure)),
-            ),
-            Effect.catchIf(
-              (error) => error.code === "thread_not_found",
-              () => Effect.succeed(null),
-            ),
-          );
-          if (source !== null) {
-            timeline = {
-              ...timeline,
-              items: source.items.map((row) => ({ ...row, visibility: "inherited" as const })),
-            };
+        // The handoff records fork-time visibility. Live timelines hide side chat prefixes
+        // and runs the source later rewound, even when a descendant inherited them.
+        if (contextHandoffs.length > 0) {
+          const seen = new Set([shell.id]);
+          let current = target.thread;
+          while (current.forkedFrom?.type === "run" && !seen.has(current.forkedFrom.threadId)) {
+            const { threadId } = current.forkedFrom;
+            seen.add(threadId);
+            const source: Pick<OrchestrationV2ThreadProjection, "thread" | "turnItems"> | null =
+              yield* loadTargetThread(scope, threadId, itemId).pipe(
+                Effect.catchIf(
+                  (error) => error.code === "thread_not_found",
+                  () => Effect.succeed(null),
+                ),
+              );
+            if (source === null) break;
+            const item: OrchestrationV2TurnItem | undefined = source.turnItems[0];
+            if (item?.id === itemId) {
+              const row = {
+                sourceThreadId: threadId,
+                sourceItemId: itemId,
+                position: item.ordinal,
+                item,
+              };
+              timeline = { ...visible, items: [{ ...row, visibility: "inherited" }] };
+              break;
+            }
+            current = source.thread;
           }
         }
       }
@@ -4294,7 +4299,7 @@ const make = Effect.gen(function* () {
         thread,
         recentRuns,
         items,
-        nextPosition: hasTimelineItems ? (items.at(-1)?.position ?? null) : null,
+        nextPosition: visible.items.length > 0 ? (items.at(-1)?.position ?? null) : null,
         hasMore: timeline.hasMore || (!newestFirst && items.length < timeline.items.length),
         ...(earlierPosition === null ? {} : { earlierPosition }),
         ...(items.some((item) => item.textTruncated) ? { note: THREAD_READ_TRUNCATED_NOTE } : {}),
