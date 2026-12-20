@@ -1101,6 +1101,19 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     m,
   );
   const [keys, setPendingKeys] = usePendingKeys(composerDraftTargetKey, attachmentTargetKey);
+  const [addingSecret, setAddingSecret] = useState<{
+    readonly takenNames: readonly string[];
+    readonly insertAt: { readonly prompt: string; readonly at: number };
+  } | null>(null);
+  /** `at` is where the key goes: the caret, or where `/secret` was typed. */
+  const startAddingSecret = (at: number) =>
+    setAddingSecret({
+      takenNames: [
+        ...pastedSecretReferenceFiles(promptRef.current).map((ref) => ref.name),
+        ...keys.map((key) => key.name),
+      ],
+      insertAt: { prompt: promptRef.current, at },
+    });
   const savedNames = keys.length
     ? pastedSecretReferenceFiles(activePendingProgress?.customAnswer ?? prompt).map(
         (ref) => ref.name,
@@ -2671,7 +2684,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         });
         if (applied) {
           setComposerHighlightedItemId(null);
-          openAddSecret(trigger.rangeStart);
+          startAddingSecret(trigger.rangeStart);
         }
         return;
       }
@@ -4097,19 +4110,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     });
   };
   const secureKeysStable = useStableCallback(secureKeys);
-  const [addingSecret, setAddingSecret] = useState<{
-    readonly takenNames: readonly string[];
-    readonly insertAt: { readonly prompt: string; readonly at: number };
-  } | null>(null);
-  /** `at` is where `/secret` was typed; otherwise the key goes at the caret. */
-  const openAddSecret = useStableCallback((at?: number) =>
-    setAddingSecret({
-      takenNames: [
-        ...pastedSecretReferenceFiles(promptRef.current).map((ref) => ref.name),
-        ...keys.map((key) => key.name),
-      ],
-      insertAt: { prompt: promptRef.current, at: at ?? readLiveComposerSelection().start },
-    }),
+  const openAddSecret = useStableCallback(() =>
+    startAddingSecret(readLiveComposerSelection().start),
   );
   // An explicitly added key is secured right away, with any keys already waiting beside it.
   const addSecret = (name: string, value: string) => {
