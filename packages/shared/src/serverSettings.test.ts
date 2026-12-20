@@ -15,6 +15,7 @@ import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 import { resolveServerBackgroundActivitySettings } from "./backgroundActivitySettings.ts";
 import { createModelSelection } from "./model.ts";
+import { clearProjectSettingsOverrides } from "./projectSettings.ts";
 import { resolveProjectScripts } from "./projectScripts.ts";
 import {
   applyServerSettingsPatch,
@@ -427,11 +428,13 @@ describe("serverSettings helpers", () => {
     });
   });
 
-  it("distinguishes an older client's project echo from an explicit paragraph selection", () => {
+  it("distinguishes older clients' project edits, paragraph selections and resets", () => {
     const project = ProjectId.make("demo");
     const current = {
       ...FOLDED_SERVER_SETTINGS,
-      projectSettingsOverrides: { [project]: { responseStreamingMode: "smooth" as const } },
+      projectSettingsOverrides: {
+        [project]: { responseStreamingMode: "smooth" as const, enableAgentBrowserAccess: true },
+      },
     };
     const entry = encodeServerSettingsFullWire(current).projectSettingsOverrides?.[project];
     const echoed = decodeServerSettingsPatch({
@@ -440,6 +443,7 @@ describe("serverSettings helpers", () => {
     const updated = applyServerSettingsPatch(current, echoed);
     expect(updated.projectSettingsOverrides[project]).toEqual({
       responseStreamingMode: "smooth",
+      enableAgentBrowserAccess: true,
       defaultAutoPull: true,
     });
     const explicit = decodeServerSettingsPatch({
@@ -449,6 +453,15 @@ describe("serverSettings helpers", () => {
       applyServerSettingsPatch(updated, explicit).projectSettingsOverrides[project]
         ?.responseStreamingMode,
     ).toBe("paragraph");
+    const legacy = decodeServerSettings(encodeServerSettingsFullWire(updated));
+    const reset = clearProjectSettingsOverrides(legacy, project, [
+      "responseStreamingMode",
+      "enableAgentBrowserAccess",
+    ]);
+    const patch = decodeServerSettingsPatch({ projectSettingsOverrides: { [project]: reset } });
+    expect(applyServerSettingsPatch(updated, patch).projectSettingsOverrides[project]).toEqual({
+      defaultAutoPull: true,
+    });
   });
 
   // regression: #18334 a newer client must still see this server drop a key it does not know

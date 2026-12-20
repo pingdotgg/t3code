@@ -1777,11 +1777,11 @@ type StreamingFields = {
   readonly responseStreamingMode?: ResponseStreamingMode;
   smoothResponseStreaming?: boolean;
 };
-function decodeStreamingFields<T extends StreamingFields>(value: T, fallback?: "paragraph"): T {
+function decodeStreamingFields<T extends StreamingFields>(value: T): T {
   if (value.smoothResponseStreaming === undefined) return value;
   const decoded = { ...value };
   delete decoded.smoothResponseStreaming;
-  return value.smoothResponseStreaming && value.responseStreamingMode === fallback
+  return value.smoothResponseStreaming && value.responseStreamingMode === "paragraph"
     ? { ...decoded, responseStreamingMode: "smooth" }
     : decoded;
 }
@@ -1789,7 +1789,7 @@ function withStreamingWire<S extends Schema.Constraint & { readonly Type: Stream
   schema: S,
 ) {
   return Schema.decode<S>({
-    decode: SchemaGetter.transform((value) => decodeStreamingFields(value, "paragraph")),
+    decode: SchemaGetter.transform(decodeStreamingFields),
     encode: SchemaGetter.transform((value) =>
       value.responseStreamingMode === "smooth"
         ? { ...value, responseStreamingMode: "paragraph" as const, smoothResponseStreaming: true }
@@ -1797,20 +1797,37 @@ function withStreamingWire<S extends Schema.Constraint & { readonly Type: Stream
     ),
   })(schema);
 }
+
+// Older mobile clients echo unknown keys when replacing a project entry. Match
+// the result of their Threads page reset, including overrides from other pages.
+const legacyThreadKeys = [
+  "defaultThreadEnvMode",
+  "defaultRuntimeMode",
+  "enableAgentBrowserAccess",
+  "sidebarAutoSettleOnMerge",
+  "sidebarAutoSettleAfterDays",
+] as const;
 const projectOverridesWire = keepUnknownOverrideKeys(
   Schema.Struct({
     ...ProjectSettingsOverrides.fields,
-    smoothResponseStreaming: Schema.optionalKey(Schema.Boolean),
+    smoothStreamingResetDigest: Schema.optionalKey(Schema.String),
   }),
 ).pipe(
   Schema.decode({
-    decode: SchemaGetter.transform(decodeStreamingFields),
+    decode: SchemaGetter.transform((value) => {
+      if (value.smoothStreamingResetDigest === undefined) return value;
+      const { smoothStreamingResetDigest: _, ...entry } = value;
+      return { ...entry, responseStreamingMode: "smooth" as const };
+    }),
     encode: SchemaGetter.transform((value) => {
       // Old clients echo whole project entries. Omit the mode so an explicit
       // paragraph selection is distinguishable from an unrelated edit.
       if (value.responseStreamingMode !== "smooth") return value;
       const { responseStreamingMode: _, ...rest } = value;
-      return { ...rest, smoothResponseStreaming: true };
+      return {
+        ...rest,
+        smoothStreamingResetDigest: canonicalJsonDigest(Struct.omit(rest, legacyThreadKeys)),
+      };
     }),
   }),
 );
@@ -2414,12 +2431,18 @@ export const ServerSettingsPatch = Schema.Struct({
           Schema.Struct({
             ...ProjectSettingsOverrides.fields,
             sourceControlWritingStyle: Schema.optionalKey(SourceControlWritingStyleSettings),
-            smoothResponseStreaming: Schema.optionalKey(Schema.Boolean),
+            smoothStreamingResetDigest: Schema.optionalKey(Schema.String),
           }),
         ).pipe(
-          // Older clients copy the whole project entry when editing an unrelated field.
           Schema.decode({
-            decode: SchemaGetter.transform(decodeStreamingFields),
+            decode: SchemaGetter.transform((value) => {
+              if (value.smoothStreamingResetDigest === undefined) return value;
+              const { smoothStreamingResetDigest, ...entry } = value;
+              return entry.responseStreamingMode === undefined &&
+                canonicalJsonDigest(entry) !== smoothStreamingResetDigest
+                ? { ...entry, responseStreamingMode: "smooth" as const }
+                : entry;
+            }),
             encode: SchemaGetter.passthrough(),
           }),
         ),

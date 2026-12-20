@@ -680,13 +680,13 @@ describe("sparse ServerSettings wire encoding", () => {
     const wire = Schema.encodeSync(full)(settings);
     expect(wire).toMatchObject({
       responseStreamingMode: "paragraph",
-      projectSettingsOverrides: { [project]: { smoothResponseStreaming: true } },
+      projectSettingsOverrides: { [project]: { smoothStreamingResetDigest: expect.any(String) } },
     });
     expect(Schema.decodeSync(full)(wire)).toEqual(settings);
     const sparse = encodeSparseServerSettings(settings);
     expect(sparse).toEqual({
       smoothResponseStreaming: true,
-      projectSettingsOverrides: { [project]: { smoothResponseStreaming: true } },
+      projectSettingsOverrides: { [project]: { smoothStreamingResetDigest: expect.any(String) } },
     });
     expect(decodeSparseServerSettings(sparse)).toEqual(settings);
     for (const sparseWire of [false, true]) {
