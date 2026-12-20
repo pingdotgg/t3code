@@ -75,6 +75,9 @@ export function resolvePendingUserInputAnswer(
       : question.initialAnswer !== undefined
         ? (draft?.customAnswer ?? null)
         : normalizeDraftAnswer(draft?.customAnswer);
+  if (question.initialAnswer !== undefined && question.required === true && !customAnswer?.trim()) {
+    return null;
+  }
   if (customAnswer !== null && customAnswer.length > 0 && !selectionsRequired) {
     return customAnswer;
   }

@@ -354,6 +354,11 @@ export function parseElicitationForm(
       ...(field?.kind === "multiChoice" && field.minItems > 1
         ? { minSelections: field.minItems }
         : {}),
+      ...(initial !== undefined &&
+      required.has(id) &&
+      (kind === "number" || (field?.kind === "text" && !field.allowsEmpty))
+        ? { required: true }
+        : {}),
       // An empty selection answers "none" unless the schema demands a choice.
       ...(field?.kind === "multiChoice" && field.minItems > 0 && required.has(id)
         ? { required: true }
