@@ -1634,17 +1634,14 @@ export const layer = Layer.effect(
                 ),
               );
 
-        // Launch can fail reading the reply after the command committed. Keep the replay
-        // key and any pending window if the receipt cannot be read either.
+        // A lost reply can hide a committed command. Check on the writer so a reader
+        // failure cannot strand an immediate delivery's replay key without a retry window.
         const [receipt] =
           webhook !== undefined && dispatch._tag === "Failure"
             ? yield* sql<{ aggregate_id: ThreadId }>`
                 SELECT aggregate_id FROM orchestration_command_receipts
                 WHERE command_id = ${commandId} AND status = 'accepted'
-              `.pipe(
-                NodeSqliteClient.readOnly,
-                Effect.onError(() => Ref.set(webhook.dispatched, true)),
-              )
+              `.pipe(Effect.onError(() => Ref.set(webhook.dispatched, true)))
             : [];
         const result =
           receipt === undefined
