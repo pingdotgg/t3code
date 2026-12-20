@@ -3946,6 +3946,33 @@ it.effect("a full server takes back the slot of the longest idle agent tab nobod
   ).pipe(Effect.provide(layer)),
 );
 
+it.effect("tabs nobody owns or views stop holding the server's budget once idle", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const broker = yield* Broker.PreviewAutomationBroker;
+      const manager = yield* Manager.PreviewManager;
+      yield* ServerBrowser.ServerBrowser;
+      yield* Effect.yieldNow;
+      const now = vi.spyOn(Date, "now").mockReturnValue(0);
+      yield* Effect.addFinalizer(() => Effect.sync(() => now.mockRestore()));
+      // Browser panel tabs in another thread, whose viewers have all gone.
+      const otherThreadId = ThreadId.make("browser-test-other-thread");
+      for (let index = 0; index < 32; index++) {
+        yield* manager.open({ threadId: otherThreadId, runtime: "server" });
+      }
+      yield* Effect.yieldNow;
+
+      now.mockReturnValue(31 * 60 * 1000);
+      const status = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        operation: "open",
+        input: { reuseExistingTab: false, open: false },
+      });
+      expect(status.tabId).toBeDefined();
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 const certificateError = {
   url: "https://device.local/",
   code: -202,
