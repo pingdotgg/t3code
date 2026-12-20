@@ -72,7 +72,7 @@ function compileThreadSearchQuery(query: string): CompiledThreadSearchQuery {
   // Try decomposed first so composed İ matches the full I\u0307 instead of stopping at I.
   const forms = [...new Set([decomposed, folded, composed])];
   const words = folded.split(/\s+/);
-  // Very short 1-2 char queries stay on folded indexOf.
+  // 1-2 char queries hit densely in plain ASCII text, where folding it and calling indexOf beats the regex.
   const unfolded = forms.length === 1 && /^[\x00-\x7f]{3,}$/.test(folded);
   // A leading run starts only where whitespace starts, so a miss scans each run once, not from every offset in it.
   const anchor = words[0] === "" ? "(?<!\\s)" : "";

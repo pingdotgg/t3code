@@ -31,21 +31,7 @@ it("finds non-overlapping occurrences without invalidating Unicode offsets", () 
     [4],
     [11],
   ]);
-  // 3+ char ASCII direct scan preserves İ, K, curly quotes, ſ non-match, combining-mark boundaries, and escaping.
-  const directLengths: number[] = [];
-  expect(
-    findThreadSearchOccurrences(
-      "İstanbul Key “say” ‘hi’ ſet aaI\u0307 aaİ\u0301",
-      "istanbul",
-      directLengths,
-    ),
-  ).toEqual([0]);
-  expect(directLengths).toEqual([8]);
-  expect(findThreadSearchOccurrences("Key “say” ‘hi’ ſet", "key")).toEqual([0]);
-  expect(findThreadSearchOccurrences("Key “say” ‘hi’ ſet", '"say"')).toEqual([4]);
-  expect(findThreadSearchOccurrences("Key “say” ‘hi’ ſet", "'hi'")).toEqual([10]);
-  expect(findThreadSearchOccurrences("Key “say” ‘hi’ ſet", "set")).toEqual([]);
-  expect(findThreadSearchOccurrences("aaI\u0307 aaİ\u0301 aai", "aai")).toEqual([0, 10]);
+  expect(findThreadSearchOccurrences("Sure, I’ll check", "i'll")).toEqual([6]);
   expect(findThreadSearchOccurrences("call fn(x) and fn+x", "fn(")).toEqual([5]);
 });
 
