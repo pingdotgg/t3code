@@ -9,7 +9,11 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import { Atom } from "effect/reactivity";
 
-import { isBranchPullRequestLinkedElsewhere } from "../threadPullRequests.ts";
+import {
+  isBranchPullRequestLinkedElsewhere,
+  shareBranchPullRequestLinks,
+} from "../threadPullRequests.ts";
+import { getShellArrayReplacementIndex, replaceShellArrayAt } from "./shellReducer.ts";
 
 import type { AtomCommand } from "./runtime.ts";
 
@@ -20,25 +24,87 @@ interface PendingThreadUpdate {
 }
 
 type Threads = OrchestrationV2ShellSnapshot["threads"];
+type Thread = Threads[number];
+type Filtered = { readonly source: Threads; readonly threads: Threads };
 const releasedThreads = new WeakMap<Threads, Threads>();
-const releasedRows = new WeakMap<Threads[number], Threads[number]>();
+const releasedRows = new WeakMap<Thread, Thread>();
+
+function released(thread: Thread) {
+  let row = releasedRows.get(thread);
+  if (!row) releasedRows.set(thread, (row = { ...thread, branchPullRequest: null }));
+  return row;
+}
+
+// Every input of the filter, for this row and for the links index the other rows read.
+const sameLinkInputs = (left: Thread, right: Thread) =>
+  left.id === right.id &&
+  left.projectId === right.projectId &&
+  left.worktreePath === right.worktreePath &&
+  left.branchPullRequest === right.branchPullRequest &&
+  left.pullRequests === right.pullRequests &&
+  left.linkedPullRequest === right.linkedPullRequest;
+
+/**
+ * A streamed patch that replaced one row without touching its links keeps every row's result,
+ * so only that slot of the previous result changes, and the replacement stays visible downstream.
+ */
+function replacedRow(previous: Filtered, source: Threads): Threads | undefined {
+  const index = getShellArrayReplacementIndex(previous.source, source);
+  if (index === undefined) return undefined;
+  const before = previous.source[index];
+  const thread = source[index];
+  if (before === undefined || thread === undefined || !sameLinkInputs(before, thread)) {
+    return undefined;
+  }
+  shareBranchPullRequestLinks(previous.source, source);
+  if (previous.threads === previous.source) return source;
+  const suppressed = previous.threads[index] !== before;
+  const threads = replaceShellArrayAt(
+    previous.threads,
+    index,
+    suppressed ? released(thread) : thread,
+  );
+  shareBranchPullRequestLinks(source, threads);
+  return threads;
+}
 
 /** Drops each branch pull request that another thread on the same shared checkout linked. */
-function withoutBranchPullRequestsLinkedElsewhere(snapshot: OrchestrationV2ShellSnapshot) {
-  const source = snapshot.threads;
+function withoutBranchPullRequestsLinkedElsewhere(source: Threads, previous: Filtered | undefined) {
   let threads = releasedThreads.get(source);
   if (threads === undefined) {
-    threads = source.map((thread) => {
-      const branch = thread.branchPullRequest;
-      if (!branch || !isBranchPullRequestLinkedElsewhere(source, thread, branch)) return thread;
-      let row = releasedRows.get(thread);
-      if (!row) releasedRows.set(thread, (row = { ...thread, branchPullRequest: null }));
-      return row;
-    });
-    if (threads.every((thread, index) => thread === source[index])) threads = source;
+    threads = previous === undefined ? undefined : replacedRow(previous, source);
+    if (threads === undefined) {
+      threads = source.map((thread) => {
+        const branch = thread.branchPullRequest;
+        if (!branch || !isBranchPullRequestLinkedElsewhere(source, thread, branch)) return thread;
+        return released(thread);
+      });
+      if (threads.every((thread, index) => thread === source[index])) threads = source;
+      else shareBranchPullRequestLinks(source, threads);
+    }
     releasedThreads.set(source, threads);
   }
-  return threads === source ? snapshot : { ...snapshot, threads };
+  return threads;
+}
+
+function applyPendingThreadUpdates(
+  snapshot: OrchestrationV2ShellSnapshot,
+  pending: ReadonlyArray<PendingThreadUpdate>,
+): OrchestrationV2ShellSnapshot {
+  const byThread = new Map<ThreadId, PendingThreadUpdate[]>();
+  for (const update of pending) {
+    if (update.sequence !== undefined && update.sequence <= snapshot.snapshotSequence) continue;
+    const updates = byThread.get(update.threadId) ?? [];
+    updates.push(update);
+    byThread.set(update.threadId, updates);
+  }
+  if (byThread.size === 0) return snapshot;
+  return {
+    ...snapshot,
+    threads: snapshot.threads.map((thread) =>
+      (byThread.get(thread.id) ?? []).reduce((current, update) => update.apply(current), thread),
+    ),
+  };
 }
 
 export function createOptimisticThreadLifecycle(
@@ -49,31 +115,20 @@ export function createOptimisticThreadLifecycle(
   const pendingAtom = Atom.family((_environmentId: EnvironmentId) =>
     Atom.make<ReadonlyArray<PendingThreadUpdate>>([]).pipe(Atom.keepAlive),
   );
-  const snapshotAtom = Atom.family((environmentId: EnvironmentId) =>
-    Atom.make((get) => {
+  const snapshotAtom = Atom.family((environmentId: EnvironmentId) => {
+    let previous: Filtered | undefined;
+    return Atom.make((get) => {
       const snapshot = get(sourceSnapshotAtom(environmentId));
-      const pending = get(pendingAtom(environmentId));
-      if (snapshot === null) return snapshot;
-      if (pending.length === 0) return withoutBranchPullRequestsLinkedElsewhere(snapshot);
-      const byThread = new Map<ThreadId, PendingThreadUpdate[]>();
-      for (const update of pending) {
-        if (update.sequence !== undefined && update.sequence <= snapshot.snapshotSequence) continue;
-        const updates = byThread.get(update.threadId) ?? [];
-        updates.push(update);
-        byThread.set(update.threadId, updates);
+      if (snapshot === null) {
+        previous = undefined;
+        return snapshot;
       }
-      if (byThread.size === 0) return withoutBranchPullRequestsLinkedElsewhere(snapshot);
-      return withoutBranchPullRequestsLinkedElsewhere({
-        ...snapshot,
-        threads: snapshot.threads.map((thread) =>
-          (byThread.get(thread.id) ?? []).reduce(
-            (current, update) => update.apply(current),
-            thread,
-          ),
-        ),
-      });
-    }),
-  );
+      const shown = applyPendingThreadUpdates(snapshot, get(pendingAtom(environmentId)));
+      const threads = withoutBranchPullRequestsLinkedElsewhere(shown.threads, previous);
+      previous = { source: shown.threads, threads };
+      return threads === shown.threads ? shown : { ...shown, threads };
+    });
+  });
 
   // Until the durable snapshot catches up, an older pending update can still replace what shows.
   const pendingThreadIdsAtom = Atom.family((environmentId: EnvironmentId) =>
