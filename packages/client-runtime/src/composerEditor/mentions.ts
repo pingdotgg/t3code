@@ -108,7 +108,12 @@ function collectModelTokens(
 }
 
 function withPastedSecretFiles(text: string, tokens: ReadonlyArray<ComposerInlineToken>) {
-  const files = pastedSecretReferenceFiles(text);
+  const found = pastedSecretReferenceFiles(text);
+  if (found.length === 0) return tokens;
+  const math = composerMathRanges(text, markdownMathRanges);
+  const files = found.filter(
+    (file) => !math.some((range) => file.start < range.end && file.end > range.start),
+  );
   if (files.length === 0) return tokens;
   return [
     ...tokens.filter(
