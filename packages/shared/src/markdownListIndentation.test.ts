@@ -7,6 +7,10 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { remarkCodexDirectives } from "./codexMarkdownDirectives.ts";
 import {
+  remarkEnableLeadingWhitespace,
+  remarkKeepLeadingWhitespace,
+} from "./markdownLeadingWhitespace.ts";
+import {
   expandIndentedCodeTabs,
   remarkNormalizeListItemIndentation,
 } from "./markdownListIndentation.ts";
@@ -65,6 +69,48 @@ describe("remarkNormalizeListItemIndentation", () => {
   \`\`\``);
 
     expect(html).toContain('<pre><code class="language-ts">const value = 1;');
+  });
+
+  it("dedents continuation blocks in over-indented list items", () => {
+    const multi = renderMarkdown(
+      "-         **first**\n\n          [second](https://example.com)\n\n          ```ts\n          const value = 1;\n          ```",
+    );
+    expect(multi).toContain("<strong>first</strong>");
+    expect(multi).toContain('<a href="https://example.com">second</a>');
+    expect(multi).toContain('<pre><code class="language-ts">const value = 1;');
+
+    const tabbed = renderMarkdown("-\t\t\t**first**\n\n\t\t\t[second](https://example.com)");
+    expect(tabbed).not.toContain("<pre>");
+    expect(tabbed).toContain('<a href="https://example.com">second</a>');
+
+    expect(renderMarkdown("-         first\n\n              nested")).toContain(
+      "<pre><code>nested",
+    );
+    expect(
+      renderMarkdown("-         **first**\r\n\r\n          [second](https://example.com)"),
+    ).toContain('<a href="https://example.com">second</a>');
+    expect(
+      renderMarkdown(
+        "-         Read [the guide][guide].\n\n          [guide]: /local\n\n[guide]: /document",
+      ),
+    ).toContain('<a href="/local">the guide</a>');
+
+    const userProcessor = unified()
+      .use(remarkParse)
+      .use([
+        remarkGfm,
+        remarkEnableLeadingWhitespace,
+        remarkKeepLeadingWhitespace,
+        remarkNormalizeListItemIndentation,
+      ] satisfies PluggableList)
+      .use(remarkRehype, { allowDangerousHtml: true });
+    const renderUser = (markdown: string) =>
+      toHtml(userProcessor.runSync(userProcessor.parse(markdown), markdown), {
+        allowDangerousHtml: true,
+      });
+    const userHtml = renderUser("-         first\n\n            second");
+    expect(userHtml).not.toContain("<pre>");
+    expect(userHtml).toContain('<span data-leading-whitespace="">  </span>second');
   });
 });
 

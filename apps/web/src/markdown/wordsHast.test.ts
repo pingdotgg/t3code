@@ -603,6 +603,33 @@ describe("wordsHast", () => {
     );
   });
 
+  it("dedents continuation blocks in over-indented list items", () => {
+    const multi = wordsHtml(
+      "-         **first**\n\n          [second](https://example.com)\n\n          ```ts\n          const x = 1;\n          ```",
+    );
+    expect(multi).toContain("<strong>first</strong>");
+    expect(multi).toContain('<a href="https://example.com">second</a>');
+    expect(multi).toContain('class="language-ts"');
+
+    const tabbed = wordsHtml("-\t\t\t**first**\n\n\t\t\t[second](https://example.com)");
+    expect(tabbed).not.toContain("<pre>");
+    expect(tabbed).toContain('<a href="https://example.com">second</a>');
+
+    expect(wordsHtml("-         first\n\n              nested")).toContain("<pre><code>nested");
+    expect(
+      wordsHtml(
+        "-         Read [the guide][guide].\n\n          [guide]: /local\n\n[guide]: /document",
+      ),
+    ).toContain('<a href="/local">the guide</a>');
+
+    const userHtml = wordsHtml("-         first\n\n            second", {
+      breaks: true,
+      extensions: { userMessage: true, leadingWhitespace: true },
+    });
+    expect(userHtml).not.toContain("<pre>");
+    expect(userHtml).toContain('<span data-leading-whitespace="">  </span>second');
+  });
+
   it.each([["# Title\n[a]: https://x.dev", ["[a]: <https://x.dev>"]]])(
     "finds the reference definitions in %j as Words reads them",
     (markdown, definitions) => {

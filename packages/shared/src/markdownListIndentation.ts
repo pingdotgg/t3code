@@ -123,24 +123,29 @@ export function expandIndentedCodeTabs(value: string, source: string, start: num
   });
 }
 
+/**
+ * Strips up to the first line's leading space count from every line after tab expansion, keeping
+ * extra indentation and intermediate hard-break spaces intact.
+ */
+export function dedentIndentedCode(value: string): string {
+  const indent = /^ */.exec(value)![0].length;
+  return indent > 0
+    ? value.replace(new RegExp(`(?<=^|[\\r\\n]) {1,${indent}}`, "g"), "").trimEnd()
+    : value.trim();
+}
+
 function blocksFromIndentedCode(
   node: MarkdownAstNode,
   parser: MarkdownParser,
   refs: string,
 ): RecoveredMarkdown {
-  const value = typeof node.value === "string" ? node.value.trim() : "";
+  const value = dedentIndentedCode(typeof node.value === "string" ? node.value : "");
   const recovered = parseRecoveredMarkdown(value, parser, refs);
   if (keepsOrderedListNumbers(parser)) {
     for (const block of recovered.blocks) keepOrderedListNumbers(block, recovered.source);
   }
   if (keepsLeadingWhitespace(parser)) {
-    // The trimmed first line sets where the item's content starts.
-    const indent = /^[\t ]*/.exec(String(node.value))![0];
-    const columns = [...indent].reduce(
-      (column, character) => (character === "\t" ? (Math.floor(column / 4) + 1) * 4 : column + 1),
-      0,
-    );
-    keepLeadingWhitespace({ type: "root", children: recovered.blocks }, recovered.source, columns);
+    keepLeadingWhitespace({ type: "root", children: recovered.blocks }, recovered.source);
   }
   const first = recovered.blocks[0];
   return {
