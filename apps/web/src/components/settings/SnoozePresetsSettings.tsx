@@ -26,15 +26,9 @@ import {
 import { formatShortTimestamp } from "../../timestampFormat";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
-import {
-  NumberField,
-  NumberFieldDecrement,
-  NumberFieldGroup,
-  NumberFieldIncrement,
-  NumberFieldInput,
-} from "../ui/number-field";
+import { InputGroup } from "../ui/input-group";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
-import { commitNumberFieldOnEnter } from "./commitNumberFieldOnEnter";
+import { Separator } from "../ui/separator";
 import { SettingResetButton, SettingsRow } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 import {
@@ -95,6 +89,18 @@ const ADD_CANDIDATES: ReadonlyArray<SnoozePresetSetting> = [
   { kind: "after", minutes: 24 * 60 },
 ];
 
+// Minutes up to an hour, then quarter hours up to three hours; hours up to two days; days up to
+// the cap. Amounts outside that, such as a saved 100 minutes, are listed as extras.
+function amountChoices(unit: DurationUnit, extras: number[]): number[] {
+  const last = { minutes: 59, hours: 47, days: MAX_SNOOZE_PRESET_MINUTES / UNIT_MINUTES.days }[
+    unit
+  ];
+  const choices = Array.from({ length: last }, (_, index) => index + 1);
+  if (unit === "minutes") choices.push(75, 90, 105, 135, 150, 165);
+  const missing = extras.filter((value) => Number.isInteger(value) && !choices.includes(value));
+  return [...choices, ...new Set(missing)].sort((a, b) => a - b);
+}
+
 function splitMinutes(minutes: number): { amount: number; unit: DurationUnit } {
   if (minutes % UNIT_MINUTES.days === 0)
     return { amount: minutes / UNIT_MINUTES.days, unit: "days" };
@@ -126,8 +132,10 @@ export function sameSnoozePresets(
 
 const isSnoozePresetDay = Schema.is(SnoozePresetDay);
 
+type AfterPreset = Extract<SnoozePresetSetting, { kind: "after" }>;
+
 interface KindMemory {
-  readonly minutes: number;
+  readonly after: AfterPreset;
   readonly time: string;
 }
 
@@ -137,10 +145,11 @@ function withWhen(
   memory: KindMemory,
 ): SnoozePresetSetting | null {
   if (when === "after") {
-    return preset.kind === "after" ? preset : { kind: "after", minutes: memory.minutes };
+    if (preset.kind === "after") return preset;
+    return memory.after.time === undefined ? memory.after : { ...memory.after, time: preset.time };
   }
   if (!isSnoozePresetDay(when)) return null;
-  return { kind: "at", day: when, time: preset.kind === "at" ? preset.time : memory.time };
+  return { kind: "at", day: when, time: preset.time ?? memory.time };
 }
 
 /**
@@ -291,14 +300,15 @@ function SnoozePresetList(props: {
 
   return (
     <div
-      className="flex flex-col gap-1.5 pt-3 pb-2"
+      className="flex flex-col gap-1 pt-3 pb-2"
       onBlur={(event) => {
         const list = event.currentTarget;
         const next = event.relatedTarget;
         if (list.contains(next)) return;
         // Select popups portal out of the list, so focus moving into one is not leaving it.
         if (next instanceof Element && next.closest('[data-slot="select-popup"]')) return;
-        // Waits for the amount field's blur commit, and skips its Enter blur-and-refocus.
+        // Adding or removing a time replaces the pressed button, so focus is checked once its
+        // replacement has taken it.
         queueMicrotask(() => {
           if (!list.contains(document.activeElement)) props.onSettle();
         });
@@ -311,10 +321,11 @@ function SnoozePresetList(props: {
             key={props.keys[index]}
             role="group"
             aria-label={gt`Snooze option ${{ number: index + 1 }}`}
-            className="flex flex-wrap items-center gap-2"
+            className="group/snooze-option @container/snooze-option flex flex-wrap items-center gap-x-2 gap-y-1"
           >
             <SnoozePresetFields preset={preset} onChange={(next) => props.onChange(index, next)} />
-            <div className="ml-auto flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
+            {/* Narrow rows put the preview on its own line, starting under the field. */}
+            <div className="ml-auto flex min-w-0 items-center gap-1 text-xs text-muted-foreground @max-[36rem]/snooze-option:ml-0 @max-[36rem]/snooze-option:basis-full @max-[36rem]/snooze-option:pb-2">
               {preview.tone === "menu" ? (
                 <span className="truncate">
                   <span className="text-foreground">{preview.label}</span>
@@ -323,14 +334,17 @@ function SnoozePresetList(props: {
               ) : (
                 <span className="truncate">{preview.text}</span>
               )}
-              <Button
-                variant="ghost-muted"
-                size="icon-sm"
-                aria-label={gt`Remove snooze option ${{ number: index + 1 }}`}
-                onClick={() => props.onRemove(index)}
-              >
-                <XIcon />
-              </Button>
+              {/* Hidden until hover or focus, except on touch screens, which cannot hover. */}
+              <span className="ml-auto flex opacity-0 group-hover/snooze-option:opacity-100 group-focus-within/snooze-option:opacity-100 any-pointer-coarse:opacity-100">
+                <Button
+                  variant="ghost-muted"
+                  size="icon-sm"
+                  aria-label={gt`Remove snooze option ${{ number: index + 1 }}`}
+                  onClick={() => props.onRemove(index)}
+                >
+                  <XIcon />
+                </Button>
+              </span>
             </div>
           </div>
         );
@@ -370,30 +384,36 @@ function SnoozePresetFields(props: {
   const gt = useGT();
   const m = useMessages();
   const locale = useLocale();
-  const { preset, onChange } = props;
+  const { preset } = props;
   const when = preset.kind === "after" ? "after" : preset.day;
-  // Switching between a duration and a set time keeps the other kind's last value, so a
-  // misclick on "When" can be undone without retyping it.
-  const [memory, setMemory] = useState<KindMemory>({ minutes: 60, time: "09:00" });
+  // Switching between a duration and a set time, or dropping a duration's time, keeps the last
+  // value, so a misclick can be undone without retyping it.
+  const [memory, setMemory] = useState<KindMemory>({
+    after: { kind: "after", minutes: 60 },
+    time: "09:00",
+  });
+  // Kept here rather than in the duration fields, so a trip through another When keeps them.
+  // A saved amount the lists lack stays pickable after changing it, so the change can be undone.
+  const [savedMinutes] = useState(preset.kind === "after" ? preset.minutes : undefined);
+  // A time dropped by switching to minutes or hours comes back when switching back to days.
+  const [unitDroppedTime, setUnitDroppedTime] = useState<string>();
+  const onChange = (next: SnoozePresetSetting) => {
+    const after = preset.kind === "after" && next.kind === "at" ? preset : memory.after;
+    const time = next.time === undefined ? (preset.time ?? memory.time) : memory.time;
+    if (after !== memory.after || time !== memory.time) setMemory({ after, time });
+    props.onChange(next);
+  };
   return (
-    <div className="flex min-w-0 flex-wrap items-center gap-2">
+    <InputGroup className="w-fit max-w-full flex-wrap overflow-hidden">
       <Select
         value={when}
         items={Object.fromEntries(WHEN_VALUES.map((value) => [value, whenLabel(value, m, locale)]))}
         onValueChange={(value) => {
           const next = value === null ? null : withWhen(preset, value, memory);
-          if (!next) return;
-          if (next.kind !== preset.kind) {
-            setMemory(
-              preset.kind === "after"
-                ? { ...memory, minutes: preset.minutes }
-                : { ...memory, time: preset.time },
-            );
-          }
-          onChange(next);
+          if (next) onChange(next);
         }}
       >
-        <SelectTrigger size="sm" className="w-32" aria-label={gt`When`}>
+        <SelectTrigger variant="ghost" size="sm" aria-label={gt`When`}>
           <SelectValue />
         </SelectTrigger>
         <SelectPopup>
@@ -404,78 +424,109 @@ function SnoozePresetFields(props: {
           ))}
         </SelectPopup>
       </Select>
+      <Separator orientation="vertical" />
       {preset.kind === "after" ? (
         <DurationFields
-          minutes={preset.minutes}
-          onChange={(minutes) => onChange({ ...preset, minutes })}
+          preset={preset}
+          addTime={memory.time}
+          savedMinutes={savedMinutes}
+          unitDroppedTime={unitDroppedTime}
+          onUnitDroppedTime={setUnitDroppedTime}
+          onChange={onChange}
         />
       ) : (
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <span className="text-xs text-muted-foreground">
-            {gt({ context: "before a time of day, as in: Monday at 09:00" })`at`}
-          </span>
-          <Input
-            nativeInput
-            size="sm"
-            type="time"
-            className="w-32"
-            aria-label={gt({ context: "time of day" })`Time`}
-            value={preset.time}
-            onChange={(event) => {
-              if (/^\d{2}:\d{2}$/.test(event.target.value)) {
-                onChange({ ...preset, time: event.target.value });
-              }
-            }}
-          />
-        </div>
+        <TimeOfDayField time={preset.time} onChange={(time) => onChange({ ...preset, time })} />
       )}
+    </InputGroup>
+  );
+}
+
+function TimeOfDayField(props: {
+  time: string;
+  onChange: (time: string) => void;
+  onRemove?: () => void;
+  autoFocus?: boolean;
+}) {
+  const gt = useGT();
+  return (
+    <div className="flex items-center ps-2">
+      <span className="text-muted-foreground">
+        {gt({ context: "before a time of day, as in: Monday at 09:00" })`at`}
+      </span>
+      <Input
+        nativeInput
+        unstyled
+        size="sm"
+        type="time"
+        className="inline-flex"
+        aria-label={gt({ context: "time of day" })`Time`}
+        autoFocus={props.autoFocus}
+        value={props.time}
+        onChange={(event) => {
+          if (/^\d{2}:\d{2}$/.test(event.target.value)) props.onChange(event.target.value);
+        }}
+      />
+      {props.onRemove ? (
+        <Button
+          variant="ghost-muted"
+          size="icon-xs"
+          aria-label={gt`Remove the time`}
+          onClick={props.onRemove}
+        >
+          <XIcon />
+        </Button>
+      ) : null}
     </div>
   );
 }
 
-function DurationFields(props: { minutes: number; onChange: (minutes: number) => void }) {
+function DurationFields(props: {
+  preset: AfterPreset;
+  addTime: string;
+  savedMinutes: number | undefined;
+  unitDroppedTime: string | undefined;
+  onUnitDroppedTime: (time: string | undefined) => void;
+  onChange: (preset: AfterPreset) => void;
+}) {
   const gt = useGT();
   const m = useMessages();
-  // The chosen unit stays put while stepping, so 59 → 60 minutes does not jump to hours.
-  const [chosenUnit, setChosenUnit] = useState(() => splitMinutes(props.minutes).unit);
+  const { minutes, time } = props.preset;
+  // The chosen unit stays put when the amount fits a larger one, so 24 hours stays in hours.
+  const [chosenUnit, setChosenUnit] = useState(() => splitMinutes(minutes).unit);
   const unit =
-    props.minutes % UNIT_MINUTES[chosenUnit] === 0 ? chosenUnit : splitMinutes(props.minutes).unit;
-  const amount = props.minutes / UNIT_MINUTES[unit];
-  const maxAmount = Math.floor(MAX_SNOOZE_PRESET_MINUTES / UNIT_MINUTES[unit]);
-  // Typing stays local until the field commits (blur, Enter, or a step), so half-typed
-  // values never reach the server.
-  const [draft, setDraft] = useState<number | null>(amount);
-  const [draftSource, setDraftSource] = useState(`${props.minutes}:${unit}`);
-  if (draftSource !== `${props.minutes}:${unit}`) {
-    setDraftSource(`${props.minutes}:${unit}`);
-    setDraft(amount);
-  }
+    time !== undefined
+      ? "days"
+      : minutes % UNIT_MINUTES[chosenUnit] === 0
+        ? chosenUnit
+        : splitMinutes(minutes).unit;
+  const amount = minutes / UNIT_MINUTES[unit];
+  const saved = props.savedMinutes === undefined ? undefined : splitMinutes(props.savedMinutes);
+  const amounts = amountChoices(unit, saved?.unit === unit ? [amount, saved.amount] : [amount]);
+  // Adding or removing the time replaces the button just pressed. Focus moves to its
+  // replacement, so the list does not read the lost focus as leaving it and re-sort.
+  const [focusAfterToggle, setFocusAfterToggle] = useState(false);
   return (
-    <div className="flex min-w-0 flex-wrap items-center gap-2">
-      <NumberField
-        size="sm"
-        className="w-32"
-        min={1}
-        max={maxAmount}
-        step={1}
-        value={draft}
-        onValueChange={setDraft}
-        onValueCommitted={(value) => {
-          if (value === null) {
-            setDraft(amount);
-            return;
-          }
-          const next = Math.min(maxAmount, Math.max(1, Math.round(value)));
-          setDraft(next);
-          if (next !== amount) props.onChange(next * UNIT_MINUTES[unit]);
+    <>
+      <Select
+        value={String(amount)}
+        items={Object.fromEntries(amounts.map((value) => [String(value), String(value)]))}
+        onValueChange={(value) => {
+          const next = Number(value);
+          if (Number.isInteger(next) && next !== amount)
+            props.onChange({ ...props.preset, minutes: next * UNIT_MINUTES[unit] });
         }}
       >
-        <NumberFieldGroup>
-          <NumberFieldDecrement aria-label={gt`Decrease`} />
-          <NumberFieldInput aria-label={gt`Amount`} onKeyDown={commitNumberFieldOnEnter} />
-          <NumberFieldIncrement aria-label={gt`Increase`} />
-        </NumberFieldGroup>
-      </NumberField>
+        <SelectTrigger variant="ghost" size="sm" aria-label={gt`Amount`}>
+          <SelectValue />
+        </SelectTrigger>
+        <SelectPopup>
+          {amounts.map((value) => (
+            <SelectItem hideIndicator key={value} value={String(value)}>
+              {value}
+            </SelectItem>
+          ))}
+        </SelectPopup>
+      </Select>
       <Select
         value={unit}
         items={Object.fromEntries(
@@ -485,17 +536,20 @@ function DurationFields(props: { minutes: number; onChange: (minutes: number) =>
           ]),
         )}
         onValueChange={(value) => {
-          if (value === "minutes" || value === "hours" || value === "days") {
-            setChosenUnit(value);
-            props.onChange(Math.min(amount * UNIT_MINUTES[value], MAX_SNOOZE_PRESET_MINUTES));
-          }
+          if (value !== "minutes" && value !== "hours" && value !== "days") return;
+          setChosenUnit(value);
+          setFocusAfterToggle(false);
+          const next = Math.min(amount * UNIT_MINUTES[value], MAX_SNOOZE_PRESET_MINUTES);
+          const restored = value === "days" ? (time ?? props.unitDroppedTime) : undefined;
+          if (value !== "days" && time !== undefined) props.onUnitDroppedTime(time);
+          props.onChange(
+            restored === undefined
+              ? { kind: "after", minutes: next }
+              : { kind: "after", minutes: next, time: restored },
+          );
         }}
       >
-        <SelectTrigger
-          size="sm"
-          className="w-28"
-          aria-label={gt({ context: "unit of time" })`Unit`}
-        >
+        <SelectTrigger variant="ghost" size="sm" aria-label={gt({ context: "unit of time" })`Unit`}>
           <SelectValue />
         </SelectTrigger>
         <SelectPopup>
@@ -506,6 +560,42 @@ function DurationFields(props: { minutes: number; onChange: (minutes: number) =>
           ))}
         </SelectPopup>
       </Select>
-    </div>
+      {time !== undefined || unit === "days" ? (
+        // The divider is this part's left border, pulled 1px out so the group's clipping hides it
+        // when the part wraps to start a line. Its own clip keeps touch hit areas on its line, so a
+        // tap on the unit above cannot reach the remove button.
+        <div className="relative -ms-px flex self-stretch overflow-hidden border-s">
+          {time !== undefined ? (
+            <TimeOfDayField
+              time={time}
+              onChange={(next) => props.onChange({ ...props.preset, time: next })}
+              onRemove={() => {
+                setFocusAfterToggle(true);
+                props.onUnitDroppedTime(undefined);
+                props.onChange({ kind: "after", minutes });
+              }}
+              autoFocus={focusAfterToggle}
+            />
+          ) : (
+            <Button
+              variant="ghost-muted"
+              size="xs"
+              className="self-center"
+              aria-label={gt`Add a time of day`}
+              autoFocus={focusAfterToggle}
+              onClick={() => {
+                setFocusAfterToggle(true);
+                props.onChange({ ...props.preset, time: props.addTime });
+              }}
+            >
+              <PlusIcon />
+              {gt({
+                context: "adds a time of day to a duration in days, as in: In 3 days at 09:00",
+              })`time`}
+            </Button>
+          )}
+        </div>
+      ) : null}
+    </>
   );
 }

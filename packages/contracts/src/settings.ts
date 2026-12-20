@@ -129,16 +129,30 @@ export const SnoozePresetDay = Schema.Literals([
   "sunday",
 ]);
 export type SnoozePresetDay = typeof SnoozePresetDay.Type;
-/** `after` wakes a fixed time from now. `at` wakes at a local time; a weekday is its next occurrence after today. */
+const SnoozePresetTime = Schema.String.check(Schema.isPattern(/^([01]\d|2[0-3]):[0-5]\d$/));
+const SnoozeAfterPresetWire = Schema.Struct({
+  kind: Schema.Literal("after"),
+  minutes: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: MAX_SNOOZE_PRESET_MINUTES })),
+  time: Schema.optionalKey(SnoozePresetTime),
+});
+/**
+ * `after` wakes a fixed time from now; with `time` (whole days only) it wakes at that local time
+ * that many days ahead. Clients that predate `time` drop it and wake at the clock time instead.
+ * `at` wakes at a local time; a weekday is its next occurrence after today.
+ */
 export const SnoozePresetSetting = Schema.Union([
-  Schema.Struct({
-    kind: Schema.Literal("after"),
-    minutes: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: MAX_SNOOZE_PRESET_MINUTES })),
-  }),
+  SnoozeAfterPresetWire.check(
+    Schema.makeFilter(
+      (preset: typeof SnoozeAfterPresetWire.Type) =>
+        preset.time === undefined ||
+        preset.minutes % (24 * 60) === 0 ||
+        "A snooze option with a time of day must last whole days.",
+    ),
+  ),
   Schema.Struct({
     kind: Schema.Literal("at"),
     day: SnoozePresetDay,
-    time: Schema.String.check(Schema.isPattern(/^([01]\d|2[0-3]):[0-5]\d$/)),
+    time: SnoozePresetTime,
   }),
 ]);
 export type SnoozePresetSetting = typeof SnoozePresetSetting.Type;

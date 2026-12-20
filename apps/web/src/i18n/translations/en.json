@@ -19606,10 +19606,11 @@
   "ddeef0c04500cfb2": "When",
   "826fef78c75deb51": "at",
   "f2fa64d0e10aef83": "Time",
-  "1da5390b7fc0b145": "Decrease",
+  "2b1c407eea9e7336": "Remove the time",
   "a9d12fc831bed0a8": "Amount",
-  "fb81ab8ccef840ae": "Increase",
   "dfaf91038762f8cb": "Unit",
+  "0db30cc4e7297f97": "Add a time of day",
+  "4b863b8b2e121e67": "time",
   "61c679fe5bf0e3ee": "Add option",
   "deba65f5e2f62288": [
     "Up to ",

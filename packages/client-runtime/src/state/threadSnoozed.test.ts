@@ -10,6 +10,7 @@ import {
   canSnooze,
   effectiveSnoozed,
   hasUnseenRunFailure,
+  pickSnoozePreset,
   resolveSnoozePresets,
   threadWokeAt,
   isThreadWokeUnseen,
@@ -273,6 +274,24 @@ describe("resolveSnoozePresets", () => {
     });
     expect(presets.map((preset) => preset.id)).toEqual(["at:monday:09:00", "indefinite"]);
     expect(new Date(presets[0]!.snoozedUntil)).toEqual(localDate(2026, 4, 20, 9));
+  });
+
+  it("wakes a whole-day duration at its time of day and keeps the shown wake past midnight", () => {
+    // Wednesday 20:00.
+    const presets: ReadonlyArray<SnoozePresetSetting> = [
+      { kind: "at", day: "tomorrow", time: "09:00" },
+      { kind: "after", minutes: 3 * 24 * 60, time: "09:00" },
+      { kind: "after", minutes: 24 * 60, time: "09:00" },
+    ];
+    const now = localDate(2026, 4, 8, 20);
+    expect(menu(now, presets)).toEqual(["Tomorrow 9:00", "In 3 days Sat 9:00"]);
+    const picked = pickSnoozePreset({
+      shown: resolveSnoozePresets(now, { presets }),
+      id: "after:4320:09:00",
+      now: localDate(2026, 4, 9, 0, 30),
+      presets,
+    });
+    expect(picked?.snoozedUntil).toBe(localDate(2026, 4, 11, 9).toISOString());
   });
 
   it("keeps Tomorrow on the next calendar day across Nuuk's spring DST gap", () => {
