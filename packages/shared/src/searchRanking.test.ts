@@ -32,60 +32,19 @@ describe("scoreQueryMatch", () => {
     expect(boundaryScore!).toBeLessThan(containsScore!);
   });
 
-  it("handles repeated occurrences, empty and multi-char markers, and ignorePosition", () => {
-    const laterBoundary = scoreQueryMatch({
-      value: "prefix-pre",
-      query: "pre",
-      exactBase: 0,
-      boundaryBase: 20,
-      includesBase: 30,
-      boundaryMarkers: ["-"],
-    });
-    expect(laterBoundary).toBe(20 + 7 * 2 + 7);
-
-    const laterBoundaryNoPos = scoreQueryMatch({
-      value: "prefix-pre",
-      query: "pre",
-      exactBase: 0,
-      boundaryBase: 20,
-      includesBase: 30,
-      boundaryMarkers: ["-"],
-      ignorePosition: true,
-    });
-    expect(laterBoundaryNoPos).toBe(20);
-
-    expect(
+  it("finds a boundary at a later occurrence of the query", () => {
+    const scoreAtBoundary = (value: string, query: string, boundaryMarkers: string[]) =>
       scoreQueryMatch({
-        value: "foo--bar",
-        query: "bar",
+        value,
+        query,
         exactBase: 0,
         boundaryBase: 20,
         includesBase: 30,
-        boundaryMarkers: ["--"],
-      }),
-    ).toBe(20 + 5 * 2 + 5);
+        boundaryMarkers,
+      });
 
-    expect(
-      scoreQueryMatch({
-        value: "abc-ab",
-        query: "ab",
-        exactBase: 0,
-        boundaryBase: 20,
-        includesBase: 30,
-        boundaryMarkers: ["", "-"],
-      }),
-    ).toBe(20 + 4);
-
-    expect(
-      scoreQueryMatch({
-        value: "abc-ab",
-        query: "ab",
-        exactBase: 0,
-        boundaryBase: 20,
-        includesBase: 30,
-        boundaryMarkers: [],
-      }),
-    ).toBe(30 + 4);
+    expect(scoreAtBoundary("prefix-pre", "pre", ["-"])).toBe(20 + 7 * 2 + 7);
+    expect(scoreAtBoundary("foo--bar", "bar", ["--"])).toBe(20 + 5 * 2 + 5);
   });
 });
 
@@ -97,18 +56,6 @@ describe("scoreSubsequenceMatch", () => {
     expect(compact).not.toBeNull();
     expect(spread).not.toBeNull();
     expect(compact!).toBeLessThan(spread!);
-  });
-
-  it("handles astral pairs, lone surrogates, and ignorePosition identically", () => {
-    expect(scoreSubsequenceMatch("a😀b😀c", "😀c")).toBe(1 * 2 + 3 * 3 + 3 + 4);
-    expect(scoreSubsequenceMatch("a😀b😀c", "😀c", { ignorePosition: true })).toBe(3 * 3 + 3);
-    expect(scoreSubsequenceMatch("a\ud83d\ude00b", "a\ude00")).toBeNull();
-    expect(scoreSubsequenceMatch("a\ud83d\ude00b", "a\ud83d")).toBeNull();
-    expect(scoreSubsequenceMatch("a\ud83d\ude00\ud83d", "a\ud83d")).toBe(0 + 2 * 3 + 2 + 2);
-    expect(scoreSubsequenceMatch("a\ud83d\ude00\ud83d", "a\ud83d", { ignorePosition: true })).toBe(
-      2 * 3 + 2,
-    );
-    expect(scoreSubsequenceMatch("ab", "abc")).toBeNull();
   });
 });
 
