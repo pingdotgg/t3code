@@ -248,9 +248,14 @@ export function FloatingBotHost() {
   useEffect(() => {
     if (!isElectron) return;
     const stopToggle = window.desktopBridge?.onBotShortcut?.((shortcutTarget) => {
-      if (shortcutTarget === "floating") {
+      if (shortcutTarget === "floating" || shortcutTarget === "floating-elsewhere") {
         const { open, stash } = useFloatingBotStore.getState();
-        if (open && (stash !== null || focusedFloatingBotWindow() === undefined)) {
+        if (
+          open &&
+          (stash !== null ||
+            shortcutTarget === "floating-elsewhere" ||
+            focusedFloatingBotWindow() === undefined)
+        ) {
           unstashFloatingBot();
           void window.desktopBridge?.showFloatingBot?.();
           return;

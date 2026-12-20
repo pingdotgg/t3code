@@ -854,18 +854,14 @@ export const make = Effect.gen(function* () {
               // The shortcut is global, so it also fires while this app has focus. There it
               // belongs to the main window's bot pane; the floating panel is for other apps.
               const focused = Electron.BrowserWindow.getFocusedWindow();
-              // The panel can keep the focus on a Space the user left, where the page would close
-              // it; the user wants it on this Space instead.
-              if (
-                focused !== null &&
-                focused === floatingBotWindow &&
-                floatingBotGlass?.isOnActiveSpace() === false
-              ) {
-                yield* showFloatingBot;
-                return;
-              }
+              // The panel can keep the focus on a Space the user left; the page brings it here
+              // instead of closing it.
               const target: BotShortcutTarget =
-                focused === null || focused === floatingBotWindow ? "floating" : "pane";
+                focused !== null && focused !== floatingBotWindow
+                  ? "pane"
+                  : focused !== null && floatingBotGlass?.isOnActiveSpace() === false
+                    ? "floating-elsewhere"
+                    : "floating";
               main.value.webContents.send(BOT_SHORTCUT_CHANNEL, target);
               return;
             }
@@ -2090,50 +2086,6 @@ export const make = Effect.gen(function* () {
     runFork(dispatchRendererEvent(SYSTEM_RESUME_CHANNEL, undefined, { reveal: false }));
   });
 
-  const showFloatingBot = Effect.gen(function* () {
-    const panel = floatingBotWindow;
-    if (!panel || panel.isDestroyed()) return "none" as FloatingBotNativeGlassKind;
-    const generation = ++floatingBotVisibilityGeneration;
-    const ready = floatingBotGlassReady;
-    const glass = floatingBotGlass ?? (ready ? yield* Effect.promise(() => ready) : null);
-    if (
-      panel.isDestroyed() ||
-      floatingBotWindow !== panel ||
-      floatingBotVisibilityGeneration !== generation
-    ) {
-      return "none" as FloatingBotNativeGlassKind;
-    }
-    const main = yield* electronWindow.main;
-    yield* Effect.sync(() => {
-      if (Option.isSome(main) && !main.value.isDestroyed()) {
-        holdBackgroundThrottlingOff(main.value.webContents, "floating-bot", true);
-      }
-      const cursor = Electron.screen.getCursorScreenPoint();
-      const display = Electron.screen.getDisplayNearestPoint(cursor);
-      const area = floatingBotPlacementArea(display.workArea);
-      const box = computeFloatingBotPanelBounds(
-        area,
-        floatingBotOffsetByDisplay.get(display.id),
-        floatingBotTargetSize,
-      );
-      // A shown panel keeps its window: placing it again would resize it while visible.
-      const landed =
-        panel.isVisible() && floatingBotBox !== null
-          ? floatingBotBox
-          : placeFloatingBot(panel, box, 0);
-      stopFloatingBotHoverWatch();
-      // A click on the transparent margin must reach the app below before the pointer has moved.
-      const overMargin = isPointOverFloatingBotMargin(cursor, landed);
-      floatingBotIgnoreMouse = overMargin;
-      if (overMargin) panel.setIgnoreMouseEvents(true, { forward: true });
-      else panel.setIgnoreMouseEvents(false);
-      panel.show();
-      panel.focus();
-      if (overMargin) startFloatingBotHoverWatch();
-    });
-    return glass?.kind ?? "none";
-  }).pipe(Effect.withSpan("desktop.window.showFloatingBot"));
-
   return DesktopWindow.of({
     createMain: createMain.pipe(Effect.flatMap(requireWindow)),
     ensureMain: ensureMain.pipe(Effect.flatMap(requireWindow)),
@@ -2218,7 +2170,49 @@ export const make = Effect.gen(function* () {
         allowedFloatingBotName = name;
       });
     }),
-    showFloatingBot,
+    showFloatingBot: Effect.gen(function* () {
+      const panel = floatingBotWindow;
+      if (!panel || panel.isDestroyed()) return "none" as FloatingBotNativeGlassKind;
+      const generation = ++floatingBotVisibilityGeneration;
+      const ready = floatingBotGlassReady;
+      const glass = floatingBotGlass ?? (ready ? yield* Effect.promise(() => ready) : null);
+      if (
+        panel.isDestroyed() ||
+        floatingBotWindow !== panel ||
+        floatingBotVisibilityGeneration !== generation
+      ) {
+        return "none" as FloatingBotNativeGlassKind;
+      }
+      const main = yield* electronWindow.main;
+      yield* Effect.sync(() => {
+        if (Option.isSome(main) && !main.value.isDestroyed()) {
+          holdBackgroundThrottlingOff(main.value.webContents, "floating-bot", true);
+        }
+        const cursor = Electron.screen.getCursorScreenPoint();
+        const display = Electron.screen.getDisplayNearestPoint(cursor);
+        const area = floatingBotPlacementArea(display.workArea);
+        const box = computeFloatingBotPanelBounds(
+          area,
+          floatingBotOffsetByDisplay.get(display.id),
+          floatingBotTargetSize,
+        );
+        // A shown panel keeps its window: placing it again would resize it while visible.
+        const landed =
+          panel.isVisible() && floatingBotBox !== null
+            ? floatingBotBox
+            : placeFloatingBot(panel, box, 0);
+        stopFloatingBotHoverWatch();
+        // A click on the transparent margin must reach the app below before the pointer has moved.
+        const overMargin = isPointOverFloatingBotMargin(cursor, landed);
+        floatingBotIgnoreMouse = overMargin;
+        if (overMargin) panel.setIgnoreMouseEvents(true, { forward: true });
+        else panel.setIgnoreMouseEvents(false);
+        panel.show();
+        panel.focus();
+        if (overMargin) startFloatingBotHoverWatch();
+      });
+      return glass?.kind ?? "none";
+    }).pipe(Effect.withSpan("desktop.window.showFloatingBot")),
     hideFloatingBot: Effect.gen(function* () {
       const main = yield* electronWindow.main;
       yield* Effect.sync(() => {
