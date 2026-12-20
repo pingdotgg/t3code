@@ -91,7 +91,8 @@ export function originRepositoryPath(repository: string): string {
   return `/v1/origin/repos/${repository.split("/").map(encodeURIComponent).join("/")}`;
 }
 
-const ORIGIN_WEB_REPOSITORY_PATH = /^\/codebase\/([^/]+\/[^/]+?)(?:\/(?:tree|blob)\/.+)?\/?$/u;
+const ORIGIN_WEB_REPOSITORY_PATH =
+  /^\/codebase\/([^/]+\/[^/]+?)(?:\/(?:tree|blob|commits?|pulls?)(?:\/|$)|\/?$)/u;
 
 const INVALID_REPOSITORY_SEGMENT = /[\s:@?#\\]/u;
 
