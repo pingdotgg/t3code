@@ -196,6 +196,7 @@ describe("detectComposerTrigger", () => {
     "$1,000",
     "£2e6",
     "raise $10k.",
+    "[budget $50]",
     "*about $20/month*",
     "**Total: $5**",
     "~~was $10~~",
