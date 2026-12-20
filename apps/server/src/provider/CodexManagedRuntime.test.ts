@@ -47,6 +47,7 @@ it.live.each([
       yield* fs.writeFileString(path.join(sharedHome, "config.toml"), "# shared config\n");
       let renewals = 0;
       let failCatalog = false;
+      let catalogRequests = 0;
       let leases = 0;
       const executable = {
         executablePath:
@@ -66,6 +67,7 @@ it.live.each([
             ].includes(request.url),
           );
           if (request.url === "https://api.openai.com/v1/models") {
+            catalogRequests++;
             assert.deepEqual(
               UrlParams.getFirst(request.urlParams, "client_version"),
               Option.some("0.156.1"),
@@ -273,17 +275,17 @@ it.live.each([
               "renewed-refresh",
             );
             assert.equal((yield* runtime.resolve).revision, effective.revision);
+            const catalogFlag = args.find((arg) => arg.startsWith("model_catalog_json="))!;
+            // A recent catalog is reused without another request.
+            assert.equal(catalogRequests, 1);
+            yield* fs.utimes(JSON.parse(catalogFlag.slice("model_catalog_json=".length)), 0, 0);
             failCatalog = true;
             const fallback = yield* runtime.resolve;
             failCatalog = false;
+            assert.equal(catalogRequests, 2);
             assert.equal(fallback.revision, effective.revision);
             // A failed refresh keeps the last audio-free catalog instead of Codex's own fetch.
-            assert.equal(
-              codexAppServerArgs(fallback.config.launchArgs).find((arg) =>
-                arg.startsWith("model_catalog_json="),
-              ),
-              args.find((arg) => arg.startsWith("model_catalog_json=")),
-            );
+            assert.include(codexAppServerArgs(fallback.config.launchArgs), catalogFlag);
             const replaced = yield* encodeJson({ ...saved, subject: "replacement-user" });
             yield* store.set(new TextEncoder().encode(replaced));
             const refused = yield* runHelper;

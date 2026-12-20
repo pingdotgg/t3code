@@ -1,9 +1,11 @@
 import { resolveManagedCodexHomeLayout } from "./CodexManagedHome.ts";
 import { CodexSettings, ProviderSetupError, type ProviderInstanceId } from "@t3tools/contracts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as HttpClient from "effect/http/HttpClient";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as ServerConfig from "../config.ts";
@@ -24,6 +26,7 @@ export interface CodexEffectiveRuntime {
 }
 const decodeSettings = Schema.decodeSync(CodexSettings);
 const encodeCatalogJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+const MODEL_CATALOG_MAX_AGE_MS = 5 * 60_000;
 const managedCodexLaunchArgs = (
   command: string,
   args: ReadonlyArray<string>,
@@ -82,6 +85,17 @@ export const makeCodexManagedRuntime = Effect.fn("makeCodexManagedRuntime")(func
         options.instanceId,
         `model-catalog-${profileKey}.json`,
       );
+      const writtenAt = yield* fs.stat(catalogPath).pipe(
+        Effect.map((info) => Option.getOrUndefined(info.mtime)?.getTime()),
+        Effect.orElseSucceed(() => undefined),
+      );
+      // Every session open resolves the runtime; a recent catalog spares it the request.
+      if (
+        writtenAt !== undefined &&
+        (yield* Clock.currentTimeMillis) - writtenAt < MODEL_CATALOG_MAX_AGE_MS
+      ) {
+        return catalogPath;
+      }
       // Never fail runtime resolution or log tokens/bodies on catalog fetch or write errors.
       const refreshed = yield* fetchChatGptCatalog(accessToken, { clientVersion }).pipe(
         Effect.map(stripAudioFromModelCatalog),
@@ -98,9 +112,7 @@ export const makeCodexManagedRuntime = Effect.fn("makeCodexManagedRuntime")(func
         Effect.orElseSucceed(() => false),
       );
       // Without a catalog Codex fetches its own, which brings audio back; reuse the last one.
-      const usable =
-        refreshed || (yield* fs.exists(catalogPath).pipe(Effect.orElseSucceed(() => false)));
-      return usable ? catalogPath : undefined;
+      return refreshed || writtenAt !== undefined ? catalogPath : undefined;
     },
     (effect) =>
       effect.pipe(
