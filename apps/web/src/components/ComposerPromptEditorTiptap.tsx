@@ -82,7 +82,10 @@ import {
   collapseShownMarkdownSource,
   ComposerMarkdownSourceExtension,
 } from "~/composer-markdown-source";
-import { inlineMarkdownUnitMarks, MARKDOWN_SOURCE_MARK } from "~/composer-rich-text";
+import {
+  inlineMarkdownUnitMarks,
+  MARKDOWN_SOURCE_MARK,
+} from "@t3tools/client-runtime/composer-editor/rich-text";
 import {
   collectComposerPromptInlineTokens,
   selectionTouchesMentionBoundary,

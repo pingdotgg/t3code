@@ -12,6 +12,7 @@ import {
   formatInlineContextReference,
   inlineContextReferenceReplacement,
 } from "../lib/composerContextReferences";
+import { MARKDOWN_SOURCE_MARK } from "@t3tools/client-runtime/composer-editor/rich-text";
 import { markAsClipboardEdit } from "../composer-undo-grouping";
 
 const INSERTION_ORDER_META = "composerAttachmentInsertionOrder";
@@ -63,14 +64,23 @@ export function captureComposerAttachmentInsertion(editor: Editor) {
       const { parent } = editor.state.doc.resolve(from);
       const acceptsReference =
         !parent.isTextblock || parent.type.contentMatch.matchType(nodeType) !== null;
+      // Inside shown Markdown source, keep the reference in the source so its delimiters still pair.
+      const sourceMarks = editor.state.doc
+        .resolve(from)
+        .marks()
+        .filter((mark) => mark.type.name === MARKDOWN_SOURCE_MARK);
       const content = acceptsReference
         ? references.flatMap((reference) => [
-            nodeType.create({ ...reference, source: formatInlineContextReference(reference) }),
-            editor.schema.text(" "),
+            nodeType.create(
+              { ...reference, source: formatInlineContextReference(reference) },
+              null,
+              sourceMarks,
+            ),
+            editor.schema.text(" ", sourceMarks),
           ])
         : [editor.schema.text(edit.text)];
       if (parent.isTextblock && acceptsReference && edit.text.startsWith(" "))
-        content.unshift(editor.schema.text(" "));
+        content.unshift(editor.schema.text(" ", sourceMarks));
       const replaceEnd = flatToPm(map, markdownToFlat(map, edit.end));
       const tr = editor.state.tr;
       if (parent.isTextblock && acceptsReference && edit.text.startsWith("\n")) tr.split(from);

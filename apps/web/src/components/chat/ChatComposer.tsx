@@ -210,6 +210,7 @@ import {
   composerContextRecordsFromDraft,
 } from "../composerContextPresentation";
 import { useOpenPrLink } from "~/lib/openPullRequestLink";
+import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import {
   collectInlineContextIds,
   type ComposerContextReference,
@@ -217,7 +218,6 @@ import {
   formatInlineContextReference,
   insertInlineContextReference,
   inlineContextReferenceReplacement,
-  leadingBoundary,
 } from "~/lib/composerContextReferences";
 import {
   attachmentContextRecord,

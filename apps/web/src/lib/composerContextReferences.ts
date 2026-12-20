@@ -1,8 +1,8 @@
+import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import type { ComposerContextId, ComposerContextKind } from "@t3tools/contracts";
 import {
   collectComposerContextReferences,
   formatComposerContextReference,
-  isInsideMarkdownCode,
   replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
 
@@ -36,19 +36,6 @@ export function collectInlineContextIds(prompt: string): string[] {
 
 export function stripInlineContextReferences(prompt: string): string {
   return replaceComposerContextReferences(prompt, () => "");
-}
-
-const FENCE_LINE = /^[ \t>]*(?:`{3,}|~{3,})[ \t\r]*$/;
-
-export function leadingBoundary(prompt: string, start: number): "" | " " | "\n" {
-  // Text after a closing fence on its line keeps the code block open and swallows the chip.
-  const line = prompt.slice(prompt.lastIndexOf("\n", start - 1) + 1, start);
-  if (FENCE_LINE.test(line)) {
-    // A closing fence's code range also covers its trailing whitespace.
-    const fenceEnd = start + prompt.slice(start).search(/[^ \t\r]|$/);
-    if (!isInsideMarkdownCode(prompt, fenceEnd)) return "\n";
-  }
-  return /\s/.test(prompt[start - 1] ?? " ") ? "" : " ";
 }
 
 export function inlineContextReferenceReplacement(
