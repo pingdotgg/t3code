@@ -45,7 +45,10 @@ function logPathHydrationWarning(message: string, error?: unknown): void {
 const CLAUDE_CLOUD_PROVIDER_ENV_NAMES = {
   CLAUDE_CODE_USE_BEDROCK: [
     "AWS_REGION",
+    "AWS_DEFAULT_REGION",
     "AWS_PROFILE",
+    "AWS_CONFIG_FILE",
+    "AWS_SHARED_CREDENTIALS_FILE",
     "AWS_ACCESS_KEY_ID",
     "AWS_SECRET_ACCESS_KEY",
     "AWS_SESSION_TOKEN",
@@ -65,6 +68,11 @@ const CLAUDE_CLOUD_PROVIDER_ENV_NAMES = {
     "ANTHROPIC_FOUNDRY_BASE_URL",
     "ANTHROPIC_FOUNDRY_API_KEY",
     "ANTHROPIC_FOUNDRY_AUTH_TOKEN",
+    // Entra ID service principal, read by Azure's DefaultAzureCredential when no key is set.
+    "AZURE_TENANT_ID",
+    "AZURE_CLIENT_ID",
+    "AZURE_CLIENT_SECRET",
+    "AZURE_CLIENT_CERTIFICATE_PATH",
     "CLAUDE_CODE_SKIP_FOUNDRY_AUTH",
   ],
 } as const;
@@ -160,6 +168,11 @@ function applyLoginShellEnvironment(
   applyClaudeCloudProviderEnvironment(env, shellEnvironment);
 }
 
+// Claude Code's own reading of a switch: "0" or "false" leaves the backend off.
+function isClaudeEnvTruthy(value: string | undefined): boolean {
+  return ["1", "true", "yes", "on"].includes(value?.trim().toLowerCase() ?? "");
+}
+
 // A WSL backend, systemd or launchd reads no profile, so a cloud backend exported there would
 // leave Claude on first-party Anthropic, signed out. Only a backend the profile turns on is
 // copied, so a stray AWS_PROFILE or model pin never reaches anyone else's Claude.
@@ -167,8 +180,11 @@ function applyClaudeCloudProviderEnvironment(
   env: NodeJS.ProcessEnv,
   shellEnvironment: Partial<Record<string, string>>,
 ): void {
+  // A switch the launcher set, even to "0", is its choice; the profile does not override it.
   if (CLAUDE_CLOUD_PROVIDER_SWITCHES.some((name) => env[name])) return;
-  const selected = CLAUDE_CLOUD_PROVIDER_SWITCHES.filter((name) => shellEnvironment[name]);
+  const selected = CLAUDE_CLOUD_PROVIDER_SWITCHES.filter((name) =>
+    isClaudeEnvTruthy(shellEnvironment[name]),
+  );
   if (selected.length === 0) return;
   for (const name of [
     ...selected,
