@@ -19,6 +19,19 @@ import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 
 import type { McpProviderSessionTools } from "@t3tools/provider-core/server/mcpSession";
 
+function awaitingLocalActivation(
+  settings: ServerSettings,
+  projectId: ProjectId | null,
+  name: string,
+) {
+  return (
+    settings.settingsSyncLocal.pendingMcpServers?.includes(name) &&
+    settings.mcpServers[name]?.enabled === false &&
+    (projectId === null ||
+      settings.projectSettingsOverrides[projectId]?.mcpServers?.[name]?.transport === undefined)
+  );
+}
+
 /**
  * A thread's tools from secret-materialized settings: project overrides, then
  * the thread's own, disabled servers dropped. The fingerprint covers the full
@@ -34,7 +47,9 @@ export function resolveAgentTools(
     threadOverrides,
   );
   const servers: ResolvedMcpServer[] = Object.entries(effective.mcpServers)
-    .filter(([, server]) => server.enabled)
+    .filter(
+      ([name, server]) => server.enabled && !awaitingLocalActivation(settings, projectId, name),
+    )
     .map(([name, server]) => ({ name, transport: server.transport }))
     .toSorted((left, right) => left.name.localeCompare(right.name));
   // A server T3 itself gives the agent has its own switch; the list only reaches the agent's own.
@@ -88,12 +103,13 @@ export function listAgentTools(input: {
   const mcpServers = Object.entries(project.mcpServers)
     .map(([name, server]): AgentToolsMcpServer => {
       const own = projectEntries !== undefined && Object.hasOwn(projectEntries, name);
+      const pending = awaitingLocalActivation(input.settings, input.projectId, name);
       return {
         name,
         summary: mcpServerTransportSummary(server.transport),
         definedBy: own && projectEntries[name]!.transport !== undefined ? "project" : "settings",
-        settingsEnabled: server.enabled,
-        enabled: effective.mcpServers[name]!.enabled,
+        settingsEnabled: !pending && server.enabled,
+        enabled: !pending && effective.mcpServers[name]!.enabled,
       };
     })
     .toSorted(byName);

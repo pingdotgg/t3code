@@ -1053,9 +1053,13 @@ const make = Effect.gen(function* () {
       ) {
         return false;
       }
+      const stored = current.providerInstances[itemId as ProviderInstanceId];
       const candidate = {
         ...current,
-        providerInstances: { ...current.providerInstances, [itemId]: instance },
+        providerInstances: {
+          ...current.providerInstances,
+          [itemId]: stored?.driver === instance.driver ? { ...stored, ...instance } : instance,
+        },
       };
       return managedProviders.vetWrite(current, candidate)._tag === "Allowed";
     },

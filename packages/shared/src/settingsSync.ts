@@ -313,9 +313,27 @@ function applySharedItem(
     }
   }
   if (options?.isItemAllowed?.(collection, itemId, candidate) === false) return;
-  return jsonEqual(local, candidate)
-    ? settings
-    : writeSyncedItem(settings, collection, itemId, candidate);
+  if (jsonEqual(local, candidate)) return settings;
+  const updated = writeSyncedItem(settings, collection, itemId, candidate);
+  if (collection !== "mcpServers" || candidate !== template) return updated;
+  // A thread can have a saved switch for this name before the template arrives.
+  const pending = settings.settingsSyncLocal.pendingMcpServers ?? [];
+  if (pending.includes(itemId)) return updated;
+  return {
+    ...updated,
+    settingsSyncLocal: { ...updated.settingsSyncLocal, pendingMcpServers: [...pending, itemId] },
+  };
+}
+
+function clearActivatedMcpServers(settings: ServerSettings): ServerSettings {
+  const pending = settings.settingsSyncLocal.pendingMcpServers;
+  if (!pending?.length) return settings;
+  const remaining = pending.filter((name) => settings.mcpServers[name]?.enabled === false);
+  if (remaining.length === pending.length) return settings;
+  return {
+    ...settings,
+    settingsSyncLocal: { ...settings.settingsSyncLocal, pendingMcpServers: remaining },
+  };
 }
 
 function receiveSharedItem(
@@ -494,6 +512,7 @@ function withSyncState(
 ): ServerSettings {
   const keys = [...deferred].sort();
   const local = {
+    ...settings.settingsSyncLocal,
     legacyKeys: legacy ? [...legacy].sort() : settings.settingsSyncLocal.legacyKeys,
     deferredModels: Object.fromEntries(
       keys.filter(isModelSelectionSyncedSettingKey).map((key) => [key, settings[key]]),
@@ -679,7 +698,7 @@ export function reconcileDiskSyncedSettings(input: {
 
   const nextStamp = createStampGenerator(entries, input.nowMs, input.envId);
   const resuming = previous?.syncSettingsEnabled === false && Object.keys(entries).length > 0;
-  let nextSettings = input.settings;
+  let nextSettings = clearActivatedMcpServers(input.settings);
   for (const key of SYNCED_SERVER_SETTING_KEYS) {
     if (input.isKeyLocked?.(key) === true) continue;
     const diskValue = readValue(nextSettings, key);
@@ -866,17 +885,18 @@ export function applyLocalPatchToSyncedSettings(input: {
   readonly options?: SettingsSyncApplyOptions | undefined;
 }): ServerSettings {
   const touched = new Set(touchedSyncedKeysForPatch(input.patch));
-  if (!(input.options?.enabled ?? input.nextSettings.syncSettingsEnabled)) {
-    if (input.nextSettings.deferredSyncedKeys.length === 0) return input.nextSettings;
-    const pending = new Set(input.nextSettings.deferredSyncedKeys.filter(isSyncedServerSettingKey));
+  const next = clearActivatedMcpServers(input.nextSettings);
+  if (!(input.options?.enabled ?? next.syncSettingsEnabled)) {
+    if (next.deferredSyncedKeys.length === 0) return next;
+    const pending = new Set(next.deferredSyncedKeys.filter(isSyncedServerSettingKey));
     for (const key of touched) pending.delete(key);
-    return withSyncState(input.nextSettings, pending);
+    return withSyncState(next, pending);
   }
 
   // On rejoin, preserve edits made during the pause as local choices.
   let settings = !(input.options?.enabled ?? input.previousSettings.syncSettingsEnabled)
     ? reconcileDiskSyncedSettings({
-        settings: input.nextSettings,
+        settings: next,
         previousSettings: input.previousSettings,
         envId: input.selfEnvId,
         nowMs: input.nowMs,
@@ -884,7 +904,7 @@ export function applyLocalPatchToSyncedSettings(input: {
         ...(input.options?.isItemAllowed ? { isItemAllowed: input.options.isItemAllowed } : {}),
         ...(input.options?.isKeyLocked ? { isKeyLocked: input.options.isKeyLocked } : {}),
       }).settings
-    : input.nextSettings;
+    : next;
 
   const overrides = input.patch.settingsSyncLocalOverrides ?? {};
   const sharedItems = input.patch.settingsSyncSharedItems ?? {};

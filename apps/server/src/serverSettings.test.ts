@@ -2633,7 +2633,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
           const client = ServerSettingsModule.redactServerSettingsForClient(
             {
               ...loaded,
-              settingsSyncLocal: { legacyKeys: ["threadGroupsEnabled"], deferredModels: {} },
+              settingsSyncLocal: {
+                ...loaded.settingsSyncLocal,
+                legacyKeys: ["threadGroupsEnabled"],
+              },
             },
             { secretReferences: true },
           );
@@ -2650,6 +2653,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
           );
           assert.deepEqual(stored.syncedSettings, saved.syncedSettings);
           assert.deepEqual(stored.mcpServers[name], loaded.mcpServers[name]);
+          assert.deepEqual(stored.settingsSyncLocal.pendingMcpServers, [name]);
         }).pipe(Effect.provide(layerServerSettings())),
     );
 
@@ -2891,6 +2895,74 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
           );
           assert.notInclude(JSON.stringify(rejoined.syncedSettings), "test-local");
         }).pipe(Effect.provide(layerServerSettings())),
+    );
+
+    it.effect(
+      "applies shared provider labels without replacing managed or stored launch settings",
+      () =>
+        Effect.gen(function* () {
+          const service = yield* ServerSettingsModule.ServerSettingsService;
+          const config = yield* ServerConfig.ServerConfig;
+          const fs = yield* FileSystem.FileSystem;
+          const id = ProviderInstanceId.make("work");
+          const key = syncedItemEntryKey("providerInstances", id);
+          const stored = { binaryPath: "/local/codex" };
+          yield* fs.writeFileString(
+            config.settingsPath,
+            JSON.stringify({
+              syncSettingsEnabled: true,
+              providerInstances: { [id]: { driver: "codex", enabled: false, config: stored } },
+            }),
+          );
+          const shared = yield* service.updateSettings({
+            settingsSyncSharedItems: { [key]: true },
+          });
+          const stamp = {
+            ms: shared.syncedSettings[key]!.stamp.ms + 1,
+            counter: 0,
+            envId: EnvironmentId.make("peer"),
+          };
+          const updated = yield* service.updateSettings({
+            mergeSyncedSettings: {
+              [key]: { value: { driver: "codex", displayName: "Shared label" }, stamp },
+              [syncedItemEntryKey("providerInstances", "denied")]: {
+                value: { driver: "opencode" },
+                stamp,
+              },
+              [syncedItemEntryKey("providerInstances", "incomplete")]: {
+                value: { displayName: "No driver" },
+                stamp,
+              },
+            },
+          });
+          assert.equal(updated.providerInstances[id]?.displayName, "Shared label");
+          assert.deepEqual(updated.providerInstances[id]?.config, { binaryPath: "/managed/codex" });
+          assert.isFalse(updated.providerInstances[id]?.enabled);
+          assert.isUndefined(updated.providerInstances[ProviderInstanceId.make("denied")]);
+          assert.isUndefined(updated.providerInstances[ProviderInstanceId.make("incomplete")]);
+          const disk = yield* decodeServerSettingsJson(
+            yield* fs.readFileString(config.settingsPath),
+          );
+          assert.deepEqual(disk.providerInstances[id]?.config, stored);
+        }).pipe(
+          Effect.provide(
+            layerServerSettings({
+              schemaVersion: 1,
+              organization: "Example",
+              limits: {
+                providers: {
+                  allowedDrivers: [ProviderDriverKind.make("codex")],
+                  instances: {
+                    [ProviderDriverKind.make("codex")]: {
+                      locked: true,
+                      binaryPath: "/managed/codex",
+                    },
+                  },
+                },
+              },
+            }),
+          ),
+        ),
     );
 
     it.effect("checks provider locks per item and accepts only known, allowed drivers", () =>

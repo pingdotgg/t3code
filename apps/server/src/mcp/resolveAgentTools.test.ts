@@ -1,11 +1,20 @@
 import {
   DEFAULT_SERVER_SETTINGS,
+  EnvironmentId,
+  syncedItemEntryKey,
   ProjectId,
   ProviderInstanceId,
   type ServerProvider,
   type ServerSettings,
+  type ServerSettingsPatch,
 } from "@t3tools/contracts";
 import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
+import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
+import {
+  applyLocalPatchToSyncedSettings,
+  mergeIncomingSyncedSettings,
+  reconcileDiskSyncedSettings,
+} from "@t3tools/shared/settingsSync";
 import { describe, expect, it } from "vite-plus/test";
 
 import { listAgentTools, resolveAgentTools } from "./resolveAgentTools.ts";
@@ -94,6 +103,68 @@ describe("listAgentTools", () => {
 });
 
 describe("resolveAgentTools", () => {
+  it("requires local activation before old switches can enable a received MCP template", () => {
+    const selfEnvId = EnvironmentId.make("notebook");
+    const key = syncedItemEntryKey("mcpServers", "docs");
+    const stamp = { ms: 1, counter: 0, envId: EnvironmentId.make("studio") };
+    const currentSettings = { ...DEFAULT_SERVER_SETTINGS, syncSettingsEnabled: true };
+    const incomingEntries = { [key]: { value: settings.mcpServers.docs, stamp } };
+    const overrides = { mcpServers: { docs: true } };
+    const received = mergeIncomingSyncedSettings({
+      selfEnvId,
+      currentSettings,
+      incomingEntries,
+    }).settings;
+    const edit = (previousSettings: ServerSettings, patch: ServerSettingsPatch) =>
+      applyLocalPatchToSyncedSettings({
+        selfEnvId,
+        previousSettings,
+        nextSettings: applyServerSettingsPatch(previousSettings, patch),
+        patch,
+        nowMs: 2,
+      });
+    const restarted = reconcileDiskSyncedSettings({
+      settings: received,
+      previousSettings: null,
+      envId: selfEnvId,
+      nowMs: 2,
+    }).settings;
+    const joined = edit(restarted, { settingsSyncLocalOverrides: { [key]: false } });
+    const unshared = edit(joined, { settingsSyncSharedItems: { [key]: false } });
+    const paused = edit(unshared, { syncSettingsEnabled: false });
+    const inherited = edit(paused, {
+      projectSettingsOverrides: { [projectId]: { mcpServers: { docs: { enabled: true } } } },
+    });
+    for (const host of [received, restarted, joined, unshared, paused, inherited]) {
+      expect(resolveAgentTools(host, projectId, overrides).servers).toEqual([]);
+      expect(
+        listAgentTools({ settings: host, projectId, overrides, providers: [] }).mcpServers[0]
+          ?.enabled,
+      ).toBe(false);
+    }
+    const own = edit(paused, {
+      projectSettingsOverrides: {
+        [projectId]: { mcpServers: { docs: settings.mcpServers.github } },
+      },
+    });
+    expect(resolveAgentTools(own, projectId, overrides).servers[0]?.transport).toEqual(
+      settings.mcpServers.github.transport,
+    );
+    const active = edit(paused, { mcpServers: { docs: settings.mcpServers.docs } });
+    expect(resolveAgentTools(active, projectId).servers.map((s) => s.name)).toEqual(["docs"]);
+    const removed = edit(paused, { mcpServers: { docs: null } });
+    const added = edit(removed, { mcpServers: { docs: settings.mcpServers.github } });
+    expect(resolveAgentTools(added, projectId, overrides).servers[0]?.transport).toEqual(
+      settings.mcpServers.github.transport,
+    );
+    const local = mergeIncomingSyncedSettings({
+      selfEnvId,
+      currentSettings: { ...settings, syncSettingsEnabled: true },
+      incomingEntries,
+    }).settings;
+    expect(resolveAgentTools(local, null).servers.map((s) => s.name)).toEqual(["docs"]);
+  });
+
   it("turns off only the agents' own servers, never one T3 gives them", () => {
     const off = { ...settings, disabledAgentMcpServers: ["figma", "docs", "tracker", "figma"] };
     const tools = resolveAgentTools(off, projectId);
