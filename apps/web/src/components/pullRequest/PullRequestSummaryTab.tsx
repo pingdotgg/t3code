@@ -989,6 +989,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
       }}
       tabIndex={-1}
       data-workspace-focus-default
+      aria-keyshortcuts="Space Shift+Space"
       className="h-full overflow-y-auto outline-none"
       data-pull-request-summary-scroll
     >

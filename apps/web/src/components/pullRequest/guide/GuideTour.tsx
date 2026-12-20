@@ -117,7 +117,7 @@ export function GuideTour({
       ref={scrollRef}
       tabIndex={-1}
       data-workspace-focus-default
-      aria-keyshortcuts="J K"
+      aria-keyshortcuts="J K Space Shift+Space"
       className="@container/guide h-full overflow-y-auto scrollbar-gutter-both outline-none"
     >
       <div className="mx-auto grid max-w-[100rem] gap-6 px-4 py-4 @min-[56rem]/guide:grid-cols-[16rem_minmax(0,1fr)] @min-[90rem]/guide:gap-8 @min-[90rem]/guide:px-6">

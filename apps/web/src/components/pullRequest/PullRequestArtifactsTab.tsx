@@ -140,6 +140,7 @@ export default function PullRequestArtifactsTab({
       key={page}
       tabIndex={-1}
       data-workspace-focus-default
+      aria-keyshortcuts="Space Shift+Space"
       className="min-h-0 overflow-y-auto px-4 pb-20 outline-none"
     >
       {error ? (
