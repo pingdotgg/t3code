@@ -23827,5 +23827,7 @@
   "2522e39d24c62c30": "Behålls lokalt",
   "012f2f5b52c0cbed": "Delad",
   "e6388474cc3f7067": "Använd delad version",
-  "aeee02ff2af85317": "Sluta dela mellan miljöer"
+  "aeee02ff2af85317": "Sluta dela mellan miljöer",
+  "945d51eefb352167": "En gäst har skickat ett meddelande till tråden. Läs det innan du snoozar tråden.",
+  "1e7db752035af50b": "Tråden håller fortfarande på att starta en omgång. Försök igen när den körs."
 }

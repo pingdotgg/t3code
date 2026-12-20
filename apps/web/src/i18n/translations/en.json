@@ -23688,5 +23688,7 @@
   "2522e39d24c62c30": "Kept local",
   "012f2f5b52c0cbed": "Shared",
   "e6388474cc3f7067": "Use shared version",
-  "aeee02ff2af85317": "Stop sharing across environments"
+  "aeee02ff2af85317": "Stop sharing across environments",
+  "945d51eefb352167": "A guest sent this thread a message. Review it before snoozing the thread.",
+  "1e7db752035af50b": "This thread is still starting a turn. Try again once it's running."
 }

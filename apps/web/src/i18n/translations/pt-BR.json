@@ -24003,5 +24003,7 @@
   "2522e39d24c62c30": "Mantido local",
   "012f2f5b52c0cbed": "Compartilhado",
   "e6388474cc3f7067": "Usar versão compartilhada",
-  "aeee02ff2af85317": "Parar de compartilhar entre ambientes"
+  "aeee02ff2af85317": "Parar de compartilhar entre ambientes",
+  "945d51eefb352167": "Um convidado enviou uma mensagem para esta thread. Revise-a antes de adiar a thread.",
+  "1e7db752035af50b": "Esta thread ainda está iniciando um turno. Tente novamente quando ela estiver em execução."
 }
