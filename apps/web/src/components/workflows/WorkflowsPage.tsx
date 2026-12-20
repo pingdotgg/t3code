@@ -4,7 +4,7 @@ import { EnvironmentId, type WorkflowRunSubject } from "@t3tools/contracts";
 import { Link, useNavigate, useRouter, useSearch } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 import { FileCode2Icon } from "lucide-react";
-import { lazy, Suspense, useEffect, useRef, useState, type MouseEvent } from "react";
+import { lazy, Suspense, useRef, useState, type MouseEvent } from "react";
 
 import { isElectron } from "~/env";
 import { type FileContextMenuAction, useFileContextMenu } from "../../fileContextMenu";
@@ -21,7 +21,7 @@ import {
 import { useWorkflowEnvironmentIds, useWorkflowsStarting } from "./useWorkflowEnvironmentIds";
 import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
-import { SidebarInset, useSidebar } from "../ui/sidebar";
+import { SidebarInset } from "../ui/sidebar";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import {
@@ -131,17 +131,6 @@ export function WorkflowsPage() {
       router.history.back();
     } else select({ ...env, ...scopeView, ...run });
   };
-  const sidebar = useSidebar();
-  // Workflows wants the width the threads sidebar takes, in either view; leaving gives it back.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- collapses the app sidebar while Workflows is open and restores it after
-  useEffect(() => {
-    const wasOpen = sidebar.open && !sidebar.isMobile;
-    if (wasOpen) sidebar.setOpen(false);
-    return () => {
-      if (wasOpen) sidebar.setOpen(true);
-    };
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- once per visit to Workflows
-  }, []);
   // An open file stays open while its environment is away, so a draft in it is not lost.
   const fileEnvironmentId =
     environmentId ?? (search.file === undefined || turnedOff ? null : asked);
@@ -375,16 +364,12 @@ export function WorkflowsPage() {
           ) : turnedOff ? (
             <WorkflowsEmpty
               title={gt`Workflows are off`}
-              description={
-                <T>
-                  Turn them on for this server in{" "}
-                  <Link to="/settings/labs" className="underline underline-offset-2">
-                    Settings → Labs
-                  </Link>
-                  .
-                </T>
-              }
-            />
+              description={gt`Enable Workflows in Labs settings for this server to start using automated runs.`}
+            >
+              <Button size="sm" render={<Link to="/settings/labs" />}>
+                {gt`Open Labs settings`}
+              </Button>
+            </WorkflowsEmpty>
           ) : environmentId === null ? (
             <WorkflowsEmpty
               title={gt`No environment connected`}

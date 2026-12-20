@@ -8,12 +8,13 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { useBlocker } from "@tanstack/react-router";
-import { T, useGT, Var } from "gt-react";
-import { FileCode2Icon, PlusIcon } from "lucide-react";
+import { msg, T, useGT, Var } from "gt-react";
+import { CheckIcon, CopyIcon, FileCode2Icon, PlusIcon } from "lucide-react";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 
 import { requestConfirmDialog } from "../../confirmDialog";
+import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useTheme } from "../../hooks/useTheme";
 import { useDiffThemeName } from "../../lib/diffRendering";
 import { PREFERRED_HIGHLIGHTER } from "../../lib/syntaxHighlighting";
@@ -22,9 +23,11 @@ import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { DiffWorkerPoolProvider } from "../DiffWorkerPoolProvider";
+import { PageEmptyState } from "../PageEmptyState";
 import { useEditableAfterHighlight } from "../files/useEditableAfterHighlight";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
+import { MiddleTruncate } from "../ui/middle-truncate";
 import {
   type DiskChange,
   diskChange,
@@ -388,6 +391,13 @@ export default function WorkflowDefinitionEditor({
   const remove = useAtomCommand(serverEnvironment.deleteWorkflowDefinition, {
     label: "workflow definition delete",
   });
+  const { copyToClipboard, isCopied } = useCopyToClipboard({
+    target: {
+      target: "workflow directory path",
+      unavailableMessage: msg("Clipboard API is unavailable while copying path."),
+      failureMessage: msg("Failed to copy path to the clipboard."),
+    },
+  });
   const gt = useGT();
   const [naming, setNaming] = useState<string | null>(null);
   // What the last delete said, on the page it belongs to: the file, or the list once it is gone.
@@ -511,25 +521,36 @@ export default function WorkflowDefinitionEditor({
     <div className="flex min-h-0 flex-1 flex-col">
       {between}
       <div className="scrollbar-gutter-both min-h-0 flex-1 overflow-auto">
-        <div className="mx-auto w-full max-w-3xl space-y-3 p-4 sm:p-6">
-          <div className="flex items-start gap-3">
-            <p className="min-w-0 flex-1 text-xs text-muted-foreground">
-              <T>
-                Every file in{" "}
-                <code className="font-mono text-foreground">
-                  <Var>{directory}</Var>
-                </code>{" "}
-                defines workflows. A change to one is picked up without a restart.
-              </T>
-            </p>
+        <div className="mx-auto w-full max-w-3xl space-y-4 p-4 sm:p-6">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+              <div className="flex min-w-0 items-center">
+                <div className="flex min-w-0 max-w-full items-center gap-1 rounded-md border border-border/60 bg-muted/40 py-0.5 ps-2.5 pe-1 font-mono text-xs text-foreground">
+                  <MiddleTruncate value={directory} data-privacy="project" />
+                  <Button
+                    size="icon-xs"
+                    variant="ghost"
+                    aria-label={isCopied ? gt`Copied path` : gt`Copy path`}
+                    onClick={() => copyToClipboard(directory, undefined)}
+                  >
+                    {isCopied ? <CheckIcon aria-hidden /> : <CopyIcon aria-hidden />}
+                  </Button>
+                </div>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                <T>Files in this folder define workflows and reload without a restart.</T>
+              </p>
+            </div>
             {single || !canChange ? null : naming === null ? (
-              <Button size="sm" variant="outline" onClick={() => setNaming("")}>
-                <PlusIcon />
-                <T>New file</T>
-              </Button>
+              files.length > 0 ? (
+                <Button size="sm" variant="outline" onClick={() => setNaming("")}>
+                  <PlusIcon aria-hidden />
+                  <T>New file</T>
+                </Button>
+              ) : null
             ) : (
               <form
-                className="flex shrink-0 items-center gap-1"
+                className="flex shrink-0 items-center gap-1.5"
                 onSubmit={(event) => {
                   event.preventDefault();
                   begin();
@@ -546,19 +567,27 @@ export default function WorkflowDefinitionEditor({
                     if (event.key === "Escape") setNaming(null);
                   }}
                 />
-                <Button size="sm" type="submit" variant="outline">
+                <Button size="sm" type="submit">
                   <T context="verb, create the workflow file">Create</T>
                 </Button>
               </form>
             )}
           </div>
           {files.length === 0 ? (
-            <p className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">
-              <T>
-                No workflows yet. Make the first file here, or ask an agent to write one in that
-                folder.
-              </T>
-            </p>
+            <div className="rounded-xl border border-dashed border-border/70 px-6 py-10">
+              <PageEmptyState
+                icon={<FileCode2Icon />}
+                title={gt`No workflow files yet`}
+                description={gt`Create your first workflow file here, or ask an agent to write one in this folder.`}
+              >
+                {single || !canChange || naming !== null ? null : (
+                  <Button size="sm" onClick={() => setNaming("")}>
+                    <PlusIcon aria-hidden />
+                    <T>New file</T>
+                  </Button>
+                )}
+              </PageEmptyState>
+            </div>
           ) : (
             <ul className="divide-y rounded-lg border">
               {files.map((candidate) => (

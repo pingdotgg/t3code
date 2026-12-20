@@ -9,6 +9,7 @@ import {
   Maximize2Icon,
   Minimize2Icon,
   PenLineIcon,
+  UserCheckIcon,
   UserLockIcon,
 } from "lucide-react";
 import { msg, type Msg } from "gt-react";
@@ -20,7 +21,7 @@ import type { PullRequestListSort } from "./pullRequestListPreferences";
 import { PullRequestGlyph } from "./pullRequestIcons";
 
 export const INVOLVEMENT_TABS = [
-  { value: "all", label: msg({ context: "pull request filter" })`All`, Icon: LayersIcon },
+  { value: "all", label: msg({ context: "pull request filter" })`All`, Icon: UserCheckIcon },
   {
     value: "reviewing",
     label: msg({ context: "pull request filter" })`Reviewing`,

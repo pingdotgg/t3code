@@ -1662,6 +1662,8 @@ export function PullRequestsPage() {
       }
     />
   );
+  const showRightPanelControls =
+    pullRequestsSupported && (rightPanelAvailable || rightPanelPresent);
   const columnProps = {
     refreshing,
     onRefresh: () => void refreshFromHost(),
@@ -1683,7 +1685,7 @@ export function PullRequestsPage() {
         onApply={(preferences) => updateListScope(pullRequestSavedViewPatch(preferences))}
       />
     ),
-    rightPanelControl: !pullRequestsSupported ? null : (
+    rightPanelControl: !showRightPanelControls ? null : (
       <span
         aria-hidden
         className={cn(
@@ -1702,7 +1704,7 @@ export function PullRequestsPage() {
       // While the panel is closed the strip lives inside the header: a no-drag
       // descendant beats the header's desktop drag-region, where a floating
       // sibling loses (app-region hit-testing ignores z-index).
-      pullRequestsSupported ? (
+      showRightPanelControls ? (
         rightPanelPresent ? (
           <span
             aria-hidden
@@ -1805,7 +1807,7 @@ export function PullRequestsPage() {
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
       <div className="relative flex min-h-0 flex-1">
-        {pullRequestsSupported && rightPanelPresent ? openPanelControls : null}
+        {showRightPanelControls && rightPanelPresent ? openPanelControls : null}
         <PullRequestsColumn {...columnProps} />
 
         {rightPanelPresent && renderedPullRequestSurface && panelEnvironmentId !== null ? (

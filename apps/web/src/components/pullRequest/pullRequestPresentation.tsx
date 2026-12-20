@@ -483,26 +483,30 @@ export function PullRequestActorAvatar({
 }) {
   const login = actor?.login ?? "ghost";
   const avatarUrl = actor?.avatarUrl ?? null;
+  const [loadedAvatarUrl, setLoadedAvatarUrl] = useState<string | null>(null);
   const [failedAvatarUrl, setFailedAvatarUrl] = useState<string | null>(null);
-  return avatarUrl === null || failedAvatarUrl === avatarUrl ? (
+  const showImage = avatarUrl !== null && failedAvatarUrl !== avatarUrl;
+  const imageLoaded = showImage && loadedAvatarUrl === avatarUrl;
+  return (
     <span
       aria-hidden
       className={cn(
-        "flex size-4 shrink-0 items-center justify-center rounded-full bg-muted text-3xs font-medium text-muted-foreground",
+        "relative inline-flex size-4 shrink-0 items-center justify-center overflow-hidden rounded-full bg-muted text-3xs font-medium text-muted-foreground",
         className,
       )}
     >
-      {[...login][0]?.toUpperCase()}
+      {!imageLoaded ? <span>{[...login][0]?.toUpperCase()}</span> : null}
+      {showImage ? (
+        <img
+          alt=""
+          src={avatarUrl}
+          loading="lazy"
+          className={cn("absolute inset-0 size-full object-cover", !imageLoaded && "opacity-0")}
+          onLoad={() => setLoadedAvatarUrl(avatarUrl)}
+          onError={() => setFailedAvatarUrl(avatarUrl)}
+        />
+      ) : null}
     </span>
-  ) : (
-    <img
-      aria-hidden
-      alt=""
-      src={avatarUrl}
-      loading="lazy"
-      className={cn("size-4 shrink-0 rounded-full bg-muted object-cover", className)}
-      onError={() => setFailedAvatarUrl(avatarUrl)}
-    />
   );
 }
 
