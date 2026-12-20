@@ -20,7 +20,7 @@ import * as SpeechService from "./SpeechService.ts";
 // A recording client streams audio continuously; behind a proxy a vanished
 // client never closes the server side, so silence is the only sign it is gone.
 const SPEECH_SOCKET_IDLE_TIMEOUT = "15 seconds";
-// Cold model loads can exceed two minutes on slow GPU/CPU backends; match the client's five-minute wait.
+// Cold model loads can exceed two minutes on slow backends; the client waits the same five minutes.
 const SPEECH_SOCKET_START_STALLED_PERIODS = 20;
 // A frame left unanswered this many idle periods (two minutes) means the engine is stuck;
 // the client gives up after the same time.
@@ -88,17 +88,20 @@ export const runSpeechSocket = Effect.fn("speech.runSocket")(function* (
   const activity = yield* Queue.sliding<void>(1);
   const idle = Effect.gen(function* () {
     let silentPeriods = 0;
+    let stalledPeriods = SPEECH_SOCKET_STALLED_PERIODS;
     while (true) {
       const heard = yield* Queue.take(activity).pipe(
         Effect.timeoutOption(SPEECH_SOCKET_IDLE_TIMEOUT),
       );
-      if (Option.isSome(heard)) silentPeriods = 0;
-      else if (
-        unanswered === 0 ||
-        ++silentPeriods >=
-          (stream ? SPEECH_SOCKET_STALLED_PERIODS : SPEECH_SOCKET_START_STALLED_PERIODS)
-      )
-        return;
+      if (Option.isSome(heard)) {
+        silentPeriods = 0;
+        stalledPeriods = SPEECH_SOCKET_STALLED_PERIODS;
+        continue;
+      }
+      if (unanswered === 0) return;
+      // Keep the start allowance until the start is answered, not only until the stream exists.
+      if (!stream) stalledPeriods = SPEECH_SOCKET_START_STALLED_PERIODS;
+      if (++silentPeriods >= stalledPeriods) return;
     }
   });
   const read = Effect.gen(function* () {
