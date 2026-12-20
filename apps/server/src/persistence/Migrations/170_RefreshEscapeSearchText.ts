@@ -3,8 +3,8 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import { cjkSearchPairs, readableSearchText } from "../../orchestration-v2/messageSearchIndex.ts";
 
-// Index rebuilds reuse stored search_text. Refresh only settled messages that can
-// contain a Markdown escape (two backslashes in JSON) or a bracket reference.
+// Index rebuilds reuse search_text. Also revisit stored quotes: they can sit beside
+// a literal code link even when the payload contains no escapes.
 export default Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const pageSize = 500;
@@ -20,7 +20,7 @@ export default Effect.gen(function* () {
       FROM orchestration_v2_projection_messages
       WHERE streaming = 0
         ${afterRowid === undefined ? sql`` : sql`AND rowid > ${afterRowid}`}
-        AND (payload_json LIKE '%\\\\%' OR payload_json LIKE '%&#9%')
+        AND (search_text IS NOT NULL OR payload_json LIKE '%\\\\%' OR payload_json LIKE '%&#9%')
         AND json_valid(payload_json)
         AND json_type(payload_json, '$.text') = 'text'
       ORDER BY rowid

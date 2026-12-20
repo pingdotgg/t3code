@@ -1,6 +1,6 @@
-import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
+import { collectAssistantCitations } from "@t3tools/shared/assistantCitations";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
-import { markdownLinkDestinationScanner } from "@t3tools/shared/markdownLinks";
+import { markdownLinkDestinationScanner, visitMarkdownLines } from "@t3tools/shared/markdownLinks";
 import { INDEX_DROPPED_ACCENTS } from "@t3tools/shared/paletteSearch";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
@@ -88,13 +88,8 @@ const readableText = (row: string) =>
 // holds the label as it reads, so search can find the name as typed. As CommonMark allows, a label
 // may hold balanced brackets or nested images, an address balanced or escaped parentheses, or spaces
 // inside <...> (as file citations and image embeds write it), and either address may carry a "title".
-const decodeEscapes = (text: string) =>
-  text.replace(
-    // A drive path like `C:\me\.t3` keeps its escapes, as the thread shows it (remarkKeepWindowsPaths).
-    /(?<!\w)[A-Za-z]:(?=[\\/])\S*|\\([!-/:-@[-`{-~])|&#9[13];/g,
-    (match, escaped?: string) =>
-      escaped ?? match.replace(/&#9(1|3);/g, (_ref, code: string) => (code === "1" ? "[" : "]")),
-  );
+const ESCAPE = /\\([!-/:-@[-`{-~])|&#9([13]);/y;
+const DRIVE_PATH = /(?<!\w)[A-Za-z]:[\\/]\S*/y;
 
 const indexLineBackticks = (text: string, start: number, limit: number) => {
   const runs = new Map<number, number[]>();
@@ -113,17 +108,25 @@ const indexLineBackticks = (text: string, start: number, limit: number) => {
   return runs;
 };
 
-// A fenced code block shows as written, so it keeps its escapes and link syntax.
-const FENCE_OPEN = / {0,3}(`{3,}(?![^`\r\n]*`)|~{3,})/y;
-
-const decodeSearchText = (text: string) => {
-  const base = assistantCitationsToPlainText(text);
+const decodeSearchText = (base: string) => {
   if (
     !base.includes("\\") &&
     !base.includes("&#9") &&
     (!base.includes("[") || !base.includes("]("))
   ) {
-    return { plain: base, stored: base !== text ? base : null };
+    return { plain: base, stored: null };
+  }
+
+  // Quoted passages and comments are plain text, even when they contain Markdown escapes.
+  const literals = new Map<number, { end: number; replacement?: string }>();
+  for (const { start, end, citation } of collectAssistantCitations(base)) {
+    const comment = citation.comment === undefined ? "" : `\nComment: ${citation.comment}`;
+    literals.set(start, { end, replacement: citation.text + comment });
+  }
+  if (/ {4}|\t|```|~~~/.test(base)) {
+    visitMarkdownLines(base.replace(/\r(?!\n)/g, "\n"), (line, start, code) => {
+      if (code) literals.set(start, { end: start + line.length });
+    });
   }
 
   // Scan raw Markdown for delimiters. Decode only the prose we emit so escapes in
@@ -136,15 +139,12 @@ const decodeSearchText = (text: string) => {
   let scanDestination: ReturnType<typeof markdownLinkDestinationScanner> | undefined;
   let nextLf = -2;
   let nextCr = -2;
-  let decodedEscape = false;
+  let changed = false;
+  let driveEnd = 0;
   let sliceStart = 0;
 
   const flushRaw = (end: number) => {
-    if (end <= sliceStart) return;
-    const raw = base.slice(sliceStart, end);
-    const decoded = decodeEscapes(raw);
-    if (decoded !== raw) decodedEscape = true;
-    tokens.push(decoded);
+    if (end > sliceStart) tokens.push(base.slice(sliceStart, end));
   };
 
   const currentLineEnd = (from: number) => {
@@ -160,28 +160,33 @@ const decodeSearchText = (text: string) => {
 
   for (let i = 0; i < base.length;) {
     const ch = base[i]!;
-    FENCE_OPEN.lastIndex = i;
-    const fence =
-      i === 0 || base[i - 1] === "\n" || base[i - 1] === "\r"
-        ? FENCE_OPEN.exec(base)?.[1]
-        : undefined;
-    if (fence !== undefined) {
-      const close = new RegExp(
-        `[\\r\\n] {0,3}${fence[0]}{${fence.length},}[ \\t]*(?=[\\r\\n]|$)`,
-        "g",
-      );
-      close.lastIndex = currentLineEnd(i);
-      const closed = close.exec(base);
-      flushRaw(i);
-      const end = closed === null ? base.length : closed.index + closed[0].length;
-      tokens.push(base.slice(i, end));
-      i = end;
-      sliceStart = i;
+    const literal = literals.get(i);
+    if (literal) {
+      if (literal.replacement !== undefined) {
+        flushRaw(i);
+        tokens.push(literal.replacement);
+        changed = true;
+        sliceStart = literal.end;
+      }
+      i = literal.end;
       continue;
     }
-    if (ch === "\\" && i + 1 < base.length && base[i + 1] !== "\n" && base[i + 1] !== "\r") {
-      i += 2;
-      continue;
+    // Keep drive paths intact across brackets, as in C:\logs[old]\.t3.
+    if (ch === ":" && i > 0 && i >= driveEnd) {
+      DRIVE_PATH.lastIndex = i - 1;
+      if (DRIVE_PATH.test(base)) driveEnd = DRIVE_PATH.lastIndex;
+    }
+    if ((ch === "\\" && i >= driveEnd) || ch === "&") {
+      ESCAPE.lastIndex = i;
+      const escape = ESCAPE.exec(base);
+      if (escape) {
+        flushRaw(i);
+        tokens.push(escape[1] ?? (escape[2] === "1" ? "[" : "]"));
+        changed = true;
+        i = ESCAPE.lastIndex;
+        sliceStart = i;
+        continue;
+      }
     }
     if (ch === "\n" || ch === "\r") {
       stack.length = 0;
@@ -268,7 +273,7 @@ const decodeSearchText = (text: string) => {
 
   flushRaw(base.length);
   const plain = tokens.join("");
-  return { plain, stored: base !== text || decodedEscape ? plain : null };
+  return { plain, stored: changed ? plain : null };
 };
 
 /**
