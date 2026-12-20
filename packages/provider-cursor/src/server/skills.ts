@@ -240,8 +240,12 @@ const discoverSkillsInRoot = Effect.fn("discoverCursorSkillsInRoot")(function* (
         return;
       }
       input.budget.remainingEntries -= 1;
-      // Keep the alias for skill paths, but track ordinary children by their resolved parent.
-      const knownChildPath = type === "Directory" ? path.join(resolvedDirectory, entry) : undefined;
+      // A directory can become a symlink after the parent listing.
+      const knownChildPath =
+        type === "Directory" &&
+        (yield* orUndefined(fileSystem.lstat(child), input.budget))?.type === "Directory"
+          ? path.join(resolvedDirectory, entry)
+          : undefined;
       yield* visit(child, depth + 1, knownChildPath);
     }
   });

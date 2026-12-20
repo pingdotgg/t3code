@@ -152,7 +152,24 @@ describe("Cursor skills", () => {
           yield* fileSystem.symlink(path.join(collection, "nested"), path.join(root, "copy"));
           yield* fileSystem.symlink(path.join(library, "shared-review"), path.join(root, "review"));
 
-          const skills = yield* discoverCursorSkills(workspace, { HOME: userHome });
+          // Simulate a directory replaced by a symlink after its parent was listed.
+          const skills = yield* discoverCursorSkills(workspace, { HOME: userHome }).pipe(
+            Effect.provideService(FileSystem.FileSystem, {
+              ...fileSystem,
+              readDirectoryEntries: (directory) =>
+                fileSystem
+                  .readDirectoryEntries(directory)
+                  .pipe(
+                    Effect.map((entries) =>
+                      entries.map((entry) =>
+                        directory === root && entry.name === "review"
+                          ? { ...entry, type: "Directory" as const }
+                          : entry,
+                      ),
+                    ),
+                  ),
+            }),
+          );
           expect(skills).toEqual([
             {
               name: "nested",
