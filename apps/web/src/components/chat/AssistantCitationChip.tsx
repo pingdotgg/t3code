@@ -241,21 +241,26 @@ export function AssistantCitationChip({
   const commentInputRef = useRef<HTMLTextAreaElement>(null);
   const commentPopupRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
-  // Undefined follows Cite. Null keeps the pencil active while the quoted row is unmounted.
-  const [composerSource, setComposerSource] = useState<AssistantCitationSourceAnchor | null>();
+  const [pencil, setPencil] = useState<{
+    source: AssistantCitationSourceAnchor | null;
+    viewport: HTMLElement;
+    contextElement: HTMLButtonElement;
+    getBoundingClientRect: () => DOMRect;
+  }>();
   const draftCommentRef = useRef<string | null>(null);
   const editorRef = useRef<AssistantCitationCommentEditorHandle>(null);
   const [voiceSetupOpen, setVoiceSetupOpen] = useState(false);
   const commentOpen = commentEditor?.open ?? false;
   const sourceAnchor = commentEditor?.sourceAnchor;
-  const source = composerSource === undefined ? sourceAnchor : composerSource;
-  const activeSourceAnchor = composerSource === undefined ? sourceAnchor : undefined;
+  const pencilViewport = pencil?.viewport;
+  const source = pencil ? pencil.source : sourceAnchor;
+  const activeSourceAnchor = pencil ? undefined : sourceAnchor;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drops the uncommitted comment draft held in a ref once the parent closes the comment editor
   useEffect(() => {
     if (!commentOpen) return;
     return () => {
       draftCommentRef.current = null;
-      setComposerSource(undefined);
+      setPencil(undefined);
     };
   }, [commentOpen]);
   const settleDraft = (reason: string): boolean => {
@@ -283,78 +288,76 @@ export function AssistantCitationChip({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observes the cited DOM source while the comment editor is open and reacts when it disappears
   useEffect(() => {
     if (!commentOpen) return;
-    if (source === null) {
-      const viewport =
-        sourceAnchor?.viewport ??
-        triggerRef.current
-          ?.closest("[data-chat-canvas]")
-          ?.querySelector("[data-assistant-citation-viewport]");
-      if (!viewport) return;
+    const trigger = triggerRef.current;
+    if (!trigger) return;
+    const composer = trigger.closest("[data-composer-rich-text]");
+    const fallback = {
+      contextElement: trigger,
+      getBoundingClientRect: () => {
+        const rect = trigger.getBoundingClientRect();
+        const box = composer?.getBoundingClientRect();
+        if (box) rect.y = Math.min(Math.max(rect.y, box.top), box.bottom - rect.height);
+        return rect;
+      },
+    };
+    if (!source) {
       const reconnect = () => {
         const anchor = findAssistantCitationSourceAnchor(view.document, citation);
-        if (anchor?.viewport === viewport) setComposerSource(anchor);
+        if (anchor) setPencil({ ...fallback, source: anchor, viewport: anchor.viewport });
       };
+      reconnect();
+      const viewport =
+        pencilViewport ??
+        trigger.closest("[data-chat-canvas]")?.querySelector("[data-assistant-citation-viewport]");
+      if (!viewport) return;
       const observer = new MutationObserver(reconnect);
       observer.observe(viewport, { childList: true, subtree: true });
-      reconnect();
       return () => observer.disconnect();
     }
-    const anchor = source ?? findAssistantCitationSourceAnchor(view.document, citation);
-    if (!anchor) return;
+    const { viewport, range } = source;
     const stopObserving = observeAssistantCitationCommentSource({
-      anchor,
+      anchor: source,
       citation,
-      onUnavailable: () => setComposerSource(null),
+      onUnavailable: () => setPencil({ ...fallback, viewport, source: null }),
     });
-    if (anchor !== sourceAnchor) {
-      if (!source) return stopObserving;
-      // Base UI tracks the timeline's ancestors, but code and tables scroll inside the message.
-      let previous = source.range.getBoundingClientRect();
-      const onScroll = () => {
-        const popup = commentPopupRef.current?.getBoundingClientRect();
-        if (!popup) return;
-        const quote = source.range.getBoundingClientRect();
-        const overlaps = (rect: DOMRect) => rect.left < popup.right && rect.right > popup.left;
-        if (overlaps(quote) !== overlaps(previous)) setComposerSource({ ...source });
-        previous = quote;
-      };
-      source.source.addEventListener("scroll", onScroll, { capture: true, passive: true });
-      return () => {
-        source.source.removeEventListener("scroll", onScroll, { capture: true });
-        stopObserving();
-      };
-    }
-    // Base UI hides the popup once its anchor scrolls out of view, leaving focus in an unseen editor.
-    const { viewport } = sourceAnchor;
-    const checkInView = () => {
-      const rect = resolveCommentAnchorRect(sourceAnchor);
-      const bounds = viewport.getBoundingClientRect();
-      // Keep tracking the range while the pencil anchors the editor for an offscreen endpoint.
-      setComposerSource(
-        rect.bottom <= bounds.top || rect.top >= bounds.bottom ? sourceAnchor : undefined,
+    // Base UI tracks the pencil's scroll parents. The quote moves independently in the timeline.
+    let previous = range.getBoundingClientRect();
+    const onScroll = () => {
+      if (source === sourceAnchor) {
+        const rect = resolveCommentAnchorRect(source);
+        const bounds = viewport.getBoundingClientRect();
+        if (rect.bottom > bounds.top && rect.top < bounds.bottom) {
+          setPencil(undefined);
+          return;
+        }
+      }
+      const popup = commentPopupRef.current?.getBoundingClientRect();
+      const quote = range.getBoundingClientRect();
+      const bottom = fallback.getBoundingClientRect().top - 4;
+      const overlaps = (rect: DOMRect) =>
+        popup && rect.top < bottom && rect.bottom > bottom - popup.height;
+      const reposition = overlaps(previous) || overlaps(quote);
+      previous = quote;
+      setPencil((current) =>
+        current && !reposition ? current : { ...fallback, source, viewport },
       );
     };
-    checkInView();
-    viewport.addEventListener("scroll", checkInView, { capture: true, passive: true });
+    onScroll();
+    viewport.addEventListener("scroll", onScroll, { capture: true, passive: true });
     return () => {
-      viewport.removeEventListener("scroll", checkInView, { capture: true });
+      viewport.removeEventListener("scroll", onScroll, { capture: true });
       stopObserving();
     };
-  }, [citation, commentOpen, source, sourceAnchor, view]);
-  const popupAnchor = source
+  }, [citation, commentOpen, pencilViewport, source, sourceAnchor, view]);
+  const popupAnchor = activeSourceAnchor
     ? {
-        // Cite can sit in the margin outside the clipped text column. Use the column itself
-        // so only its ancestors clip the click point and timeline scrolls still move the popup.
-        contextElement:
-          !activeSourceAnchor || source.clickedAt
-            ? (source.source.closest("[data-timeline-root]") ?? source.source)
-            : source.source,
-        getBoundingClientRect: () =>
-          activeSourceAnchor
-            ? resolveCommentAnchorRect(activeSourceAnchor)
-            : (triggerRef.current?.getBoundingClientRect() ?? new DOMRect()),
+        // Cite can sit in the margin outside the clipped text column.
+        contextElement: activeSourceAnchor.clickedAt
+          ? (activeSourceAnchor.source.closest("[data-timeline-root]") ?? activeSourceAnchor.source)
+          : activeSourceAnchor.source,
+        getBoundingClientRect: () => resolveCommentAnchorRect(activeSourceAnchor),
       }
-    : undefined;
+    : pencil;
   const label = assistantCitationLabel(citation);
   const composerSourceLink = (
     <Link
@@ -383,12 +386,6 @@ export function AssistantCitationChip({
             if (!open && !settleDraftOnClose(eventDetails.reason)) {
               eventDetails.cancel();
               return;
-            }
-            if (open) {
-              const anchor = findAssistantCitationSourceAnchor(view.document, citation);
-              // A side chat's pencil is outside the parent timeline's clipping bounds.
-              const canvas = triggerRef.current?.closest("[data-chat-canvas]");
-              setComposerSource(anchor && !canvas?.contains(anchor.source) ? undefined : anchor);
             }
             commentEditor.onOpenChange(open);
           }}
