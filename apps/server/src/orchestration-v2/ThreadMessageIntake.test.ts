@@ -375,3 +375,51 @@ it.effect("a queued /logout edit without provider management must keep an attach
     }).pipe(Effect.provide(makeIntakeRuntime(captured)));
   }).pipe(Effect.provide(layerIntakeTest)),
 );
+
+it.effect(
+  "a retried attachment send reports the original rejection, not a request id conflict",
+  () =>
+    Effect.gen(function* () {
+      const now = yield* DateTime.now;
+      const thread = makeThread(ThreadId.make("thread-rejected-send"), now);
+      const commandId = CommandId.make("send-rejected");
+      const result = yield* Effect.gen(function* () {
+        const sink = yield* EventSink.EventSinkV2;
+        yield* sink.write({
+          events: [threadCreatedEvent("intake:rejected-send:thread", thread, now)],
+        });
+        // The first attempt was refused by dispatch: a rejected receipt, no message and no run.
+        yield* sink.commitRejectedCommand({
+          commandId,
+          threadId: thread.id,
+          commandType: "message.dispatch",
+          rejectedAt: now,
+          error: "The original reason.",
+        });
+        const send = yield* ThreadMessageIntake.makeAttachmentSender;
+        return yield* send({
+          retryable: true,
+          projectId: thread.projectId,
+          threadId: thread.id,
+          commandId,
+          messageId: MessageId.make("message-rejected-send"),
+          text: "",
+          attachments: [],
+          mode: "auto",
+          createdBy: "agent",
+          creationSource: "mcp",
+        }).pipe(Effect.flip);
+      }).pipe(
+        Effect.provide(
+          ProviderReplayHarness.layerWithRegistry(
+            { name: "thread-message-intake-rejected-send" },
+            ProviderAdapterRegistry.layerFromAdapters([]),
+            { databaseLayer: SqlitePersistence.layerMemory, runEffectWorker: false },
+          ),
+        ),
+      );
+
+      expect(result._tag).not.toBe("AttachmentSendConflictError");
+      expect(result.message).toContain("The original reason.");
+    }).pipe(Effect.provide(layerIntakeTest)),
+);
