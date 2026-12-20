@@ -1,3 +1,4 @@
+import type { OptimisticProjectFile } from "@t3tools/client-runtime/state/projects";
 import {
   AuthFilesystemReadScope,
   EnvironmentId,
@@ -151,15 +152,7 @@ describe("project query refresh", () => {
     const read = Atom.make<AsyncResult.AsyncResult<ProjectReadFileResult, ProjectReadFileError>>(
       AsyncResult.success(file("cached contents")),
     ).pipe(Atom.keepAlive);
-    const optimistic = Atom.make<
-      | {
-          readonly saved: true;
-          readonly confirmingQuery: typeof read;
-          readonly data: ProjectReadFileResult;
-        }
-      | { readonly saved: false; readonly data: ProjectReadFileResult }
-      | null
-    >(null).pipe(Atom.keepAlive);
+    const optimistic = Atom.make<OptimisticProjectFile | null>(null).pipe(Atom.keepAlive);
     projectMocks.readFile.mockReturnValue(read);
     projectMocks.optimisticFile.mockReturnValue(optimistic);
     const registry = AtomRegistry.make();
