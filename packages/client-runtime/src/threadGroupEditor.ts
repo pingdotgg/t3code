@@ -11,6 +11,7 @@ import * as Schema from "effect/Schema";
 import emojiRegex from "emoji-regex";
 import { msg } from "gt-i18n";
 import { icons, type Icons } from "lucide";
+import { searchIconNames } from "./iconSearch.ts";
 import type { EnvironmentThreadShell } from "./state/models.ts";
 import { threadGroupEditTargets, threadGroupIcons, threadGroupName } from "./state/threadGroups.ts";
 
@@ -72,19 +73,12 @@ const suggestions = [
 
 let iconNames: string[] | undefined;
 
-export function groupIconNames(query: string) {
-  const filter = query.trim().toLowerCase().replaceAll(/\s+/g, "-");
-  if (!filter) return suggestions;
+export function groupIconNames(query: string): ReadonlyArray<string> {
+  if (!query.trim()) return suggestions;
   iconNames ??= Object.keys(icons).map((name) =>
     (name.match(/[A-Z][a-z]*|[0-9]+[a-z]*/g) ?? []).join("-").toLowerCase(),
   );
-  const matches = iconNames.filter((name) => name.includes(filter));
-  const exact = matches.indexOf(filter);
-  if (exact > 0) {
-    matches.splice(exact, 1);
-    matches.unshift(filter);
-  }
-  return matches.slice(0, 60);
+  return searchIconNames(iconNames, query) ?? suggestions;
 }
 
 export function groupIconSvg(icon: Extract<ProjectIconOverride, { kind: "lucide" }>) {
