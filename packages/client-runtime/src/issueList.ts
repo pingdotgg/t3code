@@ -233,8 +233,16 @@ export function continueIssuePage(
 
 /** Newest first by the date the trackers were asked to sort on, so merged rows keep that order. */
 export function issueOrder(sort: IssueListSort) {
-  const date = (issue: IssueListEntry) =>
-    Date.parse(sort === "created" ? issue.createdAt : issue.updatedAt);
+  // Each comparator serves one sort, so every row's date is parsed once rather than per comparison.
+  const parsed = new Map<IssueListEntry, number>();
+  const date = (issue: IssueListEntry) => {
+    let time = parsed.get(issue);
+    if (time === undefined) {
+      time = Date.parse(sort === "created" ? issue.createdAt : issue.updatedAt);
+      parsed.set(issue, time);
+    }
+    return time;
+  };
   return (left: IssueListEntry, right: IssueListEntry) => date(right) - date(left);
 }
 

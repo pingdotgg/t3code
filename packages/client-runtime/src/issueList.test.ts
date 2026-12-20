@@ -6,7 +6,7 @@ import type {
   IssueTrackerSummary,
   ProjectId,
 } from "@t3tools/contracts";
-import { describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
   applyIssueContinuations,
@@ -15,6 +15,7 @@ import {
   holdIssuePages,
   issueCursorsForHost,
   issueFilterScopes,
+  issueOrder,
   rereadIssuePage,
 } from "./issueList.ts";
 
@@ -271,5 +272,94 @@ describe("groupIssues", () => {
     );
     const [group] = groupIssues(held, "", []);
     expect(group!.rows.map((row) => row.displayKey)).toEqual(["#1", "#2"]);
+  });
+
+  const trackerSummary = (tracker: string, host: string) =>
+    ({
+      tracker,
+      host,
+      projectCount: 1,
+      capabilities: { labels: true, assignees: true },
+      configured: true,
+      detail: null,
+    }) as IssueTrackerSummary;
+  // Equal instants in other offsets, repeated dates and unparseable ones, across two environments.
+  const dates = [
+    "2026-10-03T00:00:00.000Z",
+    "2026-10-03T02:00:00.000+02:00",
+    "2026-10-01T00:00:00.000Z",
+    "not a date",
+    "2026-09-30T23:00:00.000-05:00",
+    "2026-10-01T00:00:00.000Z",
+    "",
+    "2026-10-02T12:30:00.000Z",
+  ];
+  const mixedPages = () => {
+    const trackers = [
+      trackerSummary("github", "github.com"),
+      trackerSummary("gitlab", "gitlab.com"),
+      trackerSummary("linear", "linear.app"),
+    ];
+    const rows = (offset: number) =>
+      Array.from({ length: 60 }, (_, index) => {
+        const [tracker, host] = (
+          [
+            ["github", "github.com"],
+            ["gitlab", "gitlab.com"],
+            ["linear", "linear.app"],
+          ] as const
+        )[index % 3]!;
+        return entry({
+          key: String(index),
+          tracker: tracker as IssueTrackerKind,
+          host,
+          url: `https://${host}/issues/${index}`,
+          createdAt: dates[(index + offset) % dates.length]!,
+          updatedAt: dates[(index * 3 + offset) % dates.length]!,
+        });
+      });
+    return holdIssuePages(
+      [
+        [environmentId, answer({ trackers, entries: rows(0).slice(0, 40) })],
+        ["env-2" as EnvironmentId, answer({ trackers, entries: rows(5).slice(20) })],
+      ],
+      new Map(),
+    );
+  };
+  const parseOrder =
+    (sort: "updated" | "created") => (left: IssueListEntry, right: IssueListEntry) =>
+      Date.parse(sort === "created" ? right.createdAt : right.updatedAt) -
+      Date.parse(sort === "created" ? left.createdAt : left.updatedAt);
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("orders grouped and merged rows exactly as parsing on every comparison does", () => {
+    const held = mixedPages();
+    for (const sort of ["updated", "created"] as const) {
+      const grouped = groupIssues(held, "", [], sort);
+      const reference = [...held]
+        .flatMap(([id, page]) => page.entries.map((row) => ({ ...row, environmentId: id })))
+        .filter((row, index, all) => all.findIndex((other) => other.url === row.url) === index);
+      for (const group of grouped) {
+        const own = reference.filter((row) => row.host === group.tracker.host);
+        expect(group.rows).toEqual([...own].sort(parseOrder(sort)));
+      }
+      const merged = grouped.flatMap((group) => group.rows);
+      expect([...merged].sort(issueOrder(sort))).toEqual([...merged].sort(parseOrder(sort)));
+    }
+  });
+
+  it("parses each row's date once per sort", () => {
+    const held = mixedPages();
+    const parse = vi.spyOn(Date, "parse");
+    const groups = groupIssues(held, "", [], "created");
+    const rows = groups.flatMap((group) => group.rows);
+    expect(rows).toHaveLength(60);
+    expect(parse.mock.calls.length, "redundant date parses while grouping").toBe(60);
+    parse.mockClear();
+    rows.sort(issueOrder("created"));
+    expect(parse.mock.calls.length, "redundant date parses while merging").toBe(60);
   });
 });
