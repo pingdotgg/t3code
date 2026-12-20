@@ -106,13 +106,23 @@ export function FileSearchResults(props: {
   readonly workspaceRoot: string | undefined;
 }) {
   const gt = useGT();
+  // Formatting can give config.py and demo/config.py the same label in a workspace named demo.
+  // Show the original file names only for groups whose labels collide.
+  const labelCounts = new Map<string, number>();
+  const groups = groupFileSearchResults(props.results).map((group) => {
+    const label = formatWorkspaceRelativePath(group.fileName, props.workspaceRoot);
+    labelCounts.set(label, (labelCounts.get(label) ?? 0) + 1);
+    return { ...group, label };
+  });
+  const displayPath = (group: (typeof groups)[number]) =>
+    labelCounts.get(group.label) === 1 ? group.label : group.fileName;
   const matcher = patternMatcher(
     props.pattern,
     props.results.flatMap((result) => (result.line === undefined ? [] : [result.preview ?? ""])),
   );
   return (
     <div className="max-h-96 divide-y divide-border/60 overflow-y-auto rounded-md border border-border/70 bg-muted/45 font-mono text-(length:--font-size-code,var(--text-2xs)) leading-relaxed select-text">
-      {groupFileSearchResults(props.results).map((group) => {
+      {groups.map((group) => {
         const lines = group.results.filter((result) => result.line !== undefined);
         const notes = group.results.flatMap((result) =>
           result.line === undefined && result.preview?.trim() ? [result.preview.trimEnd()] : [],
@@ -126,7 +136,7 @@ export function FileSearchResults(props: {
         return (
           <section key={group.fileName} className="min-w-0 px-2.5 py-1.5">
             <div className="flex min-w-0 items-baseline gap-2">
-              <FilePath path={formatWorkspaceRelativePath(group.fileName, props.workspaceRoot)} />
+              <FilePath path={displayPath(group)} />
               {lines.length > 1 ? (
                 <span className="shrink-0 text-muted-foreground/60 tabular-nums">
                   {gt("{count, plural, one {{count} match} other {{count} matches}}", {
