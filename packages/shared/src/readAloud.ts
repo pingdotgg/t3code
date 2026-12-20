@@ -55,8 +55,12 @@ export interface ReadAloudSpeech {
    * emoji and key glyphs, and the opening mark of a file's path, where its added words sit.
    */
   readonly named: ReadonlyArray<{ readonly start: number; readonly end: number }>;
-  /** Percent escapes read decoded: the markdown offset their words point at, and the escape shown. */
-  readonly escapes: ReadonlyArray<{ readonly start: number; readonly text: string }>;
+  /** Markdown ranges of escaped file names read decoded, each with the text renderers show. */
+  readonly escapes: ReadonlyArray<{
+    readonly start: number;
+    readonly end: number;
+    readonly text: string;
+  }>;
 }
 
 type Run = { text: string; sources: number[] };
@@ -289,7 +293,6 @@ function spokenUrl(href: string): { readonly file?: string; readonly words: stri
   );
 }
 
-const ESCAPED = /(?:%[\da-f]{2})+|[^%]+|%/gi;
 const unescaped = (escaped: string) => safeDecodeURIComponent(escaped).replace(/\p{Cc}+/gu, " ");
 
 function sourceControlPlace(host: string, path: ReadonlyArray<string>) {
@@ -358,7 +361,7 @@ export function readAloudSpeech(
   const blocks: ReadAloudBlock[] = [];
   const formulas: Array<{ start: number; end: number }> = [];
   const named: Array<{ start: number; end: number }> = [];
-  const escapes: Array<{ start: number; text: string }> = [];
+  const escapes: Array<{ start: number; end: number; text: string }> = [];
   // The formula's words, noting where it is when they replace what the reply shows.
   const formula = (tex: string, node: Positioned) => {
     const spoken = speakMath?.(tex);
@@ -439,7 +442,7 @@ export function readAloudSpeech(
     });
     return run;
   };
-  // A file's escaped name is said decoded, but each escape keeps its place, so a cue finds it shown.
+  // A file's escaped name is said decoded; each of its words is cued by the whole name as shown.
   const sayUrl = (href: string, node: Positioned): Run => {
     const { file, words } = spokenUrl(href);
     const start = node.position?.start.offset;
@@ -448,16 +451,10 @@ export function readAloudSpeech(
     const shown = start === undefined || end === undefined ? "" : markdown.slice(start, end);
     const at = shown.lastIndexOf(file, shown.search(/[?#>]|$/));
     if (start === undefined || at === -1) return spread(unescaped(file) + words, node);
-    const name: Run = { text: "", sources: [] };
-    for (const part of file.matchAll(ESCAPED)) {
-      const from = start + at + part.index;
-      const said = part[0].length > 1 && part[0][0] === "%" ? unescaped(part[0]) : part[0];
-      if (said !== part[0]) escapes.push({ start: from, text: part[0] });
-      name.text += said;
-      for (let index = 0; index < said.length; index++)
-        name.sources.push(said === part[0] ? from + index : from);
-    }
-    return concat([name, spreadOver(words, start, start + at)]);
+    const said = unescaped(file);
+    const from = start + at;
+    if (said !== file) escapes.push({ start: from, end: from + file.length, text: file });
+    return concat([spreadOver(said, from, from + file.length), spreadOver(words, start, from)]);
   };
   const inline = (node: RootContent): Run => {
     if (node.type === "break") return added("\n");
@@ -640,13 +637,15 @@ export function readAloudPosition(
     const source = speech.sources[index] ?? ADDED;
     return source !== ADDED && !hidden.some((range) => source >= range.start && source < range.end);
   };
-  const escapes = new Map(speech.escapes.map((escape) => [escape.start, escape.text]));
-  // An escape read as one or more characters shows once, at the first of them.
-  const shownText = (index: number) => {
+  const escapeAt = (index: number) => {
     const source = speech.sources[index] ?? ADDED;
-    const escape = escapes.get(source);
-    if (escape === undefined) return speech.text[index] ?? "";
-    return speech.sources[index - 1] === source ? "" : escape;
+    return speech.escapes.find((range) => source >= range.start && source < range.end);
+  };
+  // An escaped name shows once, at its first spoken character.
+  const shownText = (index: number) => {
+    const escape = escapeAt(index);
+    if (!escape) return speech.text[index] ?? "";
+    return index > block.spokenStart && escapeAt(index - 1) === escape ? "" : escape.text;
   };
   const shown = (start: number, end: number) => {
     let result = "";
@@ -665,7 +664,11 @@ export function readAloudPosition(
     }
     shownBefore = before;
   }
-  const cue = (start: number, end: number) => {
+  const cue = (from: number, end: number) => {
+    // A word in an escaped name is cued by the whole name, from where the name starts.
+    let start = from;
+    const escape = escapeAt(start);
+    while (escape && start > block.spokenStart && escapeAt(start - 1) === escape) start--;
     const text = shown(start, end);
     const before = blockShown.slice(0, shownBefore[start - block.spokenStart]);
     return text ? { text, occurrence: occurrences(before, text) } : undefined;

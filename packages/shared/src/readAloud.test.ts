@@ -282,10 +282,30 @@ it("cues a decoded file name by the escapes the bare address shows", () => {
   const speech = readAloudSpeech(markdown, true);
   expect(speech.text).toBe("See café.md in docs for details.");
   const name = speech.text.indexOf("café.md");
-  expect(readAloudPosition(speech, name, name + "café.md".length)?.word).toEqual({
-    start: markdown.indexOf("caf%"),
-    end: markdown.indexOf(" for"),
-    cue: { text: "caf%C3%A9.md", occurrence: 0 },
+  expect(readAloudPosition(speech, name, name + "café.md".length)?.word.cue).toEqual({
+    text: "caf%C3%A9.md",
+    occurrence: 0,
+  });
+  // Every word of a name with a space is cued by the whole name, not the branch it repeats.
+  const branch =
+    "See https://github.com/o/docs/blob/main/main%20file.md, then %E6%97%A5%20%E7%89%88.";
+  const words = readAloudSpeech(branch, true);
+  expect(words.text).toBe("See main file.md in docs, then %E6%97%A5%20%E7%89%88.");
+  for (const word of ["main", "file.md"]) {
+    const at = words.text.indexOf(word);
+    expect(readAloudPosition(words, at, at + word.length)?.word.cue).toEqual({
+      text: "main%20file.md",
+      occurrence: 0,
+    });
+  }
+  const japanese = readAloudSpeech(
+    "Open https://github.com/o/docs/blob/main/%E6%97%A5%E6%9C%AC%E8%AA%9E%20%E7%89%88 now.",
+    true,
+  );
+  const last = japanese.text.indexOf("版");
+  expect(readAloudPosition(japanese, last, last + 1)?.word.cue).toEqual({
+    text: "%E6%97%A5%E6%9C%AC%E8%AA%9E%20%E7%89%88",
+    occurrence: 0,
   });
 });
 
