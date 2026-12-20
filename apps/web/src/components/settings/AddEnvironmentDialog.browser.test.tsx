@@ -1,3 +1,4 @@
+// The checkbox uses CSS for its clickable dimensions.
 import "~/index.css";
 import { Atom, AsyncResult } from "effect/reactivity";
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
@@ -139,33 +140,53 @@ describe("AddEnvironmentDialog", () => {
 
     await expectDefaultModeAfterReopen();
   });
-});
 
-it("requires confirmation for each abbreviated IPv4 host before pairing or pressing Enter over SSH", async () => {
-  using _bridge = setup();
-  await using _screen = await render(<Owner />);
-  await userEvent.click(page.getByRole("button", { name: "Add environment" }));
-  const submit = page.getByRole("dialog").getByRole("button", { name: "Add environment" });
-  const host = page.getByPlaceholder("backend.example.com");
-  await userEvent.fill(host, "192.168.1:3773");
-  await userEvent.fill(page.getByPlaceholder("PAIRCODE"), "EXAMPLE");
-  await expect.element(submit).toBeDisabled();
-  await userEvent.click(page.getByRole("checkbox", { name: /192\.168\.0\.1/ }));
-  await expect.element(submit).toBeEnabled();
-  await userEvent.fill(host, "0.0.0");
-  await expect.element(submit).toBeDisabled();
-  await userEvent.fill(host, "192.168.1.10");
-  await expect.element(submit).toBeEnabled();
-  await userEvent.click(sshCard());
-  const ssh = page.getByPlaceholder("Search hosts or type devbox");
-  await userEvent.fill(ssh, "user@0.0.0:2222");
-  await userEvent.keyboard("{Enter}");
-  expect(mocks.connectSshEnvironment).not.toHaveBeenCalled();
-  await userEvent.click(page.getByRole("checkbox", { name: /0\.0\.0\.0/ }));
-  await userEvent.click(submit);
-  expect(mocks.connectSshEnvironment).toHaveBeenCalledWith(
-    expect.objectContaining({
-      target: expect.objectContaining({ hostname: "0.0.0", username: "user", port: 2222 }),
-    }),
-  );
+  it("confirms typed and pasted abbreviated addresses before pairing", async () => {
+    using _bridge = setup();
+    await using _screen = await render(<Owner />);
+    await userEvent.click(page.getByRole("button", { name: "Add environment" }));
+    const submit = page.getByRole("dialog").getByRole("button", { name: "Add environment" });
+    const host = page.getByPlaceholder("backend.example.com");
+    await userEvent.fill(host, "192.168.1:3773");
+    await userEvent.fill(page.getByPlaceholder("PAIRCODE"), "EXAMPLE");
+    await expect.element(submit).toBeDisabled();
+    await userEvent.click(page.getByRole("checkbox", { name: /192\.168\.0\.1/ }));
+    await expect.element(submit).toBeEnabled();
+    await userEvent.fill(host, "0.0.0");
+    await expect.element(submit).toBeDisabled();
+    await userEvent.fill(host, "192.168.1.10");
+    await expect.element(submit).toBeEnabled();
+    await userEvent.fill(host, "http://192.168.1:3773/#token=PASTED");
+    await expect.element(host).toHaveValue("http://192.168.1:3773");
+    await expect.element(submit).toBeDisabled();
+    const confirm = page.getByRole("checkbox", { name: /192\.168\.0\.1/ });
+    await userEvent.click(confirm);
+    await userEvent.click(sshCard());
+    await userEvent.click(remoteCard());
+    await expect.element(submit).toBeDisabled();
+    await userEvent.click(confirm);
+    await userEvent.click(submit);
+    expect(mocks.connectPairing).toHaveBeenCalledWith({
+      host: "http://192.168.1:3773",
+      pairingCode: "PASTED",
+    });
+  });
+
+  it("guards SSH Enter and preserves the confirmed target", async () => {
+    using _bridge = setup();
+    await using _screen = await render(<Owner />);
+    await openDialogOnSsh();
+    const submit = page.getByRole("dialog").getByRole("button", { name: "Add environment" });
+    const ssh = page.getByPlaceholder("Search hosts or type devbox");
+    await userEvent.fill(ssh, "user@0.0.0:2222");
+    await userEvent.keyboard("{Enter}");
+    expect(mocks.connectSshEnvironment).not.toHaveBeenCalled();
+    await userEvent.click(page.getByRole("checkbox", { name: /0\.0\.0\.0/ }));
+    await userEvent.click(submit);
+    expect(mocks.connectSshEnvironment).toHaveBeenCalledWith(
+      expect.objectContaining({
+        target: expect.objectContaining({ hostname: "0.0.0", username: "user", port: 2222 }),
+      }),
+    );
+  });
 });

@@ -193,12 +193,12 @@ export function abbreviatedIpv4(input: string) {
     .split(/[/?#]/u, 1)[0]!;
   const host = authority
     .slice(authority.lastIndexOf("@") + 1)
-    .replace(/:\d+$/u, "")
+    .replace(/:\d*$/u, "")
     .replace(/^\[(.+)\]$/u, "$1")
     .trim();
-  if (!/^\d+(?:\.\d+){1,2}\.?$/u.test(host)) return null;
+  if (!/^(?:0x[\da-f]+|\d+)(?:\.(?:0x[\da-f]+|\d+)){0,3}\.?$/iu.test(host)) return null;
   const url = parseUrl(`http://${host}`);
-  return url ? { host, address: url.hostname } : null;
+  return url && url.hostname !== host.replace(/\.$/u, "") ? { host, address: url.hostname } : null;
 }
 
 function decodeSshUriUsername(value: string): string {
@@ -294,8 +294,13 @@ export function parsePairingUrlFields(
 
     const pairingCode = getPairingTokenFromUrl(url);
     if (!pairingCode) return null;
+    // Keep the typed host visible for confirmation, without copying credentials or the token.
+    const abbreviation = abbreviatedIpv4(trimmed);
     return {
-      host: url.origin,
+      host:
+        abbreviation?.address === url.hostname
+          ? url.origin.replace(url.hostname, abbreviation.host)
+          : url.origin,
       pairingCode,
     };
   } catch {
