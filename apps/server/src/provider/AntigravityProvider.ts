@@ -97,15 +97,33 @@ function selectOptionValues(config: ThinkingConfig): ReadonlyArray<string> {
   );
 }
 
+function savedThinkingDefault(
+  capabilities: ServerProviderModel["capabilities"] | undefined,
+  optionId: string,
+): string | undefined {
+  const descriptor = capabilities?.optionDescriptors?.find(
+    (candidate) => candidate.id === optionId && candidate.type === "select",
+  );
+  return descriptor?.type === "select" ? descriptor.currentValue : undefined;
+}
+
 function mergeLiveThinkingConfig(
   existing: ThinkingConfig | null | undefined,
   next: RawThinkingConfig | null,
+  savedDefault?: string,
 ): ThinkingConfig | null {
   if (next === null) return null;
   if (existing?.currentValue !== undefined) {
     return selectOptionValues(next).includes(existing.currentValue)
       ? { ...next, currentValue: existing.currentValue }
       : next;
+  }
+  if (
+    existing === undefined &&
+    savedDefault !== undefined &&
+    selectOptionValues(next).includes(savedDefault)
+  ) {
+    return { ...next, currentValue: savedDefault };
   }
   // A live session's value is the thread's choice, not the model's default.
   const { currentValue: _selected, ...withoutDefault } = next;
@@ -360,9 +378,21 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       thinkingLevels.set(model.currentValue, next);
       return;
     }
+    if (
+      next === null &&
+      configOptions?.every((option) => option.id === "model" || option.category === "model")
+    ) {
+      return;
+    }
     thinkingLevels.set(
       model.currentValue,
-      mergeLiveThinkingConfig(thinkingLevels.get(model.currentValue), next),
+      mergeLiveThinkingConfig(
+        thinkingLevels.get(model.currentValue),
+        next,
+        next === null
+          ? undefined
+          : savedThinkingDefault(savedCapabilities.get(model.currentValue), next.id),
+      ),
     );
   };
   const rememberRuntimeModes = Effect.fn("AntigravityProvider.rememberRuntimeModes")(function* (
