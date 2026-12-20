@@ -1,4 +1,5 @@
 import { UiSchema } from "effect/ui";
+import { textDirection } from "@t3tools/shared/textDirection";
 import { Html } from "effect/ui/html";
 import { idleCompactionModeLabel } from "@t3tools/client-runtime/contract-labels";
 import {
@@ -453,7 +454,10 @@ export const SettingInheritance = Html.component({
                                     "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 px-2 py-1",
                                   )
                                   .children(
-                                    h.span.class("truncate").children(project.label),
+                                    h.span
+                                      .class("truncate")
+                                      .attr("dir", textDirection(project.label))
+                                      .children(project.label),
                                     h.span
                                       .class("max-w-32 truncate text-muted-foreground tabular-nums")
                                       .children(project.value),
