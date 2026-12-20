@@ -1649,6 +1649,17 @@ export const layer = Layer.effect(
         // files, and the transaction holds SQLite's writer lock.
         const origin = yield* readWebhookOrigin;
         const record = Effect.gen(function* () {
+          // A failed first binding must still be recoverable until the window is marked complete.
+          if (
+            persistedWebhook &&
+            runSucceeded &&
+            boundThreadId === null &&
+            threadMode !== "new_thread"
+          ) {
+            yield* sql`UPDATE scheduled_tasks SET thread_id = ${recoveredWebhookThread}
+              WHERE task_id = ${task.id} AND thread_id IS NULL
+                AND last_run_webhook_delivery_id = ${webhook?.deliveryId ?? null}`;
+          }
           const [row] = yield* getRows(task.id);
           const current = row === undefined ? null : yield* decodeRow(row, origin);
           const scheduleSource = current ?? task;
