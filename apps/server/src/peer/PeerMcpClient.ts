@@ -236,6 +236,9 @@ const make = Effect.gen(function* () {
       if (notified.status >= 500) {
         return yield* new PeerGatewayError({ status: notified.status, toolRequestSent: false });
       }
+      if (notified.status === 202) {
+        yield* links.recordSessionOutcome(link, "working");
+      }
       return sessionId;
     },
     // Only the handshake is bounded: a forwarded tool call may wait for minutes.
@@ -243,7 +246,6 @@ const make = Effect.gen(function* () {
       effect.pipe(
         Effect.timeout(PeerLinks.probeTimeout(url)),
         Effect.tapErrorTag("TimeoutError", () => links.recordSessionOutcome(link, "timed-out")),
-        Effect.tap(() => links.recordSessionOutcome(link, "working")),
         Effect.catchTags({
           HttpClientError: (cause) => Effect.fail(new PeerSessionNotStarted({ cause })),
           TimeoutError: (cause) => Effect.fail(new PeerSessionNotStarted({ cause })),
