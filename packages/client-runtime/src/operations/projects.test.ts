@@ -21,6 +21,7 @@ describe("add project shared logic", () => {
     expect(normalizePastedCloneUrl("  pingdotgg/t3code  ")).toBe(
       "https://github.com/pingdotgg/t3code.git",
     );
+    expect(normalizePastedCloneUrl("mona_acme/tool")).toBe("https://github.com/mona_acme/tool.git");
   });
 
   it("keeps explicit clone URLs and local paths unchanged", () => {
