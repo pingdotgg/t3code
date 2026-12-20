@@ -223,6 +223,79 @@ describe("getChangeRequest", () => {
       expect(detail.labels).toEqual([{ name: "backend", color: null }]);
     }),
   );
+
+  it.effect(
+    "shares in-flight iterations and iteration changes across overlapping detail and diff reads",
+    () =>
+      Effect.gen(function* () {
+        let pullRequestReads = 0;
+        let iterationReads = 0;
+        let changeReads = 0;
+        const releasePullRequest = yield* Deferred.make<void>();
+        const releaseIterations = yield* Deferred.make<void>();
+        const releaseChanges = yield* Deferred.make<void>();
+        const iterationsStarted = yield* Deferred.make<void>();
+        const changesStarted = yield* Deferred.make<void>();
+        const provider = yield* make.pipe(
+          Effect.provide(
+            Layer.mock(AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli)({
+              getPullRequest: () =>
+                Effect.sync(() => {
+                  pullRequestReads += 1;
+                }).pipe(
+                  Effect.andThen(Deferred.await(releasePullRequest)),
+                  Effect.as(PULL_REQUEST),
+                ),
+              listIterations: () =>
+                Effect.sync(() => {
+                  iterationReads += 1;
+                }).pipe(
+                  Effect.andThen(Deferred.succeed(iterationsStarted, undefined)),
+                  Effect.andThen(Deferred.await(releaseIterations)),
+                  Effect.as([ITERATION]),
+                ),
+              listIterationChanges: () =>
+                Effect.sync(() => {
+                  changeReads += 1;
+                }).pipe(
+                  Effect.andThen(Deferred.succeed(changesStarted, undefined)),
+                  Effect.andThen(Deferred.await(releaseChanges)),
+                  Effect.as({ changes: [change("a.ts")], truncated: false }),
+                ),
+              readItemContent: () =>
+                Effect.succeed({ contents: side("new", 2, 4), isBinary: false }),
+              ...NO_BLOBS,
+              listPolicyChecks: () => Effect.succeed([]),
+              listLabels: () => Effect.succeed([]),
+            }),
+          ),
+        );
+        const input = { cwd: "/w", repository: "acme/web", host: "dev.azure.com", number: 7 };
+
+        const detail = yield* Effect.forkChild(provider.getChangeRequest(input), {
+          startImmediately: true,
+        });
+        const diff = yield* Effect.forkChild(provider.getDiff(input), {
+          startImmediately: true,
+        });
+
+        yield* Deferred.succeed(releasePullRequest, undefined);
+        yield* Deferred.await(iterationsStarted);
+        yield* Deferred.succeed(releaseIterations, undefined);
+        yield* Deferred.await(changesStarted);
+        yield* Deferred.succeed(releaseChanges, undefined);
+
+        const [detailResult, diffResult] = yield* Effect.all([
+          Fiber.join(detail),
+          Fiber.join(diff),
+        ]);
+        expect(pullRequestReads).toBe(1);
+        expect(iterationReads).toBe(1);
+        expect(changeReads).toBe(1);
+        expect(detailResult.changedFiles).toBe(1);
+        expect(diffResult.patch).toContain("a.ts");
+      }),
+  );
 });
 
 describe("policy checks", () => {

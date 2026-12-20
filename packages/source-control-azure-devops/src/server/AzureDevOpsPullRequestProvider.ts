@@ -1,4 +1,5 @@
 import { resolvePullRequestAuthorFilter, SourceControlProviderKind } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -225,6 +226,63 @@ export const make = Effect.gen(function* () {
       AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCliError
     >
   >();
+  const pendingIterations = new Map<
+    string,
+    Deferred.Deferred<
+      Exit.Exit<
+        ReadonlyArray<AzureDevOpsIteration>,
+        AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCliError
+      >
+    >
+  >();
+  const pendingChanges = new Map<
+    string,
+    Deferred.Deferred<
+      Exit.Exit<
+        AzureDevOpsPullRequestCli.AzureDevOpsIterationChanges,
+        AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCliError
+      >
+    >
+  >();
+
+  const dedupeInFlight = <A>(
+    pendingMap: Map<
+      string,
+      Deferred.Deferred<Exit.Exit<A, AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCliError>>
+    >,
+    key: string,
+    read: Effect.Effect<A, AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCliError>,
+  ): Effect.Effect<A, AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCliError> =>
+    Effect.uninterruptibleMask((restore) =>
+      Effect.suspend(() => {
+        const existing = pendingMap.get(key);
+        if (existing !== undefined) {
+          return restore(Deferred.await(existing)).pipe(
+            Effect.flatMap((exit) =>
+              Exit.isSuccess(exit)
+                ? Effect.succeed(exit.value)
+                : Cause.hasInterruptsOnly(exit.cause)
+                  ? // A read interrupted under another request is retried here.
+                    restore(dedupeInFlight(pendingMap, key, read))
+                  : Effect.failCause(exit.cause),
+            ),
+          );
+        }
+        const pending =
+          Deferred.makeUnsafe<
+            Exit.Exit<A, AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCliError>
+          >();
+        pendingMap.set(key, pending);
+        return restore(read).pipe(
+          Effect.onExit((exit) =>
+            Effect.sync(() => {
+              if (pendingMap.get(key) === pending) pendingMap.delete(key);
+              Deferred.doneUnsafe(pending, Exit.succeed(exit));
+            }),
+          ),
+        );
+      }),
+    );
 
   const readPullRequest = (input: { readonly cwd: string; readonly number: number }) =>
     Effect.suspend(() => {
@@ -275,6 +333,25 @@ export const make = Effect.gen(function* () {
       isDraft: pullRequest.isDraft,
     });
 
+  const readIterations = (input: {
+    readonly cwd: string;
+    readonly location: AzureDevOpsRepositoryLocation;
+    readonly number: number;
+  }) => {
+    const key = `${input.cwd} ${input.number}`;
+    return dedupeInFlight(
+      pendingIterations,
+      key,
+      cli
+        .listIterations(input)
+        .pipe(
+          Effect.map((iterations) =>
+            remember(knownIterations, LOCATION_CACHE_CAPACITY, key, iterations),
+          ),
+        ),
+    );
+  };
+
   /** A later slice names its iteration, which the list it was cut from already holds. */
   const diffScope = Effect.fn("AzureDevOpsPullRequestProvider.diffScope")(function* (input: {
     readonly cwd: string;
@@ -291,12 +368,11 @@ export const make = Effect.gen(function* () {
     ) {
       return { location, iterations: held };
     }
-    const iterations = yield* cli.listIterations({
+    const iterations = yield* readIterations({
       cwd: input.cwd,
       location,
       number: input.number,
     });
-    remember(knownIterations, LOCATION_CACHE_CAPACITY, key, iterations);
     return { location, iterations };
   });
 
@@ -305,17 +381,28 @@ export const make = Effect.gen(function* () {
     readonly location: AzureDevOpsRepositoryLocation;
     readonly number: number;
     readonly iterationId: number;
-  }) => {
-    const key = `${input.cwd} ${input.number} ${input.iterationId}`;
-    const held = recall(iterationChanges, key);
-    return held !== undefined
-      ? Effect.succeed(held)
-      : cli
-          .listIterationChanges(input)
-          .pipe(
-            Effect.map((listed) => remember(iterationChanges, CHANGES_CACHE_CAPACITY, key, listed)),
-          );
-  };
+  }) =>
+    Effect.suspend(() => {
+      const key = `${input.cwd} ${input.number} ${input.iterationId}`;
+      const held = recall(iterationChanges, key);
+      if (held !== undefined) return Effect.succeed(held);
+      return dedupeInFlight(
+        pendingChanges,
+        key,
+        Effect.suspend(() => {
+          const cached = recall(iterationChanges, key);
+          return cached !== undefined
+            ? Effect.succeed(cached)
+            : cli
+                .listIterationChanges(input)
+                .pipe(
+                  Effect.map((listed) =>
+                    remember(iterationChanges, CHANGES_CACHE_CAPACITY, key, listed),
+                  ),
+                );
+        }),
+      );
+    });
 
   const EMPTY_ITEM: AzureDevOpsItemContent = { contents: "", isBinary: false };
 
@@ -457,7 +544,7 @@ export const make = Effect.gen(function* () {
         const readIterationsAndChanges =
           location === null
             ? Effect.succeed({ headSha: undefined, changedFiles: 0 })
-            : cli.listIterations({ cwd: input.cwd, location, number: input.number }).pipe(
+            : readIterations({ cwd: input.cwd, location, number: input.number }).pipe(
                 Effect.orElseSucceed(() => []),
                 Effect.flatMap((iterations) => {
                   // The trial merge's lastMergeSourceCommit can lag behind a new source push.
