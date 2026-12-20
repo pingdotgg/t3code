@@ -261,16 +261,16 @@ function OpenOnDestination({ surface }: { readonly surface: LinkedThreadSurface 
       return;
     }
     // The linked page shares this attempt. Back and reload must not start another one.
+    const catalog = appAtomRegistry.get(environmentCatalog.catalogValueAtom);
     if (
       connection.state.phase !== "connecting" &&
-      !environmentTurnedOff(
-        appAtomRegistry.get(environmentCatalog.catalogValueAtom),
-        surface.environmentId,
-      )
+      !environmentTurnedOff(catalog, surface.environmentId)
     ) {
+      const wasSaved = catalog.entries.has(surface.environmentId);
       const attempt = new AbortController();
-      const stop = appAtomRegistry.subscribe(environmentCatalog.catalogValueAtom, (catalog) => {
-        if (environmentTurnedOff(catalog, surface.environmentId)) attempt.abort();
+      const stop = appAtomRegistry.subscribe(environmentCatalog.catalogValueAtom, (next) => {
+        const removed = wasSaved && !next.entries.has(surface.environmentId);
+        if (removed || environmentTurnedOff(next, surface.environmentId)) attempt.abort();
       });
       void connection.connect({ unasked: true, signal: attempt.signal }).finally(stop);
     }
