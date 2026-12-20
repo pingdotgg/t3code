@@ -52,6 +52,9 @@ vi.mock(import("../state/entities"), async (original) => {
 });
 vi.mock(import("../state/environments"), async (original) => ({
   ...(await original()),
+  useEnvironmentIdentities: (() => [
+    { environmentId: EnvironmentId.make("environment-2") },
+  ]) as never,
   useEnvironments: (() => ({
     environments: [
       { environmentId: EnvironmentId.make("environment-2") },
