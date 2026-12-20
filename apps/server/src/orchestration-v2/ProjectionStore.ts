@@ -7959,6 +7959,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               AND json_extract(item.payload_json, '$.inputIntent') = 'queued_turn'
               AND (run.ordinal > ${coveredThrough} OR run.status = 'queued'
                 OR json_extract(run.payload_json, '$.startedAt') IS NULL) THEN 'held'
+            WHEN item.type = 'user_message'
+              AND json_extract(item.payload_json, '$.inputIntent') = 'promoted_queued_to_steer'
+              AND run.ordinal > ${coveredThrough} THEN 'held'
             WHEN run.status = 'rolled_back' THEN 'rolled_back'
           END AS state
           FROM json_each(${encodeIdList(itemIds)}) AS wanted

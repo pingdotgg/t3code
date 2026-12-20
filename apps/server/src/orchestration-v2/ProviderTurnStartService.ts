@@ -3259,13 +3259,17 @@ export const layer: Layer.Layer<
               updatedAt: now,
             },
           ];
-          if (
-            prompt?.type === "user_message" &&
-            prompt.modelSwitch !== undefined &&
-            prompt.modelSwitch.from.model !== prompt.modelSwitch.to.model
-          ) {
-            const { modelSwitch: _shownByHandoff, ...userItem } = prompt;
-            items.push(userItem);
+          if (prompt?.type === "user_message" && prompt.modelSwitch !== undefined) {
+            const { modelSwitch, ...userItem } = prompt;
+            const { from, to } = modelSwitch;
+            // The recovery divider shows the models, but not a change in effort.
+            if (
+              from.model !== to.model &&
+              (handoff.id === switchHandoff?.id ||
+                modelSelectionsEqual({ ...from, model: to.model }, to))
+            ) {
+              items.push(userItem);
+            }
           }
           for (const item of items) {
             moved.push({
