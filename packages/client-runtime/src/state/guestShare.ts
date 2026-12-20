@@ -28,3 +28,13 @@ export function canShareWithGuest(
     managedCapabilityDenial(config.managedPolicy, "connect") === undefined
   );
 }
+
+/**
+ * Whether this client can make a guest link on a machine right now: connected, sharing offered,
+ * and able to read the machine's T3 Connect link state. Unknown counts as no.
+ */
+export const canIssueGuestLink = (machine: {
+  readonly connected: boolean;
+  readonly sharingOffered: boolean;
+  readonly canReadConnectLink: boolean;
+}) => machine.connected && machine.sharingOffered && machine.canReadConnectLink;
