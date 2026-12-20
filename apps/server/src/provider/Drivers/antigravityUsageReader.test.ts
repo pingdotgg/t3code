@@ -262,6 +262,38 @@ describe("readAntigravityUsage", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
+  it.effect("keeps the gemini-flash-worker-agy name a record carries for model id 1669", () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const dir = yield* tempDir;
+      yield* seedDatabase(path.join(dir, "flash-worker.db"), (db) =>
+        Effect.gen(function* () {
+          yield* createTables(db);
+          yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
+            0,
+            new Uint8Array(
+              protoBytes(1, [
+                ...protoText(19, "gemini-flash-worker-agy"),
+                ...protoNumber(3, 1669),
+                ...protoBytes(4, [
+                  ...protoNumber(1, 1669),
+                  ...protoNumber(2, 10),
+                  ...protoText(11, "worker"),
+                ]),
+              ]),
+            ),
+          ]);
+        }),
+      );
+      const result = yield* readAntigravityUsage(dir, 0);
+      assert.deepStrictEqual(result.errors, []);
+      assert.deepStrictEqual(
+        records(result).map((record) => record.model),
+        ["gemini-flash-worker-agy"],
+      );
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect(
     "prices Antigravity Gemini -b variants and their unnamed model id at the base rate",
     () =>
