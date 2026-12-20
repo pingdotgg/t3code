@@ -175,6 +175,64 @@ describe("resolveThreadPullRequestChains", () => {
       ["derived", [8]],
     ]);
   });
+
+  it.each(["closed", "merged"] as const)(
+    "nests a follow-up PR under the single open PR when a %s PR shares its head branch",
+    (priorState) => {
+      const prior = link(1, {
+        snapshot: snapshot({ state: priorState, headBranch: "feat", baseBranch: "main" }),
+      });
+      const reopened = link(2, {
+        snapshot: snapshot({ state: "open", headBranch: "feat", baseBranch: "main" }),
+      });
+      const followUp = link(3, {
+        snapshot: snapshot({ state: "open", headBranch: "feat2", baseBranch: "feat" }),
+      });
+      const input =
+        priorState === "closed" ? [prior, reopened, followUp] : [reopened, prior, followUp];
+      const chains = resolveThreadPullRequestChains(input);
+      const byNumbers = chains.map((chain) => [
+        chain.kind,
+        chain.layers.map((layer) => layer.number),
+      ]);
+      expect(byNumbers).toEqual(
+        priorState === "closed"
+          ? [
+              ["derived", [1]],
+              ["derived", [2, 3]],
+            ]
+          : [
+              ["derived", [2, 3]],
+              ["derived", [1]],
+            ],
+      );
+    },
+  );
+
+  it.each([
+    ["two open", ["open", "open"]],
+    ["no open", ["closed", "merged"]],
+  ] as const)(
+    "keeps a follow-up PR flat when %s PRs share the base branch",
+    (_, [firstState, secondState]) => {
+      const chains = resolveThreadPullRequestChains([
+        link(1, {
+          snapshot: snapshot({ state: firstState, headBranch: "feat", baseBranch: "main" }),
+        }),
+        link(2, {
+          snapshot: snapshot({ state: secondState, headBranch: "feat", baseBranch: "main" }),
+        }),
+        link(3, { snapshot: snapshot({ state: "open", headBranch: "feat2", baseBranch: "feat" }) }),
+      ]);
+      expect(
+        chains.map((chain) => [chain.kind, chain.layers.map((layer) => layer.number)]),
+      ).toEqual([
+        ["derived", [1]],
+        ["derived", [2]],
+        ["derived", [3]],
+      ]);
+    },
+  );
 });
 
 describe("chain selection and badge state", () => {

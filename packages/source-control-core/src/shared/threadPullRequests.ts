@@ -299,11 +299,22 @@ export function makeThreadPullRequests(
       const key = normalizedKeyOf(link);
       return `${key.host}/${key.repository}:${branch}`;
     };
-    const byHead = new Map<string, ThreadPullRequestLink | null>();
+    const headCandidates = new Map<string, Array<ThreadPullRequestLink>>();
     for (const link of remaining) {
       if (link.snapshot === null) continue;
       const key = branchKey(link, link.snapshot.headBranch);
-      byHead.set(key, byHead.has(key) ? null : link);
+      const candidates = headCandidates.get(key);
+      if (candidates === undefined) headCandidates.set(key, [link]);
+      else candidates.push(link);
+    }
+    const byHead = new Map<string, ThreadPullRequestLink | null>();
+    for (const [key, candidates] of headCandidates) {
+      if (candidates.length === 1) {
+        byHead.set(key, candidates[0]!);
+      } else {
+        const open = candidates.filter(isOpen);
+        byHead.set(key, open.length === 1 ? open[0]! : null);
+      }
     }
     const parentOf = (link: ThreadPullRequestLink) => {
       if (link.snapshot === null) return undefined;
