@@ -75,6 +75,7 @@ import * as TaskFolders from "../workspace/TaskFolders.ts";
 import {
   approveLayoutCommands,
   layerTaskFoldersWithGit,
+  taskFoldersTestProjectId,
   type TaskFoldersTestState,
 } from "../workspace/TaskFolders.testkit.ts";
 import * as ThreadLaunch from "./ThreadLaunchService.ts";
@@ -276,7 +277,10 @@ function makeHarness(options: HarnessOptions = {}) {
     layerServerSettings,
     ProviderRegistryMock.layer(options.providers),
     options.taskFolders ??
-      Layer.mock(TaskFolders.TaskFolders)({ plan: () => Effect.succeed(null) }),
+      Layer.mock(TaskFolders.TaskFolders)({
+        plan: () => Effect.succeed(null),
+        find: () => Effect.succeed(null),
+      }),
     options.managedFolders ??
       Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
         namedProjectsRoot: Effect.succeed("/projects"),
@@ -4601,6 +4605,142 @@ it.effect.each(["origin/master", ":/initial"])(
         });
       }).pipe(Effect.provide(harness.layer));
     }),
+);
+
+// A project repository with a tracked repository inside, already checked out in a task folder.
+const launchInExistingTaskFolder = <E>(
+  run: (folder: {
+    readonly projectPath: string;
+    readonly api: string;
+    readonly branch: string;
+    readonly current: (cwd: string) => Effect.Effect<string>;
+  }) => Effect.Effect<
+    void,
+    E,
+    ThreadLaunch.ThreadLaunchService | ThreadManagement.ThreadManagementService
+  >,
+) => {
+  const state: TaskFoldersTestState = { workspaceRoot: "/unset", trackedFolders: [], thread: null };
+  const layerGit = GitVcsDriver.layer.pipe(
+    Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-launch-existing-" })),
+    Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  );
+  return Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const git = yield* GitVcsDriver.GitVcsDriver;
+    const folders = yield* TaskFolders.TaskFolders;
+    const shop = path.join(
+      yield* fileSystem.realPath(
+        yield* fileSystem.makeTempDirectoryScoped({ prefix: "launch-existing-folder-" }),
+      ),
+      "shop",
+    );
+    const repositories = [shop, path.join(shop, "api")];
+    for (const repository of repositories) {
+      yield* fileSystem.makeDirectory(repository);
+      for (const args of [
+        ["init", "-b", "main"],
+        ["config", "user.email", "launch@example.test"],
+        ["config", "user.name", "Launch"],
+        ["commit", "--allow-empty", "-m", "initial"],
+      ]) {
+        yield* git.execute({ operation: "launch-test", cwd: repository, args });
+      }
+    }
+    state.workspaceRoot = shop;
+    state.trackedFolders = [{ path: path.join(shop, "api"), name: "api" }];
+    const branch = "t3/aaaa1111";
+    const plan = yield* folders.plan({ projectId: taskFoldersTestProjectId });
+    assert(plan !== null);
+    const { taskFolder } = yield* folders.create({
+      plan,
+      branch,
+      projectStart: { refName: "main", baseRefName: "main" },
+      startFromOrigin: false,
+      projectCommands: "permitted",
+    });
+    const current = (cwd: string) =>
+      git.execute({ operation: "launch-test", cwd, args: ["branch", "--show-current"] }).pipe(
+        Effect.map(({ stdout }) => stdout.trim()),
+        Effect.orDie,
+      );
+    const harness = makeHarness({
+      taskFolders: Layer.succeed(TaskFolders.TaskFolders, folders),
+      renameBranch: git.renameBranch,
+    });
+    yield* run({
+      projectPath: taskFolder.projectPath,
+      api: taskFolder.repositories.find(
+        ({ worktreePath }) => worktreePath !== taskFolder.projectPath,
+      )!.worktreePath,
+      branch,
+      current,
+    }).pipe(Effect.provide(harness.layer));
+  }).pipe(
+    Effect.provide(layerTaskFoldersWithGit(state).pipe(Layer.provideMerge(layerGit), Layer.orDie)),
+    Effect.scoped,
+  );
+};
+
+it.live("an existing task folder moves every checkout and its threads to the new branch", () =>
+  launchInExistingTaskFolder(({ projectPath, api, branch, current }) =>
+    Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const siblingId = ThreadId.make("thread:api-sibling");
+      yield* threads.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("sibling:create"),
+        threadId: siblingId,
+        projectId,
+        title: "API",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch,
+        worktreePath: api,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const launched = yield* launches.launch(
+        launchInput({
+          command: "launch:existing-folder",
+          thread: "thread:existing-folder",
+          message: "Start",
+          workspace: { type: "existing_worktree", worktreePath: projectPath, branch },
+        }),
+      );
+      const settled = yield* preparationSettled(launched.threadId);
+      assert.equal(settled.thread.branch, "generated-branch");
+      assert.equal(yield* current(projectPath), "generated-branch");
+      assert.equal(yield* current(api), "generated-branch");
+      assert.equal(
+        (yield* threads.getThreadProjection(siblingId)).thread.branch,
+        "generated-branch",
+      );
+    }),
+  ),
+);
+
+it.live("a thread on one checkout of a task folder renames only that checkout", () =>
+  launchInExistingTaskFolder(({ projectPath, api, branch, current }) =>
+    Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const launched = yield* launches.launch(
+        launchInput({
+          command: "launch:existing-nested",
+          thread: "thread:existing-nested",
+          message: "Start",
+          workspace: { type: "existing_worktree", worktreePath: api, branch },
+        }),
+      );
+      const settled = yield* preparationSettled(launched.threadId);
+      assert.equal(settled.thread.branch, "generated-branch");
+      assert.equal(yield* current(api), "generated-branch");
+      assert.equal(yield* current(projectPath), branch);
+    }),
+  ),
 );
 
 it.live("a custom generated branch name that is taken gets a free suffix", () =>
