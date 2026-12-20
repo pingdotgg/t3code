@@ -10,6 +10,7 @@ import {
   type ProviderInstallState,
   type ServerProviderCompatibilityAdvisory,
 } from "@t3tools/contracts";
+import { stripAppImageRuntimeEnv } from "@t3tools/shared/appImageRuntimeEnv";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveNodeExecutable, nodeRuntimeUnavailableMessage } from "@t3tools/shared/nodeRuntime";
 import { resolveCommandPath, resolveSpawnCommand } from "@t3tools/shared/shell";
@@ -194,15 +195,34 @@ function parseAntigravityCliVersion(output: string): string | null {
   return match?.[1] ?? null;
 }
 
+// Runtime/host env keys that can differ between the process env and a provider instance's
+// resolved env (e.g. login-shell/vendor PATH updates or in-process SDK writes) without
+// changing the version/ACP probe outcome of an already-resolved native binary.
+const NON_OVERRIDE_NATIVE_PROBE_ENV_KEYS = new Set([
+  "CLAUDE_AGENT_SDK_VERSION",
+  "FNM_MULTISHELL_PATH",
+  "PATH",
+  "__MISE_DIFF",
+]);
+
+function isIgnoredNativeProbeEnvKey(key: string, platform: NodeJS.Platform): boolean {
+  return NON_OVERRIDE_NATIVE_PROBE_ENV_KEYS.has(platform === "win32" ? key.toUpperCase() : key);
+}
+
 /** Hashes `env`, or only the keys that differ from `base`; null when nothing differs. */
-function hashProbeEnvironment(env: NodeJS.ProcessEnv, base?: NodeJS.ProcessEnv): string | null {
+function hashProbeEnvironment(
+  env: NodeJS.ProcessEnv,
+  base?: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform = "linux",
+): string | null {
   if (env === base) return null;
   // Spreading process.env reads every value; list its keys alone and read values once below.
   const keys =
     base === undefined
       ? Object.keys(env)
       : [...new Set([...Reflect.ownKeys(base), ...Reflect.ownKeys(env)])].filter(
-          (key): key is string => typeof key === "string",
+          (key): key is string =>
+            typeof key === "string" && !isIgnoredNativeProbeEnvKey(key, platform),
         );
   const entries = keys
     .filter((key) => (base === undefined ? env[key] !== undefined : env[key] !== base[key]))
@@ -237,6 +257,12 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
   const platform = yield* HostProcess.Platform;
   const arch = yield* HostProcess.Architecture;
   const environment = yield* HostProcess.Environment;
+  // Freeze a scrubbed host env snapshot once at service startup so AppImage env scrubbing and
+  // later in-process mutations do not invalidate the persisted native-binary probe cache or
+  // repeatedly scan live process.env on periodic refreshes.
+  const scrubbedEnvironment = stripAppImageRuntimeEnv(environment);
+  const probeBaseEnvironment =
+    scrubbedEnvironment === environment ? { ...environment } : scrubbedEnvironment;
   let releaseAsset = options.releaseAsset ?? null;
   const supported =
     options.releaseAsset === undefined
@@ -835,7 +861,13 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
       // launchers, and an instance's env overrides (such as LD_LIBRARY_PATH) for native binaries.
       const envHash = launcher
         ? launcherEnvironmentHash(processEnvironment)
-        : hashProbeEnvironment(processEnvironment, environment);
+        : processEnvironment === environment
+          ? null
+          : hashProbeEnvironment(
+              stripAppImageRuntimeEnv(processEnvironment),
+              probeBaseEnvironment,
+              platform,
+            );
       const fingerprint = localBinaryFingerprint({ realExecutablePath, info, extra: envHash });
       const probed = yield* localProbeCache.probe({
         executablePath,

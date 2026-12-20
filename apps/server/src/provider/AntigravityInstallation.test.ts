@@ -96,6 +96,7 @@ interface HarnessOptions {
   readonly platform?: NodeJS.Platform;
   readonly arch?: NodeJS.Architecture;
   readonly path?: string;
+  readonly environment?: NodeJS.ProcessEnv;
   readonly previous?: boolean;
   readonly fileSystem?: FileSystem.FileSystem;
   readonly spawner?: ChildProcessSpawner.ChildProcessSpawner["Service"];
@@ -183,7 +184,10 @@ const makeHarness = Effect.fn("test.makeAntigravityInstallation")(function* (
     Effect.provideService(FileSystem.FileSystem, trackedFs),
     Effect.provideService(HostProcess.Platform, platform),
     Effect.provideService(HostProcess.Architecture, arch),
-    Effect.provideService(HostProcess.Environment, { PATH: options.path ?? "" }),
+    Effect.provideService(
+      HostProcess.Environment,
+      options.environment ?? { PATH: options.path ?? "" },
+    ),
     Effect.provideService(ModelManifest.ModelManifest, {
       current: options.manifest ?? Effect.succeed(ModelManifest.BUNDLED_MODEL_MANIFEST),
       refresh: Effect.succeed(ModelManifest.BUNDLED_MODEL_MANIFEST),
@@ -1345,6 +1349,133 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
           version: "1.5.18",
         });
         expect(enumerations).toBe(0);
+      }),
+  );
+
+  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "keeps native persisted probe cache warm across AppImage scrubbing, PATH updates, and runtime env mutations",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const baseDir = yield* fs
+          .makeTempDirectoryScoped({ prefix: "t3-agy-probe-cache-env-" })
+          .pipe(Effect.flatMap((directory) => fs.realPath(directory)));
+        const binDir = path.join(baseDir, "bin");
+        const agyPath = path.join(binDir, "agy");
+        yield* fs.makeDirectory(binDir);
+        yield* fs.writeFileString(agyPath, "\x7fELF-native-agy", { mode: 0o755 });
+
+        let spawns = 0;
+        const spawner = ChildProcessSpawner.make((command) => {
+          if (command._tag !== "StandardCommand") return Effect.die("unexpected command");
+          spawns += 1;
+          const isVersion = command.args[0] === "--version";
+          return Effect.succeed(
+            ChildProcessSpawner.makeHandle({
+              pid: ChildProcessSpawner.ProcessId(1010),
+              stdin: Sink.drain,
+              stdout: Stream.fromIterable([
+                new TextEncoder().encode(isVersion ? "1.6.1\n" : "acp\n"),
+              ]),
+              stderr: Stream.empty,
+              all: Stream.empty,
+              exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+              exitStatus: Effect.succeed({
+                _tag: "Exited",
+                code: ChildProcessSpawner.ExitCode(0),
+              }),
+              isRunning: Effect.succeed(false),
+              kill: () => Effect.void,
+              unref: Effect.succeed(Effect.void),
+              getInputFd: () => Sink.drain,
+              getOutputFd: () => Stream.empty,
+            }),
+          );
+        });
+
+        const appImageHostEnv: NodeJS.ProcessEnv = {
+          PATH: `/tmp/.mount_T3Code1/usr/bin:${binDir}`,
+          HOME: baseDir,
+          APPDIR: "/tmp/.mount_T3Code1",
+          APPIMAGE: "/opt/t3code.AppImage",
+          LD_LIBRARY_PATH: "/tmp/.mount_T3Code1/usr/lib:/usr/local/lib",
+        };
+        const { installation: first } = yield* makeHarness({
+          baseDir,
+          spawner,
+          environment: appImageHostEnv,
+        });
+        const driverEnv: NodeJS.ProcessEnv = {
+          PATH: `${binDir}:${baseDir}/.local/bin`,
+          HOME: baseDir,
+          APPDIR: undefined,
+          APPIMAGE: undefined,
+          ARGV0: undefined,
+          OWD: undefined,
+          LD_LIBRARY_PATH: "/usr/local/lib",
+        };
+        // Mid-session in-process mutations on host env (e.g. Claude SDK, login-shell PATH refresh).
+        appImageHostEnv.CLAUDE_AGENT_SDK_VERSION = "0.3.321";
+        appImageHostEnv.FNM_MULTISHELL_PATH = "/tmp/fnm-1";
+        appImageHostEnv.__MISE_DIFF = "eJw=";
+        appImageHostEnv.UNRELATED_LATE_VAR = "1";
+
+        expect(yield* first.resolve(undefined, driverEnv)).toMatchObject({
+          source: "path",
+          executablePath: agyPath,
+          version: "1.6.1",
+        });
+        expect(spawns).toBe(2);
+
+        // Default resolve() using the unstripped live host env shares the same persisted cache entry.
+        expect(yield* first.resolve()).toMatchObject({
+          source: "path",
+          executablePath: agyPath,
+          version: "1.6.1",
+        });
+        expect(spawns).toBe(2);
+
+        // Next boot with a new AppImage mount and post-mutation driver env hits the disk cache.
+        const nextBootHostEnv: NodeJS.ProcessEnv = {
+          PATH: `/tmp/.mount_T3Code2/usr/bin:${binDir}`,
+          HOME: baseDir,
+          APPDIR: "/tmp/.mount_T3Code2",
+          APPIMAGE: "/opt/t3code.AppImage",
+          LD_LIBRARY_PATH: "/tmp/.mount_T3Code2/usr/lib:/usr/local/lib",
+        };
+        const { installation: second } = yield* makeHarness({
+          baseDir,
+          spawner,
+          environment: nextBootHostEnv,
+        });
+        expect(
+          yield* second.resolve(undefined, {
+            ...driverEnv,
+            PATH: `${binDir}:/opt/extra/bin`,
+            CLAUDE_AGENT_SDK_VERSION: "0.3.321",
+            FNM_MULTISHELL_PATH: "/tmp/fnm-2",
+            __MISE_DIFF: "eJx=",
+          }),
+        ).toMatchObject({
+          source: "path",
+          executablePath: agyPath,
+          version: "1.6.1",
+        });
+        expect(spawns).toBe(2);
+
+        // A genuine per-instance native override still separates the probe cache key.
+        expect(
+          yield* second.resolve(undefined, {
+            ...driverEnv,
+            LD_LIBRARY_PATH: "/custom/lib",
+          }),
+        ).toMatchObject({
+          source: "path",
+          executablePath: agyPath,
+          version: "1.6.1",
+        });
+        expect(spawns).toBe(4);
       }),
   );
 
