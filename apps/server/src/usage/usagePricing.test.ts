@@ -521,6 +521,26 @@ describe("usage pricing", () => {
     expect(lookupRate(table, "opencode_go/with-flat-tier")?.contextTiers[0]?.thresholdTokens).toBe(
       200_000,
     );
+    const req = (input: number) => ({
+      model: "opencode_go/claude-haiku-5-5",
+      reportedCostUsd: null,
+      speed: "fast" as const,
+      totals: {
+        uncachedInputTokens: input,
+        cachedInputTokens: 0,
+        cacheCreationTokens: 0,
+        outputTokens: 1_000,
+        reasoningTokens: 0,
+      },
+    });
+    expect(priceUsage(table, req(50_000))).toMatchObject({
+      costUsd: expect.closeTo(50_000 * 2e-7 + 1_000 * 1e-6),
+      speedPremiumUsd: expect.closeTo(50_000 * 1e-7 + 1_000 * 5e-7),
+    });
+    expect(priceUsage(table, req(120_000))).toMatchObject({
+      costUsd: expect.closeTo(120_000 * 1e-6 + 1_000 * 5e-6),
+      speedPremiumUsd: expect.closeTo(120_000 * 5e-7 + 1_000 * 2.5e-6),
+    });
   });
 
   it("adds unambiguous tiered-only bare names without voiding or resurrecting flat bare names", () => {
@@ -529,20 +549,38 @@ describe("usage pricing", () => {
     ];
     const table = parseRateTable({
       "gmi/qwen3.6-plus": rate(5e-7),
+      "GMI/qwen3.6-plus": { tiered_pricing: tiered },
       "together_ai/qwen3.6-plus": rate(5e-7),
       "qwen_ai_platform/qwen3.6-plus": { tiered_pricing: tiered },
+      "other/qwen3.6-plus": { alias_of: "qwen_ai_platform/qwen3.6-plus" },
       "provider-a/conflict": rate(1e-6),
       "provider-b/conflict": rate(2e-6),
       "provider-c/conflict": { tiered_pricing: tiered },
+      conflict: { alias_of: "dashscope/tiered-only-model" },
+      "provider-a/conflict2": rate(1e-6),
+      "provider-b/conflict2": rate(2e-6),
+      conflict2: { tiered_pricing: tiered },
+      "other/conflict2-alias": { alias_of: "conflict2" },
       "dashscope/tiered-only-model": { tiered_pricing: tiered },
       "qwencloud/tiered-only-model": { tiered_pricing: tiered },
+      "dashscope/tiered-alias": { alias_of: "dashscope/tiered-only-model" },
+      "dashscope/tiered-alias-chain": { alias_of: "dashscope/tiered-alias" },
+      "dashscope/tiered-bare-alias": { alias_of: "tiered-only-model" },
     });
 
-    expect(lookupRate(table, "qwen3.6-plus")).toEqual(lookupRate(table, "gmi/qwen3.6-plus"));
+    const flatQwen = lookupRate(table, "gmi/qwen3.6-plus");
+    const tieredRate = lookupRate(table, "dashscope/tiered-only-model");
+    expect(flatQwen?.inputCostPerToken).toBe(5e-7);
+    expect(lookupRate(table, "qwen3.6-plus")).toEqual(flatQwen);
     expect(lookupRate(table, "conflict")).toBeNull();
-    expect(lookupRate(table, "dashscope/tiered-only-model")).not.toBeNull();
-    expect(lookupRate(table, "tiered-only-model")).toEqual(
-      lookupRate(table, "dashscope/tiered-only-model"),
-    );
+    expect(lookupRate(table, "conflict2")).toBeNull();
+    expect(lookupRate(table, "other/conflict2-alias")).toBeNull();
+    expect(tieredRate).not.toBeNull();
+    expect(lookupRate(table, "tiered-only-model")).toEqual(tieredRate);
+    expect(lookupRate(table, "dashscope/tiered-alias")).toEqual(tieredRate);
+    expect(lookupRate(table, "tiered-alias")).toEqual(tieredRate);
+    expect(lookupRate(table, "dashscope/tiered-alias-chain")).toEqual(tieredRate);
+    expect(lookupRate(table, "dashscope/tiered-bare-alias")).toEqual(tieredRate);
+    expect(lookupRate(table, "other/qwen3.6-plus")).toEqual(tieredRate);
   });
 });

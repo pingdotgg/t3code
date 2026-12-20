@@ -165,6 +165,7 @@ function readContextTiers(entry: LiteLlmEntry, base: TokenRates): ContextTier[] 
 function readTieredPricing(entry: LiteLlmEntry, match?: TokenRates): ModelRate | null {
   const raw = entry["tiered_pricing"];
   if (!Array.isArray(raw) || raw.length === 0) return null;
+  const multiple = fastMultiplier(entry);
   const tiers: { start: number; end: number; rate: SpeedRates }[] = [];
   for (const item of raw) {
     if (typeof item !== "object" || item === null || Array.isArray(item)) return null;
@@ -178,7 +179,15 @@ function readTieredPricing(entry: LiteLlmEntry, match?: TokenRates): ModelRate |
     if (base.inputCostPerToken < 0 || base.outputCostPerToken < 0) return null;
     if (!ok("cache_read_input_token_cost") || !ok("cache_creation_input_token_cost")) return null;
     if (!ok("cache_creation_input_token_cost_above_1hr")) return null;
-    tiers.push({ start, end, rate: { ...base, fast: null, ultrafast: null } });
+    tiers.push({
+      start,
+      end,
+      rate: {
+        ...base,
+        fast: multiple === null ? null : scaleTokenRates(base, multiple),
+        ultrafast: null,
+      },
+    });
   }
   tiers.sort((a, b) => a.start - b.start);
   const first = tiers[0]!;
@@ -235,9 +244,27 @@ export function parseRateTable(document: unknown): RateTable {
   addBareNames(table);
 
   // Aliases come after priced entries so they cannot void or replace a bare name a priced entry already supplies.
+  addAliases(table, aliasTargets);
+  const reserved = new Set(table.keys());
+  for (const key of table.keys())
+    reserved.add(key.includes("/") ? bareModelName(key) : bedrockBaseModelName(key));
+  for (const key of tieredOnly.keys())
+    if (!key.includes("/") && reserved.has(key)) tieredOnly.delete(key);
+  addBareNames(tieredOnly, reserved);
+  addAliases(tieredOnly, aliasTargets, reserved);
+  for (const [key, rate] of tieredOnly) if (!table.has(key)) table.set(key, rate);
+
+  return table;
+}
+
+function addAliases(
+  table: Map<string, ModelRate>,
+  aliasTargets: ReadonlyMap<string, string>,
+  reserved?: ReadonlySet<string>,
+) {
   const aliases = new Map<string, ModelRate>();
   for (const [key, target] of aliasTargets) {
-    if (table.has(key)) continue;
+    if (table.has(key) || reserved?.has(key)) continue;
     let next: string | undefined = target;
     // Bounded so a cyclic alias_of chain cannot loop forever.
     for (let hops = 0; next !== undefined && hops <= aliasTargets.size; hops++) {
@@ -250,14 +277,7 @@ export function parseRateTable(document: unknown): RateTable {
     }
   }
   for (const [key, rate] of aliases) table.set(key, rate);
-  addBareNames(table);
-  const reserved = new Set(table.keys());
-  for (const key of table.keys())
-    reserved.add(key.includes("/") ? bareModelName(key) : bedrockBaseModelName(key));
-  addBareNames(tieredOnly, reserved);
-  for (const [key, rate] of tieredOnly) if (!table.has(key)) table.set(key, rate);
-
-  return table;
+  addBareNames(table, reserved);
 }
 
 function addBareNames(table: Map<string, ModelRate>, reserved?: ReadonlySet<string>) {
