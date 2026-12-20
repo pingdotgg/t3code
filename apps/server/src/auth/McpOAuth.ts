@@ -512,6 +512,15 @@ const make = Effect.gen(function* () {
           description: "Linking needs a plain pairing code, not an app approval code.",
         });
       }
+      // Refuse an empty grant before spending a one-time pairing credential, so another
+      // access level can still be tried with the same code.
+      if (
+        mcpClientGrantedScopes(decision.access, input.authorization.requestedScopes).length === 0
+      ) {
+        return yield* new McpOAuthPageError({
+          description: "This access level grants none of the scopes the app asked for.",
+        });
+      }
       access = yield* environmentAuth
         .consumeMcpApprovalCode(decision.code, decision.access, input.authorization.client.peerLink)
         .pipe(

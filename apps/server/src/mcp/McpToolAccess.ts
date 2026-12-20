@@ -252,14 +252,19 @@ export const writesOwnerWork = <P, A, E, R>(
 
 /** Requires handler capability checks, not thread control; linked work is refused the same way. */
 export const writesWithCapability = <P, A, E, R>(handle: (params: P) => Effect.Effect<A, E, R>) => {
-  const caller = writingCallerFor(AuthSourceControlWriteScope);
+  const caller = refuseReadOnlyClient.pipe(
+    Effect.andThen(loadCaller()),
+    Effect.tap(assertLiveCaller),
+  );
+  const requireScope = requireClientScope(AuthSourceControlWriteScope);
   return declare(
     (params: P) =>
       caller.pipe(
         Effect.tap((caller) => assertNotLinked(caller, "start work here that is not its link's")),
+        Effect.tap(() => requireScope),
         Effect.flatMap(() => handle(params)),
       ),
-    () => caller,
+    () => caller.pipe(Effect.tap(() => requireScope)),
   );
 };
 
@@ -405,13 +410,20 @@ export const writesEnvironment = <P, A, E, R>(
     readonly requiresOperate?: (params: P) => boolean;
   },
 ) => {
-  const caller = orchestratingCallerFor(options?.scope ?? AuthSettingsWriteScope);
-  const callerFor = (params: P) =>
-    options?.requiresOperate?.(params)
-      ? caller.pipe(Effect.tap(() => requireClientScope(AuthOrchestrationOperateScope)))
-      : caller;
+  const caller = refuseReadOnlyClient.pipe(
+    Effect.andThen(readCaller()),
+    Effect.tap(assertLiveCaller),
+  );
+  const requireScope = (params: P) =>
+    requireClientScope(options?.scope ?? AuthSettingsWriteScope).pipe(
+      Effect.andThen(
+        options?.requiresOperate?.(params)
+          ? requireClientScope(AuthOrchestrationOperateScope)
+          : Effect.void,
+      ),
+    );
   const check = (params: P) =>
-    callerFor(params).pipe(
+    caller.pipe(
       Effect.tap((caller) =>
         options?.linkedCallers === "allowed"
           ? Effect.void
@@ -420,6 +432,7 @@ export const writesEnvironment = <P, A, E, R>(
       Effect.tap((caller) =>
         assertFullAccessNamingLink(caller, fullAccessRequired, changesEnvironment),
       ),
+      Effect.tap(() => requireScope(params)),
     );
   return declare(
     (params: P) => {
@@ -428,7 +441,10 @@ export const writesEnvironment = <P, A, E, R>(
     },
     // Linked work never reaches a link at all; that is checked as the call goes.
     (params) =>
-      callerFor(params).pipe(Effect.tap((caller) => assertFullAccess(caller, fullAccessRequired))),
+      caller.pipe(
+        Effect.tap((caller) => assertFullAccess(caller, fullAccessRequired)),
+        Effect.tap(() => requireScope(params)),
+      ),
   );
 };
 

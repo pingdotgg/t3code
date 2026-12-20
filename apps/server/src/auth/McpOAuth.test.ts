@@ -826,6 +826,30 @@ it.effect("grants only the requested scopes the approved access level allows", (
   ),
 );
 
+it.effect("refuses an empty grant without consuming the pairing code", () =>
+  withRoutes((handler, auth) =>
+    Effect.gen(function* () {
+      const clientId = yield* registeredClientId(handler);
+      const params = { ...authorizeParams(clientId), scope: "settings:write" };
+      const pairing = yield* auth.issuePairingCredential();
+      const refused = yield* decide(handler, params, {
+        _tag: "pairing-code",
+        access: "read-only",
+        code: pairing.credential,
+      });
+      expect(refused.status).toBe(400);
+      expect(refused.message).toContain("grants none of the scopes");
+      const approved = yield* decide(handler, params, {
+        _tag: "pairing-code",
+        access: "full-access",
+        code: pairing.credential,
+      });
+      expect(approved.status).toBe(200);
+      expect(new URL(approved.redirectTo!).searchParams.get("code")).toEqual(expect.any(String));
+    }),
+  ),
+);
+
 it.effect("one-click approves only access the browser session holds the scopes for", () =>
   withRoutes((handler, auth) =>
     Effect.gen(function* () {
