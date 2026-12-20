@@ -940,8 +940,12 @@ export const make = Effect.gen(function* () {
           worktreePath,
           trigger: "settle",
           observeCompletion: {},
+          // A newer settlement can already be queued while this shell still holds the slot.
           canWriteCommand: Effect.sync(
-            () => settleActions.get(threadId) === primary && primary.pendingWrites > 0,
+            () =>
+              settleActions.get(threadId) === primary &&
+              primary.pendingWrites > 0 &&
+              pendingSettleScripts.isQueued(threadId, settledAt),
           ),
         })
         .pipe(
