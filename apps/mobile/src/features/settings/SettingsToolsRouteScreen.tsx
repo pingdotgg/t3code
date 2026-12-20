@@ -444,6 +444,10 @@ function AgentMcpServerSection(props: {
             actions={<RowAction label={gt`Try again`} onPress={() => query.refresh()} />}
           />
         )}
+        {/* Turning one back on needs only settings, not the configs being read. */}
+        {settings.disabledAgentMcpServers.filter(isOff).map((name) => (
+          <ToolRow key={`off:${name}`} title={name} dimmed separated actions={turnOnAction(name)} />
+        ))}
       </SettingsSection>
     );
   }

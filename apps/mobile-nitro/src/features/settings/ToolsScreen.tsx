@@ -4,6 +4,7 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { writeAgentMcpServerOff } from "@t3tools/client-runtime/state/server";
 import {
   classifyMcpServerGroup,
@@ -65,10 +66,10 @@ function useQuery<A, E>(atom: Atom.Atom<AsyncResult.AsyncResult<A, E>>) {
 
 const failureMessage = (result: AtomCommandResult<unknown, unknown>) => {
   if (result._tag !== "Failure") return null;
-  const error = squashAtomCommandFailure(result);
-  return error instanceof Error && error.message.trim().length > 0
-    ? error.message
-    : mNow(msg("The environment request failed."));
+  return (
+    errorDisplayMessage(squashAtomCommandFailure(result), mNow) ??
+    mNow(msg("The environment request failed."))
+  );
 };
 
 const quiet = { reportFailure: false, reportDefect: false } as const;
@@ -468,6 +469,12 @@ function AgentMcpServerSection(props: {
             ]}
           />
         )}
+        {/* Turning one back on needs only settings, not the configs being read. */}
+        {settings.disabledAgentMcpServers
+          .filter((name) => isAgentMcpServerOff(settings, name))
+          .map((name) => (
+            <ToolRow key={`off:${name}`} title={name} dimmed actions={turnOnAction(name)} />
+          ))}
       </GroupedSection>
     );
   }
