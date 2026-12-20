@@ -762,26 +762,32 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
   it.effect("gives an owned server's session the workspace variables and takes them back", () =>
     Effect.gen(function* () {
       const base = { PATH: "/usr/bin" };
-      const { thread } = yield* openResumed(
+      const env = (variables: Record<string, string>) =>
+        req("session.environment", { sessionID: SESSION, variables });
+      const { harness, thread } = yield* openResumed(
         [
-          ...req("session.environment", {
-            sessionID: SESSION,
-            variables: { ...base, GH_TOKEN: "work-token" },
-          }),
+          ...env(base),
+          ...env({ ...base, GH_TOKEN: "work-token" }),
           ...promptSeq(),
           execOk(),
           ...promptSeq(),
           execOk(),
-          ...req("session.environment", { sessionID: SESSION, variables: base }),
-          ...promptSeq(),
-          execOk(),
+          ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
+          ...openRequests(),
+          ...env(base),
+          ...withInstructions([...promptSeq(), execOk()]),
         ],
         { environment: base },
       );
       const work = { environment: { GH_TOKEN: Redacted.make("work-token") } };
       yield* thread.turn("hi", { runtimePolicy: work });
       yield* thread.turn("hi", { runtimePolicy: work });
-      yield* thread.turn("hi", { runtimePolicy: { environment: {} } });
+      // The server outlives the unloaded thread and still holds its override.
+      yield* harness.session.unloadThread!({ providerThread: thread.currentProviderThread() });
+      const resumed = yield* harness.ensureThread({
+        existingProviderThread: thread.currentProviderThread(),
+      });
+      yield* resumed.turn("hi");
     }),
   );
 
