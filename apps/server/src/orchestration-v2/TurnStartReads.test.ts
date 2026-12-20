@@ -500,6 +500,12 @@ it.effect.each(["sqlite"] as const)(
           ],
         },
       });
+      const switchItems = yield* store.getProviderSwitchHistory(threadId, [oldRunId]);
+      const tool = switchItems.find((entry) => entry.id === "attachment:recording");
+      assert.ok(tool && !("skipped" in tool) && tool.type === "dynamic_tool");
+      assert.equal(tool.toolName, "mcp__t3-code__preview_recording_stop");
+      assert.isNull(tool.input);
+      assert.isUndefined(tool.output);
       assert.deepEqual((yield* store.getThreadAttachmentIds(threadId)).toSorted(), [
         "answer-document",
         "answer-image",

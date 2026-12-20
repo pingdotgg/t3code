@@ -163,6 +163,15 @@ describe("handoff budget", () => {
       historicalMessage({ ...base, type: "file_change", fileName: "src/a.ts", changes: [] })?.text,
       "File change: src/a.ts",
     );
+    const tool = historicalMessage({
+      ...base,
+      type: "dynamic_tool",
+      toolName: "t3_thread_read",
+      input: { query: "private input" },
+      output: "private output",
+    });
+    assert.equal(tool?.text, "Tool: t3_thread_read");
+    assert.equal(tool?.itemId, base.id);
     assert.isNull(
       historicalMessage({
         ...base,

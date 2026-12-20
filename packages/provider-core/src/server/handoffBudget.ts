@@ -172,6 +172,9 @@ export function historicalMessage(
         item.output ?? "",
       ].join("\n");
       break;
+    case "dynamic_tool":
+      text = `Tool: ${item.toolName ?? "unknown"}`;
+      break;
     case "error":
       text = item.failure.message;
       break;

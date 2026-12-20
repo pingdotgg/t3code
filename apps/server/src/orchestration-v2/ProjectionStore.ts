@@ -415,6 +415,7 @@ const HANDOFF_HISTORY_ITEM_TYPES = [
   "user_message",
   "assistant_message",
   "command_execution",
+  "dynamic_tool",
   "error",
   "run_interrupt_result",
   "file_change",
@@ -7908,7 +7909,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ids.length === 0
               ? []
               : yield* sql<PayloadRow & { readonly rowid: number }>`
-                  SELECT rowid, payload_json FROM orchestration_v2_projection_turn_items
+                  SELECT rowid,
+                    -- Handoffs need the tool name and status, never the arguments or result.
+                    CASE WHEN type = 'dynamic_tool'
+                      THEN json_set(payload_json, '$.input', NULL, '$.output', NULL)
+                      ELSE payload_json END AS payload_json
+                  FROM orchestration_v2_projection_turn_items
                   WHERE rowid IN (SELECT value FROM json_each(${encodeRowIdList(ids)}))
                 `;
           const payloads = new Map(rows.map((row) => [row.rowid, row.payload_json]));
