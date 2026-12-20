@@ -195,7 +195,7 @@ const mountEnvironmentQuery = Effect.fn("TestEnvironmentQuery.mount")(function* 
   return registry;
 });
 
-it("keeps the selected checkout after a failed listing and an offline remount", () => {
+it("retries the selected checkout and keeps it through later failures and an offline remount", () => {
   const scope = {
     environmentId: QUERY_ENVIRONMENT.environmentId,
     threadId: ThreadId.make("thread"),
@@ -204,11 +204,9 @@ it("keeps the selected checkout after a failed listing and an offline remount", 
     worktreePath: null,
     tracksFolders: true,
   };
-  const folders = Atom.make<AsyncResult.AsyncResult<WorkspaceListFoldersResult>>(
-    AsyncResult.success<WorkspaceListFoldersResult>({
-      folders: [{ name: "API", path: "/api", state: "git" }],
-    }),
-  );
+  const failed = AsyncResult.failure<WorkspaceListFoldersResult>(Cause.interrupt());
+  let answer: AsyncResult.AsyncResult<WorkspaceListFoldersResult> = failed;
+  const folders = Atom.make(() => answer);
   const checkout = createReviewCheckoutAtom(
     { listFolders: () => folders, taskFolder: () => Atom.make(AsyncResult.initial()) },
     { status: () => Atom.make(AsyncResult.initial()) },
@@ -221,14 +219,25 @@ it("keeps the selected checkout after a failed listing and an offline remount", 
       threadCwd: scope.cwd,
       threadName: "Main",
       savedPath: "/api",
-    }).cwd;
+    });
   const unmount = registry.mount(checkout(scope, true));
-  expect(selected(true)).toBe("/api");
-  registry.set(folders, AsyncResult.failure(Cause.interrupt()));
-  expect(selected(true)).toBe("/api");
+  const initial = selected(true);
+  expect(initial.cwd).toBeNull();
+  expect.assert(initial.failure);
+  answer = AsyncResult.waiting(failed);
+  registry.refresh(initial.failure.query);
+  expect(selected(true)).toMatchObject({ cwd: null, resolving: true, failure: null });
+  answer = AsyncResult.success<WorkspaceListFoldersResult>({
+    folders: [{ name: "API", path: "/api", state: "git" }],
+  });
+  registry.refresh(folders);
+  expect(selected(true).cwd).toBe("/api");
+  answer = failed;
+  registry.refresh(folders);
+  expect(selected(true).cwd).toBe("/api");
   unmount();
-  expect(selected(false)).toBe("/api");
-  expect(selected(false, ThreadId.make("other"))).toBeNull();
+  expect(selected(false).cwd).toBe("/api");
+  expect(selected(false, ThreadId.make("other")).cwd).toBeNull();
   registry.dispose();
 });
 

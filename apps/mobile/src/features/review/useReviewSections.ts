@@ -227,6 +227,10 @@ export function useReviewSections(input: {
       activeTurnDiff.refresh();
       return;
     }
+    if (gitRepository.failure) {
+      atomRegistry.refresh(gitRepository.failure.query);
+      return;
+    }
     if (gitCwd !== null) {
       const refreshedKinds =
         selectedSection?.kind === "working-tree" || selectedSection?.kind === "branch-range"
@@ -262,7 +266,7 @@ export function useReviewSections(input: {
       (selectedSection?.kind === "turn"
         ? activeTurnDiff.error
         : gitRepository.failure
-          ? formatEnvironmentQueryError(gitRepository.failure, messages)
+          ? formatEnvironmentQueryError(gitRepository.failure.cause, messages)
           : (selectedGitPreview?.error ?? selectedSection?.error)) ??
       (selectedSection === null && !fileAccess.isPending && !canReadFiles
         ? (fileAccess.error ?? messages(msg("This connection cannot read local diffs.")))

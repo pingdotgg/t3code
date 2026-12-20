@@ -48,12 +48,18 @@ interface ReviewCheckout extends ScopedThreadRef {
 
 type ReviewListing = WorkspaceTaskFolderResult | WorkspaceListFoldersResult;
 
+interface CheckoutFailure {
+  readonly cause: Cause.Cause<unknown>;
+  readonly query: Atom.Atom<unknown>;
+  readonly waiting: boolean;
+}
+
 interface ReviewCheckoutData {
   readonly listing: ReviewListing | null;
   readonly isRepo: boolean | null;
   readonly listingPending: boolean;
-  readonly listingFailure?: Cause.Cause<unknown> | null;
-  readonly statusFailure?: Cause.Cause<unknown> | null;
+  readonly listingFailure?: CheckoutFailure | null;
+  readonly statusFailure?: CheckoutFailure | null;
 }
 
 export function createReviewCheckoutAtom(
@@ -74,15 +80,17 @@ export function createReviewCheckoutAtom(
       key,
     ) as ReviewCheckout;
     const kept = last(key);
+    const statusQuery = cwd === null ? null : vcs.status({ environmentId, input: { cwd } });
+    const listingQuery: Atom.Atom<AsyncResult.AsyncResult<ReviewListing, unknown>> | null =
+      !tracksFolders || projectId === null
+        ? null
+        : worktreePath === null
+          ? filesystem.listFolders({ environmentId, input: { projectId } })
+          : filesystem.taskFolder({ environmentId, input: { worktreePath } });
     return Atom.make((get) => {
       const previous = get.once(kept);
-      const status = cwd === null ? null : get(vcs.status({ environmentId, input: { cwd } }));
-      const folders: AsyncResult.AsyncResult<ReviewListing, unknown> | null =
-        !tracksFolders || projectId === null
-          ? null
-          : worktreePath === null
-            ? get(filesystem.listFolders({ environmentId, input: { projectId } }))
-            : get(filesystem.taskFolder({ environmentId, input: { worktreePath } }));
+      const status = statusQuery && get(statusQuery);
+      const folders = listingQuery && get(listingQuery);
       const listing =
         folders === null ? null : AsyncResult.getOrElse(folders, () => previous.listing);
       const isRepo =
@@ -96,8 +104,14 @@ export function createReviewCheckoutAtom(
         listing,
         isRepo,
         listingPending: folders?.waiting === true,
-        listingFailure: listing === null && folders?._tag === "Failure" ? folders.cause : null,
-        statusFailure: isRepo === null && status?._tag === "Failure" ? status.cause : null,
+        listingFailure:
+          listing === null && listingQuery && folders?._tag === "Failure"
+            ? { cause: folders.cause, query: listingQuery, waiting: folders.waiting }
+            : null,
+        statusFailure:
+          isRepo === null && statusQuery && status?._tag === "Failure"
+            ? { cause: status.cause, query: statusQuery, waiting: status.waiting }
+            : null,
       };
     });
   });
@@ -139,8 +153,8 @@ export function reviewGitRepository(input: {
   return {
     options: root ? [root, ...repositories] : repositories,
     selected: resolving || failure ? null : (repository ?? root),
-    resolving,
-    failure,
+    resolving: resolving || failure?.waiting === true,
+    failure: failure?.waiting ? null : failure,
     cwd: failure ? null : cwd,
   };
 }

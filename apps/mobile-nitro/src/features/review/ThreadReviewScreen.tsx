@@ -368,7 +368,7 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
         : null
       : section !== null
         ? (() => {
-            if (gitRepository.failure) return formatQueryError(gitRepository.failure);
+            if (gitRepository.failure) return formatQueryError(gitRepository.failure.cause);
             const { result } = previewFor(section.kind);
             return result?._tag === "Failure" ? formatQueryError(result.cause) : section.error;
           })()
@@ -454,6 +454,10 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
   const refresh = () => {
     if (section?.kind === "turn") {
       if (turnAtom !== null) appAtomRegistry.refresh(turnAtom);
+      return;
+    }
+    if (gitRepository.failure) {
+      appAtomRegistry.refresh(gitRepository.failure.query);
       return;
     }
     const { atom } = section === null ? branch : previewFor(section.kind);
@@ -554,7 +558,12 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
       />
       {empty ? (
         <View layout={{ paddingTop: insets.top }}>
-          <ListMessage {...empty} />
+          <ListMessage
+            {...empty}
+            {...(section?.kind !== "turn" && gitRepository.failure
+              ? { actionLabel: m(msg("Retry")), onAction: refresh }
+              : {})}
+          />
         </View>
       ) : (
         <ReviewDiffView
