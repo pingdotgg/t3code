@@ -6,7 +6,7 @@ Measures how well an agent gets real desktop work done on macOS through a produc
 
 `tasks.ndjson` has one task per line: the app, a prompt, and three shell snippets. `setup` builds the starting state in a scratch folder (`$BENCH_DIR`, `~/.t3/scratch/computer-use-bench`, wiped before every sample), `check` exits 0 when the end state is right, and `cleanup` closes what the task opened. A task with an `answer` also needs that number in the agent's reply. Checks read files and app state, never the transcript, so every product is graded the same way.
 
-Tasks only touch the scratch folder and local apps (Calculator, TextEdit, Finder). Nothing signs in, syncs, or sends anything. Add a task when a real run went badly or a kind of app is missing; give it a `kind` that names what it stresses.
+Most tasks are ported from [macOSWorld](https://github.com/showlab/macOSWorld) (`source` names the original), keeping only those graded on real state: a check on which app is frontmost would fail an agent that correctly works in the background. Tasks marked `vmOnly` change system settings or touch Notes, Reminders and Contacts, which sync personal data, so they only run in a VM. The rest only touch the scratch folder and local apps, and nothing signs in, syncs, or sends anything. Add a task when a real run went badly or a kind of app is missing; give it a `kind` that names what it stresses.
 
 ## Run T3 Code
 
@@ -21,13 +21,28 @@ node computer-use/run.ts --out runs/cub-calc --case calculator-arithmetic
 
 The apps run in the background on your real desktop. Leave the Mac alone during a run if you want clean focus numbers.
 
+## Run in a VM
+
+Numbers you publish should come from a clean VM, not your own Mac. On Apple silicon:
+
+```sh
+brew install lume
+lume pull macos-tahoe-cua:26.5.2 bench-base   # Cua's image: SIP off, SSH on, user lume/lume
+lume clone bench-base cub && lume run cub --display none --detach
+ssh-copy-id lume@<vm-ip>                       # the IP is in `lume ls`
+computer-use/vm-setup.sh lume@<vm-ip> ~/Downloads/T3-Code-<version>-arm64.dmg
+node computer-use/run.ts --vm lume@<vm-ip> --out runs/vm-opus
+```
+
+`vm-setup.sh` installs T3 Code, writes the macOS privacy grants T3 Code would hold (plus Automation for the SSH session that runs setup and checks), and starts T3 Code's driver. The runner forwards that driver's socket over SSH, so models and the server stay on the host while every click lands in the VM. Re-clone `bench-base` for a fresh start.
+
 ## Run another product
 
 ```sh
 node computer-use/run.ts --arm manual --out runs/cub-claude-desktop
 ```
 
-The runner prints each prompt and resets the scratch folder. Paste the prompt into the product, press Enter as you send it, and press Enter again when the agent says it is done (type its answer first if the task asks for one). The runner times it, watches the frontmost app, and runs the same check.
+The runner prints each prompt and resets the scratch folder. Paste the prompt into the product, press Enter as you send it, and press Enter again when the agent says it is done (type its answer first if the task asks for one). The runner times it, watches the frontmost app, and runs the same check. Add `--vm lume@<vm-ip>` to grade it in the VM, with the product installed there (`lume run cub` opens a window onto the VM).
 
 ## What the results mean
 

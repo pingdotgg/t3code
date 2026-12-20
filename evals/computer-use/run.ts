@@ -20,6 +20,8 @@ interface Task {
   readonly setup: string;
   readonly check: string;
   readonly cleanup: string;
+  /** Changes system settings or synced app data, so it only runs in a throwaway VM. */
+  readonly vmOnly?: boolean;
 }
 
 const { values: flags } = NodeUtil.parseArgs({
@@ -32,18 +34,37 @@ const { values: flags } = NodeUtil.parseArgs({
     out: { type: "string" },
     port: { type: "string", default: "17890" },
     socket: { type: "string" },
+    vm: { type: "string" },
   },
 });
 if (flags.out === undefined) throw new Error("Pass --out <directory>.");
 const out = NodePath.resolve(flags.out);
 NodeFS.mkdirSync(out, { recursive: true });
-const benchDir = NodePath.join(NodeOS.homedir(), ".t3/scratch/computer-use-bench");
+const vm = flags.vm;
+const ssh = (args: ReadonlyArray<string>, input?: string) =>
+  new Promise<{ ok: boolean; output: string }>((resolve) => {
+    const child = NodeChildProcess.spawn(
+      "ssh",
+      ["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new", vm!, ...args],
+      { stdio: ["pipe", "pipe", "pipe"] },
+    );
+    let output = "";
+    child.stdout.on("data", (chunk) => (output += chunk));
+    child.stderr.on("data", (chunk) => (output += chunk));
+    child.on("close", (code) => resolve({ ok: code === 0, output: output.trim() }));
+    child.stdin.end(input ?? "");
+  });
+// The agent's project folder is always on this Mac; the task's files live wherever the apps run.
+const agentCwd = NodePath.join(NodeOS.homedir(), ".t3/scratch/computer-use-bench");
+const benchDir =
+  vm === undefined ? agentCwd : `${(await ssh(["echo $HOME"])).output}/computer-use-bench`;
 
 const tasks = NodeFS.readFileSync(NodePath.join(import.meta.dirname, "tasks.ndjson"), "utf8")
   .split("\n")
   .filter((line) => line.trim() !== "")
   .map((line) => JSON.parse(line) as Task)
-  .filter((task) => flags.case === undefined || flags.case.split(",").includes(task.id));
+  .filter((task) => flags.case === undefined || flags.case.split(",").includes(task.id))
+  .filter((task) => vm !== undefined || task.vmOnly !== true);
 
 // The agent must work through the app, not around it: a shell `mv` would pass a Finder task.
 const PROMPT_PREFIX =
@@ -54,6 +75,8 @@ const SHELL_DOES_WORK =
 
 const sh = async (script: string) => {
   if (script.trim() === "") return { ok: true, output: "" };
+  if (vm !== undefined)
+    return ssh(["/bin/bash", "-s"], `export BENCH_DIR=${JSON.stringify(benchDir)}\n${script}\n`);
   try {
     const { stdout, stderr } = await exec("/bin/bash", ["-c", script], {
       env: { ...process.env, BENCH_DIR: benchDir },
@@ -64,35 +87,72 @@ const sh = async (script: string) => {
   }
 };
 
-/** Samples the frontmost app; T3 Code's own background delivery should never change it. */
+/**
+ * Records every app activation, however brief, from macOS's own notifications. T3 Code's own
+ * background delivery should never change the frontmost app.
+ */
 const watchFrontmost = () => {
   const timeline: Array<{ readonly atMs: number; readonly app: string }> = [];
   const started = Date.now();
-  let stopped = false;
-  const tick = async () => {
-    while (!stopped) {
-      try {
-        const asn = (await exec("lsappinfo", ["front"])).stdout.trim();
-        const name = (await exec("lsappinfo", ["info", "-only", "name", asn])).stdout;
-        const app = /^"([^"]*)"/.exec(name.trim())?.[1] ?? name.trim();
-        if (timeline.at(-1)?.app !== app) timeline.push({ atMs: Date.now() - started, app });
-      } catch {
-        // A sample can race an app quitting; the next one catches up.
-      }
-      await new Promise((r) => setTimeout(r, 250));
-    }
-  };
-  const done = tick();
+  const script = NodePath.join(import.meta.dirname, "frontmost.js");
+  const child =
+    vm === undefined
+      ? NodeChildProcess.spawn("osascript", ["-l", "JavaScript", script], {
+          stdio: ["ignore", "pipe", "ignore"],
+        })
+      : NodeChildProcess.spawn(
+          "ssh",
+          ["-o", "BatchMode=yes", vm, "osascript", "-l", "JavaScript", "-"],
+          { stdio: ["pipe", "pipe", "ignore"] },
+        );
+  child.stdin?.end(NodeFS.readFileSync(script));
+  let buffered = "";
+  child.stdout.on("data", (chunk) => {
+    buffered += chunk;
+    const lines = buffered.split("\n");
+    buffered = lines.pop() ?? "";
+    for (const app of lines) if (app !== "") timeline.push({ atMs: Date.now() - started, app });
+  });
   return async () => {
-    stopped = true;
-    await done;
+    child.kill();
     return timeline;
   };
 };
 
+const forwards: Array<NodeChildProcess.ChildProcess> = [];
+
+/** Forwards the VM's driver socket to this Mac so the runner's server can attach to it. */
+const forwardVmSocket = async (remote: string) => {
+  const local = NodePath.join(out, "vm-driver.sock");
+  NodeFS.rmSync(local, { force: true });
+  const child = NodeChildProcess.spawn(
+    "ssh",
+    [
+      "-o",
+      "BatchMode=yes",
+      "-o",
+      "ExitOnForwardFailure=yes",
+      "-N",
+      "-L",
+      `${local}:${remote}`,
+      vm!,
+    ],
+    { stdio: "ignore" },
+  );
+  for (let i = 0; i < 40 && !NodeFS.existsSync(local); i++)
+    await new Promise((r) => setTimeout(r, 250));
+  if (!NodeFS.existsSync(local))
+    throw new Error(`Could not forward the VM's driver socket ${remote}.`);
+  forwards.push(child);
+  return local;
+};
+
 const findDriverSocket = async () => {
   if (flags.socket !== undefined) return flags.socket;
-  const { stdout } = await exec("ps", ["-axo", "command"]);
+  const { stdout } =
+    vm === undefined
+      ? await exec("ps", ["-axo", "command"])
+      : await ssh(["ps", "-axo", "command"]).then(({ output }) => ({ stdout: output }));
   const line = stdout
     .split("\n")
     .find((l) => l.includes("cua-driver serve --embedded") && l.includes("com.t3tools.t3code "));
@@ -101,7 +161,7 @@ const findDriverSocket = async () => {
     throw new Error(
       "No running T3 Code driver found. Open T3 Code with Computer Use on, or pass --socket.",
     );
-  return socket;
+  return vm === undefined ? socket : forwardVmSocket(socket);
 };
 
 const startServer = async (baseDir: string) => {
@@ -138,8 +198,8 @@ const startServer = async (baseDir: string) => {
     }
     await new Promise((r) => setTimeout(r, 500));
   }
-  NodeFS.mkdirSync(benchDir, { recursive: true });
-  await exec(process.execPath, [bin, "project", "add", "--base-dir", baseDir, benchDir]).catch(
+  NodeFS.mkdirSync(agentCwd, { recursive: true });
+  await exec(process.execPath, [bin, "project", "add", "--base-dir", baseDir, agentCwd]).catch(
     () => undefined,
   );
   return server;
@@ -196,7 +256,7 @@ const claudeUsage = (startedAt: number) => {
   const dir = NodePath.join(
     NodeOS.homedir(),
     ".claude/projects",
-    benchDir.replace(/[^A-Za-z0-9]/g, "-"),
+    agentCwd.replace(/[^A-Za-z0-9]/g, "-"),
   );
   if (!NodeFS.existsSync(dir)) return undefined;
   const file = NodeFS.readdirSync(dir)
@@ -242,7 +302,7 @@ const runT3 = async (task: Task, baseDir: string) => {
       "--title",
       `bench ${task.id}`,
       "--wait",
-      benchDir,
+      agentCwd,
       prompt,
     ]);
   } catch (cause) {
@@ -290,17 +350,19 @@ const server = flags.arm === "t3" ? await startServer(baseDir) : undefined;
 try {
   for (const task of tasks) {
     for (let sample = 0; sample < Number(flags.samples); sample++) {
-      NodeFS.rmSync(benchDir, { recursive: true, force: true });
-      NodeFS.mkdirSync(benchDir, { recursive: true });
-      const setup = await sh(task.setup);
+      NodeFS.rmSync(agentCwd, { recursive: true, force: true });
+      NodeFS.mkdirSync(agentCwd, { recursive: true });
+      const setup = await sh(
+        `rm -rf "$BENCH_DIR" && mkdir -p "$BENCH_DIR" && cd "$BENCH_DIR"\n${task.setup}`,
+      );
       const run = flags.arm === "t3" ? await runT3(task, baseDir) : await runManual(task);
-      const check = await sh(task.check);
+      const check = await sh(`cd "$BENCH_DIR"\n${task.check}`);
       const answered =
         task.answer === undefined ||
         String(run.finalText)
           .replace(/[^0-9]/g, "")
           .includes(task.answer);
-      await sh(task.cleanup);
+      await sh(`cd "$BENCH_DIR"\n${task.cleanup}`);
       // Reading a file back is fine; a command that could have done the task itself is not.
       const shellUsed =
         "shellCommands" in run
@@ -334,11 +396,12 @@ try {
   }
 } finally {
   server?.kill();
+  for (const forward of forwards) forward.kill();
 }
 
 const fmt = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
 const lines = [
-  `# Computer use bench: ${flags.arm}${flags.arm === "t3" ? ` (${flags.model})` : ""}`,
+  `# Computer use bench: ${flags.arm}${flags.arm === "t3" ? ` (${flags.model})` : ""}${vm === undefined ? "" : ", in a VM"}`,
   "",
   "| Task | Pass | Time | computer_act | Other tools | Model calls | Tokens in (cache read / write) | Out | Focus steals |",
   "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
