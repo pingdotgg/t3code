@@ -559,16 +559,19 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
             ),
           ),
           Effect.flatMap(([issue, repository, viewer, timeline, reactions]) =>
-            Effect.all([
-              commentsPage(
-                input,
-                "getIssue",
-                issuePath(input.scope, issue.number),
-                undefined,
-                viewer,
-              ),
-              linkedPullRequests(input, timeline),
-            ]).pipe(
+            Effect.all(
+              [
+                commentsPage(
+                  input,
+                  "getIssue",
+                  issuePath(input.scope, issue.number),
+                  undefined,
+                  viewer,
+                ),
+                linkedPullRequests(input, timeline),
+              ],
+              { concurrency: 2 },
+            ).pipe(
               Effect.map(([conversation, links]) => ({
                 ...forgejoIssue(issue),
                 body: issue.body ?? "",
