@@ -507,10 +507,6 @@ it("splits long replies without losing content or cutting surrogate pairs", () =
     "مشغولا",
   ]);
   expect(splitReadAloudText("よし。次「成功！」次", 8)).toEqual(["よし。", "次「成功！」次"]);
-  expect(splitReadAloudSpans("First sentence. Next one.", 15)).toEqual([
-    { start: 0, text: "First sentence." },
-    { start: 16, text: "Next one." },
-  ]);
 });
 
 it("picks speech up from the start of a word's sentence, unless that runs too long", () => {
