@@ -291,9 +291,10 @@ function navLabelText(node: XmlNode): string {
     return switchBranch(node)?.children.map(navLabelText).join("") ?? "";
   if (node.name === "ruby") return rubyText(node, navLabelText);
   // Leave out what the page never shows, such as a MathML annotation (the formula's TeX source), a
-  // script, or an SVG's metadata and description.
+  // script, or an SVG's metadata and description, and an aria-hidden icon's ligature text.
   const tag = tagName(node);
   if (omitted.has(tag) || tag === "metadata" || tag === "desc") return "";
+  if (node.attrs["aria-hidden"]?.trim().toLowerCase() === "true") return "";
   if (node.name === "img")
     return node.attrs.alt?.trim() ? node.attrs.alt : (node.attrs.title ?? "");
   // A plain-text title keeps the 2 of m² and H₂O raised or lowered, as the page shows it.
