@@ -252,9 +252,10 @@ export default function BinaryViewer(props: {
                 if (selectedPath) setSelectedPath(null);
                 else setFolder(nextFolder);
               });
-              // The list unmounts while a member is open, so restore where the user left it.
+              // The list unmounts while a member is open, so restore where the user left it;
+              // a parent folder is a new listing and starts at the top.
               const list = archiveListRef.current;
-              if (selectedPath && list) list.scrollTop = archiveMemberScrollTopRef.current;
+              if (list) list.scrollTop = selectedPath ? archiveMemberScrollTopRef.current : 0;
             }}
           >
             <ChevronLeftIcon className="size-3.5" />
@@ -390,8 +391,10 @@ export default function BinaryViewer(props: {
                       type="button"
                       className="flex w-full items-center gap-2 px-3 py-2 text-left hover:text-primary focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                       onClick={() => {
-                        if (item.directory) setFolder(`${item.path}/`);
-                        else {
+                        if (item.directory) {
+                          setFolder(`${item.path}/`);
+                          if (archiveListRef.current) archiveListRef.current.scrollTop = 0;
+                        } else {
                           archiveMemberScrollTopRef.current =
                             archiveListRef.current?.scrollTop ?? 0;
                           setSelectedPath(item.path);
