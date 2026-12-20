@@ -885,8 +885,8 @@ function extractUnframedLinks(
     CODESPELL_SPACED_LOCATION_PATTERN.exec(line) ??
     (flawfinderFile?.[0].includes(" ") ? flawfinderFile : null) ??
     (goFrame?.[1] ? { 0: line.slice(...goFrame[1]), index: goFrame[1][0] } : null);
-  // Any space in a tsc, bash, Icarus Verilog or flawfinder path or a Go frame may instead
-  // separate a build prefix or other paths, so its bare paths stay fallbacks.
+  // Any space in a tsc, bash, Icarus Verilog, codespell or flawfinder path or a Go frame may
+  // instead separate a build prefix or other paths, so its bare paths stay fallbacks.
   const mayIncludeProse = (match: TerminalLinkMatch) =>
     match.start === spaced?.index || QUOTED_PROSE_PATTERN.test(match.text);
   const delimitedMatches = collectMatches(line, "path", spaced ? [spaced, ...quoted] : quoted, [
