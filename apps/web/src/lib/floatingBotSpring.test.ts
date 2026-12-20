@@ -254,6 +254,28 @@ describe("floatingBotSpring", () => {
       waitMs: null,
     });
     expect(at(20_100, { contentHeight: 400 }).height).toBe(400);
+
+    // Composer-only fits the composer's growth immediately without taking the whole box, and
+    // shrinks back after settling.
+    fit = null;
+    expect(at(30_000, { contentHeight: 120, immediateGrow: true })).toEqual({
+      height: 120,
+      waitMs: null,
+    });
+    expect(at(30_050, { contentHeight: 152, immediateGrow: true })).toEqual({
+      height: 152,
+      waitMs: null,
+    });
+    expect(at(30_100, { contentHeight: 120, immediateGrow: true })).toEqual({
+      height: 152,
+      waitMs: FLOATING_BOT_FIT_SETTLE_MS,
+    });
+    expect(
+      at(30_100 + FLOATING_BOT_FIT_SETTLE_MS, { contentHeight: 120, immediateGrow: true }),
+    ).toEqual({
+      height: 120,
+      waitMs: null,
+    });
   });
 
   it("converts resolved bot.toggle keybindings to Electron globalShortcut accelerators", () => {

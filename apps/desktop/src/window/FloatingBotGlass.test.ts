@@ -13,10 +13,13 @@ import {
   computeFloatingBotReleaseVelocity,
   computeFloatingBotResizedBounds,
   FLOATING_BOT_BOTTOM_MARGIN,
+  FLOATING_BOT_COLLAPSE_SNAP_MARGIN,
   FLOATING_BOT_MIN_VISIBLE_EDGE,
   FLOATING_BOT_THROW_SPEED,
+  floatingBotBoxForHeadroom,
   floatingBotCollectionBehavior,
   floatingBotBoxWithMinimumHeight,
+  floatingBotCollapsedRestoreBox,
   floatingBotContentSize,
   floatingBotFeedMaskLocations,
   floatingBotFitHeadroom,
@@ -247,7 +250,7 @@ describe("FloatingBotGlass", () => {
         currentCursor: { x: dx, y: dy },
         startBounds,
         area,
-      });
+      }).bounds;
 
     expect(resize("e", 120, 50)).toEqual({ ...startBounds, width: panel.width + 120 });
     // The top edge follows the cursor; the composer's bottom edge stays put.
@@ -271,6 +274,167 @@ describe("FloatingBotGlass", () => {
 
     // An edge stops at the display's border.
     expect(resize("e", 5000, 0).width).toBe(area.x + area.width - startBounds.x);
+  });
+
+  it("snaps vertical edge drags into and out of composer-only, preserving pre-collapse height", () => {
+    const startBounds = { x: 600, y: 300, ...panel };
+    const collapsedContentHeight = 120;
+    const collapsedPanelHeight = collapsedContentHeight + insets.top + insets.bottom;
+    const drag = (
+      edge: "n" | "s" | "e" | "nw",
+      dy: number,
+      options?: {
+        start?: typeof startBounds;
+        dx?: number;
+        startedCollapsed?: boolean;
+        wasCollapsed?: boolean;
+      },
+    ) =>
+      computeFloatingBotEdgeResizedBounds({
+        edge,
+        startCursor: { x: 0, y: 0 },
+        currentCursor: { x: options?.dx ?? 0, y: dy },
+        startBounds: options?.start ?? startBounds,
+        area,
+        collapsedContentHeight,
+        startedCollapsed: options?.startedCollapsed ?? false,
+        wasCollapsed: options?.wasCollapsed ?? false,
+      });
+
+    // Dragging the top edge down follows the cursor until the snap margin, then locks to composer-only.
+    const almost = drag(
+      "n",
+      startBounds.height - collapsedPanelHeight - FLOATING_BOT_COLLAPSE_SNAP_MARGIN - 1,
+    );
+    expect(almost.collapsed).toBe(false);
+    expect(almost.bounds.height).toBe(collapsedPanelHeight + FLOATING_BOT_COLLAPSE_SNAP_MARGIN + 1);
+
+    const snapped = drag(
+      "n",
+      startBounds.height - collapsedPanelHeight - FLOATING_BOT_COLLAPSE_SNAP_MARGIN,
+    );
+    expect(snapped.collapsed).toBe(true);
+    expect(snapped.bounds).toEqual({
+      x: startBounds.x,
+      y: startBounds.y + startBounds.height - collapsedPanelHeight,
+      width: startBounds.width,
+      height: collapsedPanelHeight,
+    });
+    // Dragging back up stays collapsed through hysteresis, then opens again.
+    expect(
+      drag("n", startBounds.height - collapsedPanelHeight - FLOATING_BOT_COLLAPSE_SNAP_MARGIN - 6, {
+        wasCollapsed: true,
+      }).collapsed,
+    ).toBe(true);
+    const reopenedMidDrag = drag(
+      "n",
+      startBounds.height - collapsedPanelHeight - FLOATING_BOT_COLLAPSE_SNAP_MARGIN - 12,
+      { wasCollapsed: true },
+    );
+    expect(reopenedMidDrag.collapsed).toBe(false);
+    expect(reopenedMidDrag.bounds.height).toBe(
+      collapsedPanelHeight + FLOATING_BOT_COLLAPSE_SNAP_MARGIN + 12,
+    );
+
+    // Dragging the bottom edge upward also collapses, keeping the top edge anchored.
+    const bottomSnapped = drag("s", -(startBounds.height - collapsedPanelHeight));
+    expect(bottomSnapped.collapsed).toBe(true);
+    expect(bottomSnapped.bounds).toEqual({
+      x: startBounds.x,
+      y: startBounds.y,
+      width: startBounds.width,
+      height: collapsedPanelHeight,
+    });
+
+    // A short or empty conversation fitted below MIN_CONTENT_SIZE still drags down to composer-only,
+    // while a zero-move click does not collapse.
+    const shortStart = {
+      x: startBounds.x,
+      y: startBounds.y + startBounds.height - (184 + insets.top + insets.bottom),
+      width: startBounds.width,
+      height: 184 + insets.top + insets.bottom,
+    };
+    expect(drag("n", 0, { start: shortStart }).collapsed).toBe(false);
+    const shortCollapsed = drag("n", 50, { start: shortStart });
+    expect(shortCollapsed.collapsed).toBe(true);
+    expect(shortCollapsed.bounds.height).toBe(collapsedPanelHeight);
+
+    // Starting already in composer-only: small wobbles stay collapsed, pulling up leaves it, and
+    // a side drag changes width without leaving composer-only.
+    const collapsedStart = snapped.bounds;
+    expect(
+      drag("n", -10, { start: collapsedStart, startedCollapsed: true, wasCollapsed: true })
+        .collapsed,
+    ).toBe(true);
+    const pulledUp = drag("n", -FLOATING_BOT_COLLAPSE_SNAP_MARGIN, {
+      start: collapsedStart,
+      startedCollapsed: true,
+      wasCollapsed: true,
+    });
+    expect(pulledUp.collapsed).toBe(false);
+    expect(pulledUp.bounds.height).toBe(collapsedPanelHeight + FLOATING_BOT_COLLAPSE_SNAP_MARGIN);
+    const widened = drag("e", 0, {
+      start: collapsedStart,
+      dx: 60,
+      startedCollapsed: true,
+      wasCollapsed: true,
+    });
+    expect(widened.collapsed).toBe(true);
+    expect(widened.bounds.width).toBe(collapsedStart.width + 60);
+
+    // Restoring the pre-collapse box keeps the collapsed bottom edge in place.
+    const restored = floatingBotCollapsedRestoreBox(
+      { ...collapsedStart, width: collapsedStart.width + 60 },
+      520,
+    );
+    expect(restored).toEqual({
+      x: collapsedStart.x,
+      y: collapsedStart.y + collapsedStart.height - 520,
+      width: collapsedStart.width + 60,
+      height: 520,
+    });
+
+    // A composer-only bar moved right under the menu bar can start a move from its shown rect,
+    // reopen there, and unfolds downward into the work area instead of off-screen.
+    const headroom = floatingBotFitHeadroom(panel, collapsedContentHeight);
+    const topParkedBox = { x: 500, y: area.y + headroom, ...panel };
+    expect(floatingBotGestureStartBox("move", topParkedBox, headroom, true)).toEqual({
+      x: 500,
+      y: area.y,
+      width: panel.width,
+      height: collapsedPanelHeight,
+    });
+    expect(
+      computeFloatingBotPanelBounds(
+        area,
+        { x: topParkedBox.x - area.x, y: topParkedBox.y - area.y },
+        compact,
+        headroom,
+      ),
+    ).toEqual(topParkedBox);
+    expect(floatingBotBoxForHeadroom(topParkedBox, 0, area)).toEqual({
+      x: 500,
+      y: area.y,
+      ...panel,
+    });
+    // Unfolding a panel dragged partway off-screen preserves its horizontal and bottom overhang.
+    const overhangingBox = { x: area.x + area.width - 100, y: area.y + headroom, ...panel };
+    expect(floatingBotBoxForHeadroom(overhangingBox, 0, area, area.y)).toEqual({
+      x: overhangingBox.x,
+      y: area.y,
+      ...panel,
+    });
+    const bottomOverhangingBox = {
+      x: area.x + area.width - 100,
+      y: area.y + area.height - 150,
+      ...panel,
+    };
+    expect(
+      floatingBotBoxForHeadroom(bottomOverhangingBox, -50, area, bottomOverhangingBox.y - headroom),
+    ).toBe(bottomOverhangingBox);
+    // A bottom-anchored box with room above stays put when unfolding.
+    const bottomBox = computeFloatingBotPanelBounds(area, undefined, compact);
+    expect(floatingBotBoxForHeadroom(bottomBox, 0, area)).toBe(bottomBox);
   });
 
   it("throws a release only while the cursor still moves fast, unless a screen edge stopped it", () => {
@@ -507,7 +671,7 @@ describe("FloatingBotGlass", () => {
           currentCursor: cursor,
           startBounds,
           area,
-        }),
+        }).bounds,
       ).toEqual(startBounds);
     }
     // Dragged up, the top follows the cursor; it cannot go below the short box's own top.
@@ -518,7 +682,7 @@ describe("FloatingBotGlass", () => {
         currentCursor: { x: cursor.x, y: cursor.y + deltaY },
         startBounds: shown,
         area,
-      });
+      }).bounds;
     expect(drag(-30)).toEqual({ ...shown, y: shown.y - 30, height: shown.height + 30 });
     expect(drag(30)).toEqual(shown);
     // Released below the minimum, the box takes it upward, where the window crops it.
@@ -622,6 +786,8 @@ describe("FloatingBotGlass", () => {
       interactiveRect: { x: 12, y: 180, width: 380, height: 148 },
       backdrop: { x: 6, y: 174, width: 392, height: 160, cornerRadius: 0 },
       fitHeight: null,
+      composerOnlyHeight: null,
+      composerOnly: false,
       isDark: true,
     });
     // The height the window shows must be a real one.
@@ -631,6 +797,31 @@ describe("FloatingBotGlass", () => {
     ).toBe(148);
     expect(
       parseFloatingBotGlassFrame({ rects: [], feedRects: [], fitHeight: 0, isDark: true }),
+    ).toBeNull();
+    expect(
+      parseFloatingBotGlassFrame({
+        rects: [],
+        feedRects: [],
+        composerOnlyHeight: 120,
+        composerOnly: true,
+        isDark: true,
+      }),
+    ).toMatchObject({ composerOnlyHeight: 120, composerOnly: true });
+    expect(
+      parseFloatingBotGlassFrame({
+        rects: [],
+        feedRects: [],
+        composerOnlyHeight: 0,
+        isDark: true,
+      }),
+    ).toBeNull();
+    expect(
+      parseFloatingBotGlassFrame({
+        rects: [],
+        feedRects: [],
+        composerOnly: "yes",
+        isDark: true,
+      }),
     ).toBeNull();
     // A frame without a backdrop leaves it out, and a broken one rejects the frame.
     expect(

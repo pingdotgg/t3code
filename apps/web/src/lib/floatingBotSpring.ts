@@ -242,6 +242,8 @@ export function emptyFloatingBotGlassFrame(isDark: boolean): FloatingBotGlassFra
     interactiveRect: null,
     backdrop: null,
     fitHeight: null,
+    composerOnlyHeight: null,
+    composerOnly: false,
     isDark,
   };
 }
@@ -268,6 +270,8 @@ export interface FloatingBotFitInput {
   readonly active: boolean;
   /** Older history is loading in: the window keeps its height until it is in. */
   readonly loadingHistory: boolean;
+  /** Grow at once to `contentHeight` without waiting or taking the whole box (composer-only). */
+  readonly immediateGrow?: boolean;
   readonly now: number;
 }
 
@@ -298,7 +302,8 @@ export function nextFloatingBotFit(
   if (input.loadingHistory || contentHeight === shown) {
     height = shown;
   } else if (shown !== null && contentHeight > shown) {
-    if (active) height = null;
+    if (input.immediateGrow) height = contentHeight;
+    else if (active) height = null;
     else if (now - previous.movedAt >= FLOATING_BOT_FIT_GROW_INTERVAL_MS) height = contentHeight;
   } else if (!active && now - changedAt >= FLOATING_BOT_FIT_SETTLE_MS) {
     height = contentHeight;
@@ -329,6 +334,8 @@ export function buildFloatingBotGlassFrame(input: {
   /** The box's outline while the pointer is in the box, or null. */
   readonly backdrop: FloatingBotGlassFrame["backdrop"];
   readonly fitHeight: number | null;
+  readonly composerOnlyHeight?: number | null;
+  readonly composerOnly?: boolean;
   readonly openOpacity: number;
   readonly isDark: boolean;
 }): FloatingBotGlassFrame {
@@ -379,6 +386,8 @@ export function buildFloatingBotGlassFrame(input: {
     interactiveRect: input.box,
     backdrop: input.backdrop,
     fitHeight: input.fitHeight,
+    composerOnlyHeight: input.composerOnlyHeight ?? null,
+    composerOnly: input.composerOnly ?? false,
     isDark: input.isDark,
   };
 }
