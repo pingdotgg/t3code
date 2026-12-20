@@ -3,8 +3,9 @@ import {
   type OrchestrationV2ThreadShell,
   type ProjectId,
 } from "@t3tools/contracts";
-import { workspaceRelativeFilePath } from "@t3tools/shared/path";
+import { isNetworkPath, workspaceRelativeFilePath } from "@t3tools/shared/path";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 
 import * as GitWorkflowService from "./GitWorkflowService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -53,13 +54,22 @@ export const assertCheckoutIdle = Effect.fn("sharedCheckoutGuard.assertCheckoutI
   operation: string,
   cwd: string,
 ) {
+  const fileSystem = yield* FileSystem.FileSystem;
   const gitWorkflow = yield* GitWorkflowService.GitWorkflowService;
   const projectService = yield* ProjectService.ProjectService;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const taskFolders = yield* TaskFolders.TaskFolders;
+  // Touching a network path from Windows signs in to its host, so those stay as written.
+  const realPath = (target: string) =>
+    isNetworkPath(target)
+      ? Effect.succeed(target)
+      : fileSystem.realPath(target).pipe(Effect.orElseSucceed(() => target));
   // `git checkout` from a subdirectory moves the whole checkout; records may hold either spelling.
   const root = yield* gitWorkflow.repositoryRoot(cwd).pipe(Effect.orElseSucceed(() => null));
-  const checkoutPaths = [...new Set([cwd, ...(root === null ? [] : [root])])];
+  const realCwd = yield* realPath(cwd);
+  const rootPaths =
+    root === null ? [] : [...new Set([root, root === cwd ? realCwd : yield* realPath(root)])];
+  const checkoutPaths = [...new Set([cwd, realCwd, ...rootPaths])];
   // A thread in a task folder records its project folder, which sits beside or above each checkout.
   const taskProjectPaths = yield* Effect.forEach(
     checkoutPaths,
@@ -70,9 +80,17 @@ export const assertCheckoutIdle = Effect.fn("sharedCheckoutGuard.assertCheckoutI
       ),
     { concurrency: "unbounded" },
   );
-  const threadPaths = [...new Set([...checkoutPaths, ...taskProjectPaths.flat()])];
+  const uniqueTaskProjectPaths = [...new Set(taskProjectPaths.flat())];
+  const resolvedTaskProjectPaths = yield* Effect.forEach(uniqueTaskProjectPaths, realPath, {
+    concurrency: "unbounded",
+  });
+  const threadPaths = [
+    ...new Set([...checkoutPaths, ...uniqueTaskProjectPaths, ...resolvedTaskProjectPaths]),
+  ];
   const matchesCheckout = (folderPath: string) =>
     checkoutPaths.some((checkoutPath) => samePath(folderPath, checkoutPath));
+  const matchesRoot = (folderPath: string) =>
+    rootPaths.some((rootPath) => samePath(folderPath, rootPath));
   const projects = yield* projectService.snapshot.pipe(
     Effect.map((snapshot) => snapshot.projects),
     Effect.orElseSucceed(() => []),
@@ -83,19 +101,39 @@ export const assertCheckoutIdle = Effect.fn("sharedCheckoutGuard.assertCheckoutI
     Effect.fnUntraced(function* ({ id, workspaceRoot, trackedFolders = [] }) {
       const paths = [workspaceRoot, ...trackedFolders.map(({ path }) => path)];
       if (paths.some(matchesCheckout)) return [id];
+      const resolvedPaths = yield* Effect.forEach(paths, realPath, { concurrency: 8 });
+      if (resolvedPaths.some(matchesCheckout)) return [id];
       if (root === null) return [];
-      if (isStrictlyInside(root, workspaceRoot)) {
+      const resolvedWorkspaceRoot = resolvedPaths[0] ?? workspaceRoot;
+      if (
+        rootPaths.some(
+          (rootPath) =>
+            isStrictlyInside(rootPath, workspaceRoot) ||
+            isStrictlyInside(rootPath, resolvedWorkspaceRoot),
+        )
+      ) {
         // Snapshot trackedFolders sync asynchronously; check disk for freshly cloned child repos.
         const liveFolders = yield* projectFolders({ workspaceRoot, trackedFolders });
         if (liveFolders.some(({ path }) => matchesCheckout(path))) return [id];
+        const resolvedLiveFolders = yield* Effect.forEach(
+          liveFolders,
+          ({ path }) => realPath(path),
+          { concurrency: 8 },
+        );
+        if (resolvedLiveFolders.some(matchesCheckout)) return [id];
       }
       // A project folder inside the checkout shares it unless it is its own nested repository.
-      for (const folderPath of paths) {
-        if (!isStrictlyInside(folderPath, root)) continue;
+      for (const folderPath of new Set(resolvedPaths)) {
+        if (!rootPaths.some((rootPath) => isStrictlyInside(folderPath, rootPath))) continue;
         const projectRoot = yield* gitWorkflow
           .repositoryRoot(folderPath)
           .pipe(Effect.orElseSucceed(() => null));
-        if (projectRoot !== null && samePath(projectRoot, root)) return [id];
+        if (
+          projectRoot !== null &&
+          (matchesRoot(projectRoot) || matchesRoot(yield* realPath(projectRoot)))
+        ) {
+          return [id];
+        }
       }
       return [];
     }),
