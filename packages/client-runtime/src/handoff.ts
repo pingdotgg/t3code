@@ -25,7 +25,11 @@ export type HandoffTimelineRun = Pick<
 export type HandoffEndpoints = ReturnType<typeof resolveHandoffEndpoints>;
 
 export function resolvePendingHandoff(
-  projection: Pick<ThreadStructure, "runs" | "visibleTurnItems"> | null | undefined,
+  projection:
+    | (Pick<ThreadStructure, "runs" | "visibleTurnItems"> &
+        Partial<Pick<ThreadStructure, "messages">>)
+    | null
+    | undefined,
   selection: ModelSelection | null | undefined,
   providers: ReadonlyArray<ServerProvider>,
   // `/clear` armed a fresh session for the next message.
@@ -34,38 +38,49 @@ export function resolvePendingHandoff(
   // A thread with an empty timeline has nothing to hand off. Any loaded row
   // counts: paging can leave a window of only tool rows.
   if (freshSession || !projection?.visibleTurnItems.length) return null;
-  // A fresh session starts without the earlier conversation, so nothing is handed off to it,
-  // from `/clear` until its run starts. A fresh run cancelled before starting no longer counts,
-  // and a scheduled task's fresh run is a side conversation that leaves the thread's in place.
-  let latest: ThreadStructure["runs"][number] | undefined;
-  for (const run of projection.runs) {
-    if (run.status !== "rolled_back" && (latest === undefined || run.ordinal > latest.ordinal))
-      latest = run;
-  }
-  if (
-    latest?.freshContext === true &&
-    latest.startedAt === null &&
-    (latest.status === "preparing" || latest.status === "queued" || latest.status === "starting") &&
-    !projection.visibleTurnItems.some(
+  const isScheduledFresh = (run: ThreadStructure["runs"][number]) =>
+    run.freshContext === true &&
+    (projection.visibleTurnItems.some(
       ({ item }) =>
-        item.type === "user_message" &&
-        item.runId === latest.id &&
-        item.scheduledTaskId !== undefined,
-    )
-  ) {
-    return null;
-  }
-  // The handoff row is committed before the provider starts. Use its destination
-  // during startup so the footer does not duplicate the committed handoff.
+        item.type === "user_message" && item.runId === run.id && item.scheduledTaskId !== undefined,
+    ) ||
+      projection.messages?.some(
+        (message) =>
+          ((run.userMessageId !== undefined && message.id === run.userMessageId) ||
+            message.runId === run.id) &&
+          message.scheduledTaskId !== undefined,
+      ) === true);
+  // The handoff row is committed before the provider starts, and stopping a run before
+  // provider start still commits its provider thread and context boundary.
   // Ordinal, not array position: an update for a run outside a windowed snapshot is appended.
   let started: ThreadStructure["runs"][number] | undefined;
   for (const run of projection.runs) {
     if (
       run.status !== "rolled_back" &&
-      (run.startedAt !== null || (run.status === "starting" && run.contextHandoffId !== null)) &&
+      (run.startedAt !== null ||
+        (run.status === "interrupted" && !isScheduledFresh(run)) ||
+        (run.status === "starting" && run.contextHandoffId !== null)) &&
       (started === undefined || run.ordinal > started.ordinal)
     )
       started = run;
+  }
+  // A fresh session starts without the earlier conversation, so nothing is handed off to it,
+  // from `/clear` until its run starts (including when later runs are queued behind it). A fresh
+  // run cancelled before starting no longer counts, and a scheduled task's fresh run is a side
+  // conversation that leaves the thread's in place.
+  const startedOrdinal = started?.ordinal ?? 0;
+  if (
+    projection.runs.some(
+      (run) =>
+        run.freshContext === true &&
+        run.startedAt === null &&
+        (run.status === "queued" ||
+          ((run.status === "preparing" || run.status === "starting") &&
+            run.ordinal > startedOrdinal)) &&
+        !isScheduledFresh(run),
+    )
+  ) {
+    return null;
   }
   const from = started?.modelSelection;
   if (from === undefined || selection == null) return null;
