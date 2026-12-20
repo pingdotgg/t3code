@@ -130,7 +130,9 @@ function renumberFollowingItems(
   let padding: string | undefined;
   const parts: string[] = [];
   // Track the original content columns: a tab after a marker can absorb a width change.
-  const parents: Array<{ column: number; shift: number; indent: string }> = [];
+  const parents: Array<{ column: number; shift: number; from: string; indent: string }> = [];
+  // The moved items the next line could nest under, by the indent each had and now has.
+  const open: Array<{ from: string; to: string }> = [];
   let expected = startExpected;
   let position = afterLineEnd;
   let copiedUntil = afterLineEnd;
@@ -160,17 +162,29 @@ function renumberFollowingItems(
       const parent = parents.at(-1);
       if (!parent) continue;
       const indent = line.match(/^[ \t]*/)?.[0] ?? "";
-      // The editor nests a line under the item whose indent it starts with, so the column
-      // alone does not keep a child whose tab spans its parent's new indent.
-      const moved = parent.indent + " ".repeat(width + parent.shift - indentWidth(parent.indent));
+      // The editor nests a line under the item whose indent it starts with, so a child takes
+      // its parent's new indent as a prefix, and a line that was not nested that way stays put.
+      const nested = indent.startsWith(parent.from);
+      let moved = nested
+        ? parent.indent + " ".repeat(width + parent.shift - indentWidth(parent.indent))
+        : indent;
+      // An item whose tab kept it beside a narrower one would now start with that item's
+      // spaces and nest under it, so it takes the same indent instead.
+      for (let top = open.at(-1); top; top = open.at(-1)) {
+        if (indent !== top.from && indent.startsWith(top.from)) break;
+        if (moved.startsWith(top.to)) moved = top.to;
+        open.pop();
+      }
       parts.push(value.slice(copiedUntil, lineStart), moved);
       copiedUntil = lineStart + indent.length;
       const child = parseListMarker(line);
-      if (child) {
+      if (child) open.push({ from: indent, to: moved });
+      if (child && nested) {
         const after = parseListMarker(moved + line.slice(indent.length))!;
         parents.push({
           column: child.contentColumn,
           shift: after.contentColumn - child.contentColumn,
+          from: indent,
           indent: moved,
         });
       }
@@ -179,6 +193,7 @@ function renumberFollowingItems(
     const parsed = parseListMarker(line);
     if (parsed?.marker.kind !== "ordered" || parsed.marker.delimiter !== marker.delimiter) break;
 
+    open.length = 0;
     const current = parsed.marker;
     const numberEnd = lineStart + current.indent.length + current.numberText.length;
     // A selected sibling is lifted next. It takes no padding, so its own children stay put,
@@ -195,11 +210,12 @@ function renumberFollowingItems(
       parts.push(value.slice(copiedUntil, lineStart), indent, replacement);
       copiedUntil = numberEnd;
       // Lines nested short of the item's content column keep their distance from its indent.
-      if (padding) parents.push({ column: baseWidth + 1, shift: padding.length, indent });
+      const from = current.indent;
+      if (padding) parents.push({ column: baseWidth + 1, shift: padding.length, from, indent });
       if (padding || replacement.length !== current.numberText.length) {
         const after = parseListMarker(indent + replacement + value.slice(numberEnd, lineEnd))!;
         const shift = after.contentColumn - parsed.contentColumn;
-        if (padding || shift) parents.push({ column: parsed.contentColumn, shift, indent });
+        if (padding || shift) parents.push({ column: parsed.contentColumn, shift, from, indent });
       }
     }
     expected += 1;

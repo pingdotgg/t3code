@@ -159,6 +159,12 @@ describe("composer list indentation", () => {
     ["9. a\n   1. b\n   2. c\n      - d", "b", "9. a\n10. b\n    1. c\n       - d"],
     // The padding cancels the narrower number, and d's tab no longer starts with c's indent.
     ["9. a\n   9. b\n   10. c\n   \t   - d", "b", "9. a\n10. b\n    1. c\n       - d"],
+    // e's tab keeps it beside d; as spaces one column deeper it would nest under d.
+    [
+      "9. a\n   1. b\n   2. c\n      - d\n   \t   - e",
+      "b",
+      "9. a\n10. b\n    1. c\n       - d\n       - e",
+    ],
     // A selected sibling is lifted too and leaves its unselected child in place.
     ["- a\n  1. b\n  2. c\n     - d\n  3. e", "b\n  2. c", "- a\n1. b\n2. c\n     - d\n   1. e"],
   ])("restarts and aligns the items Shift+Tab on %j leaves under %j", (value, lifted, expected) => {
