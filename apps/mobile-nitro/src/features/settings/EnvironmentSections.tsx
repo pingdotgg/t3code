@@ -65,25 +65,35 @@ function failureText(
     : resolve(msg("The action could not be completed. Try again."));
 }
 
+const EMPTY_REFUSED_ROUTE_IDS: ReadonlyArray<string> = [];
+
 /** The saved routes in the order the client tries them, reorderable and removable. */
 export function RoutesSection(props: { readonly environmentId: EnvironmentId }) {
   const theme = useTheme();
   const m = useMessages();
-  const entry = useAtomValue(environmentCatalog.catalogValueAtom).entries.get(props.environmentId);
+  const entry = useAtomValue(environmentCatalog.catalogValueAtom, (catalog) =>
+    catalog.entries.get(props.environmentId),
+  );
   const prepared = useAtomValue(
     environmentSession.preparedConnectionValueAtom(props.environmentId),
   );
-  const presentation = useAtomValue(environmentPresentations.presentationAtom(props.environmentId));
+  const connected = useAtomValue(
+    environmentPresentations.connectionPhaseAtom(props.environmentId),
+    (phase) => phase === "connected",
+  );
+  const refusedRouteIds = useAtomValue(
+    environmentPresentations.presentationAtom(props.environmentId),
+    (presentation) => presentation?.refusedRouteIds ?? EMPTY_REFUSED_ROUTE_IDS,
+  );
   const [armed, setArmed] = useState<string | null>(null);
   const [pairing, setPairing] = useState<string | null>(null);
   const [pairFailure, setPairFailure] = useState<string | null>(null);
   if (entry === undefined) return null;
   const routes = connectionRoutes(entry);
   const ids = routes.map((route) => connectionRouteId(route.target));
-  const connected = presentation?.connection.phase === "connected";
   const activeId =
     connected && Option.isSome(prepared) ? connectionRouteId(prepared.value.target) : null;
-  const refused = new Set(presentation?.refusedRouteIds ?? []);
+  const refused = new Set(refusedRouteIds);
   // A code is minted over the live session, on a host that can bind it to this device.
   const canMintDirectPairing =
     signsInThroughConnect(routes.find((route) => connectionRouteId(route.target) === activeId)) &&

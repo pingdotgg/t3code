@@ -192,4 +192,40 @@ describe("connection subscriptions", () => {
       h.registry.dispose();
     }
   });
+
+  it("does not notify presentation or serverConfigs readers when only hostPressure changes", () => {
+    const h = harness();
+    const presentationAtom = h.full.presentationAtom(FIRST);
+    const serverConfigsAtom = h.full.serverConfigsAtom;
+    let presentationNotifications = 0;
+    let serverConfigsNotifications = 0;
+    const stopPresentation = h.registry.subscribe(presentationAtom, () => {
+      presentationNotifications += 1;
+    });
+    const stopConfigs = h.registry.subscribe(serverConfigsAtom, () => {
+      serverConfigsNotifications += 1;
+    });
+    try {
+      const base = config("/workspace");
+      h.registry.set(h.configs(FIRST), base);
+      presentationNotifications = 0;
+      serverConfigsNotifications = 0;
+      const beforePresentation = h.registry.get(presentationAtom);
+      const beforeConfigs = h.registry.get(serverConfigsAtom);
+      for (let sample = 0; sample < 20; sample += 1) {
+        h.registry.set(h.configs(FIRST), {
+          ...base,
+          hostPressure: { sample } as unknown as ServerConfig["hostPressure"],
+        });
+      }
+      expect(h.registry.get(presentationAtom)).toBe(beforePresentation);
+      expect(h.registry.get(serverConfigsAtom)).toBe(beforeConfigs);
+      expect(presentationNotifications).toBe(0);
+      expect(serverConfigsNotifications).toBe(0);
+    } finally {
+      stopPresentation();
+      stopConfigs();
+      h.registry.dispose();
+    }
+  });
 });

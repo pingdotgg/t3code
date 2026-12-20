@@ -371,7 +371,7 @@ import {
   useQuietThreadShellSelector,
 } from "../../state/entities";
 import { useThreadChipIcons } from "./useThreadChipIcons";
-import { useEnvironmentPresentation } from "../../state/presentation";
+import { useEnvironmentCatalogEntry } from "../../state/presentation";
 import { useThreadSelection } from "../../state/use-thread-selection";
 import { useEnvironmentQuery } from "../../state/query";
 import { useLinkedEnvironments } from "../../state/peerLinks";
@@ -1817,8 +1817,10 @@ function OpenSenderThreadButton(props: {
   readonly linked?: boolean;
 }) {
   const openLinkedThread = useOpenLinkedThread();
-  const linkedEnvironment = useEnvironmentPresentation(props.linked ? props.environmentId : null);
-  if (props.linked && linkedEnvironment.presentation === null) return null;
+  const linkedEnvironmentEntry = useEnvironmentCatalogEntry(
+    props.linked ? props.environmentId : null,
+  );
+  if (props.linked && linkedEnvironmentEntry === null) return null;
   return (
     <Pressable
       accessibilityRole="link"

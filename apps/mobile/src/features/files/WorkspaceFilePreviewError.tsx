@@ -4,7 +4,7 @@ import { View } from "react-native";
 
 import { EmptyState } from "../../components/ui/EmptyState";
 import type { AssetUrlFailureReason } from "../../state/asset-url-state";
-import { useEnvironmentPresentation } from "../../state/presentation";
+import { useEnvironmentConnection, useEnvironmentLabel } from "../../state/presentation";
 import { EnvironmentConnectionNotice } from "../connection/EnvironmentConnectionNotice";
 import { useRetryEnvironment } from "../connection/useRetryEnvironment";
 
@@ -15,7 +15,8 @@ export function WorkspaceFilePreviewError(props: {
 }) {
   const { environmentId, onRetry } = props;
   const gt = useGT();
-  const environment = useEnvironmentPresentation(environmentId);
+  const environment = useEnvironmentConnection(environmentId);
+  const environmentLabel = useEnvironmentLabel(environmentId);
   const retryEnvironment = useRetryEnvironment();
   const retryConnection = () => {
     if (environmentId !== null) void retryEnvironment(environmentId);
@@ -27,11 +28,10 @@ export function WorkspaceFilePreviewError(props: {
       <View className="flex-1 bg-sheet">
         <EnvironmentConnectionNotice
           environmentLabel={
-            environment.presentation?.entry.target.label ??
-            gt({ context: "fallback environment name" })`Environment`
+            environmentLabel ?? gt({ context: "fallback environment name" })`Environment`
           }
           connection={
-            environment.presentation?.connection ?? {
+            environment.connection ?? {
               phase: "available",
               error: null,
               traceId: null,

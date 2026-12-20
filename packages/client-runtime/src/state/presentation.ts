@@ -84,14 +84,14 @@ function sameRouteIds(left: ReadonlyArray<string>, right: ReadonlyArray<string>)
   return left.length === right.length && left.every((routeId, index) => right[index] === routeId);
 }
 
-function withoutProviders(
+function withoutVolatileConfig(
   config: ServerConfig | null,
   previous: EnvironmentServerConfig | null,
 ): EnvironmentServerConfig | null {
   if (config === null) {
     return null;
   }
-  const { providers: _providers, ...next } = config;
+  const { providers: _providers, hostPressure: _hostPressure, ...next } = config;
   if (previous === null) {
     return next;
   }
@@ -140,7 +140,7 @@ export function createEnvironmentPresentationAtoms<E>(input: {
           previous !== null && sameConnection(previous.connection, connection)
             ? previous.connection
             : connection,
-        serverConfig: withoutProviders(
+        serverConfig: withoutVolatileConfig(
           get(input.serverConfigValueAtom(environmentId)),
           previous?.serverConfig ?? null,
         ),
