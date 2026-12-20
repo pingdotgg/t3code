@@ -1,3 +1,4 @@
+import { deadlineAfter } from "@t3tools/client-runtime/clock";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import {
@@ -7,7 +8,14 @@ import {
   TriangleAlertIcon,
 } from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
-import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
+import {
+  type InputEvent,
+  type KeyboardEvent,
+  type ReactNode,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
 import {
   type DesktopDiscoveredSshHost,
@@ -23,6 +31,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import * as Option from "effect/Option";
 
+import { useDeadlinePassed } from "../../hooks/useDeadline";
 import { cn } from "../../lib/utils";
 import { formatDesktopSshTarget } from "./EnvironmentRow";
 import { Input } from "../ui/input";
@@ -137,9 +146,16 @@ export function AddEnvironmentDialog({
   const [sshHostSuggestionsOpen, setSshHostSuggestionsOpen] = useState(false);
   const highlightedSshHostRef = useRef<DesktopDiscoveredSshHost | undefined>(undefined);
   const [isAddingSavedBackend, setIsAddingSavedBackend] = useState(false);
-  const abbreviation = abbreviatedIpv4(
-    savedBackendMode === "ssh" ? savedBackendSshHost : savedBackendHost,
-  );
+  const [warnAfter, setWarnAfter] = useState<number | null>(null);
+  const delayTypedWarning = (event: InputEvent<HTMLInputElement>) => {
+    const pasted = event.nativeEvent.inputType === "insertFromPaste";
+    setWarnAfter(pasted ? null : deadlineAfter(500));
+  };
+  const delayPassed = useDeadlinePassed(warnAfter);
+  const abbreviation =
+    warnAfter === null || delayPassed
+      ? abbreviatedIpv4(savedBackendMode === "ssh" ? savedBackendSshHost : savedBackendHost)
+      : null;
   const addressWarning = abbreviation && (
     <Alert variant="warning" size="compact" role="status">
       <TriangleAlertIcon aria-hidden />
@@ -181,6 +197,7 @@ export function AddEnvironmentDialog({
   const handleOpenChange = (nextOpen: boolean) => {
     if (!nextOpen) {
       savedBackendSessionRef.current += 1;
+      setWarnAfter(null);
       setSavedBackendMode("remote");
       setSavedBackendHost(prefill?.host ?? "");
       setSavedBackendPairingCode("");
@@ -421,7 +438,10 @@ export function AddEnvironmentDialog({
         )}
         disabled={isAddingSavedBackend}
         onClick={() => {
-          if (!selected) onErrorChange(null);
+          if (!selected) {
+            setWarnAfter(null);
+            onErrorChange(null);
+          }
           setSavedBackendMode(input.mode);
         }}
       >
@@ -455,6 +475,7 @@ export function AddEnvironmentDialog({
             <T>Host</T>
           </span>
           <Input
+            onInput={delayTypedWarning}
             value={savedBackendHost}
             onChange={(event) => handleSavedBackendHostChange(event.target.value)}
             placeholder="backend.example.com"
@@ -582,6 +603,7 @@ export function AddEnvironmentDialog({
             }}
           >
             <AutocompleteInput
+              onInput={delayTypedWarning}
               id="saved-backend-ssh-host"
               onKeyDown={handleSavedBackendSshHostKeyDown}
               placeholder={gt`Search hosts or type devbox`}
