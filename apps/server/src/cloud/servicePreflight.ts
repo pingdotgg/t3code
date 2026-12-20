@@ -24,6 +24,7 @@ import {
   decodeServiceUnit,
   isExactServiceVersion,
   isSupportedLauncherProtocol,
+  SERVICE_LAUNCHER_CONTEXT_ENV,
   SERVICE_LAUNCHER_PROTOCOL,
   serviceUnitProgramOf,
   type ServiceUpdateRecord,
@@ -224,6 +225,11 @@ export const runStagedServicePreflight = Effect.fn("cloud.service_preflight.run_
     const result = yield* input.runner
       .run({
         command: command.command,
+        // A shell inside the service inherits its launcher's context, but a local install is no
+        // trial under that launcher.
+        ...(input.launcherProtocol === undefined
+          ? { env: { [SERVICE_LAUNCHER_CONTEXT_ENV]: "" } }
+          : {}),
         args: [
           ...command.args,
           "__service-preflight",

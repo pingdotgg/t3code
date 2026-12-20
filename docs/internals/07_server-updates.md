@@ -19,10 +19,10 @@ installed unit: a committed update repoints the unit while the old launcher keep
 nightlies that wait do not say so and are treated like older launchers. That refuses only a retry
 after a timeout, since they have already run the migrations that are too slow. A local
 `t3 update` passes the same arguments, but must never be refused this way: it has no deadline and is
-the way out. Only the server's own request runs the preflight with the launcher's context
-and no agent thread id. T3 terminals and the Claude, Codex, Pi and Muse Code agents inherit the
-context but set the thread id; other agents' shells do not, so `t3 update` run from one can be
-refused, and the message says to use a terminal outside T3 Code.
+the way out. Only the server's own request runs the preflight with the launcher's context and no
+agent thread id. A local update clears the context, but older CLIs pass on what their shell
+inherited. T3 terminals and most agents set the thread id, which covers those; an agent shell that
+does not can still be refused, so the message says to use a terminal outside T3 Code.
 
 Installations use exact versions and stage/preflight before publishing an immutable runtime so
 restarts never depend on npm cache eviction or a moving tag.

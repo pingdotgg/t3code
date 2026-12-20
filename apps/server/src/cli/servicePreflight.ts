@@ -17,26 +17,25 @@ import { AGENT_THREAD_ENV } from "../preview/PortScanner.ts";
 import * as ProcessRunner from "../processRunner.ts";
 
 // Remote and local updates pass the same arguments. Only the server's own request runs here
-// with its launcher's context and no agent thread. T3 terminals and the Claude, Codex, Pi and
-// Muse Code agents name their thread; other agents' shells do not, so they look like the server.
+// with its launcher's context and no agent thread. T3 terminals and most agents name their thread.
+// CLIs that clear the context for a local update need no thread id; older ones pass it on.
 const trialUnderLauncher = Effect.fn("cli.service_preflight.trial")(function* (
   databasePath: string,
   launcherProtocol: number,
 ) {
   const environment = yield* HostProcess.Environment;
-  const context = environment[SERVICE_LAUNCHER_CONTEXT_ENV];
-  if (context === undefined || environment[AGENT_THREAD_ENV]) return undefined;
+  const launcher = decodeServiceLauncherContext(environment[SERVICE_LAUNCHER_CONTEXT_ENV] ?? "");
+  if (launcher === undefined || environment[AGENT_THREAD_ENV]) return undefined;
   // Only the running launcher can say this. The installed unit can name a newer runtime than the
   // one still running: a committed update repoints it without restarting the launcher.
-  const launcher = decodeServiceLauncherContext(context);
-  if (launcher?.waitsForMigrations) return undefined;
+  if (launcher.waitsForMigrations) return undefined;
   const available = yield* HostProcess.AvailableMemoryBytes;
   return {
     launcherVersion:
       launcherProtocol === 3
         ? yield* installedLauncherVersion().pipe(Effect.provide(ProcessRunner.layer))
         : undefined,
-    lastUpdate: launcher?.update,
+    lastUpdate: launcher.update,
     liveBytes: databaseLiveBytes(databasePath),
     cacheBytes: migrationPrefetchBytes(available()),
   };
