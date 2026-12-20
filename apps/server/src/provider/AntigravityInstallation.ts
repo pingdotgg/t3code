@@ -538,7 +538,10 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
       .remove(detached, { recursive: true, force: true })
       .pipe(retryWhileWindowsHoldsHandles);
     const restoreForRetry = Effect.gen(function* () {
-      if (directory === managedDirectory) pendingRootRemoval = removeDetached;
+      if (directory === managedDirectory) {
+        pendingRootRemoval = removeDetached;
+        yield* SubscriptionRef.update(state, (current) => ({ ...current, canRemove: true }));
+      }
       if ((yield* fs.exists(directory)) || (yield* isSymlink(directory))) return;
       yield* ensureLockHeld;
       yield* fs.rename(detached, directory);
