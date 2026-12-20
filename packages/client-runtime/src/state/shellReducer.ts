@@ -70,7 +70,7 @@ function findIndexById<T extends { readonly id: unknown }>(
   return -1;
 }
 
-function replaceAt<T>(items: ReadonlyArray<T>, index: number, item: T): ReadonlyArray<T> {
+export function replaceAt<T>(items: ReadonlyArray<T>, index: number, item: T): ReadonlyArray<T> {
   const next = items.slice();
   next[index] = item;
   let transitions = shellArrayReplacements.get(items);
