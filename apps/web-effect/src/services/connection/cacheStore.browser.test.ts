@@ -15,6 +15,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import * as ServerConfigFixtures from "../ServerConfig.test-fixtures.ts";
+import { projection } from "../ThreadProjection.test-fixtures.ts";
 import { make, makeQueryStore } from "./cacheStore.ts";
 
 const OWN_DATABASE = "t3code:web-effect:connection-cache";
@@ -270,5 +271,26 @@ it.effect("removed Git refs stay removed instead of reading apps/web's copy", ()
     // Other rows of the environment still carry over.
     assert.isTrue(Option.isSome(yield* store.loadShell(BOX)));
     assert.deepStrictEqual(yield* dumpAppsWeb, before);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("a background save fills a missing copy and replaces only an older one", () =>
+  Effect.gen(function* () {
+    yield* deleteDatabase(OWN_DATABASE);
+    yield* deleteDatabase(APPS_WEB_DATABASE);
+    const store = yield* make;
+    const thread = projection("thread-background-save");
+    const sequenceAfter = (snapshotSequence: number, wanted = true) =>
+      store
+        .saveThreadIfNewer(BOX, { snapshotSequence, projection: thread }, () => wanted)
+        .pipe(
+          Effect.andThen(store.loadThread(BOX, thread.thread.id)),
+          Effect.map(Option.map((snapshot) => snapshot.snapshotSequence)),
+        );
+    assert.deepStrictEqual(yield* sequenceAfter(11, false), Option.none());
+    assert.deepStrictEqual(yield* sequenceAfter(11), Option.some(11));
+    yield* store.saveThread(BOX, { snapshotSequence: 12, projection: thread });
+    assert.deepStrictEqual(yield* sequenceAfter(11), Option.some(12));
+    assert.deepStrictEqual(yield* sequenceAfter(13), Option.some(13));
   }).pipe(Effect.scoped),
 );

@@ -7,6 +7,7 @@ import {
   makeStoredShellSnapshotEncoder,
   makeStoredThreadSnapshotEncoder,
   makeThreadCacheWriteOrder,
+  storedThreadIsOlderThan,
 } from "@t3tools/client-runtime/platform";
 import { EnvironmentId, ServerConfig, type ThreadId, VcsListRefsResult } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
@@ -294,6 +295,26 @@ const transact = (
 const write = (database: IDBDatabase, storeName: string, key: IDBValidKey, value: unknown) =>
   transact(database, storeName, (store) => store.put(value, key));
 
+// The read and the write share a transaction, so another tab cannot write between them.
+const replace = (
+  database: IDBDatabase,
+  storeName: string,
+  key: IDBValidKey,
+  value: unknown,
+  replaces: (stored: unknown) => boolean,
+) => {
+  let wrote = false;
+  return transact(database, storeName, (store, fail) => {
+    const request = store.get(key);
+    request.addEventListener("error", () => fail(request.error ?? "Unknown IndexedDB read error"));
+    request.addEventListener("success", () => {
+      if (!replaces(request.result)) return;
+      store.put(value, key);
+      wrote = true;
+    });
+  }).pipe(Effect.map(() => wrote));
+};
+
 const remove = (database: IDBDatabase, storeName: string, key: IDBValidKey) =>
   transact(database, storeName, (store) => store.delete(key));
 
@@ -517,6 +538,27 @@ export const make = Effect.gen(function* () {
             });
           }),
         );
+      },
+      Effect.mapError(persistenceError("save-thread")),
+    ),
+    saveThreadIfNewer: Effect.fn("EnvironmentCacheStore.saveThreadIfNewer")(
+      function* (environmentId, snapshot, wanted) {
+        if (!wanted()) return false;
+        const threadId = snapshot.projection.thread.id;
+        const key = threadKey(environmentId, threadId);
+        const encoded = yield* encodeStoredThreadSnapshot({ environmentId, threadId, snapshot });
+        if (Option.isNone(encoded)) return false;
+        const wrote = yield* withDatabase((db) =>
+          replace(
+            db,
+            THREAD_STORE_NAME,
+            key,
+            encoded.value,
+            (stored) => wanted() && storedThreadIsOlderThan(stored, snapshot.snapshotSequence),
+          ),
+        );
+        if (wrote) knownThreadKeys?.add(key);
+        return wrote;
       },
       Effect.mapError(persistenceError("save-thread")),
     ),

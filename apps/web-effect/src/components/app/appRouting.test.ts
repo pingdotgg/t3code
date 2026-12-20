@@ -48,6 +48,7 @@ describe("unlistedThreadStates", () => {
               }),
             loadEarlier: () => Effect.succeed({ _tag: "noop" as const }),
             reconcilePendingWork: () => Effect.void,
+            saveLatestPage: () => Effect.void,
           }),
         ),
       );
