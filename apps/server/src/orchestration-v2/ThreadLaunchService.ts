@@ -763,12 +763,7 @@ const make = Effect.gen(function* () {
               projectId: input.projectId,
               responseTimeout: BRANCH_NAME_TIMEOUT,
             })
-            .pipe(
-              Effect.map((result) => ({
-                branch: result.branch,
-                exactName: settings.branchNamingMode === "custom",
-              })),
-            );
+            .pipe(Effect.map((result) => result.branch));
         },
       );
 
@@ -1083,7 +1078,7 @@ const make = Effect.gen(function* () {
             ? generateBranchNameFor(worktreeCwd, initialMessage)
             : Fiber.join(branchName);
         branchRename = yield* generatedName.pipe(
-          Effect.flatMap(({ branch: newBranch, exactName }) =>
+          Effect.flatMap((newBranch) =>
             Effect.suspend(
               (): Effect.Effect<
                 { readonly branch: string },
@@ -1094,13 +1089,11 @@ const make = Effect.gen(function* () {
                       cwd: worktreeCwd,
                       oldBranch,
                       newBranch,
-                      ...(exactName ? { exactName: true } : {}),
                     })
                   : taskFolders.renameBranch({
                       root: createdTaskFolder,
                       oldBranch,
                       newBranch,
-                      ...(exactName ? { exactName: true } : {}),
                     }),
             ).pipe(
               // A cancel must see the renamed branch, or its cleanup deletes the old name.

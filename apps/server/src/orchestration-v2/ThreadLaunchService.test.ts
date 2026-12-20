@@ -868,3 +868,53 @@ it.live(
       }),
     ),
 );
+
+it.live(
+  "custom branch naming preserves the exact generated name when free and adds a suffix on parallel collision",
+  () =>
+    withGitRepo("launch-custom-branch-collision-", ({ repo }) =>
+      Effect.gen(function* () {
+        const fixture = makeLaunchFixture({
+          workspaceRoot: repo,
+          serverSettings: {
+            branchNamingMode: "custom",
+            branchNameInstructions: "Use Julius/<Name>",
+          },
+          generateBranchName: () => Effect.succeed({ branch: "Julius/Add-Search.v2" }),
+        });
+
+        yield* Effect.gen(function* () {
+          const launches = yield* ThreadLaunch.ThreadLaunchService;
+          const [first, second] = yield* Effect.all(
+            [
+              launches.launch(
+                launchInput({
+                  command: "launch:custom-collision-1",
+                  thread: "thread:custom-collision-1",
+                  message: "Add search",
+                  workspace: { type: "worktree", baseRef: "HEAD" },
+                }),
+              ),
+              launches.launch(
+                launchInput({
+                  command: "launch:custom-collision-2",
+                  thread: "thread:custom-collision-2",
+                  message: "Add search",
+                  workspace: { type: "worktree", baseRef: "HEAD" },
+                }),
+              ),
+            ],
+            { concurrency: "unbounded" },
+          );
+          const [firstSettled, secondSettled] = yield* Effect.all(
+            [preparationSettled(first.threadId), preparationSettled(second.threadId)],
+            { concurrency: "unbounded" },
+          );
+          assert.deepStrictEqual(
+            [firstSettled.thread.branch, secondSettled.thread.branch].toSorted(),
+            ["Julius/Add-Search.v2", "Julius/Add-Search.v2-1"],
+          );
+        }).pipe(Effect.provide(fixture.layer));
+      }),
+    ),
+);
