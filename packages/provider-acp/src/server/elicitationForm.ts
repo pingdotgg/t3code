@@ -335,7 +335,15 @@ export function parseElicitationForm(
     if (folded.has(id)) continue;
     const field = fields.get(id);
     const kind = field?.kind;
-    const initial = field && typedAnswer(field, property.default);
+    const value = field && typedAnswer(field, property.default);
+    const size = kind === "text" && typeof value === "string" ? [...value].length : value;
+    const min = kind === "text" ? property.minLength : property.minimum;
+    const max = kind === "text" ? property.maxLength : property.maximum;
+    const initial =
+      typeof size === "number" &&
+      ((typeof min === "number" && size < min) || (typeof max === "number" && size > max))
+        ? undefined
+        : value;
     questions.push({
       id,
       header: text(property.title) ?? `Question ${questions.length + 1}`,
