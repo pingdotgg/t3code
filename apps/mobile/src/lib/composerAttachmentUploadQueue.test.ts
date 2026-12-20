@@ -99,7 +99,7 @@ describe("draft upload scope and offline submission", () => {
         ...input,
         states: { [key]: { status: "failed", reason: "Offline" } },
       }),
-    ).toBe("Retry or remove the failed attachment");
+    ).toBe("Offline Retry or remove the failed attachment");
     expect(
       composerAttachmentsStillUploading({
         ...input,

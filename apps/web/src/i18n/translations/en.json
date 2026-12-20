@@ -3072,6 +3072,7 @@
   "e64a058cde21bcdc": "Update the client and server to compatible versions.",
   "2682ac8c9cb59733": "Upload failed. Tap to retry.",
   "f9e03b2af97b7ba5": "Not enough disk space on the server for this file.",
+  "35325225704f953e": "Retry or remove the failed attachment",
   "e8e07f50232cd188": "0 bytes",
   "355422b3b11276a5": [["size"], " KB"],
   "afdd4f7405c2b82b": [["size"], " MB"],

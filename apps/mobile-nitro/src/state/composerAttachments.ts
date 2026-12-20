@@ -5,6 +5,7 @@ import {
   attachmentUploadError,
   type AttachmentUploadStatus,
   createAttachmentUploadRegistry,
+  failedAttachmentUploadMessage,
 } from "@t3tools/client-runtime/state/attachment-uploads";
 import {
   attachmentUploadRejectionMessage,
@@ -457,11 +458,11 @@ export function attachmentSendBlockReason(
       msg`Remove attachments until there are at most ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }}.`,
     );
   }
-  return attachments.some(
-    (attachment) => statuses[uploadKey(environmentId, attachment.id)]?.status === "failed",
-  )
-    ? resolve(msg("Retry or remove the failed attachment"))
-    : null;
+  for (const attachment of attachments) {
+    const status = statuses[uploadKey(environmentId, attachment.id)];
+    if (status?.status === "failed") return failedAttachmentUploadMessage(status, resolve);
+  }
+  return null;
 }
 
 export function useAttachmentUploadStatuses() {

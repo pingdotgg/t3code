@@ -361,7 +361,9 @@ it.each(["http", "permission"] as const)(
     const queue = worker();
     await queue.settled();
     expect(composerAttachmentUploadBlockReason(sendInput())).toBe(
-      "Retry or remove the failed attachment",
+      failure === "http"
+        ? "Upload failed for 'photo.png' (503). Retry or remove the failed attachment"
+        : "This connection cannot upload attachments. Retry or remove the failed attachment",
     );
     expect([...native.server.values()]).toEqual([]);
   },

@@ -1,5 +1,10 @@
-import { msg } from "gt-i18n";
-import { MarkedText, messageFromError, translatableMessage } from "../errors/translatable.ts";
+import { mSource, msg, type M } from "gt-i18n";
+import {
+  MarkedText,
+  messageFromError,
+  resolveMarkedText,
+  translatableMessage,
+} from "../errors/translatable.ts";
 import type { EnvironmentId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
@@ -33,6 +38,17 @@ export type AttachmentUploadStatus =
   | { readonly status: "uploading"; readonly progress: number; readonly retrying?: true }
   | { readonly status: "ready" }
   | { readonly status: "failed"; readonly reason: string; readonly i18nMessage?: MarkedText };
+
+/** What a failed upload shows in the composer: why it failed, then how to get past it. */
+export function failedAttachmentUploadMessage(
+  upload: Extract<AttachmentUploadStatus, { status: "failed" }>,
+  resolve: M = mSource,
+): string {
+  const reason = upload.i18nMessage
+    ? resolveMarkedText(upload.i18nMessage, resolve)
+    : upload.reason;
+  return `${reason} ${resolve(msg("Retry or remove the failed attachment"))}`;
+}
 
 const uploading = (progress: number, retry: boolean): AttachmentUploadStatus =>
   retry ? { status: "uploading", progress, retrying: true } : { status: "uploading", progress };

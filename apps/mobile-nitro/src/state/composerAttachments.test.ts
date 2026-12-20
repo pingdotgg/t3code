@@ -18,6 +18,7 @@ import { expect, it, vi } from "vite-plus/test";
 
 import {
   addPastedTextAttachment,
+  attachmentSendBlockReason,
   clearDraftAttachments,
   draftImportsPending,
   readDraftAttachments,
@@ -223,6 +224,20 @@ it("keeps a new chat queued when its upload hits a temporary server error", asyn
   // A missing cached file fails the same way on every attempt, whatever its name says.
   uploadCacheFile.mockRejectedValueOnce(new Error("file not found"));
   expect(await send()).toMatchObject({ _tag: "Failed", temporary: false });
+});
+
+it("shows why a draft upload failed in the reason Send is blocked", () => {
+  const environmentId = EnvironmentId.make("disk-full");
+  expect(
+    attachmentSendBlockReason(environmentId, [{ id: "recording" }], {
+      [`${environmentId}:recording`]: {
+        status: "failed",
+        reason: "Not enough disk space on the server for this file.",
+      },
+    }),
+  ).toBe(
+    "Not enough disk space on the server for this file. Retry or remove the failed attachment",
+  );
 });
 
 it("keeps a refused send's finished upload when its attachments go back in the draft", async () => {
