@@ -105,4 +105,24 @@ describe("adf", () => {
     expect(hasUnwritableContent(markdownToAdf(MARKDOWN))).toBe(false);
     expect(adfToMarkdown(null)).toBe("");
   });
+
+  it("omits empty blockquotes that Jira's ADF schema rejects", () => {
+    expect(markdownToAdf(">").content).toEqual([]);
+    expect(markdownToAdf("> ---\n\nStill here").content).toEqual([
+      { type: "paragraph", content: [{ type: "text", text: "Still here" }] },
+    ]);
+    expect(markdownToAdf("> [ref]: https://example.test\n\n[ref]").content).toEqual([
+      {
+        type: "paragraph",
+        content: [
+          {
+            type: "text",
+            text: "ref",
+            marks: [{ type: "link", attrs: { href: "https://example.test" } }],
+          },
+        ],
+      },
+    ]);
+    expect(markdownToAdf("> > ---").content).toEqual([]);
+  });
 });
