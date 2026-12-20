@@ -47,7 +47,7 @@ import { isHostedStaticApp } from "~/hostedPairing";
 import { environmentCatalog } from "~/connection/catalog";
 import { primaryServerSettingsAtom, serverEnvironment } from "~/state/server";
 import {
-  useEnvironments,
+  readEnvironment,
   usePrimaryEnvironment,
   usePrimaryEnvironmentId,
 } from "~/state/environments";
@@ -598,7 +598,6 @@ function useUpdateSettingsTarget(environmentId: EnvironmentId | null) {
     label: "server settings update",
     reportFailure: false,
   });
-  const { environments } = useEnvironments();
   const persistServerSettings = async (
     request: Parameters<typeof persist>[0],
     onFailed?: () => void,
@@ -606,9 +605,7 @@ function useUpdateSettingsTarget(environmentId: EnvironmentId | null) {
     const result = await persist(request);
     if (result._tag === "Failure") onFailed?.();
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-      const label =
-        environments.find((environment) => environment.environmentId === request.environmentId)
-          ?.label ?? request.environmentId;
+      const label = readEnvironment(request.environmentId)?.label ?? request.environmentId;
       const error = squashAtomCommandFailure(result);
       toastManager.add({
         type: "error",
@@ -641,7 +638,7 @@ function useUpdateSettingsTarget(environmentId: EnvironmentId | null) {
         type: "warning",
         title: m(msg("Setting not saved")),
         description: deniedSettingsDescription(
-          environments.find((target) => target.environmentId === environmentId)?.label,
+          environmentId === null ? undefined : readEnvironment(environmentId)?.label,
           m,
         ),
       });

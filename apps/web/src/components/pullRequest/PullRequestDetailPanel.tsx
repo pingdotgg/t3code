@@ -7,6 +7,8 @@ import {
 import { PULL_REQUEST_ACTIVITY_STALE_TIME_MS } from "@t3tools/client-runtime/state/pull-requests";
 import { normalizeThreadPullRequestKey } from "@t3tools/client-runtime/thread-pull-requests";
 import { useAtomValue } from "@effect/atom-react";
+import type { EnvironmentPresentation } from "@t3tools/client-runtime/connection";
+import { Atom } from "effect/reactivity";
 import { usePullRequestStack } from "~/state/usePullRequestStack";
 import { pullRequestReferenceHostTarget } from "@t3tools/client-runtime/change-request-links";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -76,7 +78,8 @@ import { useOwnerWindow } from "~/lib/ownerWindow";
 import { readLocalApi } from "~/localApi";
 import type { ReviewCommentContext } from "~/reviewCommentContext";
 import { useProjects, useServerConfig } from "~/state/entities";
-import { useEnvironments } from "~/state/environments";
+import { useEnvironmentConnected } from "~/state/environments";
+import { environmentPresentations } from "~/state/presentation";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "~/state/query";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { useLiveRefresh } from "~/hooks/useLiveRefresh";
@@ -399,6 +402,10 @@ function linkedTab(anchor: PullRequestAnchor | null): PullRequestDetailTab | nul
 
 // Tabs restore their scroll on remount; a header left expanded would condense over the
 // restored position and its scroll compensation would move the view.
+const NO_PRESENTATIONS_ATOM = Atom.make<ReadonlyMap<EnvironmentId, EnvironmentPresentation>>(
+  new Map(),
+);
+
 const condensedByScopeKey = new Map<string, Partial<Record<PullRequestDetailTab, boolean>>>();
 
 export function PullRequestDetailPanel({
@@ -970,16 +977,19 @@ export function PullRequestDetailPanel({
   const [pendingAction, setPendingAction] = useState<PullRequestAction | null>(null);
   const actionPending = pendingAction !== null;
   const newThread = useNewThreadHandler();
-  const { environments } = useEnvironments();
+  // Only the page has a picker; elsewhere every environment's config push would re-render the panel.
+  const presentations = useAtomValue(
+    context === "page" ? environmentPresentations.presentationsAtom : NO_PRESENTATIONS_ATOM,
+  );
   const pickableEnvironments =
     context === "page"
       ? resolvePickableEnvironments(
           { environmentId, projectId: reference.projectId },
           projects,
-          environments.map((environment) => ({
-            environmentId: environment.environmentId,
-            label: environment.label,
-            machine: resolveEnvironmentMachineKind(environment.serverConfig),
+          [...presentations].map(([id, presentation]) => ({
+            environmentId: id,
+            label: presentation.entry.target.label,
+            machine: resolveEnvironmentMachineKind(presentation.serverConfig),
           })),
         )
       : [];
@@ -1669,10 +1679,7 @@ export function PullRequestDetailPanel({
     ? resolvePullRequestState({ state: detail.state, isDraft: detail.isDraft }, resolve)
     : null;
   const showsDeleteBranch = can("delete-branch");
-  const environmentConnected = environments.some(
-    (environment) =>
-      environment.environmentId === environmentId && environment.connection.phase === "connected",
-  );
+  const environmentConnected = useEnvironmentConnected(environmentId);
   const confirmDeleteBranch = async () => {
     if (detail === null) return;
     const confirmed = await readLocalApi()?.dialogs.confirm(
