@@ -245,13 +245,13 @@ describe("FxAdapter", () => {
 
   // fx documents that `session/cancel` only stops waiting for subagent reports, while
   // `session/close` stops the work its subagents are running (fx.sh/docs/using-fx/acp).
-  it.effect("Stop ends a subagent fx still runs after the parent's message call", () =>
+  const stopAsyncSubagent = (scenario: string, closeAnswer: ReturnType<typeof AcpScript.answer>) =>
     Effect.gen(function* () {
       const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const replayDir = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-fx-stop-async-subagent-",
+        prefix: `t3-fx-${scenario}-`,
       });
       const statusPath = path.join(replayDir, "status.json");
       const sent =
@@ -259,7 +259,7 @@ describe("FxAdapter", () => {
       const transcript = yield* decodeAcpReplayTranscript(
         AcpScript.transcript({
           provider: FX_DRIVER_KIND,
-          scenario: "stop-async-subagent",
+          scenario,
           entries: [
             ...initialize,
             AcpScript.outbound("session/new", {
@@ -307,12 +307,12 @@ describe("FxAdapter", () => {
             },
             AcpScript.answer("session/prompt", { stopReason: "cancelled" }),
             AcpScript.outbound("session/close", { sessionId: SESSION_ID }),
-            AcpScript.answer("session/close", {}),
+            closeAnswer,
           ],
         }),
         FX_DRIVER_KIND,
       );
-      const instanceId = ProviderInstanceId.make("fx-stop-async-subagent");
+      const instanceId = ProviderInstanceId.make(`fx-${scenario}`);
       const adapter = yield* makeFxAdapter({
         instanceId,
         settings: ENABLED_FX_SETTINGS,
@@ -337,7 +337,7 @@ describe("FxAdapter", () => {
       };
       yield* Effect.gen(function* () {
         const harness = yield* AdapterHarness.open(adapter, {
-          threadId: ThreadId.make("thread-fx-stop-async-subagent"),
+          threadId: ThreadId.make(`thread-fx-${scenario}`),
           cwd: replayDir,
           runtimeMode: "full-access",
           modelSelection: selection,
@@ -352,7 +352,18 @@ describe("FxAdapter", () => {
         // Stop has returned: fx must already have been told to end the subagent's work.
         yield* makeAcpReplayCompletenessAssertion(fileSystem, statusPath, transcript);
       }).pipe(Effect.scoped);
-    }).pipe(Effect.provide(testLayer)),
+    }).pipe(Effect.provide(testLayer));
+
+  it.effect("Stop ends a subagent fx still runs after the parent's message call", () =>
+    stopAsyncSubagent("stop-async-subagent", AcpScript.answer("session/close", {})),
+  );
+
+  // The turn has already ended as stopped, so Stop ends the fx process instead of failing.
+  it.effect("Stop still succeeds when fx refuses to close the session", () =>
+    stopAsyncSubagent(
+      "stop-async-subagent-close-refused",
+      AcpScript.errorAnswer("session/close", { code: -32603, message: "close failed" }),
+    ),
   );
 
   it.effect("keeps supervised sessions in the mode set by their runtime policy", () =>

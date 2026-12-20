@@ -14550,25 +14550,27 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                       if (!hardRestart && restartRuntime && flavor.closeSessionOnStop === true) {
                         // A closed session takes no prompts; the next turn reopens it in a new process.
                         yield* requireRuntimeRestart;
-                        const closed = yield* runtime.closeSession().pipe(
-                          Effect.timeoutOption(ACP_STOP_CONFIRM_TIMEOUT_MS),
-                          Effect.mapError(
-                            (cause) =>
-                              new ProviderAdapter.ProviderAdapterProtocolError({
-                                driver,
-                                detail:
-                                  "The agent refused to close its session; background work may still run",
-                                cause,
-                              }),
-                          ),
-                        );
-                        if (Option.isNone(closed)) {
-                          return yield* new ProviderAdapter.ProviderAdapterInterruptTimeoutError({
-                            driver,
-                            providerThreadId: turnInput.providerThread.id,
-                            providerTurnId: turnInput.providerTurnId,
-                            timeoutMs: ACP_STOP_CONFIRM_TIMEOUT_MS,
-                          });
+                        const closed = yield* runtime
+                          .closeSession()
+                          .pipe(Effect.timeoutOption(ACP_STOP_CONFIRM_TIMEOUT_MS), Effect.exit);
+                        if (Exit.isFailure(closed) || Option.isNone(closed.value)) {
+                          // The turn already ended as stopped, so end the process its work runs in.
+                          yield* Effect.logWarning(
+                            "ACP session close on Stop was not confirmed; ending the agent process",
+                            { driver, providerTurnId: turnInput.providerTurnId },
+                          );
+                          yield* runtimeCallbackPermit.withPermit(
+                            Effect.gen(function* () {
+                              yield* awaitAdmittedNativeResponses;
+                              yield* quarantineNativeTransportAtGeneration(
+                                yield* Ref.get(runtimeCallbackGeneration),
+                              );
+                              yield* advanceRuntimeCallbackGeneration;
+                            }),
+                          );
+                          if (runtimeScope !== undefined) {
+                            yield* Scope.close(runtimeScope, Exit.void).pipe(Effect.ignore);
+                          }
                         }
                       }
                     });
