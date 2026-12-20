@@ -104,6 +104,8 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
       const {
         delegatedFrom: _delegatedFrom,
         workflowRun: _workflowRun,
+        // The source's rewind is not the fork's to wait on.
+        rollbackRequestId: _rollbackRequestId,
         ...inherited
       } = input.sourceProjection.thread;
       const targetThread: OrchestrationV2AppThread = {
@@ -118,6 +120,7 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
         title: input.title ?? `${input.sourceProjection.thread.title} fork`,
         // The source's title job and rename stay with the source thread.
         titleRegeneration: null,
+        lastTitleRegeneration: null,
         titleRenamed: false,
         activeProviderThreadId: null,
         lineage: {
@@ -135,9 +138,13 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
         archivedAt: null,
         settledOverride: null,
         settledAt: null,
+        unsettledAt: null,
         snoozedUntil: null,
         snoozedAt: null,
         lastSnoozeWakeAt: null,
+        limitRecovery: null,
+        rollbackFailure: null,
+        rollbackUnrestored: null,
         pinnedAt: null,
         pinOrderKey: null,
         activeOrderKey: null,

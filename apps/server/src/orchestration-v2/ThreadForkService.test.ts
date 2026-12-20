@@ -295,6 +295,52 @@ it.effect("preserves pull request context without inheriting any watches", () =>
   }),
 );
 
+it.effect("does not carry the source's rollback, limit recovery or title job state", () =>
+  Effect.gen(function* () {
+    const sourceRun = makeSourceRun("completed");
+    const sourceThread: OrchestrationV2AppThread = {
+      ...makeSourceThread(),
+      rollbackRequestId: CommandId.make("command:source-rollback"),
+      rollbackFailure: {
+        requestId: CommandId.make("command:source-rollback-failed"),
+        message: "Rollback failed",
+      },
+      rollbackUnrestored: {
+        requestId: CommandId.make("command:source-rollback-unrestored"),
+        repositories: ["repo-a"],
+      },
+      limitRecovery: {
+        runId: sourceRunId,
+        resetAt: "2026-07-25T09:00:00.000Z",
+        autoResume: true,
+      },
+      unsettledAt: sourceCreatedAt,
+      lastTitleRegeneration: {
+        requestId: CommandId.make("command:source-title"),
+        completedAt: snoozedAt,
+        status: "renamed",
+      },
+    };
+    const result = yield* planFork(sourceRun, {
+      ...makeSourceProjection(sourceRun),
+      thread: sourceThread,
+    });
+
+    const sourceOnlyFields = [
+      "rollbackRequestId",
+      "rollbackFailure",
+      "rollbackUnrestored",
+      "limitRecovery",
+      "unsettledAt",
+      "lastTitleRegeneration",
+    ] as const;
+    assert.deepEqual(
+      sourceOnlyFields.filter((field) => result.targetThread[field] != null),
+      [],
+    );
+  }),
+);
+
 it.effect("rejects in-progress and rolled-back fork sources", () =>
   Effect.gen(function* () {
     for (const status of ["running", "rolled_back"] as const) {
