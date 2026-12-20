@@ -34,12 +34,12 @@ import {
   useOptionalSplitView,
 } from "../../navigation/splitView.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { filesystemEnvironment, useFilesystemReadAccess } from "../../state/filesystem.ts";
+import { useFilesystemReadAccess } from "../../state/filesystem.ts";
 import { formatQueryError } from "../../state/forge.ts";
 import { useOptionalAtomValue } from "../../state/optionalAtom.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { reviewEnvironment } from "../../state/review.ts";
+import { reviewCheckoutAtom, reviewEnvironment } from "../../state/review.ts";
 import { vcsEnvironment } from "../../state/vcs.ts";
 import {
   addReviewComment,
@@ -126,37 +126,31 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
   const threadId = inspector?.threadId ?? routeParams.threadId;
   const canUseInspector = useCanUseSplitInspector() && inspector === undefined;
   const split = useOptionalSplitView();
-  const [threadRef] = useState<ScopedThreadRef>(() => ({
-    environmentId,
-    threadId,
-  }));
+  const threadRef = useMemo<ScopedThreadRef>(
+    () => ({ environmentId, threadId }),
+    [environmentId, threadId],
+  );
   const { thread, cwd, project, worktreePath, projectName } = useThreadWorkspace(threadRef);
   const access = useFilesystemReadAccess(environmentId);
   const [savedPath, selectGitRepository] = useAtom(reviewRepositoryPathAtom(threadRef));
-  const tracksFolders = access.canReadFiles && (project?.trackedFolders?.length ?? 0) > 0;
-  const task = useOptionalAtomValue(
-    tracksFolders && worktreePath !== null
-      ? filesystemEnvironment.taskFolder({ environmentId, input: { worktreePath } })
-      : null,
-  );
-  const projectFolders = useOptionalAtomValue(
-    tracksFolders && worktreePath === null && project
-      ? filesystemEnvironment.listFolders({ environmentId, input: { projectId: project.id } })
-      : null,
-  );
-  const threadStatus = useOptionalAtomValue(
-    access.canReadFiles && cwd !== null
-      ? vcsEnvironment.status({ environmentId, input: { cwd } })
-      : null,
+  const checkout = useAtomValue(
+    reviewCheckoutAtom(
+      {
+        environmentId,
+        threadId,
+        projectId: project?.id ?? null,
+        cwd,
+        worktreePath,
+        tracksFolders: (project?.trackedFolders?.length ?? 0) > 0,
+      },
+      access.canReadFiles,
+    ),
   );
   const gitRepository = reviewGitRepository({
+    checkout: access.canReadFiles ? checkout : null,
     projection: thread?.projection,
     threadCwd: cwd,
     threadName: projectName,
-    threadIsRepo: threadStatus?._tag === "Success" ? threadStatus.value.isRepo : true,
-    taskFolder: task?._tag === "Success" ? task.value.taskFolder : null,
-    folders: projectFolders?._tag === "Success" ? projectFolders.value.folders : null,
-    listingPending: Boolean(task?.waiting || projectFolders?.waiting),
     savedPath,
   });
   const gitCwd = access.canReadFiles ? gitRepository.cwd : null;
@@ -374,6 +368,7 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
         : null
       : section !== null
         ? (() => {
+            if (gitRepository.failure) return formatQueryError(gitRepository.failure);
             const { result } = previewFor(section.kind);
             return result?._tag === "Failure" ? formatQueryError(result.cause) : section.error;
           })()

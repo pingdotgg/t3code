@@ -1,9 +1,16 @@
-import { createReviewEnvironmentAtoms } from "@t3tools/client-runtime/state/review";
+import {
+  createReviewCheckoutAtom,
+  createReviewEnvironmentAtoms,
+} from "@t3tools/client-runtime/state/review";
 import type { EnvironmentId, ReviewDiffPreviewSource } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import { Atom } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime";
+import { filesystemEnvironment } from "./filesystem";
+import { vcsEnvironment } from "./vcs";
+
+export const reviewCheckoutAtom = createReviewCheckoutAtom(filesystemEnvironment, vcsEnvironment);
 
 const EMPTY_GIT_SECTIONS = Object.freeze<ReadonlyArray<ReviewDiffPreviewSource>>([]);
 

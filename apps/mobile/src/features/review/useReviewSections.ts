@@ -6,7 +6,7 @@ import {
   workingTreeStatusRevision,
 } from "@t3tools/client-runtime/state/revisionedQuery";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { useContext, useMemo, useState } from "react";
+import { useContext, useMemo } from "react";
 import { msg, useMessages } from "gt-react-native";
 
 import { deriveThreadCheckpointSummaries } from "@t3tools/client-runtime/state/thread-checkpoints";
@@ -15,15 +15,18 @@ import type { EnvironmentId, ReviewDiffPreviewSource, ThreadId } from "@t3tools/
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { useCheckpointDiff } from "../../state/queries";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { useEnvironmentQuery } from "../../state/query";
+import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentConnection } from "../../state/presentation";
 import {
   reviewGitRepository,
   reviewGitSectionState,
   reviewRepositoryPathAtom,
 } from "@t3tools/client-runtime/state/review";
-import { filesystemEnvironment } from "../../state/filesystem";
-import { lastReviewGitSectionsAtom, reviewEnvironment } from "../../state/review";
+import {
+  lastReviewGitSectionsAtom,
+  reviewCheckoutAtom,
+  reviewEnvironment,
+} from "../../state/review";
 import { reviewTurnDiffText } from "@t3tools/client-runtime/state/thread-repositories";
 import { lastReviewTurnDiffsAtom } from "../../state/reviewTurnDiffs";
 import { environmentSession } from "../../state/session";
@@ -81,64 +84,24 @@ export function useReviewSections(input: {
   const [savedPath, selectGitRepository] = useAtom(
     reviewRepositoryPathAtom({ environmentId, threadId }),
   );
-  const tracksFolders =
-    enabled && canReadFiles && (selectedThreadProject?.trackedFolders?.length ?? 0) > 0;
-  const task = useEnvironmentQuery(
-    tracksFolders && selectedThreadWorktreePath !== null
-      ? filesystemEnvironment.taskFolder({
-          environmentId,
-          input: { worktreePath: selectedThreadWorktreePath },
-        })
-      : null,
+  const checkout = useAtomValue(
+    reviewCheckoutAtom(
+      {
+        environmentId,
+        threadId,
+        projectId: selectedThreadProject?.id ?? null,
+        cwd: selectedThreadCwd,
+        worktreePath: selectedThreadWorktreePath,
+        tracksFolders: (selectedThreadProject?.trackedFolders?.length ?? 0) > 0,
+      },
+      enabled && canReadFiles,
+    ),
   );
-  const projectFolders = useEnvironmentQuery(
-    tracksFolders && selectedThreadWorktreePath === null && selectedThreadProject
-      ? filesystemEnvironment.listFolders({
-          environmentId,
-          input: { projectId: selectedThreadProject.id },
-        })
-      : null,
-  );
-  const threadStatus = useEnvironmentQuery(
-    enabled && selectedThreadCwd !== null
-      ? vcsEnvironment.status({ environmentId, input: { cwd: selectedThreadCwd } })
-      : null,
-  );
-  // Disabling the queries on disconnect must not switch the cached diff to the thread folder.
-  const scope = JSON.stringify([
-    environmentId,
-    threadId,
-    selectedThreadProject?.id,
-    selectedThreadCwd,
-    selectedThreadWorktreePath,
-  ]);
-  const taskFolder = task.data?.taskFolder ?? null;
-  const folders = projectFolders.data?.folders ?? null;
-  const threadIsRepo = threadStatus.data?.isRepo ?? true;
-  const [last, setLast] = useState({ scope, taskFolder, folders, threadIsRepo });
-  const previous = last.scope === scope ? last : null;
-  // Git status and the folder listing can arrive independently, including with no tracked folders.
-  const nextIsRepo = threadStatus.data?.isRepo ?? previous?.threadIsRepo ?? true;
-  const hasListing = task.data !== null || projectFolders.data !== null;
-  const nextTaskFolder = hasListing ? taskFolder : (previous?.taskFolder ?? null);
-  const nextFolders = hasListing ? folders : (previous?.folders ?? null);
-  if (
-    previous === null ||
-    nextTaskFolder !== last.taskFolder ||
-    nextFolders !== last.folders ||
-    nextIsRepo !== last.threadIsRepo
-  ) {
-    setLast({ scope, taskFolder: nextTaskFolder, folders: nextFolders, threadIsRepo: nextIsRepo });
-  }
-  const retain = !enabled && previous !== null && (canReadFiles || fileAccess.isPending);
   const gitRepository = reviewGitRepository({
-    projection: canReadFiles ? selectedThread?.projection : undefined,
+    checkout: canReadFiles ? checkout : null,
+    projection: selectedThread?.projection,
     threadCwd: selectedThreadCwd,
     threadName: selectedThreadProject?.title ?? messages(msg("Project")),
-    threadIsRepo: retain ? last.threadIsRepo : threadIsRepo,
-    taskFolder: retain ? last.taskFolder : taskFolder,
-    folders: retain ? last.folders : folders,
-    listingPending: task.isPending || projectFolders.isPending,
     savedPath,
   });
   const gitCwd = gitRepository.cwd;
@@ -298,7 +261,9 @@ export function useReviewSections(input: {
     error:
       (selectedSection?.kind === "turn"
         ? activeTurnDiff.error
-        : (selectedGitPreview?.error ?? selectedSection?.error)) ??
+        : gitRepository.failure
+          ? formatEnvironmentQueryError(gitRepository.failure, messages)
+          : (selectedGitPreview?.error ?? selectedSection?.error)) ??
       (selectedSection === null && !fileAccess.isPending && !canReadFiles
         ? (fileAccess.error ?? messages(msg("This connection cannot read local diffs.")))
         : null),

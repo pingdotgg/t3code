@@ -1,4 +1,7 @@
 import {
+  type ProjectId,
+  type WorkspaceListFoldersResult,
+  type WorkspaceTaskFolderResult,
   type ReviewDiffPreviewInput,
   type ReviewDiffPreviewResult,
   type ReviewDiffPreviewSource,
@@ -6,6 +9,7 @@ import {
   VcsUnsupportedOperationError,
   WS_METHODS,
 } from "@t3tools/contracts";
+import type * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Hash from "effect/Hash";
 import * as Option from "effect/Option";
@@ -23,6 +27,8 @@ import {
 } from "./runtime.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import { scopedThreadKey } from "../environment/scoped.ts";
+import type { createFilesystemEnvironmentAtoms } from "./filesystem.ts";
+import type { createVcsEnvironmentAtoms } from "./vcs.ts";
 import { resolveThreadGitRepository } from "./threadRepositories.ts";
 
 const repositoryPathByThread = Atom.family((_key: string) =>
@@ -33,19 +39,109 @@ export function reviewRepositoryPathAtom(ref: ScopedThreadRef) {
   return repositoryPathByThread(scopedThreadKey(ref));
 }
 
-export function reviewGitRepository(
-  input: Parameters<typeof resolveThreadGitRepository>[0] & { readonly threadName: string },
+interface ReviewCheckout extends ScopedThreadRef {
+  readonly projectId: ProjectId | null;
+  readonly cwd: string | null;
+  readonly worktreePath: string | null;
+  readonly tracksFolders: boolean;
+}
+
+type ReviewListing = WorkspaceTaskFolderResult | WorkspaceListFoldersResult;
+
+interface ReviewCheckoutData {
+  readonly listing: ReviewListing | null;
+  readonly isRepo: boolean | null;
+  readonly listingPending: boolean;
+  readonly listingFailure?: Cause.Cause<unknown> | null;
+  readonly statusFailure?: Cause.Cause<unknown> | null;
+}
+
+export function createReviewCheckoutAtom(
+  filesystem: Pick<
+    ReturnType<typeof createFilesystemEnvironmentAtoms>,
+    "taskFolder" | "listFolders"
+  >,
+  vcs: Pick<ReturnType<typeof createVcsEnvironmentAtoms>, "status">,
 ) {
-  const { repositories, repository, resolving, cwd } = resolveThreadGitRepository(input);
+  // Only the answers outlive the screen. An offline remount must not subscribe to the host.
+  const last = Atom.family((_key: string) =>
+    Atom.make<ReviewCheckoutData>({ listing: null, isRepo: null, listingPending: true }).pipe(
+      Atom.keepAlive,
+    ),
+  );
+  const live = Atom.family((key: string) => {
+    const { environmentId, cwd, projectId, worktreePath, tracksFolders } = JSON.parse(
+      key,
+    ) as ReviewCheckout;
+    const kept = last(key);
+    return Atom.make((get) => {
+      const previous = get.once(kept);
+      const status = cwd === null ? null : get(vcs.status({ environmentId, input: { cwd } }));
+      const folders: AsyncResult.AsyncResult<ReviewListing, unknown> | null =
+        !tracksFolders || projectId === null
+          ? null
+          : worktreePath === null
+            ? get(filesystem.listFolders({ environmentId, input: { projectId } }))
+            : get(filesystem.taskFolder({ environmentId, input: { worktreePath } }));
+      const listing =
+        folders === null ? null : AsyncResult.getOrElse(folders, () => previous.listing);
+      const isRepo =
+        status === null
+          ? null
+          : (AsyncResult.getOrElse(status, () => null)?.isRepo ?? previous.isRepo);
+      if (listing !== previous.listing || isRepo !== previous.isRepo) {
+        get.set(kept, { listing, isRepo, listingPending: tracksFolders && listing === null });
+      }
+      return {
+        listing,
+        isRepo,
+        listingPending: folders?.waiting === true,
+        listingFailure: listing === null && folders?._tag === "Failure" ? folders.cause : null,
+        statusFailure: isRepo === null && status?._tag === "Failure" ? status.cause : null,
+      };
+    });
+  });
+  return (scope: ReviewCheckout, enabled: boolean): Atom.Atom<ReviewCheckoutData> => {
+    const key = JSON.stringify(scope);
+    return enabled ? live(key) : last(key);
+  };
+}
+
+export function reviewGitRepository(input: {
+  readonly checkout: ReviewCheckoutData | null;
+  readonly projection: Parameters<typeof resolveThreadGitRepository>[0]["projection"];
+  readonly threadCwd: string | null;
+  readonly threadName: string;
+  readonly savedPath: string | null;
+}) {
+  const { checkout, savedPath } = input;
+  if (!checkout) {
+    return { options: [], selected: null, resolving: false, failure: null, cwd: null };
+  }
+  const { listing, listingPending } = checkout;
+  const threadIsRepo = checkout.isRepo ?? true;
+  const { repositories, repository, resolving, cwd } = resolveThreadGitRepository({
+    projection: input.projection,
+    threadCwd: input.threadCwd,
+    savedPath,
+    threadIsRepo,
+    taskFolder: listing && "taskFolder" in listing ? listing.taskFolder : null,
+    folders: listing && "folders" in listing ? listing.folders : null,
+    listingPending,
+  });
+  const failure =
+    (savedPath !== null || !threadIsRepo ? checkout.listingFailure : checkout.statusFailure) ??
+    null;
   const root =
-    input.threadIsRepo && input.threadCwd && (repositories.length > 0 || resolving)
+    threadIsRepo && input.threadCwd && (repositories.length > 0 || resolving || failure)
       ? { repositoryPath: null, name: input.threadName, cwd: input.threadCwd }
       : null;
   return {
     options: root ? [root, ...repositories] : repositories,
-    selected: resolving ? null : (repository ?? root),
+    selected: resolving || failure ? null : (repository ?? root),
     resolving,
-    cwd,
+    failure,
+    cwd: failure ? null : cwd,
   };
 }
 
@@ -60,7 +156,7 @@ export function reviewGitSectionState(
   if (access.isPending) return "loading";
   if (!access.canReadFiles) return null;
   if (repository.resolving || preview.isPending) return "loading";
-  if (preview.failed) return "failed";
+  if (repository.failure || preview.failed) return "failed";
   return preview.empty && repository.options.length > 0 ? "unavailable" : null;
 }
 
