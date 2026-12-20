@@ -1514,10 +1514,18 @@ function ThreadRouteContent(
     selectedThread === null ? "" : scopedThreadKey(selectedThread.environmentId, selectedThread.id);
   const delayedConnectionLabel = useDelayedStatus(statusKey, connectionStatusLabel);
   const delayedSyncLabel = useDelayedStatus(statusKey, threadSyncLabel, SYNCING_SHOW_DELAY_MS);
-  const threadStatusLabel = delayedConnectionLabel ?? delayedSyncLabel;
+  const staleWork =
+    creationState === null &&
+    composer.activeWorkStartedAt !== null &&
+    (routeConnectionState !== "connected" ||
+      environmentUnconfirmed ||
+      props.detailStatus !== "live");
+  const threadStatusLabel = staleWork
+    ? (connectionStatusLabel ?? threadSyncLabel)
+    : (delayedConnectionLabel ?? delayedSyncLabel);
   const syncingMessages =
-    delayedConnectionLabel === null &&
-    delayedSyncLabel !== null &&
+    threadStatusLabel !== null &&
+    (staleWork || delayedConnectionLabel === null) &&
     contentPresentation.kind === "ready" &&
     !syncError;
   const sideChats = useSideChats(selectedThreadDetailRef);
@@ -1662,6 +1670,7 @@ function ThreadRouteContent(
         pendingHandoff={composer.pendingHandoff}
         activityRun={composer.selectedThreadActivityRun}
         activeWorkStartedAt={
+          staleWork ||
           creationState?.kind === "preparing" ||
           (worktreeSetup !== null && setupTurnStartedAt === null)
             ? null
@@ -1693,7 +1702,7 @@ function ThreadRouteContent(
         connectionStateLabel={routeConnectionState}
         historyControls={historyControls}
         activeThreadBusy={composer.activeThreadBusy}
-        canStopThread={stopTarget !== null}
+        canStopThread={!staleWork && stopTarget !== null}
         queuedRunEdit={composer.queuedRunEdit}
         composerDraftKey={composer.composerDraftKey}
         followUpBehavior={composer.followUpBehavior}

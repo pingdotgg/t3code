@@ -416,8 +416,8 @@ function useSyncingMessages(threadRef: ScopedThreadRef, hasDetail: boolean) {
     return Option.isSome(state.error) ? null : state.status;
   });
   const unconfirmed = useAtomValue(unconfirmedEnvironmentAtom(environmentId));
-  const connected =
-    useAtomValue(environmentPresentations.connectionPhaseAtom(environmentId)) === "connected";
+  const phase = useAtomValue(environmentPresentations.connectionPhaseAtom(environmentId));
+  const connected = phase === "connected";
   const checkingIn =
     hasDetail &&
     connected &&
@@ -429,7 +429,12 @@ function useSyncingMessages(threadRef: ScopedThreadRef, hasDetail: boolean) {
     const timer = setTimeout(() => setShown(true), SYNCING_SHOW_DELAY_MS);
     return () => clearTimeout(timer);
   }, [checkingIn]);
-  return checkingIn && shown;
+  return {
+    live: connected && !unconfirmed && status === "live",
+    reconnecting: phase === "connecting" || phase === "reconnecting",
+    checkingIn,
+    shown,
+  };
 }
 
 export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspectorPreviewProps }) {
@@ -456,7 +461,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   useAtomMount(threadStreamHaptics(threadRef));
 
   const thread = useAtomValue(environmentThreadDetails.quietThreadAtom(threadRef));
-  const syncingMessages = useSyncingMessages(threadRef, thread !== null);
+  const sync = useSyncingMessages(threadRef, thread !== null);
   const shell = useAtomValue(environmentThreadShells.quietThreadShellAtom(threadRef));
   const titleMenu = useThreadTitleMenu(environmentId, inspectorPreview ? null : shell);
   const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId));
@@ -1172,15 +1177,20 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         ) ?? null)
       : null;
 
+  const staleWork = activeWorkStartedAt !== null && !sync.live;
+  const reconnecting = staleWork && sync.reconnecting;
+  const syncingMessages = sync.checkingIn && (sync.shown || staleWork);
   const title = shell?.title ?? params.title;
   // A running git action shows here, like apps/mobile's progress toast.
   const subtitle =
     gitMenu.busy ??
-    (syncingMessages
-      ? m(msg("Syncing messages…"))
-      : environmentLabel !== undefined
-        ? `${projectTitle} · ${environmentLabel}`
-        : projectTitle);
+    (reconnecting
+      ? m(msg({ context: "connection status" })`Reconnecting`)
+      : syncingMessages
+        ? m(msg("Syncing messages…"))
+        : environmentLabel !== undefined
+          ? `${projectTitle} · ${environmentLabel}`
+          : projectTitle);
   const header =
     titleMenu && Platform.OS === "ios" && !posture.startsWith("duo")
       ? iosThreadMenuTitle(
@@ -1213,7 +1223,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     userInput === null ? (requests?.approvals ?? NO_APPROVALS) : NO_APPROVALS;
   const composerRun = useMemo(
     () => ({
-      controls: runControls,
+      controls: staleWork ? { ...runControls, interruptibleRunId: null } : runControls,
       userInput: approval === null ? userInput : null,
       approvals: composerApprovals,
       promptSuggestion: approval === null && userInput === null ? promptSuggestion : null,
@@ -1227,6 +1237,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       runControls,
       stableResume,
       stableStop,
+      staleWork,
       userInput,
     ],
   );
@@ -1374,10 +1385,10 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           guestShare={guestShare}
           shellPreparing={shell?.runtime?.status === "preparing"}
           hasWorktree={shell?.worktreePath != null}
-          syncingMessages={syncingMessages}
+          syncingMessages={reconnecting || syncingMessages}
           latestRun={latestRun}
           runlessWorkStartedAt={runlessWorkStartedAt}
-          activeWorkStartedAt={activeWorkStartedAt}
+          activeWorkStartedAt={staleWork ? null : activeWorkStartedAt}
           hasSubagents={hasSubagents}
           cwd={cwd}
           canQuoteBase={hasComposer && canOperate}
