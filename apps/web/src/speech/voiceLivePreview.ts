@@ -1,6 +1,6 @@
 import { resolveTranscriptCommit } from "@t3tools/client-runtime/voice-input";
 import type { SpeechStreamText } from "@t3tools/contracts";
-import { LETTER, textDirection } from "@t3tools/shared/textDirection";
+import { textDirection } from "@t3tools/shared/textDirection";
 import * as Schema from "effect/Schema";
 
 import { useLocalStorage } from "../hooks/useLocalStorage";
@@ -33,7 +33,7 @@ type WordToken = {
 export type VoicePreviewBoundary = {
   readonly before: string;
   readonly after: string;
-  readonly paragraphText: string;
+  readonly usePreviewDirection: boolean;
   readonly locale?: string | undefined;
 };
 
@@ -134,7 +134,7 @@ export class VoicePreviewDomController {
     }
 
     const { leading, trailing } = previewBoundarySpaces(trimmed, boundary);
-    const direction = LETTER.test(boundary.paragraphText) ? undefined : textDirection(trimmed);
+    const direction = boundary.usePreviewDirection ? textDirection(trimmed) : undefined;
     if (this.element.dataset.voiceDirection !== direction) {
       if (direction) this.element.dataset.voiceDirection = direction;
       else delete this.element.dataset.voiceDirection;

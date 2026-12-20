@@ -81,6 +81,7 @@ import {
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { preserveReadingPosition } from "~/lib/preserveReadingPosition";
 import {
+  blockDirection,
   caretLineDirection,
   ComposerTextDirectionExtension,
 } from "@t3tools/client-runtime/composer-editor/text-direction";
@@ -1388,11 +1389,12 @@ function voicePreviewBoundaryAt(
 ): VoicePreviewBoundary {
   const map = serializeEditorDoc(doc);
   const offset = flatToMarkdown(map, pmToFlat(map, pos));
+  const block = doc.maybeChild(doc.resolve(pos).index(0));
   // Carry enough context for resolveTranscriptCommit's combining-mark and quote-hugging rules.
   return {
     before: map.value.slice(Math.max(0, offset - 16), offset),
     after: map.value.slice(offset, offset + 16),
-    paragraphText: doc.resolve(pos).parent.textContent,
+    usePreviewDirection: !!block && !block.type.spec.code && blockDirection(block) === null,
     locale,
   };
 }

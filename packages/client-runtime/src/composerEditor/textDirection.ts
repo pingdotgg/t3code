@@ -29,7 +29,8 @@ function proseText(block: ProseMirrorNode): string {
   return text;
 }
 
-function blockDirection(block: ProseMirrorNode): TextDirection | null {
+/** The block's own prose direction, before inheriting from a previous block. */
+export function blockDirection(block: ProseMirrorNode): TextDirection | null {
   let direction = blockDirections.get(block);
   if (direction === undefined) {
     direction = textDirection(proseText(block)) ?? null;
