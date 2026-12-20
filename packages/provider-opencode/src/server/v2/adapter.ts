@@ -2189,10 +2189,21 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           // that with HTTP 402 and it never resets. Usage windows and budgets are 429.
           const usageLimit =
             (type === "provider.quota" && status !== 402) || type === "provider.rate-limit";
+          const oversized = oversizedSessionMessage({
+            errorType: type,
+            lastStepTokens:
+              turn.lastStep === undefined
+                ? undefined
+                : turn.lastStep.input +
+                  turn.lastStep.cache.read +
+                  turn.lastStep.cache.write +
+                  turn.lastStep.output,
+            windowTokens: windowOf(turn.input.runtimePolicy.cwd, turn.input.modelSelection.model),
+          });
           return yield* endExecution(state, turn, {
             status: "failed",
             failure: makeProviderFailure({
-              message,
+              message: oversized ?? message,
               code: type,
               class: usageLimit ? "usage_limit" : "provider_error",
             }),
@@ -3709,33 +3720,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               state.active === turn
                 ? Effect.gen(function* () {
                     if (!CLEAR_PROMPT_REJECTIONS.has(cause._tag)) markUnsettled(state);
-                    // A prompt the session outgrew reads as a bare
-                    // InvalidRequest; say what actually happened instead of
-                    // the provider's generic text. Anything without size
-                    // evidence keeps the original error.
-                    const oversized = oversizedSessionMessage({
-                      causeTag: cause._tag,
-                      lastStepInputTokens:
-                        turn.lastStep === undefined
-                          ? undefined
-                          : turn.lastStep.input +
-                            turn.lastStep.cache.read +
-                            turn.lastStep.cache.write,
-                      windowTokens: windowOf(
-                        directoryOf(turnInput.runtimePolicy.cwd),
-                        turnInput.modelSelection.model,
-                      ),
-                    });
                     yield* finishTurn(state, {
                       status: "failed",
-                      failure:
-                        oversized === null
-                          ? makeProviderFailure({ cause, class: "provider_error" })
-                          : makeProviderFailure({
-                              cause,
-                              class: "provider_error",
-                              message: oversized,
-                            }),
+                      failure: makeProviderFailure({ cause, class: "provider_error" }),
                     });
                   })
                 : Effect.void,
