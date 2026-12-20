@@ -193,7 +193,7 @@ interface ClaudeHarnessOptions {
   readonly title?: string;
   readonly modelSelection?: ModelSelection;
   readonly runtimePolicy?: Partial<ProviderAdapter.ProviderAdapterRuntimePolicy>;
-  readonly promptSuggestions?: boolean;
+  readonly promptSuggestions?: boolean | Effect.Effect<boolean>;
   readonly backgroundCompaction?: boolean;
 }
 
@@ -287,7 +287,9 @@ const makeClaudeHarness = Effect.fn("ClaudeAdapter.test.makeHarness")(function* 
     providerSessionId: ProviderSessionId.make("provider-session-claude-test"),
     modelSelection: baseModelSelection,
     runtimePolicy: baseRuntimePolicy,
-    promptSuggestions: Effect.succeed(options.promptSuggestions === true),
+    promptSuggestions: Effect.isEffect(options.promptSuggestions)
+      ? options.promptSuggestions
+      : Effect.succeed(options.promptSuggestions === true),
     backgroundCompaction: Effect.succeed(options.backgroundCompaction === true),
   });
   const thread = yield* harness.ensureThread({
@@ -604,6 +606,21 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
     assert.equal(options.permissionMode, expected);
     assert.isUndefined(options.extraArgs?.["permission-mode"]);
     assert.isUndefined(options.extraArgs?.["dangerously-skip-permissions"]);
+  });
+
+  it("keeps prompt suggestions on near the usage limit only when T3 asks for them", () => {
+    const flag = (environment: NodeJS.ProcessEnv, promptSuggestions: boolean) =>
+      ClaudeAdapter.makeClaudeQueryOptions({
+        modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+        nativeThreadId: "native-suggestions",
+        resume: false,
+        cwd: "/workspace",
+        environment,
+        promptSuggestions,
+      }).env?.CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION;
+    assert.equal(flag({}, true), "true");
+    assert.isUndefined(flag({}, false));
+    assert.equal(flag({ CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "false" }, true), "false");
   });
 
   it("passes workspace folders and every --add-dir and --plugin-dir launch directory to Claude", () => {
@@ -2178,10 +2195,12 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
           readonly environment?: NodeJS.ProcessEnv;
           readonly launchArgs?: string;
           readonly browserAccess?: boolean;
+          readonly promptSuggestions?: boolean;
         }) =>
           Effect.scoped(
             Effect.gen(function* () {
               const h = yield* makeClaudeHarness({
+                promptSuggestions: opts?.promptSuggestions === true,
                 environment: opts?.environment ?? sharedEnv,
                 settings: { ...DEFAULT_CLAUDE_SETTINGS, launchArgs: opts?.launchArgs ?? "" },
                 runtimePolicy: { cwd },
@@ -2219,6 +2238,11 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
           CLAUDE_CODE_ENABLE_CFC: "1",
         });
         assert.deepStrictEqual(sharedEnv, { PATH: "/usr/bin" });
+        assert.deepStrictEqual((yield* opened({ promptSuggestions: true })).env, {
+          PATH: "/usr/bin",
+          CLAUDE_CODE_ENABLE_CFC: "1",
+          CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "true",
+        });
         assert.isUndefined((yield* opened({ browserAccess: false })).env?.CLAUDE_CODE_ENABLE_CFC);
         const optedOut = yield* opened({ launchArgs: "--no-chrome" });
         assert.isUndefined(optedOut.env?.CLAUDE_CODE_ENABLE_CFC);
@@ -6412,6 +6436,18 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("drops suggestions from a live process after the user turns them off", () =>
+    Effect.gen(function* () {
+      const enabled = yield* Ref.make(true);
+      const h = yield* makeClaudeHarness({ promptSuggestions: Ref.get(enabled) });
+      yield* h.startTurn("Add a subtract function.");
+      yield* h.finishTurn();
+      assert.isTrue(h.claude.latestOptions()?.promptSuggestions);
+      yield* Ref.set(enabled, false);
+      yield* h.claude.emitAndWait(F.promptSuggestion("add tests for subtract"));
+      assert.lengthOf(h.harness.eventsOf("prompt_suggestion.updated"), 0);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
   it.effect.each([
     {
       name: "default unset",
@@ -9133,6 +9169,7 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
         const settingsPath = NodePath.join(directory, "settings.json");
         yield* fileSystem.writeFileString(settingsPath, "{}");
         const h = yield* makeClaudeHarness({
+          promptSuggestions: true,
           settings: { ...DEFAULT_CLAUDE_SETTINGS, launchArgs: `--settings "${settingsPath}"` },
         });
 
