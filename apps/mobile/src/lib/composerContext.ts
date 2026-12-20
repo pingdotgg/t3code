@@ -163,6 +163,36 @@ export function collectComposerModelTokens(
   );
 }
 
+function overlapsSortedRanges(
+  ranges: ReadonlyArray<{ readonly start: number; readonly end: number }>,
+  start: number,
+  end: number,
+): boolean {
+  if (ranges.length === 0) return false;
+  let lo = 0;
+  let hi = ranges.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (ranges[mid]!.end <= start) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  return lo < ranges.length && ranges[lo]!.start < end;
+}
+
+function isSortedNonOverlappingRanges(
+  ranges: ReadonlyArray<{ readonly start: number; readonly end: number }>,
+): boolean {
+  for (let i = 0; i < ranges.length; i += 1) {
+    const range = ranges[i]!;
+    if (!(range.start <= range.end)) return false;
+    if (i > 0 && !(ranges[i - 1]!.end <= range.start)) return false;
+  }
+  return true;
+}
+
 export function composerContextEditorTokens(
   text: string,
   tokens: readonly ComposerInlineToken[],
@@ -175,18 +205,27 @@ export function composerContextEditorTokens(
     (token) =>
       // `$HOME` and other `$name` text that is not one of the provider's skills stays prose.
       (token.type !== "skill" || knownSkills.has(token.value)) &&
-      !references.some((ref) => token.start < ref.end && token.end > ref.start) &&
-      !citations.some((ref) => token.start < ref.end && token.end > ref.start),
+      !overlapsSortedRanges(references, token.start, token.end) &&
+      !overlapsSortedRanges(citations, token.start, token.end),
   );
-  const taken = [
-    ...inlineTokens,
-    ...references,
-    ...citations,
-    ...composerMathRanges(text, markdownMathRanges),
-  ];
-  const models = modelTokens.filter(
-    (mention) => !taken.some((range) => mention.start < range.end && mention.end > range.start),
-  );
+  let models: ComposerModelMentionOccurrence[] = [];
+  if (modelTokens.length > 0) {
+    let mathRanges: ReturnType<typeof composerMathRanges> | undefined;
+    const inlineSorted = isSortedNonOverlappingRanges(inlineTokens);
+    models = modelTokens.filter((mention) => {
+      if (
+        overlapsSortedRanges(references, mention.start, mention.end) ||
+        overlapsSortedRanges(citations, mention.start, mention.end) ||
+        (inlineSorted
+          ? overlapsSortedRanges(inlineTokens, mention.start, mention.end)
+          : inlineTokens.some((range) => mention.start < range.end && mention.end > range.start))
+      ) {
+        return false;
+      }
+      mathRanges ??= composerMathRanges(text, markdownMathRanges);
+      return !overlapsSortedRanges(mathRanges, mention.start, mention.end);
+    });
+  }
   return [
     ...inlineTokens,
     ...references.map((ref) => ({
