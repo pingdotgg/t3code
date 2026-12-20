@@ -206,12 +206,17 @@ const CHILD_TASK_ENDED = /^Child task ended with status\b/i;
  * runs before anything joins the lines: after that a `#` in a sentence looks like a heading.
  */
 function markdownText(markdown: string): string {
-  if (!/[[#*`_-]/.test(markdown)) return markdown;
+  if (!/[[#*`~_-]/.test(markdown)) return markdown;
   return (
     markdown
       .replace(/!?\[([^\]]+)\]\((?:\\.|[^\\()]|\((?:\\.|[^\\()])*\))*\)/g, "$1")
       .replace(/^[ \t]*[-*][ \t]+/gm, "")
       .replace(/^[ \t]{0,3}#{1,6}[ \t]+(?=\S)/gm, "")
+      // Leave single-line inputs intact; callers like the subagents panel collapse lines first.
+      .replace(
+        /^[ \t]*(?:`{3,}[^`\r\n\u2028\u2029]*|~{3,}[^~\r\n\u2028\u2029]*)$/gm,
+        (line, _offset: number, text: string) => (/[\r\n\u2028\u2029]/.test(text) ? "" : line),
+      )
       // Odd parts are code spans, where `*` and `_` are literal.
       .split(/(`[^`\n]+`)/)
       .map((part, index) =>
