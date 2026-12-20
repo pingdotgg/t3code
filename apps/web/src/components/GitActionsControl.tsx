@@ -1061,9 +1061,6 @@ function useGitChanges(
   );
   const preview = changesPreview.data?.sources.find((source) => source.kind === "branch-range");
   const resolvedChangesTotals = resolveChangesTotals(gitStatusForActions, preview);
-  const hasChangedFiles = preview?.files
-    ? preview.files.length > 0
-    : gitStatusForActions?.hasWorkingTreeChanges;
   const changesTotals = resolvedChangesTotals ?? { insertions: 0, deletions: 0 };
   const changesBreakdown = resolvedChangesTotals?.breakdown ?? null;
   const changesBaseRefSensitive = isSensitiveBranchName(resolvedChangesTotals?.baseRef);
@@ -1077,7 +1074,6 @@ function useGitChanges(
     changesBreakdown,
     changesBaseRefSensitive,
     changesBaseLabel,
-    hasChangedFiles,
   };
 }
 
@@ -1107,15 +1103,14 @@ function InlineGitChanges({
       ? vcsEnvironment.status({ environmentId, input: { cwd: gitCwd } })
       : null,
   );
-  const { changesTotals, changesBaseRefSensitive, changesBaseLabel, hasChangedFiles } =
-    useGitChanges(
-      environmentId,
-      gitCwd,
-      status,
-      showChanges,
-      changesBaseRef === undefined ? selectedBase : changesBaseRef,
-      workspaceMutationId,
-    );
+  const { changesTotals, changesBaseRefSensitive, changesBaseLabel } = useGitChanges(
+    environmentId,
+    gitCwd,
+    status,
+    showChanges,
+    changesBaseRef === undefined ? selectedBase : changesBaseRef,
+    workspaceMutationId,
+  );
   if (!status?.isRepo) return null;
   const { insertions, deletions } = changesTotals;
   return (
@@ -1134,16 +1129,14 @@ function InlineGitChanges({
         />
       }
     >
-      {insertions || deletions ? (
-        <span className="flex gap-1 font-mono tabular-nums">
-          <span className="text-diff-addition-foreground">+{formatCount(insertions)}</span>
-          <span className="text-diff-deletion-foreground">−{formatCount(deletions)}</span>
+      <span className="flex gap-1 font-mono tabular-nums">
+        <span className={insertions ? "text-diff-addition-foreground" : "text-muted-foreground"}>
+          +{formatCount(insertions)}
         </span>
-      ) : hasChangedFiles ? (
-        t("Changes")
-      ) : (
-        t("No changes")
-      )}
+        <span className={deletions ? "text-diff-deletion-foreground" : "text-muted-foreground"}>
+          -{formatCount(deletions)}
+        </span>
+      </span>
     </SharedTooltipTrigger>
   );
 }
@@ -1870,7 +1863,7 @@ function CheckoutGitActionsControl({
                   <GitCommitIcon aria-hidden />
                 )}
               </MenuTrigger>
-              <MenuPopup align="end">
+              <MenuPopup align="end" alignOffset={-4} width="panel">
                 {showQuickAction ? (
                   <MenuItem onClick={runQuickAction}>
                     <GitQuickActionIcon
@@ -2013,7 +2006,7 @@ function CheckoutGitActionsControl({
                     className={THREAD_DETAILS_PANEL_CHEVRON_CLASS}
                   />
                 </SharedTooltipTrigger>
-                <MenuPopup align="end" anchor={panelAnchorRef} className="w-(--anchor-width)">
+                <MenuPopup align="end" anchor={panelAnchorRef} width="panel">
                   {gitItems}
                 </MenuPopup>
               </Menu>

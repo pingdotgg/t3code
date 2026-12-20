@@ -11,7 +11,6 @@ import { refreshModelCatalogWithCooldown } from "@t3tools/client-runtime/state/m
 import { refreshUsageLimits } from "@t3tools/client-runtime/state/usage";
 import { useGT, plural, part } from "gt-react";
 import {
-  createContext,
   memo,
   type ReactNode,
   useContext,
@@ -28,7 +27,6 @@ import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { ModelPickerContent, resolveModelPickerSelectedModel } from "./ModelPickerContent";
 import { retainedModelWhileProviderLocked } from "./ProviderModelPicker.logic";
 import { ChatGptSharingControl } from "./ChatGptSharingControl";
-import { ProviderWeeklyUsage } from "./ProviderWeeklyUsage";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { ModelEsque, getDisplayModelName, getTriggerDisplayModelName } from "./providerIconUtils";
 import { shouldShowInstanceBadge, type ProviderInstanceEntry } from "../../providerInstances";
@@ -94,10 +92,6 @@ function lockBackgroundScroll(popup: HTMLElement | null) {
     body.style.paddingRight = previousBodyPaddingRight;
   };
 }
-
-export const DockedPickerContext = createContext<{ usage: ReactNode }>({
-  usage: null,
-});
 
 export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   environmentId: EnvironmentId | null;
@@ -234,15 +228,6 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
     row?.focus({ preventScroll: true });
     row?.scrollIntoView({ block: "nearest" });
     return row != null;
-  };
-  const openTarget = (target: "effort" | "permissions") => {
-    if (target === "effort") {
-      focusEffort("any");
-      return;
-    }
-    popupRef.current
-      ?.querySelector<HTMLButtonElement>("[data-composer-permissions-trigger]")
-      ?.click();
   };
 
   const handleInstanceModelChange = (instanceId: ProviderInstanceId, model: string) => {
@@ -385,7 +370,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       }}
       onOpenChangeComplete={(open) => {
         const target = takeOpenTarget(triggerRef.current);
-        if (open && docked && target) openTarget(target);
+        if (open && docked && target === "effort") focusEffort("any");
       }}
     >
       <PopoverTrigger
@@ -409,7 +394,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
               (
                 event as typeof event & { preventBaseUIHandler?: () => void }
               ).preventBaseUIHandler?.();
-              openTarget(target);
+              if (target === "effort") focusEffort("any");
             }}
             className={cn(
               "min-w-0 shrink justify-between whitespace-nowrap",
@@ -514,36 +499,25 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
         touchBackdrop
       >
         {props.effortColumn ? (
-          <DockedPickerContext
-            value={{
-              usage: (
-                <ProviderWeeklyUsage
-                  environmentId={props.environmentId}
-                  providers={activeEntry ? [activeEntry] : []}
-                />
-              ),
-            }}
-          >
-            <div className="flex max-h-(--available-height) flex-col sm:w-90">
-              {/* The list gives up height first, so a model with more options never pushes the
-                  settings or the footer out of a short window. */}
-              {picker}
-              <div
-                data-model-picker-effort
-                className="flex shrink-0 flex-col has-[>*:not(:empty)]:border-t has-[>*:not(:empty)]:border-border/60"
-                onKeyDown={(event) => {
-                  if (event.key !== "ArrowLeft" || event.altKey || event.ctrlKey || event.metaKey)
-                    return;
-                  event.preventDefault();
-                  event.stopPropagation();
-                  searchInputRef.current?.focus();
-                }}
-              >
-                {props.effortColumn}
-              </div>
-              {props.footer}
+          <div className="flex max-h-(--available-height) flex-col sm:w-90">
+            {/* The list gives up height first, so a model with more options never pushes the
+                settings or the footer out of a short window. */}
+            {picker}
+            <div
+              data-model-picker-effort
+              className="flex shrink-0 flex-col has-[>*:not(:empty)]:border-t has-[>*:not(:empty)]:border-border/60"
+              onKeyDown={(event) => {
+                if (event.key !== "ArrowLeft" || event.altKey || event.ctrlKey || event.metaKey)
+                  return;
+                event.preventDefault();
+                event.stopPropagation();
+                searchInputRef.current?.focus();
+              }}
+            >
+              {props.effortColumn}
             </div>
-          </DockedPickerContext>
+            {props.footer}
+          </div>
         ) : (
           picker
         )}

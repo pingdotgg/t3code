@@ -427,8 +427,7 @@ export const OpenInPicker = memo(function OpenInPicker({
         </SharedTooltipTrigger>
         <MenuPopup
           align="end"
-          {...(isPanel ? { anchor: panelAnchorRef } : {})}
-          className={isPanel ? "w-(--anchor-width)" : undefined}
+          {...(isPanel ? { anchor: panelAnchorRef, width: "panel" as const } : {})}
         >
           {editorItems}
         </MenuPopup>

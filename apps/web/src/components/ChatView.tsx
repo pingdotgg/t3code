@@ -302,6 +302,7 @@ import { filterNonBotProjects } from "../lib/bot";
 import { BotPetIcon } from "./bot/BotPetIcon";
 import { BotEmptyWelcome } from "./bot/BotEmptyWelcome";
 import { DraftBotSupervisionToggle } from "./bot/DraftBotSupervisionToggle";
+import { ComposerContextUsage } from "./chat/ProviderWeeklyUsage";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useWorktreeRepositoryChoices } from "../hooks/useWorktreeRepositoryChoices";
@@ -1939,7 +1940,9 @@ export default function ChatView(props: ChatViewProps) {
   const {
     banner: usageLimitsBanner,
     offered: providerOffersUsageLimits,
+    isOpen: usageLimitsOpen,
     open: openUsageLimits,
+    toggle: toggleUsageLimits,
     clearFor: clearUsageLimitsFor,
   } = useUsageLimitsPanel({
     environmentId,
@@ -2621,7 +2624,9 @@ export default function ChatView(props: ChatViewProps) {
     threadPanelOpen &&
     (!isGitRepo || threadDetailsVisibility.branch) &&
     (!showComposerEnvironmentIndicator || threadDetailsVisibility.environment);
-  const showComposerContextStrip =
+  const isReadOnlySideChat =
+    activeThread?.lineage.sideChat === true || activeThread?.lineage.readOnlyWorkspace === true;
+  const showComposerContextLeading =
     !embedded &&
     !botPage &&
     shouldShowComposerContextStrip({
@@ -2632,6 +2637,9 @@ export default function ChatView(props: ChatViewProps) {
       showEnvironmentIndicator: showComposerEnvironmentIndicator,
       inlineDetailsPanelCoversControls: detailsPanelCoversControls,
     });
+  const showComposerContextTrailing =
+    !embedded && !botPage && activeProject !== null && composerMounted && !isReadOnlySideChat;
+  const showComposerContextStrip = showComposerContextLeading || showComposerContextTrailing;
   const supportsThreadPullRequests = serverConfig !== null;
   const visiblePullRequests = visibleThreadPullRequests(
     (activeThreadShell ?? activeThread)?.pullRequests ?? [],
@@ -5026,10 +5034,7 @@ export default function ChatView(props: ChatViewProps) {
                                 activePendingIsResponding={activePendingIsResponding}
                                 respondingRequestIds={respondingRequestIds}
                                 runtimeMode={runtimeMode}
-                                readOnlySideChat={
-                                  activeThread?.lineage.sideChat === true ||
-                                  activeThread?.lineage.readOnlyWorkspace === true
-                                }
+                                readOnlySideChat={isReadOnlySideChat}
                                 defaultRuntimeMode={defaultRuntimeMode}
                                 lockedProvider={modelPickerLockedProvider}
                                 providerStatuses={providerStatuses as ServerProvider[]}
@@ -5063,9 +5068,7 @@ export default function ChatView(props: ChatViewProps) {
                                   (activeThreadShell ?? activeThread)?.pullRequests
                                 }
                                 onComposerOverlayHeightChange={publishComposerOverlayHeightStable}
-                                permissionsShownInStrip={
-                                  showComposerContextStrip && !isServerThread
-                                }
+                                permissionsShownInStrip={showComposerContextTrailing}
                                 promptRef={promptRef}
                                 composerImagesRef={composerImagesRef}
                                 composerFilesRef={composerFilesRef}
@@ -5130,7 +5133,8 @@ export default function ChatView(props: ChatViewProps) {
                                   forceNewWorktree={
                                     multipleModelSelections !== null || isAdhocGroupDraft
                                   }
-                                  ref={branchToolbarRef}
+                                  {...(showComposerContextLeading ? { ref: branchToolbarRef } : {})}
+                                  showLeadingControls={showComposerContextLeading}
                                   environmentId={activeThread.environmentId}
                                   threadId={activeThread.id}
                                   projectId={activeThread.projectId}
@@ -5168,12 +5172,12 @@ export default function ChatView(props: ChatViewProps) {
                                       : undefined
                                   }
                                   availableEnvironments={logicalProjectEnvironments}
-                                  {...(isServerThread
-                                    ? {}
-                                    : {
+                                  {...(showComposerContextTrailing
+                                    ? {
                                         trailing: (
-                                          <div className="ms-auto flex min-w-0 shrink-0 items-center gap-1">
-                                            {routeKind === "draft" &&
+                                          <>
+                                            {!isServerThread &&
+                                            routeKind === "draft" &&
                                             draftId !== null &&
                                             !embedded ? (
                                               <DraftBotSupervisionToggle
@@ -5188,6 +5192,20 @@ export default function ChatView(props: ChatViewProps) {
                                                 }
                                               />
                                             ) : null}
+                                            <ComposerContextUsage
+                                              environmentId={environmentId}
+                                              provider={
+                                                multipleModelSelections === null
+                                                  ? (selectedProviderEntry ?? null)
+                                                  : null
+                                              }
+                                              active={usageLimitsOpen}
+                                              onToggle={
+                                                providerOffersUsageLimits && usageLimitsKey !== null
+                                                  ? toggleUsageLimits
+                                                  : undefined
+                                              }
+                                            />
                                             <ComposerContextPermissions
                                               environmentId={environmentId}
                                               runtimeMode={runtimeMode}
@@ -5203,9 +5221,10 @@ export default function ChatView(props: ChatViewProps) {
                                               cwd={gitCwd}
                                               onRuntimeModeChange={handleRuntimeModeChangeStable}
                                             />
-                                          </div>
+                                          </>
                                         ),
-                                      })}
+                                      }
+                                    : {})}
                                 />
                               </div>
                             )}
@@ -5257,6 +5276,7 @@ export default function ChatView(props: ChatViewProps) {
                     handle={threadPanelPopoverHandle}
                     environmentId={detailsEnvironmentId}
                     threadId={detailsThreadId}
+                    taskList={botDetailsVisibility.tasks ? detailsTaskList : null}
                     details={botMissionDetails}
                     onHandoffStarted={
                       threadPanelPresentation === "popover"
@@ -5276,7 +5296,9 @@ export default function ChatView(props: ChatViewProps) {
                   />
                 ) : (
                   <ThreadDetailsPanel
-                    {...(!showComposerContextStrip && threadPanelOpen ? { branchToolbarRef } : {})}
+                    {...(!showComposerContextLeading && threadPanelOpen
+                      ? { branchToolbarRef }
+                      : {})}
                     anchor={threadPanelPopoverAnchorRef}
                     handle={threadPanelPopoverHandle}
                     forceNewWorktree={multipleModelSelections !== null || isAdhocGroupDraft}

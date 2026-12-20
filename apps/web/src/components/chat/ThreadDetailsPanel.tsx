@@ -370,6 +370,7 @@ function ThreadDetailsPanelContents(props: ThreadDetailsPanelProps) {
                     <BranchToolbar
                       {...runContextProps}
                       panelSection="machine"
+                      panelMenuAlign={workspace ? "end" : "start"}
                       badgeWorkspaceMode={!showWorkspace}
                     />
                   </div>

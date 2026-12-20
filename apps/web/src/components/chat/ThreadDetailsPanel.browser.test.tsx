@@ -478,7 +478,7 @@ it("names the Changes row's line counts in words for screen readers", async () =
   await expect.element(changes).toHaveAccessibleName(/84 additions, 2 deletions/);
 });
 
-it("keeps changes visible for a dirty tree with no line delta", async () => {
+it("keeps numeric diff counts visible for a dirty tree with no line delta", async () => {
   using fixture = setup({
     workspaceRoot: "/work/repo",
     folder: "/work/repo",
@@ -488,7 +488,7 @@ it("keeps changes visible for a dirty tree with no line delta", async () => {
   await using screen = await render(<Panel fixture={fixture} isGitRepo />);
   const changes = screen.getByRole("button", { name: /^Changes/ });
   await expect.element(changes).toBeVisible();
-  expect(changes.element().textContent?.trim()).toBe("Changes");
+  expect(changes.element().textContent?.trim()).toBe("+0-0");
 });
 
 it.each([false, true])(

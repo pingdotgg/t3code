@@ -1079,7 +1079,10 @@ export function BranchToolbarBranchSelector({
       popupProps={{
         align: displayMode === "panel" ? "start" : "end",
         side: displayMode === "panel" ? "bottom" : "top",
-        className: "flex w-80 max-w-(--available-width) flex-col",
+        className:
+          displayMode === "panel"
+            ? "flex w-(--thread-details-panel-menu-width) max-w-(--available-width) flex-col"
+            : "flex w-80 max-w-(--available-width) flex-col",
         ...(displayMode === "toolbar" ? composerFloatingLayerProps : {}),
       }}
     >
@@ -1134,7 +1137,7 @@ export function BranchToolbarBranchSelector({
           <ComboboxTrigger
             render={
               displayMode === "panel" ? (
-                <ThreadDetailsControl part="select" />
+                <ThreadDetailsControl part="row" />
               ) : (
                 <ComposerControl size="xs" />
               )

@@ -67,7 +67,7 @@ const INITIAL_MEASUREMENTS: ChatCanvasMeasurements = {
   maxChatWidth: 768,
   maxHtmlPreviewWidth: 768,
   minChatWidth: 640,
-  detailsCardWidth: 280,
+  detailsCardWidth: 320,
   composerHeight: 0,
   timelineGutter: 0,
   findBar: null,

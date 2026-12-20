@@ -1,3 +1,4 @@
+import type { ClientSettings } from "@t3tools/contracts";
 import { useGT, useMessages } from "gt-react";
 
 import {
@@ -17,7 +18,11 @@ import {
 } from "./botDetailsItems";
 
 /** Menu body that shows and hides Bot details items. The Bot card's context menu and Bot settings share it. */
-export function BotDetailsItemsMenuItems() {
+export function BotDetailsItemsMenuItems({
+  onVisibilityChange,
+}: {
+  readonly onVisibilityChange?: ((next: ClientSettings["botDetailsItems"]) => void) | undefined;
+} = {}) {
   const gt = useGT();
   const m = useMessages();
   const visibility = useClientSettings(resolveBotDetailsVisibility);
@@ -30,11 +35,11 @@ export function BotDetailsItemsMenuItems() {
           <MenuCheckboxItem
             key={item.id}
             checked={visibility[item.id]}
-            onCheckedChange={(checked) =>
-              updateClientSettings({
-                botDetailsItems: setBotDetailsItem(getClientSettings(), item, checked),
-              })
-            }
+            onCheckedChange={(checked) => {
+              const botDetailsItems = setBotDetailsItem(getClientSettings(), item, checked);
+              updateClientSettings({ botDetailsItems });
+              onVisibilityChange?.(botDetailsItems);
+            }}
           >
             {m(item.label)}
           </MenuCheckboxItem>
@@ -43,7 +48,10 @@ export function BotDetailsItemsMenuItems() {
       <MenuSeparator />
       <MenuItem
         disabled={isDefaultBotDetailsVisibility(visibility) && isDefaultBotDetailsOrder(order)}
-        onClick={() => updateClientSettings(RESET_BOT_DETAILS_ITEMS)}
+        onClick={() => {
+          updateClientSettings(RESET_BOT_DETAILS_ITEMS);
+          onVisibilityChange?.(RESET_BOT_DETAILS_ITEMS.botDetailsItems);
+        }}
       >
         {gt`Reset to default`}
       </MenuItem>
