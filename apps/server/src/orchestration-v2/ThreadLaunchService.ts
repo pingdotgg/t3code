@@ -1089,11 +1089,18 @@ const make = Effect.gen(function* () {
           Effect.flatMap(({ branch: newBranch }) =>
             Effect.gen(function* () {
               // Finish the rename and all shared thread updates before cleanup or retry.
+              const taskFolderRoot =
+                createdTaskFolder ??
+                (input.workspaceStrategy.type === "existing_worktree"
+                  ? yield* taskFolders
+                      .find(worktreeCwd)
+                      .pipe(Effect.map((taskFolder) => taskFolder?.root ?? null))
+                  : null);
               const renamed =
-                createdTaskFolder === null
+                taskFolderRoot === null
                   ? yield* git.renameBranch({ cwd: worktreeCwd, oldBranch, newBranch })
                   : yield* taskFolders.renameBranch({
-                      root: createdTaskFolder,
+                      root: taskFolderRoot,
                       oldBranch,
                       newBranch,
                     });
