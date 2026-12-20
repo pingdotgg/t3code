@@ -2669,36 +2669,59 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         // Checkout can read a turn's .gitattributes before clean removes it. Don't override
         // ignored or parent rules the checkpoint may lack, including encodings and filters.
         const list = ["ls-files", "--others", "--exclude-standard", "-z"];
-        const attributes = [
-          "--",
-          ":(top,glob)**/.gitattributes",
-          ...excludedPathspecs(input.excludePaths),
-        ];
+        const exclusions = excludedPathspecs(input.excludePaths);
+        const attributes = ["--", ":(top,glob)**/.gitattributes", ...exclusions];
+        const ignores = ":(top,glob)**/.gitignore";
         const listed = yield* execute({
           operation,
           cwd: input.cwd,
-          args: [...list, "--cached", ...attributes],
+          args: [...list, "--cached", "-v", ...attributes, ignores],
           outputMode: "truncate",
         });
-        const paths = splitNullSeparatedGitStdoutPaths(listed);
+        const entries = splitNullSeparatedGitStdoutPaths(listed);
+        const parents = entries.filter((line) => /^. (?:\.\.\/)+\.gitattributes$/.test(line));
         const attributeSource: NodeJS.ProcessEnv = {};
         if (
           !listed.stdoutTruncated &&
-          paths.some((entry) => !entry.startsWith("../")) &&
-          !paths.some((entry) => /^(?:\.\.\/)+\.gitattributes$/.test(entry))
+          entries.some(
+            (entry) => entry.endsWith(".gitattributes") && !entry.startsWith("../", 2),
+          ) &&
+          // diff can miss untracked, skip-worktree and assume-unchanged files.
+          parents.every((entry) => entry.startsWith("H ")) &&
+          !entries.some((entry) => entry.endsWith(".gitignore") && !entry.startsWith("H "))
         ) {
-          // --directory collapses ignored trees such as node_modules to a trailing slash.
+          // Include checkpoint paths so --directory cannot collapse an ignored folder
+          // whose last tracked file was staged for deletion.
           const ignored = yield* execute({
             operation,
             cwd: input.cwd,
-            args: [...list, "--ignored", "--directory", ...attributes],
+            args: [...list, "--ignored", "--directory", `--with-tree=${commitOid}`, ...attributes],
             outputMode: "truncate",
           });
           if (
             !ignored.stdoutTruncated &&
-            splitNullSeparatedGitStdoutPaths(ignored).every((entry) => entry.endsWith("/"))
+            !splitNullSeparatedGitStdoutPaths(ignored).some((entry) => {
+              if (entry.endsWith("/")) return false;
+              const dir = entry.slice(0, -".gitattributes".length);
+              // An ignored rule only applies below its own directory.
+              return (
+                ignoreCase ||
+                /^(?:\.\.\/)+$/.test(dir) ||
+                tracked.stdout.startsWith(dir) ||
+                tracked.stdout.includes(`\0${dir}`)
+              );
+            })
           ) {
-            attributeSource.GIT_ATTR_SOURCE = commitOid;
+            // A turn can expose an ignored encoding rule. Trust the listings only if
+            // ignore files and parent attributes still match the checkpoint.
+            const rules = [ignores, ...parents.map((entry) => entry.slice(2)), ...exclusions];
+            const localRules = yield* execute({
+              operation,
+              cwd: input.cwd,
+              args: ["diff", "--quiet", "--no-ext-diff", commitOid, "--", ...rules],
+              allowNonZeroExit: true,
+            });
+            if (localRules.exitCode === 0) attributeSource.GIT_ATTR_SOURCE = commitOid;
           }
         }
         // restore leaves skip-worktree paths alone. Outside a sparse checkout every such bit was
