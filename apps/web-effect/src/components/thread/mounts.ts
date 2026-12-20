@@ -1373,8 +1373,15 @@ export const TrackTimelineNavigation = Mount.makeStream(
             const navigated = () => {
               if (overflows()) Queue.offerUnsafe(queue, "navigated");
             };
+            // Chromium can keep autoscrolling after a middle-button release. A press alone must
+            // not let go of the live end, so it waits for the timeline itself to move up.
+            let middleScrollPending = false;
+            const cancelMiddleScroll = () => {
+              middleScrollPending = false;
+            };
             const wheel = (event: WheelEvent) => {
               cancelToStart();
+              cancelMiddleScroll();
               if (!event.ctrlKey && event.deltaY < 0) navigated();
             };
             const touch = () => {
@@ -1398,15 +1405,23 @@ export const TrackTimelineNavigation = Mount.makeStream(
               );
             };
             const scrolled = () => {
-              if (!mouseHeld) return;
+              if (!mouseHeld && !middleScrollPending) return;
               const top = scroller.scrollTop;
-              if (top < lastTop && selectingText()) navigated();
+              if (top < lastTop && (middleScrollPending || selectingText())) {
+                cancelMiddleScroll();
+                navigated();
+              }
               lastTop = top;
             };
             const pointer = (event: PointerEvent) => {
               cancelToStart();
               mouseHeld = event.button === 0 && event.pointerType === "mouse";
-              if (mouseHeld) lastTop = scroller.scrollTop;
+              middleScrollPending =
+                event.pointerType === "mouse" &&
+                event.button === 1 &&
+                isElementOfAnyWindow(event.target) &&
+                !event.target.closest("a[href]");
+              if (mouseHeld || middleScrollPending) lastTop = scroller.scrollTop;
               const onScrollbar =
                 event.target === scroller &&
                 scroller.getBoundingClientRect().right - event.clientX <=
@@ -1415,6 +1430,7 @@ export const TrackTimelineNavigation = Mount.makeStream(
             };
             // Clicking message text can leave focus on body, so scroll keys count from there too.
             const key = (event: KeyboardEvent) => {
+              cancelMiddleScroll();
               if (!scrollsUp(event) || event.defaultPrevented) return;
               const target = event.target;
               if (
@@ -1546,6 +1562,9 @@ export const TrackTimelineNavigation = Mount.makeStream(
             const view = scroller.ownerDocument.defaultView;
             view?.addEventListener("pointerup", release, true);
             view?.addEventListener("pointercancel", release, true);
+            view?.addEventListener("pointerdown", cancelMiddleScroll, true);
+            view?.addEventListener("pointercancel", cancelMiddleScroll, true);
+            view?.addEventListener("blur", cancelMiddleScroll);
             scroller.ownerDocument.addEventListener("keydown", key);
             return () => {
               cancelToStart();
@@ -1555,6 +1574,9 @@ export const TrackTimelineNavigation = Mount.makeStream(
               scroller.removeEventListener("scroll", scrolled);
               view?.removeEventListener("pointerup", release, true);
               view?.removeEventListener("pointercancel", release, true);
+              view?.removeEventListener("pointerdown", cancelMiddleScroll, true);
+              view?.removeEventListener("pointercancel", cancelMiddleScroll, true);
+              view?.removeEventListener("blur", cancelMiddleScroll);
               scroller.ownerDocument.removeEventListener("keydown", key);
               scroller.ownerDocument.removeEventListener("keydown", pageKeyDown);
               scroller.ownerDocument.removeEventListener("keyup", pageKeyUp);

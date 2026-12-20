@@ -183,6 +183,41 @@ it.live("a diagonal wheel over the minimap scrolls the timeline up and lets go, 
   }),
 );
 
+it.live(
+  "middle-button autoscroll lets go of the live end once the timeline moves up, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      navigations = 0;
+      const container = yield* Effect.acquireRelease(
+        Effect.sync(() => document.body.appendChild(document.createElement("div"))),
+        (element) => Effect.sync(() => element.remove()),
+      );
+      yield* Layer.build(BrowserHost.mount(Host, {}, container));
+      const scroller = yield* Effect.promise(async () => {
+        await expectBrowser
+          .poll(() => container.querySelector("[data-test-scroller] p"))
+          .not.toBe(null);
+        return container.querySelector<HTMLElement>("[data-test-scroller]")!;
+      });
+      scroller.scrollTop = scroller.scrollHeight;
+      yield* nextFrame;
+
+      // Click-to-scroll mode releases the button before the page scrolls; a press alone keeps up.
+      scroller.dispatchEvent(
+        new PointerEvent("pointerdown", { button: 1, pointerType: "mouse", bubbles: true }),
+      );
+      scroller.dispatchEvent(
+        new PointerEvent("pointerup", { button: 1, pointerType: "mouse", bubbles: true }),
+      );
+      yield* nextFrame;
+      expect(navigations).toBe(0);
+      scroller.scrollTop -= 40;
+      yield* Effect.promise(() =>
+        expectBrowser.poll(() => navigations, { timeout: 2_000 }).toBeGreaterThan(0),
+      );
+    }),
+);
+
 const ThreadHost = Html.component({
   name: "ComposerPageKeysHost",
   model: Schema.Struct({}),
