@@ -149,7 +149,7 @@ function ThreadWorkspaceDialog({ request }: { readonly request: ThreadWorkspaceD
     setError(null);
     const result = await move({
       environmentId: thread.environmentId,
-      input: { threadId: thread.threadId, target },
+      input: { threadId: thread.threadId, target, resendFailedMessage: mode === "scratch" },
     });
     setPending(false);
     if (result._tag === "Failure") {

@@ -1,5 +1,6 @@
 import {
   CommandId,
+  MessageId,
   type OrchestrationV2ThreadShell,
   ProjectId,
   type ThreadId,
@@ -7,6 +8,7 @@ import {
 } from "@t3tools/contracts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { workspaceMissingRun } from "@t3tools/shared/orchestrationV2ThreadError";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -59,6 +61,7 @@ export class ThreadWorkspaceService extends Context.Service<
     readonly moveWorkspace: (input: {
       readonly threadId: ThreadId;
       readonly target: ThreadWorkspaceDestination;
+      readonly resendFailedMessage?: boolean | undefined;
     }) => Effect.Effect<
       { readonly projectId: ProjectId; readonly cwd: string },
       ThreadWorkspaceError
@@ -193,7 +196,7 @@ const make = Effect.gen(function* () {
   const moveWorkspace: ThreadWorkspaceService["Service"]["moveWorkspace"] = Effect.fn(
     "ThreadWorkspaceService.moveWorkspace",
   )(
-    function* ({ threadId, target }) {
+    function* ({ threadId, target, resendFailedMessage }) {
       const thread = yield* threads
         .getThreadShell(threadId)
         .pipe(Effect.mapError(fail("Could not read the thread.")));
@@ -213,14 +216,14 @@ const make = Effect.gen(function* () {
       if (thread.lineage.sideChat && (target.type === "project" || target.type === "scratch")) {
         return yield* new ThreadWorkspaceError({ reason: "Side chats cannot change projects." });
       }
-      const blocker = yield* threads
-        .getThreadRecords(threadId, ["runs", "runtimeRequests"], {
-          turnItemTypes: [],
+      const records = yield* threads
+        .getThreadRecords(threadId, ["runs", "runtimeRequests", "turnItems"], {
+          turnItemTypes: ["error"],
         })
-        .pipe(
-          Effect.flatMap(threads.getWorkspaceMoveBlocker),
-          Effect.mapError(fail("Could not read the thread's activity.")),
-        );
+        .pipe(Effect.mapError(fail("Could not read the thread's activity.")));
+      const blocker = yield* threads
+        .getWorkspaceMoveBlocker(records)
+        .pipe(Effect.mapError(fail("Could not read the thread's activity.")));
       if (blocker !== null) {
         return yield* new ThreadWorkspaceError({
           reason:
@@ -229,6 +232,31 @@ const make = Effect.gen(function* () {
               : "This thread is still saving a checkpoint. Try again after it finishes.",
         });
       }
+      // The message that failed on the missing folder was never sent; send it from the new one.
+      const unsentRun =
+        resendFailedMessage === true ? workspaceMissingRun(records.runs, records.turnItems) : null;
+      const resendUnsent = Effect.gen(function* () {
+        if (unsentRun === null) return;
+        const id = yield* randomId;
+        yield* threads
+          .dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make(`thread-workspace-move-resend:${id}`),
+            messageId: MessageId.make(`thread-workspace-move-resend:${id}`),
+            threadId,
+            manualContinuationOfRunId: unsentRun.id,
+            text: "",
+            attachments: [],
+            dispatchMode: { type: "start_immediately" },
+            createdBy: "system",
+            creationSource: "server",
+          })
+          .pipe(
+            Effect.catch((cause) =>
+              Effect.logWarning("thread-workspace.resend-failed", { threadId, cause }),
+            ),
+          );
+      });
       const projectId =
         target.type === "scratch"
           ? (yield* managedFolders.ensureScratchProject.pipe(
@@ -328,6 +356,7 @@ const make = Effect.gen(function* () {
               ),
             );
         }
+        yield* resendUnsent;
         return { projectId, cwd: repaired.workspaceRoot };
       }
       let worktreePath: string | null = null;
@@ -393,6 +422,7 @@ const make = Effect.gen(function* () {
             );
         }),
       );
+      yield* resendUnsent;
       return { projectId, cwd: worktreePath ?? project.workspaceRoot };
     },
     (effect, input) => moves.withLock(input.threadId, effect),

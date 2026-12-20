@@ -2570,6 +2570,7 @@ function OpenCommandPaletteDialog(props: {
         input: {
           threadId: workspaceFolder.thread.threadId,
           target: { type: workspaceFolder.mode, path },
+          resendFailedMessage: true,
         },
       });
       workspaceFolderSubmitting.current = false;

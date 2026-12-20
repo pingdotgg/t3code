@@ -119,7 +119,10 @@ export function ThreadWorkspaceSheet({ route }: StaticScreenProps<WorkspaceTarge
     if (target === null || pending) return;
     setPending(true);
     setError(null);
-    const result = await move({ environmentId, input: { threadId, target } });
+    const result = await move({
+      environmentId,
+      input: { threadId, target, resendFailedMessage: mode === "scratch" },
+    });
     setPending(false);
     if (result._tag === "Failure") {
       setError(

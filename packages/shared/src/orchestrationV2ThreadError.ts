@@ -1,8 +1,9 @@
-import type {
-  OrchestrationV2LimitRecovery,
-  OrchestrationV2ProviderFailure,
-  OrchestrationV2Run,
-  OrchestrationV2TurnItem,
+import {
+  type OrchestrationV2LimitRecovery,
+  type OrchestrationV2ProviderFailure,
+  type OrchestrationV2Run,
+  type OrchestrationV2TurnItem,
+  WORKSPACE_MISSING_ERROR_CODE,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
@@ -58,6 +59,17 @@ export function threadErrorSummary(
     lastErrorClass: currentFailure?.class ?? null,
     lastErrorCode: currentFailure?.code ?? null,
   };
+}
+
+/** The latest run when it failed to start because its folder was missing, so its message is unsent. */
+export function workspaceMissingRun(
+  runs: ReadonlyArray<OrchestrationV2Run>,
+  turnItems: ReadonlyArray<FailureScanTurnItem>,
+): OrchestrationV2Run | null {
+  const run = latestExecutedRun(runs);
+  return latestRootProviderFailure(run, turnItems)?.code === WORKSPACE_MISSING_ERROR_CODE
+    ? run
+    : null;
 }
 
 export function latestExecutedRun(

@@ -1885,6 +1885,8 @@ const WsThreadsMoveWorkspaceRpc = Rpc.make(WS_METHODS.threadsMoveWorkspace, {
   payload: Schema.Struct({
     threadId: ThreadId,
     target: ThreadWorkspaceDestination,
+    /** Sends again the message that failed because the thread's folder was missing. */
+    resendFailedMessage: Schema.optional(Schema.Boolean),
   }),
   success: Schema.Struct({ projectId: ProjectId, cwd: TrimmedNonEmptyString }),
   error: Schema.Union([OrchestrationDispatchCommandError, EnvironmentAuthorizationError]),

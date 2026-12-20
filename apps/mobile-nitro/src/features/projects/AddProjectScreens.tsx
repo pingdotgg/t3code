@@ -574,6 +574,7 @@ function LocalFolderScreen(props: {
           input: {
             threadId: workspace.threadId,
             target: { type: workspace.mode, path: resolved.path },
+            resendFailedMessage: true,
           },
         },
         { reportFailure: false },

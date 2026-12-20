@@ -1558,6 +1558,7 @@ export function AddProjectLocalFolderScreen(props: {
         input: {
           threadId: workspace.threadId,
           target: { type: workspace.mode, path: resolved.path },
+          resendFailedMessage: true,
         },
       });
       setIsSubmitting(false);

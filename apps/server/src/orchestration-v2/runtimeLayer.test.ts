@@ -52,6 +52,8 @@ import {
   RunId,
   ScheduledTaskId,
   ThreadId,
+  WORKSPACE_MISSING_ERROR_CODE,
+  missingWorkspaceMessage,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as DateTime from "effect/DateTime";
@@ -5180,6 +5182,107 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
 
       const error = yield* workspace.moveWorkspace({ threadId, target }).pipe(Effect.flip);
       assert.match(error.message, /Finish or stop/);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("resends the message that failed on a missing folder after the move", () =>
+    Effect.gen(function* () {
+      const workspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;
+      const projects = yield* ProjectService.ProjectService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const events = yield* EventSink.EventSinkV2;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const createProject = Effect.fn(function* (name: string) {
+        const workspaceRoot = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: `t3-resend-move-${name}-`,
+        });
+        const projectId = ProjectId.make(`resend-move-${name}`);
+        yield* projects.create({
+          commandId: CommandId.make(`resend-move-${name}`),
+          projectId,
+          title: name,
+          workspaceRoot,
+        });
+        return { projectId, workspaceRoot };
+      });
+      const plain = yield* createProject("plain");
+      const destination = yield* createProject("destination");
+      const { folder, createThread } = yield* setup("resend-move");
+      const threadId = yield* createThread("main", folder);
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("resend-move-send"),
+        threadId,
+        messageId: MessageId.make("resend-move-send"),
+        text: "Fix the bug.",
+        attachments: [],
+        dispatchMode: { type: "defer_start" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const failed = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+      const now = yield* DateTime.now;
+      yield* events.write({
+        commandId: CommandId.make("resend-move-failure"),
+        events: [
+          {
+            id: EventId.make("resend-move-run-failed"),
+            type: "run.updated",
+            threadId,
+            occurredAt: now,
+            payload: { ...failed, status: "failed", completedAt: now },
+          },
+          {
+            id: EventId.make("resend-move-error"),
+            type: "turn-item.updated",
+            threadId,
+            occurredAt: now,
+            payload: {
+              id: TurnItemId.make("resend-move-error"),
+              type: "error",
+              threadId,
+              runId: failed.id,
+              nodeId: failed.rootNodeId,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 2,
+              status: "failed",
+              title: "Provider session failed to open",
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+              failure: {
+                class: "provider_error",
+                message: missingWorkspaceMessage(folder),
+                code: WORKSPACE_MISSING_ERROR_CODE,
+                retryable: null,
+              },
+            },
+          },
+        ],
+      });
+
+      const resent = orchestrator
+        .getThreadProjection(threadId)
+        .pipe(
+          Effect.map(({ runs }) => runs.find((run) => run.manualContinuationOfRunId === failed.id)),
+        );
+      yield* workspace.moveWorkspace({
+        threadId,
+        target: { type: "project", projectId: plain.projectId },
+      });
+      assert.isUndefined(yield* resent);
+
+      yield* workspace.moveWorkspace({
+        threadId,
+        target: { type: "project", projectId: destination.projectId },
+        resendFailedMessage: true,
+      });
+      assert.isDefined(yield* resent);
+      const projection = yield* orchestrator.getThreadProjection(threadId);
+      assert.equal(projection.checkpointScopes.at(-1)?.cwd, destination.workspaceRoot);
     }).pipe(Effect.scoped),
   );
 

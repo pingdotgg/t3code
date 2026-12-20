@@ -142,7 +142,7 @@ export function ThreadWorkspaceSheet() {
     const result = await runAtomCommand(
       appAtomRegistry,
       projectEnvironment.moveThreadWorkspace,
-      { environmentId, input: { threadId, target } },
+      { environmentId, input: { threadId, target, resendFailedMessage: mode === "scratch" } },
       { reportFailure: false },
     );
     setPending(false);
