@@ -3869,6 +3869,16 @@ it.effect("a full server takes back the slot of the longest idle agent tab nobod
       expect(releasedDesktopTabs).toEqual([]);
       shownDesktopTabs.clear();
       shownDesktopTabs.add(opened[1]!);
+      // A tab just hidden gets a full idle window from when it left the screen.
+      expect(yield* open("agent-new").pipe(Effect.flip)).toMatchObject({ reason: "tabLimit" });
+      now.mockReturnValue(31 * 60 * 1000 + 1);
+      yield* broker.invoke<PreviewAutomationStatus>({
+        scope: asSession("agent-observer"),
+        operation: "status",
+        tabId: PreviewTabId.make(opened[0]!),
+        input: {},
+      });
+      now.mockReturnValue(62 * 60 * 1000);
       desktopConnections[2]!.context.page.beforeUnload = "listen";
       const events = yield* manager.subscribeEvents;
       const releases = yield* Queue.unbounded<string>();
@@ -3969,6 +3979,45 @@ it.effect("tabs nobody owns or views stop holding the server's budget once idle"
         input: { reuseExistingTab: false, open: false },
       });
       expect(status.tabId).toBeDefined();
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect("desktop tabs nobody owns give back their slot a full idle window after they hide", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const broker = yield* Broker.PreviewAutomationBroker;
+      const manager = yield* Manager.PreviewManager;
+      yield* ServerBrowser.ServerBrowser;
+      yield* Effect.yieldNow;
+      const now = vi.spyOn(Date, "now").mockReturnValue(0);
+      yield* Effect.addFinalizer(() => Effect.sync(() => now.mockRestore()));
+      const otherThreadId = ThreadId.make("browser-test-desktop-thread");
+      for (let index = 0; index < 32; index++) {
+        desktopRendersNext = true;
+        const opened = yield* manager.open({ threadId: otherThreadId, runtime: "server" });
+        yield* Effect.yieldNow;
+        shownDesktopTabs.add(opened.tabId);
+      }
+      const { sessions } = yield* manager.list({ threadId: otherThreadId });
+      expect(sessions.every((session) => session.headless === undefined)).toBe(true);
+      const open = () =>
+        broker.invoke<PreviewAutomationStatus>({
+          scope,
+          operation: "open",
+          input: { reuseExistingTab: false, open: false },
+        });
+
+      // Shown for longer than the idle window, then hidden: it has just been in use.
+      now.mockReturnValue(31 * 60 * 1000);
+      expect(yield* open().pipe(Effect.flip)).toMatchObject({ reason: "tabLimit" });
+      shownDesktopTabs.clear();
+      expect(yield* open().pipe(Effect.flip)).toMatchObject({ reason: "tabLimit" });
+      expect(releasedDesktopTabs).toEqual([]);
+
+      now.mockReturnValue(62 * 60 * 1000);
+      expect((yield* open()).tabId).toBeDefined();
+      expect(releasedDesktopTabs).toHaveLength(1);
     }),
   ).pipe(Effect.provide(layer)),
 );

@@ -2169,24 +2169,24 @@ const make = Effect.gen(function* () {
 
   const reclaimingTabs = new Set<ServerTab>();
   const idleTabs = () => {
-    const cutoff = Date.now() - TAB_IDLE_MS;
-    return [...tabs.values()].filter(
-      (tab) => !reclaimingTabs.has(tab) && !isVisible(tab) && tab.usedAt < cutoff,
-    );
+    const now = Date.now();
+    const cutoff = now - TAB_IDLE_MS;
+    return [...tabs.values()].filter((tab) => {
+      // Native desktop browsing never reaches the server, so being on screen is the only
+      // use it can see. The minute sweep keeps this within a minute of the tab being hidden.
+      if (isVisible(tab)) tab.usedAt = now;
+      return !reclaimingTabs.has(tab) && !isVisible(tab) && tab.usedAt < cutoff;
+    });
   };
   const idleAgentTabs = () => idleTabs().filter((tab) => tab.control.agentId !== null);
-  // Tabs from the Browser panel, chat links or popups have no agent owner but still hold
-  // the server's budget. Headless ones are reclaimable on demand because viewer detach
-  // refreshes `usedAt`; native desktop browsing never does, so those stay excluded.
-  const reclaimableTabs = () =>
-    idleTabs().filter((tab) => tab.control.agentId !== null || tab.desktop === null);
 
-  // The desktop app renders every server tab, so idle desktop agent tabs would otherwise
-  // hold the server's budget forever. Hidden ones give up their slots, longest idle first,
-  // only when an agent needs one and has room for it.
+  // Tabs from the Browser panel, chat links or popups have no agent owner, and the desktop
+  // app renders every server tab, so idle tabs would otherwise hold the server's budget
+  // forever. Hidden ones give up their slots, longest idle first, only when an agent needs
+  // one and has room for it.
   const freeIdleSlot = async (agentSessionId: string) => {
     if (!serverAtTabLimit() || agentAtTabLimit(agentSessionId)) return;
-    const longestIdle = reclaimableTabs().sort((left, right) => left.usedAt - right.usedAt)[0];
+    const longestIdle = idleTabs().sort((left, right) => left.usedAt - right.usedAt)[0];
     if (longestIdle) {
       reclaimingTabs.add(longestIdle);
       try {
@@ -2215,7 +2215,7 @@ const make = Effect.gen(function* () {
               options.reclaimIdleSlot &&
               serverAtTabLimit() &&
               !agentAtTabLimit(input.automationOwner) &&
-              reclaimableTabs().length > 0
+              idleTabs().length > 0
             ) {
               await freeIdleSlot(input.automationOwner);
             }
