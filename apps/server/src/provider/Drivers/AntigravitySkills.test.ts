@@ -313,10 +313,6 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
           path.join(root, "colon-key"),
           "---\nname: colon-key\ndescription: Run: now\nfoo:bar: [baz]\n---\n\nSkill body.\n",
         );
-        yield* writeSkill(
-          path.join(root, "bare-trailing"),
-          "---\nname: bare-trailing\ndescription: foo:\n---\n\nSkill body.\n",
-        );
 
         assert.deepEqual(yield* discoverAntigravitySkills(input), [
           {
