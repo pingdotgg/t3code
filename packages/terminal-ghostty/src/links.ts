@@ -196,8 +196,9 @@ const BIBTEX_FILE_PATTERN = new RegExp(
   "u",
 );
 // Git names a config file it cannot parse after the line, e.g. `fatal: bad config line 2 in file .gitmodules`.
+// The path runs to the end of the line, spaces included.
 const GIT_CONFIG_FILE_PATTERN = new RegExp(
-  String.raw`(?<=^(?:fatal|error): bad config line \d+ in file )${BARE_CHAR}+(?=\s*$)`,
+  String.raw`(?<=^(?:fatal|error): bad config line \d+ in file )(?! )(?:[A-Za-z]:)?(?:${BARE_CHAR}|[ /])+?(?=\s*$)`,
   "u",
 );
 // macOS `assert`, Swift runtime errors and gdb breakpoints name the source as compiled, e.g. `..., file main.c, line 12.`.
