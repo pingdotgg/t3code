@@ -159,7 +159,6 @@ jobs:
       - name: Setup dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
-          task-cache-read-token: ${{ secrets.T3_TASK_CACHE_READ_TOKEN }}
           install-args: --filter=@t3tools/mobile... --filter=@t3tools/scripts...
 
       - name: Setup Java
@@ -175,8 +174,8 @@ jobs:
         env:
           WRITE_TOKEN: ${{ secrets.T3_NATIVE_CLIENT_WRITE_TOKEN }}
         run: |
-          if [ -z "$WRITE_TOKEN" ]; then
-            echo "::warning::T3_NATIVE_CLIENT_WRITE_TOKEN is not set; nothing can be shared, so nothing is built."
+          if [ -z "$WRITE_TOKEN" ] || [ ! -f .task-cache.json ]; then
+            echo "::warning::T3_NATIVE_CLIENT_WRITE_TOKEN or .task-cache.json is not configured; skipping shared upload."
             exit 0
           fi
           node --input-type=module <<'NODE'

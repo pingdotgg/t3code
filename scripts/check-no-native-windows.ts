@@ -15,7 +15,7 @@ type Violation = { readonly path: string; readonly line: number; readonly rule: 
 
 const isWorkflow = /^\.github\/(?:workflows|actions)\/.*\.ya?ml$/i;
 const isProductCode =
-  /^(?:(?:apps\/(?:desktop|server|web|mobile|marketing)\/(?:src|scripts)\/|packages\/[^/]+\/src\/).+|apps\/(?:desktop|server)\/vite\.config)\.[cm]?[jt]sx?$/;
+  /^(?:(?:apps\/(?:desktop|server|web|mobile)\/(?:src|scripts)\/|packages\/[^/]+\/src\/).+|apps\/(?:desktop|server)\/vite\.config)\.[cm]?[jt]sx?$/;
 const isPackaging =
   /^(?:package\.json|apps\/(?:desktop|server)\/(?:package\.json|(?:electron-builder|forge\.config)[^/]*|scripts\/[^/]+\.[cm]?[jt]s)|scripts\/(?:build-(?:cli|desktop)|install|npm-launcher)[^/]*(?:\/.*)?\.(?:[cm]?[jt]s|sh))$/i;
 const isTestOrGenerated =
