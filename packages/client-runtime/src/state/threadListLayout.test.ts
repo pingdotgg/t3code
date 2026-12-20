@@ -1,5 +1,6 @@
 import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
-import { describe, expect, it } from "vite-plus/test";
+import { mSource, type M } from "gt-i18n";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { editedThreadGroup, groupDraft, threadGroupEdits } from "../threadGroupEditor.ts";
 import { previewThreads } from "../threadRowPreviewThreads.ts";
@@ -14,6 +15,7 @@ import {
   resolveThreadSwipeButtons,
   threadGroupHeadingsEqual,
   threadTitleActions,
+  type ThreadListItem,
 } from "./threadList.ts";
 
 const NOW = "2026-06-02T00:00:00.000Z";
@@ -224,5 +226,55 @@ describe("buildThreadListItems", () => {
       "group:snoozed:group-b:true:true",
       `${settledOpen!.id}:end=true:active=true:wake=false:div=false`,
     ]);
+  });
+});
+
+describe("buildThreadListRowItems time labels", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("reads the clock and the shell's status on every build", () => {
+    vi.useFakeTimers({ now: Date.parse(NOW) });
+    const ago = (clock: string) => `2026-06-01T${clock}:00.000Z`;
+    const thread = {
+      ...settledOther!,
+      latestRun: null,
+      runtime: null,
+      settledAt: ago("22:30"),
+      latestUserMessageAt: null,
+      updatedAt: ago("23:55"),
+    };
+    const row = (
+      shell: ThreadListItem["thread"],
+      extra: Partial<ThreadListItem> = {},
+    ): ThreadListItem => ({
+      thread: shell,
+      variant: "card",
+      snoozed: false,
+      pinned: false,
+      wokeAt: null,
+      isLast: false,
+      ...extra,
+    });
+    const labels = (items: ReadonlyArray<ThreadListItem>, resolve: M = mSource) =>
+      buildThreadListRowItems({ items, pendingTasks: [], resolve }).map((entry) =>
+        entry.type === "list-thread" ? entry.timeLabel : entry.type,
+      );
+
+    expect(
+      labels([
+        row(thread),
+        row(thread, { variant: "slim" }),
+        row(thread, { variant: "slim", snoozed: true }),
+        row(thread, { wokeAt: ago("23:59") }),
+        row({ ...thread, updatedAt: "", createdAt: "bad" }),
+      ]),
+    ).toEqual(["5m", "1h", "5m", "", ""]);
+
+    vi.setSystemTime(Date.parse(NOW) + 60_000);
+    expect(labels([row(thread)])).toEqual(["6m"]);
+    expect(labels([row(thread)], ((message) => `x${mSource(message)}`) as M)).toEqual(["x6m"]);
+    expect(labels([row({ ...thread, hasPendingApprovals: true })])).toEqual([""]);
   });
 });
