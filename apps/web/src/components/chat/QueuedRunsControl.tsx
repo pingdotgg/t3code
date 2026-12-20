@@ -44,7 +44,8 @@ import { msg, useGT, useMessages, plural, part } from "gt-react";
 import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useId, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from "react";
 
-import { useAssetUrls } from "../../assets/assetUrls";
+import { useAssetResourceRefresher, useAssetUrls } from "../../assets/assetUrls";
+import { AttachmentImage } from "../media/AttachmentImage";
 import { useUiTranslation } from "../../hooks/useUiTranslation";
 import { threadEnvironment } from "../../state/threads";
 import { useQuietThreadProjection, useQuietThreadShellSelector } from "../../state/entities";
@@ -610,6 +611,7 @@ function QueuedMessage(props: {
   readonly onImageExpand: (preview: ExpandedImagePreview) => void;
 }) {
   const t = useUiTranslation();
+  const refreshAssetResource = useAssetResourceRefresher(props.environmentId);
   const presentation = props.message ? resolveUserMessagePresentation(props.message) : null;
   const attribution = presentation?.attribution ?? null;
   const scheduledTaskId = presentation?.scheduledTaskId;
@@ -708,10 +710,15 @@ function QueuedMessage(props: {
                     }}
                   >
                     {thumbnail.previewUrl ? (
-                      <img
+                      <AttachmentImage
+                        name={thumbnail.name}
+                        mimeType={thumbnail.mimeType}
                         src={thumbnail.previewUrl}
                         alt={thumbnail.name}
                         className="size-full object-cover"
+                        onRefreshSrc={() =>
+                          refreshAssetResource({ _tag: "attachment", attachmentId: thumbnail.id })
+                        }
                       />
                     ) : (
                       <span aria-label={thumbnail.name} className="block size-full bg-muted/60" />

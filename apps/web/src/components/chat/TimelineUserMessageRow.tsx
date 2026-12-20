@@ -53,7 +53,12 @@ import {
 import { Button, InlineButton } from "../ui/button";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
 import { FreshSessionRow, useModelSwitchNote } from "./V2LifecycleRow";
-import { useAssetUrlRefresh, useAssetUrls, useAssetUrlState } from "../../assets/assetUrls";
+import {
+  useAssetResourceRefresher,
+  useAssetUrlRefresh,
+  useAssetUrls,
+  useAssetUrlState,
+} from "../../assets/assetUrls";
 import { AttachmentImage } from "../media/AttachmentImage";
 import { MediaVideoPlayer } from "../media/MediaVideoPlayer";
 import {
@@ -613,6 +618,7 @@ function UserTimelineRow({
       : scopeThreadRef(ctx.activeThreadEnvironmentId, row.message.senderThreadId));
   const resources = selectMessageImageResources(row.message.attachments);
   const previewUrls = useAssetUrls(ctx.activeThreadEnvironmentId, resources);
+  const refreshAssetResource = useAssetResourceRefresher(ctx.activeThreadEnvironmentId);
   const [projectPreviews] = useState(createMessageAttachmentPreviewProjector);
   const previewUrlsById = new Map(
     resources.flatMap((resource, index) => {
@@ -967,6 +973,9 @@ function UserTimelineRow({
                   alt={image.name}
                   decoding="async"
                   loading="lazy"
+                  onRefreshSrc={() =>
+                    refreshAssetResource({ _tag: "attachment", attachmentId: image.id })
+                  }
                   className={cn(
                     "block transform-gpu",
                     standaloneMedia && image.source?.kind === "snap-shot"

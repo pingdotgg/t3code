@@ -147,7 +147,6 @@ export function ComposerControlsBar(props: {
     pickerOwnsModeShortcut,
   } = resolveComposerControlsOwnership({
     matchesDefault: accessMatchesDefault || props.permissionsShownInStrip,
-    alwaysShow: !props.permissionsShownInStrip,
     collapsed: composerControlsCollapsed,
     measuredHiddenBlockCount,
   });
@@ -232,16 +231,12 @@ export function ComposerControlsBar(props: {
       }
       effortColumn={<ComposerEffortColumn traits={traitsInput} />}
       footer={
-        pickerOwnsModeShortcut ? (
-          <ComposerPickerFooter
-            traits={traitsInput}
-            runtimeMode={compatibleRuntimeMode}
-            runtimeModeOptions={props.readOnlySideChat ? [] : compatibleRuntimeModeOptions}
-            onRuntimeModeChange={handleRuntimeModeChange}
-          />
-        ) : (
-          <ComposerPickerFooter traits={traitsInput} />
-        )
+        <ComposerPickerFooter
+          traits={traitsInput}
+          runtimeMode={compatibleRuntimeMode}
+          runtimeModeOptions={props.readOnlySideChat ? [] : compatibleRuntimeModeOptions}
+          onRuntimeModeChange={handleRuntimeModeChange}
+        />
       }
       terminalOpen={terminalOpen}
       open={modelPickerOpen}

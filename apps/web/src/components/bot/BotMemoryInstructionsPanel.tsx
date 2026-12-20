@@ -39,21 +39,21 @@ export function BotMemoryInstructionsPanel({
       className="flex min-w-0 flex-col outline-none"
     >
       {onBack !== undefined ? (
-        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/60 px-2 py-1.5">
+        <div className="flex items-center justify-between gap-2 border-b border-border/65 px-2 py-2">
           <Button size="xs" variant="ghost" onClick={onBack}>
             <ArrowLeftIcon className="size-3.5" aria-hidden strokeWidth={1.5} />
             {gt`Back`}
           </Button>
-          <span className="min-w-0 truncate pr-1 text-2xs font-medium text-muted-foreground">
+          <span className="min-w-0 truncate pe-2.5 text-2xs font-medium text-muted-foreground">
             {gt`Memory & instructions`}
           </span>
         </div>
       ) : null}
-      <div className="flex shrink-0 items-center border-b border-border/60 p-2">
+      <div className="px-2 pt-2 pb-0.5">
         <div
           role="tablist"
           aria-label={gt`Memory and instructions`}
-          className="flex min-w-0 flex-1 items-center gap-0.5 rounded-lg bg-muted/60 p-0.5"
+          className="grid grid-cols-2 items-center gap-0.5 rounded-lg bg-black/[0.04] p-0.5 dark:bg-white/[0.06]"
         >
           <button
             type="button"
@@ -61,9 +61,9 @@ export function BotMemoryInstructionsPanel({
             aria-selected={activeTab === "memory"}
             onClick={() => setActiveTab("memory")}
             className={cn(
-              "inline-flex min-w-0 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+              "inline-flex h-7 min-w-0 cursor-pointer items-center justify-center gap-1 rounded-md px-1.5 text-xs font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
               activeTab === "memory"
-                ? "bg-background text-foreground shadow-2xs ring-1 ring-border/50"
+                ? "bg-background text-foreground shadow-2xs"
                 : "text-muted-foreground hover:text-foreground",
             )}
           >
@@ -77,9 +77,9 @@ export function BotMemoryInstructionsPanel({
             aria-selected={activeTab === "instructions"}
             onClick={() => setActiveTab("instructions")}
             className={cn(
-              "inline-flex min-w-0 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+              "inline-flex h-7 min-w-0 cursor-pointer items-center justify-center gap-1 rounded-md px-1.5 text-xs font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
               activeTab === "instructions"
-                ? "bg-background text-foreground shadow-2xs ring-1 ring-border/50"
+                ? "bg-background text-foreground shadow-2xs"
                 : "text-muted-foreground hover:text-foreground",
             )}
           >

@@ -44,7 +44,6 @@ export const ComposerFooterModeControls = memo(function ComposerFooterModeContro
     props.runtimeModeOptions.find((option) => option.mode === props.runtimeMode) ??
     resolveRuntimeModeOption("approval-required", messages);
   const RuntimeModeIcon = runtimeModeOption.icon;
-  const isFullAccess = props.runtimeMode === "full-access";
   // The chip opens the same Permissions toggle used in the model picker and the overflow menu.
   const permissionsTooltip = `${t("Permissions")}: ${runtimeModeOption.label}. ${runtimeModeOption.description}`;
   const permissionsChip = (
@@ -63,14 +62,9 @@ export const ComposerFooterModeControls = memo(function ComposerFooterModeContro
                 <ComposerControl
                   ref={permissionsChipRef}
                   data-composer-shortcut="composer.mode"
-                  data-runtime-mode={props.runtimeMode}
                   size={size}
                   // Mirrors the model trigger's trailing pe-1 so the gaps on both sides of the chip match.
-                  className={
-                    isFullAccess
-                      ? "bg-warning/10 ps-1.5 text-warning-foreground hover:bg-warning/16 hover:text-warning-foreground data-popup-open:bg-warning/16 data-popup-open:text-warning-foreground"
-                      : "ps-1.5"
-                  }
+                  className="ps-1.5"
                   aria-label={`${t("Permissions")}: ${runtimeModeOption.label}`}
                 />
               }
@@ -81,7 +75,7 @@ export const ComposerFooterModeControls = memo(function ComposerFooterModeContro
             icon={RuntimeModeIcon}
             size={size}
             // Match the label, not full foreground: the chip's presence already marks the mode.
-            {...(props.emphasized || isFullAccess ? { className: "text-current" } : {})}
+            {...(props.emphasized ? { className: "text-current" } : {})}
           />
           <span
             data-composer-control-label

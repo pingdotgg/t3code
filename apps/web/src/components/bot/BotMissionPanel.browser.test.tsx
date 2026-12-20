@@ -20,7 +20,6 @@ import { render } from "../../../test/render";
 import { BotMemoryInstructionsPanel, type BotMemoryTab } from "./BotMemoryInstructionsPanel";
 import { BotMissionFallbackPopover, type BotMissionDetailsView } from "./BotMissionDetailsCard";
 import { BotMissionPanel, type BotMissionPanelTab } from "./BotMissionPanel";
-import { BOT_MISSION_CHAT_COLUMN_CLASS, BOT_MISSION_SIDEBAR_CLASS } from "./botMissionLayout";
 import { BotSettingsPanel } from "./BotSettingsPanel";
 import { BotRouterHeaderAddon, BotRouterHeaderTrailing } from "./BotRouterHeader";
 import { useBotInboxActions } from "./useBotInboxActions";
@@ -384,7 +383,7 @@ function Harness() {
   );
 }
 
-it("renders a single-line queue header and allows or declines an approval inline", async () => {
+it("renders a compact queue header and allows or declines an approval inline", async () => {
   reset();
   state.overview = overview([approvalItem()]);
   state.commands.respondToApproval = vi.fn(async () => ({ _tag: "Success", value: {} }));
@@ -395,7 +394,7 @@ it("renders a single-line queue header and allows or declines an approval inline
   )!;
   expect(card.textContent).toContain("Approval");
   expect(card.textContent).toContain("Release candidate");
-  expect(card.firstElementChild?.children.length).toBe(3);
+  expect(card.firstElementChild?.children.length).toBe(2);
   expect(card.querySelector(".tabular-nums")?.textContent?.trim().length).toBeGreaterThan(0);
   expect(card.textContent).toContain("rm -rf /tmp/dist && pnpm build");
   expect(card.querySelector('[data-privacy="title"]')?.textContent).toBe("Release candidate");
@@ -593,30 +592,40 @@ it("expands a fleet row for diagnosis and quick-adds a todo", async () => {
   );
 });
 
-it("keeps the mission sidebar at its full width in a narrow 640px layout", async () => {
-  const viewport = { width: window.innerWidth, height: window.innerHeight };
-  await using _viewport = {
-    [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
-  };
-  await page.viewport(640, 800);
-  await using screen = await render(
-    <div data-testid="bot-mission-column" className={BOT_MISSION_CHAT_COLUMN_CLASS}>
-      <header className="col-span-2 h-[var(--workspace-topbar-height)]" />
-      <div className="relative flex min-h-0 min-w-0 flex-1" />
-      <aside data-bot-mission-sidebar className={BOT_MISSION_SIDEBAR_CLASS}>
-        <button type="button">Close mission panel</button>
-      </aside>
-    </div>,
-    { router: false },
+it("expands bot config inside the unified details card, jumps to deliveries from watchdog, and switches to memory", async () => {
+  reset();
+  localStorage.removeItem(`bot-details-config-expanded:${ENV}`);
+  state.overview = overview([approvalItem()]);
+  state.commands.updateSettings = vi.fn(async () => ({ _tag: "Success", value: {} }));
+  await using _screen = await render(<FallbackPopoverHarness />);
+
+  await userEvent.click(page.getByRole("button", { name: /needs your call/i }));
+  const dialog = page.getByRole("dialog", { name: "Thread details" });
+  await expect.element(dialog).toBeVisible();
+  await expect.element(dialog.getByText("Release candidate")).toBeVisible();
+  // Config starts collapsed so Mission tabs stay front-and-center.
+  expect(dialog.getByRole("switch", { name: "Supervision scope" }).query()).toBeNull();
+
+  await userEvent.click(dialog.getByRole("button", { name: /Bot/ }));
+  const supervisionSwitch = dialog.getByRole("switch", { name: "Supervision scope" });
+  await expect.element(supervisionSwitch).toBeVisible();
+  await userEvent.click(supervisionSwitch);
+  await vi.waitFor(() =>
+    expect(state.commands.updateSettings).toHaveBeenCalledWith({
+      environmentId: ENV,
+      input: { patch: { botGlobalSupervision: false } },
+    }),
   );
 
-  const aside = screen.container.querySelector<HTMLElement>("[data-bot-mission-sidebar]")!;
-  await vi.waitFor(() => {
-    const rect = aside.getBoundingClientRect();
-    expect(Math.round(rect.width)).toBe(432);
-    expect(Math.round(rect.left)).toBe(208);
-  });
-  await expect.element(page.getByRole("button", { name: "Close mission panel" })).toBeVisible();
+  await userEvent.click(dialog.getByRole("button", { name: /Background watchdog/i }));
+  await expect
+    .element(dialog.getByRole("tab", { name: /Active & deliveries/i }))
+    .toHaveAttribute("aria-selected", "true");
+
+  await userEvent.click(dialog.getByRole("button", { name: "Memory & instructions" }));
+  await expect.element(dialog.getByText("Remember the deploy checklist")).toBeVisible();
+  await userEvent.click(dialog.getByRole("button", { name: "Back" }));
+  await expect.element(dialog.getByRole("tab", { name: /Active & deliveries/i })).toBeVisible();
 });
 
 it("does not repeat a watchdog fingerprint as its detail when both match", async () => {
@@ -986,7 +995,7 @@ it("shows delivery service targets as separate chips and caps overflow with +N b
   expect(card.textContent?.match(/\+2/g)).toHaveLength(2);
 });
 
-it("shows disabled watchdog as Off instead of Healthy in the settings sheet", async () => {
+it("shows disabled watchdog as Off instead of Healthy in the settings panel", async () => {
   reset();
   state.watchdog = { ...watchdogSnapshot([]), enabled: false } as BotWatchdogSnapshot;
   await using _screen = await render(
@@ -994,8 +1003,9 @@ it("shows disabled watchdog as Off instead of Healthy in the settings sheet", as
       environmentId={ENV}
       botName="Bot"
       botIcon="cat"
-      memoryTab="memory"
-      onMemoryTabChange={() => {}}
+      forceExpanded
+      onOpenMemory={() => {}}
+      onOpenWatchdog={() => {}}
     />,
   );
   await expect.element(page.getByText("Off")).toBeVisible();
@@ -1004,12 +1014,9 @@ it("shows disabled watchdog as Off instead of Healthy in the settings sheet", as
 
 it("shows a collapsed pending badge and toggles the mission panel from the header", async () => {
   reset();
-  const onOpenSettings = vi.fn();
   const onToggleMissionPanel = vi.fn();
   await using _screen = await render(
     <BotRouterHeaderTrailing
-      onOpenMemory={() => {}}
-      onOpenSettings={onOpenSettings}
       missionPanelOpen={false}
       pendingCount={2}
       hasDanger={false}
@@ -1018,8 +1025,6 @@ it("shows a collapsed pending badge and toggles the mission panel from the heade
     { router: false },
   );
 
-  await userEvent.click(page.getByRole("button", { name: "Bot settings" }));
-  expect(onOpenSettings).toHaveBeenCalledTimes(1);
   const toggle = page.getByRole("button", { name: "Toggle mission panel" });
   await expect.element(toggle).toBeVisible();
   expect(toggle.element().textContent).toContain("2");
@@ -1027,22 +1032,25 @@ it("shows a collapsed pending badge and toggles the mission panel from the heade
   expect(onToggleMissionPanel).toHaveBeenCalledTimes(1);
 });
 
-it("opens memory inside the bot settings card and returns to supervision", async () => {
+it("opens memory and toggles supervision inside the bot settings panel", async () => {
   reset();
   state.commands.updateSettings = vi.fn(async () => ({ _tag: "Success", value: {} }));
+  const onOpenMemory = vi.fn();
+  const onOpenWatchdog = vi.fn();
   await using _screen = await render(
     <BotSettingsPanel
       environmentId={ENV}
       botName="Bot"
       botIcon="cat"
-      memoryTab="memory"
-      onMemoryTabChange={() => {}}
+      forceExpanded
+      onOpenMemory={onOpenMemory}
+      onOpenWatchdog={onOpenWatchdog}
     />,
   );
   await userEvent.click(page.getByRole("button", { name: "Memory & instructions" }));
-  await expect.element(page.getByText("Remember the deploy checklist")).toBeVisible();
-  await userEvent.click(page.getByRole("button", { name: "Back" }));
-  await expect.element(page.getByText("Background watchdog")).toBeVisible();
+  expect(onOpenMemory).toHaveBeenCalledTimes(1);
+  await userEvent.click(page.getByRole("button", { name: /Background watchdog/ }));
+  expect(onOpenWatchdog).toHaveBeenCalledTimes(1);
   const supervisionSwitch = page.getByRole("switch", { name: "Supervision scope" });
   await expect.element(supervisionSwitch).toBeVisible();
   await userEvent.click(supervisionSwitch);
@@ -1081,14 +1089,12 @@ function FallbackPopoverHarness() {
           }}
         />
         <BotRouterHeaderTrailing
-          memoryActive={open && view === "memory"}
-          onOpenMemory={() => {
-            if (open && view === "memory") {
-              setOpen(false);
-              return;
-            }
-            setView("memory");
-            setOpen(true);
+          missionPanelOpen={open}
+          pendingCount={inbox.buckets.needsYou.length}
+          hasDanger={inbox.badge.danger}
+          onToggleMissionPanel={() => {
+            setView("mission");
+            setOpen((current) => !current);
           }}
         />
       </div>
@@ -1111,8 +1117,6 @@ function FallbackPopoverHarness() {
             onOpenLedger: () => state.onOpenLedger(),
           },
           view,
-          open,
-          onOpenChange: setOpen,
           missionTab,
           memoryTab,
           onViewChange: setView,
@@ -1127,7 +1131,10 @@ function FallbackPopoverHarness() {
 it("switches between Mission and Memory inside the fallback details popover without closing on header triggers", async () => {
   reset();
   state.overview = overview([approvalItem()]);
-  await using _screen = await render(<FallbackPopoverHarness />, { router: false });
+  await using screen = await render(<FallbackPopoverHarness />);
+  const headerToggleTrigger = screen.container.querySelector<HTMLButtonElement>(
+    'button[data-bot-details-trigger][aria-label="Toggle mission panel"]',
+  )!;
 
   await userEvent.click(page.getByRole("button", { name: /needs your call/i }));
   await expect.element(page.getByRole("dialog", { name: "Thread details" })).toBeVisible();
@@ -1139,9 +1146,7 @@ it("switches between Mission and Memory inside the fallback details popover with
   await userEvent.click(page.getByRole("button", { name: "Back" }));
   await expect.element(page.getByText("Release candidate")).toBeVisible();
 
-  await userEvent.click(page.getByRole("button", { name: "Memory & instructions" }));
-  await expect.element(page.getByText("Remember the deploy checklist")).toBeVisible();
-  await userEvent.click(page.getByRole("button", { name: "Memory & instructions" }));
+  await userEvent.click(headerToggleTrigger);
   await expect
     .element(page.getByRole("dialog", { name: "Thread details" }))
     .not.toBeInTheDocument();

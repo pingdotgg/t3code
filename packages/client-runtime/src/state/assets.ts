@@ -110,11 +110,17 @@ export function assetUrlStateFromResult(
 ): AssetUrlState {
   if (result._tag === "Failure") return { _tag: "Failure" };
   if (httpBaseUrl === null || result._tag !== "Success") return { _tag: "Loading" };
-  const url = noiseAssetOrigin
-    ? result.value.relativeUrl.startsWith("/api/assets/")
-      ? noiseAssetOrigin + result.value.relativeUrl
-      : null
-    : resolveAssetUrl(httpBaseUrl, result.value.relativeUrl);
+  const url =
+    result.value.relativeUrl.startsWith("http://") ||
+    result.value.relativeUrl.startsWith("https://") ||
+    result.value.relativeUrl.startsWith("blob:") ||
+    result.value.relativeUrl.startsWith("data:")
+      ? result.value.relativeUrl
+      : noiseAssetOrigin
+        ? result.value.relativeUrl.startsWith("/api/assets/")
+          ? noiseAssetOrigin + result.value.relativeUrl
+          : null
+        : resolveAssetUrl(httpBaseUrl, result.value.relativeUrl);
   if (url === null) return { _tag: "Failure" };
   return {
     _tag: "Success",

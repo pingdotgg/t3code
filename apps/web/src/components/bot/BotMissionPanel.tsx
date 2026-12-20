@@ -63,6 +63,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { formatRelativeTimeLabel } from "../../timestampFormat";
+import { ThreadDetailsControl } from "../chat/ThreadDetailsControl";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -266,13 +267,13 @@ export function BotMissionPanel({
       aria-label={gt`Mission panel`}
       data-bot-mission-panel={activeTab}
       tabIndex={-1}
-      className="flex h-full min-h-0 min-w-0 flex-col outline-none"
+      className="flex min-w-0 flex-col outline-none"
     >
-      <div className="flex h-12 shrink-0 items-center border-b border-border/60 px-4">
+      <div className="border-t border-border/65 px-2 pt-2 pb-1.5">
         <div
           role="tablist"
           aria-label={gt`Mission tabs`}
-          className="flex min-w-0 flex-1 items-center gap-0.5 rounded-lg border border-border/60 bg-muted/60 p-0.75"
+          className="grid grid-cols-2 items-center gap-0.5 rounded-lg bg-black/[0.04] p-0.5 dark:bg-white/[0.06]"
         >
           <button
             type="button"
@@ -280,7 +281,7 @@ export function BotMissionPanel({
             aria-selected={activeTab === "queue"}
             onClick={() => setActiveTab("queue")}
             className={cn(
-              "inline-flex min-w-0 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+              "inline-flex h-7 min-w-0 cursor-pointer items-center justify-center gap-1 rounded-md px-1.5 text-xs font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
               activeTab === "queue"
                 ? "bg-background text-foreground shadow-2xs"
                 : "text-muted-foreground hover:text-foreground",
@@ -288,7 +289,7 @@ export function BotMissionPanel({
           >
             <span className="truncate">{gt`Needs your call`}</span>
             {needsYou.length > 0 ? (
-              <span className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-warning/15 px-1 text-2xs font-medium tabular-nums text-warning-foreground">
+              <span className="shrink-0 text-2xs font-semibold tabular-nums text-warning-foreground">
                 {needsYou.length}
               </span>
             ) : null}
@@ -299,7 +300,7 @@ export function BotMissionPanel({
             aria-selected={activeTab === "fleet"}
             onClick={() => setActiveTab("fleet")}
             className={cn(
-              "inline-flex min-w-0 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+              "inline-flex h-7 min-w-0 cursor-pointer items-center justify-center gap-1 rounded-md px-1.5 text-xs font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
               activeTab === "fleet"
                 ? "bg-background text-foreground shadow-2xs"
                 : "text-muted-foreground hover:text-foreground",
@@ -307,7 +308,7 @@ export function BotMissionPanel({
           >
             <span className="truncate">{gt`Active & deliveries`}</span>
             {activeFleetCount > 0 ? (
-              <span className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-secondary px-1 text-2xs font-medium tabular-nums text-muted-foreground">
+              <span className="shrink-0 text-2xs tabular-nums text-muted-foreground">
                 {activeFleetCount}
               </span>
             ) : null}
@@ -386,7 +387,7 @@ function MissionQueueTab({
 
   if (loading) {
     return (
-      <div className="flex min-h-0 flex-1 items-center gap-2 px-4 py-4 text-xs text-muted-foreground">
+      <div className="flex items-center gap-2 px-4 py-3 text-xs text-muted-foreground">
         <Spinner size="xs" />
         <span>{gt`Loading what needs your call…`}</span>
       </div>
@@ -395,10 +396,10 @@ function MissionQueueTab({
 
   if (failure !== null) {
     return (
-      <div className="min-h-0 flex-1 overflow-y-auto p-4">
+      <div className="px-2 pt-1 pb-2.5">
         <div
           role="alert"
-          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/70 px-2.5 py-2 text-xs"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-destructive/8 px-2.5 py-2 text-xs"
         >
           <span className="min-w-0 break-words text-destructive-foreground">
             {failure.trim() === "" ? gt`Could not load the inbox.` : failure}
@@ -413,12 +414,10 @@ function MissionQueueTab({
 
   if (firstTimeEmpty) {
     return (
-      <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-6 py-9 text-center">
-        <div className="mb-3 flex size-10 items-center justify-center rounded-xl bg-muted text-muted-foreground">
-          <InboxIcon aria-hidden strokeWidth={1.5} className="size-5" />
-        </div>
-        <p className="text-sm font-semibold text-foreground">{gt`Nothing waiting for your call`}</p>
-        <p className="mt-1.5 max-w-64 text-xs leading-relaxed text-muted-foreground">
+      <div className="flex flex-col items-center px-4 py-6 text-center">
+        <InboxIcon aria-hidden strokeWidth={1.5} className="mb-2 size-5 text-muted-foreground/70" />
+        <p className="text-sm font-medium text-foreground">{gt`Nothing waiting for your call`}</p>
+        <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
           {gt`@mention ${{ name: botName }} in any thread or add a to-do to put it under supervision.`}
         </p>
       </div>
@@ -426,14 +425,12 @@ function MissionQueueTab({
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 py-2.5">
+    <div className="flex flex-col px-2 pt-0.5 pb-2">
       {needsYou.length === 0 ? (
-        <div className="flex flex-col items-center px-1 py-8 text-center">
-          <div className="mb-3 flex size-10 items-center justify-center rounded-xl bg-success/10 text-success">
-            <CircleCheckIcon aria-hidden strokeWidth={1.5} className="size-5" />
-          </div>
-          <p className="text-sm font-semibold text-foreground">{gt`All caught up`}</p>
-          <p className="mt-1.5 max-w-64 text-xs leading-relaxed text-muted-foreground">
+        <div className="flex flex-col items-center px-2 py-5 text-center">
+          <CircleCheckIcon aria-hidden strokeWidth={1.5} className="mb-2 size-5 text-success" />
+          <p className="text-sm font-medium text-foreground">{gt`All caught up`}</p>
+          <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
             {gt`No approvals, questions, or blockers need your decision right now.`}
           </p>
           {updates.length > 0 ? <RecentUpdates inbox={inbox} updates={updates} /> : null}
@@ -463,8 +460,10 @@ function RecentUpdates({
   const gt = useGT();
   const m = useMessages();
   return (
-    <section className="mt-5 flex w-full flex-col gap-1 border-t border-border/60 pt-3.5 text-left">
-      <h3 className="px-1 text-2xs font-medium text-muted-foreground">{gt`Recent updates`}</h3>
+    <section className="mt-4 flex w-full flex-col gap-0.5 border-t border-border/65 pt-2.5 text-left">
+      <h3 className="px-2.5 pb-0.5 text-2xs font-medium text-muted-foreground">
+        {gt`Recent updates`}
+      </h3>
       {updates.map((group) => {
         const busy = inbox.busyGroupKeys.has(group.key) || inbox.clearingAllUpdates;
         const timeLabel = formatRelativeTimeLabel(group.latestCreatedAt, undefined, m);
@@ -474,7 +473,7 @@ function RecentUpdates({
           <div
             key={group.key}
             data-bot-update-group-key={group.key}
-            className="flex min-w-0 items-start gap-2 rounded-md px-1 py-1 transition-colors hover:bg-accent/40"
+            className="flex min-w-0 items-start gap-1.5 rounded-lg px-2.5 py-1.5 transition-colors hover:bg-black/[0.035] dark:hover:bg-white/[0.08]"
           >
             <button
               type="button"
@@ -484,18 +483,18 @@ function RecentUpdates({
               }}
               className="flex min-w-0 flex-1 cursor-pointer flex-col gap-0.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default"
             >
-              <div className="flex min-w-0 items-baseline gap-2">
-                {timeLabel !== "" ? (
-                  <span className="shrink-0 text-2xs tabular-nums text-muted-foreground">
-                    {timeLabel}
-                  </span>
-                ) : null}
+              <div className="flex min-w-0 items-baseline justify-between gap-2">
                 <span
                   data-privacy="title"
                   className="min-w-0 flex-1 truncate text-xs font-medium text-foreground"
                 >
                   {group.targetTitle}
                 </span>
+                {timeLabel !== "" ? (
+                  <span className="shrink-0 text-2xs tabular-nums text-muted-foreground">
+                    {timeLabel}
+                  </span>
+                ) : null}
               </div>
               {summary.trim() !== "" ? (
                 <span
@@ -507,15 +506,14 @@ function RecentUpdates({
               ) : null}
             </button>
             {inbox.permissions.canDismiss ? (
-              <Button
-                size="icon-micro"
-                variant="ghost-muted"
+              <ThreadDetailsControl
+                part="icon"
                 disabled={busy}
                 aria-label={gt`Dismiss update`}
                 onClick={() => void inbox.dismissGroup(group)}
               >
                 {busy ? <Spinner size="xs" /> : <XIcon className="size-3" aria-hidden />}
-              </Button>
+              </ThreadDetailsControl>
             ) : null}
           </div>
         );
@@ -709,26 +707,27 @@ function MissionDecisionCard({
   return (
     <article
       data-bot-inbox-card-id={item.id}
-      className="flex min-w-0 flex-col gap-2 border-b border-border/60 px-1 py-3 first:pt-1.5 last:border-b-0"
+      className="flex min-w-0 flex-col gap-1.5 border-b border-border/60 px-2.5 py-2.5 first:pt-2 last:border-b-0"
     >
-      <div className="flex min-w-0 items-center gap-2">
+      <div className="flex min-w-0 items-center justify-between gap-2">
         <span className="flex shrink-0">
           <Badge variant={kindBadgeVariant(item)} size="sm">
             {m(BOT_ROUTER_INBOX_KIND_LABELS[item.kind])}
           </Badge>
         </span>
-        <button
-          type="button"
-          data-privacy="title"
-          onClick={openTarget}
-          className="min-w-0 flex-1 cursor-pointer truncate text-left text-sm font-semibold text-foreground outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-        >
-          {item.targetTitle}
-        </button>
         {timeLabel !== "" ? (
-          <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{timeLabel}</span>
+          <span className="shrink-0 text-2xs tabular-nums text-muted-foreground">{timeLabel}</span>
         ) : null}
       </div>
+
+      <button
+        type="button"
+        data-privacy="title"
+        onClick={openTarget}
+        className="min-w-0 cursor-pointer line-clamp-2 text-left text-xs font-semibold leading-snug text-foreground outline-none transition-colors hover:text-foreground/75 focus-visible:rounded focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+      >
+        {item.targetTitle}
+      </button>
 
       {summaryBody.trim() !== "" ? (
         <p
@@ -795,7 +794,7 @@ function MissionDecisionCard({
       {item.kind === "approval" && approvalPrompt !== "" ? (
         <div
           data-privacy="message"
-          className="truncate rounded-lg border border-border/60 bg-muted/50 px-2.5 py-1.5 font-mono text-xs text-foreground/90"
+          className="truncate rounded-lg bg-black/[0.035] px-2.5 py-1.5 font-mono text-xs text-foreground/90 dark:bg-white/[0.06]"
         >
           {approvalPrompt}
         </div>
@@ -825,7 +824,7 @@ function MissionDecisionCard({
       ) : null}
 
       {issueCreate !== undefined ? (
-        <div className="flex min-w-0 flex-col gap-1.5 rounded-lg border border-border/60 bg-muted/30 px-2.5 py-2 text-2xs">
+        <div className="flex min-w-0 flex-col gap-1.5 rounded-lg bg-black/[0.035] px-2.5 py-2 text-2xs dark:bg-white/[0.06]">
           <div className="flex min-w-0 flex-wrap items-center gap-1.5">
             {issueTrackerLabel !== null ? (
               <Badge variant="secondary" size="sm">
@@ -859,7 +858,7 @@ function MissionDecisionCard({
       ) : null}
 
       {triage !== undefined && triageExpanded ? (
-        <div className="grid grid-cols-[3.25rem_minmax(0,1fr)] gap-x-2 gap-y-1 rounded-lg bg-muted/50 px-2.5 py-1.5 text-2xs leading-relaxed">
+        <div className="grid grid-cols-[2.75rem_minmax(0,1fr)] gap-x-2 gap-y-1 rounded-lg bg-black/[0.035] px-2.5 py-1.5 text-2xs leading-relaxed dark:bg-white/[0.06]">
           <span className="font-medium text-muted-foreground">{gt`Files`}</span>
           <span
             data-privacy={triage.suspectedFiles.length > 0 ? "message" : undefined}
@@ -1321,28 +1320,28 @@ function MissionFleetTab({
   };
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 py-2.5">
-        <div className="flex shrink-0 flex-col gap-2 border-b border-border/60 pb-2">
-          <div className="flex min-w-0 items-center justify-between gap-2">
-            <span className="min-w-0 truncate text-xs tabular-nums text-muted-foreground">
+    <div className="flex min-w-0 flex-col">
+      <div className="flex min-w-0 flex-col px-2 pt-0.5 pb-1.5">
+        <div className="flex shrink-0 flex-col gap-1.5 pb-1">
+          <div className="flex min-h-8 min-w-0 items-center justify-between gap-1.5 px-2.5">
+            <span className="min-w-0 truncate text-2xs tabular-nums text-muted-foreground">
               {summaryLabel}
             </span>
-            <Button
-              size="xs"
-              variant="ghost"
+            <ThreadDetailsControl
+              part="meta"
               aria-expanded={healthOpen}
               onClick={() => setHealthOpen((value) => !value)}
+              className="shrink-0"
             >
               <span
                 aria-hidden
                 className={cn("size-1.5 shrink-0 rounded-full", WATCHDOG_TONE_DOT[healthTone])}
               />
               <span className="tabular-nums">{healthLabel}</span>
-            </Button>
+            </ThreadDetailsControl>
           </div>
           {healthOpen ? (
-            <div className="flex flex-col gap-2 rounded-lg border border-border/60 bg-muted/30 px-2.5 py-2 text-xs">
+            <div className="mx-0.5 flex flex-col gap-2 rounded-lg bg-black/[0.035] px-2.5 py-2 text-xs dark:bg-white/[0.06]">
               {watchdogError !== null ? (
                 <p role="alert" className="text-destructive-foreground">
                   {watchdogError}
@@ -1401,13 +1400,13 @@ function MissionFleetTab({
           ) : null}
         </div>
 
-        <div className="flex flex-col gap-3 pt-2.5 pb-1">
+        <div className="flex flex-col gap-2 pb-0.5">
           {fleet.activeRows.length === 0 ? (
-            <p className="py-2 text-center text-xs text-muted-foreground">
+            <p className="px-2.5 py-3 text-center text-xs text-muted-foreground">
               {gt`No active supervision sessions.`}
             </p>
           ) : (
-            <ul className="flex flex-col divide-y divide-border/60">
+            <ul className="flex flex-col divide-y divide-border/50">
               {fleet.activeRows.map((row) => {
                 const expanded = expandedRowId === row.threadId;
                 const canDiagnose = row.circuitOpen || row.faultSummary !== null;
@@ -1423,9 +1422,9 @@ function MissionFleetTab({
                   <li
                     key={row.threadId}
                     data-bot-fleet-row-id={row.threadId}
-                    className="flex min-w-0 flex-col gap-1 py-2 first:pt-0 last:pb-0"
+                    className="flex min-w-0 flex-col gap-1 py-2 first:pt-1 last:pb-0.5"
                   >
-                    <div className="flex min-w-0 items-center gap-2">
+                    <div className="flex min-w-0 items-center gap-1.5 px-2.5">
                       <span
                         aria-hidden
                         className={cn(
@@ -1437,14 +1436,13 @@ function MissionFleetTab({
                         type="button"
                         data-privacy="title"
                         onClick={() => onOpenThread(row.threadId)}
-                        className="min-w-0 flex-1 cursor-pointer truncate text-left text-sm font-medium text-foreground outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                        className="min-w-0 flex-1 cursor-pointer truncate text-left text-xs font-medium text-foreground outline-none transition-colors hover:text-foreground/75 focus-visible:rounded focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                       >
                         {row.title}
                       </button>
                       {expandable ? (
-                        <Button
-                          size="xs"
-                          variant="ghost-muted"
+                        <ThreadDetailsControl
+                          part="meta"
                           aria-expanded={expanded}
                           onClick={() => setExpandedRowId(expanded ? null : row.threadId)}
                         >
@@ -1453,27 +1451,26 @@ function MissionFleetTab({
                             aria-hidden
                             strokeWidth={1.5}
                             className={cn(
-                              "size-3.5 shrink-0 transition-transform",
+                              "size-3 shrink-0 transition-transform",
                               !expanded && "-rotate-90",
                             )}
                           />
-                        </Button>
+                        </ThreadDetailsControl>
                       ) : (
-                        <Button
-                          size="icon-xs"
-                          variant="ghost-muted"
+                        <ThreadDetailsControl
+                          part="icon"
                           aria-label={gt`Open thread`}
                           onClick={() => onOpenThread(row.threadId)}
                         >
-                          <ArrowUpRightIcon aria-hidden strokeWidth={1.5} />
-                        </Button>
+                          <ArrowUpRightIcon className="size-3.5" aria-hidden strokeWidth={1.5} />
+                        </ThreadDetailsControl>
                       )}
                     </div>
-                    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 pl-4 text-2xs text-muted-foreground">
+                    <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 ps-5.5 pe-2.5 text-2xs text-muted-foreground">
                       {row.projectTitle !== null ? (
                         <span
                           data-privacy="project"
-                          className="max-w-40 min-w-0 truncate font-mono"
+                          className="max-w-32 min-w-0 truncate font-mono"
                         >
                           {row.projectIsScratch === true ? gt`No project` : row.projectTitle}
                         </span>
@@ -1501,7 +1498,7 @@ function MissionFleetTab({
                     </div>
 
                     {expanded ? (
-                      <div className="mt-1 ml-4 flex flex-col gap-2 rounded-lg border border-border/60 bg-muted/30 p-2.5">
+                      <div className="mx-0.5 mt-1 flex flex-col gap-2 rounded-lg bg-black/[0.035] p-2.5 dark:bg-white/[0.06]">
                         {row.faultSummary !== null ? (
                           <div className="flex flex-col gap-0.5">
                             <span className="text-2xs font-medium text-destructive-foreground">
@@ -1632,11 +1629,11 @@ function MissionFleetTab({
           )}
 
           {fleet.unlinkedDeliveries.length > 0 ? (
-            <section className="flex flex-col gap-1">
-              <h3 className="px-0.5 text-2xs font-medium text-muted-foreground">
+            <section className="flex flex-col gap-0.5 border-t border-border/65 pt-2">
+              <h3 className="px-2.5 pb-0.5 text-2xs font-medium text-muted-foreground">
                 {gt`Other deliveries`}
               </h3>
-              <div className="flex flex-col gap-1">
+              <div className="flex flex-col gap-0.5">
                 {fleet.unlinkedDeliveries.map((item) => {
                   const deliveryLabel = deliveryChipLabel(item, m);
                   return (
@@ -1644,7 +1641,7 @@ function MissionFleetTab({
                       key={item.id}
                       type="button"
                       onClick={() => openWorkItem(item)}
-                      className="flex min-w-0 cursor-pointer flex-col items-start gap-1 rounded-lg border border-border/60 bg-background/50 px-2.5 py-1.5 text-left outline-none transition-colors hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                      className="flex min-w-0 cursor-pointer flex-col items-start gap-1 rounded-lg px-2.5 py-1.5 text-left outline-none transition-colors hover:bg-black/[0.035] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring dark:hover:bg-white/[0.08]"
                     >
                       <span
                         data-privacy="title"
@@ -1665,12 +1662,12 @@ function MissionFleetTab({
           ) : null}
 
           {fleet.pausedRows.length > 0 ? (
-            <section className="flex flex-col gap-1">
-              <button
-                type="button"
+            <section className="flex flex-col gap-0.5 border-t border-border/65 pt-2">
+              <ThreadDetailsControl
+                part="row"
+                tone="muted"
                 aria-expanded={pausedOpen}
                 onClick={() => setPausedOpen((value) => !value)}
-                className="flex w-fit cursor-pointer items-center gap-1 rounded-md py-1 text-left text-2xs font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
               >
                 <ChevronDownIcon
                   aria-hidden
@@ -1680,14 +1677,16 @@ function MissionFleetTab({
                     !pausedOpen && "-rotate-90",
                   )}
                 />
-                {gt`Paused supervision (${{ count: fleet.pausedRows.length }})`}
-              </button>
+                <span className="truncate text-2xs">
+                  {gt`Paused supervision (${{ count: fleet.pausedRows.length }})`}
+                </span>
+              </ThreadDetailsControl>
               {pausedOpen ? (
-                <ul className="flex flex-col gap-1">
+                <ul className="flex flex-col gap-0.5">
                   {fleet.pausedRows.map((row) => (
                     <li
                       key={row.id}
-                      className="flex min-w-0 items-center gap-2 rounded-lg border border-border/60 bg-background/50 px-2.5 py-1.5"
+                      className="flex min-w-0 items-center gap-2 rounded-lg px-2.5 py-1.5 transition-colors hover:bg-black/[0.035] dark:hover:bg-white/[0.08]"
                     >
                       <div className="flex min-w-0 flex-1 flex-col">
                         <button
@@ -1882,18 +1881,18 @@ function MissionTodoDock({
   return (
     <section
       aria-label={gt`To do`}
-      className="flex shrink-0 flex-col gap-1.5 border-t border-border px-4 py-3"
+      className="flex shrink-0 flex-col gap-1.5 border-t border-border/65 px-2 pt-2 pb-2.5"
     >
-      <div className="flex min-w-0 items-center gap-2">
-        <h3 className="text-xs font-medium text-foreground">{gt`To do`}</h3>
-        <span className="text-2xs tabular-nums text-muted-foreground">{todos.length}</span>
-        <span className="ml-auto flex shrink-0">
-          <Button size="xs" variant="ghost" onClick={onOpenLedger}>
-            {gt`Full ledger`}
-          </Button>
+      <div className="flex min-h-8 min-w-0 items-center justify-between gap-2 px-2.5">
+        <span className="flex min-w-0 items-center gap-1.5">
+          <h3 className="text-2xs font-medium text-muted-foreground">{gt`To do`}</h3>
+          <span className="text-2xs tabular-nums text-muted-foreground/80">{todos.length}</span>
         </span>
+        <ThreadDetailsControl part="meta" onClick={onOpenLedger}>
+          {gt`Full ledger`}
+        </ThreadDetailsControl>
       </div>
-      <div className="flex min-w-0 items-center gap-1.5">
+      <div className="flex min-w-0 items-center gap-1.5 px-2">
         <Input
           size="sm"
           value={todoTitle}
@@ -1916,13 +1915,13 @@ function MissionTodoDock({
         {busyKey === "create" ? <Spinner size="xs" /> : null}
       </div>
       {todos.length === 0 ? (
-        <p className="px-1 py-1 text-2xs text-muted-foreground">{gt`No open todos.`}</p>
+        <p className="px-2.5 py-1 text-2xs text-muted-foreground">{gt`No open todos.`}</p>
       ) : (
         <div className="flex max-h-36 flex-col gap-0.5 overflow-y-auto">
           {todos.map((todo) => (
             <div
               key={todo.id}
-              className="flex min-w-0 items-center gap-1.5 rounded-md px-1 py-1 hover:bg-accent/50"
+              className="flex min-h-8 min-w-0 items-center gap-1.5 rounded-lg px-2.5 transition-colors hover:bg-black/[0.035] dark:hover:bg-white/[0.08]"
             >
               <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-muted-foreground/60" />
               <button
@@ -1933,12 +1932,11 @@ function MissionTodoDock({
               >
                 {todo.title}
               </button>
-              <Button size="xs" variant="ghost" onClick={() => startThreadForTodo(todo)}>
+              <ThreadDetailsControl part="meta" onClick={() => startThreadForTodo(todo)}>
                 {gt`Start thread`}
-              </Button>
-              <Button
-                size="icon-micro"
-                variant="ghost-muted"
+              </ThreadDetailsControl>
+              <ThreadDetailsControl
+                part="icon"
                 aria-label={gt`Archive`}
                 disabled={!canMutateWorkItem || busyKey !== null}
                 onClick={() => void archiveTodo(todo)}
@@ -1946,9 +1944,9 @@ function MissionTodoDock({
                 {busyKey === `${todo.id}:archive` ? (
                   <Spinner size="xs" />
                 ) : (
-                  <CheckIcon aria-hidden strokeWidth={1.5} />
+                  <CheckIcon className="size-3.5" aria-hidden strokeWidth={1.5} />
                 )}
-              </Button>
+              </ThreadDetailsControl>
             </div>
           ))}
         </div>

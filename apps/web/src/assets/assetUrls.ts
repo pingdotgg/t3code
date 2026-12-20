@@ -20,7 +20,7 @@ import { useState } from "react";
 import { assetEnvironment } from "~/state/assets";
 import { useFilesystemReadAccess } from "~/state/filesystem";
 import { environmentPresentations } from "~/state/presentation";
-import { usePreparedConnection } from "~/state/session";
+import { readPreparedConnection, usePreparedConnection } from "~/state/session";
 import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
 
 export { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
@@ -88,21 +88,39 @@ export function useShownImageAssetUrlState(
   return state._tag === "Success" ? state : (next?.state ?? state);
 }
 
+function resolveLiveAssetUrl(environmentId: EnvironmentId, relativeUrl: string): string | null {
+  const connection = readPreparedConnection(environmentId);
+  return connection === null ? null : resolveAssetUrl(connection.httpBaseUrl, relativeUrl);
+}
+
 export function useAssetUrlRefresh(
   environmentId: EnvironmentId | null,
   resource: AssetResource | null,
 ): () => Promise<string | null> {
-  const connection = usePreparedConnection(environmentId);
-  const httpBaseUrl = connection._tag === "Some" ? connection.value.httpBaseUrl : null;
   const refresh = useAtomQueryRunner(assetEnvironment.createUrl, {
     reportFailure: false,
     refresh: true,
   });
   return async () => {
-    if (environmentId === null || resource === null || httpBaseUrl === null) return null;
+    if (environmentId === null || resource === null) return null;
     const result = await refresh({ environmentId, input: { resource } });
     if (result._tag === "Failure") throw squashAtomCommandFailure(result);
-    return resolveAssetUrl(httpBaseUrl, result.value.relativeUrl);
+    return resolveLiveAssetUrl(environmentId, result.value.relativeUrl);
+  };
+}
+
+/** Re-mints a fresh signed URL against the latest live connection when an image load fails. */
+export function useAssetResourceRefresher(
+  environmentId: EnvironmentId,
+): (resource: AssetResource) => Promise<string | null> {
+  const refresh = useAtomQueryRunner(assetEnvironment.createUrl, {
+    reportFailure: false,
+    refresh: true,
+  });
+  return async (resource) => {
+    const result = await refresh({ environmentId, input: { resource } });
+    if (result._tag !== "Success") return null;
+    return resolveLiveAssetUrl(environmentId, result.value.relativeUrl);
   };
 }
 
