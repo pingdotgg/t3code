@@ -336,3 +336,46 @@ it("keeps inline and prose drive paths as written on a host that cannot open the
     "Open app.ts · C:/work · L42, a.md and app.ts · work/src.",
   ]);
 });
+
+it("keeps simple inline identifiers and snake_case on the plain-text path", () => {
+  expect(assistantSegments("Use `getCurrentUser` to read `user_id` for customer 997.")).toEqual([
+    "Use getCurrentUser to read user_id for customer 997.",
+  ]);
+  expect(
+    assistantSegments("Check user_id and account_status on customer 997 before saving."),
+  ).toEqual(["Check user_id and account_status on customer 997 before saving."]);
+  expect(assistantSegments("before`user_id`after")).toEqual(["beforeuser_idafter"]);
+  expect(assistantSegments("foo_bar_baz and a_1 and 1_a")).toEqual(["foo_bar_baz and a_1 and 1_a"]);
+});
+
+it.each([
+  {
+    role: "assistant",
+    text: "Keep `user_id literal",
+    expected: ["Keep `user_id literal"],
+  },
+  { role: "assistant", text: "``user_id``", expected: ["user_id"] },
+  { role: "assistant", text: "`user id`", expected: ["user id"] },
+  { role: "assistant", text: "`user_id\nnext`", expected: ["user_id next"] },
+  { role: "assistant", text: "Use _user_id_ here", expected: ["Use user_id here"] },
+  {
+    role: "assistant",
+    text: "`before`user_id`after`",
+    expected: ["beforeuser_idafter"],
+  },
+  {
+    role: "assistant",
+    text: "See **account** 997 in [auth.ts](src/auth.ts) for `user_id`.",
+    expected: ["See account 997 in auth.ts for user_id."],
+  },
+  {
+    role: "user",
+    text: "Use `user_id`.\nCheck `account_status`.",
+    expected: ["Use user_id.", " Check account_status."],
+  },
+] as const)(
+  "matches the Markdown renderer for $role code and underscore edge case: $text",
+  ({ role, text, expected }) => {
+    expect(searchableMessageSegments({ role, text, streaming: false })).toEqual(expected);
+  },
+);

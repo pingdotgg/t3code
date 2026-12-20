@@ -115,14 +115,22 @@ interface TextTree {
   readonly children?: ReadonlyArray<TextTree>;
 }
 
-// Any character or line-boundary pattern that could trigger CommonMark, GFM autolinks/tables,
+// Characters and line boundaries that could trigger CommonMark, GFM autolinks/tables,
 // file-path autolinking, HTML/entities, Codex directives, insights, skill mentions (`\p{Sc}`),
-// or line-whitespace trimming.
+// or line-whitespace trimming. GFM also accepts www. after an underscore.
 const PLAIN_TEXT_DISQUALIFIER =
-  /[\u0000-\u0009\u000B-\u001F\u007F\uFEFF*_`~[\]{}<>&\\/|@★\p{Sc}]|(?:^|\n)(?: |[#>=+:-]|\d{1,9}[.)](?:[ \n]|$))| (?=\n|$)|:[A-Za-z:]|\bwww\.|\b(?:mailto|xmpp):/iu;
+  /[\u0000-\u0009\u000B-\u001F\u007F\uFEFF*~[\]{}<>&\\/|@★\p{Sc}]|(?:^|\n)(?: |[#>=+:-]|\d{1,9}[.)](?:[ \n]|$))| (?=\n|$)|:[A-Za-z:]|(?:\b|_)www\.|\b(?:mailto|xmpp):/iu;
 
 function plainTextThreadFindSegments(markdown: string, preserveBreaks: boolean): string[] | null {
   if (PLAIN_TEXT_DISQUALIFIER.test(markdown)) return null;
+  // An underscore between letters or digits cannot delimit emphasis in CommonMark.
+  if (markdown.includes("_") && /(?<![a-z0-9])_|_(?![a-z0-9])/i.test(markdown)) return null;
+  if (markdown.includes("`")) {
+    // A single-backtick identifier displays verbatim and cannot become a file chip.
+    if (markdown.includes("``")) return null;
+    markdown = markdown.replace(/`(\w+)`/g, "$1");
+    if (markdown.includes("`")) return null;
+  }
   let start = 0;
   let end = markdown.length;
   while (start < end && markdown[start] === "\n") start++;

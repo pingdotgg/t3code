@@ -649,6 +649,67 @@ describe("V2 thread find", () => {
       assert.equal(historyError._tag, "ProjectionStoreThreadNotFoundError");
     }).pipe(Effect.provide(layerTest)),
   );
+
+  it.effect.each(["more-identifiers", "more-markdown"] as const)(
+    "keeps matches, counts, and navigation for the %s identifier mix",
+    (mix) =>
+      Effect.gen(function* () {
+        const projection = yield* setup;
+        const example = (i: number) => {
+          if (mix === "more-markdown" && i % 5 === 0)
+            return `Read the current account details of customer ${i} before saving.`;
+          const part = mix === "more-markdown" && (i % 5 === 1 || i % 5 === 3) ? 4 : i % 5;
+          if (part === 4) return `See **account** ${i} in [auth.ts](src/auth.ts) for \`user_id\`.`;
+          if (part === 3) return `Check user_id and account_status on customer ${i} before saving.`;
+          return `Use \`getCurrentUser\` to read \`user_id\` for customer ${i}.`;
+        };
+        yield* putItems(
+          Array.from({ length: 1000 }, (_, i) =>
+            item(`message:${i}`, i, example(i), i % 2 ? "assistant_message" : "user_message"),
+          ),
+        );
+        const late = yield* projection.searchThread({ threadId, query: "customer 997" });
+        assert.equal(late.totalMatches, 1);
+        assert.deepEqual(late.match, { entryId: "message:997", runId, occurrence: 0 });
+        assert.deepEqual(
+          late.navigation?.map((entry) => entry.entryId),
+          ["message:997"],
+        );
+        const identifiers = yield* projection.searchThread({
+          threadId,
+          query: "user_id",
+          start: { entryId: "message:997", occurrence: 0 },
+        });
+        assert.equal(identifiers.totalMatches, mix === "more-markdown" ? 800 : 1000);
+        assert.deepEqual(identifiers.match, { entryId: "message:997", runId, occurrence: 0 });
+        assert.include(identifiers.navigation?.map((entry) => entry.entryId) ?? [], "message:997");
+        assert.equal(
+          (yield* projection.searchThread({
+            threadId,
+            query: "user_id",
+            start: { entryId: "message:997", occurrence: 0 },
+            offset: 1,
+          })).match?.entryId,
+          "message:998",
+        );
+        assert.equal(
+          (yield* projection.searchThread({
+            threadId,
+            query: "user_id",
+            start: { entryId: "message:997", occurrence: 0 },
+            offset: -1,
+          })).match?.entryId,
+          "message:996",
+        );
+        const warm = yield* projection.searchThread({ threadId, query: "user_id" });
+        assert.equal(warm.totalMatches, identifiers.totalMatches);
+        assert.equal(
+          (yield* projection.searchThread({ threadId, query: "no-such-value" })).totalMatches,
+          0,
+        );
+        assert.equal((yield* projection.searchThread({ threadId, query: "`" })).totalMatches, 0);
+      }).pipe(Effect.provide(layerTest)),
+  );
 });
 
 describe("V2 history materialization", () => {
