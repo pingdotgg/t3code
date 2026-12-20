@@ -91,6 +91,7 @@ import {
   parseFloatingBotGlassFrame,
   planFloatingBotThrow,
   recoverFloatingBotBoundsForDisplays,
+  revealFloatingBotPanel,
   wrapElectronFloatingBotWindow,
   type FloatingBotCursorSample,
   type FloatingBotNativeGlass,
@@ -853,10 +854,17 @@ export const make = Effect.gen(function* () {
   readElectronApp()?.once?.("will-quit", unregisterFloatingBotShortcut);
 
   const registerFloatingBotShortcut = (accelerator: string | null): boolean => {
-    unregisterFloatingBotShortcut();
     const trimmed = accelerator?.trim() ?? "";
-    if (trimmed === "") return true;
     const globalShortcut = readElectronGlobalShortcut();
+    if (
+      trimmed !== "" &&
+      trimmed === registeredFloatingBotAccelerator &&
+      (typeof globalShortcut?.isRegistered !== "function" || globalShortcut.isRegistered(trimmed))
+    ) {
+      return true;
+    }
+    unregisterFloatingBotShortcut();
+    if (trimmed === "") return true;
     if (typeof globalShortcut?.register !== "function") return false;
     try {
       const registered = globalShortcut.register(trimmed, () => {
@@ -1307,7 +1315,6 @@ export const make = Effect.gen(function* () {
             alwaysOnTop: true,
             backgroundColor: "#00000000",
             ...(environment.platform === "darwin" ? { type: "panel" as const } : {}),
-            ...(environment.platform === "win32" ? { backgroundMaterial: "acrylic" as const } : {}),
           },
         };
       }
@@ -2235,10 +2242,9 @@ export const make = Effect.gen(function* () {
         // A click on the transparent margin must reach the app below before the pointer has moved.
         const overMargin = isPointOverFloatingBotMargin(cursor, panel.getBounds());
         floatingBotIgnoreMouse = overMargin;
+        panel.setIgnoreMouseEvents(false);
+        revealFloatingBotPanel(panel, environment.platform);
         if (overMargin) panel.setIgnoreMouseEvents(true, { forward: true });
-        else panel.setIgnoreMouseEvents(false);
-        panel.show();
-        panel.focus();
         if (floatingBotPanel) floatingBotPlacement.warmUp(floatingBotPanel);
         if (overMargin) startFloatingBotHoverWatch();
       });
@@ -2304,10 +2310,20 @@ export const make = Effect.gen(function* () {
     }),
     setFloatingBotShortcut: Effect.fn("desktop.window.setFloatingBotShortcut")(
       function* (accelerator) {
-        return yield* Effect.sync(() => {
+        const registered = yield* Effect.sync(() => {
           floatingBotShortcutConfigured = true;
           return registerFloatingBotShortcut(accelerator);
         });
+        yield* Effect.annotateCurrentSpan({
+          accelerator: accelerator ?? null,
+          registered,
+        });
+        if (accelerator !== null && accelerator.trim() !== "" && !registered) {
+          yield* logWindowWarning("failed to register floating bot global shortcut", {
+            accelerator,
+          });
+        }
+        return registered;
       },
     ),
     runMainContentsCommand: Effect.fn("desktop.window.runMainContentsCommand")(function* (command) {

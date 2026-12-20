@@ -10849,6 +10849,11 @@
   "de15a761c845d969": "Résultat précédent",
   "0a64b8e3c2f85eed": "Résultat suivant",
   "a5c773ea160bd33a": "Fermer la recherche",
+  "fe9f048043973ae1": "Raccourci du bot indisponible",
+  "b041322ef466203a": [
+    ["shortcut"],
+    " est déjà utilisé par une autre app, le raccourci global du bot n’a donc pas pu être enregistré."
+  ],
   "4a4f474fd09e90fd": ["Déplacement vers ", ["machine"]],
   "735861fe5a3126ac": ["Se poursuit sur ", ["machine"]],
   "54636ba8f7b5d514": "Ce fil a été déplacé ici via un lien limité",

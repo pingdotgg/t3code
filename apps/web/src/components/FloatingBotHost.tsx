@@ -53,7 +53,7 @@ import {
 } from "../floatingBotStore";
 import { SideThreadPanelContext } from "../hooks/useSideThreadTrigger";
 import { useStableCallback } from "../hooks/useStableCallback";
-import { resolveShortcutCommand } from "../keybindings";
+import { resolveShortcutCommand, shortcutLabelForCommand } from "../keybindings";
 import {
   botToggleAcceleratorFromKeybindings,
   buildFloatingBotGlassFrame,
@@ -78,6 +78,7 @@ import { cn } from "../lib/utils";
 import { startWorkspaceFocusIn } from "../lib/workspaceFocus";
 import type { AppRouter } from "../router";
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import { isInsideKeybindingCapture } from "../shortcuts/dispatcher";
 import { botTargetAtom } from "../state/bot";
 import type { ChatFileAttachment } from "../types";
 import { useQuietThreadShell } from "../state/entities";
@@ -106,6 +107,8 @@ import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "
 import { PortalContainerContext } from "./ui/portal-container";
 import { SharedTooltipProvider } from "./ui/shared-tooltip";
 import { Spinner } from "./ui/spinner";
+import { stackedThreadToast, toastManager } from "./ui/toast";
+import { keybindingSearchAnchorId } from "./settings/settingsSearch";
 
 const DRAG_THRESHOLD_PX = 3;
 const DRAG_BAR_HEIGHT_PX = 28;
@@ -248,6 +251,7 @@ function isClientPointInsideBox(
 }
 
 export function FloatingBotHost() {
+  const gt = useGT();
   const router = useRouter();
   const target = useAtomValue(botTargetAtom);
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
@@ -255,6 +259,51 @@ export function FloatingBotHost() {
   const open = useFloatingBotStore((state) => state.open);
   const mounted = useFloatingBotStore((state) => state.mounted);
   const hasTarget = target !== null;
+  const shortcutAccelerator = hasTarget ? botToggleAcceleratorFromKeybindings(keybindings) : null;
+  const shortcutLabel = shortcutLabelForCommand(keybindings, "bot.toggle") ?? shortcutAccelerator;
+  const shortcutGenerationRef = useRef(0);
+  const lastFailedShortcutRef = useRef<string | null>(null);
+  const failedShortcutToastIdRef = useRef<ReturnType<typeof toastManager.add> | null>(null);
+
+  const dismissFailedShortcutToast = useStableCallback(() => {
+    if (failedShortcutToastIdRef.current !== null) {
+      toastManager.close(failedShortcutToastIdRef.current);
+      failedShortcutToastIdRef.current = null;
+    }
+  });
+
+  const notifyShortcutUnavailable = useStableCallback((accelerator: string) => {
+    if (lastFailedShortcutRef.current === accelerator) return;
+    lastFailedShortcutRef.current = accelerator;
+    dismissFailedShortcutToast();
+    const shortcut = shortcutLabel ?? accelerator;
+    const toastId = toastManager.add(
+      stackedThreadToast({
+        type: "warning",
+        title: gt`Bot shortcut unavailable`,
+        description: gt`${{ shortcut }} is already in use by another app, so the global bot shortcut could not be registered.`,
+        timeout: 12_000,
+        actionProps: {
+          children: gt`Change shortcut`,
+          onClick: () => {
+            dismissFailedShortcutToast();
+            void router.navigate({
+              to: "/settings/keybindings",
+              hash: keybindingSearchAnchorId("bot.toggle"),
+            });
+          },
+        },
+        data: {
+          onClose: () => {
+            if (failedShortcutToastIdRef.current === toastId) {
+              failedShortcutToastIdRef.current = null;
+            }
+          },
+        },
+      }),
+    );
+    failedShortcutToastIdRef.current = toastId;
+  });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers Electron global shortcut listener and cleans up pre-warmed NSPanel on unmount
   useEffect(() => {
@@ -275,15 +324,19 @@ export function FloatingBotHost() {
         void toggleFloatingBot();
         return;
       }
+      if (isInsideKeybindingCapture(document.activeElement)) return;
       toggleBotPane(router);
       // A pop-out had the focus, so the pane is in the main window behind it.
       if (!document.hasFocus()) void window.desktopBridge?.revealWindow();
     });
     return () => {
+      shortcutGenerationRef.current += 1;
+      lastFailedShortcutRef.current = null;
+      dismissFailedShortcutToast();
       stopToggle?.();
       destroyFloatingBotSurface();
     };
-  }, [router]);
+  }, [dismissFailedShortcutToast, router]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pre-warms the hidden NSPanel once a bot machine is available so Alt+` opens immediately
   useEffect(() => {
@@ -291,12 +344,23 @@ export function FloatingBotHost() {
     void ensureFloatingBotSurface();
   }, [hasTarget]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps Electron's global Alt+` shortcut aligned with the user's resolved bot.toggle keybinding and unregisters when no bot machine exists
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps Electron's global bot shortcut aligned with the user's resolved bot.toggle keybinding and warns when another app owns it
   useEffect(() => {
     if (!isElectron || typeof window.desktopBridge?.setFloatingBotShortcut !== "function") return;
-    const accelerator = hasTarget ? botToggleAcceleratorFromKeybindings(keybindings) : null;
-    void window.desktopBridge.setFloatingBotShortcut(accelerator);
-  }, [hasTarget, keybindings]);
+    const generation = ++shortcutGenerationRef.current;
+    void window.desktopBridge
+      .setFloatingBotShortcut(shortcutAccelerator)
+      .then((registered) => {
+        if (generation !== shortcutGenerationRef.current) return;
+        if (shortcutAccelerator === null || registered) {
+          lastFailedShortcutRef.current = null;
+          dismissFailedShortcutToast();
+          return;
+        }
+        notifyShortcutUnavailable(shortcutAccelerator);
+      })
+      .catch(() => undefined);
+  }, [dismissFailedShortcutToast, notifyShortcutUnavailable, shortcutAccelerator]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes and hides the native panel when its last configured bot machine disconnects
   useEffect(() => {

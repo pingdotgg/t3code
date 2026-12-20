@@ -10772,6 +10772,11 @@
   "de15a761c845d969": "Coincidencia anterior",
   "0a64b8e3c2f85eed": "Coincidencia siguiente",
   "a5c773ea160bd33a": "Cerrar búsqueda",
+  "fe9f048043973ae1": "Atajo del bot no disponible",
+  "b041322ef466203a": [
+    ["shortcut"],
+    " ya está en uso por otra app, por lo que no se pudo registrar el atajo global del bot."
+  ],
   "4a4f474fd09e90fd": ["Moviendo a ", ["machine"]],
   "735861fe5a3126ac": ["Continúa en ", ["machine"]],
   "54636ba8f7b5d514": "Este hilo se movió aquí a través de un vínculo limitado",

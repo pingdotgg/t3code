@@ -10737,6 +10737,11 @@
   "de15a761c845d969": "Föregående träff",
   "0a64b8e3c2f85eed": "Nästa träff",
   "a5c773ea160bd33a": "Stäng sökningen",
+  "fe9f048043973ae1": "Kortkommando för bot ej tillgängligt",
+  "b041322ef466203a": [
+    ["shortcut"],
+    " används redan av en annan app, så det globala kortkommandot för boten kunde inte registreras."
+  ],
   "4a4f474fd09e90fd": ["Flyttas till ", ["machine"]],
   "735861fe5a3126ac": ["Fortsätter på ", ["machine"]],
   "54636ba8f7b5d514": "Den här tråden flyttades hit via en begränsad länk",
