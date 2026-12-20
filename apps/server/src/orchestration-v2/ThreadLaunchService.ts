@@ -806,7 +806,7 @@ const make = Effect.gen(function* () {
           path.resolve(recorded.worktreePath) === path.resolve(worktreePath)
         ) {
           yield* worktreeRestore
-            .restore(recorded)
+            .restore(recorded, projectCommandsNow)
             .pipe(Effect.mapError(mapError(input, "provision-worktree", threadId)));
         }
       }
@@ -1322,8 +1322,10 @@ const make = Effect.gen(function* () {
                     Effect.forkChild,
                   );
                   awaitAsyncSetup = Effect.asVoid(Fiber.join(asyncSetup));
-                  // Nothing waits for a background script, so starting it is all that was owed.
-                  yield* settleOwedSetup;
+                  // Permission is asked again when the command is typed, which can follow a
+                  // startup prompt. A command never typed is still owed.
+                  if (setupOwed && (yield* setup.commandWritten ?? Effect.succeed(true)))
+                    yield* settleOwedSetup;
                 } else if (yield* awaitCompletion) {
                   yield* settleOwedSetup;
                 }

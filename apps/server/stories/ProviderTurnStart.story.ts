@@ -1,11 +1,34 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderInstanceId, ProviderSessionId, type ThreadId } from "@t3tools/contracts";
+import {
+  type Project,
+  ProjectId,
+  ProviderInstanceId,
+  ProviderSessionId,
+  type ThreadId,
+} from "@t3tools/contracts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
+
+const owedSetupProject = (workspaceRoot: string): Project => ({
+  id: ProjectId.make("project:owed-setup"),
+  title: "Project",
+  workspaceRoot,
+  repositoryIdentity: null,
+  faviconPath: null,
+  defaultModelSelection: null,
+  defaultThreadEnvMode: null,
+  scripts: [],
+  trackedFolders: [],
+  pinnedAt: null,
+  archivedAt: null,
+  createdAt: "2026-06-20T00:00:00.000Z",
+  updatedAt: "2026-06-20T00:00:00.000Z",
+  deletedAt: null,
+});
 
 describe("Spec: Provider turn startup", () => {
   const story = Story.make({
@@ -56,6 +79,47 @@ describe("Spec: Provider turn startup", () => {
         Story.emit(Provider.turnRunning(thread)),
         Story.runs(thread, ["failed", "running"]),
       );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("leaves a restored checkout's setup owed when an agent below Full access asks", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-turn-start-owed-" });
+      const setupFor: Array<string> = [];
+      let owed = true;
+      const asker = Thread.ref("owed-setup-asker");
+      const asked = Thread.ref("owed-setup-asked");
+      const permitted = Thread.ref("owed-setup-permitted");
+      yield* Story.make({
+        name: "owed-setup",
+        worktreeSetup: {
+          pending: ({ worktreePath }) =>
+            Effect.succeed(
+              worktreePath === null || !owed
+                ? undefined
+                : { project: owedSetupProject(cwd), worktreePath },
+            ),
+          run: (input) =>
+            Effect.sync(() => {
+              setupFor.push(input.threadId);
+              owed = false;
+              return { status: "no-script" as const };
+            }),
+        },
+      })(
+        Story.when(Thread.create(asker, { runtimeMode: "approval-required" })),
+        Story.when(Thread.create(asked, { worktreePath: cwd })),
+        Story.when(
+          Thread.send(asked, "From the agent", { createdBy: "agent", senderThreadId: asker }),
+        ),
+        Story.turnStarts(asked, /From the agent$/),
+
+        Story.when(Thread.create(permitted, { worktreePath: cwd })),
+        Story.when(Thread.send(permitted, "From the user")),
+        Story.turnStarts(permitted, /From the user$/),
+      );
+      assert.deepStrictEqual(setupFor, [permitted]);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 

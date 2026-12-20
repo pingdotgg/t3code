@@ -684,7 +684,7 @@ it.live(
 
 it.live("retrying setup after the checkout was removed restores it and runs setup once", () =>
   withGitRepo("launch-retry-removed-", ({ repo, git, worktreesDir }) => {
-    let setupOutcome: "exits-1" | "terminal-fails" | "succeeds" = "exits-1";
+    let setupOutcome: "exits-1" | "terminal-fails" | "succeeds" | "background-denied" = "exits-1";
     const checkedOutAtSetup: Array<boolean> = [];
     const fixture = makeLaunchFixture({
       workspaceRoot: repo,
@@ -702,14 +702,25 @@ it.live("retrying setup after the checkout was removed restores it and runs setu
               operation: "openTerminal",
               cause: "no pty",
             });
-          const exitCode = setupOutcome === "succeeds" ? 0 : 1;
-          return {
+          const started = {
             status: "started" as const,
             scriptId: "setup",
             scriptName: "Setup",
             scriptCommand: "mkdir .setup-once",
             terminalId: "setup-setup",
             cwd: input.worktreePath,
+          };
+          // The terminal opened, and permission was gone by the time the command was typed.
+          if (setupOutcome === "background-denied")
+            return {
+              ...started,
+              async: true,
+              completion: Effect.succeed({ exitCode: null, durationMs: 0, skipped: true as const }),
+              commandWritten: Effect.succeed(false),
+            };
+          const exitCode = setupOutcome === "succeeds" ? 0 : 1;
+          return {
+            ...started,
             async: false,
             // As the real runner: nobody watches a script whose completion was not asked for.
             ...(input.observeCompletion === undefined
@@ -736,13 +747,17 @@ it.live("retrying setup after the checkout was removed restores it and runs setu
         // What `git worktree remove` leaves behind on Windows.
         yield* fs.makeDirectory(path.join(checkout, "node_modules"), { recursive: true });
       });
-      const retry = Effect.fn("launchTest.retry")(function* (threadId: ThreadId, command: string) {
+      const retry = Effect.fn("launchTest.retry")(function* (
+        threadId: ThreadId,
+        command: string,
+        retried: "succeeds" | "background-denied" = "succeeds",
+      ) {
         const failed = yield* preparationSettled(threadId);
         assert.equal(failed.runs[0]?.status, "failed");
         const worktreePath = failed.thread.worktreePath;
         assert(worktreePath !== null);
         yield* removeCheckout(worktreePath);
-        setupOutcome = "succeeds";
+        setupOutcome = retried;
         const calls = fixture.setupCalls.length;
         const afterSequence = yield* threads.getThreadEventSequence(threadId);
         yield* launches.retryPreparation({
@@ -761,13 +776,17 @@ it.live("retrying setup after the checkout was removed restores it and runs setu
           Stream.take(1),
           Stream.runDrain,
         );
-        const retried = yield* threads.getThreadProjection(threadId);
-        assert.equal(retried.runs[0]?.status, "starting");
-        assert.equal(retried.thread.branch, "feature/retry");
-        // One run, inside the restored checkout, with nothing left for the agent's start to rerun.
+        const after = yield* threads.getThreadProjection(threadId);
+        assert.equal(after.runs[0]?.status, "starting");
+        assert.equal(after.thread.branch, "feature/retry");
+        // One run, inside the restored checkout. Only a script that ran leaves nothing for the
+        // agent's start to run again; one never typed is still owed.
         assert.equal(fixture.setupCalls.length, calls + 1);
         assert.isTrue(checkedOutAtSetup.at(-1));
-        assert.isUndefined(yield* restore.pendingSetup(retried.thread));
+        assert.equal(
+          (yield* restore.pendingSetup(after.thread)) !== undefined,
+          retried === "background-denied",
+        );
         return worktreePath;
       });
 
@@ -793,6 +812,17 @@ it.live("retrying setup after the checkout was removed restores it and runs setu
         }),
       );
       yield* retry(selected.threadId, "retry:selected");
+
+      setupOutcome = "terminal-fails";
+      const denied = yield* launches.launch(
+        launchInput({
+          command: "launch:retry-denied",
+          thread: "thread:retry-denied",
+          message: "Start",
+          workspace: { type: "existing_worktree", worktreePath },
+        }),
+      );
+      yield* retry(denied.threadId, "retry:denied", "background-denied");
     }).pipe(Effect.provide(fixture.layer));
   }),
 );

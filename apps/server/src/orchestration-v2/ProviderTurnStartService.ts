@@ -63,7 +63,7 @@ import {
   makeRestoreMissingWorktree,
   ThreadWorktreeRestore,
 } from "../workspace/restoreMissingWorktree.ts";
-import type * as TaskFolders from "../workspace/TaskFolders.ts";
+import * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as DelegateLaunches from "./DelegateLaunches.ts";
 import * as EventSink from "./EventSink.ts";
 import { withMessageReferences } from "./NotificationMailbox.ts";
@@ -1387,7 +1387,27 @@ export const layer: Layer.Layer<
         });
         return;
       }
-      const recreateResult = yield* Effect.result(restoreMissingWorktree(projection.thread));
+      // The project's own code runs only for a request that may run it. An agent asks from the
+      // thread that sent the message, or from this one, and has to be in Full access there.
+      const projectCommands = Effect.gen(function* () {
+        const { thread } = projection;
+        if ((message.createdBy ?? thread.createdBy) !== "agent")
+          return TaskFolders.projectCommandsForLink(thread.linkOrigin);
+        const asker = yield* projectionStore
+          .getThreadShell(message.senderThreadId ?? thread.id)
+          .pipe(Effect.orElseSucceed(() => null));
+        // A thread that cannot be read might be below Full access.
+        return TaskFolders.projectCommandsForAgent(
+          thread.linkOrigin,
+          asker === null || asker.deletedAt !== null
+            ? { runtimeMode: "approval-required", interactionMode: "default" }
+            : asker,
+          serverSettings.managedPolicy?.limits?.maxRuntimeMode,
+        );
+      });
+      const recreateResult = yield* Effect.result(
+        restoreMissingWorktree(projection.thread, projectCommands),
+      );
       if (recreateResult._tag === "Failure") {
         if (input.willRetry === true) return yield* recreateResult.failure;
         const { worktreePath } = projection.thread;
@@ -1410,7 +1430,8 @@ export const layer: Layer.Layer<
         yield* worktreeRestore.markSetupPending(recreateResult.success.worktreePath);
       const recreated =
         recreateResult.success ?? (yield* worktreeRestore.pendingSetup(projection.thread));
-      if (recreated !== undefined) {
+      // Setup that may not run for this request stays pending for one that may run it.
+      if (recreated !== undefined && (yield* projectCommands) === "permitted") {
         const { project, worktreePath } = recreated;
         // Opening the setup terminal takes its own workspace lease.
         return {
@@ -1425,13 +1446,24 @@ export const layer: Layer.Layer<
                     projectCwd: project.workspaceRoot,
                     worktreePath,
                     project,
+                    canWriteCommand: projectCommands.pipe(
+                      Effect.map((policy) => policy === "permitted"),
+                    ),
                     observeCompletion: {},
                   });
                   if (setup.status === "started" && setup.completion) {
                     if (setup.async) {
                       yield* setup.completion.pipe(Effect.forkDetach);
+                      // Permission is asked again when the command is typed. Only a refusal keeps
+                      // the setup owed: this start runs again while it is, and is then refused.
+                      if (
+                        !(yield* setup.commandWritten ?? Effect.succeed(true)) &&
+                        (yield* projectCommands) !== "permitted"
+                      )
+                        return;
                     } else {
-                      const { exitCode } = yield* setup.completion;
+                      const { exitCode, skipped } = yield* setup.completion;
+                      if (skipped) return;
                       if (Option.isSome(providerRegistry)) {
                         yield* providerRegistry.value.rescanWorkspace(worktreePath);
                       }

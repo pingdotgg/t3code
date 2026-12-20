@@ -310,7 +310,13 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
     if (mark !== null) yield* fileSystem.remove(mark, { force: true });
   });
 
-  return Effect.fn("restoreMissingWorktree")(function* (thread: WorktreeThread) {
+  return Effect.fn("restoreMissingWorktree")(function* (
+    thread: WorktreeThread,
+    // Who asked decides whether the project's layout command may run; a link alone is the least.
+    projectCommands: TaskFolders.ProjectCommandsNow = TaskFolders.projectCommandsForLink(
+      thread.linkOrigin,
+    ),
+  ) {
     const { worktreePath, branch } = thread;
     if (worktreePath === null) return;
     if (branch === null) return yield* recreateScratchFolder(thread, worktreePath);
@@ -321,7 +327,7 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
         .restore({
           taskFolder,
           branch,
-          projectCommands: TaskFolders.projectCommandsForLink(thread.linkOrigin),
+          projectCommands,
           recreate: (checkout) =>
             Effect.logWarning("recreating missing worktree", {
               threadId: thread.id,
@@ -427,7 +433,10 @@ type RestoreError =
 export class ThreadWorktreeRestore extends Context.Service<
   ThreadWorktreeRestore,
   {
-    readonly restore: (thread: WorktreeThread) => Effect.Effect<void, RestoreError>;
+    readonly restore: (
+      thread: WorktreeThread,
+      projectCommands?: TaskFolders.ProjectCommandsNow,
+    ) => Effect.Effect<void, RestoreError>;
     /** `restore` for a caller already holding the worktree's workspace lease. */
     readonly restoreLeased: (thread: WorktreeThread) => Effect.Effect<void, RestoreError>;
     /** Records that a recreated checkout still needs its setup. */
@@ -496,18 +505,22 @@ export const layerThreadWorktreeRestore = Layer.effect(
     });
     const restore = yield* makeRestoreMissingWorktree(markSetupPending);
     const restoreLeased = Effect.fn("ThreadWorktreeRestore.restoreLeased")(
-      function* (thread: WorktreeThread) {
-        const result = yield* restore(thread);
+      function* (thread: WorktreeThread, projectCommands?: TaskFolders.ProjectCommandsNow) {
+        const result = yield* restore(thread, projectCommands);
         if (result !== undefined) yield* markSetupPending(result.worktreePath);
       },
       // A cancelled request must not leave a recreated checkout without its pending setup.
       Effect.uninterruptible,
     );
     return {
-      restore: Effect.fn("ThreadWorktreeRestore.restore")((thread: WorktreeThread) =>
-        thread.worktreePath === null
-          ? restoreLeased(thread)
-          : withWorkspaceLease(path.resolve(thread.worktreePath), restoreLeased(thread)),
+      restore: Effect.fn("ThreadWorktreeRestore.restore")(
+        (thread: WorktreeThread, projectCommands?: TaskFolders.ProjectCommandsNow) =>
+          thread.worktreePath === null
+            ? restoreLeased(thread, projectCommands)
+            : withWorkspaceLease(
+                path.resolve(thread.worktreePath),
+                restoreLeased(thread, projectCommands),
+              ),
       ),
       restoreLeased,
       markSetupPending,
