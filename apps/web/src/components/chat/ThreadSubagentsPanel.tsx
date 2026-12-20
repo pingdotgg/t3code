@@ -882,6 +882,18 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
     resolve: m,
   });
 
+  const initialExpanded = (key: string, expanded: boolean) => {
+    const kept = initialExpandedByKey.get(key);
+    if (kept !== undefined) return kept;
+    initialExpandedByKey.set(key, expanded);
+    return expanded;
+  };
+  // Main mounted every row as it entered the overview; record that default before the list
+  // decides which rows are on screen, so a workflow that finishes off screen still opens.
+  for (const row of overview.rows) {
+    if (row.workflowGroup !== null) initialExpanded(row.key, row.subtreeActive);
+  }
+
   const projectsById = new Map<string, ReturnType<typeof useProjects>[number]>();
   for (const project of allProjects) {
     if (project.environmentId === environmentId) projectsById.set(project.id, project);
@@ -993,12 +1005,7 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
           expandedByKey,
           setExpanded: (key, expanded) =>
             setExpandedByKey((current) => new Map(current).set(key, expanded)),
-          initialExpanded: (key, expanded) => {
-            const kept = initialExpandedByKey.get(key);
-            if (kept !== undefined) return kept;
-            initialExpandedByKey.set(key, expanded);
-            return expanded;
-          },
+          initialExpanded,
         }}
       >
         <div data-testid="thread-subagents-panel" className="flex h-full min-h-0 flex-col">
