@@ -247,7 +247,11 @@ export async function downloadAttachmentForPreview(input: {
       // Inside SVG markup a hash can be a color or a reference.
       const markupEnd =
         !base64 && /^svg\+xml(?:;|$)/i.test(header)
-          ? Math.max(content.lastIndexOf(">"), content.toLowerCase().lastIndexOf("%3e"))
+          ? Math.max(
+              content.lastIndexOf(">"),
+              content.lastIndexOf("%3E"),
+              content.lastIndexOf("%3e"),
+            )
           : 0;
       const fragment = content.indexOf("#", markupEnd);
       const payload = fragment === -1 ? content : content.slice(0, fragment);
