@@ -2508,6 +2508,38 @@ it.layer(
       }),
     );
 
+    it.effect("keeps a missing worktree's project fallback after a rescan of that worktree", () =>
+      Effect.gen(function* () {
+        const h = yield* makeWorkspaceRescanHarness;
+        const instanceId = h.first.instance.instanceId;
+        yield* h.seed("/barrier");
+        const fallback = yield* h.registry
+          .refreshWorkspaceSnapshot({ instanceId, cwd: "/worktree", scanCwd: "/project" })
+          .pipe(Effect.forkChild);
+        yield* (yield* h.nextScan("/project"))("project");
+        yield* Fiber.join(fallback);
+        assert.deepEqual(yield* h.skillsOf("/worktree"), ["project"]);
+
+        // The worktree's folder is gone, so a scan of it finds nothing.
+        yield* Queue.offer(h.first.rescans, "/worktree");
+        const missing = yield* Queue.take(h.scans);
+        assert.equal(missing.cwd, "/worktree");
+        const { workspaceSnapshots: _, ...base } = (yield* h.registry.getProviders)[0]!;
+        yield* Deferred.succeed(missing.result, { ...base, skills: [] });
+        yield* h.drainRescans;
+
+        const again = yield* h.registry
+          .refreshWorkspaceSnapshot({ instanceId, cwd: "/worktree", scanCwd: "/project" })
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Effect.raceFirst(
+          h.nextScan("/project").pipe(Effect.flatMap((complete) => complete("project"))),
+          Fiber.join(again),
+        );
+        yield* Fiber.join(again);
+        assert.deepEqual(yield* h.skillsOf("/worktree"), ["project"]);
+      }),
+    );
+
     it.effect(
       "skips the scan of a provider without workspace models for a models-only lookup",
       () =>
