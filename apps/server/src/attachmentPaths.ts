@@ -60,9 +60,8 @@ function textSidecars(path: string): [string, ...string[]] {
       `${base}-v4.txt`,
       ...v3,
     ];
-  if (extension === ".ods")
+  if (extension === ".ods" || extension === ".xlsx")
     return [`${base}-v7.txt`, `${base}-v6.txt`, `${base}-v5.txt`, `${base}-v4.txt`, ...v3];
-  if (extension === ".xlsx") return [`${base}-v6.txt`, `${base}-v5.txt`, `${base}-v4.txt`, ...v3];
   if (
     extension === ".epub" ||
     extension === ".rtf" ||
@@ -110,7 +109,7 @@ function textSidecars(path: string): [string, ...string[]] {
           `${base}-v25.txt`,
           ...v24,
         ]
-      : [`${base}-v26.txt`, `${base}-v25.txt`, ...v24];
+      : [`${base}-v27.txt`, `${base}-v26.txt`, `${base}-v25.txt`, ...v24];
   }
   return [v2, legacy];
 }
