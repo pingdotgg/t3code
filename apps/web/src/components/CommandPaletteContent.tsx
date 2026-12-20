@@ -77,7 +77,7 @@ export function CommandPaletteContent({
               const isMount = mountedInputRef.current !== input;
               mountedInputRef.current = input;
               restorePendingSelection(input, pendingSelectionRef);
-              claimFocusInOpenDialog(input, inputDisabled, isMount);
+              claimFocusInOpenDialog(input, inputDisabled || input.disabled, isMount);
             }}
           />
           {inputAccessory}
