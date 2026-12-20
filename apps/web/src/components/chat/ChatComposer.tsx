@@ -1815,9 +1815,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const copyImageReferenceStable = useStableCallback(async (imageId: string) => {
     const clipboard = composerImageClipboard(imageId);
     if (!clipboard) throw new Error(gt`This image is no longer available.`);
-    await writeTextToClipboard(clipboard.text, undefined, {
-      [COMPOSER_CONTEXT_CLIPBOARD_MIME]: clipboard.fragment,
-    });
+    await writeTextToClipboard(
+      clipboard.text,
+      undefined,
+      { [COMPOSER_CONTEXT_CLIPBOARD_MIME]: clipboard.fragment },
+      { requireHtml: true },
+    );
   });
   const copyComposerSnapshotStable = useStableCallback(async (imageId: string) => {
     const clipboard = composerImageClipboard(imageId);
