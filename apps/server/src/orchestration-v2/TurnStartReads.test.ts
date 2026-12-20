@@ -506,12 +506,13 @@ it.effect.each(["sqlite"] as const)(
       assert.equal(tool.toolName, "mcp__t3-code__preview_recording_stop");
       assert.isNull(tool.input);
       assert.isUndefined(tool.output);
-      assert.equal(
-        yield* store.sumTurnStartHistory(threadId, (row) =>
-          row.type === "dynamic_tool" && row.id === tool.id && row.output === undefined ? 1 : 0,
-        ),
-        1,
-      );
+      const recordingCost = () =>
+        store.sumTurnStartHistory(threadId, (row) =>
+          row.type === "dynamic_tool" && row.id === tool.id && Array.isArray(row.output)
+            ? row.output.length
+            : 0,
+        );
+      assert.equal(yield* recordingCost(), 1);
       assert.deepEqual((yield* store.getThreadAttachmentIds(threadId)).toSorted(), [
         "answer-document",
         "answer-image",
@@ -529,6 +530,7 @@ it.effect.each(["sqlite"] as const)(
         WHERE turn_item_id = 'attachment:recording'
         RETURNING json_valid(payload_json) AS valid`;
       assert.equal(updated?.valid, 0);
+      assert.equal(yield* recordingCost(), 1);
       assert.deepEqual(yield* store.getProviderSwitchHistory(threadId, [oldRunId]), switchItems);
     }).pipe(Effect.provide(layerDatabase)),
 );

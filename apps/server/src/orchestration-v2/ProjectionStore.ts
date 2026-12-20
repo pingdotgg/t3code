@@ -7865,7 +7865,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         threadId: ThreadId,
         runIds: ReadonlyArray<RunId | null> | undefined,
         options:
-          | { readonly mode: "turn-start" | "all" }
+          | { readonly mode: "turn-start"; readonly fullPayload?: boolean }
+          | { readonly mode: "all" }
           | { readonly mode: "switch"; readonly skip: (id: TurnItemId) => void },
         visit: (item: OrchestrationV2TurnItem) => void,
       ) {
@@ -7891,6 +7892,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ${runIds === undefined ? sql`` : turnItemRunIdsMatch(threadId, runIds)}
           ORDER BY ${runIds === undefined ? sql`ordinal` : sql`+ordinal`} ASC, turn_item_id ASC
         `;
+        // Native occupancy costs use the full item. Only handoffs discard tool arguments and results.
+        const payload =
+          mode === "turn-start" && options.fullPayload
+            ? sql`payload_json`
+            : sql`CASE WHEN type = 'dynamic_tool' AND json_valid(payload_json)
+                    THEN json_remove(json_set(payload_json, '$.input', NULL), '$.output')
+                    ELSE payload_json END`;
         for (let start = 0; start < keys.length;) {
           // One oversized item can occupy a page on its own.
           const ids: number[] = [];
@@ -7909,12 +7917,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ids.length === 0
               ? []
               : yield* sql<PayloadRow & { readonly rowid: number }>`
-                  SELECT rowid,
-                    -- Handoffs need the tool name and status, never the arguments or result.
-                    -- SQLite may reject nesting that the JS decoder can still compact.
-                    CASE WHEN type = 'dynamic_tool' AND json_valid(payload_json)
-                      THEN json_remove(json_set(payload_json, '$.input', NULL), '$.output')
-                      ELSE payload_json END AS payload_json
+                  SELECT rowid, ${payload} AS payload_json
                   FROM orchestration_v2_projection_turn_items
                   WHERE rowid IN (SELECT value FROM json_each(${encodeRowIdList(ids)}))
                 `;
@@ -7955,9 +7958,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       "ProjectionStore.sumTurnStartHistory",
     )(function* (threadId, cost) {
       let sum = 0;
-      yield* visitHistory(threadId, undefined, { mode: "turn-start" }, (item) => {
-        sum += cost(item);
-      });
+      yield* visitHistory(
+        threadId,
+        undefined,
+        { mode: "turn-start", fullPayload: true },
+        (item) => {
+          sum += cost(item);
+        },
+      );
       return sum;
     });
 
