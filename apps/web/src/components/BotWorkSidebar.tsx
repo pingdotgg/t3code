@@ -1,5 +1,9 @@
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
-import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  scopedProjectKey,
+  scopeProjectRef,
+  scopeThreadRef,
+} from "@t3tools/client-runtime/environment";
 import type { BotTarget, PairedBotPeer } from "@t3tools/client-runtime/state/bot";
 import {
   BOT_TODO_FILE,
@@ -12,6 +16,7 @@ import {
   botTodoRunsFile,
   canDeleteBotTodo,
   countBotTodos,
+  groupBotAgentsByRepository,
   isBotLaunchedThread,
   isBotRemoteDelegatedThread,
   isBotTodoClosed,
@@ -21,15 +26,18 @@ import {
   parseBotTodoTree,
   partitionBotSettledAgents,
   partitionBotTodoChildren,
+  toggleCollapsedBotCodingRepo,
   toggleCollapsedBotTodo,
   totalBotTodoCount,
   type BotAgentGroup,
+  type BotCodingRepoGroup,
   type BotTodo,
   type BotTodoCounts,
 } from "@t3tools/client-runtime/state/bot-work";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import {
   resolveThreadWorkingStartedAt,
+  type EnvironmentProject,
   type EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/models";
 import { revisionedQuery } from "@t3tools/client-runtime/state/revisionedQuery";
@@ -44,6 +52,7 @@ import {
   AuthOrchestrationOperateScope,
   type ContextMenuSource,
   type EnvironmentId,
+  type ScopedProjectRef,
   type ScopedThreadRef,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -61,6 +70,7 @@ import {
   ChevronRightIcon,
   CircleXIcon,
   CornerDownRightIcon,
+  FolderCodeIcon,
   PanelRightIcon,
   RefreshCwIcon,
 } from "lucide-react";
@@ -82,7 +92,7 @@ import {
 } from "../state/bot";
 import {
   useDescendantSubagentShells,
-  useProject,
+  useProjects,
   useQuietThreadProjection,
   useQuietThreadShell,
   useQuietThreadShells,
@@ -96,6 +106,7 @@ import { useEnvironmentScope } from "../state/session";
 import { threadFamilies } from "../state/threads";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { formatDateTimeTimestamp } from "../timestampFormat";
+import { ProjectFavicon } from "./ProjectFavicon";
 import { ChangeRequestStatusIcon } from "./ThreadStatusIndicators";
 import {
   ClosedQuestionRow,
@@ -126,7 +137,8 @@ import { ToggleGroup, ToggleGroupItem } from "./ui/toggle-group";
 const OPEN_STORAGE_KEY = "t3code:bot-work-sidebar:open";
 const TAB_STORAGE_KEY = "t3code:bot-work-sidebar:last-tab";
 const COLLAPSED_TODOS_STORAGE_KEY = "t3code:bot-work-sidebar:collapsed-todos";
-const TodoIds = Schema.Array(Schema.String);
+const COLLAPSED_CODING_REPOS_STORAGE_KEY = "t3code:bot-work-sidebar:collapsed-coding-repos";
+const StringIds = Schema.Array(Schema.String);
 const CLOSED_LIST_LIMIT = 20;
 // Deeper to-dos keep the indent of this level, so a deep tree still fits the narrow sidebar.
 const TODO_INDENT_LEVELS = 5;
@@ -258,6 +270,7 @@ type Agent =
       readonly at: number;
       readonly settledAt: number | null;
       readonly settledAtIso: string | null;
+      readonly projectRef: ScopedProjectRef;
       readonly shell: EnvironmentThreadShell;
     }
   | {
@@ -267,6 +280,8 @@ type Agent =
       readonly at: number;
       readonly settledAt: number | null;
       readonly settledAtIso: string | null;
+      readonly projectRef: ScopedProjectRef | null;
+      readonly workingStartedAt: string | null;
       readonly remoteTitle: string | null;
       readonly sourceBotRef: ScopedThreadRef;
       readonly row: ThreadSubagentOverviewRow;
@@ -343,6 +358,12 @@ function useBotAgents(target: BotTarget) {
       }
       const remoteShell =
         remote === undefined ? undefined : shellsByScopedKey.get(threadKey(remote));
+      const localChildShell =
+        row.childThreadId === null
+          ? undefined
+          : shellsByScopedKey.get(
+              threadKey({ environmentId: sourceBotRef.environmentId, threadId: row.childThreadId }),
+            );
       const taskShell = row.childShell ?? remoteShell?.source ?? null;
       const asks = row.childShell !== null && subagentRequest(row.childShell) !== null;
       const taskAgent = botTaskAgent({
@@ -351,6 +372,19 @@ function useBotAgents(target: BotTarget) {
         settledOverride: taskShell?.settledOverride,
         settledAt: isoOf(taskShell?.settledAt ?? null),
       });
+      const workingStartedAt = row.active
+        ? (isoOf(row.startedAt) ??
+          (remoteShell ? resolveThreadWorkingStartedAt(remoteShell) : null) ??
+          isoOf(row.updatedAt))
+        : null;
+      const projectRef =
+        remoteShell !== undefined
+          ? scopeProjectRef(remoteShell.environmentId, remoteShell.projectId)
+          : localChildShell !== undefined
+            ? scopeProjectRef(localChildShell.environmentId, localChildShell.projectId)
+            : row.childShell !== null
+              ? scopeProjectRef(sourceBotRef.environmentId, row.childShell.projectId)
+              : null;
       agents.push({
         kind: "task",
         key: `task:${sourceBotRef.environmentId}:${row.key}`,
@@ -359,13 +393,13 @@ function useBotAgents(target: BotTarget) {
           taskAgent.group === "settled"
             ? (taskAgent.settledAt ?? isoOf(row.completedAt ?? row.updatedAt))
             : row.active
-              ? (isoOf(row.startedAt) ??
-                (remoteShell ? resolveThreadWorkingStartedAt(remoteShell) : null) ??
-                isoOf(row.updatedAt))
+              ? workingStartedAt
               : isoOf(row.completedAt ?? row.updatedAt),
         ),
         settledAt: parsedTimeOf(taskAgent.settledAt),
         settledAtIso: taskAgent.settledAt,
+        projectRef,
+        workingStartedAt,
         remoteTitle: remoteShell?.title ?? null,
         sourceBotRef,
         row,
@@ -415,10 +449,10 @@ function useBotAgents(target: BotTarget) {
       ),
       settledAt: parsedTimeOf(settledAtIso),
       settledAtIso,
+      projectRef: scopeProjectRef(shell.environmentId, shell.projectId),
       shell,
     });
   }
-
   agents.sort((left, right) => right.at - left.at);
   return { botRef, botShell, botGroupIds, peers, agents, threadsById, tasksById };
 }
@@ -436,6 +470,7 @@ function BotWorkBoard({
   const tab = storedTab === "tokens" && !tokensSupported ? "coding" : storedTab;
   const { botRef, botShell, botGroupIds, peers, agents, threadsById, tasksById } =
     useBotAgents(target);
+  const projects = useProjects();
   const identities = useEnvironmentIdentities();
   const workspaceRoot = useAtomValue(botWorkspaceRootAtom(target.environmentId));
   const revision = useBotFileRevision(botShell);
@@ -446,10 +481,30 @@ function BotWorkBoard({
     (peer) => peer.environmentId !== target.environmentId || peer.threadId !== target.threadId,
   );
 
+  const projectsByKey = new Map<string, EnvironmentProject>();
+  for (const project of projects) {
+    projectsByKey.set(
+      scopedProjectKey(scopeProjectRef(project.environmentId, project.id)),
+      project,
+    );
+  }
   const machineOf = (environmentId: EnvironmentId) =>
     identities.find((identity) => identity.environmentId === environmentId)?.label ??
     peers.find((peer) => peer.environmentId === environmentId)?.peerLabel ??
     null;
+  const describeAgent = (agent: Agent) => ({
+    project:
+      agent.projectRef === null
+        ? null
+        : (projectsByKey.get(scopedProjectKey(agent.projectRef)) ?? null),
+    machine:
+      agent.kind === "thread"
+        ? machineOf(agent.shell.environmentId)
+        : (agent.row.subagent?.remoteChild?.label ??
+          machineOf(
+            agent.row.subagent?.remoteChild?.environmentId ?? agent.sourceBotRef.environmentId,
+          )),
+  });
   const agentsIn = (group: BotAgentGroup) => agents.filter((agent) => agent.group === group);
 
   const file = todoFile.data;
@@ -461,9 +516,15 @@ function BotWorkBoard({
   const [collapsedTodoIds, setCollapsedTodoIds] = useLocalStorage(
     `${COLLAPSED_TODOS_STORAGE_KEY}:${target.environmentId}`,
     [],
-    TodoIds,
+    StringIds,
   );
   const collapsedTodos = new Set(collapsedTodoIds);
+  const [collapsedCodingRepoKeys, setCollapsedCodingRepoKeys] = useLocalStorage(
+    `${COLLAPSED_CODING_REPOS_STORAGE_KEY}:${target.environmentId}`,
+    [],
+    StringIds,
+  );
+  const collapsedCodingRepos = new Set(collapsedCodingRepoKeys);
   const [expandedClosedTodoIds, setExpandedClosedTodoIds] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
@@ -475,19 +536,20 @@ function BotWorkBoard({
       return next;
     });
   };
-  const renderAgent = (agent: Agent) =>
+  const renderTreeAgent = (agent: Agent, showMachine: boolean) =>
     agent.kind === "thread" ? (
       <ThreadAgentRow
-        key={agent.key}
         shell={agent.shell}
         machine={machineOf(agent.shell.environmentId)}
+        showMachine={showMachine}
       />
     ) : (
       <TaskAgentRow
-        key={agent.key}
         row={agent.row}
         botRef={agent.sourceBotRef}
         machineOf={machineOf}
+        workingStartedAt={agent.workingStartedAt}
+        showMachine={showMachine}
       />
     );
   const renderSettledAgent = (agent: Agent) =>
@@ -548,6 +610,22 @@ function BotWorkBoard({
   const mergeWaiting = agentsIn("mergeWaiting");
   const finished = agentsIn("finished");
   const settled = agentsIn("settled");
+
+  const needsYouRepos = groupBotAgentsByRepository(needsYou, describeAgent);
+  const runningRepos = groupBotAgentsByRepository(running, describeAgent);
+  const mergeWaitingRepos = groupBotAgentsByRepository(mergeWaiting, describeAgent);
+  const allFinishedRepos = groupBotAgentsByRepository(finished, describeAgent);
+  const presentCodingRepoKeys = new Set<string>([
+    ...needsYouRepos.map((group) => `needsYou:${group.key}`),
+    ...runningRepos.map((group) => `running:${group.key}`),
+    ...mergeWaitingRepos.map((group) => `mergeWaiting:${group.key}`),
+    ...allFinishedRepos.map((group) => `finished:${group.key}`),
+  ]);
+  const toggleCodingRepo = (nodeKey: string) => {
+    setCollapsedCodingRepoKeys(
+      toggleCollapsedBotCodingRepo(collapsedCodingRepos, nodeKey, presentCodingRepoKeys),
+    );
+  };
 
   return (
     <>
@@ -638,7 +716,13 @@ function BotWorkBoard({
           <BoardTab shown={tab === "coding"}>
             {needsYou.length > 0 ? (
               <Section title={gt`Waiting on you`} count={needsYou.length}>
-                {needsYou.map(renderAgent)}
+                <CodingRepoTreeList
+                  sectionKey="needsYou"
+                  groups={needsYouRepos}
+                  collapsed={collapsedCodingRepos}
+                  onToggle={toggleCodingRepo}
+                  renderAgent={renderTreeAgent}
+                />
               </Section>
             ) : null}
             {running.length > 0 ? (
@@ -646,20 +730,34 @@ function BotWorkBoard({
                 title={gt({ context: "agents that are working now" })`Running`}
                 count={running.length}
               >
-                {running.map(renderAgent)}
+                <CodingRepoTreeList
+                  sectionKey="running"
+                  groups={runningRepos}
+                  collapsed={collapsedCodingRepos}
+                  onToggle={toggleCodingRepo}
+                  renderAgent={renderTreeAgent}
+                />
               </Section>
             ) : null}
             {mergeWaiting.length > 0 ? (
               <Section title={gt`Waiting for merge`} count={mergeWaiting.length}>
-                {mergeWaiting.map(renderAgent)}
+                <CodingRepoTreeList
+                  sectionKey="mergeWaiting"
+                  groups={mergeWaitingRepos}
+                  collapsed={collapsedCodingRepos}
+                  onToggle={toggleCodingRepo}
+                  renderAgent={renderTreeAgent}
+                />
               </Section>
             ) : null}
             {finished.length > 0 ? (
-              <CappedSection
+              <CappedCodingRepoSection
                 title={gt`Finished agents`}
                 items={finished}
-                render={renderAgent}
-                defaultExpanded
+                describeAgent={describeAgent}
+                collapsed={collapsedCodingRepos}
+                onToggle={toggleCodingRepo}
+                renderAgent={renderTreeAgent}
               />
             ) : null}
             {settled.length > 0 ? (
@@ -875,12 +973,194 @@ function SettledAgentsSection({
   );
 }
 
-const ROW_CLASS =
-  "flex w-full min-w-0 cursor-pointer items-start gap-2 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70";
+const TREE_ROW_CLASS =
+  "flex w-full min-w-0 cursor-pointer flex-col gap-0.5 rounded-md px-1.5 py-1 text-left transition-colors hover:bg-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70 disabled:cursor-default disabled:hover:bg-transparent";
 const SETTLED_ROW_CLASS =
   "flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-left text-xs font-normal text-muted-foreground/80 transition-colors hover:bg-accent/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70 disabled:cursor-default disabled:hover:bg-transparent disabled:hover:text-muted-foreground/80";
 const CHIP_CLASS =
   "inline-flex max-w-full min-w-0 cursor-pointer items-center gap-1 rounded-md border border-border/70 px-1.5 py-0.5 text-2xs text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70";
+
+type AgentStatusBadge = {
+  readonly label: string;
+  readonly className: string;
+};
+
+function AgentTime({ agent }: { readonly agent: Agent }) {
+  if (agent.kind === "thread") {
+    return agent.group === "running" ? (
+      <WorkingDuration
+        environmentId={agent.shell.environmentId}
+        startedAt={resolveThreadWorkingStartedAt(agent.shell)}
+      />
+    ) : (
+      <RelativeTimeLabel timestamp={agent.shell.latestRun?.completedAt ?? agent.shell.updatedAt} />
+    );
+  }
+  return agent.row.active ? (
+    <WorkingDuration
+      environmentId={
+        agent.row.subagent?.remoteChild?.environmentId ?? agent.sourceBotRef.environmentId
+      }
+      startedAt={agent.workingStartedAt ?? isoOf(agent.row.startedAt)}
+    />
+  ) : (
+    <RelativeTimeLabel timestamp={isoOf(agent.row.completedAt ?? agent.row.updatedAt)} />
+  );
+}
+
+function CodingRepoTreeList({
+  sectionKey,
+  groups,
+  collapsed,
+  onToggle,
+  renderAgent,
+  dimmed = false,
+}: {
+  readonly sectionKey: Exclude<BotAgentGroup, "settled">;
+  readonly groups: ReadonlyArray<BotCodingRepoGroup<Agent>>;
+  readonly collapsed: ReadonlySet<string>;
+  readonly onToggle: (nodeKey: string) => void;
+  readonly renderAgent: (agent: Agent, showMachine: boolean) => ReactNode;
+  readonly dimmed?: boolean;
+}) {
+  const gt = useGT();
+  const otherTasksLabel = gt({
+    context: "repository tree bucket for agents with no repository",
+  })`Other tasks`;
+  return (
+    <>
+      {groups.map((group) => {
+        const nodeKey = `${sectionKey}:${group.key}`;
+        const expanded = !collapsed.has(nodeKey);
+        const repoLabel = group.name ?? otherTasksLabel;
+        const firstMachine = group.machines[0] ?? null;
+        const machineSummary =
+          firstMachine === null
+            ? null
+            : group.machines.length > 1
+              ? gt({
+                  context: "machine list summary on a repository header, e.g. mbp-m3 +1",
+                })`${{ machine: firstMachine }} +${{ count: group.machines.length - 1 }}`
+              : firstMachine;
+        const newest = group.items[0];
+        return (
+          <li key={nodeKey} className={cn("list-none", !expanded && "mb-1")}>
+            <button
+              type="button"
+              aria-expanded={expanded}
+              className="grid h-7.5 w-full cursor-pointer grid-cols-[12px_16px_minmax(0,1fr)_1.5rem_3.25rem] items-center gap-1.5 rounded-md bg-muted/80 px-1.5 text-left transition-colors hover:bg-accent/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
+              onClick={() => onToggle(nodeKey)}
+            >
+              <ChevronRightIcon
+                aria-hidden
+                className={cn(
+                  "size-3 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none",
+                  expanded && "rotate-90",
+                )}
+              />
+              {group.project !== null ? (
+                <ProjectFavicon
+                  project={group.project}
+                  fallbackProjects={group.fallbackProjects}
+                  className={cn("pointer-events-none size-4 shrink-0", dimmed && "opacity-60")}
+                />
+              ) : (
+                <FolderCodeIcon
+                  aria-hidden
+                  className={cn("size-3.5 shrink-0 text-muted-foreground", dimmed && "opacity-60")}
+                />
+              )}
+              <span className="flex min-w-0 items-baseline gap-1.5 overflow-hidden">
+                <span
+                  className={cn(
+                    "min-w-0 truncate text-xs",
+                    dimmed
+                      ? "font-medium text-muted-foreground"
+                      : "font-semibold text-foreground/90",
+                  )}
+                >
+                  {repoLabel}
+                </span>
+                {machineSummary === null ? null : (
+                  <span className="max-w-24 shrink-0 truncate text-3xs text-muted-foreground">
+                    {machineSummary}
+                  </span>
+                )}
+              </span>
+              <span className="text-right text-2xs text-muted-foreground tabular-nums">
+                {group.items.length}
+              </span>
+              <span className="truncate text-right text-2xs text-muted-foreground tabular-nums">
+                {newest === undefined ? null : <AgentTime agent={newest} />}
+              </span>
+            </button>
+            {expanded ? (
+              <ul className="ms-3 mt-0.5 mb-1.5 flex list-none flex-col p-0">
+                {group.items.map((agent, index) => {
+                  const isLast = index === group.items.length - 1;
+                  return (
+                    <li
+                      key={agent.key}
+                      className={cn(
+                        "relative list-none ps-3.5 before:pointer-events-none before:absolute before:top-0 before:left-0 before:w-px before:bg-border after:pointer-events-none after:absolute after:top-3.5 after:left-0 after:h-px after:w-2.5 after:bg-border",
+                        isLast ? "before:h-3.5" : "before:bottom-0",
+                      )}
+                    >
+                      {renderAgent(agent, group.hasMultipleMachines)}
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : null}
+          </li>
+        );
+      })}
+    </>
+  );
+}
+
+function CappedCodingRepoSection({
+  title,
+  items,
+  describeAgent,
+  collapsed,
+  onToggle,
+  renderAgent,
+}: {
+  readonly title: string;
+  readonly items: ReadonlyArray<Agent>;
+  readonly describeAgent: (agent: Agent) => {
+    readonly project: EnvironmentProject | null;
+    readonly machine: string | null;
+  };
+  readonly collapsed: ReadonlySet<string>;
+  readonly onToggle: (nodeKey: string) => void;
+  readonly renderAgent: (agent: Agent, showMachine: boolean) => ReactNode;
+}) {
+  const gt = useGT();
+  const [limit, setLimit] = useState(CLOSED_LIST_LIMIT);
+  const hidden = items.length - limit;
+  const groups = groupBotAgentsByRepository(items.slice(0, limit), describeAgent);
+  return (
+    <Section title={title} count={items.length} defaultExpanded>
+      <CodingRepoTreeList
+        sectionKey="finished"
+        groups={groups}
+        collapsed={collapsed}
+        onToggle={onToggle}
+        renderAgent={renderAgent}
+        dimmed
+      />
+      {hidden > 0 ? (
+        <li className="flex justify-center py-1">
+          <Button size="xs" variant="ghost" onClick={() => setLimit(limit + CLOSED_LIST_LIMIT)}>
+            {gt`Show ${{ count: Math.min(hidden, CLOSED_LIST_LIMIT) }} more`}
+          </Button>
+        </li>
+      ) : null}
+    </Section>
+  );
+}
 
 function SettledAgentRow(props: {
   readonly title: string;
@@ -987,10 +1267,12 @@ function SettledTaskAgentRow({
   );
 }
 
-/** One agent, as a row of its group or as a chip under the to-do it was started for. */
+/** One agent, as a tree child row in Coding or as a compact chip under its to-do. */
 function AgentRow(props: {
   readonly compact: boolean;
   readonly icon: ReactNode;
+  readonly statusBadge?: AgentStatusBadge;
+  readonly dimmed?: boolean;
   readonly title: string;
   readonly meta: ReadonlyArray<string | null>;
   readonly time: ReactNode;
@@ -1014,54 +1296,146 @@ function AgentRow(props: {
   }
   const meta = props.meta.filter((part) => part !== null).join(" · ");
   return (
-    <li className="list-none">
-      <button
-        type="button"
-        className={ROW_CLASS}
-        disabled={props.onOpen === null}
-        onClick={props.onOpen ?? undefined}
-      >
-        <span className="flex h-5 shrink-0 items-center">{props.icon}</span>
-        <span className="flex min-w-0 flex-1 flex-col">
-          <span className="flex min-w-0 items-center gap-1.5">
-            <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
-              {props.title}
-            </span>
-            {props.badge}
+    <button
+      type="button"
+      className={TREE_ROW_CLASS}
+      disabled={props.onOpen === null}
+      onClick={props.onOpen ?? undefined}
+    >
+      <span className="flex min-w-0 items-center gap-1.5">
+        {props.statusBadge ? (
+          <span
+            className={cn(
+              "shrink-0 rounded-xs px-1 py-0.5 text-3xs leading-none font-semibold",
+              props.statusBadge.className,
+            )}
+          >
+            {props.statusBadge.label}
           </span>
-          <span className="flex min-w-0 items-center gap-1.5 text-2xs text-muted-foreground">
-            <span className="min-w-0 flex-1 truncate">{meta}</span>
-            <span className="shrink-0 tabular-nums">{props.time}</span>
-          </span>
-          {props.failure ? (
-            <SharedTooltipTrigger
-              render={
-                <span className={cn("min-w-0 truncate text-2xs", props.failure.className)}>
-                  {props.failure.reason}
-                </span>
-              }
-              label={props.failure.reason}
-            />
-          ) : null}
+        ) : (
+          <span className="flex h-5 shrink-0 items-center">{props.icon}</span>
+        )}
+        <span
+          className={cn(
+            "min-w-0 flex-1 truncate text-xs/5",
+            props.dimmed ? "font-normal text-muted-foreground" : "font-medium text-foreground",
+          )}
+        >
+          {props.title}
         </span>
-      </button>
-    </li>
+        {props.badge}
+      </span>
+      <span className="flex min-w-0 items-center gap-1.5 text-2xs text-muted-foreground">
+        <span className="min-w-0 flex-1 truncate">{meta}</span>
+        <span className="shrink-0 tabular-nums">{props.time}</span>
+      </span>
+      {props.failure ? (
+        <SharedTooltipTrigger
+          render={
+            <span className={cn("min-w-0 truncate text-2xs", props.failure.className)}>
+              {props.failure.reason}
+            </span>
+          }
+          label={props.failure.reason}
+        />
+      ) : null}
+    </button>
   );
+}
+
+function resolveThreadStatusBadge(
+  gt: ReturnType<typeof useGT>,
+  agent: ReturnType<typeof botThreadAgent>,
+  unread: boolean,
+): AgentStatusBadge {
+  switch (agent.status) {
+    case "approval":
+      return {
+        label: gt({ context: "compact status pill on a coding tree row" })`Approval`,
+        className: "bg-warning-surface text-warning-foreground",
+      };
+    case "input":
+      return {
+        label: gt({ context: "compact status pill on a coding tree row" })`Input`,
+        className: "bg-warning-surface text-warning-foreground",
+      };
+    case "action":
+      return {
+        label: gt({ context: "compact status pill on a coding tree row" })`Needs you`,
+        className: "bg-warning-surface text-warning-foreground",
+      };
+    case "request":
+      return {
+        label: gt({ context: "compact status pill on a coding tree row" })`Request`,
+        className: "bg-guest-surface text-guest-foreground",
+      };
+    case "limited":
+      return {
+        label: gt({ context: "compact status pill on a coding tree row" })`Limited`,
+        className: "bg-warning-surface text-warning-foreground",
+      };
+    case "failed":
+      return {
+        label: gt({ context: "compact status pill on a coding tree row" })`Failed`,
+        className: "bg-error-surface text-error-foreground",
+      };
+    case "preparing":
+      return {
+        label: gt({ context: "compact status pill on a coding tree row" })`Starting`,
+        className: "bg-info/14 text-info-foreground",
+      };
+    case "working":
+      return {
+        label: gt({ context: "compact status pill on a coding tree row" })`Running`,
+        className: "bg-info/14 text-info-foreground",
+      };
+    case "waiting":
+      return {
+        label: gt({ context: "compact status pill on a coding tree row" })`Waiting`,
+        className: "bg-accent text-muted-foreground",
+      };
+    case "connecting":
+    case "reconnecting":
+      return {
+        label: gt({ context: "compact status pill on a coding tree row" })`Connecting`,
+        className: "bg-accent text-muted-foreground",
+      };
+    case "offline":
+      return {
+        label: gt({ context: "compact status pill on a coding tree row" })`Offline`,
+        className: "bg-accent text-muted-foreground",
+      };
+    case "ready":
+      if (agent.group === "mergeWaiting") {
+        return {
+          label: gt({ context: "compact status pill on a coding tree row" })`Merge`,
+          className: "bg-info/14 text-info-foreground",
+        };
+      }
+      return {
+        label: gt({ context: "compact status pill on a coding tree row" })`Done`,
+        className: unread
+          ? "bg-success/14 text-success-foreground"
+          : "bg-accent text-muted-foreground",
+      };
+  }
 }
 
 function ThreadAgentRow({
   shell,
   machine,
+  showMachine = true,
   compact = false,
 }: {
   readonly shell: EnvironmentThreadShell;
   readonly machine: string | null;
+  readonly showMachine?: boolean;
   readonly compact?: boolean;
 }) {
   const gt = useGT();
   const navigate = useNavigate();
-  const project = useProject(scopeProjectRef(shell.environmentId, shell.projectId));
   const agent = botThreadAgent(shell);
+  const unread = hasUnseenCompletion(shell);
   const topStatus =
     agent.status === "connecting" || agent.status === "reconnecting" || agent.status === "offline"
       ? { icon: "connection" as const, className: "text-muted-foreground" }
@@ -1069,7 +1443,7 @@ function ThreadAgentRow({
           status: agent.status,
           goal: shell.goal?.status === "active",
           woke: false,
-          unread: hasUnseenCompletion(shell),
+          unread,
         });
   const pullRequest = resolveThreadCurrentPullRequestLink(shell.pullRequests);
   const working = agent.group === "running";
@@ -1082,8 +1456,10 @@ function ThreadAgentRow({
           className={topStatus?.className ?? "text-muted-foreground/60"}
         />
       }
+      statusBadge={resolveThreadStatusBadge(gt, agent, unread)}
+      dimmed={agent.group === "finished"}
       title={shell.title}
-      meta={[project?.title ?? null, machine, modelName(shell.modelSelection.model)]}
+      meta={[showMachine ? machine : null, modelName(shell.modelSelection.model), shell.branch]}
       failure={
         agent.failure === null || topStatus === null
           ? null
@@ -1128,11 +1504,15 @@ function TaskAgentRow({
   row,
   botRef,
   machineOf,
+  workingStartedAt,
+  showMachine = true,
   compact = false,
 }: {
   readonly row: ThreadSubagentOverviewRow;
   readonly botRef: ScopedThreadRef;
   readonly machineOf: (environmentId: EnvironmentId) => string | null;
+  readonly workingStartedAt?: string | null;
+  readonly showMachine?: boolean;
   readonly compact?: boolean;
 }) {
   const gt = useGT();
@@ -1149,6 +1529,29 @@ function TaskAgentRow({
       params: buildThreadRouteParams(scopeThreadRef(botRef.environmentId, threadId)),
     });
   };
+  const statusBadge: AgentStatusBadge =
+    request !== null
+      ? {
+          label:
+            request === "approval"
+              ? gt({ context: "compact status pill on a coding tree row" })`Approval`
+              : gt({ context: "compact status pill on a coding tree row" })`Input`,
+          className: "bg-warning-surface text-warning-foreground",
+        }
+      : row.active
+        ? {
+            label: gt({ context: "compact status pill on a coding tree row" })`Running`,
+            className: "bg-info/14 text-info-foreground",
+          }
+        : row.status === "failed"
+          ? {
+              label: gt({ context: "compact status pill on a coding tree row" })`Failed`,
+              className: "bg-error-surface text-error-foreground",
+            }
+          : {
+              label: gt({ context: "compact status pill on a coding tree row" })`Done`,
+              className: "bg-accent text-muted-foreground",
+            };
   return (
     <AgentRow
       compact={compact}
@@ -1166,14 +1569,21 @@ function TaskAgentRow({
           <TopStatusIcon icon="done" className="text-muted-foreground/60" />
         )
       }
+      statusBadge={statusBadge}
+      dimmed={!row.active && request === null && row.status !== "failed"}
       title={title}
       meta={[
-        remote?.label ?? machineOf(botRef.environmentId),
+        showMachine
+          ? (remote?.label ?? machineOf(remote?.environmentId ?? botRef.environmentId))
+          : null,
         modelName(subagent?.executedModel ?? subagent?.model ?? childShell?.modelSelection.model),
       ]}
       time={
         row.active ? (
-          <WorkingDuration environmentId={botRef.environmentId} startedAt={isoOf(row.startedAt)} />
+          <WorkingDuration
+            environmentId={remote?.environmentId ?? botRef.environmentId}
+            startedAt={workingStartedAt ?? isoOf(row.startedAt)}
+          />
         ) : (
           <RelativeTimeLabel timestamp={isoOf(row.completedAt ?? row.updatedAt)} />
         )
