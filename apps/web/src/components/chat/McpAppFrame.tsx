@@ -267,7 +267,11 @@ export function McpAppFrame(props: {
     }
   };
   const onBoxKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (docked && event.key === "Escape") setDisplayMode("inline");
+    if (!docked || event.key !== "Escape") return;
+    // Claim it, so window-level Escape (closing Find, stopping the run) does not also act.
+    event.preventDefault();
+    event.stopPropagation();
+    setDisplayMode("inline");
   };
 
   const attachFrame = useStableCallback((frame: HTMLIFrameElement) => {
@@ -557,6 +561,7 @@ export function McpAppFrame(props: {
           : {})}
         onKeyDown={onBoxKeyDown}
         data-mcp-app-fullscreen={fullscreen ? "" : undefined}
+        data-mcp-app-docked={docked ? "" : undefined}
         className={cn(
           "relative size-full overflow-hidden",
           !fullscreen

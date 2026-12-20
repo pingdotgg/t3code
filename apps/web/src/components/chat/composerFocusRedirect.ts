@@ -48,8 +48,11 @@ export const threadFindTakesEscape = (context: {
   modelPickerOpen: boolean;
 }) => !context.terminalFocus && !context.previewFocus && !context.modelPickerOpen;
 
-/** Layers that dismiss on Escape before it reaches window-level shortcuts. */
-export const ESCAPE_LAYER_SELECTOR = `${TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR},[data-composer-stash-drawer="true"],[data-mcp-app-fullscreen]`;
+/**
+ * Layers that dismiss on Escape before it reaches window-level shortcuts. A docked MCP app is not
+ * one: it leaves the composer usable, so Escape there still stops the run.
+ */
+export const ESCAPE_LAYER_SELECTOR = `${TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR},[data-composer-stash-drawer="true"],[data-mcp-app-fullscreen]:not([data-mcp-app-docked])`;
 
 export function eventPathContainsSelector(event: Event, selector: string): boolean {
   const path = event.composedPath();

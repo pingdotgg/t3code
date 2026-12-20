@@ -516,6 +516,32 @@ it("runs bare Escape stop only after inner Escape dismissals decline it", async 
   expect(stops).toEqual(["main", "main"]);
 });
 
+it("stops the run on bare Escape beside a docked MCP app, but not under a window-covering one", async () => {
+  const stops: string[] = [];
+  const props = { composerKeys: [], stops };
+  await using screen = await render(
+    <>
+      <Chat {...props} />
+      <div data-mcp-app-fullscreen="" />
+      <textarea aria-label="Composer" />
+    </>,
+    options,
+  );
+  await userEvent.click(screen.getByLabelText("Composer"));
+  await userEvent.keyboard("{Escape}");
+  expect(stops).toEqual([]);
+
+  await screen.rerender(
+    <>
+      <Chat {...props} />
+      <div data-mcp-app-fullscreen="" data-mcp-app-docked="" />
+      <textarea aria-label="Composer" />
+    </>,
+  );
+  await userEvent.keyboard("{Escape}");
+  expect(stops).toEqual(["main"]);
+});
+
 it("ignores threadFindActive on a disabled shortcut host when checking bare Escape stop", async () => {
   const stops: string[] = [];
   await using _screen = await render(

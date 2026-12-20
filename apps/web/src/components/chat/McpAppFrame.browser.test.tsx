@@ -1,5 +1,6 @@
 import { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
 
 import {
   injectMcpAppDocumentBootstrap,
@@ -385,8 +386,17 @@ parent.postMessage({ jsonrpc: "2.0", id: "init", method: "ui/initialize", params
     expect(dock.contains(frame)).toBe(true);
     expect(contexts.some(({ context }) => context.displayMode === "inline")).toBe(false);
 
-    await screen.getByRole("button", { name: "Exit full screen" }).click();
+    // Escape on the corner button exits, and window-level Escape (Find, stop) never sees it.
+    const windowEscapes: KeyboardEvent[] = [];
+    const onWindowKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") windowEscapes.push(event);
+    };
+    addEventListener("keydown", onWindowKeyDown);
+    (screen.getByRole("button", { name: "Exit full screen" }).element() as HTMLElement).focus();
+    await userEvent.keyboard("{Escape}");
+    removeEventListener("keydown", onWindowKeyDown);
     await vi.waitFor(() => expect(contexts.at(-1)?.context.displayMode).toBe("inline"));
+    expect(windowEscapes).toEqual([]);
     expect(row.contains(frame)).toBe(true);
     expect(contexts.at(-1)?.loads).toBe("1");
     removeEventListener("message", onMessage);
