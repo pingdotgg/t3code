@@ -230,13 +230,19 @@ const collectSshConfigAliasesFromFile = Effect.fnUntraced(function* (
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const resolvedPath = path.resolve(file.path);
-  if (state.active.has(resolvedPath)) {
-    // Stop include cycles without trusting rules from the unfinished frame.
+  if (state.active.has(resolvedPath) || state.active.size > 16 || state.visited.size >= 256) {
+    // Stop include cycles or runaway graphs without trusting skipped rules.
     state.cycle = true;
     hostNameRules.push({ conditions: inheritedConditions, directive: null, value: null });
     return;
   }
-  const key = `${resolvedPath}\0${inheritedConditions.map((c) => (c ? `[${c.map((p) => `${p.length}:${p}`).join("")}]` : "!")).join("")}`;
+  const conds = inheritedConditions.map((c) =>
+    c ? `[${c.map((p) => `${p.length}:${p}`).join("")}]` : "!",
+  );
+  const key = `${resolvedPath}\0${[...new Set(conds)]
+    .filter((c) => c !== "[1:*]")
+    .toSorted()
+    .join("")}`;
   if (state.visited.has(key)) return;
   const kind = yield* resolveEntryType(fs, resolvedPath, file.type).pipe(
     Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined),
