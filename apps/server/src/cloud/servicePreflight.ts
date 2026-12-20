@@ -23,7 +23,6 @@ import {
   isSupportedLauncherProtocol,
   SERVICE_LAUNCHER_CONTEXT_ENV,
   SERVICE_LAUNCHER_PROTOCOL,
-  SERVICE_UNIT_ENV,
   type SupportedLauncherProtocol,
 } from "./serviceProtocol.ts";
 
@@ -127,7 +126,7 @@ export const runningServiceLauncherVersion = Effect.gen(function* () {
     }).pipe(Effect.orElseSucceed(() => null));
   }).pipe(Effect.orElseSucceed(() => undefined));
   if (version === null || (version && isExactServiceVersion(version))) return version;
-  return context && env[SERVICE_UNIT_ENV]?.trim() ? null : undefined;
+  return context ? null : undefined;
 }).pipe(Effect.withSpan("cloud.service_preflight.launcher_version"));
 
 export function runServicePreflight(input: {
@@ -170,13 +169,14 @@ export function runServicePreflight(input: {
           ? "Could not verify that the running service launcher can safely roll back this update."
           : `The running t3@${launcherVersion} service launcher can damage the database if an update rolls back.`,
         "Before stopping the service, disconnect all T3 Code SSH environments for this home. Keep them disconnected on every desktop until recovery is complete. Regular SSH terminals can stay open.",
+        "On the server, if you started `__service-launcher` in the foreground, press Ctrl-C in its terminal. Otherwise,",
         input.platform === "darwin"
-          ? "On the server, run `launchctl bootout gui/$(id -u)/com.t3tools.t3code.service`. Keep the plist."
+          ? "run `launchctl bootout gui/$(id -u)/com.t3tools.t3code.service`. Keep the plist."
           : input.platform === "win32"
-            ? "In Task Scheduler on the server, disable your `t3code-<domain>-<user>` task, then end it. Keep the task."
-            : "On the server, run `systemctl --user stop t3code.service`. Keep the unit installed.",
+            ? "disable your `t3code-<domain>-<user>` task in Task Scheduler, then end it. Keep the task."
+            : "run `systemctl --user stop t3code.service`. Keep the unit installed.",
         "Wait for the launcher and server to exit, then back up the database.",
-        `In a terminal outside T3 Code, run \`t3 update ${version} --yes\`.`,
+        `In a fresh terminal outside T3 Code, run \`t3 update ${version} --yes\`.`,
         "With the updated CLI, check `t3 service status` and run `t3 service install` if stopped, disabled or missing.",
         "For a custom T3 home, append `--base-dir <path>` to each `t3` command. Use the same path as for `t3 service install` or `T3CODE_HOME`.",
       ].join(" "),
