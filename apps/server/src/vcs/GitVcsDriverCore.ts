@@ -4747,13 +4747,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       configLookupOk &&
       /^true$/i.test(configValues.get("core.trustctime") ?? "true") &&
       /^default$/i.test(configValues.get("core.checkstat") ?? "default");
-    // Before Git 2.37 even "true" could name a hook. Pin a literal boolean so a config
-    // change between the lookup and either read cannot substitute a command.
+    // Recheck the executable on each eligible read. Before Git 2.37, "true" can run as a
+    // hook and hide edits. Pin the boolean so a config change cannot substitute a command.
     const useBuiltinMonitor =
       !includeDivergence &&
       indexRefreshReusable &&
       /^true$/i.test(configValues.get("core.fsmonitor") ?? "") &&
-      (yield* gitAtLeast(cwd, 37));
+      (yield* gitAtLeast(cwd, 37, true));
     const statusConfig = useBuiltinMonitor
       ? [
           "-c",
@@ -5322,8 +5322,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     );
 
   let gitVersionOutput: string | undefined;
-  const gitAtLeast = Effect.fn("GitVcsDriver.gitAtLeast")(function* (cwd: string, minor: number) {
-    if (gitVersionOutput === undefined) {
+  const gitAtLeast = Effect.fn("GitVcsDriver.gitAtLeast")(function* (
+    cwd: string,
+    minor: number,
+    refresh = false,
+  ) {
+    if (refresh || gitVersionOutput === undefined) {
       const version = yield* executeGit("GitVcsDriver.version", cwd, ["version"]).pipe(
         Effect.option,
       );
