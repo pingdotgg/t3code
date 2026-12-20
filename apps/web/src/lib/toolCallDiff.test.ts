@@ -227,6 +227,45 @@ describe("toolCallDiff", () => {
     expect(relPatch).toContain("\n--- /w/x\n+++ /w/y\n");
   });
 
+  it("marks a lone OpenCode Index: patch as added or deleted from the recorded operation", () => {
+    const file = (path: string, hunk: string, before = path, after = path) =>
+      `Index: ${path}\n${"=".repeat(67)}\n--- ${before}\n+++ ${after}\n${hunk}`;
+    const statuses = (patch: string | undefined) => {
+      const rendered = getRenderablePatch(patch);
+      if (rendered?.kind !== "files") throw new Error("Expected a file diff");
+      return rendered.files.map((f) => [resolveFileDiffPath(f), f.type]);
+    };
+    const created = file("/w/new file.txt", "@@ -0,0 +1,1 @@\n+new\n");
+    const deleted = file("/w/old.txt", "@@ -1,1 +0,0 @@\n-old\n");
+
+    // OpenCode 1 records no changes; OpenCode 2 records one `added`/`deleted` entry.
+    for (const [fileName, diffStr, operation, changes, expected] of [
+      ["/w/new file.txt", created, "create", undefined, [["new file.txt", "new"]]],
+      [
+        "/w/old.txt",
+        deleted,
+        "delete",
+        [{ operation: "deleted", path: "/w/old.txt" }],
+        [["old.txt", "deleted"]],
+      ],
+    ] as const) {
+      expect(statuses(toolCallDiff({ fileName, diffStr, operation, changes }, "/w").patch)).toEqual(
+        expected,
+      );
+    }
+
+    // A multi-file patch, an edit hunk, or a patch whose header contradicts the operation is kept.
+    for (const diffStr of [
+      `${created}\n${file("/w/other.txt", "@@ -1,1 +1,1 @@\n-a\n+b\n")}`,
+      file("/w/a.txt", "@@ -1,1 +1,1 @@\n-old\n+new\n"),
+      file("/w/old.txt", "@@ -1,1 +0,0 @@\n-old\n", "/w/old.txt", "/dev/null"),
+    ]) {
+      expect(toolCallDiff({ fileName: "/w/a.txt", diffStr, operation: "create" }).patch).toBe(
+        diffStr,
+      );
+    }
+  });
+
   it("preserves complete patches and unsupported provider output", () => {
     for (const operation of ["add", "delete"]) {
       const diffStr = [

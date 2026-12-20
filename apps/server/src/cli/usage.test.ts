@@ -2,10 +2,12 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeWS from "@effect/platform-node/NodeWS";
 import {
+  CLIENT_CAPABILITIES_QUERY_PARAM,
   DEFAULT_SERVER_SETTINGS,
   AuthDiagnosticsReadScope,
   AuthOrchestrationReadScope,
   EnvironmentId,
+  HTTP_USAGE_LIMIT_SOURCES_CAPABILITY,
   ProviderDriverKind,
   ProviderInstanceId,
   UsageDay,
@@ -27,6 +29,7 @@ import * as TestConsole from "effect/testing/TestConsole";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 
 import { runCliWith } from "../binCli.ts";
+import { redactServerSettingsForClient } from "../serverSettings.ts";
 
 const encodeConfig = Schema.encodeSync(ServerConfig);
 const decodeClaims = Schema.decodeUnknownSync(
@@ -202,12 +205,16 @@ const setupServer = Effect.fn(function* (streamConfig: boolean | "empty" | "fail
       ),
   );
   server.on("connection", (socket, request) => {
+    const url = new URL(request.url!, "http://localhost");
     assert.equal(
-      new URL(request.url!, "http://localhost").searchParams.get(
-        ORCHESTRATION_PROTOCOL_QUERY_PARAM,
-      ),
+      url.searchParams.get(ORCHESTRATION_PROTOCOL_QUERY_PARAM),
       String(ORCHESTRATION_PROTOCOL_VERSION),
     );
+    const httpUsageLimitSources =
+      url.searchParams
+        .get(CLIENT_CAPABILITIES_QUERY_PARAM)
+        ?.split(",")
+        .includes(HTTP_USAGE_LIMIT_SOURCES_CAPABILITY) ?? false;
     const payload = request.headers.authorization?.slice("Bearer ".length).split(".")[0] ?? "";
     sessions.push(decodeClaims(Buffer.from(payload, "base64url").toString("utf8")));
     socket.on("message", (data) => {
@@ -245,8 +252,23 @@ const setupServer = Effect.fn(function* (streamConfig: boolean | "empty" | "fail
             _tag: "Chunk",
             requestId: request.id,
             values: [
-              { version: 1, type: "snapshot", config: encodeConfig(config) },
+              {
+                version: 1,
+                type: "snapshot",
+                config: encodeConfig({
+                  ...config,
+                  settings: redactServerSettingsForClient(config.settings, {
+                    secretReferences: false,
+                    httpUsageLimitSources,
+                  }),
+                }),
+              },
               { version: 1, type: "usageLimitSourcesUpdated", payload: { sources: [] } },
+              {
+                version: 1,
+                type: "usageLimitSourcesUpdated",
+                payload: { sources: sources.filter((source) => source.kind !== "http") },
+              },
               { version: 1, type: "usageLimitSourcesUpdated", payload: { sources } },
             ],
           }),
@@ -318,6 +340,7 @@ const decodeCost = Schema.decodeUnknownEffect(
     Schema.Struct({
       costUsd: Schema.Number,
       unpricedRecords: Schema.Number,
+      cacheSavingsStatus: Schema.String,
       costKind: Schema.String,
     }),
   ),
@@ -430,6 +453,7 @@ describe("t3 usage", () => {
       const output = yield* decodeCost((yield* TestConsole.logLines).join("\n"));
       assert.equal(output.costUsd, 0);
       assert.equal(output.unpricedRecords, 1);
+      assert.equal(output.cacheSavingsStatus, "unavailable");
       assert.equal(output.costKind, "api-equivalent");
       assert.deepEqual(
         requests.filter((r) => r._tag === "Request").map((r) => r.tag),

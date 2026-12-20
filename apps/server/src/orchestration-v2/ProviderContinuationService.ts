@@ -125,18 +125,25 @@ export const layer = Layer.effectDiscard(
       },
     );
 
+    const readContinuation = Effect.fn("ProviderContinuationService.readContinuation")(function* (
+      request: ProviderContinuationRequests.ProviderContinuationRequest,
+    ) {
+      const completion = request.delegatedCompletion;
+      return yield* threads.getThreadRecords(
+        request.threadId,
+        ["messages", "runs", "providerTurns"],
+        completion === undefined
+          ? { messageIds: [], runIds: [], providerTurnIds: [] }
+          : {
+              messageIds: [completion.messageId],
+              mailboxDelivery: completion,
+            },
+      );
+    });
+
     const dispatchContinuation = Effect.fn("ProviderContinuationService.dispatchContinuation")(
       function* (request: ProviderContinuationRequests.ProviderContinuationRequest) {
-        const projection = yield* threads.getThreadRecords(
-          request.threadId,
-          ["messages", "runs", "providerTurns"],
-          {
-            messageIds:
-              request.delegatedCompletion === undefined
-                ? []
-                : [request.delegatedCompletion.messageId],
-          },
-        );
+        const projection = yield* readContinuation(request);
         if (projection.thread.archivedAt !== null || projection.thread.deletedAt !== null) {
           yield* Effect.logInfo("orchestration-v2.provider-continuation.thread-archived", {
             threadId: request.threadId,
@@ -333,16 +340,7 @@ export const layer = Layer.effectDiscard(
                 const retryDelay = yield* nextRetryDelay(retryKey);
                 yield* Effect.gen(function* () {
                   yield* Effect.sleep(`${retryDelay} millis`);
-                  const projection = yield* threads.getThreadRecords(
-                    request.threadId,
-                    ["messages", "runs", "providerTurns"],
-                    {
-                      messageIds:
-                        request.delegatedCompletion === undefined
-                          ? []
-                          : [request.delegatedCompletion.messageId],
-                    },
-                  );
+                  const projection = yield* readContinuation(request);
                   if (currentDelegatedCompletionDelivery(projection, completion) !== undefined) {
                     yield* requests.offer(request);
                   } else {
