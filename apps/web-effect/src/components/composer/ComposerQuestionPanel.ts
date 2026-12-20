@@ -1,4 +1,8 @@
-import { markdownProseDirection, textDirection } from "@t3tools/shared/textDirection";
+import {
+  markdownFieldsDirection,
+  markdownProseDirection,
+  textDirection,
+} from "@t3tools/shared/textDirection";
 import { Html } from "effect/ui/html";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
@@ -107,14 +111,12 @@ export function ComposerQuestionPanel(
   const { pending, question, draft } = progress;
   const collapsed = draft.collapsed === question.id;
   const disabled = options.busy || !pending.canRespond;
-  const direction = markdownProseDirection(
-    pending.questions
-      .flatMap((entry) => [
-        entry.header,
-        entry.question,
-        ...entry.options.flatMap((option) => [option.label, option.description]),
-      ])
-      .join(" "),
+  const direction = markdownFieldsDirection(
+    pending.questions.flatMap((entry) => [
+      entry.header,
+      entry.question,
+      ...entry.options.flatMap((option) => [option.label, option.description]),
+    ]),
   );
   const align = direction === "rtl" ? "text-right" : "text-left";
   const toggleLabel = collapsed

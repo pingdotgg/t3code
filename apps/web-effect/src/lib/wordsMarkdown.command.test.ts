@@ -109,6 +109,9 @@ layer(
 it("keeps math as source in a sent message, as apps/web", () => {
   assert.isFalse(wordsRenderOptions(false, true).math);
   assert.isTrue(wordsRenderOptions(false, false).math);
+  // A change request's forge reads `\(…\)` as escaped parentheses, as apps/web.
+  assert.isFalse(wordsRenderOptions(false, false, "dollar").texDelimiters);
+  assert.isTrue(wordsRenderOptions(false, false, "dollar").math);
 });
 
 it("passes Words the options apps/web's wordsHast does", () => {
@@ -145,6 +148,8 @@ it.each([
   ['title="My file"', "My file"],
   ["./src/index.ts", "./src/index.ts"],
   ["../../package.json", "../../package.json"],
+  ["/home/me/app/src/index.ts", "/home/me/app/src/index.ts"],
+  ["/Users/me/app/package.json {1,3}", "/Users/me/app/package.json"],
   ["... metadata", null],
 ])("a fence's info %j titles its code block %j, as apps/web (#56009)", (meta, title) => {
   assert.strictEqual(extractFenceTitle(meta), title);

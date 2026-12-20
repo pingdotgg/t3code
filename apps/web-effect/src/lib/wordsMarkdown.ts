@@ -376,11 +376,11 @@ export function renderWordsHtml(
   markdown: string,
   sourcePositions = false,
   userMessage = false,
-  math = true,
+  math: MathSyntax = true,
   insights = false,
   preview: boolean | "text" = false,
 ): string {
-  const key = `${sourcePositions ? "\u0000" : ""}${userMessage ? "\u0001" : ""}${math ? "" : "\u0002"}${insights ? "\u0003" : ""}${preview === "text" ? "\u0005" : preview ? "\u0004" : ""}${markdown}`;
+  const key = `${sourcePositions ? "\u0000" : ""}${userMessage ? "\u0001" : ""}${math === "dollar" ? "\u0006" : math ? "" : "\u0002"}${insights ? "\u0003" : ""}${preview === "text" ? "\u0005" : preview ? "\u0004" : ""}${markdown}`;
   const cached = renderedHtmlCache.get(key);
   if (cached !== undefined) {
     renderedHtmlCache.delete(key);
@@ -404,14 +404,24 @@ export function renderWordsHtml(
 }
 
 /**
+ * Which math a reply reads: `"dollar"` only `$`, for a change request's body, whose forge reads
+ * `\(…\)` and `\[…\]` as escaped brackets.
+ */
+type MathSyntax = boolean | "dollar";
+
+/**
  * Words' options for `renderWordsHtml`, as apps/web wordsHast's: a sent message keeps its math as
  * typed, and `\(…\)` and `\[…\]` read as math wherever `$` does.
  */
-export function wordsRenderOptions(sourcePositions: boolean, userMessage: boolean, math = true) {
-  const mathEnabled = math && !userMessage;
+export function wordsRenderOptions(
+  sourcePositions: boolean,
+  userMessage: boolean,
+  math: MathSyntax = true,
+) {
+  const mathEnabled = math !== false && !userMessage;
   return {
     math: mathEnabled,
-    texDelimiters: mathEnabled,
+    texDelimiters: mathEnabled && math !== "dollar",
     autolinkBoundaries: true,
     // CommonMark's flanking rules leave `**文本。**后续` unclosed; this lets CJK emphasis close.
     cjk: true,
@@ -443,7 +453,7 @@ function renderUncachedWordsHtml(
   markdown: string,
   sourcePositions: boolean,
   userMessage: boolean,
-  math: boolean,
+  math: MathSyntax,
   insights: boolean,
   preview: boolean | "text",
 ): string {
@@ -761,6 +771,14 @@ function sanitizeHighlightedHtml(shikiHtml: string): string {
   });
 }
 
+/** A code block's text; raw HTML code breaks its lines with `<br>`. */
+function codeText(codeEl: Element): string {
+  if (codeEl.querySelector("br") === null) return codeEl.textContent ?? "";
+  const copy = codeEl.cloneNode(true) as Element;
+  for (const br of copy.querySelectorAll("br")) br.replaceWith("\n");
+  return copy.textContent ?? "";
+}
+
 /** Highlights `pre` now when its colours are cached or its language's highlighter has loaded. */
 function highlightCodeElementNow(
   pre: HTMLPreElement,
@@ -768,7 +786,7 @@ function highlightCodeElementNow(
   theme: "dark" | "light",
   frame: Omit<CodeFrameInput, "lang" | "code">,
 ): boolean {
-  const code = codeEl.textContent ?? "";
+  const code = codeText(codeEl);
   if (code.length === 0) return true;
   const lang = extractCodeLanguage(codeEl);
   const wantedTheme = appliedSyntaxThemeName(theme) ?? HIGHLIGHT_THEMES[theme];
@@ -817,7 +835,7 @@ function highlightCodeElement(
   resolve: M,
   onRun: RunCommand,
 ): Effect.Effect<void> {
-  const code = codeEl.textContent ?? "";
+  const code = codeText(codeEl);
   if (code.length === 0) return Effect.void;
   const lang = extractCodeLanguage(codeEl);
   const wantedTheme = appliedSyntaxThemeName(theme) ?? HIGHLIGHT_THEMES[theme];
@@ -867,7 +885,7 @@ interface CodeFrameInput {
 
 const FENCE_TITLE_ATTR_REGEX =
   /(?:^|\s)(?:title|file(?:name)?)=(?:"(?!\s*")([^"]+)"|'(?!\s*')([^']+)'|([^\s"']\S*))/i;
-const FENCE_FILENAME_TOKEN_REGEX = /^(?:\.{1,2}\/)*[\w@][\w@./-]*\.[A-Za-z0-9]+$/;
+const FENCE_FILENAME_TOKEN_REGEX = /^(?:\/|(?:\.{1,2}\/)*)[\w@][\w@./-]*\.[A-Za-z0-9]+$/;
 
 /** apps/web extractFenceTitle: a fence's `title=` (or `file=`), else a file name in its info. */
 export function extractFenceTitle(meta: string | null | undefined): string | null {
@@ -1830,7 +1848,7 @@ function drawSource(
       markdown,
       input.editableTasks === true,
       input.userMessage === true,
-      true,
+      input.changeRequest ? "dollar" : true,
       input.insights === true,
     );
     if (offset > 0) shiftSpeechOffsets(template.content, offset);
