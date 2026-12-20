@@ -9,7 +9,14 @@ final class HybridT3Voice: HybridT3VoiceSpec {
   private var sessionConfigured = false
 
   func microphonePermission() throws -> String {
-    switch AVAudioApplication.shared.recordPermission {
+    if #available(iOS 17, *) {
+      switch AVAudioApplication.shared.recordPermission {
+      case .granted: return "granted"
+      case .denied: return "denied"
+      default: return "undetermined"
+      }
+    }
+    switch AVAudioSession.sharedInstance().recordPermission {
     case .granted: return "granted"
     case .denied: return "denied"
     default: return "undetermined"
@@ -17,7 +24,16 @@ final class HybridT3Voice: HybridT3VoiceSpec {
   }
 
   func requestMicrophonePermission() throws -> any Promise<Bool> {
-    return .async { await AVAudioApplication.requestRecordPermission() }
+    return .async {
+      if #available(iOS 17, *) {
+        return await AVAudioApplication.requestRecordPermission()
+      }
+      return await withCheckedContinuation { continuation in
+        AVAudioSession.sharedInstance().requestRecordPermission { granted in
+          continuation.resume(returning: granted)
+        }
+      }
+    }
   }
 
   func configureRecordingSession(allowBluetooth: Bool) throws -> any Promise<Void> {

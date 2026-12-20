@@ -2,6 +2,7 @@ import ActivityKit
 import SwiftUI
 import WidgetKit
 
+@available(iOS 16.2, *)
 struct AgentActivityLiveActivity: Widget {
   var body: some WidgetConfiguration {
     ActivityConfiguration(for: LiveActivityAttributes.self) { context in
@@ -85,6 +86,7 @@ private extension WidgetConfiguration {
   }
 }
 
+@available(iOS 16.2, *)
 private struct AgentActivityLiveModel {
   let payload: AgentActivityPayload
   let ordered: [AgentActivityRow]
@@ -195,6 +197,7 @@ private struct AgentActivityLiveModel {
   }
 }
 
+@available(iOS 16.2, *)
 private struct AgentActivityBannerContainer: View {
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.widgetRenderingMode) private var renderingMode
@@ -249,6 +252,7 @@ private struct AgentActivityAdaptiveBanner: View {
   }
 }
 
+@available(iOS 16.2, *)
 private struct AgentActivityMediumBanner: View {
   let model: AgentActivityLiveModel
   let colorScheme: ColorScheme
@@ -307,6 +311,7 @@ private struct AgentActivityMediumBanner: View {
   }
 }
 
+@available(iOS 16.2, *)
 private struct AgentActivitySmallBanner: View {
   let model: AgentActivityLiveModel
   let colorScheme: ColorScheme

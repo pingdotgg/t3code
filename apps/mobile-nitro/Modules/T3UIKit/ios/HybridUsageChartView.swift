@@ -82,7 +82,7 @@ final class UsageChartHostView: UIView {
     let hosting = UIHostingController(rootView: rootView)
     // SwiftUI pushes a fixed-height chart down by any safe area the host overlaps, so the bars
     // leave their card while it scrolls under the navigation bar.
-    hosting.safeAreaRegions = []
+    if #available(iOS 16.4, *) { hosting.safeAreaRegions = [] }
     hosting.view.backgroundColor = .clear
     hostingController = hosting
     addSubview(hosting.view)
@@ -192,7 +192,12 @@ private struct UsageChartSwiftUIView: SwiftUI.View {
             DragGesture(minimumDistance: 0)
               .onChanged { value in
                 guard !model.buckets.isEmpty else { return }
-                let plotFrame = proxy.plotFrame.map { geometry[$0] } ?? geometry.frame(in: .local)
+                let plotFrame: CGRect
+                if #available(iOS 17, *) {
+                  plotFrame = proxy.plotFrame.map { geometry[$0] } ?? geometry.frame(in: .local)
+                } else {
+                  plotFrame = geometry[proxy.plotAreaFrame]
+                }
                 let relativeX = value.location.x - plotFrame.origin.x
                 guard plotFrame.width > 0 else { return }
                 let ratio = max(0, min(0.9999, relativeX / plotFrame.width))
@@ -212,5 +217,6 @@ private struct UsageChartSwiftUIView: SwiftUI.View {
           )
       }
     }
+    .ignoresSafeArea()
   }
 }

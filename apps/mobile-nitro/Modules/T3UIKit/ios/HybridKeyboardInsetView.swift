@@ -65,7 +65,7 @@ final class KeyboardInsetHostView: UIView {
     scrollToEnd.addAction(
       UIAction { [weak self] _ in self?.scrollToNewest() }, for: .primaryActionTriggered)
     addSubview(scrollToEnd)
-    keyboardLayoutGuide.usesBottomSafeArea = false
+    if #available(iOS 17, *) { keyboardLayoutGuide.usesBottomSafeArea = false }
     NSLayoutConstraint.activate([
       tracker.leadingAnchor.constraint(equalTo: leadingAnchor),
       tracker.widthAnchor.constraint(equalToConstant: 1),

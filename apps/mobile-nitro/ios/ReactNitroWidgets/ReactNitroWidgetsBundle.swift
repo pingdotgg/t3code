@@ -5,8 +5,12 @@ import WidgetKit
 struct ReactNitroWidgetsBundle: WidgetBundle {
   var body: some Widget {
     AgentActivityWidget()
-    SubscriptionUsageWidget()
-    HomeWidget()
-    AgentActivityLiveActivity()
+    if #available(iOS 17, *) {
+      SubscriptionUsageWidget()
+      HomeWidget()
+    }
+    if #available(iOS 16.2, *) {
+      AgentActivityLiveActivity()
+    }
   }
 }

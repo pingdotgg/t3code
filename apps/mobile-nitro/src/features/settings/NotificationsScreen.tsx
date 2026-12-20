@@ -6,6 +6,7 @@ import { Platform } from "nitro-ui-core";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { onAppStateChange } from "../../platform/deviceSignals.ts";
+import { isIOSBefore } from "../../platform/iosVersion.ts";
 import { t3Platform } from "../../platform/native.ts";
 import { cloudAccountAtom, cloudAccountLoadedAtom } from "../../state/cloud.ts";
 import { environmentCatalog } from "../../state/environments.ts";
@@ -68,6 +69,7 @@ export function NotificationsScreen() {
 
   const isAndroid = Platform.OS === "android";
   const supportsAndroidLiveUpdateSettings = isAndroidLiveUpdateSettingsSupported();
+  const supportsLiveActivities = !isIOSBefore(16, 2);
   const isSignedIn = account !== null;
   const environmentCount = catalog.entries.size;
 
@@ -308,15 +310,18 @@ export function NotificationsScreen() {
           disabled={savingOnlyWhenNeeded}
           onChange={(value) => void onOnlyWhenNeededChange(value)}
         />
-        <ToggleRow
-          title={liveActivityTitle}
-          description={liveActivityDescription}
-          value={liveActivityChecked}
-          disabled={!accountLoaded || !preferencesLoaded || liveActivityUpdating}
-          onChange={(value) => void onLiveActivitiesChange(value)}
-        />
+        {supportsLiveActivities ? (
+          <ToggleRow
+            title={liveActivityTitle}
+            description={liveActivityDescription}
+            value={liveActivityChecked}
+            disabled={!accountLoaded || !preferencesLoaded || liveActivityUpdating}
+            onChange={(value) => void onLiveActivitiesChange(value)}
+          />
+        ) : null}
         {/* The switch reads off until this device registers, so it cannot turn a saved preference off. */}
-        {(!isSignedIn || !deviceRegistered) &&
+        {supportsLiveActivities &&
+        (!isSignedIn || !deviceRegistered) &&
         accountLoaded &&
         preferencesLoaded &&
         preferences.liveActivitiesEnabled ? (

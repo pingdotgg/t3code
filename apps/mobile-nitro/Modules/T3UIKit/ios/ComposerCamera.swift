@@ -322,18 +322,21 @@ final class ComposerCamera: UIViewController, AVCapturePhotoCaptureDelegate,
   }
 
   private func align(_ output: AVCaptureOutput? = nil) {
-    let angle: CGFloat
+    let rotation: (angle: CGFloat, orientation: AVCaptureVideoOrientation)
     switch view.window?.windowScene?.interfaceOrientation {
-    case .landscapeLeft: angle = 180
-    case .landscapeRight: angle = 0
-    case .portraitUpsideDown: angle = 270
-    default: angle = 90
+    case .landscapeLeft: rotation = (180, .landscapeLeft)
+    case .landscapeRight: rotation = (0, .landscapeRight)
+    case .portraitUpsideDown: rotation = (270, .portraitUpsideDown)
+    default: rotation = (90, .portrait)
     }
-    if let connection = preview.connection, connection.isVideoRotationAngleSupported(angle) {
-      connection.videoRotationAngle = angle
-    }
-    if let camera = output?.connection(with: .video), camera.isVideoRotationAngleSupported(angle) {
-      camera.videoRotationAngle = angle
+    for case let connection? in [preview.connection, output?.connection(with: .video)] {
+      if #available(iOS 17, *) {
+        if connection.isVideoRotationAngleSupported(rotation.angle) {
+          connection.videoRotationAngle = rotation.angle
+        }
+      } else if connection.isVideoOrientationSupported {
+        connection.videoOrientation = rotation.orientation
+      }
     }
   }
 
