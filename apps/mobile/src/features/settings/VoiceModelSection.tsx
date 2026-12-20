@@ -1,4 +1,5 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { speechLanguageLabel } from "@t3tools/client-runtime/speech-model-search";
 import { T, useGT, useLocale, Var } from "gt-react-native";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
@@ -125,15 +126,6 @@ export function useVoiceModels(environmentId: EnvironmentId, label: string) {
 
 export type VoiceModels = ReturnType<typeof useVoiceModels>;
 
-const languageNames = new Map<string, Intl.DisplayNames>();
-export function languageLabel(code: string, locale: string) {
-  if (typeof Intl.DisplayNames !== "function") return code.toUpperCase();
-  let names = languageNames.get(locale);
-  if (!names)
-    languageNames.set(locale, (names = new Intl.DisplayNames([locale], { type: "language" })));
-  return names.of(code) ?? code.toUpperCase();
-}
-
 function ModelStats(props: { readonly model: EnvironmentSpeechModel; readonly language: string }) {
   const { model, language } = props;
   const locale = useLocale();
@@ -150,7 +142,7 @@ function ModelStats(props: { readonly model: EnvironmentSpeechModel; readonly la
           [
             "score",
             <T key="score">
-              <Var>{languageLabel(code, locale)}</Var>{" "}
+              <Var>{speechLanguageLabel(code, locale)}</Var>{" "}
               <Text className="font-t3-medium text-foreground">
                 <Var>{score.grade}</Var>
               </Text>{" "}
@@ -191,7 +183,7 @@ function ModelStats(props: { readonly model: EnvironmentSpeechModel; readonly la
         ] as const)
       : score
         ? []
-        : ([["languages", languageLabel(model.languages[0] ?? "", locale)]] as const)),
+        : ([["languages", speechLanguageLabel(model.languages[0] ?? "", locale)]] as const)),
     ["size", formatBytes(model.size)],
   ];
   return (

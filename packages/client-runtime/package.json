@@ -83,6 +83,10 @@
       "types": "./src/modelSearch.ts",
       "default": "./src/modelSearch.ts"
     },
+    "./speech-model-search": {
+      "types": "./src/speechModelSearch.ts",
+      "default": "./src/speechModelSearch.ts"
+    },
     "./image-attachment-size": {
       "types": "./src/imageAttachmentSize.ts",
       "default": "./src/imageAttachmentSize.ts"
