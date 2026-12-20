@@ -93,7 +93,7 @@ const OrchestratorCapabilitiesTool = Tool.make("orchestrator_capabilities", {
 
 const DelegateTaskTool = Tool.make("delegate_task", {
   description:
-    "Child sees only `task` (no secrets). Specify read-only there. Omit `runtimeMode` unless asked to supervise. Own checkout/PR: `isolation:'worktree'`. `taskId` for `task_status`/`task_cancel`.",
+    "Child sees only `task` (no secrets). If read-only, say so there. Omit `runtimeMode` unless asked to supervise. Own checkout/PR: `isolation:'worktree'`. `taskId`: `task_status`/`task_cancel`.",
   parameters: OrchestratorMcpDelegateTaskInput,
   success: OrchestratorMcpDelegateTaskResult,
   failure: OrchestratorMcpFailure,
