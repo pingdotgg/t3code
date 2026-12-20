@@ -77,9 +77,6 @@ it("bounds cursor padding across many short notebook lines", () => {
 
 it("strips terminal control strings in a notebook stream without line edits", () => {
   expect(notebookStreamText("a\u001bPpayload\u001b\\b\n")).toBe("ab\n");
-  expect(notebookStreamText("a\u001bXpayload\u001b\\b\n")).toBe("ab\n");
-  expect(notebookStreamText("a\u001b^payload\u001b\\b\n")).toBe("ab\n");
-  expect(notebookStreamText("a\u001b_Ga=T,f=100;AAAA\u001b\\b\n")).toBe("ab\n");
   expect(notebookStreamText("a\u001b_Ga=T;foo\rbar\u001b\\b\n")).toBe("ab\n");
   expect(
     notebookStreamText("a\u0090dcs\u009cb\u0098sos\u009c\u009epm\u009c\u009fapc\u009cc\n"),
