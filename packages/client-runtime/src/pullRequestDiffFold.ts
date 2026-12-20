@@ -64,14 +64,20 @@ export function foldAllPullRequestDiffs(
 ): PullRequestDiffFolds {
   const all: DiffFoldGroup = { override, choices: new Map() };
   if (hiddenTests === null) return { source: all, test: all };
+  const collapsed = override === "folded";
+  let nextChoices: Map<string, boolean> | undefined;
+  for (const key of hiddenTests.shownKeys) {
+    if (nextChoices === undefined) {
+      if (folds.test.choices.get(key) === collapsed) continue;
+      nextChoices = new Map(folds.test.choices);
+    }
+    nextChoices.set(key, collapsed);
+  }
   return {
     source: all,
     test: {
       ...folds.test,
-      choices: hiddenTests.shownKeys.reduce(
-        (choices, key) => withFileDiffFold(choices, key, override === "folded"),
-        folds.test.choices,
-      ),
+      choices: nextChoices ?? folds.test.choices,
     },
   };
 }
