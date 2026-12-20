@@ -649,6 +649,56 @@ describe("server browser click", () => {
   });
 });
 
+describe("server browser action timeout reasons", () => {
+  let browser: Browser;
+  let page: Page;
+
+  beforeAll(async () => {
+    browser = await chromium.launch({ headless: true });
+  });
+  afterAll(async () => {
+    await browser?.close();
+  });
+  beforeEach(async () => {
+    page = await (await browser.newContext()).newPage();
+  });
+  afterEach(async () => {
+    await page.context().close();
+  });
+
+  const overlaidButton = `<button id="go" onclick="document.title='clicked'">Go</button><div style="position:fixed;inset:0"></div>`;
+
+  it("says a hover timed out because nothing matched its target", async () => {
+    await page.setContent("<p>static</p>");
+    const error = await ServerBrowserPage.hover(page, {
+      selector: "#absent",
+      timeoutMs: 1000,
+    }).catch((cause: unknown) => cause);
+    expect(error).toMatchObject({ tag: "PreviewAutomationTimeoutError" });
+    expect((error as Error).message).toMatch(/no element matches "#absent"/i);
+  });
+
+  it("reports the pointer interception that blocked a hover", async () => {
+    await page.setContent(overlaidButton);
+    const error = await ServerBrowserPage.hover(page, { selector: "#go", timeoutMs: 1000 }).catch(
+      (cause: unknown) => cause,
+    );
+    expect(error).toMatchObject({ tag: "PreviewAutomationTimeoutError" });
+    expect((error as Error).message).toContain("intercepts pointer events");
+  });
+
+  it("reports the pointer interception that blocked a click, not the passed visibility check", async () => {
+    await page.setContent(overlaidButton);
+    const error = await ServerBrowserPage.click(page, { selector: "#go", timeoutMs: 1000 }).catch(
+      (cause: unknown) => cause,
+    );
+    expect(await page.title()).toBe("");
+    expect((error as Error).message).toContain("check the page before retrying");
+    expect((error as Error).message).toContain("intercepts pointer events");
+    expect((error as Error).message).not.toContain("element is visible, enabled and stable");
+  });
+});
+
 describe("recording encoder cursor", () => {
   it("glides the agent cursor to its target and rings the click on arrival", async () => {
     let now = 0;
