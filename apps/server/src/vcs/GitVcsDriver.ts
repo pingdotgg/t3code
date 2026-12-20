@@ -186,6 +186,7 @@ export interface CreateWorktreeProgress {
 }
 
 export interface CreateWorktreeOptions {
+  readonly checkUnused?: (path: string) => Effect.Effect<string | null>;
   readonly progress?: CreateWorktreeProgress;
   /** Null or omitted defers to the checkout's t3.json. */
   readonly submodules?: WorktreeSubmodules | null;
@@ -606,7 +607,7 @@ export class GitVcsDriver extends Context.Service<
     readonly removeWorktree: (
       input: VcsRemoveWorktreeInput & {
         readonly allowUntracked?: boolean;
-        readonly checkUnused?: Effect.Effect<string | null> | undefined;
+        readonly checkUnused?: CreateWorktreeOptions["checkUnused"];
       },
     ) => Effect.Effect<void, GitCommandError>;
     readonly pruneWorktrees: (input: {

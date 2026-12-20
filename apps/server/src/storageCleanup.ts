@@ -1848,6 +1848,7 @@ const make = Effect.gen(function* () {
             const stored = bindings[index]!.worktreePath!;
             if (taskFolder !== null)
               return TaskFolders.usesWorktreePath(path, guardedPath, stored, canonical).pipe(
+                Effect.provideService(FileSystem.FileSystem, fs),
                 Effect.filterOrElse(
                   (used) => used || stored === key || isNetworkPath(stored),
                   () => occupies(guardedPaths, key),
@@ -1940,6 +1941,8 @@ const make = Effect.gen(function* () {
           const bindings = fresh
             ? yield* projections.getThreadWorktreePaths({ includeArchived: true })
             : [];
+          // A link can be redirected while teardown or Git is running.
+          if (fresh) canonicalPaths.clear();
           const bindingKeys = yield* Effect.forEach(bindings, (binding) =>
             canonical(binding.worktreePath),
           );

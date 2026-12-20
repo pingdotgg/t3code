@@ -297,6 +297,7 @@ const make = Effect.gen(function* () {
                 readonly path: string;
                 readonly refName: string;
                 readonly taskFolder: string | null;
+                readonly createdBranchIn?: ReadonlySet<string>;
               },
               GitCommandError | TaskFolderError
             > =>
@@ -332,6 +333,7 @@ const make = Effect.gen(function* () {
                           path: created.taskFolder.projectPath,
                           refName: created.branch,
                           taskFolder: created.taskFolder.root,
+                          createdBranchIn: created.createdBranchIn,
                         };
                       }),
                     ),
@@ -373,6 +375,7 @@ const make = Effect.gen(function* () {
                   forget: true,
                   projectCommands: projectCommandsNow,
                   deleteBranch: worktree.refName,
+                  deleteBranchIn: worktree.createdBranchIn,
                 }),
         ).pipe(withRepositoryHooksNow, Effect.ignoreCause({ log: true }));
 

@@ -945,7 +945,7 @@ const make = Effect.gen(function* () {
                     baseRefName,
                     path: null,
                   },
-                  { progress },
+                  { progress, checkUnused: (path) => taskFolders.checkUnused(path, threadId) },
                 )
                 .pipe(
                   Effect.catchIf(
@@ -986,16 +986,10 @@ const make = Effect.gen(function* () {
                 .pipe(
                   Effect.map((created) => {
                     // A repository added later can check out a branch the user already had.
-                    launchRepositories = new Set([
-                      created.taskFolder.projectRoot,
-                      ...created.taskFolder.repositories.map((entry) => entry.repositoryPath),
-                    ]);
+                    launchRepositories = created.createdBranchIn;
                     leftOutDetail = TaskFolders.leftOutRepositoriesDetail(
                       created.skippedRepositories,
                     );
-                    if (created.existingBranchIn?.size) {
-                      launchRepositories = launchRepositories.difference(created.existingBranchIn);
-                    }
                     return {
                       path: created.taskFolder.projectPath,
                       refName: created.branch,
@@ -1320,7 +1314,7 @@ const make = Effect.gen(function* () {
                         cwd: project.workspaceRoot,
                         path: removedPath,
                         force: true,
-                        checkUnused,
+                        checkUnused: () => checkUnused,
                       })
                       .pipe(
                         Effect.andThen(

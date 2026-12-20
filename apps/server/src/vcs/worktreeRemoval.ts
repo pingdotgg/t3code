@@ -109,7 +109,7 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
   readonly worktreePath: string;
   readonly force: boolean;
   readonly allowUntracked?: boolean;
-  readonly checkUnused?: Effect.Effect<string | null> | undefined;
+  readonly checkUnused?: GitVcsDriver.CreateWorktreeOptions["checkUnused"];
   readonly execute: GitVcsDriver.GitVcsDriver["Service"]["execute"];
   readonly run: (args: ReadonlyArray<string>, cwd: string) => Effect.Effect<A, E, R>;
 }) {
@@ -159,7 +159,7 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
   );
   const checkUnused = Effect.gen(function* () {
     if (!input.checkUnused) return;
-    const reason = yield* input.checkUnused;
+    const reason = yield* input.checkUnused(worktreePath);
     if (reason !== null) return yield* refuse(reason);
   });
   if (!linked) {
