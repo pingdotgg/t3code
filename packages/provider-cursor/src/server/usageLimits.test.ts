@@ -142,40 +142,46 @@ describe("Cursor usage limits", () => {
       expect(duke.credentialFingerprint).toMatch(/^account:[0-9a-f]{64}$/);
       expect(JSON.stringify([duke, other])).not.toContain("user_");
 
-      const provider = (usageLimits: ServerProviderUsageLimits) => ({
+      const provider = (usageLimits: ServerProviderUsageLimits, email?: string) => ({
         instanceId: ProviderInstanceId.make("grok_build_2"),
         driver: ProviderDriverKind.make("cursor"),
         enabled: true,
         installed: true,
         version: null,
         status: "ready" as const,
-        auth: { status: "authenticated" as const },
+        auth: { status: "authenticated" as const, ...(email ? { email } : {}) },
         checkedAt,
         models: [],
         slashCommands: [],
         skills: [],
         usageLimits,
       });
-      const accounts = (second: ServerProviderUsageLimits) =>
+      const accounts = (
+        second: ServerProviderUsageLimits,
+        emails: { duke?: string; miniplex?: string } = {},
+      ) =>
         collectLimitAccounts(
           new Map([
             [
               EnvironmentId.make("duke"),
               {
                 entry: { target: { label: "Duke" } },
-                serverConfig: { providers: [provider(duke)] },
+                serverConfig: { providers: [provider(duke, emails.duke)] },
               },
             ],
             [
               EnvironmentId.make("miniplex"),
               {
                 entry: { target: { label: "Miniplex" } },
-                serverConfig: { providers: [provider(second)] },
+                serverConfig: { providers: [provider(second, emails.miniplex)] },
               },
             ],
           ]),
         );
       expect(accounts(miniplex)).toHaveLength(1);
+      expect(accounts(miniplex, { duke: "alice@example.com" })).toHaveLength(1);
+      expect(accounts(miniplex, { miniplex: "alice@example.com" })).toHaveLength(1);
+      expect(accounts(other, { duke: "alice@example.com" })).toHaveLength(2);
       expect(accounts(other)).toHaveLength(2);
     }).pipe(Effect.provide(Digest.layerWebCrypto)),
   );
