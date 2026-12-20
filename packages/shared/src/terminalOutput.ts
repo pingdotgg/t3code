@@ -54,6 +54,8 @@ const MAX_PLAIN_LINES = 65_536;
 
 const MAX_PENDING_ESCAPE = 64;
 
+const MAX_COLUMN = 2 * TERMINAL_OUTPUT_TAIL_CHARS;
+
 const ESC = "\u001b";
 
 function sgr(pen: string): string {
@@ -241,6 +243,32 @@ function pushRun(runs: Array<Run>, run: Run): void {
   }
 }
 
+/** Appends at or past the end of a mutable line, blank up to the cursor, without rescanning it. */
+function appendToLine(runs: Array<Run>, blanks: number, run: Run, width: number): void {
+  const units = lineLength(runs);
+  if (blanks > 0) pushRun(runs, { pen: "", text: " ".repeat(blanks) });
+  pushRun(runs, run);
+  lineWidths.set(runs, width);
+  lineLengths.set(runs, units + blanks + run.text.length);
+}
+
+/** A whole row's text with the cells each tab skips left blank, as writing its fields would. */
+function expandTabs(text: string): string {
+  if (!text.includes("\t")) return text;
+  let expanded = "";
+  let width = 0;
+  let col = 0;
+  for (const field of text.split("\t")) {
+    if (field !== "") {
+      expanded += " ".repeat(col - width) + field;
+      col += textWidth(field);
+      width = col;
+    }
+    col += SAVED_TAB_WIDTH - (col % SAVED_TAB_WIDTH);
+  }
+  return expanded;
+}
+
 /** Mutates only lines owned by this feed. */
 function trimLineStart(runs: Array<Run>, count: number): number {
   const width = lineWidth(runs);
@@ -282,16 +310,13 @@ function writeLine(
   insert: boolean,
 ): Line {
   const length = lineWidth(line);
-  if (col === length) {
+  if (col >= length) {
     const runs = line.slice();
-    pushRun(runs, { pen, text });
-    lineWidths.set(runs, length + width);
-    lineLengths.set(runs, lineLength(line) + text.length);
+    appendToLine(runs, col - length, { pen, text }, col + width);
     return runs;
   }
   const runs: Array<Run> = [];
-  for (const run of sliceLine(line, 0, Math.min(col, length), true)) pushRun(runs, run);
-  if (col > length) pushRun(runs, { pen: "", text: " ".repeat(col - length) });
+  for (const run of sliceLine(line, 0, col, true)) pushRun(runs, run);
   pushRun(runs, { pen, text });
   for (const run of sliceLine(line, insert ? col : col + width, length, false)) pushRun(runs, run);
   lineWidths.set(runs, insert ? length + width : Math.max(length, col + width));
@@ -576,14 +601,16 @@ class Terminal {
     let line = this.lines[this.row]!;
     const length = lineWidth(line);
     const width = textWidth(text);
-    if (this.col === length && this.owned.has(line)) {
-      const units = lineLength(line);
-      pushRun(line as Array<Run>, { pen: this.pen, text });
-      lineWidths.set(line, length + width);
-      lineLengths.set(line, units + text.length);
+    if (this.col >= length && this.owned.has(line)) {
+      // A tab or cursor move past the end leaves blanks; padding in place keeps tabbed rows linear.
+      appendToLine(
+        line as Array<Run>,
+        this.col - length,
+        { pen: this.pen, text },
+        this.col + width,
+      );
     } else if (
       insert ||
-      this.col > length ||
       !this.owned.has(line) ||
       !this.overwrite(line as Array<Run>, text, width)
     ) {
@@ -717,7 +744,7 @@ class Terminal {
     this.row = Math.max(0, Math.min(LIVE_LINES - 1, row));
     while (this.lines.length <= this.row) this.lines.push([]);
     // A huge column (ESC[999999999C) would otherwise pad a line past any string limit.
-    this.col = Math.max(0, Math.min(2 * TERMINAL_OUTPUT_TAIL_CHARS, col));
+    this.col = Math.max(0, Math.min(MAX_COLUMN, col));
   }
 
   csi(params: string, final: string): void {
@@ -901,27 +928,45 @@ class Terminal {
     if (code === 0x0a || code === 0x0b || code === 0x0c) this.newline();
     else if (code === 0x0d) this.col = 0;
     else if (code === 0x08) this.col = Math.max(0, this.col - 1);
+    else if (code === 0x09) this.csi("", "I");
     else return code === 0x07 || code === 0x00; // BEL and NUL padding have no screen effect.
     return true;
   }
 
+  /** Writes text whose only controls are tabs. */
+  private writeTabbed(text: string): void {
+    const fields = text.split("\t");
+    for (let i = 0; i < fields.length; i += 1) {
+      if (i > 0) this.control(0x09);
+      if (fields[i]) this.write(fields[i]!);
+    }
+  }
+
   private feedPlainLines(input: string): boolean {
     const lines = input.split(input.includes("\r") ? /\r?\n/ : "\n", MAX_PLAIN_LINES);
-    if (lines.length === MAX_PLAIN_LINES || lines.some((line) => line.length > this.maxChars)) {
+    // Tabs widen a line up to eightfold; one that could pass the budget or the column cap needs
+    // the parser's trimming.
+    const limit = input.includes("\t")
+      ? Math.min(this.maxChars, MAX_COLUMN) / SAVED_TAB_WIDTH
+      : this.maxChars;
+    if (lines.length === MAX_PLAIN_LINES || lines.some((line) => line.length > limit)) {
       return false;
     }
 
-    // Only the first line can overwrite existing cells.
-    if (lines[0]) this.write(lines[0]);
+    // Only the first line can overwrite existing cells, and only the last leaves the cursor.
+    this.writeTabbed(lines[0]!);
     const overflow = Math.max(0, this.lines.length + lines.length - 1 - LIVE_LINES);
     for (const line of this.lines.splice(0, overflow)) this.settle(serializeLine(line));
-    for (let i = 1; i < lines.length; i += 1) {
-      const text = lines[i]!;
+    const last = lines.length - 1;
+    for (let i = 1; i < last; i += 1) {
+      const text = expandTabs(lines[i]!);
       if (i < lines.length - LIVE_LINES) this.settle(text);
       else this.lines.push(text === "" ? [] : [{ pen: "", text }]);
     }
+    this.lines.push([]);
     this.row = this.lines.length - 1;
-    this.col = lineWidth(this.lines[this.row]!);
+    this.col = 0;
+    this.writeTabbed(lines[last]!);
     return true;
   }
 
@@ -944,7 +989,7 @@ class Terminal {
     };
     for (let index = 0; index < input.length; index += 1) {
       const code = input.charCodeAt(index);
-      if (code === 0x09 || (code >= 0x20 && code !== 0x7f && (code < 0x80 || code > 0x9f))) {
+      if (code >= 0x20 && code !== 0x7f && (code < 0x80 || code > 0x9f)) {
         continue;
       }
       flush(index);
@@ -963,7 +1008,7 @@ class Terminal {
         let sequence = ESC + (c1 ?? "") + rest;
         if (sequence[1] === "[") {
           // Apply controls now and leave them out of the CSI, including any pending fragment.
-          sequence = sequence.replace(/[\0\u0007\b\n\v\f\r]/gu, (control) => {
+          sequence = sequence.replace(/[\0\u0007\b\t\n\v\f\r]/gu, (control) => {
             this.control(control.charCodeAt(0));
             return "";
           });
