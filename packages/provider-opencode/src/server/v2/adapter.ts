@@ -2381,7 +2381,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         nativeThreadId: childId,
         providerInstanceId: instanceId,
       });
-      if (info?.model !== undefined) call.model = `${info.model.providerID}/${info.model.id}`;
+      // A resumed child keeps its session's model, which a person may have switched.
+      const model = info?.model ?? (call.model === null ? threads.get(childId)?.model : undefined);
+      if (model !== undefined) call.model = `${model.providerID}/${model.id}`;
       call.title = call.title ?? info?.title ?? null;
       const parentThread = call.turn.input.appThread;
       const appThread = makeSubagentChildThread({
@@ -2418,6 +2420,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         lastRunOrdinal: null,
         handoffIds: [],
         forkedFrom: null,
+        nativeMetadata: { subagentModelSwitch: true },
         createdAt: now,
         updatedAt: now,
       };
@@ -5994,6 +5997,42 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           ),
         );
       }),
+      applySubagentModelSelection: Effect.fn("OpenCode2Adapter.applySubagentModelSelection")(
+        function* ({ providerThread, modelSelection }) {
+          const sessionId = yield* sessionIdOf(providerThread);
+          const child = threads.get(sessionId);
+          const directory = child?.directory ?? session.cwd;
+          yield* readModelsOnce(directory);
+          const model = listedModelRef(modelSelection, directory);
+          if (model === undefined) {
+            return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+              driver: OPENCODE_PROVIDER,
+              detail: malformedModel(modelSelection.model),
+            });
+          }
+          yield* client.session
+            .switchModel({ sessionID: Session.ID.make(sessionId), model })
+            .pipe(Effect.timeout(REQUEST_REPLY_TIMEOUT));
+          if (child === undefined) return;
+          child.model = model;
+          for (const call of callsAttachedTo(child)) {
+            call.model = modelSelection.model;
+            yield* emitSubagent(call);
+          }
+        },
+        (effect) =>
+          lock.withPermit(effect).pipe(
+            Effect.mapError((cause) =>
+              isProviderAdapterError(cause)
+                ? cause
+                : new ProviderAdapter.ProviderAdapterProtocolError({
+                    driver: OPENCODE_PROVIDER,
+                    detail: "OpenCode did not change this subagent's model.",
+                    cause,
+                  }),
+            ),
+          ),
+      ),
       unloadThread: Effect.fn("OpenCode2Adapter.unloadThread")(function* ({ providerThread }) {
         const nativeId = providerThread.nativeThreadRef?.nativeId;
         const state = nativeId == null ? undefined : threads.get(nativeId);

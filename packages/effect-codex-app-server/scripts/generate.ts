@@ -77,6 +77,12 @@ const ManualSchemas: Record<string, Schema.Json> = {
     title: "ThreadSettingsUpdateParams",
     properties: {
       threadId: { type: "string" },
+      model: {
+        anyOf: [{ type: "string" }, { type: "null" }],
+      },
+      effort: {
+        anyOf: [{ type: "string" }, { type: "null" }],
+      },
       serviceTier: {
         anyOf: [{ type: "string" }, { type: "null" }],
       },

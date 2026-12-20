@@ -425,6 +425,43 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
     },
   );
 
+  it.effect("changes a running native subagent's model only once its provider accepts", () => {
+    const parent = Thread.ref("native-model-parent");
+    const child = Thread.ref("native-model-child");
+    const fixed = Thread.ref("native-model-fixed");
+    const next = { ...codexModel, model: "gpt-5.5" };
+    return story(
+      Story.runningTurn(parent, "spawn a reviewer"),
+      Story.emit(
+        Provider.nativeChild(parent, {
+          child,
+          status: "running",
+          modelSelection: codexModel,
+          modelSwitch: true,
+        }),
+      ),
+      Story.when(Thread.setModel(child, next)),
+      Story.projection(child, (p) => assert.deepEqual(p.thread.modelSelection, next)),
+
+      Story.when(Thread.setModel(child, { ...codexModel, model: "refused-model" })),
+      Story.rejected("OrchestratorSubagentModelRefusedError"),
+      Story.when(Thread.setModel(child, claudeModel)),
+      Story.rejected("OrchestratorSubagentModelFixedError", /another model of that provider/),
+      Story.projection(child, (p) => assert.deepEqual(p.thread.modelSelection, next)),
+
+      Story.emit(
+        Provider.nativeChild(parent, { child: fixed, status: "running", modelSwitch: false }),
+      ),
+      Story.when(Thread.setModel(fixed, next)),
+      Story.rejected("OrchestratorSubagentModelFixedError", /does not let T3 Code change it/),
+
+      // The parent's turn, which shares the provider session, never stopped.
+      Story.runs(parent, ["running"]),
+      Story.projection(parent, (p) => assert.equal(p.thread.modelSelection.model, "gpt-5.4")),
+      Story.emit(Provider.turnCompleted(parent)),
+    );
+  });
+
   it.effect(
     "[#22748] does not corrupt an active run when provider.switch is sent while a turn is running",
     () => {

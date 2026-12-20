@@ -6223,6 +6223,14 @@ describe("CodexAdapter subagents, rollback, fork & unconfirmed Stop", () => {
             ?.value,
           source === "spawn" ? "high" : undefined,
         );
+        // Codex refuses client input to the v2 subagents that only report activity.
+        if (source === "activity") {
+          assert.isFalse(
+            harness
+              .eventsOf("provider_thread.updated")
+              .some((e) => e.providerThread.nativeMetadata?.subagentModelSwitch === true),
+          );
+        }
         if (source !== "activity") {
           const completed = harness.subagents().find((s) => s.status === "completed");
           assert.equal(
@@ -6231,6 +6239,61 @@ describe("CodexAdapter subagents, rollback, fork & unconfirmed Stop", () => {
           );
         }
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("changes a running v1 subagent's model and reports when Codex refuses", () =>
+    Effect.gen(function* () {
+      const { harness, thread, controller } = yield* openCodexHarness({
+        scenario: "subagent-model-switch",
+        client: {
+          onRequest: (method, params, _ctrl, fallback) => {
+            if (method !== "thread/settings/update") return fallback();
+            return (params as { readonly model?: string }).model === "refused"
+              ? Effect.fail(codexRpcError(method, -32600, "unknown model"))
+              : Effect.succeed({});
+          },
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            controller.emitItem({
+              phase: "completed",
+              threadId,
+              turnId,
+              item: {
+                type: "collabAgentToolCall",
+                id: `subagent-${childThreadId}`,
+                tool: "spawnAgent",
+                status: "completed",
+                senderThreadId: threadId,
+                receiverThreadIds: [childThreadId],
+                model: "gpt-5.4",
+                agentsStates: { [childThreadId]: { status: "running", message: null } },
+              },
+            }),
+        },
+      });
+      yield* thread.startTurn("Spawn.");
+      const { providerThread } = yield* harness.awaitEventOf(
+        "provider_thread.updated",
+        (e) => e.providerThread.nativeMetadata?.subagentModelSwitch === true,
+      );
+      const apply = (model: string) =>
+        harness.session.applySubagentModelSelection!({
+          providerThread,
+          modelSelection: {
+            instanceId: CODEX_DEFAULT_INSTANCE_ID,
+            model,
+            options: [{ id: "reasoningEffort", value: "low" }],
+          },
+        });
+      yield* apply("gpt-5.5");
+      const sent = controller.requests().find((r) => r.method === "thread/settings/update");
+      assert.deepInclude(sent?.params, {
+        threadId: childThreadId,
+        model: "gpt-5.5",
+        effort: "low",
+      });
+      const refused = yield* apply("refused").pipe(Effect.flip);
+      assert.include(refused.message, "Codex did not change this subagent's model.");
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
   it.effect(

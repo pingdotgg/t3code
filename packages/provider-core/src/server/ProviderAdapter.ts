@@ -1000,6 +1000,15 @@ export interface ProviderAdapterSessionRuntime {
     readonly providerThread: OrchestrationV2ProviderThread;
     readonly modelSelection: ModelSelection;
   }) => Effect.Effect<void, ProviderAdapterError>;
+  /**
+   * Changes the model a native subagent uses from its next turn. Fails when the provider refuses,
+   * so nothing records a model the subagent will not use. Only called for provider threads marked
+   * `nativeMetadata.subagentModelSwitch`.
+   */
+  readonly applySubagentModelSelection?: (input: {
+    readonly providerThread: OrchestrationV2ProviderThread;
+    readonly modelSelection: ModelSelection;
+  }) => Effect.Effect<void, ProviderAdapterError>;
   /** Renames the provider's native session while its process is running; otherwise the next turn does. */
   readonly applyThreadTitle?: (input: {
     readonly providerThread: OrchestrationV2ProviderThread;

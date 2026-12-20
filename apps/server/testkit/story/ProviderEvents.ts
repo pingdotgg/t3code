@@ -623,6 +623,8 @@ export const ProviderEvents = {
       /** The model the provider reports the child running on, once it knows. */
       readonly model?: string;
       readonly modelSelection?: ModelSelection;
+      /** Reports the child's own provider thread; `true` when its model can change. */
+      readonly modelSwitch?: boolean;
     },
   ) =>
     builder(
@@ -644,7 +646,8 @@ export const ProviderEvents = {
                 ...thread,
                 id: input.child,
                 title: `native ${input.child}`,
-                activeProviderThreadId: null,
+                activeProviderThreadId:
+                  input.modelSwitch === undefined ? null : childProviderThreadId(input.child),
                 lineage: {
                   parentThreadId: turn.threadId,
                   relationshipToParent: "subagent",
@@ -657,6 +660,34 @@ export const ProviderEvents = {
                 updatedAt: now,
               },
             },
+            ...(input.modelSwitch === undefined
+              ? []
+              : [
+                  {
+                    type: "provider_thread.updated" as const,
+                    driver: turn.driver,
+                    providerThread: {
+                      id: childProviderThreadId(input.child),
+                      driver: turn.driver,
+                      providerInstanceId: turn.instanceId,
+                      providerSessionId: turn.providerSessionId,
+                      appThreadId: input.child,
+                      ownerNodeId: subagentId,
+                      nativeThreadRef: null,
+                      nativeConversationHeadRef: null,
+                      status: "active" as const,
+                      firstRunOrdinal: null,
+                      lastRunOrdinal: null,
+                      handoffIds: [],
+                      forkedFrom: null,
+                      ...(input.modelSwitch
+                        ? { nativeMetadata: { subagentModelSwitch: true as const } }
+                        : {}),
+                      createdAt: now,
+                      updatedAt: now,
+                    },
+                  },
+                ]),
             {
               type: "subagent.updated",
               driver: turn.driver,

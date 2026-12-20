@@ -4226,6 +4226,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             readonly reasoningEffort?: string | null | undefined;
             readonly ordinal: number;
             readonly emitInitialPrompt: boolean;
+            readonly modelSwitch?: boolean;
             readonly resumed?: boolean;
           }) {
             const registeredSubagents = yield* Ref.get(subagentThreads);
@@ -4278,6 +4279,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 providerThreadId: input.context.providerThread.id,
                 providerTurnId: input.context.providerTurnId,
               },
+              ...(input.modelSwitch === true
+                ? { nativeMetadata: { subagentModelSwitch: true as const } }
+                : {}),
               createdAt: now,
               updatedAt: now,
             } satisfies OrchestrationV2ProviderThread;
@@ -4544,6 +4548,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 reasoningEffort: input.item.reasoningEffort,
                 ordinal: index + 1,
                 emitInitialPrompt: true,
+                // Only v1 subagents report this item. Codex refuses client input to v2 ones.
+                modelSwitch: adapterOptions.resolveRuntime === undefined,
               });
             }
           });
@@ -10227,6 +10233,32 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             const threadId = providerThread.nativeThreadRef?.nativeId;
             if (threadId != null) yield* applyServiceTier(threadId, modelSelection);
           }),
+          applySubagentModelSelection: Effect.fn("CodexAdapter.applySubagentModelSelection")(
+            function* ({ providerThread, modelSelection }) {
+              const threadId = yield* getNativeThreadId(providerThread);
+              const models =
+                adapterOptions.models === undefined ? [] : yield* adapterOptions.models;
+              const effort = codexReasoningEffort(models, modelSelection);
+              const serviceTier = getCodexServiceTierOptionValue(modelSelection);
+              yield* client
+                .request("thread/settings/update", {
+                  threadId,
+                  model: modelSelection.model,
+                  ...(effort === undefined ? {} : { effort }),
+                  ...(serviceTier === undefined ? {} : { serviceTier }),
+                })
+                .pipe(withAppServerDeadline("thread/settings/update"));
+            },
+            Effect.mapError((cause) =>
+              cause._tag === "ProviderAdapterProtocolError"
+                ? cause
+                : new ProviderAdapter.ProviderAdapterProtocolError({
+                    driver: CODEX_PROVIDER,
+                    detail: "Codex did not change this subagent's model.",
+                    cause,
+                  }),
+            ),
+          ),
           isThreadArchived: (providerThread) =>
             archivedThreads.has(providerThread.nativeThreadRef?.nativeId ?? ""),
           // Dropping this connection's subscription lets the shared app-server

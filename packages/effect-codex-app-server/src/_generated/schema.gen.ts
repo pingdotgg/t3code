@@ -54435,11 +54435,15 @@ export const ServerRequest__CommandExecutionApprovalDecision = Schema.suspend(()
 
 export type ThreadSettingsUpdateParams = {
   readonly threadId: string;
+  readonly model?: string | null;
+  readonly effort?: string | null;
   readonly serviceTier?: string | null;
 };
 export const ThreadSettingsUpdateParams = Schema.suspend(() =>
   Schema.Struct({
     threadId: Schema.String,
+    model: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+    effort: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
     serviceTier: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
   }).annotate({ title: "ThreadSettingsUpdateParams" }),
 );

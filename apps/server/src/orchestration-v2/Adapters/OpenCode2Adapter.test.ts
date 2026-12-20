@@ -1470,6 +1470,37 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  it.effect("switches a running subagent's model and leaves its parent's alone", () =>
+    Effect.gen(function* () {
+      const { harness, thread, session } = yield* openResumed([
+        ...launchedAndRunning,
+        ...req("session.switchModel", {
+          sessionID: CHILD,
+          model: { providerID: "openrouter", id: "deepseek/deepseek-v4-flash", variant: "high" },
+        }),
+      ]);
+      yield* thread.startTurn("hi");
+      const { providerThread } = yield* harness.awaitEventOf(
+        "provider_thread.updated",
+        (e) => e.providerThread.nativeMetadata?.subagentModelSwitch === true,
+      );
+      yield* harness.awaitEventOf(
+        "subagent.updated",
+        (e) => e.subagent.childThreadId !== null && e.subagent.status === "running",
+      );
+      const model = "openrouter/deepseek/deepseek-v4-flash";
+      yield* session.applySubagentModelSelection!({
+        providerThread,
+        modelSelection: { instanceId, model, options: [{ id: "variant", value: "high" }] },
+      });
+      yield* harness.awaitEventOf("subagent.updated", (e) => e.subagent.model === model);
+      assert.equal(
+        thread.currentProviderThread().nativeMetadata?.modelSelection?.model,
+        bigPickle.model,
+      );
+    }),
+  );
+
   it.effect("updates a running background subagent's policy on mode change", () =>
     Effect.gen(function* () {
       const { thread } = yield* openResumed([

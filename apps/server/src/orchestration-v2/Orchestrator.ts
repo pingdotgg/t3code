@@ -236,6 +236,7 @@ import {
   type ProjectionRecordFilter,
   type ProjectionRecords,
   type ProjectionCheckpointContext,
+  type ProjectionThreadProviderContext,
   type OlderSettledThreadsListing,
   type ActiveShellIndexEntry,
   type ActiveThreadListEntry,
@@ -370,6 +371,35 @@ export class OrchestratorSubagentThreadReadOnlyError extends Schema.TaggedError<
   }
 }
 
+export class OrchestratorSubagentModelFixedError extends Schema.TaggedError<OrchestratorSubagentModelFixedError>()(
+  "OrchestratorSubagentModelFixedError",
+  {
+    commandId: CommandId,
+    threadId: ThreadId,
+    reason: Schema.Literals(["unsupported", "other-provider", "not-running"]),
+  },
+) {
+  override get message(): string {
+    switch (this.reason) {
+      case "unsupported":
+        return "This subagent's provider sets its model when it starts and does not let T3 Code change it.";
+      case "other-provider":
+        return "A subagent run by its provider can only switch to another model of that provider.";
+      case "not-running":
+        return "This subagent's provider session has ended, so its model cannot change.";
+    }
+  }
+}
+
+export class OrchestratorSubagentModelRefusedError extends Schema.TaggedError<OrchestratorSubagentModelRefusedError>()(
+  "OrchestratorSubagentModelRefusedError",
+  { commandId: CommandId, threadId: ThreadId, cause: Schema.Defect() },
+) {
+  override get message(): string {
+    return "The provider did not accept this model for the subagent. It keeps its current model.";
+  }
+}
+
 /** The thread is moving, or has moved, to a linked environment and takes no new turns here. */
 export class OrchestratorThreadMovedError extends Schema.TaggedError<OrchestratorThreadMovedError>()(
   "OrchestratorThreadMovedError",
@@ -484,6 +514,8 @@ export const OrchestratorV2Error = Schema.Union([
   OrchestratorCommandPreviouslyRejectedError,
   OrchestratorCommandIdConflictError,
   OrchestratorSubagentThreadReadOnlyError,
+  OrchestratorSubagentModelFixedError,
+  OrchestratorSubagentModelRefusedError,
   OrchestratorThreadMovedError,
   OrchestratorThreadAboveModeLimitError,
   OrchestratorProviderSelectionBusyError,
@@ -5286,6 +5318,44 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
   });
 
+  /** Asks the provider before anything is written, so the thread never shows a model it refused. */
+  const switchNativeSubagentModel = Effect.fn("Orchestrator.switchNativeSubagentModel")(function* (
+    command: Extract<
+      OrchestrationV2Command,
+      { readonly type: "thread.model-selection.set" | "provider.switch" }
+    >,
+    { thread, providerThreads }: ProjectionThreadProviderContext,
+  ) {
+    const { commandId, threadId, modelSelection } = command;
+    const fixed = (reason: OrchestratorSubagentModelFixedError["reason"]) =>
+      new OrchestratorSubagentModelFixedError({ commandId, threadId, reason });
+    const providerThread = providerThreads.find(
+      (candidate) => candidate.id === thread.activeProviderThreadId,
+    );
+    if (providerThread?.nativeMetadata?.subagentModelSwitch !== true) {
+      return yield* fixed("unsupported");
+    }
+    if (modelSelection.instanceId !== thread.providerInstanceId) {
+      return yield* fixed("other-provider");
+    }
+    const session =
+      providerThread.providerSessionId === null
+        ? Option.none()
+        : yield* providerSessions
+            .get(providerThread.providerSessionId)
+            .pipe(mapDispatchError(command));
+    if (Option.isNone(session) || session.value.applySubagentModelSelection === undefined) {
+      return yield* fixed("not-running");
+    }
+    yield* session.value
+      .applySubagentModelSelection({ providerThread, modelSelection })
+      .pipe(
+        Effect.mapError(
+          (cause) => new OrchestratorSubagentModelRefusedError({ commandId, threadId, cause }),
+        ),
+      );
+  });
+
   const dispatchThreadMutation = Effect.fn("orchestrationV2.dispatch.threadMutation")(function* (
     command: Extract<
       OrchestrationV2ServerCommand,
@@ -5774,7 +5844,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           .pipe(mapDispatchError(command))
       : null;
     let providerSwitchPlan = null;
-    if (command.type === "thread.model-selection.set" || command.type === "provider.switch") {
+    if (
+      (command.type === "thread.model-selection.set" || command.type === "provider.switch") &&
+      isProviderNativeSubagentThread(thread)
+    ) {
+      // A switch plan could release the session, which belongs to the parent.
+      yield* switchNativeSubagentModel(command, providerContext!);
+    } else if (
+      command.type === "thread.model-selection.set" ||
+      command.type === "provider.switch"
+    ) {
       yield* providerAdapters.get(command.modelSelection.instanceId).pipe(
         Effect.mapError(
           (cause) =>

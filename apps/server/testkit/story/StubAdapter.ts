@@ -11,7 +11,7 @@ import {
   type RunId,
   type ThreadId,
 } from "@t3tools/contracts";
-import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -309,6 +309,16 @@ export const make = (input: {
               model: modelSelection.model,
             })
             .pipe(Effect.asVoid),
+        // The command waits for this reply, so a story cannot answer it in a later step.
+        applySubagentModelSelection: ({ modelSelection }) =>
+          modelSelection.model === "refused-model"
+            ? Effect.fail(
+                new ProviderAdapter.ProviderAdapterProtocolError({
+                  driver,
+                  detail: "unknown model",
+                }),
+              )
+            : Effect.void,
         applyThreadTitle: ({ providerThread, title }) =>
           calls
             .suspend("applyThreadTitle", { ...threadOf(providerThread), title })
