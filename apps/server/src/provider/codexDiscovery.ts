@@ -196,7 +196,14 @@ export const makeCodexDiscovery = Effect.fn("CodexDiscovery.make")(function* (in
     return {
       settings,
       warning: undefined,
-      candidate: { accept, slugs: models.map((model) => model.slug), previous: active ?? config },
+      candidate: {
+        accept,
+        // model/list omits hidden entries even when Codex loaded the file successfully.
+        slugs: models
+          .filter((model) => model.visibility === undefined || model.visibility === "list")
+          .map((model) => model.slug),
+        previous: active ?? config,
+      },
     };
   }).pipe(
     Effect.catch((error) =>
@@ -308,9 +315,16 @@ export function makeCodexCatalogProbe(input: Parameters<typeof makeCodexDiscover
     const previous = pin && config.modelCatalogUrl ? current : undefined;
     const initial = previous?.settings ?? config;
     let route: Route;
+    let observedRoute = false;
     const original = yield* probe(initial, (value) => {
+      observedRoute = true;
       route = value && previous ? { ...value, pinnedPath: previous.target.pinnedPath } : value;
     });
+    // A failed check may leave the previous snapshot published. Its catalog still owns
+    // those models until config/read confirms a route change or discovery is disabled.
+    if (!observedRoute && original.status !== "ready" && allowed() && current) {
+      return { draft: original, settings: initial, active: false };
+    }
     const target = resolveDiscoveryTarget(config, route);
     if (!target || !allowed()) {
       current = undefined;

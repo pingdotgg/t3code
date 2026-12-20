@@ -128,6 +128,11 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layer))("Codex model discove
           return Effect.succeed(healthy);
         });
         assert.isTrue(discovery.enabled());
+        const timeout = yield* discovery.check(() =>
+          Effect.succeed({ status: "error", models: [] }),
+        );
+        assert.strictEqual(timeout.draft.status, "error");
+        assert.isTrue(discovery.enabled());
         if (override) Object.assign(settings, override);
         else environment.T3CODE_CODEX_LAUNCH_ARGS = "--profile work";
         assert.isFalse(discovery.enabled());
@@ -204,7 +209,8 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layer))("Codex model discove
         const fs = yield* FileSystem.FileSystem;
         const cacheDir = yield* fs.makeTempDirectoryScoped({ prefix: "codex discovery " });
         const pinned = cacheDir + "/seed.json";
-        const seed = '{"models":[{"slug":"pinned","base_instructions":"Instructions"}]}';
+        const seed =
+          '{"models":[{"slug":"pinned","base_instructions":"Instructions"},{"slug":"internal","visibility":"hidden"}]}';
         yield* fs.writeFileString(pinned, seed);
         const settings = {
           ...config,
