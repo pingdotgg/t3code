@@ -225,8 +225,8 @@ export function FloatingBotFeed({
   /** The height the host draws over the feed's bottom edge, kept below the footer. */
   readonly endInset?: number;
   /**
-   * The feed reopens on the place the reader left above the newest message, and comes down to a
-   * message they send from it. For a panel that unmounts its feed when it closes.
+   * The feed reopens on the place the reader left above the newest message. For a panel that
+   * unmounts its feed when it closes.
    */
   readonly keepPlace?: boolean;
   readonly optimisticMessages: ReadonlyArray<FloatingBotOptimisticMessage>;
@@ -619,21 +619,6 @@ export function FloatingBotFeed({
     setMeasuredDockInset(element.offsetHeight);
     return observeResize(element, () => setMeasuredDockInset(element.offsetHeight));
   }, [hasDock]);
-
-  const newestSentAt = optimisticMessages.at(-1)?.createdAt ?? "";
-  const shownSentAtRef = useRef(newestSentAt);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a message the reader just sent brings the feed down to it from a place further up
-  useLayoutEffect(() => {
-    if (!keepPlace || newestSentAt <= shownSentAtRef.current) return;
-    shownSentAtRef.current = newestSentAt;
-    readingPlaces.delete(threadKey);
-    lastReadingPlaceRef.current = null;
-    pendingPlaceRef.current = null;
-    stickToBottomRef.current = true;
-    jumpingToLatestRef.current = false;
-    prependActiveRef.current = false;
-    prependAnchorRef.current = null;
-  }, [keepPlace, newestSentAt, threadKey]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens on the place the reader left above the newest message, or on the newest message, and records that place when the feed closes or collapses
   useLayoutEffect(() => {

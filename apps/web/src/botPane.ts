@@ -34,6 +34,12 @@ export const useBotPaneStore = create<BotPaneState>(() => ({ open: false, creati
 
 export const isBotPaneOpen = () => useBotPaneStore.getState().open;
 
+export function subscribeBotPaneOpen(listener: () => void): () => void {
+  return useBotPaneStore.subscribe((state, previous) => {
+    if (state.open !== previous.open) listener();
+  });
+}
+
 export function closeBotPane(): void {
   useBotPaneStore.setState({ open: false });
 }

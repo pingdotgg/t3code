@@ -16865,6 +16865,7 @@
   "2cf70b56d2730517": "Copiar ID de traza completo",
   "9af1bc483925f286": ["Contraer ", ["name"]],
   "5ea671b718c8311f": ["Expandir ", ["name"]],
+  "7bf3de04eeab472b": [["count"], " completadas"],
   "c46e85ad555813b3": "No se encontraron procesos descendientes activos.",
   "37ebcf30468d3996": ["Proceso raíz ", ["name"]],
   "cbff403bb81f8934": ["Proceso hijo ", ["name"]],
