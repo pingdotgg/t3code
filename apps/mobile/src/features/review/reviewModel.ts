@@ -1,6 +1,7 @@
 import { parsePatchFiles } from "@pierre/diffs/utils/parsePatchFiles";
 import type { ChangeTypes, FileDiffMetadata } from "@pierre/diffs/types";
 import type { ThreadCheckpointSummary } from "@t3tools/client-runtime/state/thread-checkpoints";
+import type { ReviewGitSectionState } from "@t3tools/client-runtime/state/review";
 import { turnChanges, turnHasChanges } from "@t3tools/client-runtime/state/thread-repositories";
 import type { ReviewDiffPreviewSource } from "@t3tools/contracts";
 import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
@@ -37,6 +38,7 @@ export interface ReviewSectionItem {
   readonly subtitle: string | null;
   readonly diff: string | null;
   readonly isLoading: boolean;
+  readonly error?: string;
   readonly files?: ReviewDiffPreviewSource["files"];
   readonly truncated?: boolean;
   readonly source?: ReviewGitSource;
@@ -597,7 +599,7 @@ export function buildReviewSectionItems(input: {
   readonly checkpoints: ReadonlyArray<ThreadCheckpointSummary>;
   readonly gitSections: ReadonlyArray<ReviewDiffPreviewSource>;
   readonly turnDiffById: Readonly<Record<string, string | undefined>>;
-  readonly gitSectionStates: Readonly<Record<ReviewGitSectionKind, "loading" | "failed" | null>>;
+  readonly gitSectionStates: Readonly<Record<ReviewGitSectionKind, ReviewGitSectionState>>;
   /** Names the thread folder's own files beside its repositories. */
   readonly rootName?: string;
   readonly resolve?: MessageResolver;
@@ -651,6 +653,7 @@ export function buildReviewSectionItems(input: {
             kind,
             title: resolve(GIT_PLACEHOLDER_TITLES[kind]),
             subtitle: null,
+            ...(state === "unavailable" ? { error: resolve(msg("Not a git repository")) } : {}),
             diff: null,
             isLoading: state === "loading",
           },

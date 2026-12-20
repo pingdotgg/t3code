@@ -38,14 +38,30 @@ export function reviewGitRepository(
 ) {
   const { repositories, repository, resolving, cwd } = resolveThreadGitRepository(input);
   const root =
-    input.threadIsRepo && input.threadCwd && repositories.length > 0
+    input.threadIsRepo && input.threadCwd && (repositories.length > 0 || resolving)
       ? { repositoryPath: null, name: input.threadName, cwd: input.threadCwd }
       : null;
   return {
     options: root ? [root, ...repositories] : repositories,
     selected: resolving ? null : (repository ?? root),
+    resolving,
     cwd,
   };
+}
+
+export type ReviewGitSectionState = "loading" | "failed" | "unavailable" | null;
+
+/** Without a Git section, Review falls back to a turn and hides the repository picker. */
+export function reviewGitSectionState(
+  repository: ReturnType<typeof reviewGitRepository>,
+  access: { readonly canReadFiles: boolean; readonly isPending: boolean },
+  preview: { readonly isPending: boolean; readonly failed: boolean; readonly empty: boolean },
+): ReviewGitSectionState {
+  if (access.isPending) return "loading";
+  if (!access.canReadFiles) return null;
+  if (repository.resolving || preview.isPending) return "loading";
+  if (preview.failed) return "failed";
+  return preview.empty && repository.options.length > 0 ? "unavailable" : null;
 }
 
 /** Menu ids stay stable across repositories, but comments and file state belong to one checkout. */

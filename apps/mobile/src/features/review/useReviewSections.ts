@@ -19,6 +19,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentConnection } from "../../state/presentation";
 import {
   reviewGitRepository,
+  reviewGitSectionState,
   reviewRepositoryPathAtom,
 } from "@t3tools/client-runtime/state/review";
 import { filesystemEnvironment } from "../../state/filesystem";
@@ -187,6 +188,12 @@ export function useReviewSections(input: {
   const checkpointBySectionId = new Map(
     readyCheckpoints.map((checkpoint) => [getReviewSectionIdForCheckpoint(checkpoint), checkpoint]),
   );
+  const gitState = (preview: typeof workingTreePreview) =>
+    reviewGitSectionState(gitRepository, fileAccess, {
+      isPending: preview.isPending,
+      failed: preview.error !== null,
+      empty: preview.data?.sources.length === 0,
+    });
   // Turns show their last answered diff; the active turn's live query below overrides it.
   // Section ids and the selection do not depend on the live query, so they are resolved first.
   const cachedSections = buildReviewSectionItems({
@@ -194,8 +201,8 @@ export function useReviewSections(input: {
     gitSections: canReadFiles || fileAccess.isPending ? gitSections : [],
     turnDiffById: reviewTurnDiffsBySectionId(readyCheckpoints, lastTurnDiffs),
     gitSectionStates: {
-      "working-tree": gitSectionState(fileAccess.isPending, workingTreePreview),
-      "branch-range": gitSectionState(fileAccess.isPending, branchPreview),
+      "working-tree": gitState(workingTreePreview),
+      "branch-range": gitState(branchPreview),
     },
     ...(selectedThreadProject ? { rootName: selectedThreadProject.title } : {}),
     resolve: messages,
@@ -291,7 +298,7 @@ export function useReviewSections(input: {
     error:
       (selectedSection?.kind === "turn"
         ? activeTurnDiff.error
-        : (selectedGitPreview?.error ?? null)) ??
+        : (selectedGitPreview?.error ?? selectedSection?.error)) ??
       (selectedSection === null && !fileAccess.isPending && !canReadFiles
         ? (fileAccess.error ?? messages(msg("This connection cannot read local diffs.")))
         : null),
@@ -306,12 +313,4 @@ export function useReviewSections(input: {
     refreshSelectedSection,
     selectSection,
   };
-}
-
-function gitSectionState(
-  isFileAccessPending: boolean,
-  preview: { readonly isPending: boolean; readonly error: string | null },
-) {
-  if (isFileAccessPending || preview.isPending) return "loading";
-  return preview.error === null ? null : "failed";
 }

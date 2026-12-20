@@ -2,6 +2,7 @@ import { useAtom, useAtomValue } from "@effect/atom-react";
 import { deriveThreadCheckpointSummaries } from "@t3tools/client-runtime/state/thread-checkpoints";
 import {
   reviewGitRepository,
+  reviewGitSectionState,
   reviewRepositoryPathAtom,
   reviewSectionForRepository,
 } from "@t3tools/client-runtime/state/review";
@@ -115,7 +116,7 @@ export interface ThreadReviewInspectorProps {
 export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewInspectorProps }) {
   const m = useMessages();
   const theme = useTheme();
-  const insets = useSafeArea("left", "right");
+  const insets = useSafeArea("top", "left", "right");
   const selectionBarBottom = useFloatingBottom(12);
   const quoteBarBottom = useFloatingBottom(16);
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
@@ -172,11 +173,12 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
       AsyncResult.getOrElse(result ?? AsyncResult.initial(), () => null)?.sources ?? [],
   );
   const gitState = (kind: ReviewGitSectionKind) => {
-    if (access.isPending) return "loading" as const;
     const { result } = previewFor(kind);
-    if (result === null) return null;
-    if (result._tag === "Failure") return "failed" as const;
-    return result._tag === "Initial" || result.waiting ? ("loading" as const) : null;
+    return reviewGitSectionState(gitRepository, access, {
+      isPending: result?._tag === "Initial" || result?.waiting === true,
+      failed: result?._tag === "Failure",
+      empty: result?._tag === "Success" && result.value.sources.length === 0,
+    });
   };
 
   const checkpoints = useMemo(
@@ -373,7 +375,7 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
       : section !== null
         ? (() => {
             const { result } = previewFor(section.kind);
-            return result?._tag === "Failure" ? formatQueryError(result.cause) : null;
+            return result?._tag === "Failure" ? formatQueryError(result.cause) : section.error;
           })()
         : !access.canReadFiles && !access.isPending
           ? (access.error ?? m(msg("This connection cannot read local diffs.")))
@@ -556,7 +558,9 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
         }}
       />
       {empty ? (
-        <ListMessage {...empty} />
+        <View layout={{ paddingTop: insets.top }}>
+          <ListMessage {...empty} />
+        </View>
       ) : (
         <ReviewDiffView
           data={data}
