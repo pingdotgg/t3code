@@ -156,6 +156,7 @@ export class BitbucketPullRequestApi extends Context.Service<
       readonly cursor?: ProviderListCursor | undefined;
       /** Matched against the login a row shows, which is the nickname or else the display name. */
       readonly author?: string | undefined;
+      readonly reviewer?: string | undefined;
       readonly draft?: boolean | undefined;
     }) => Effect.Effect<BitbucketPullRequestBatch, BitbucketPullRequestApiError>;
 
@@ -327,12 +328,13 @@ function searchFilter(query: string): string {
 // Bitbucket rejects display_name filters and most accounts have no nickname, so only the viewer
 // can be pushed down (by uuid). Other authors are left to the service's row filter, which
 // compares logins case-insensitively and keeps reading until the page fills.
-function viewerAuthorFilter(
+function viewerFieldFilter(
+  field: "author" | "reviewers",
   login: string,
   viewer: { readonly login: string | null; readonly uuid: string | null } | null,
 ): ReadonlyArray<string> {
   return viewer?.uuid && viewer.login?.toLowerCase() === login.toLowerCase()
-    ? [`author.uuid = "${filterLiteral(viewer.uuid)}"`]
+    ? [`${field}.uuid = "${filterLiteral(viewer.uuid)}"`]
     : [];
 }
 
@@ -400,6 +402,7 @@ export const make = Effect.gen(function* () {
     readonly limit: number;
     readonly page: number;
     readonly collected: ReadonlyArray<BitbucketPullRequest>;
+    readonly keep?: ((item: BitbucketPullRequest) => boolean) | undefined;
   }): Effect.Effect<BitbucketPullRequestBatch, BitbucketPullRequestApiError> =>
     bitbucket.request({ method: "GET", url: input.url }).pipe(
       Effect.flatMap((response) => {
@@ -412,7 +415,8 @@ export const make = Effect.gen(function* () {
             }),
           );
         }
-        const collected = [...input.collected, ...decoded.success.items];
+        const items = input.keep ? decoded.success.items.filter(input.keep) : decoded.success.items;
+        const collected = [...input.collected, ...items];
         const next = decoded.success.next;
         if (next === null || collected.length >= input.limit || input.page >= MAX_LIST_PAGES) {
           return Effect.succeed({
@@ -599,7 +603,7 @@ export const make = Effect.gen(function* () {
       return withRepository(input.repository, (path) =>
         Effect.gen(function* () {
           const viewer =
-            input.author === undefined
+            input.author === undefined && input.reviewer === undefined
               ? null
               : yield* bitbucket.request({ method: "GET", url: "/user" }).pipe(
                   Effect.map((response) => {
@@ -617,11 +621,36 @@ export const make = Effect.gen(function* () {
                     () => Effect.succeed(null),
                   ),
                 );
+          const authorPredicates =
+            input.author === undefined ? [] : viewerFieldFilter("author", input.author, viewer);
+          const reviewerPredicates =
+            input.reviewer === undefined
+              ? []
+              : viewerFieldFilter("reviewers", input.reviewer, viewer);
+          const authorFallback =
+            input.author !== undefined && authorPredicates.length === 0
+              ? input.author.toLowerCase()
+              : null;
+          const reviewerLower = input.reviewer?.toLowerCase() ?? null;
+          const reviewerFallback = reviewerLower !== null && reviewerPredicates.length === 0;
+          const keep =
+            authorFallback === null && reviewerLower === null
+              ? undefined
+              : (item: BitbucketPullRequest) =>
+                  (authorFallback === null ||
+                    item.author?.login.toLowerCase() === authorFallback) &&
+                  (reviewerLower === null ||
+                    (item.author?.login.toLowerCase() !== reviewerLower &&
+                      (!reviewerFallback ||
+                        item.reviewRequestLogins.some(
+                          (login) => login.toLowerCase() === reviewerLower,
+                        ))));
           const search = input.query?.trim() ?? "";
           // Exclude already-sent IDs in the boundary millisecond before applying the page limit.
           const predicates = [
             ...(search.length === 0 ? [] : [searchFilter(search)]),
-            ...(input.author === undefined ? [] : viewerAuthorFilter(input.author, viewer)),
+            ...authorPredicates,
+            ...reviewerPredicates,
             ...(input.draft === undefined ? [] : [`draft = ${input.draft}`]),
             ...(input.cursor === undefined
               ? []
@@ -639,6 +668,7 @@ export const make = Effect.gen(function* () {
             limit: input.limit,
             page: 1,
             collected: [],
+            keep,
           });
         }),
       );

@@ -116,18 +116,32 @@ function toChangeRequest(pullRequest: BitbucketPullRequest): ProviderChangeReque
   };
 }
 
-function viewerAuthor(input: {
+function viewerScope(input: {
   readonly filters?: { readonly author?: string | undefined } | undefined;
   readonly involvement: string;
   readonly viewer: string;
-}): string | undefined {
-  const author =
-    input.filters?.author !== undefined
-      ? resolvePullRequestAuthorFilter(input.filters.author, input.viewer)
-      : input.involvement === "authored"
-        ? input.viewer
-        : undefined;
-  return author?.toLowerCase() === input.viewer.toLowerCase() ? author : undefined;
+}):
+  | { readonly empty: true }
+  | {
+      readonly empty: false;
+      readonly author?: string | undefined;
+      readonly reviewer?: string | undefined;
+    } {
+  const viewerLower = input.viewer.toLowerCase();
+  const requestedAuthor =
+    input.filters?.author === undefined
+      ? undefined
+      : resolvePullRequestAuthorFilter(input.filters.author, input.viewer);
+  const authorIsViewer = requestedAuthor?.toLowerCase() === viewerLower;
+  if (input.involvement === "authored") {
+    return requestedAuthor !== undefined && !authorIsViewer
+      ? { empty: true }
+      : { empty: false, author: input.viewer };
+  }
+  if (input.involvement === "reviewing") {
+    return authorIsViewer ? { empty: true } : { empty: false, reviewer: input.viewer };
+  }
+  return { empty: false, author: authorIsViewer ? requestedAuthor : undefined };
 }
 
 /** The write's reply has no `closed_on`, line counts, or conflict state, so those stay absent. */
@@ -194,17 +208,21 @@ export const make = Effect.gen(function* () {
 
     getViewer: () => api.getViewer().pipe(Effect.mapError(fail("getViewer"))),
 
-    listChangeRequests: (input) =>
-      api
+    listChangeRequests: (input) => {
+      const scope = viewerScope(input);
+      if (scope.empty) {
+        return Effect.succeed({ items: [], truncated: false, continues: false });
+      }
+      return api
         .listPullRequests({
           repository: input.repository,
           state: input.state,
           limit: input.limit,
           query: input.query,
           cursor: input.cursor,
-          // Bitbucket has no involvement filter; for "authored" the viewer is the author. Only
-          // the viewer can be pushed down, so skip the identity lookup for anyone else.
-          author: viewerAuthor(input),
+          // Only the viewer can be pushed down by uuid; other authors stay with the row filter.
+          author: scope.author,
+          reviewer: scope.reviewer,
           draft: input.filters?.draft === undefined ? undefined : input.filters.draft === "only",
         })
         .pipe(
@@ -214,7 +232,8 @@ export const make = Effect.gen(function* () {
             truncated: batch.truncated,
             continues: true,
           })),
-        ),
+        );
+    },
 
     getChangeRequestChecks: (input) =>
       Effect.all([api.getPullRequest(input), api.listChecks(input)], { concurrency: 2 }).pipe(
