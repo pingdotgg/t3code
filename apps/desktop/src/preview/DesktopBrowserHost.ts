@@ -329,13 +329,8 @@ export const make = Effect.gen(function* () {
       }
     });
 
-  /**
-   * Chromium counts a focus-emulated guest as captured, so a guest the panel hides would
-   * never throttle. Without it, a hidden guest paints no frames and focus() fires no focus
-   * events, so the guest is emulated focused while the server drives it or streams it.
-   * Cross-site iframes (OOPIFs) run their own FocusController and also need focus emulation
-   * enabled on their CDP sessions so hidden-tab typing activates rich text editors.
-   */
+  // Cross-site frames run their own FocusController, so each frame session needs the emulation
+  // too, or a hidden tab's rich text editors never activate.
   const queueFocusEmulation = (
     tab: AttachedTab,
     sessions: ReadonlyArray<string | undefined>,
@@ -363,6 +358,11 @@ export const make = Effect.gen(function* () {
     tab.focusChange = change;
   };
 
+  /**
+   * Chromium counts a focus-emulated guest as captured, so a guest the panel hides would
+   * never throttle. Without it, a hidden guest paints no frames and focus() fires no focus
+   * events, so the guest is emulated focused while the server drives it or streams it.
+   */
   const setFocusEmulation = (tab: AttachedTab, enabled: boolean) => {
     if (tab.focusEmulated === enabled) return;
     tab.focusEmulated = enabled;
