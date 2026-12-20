@@ -836,31 +836,20 @@ const make = Effect.gen(function* () {
     existing.startsWith(`${candidate}/`) ||
     candidate.startsWith(`${existing}/`);
 
-  const freeBranchName = (
-    branch: string,
-    names: ReadonlyArray<ReadonlyArray<string>>,
-    projectNames?: ReadonlyArray<string>,
-  ) => {
-    // Any checkout can store loose refs on a case-insensitive filesystem.
-    const taken = new Set<string>();
+  // Loose refs are files, so on a case-insensitive filesystem names differing only in case collide.
+  const nestsUnderAny = (branch: string, names: ReadonlyArray<ReadonlyArray<string>>) => {
     const key = branch.toLowerCase();
-    let blockedByParent = false;
-    for (const list of [...names, projectNames ?? []]) {
-      for (const name of list) {
-        const ref = name.toLowerCase();
-        taken.add(ref);
-        blockedByParent ||= key.startsWith(`${ref}/`);
-      }
-    }
-    const requested =
-      projectNames !== undefined && blockedByParent && isTemporaryWorktreeBranch(branch)
-        ? flattenTemporaryWorktreeBranchName(branch)
-        : branch;
-    // A name the project folder already has is Git's to refuse, as for a single worktree.
-    if (projectNames?.some((existing) => collides(existing, requested))) return requested;
-    // A parent branch blocks every suffix beneath it, so flatten to a sibling.
-    const desired = blockedByParent ? requested.replaceAll("/", "-") : requested;
+    return names.some((list) =>
+      list.some((existing) => key.startsWith(`${existing.toLowerCase()}/`)),
+    );
+  };
+
+  const freeBranchName = (branch: string, names: ReadonlyArray<ReadonlyArray<string>>) => {
+    // A branch named like a parent path blocks every suffix beneath it, so flatten to a sibling.
+    const desired = nestsUnderAny(branch, names) ? branch.replaceAll("/", "-") : branch;
     const base = desired.toLowerCase();
+    const taken = new Set(names.flat().map((name) => name.toLowerCase()));
+    // Keep the requested spelling; only the numbered suffix comes from the lowercase search.
     return desired + resolveBranchNameSuffix(taken, base).slice(base.length);
   };
 
@@ -1332,7 +1321,16 @@ const make = Effect.gen(function* () {
       const projectNames = taskPlan.projectIsRepository
         ? yield* git.listLocalBranchNames(taskPlan.projectRoot).pipe(Effect.mapError(listFailed))
         : [];
-      const branch = freeBranchName(input.branch, names, projectNames);
+      // A temporary name nests under its prefix, which a repository may hold as a branch.
+      const requested =
+        isTemporaryWorktreeBranch(input.branch) &&
+        nestsUnderAny(input.branch, [...names, projectNames])
+          ? flattenTemporaryWorktreeBranchName(input.branch)
+          : input.branch;
+      // A name the project folder already has is Git's to refuse, as for a single worktree.
+      const branch = projectNames.some((existing) => collides(existing, requested))
+        ? requested
+        : freeBranchName(requested, [...names, projectNames]);
       const root = yield* allocateRoot(taskPlan, branch);
       // A failed store removal can leave rollback state behind after the directory is gone.
       failedCreations.delete(root);
