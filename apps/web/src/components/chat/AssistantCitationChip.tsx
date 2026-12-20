@@ -306,12 +306,15 @@ export function AssistantCitationChip({
         if (anchor || source === undefined) setPencil({ ...fallback, source: anchor });
       };
       reconnect();
-      const viewport = view.document.querySelector(
-        `[data-thread-find-key="${CSS.escape(scopedThreadKey(citation))}"]`,
-      );
-      if (!viewport) return;
+      const timeline =
+        view.document.querySelector(
+          `[data-thread-find-key="${CSS.escape(scopedThreadKey(citation))}"]`,
+        ) ??
+        trigger.closest("[data-chat-canvas]")?.querySelector("[data-timeline-loading]")
+          ?.parentElement;
+      if (!timeline) return;
       const observer = new MutationObserver(reconnect);
-      observer.observe(viewport, { childList: true, subtree: true });
+      observer.observe(timeline, { childList: true, subtree: true });
       return () => observer.disconnect();
     }
     const { viewport, range, source: message } = source;
@@ -327,7 +330,12 @@ export function AssistantCitationChip({
       if (source === sourceAnchor) {
         const rect = resolveCommentAnchorRect(source);
         const bounds = viewport.getBoundingClientRect();
-        if (rect.bottom > bounds.top && rect.top < bounds.bottom) {
+        if (
+          rect.bottom > bounds.top &&
+          rect.top < bounds.bottom &&
+          rect.right > bounds.left &&
+          rect.left < bounds.right
+        ) {
           // The click stays still when a code block scrolls underneath it.
           const moved = quote.left !== previous.left || quote.right !== previous.right;
           if (source.clickedAt && moved) {
@@ -451,7 +459,11 @@ export function AssistantCitationChip({
                 const right = anchor.right + offset.x;
                 const left = right - positioner.width;
                 const shifts = right > view.innerWidth - 8 || left < 8;
-                if (!shifts && (quote.right + 4 <= left || quote.left >= right + 4))
+                const top = anchor.top + offset.y - positioner.height;
+                if (
+                  !shifts &&
+                  (quote.right + 4 <= left || quote.left >= right + 4 || quote.bottom + 4 <= top)
+                )
                   return -offset.y;
                 return Math.max(shifts ? 4 : -offset.y, clearance);
               }}
