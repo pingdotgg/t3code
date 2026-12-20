@@ -1305,14 +1305,15 @@ function bareFilePath(source: string): string | null {
   // Trimming `/tmp/a/....` to `/tmp/a/` would hide its elided segment.
   if (path.endsWith("/") && source.startsWith("...", end)) return null;
   const drive = isWindowsDrivePath(path);
+  const hashPosition = HASH_POSITION_PATTERN.exec(path)?.[0];
   if (
     !drive &&
+    !hashPosition &&
     !POSIX_FILE_ROOT_PREFIXES.some((prefix) => path.startsWith(prefix)) &&
     !POSITION_SUFFIX_PATTERN.test(path)
   )
     return null;
   // Prose ends a path at whitespace, so `/Users/me/Library/Application Support/...` must not link.
-  const hashPosition = HASH_POSITION_PATTERN.exec(path)?.[0];
   const filePath = hashPosition ? path.slice(0, -hashPosition.length) : path;
   const basename = filePath.slice(nameStart(filePath, drive));
   if (
