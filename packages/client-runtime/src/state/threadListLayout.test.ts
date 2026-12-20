@@ -265,6 +265,17 @@ it("runs a group heading's Pin and Snooze on the group's current threads", () =>
       }),
     ),
   ).toEqual(["pin", activeHeading.threadKeys.map((key) => key.split(":")[1])]);
+  // A thread that left the group since the heading rendered is not changed.
+  expect(
+    ids(
+      resolveThreadGroupHeadingAction({
+        heading: activeHeading,
+        action: "settle",
+        threads: [unpinned[0]!, { ...unpinned[1]!, group: null }],
+        now: NOW,
+      }),
+    ),
+  ).toEqual(["settle", [unpinned[0]!.id]]);
   expect(
     resolveThreadGroupHeadingAction({
       heading: activeHeading,

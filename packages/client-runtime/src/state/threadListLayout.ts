@@ -651,8 +651,12 @@ export function resolveThreadGroupHeadingAction(input: {
   const byKey = new Map<string, EnvironmentThreadShell>(
     input.threads.map((thread) => [`${thread.environmentId}:${thread.id}`, thread]),
   );
-  // In the heading's order, so pinning keeps the group's order.
-  const members = heading.threadKeys.flatMap((key) => byKey.get(key) ?? []);
+  // In the heading's order, so pinning keeps the group's order. The keys date from the last
+  // render, so a thread that has since left the group is dropped.
+  const members = heading.threadKeys.flatMap((key) => {
+    const thread = byKey.get(key);
+    return thread?.group?.id === heading.group.id ? [thread] : [];
+  });
   switch (action) {
     case "pin":
       return {
