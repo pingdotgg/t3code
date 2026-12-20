@@ -1122,7 +1122,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
             }
           } else if (next.network === "offline") {
             deviceOffline = true;
-          } else if (deviceOffline) {
+          } else if (deviceOffline && next.network === "online") {
             return true;
           }
           break;
@@ -1731,6 +1731,11 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     return outcome;
   }, Effect.ensuring(keepOrClearLease));
 
+  const isPrimaryOffline = (next: SupervisorSignal) =>
+    target._tag === "PrimaryConnectionTarget" &&
+    next._tag === "NetworkChanged" &&
+    next.network === "offline";
+
   const waitForRetrySignal = Effect.fnUntraced(function* (delayMs: number) {
     yield* dropReplacement;
     // oxlint-disable-next-line effecttsgo/race-first-with-sleep-to-timeout -- the sleep is the retry delay (false), not a timeout around the signal loop
@@ -1745,7 +1750,11 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
             case "ConnectRequested":
             case "DisconnectRequested":
             case "RetryRequested":
+              return false;
             case "NetworkChanged":
+              if (isPrimaryOffline(next)) {
+                break;
+              }
               return false;
             case "BetterRouteAvailable":
               break;
@@ -1755,13 +1764,17 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     );
   });
 
-  const waitForSignal = dropReplacement.pipe(
-    Effect.andThen(Queue.take(signals)),
-    Effect.repeat({ while: (next) => next._tag === "BetterRouteAvailable" }),
-    Effect.map(
-      (next) => next._tag === "Wakeup" && ConnectionWakeups.resetsRetryBackoff(next.reason),
-    ),
-  );
+  const waitForSignal = (ignorePrimaryOffline = false) =>
+    dropReplacement.pipe(
+      Effect.andThen(Queue.take(signals)),
+      Effect.repeat({
+        while: (next) =>
+          next._tag === "BetterRouteAvailable" || (ignorePrimaryOffline && isPrimaryOffline(next)),
+      }),
+      Effect.map(
+        (next) => next._tag === "Wakeup" && ConnectionWakeups.resetsRetryBackoff(next.reason),
+      ),
+    );
 
   const run = Effect.fnUntraced(function* () {
     let failureCount = 0;
@@ -1792,7 +1805,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         latestFailure = null;
         yield* clearLease;
         yield* setState(availableState(currentIntent, generation));
-        yield* waitForSignal;
+        yield* waitForSignal();
         continue;
       }
       // The platform's offline report can stay wrong after the network is back,
@@ -1801,7 +1814,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       if (currentIntent.network === "offline" && !ignoreOffline) {
         yield* clearLease;
         yield* setState(offlineState(currentIntent, generation, failureCount + 1, latestFailure));
-        const applicationActivated = yield* waitForSignal;
+        const applicationActivated = yield* waitForSignal();
         if (applicationActivated) {
           resetRetryLadder();
         }
@@ -1871,7 +1884,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           retryAt: null,
           refusedRouteIds: NO_REFUSED_ROUTES,
         });
-        const applicationActivated = yield* waitForSignal;
+        const applicationActivated = yield* waitForSignal(true);
         if (applicationActivated) {
           resetRetryLadder();
         }
@@ -1965,11 +1978,16 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   );
 
   const applyNetwork = (network: NetworkStatus) =>
-    Ref.modify(intent, (current) =>
-      current.rawNetwork === network
-        ? ([false, current] as const)
-        : ([true, { ...current, network: targetNetwork(network), rawNetwork: network }] as const),
-    ).pipe(
+    Ref.modify(intent, (current) => {
+      if (current.rawNetwork === network) {
+        return [false, current] as const;
+      }
+      const next = targetNetwork(network);
+      return [
+        current.network !== next || network === "offline",
+        { ...current, network: next, rawNetwork: network },
+      ] as const;
+    }).pipe(
       Effect.flatMap((changed) =>
         changed
           ? (network === "offline" ? Effect.void : forgetSilentRoutes).pipe(

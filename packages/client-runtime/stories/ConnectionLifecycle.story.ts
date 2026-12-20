@@ -46,6 +46,38 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
     },
   );
 
+  it.effect(
+    "restarts a stalled primary only when online after an offline report from unknown",
+    () => {
+      const primary = Story.Host.define("env-primary-recovery", {
+        httpBaseUrl: "http://127.0.0.1:3773",
+      });
+
+      return Story.make({
+        name: "primary-offline-recovery",
+        initialNetworkStatus: "unknown",
+        hosts: [primary],
+      })(
+        Story.Host.setHttpSilent(primary, true),
+        Story.Client.setPlatformPrimary(primary, { bearerToken: "primary-token" }),
+        Story.Client.awaitPhase(primary, "connecting", (state) => state.stage === "preparing"),
+        Story.settle(),
+        Story.HttpAuth.expectDescriptorChecks(primary, 1),
+        Story.Host.setHttpSilent(primary, false),
+        Story.Network.setStatus("offline"),
+        Story.Network.setStatus("unknown"),
+        Story.settle(),
+        Story.Client.expectPhase(primary, "connecting"),
+        Story.HttpAuth.expectDescriptorChecks(primary, 1),
+
+        Story.Network.setStatus("online"),
+        Story.settle(),
+        Story.HttpAuth.expectDescriptorChecks(primary, 2),
+        Story.Client.awaitConnected(primary),
+      );
+    },
+  );
+
   it.effect("probes a live primary once when connectivity goes from unknown to offline", () => {
     const primary = Story.Host.define("env-primary-probe", {
       httpBaseUrl: "http://127.0.0.1:3773",
@@ -67,6 +99,40 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
       Story.Client.expectConnected(primary, { generation: 1 }),
     );
   });
+
+  it.effect(
+    "keeps the primary blocked or in backoff on offline reports until connectivity returns",
+    () => {
+      const primary = Story.Host.define("env-primary-retry", {
+        httpBaseUrl: "http://127.0.0.1:3773",
+      });
+      const pathname = "/api/auth/websocket-ticket/rpc";
+
+      return Story.make({ name: "primary-offline-retry", hosts: [primary] })(
+        Auth.setHostFault(primary, { wsTicket: { status: 401 } }),
+        Story.Client.setPlatformPrimary(primary, { bearerToken: "primary-token" }),
+        Story.Client.awaitPhase(primary, "blocked"),
+        Story.Network.setStatus("offline"),
+        Story.Network.setStatus("unknown"),
+        Story.settle(),
+        Story.Client.expectPhase(primary, "blocked"),
+        Connection.expectTransport(primary, { httpRequests: { pathname, count: 1 } }),
+
+        Auth.setHostFault(primary, { wsTicket: { status: 503 } }),
+        Story.Network.setStatus("online"),
+        Story.Client.awaitPhase(primary, "backoff"),
+        Story.Network.setStatus("offline"),
+        Story.Network.setStatus("unknown"),
+        Story.settle(),
+        Story.Client.expectPhase(primary, "backoff"),
+        Connection.expectTransport(primary, { httpRequests: { pathname, count: 2 } }),
+
+        Auth.setHostFault(primary, { wsTicket: null }),
+        Story.Network.setStatus("online"),
+        Story.Client.awaitConnected(primary),
+      );
+    },
+  );
 
   it.effect(
     "self-heals crashed connectivity stream on online and presents involuntary close as reconnecting while keeping cached config",
