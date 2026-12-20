@@ -20,6 +20,7 @@ import {
   repositoryFilePath,
   repositorySectionForPath,
   repositorySectionSummary,
+  resolveThreadGitRepository,
   resolveWorktreeRepositorySelection,
   rewindFileRestore,
   THREAD_REPOSITORY_SECTIONS_VISIBLE,
@@ -192,6 +193,30 @@ describe("threadRepositorySections", () => {
     expect(
       threadGitRepositories({ changed, taskFolder: null, folders, threadCwd: "/work" }),
     ).toEqual([...changed, { repositoryPath: "/work/api", name: "api", cwd: "/work/api" }]);
+    const selection = {
+      projection: undefined,
+      threadCwd: "/work",
+      threadIsRepo: true,
+      savedPath: "/work/api",
+      listingPending: false,
+      taskFolder: null,
+      folders,
+    };
+    expect(resolveThreadGitRepository(selection).cwd).toBe("/work/api");
+    expect(resolveThreadGitRepository({ ...selection, savedPath: null }).cwd).toBe("/work");
+    expect(
+      resolveThreadGitRepository({ ...selection, folders: null, listingPending: true }).cwd,
+    ).toBeNull();
+    expect(
+      resolveThreadGitRepository({
+        ...selection,
+        threadCwd: "/work/wrapper",
+        projection: { checkpoints, checkpointScopes: scopes },
+        threadIsRepo: false,
+        savedPath: null,
+        folders: null,
+      }).cwd,
+    ).toBe("/work/shared");
     // A worktree thread reads its own checkouts, never the shared ones.
     expect(
       threadGitRepositories({

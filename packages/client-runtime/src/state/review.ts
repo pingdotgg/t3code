@@ -2,10 +2,12 @@ import {
   type ReviewDiffPreviewInput,
   type ReviewDiffPreviewResult,
   type ReviewDiffPreviewSource,
+  type ScopedThreadRef,
   VcsUnsupportedOperationError,
   WS_METHODS,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Hash from "effect/Hash";
 import * as Option from "effect/Option";
 import * as Semaphore from "effect/Semaphore";
 import { request } from "../rpc/client.ts";
@@ -20,6 +22,44 @@ import {
   type QueryAnswerHandler,
 } from "./runtime.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
+import { scopedThreadKey } from "../environment/scoped.ts";
+import { resolveThreadGitRepository } from "./threadRepositories.ts";
+
+const repositoryPathByThread = Atom.family((_key: string) =>
+  Atom.make<string | null>(null).pipe(Atom.keepAlive),
+);
+
+export function reviewRepositoryPathAtom(ref: ScopedThreadRef) {
+  return repositoryPathByThread(scopedThreadKey(ref));
+}
+
+export function reviewGitRepository(
+  input: Parameters<typeof resolveThreadGitRepository>[0] & { readonly threadName: string },
+) {
+  const { repositories, repository, resolving, cwd } = resolveThreadGitRepository(input);
+  const root =
+    input.threadIsRepo && input.threadCwd && repositories.length > 0
+      ? { repositoryPath: null, name: input.threadName, cwd: input.threadCwd }
+      : null;
+  return {
+    options: root ? [root, ...repositories] : repositories,
+    selected: resolving ? null : (repository ?? root),
+    cwd,
+  };
+}
+
+/** Menu ids stay stable across repositories, but comments and file state belong to one checkout. */
+export function reviewSectionForRepository<
+  T extends { readonly id: string; readonly kind: string; readonly title: string },
+>(section: T, repository: ReturnType<typeof reviewGitRepository>["selected"]) {
+  return section.kind === "turn" || !repository?.repositoryPath
+    ? section
+    : {
+        ...section,
+        id: `${section.id}:${Hash.string(repository.cwd)}`,
+        title: `${section.title} · ${repository.name}`,
+      };
+}
 
 type ReviewFile = NonNullable<ReviewDiffPreviewInput["file"]>;
 

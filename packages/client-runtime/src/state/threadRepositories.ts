@@ -449,17 +449,22 @@ export function threadChangedRepositories(
 /** A repository whose uncommitted and branch changes a thread can show. */
 export type ThreadGitRepository = Pick<ThreadRepositoryScope, "repositoryPath" | "name" | "cwd">;
 
-/**
- * Every repository a thread can read Git changes of: the ones it changed first, then the rest of
- * its task folder's worktrees, or of the project's tracked repositories when it runs in place.
- */
-export function threadGitRepositories(input: {
-  readonly changed: ReadonlyArray<ThreadGitRepository>;
+interface ThreadGitFolders {
   readonly taskFolder: Pick<TaskFolder, "repositories"> | null;
   /** The project's folders, for a thread in the project folder itself; null otherwise. */
   readonly folders: ReadonlyArray<Pick<WorkspaceFolder, "path" | "name" | "state">> | null;
   readonly threadCwd: string | null;
-}): ReadonlyArray<ThreadGitRepository> {
+}
+
+/**
+ * Every repository a thread can read Git changes of: the ones it changed first, then the rest of
+ * its task folder's worktrees, or of the project's tracked repositories when it runs in place.
+ */
+export function threadGitRepositories(
+  input: ThreadGitFolders & {
+    readonly changed: ReadonlyArray<ThreadGitRepository>;
+  },
+): ReadonlyArray<ThreadGitRepository> {
   const reached: ReadonlyArray<ThreadGitRepository> =
     input.taskFolder !== null
       ? input.taskFolder.repositories.map((repository) => ({
@@ -484,6 +489,28 @@ export function threadGitRepositories(input: {
     ),
     ...reached.filter((repository) => !listed.has(repository.repositoryPath)),
   ];
+}
+
+export function resolveThreadGitRepository(
+  input: ThreadGitFolders & {
+    readonly projection: Parameters<typeof threadChangedRepositories>[0] | undefined;
+    readonly threadIsRepo: boolean;
+    readonly savedPath: string | null;
+    readonly listingPending: boolean;
+  },
+) {
+  const repositories = threadGitRepositories({
+    changed: input.projection ? threadChangedRepositories(input.projection) : [],
+    taskFolder: input.taskFolder,
+    folders: input.folders,
+    threadCwd: input.threadCwd,
+  });
+  const saved = repositories.find((entry) => entry.repositoryPath === input.savedPath);
+  // Reading the thread folder while restoring a saved repository would show the wrong history.
+  const resolving = input.savedPath !== null && !saved && input.listingPending;
+  const repository = saved ?? (input.threadIsRepo ? null : (repositories[0] ?? null));
+  const cwd = resolving ? null : (repository?.cwd ?? input.threadCwd);
+  return { repositories, repository, resolving, cwd };
 }
 
 /**

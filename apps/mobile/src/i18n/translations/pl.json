@@ -4642,7 +4642,6 @@
   ],
   "02cf4a61e9322e9f": "Couldn't merge back",
   "84d24bf68d37e3e5": "Worktree repozytorium",
-  "724655f2f371ad8d": "Diffy wymian",
   "6903fa29c0537efd": "Diffy wymian i zmiany worktree",
   "95f83c7a8fca3def": "Scal z powrotem do źródła",
   "4cdb2df34a972b7a": "Przenieś najnowszą wymianę tego wątku do jej źródła",
@@ -14693,7 +14692,6 @@
       }
     ]
   ],
-  "7fc716a043339639": "Zbadaj diffy wymian",
   "c8bdf26aca4d8003": [
     [
       "term",

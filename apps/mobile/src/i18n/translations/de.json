@@ -4489,7 +4489,6 @@
   ],
   "02cf4a61e9322e9f": "Zurückmergen fehlgeschlagen",
   "84d24bf68d37e3e5": "Repository-Worktrees",
-  "724655f2f371ad8d": "Diffs der Runden",
   "6903fa29c0537efd": "Diffs der Runden und Worktree-Änderungen",
   "95f83c7a8fca3def": "Zurück in die Quelle mergen",
   "4cdb2df34a972b7a": "Die neueste Runde dieses Threads in seine Quelle übernehmen",
@@ -13672,7 +13671,6 @@
       }
     ]
   ],
-  "7fc716a043339639": "Diffs der Runden untersuchen",
   "c8bdf26aca4d8003": [
     [
       "term",

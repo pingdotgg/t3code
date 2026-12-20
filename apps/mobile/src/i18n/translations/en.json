@@ -4442,7 +4442,6 @@
   ],
   "02cf4a61e9322e9f": "Couldn't merge back",
   "84d24bf68d37e3e5": "Repository worktrees",
-  "724655f2f371ad8d": "Turn diffs",
   "6903fa29c0537efd": "Turn diffs and worktree changes",
   "95f83c7a8fca3def": "Merge back to source",
   "4cdb2df34a972b7a": "Bring this thread's latest turn into its source",
@@ -13406,7 +13405,6 @@
       }
     ]
   ],
-  "7fc716a043339639": "Inspect turn diffs",
   "c8bdf26aca4d8003": [
     [
       "term",

@@ -1,5 +1,10 @@
-import { useAtomValue } from "@effect/atom-react";
+import { useAtom, useAtomValue } from "@effect/atom-react";
 import { deriveThreadCheckpointSummaries } from "@t3tools/client-runtime/state/thread-checkpoints";
+import {
+  reviewGitRepository,
+  reviewRepositoryPathAtom,
+  reviewSectionForRepository,
+} from "@t3tools/client-runtime/state/review";
 import { reviewTurnDiffText } from "@t3tools/client-runtime/state/thread-repositories";
 import { buildCheckpointDiffTargets } from "@t3tools/client-runtime/state/threads";
 import {
@@ -28,7 +33,7 @@ import {
   useOptionalSplitView,
 } from "../../navigation/splitView.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { useFilesystemReadAccess } from "../../state/filesystem.ts";
+import { filesystemEnvironment, useFilesystemReadAccess } from "../../state/filesystem.ts";
 import { formatQueryError } from "../../state/forge.ts";
 import { useOptionalAtomValue } from "../../state/optionalAtom.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
@@ -72,7 +77,7 @@ import { useFloatingBottom } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
 /**
- * A git preview of the thread's folder, or nothing while it cannot be read. It follows Git
+ * A git preview of the selected checkout, or nothing while it cannot be read. It follows Git
  * status too: a checkout, pull or reset outside a turn moves no workspace mutation id.
  */
 function useGitPreview(
@@ -124,9 +129,36 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
     environmentId,
     threadId,
   }));
-  const { thread, cwd, projectName } = useThreadWorkspace(threadRef);
+  const { thread, cwd, project, worktreePath, projectName } = useThreadWorkspace(threadRef);
   const access = useFilesystemReadAccess(environmentId);
-  const gitCwd = access.canReadFiles ? cwd : null;
+  const [savedPath, selectGitRepository] = useAtom(reviewRepositoryPathAtom(threadRef));
+  const tracksFolders = access.canReadFiles && (project?.trackedFolders?.length ?? 0) > 0;
+  const task = useOptionalAtomValue(
+    tracksFolders && worktreePath !== null
+      ? filesystemEnvironment.taskFolder({ environmentId, input: { worktreePath } })
+      : null,
+  );
+  const projectFolders = useOptionalAtomValue(
+    tracksFolders && worktreePath === null && project
+      ? filesystemEnvironment.listFolders({ environmentId, input: { projectId: project.id } })
+      : null,
+  );
+  const threadStatus = useOptionalAtomValue(
+    access.canReadFiles && cwd !== null
+      ? vcsEnvironment.status({ environmentId, input: { cwd } })
+      : null,
+  );
+  const gitRepository = reviewGitRepository({
+    projection: thread?.projection,
+    threadCwd: cwd,
+    threadName: projectName,
+    threadIsRepo: threadStatus?._tag === "Success" ? threadStatus.value.isRepo : true,
+    taskFolder: task?._tag === "Success" ? task.value.taskFolder : null,
+    folders: projectFolders?._tag === "Success" ? projectFolders.value.folders : null,
+    listingPending: Boolean(task?.waiting || projectFolders?.waiting),
+    savedPath,
+  });
+  const gitCwd = access.canReadFiles ? gitRepository.cwd : null;
   const statusResult = useOptionalAtomValue(
     gitCwd === null ? null : vcsEnvironment.status({ environmentId, input: { cwd: gitCwd } }),
   );
@@ -196,7 +228,7 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
   const section =
     baseSection?.kind === "turn" && turnText !== null
       ? { ...baseSection, diff: turnText }
-      : baseSection;
+      : baseSection && reviewSectionForRepository(baseSection, gitRepository.selected);
   const sectionKey = `${cwd ?? ""}:${section?.id ?? "none"}`;
   const diffText = section?.diff;
   const files = section?.files;
@@ -433,8 +465,11 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
   };
 
   const commentCount = pending.length;
+  const showRepositories =
+    access.canReadFiles && section?.kind !== "turn" && gitRepository.options.length > 0;
   const subtitle = [
-    section?.subtitle,
+    showRepositories ? gitRepository.selected?.name : null,
+    showRepositories && section?.kind === "working-tree" ? null : section?.subtitle,
     commentCount > 0
       ? m(
           msg`${plural({ count: commentCount }, { one: part`${{ count: commentCount }} comment`, other: part`${{ count: commentCount }} comments` })}`,
@@ -454,7 +489,7 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
       {canUseInspector ? <SplitInspector config={inspectorConfig} /> : null}
       <NavigationBar
         title={{
-          text: section?.title ?? m(msg("Review changes")),
+          text: baseSection?.title ?? m(msg("Review changes")),
           ...(subtitle ? { subtitle } : {}),
         }}
         actions={{
@@ -482,6 +517,14 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
               group: m(msg({ context: "menu section, diff selection" })`Diff`),
               on: option.id === selectedId,
             })),
+            ...(showRepositories
+              ? gitRepository.options.map((option) => ({
+                  id: `repository:${option.repositoryPath ?? "."}`,
+                  title: option.name,
+                  group: m(msg("Repository")),
+                  on: option.repositoryPath === gitRepository.selected?.repositoryPath,
+                }))
+              : []),
             {
               id: "word-wrap",
               title: m(msg("Word wrap")),
@@ -491,6 +534,14 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
           ],
           onSelect: (id) => {
             if (id === "word-wrap") return setWordWrap((wrap) => !wrap);
+            const repository = gitRepository.options.find(
+              (option) => `repository:${option.repositoryPath ?? "."}` === id,
+            );
+            if (repository) {
+              clearSelection();
+              selectGitRepository(repository.repositoryPath);
+              return;
+            }
             if (baseSections.some((option) => option.id === id)) {
               clearSelection();
               setStoredSectionId(id);

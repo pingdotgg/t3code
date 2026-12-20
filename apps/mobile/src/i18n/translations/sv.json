@@ -4470,7 +4470,6 @@
   ],
   "02cf4a61e9322e9f": "Kunde inte merga tillbaka",
   "84d24bf68d37e3e5": "Repo-worktrees",
-  "724655f2f371ad8d": "Omgångsdiffar",
   "6903fa29c0537efd": "Omgångsdiffar och worktree-ändringar",
   "95f83c7a8fca3def": "Merga tillbaka till källan",
   "4cdb2df34a972b7a": "För in trådens senaste omgång i dess källa",
@@ -13504,7 +13503,6 @@
       }
     ]
   ],
-  "7fc716a043339639": "Granska omgångsdiffar",
   "c8bdf26aca4d8003": [
     [
       "term",

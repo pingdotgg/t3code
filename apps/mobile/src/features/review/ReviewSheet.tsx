@@ -1,11 +1,12 @@
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { reviewSectionForRepository } from "@t3tools/client-runtime/state/review";
 import { AsyncResult } from "effect/reactivity";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
 import { LegendList } from "@legendapp/list/react-native";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { AppBar } from "../../components/ui/AppBar";
-import type { AppBarMenuItem } from "../../components/ui/AppBar.types";
+import type { AppBarAction, AppBarMenuItem } from "../../components/ui/AppBar.types";
 import type { ReviewSectionItem } from "./reviewModel";
 import { useReviewHeaderPresentation } from "./useReviewHeaderPresentation";
 import { T, useGT, Var, plural, part as gtPart } from "gt-react-native";
@@ -77,6 +78,7 @@ function ReviewHeader(
     readonly sectionMenu: ReturnType<typeof buildReviewSectionMenu>;
     readonly showSectionToolbar: boolean;
     readonly showChangedFilesToggle: boolean;
+    readonly gitRepository: ReturnType<typeof useReviewSections>["gitRepository"];
     readonly selectedRepositoryKey: string | null;
     readonly onSelectRepository: (key: string | null) => void;
     readonly fileFilter: ReturnType<typeof useHideTestFilesPreference>;
@@ -97,6 +99,56 @@ function ReviewHeader(
       if (section) props.onSelectSection(section.id);
     },
   });
+  const navigation = useNavigation();
+  const { gitMenu } = presentation;
+  const isTurn = props.selectedSection?.kind === "turn";
+  const repository = isTurn ? null : props.gitRepository.selected;
+  const actions: AppBarAction[] = [];
+  if (props.showChangedFilesToggle) {
+    actions.push({
+      accessibilityLabel: panes.auxiliaryPaneVisible
+        ? gt`Hide changed files`
+        : gt`Show changed files`,
+      icon: "sidebar.right",
+      selected: panes.auxiliaryPaneVisible,
+      onPress: toggleAuxiliaryPane,
+    });
+  }
+  if (gitMenu && repository?.repositoryPath) {
+    actions.push({
+      accessibilityLabel: gitMenu.title,
+      icon: gitMenu.icon,
+      onPress: () =>
+        navigation.navigate("GitOverview", {
+          environmentId: props.environmentId,
+          threadId: props.threadId,
+          repositoryCwd: repository.cwd,
+          repositoryName: repository.name,
+        }),
+    });
+  }
+  const repositoryItems: AppBarMenuItem[] = isTurn
+    ? (props.selectedSection?.repositoryGroups ?? []).map((group) => ({
+        id: `repository:${group.key}`,
+        title: group.name,
+        subtitle: group.relativePath || undefined,
+        selected: group.key === props.selectedRepositoryKey,
+        onPress: () => props.onSelectRepository(group.key),
+      }))
+    : props.gitRepository.options.map((option) => ({
+        id: `repository:${option.repositoryPath ?? "."}`,
+        title: option.name,
+        selected: option.repositoryPath === repository?.repositoryPath,
+        onPress: () => props.onSelectRepository(option.repositoryPath),
+      }));
+  if (isTurn && repositoryItems.length > 0) {
+    repositoryItems.unshift({
+      id: "repository:all",
+      title: gt`All repositories`,
+      selected: props.selectedRepositoryKey === null,
+      onPress: () => props.onSelectRepository(null),
+    });
+  }
   return (
     <AppBar
       title={presentation.title}
@@ -104,22 +156,9 @@ function ReviewHeader(
       onBack={props.onReturnToThread}
       hideBottomBorder
       backInSplitView={{ accessibilityLabel: gt`Back to chat`, icon: "chevron.left" }}
-      actions={
-        props.showChangedFilesToggle
-          ? [
-              {
-                accessibilityLabel: panes.auxiliaryPaneVisible
-                  ? gt`Hide changed files`
-                  : gt`Show changed files`,
-                icon: "sidebar.right",
-                selected: panes.auxiliaryPaneVisible,
-                onPress: toggleAuxiliaryPane,
-              },
-            ]
-          : undefined
-      }
+      actions={actions}
       menus={[
-        ...(presentation.gitMenu ? [presentation.gitMenu] : []),
+        ...(gitMenu && !repository?.repositoryPath ? [gitMenu] : []),
         ...(props.showSectionToolbar
           ? [
               {
@@ -169,28 +208,8 @@ function ReviewHeader(
                         },
                       ]
                     : []),
-                  ...(props.selectedSection?.repositoryGroups
-                    ? [
-                        {
-                          id: "repositories",
-                          title: gt`Repository`,
-                          items: [
-                            {
-                              id: "repository:all",
-                              title: gt`All repositories`,
-                              selected: props.selectedRepositoryKey === null,
-                              onPress: () => props.onSelectRepository(null),
-                            },
-                            ...props.selectedSection.repositoryGroups.map((group) => ({
-                              id: `repository:${group.key}`,
-                              title: group.name,
-                              subtitle: group.relativePath || undefined,
-                              selected: group.key === props.selectedRepositoryKey,
-                              onPress: () => props.onSelectRepository(group.key),
-                            })),
-                          ],
-                        },
-                      ]
+                  ...(repositoryItems.length > 0
+                    ? [{ id: "repositories", title: gt`Repository`, items: repositoryItems }]
                     : []),
                   ...(presentation.refreshAction ? [presentation.refreshAction] : []),
                 ],
@@ -506,8 +525,10 @@ export function ReviewSheet(props: ReviewSheetProps) {
 
   const {
     error,
+    gitRepository,
+    selectGitRepository,
     reviewSections,
-    selectedSection,
+    selectedSection: menuSection,
     refreshSelectedSection,
     selectSection,
     isSelectedSectionPending,
@@ -517,9 +538,14 @@ export function ReviewSheet(props: ReviewSheetProps) {
     threadId,
     reviewCache,
   });
+  const selectedSection =
+    menuSection && reviewSectionForRepository(menuSection, gitRepository.selected);
+  const activeGitRepository = menuSection?.kind === "turn" ? null : gitRepository.selected;
   useReviewDiffPrewarming({
     threadKey: reviewCache.threadKey,
-    sections: reviewSections,
+    sections: reviewSections.map((section) =>
+      reviewSectionForRepository(section, gitRepository.selected),
+    ),
     selectedSectionId: selectedSection?.id ?? null,
   });
   const [repositorySelection, setRepositorySelection] = useState<{
@@ -544,7 +570,7 @@ export function ReviewSheet(props: ReviewSheetProps) {
   } = useReviewDiffData({
     threadKey: reviewCache.threadKey,
     environmentId,
-    cwd: selectedThreadCwd,
+    cwd: gitRepository.cwd,
     selectedSection,
     draftMessage,
     draftContext,
@@ -647,9 +673,11 @@ export function ReviewSheet(props: ReviewSheetProps) {
 
   const handleSelectRepository = (key: string | null) => {
     commentSelection.clearSelection();
-    setRepositorySelection(
-      key === null || !selectedSection ? null : { sectionId: selectedSection.id, key },
-    );
+    if (selectedSection?.kind !== "turn") {
+      selectGitRepository(key);
+      return;
+    }
+    setRepositorySelection(key === null ? null : { sectionId: selectedSection.id, key });
   };
   const handleSelectFile = async (fileId: string | null) => {
     loadVisibleFile(fileId, true);
@@ -725,8 +753,8 @@ export function ReviewSheet(props: ReviewSheetProps) {
     });
   };
   const androidHeaderSubtitle = [
-    selectedSection?.title,
-    selectedRepository?.name,
+    menuSection?.title,
+    selectedRepository?.name ?? activeGitRepository?.name,
     headerDiffSummary.additions,
     headerDiffSummary.deletions,
   ]
@@ -793,7 +821,7 @@ export function ReviewSheet(props: ReviewSheetProps) {
     return <>{children}</>;
   })();
   const headerSubtitle = [
-    selectedRepository?.name,
+    selectedRepository?.name ?? activeGitRepository?.name,
     headerDiffSummary.additions,
     headerDiffSummary.deletions,
     pendingReviewCommentCount > 0
@@ -808,7 +836,7 @@ export function ReviewSheet(props: ReviewSheetProps) {
   ]
     .filter(Boolean)
     .join(" · ");
-  const headerTitleText = selectedSection?.title ?? gt`Review changes`;
+  const headerTitleText = menuSection?.title ?? gt`Review changes`;
 
   return (
     <>
@@ -824,9 +852,10 @@ export function ReviewSheet(props: ReviewSheetProps) {
         title={headerTitleText}
         subtitle={headerSubtitle}
         androidSubtitle={androidHeaderSubtitle}
+        gitRepository={gitRepository}
         selectedThreadCwd={selectedThreadCwd}
         sectionMenu={sectionMenu}
-        selectedSection={selectedSection}
+        selectedSection={menuSection}
         showSectionToolbar={showSectionToolbar}
         showChangedFilesToggle={showChangedFilesToggle}
         selectedRepositoryKey={selectedRepository?.key ?? null}

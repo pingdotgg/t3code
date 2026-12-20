@@ -125,7 +125,6 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
   );
 
   const isRepo = gitStatus.data?.isRepo ?? true;
-  // A plain folder that tracks repositories has no branch of its own; its turns still have diffs.
   const projectRepositoryCount = selectedThreadProject?.trackedFolders?.length ?? 0;
   const trackedRepositoryCount = isRepo || repository !== undefined ? 0 : projectRepositoryCount;
   // A worktree thread reaches tracked repositories only through its own task folder.
@@ -489,11 +488,7 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
               <ListRow
                 icon="text.bubble"
                 label={gt`Review changes`}
-                description={
-                  trackedRepositoryCount > 0
-                    ? gt`Inspect turn diffs`
-                    : gt`Inspect changes, uncommitted edits, and turn diffs`
-                }
+                description={gt`Inspect changes, uncommitted edits, and turn diffs`}
                 disabled={busy || !(isRepo || trackedRepositoryCount > 0)}
                 onPress={() => {
                   const params = { environmentId, threadId };

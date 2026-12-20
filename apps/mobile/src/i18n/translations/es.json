@@ -4512,7 +4512,6 @@
   ],
   "02cf4a61e9322e9f": "No se pudo fusionar de vuelta",
   "84d24bf68d37e3e5": "Worktrees de repositorio",
-  "724655f2f371ad8d": "Diffs de turnos",
   "6903fa29c0537efd": "Diffs de turnos y cambios del worktree",
   "95f83c7a8fca3def": "Fusionar de vuelta al origen",
   "4cdb2df34a972b7a": "Lleva el último turno de este hilo a su origen",
@@ -13631,7 +13630,6 @@
       }
     ]
   ],
-  "7fc716a043339639": "Inspecciona los diffs de turnos",
   "c8bdf26aca4d8003": [
     [
       "term",
