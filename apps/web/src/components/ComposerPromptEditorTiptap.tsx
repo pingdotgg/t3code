@@ -202,7 +202,7 @@ export interface ComposerPromptEditorHandle {
   focusAt: (cursor: number) => void;
   focusAtEnd: () => void;
   pasteAtCodeBlockEnd: (text: string) => boolean;
-  readSelectionRange: () => { start: number; end: number };
+  readSelectionRange: (purpose?: "dictation") => { start: number; end: number };
   captureAttachmentInsertion: () => ComposerAttachmentInsertion | undefined;
   waitForComposition: (signal: AbortSignal) => Promise<void> | undefined;
   requestSelectionRange: (value: string, range: { start: number; end: number }) => void;
@@ -1430,6 +1430,7 @@ function ComposerPromptEditorTiptapInner(
     expandedCursor: initialExpandedCursor,
     contextIds: literalText ? [] : collectInlineContextIds(value),
   });
+  const copiedSelectionRef = useRef(false);
   const selectionRangeRef = useRef({ start: initialExpandedCursor, end: initialExpandedCursor });
   const isApplyingControlledUpdateRef = useRef(false);
   const hasAppliedControlledSelectionRef = useRef(false);
@@ -1477,6 +1478,7 @@ function ComposerPromptEditorTiptapInner(
   };
 
   const handleEditorChange = (updated: TiptapEditor, transaction: Transaction) => {
+    copiedSelectionRef.current = false;
     const map = serializeEditorDoc(updated.state.doc);
     const contextIds = literalText ? [] : [...map.contextIds];
     const { from, to } = updated.state.selection;
@@ -2578,8 +2580,18 @@ function ComposerPromptEditorTiptapInner(
         );
         return true;
       },
-      readSelectionRange: () => {
-        readSnapshot();
+      readSelectionRange: (purpose) => {
+        const { value } = readSnapshot();
+        const { start, end } = selectionRangeRef.current;
+        // Select all and copy leaves a backup highlighted. Dictate after it until the selection changes.
+        if (
+          purpose === "dictation" &&
+          copiedSelectionRef.current &&
+          start === 0 &&
+          end === value.length
+        ) {
+          return { start: end, end };
+        }
         return selectionRangeRef.current;
       },
       captureAttachmentInsertion: () =>
@@ -2676,6 +2688,7 @@ function ComposerPromptEditorTiptapInner(
     const fragment = contextIds.length > 0 ? build?.(contextIds) : null;
     event.preventDefault();
     clipboardData.setData("text/plain", text);
+    copiedSelectionRef.current = !cut;
     if (fragment) {
       clipboardData.setData(COMPOSER_CONTEXT_CLIPBOARD_MIME, fragment);
       clipboardData.setData("text/html", encodeComposerContextClipboardHtml(text, fragment));
