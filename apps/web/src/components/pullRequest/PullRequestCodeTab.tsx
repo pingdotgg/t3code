@@ -1143,7 +1143,11 @@ function PullRequestCodeTab({
     );
   };
 
-  const orderedCommits = orderByTime(detail.commits, (commit) => commit.committedDate, true);
+  const orderedCommits =
+    // GitHub lists a PR's commits oldest first in topological order; committer dates can disagree.
+    detail.provider === "github"
+      ? detail.commits.toReversed()
+      : orderByTime(detail.commits, (commit) => commit.committedDate, true);
 
   const beginComment = (
     range: SelectedLineRange | null,
