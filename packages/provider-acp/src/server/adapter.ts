@@ -3114,7 +3114,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         let agentBackgroundWork: ReadonlyArray<EffectAcpSchema.BackgroundWork> | null = null;
         // The root's last reportForegroundWork state; undefined until the agent reports one.
         let rootForegroundWork: "running" | "idle" | undefined;
-        const agentRequests = new Set<object>();
+        const agentRequests = new Set<{ readonly holdsTurn: boolean }>();
+        const hasTurnRequest = () => agentRequests.values().some((request) => request.holdsTurn);
         const nativeChildren = new Map<string, AcpNativeChildSession>();
         const extractSubagentUpdate = (tool: AcpToolCallState) =>
           flavor.isProvisionalSubagentTool !== undefined && !followsAgentWorkState
@@ -6485,7 +6486,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           context: ActiveAcpTurn,
           ignoreTool?: (tool: AcpToolCallState) => boolean,
         ): boolean => {
-          if (flavor.wakeOnDetachedRequest && agentRequests.size > 0) return true;
+          if (flavor.wakeOnDetachedRequest && hasTurnRequest()) return true;
           if (flavor.toolOutlivesPrompt !== undefined) {
             // A tool that never started has nothing to report later.
             for (const tool of context.tools.values()) {
@@ -8304,7 +8305,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             context.finalized ||
             (!context.workAccepted && !context.interrupted) ||
             agentWork?.state !== "idle" ||
-            agentRequests.size > 0
+            hasTurnRequest()
           )
             return;
           const work = agentWork;
@@ -8358,7 +8359,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         });
 
         const holdingAgentRequest =
-          (generation: number, transportRequestId: string) =>
+          (generation: number, transportRequestId: string, sessionUrl = false) =>
           <A, E, R>(effect: Effect.Effect<A, E, R>) =>
             Effect.suspend(() =>
               !followsAgentWorkState &&
@@ -8367,8 +8368,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 : Effect.acquireUseRelease(
                     runRuntimeCallbackAtGeneration(
                       generation,
-                      Effect.sync(() => {
-                        const token = {};
+                      Effect.gen(function* () {
+                        // Consent requested while idle keeps the session alive across later turns.
+                        const token = {
+                          holdsTurn:
+                            !sessionUrl ||
+                            (followsAgentWorkState && agentWork?.state !== "idle") ||
+                            (yield* Ref.get(activeTurn)) !== null,
+                        };
                         agentRequests.add(token);
                         return token;
                       }),
@@ -8378,7 +8385,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                       runRuntimeCallbackAtGeneration(
                         generation,
                         Effect.gen(function* () {
-                          if (Option.isSome(token)) agentRequests.delete(token.value);
+                          if (
+                            Option.isNone(token) ||
+                            !agentRequests.delete(token.value) ||
+                            !token.value.holdsTurn
+                          )
+                            return;
                           const context = yield* Ref.get(activeTurn);
                           if (context !== null) yield* settleIdleWork(context);
                           if (context !== null && flavor.wakeOnDetachedRequest) {
@@ -10526,7 +10538,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   : form.respond(userInput.answers);
               yield* userInput.acknowledgeNativeResponse;
               return response;
-            }).pipe(holdingAgentRequest(handlerGeneration, requestContext.requestId)),
+            }).pipe(
+              holdingAgentRequest(
+                handlerGeneration,
+                requestContext.requestId,
+                params.mode === "url" && "sessionId" in params && params.toolCallId == null,
+              ),
+            ),
           );
           if (flavor.registerExtensions !== undefined) {
             yield* flavor.registerExtensions({
@@ -13570,7 +13588,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   if (context.finalized || context.interrupted) return false;
                   if (
                     trackSteer &&
-                    ((yield* Ref.get(pendingRuntimeRequests)).size > 0 || agentRequests.size > 0)
+                    ((yield* Ref.get(pendingRuntimeRequests)).size > 0 || hasTurnRequest())
                   ) {
                     return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError({
                       driver,
@@ -13924,10 +13942,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           )
             return true;
           if (
-            followsAgentWorkState &&
-            ((agentWork?.state === "running" && !activeForegroundTurn) ||
-              agentWork?.state === "requires_action" ||
-              agentRequests.size > 0)
+            agentRequests.size > 0 ||
+            (followsAgentWorkState &&
+              ((agentWork?.state === "running" && !activeForegroundTurn) ||
+                agentWork?.state === "requires_action"))
           )
             return true;
           if ((yield* Ref.get(wakeBuffer)).length > 0) return true;
