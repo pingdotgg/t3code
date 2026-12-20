@@ -1,7 +1,8 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { workflowReferenceThreadId } from "@t3tools/client-runtime/workflows";
 import { EnvironmentId, type WorkflowRunSubject } from "@t3tools/contracts";
-import { Link, useNavigate, useRouter, useSearch } from "@tanstack/react-router";
+import { Link, Navigate, useNavigate, useRouter, useSearch } from "@tanstack/react-router";
+import * as Schema from "effect/Schema";
 import { T, useGT, useMessages } from "gt-react";
 import { FileCode2Icon } from "lucide-react";
 import { lazy, Suspense, useEffect, useRef, useState, type MouseEvent } from "react";
@@ -11,6 +12,8 @@ import { type FileContextMenuAction, useFileContextMenu } from "../../fileContex
 import { cn } from "../../lib/utils";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
 import { readLocalApi } from "../../localApi";
+import { useMediaQuery } from "../../hooks/useMediaQuery";
+import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -20,8 +23,13 @@ import {
   usePrimaryEnvironmentId,
 } from "../../state/environments";
 import { useWorkflowEnvironmentIds, useWorkflowsStarting } from "./useWorkflowEnvironmentIds";
+import { EnvironmentScopeMenu } from "../settings/SettingsScopeSentence";
+import {
+  ALL_ENVIRONMENTS_VALUE,
+  settingsScopeEnvironmentLabel,
+} from "../settings/settingsScopeAxis";
+import { workflowRunKey, type WorkflowRunTarget } from "./workflowInbox.logic";
 import { Button } from "../ui/button";
-import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SidebarInset, useSidebar } from "../ui/sidebar";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
@@ -40,6 +48,9 @@ import {
   type WorkflowPaneState,
 } from "./workflowPane.logic";
 
+const StoredEnvironment = Schema.NullOr(EnvironmentId);
+const environmentSearch = (environmentId: EnvironmentId | null) =>
+  environmentId === null ? { allEnvironments: true } : { env: environmentId };
 const COPY_PATH = "copy-path";
 
 // The editor brings the code view's highlighter with it, which the run list has no use for.
@@ -47,6 +58,8 @@ const WorkflowDefinitionEditor = lazy(() => import("./WorkflowDefinitionEditor")
 
 export interface WorkflowsSearch extends WorkflowPaneState {
   readonly env?: string | undefined;
+  /** A run or file still names its owner when opened from the combined list. */
+  readonly allEnvironments?: boolean;
   readonly run?: string | undefined;
   /** The list to return to from a file, which always opens on its own server. */
   readonly definitions?: boolean | "all";
@@ -62,44 +75,71 @@ export function WorkflowsPage() {
   const navigate = useNavigate();
   const gt = useGT();
   const m = useMessages();
+  const narrow = useMediaQuery("max-sm");
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const connectedIds = useConnectedEnvironmentIds();
   const { environments } = useEnvironments();
   const workflowIds = useWorkflowEnvironmentIds();
-  // Only servers with workflows on in Labs can be picked; a connected one with them off says so.
+  const [remembered, remember] = useLocalStorage(
+    "t3code:workflows:environment",
+    null,
+    StoredEnvironment,
+  );
   const connected = environments.filter((environment) =>
     workflowIds.includes(environment.environmentId),
   );
-  const allServers = search.definitions === "all" && search.file === undefined;
-  const asked = allServers || search.env === undefined ? null : EnvironmentId.make(search.env);
+  // Legacy links without an environment still resolve a run or file on the primary server first.
+  const owner =
+    search.env !== undefined
+      ? EnvironmentId.make(search.env)
+      : search.run !== undefined || search.file !== undefined
+        ? ((connected.find((entry) => entry.environmentId === primaryEnvironmentId) ?? connected[0])
+            ?.environmentId ?? null)
+        : null;
+  const restoring = useWorkflowsStarting(remembered);
+  const savedFilter =
+    remembered !== null &&
+    (workflowIds.includes(remembered) ||
+      (restoring && environments.some((entry) => entry.environmentId === remembered)))
+      ? remembered
+      : null;
+  const all = search.allEnvironments === true || search.definitions === "all";
+  const filter = all ? null : (owner ?? savedFilter);
+  // An alert targets one server's definitions even when the breadcrumb returns to all runs.
+  const definitionFilter = search.definitions === true ? (owner ?? filter) : filter;
+  const asked = search.file === undefined ? definitionFilter : owner;
+  const visible = (
+    asked === null ? connected : connected.filter((entry) => entry.environmentId === asked)
+  ).map((environment) => ({
+    environmentId: environment.environmentId,
+    label: settingsScopeEnvironmentLabel(environment, environments),
+  }));
   const starting = useWorkflowsStarting(asked);
   const turnedOff =
     !starting &&
     (asked === null
       ? workflowIds.length === 0 && connectedIds.length > 0
       : connectedIds.includes(asked) && !workflowIds.includes(asked));
-  // An environment the address names is kept while it is away: its run and file mean nothing on
-  // another server.
-  const environmentId =
-    asked !== null
-      ? (connected.find((environment) => environment.environmentId === asked)?.environmentId ??
-        null)
-      : (connected.find((environment) => environment.environmentId === primaryEnvironmentId)
-          ?.environmentId ??
-        connected[0]?.environmentId ??
-        null);
+  const available = visible.length > 0 && (asked === null || workflowIds.includes(asked));
+  const environmentName = (id: EnvironmentId) => {
+    const entry = environments.find((environment) => environment.environmentId === id);
+    return entry === undefined ? id : settingsScopeEnvironmentLabel(entry, environments);
+  };
+  const away =
+    asked !== null && !available && !turnedOff && !starting ? environmentName(asked) : null;
   const select = (next: WorkflowsSearch) =>
     void navigate({ to: "/workflows", search: next, replace: true });
   // A level of the page, which the browser's Back should step out of again.
   const go = (next: WorkflowsSearch) => void navigate({ to: "/workflows", search: next });
-  // Opening a run or file pins the environment it is on, so the same address never means another.
-  const pinned = environmentId ?? search.env;
-  const env = pinned === undefined ? {} : { env: pinned };
-  const away =
-    asked !== null && environmentId === null && !turnedOff && !starting
-      ? (environments.find((environment) => environment.environmentId === asked)?.label ?? asked)
-      : null;
-  const run = search.run === undefined || allServers ? {} : { run: search.run };
+  const scope = environmentSearch(filter);
+  const runSearch = ({ environmentId, runId }: WorkflowRunTarget) => ({
+    ...scope,
+    env: environmentId,
+    run: runId,
+  });
+  const selectedRun =
+    owner === null || search.run === undefined ? null : { environmentId: owner, runId: search.run };
+  const runs = selectedRun === null ? scope : runSearch(selectedRun);
   const editing = Boolean(search.definitions) || search.file !== undefined;
   const queue = search.view === "queue" && !editing;
   const scopeView = queue ? { view: "queue" as const } : {};
@@ -109,29 +149,36 @@ export function WorkflowsPage() {
   // The two views are one list in two scopes; the list keeps its own pick across the switch.
   const switchView = (next: "all" | "queue") => {
     if ((next === "queue") === queue) return;
-    go({ ...env, ...(next === "queue" ? { view: "queue" as const } : {}) });
+    go({ ...scope, ...(next === "queue" ? { view: "queue" as const } : {}) });
   };
   // A run opened in place of its question is a step Browser Back undoes; closing it does the same.
   const router = useRouter();
   // The history entry the run was opened from: Back returns there only from the entry it pushed,
   // not from an older one reached by Back or a saved link.
-  const runDetailFrom = useRef<number | null>(null);
-  const openRunDetail = (runId: string) => {
-    runDetailFrom.current = router.state.location.state.__TSR_index;
+  const runDetailFrom = useRef<{ index: number; key: string } | null>(null);
+  const openRunDetail = (target: WorkflowRunTarget) => {
+    runDetailFrom.current = {
+      index: router.state.location.state.__TSR_index,
+      key: workflowRunKey(target),
+    };
     // The entry under it names this run first: a pick in the list does not reach the address,
     // and Back would otherwise land on whatever run the address named before.
     void navigate({
       to: "/workflows",
-      search: { ...env, ...scopeView, run: runId },
+      search: { ...runSearch(target), ...scopeView },
       replace: true,
-    }).then(() => go({ ...env, ...scopeView, run: runId, detail: "run" }));
+    }).then(() => go({ ...runSearch(target), ...scopeView, detail: "run" }));
   };
-  const closeRunDetail = () => {
+  const closeRunDetail = (target: WorkflowRunTarget) => {
     const from = runDetailFrom.current;
     runDetailFrom.current = null;
-    if (from !== null && router.state.location.state.__TSR_index === from + 1) {
+    if (
+      from !== null &&
+      from.key === workflowRunKey(target) &&
+      router.state.location.state.__TSR_index === from.index + 1
+    ) {
       router.history.back();
-    } else select({ ...env, ...scopeView, ...run });
+    } else select({ ...runSearch(target), ...scopeView });
   };
   const sidebar = useSidebar();
   // Workflows wants the width the threads sidebar takes, in either view; leaving gives it back.
@@ -145,11 +192,13 @@ export function WorkflowsPage() {
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- once per visit to Workflows
   }, []);
   // An open file stays open while its environment is away, so a draft in it is not lost.
-  const fileEnvironmentId =
-    environmentId ?? (search.file === undefined || turnedOff ? null : asked);
+  const fileEnvironmentId = search.file === undefined || turnedOff ? null : owner;
+  const definitionSources =
+    fileEnvironmentId === null ? visible : [{ environmentId: fileEnvironmentId, label: null }];
+  const grouped = definitionSources.length > 1;
   const [fileActions, setFileActions] = useState<HTMLElement | null>(null);
   const definitions = useEnvironmentQuery(
-    fileEnvironmentId === null || search.file === undefined
+    fileEnvironmentId === null
       ? null
       : serverEnvironment.workflowDefinition({ environmentId: fileEnvironmentId, input: {} }),
   );
@@ -187,43 +236,104 @@ export function WorkflowsPage() {
         return fileMenu.activate(picked as FileContextMenuAction, target);
       });
   };
-  // The run stays in the address, so the breadcrumb back to the runs reopens it.
-  const openDefinitions = (file: string | null, owner = pinned) => {
-    if (search.definitions === "all") {
-      go({ definitions: "all", ...(file === null ? {} : { env: owner, file }) });
-    } else {
-      go({ ...env, ...run, definitions: true, ...(file === null ? {} : { file }) });
-    }
+  const openDefinitions = (file: string | null, environmentId = definitionFilter) => {
+    const list = file === null ? environmentId : definitionFilter;
+    go({
+      ...(environmentId !== null && environmentId !== owner ? scope : runs),
+      definitions: list === null ? "all" : true,
+      ...(file === null ? {} : { file }),
+      ...(environmentId === null ? {} : { env: environmentId }),
+    });
   };
-  const serverLabel = allServers
-    ? gt`All servers`
-    : (away ??
-      environments.find((environment) => environment.environmentId === (environmentId ?? asked))
-        ?.label ??
-      environmentId);
   // The linked item open in place of the detail, which belongs to the run: picking another closes it.
   const pane: WorkflowPaneState =
-    environmentId === null || editing || search.pane === undefined
+    !available || editing || search.pane === undefined
       ? {}
       : search.tab === undefined
         ? { pane: search.pane }
         : { pane: search.pane, tab: search.tab };
   const shownTab = activeWorkflowPaneTab(pane);
-  const togglePane = (runId: string, tab: Parameters<typeof toggleWorkflowPaneTab>[1]) =>
+  const togglePane = (
+    target: WorkflowRunTarget,
+    tab: Parameters<typeof toggleWorkflowPaneTab>[1],
+  ) =>
     select({
-      ...env,
+      ...runSearch(target),
       ...stay,
-      run: runId,
-      ...toggleWorkflowPaneTab(runId === search.run ? pane : {}, tab),
+      ...toggleWorkflowPaneTab(
+        target.runId === search.run && target.environmentId === owner ? pane : {},
+        tab,
+      ),
     });
-  const openReference = (runId: string, reference: WorkflowRunSubject) => {
+  const openReference = (target: WorkflowRunTarget, reference: WorkflowRunSubject) => {
     // A thread opens as an agent's does, as its transcript.
     const threadId = workflowReferenceThreadId(reference);
     togglePane(
-      runId,
+      target,
       threadId === null ? { kind: reference.kind, key: reference.key } : { thread: threadId },
     );
   };
+
+  // Pin the resolved scope before a connection change can switch a run or draft to another server.
+  if (search.env === undefined && owner !== null) {
+    return <Navigate to="/workflows" search={{ ...search, env: owner }} replace />;
+  }
+
+  if (search.env === undefined && !all && remembered !== null && available) {
+    return <Navigate to="/workflows" search={{ ...search, ...scope }} replace />;
+  }
+
+  // A reconnect changes the menu options, but the remaining rows still need their owner labels.
+  const showPicker =
+    connected.length > 0 &&
+    (environments.filter((entry) => entry.serverConfig?.settings.workflowsEnabled).length > 1 ||
+      (asked !== null && (asked === remembered || !available)));
+  const separateFilters = narrow && showPicker;
+  const filters = (
+    <>
+      {showPicker ? (
+        <EnvironmentScopeMenu
+          environmentValue={asked ?? ALL_ENVIRONMENTS_VALUE}
+          environments={environments}
+          options={connected}
+          onChange={(value) => {
+            const next = value === ALL_ENVIRONMENTS_VALUE ? null : EnvironmentId.make(value);
+            const target = {
+              to: "/workflows",
+              search: {
+                ...environmentSearch(next),
+                ...(editing ? { definitions: true } : scopeView),
+              },
+              replace: true,
+            } as const;
+            // A canceled navigation can resolve too. Only remember the scope we reached.
+            void navigate(target).then(() => {
+              if (router.state.location.href === router.buildLocation(target).href) remember(next);
+            });
+          }}
+        />
+      ) : null}
+      {!available || editing ? null : (
+        <ToggleGroup
+          aria-label={gt`How to show workflows`}
+          size="sm"
+          value={[queue ? "queue" : "all"]}
+          onValueChange={(next) => {
+            if (next[0] === "queue" || next[0] === "all") switchView(next[0]);
+          }}
+        >
+          <Toggle value="queue">
+            <T context="workflow runs that wait on the user, worked through one by one">
+              Needs you
+            </T>
+          </Toggle>
+          <Toggle value="all">
+            <T context="every workflow run">All runs</T>
+          </Toggle>
+        </ToggleGroup>
+      )}
+    </>
+  );
 
   return (
     <SidebarInset
@@ -238,7 +348,7 @@ export function WorkflowsPage() {
                 {editing ? (
                   <button
                     type="button"
-                    onClick={() => go({ ...env, ...run })}
+                    onClick={() => go(runs)}
                     className="inline-flex min-w-0 max-w-full cursor-pointer items-center rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                   >
                     <WorkspaceBreadcrumbText>
@@ -290,60 +400,11 @@ export function WorkflowsPage() {
                 </>
               )}
             </WorkspaceBreadcrumb>
-            {(allServers && connected.length > 0) ||
-            (connected.length > 1 && environmentId !== null) ||
-            ((away !== null || turnedOff) && connected.length > 0) ? (
-              <Select
-                value={allServers ? "" : (environmentId ?? asked)}
-                itemToStringValue={(value) => value || "all"}
-                onValueChange={(value) => {
-                  if (value === null) return;
-                  if (value === "") select({ definitions: "all" });
-                  else select(editing ? { env: value, definitions: true } : { env: value });
-                }}
-              >
-                <SelectTrigger
-                  size="sm"
-                  className="w-auto max-w-72"
-                  aria-label={gt({ context: "a T3 Code server to pick" })`Environment`}
-                >
-                  <SelectValue>{serverLabel}</SelectValue>
-                </SelectTrigger>
-                <SelectPopup>
-                  {editing && (allServers || connected.length > 1) ? (
-                    <SelectItem value="">{gt`All servers`}</SelectItem>
-                  ) : null}
-                  {connected.map((environment) => (
-                    <SelectItem key={environment.environmentId} value={environment.environmentId}>
-                      {environment.label}
-                    </SelectItem>
-                  ))}
-                </SelectPopup>
-              </Select>
-            ) : null}
+            {separateFilters ? null : filters}
             {search.file === undefined ? null : (
               <div ref={setFileActions} className="flex shrink-0 items-center gap-2" />
             )}
-            {environmentId === null || editing ? null : (
-              <ToggleGroup
-                aria-label={gt`How to show workflows`}
-                size="sm"
-                value={[queue ? "queue" : "all"]}
-                onValueChange={(next) => {
-                  if (next[0] === "queue" || next[0] === "all") switchView(next[0]);
-                }}
-              >
-                <Toggle value="queue">
-                  <T context="workflow runs that wait on the user, worked through one by one">
-                    Needs you
-                  </T>
-                </Toggle>
-                <Toggle value="all">
-                  <T context="every workflow run">All runs</T>
-                </Toggle>
-              </ToggleGroup>
-            )}
-            {environmentId === null || editing ? null : (
+            {!available || editing ? null : (
               <Button
                 size="sm"
                 variant="outline"
@@ -357,7 +418,12 @@ export function WorkflowsPage() {
               </Button>
             )}
           </WorkspacePageHeader>
-          {editing && fileEnvironmentId !== null ? (
+          {separateFilters ? (
+            <div className="flex shrink-0 items-center justify-between gap-2 border-b px-2 py-1.5">
+              {filters}
+            </div>
+          ) : null}
+          {editing && (fileEnvironmentId !== null || available) ? (
             <Suspense
               fallback={
                 <p className="p-6 text-sm text-muted-foreground" role="status">
@@ -368,31 +434,27 @@ export function WorkflowsPage() {
               <div
                 className={cn(
                   "scrollbar-gutter-both",
-                  allServers ? "min-h-0 flex-1 overflow-auto" : "contents",
+                  grouped ? "min-h-0 flex-1 overflow-auto" : "contents",
                 )}
               >
-                {(allServers ? connected : [{ environmentId: fileEnvironmentId, label: null }]).map(
-                  ({ environmentId: owner, label }) => (
-                    <section
-                      key={owner}
-                      className={
-                        allServers ? "mx-auto w-full max-w-3xl space-y-1 p-4 sm:p-6" : "contents"
-                      }
-                    >
-                      {label === null ? null : (
-                        <h2 className="truncate text-sm font-medium">{label}</h2>
-                      )}
-                      <WorkflowDefinitionEditor
-                        environmentId={owner}
-                        file={search.file ?? null}
-                        away={away}
-                        onOpen={(file) => openDefinitions(file, owner)}
-                        actions={fileActions}
-                        grouped={allServers}
-                      />
-                    </section>
-                  ),
-                )}
+                {definitionSources.map(({ environmentId: owner, label }) => (
+                  <section
+                    key={owner}
+                    className={
+                      grouped ? "mx-auto w-full max-w-3xl space-y-1 p-4 sm:p-6" : "contents"
+                    }
+                  >
+                    {!grouped ? null : <h2 className="truncate text-sm font-medium">{label}</h2>}
+                    <WorkflowDefinitionEditor
+                      environmentId={owner}
+                      file={search.file ?? null}
+                      away={away}
+                      onOpen={(file) => openDefinitions(file, file === null ? undefined : owner)}
+                      actions={fileActions}
+                      grouped={grouped}
+                    />
+                  </section>
+                ))}
               </div>
             </Suspense>
           ) : starting ? (
@@ -417,31 +479,39 @@ export function WorkflowsPage() {
                 </T>
               }
             />
-          ) : environmentId === null ? (
+          ) : !available ? (
             <WorkflowsEmpty
               title={gt`No environment connected`}
               description={gt`Connect an environment to see its workflow runs.`}
             />
-          ) : (
+          ) : null}
+          {/* Keep the pick when every server drops and another one comes back first. */}
+          {editing ? null : (
             <WorkflowInbox
-              key={environmentId}
-              environmentId={environmentId}
+              key={filter ?? ""}
+              environments={visible}
               scope={queue ? "needs-you" : "all"}
-              selectedRunId={search.run ?? null}
+              selectedRun={selectedRun}
+              showEnvironmentLabels={filter === null && showPicker}
+              environmentError={(id) =>
+                connectedIds.includes(id)
+                  ? gt`Workflows are off`
+                  : gt`${{ name: environmentName(id) }} is not connected`
+              }
               runOpen={runOpen}
               onOpenRunDetail={openRunDetail}
               onCloseRunDetail={closeRunDetail}
-              onOpenRun={(runId) => go({ ...env, run: runId })}
+              onOpenRun={(target) => go(runSearch(target))}
               shownTab={shownTab}
               onOpenReference={openReference}
-              onCloseLinked={() => select({ ...env, ...stay, ...run })}
-              onOpenThread={(runId, thread) =>
-                togglePane(runId, {
+              onCloseLinked={() => select({ ...runs, ...stay })}
+              onOpenThread={(target, thread) =>
+                togglePane(target, {
                   thread: thread.threadId,
                   ...(thread.environmentId === null ? {} : { env: thread.environmentId }),
                 })
               }
-              onOpenDefinitions={() => openDefinitions(null)}
+              onOpenDefinitions={(environmentId) => openDefinitions(null, environmentId)}
             />
           )}
         </div>

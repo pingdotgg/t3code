@@ -5,6 +5,7 @@ import {
   WorkflowRequestError,
   type WorkflowQuestion,
   type WorkflowRun,
+  type WorkflowRunsSnapshot,
 } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page as browserPage, userEvent } from "vite-plus/test/browser";
@@ -14,6 +15,7 @@ import { render } from "../../../test/render";
 import { WorkflowInbox } from "./WorkflowInbox";
 
 const environmentId = EnvironmentId.make("laptop");
+const remoteId = EnvironmentId.make("remote");
 const at = (minute: number) => new Date(Date.UTC(2026, 10, 1, 0, minute)).toISOString();
 const run = (runId: string, title: string): WorkflowRun => ({
   runId,
@@ -32,21 +34,16 @@ const run = (runId: string, title: string): WorkflowRun => ({
   updatedAt: at(0),
   endedAt: null,
 });
-const question = (runId: string, minute: number): WorkflowQuestion => ({
-  runId,
+const question = (title: string, minute: number): WorkflowQuestion => ({
+  runId: "a",
   name: "triage",
-  request: { title: `${runId}: bug or intended?`, choices: ["Bug", "Intended"] },
+  request: { title: `${title}: bug or intended?`, choices: ["Bug", "Intended"] },
   askedAt: at(minute),
   thread: null,
 });
 
 const state = vi.hoisted(() => ({
-  live: { query: "live" },
-  snapshot: { workflows: [], runs: [], questions: [] } as {
-    workflows: ReadonlyArray<unknown>;
-    runs: ReadonlyArray<unknown>;
-    questions: ReadonlyArray<unknown>;
-  },
+  snapshots: new Map<EnvironmentId, WorkflowRunsSnapshot>(),
   /** Runs the list leaves out, as the server reads one on its own. */
   unlisted: {} as Record<string, { run: unknown; questions: ReadonlyArray<unknown> }>,
   /** Set when reading a run on its own fails other than with the server's answer. */
@@ -67,9 +64,17 @@ vi.mock(import("../../state/server"), async (original) => {
     ...actual,
     serverEnvironment: {
       ...actual.serverEnvironment,
-      workflowsLive: (() => state.live) as never,
-      workflowRun: ((target: { readonly input: { readonly runId: string } }) =>
-        target.input) as never,
+      workflowsLiveAcross: (key: string) =>
+        Atom.make(
+          (JSON.parse(key) as EnvironmentId[]).map((environmentId) => ({
+            environmentId,
+            result: AsyncResult.success(state.snapshots.get(environmentId)!),
+          })),
+        ),
+      workflowRun: ((target: {
+        readonly environmentId: EnvironmentId;
+        readonly input: { readonly runId: string };
+      }) => ({ environmentId: target.environmentId, ...target.input })) as never,
       answerWorkflowQuestion: {
         ...actual.serverEnvironment.answerWorkflowQuestion,
         permissionAtom: () => canOperate,
@@ -82,9 +87,9 @@ vi.mock(import("../../state/query"), async (original) => ({
   useEnvironmentQuery: ((request: unknown) => {
     const answered = (data: unknown) => ({ data, error: null, isPending: false, refresh: vi.fn() });
     if (request === null) return answered(null);
-    if (request === state.live) return answered(state.snapshot);
-    const runId = (request as { runId?: string }).runId ?? "";
-    if (state.snapshot.runs.some((listed) => (listed as { runId?: string }).runId === runId)) {
+
+    const { environmentId, runId } = request as { environmentId: EnvironmentId; runId: string };
+    if (state.snapshots.get(environmentId)?.runs.some((listed) => listed.runId === runId)) {
       return answered({ run: null, steps: [], references: state.references[runId] ?? [] });
     }
     // A run the list leaves out is read on its own; the server has no run a stale link names.
@@ -105,8 +110,8 @@ vi.mock(import("../../state/query"), async (original) => ({
 }));
 vi.mock(import("../../state/use-atom-command"), async (original) => ({
   ...(await original()),
-  useAtomCommand: (() => (value: { readonly input: unknown }) => {
-    state.commands.push(value.input);
+  useAtomCommand: (() => (value: unknown) => {
+    state.commands.push(value);
     if (state.fail === null) state.onAnswer?.();
     const result =
       state.fail === null
@@ -190,6 +195,7 @@ const selectedRow = () => document.querySelector("[role=option][aria-selected=tr
 
 /** Fresh mock state for each test, before it sets its own. */
 function setup() {
+  state.snapshots.clear();
   state.unlisted = {};
   state.lookupError = null;
   state.commands = [];
@@ -203,18 +209,26 @@ describe("WorkflowInbox", () => {
   it("answers only on confirm, stays put on failure, advances on success, and ends clear", async () => {
     setup();
     await using _ = await desktop();
-    state.snapshot = {
+    // Two servers can ask the same question on identically named runs.
+    state.snapshots.set(environmentId, {
       workflows: [],
-      runs: [run("a", "#1 Crash"), run("b", "#2 Slow")],
-      questions: [question("a", 1), question("b", 2)],
-    };
-    state.commands = [];
+      runs: [run("a", "#1 Crash")],
+      questions: [question("Laptop", 1)],
+    });
+    state.snapshots.set(remoteId, {
+      workflows: [],
+      runs: [run("a", "#2 Slow")],
+      questions: [question("Remote", 2)],
+    });
     state.fail = "This question is no longer open";
     await using screen = await render(
       <WorkflowInbox
-        environmentId={environmentId}
+        environments={[
+          { environmentId, label: "Laptop" },
+          { environmentId: remoteId, label: "Remote" },
+        ]}
         scope="needs-you"
-        selectedRunId={null}
+        selectedRun={null}
         runOpen={false}
         onOpenRunDetail={vi.fn()}
         onCloseRunDetail={vi.fn()}
@@ -226,7 +240,7 @@ describe("WorkflowInbox", () => {
         onOpenDefinitions={vi.fn()}
       />,
     );
-    await expect.element(screen.getByText("a: bug or intended?")).toBeVisible();
+    await expect.element(screen.getByText("Laptop: bug or intended?")).toBeVisible();
 
     // A number arms the choice; nothing is sent until Enter.
     await userEvent.keyboard("1");
@@ -242,16 +256,16 @@ describe("WorkflowInbox", () => {
     state.fail = null;
     await userEvent.keyboard("1");
     await userEvent.keyboard("{Enter}");
-    await expect.element(screen.getByText("b: bug or intended?")).toBeVisible();
+    await expect.element(screen.getByText("Remote: bug or intended?")).toBeVisible();
     // The answered row keeps its place, showing what was said.
     expect(document.querySelector("[role=option]")?.textContent).toContain("Bug");
 
     await screen.getByRole("button", { name: /Intended/ }).click();
     await expect.element(screen.getByText("Queue clear.")).toBeVisible();
     expect(state.commands).toEqual([
-      { runId: "a", name: "triage", choice: "Bug" },
-      { runId: "a", name: "triage", choice: "Bug" },
-      { runId: "b", name: "triage", choice: "Intended" },
+      { environmentId, input: { runId: "a", name: "triage", choice: "Bug" } },
+      { environmentId, input: { runId: "a", name: "triage", choice: "Bug" } },
+      { environmentId: remoteId, input: { runId: "a", name: "triage", choice: "Intended" } },
     ]);
   });
 });
