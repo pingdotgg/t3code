@@ -72,6 +72,7 @@ import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/
 import { t3OrchestrationSystemPrompt } from "@t3tools/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
+import * as OpenCodeServerOwner from "./OpenCodeServerOwner.ts";
 import { readableProviderErrorMessage } from "./providerErrorMessage.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
@@ -1156,6 +1157,10 @@ function unwrapData<A>(operation: string, result: { readonly data?: A }): NonNul
   return result.data as NonNullable<A>;
 }
 
+// One OpenCode process runs its sessions on a single JavaScript thread; past a few busy
+// sessions, a shared server slows each one down more than starting another costs.
+const OPENCODE_SESSIONS_PER_SERVER = 4;
+
 export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
   options: OpenCodeAdapterOptions,
 ) {
@@ -1180,6 +1185,76 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
     return openCodePermissionRules(policy, tools?.disabledSkills);
   });
 
+  // OpenCode 1.x keeps MCP servers and its event stream per directory, so a server T3 starts
+  // hosts at most one session per directory. Workspace variables reach the whole process, so
+  // servers are not shared across different ones.
+  const adapterScope = yield* Effect.scope;
+  const serverPoolLock = yield* Semaphore.make(1);
+  const serverPool: Array<{
+    readonly environmentKey: string;
+    readonly owner: OpenCodeServerOwner.OpenCodeServerOwner["Service"];
+    readonly directories: Set<string>;
+  }> = [];
+  const serverPassword = settingsSecretLiteral(options.settings.serverPassword);
+  const connectToServer = Effect.fn("OpenCodeAdapter.connectToServer")(function* (
+    directory: string,
+    policy: ProviderAdapter.ProviderAdapterRuntimePolicy,
+  ) {
+    // An external server keeps the environment it was started with.
+    const environment = {
+      ...options.environment,
+      ...ProviderAdapter.runtimePolicyEnvironment(policy),
+    };
+    if (options.settings.serverUrl.trim().length > 0) {
+      return yield* runtime.connectToOpenCodeServer({
+        binaryPath: options.settings.binaryPath,
+        directory,
+        serverUrl: options.settings.serverUrl,
+        ...(serverPassword ? { serverPassword } : {}),
+        environment,
+      });
+    }
+    const environmentKey = ProviderAdapter.runtimePolicyEnvironmentKey(policy);
+    const entry = yield* serverPoolLock.withPermit(
+      Effect.gen(function* () {
+        let entry = serverPool.find(
+          (candidate) =>
+            candidate.environmentKey === environmentKey &&
+            candidate.directories.size < OPENCODE_SESSIONS_PER_SERVER &&
+            !candidate.directories.has(directory),
+        );
+        if (entry === undefined) {
+          entry = {
+            environmentKey,
+            directories: new Set(),
+            owner: yield* OpenCodeServerOwner.make({
+              binaryPath: options.settings.binaryPath,
+              directory: host.paths.cwd,
+              ...(serverPassword ? { serverPassword } : {}),
+              environment,
+            }).pipe(
+              Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, runtime),
+              Effect.provideService(Scope.Scope, adapterScope),
+            ),
+          };
+          serverPool.push(entry);
+        }
+        const reserved = entry;
+        reserved.directories.add(directory);
+        yield* Effect.addFinalizer(() => Effect.sync(() => reserved.directories.delete(directory)));
+        return reserved;
+      }),
+    );
+    const server = yield* entry.owner.borrow;
+    return {
+      url: server.url,
+      ...(server.serverPassword !== undefined ? { serverPassword: server.serverPassword } : {}),
+      version: server.version,
+      exitCode: server.exitCode,
+      external: false,
+    } satisfies OpenCodeRuntime.OpenCodeServerConnection;
+  });
+
   return ProviderAdapter.ProviderAdapter.of({
     instanceId: options.instanceId,
     driver: OPENCODE_PROVIDER,
@@ -1195,19 +1270,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
         const scope = yield* Effect.scope;
         const cwd = input.runtimePolicy.cwd ?? host.paths.cwd;
         const backgroundCompactionEnabled = input.backgroundCompaction ?? Effect.succeed(false);
-        const connection = yield* runtime.connectToOpenCodeServer({
-          binaryPath: options.settings.binaryPath,
-          directory: cwd,
-          serverUrl: options.settings.serverUrl,
-          ...(settingsSecretLiteral(options.settings.serverPassword)
-            ? { serverPassword: settingsSecretLiteral(options.settings.serverPassword) }
-            : {}),
-          // An external server keeps the environment it was started with.
-          environment: {
-            ...options.environment,
-            ...ProviderAdapter.runtimePolicyEnvironment(input.runtimePolicy),
-          },
-        });
+        const connection = yield* connectToServer(cwd, input.runtimePolicy);
         const broken = brokenVersionDetail({
           name: "OpenCode",
           version: connection.version,
@@ -1248,7 +1311,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
             }),
           );
         }
-        // A server T3 starts serves this session alone. An external one shares
+        // A server T3 starts serves no other session in this directory. An external one shares
         // added servers with every client in the directory, including threads
         // that switched them off, so it gets none, like T3's own. One that fails
         // to register must not stop the session.
@@ -3563,30 +3626,38 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
           );
         }
 
-        if (connection.external) {
+        // The server outlives this session, so drop what the session added to its directory.
+        if (!connection.external) {
           yield* Scope.addFinalizer(
             scope,
-            Effect.suspend(() =>
-              Effect.forEach(
-                Array.from(threads.values()).filter((state) => state.parentSubagent === null),
-                (state) =>
-                  sdkCall("session.abort", { sessionID: state.nativeSessionId }, (signal) =>
-                    client.session.abort({ sessionID: state.nativeSessionId }, { signal }),
-                  ).pipe(
-                    Effect.timeout("1 second"),
-                    Effect.ignore({ log: true }),
-                    Effect.andThen(
-                      abortDescendants(state.nativeSessionId).pipe(
-                        Effect.timeout("1 second"),
-                        Effect.ignore({ log: true }),
-                      ),
-                    ),
-                  ),
-                { concurrency: 8, discard: true },
-              ),
-            ),
+            OpenCodeRuntime.runOpenCodeSdk("instance.dispose", (signal) =>
+              client.instance.dispose({}, { signal }),
+            ).pipe(Effect.timeout("2 seconds"), Effect.ignore({ log: true })),
           );
         }
+        // Every server outlives the session, so stop the work it started.
+        yield* Scope.addFinalizer(
+          scope,
+          Effect.suspend(() =>
+            Effect.forEach(
+              Array.from(threads.values()).filter((state) => state.parentSubagent === null),
+              (state) =>
+                sdkCall("session.abort", { sessionID: state.nativeSessionId }, (signal) =>
+                  client.session.abort({ sessionID: state.nativeSessionId }, { signal }),
+                ).pipe(
+                  Effect.timeout("1 second"),
+                  Effect.ignore({ log: true }),
+                  Effect.andThen(
+                    abortDescendants(state.nativeSessionId).pipe(
+                      Effect.timeout("1 second"),
+                      Effect.ignore({ log: true }),
+                    ),
+                  ),
+                ),
+              { concurrency: 8, discard: true },
+            ),
+          ),
+        );
 
         yield* Scope.addFinalizer(
           scope,

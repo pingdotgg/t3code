@@ -24,6 +24,12 @@ export class OpenCodeServerOwner extends Context.Service<
     readonly withServer: <A, E, R>(
       use: (server: OpenCodeRuntime.OpenCodeServerProcess) => Effect.Effect<A, E, R>,
     ) => Effect.Effect<A, E | OpenCodeRuntime.OpenCodeRuntimeError, R>;
+    /** Lends the server until the caller's scope closes. */
+    readonly borrow: Effect.Effect<
+      OpenCodeRuntime.OpenCodeServerProcess,
+      OpenCodeRuntime.OpenCodeRuntimeError,
+      Scope.Scope
+    >;
     /** Stops a server no one is borrowing now instead of waiting out its idle TTL. */
     readonly closeIdle: Effect.Effect<void>;
     /** Whether a server is up, borrowed or in its idle TTL; never starts one. */
@@ -194,6 +200,11 @@ export const make = Effect.fn("OpenCodeServerOwner.make")(function* (input: {
 
   return OpenCodeServerOwner.of({
     closeIdle,
+    borrow: Effect.uninterruptibleMask((restore) =>
+      restore(acquireServer).pipe(
+        Effect.tap((server) => Effect.addFinalizer(() => releaseServer(server))),
+      ),
+    ),
     isRunning: Effect.sync(() => state.server !== null),
     withServer: Effect.fn("OpenCodeServerOwner.withServer")(function (use) {
       return Effect.uninterruptibleMask((restore) =>

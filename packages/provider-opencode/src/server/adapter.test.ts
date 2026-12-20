@@ -41,6 +41,7 @@ import * as Option from "effect/Option";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Queue from "effect/Queue";
+import * as Redacted from "effect/Redacted";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -3146,4 +3147,78 @@ it.live.each([true, false])("opens an authenticated OpenCode session (external=%
     assert.include(requests, "/global/health");
     assert.equal(managedStarts, external ? 0 : 1);
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
+it.effect(
+  "shares a started server across directories, not within one or across workspace variables",
+  () =>
+    Effect.gen(function* () {
+      const starts: Array<string> = [];
+      const disposed: Array<string> = [];
+      const instanceId = ProviderInstanceId.make("opencode-shared");
+      const adapter = yield* makeOpenCodeAdapter({
+        instanceId,
+        settings: yield* decodeSettings({}),
+        environment: {},
+      }).pipe(
+        Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, {
+          startOpenCodeServerProcess: () =>
+            Effect.sync(() => {
+              const url = `http://server-${starts.length}.invalid`;
+              starts.push(url);
+              return {
+                url,
+                version: "1.14.19",
+                isRunning: Effect.succeed(true),
+                exitCode: Effect.never,
+              };
+            }),
+          createOpenCodeSdkClient: ({
+            baseUrl,
+            directory,
+          }: {
+            baseUrl: string;
+            directory: string;
+          }) =>
+            Effect.succeed({
+              event: { subscribe: async () => ({ stream: asyncEventStream().stream }) },
+              instance: {
+                dispose: async () => (disposed.push(`${baseUrl} ${directory}`), ok(true)),
+              },
+            }),
+        } as unknown as OpenCodeRuntime.OpenCodeRuntime["Service"]),
+        Effect.provideService(ProviderContinuationRequests.ProviderContinuationRequests, {
+          offer: () => Effect.void,
+          take: Effect.never,
+        }),
+      );
+      const open = (name: string, cwd: string, environment?: Policy["environment"]) =>
+        Effect.gen(function* () {
+          const scope = yield* Scope.make();
+          yield* adapter
+            .openSession({
+              threadId: ThreadId.make(`thread-${name}`),
+              providerSessionId: ProviderSessionId.make(`session-${name}`),
+              modelSelection: { instanceId, model: "anthropic/claude-sonnet", options: [] },
+              runtimePolicy: policyOf("full-access", {
+                cwd,
+                ...(environment ? { environment } : {}),
+              }),
+            })
+            .pipe(Effect.provideService(Scope.Scope, scope));
+          return scope;
+        });
+
+      const first = yield* open("a", "/work/a");
+      yield* open("b", "/work/b");
+      assert.deepStrictEqual(starts, ["http://server-0.invalid"]);
+      yield* open("a-again", "/work/a");
+      yield* open("token", "/work/c", { GH_TOKEN: Redacted.make("token") });
+      assert.equal(starts.length, 3);
+
+      yield* Scope.close(first, Exit.void);
+      assert.deepStrictEqual(disposed, ["http://server-0.invalid /work/a"]);
+      yield* open("a-reopened", "/work/a");
+      assert.equal(starts.length, 3);
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );

@@ -56,9 +56,12 @@ const reachedServer = (operation: string) =>
       ),
     ),
   );
+// Only OpenCode 2 verifies the server it starts itself.
+const reachedServerStart = (input: { readonly verify?: unknown }) =>
+  reachedServer(input.verify === undefined ? "start 1.x" : "start");
 const openCode2Runtime = {
   runOpenCodeCommand: () => Effect.succeed({ stdout: "opencode v2.0.18\n", stderr: "", code: 0 }),
-  startOpenCodeServerProcess: () => reachedServer("start"),
+  startOpenCodeServerProcess: reachedServerStart,
   connectToOpenCodeServer: () => reachedServer("connect"),
 } as unknown as OpenCodeRuntime.OpenCodeRuntime["Service"];
 
@@ -760,7 +763,7 @@ const changingRuntime = {
           : Effect.succeed({ stdout: versionOutput.current, stderr: "", code: 0 }),
       ),
     ),
-  startOpenCodeServerProcess: () => reachedServer("start"),
+  startOpenCodeServerProcess: reachedServerStart,
   connectToOpenCodeServer: () => reachedServer("connect"),
 } as unknown as OpenCodeRuntime.OpenCodeRuntime["Service"];
 const layerUpdate = Layer.mergeAll(
@@ -871,14 +874,14 @@ it.layer(layerUpdate)("OpenCodeDriver updates", (it) => {
           .pipe(Effect.scoped, Effect.flip);
 
         yield* openSession;
-        assert.deepStrictEqual(serverStarts, ["connect"], "1.x opens through the 1.x adapter");
+        assert.deepStrictEqual(serverStarts, ["start 1.x"], "1.x opens through the 1.x adapter");
 
         versionOutput.current = "opencode v2.2.4\n";
         serverStarts.length = 0;
         yield* openSession;
         assert.notInclude(
           serverStarts,
-          "connect",
+          "start 1.x",
           "after upgrading to 2.x, the next session must not open through the 1.x adapter",
         );
         assert.include(serverStarts, "start", "the OpenCode 2 adapter starts its server");
