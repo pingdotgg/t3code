@@ -1013,6 +1013,10 @@ export interface ProjectionStoreV2Shape {
     threadId: ThreadId,
     runIds?: ReadonlyArray<RunId | null>,
   ) => Effect.Effect<ReadonlyArray<OrchestrationV2TurnItem>, ProjectionStoreV2Error>;
+  readonly hasRolledBackItems: (
+    threadId: ThreadId,
+    itemIds: ReadonlyArray<TurnItemId>,
+  ) => Effect.Effect<boolean, ProjectionStoreV2Error>;
   /** Native occupancy counts full outputs, even when the next handoff only sends their tails. */
   readonly sumTurnStartHistory: (
     threadId: ThreadId,
@@ -7944,6 +7948,22 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       return items;
     });
 
+    const hasRolledBackItems: ProjectionStoreV2Shape["hasRolledBackItems"] = Effect.fn(
+      "ProjectionStore.hasRolledBackItems",
+    )(
+      function* (threadId, itemIds) {
+        const rows = yield* sql`
+          SELECT 1 FROM json_each(${encodeIdList(itemIds)}) AS wanted
+          CROSS JOIN orchestration_v2_projection_turn_items AS item ON item.turn_item_id = wanted.value
+          CROSS JOIN orchestration_v2_projection_runs AS run ON run.run_id = item.run_id
+          WHERE +item.thread_id = ${threadId} AND run.status = 'rolled_back'
+          LIMIT 1
+        `;
+        return rows.length > 0;
+      },
+      (effect, threadId) => effect.pipe(Effect.mapError(controlReadError(threadId))),
+    );
+
     const sumTurnStartHistory: ProjectionStoreV2Shape["sumTurnStartHistory"] = Effect.fn(
       "ProjectionStore.sumTurnStartHistory",
     )(function* (threadId, cost) {
@@ -13988,6 +14008,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getThreadProjection: readOnReader(getThreadProjection),
       getTurnStartContext: readOnReader(getTurnStartContext),
       getHandoffItems: readOnReader(getHandoffItems),
+      hasRolledBackItems: readOnReader(hasRolledBackItems),
       sumTurnStartHistory: readOnReader(sumTurnStartHistory),
       getTurnStartHistory: readOnReader(getTurnStartHistory),
       getNodeErrorItems: readOnReader(getNodeErrorItems),

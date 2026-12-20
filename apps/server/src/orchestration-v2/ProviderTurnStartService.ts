@@ -1061,7 +1061,7 @@ export const layer: Layer.Layer<
               projection.contextHandoffs,
             )
           : undefined;
-      const rewoundSwitch =
+      let firstHandoff =
         switchHandoff !== undefined &&
         (switchHandoff.delivery === undefined || switchHandoff.delivery.status === "pending") &&
         projection.runs.some(
@@ -1069,41 +1069,40 @@ export const layer: Layer.Layer<
         )
           ? switchHandoff
           : undefined;
-      const firstHandoff =
-        rewoundSwitch ??
-        (run.freshContext !== true && providerThread !== undefined
-          ? projection.contextHandoffs.findLast((handoff) => {
-              if (
-                handoff.delivery !== undefined ||
-                handoff.status !== "ready" ||
-                handoff.history === undefined ||
-                handoff.strategy !== "full_thread_summary" ||
-                handoff.toProviderThreadId !== providerThread.id ||
-                handoff.fromProviderThreadIds.length !== 1 ||
-                handoff.fromProviderThreadIds[0] !== providerThread.id ||
-                handoff.coveredRunOrdinals.from < contextBoundary
-              )
-                return false;
-              // The range can contain earlier rewinds and a surviving queued run. Even when
-              // a whole turn exceeded the budget, its prompt ID remains in omittedItemIds.
-              const includedRuns = new Set(handoff.history.messages.map((item) => item.runId));
-              const omitted = new Set(handoff.history.omittedItemIds);
-              return (
-                projection.runs.some(
-                  (source) => source.id === handoff.targetRunId && source.status === "rolled_back",
-                ) &&
-                !projection.runs.some(
-                  (source) =>
-                    source.status === "rolled_back" &&
-                    (includedRuns.has(source.id) ||
-                      (omitted.size > 0 &&
-                        omitted.has(
-                          idAllocator.derive.userTurnItem({ messageId: source.userMessageId }),
-                        ))),
-                )
-              );
-            })
-          : undefined);
+      if (firstHandoff === undefined && run.freshContext !== true && providerThread !== undefined) {
+        for (let i = projection.contextHandoffs.length - 1; i >= 0; i--) {
+          const handoff = projection.contextHandoffs[i]!;
+          if (
+            handoff.delivery !== undefined ||
+            handoff.status !== "ready" ||
+            handoff.history === undefined ||
+            handoff.strategy !== "full_thread_summary" ||
+            handoff.toProviderThreadId !== providerThread.id ||
+            handoff.fromProviderThreadIds.length !== 1 ||
+            handoff.fromProviderThreadIds[0] !== providerThread.id ||
+            handoff.coveredRunOrdinals.from < contextBoundary
+          )
+            continue;
+          const rolledBack = new Set(
+            projection.runs
+              .filter((source) => source.status === "rolled_back")
+              .map((source) => source.id),
+          );
+          if (
+            !rolledBack.has(handoff.targetRunId) ||
+            handoff.history.messages.some(
+              (item) => item.runId !== null && rolledBack.has(item.runId),
+            )
+          )
+            continue;
+          // A promoted prompt keeps the cancelled queue entry's ID but belongs to the steered run.
+          const omitted = handoff.history.omittedItemIds;
+          if (omitted?.length && (yield* projectionStore.hasRolledBackItems(threadId, omitted)))
+            continue;
+          firstHandoff = handoff;
+          break;
+        }
+      }
       const keptAcceptedAfterFirstHandoff =
         firstHandoff !== undefined ? keptAcceptedRunsAfter(firstHandoff.coveredRunOrdinals.to) : [];
       const rewoundHandoff = keptAcceptedAfterFirstHandoff.length === 0 ? firstHandoff : undefined;
