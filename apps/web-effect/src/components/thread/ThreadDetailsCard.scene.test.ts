@@ -526,6 +526,44 @@ it.effect("lists a task delegated to a linked environment, on it with its timer,
   }),
 );
 
+it.effect(
+  "offers Open subagents for finished children only while the Subagents tab has them, as apps/web (#59734)",
+  () =>
+    Effect.gen(function* () {
+      const finished = deriveThreadRelations(
+        Projection.projection("thread-1", { subagents: [remoteTask] }),
+      );
+      const scene = (available: boolean) =>
+        Effect.gen(function* () {
+          const s = yield* HtmlScene.make(ThreadDetailsCard, props);
+          s.shared(I18n, { locale: "en" })
+            .shared(StoredLastInvokedScripts, {})
+            .shared(ThreadDetailsPullRequestsExpanded, false)
+            .shared(ThreadDetailsIssuesExpanded, false)
+            .keepPending("vcs")
+            .keepPending("access")
+            .keepPending("config")
+            .keepPending("remoteOpen")
+            .keepPending("remoteEditors")
+            .keepPending("facts")
+            .loaded("settings", DEFAULT_CLIENT_SETTINGS)
+            .loaded("relations", finished)
+            .loaded("subagents", { available, tab: null, key: null, activeKey: null })
+            .keepPending("tracksFolders")
+            .keepPending("linkedOpens")
+            .expectMount(FitDetailsDensity({ density: "full" }));
+          return s;
+        });
+      // An archived child stays a Previous agents row, but the Subagents tab leaves it out.
+      (yield* scene(false))
+        .expect(HtmlLocator.role("button", { name: "Open subagents in panel" }))
+        .toBeAbsent();
+      (yield* scene(true))
+        .expect(HtmlLocator.role("button", { name: "Open subagents in panel" }))
+        .toExist();
+    }),
+);
+
 it("shows follow-ups queued to one linked-environment thread in that thread's one row (#58724)", () => {
   const task = (id: string, status: "completed" | "running" | "pending", from: number) => ({
     ...remoteTask,

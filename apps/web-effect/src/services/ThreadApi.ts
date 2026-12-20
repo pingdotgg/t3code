@@ -98,6 +98,7 @@ import {
   type ThreadRelations,
 } from "../domain/thread/detailsData.ts";
 import * as ThreadDetailsData from "../domain/thread/detailsData.ts";
+import { hasSettledDelegatedChild } from "@t3tools/client-runtime/state/thread-subagents";
 import {
   deriveSubagentPane,
   deriveSubagentsPanel,
@@ -1181,8 +1182,15 @@ const make = Effect.gen(function* () {
       Effect.map(refOf(threadId), (ref) =>
         subagentStructure(ref).pipe(
           Stream.switchMap((projection) =>
-            Stream.zipLatest(shells.changes(ref.environmentId), remoteShellsOf(projection)).pipe(
-              Stream.map(([state, remote]) => {
+            Stream.zipLatestAll(
+              shells.changes(ref.environmentId),
+              remoteShellsOf(projection),
+              // Only a settled family read proves a settled child missing from the shells is gone.
+              hasSettledDelegatedChild(projection)
+                ? familyRows(ref.environmentId, threadId, true)
+                : Stream.succeed(null),
+            ).pipe(
+              Stream.map(([state, remote, family]) => {
                 const list = Option.match(state.snapshot, {
                   onNone: () => [],
                   onSome: (snapshot) => snapshot.threads,
@@ -1192,6 +1200,7 @@ const make = Effect.gen(function* () {
                   shell: list.find((thread) => thread.id === threadId) ?? null,
                   descendants: descendantSubagentShells(list, threadId),
                   reopenedRemoteTaskIds: ThreadDetailsData.reopenedRemoteTasks(projection, remote),
+                  childShellsComplete: family?.read === "settled" && Option.isSome(state.snapshot),
                 });
               }),
             ),

@@ -68,6 +68,8 @@ import { LiveClientSettings } from "../../queries/LiveClientSettings.ts";
 import { LivePreviewServers } from "../../queries/LivePreviewServers.ts";
 import { LiveServerConfig } from "../../queries/LiveServerConfig.ts";
 import { LiveThreadFacts } from "../../queries/LiveThreadFacts.ts";
+import { LiveSubagentsSummary } from "../../queries/LiveSubagentsSummary.ts";
+import type { SubagentsSummary } from "../../domain/thread/subagentsOverview.ts";
 import { LiveThreadRelations } from "../../queries/LiveThreadRelations.ts";
 import { LiveThreadTaskList } from "../../queries/LiveThreadTaskList.ts";
 import { commitDialogStatus, LiveVcsStatus } from "../../queries/LiveVcsStatus.ts";
@@ -682,6 +684,9 @@ interface Fetched {
   readonly keybindings: ResolvedKeybindingsConfig;
   readonly relations: ThreadRelations | null;
   readonly facts: ThreadFacts | null;
+  /** The Subagents tab's own answer, which leaves out archived children; read only while
+   * Lineage lists a finished subagent. */
+  readonly subagentsAvailable: boolean;
   /** How a remote task's thread opens from here: on its machine, or read through the link. */
   readonly remoteOpenMode: (environmentId: EnvironmentId) => "direct" | "linked";
   /** apps/web's defaults until client settings answer. */
@@ -704,6 +709,7 @@ interface CardQueries {
   readonly settings: AsyncResult.AsyncResult<ClientSettings, never>;
   readonly relations: AsyncResult.AsyncResult<ThreadRelations, ClientError>;
   readonly facts: AsyncResult.AsyncResult<ThreadFacts, ClientError>;
+  readonly subagents: AsyncResult.AsyncResult<SubagentsSummary, ClientError>;
   readonly remoteOpen: AsyncResult.AsyncResult<typeof LiveRemoteOpen.success.Type, never>;
   readonly remoteEditors: AsyncResult.AsyncResult<ReadonlyArray<EditorId>, never>;
   readonly linkedOpens: Component.KeyedResults<typeof LiveLinkedThreadOpen>;
@@ -772,6 +778,7 @@ const shownOf = (
   keybindings: keybindingsOf(queries.config),
   relations: valueOf(queries.relations),
   facts: valueOf(queries.facts),
+  subagentsAvailable: valueOf(queries.subagents)?.available === true,
   remoteOpenMode: (environmentId) =>
     linkedThreadOpenOf(queries.linkedOpens, viaEnvironmentId, environmentId).mode,
   itemSettings: itemSettingsFrom(valueOf(queries.settings)),
@@ -903,6 +910,18 @@ export const ThreadDetailsCard = Html.component({
         props.threadId === null
           ? undefined
           : { environmentId: props.environmentId, threadId: props.threadId },
+      restore: false,
+    },
+    // Previous rows include archived children, which the Subagents tab leaves out.
+    subagents: {
+      query: LiveSubagentsSummary,
+      args: ({ props, queries }) =>
+        props.threadId !== null &&
+        (valueOf(queries.relations)?.lineage ?? []).some(
+          (row) => row.kind === "subagent" && row.group === "previous",
+        )
+          ? { environmentId: props.environmentId, threadId: props.threadId }
+          : undefined,
       restore: false,
     },
     facts: {
@@ -1797,6 +1816,7 @@ export const ThreadDetailsCard = Html.component({
       GetIssue.layer,
       LiveLinkedThreadOpen.layer,
       LiveThreadFacts.layer,
+      LiveSubagentsSummary.layer,
       LiveThreadTaskList.layer,
       LivePreviewServers.layer,
       GetTaskFolder.layer,
@@ -3101,9 +3121,9 @@ function lineageSection(
     rows: relations.lineage.filter((row) => row.group === group.id),
   }));
   const canDetach = facts?.canDetach === true;
-  const hasSubagents = relations.lineage.some(
-    (row) => row.kind === "subagent" && row.group !== "sideChats",
-  );
+  const hasSubagents =
+    model.subagentsAvailable ||
+    relations.lineage.some((row) => row.kind === "subagent" && row.group === "active");
   const hasSideChats = relations.lineage.some((row) => row.group === "sideChats");
   if (
     groups.every((group) => group.rows.length === 0) &&
