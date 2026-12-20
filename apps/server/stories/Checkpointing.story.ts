@@ -193,4 +193,47 @@ describe("Spec: Checkpoint Rollback & Conversation Rewind", () => {
       }),
     );
   });
+
+  it.effect(
+    "[#60977] an edit after resume recovery resends the kept history to the recovered session",
+    () => {
+      const t1 = Thread.ref("recovery-then-edit");
+      return Story.make({
+        name: "recovery-then-edit",
+        providers: { codex: { scriptResumeThread: true } },
+      })(
+        Story.runningTurn(t1, "Remember BLUEBERRY"),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.when(Thread.send(t1, "Remember ORANGE")),
+        Story.turnStarts(t1, "Remember ORANGE"),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.emit(Provider.streamEnded(t1)),
+
+        // The native session is gone, so this turn recovers kept history in a fresh one.
+        Story.when(Thread.send(t1, "What did I ask you to remember?")),
+        Story.call(Provider.resumeThread, { threadId: t1 }),
+        Story.fail(
+          Provider.resumeThread,
+          ({ driver, providerThreadId }) =>
+            new ProviderAdapter.ProviderAdapterResumeThreadError({
+              driver,
+              providerSessionId: ProviderSessionId.make("missing"),
+              providerThreadId,
+            }),
+        ),
+        Story.turnStarts(t1, /BLUEBERRY[\s\S]*ORANGE[\s\S]*What did I ask you to remember\?/),
+        Story.when(Thread.stop(t1)),
+        Story.turnInterrupts(t1),
+
+        // Edit from here: keep the first two turns and discard the recovery turn.
+        Story.when(Thread.rollback(t1, 2, { restoreFiles: false })),
+        Story.call(Provider.rollbackThread, { threadId: t1 }),
+        Story.succeed(Provider.rollbackThread),
+        Story.runs(t1, ["completed", "completed", "rolled_back"]),
+
+        Story.when(Thread.send(t1, "List both words")),
+        Story.turnStarts(t1, /BLUEBERRY[\s\S]*ORANGE[\s\S]*List both words/),
+      );
+    },
+  );
 });
