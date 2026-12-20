@@ -656,8 +656,6 @@ function sanitizeMath(node: Element): Element | null {
 interface Walk {
   /** Words' hast for more Markdown, rendered with the same options; `indent` as leadingWhitespace's. */
   readonly render: (markdown: string, indent: number) => Root;
-  /** Words' hast for more Markdown with the same options, but without math. */
-  readonly plain: (markdown: string) => Root;
   /** Reference definitions for re-rendering `markdown`; its own come first, as the first one wins. */
   readonly definitions: (markdown: string) => string;
   readonly source: string;
@@ -924,50 +922,6 @@ function expandChildren(children: ElementContent[]) {
   };
 }
 
-/**
- * Math Words typeset while the user turned typesetting off, as the TeX they wrote: Words still
- * reads formulas then, so Markdown leaves their underscores and backslashes alone.
- */
-function mathSource(
-  svg: Element,
-  parent: Root | Element,
-  walk: Walk,
-  inLink: boolean,
-  inCode: boolean,
-): ElementContent[] {
-  const start = svg.position!.start.offset!;
-  const line = walk.source.slice(walk.source.lastIndexOf("\n", start - 1) + 1, start);
-  const quote = /^(?:[ \t]*>[ \t]?)*/.exec(line)![0];
-  const quotes = quote.split(">").length - 1;
-  const rest = line.slice(quote.length);
-  const indent = /^[ \t]*(?:[-+*]|\d{1,9}[.)])?[ \t]*$/.test(rest) ? rest.length : 0;
-  let source = sourceOf(svg, walk.source);
-  // A formula's later lines carry its quote's `>` markers and its list item's indentation.
-  if (quotes > 0 || indent > 0) {
-    const markers = quotes > 0 ? String.raw`(?:(?:[ \t]*>){1,${quotes}}[ \t]?)?` : "";
-    source = source.replace(new RegExp(String.raw`\n${markers} {0,${indent}}`, "g"), "\n");
-  }
-  const ownsBlock = parent.type === "root" || parent.tagName === "blockquote";
-  // Reparse fences and escaped brackets as ordinary Markdown, including every block
-  // inside a multiline display. The original fence range includes any quote or list prefixes.
-  if (/^(?:`{3,}|~{3,}|\\[[(])/.test(source)) {
-    const plain = walk.plain(source);
-    transform(plain, { ...walk, source }, inLink, inCode);
-    restorePositions(plain, (offset) => start + offset);
-    const blocks = plain.children.filter((child) => child.type === "element");
-    if (blocks.length === 1 && isElement(blocks[0], "pre")) blocks[0].position = svg.position!;
-    return blocks.flatMap((block) =>
-      !ownsBlock && block.tagName === "p" ? block.children : [block],
-    );
-  }
-  const text: Text = { type: "text", value: source };
-  const paragraph: Element = { type: "element", tagName: "p", properties: {}, children: [text] };
-  // The paragraph around the formula already took its line breaks, before the formula had lines.
-  breakLines(paragraph, walk.options.breaks);
-  const block = /display:\s*block/.test(String(svg.properties.style));
-  return block && ownsBlock ? [paragraph] : paragraph.children;
-}
-
 function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: boolean) {
   let loose: boolean | undefined;
   const listIsLoose = () => (loose ??= isLooseList(node, walk.source));
@@ -996,12 +950,6 @@ function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: bo
     }
     const { tagName, properties: props } = child;
     if (tagName === "svg") {
-      if (!walk.mathEnabled && child.position) {
-        const parts = mathSource(child, node, walk, inLink, inCode);
-        if (parts.length === 1) children[index] = parts[0]!;
-        else (expanded ??= expandChildren(children)).replace(index, parts);
-        continue;
-      }
       // Sanitizing drops SVG, so math waits under a placeholder until after it.
       const clean = walk.mathEnabled && child.position ? sanitizeMath(child) : null;
       if (clean) {
@@ -1465,7 +1413,7 @@ function insightSource(text: string, options: RenderOptions): InsightSource | nu
   }
 }
 
-/** Positions that point into an insight's rewritten source, moved back into the message. */
+/** Map positions in rewritten Markdown back to the original message. */
 function restorePositions(node: Root | Element, toOriginal: (offset: number) => number) {
   for (const child of node.children) {
     if (child.type !== "element") continue;
@@ -1657,44 +1605,51 @@ function applyFootnoteMode(hast: Root, mode: NonNullable<MarkdownExtensions["foo
   hast.children = kept;
 }
 
-// Words emits an unmarked code span for rejected TeX. Compare the number of matching
-// spans with plain Markdown, since a separate code example can contain the same TeX.
-function mathFallbacks(node: Root | Element, source: string): number {
-  let count = 0;
-  for (const child of node.children) {
-    if (child.type !== "element") continue;
-    if (child.tagName === "pre") {
-      if (sourceOf(child, source).startsWith("$$")) count++;
-    } else if (child.tagName === "code") {
-      if (source.includes(`$${textOf(child)}$`)) count++;
-    } else if (child.tagName === "svg") {
-      // A closing dollar can instead start an emphasized shell variable, as in **$PATH**.
-      const end = child.position?.end.offset;
-      if (end && /[*_]\$$/.test(sourceOf(child, source)) && /[A-Za-z_]/.test(source[end] ?? ""))
-        count++;
-    } else {
-      count += mathFallbacks(child, source);
-    }
+// Let Words find formulas in context, then escape Markdown punctuation only inside
+// dollar math. Ordinary Markdown still owns the surrounding lists, quotes and fences.
+function protectMathSource(text: string) {
+  let source = "";
+  let from = 0;
+  const escapes: number[] = [];
+  // Footnote definitions can appear in a different order in the rendered tree.
+  const formulas = markdownMathRanges(text).sort((a, b) => a.start - b.start);
+  for (const { start, end } of formulas) {
+    if (text[start] !== "$") continue;
+    // The apparent closer in "$HOME and **$PATH**" starts an emphasized variable.
+    if (/[*_]/.test(text[end - 2]!) && /[A-Za-z_]/.test(text[end] ?? "")) continue;
+    const formula = text.slice(start, end);
+    source += text.slice(from, start);
+    source += formula.replace(/[\\_*`~[\]<&|]/g, (character: string, index: number) => {
+      escapes.push(start + index + escapes.length);
+      return "\\" + character;
+    });
+    from = end;
   }
-  return count;
+  if (!escapes.length) return null;
+  return {
+    source: source + text.slice(from),
+    toOriginal(offset: number) {
+      let low = 0;
+      let high = escapes.length;
+      while (low < high) {
+        const mid = (low + high) >>> 1;
+        if (escapes[mid]! < offset) low = mid + 1;
+        else high = mid;
+      }
+      return offset - low;
+    },
+  };
 }
 
 /** ChatMarkdown's sanitized hast for `text`, rendered by Words. */
 export function wordsHast(text: string, options: WordsHastOptions): Root {
   const { extensions } = options;
   const mathEnabled = options.math && !extensions.userMessage;
-  // Recognize closed formulas before Markdown can consume their underscores and backslashes,
-  // even when the user wants to see the TeX source.
-  const showMathSource =
-    !mathEnabled &&
-    !extensions.userMessage &&
-    !extensions.changeRequest &&
-    text.indexOf("$") !== text.lastIndexOf("$");
-  const optionsFor = (math: boolean): RenderOptions => ({
-    math,
+  const renderOptions: RenderOptions = {
+    math: mathEnabled,
     // llm-math's `\(…\)` and `\[…\]`, which agents write as often as `$`. Forges read them as
     // escaped brackets, so change request bodies keep them as text.
-    texDelimiters: math && !extensions.changeRequest,
+    texDelimiters: mathEnabled && !extensions.changeRequest,
     autolinkBoundaries: true,
     // CommonMark's flanking rules leave `**文本。**后续` unclosed; this lets CJK emphasis close.
     cjk: true,
@@ -1709,27 +1664,18 @@ export function wordsHast(text: string, options: WordsHastOptions): Root {
       : extensions.preview || extensions.inert
         ? { skipHtml: true }
         : { escapeHtml: options.escapeHtml }),
-  });
-  const render = (math: boolean) => {
-    const renderOptions = optionsFor(math);
-    const insights = options.insights ? insightSource(text, renderOptions) : null;
-    const source = insights?.source ?? text;
-    return {
-      renderOptions,
-      insights,
-      source,
-      tree: insights?.tree ?? parse(source, renderOptions),
-    };
   };
-  let rendered = render(mathEnabled || showMathSource);
-  if (showMathSource) {
-    const candidates = mathFallbacks(rendered.tree, rendered.source);
-    if (candidates > 0) {
-      const plain = render(false);
-      if (candidates > mathFallbacks(plain.tree, plain.source)) rendered = plain;
-    }
-  }
-  const { renderOptions, insights, source, tree } = rendered;
+  const literal =
+    !options.math &&
+    !extensions.userMessage &&
+    !extensions.changeRequest &&
+    text.indexOf("$") !== text.lastIndexOf("$")
+      ? protectMathSource(text)
+      : null;
+  const markdown = literal?.source ?? text;
+  const insights = options.insights ? insightSource(markdown, renderOptions) : null;
+  const source = insights?.source ?? markdown;
+  const tree = insights?.tree ?? parse(source, renderOptions);
   let documentDefinitions: string[] | undefined;
   const walk: Walk = {
     definitions: (markdown) =>
@@ -1744,7 +1690,6 @@ export function wordsHast(text: string, options: WordsHastOptions): Root {
         ...renderOptions,
         leadingWhitespace: extensions.leadingWhitespace === true && { indent },
       }),
-    plain: (markdown) => parse(markdown, { ...renderOptions, math: false, texDelimiters: false }),
     source,
     options,
     mathEnabled,
@@ -1762,6 +1707,7 @@ export function wordsHast(text: string, options: WordsHastOptions): Root {
     // Stashed math sits outside the tree, and its wrapper copies the offsets when restored.
     restorePositions({ type: "root", children: [...walk.math.values()] }, insights.toOriginal);
   }
+  if (literal) restorePositions(hast, literal.toOriginal);
   if (walk.math.size > 0) restoreMath(hast, walk.math);
   if (extensions.footnotes) applyFootnoteMode(hast, extensions.footnotes);
   if (extensions.inert) makeInert(hast);

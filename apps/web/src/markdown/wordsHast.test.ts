@@ -453,7 +453,7 @@ describe("wordsHast", () => {
     // Words writes a formula too large to typeset as code without its delimiters.
     const large = `$${"a+".repeat(600)}b$`;
     expect(wordsHtml(large)).toBe(`<p dir="ltr">${large}</p>`);
-    const prefix = "Intro $x$\n\n";
+    const prefix = `Intro ${inline}\n\n`;
     const example = prefix + "```math\nx_1\n```";
     const fence = wordsHast(example, ASSISTANT).children.find(
       (child) => child.type === "element" && child.tagName === "pre",
@@ -468,7 +468,26 @@ describe("wordsHast", () => {
     expect(repeated).toContain(`>${tex}</code>`);
     expect(wordsHtml("$x$\n\n\\[\n- x\n\\]")).toContain("<li>x\n]</li>");
     expect(wordsHtml("*$HOME* and _$PATH_")).toContain("<em>$HOME</em> and <em>$PATH</em>");
-    expect(wordsHtml("Set $HOME and **$PATH** now.")).toContain("<strong>$PATH</strong>");
+    const loss = String.raw`$\mathcal{L}_{\text{data}} + \lambda \mathcal{L}_{\text{physics}}$`;
+    expect(wordsHtml(`| Loss |\n| --- |\n| ${loss} |`)).toContain(`<td>${loss}</td>`);
+    const mixed = wordsHtml(`Set $HOME and **$PATH** now.\n\n${inline}`);
+    expect(mixed).toContain("<strong>$PATH</strong>");
+    expect(mixed).toContain(inline);
+    expect(wordsHtml("- > $$\n  > a_{b}\n  > $$")).toContain("$$\na_{b}\n$$");
+    expect(wordsHtml("$x$\n\n- > ```math\n  > x_1\n  > ```")).toContain(
+      '<code class="language-math">x_1\n</code>',
+    );
+    const quoted = `${inline}\n\n> \\[\n> - x\n> \\]`;
+    const items: number[] = [];
+    function visit(node: Root | Element) {
+      for (const child of node.children) {
+        if (child.type !== "element") continue;
+        if (child.tagName === "li") items.push(child.position!.start.offset!);
+        visit(child);
+      }
+    }
+    visit(wordsHast(quoted, ASSISTANT));
+    expect(items).toEqual([quoted.indexOf("- x")]);
   });
 
   it("renders math as SVG, and keeps money as text", () => {
