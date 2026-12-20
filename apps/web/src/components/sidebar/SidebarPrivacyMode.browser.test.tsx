@@ -45,7 +45,7 @@ function cleanup() {
 }
 
 /** Opens the ellipsis menu from the keyboard, as a keyboard-only user would. */
-async function openShortcutsMenu(name = "Sidebar shortcuts", item = "Settings") {
+async function openShortcutsMenu(name = "More sidebar shortcuts", item = "Settings") {
   const trigger = page.getByRole("button", { name });
   trigger.element().focus();
   await userEvent.keyboard("{ArrowDown}");
@@ -131,4 +131,37 @@ it("tags the three masked regions, avoids nested double-blur, and leaves them mo
   expect(document.documentElement.dataset.privacyMode).toBeUndefined();
   expect(getComputedStyle(projectName!).filter).toBe("none");
   expect(getComputedStyle(message!).filter).toBe("none");
+});
+
+it("navigates shortcut menu items one row per arrow key and toggles pin state without closing", async () => {
+  using _cleanup = { [Symbol.dispose]: cleanup };
+  await using screen = await renderFooter();
+
+  await expect.element(screen.getByRole("list", { name: "Sidebar shortcuts" })).toBeVisible();
+  await openShortcutsMenu();
+
+  const menuItems = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]'));
+  expect(menuItems.map((el) => el.textContent?.trim())).toEqual([
+    "Settings",
+    "Pull requests",
+    "Requirements board",
+    "Usage",
+    "Archived",
+  ]);
+  expect(document.activeElement).toBe(menuItems[0]);
+
+  await userEvent.keyboard("{ArrowDown}");
+  expect(document.activeElement).toBe(menuItems[1]);
+
+  const unpinSettings = page.getByRole("button", { name: "Unpin Settings" });
+  await expect.element(unpinSettings).toHaveAttribute("aria-pressed", "true");
+  expect(unpinSettings.element().querySelector("svg")?.getAttribute("class")).toContain(
+    "text-primary",
+  );
+  await unpinSettings.click();
+
+  const pinSettings = page.getByRole("button", { name: "Pin Settings" });
+  await expect.element(pinSettings).toHaveAttribute("aria-pressed", "false");
+  await expect.element(page.getByRole("menu")).toBeVisible();
+  await closeMenu();
 });
