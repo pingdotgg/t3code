@@ -302,6 +302,8 @@ export type ProjectEntry = typeof ProjectEntry.Type;
 export const ProjectSearchEntriesResult = Schema.Struct({
   entries: Schema.Array(ProjectEntry),
   truncated: Schema.Boolean,
+  // An `indexedOnly` search skipped a workspace with no index: its files are unknown, not absent.
+  unindexed: Schema.optional(Schema.Boolean),
 });
 export type ProjectSearchEntriesResult = typeof ProjectSearchEntriesResult.Type;
 

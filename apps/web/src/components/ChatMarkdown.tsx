@@ -189,6 +189,7 @@ import {
   pickCaseInsensitiveLinkMatch,
   pickProjectLinkMatch,
   pickWorkspaceLinkMatch,
+  searchProjectsForFileLink,
   WORKSPACE_BASENAME_LOOKUP_LIMIT,
   workspaceLinkLookupQuery,
 } from "@t3tools/client-runtime/workspace-basename-lookup";
@@ -1130,7 +1131,9 @@ function useChatMarkdownState(
           indexedOnly,
         },
       });
-      return { root, entries: result._tag === "Success" ? result.value.entries : [] };
+      return result._tag === "Success"
+        ? { root, entries: result.value.entries, unindexed: result.value.unindexed === true }
+        : { root, entries: [], unindexed: false };
     };
     const own = await searchRoot(cwd);
     const ownMatch = pickWorkspaceLinkMatch(workspaceRelativePath, cwd, own.entries);
@@ -1157,9 +1160,14 @@ function useChatMarkdownState(
     }
     if (otherRoots.length > 0) {
       // Other projects answer only from an index they already have, never a fresh scan.
-      projectSearches = await Promise.all(otherRoots.map((root) => searchRoot(root, true)));
-      const projectMatch = pickProjectLinkMatch(workspaceRelativePath, [own, ...projectSearches]);
-      if (projectMatch !== null) return projectMatch;
+      const searches = await searchProjectsForFileLink(otherRoots, (root) =>
+        searchRoot(root, true),
+      );
+      if (searches !== null) {
+        projectSearches = searches;
+        const projectMatch = pickProjectLinkMatch(workspaceRelativePath, [own, ...searches]);
+        if (projectMatch !== null) return projectMatch;
+      }
     }
     if (!agentDirectories) return caseInsensitiveMatch();
     // An unresolved project lookup falls back to the agent's working directories.

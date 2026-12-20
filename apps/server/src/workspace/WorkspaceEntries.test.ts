@@ -301,7 +301,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
           limit: 10,
           indexedOnly: true,
         });
-        expect(cold).toEqual({ entries: [], truncated: false });
+        expect(cold).toEqual({ entries: [], truncated: false, unindexed: true });
 
         yield* searchWorkspaceEntries({ cwd, query: "index", limit: 10 });
         const warm = yield* searchWorkspaceEntries({

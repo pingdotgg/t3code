@@ -357,6 +357,7 @@ import {
   pickCaseInsensitiveLinkMatch,
   pickProjectLinkMatch,
   pickWorkspaceLinkMatch,
+  searchProjectsForFileLink,
   WORKSPACE_BASENAME_LOOKUP_LIMIT,
   workspaceLinkLookupQuery,
 } from "@t3tools/client-runtime/workspace-basename-lookup";
@@ -3818,14 +3819,19 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           },
         }),
         queryOptions,
-      ).then((result) => ({
-        root,
-        entries: result._tag === "Success" ? result.value.entries : [],
-      }));
+      ).then((result) =>
+        result._tag === "Success"
+          ? { root, entries: result.value.entries, unindexed: result.value.unindexed === true }
+          : { root, entries: [], unindexed: false },
+      );
     const searchRoot =
       exactPath === linkPath
         ? searchFiles
-        : async (root: string, _indexedOnly?: boolean) => ({ root, entries: [] });
+        : async (root: string, _indexedOnly?: boolean) => ({
+            root,
+            entries: [],
+            unindexed: false,
+          });
     const metadataOf = (target: string) =>
       executeAtomQuery(
         appAtomRegistry,
@@ -3857,8 +3863,13 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           );
         if (otherRoots.length > 0) {
           // Other projects answer only from an index they already have, never a fresh scan.
-          projectSearches = await Promise.all(otherRoots.map((root) => searchRoot(root, true)));
-          match = pickProjectLinkMatch(relativePath, [own, ...projectSearches]);
+          const searches = await searchProjectsForFileLink(otherRoots, (root) =>
+            searchRoot(root, true),
+          );
+          if (searches !== null) {
+            projectSearches = searches;
+            match = pickProjectLinkMatch(relativePath, [own, ...searches]);
+          }
         }
       }
       const caseInsensitiveMatch = () =>
