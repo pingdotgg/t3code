@@ -2,15 +2,19 @@ import {
   BOT_SYNC_CANDIDATES_ROUTE,
   BOT_SYNC_FAILOVER_ROUTE,
   BOT_SYNC_PAIR_ROUTE,
+  BOT_SYNC_PEER_WORK_ROUTE,
   BOT_SYNC_STATUS_ROUTE,
   BOT_SYNC_SYNC_NOW_ROUTE,
   BOT_SYNC_UNPAIR_ROUTE,
   BotSyncCandidatesResult,
   BotSyncFailoverInput,
   BotSyncPairInput,
+  BotSyncPeerWorkResponse,
   BotSyncStatus,
+  type BotPeerWorkSnapshot,
   type EnvironmentId,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
@@ -28,10 +32,13 @@ import * as ManagedRelay from "../relay/managedRelay.ts";
 import { createRuntimeCommand, followStreamInEnvironment } from "./runtime.ts";
 
 const BOT_SYNC_POLL_INTERVAL = "15 seconds";
+const BOT_SYNC_PEER_WORK_POLL_INTERVAL = "30 seconds";
 const BOT_SYNC_REQUEST_TIMEOUT = "15 seconds";
 
 const decodeStatus = Schema.decodeUnknownEffect(BotSyncStatus);
+const decodePeerWork = Schema.decodeUnknownEffect(BotSyncPeerWorkResponse);
 const decodeCandidates = Schema.decodeUnknownEffect(BotSyncCandidatesResult);
+const EMPTY_PEER_WORK: ReadonlyArray<BotPeerWorkSnapshot> = [];
 const encodePairInput = Schema.encodeEffect(Schema.fromJsonString(BotSyncPairInput));
 const encodeFailoverInput = Schema.encodeEffect(Schema.fromJsonString(BotSyncFailoverInput));
 const decodeErrorPayload = Schema.decodeUnknownOption(Schema.Struct({ error: Schema.String }));
@@ -272,6 +279,55 @@ const fetchStatusFromPrepared = Effect.fn("botSync.fetchStatusFromPrepared")(fun
   return undefined;
 });
 
+interface PeerWorkFetchRecord {
+  readonly fetchedAtMs: number;
+  readonly snapshots: ReadonlyArray<BotPeerWorkSnapshot>;
+}
+
+const EMPTY_PEER_WORK_RECORD: PeerWorkFetchRecord = {
+  fetchedAtMs: 0,
+  snapshots: EMPTY_PEER_WORK,
+};
+
+function samePeerWorkSnapshots(
+  left: ReadonlyArray<BotPeerWorkSnapshot>,
+  right: ReadonlyArray<BotPeerWorkSnapshot>,
+): boolean {
+  return (
+    left.length === right.length &&
+    left.every(
+      (snapshot, index) =>
+        snapshot.sourceEnvironmentId === right[index]?.sourceEnvironmentId &&
+        snapshot.contentHash === right[index]?.contentHash &&
+        snapshot.capturedAt === right[index]?.capturedAt,
+    )
+  );
+}
+
+const fetchPeerWorkFromPrepared = Effect.fn("botSync.fetchPeerWorkFromPrepared")(function* (
+  prepared: PreparedConnection,
+) {
+  const result = yield* executeBotSyncJson({
+    prepared,
+    method: "GET",
+    path: BOT_SYNC_PEER_WORK_ROUTE,
+    decode: decodePeerWork,
+  }).pipe(Effect.result);
+  if (result._tag === "Success") {
+    return {
+      fetchedAtMs: yield* Clock.currentTimeMillis,
+      snapshots: result.success.snapshots,
+    } satisfies PeerWorkFetchRecord;
+  }
+  if (result.failure.status === 404) {
+    return {
+      fetchedAtMs: yield* Clock.currentTimeMillis,
+      snapshots: EMPTY_PEER_WORK,
+    } satisfies PeerWorkFetchRecord;
+  }
+  return undefined;
+});
+
 const runInEnvironment = Effect.fn("botSync.runInEnvironment")(function* <A>(input: {
   readonly environmentId: EnvironmentId;
   readonly method: "GET" | "POST";
@@ -331,6 +387,12 @@ export function createBotSyncAtoms<R, E>(
     ),
   );
 
+  const overridePeerWorkAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make<PeerWorkFetchRecord | null>(null).pipe(
+      Atom.withLabel(`bot-sync-peer-work-override:${environmentId}`),
+    ),
+  );
+
   const pollAtom = Atom.family((environmentId: EnvironmentId) =>
     runtime.atom(
       followStreamInEnvironment(
@@ -358,6 +420,36 @@ export function createBotSyncAtoms<R, E>(
     ),
   );
 
+  const peerWorkPollAtom = Atom.family((environmentId: EnvironmentId) =>
+    runtime.atom(
+      followStreamInEnvironment(
+        environmentId,
+        Stream.unwrap(
+          Effect.gen(function* () {
+            const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+            return SubscriptionRef.changes(supervisor.prepared).pipe(
+              Stream.switchMap((prepared) => {
+                if (Option.isNone(prepared)) return Stream.empty;
+                return Stream.concat(
+                  Stream.fromEffect(fetchPeerWorkFromPrepared(prepared.value)),
+                  Stream.fromSchedule(Schedule.spaced(BOT_SYNC_PEER_WORK_POLL_INTERVAL)).pipe(
+                    Stream.mapEffect(() => fetchPeerWorkFromPrepared(prepared.value)),
+                  ),
+                ).pipe(
+                  Stream.filter((value): value is PeerWorkFetchRecord => value !== undefined),
+                  Stream.changesWith((left, right) =>
+                    samePeerWorkSnapshots(left.snapshots, right.snapshots),
+                  ),
+                );
+              }),
+            );
+          }),
+        ),
+      ),
+      { initialValue: EMPTY_PEER_WORK_RECORD },
+    ),
+  );
+
   /** Latest known BotSyncStatus for an environment; survives disconnects so failover target lookup works. */
   const statusValueAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get): BotSyncStatus | null => {
@@ -366,6 +458,46 @@ export function createBotSyncAtoms<R, E>(
       return pickNewerStatus(polled, override);
     }).pipe(Atom.withLabel(`bot-sync-status:${environmentId}`)),
   );
+
+  /** Lightweight peer coding/token snapshots stored on an environment; survives disconnects. */
+  const peerWorkValueAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get): ReadonlyArray<BotPeerWorkSnapshot> => {
+      const polled = AsyncResult.getOrElse(
+        get(peerWorkPollAtom(environmentId)),
+        () => EMPTY_PEER_WORK_RECORD,
+      );
+      const override = get(overridePeerWorkAtom(environmentId));
+      const chosen =
+        override !== null && override.fetchedAtMs >= polled.fetchedAtMs
+          ? override.snapshots
+          : polled.snapshots;
+      const previous = Option.getOrNull(get.self<ReadonlyArray<BotPeerWorkSnapshot>>());
+      return previous !== null && samePeerWorkSnapshots(previous, chosen) ? previous : chosen;
+    }).pipe(Atom.withLabel(`bot-sync-peer-work:${environmentId}`)),
+  );
+
+  const refreshPeerWorkOne = Effect.fn("botSync.refreshPeerWorkOne")(function* (
+    environmentId: EnvironmentId,
+    registry: AtomRegistry.AtomRegistry,
+  ) {
+    const fetched = yield* runInEnvironment({
+      environmentId,
+      method: "GET",
+      path: BOT_SYNC_PEER_WORK_ROUTE,
+      decode: decodePeerWork,
+    }).pipe(Effect.result);
+    if (fetched._tag === "Success") {
+      registry.set(overridePeerWorkAtom(environmentId), {
+        fetchedAtMs: yield* Clock.currentTimeMillis,
+        snapshots: fetched.success.snapshots,
+      });
+    } else if (fetched.failure.status === 404) {
+      registry.set(overridePeerWorkAtom(environmentId), {
+        fetchedAtMs: yield* Clock.currentTimeMillis,
+        snapshots: EMPTY_PEER_WORK,
+      });
+    }
+  });
 
   const refreshOne = Effect.fn("botSync.refreshOne")(function* (
     environmentId: EnvironmentId,
@@ -379,6 +511,7 @@ export function createBotSyncAtoms<R, E>(
     }).pipe(Effect.result);
     if (fetched._tag === "Success") {
       registry.set(overrideStatusAtom(environmentId), fetched.success);
+      yield* refreshPeerWorkOne(environmentId, registry).pipe(Effect.ignoreCause);
       return fetched.success;
     }
     return null;
@@ -435,6 +568,7 @@ export function createBotSyncAtoms<R, E>(
         decode: decodeStatus,
       });
       registry.set(overrideStatusAtom(input.environmentId), status);
+      yield* refreshPeerWorkOne(input.environmentId, registry).pipe(Effect.ignoreCause);
       yield* refreshOne(input.request.peerEnvironmentId, registry).pipe(Effect.ignoreCause);
       return status;
     }),
@@ -454,6 +588,7 @@ export function createBotSyncAtoms<R, E>(
         decode: decodeStatus,
       });
       registry.set(overrideStatusAtom(environmentId), status);
+      yield* refreshPeerWorkOne(environmentId, registry).pipe(Effect.ignoreCause);
       if (previousPeer !== null) {
         yield* refreshOne(previousPeer, registry).pipe(Effect.ignoreCause);
       }
@@ -503,6 +638,7 @@ export function createBotSyncAtoms<R, E>(
         decode: decodeStatus,
       });
       registry.set(overrideStatusAtom(environmentId), status);
+      yield* refreshPeerWorkOne(environmentId, registry).pipe(Effect.ignoreCause);
       if (status.peerEnvironmentId !== null) {
         yield* refreshOne(status.peerEnvironmentId, registry).pipe(Effect.ignoreCause);
       }
@@ -512,6 +648,7 @@ export function createBotSyncAtoms<R, E>(
 
   return {
     statusValueAtom,
+    peerWorkValueAtom,
     refreshStatus,
     loadCandidates,
     pair,

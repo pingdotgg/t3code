@@ -7319,6 +7319,7 @@
   "abfca5724188e907": "工作中",
   "738ac7479292dfc6": "稍后处理",
   "663f4b255cfd45d7": "已搞定",
+  "05fdb2e995bea0e3": "Offline",
   "3fa8f2db539948b2": "加载中",
   "b655b62eded46c1a": "无法加载更早的会话，点击重试",
   "08ff4b5e32bc46b8": "没有匹配的项目。",
@@ -22749,6 +22750,7 @@
     " token。它们没有缓存细分，因此未计入费用。"
   ],
   "0d7bc4a6b90d1832": "不统计机器人启动的会话。",
+  "24efda2659193e63": [["machine"], " is offline. Showing finished turns from the last sync."],
   "dd47d3df97fd884f": "无法读取 token 用量。",
   "fc54abde6d3c42ba": "此时段没有 token 用量。",
   "197fd42be3cfb3d1": "其他请求",

@@ -7,6 +7,8 @@ import {
   ProviderInstanceId,
   RunId,
   ThreadId,
+  type BotPeerWorkSnapshot,
+  type BotSyncedCodingAgent,
   type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
@@ -43,6 +45,7 @@ import {
   isBotRemoteDelegatedThread,
   parseBotDeletedTodosMessage,
   parseBotQuestionGroups,
+  selectOfflineSyncedAgents,
   parseBotTodoRuns,
   parseBotTodoTree,
   partitionBotSettledAgents,
@@ -1123,5 +1126,136 @@ describe("paired bot thread matching", () => {
       ),
     ).toBe(false);
     expect(isBotRemoteDelegatedThread({ delegatedFrom: undefined }, pairedBotKeys)).toBe(false);
+  });
+});
+
+describe("selectOfflineSyncedAgents", () => {
+  const mbp4 = EnvironmentId.make("environment-mbp4");
+  const mbp3 = EnvironmentId.make("environment-mbp3");
+  const threadOnMbp4 = ThreadId.make("thread:mbp4-1");
+  const threadOnMbp3 = ThreadId.make("thread:mbp3-1");
+
+  const makeAgent = (
+    overrides: Partial<BotSyncedCodingAgent> & Pick<BotSyncedCodingAgent, "key" | "environmentId">,
+  ): BotSyncedCodingAgent => ({
+    kind: "thread",
+    machineLabel: null,
+    threadId: null,
+    subagentId: null,
+    title: "Synced agent",
+    projectTitle: "t3code",
+    model: "claude-opus-4-6",
+    group: "finished",
+    status: "ready",
+    pullRequest: null,
+    activityAt: "2026-12-20T12:00:00.000Z",
+    startedAt: null,
+    settledAt: null,
+    ...overrides,
+  });
+
+  const makeSnapshot = (
+    agents: ReadonlyArray<BotSyncedCodingAgent>,
+    capturedAt = "2026-12-20T12:05:00.000Z",
+  ): BotPeerWorkSnapshot => ({
+    version: 1,
+    sourceEnvironmentId: mbp4,
+    sourceMachineLabel: "MBP4",
+    capturedAt,
+    contentHash: "b".repeat(64),
+    agents,
+    tokenItems: [],
+    tokenBuckets: [],
+    pricing: "fresh",
+  });
+
+  it("hides synced agents while their machine is online and shows them when offline", () => {
+    const snapshots = [
+      makeSnapshot([
+        makeAgent({
+          key: `thread:${mbp4}:${threadOnMbp4}`,
+          environmentId: mbp4,
+          threadId: threadOnMbp4,
+          title: "MBP4 coding session",
+        }),
+        makeAgent({
+          key: `task:${mbp4}:remote:${mbp3}:${threadOnMbp3}`,
+          kind: "task",
+          environmentId: mbp3,
+          threadId: threadOnMbp3,
+          subagentId: "sub-remote",
+          title: "Delegated onto MBP3",
+        }),
+        makeAgent({
+          key: `task:${mbp4}:native-1`,
+          kind: "task",
+          environmentId: mbp4,
+          threadId: null,
+          subagentId: "sub-native",
+          title: "Native subagent on MBP4",
+        }),
+      ]),
+    ];
+
+    // Both online -> nothing shown from offline snapshots.
+    expect(
+      selectOfflineSyncedAgents({
+        snapshots,
+        connectedEnvironmentIds: new Set([mbp4, mbp3]),
+        liveThreadKeys: new Set(),
+        liveSubagentIds: new Set(),
+      }),
+    ).toEqual([]);
+
+    // MBP4 goes offline, MBP3 stays online and already shows `threadOnMbp3` live.
+    const offline = selectOfflineSyncedAgents({
+      snapshots,
+      connectedEnvironmentIds: new Set([mbp3]),
+      liveThreadKeys: new Set([threadKey({ environmentId: mbp3, threadId: threadOnMbp3 })]),
+      liveSubagentIds: new Set(),
+    });
+    expect(offline.map((entry) => entry.agent.title)).toEqual([
+      "MBP4 coding session",
+      "Native subagent on MBP4",
+    ]);
+  });
+
+  it("deduplicates live subagents and keeps the newest snapshot on overlap", () => {
+    const older = makeSnapshot(
+      [
+        makeAgent({
+          key: `thread:${mbp4}:${threadOnMbp4}`,
+          environmentId: mbp4,
+          threadId: threadOnMbp4,
+          title: "Older title",
+        }),
+      ],
+      "2026-12-20T11:00:00.000Z",
+    );
+    const newer = makeSnapshot(
+      [
+        makeAgent({
+          key: `thread:${mbp4}:${threadOnMbp4}`,
+          environmentId: mbp4,
+          threadId: threadOnMbp4,
+          title: "Newer title",
+        }),
+        makeAgent({
+          key: `task:${mbp4}:sub-live`,
+          kind: "task",
+          environmentId: mbp4,
+          subagentId: "sub-live",
+          title: "Already live subagent",
+        }),
+      ],
+      "2026-12-20T12:00:00.000Z",
+    );
+    const offline = selectOfflineSyncedAgents({
+      snapshots: [older, newer],
+      connectedEnvironmentIds: new Set([mbp3]),
+      liveThreadKeys: new Set(),
+      liveSubagentIds: new Set(["sub-live"]),
+    });
+    expect(offline.map((entry) => entry.agent.title)).toEqual(["Newer title"]);
   });
 });

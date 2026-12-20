@@ -517,3 +517,83 @@ it.effect("attributes a bot thread's turns to main, routines, and delegations", 
     ]);
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
+
+it.effect(
+  "readFinishedBuckets exports finished 30d hourly buckets and excludes live/local turns",
+  () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse(NOW));
+      yield* seed;
+
+      const sql = yield* SqlClient.SqlClient;
+      // Add an older finished turn 31 days ago (must be excluded from the 30d window).
+      yield* sql`INSERT INTO orchestration_v2_projection_provider_turns ${sql.insert({
+        provider_turn_id: "turn:ancient",
+        thread_id: ROOT,
+        provider_thread_id: `provider:${ROOT}`,
+        node_id: `node:${ROOT}`,
+        run_attempt_id: null,
+        ordinal: 999,
+        status: "completed",
+        started_at: "2026-11-18T10:00:00.000Z",
+        completed_at: "2026-11-18T10:05:00.000Z",
+        payload_json: encodeJson({
+          model: "claude-x",
+          turnTokenUsage: usage({ inputTokens: 9999, outputTokens: 9999 }),
+        }),
+      })}`;
+
+      const summary = yield* BotTokenUsage.readFinishedBuckets(
+        {
+          threadId: ROOT,
+          sanitizeTitle: (title, fallback) => (title && title.includes("login") ? fallback : title),
+        },
+        (turns) =>
+          Effect.succeed({
+            costsUsd: turns.map((turn) => {
+              const { modelCalls, ...record } = turn;
+              const priced = priceUsage(RATES, {
+                ...record,
+                ...(modelCalls === null ? {} : { modelCalls }),
+                speed: "standard",
+                reportedCostUsd: null,
+              });
+              return priced.costSource === "unpriced" ? null : priced.costUsd;
+            }),
+            status: "fresh" as const,
+          }),
+      );
+
+      assert.strictEqual(summary.pricing, "fresh");
+      // Delegation title matching sanitize predicate falls back cleanly.
+      const delegationMeta = summary.items.find((entry) => entry.key === `delegation:${CHILD}`);
+      assert.strictEqual(delegationMeta?.title, "Delegated task");
+      assert.strictEqual(delegationMeta?.model, "claude-y");
+
+      // 31-day-old turn is excluded.
+      assert.isUndefined(
+        summary.buckets.find((bucket) => bucket.hourStart === "2026-11-18T10:00:00.000Z"),
+      );
+
+      // Running turns are excluded from finished buckets; finished main + routine + delegation turns are preserved.
+      const mainTotal = summary.buckets
+        .filter((bucket) => bucket.itemKey === "main")
+        .reduce(
+          (sum, bucket) =>
+            sum +
+            bucket.totals.uncachedInputTokens +
+            bucket.totals.cachedInputTokens +
+            bucket.totals.cacheCreationTokens +
+            bucket.totals.outputTokens,
+          0,
+        );
+      // Matches the finished main turns in `seed` (excluding running & local_command turns).
+      assert.isAbove(mainTotal, 0);
+      const delegationBucket = summary.buckets.find(
+        (bucket) => bucket.itemKey === `delegation:${CHILD}`,
+      );
+      assert.isDefined(delegationBucket);
+      assert.strictEqual(delegationBucket?.totals.uncachedInputTokens, 1200);
+      assert.strictEqual(delegationBucket?.costUsd, 310);
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);

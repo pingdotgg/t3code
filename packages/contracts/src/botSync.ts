@@ -6,8 +6,10 @@ import {
   IsoDateTime,
   NonNegativeInt,
   ScheduledTaskId,
+  ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
+import { BotTokenUsageSource } from "./botTokenUsage.ts";
 import { ModelSelection } from "./modelSelection.ts";
 import {
   OrchestrationV2Actor,
@@ -21,6 +23,7 @@ import {
   ScheduledTaskSendMode,
   ScheduledTaskThreadMode,
 } from "./scheduledTask.ts";
+import { UsagePricingStatus, UsageTokenTotals } from "./usage.ts";
 
 export const BOT_SYNC_ROUTE = "/api/links/bot-sync/v1";
 export const BOT_SYNC_STATUS_ROUTE = "/api/bot-sync/v1/status";
@@ -29,6 +32,7 @@ export const BOT_SYNC_PAIR_ROUTE = "/api/bot-sync/v1/pair";
 export const BOT_SYNC_UNPAIR_ROUTE = "/api/bot-sync/v1/unpair";
 export const BOT_SYNC_FAILOVER_ROUTE = "/api/bot-sync/v1/failover";
 export const BOT_SYNC_SYNC_NOW_ROUTE = "/api/bot-sync/v1/sync";
+export const BOT_SYNC_PEER_WORK_ROUTE = "/api/bot-sync/v1/peer-work";
 
 export const BotDigest = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/));
 export type BotDigest = typeof BotDigest.Type;
@@ -143,6 +147,91 @@ export const BotMessage = Schema.Struct({
 });
 export type BotMessage = typeof BotMessage.Type;
 
+export const BotSyncedAgentGroup = Schema.Literals([
+  "needsYou",
+  "running",
+  "mergeWaiting",
+  "finished",
+  "settled",
+]);
+export type BotSyncedAgentGroup = typeof BotSyncedAgentGroup.Type;
+
+export const BotSyncedPullRequest = Schema.Struct({
+  number: NonNegativeInt,
+  state: TrimmedNonEmptyString.check(Schema.isMaxLength(32)),
+  isDraft: Schema.Boolean,
+});
+export type BotSyncedPullRequest = typeof BotSyncedPullRequest.Type;
+
+/** Lightweight read-only metadata for a bot-launched coding thread or delegated task. */
+export const BotSyncedCodingAgent = Schema.Struct({
+  kind: Schema.Literals(["thread", "task"]),
+  key: TrimmedNonEmptyString.check(Schema.isMaxLength(160)),
+  environmentId: EnvironmentId,
+  machineLabel: Schema.NullOr(Schema.String.check(Schema.isMaxLength(120))),
+  threadId: Schema.NullOr(ThreadId),
+  subagentId: Schema.NullOr(Schema.String.check(Schema.isMaxLength(120))),
+  title: Schema.String.check(Schema.isMaxLength(200)),
+  projectTitle: Schema.NullOr(Schema.String.check(Schema.isMaxLength(120))),
+  model: Schema.NullOr(Schema.String.check(Schema.isMaxLength(120))),
+  group: BotSyncedAgentGroup,
+  status: Schema.String.check(Schema.isMaxLength(40)),
+  pullRequest: Schema.NullOr(BotSyncedPullRequest),
+  activityAt: IsoDateTime,
+  startedAt: Schema.NullOr(IsoDateTime),
+  settledAt: Schema.NullOr(IsoDateTime),
+});
+export type BotSyncedCodingAgent = typeof BotSyncedCodingAgent.Type;
+
+/** Metadata for one token-usage item (main, routine, or delegation) on its origin machine. */
+export const BotSyncedTokenItemMeta = Schema.Struct({
+  key: TrimmedNonEmptyString.check(Schema.isMaxLength(160)),
+  source: BotTokenUsageSource,
+  title: Schema.NullOr(Schema.String.check(Schema.isMaxLength(200))),
+  threadId: Schema.NullOr(ThreadId),
+  status: Schema.NullOr(TrimmedNonEmptyString.check(Schema.isMaxLength(40))),
+  model: Schema.NullOr(TrimmedNonEmptyString.check(Schema.isMaxLength(120))),
+  lastActivityAt: Schema.NullOr(IsoDateTime),
+});
+export type BotSyncedTokenItemMeta = typeof BotSyncedTokenItemMeta.Type;
+
+/** Finished-turn token summary rolled up per UTC hour and item key on its origin machine. */
+export const BotSyncedTokenBucket = Schema.Struct({
+  hourStart: IsoDateTime,
+  itemKey: TrimmedNonEmptyString.check(Schema.isMaxLength(160)),
+  source: BotTokenUsageSource,
+  runs: NonNegativeInt,
+  totals: UsageTokenTotals,
+  cacheWriteReported: Schema.Boolean,
+  costUsd: Schema.NullOr(Schema.Number),
+  unpricedTurns: NonNegativeInt,
+  unmeasuredTurns: NonNegativeInt,
+  otherTokens: Schema.NullOr(
+    Schema.Struct({ inputTokens: NonNegativeInt, outputTokens: NonNegativeInt }),
+  ),
+});
+export type BotSyncedTokenBucket = typeof BotSyncedTokenBucket.Type;
+
+/** Lightweight coding-session and finished-turn token metadata snapshot for one bot host. */
+export const BotPeerWorkSnapshot = Schema.Struct({
+  version: Schema.Literal(1),
+  sourceEnvironmentId: EnvironmentId,
+  sourceMachineLabel: Schema.NullOr(Schema.String.check(Schema.isMaxLength(120))),
+  capturedAt: IsoDateTime,
+  /** Content digest excluding `capturedAt`, used in `compare` so unchanged snapshots send 0 bytes. */
+  contentHash: BotDigest,
+  agents: Schema.Array(BotSyncedCodingAgent),
+  tokenItems: Schema.Array(BotSyncedTokenItemMeta),
+  tokenBuckets: Schema.Array(BotSyncedTokenBucket),
+  pricing: UsagePricingStatus,
+});
+export type BotPeerWorkSnapshot = typeof BotPeerWorkSnapshot.Type;
+
+export const BotSyncPeerWorkResponse = Schema.Struct({
+  snapshots: Schema.Array(BotPeerWorkSnapshot),
+});
+export type BotSyncPeerWorkResponse = typeof BotSyncPeerWorkResponse.Type;
+
 const botAddresses = { from: EnvironmentId, to: EnvironmentId };
 
 export const BotSyncRequest = Schema.Union([
@@ -200,6 +289,7 @@ export const BotSyncRequest = Schema.Union([
     scheduledTasks: Schema.optionalKey(Schema.Array(BotScheduledTaskSyncEntry)),
     pendingRuns: Schema.optionalKey(Schema.Array(BotPendingRun)),
     activeRunNotice: Schema.optionalKey(Schema.NullOr(BotActiveRunNotice)),
+    workSnapshotHash: Schema.optionalKey(Schema.NullOr(BotDigest)),
     ha: Schema.optionalKey(BotHaSummary),
   }),
   Schema.Struct({
@@ -213,6 +303,7 @@ export const BotSyncRequest = Schema.Union([
     scheduledTasks: Schema.optionalKey(Schema.Array(BotScheduledTaskSyncEntry)),
     pendingRuns: Schema.optionalKey(Schema.Array(BotPendingRun)),
     activeRunNotice: Schema.optionalKey(Schema.NullOr(BotActiveRunNotice)),
+    workSnapshot: Schema.optionalKey(Schema.NullOr(BotPeerWorkSnapshot)),
     ha: Schema.optionalKey(BotHaSummary),
   }),
 ]);
@@ -231,6 +322,8 @@ export const BotSyncResult = Schema.Struct({
   scheduledTasks: Schema.optionalKey(Schema.Array(BotScheduledTaskSyncEntry)),
   pendingRuns: Schema.optionalKey(Schema.Array(BotPendingRun)),
   activeRunNotice: Schema.optionalKey(Schema.NullOr(BotActiveRunNotice)),
+  workSnapshotHash: Schema.optionalKey(Schema.NullOr(BotDigest)),
+  workSnapshot: Schema.optionalKey(Schema.NullOr(BotPeerWorkSnapshot)),
   ha: Schema.optionalKey(BotHaSummary),
   bidirectional: Schema.optionalKey(Schema.Boolean),
 });

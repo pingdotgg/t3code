@@ -7981,6 +7981,7 @@
   "abfca5724188e907": "En curso",
   "738ac7479292dfc6": "Pospuestos",
   "663f4b255cfd45d7": "Resueltos",
+  "05fdb2e995bea0e3": "Offline",
   "3fa8f2db539948b2": "Cargando",
   "b655b62eded46c1a": "No se pudieron cargar los hilos anteriores. Reintentar",
   "08ff4b5e32bc46b8": "No hay proyectos que coincidan.",
@@ -24371,6 +24372,7 @@
     " tokens provienen de otras solicitudes del mismo agente, como la compactación y los subagentes. No tienen desglose de caché, así que el coste no los incluye."
   ],
   "0d7bc4a6b90d1832": "No se cuentan los hilos que inició el bot.",
+  "24efda2659193e63": [["machine"], " is offline. Showing finished turns from the last sync."],
   "dd47d3df97fd884f": "No se pudo leer el uso de tokens.",
   "fc54abde6d3c42ba": "No hay uso de tokens en este periodo.",
   "197fd42be3cfb3d1": "Otras solicitudes",

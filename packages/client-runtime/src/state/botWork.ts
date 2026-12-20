@@ -1,4 +1,6 @@
 import type {
+  BotPeerWorkSnapshot,
+  BotSyncedCodingAgent,
   EnvironmentId,
   MessageId,
   NodeId,
@@ -1193,4 +1195,51 @@ export function isBotRemoteDelegatedThread(
 ): boolean {
   const from = thread.delegatedFrom;
   return from != null && pairedBotKeys.has(threadKey(from));
+}
+
+export interface OfflineSyncedAgentEntry {
+  readonly agent: BotSyncedCodingAgent;
+  readonly sourceEnvironmentId: EnvironmentId;
+  readonly sourceMachineLabel: string | null;
+  readonly capturedAt: string;
+}
+
+/**
+ * Picks read-only coding agents from cached BotSync peer snapshots whenever their host machine
+ * is offline and the client has no live row for them yet, keeping newest snapshots first.
+ */
+export function selectOfflineSyncedAgents(input: {
+  readonly snapshots: ReadonlyArray<BotPeerWorkSnapshot>;
+  readonly connectedEnvironmentIds: ReadonlySet<EnvironmentId>;
+  readonly liveThreadKeys: ReadonlySet<string>;
+  readonly liveSubagentIds: ReadonlySet<string>;
+}): ReadonlyArray<OfflineSyncedAgentEntry> {
+  const ordered = [...input.snapshots].sort((left, right) =>
+    right.capturedAt.localeCompare(left.capturedAt),
+  );
+  const seen = new Set<string>();
+  const result: OfflineSyncedAgentEntry[] = [];
+  for (const snapshot of ordered) {
+    const sourceOnline = input.connectedEnvironmentIds.has(snapshot.sourceEnvironmentId);
+    for (const agent of snapshot.agents) {
+      const hostOnline = input.connectedEnvironmentIds.has(agent.environmentId);
+      if (sourceOnline && hostOnline) continue;
+      const targetThreadKey =
+        agent.threadId !== null
+          ? threadKey({ environmentId: agent.environmentId, threadId: agent.threadId })
+          : null;
+      if (targetThreadKey !== null && input.liveThreadKeys.has(targetThreadKey)) continue;
+      if (agent.subagentId !== null && input.liveSubagentIds.has(agent.subagentId)) continue;
+      const dedupeKey = targetThreadKey ?? agent.key;
+      if (seen.has(dedupeKey)) continue;
+      seen.add(dedupeKey);
+      result.push({
+        agent,
+        sourceEnvironmentId: snapshot.sourceEnvironmentId,
+        sourceMachineLabel: snapshot.sourceMachineLabel,
+        capturedAt: snapshot.capturedAt,
+      });
+    }
+  }
+  return result;
 }

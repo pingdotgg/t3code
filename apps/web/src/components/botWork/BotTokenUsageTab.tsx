@@ -97,11 +97,13 @@ export function BotTokenUsageTab({ target }: { readonly target: BotTarget }) {
       ? selectedMachine
       : "all";
   const merged = mergeBotTokenUsages(sources, activeMachineFilter);
-  const selectedMachineLabel =
+  const selectedMachineEntry =
     activeMachineFilter === "all"
-      ? gt`All machines`
-      : (machines.find((entry) => entry.environmentId === activeMachineFilter)?.label ??
-        activeMachineFilter);
+      ? null
+      : (machines.find((entry) => entry.environmentId === activeMachineFilter) ?? null);
+  const selectedMachineLabel =
+    selectedMachineEntry === null ? gt`All machines` : selectedMachineEntry.label;
+  const offlineLabel = gt({ context: "machine status when disconnected" })`Offline`;
   const visibleFailures =
     activeMachineFilter === "all"
       ? failures
@@ -143,6 +145,9 @@ export function BotTokenUsageTab({ target }: { readonly target: BotTarget }) {
                   />
                 )}
                 <span className="min-w-0 truncate">{selectedMachineLabel}</span>
+                {selectedMachineEntry?.offline ? (
+                  <span className="shrink-0 text-2xs text-muted-foreground">{offlineLabel}</span>
+                ) : null}
                 <ChevronDownIcon className="size-3 shrink-0 text-muted-foreground" />
               </MenuTrigger>
               <MenuPopup align="start" side="bottom">
@@ -165,6 +170,11 @@ export function BotTokenUsageTab({ target }: { readonly target: BotTarget }) {
                           className="size-3 shrink-0"
                         />
                         <span className="flex-1 truncate">{entry.label}</span>
+                        {entry.offline ? (
+                          <span className="shrink-0 text-2xs text-muted-foreground">
+                            {offlineLabel}
+                          </span>
+                        ) : null}
                         <MenuRadioItemIndicator />
                       </span>
                     </MenuRadioItem>
@@ -520,6 +530,7 @@ function MachineGroupRow({ machine }: { readonly machine: BotMachineTokenUsageGr
       }
       title={machine.label}
       meta={[
+        machine.offline ? gt({ context: "machine status when disconnected" })`Offline` : null,
         activeItems.length > 0 ? itemCount(gt, activeItems.length) : gt`No usage`,
         machine.runs > 0 ? runCount(gt, machine.runs) : null,
         machine.runningCount > 0 ? gt`${{ count: machine.runningCount }} running` : null,
@@ -569,6 +580,7 @@ function GroupRow({
             ? singleMain.machineLabel
             : null
           : itemCount(gt, group.items.length),
+        singleMain?.offline ? gt({ context: "machine status when disconnected" })`Offline` : null,
         group.runs > 0 ? runCount(gt, group.runs) : null,
         singleMain?.model ? modelName(singleMain.model) : null,
         runningCount > 0 ? gt`${{ count: runningCount }} running` : null,
@@ -618,6 +630,7 @@ function ItemRow({
       meta={[
         showSource ? m(SOURCE_LABELS[item.source]) : null,
         showMachine ? item.machineLabel : null,
+        item.offline ? gt({ context: "machine status when disconnected" })`Offline` : null,
         item.source === "delegation" ? null : runCount(gt, item.runs),
         item.model ? modelName(item.model) : null,
         state === "running"
@@ -769,6 +782,7 @@ function TokenTypes({
 function Footnotes({ usage }: { readonly usage: MergedBotTokenUsage }) {
   const gt = useGT();
   const locale = useFormattingLocale();
+  const offlineMachines = usage.machines.filter((machine) => machine.offline);
   const notes = [
     usage.unmeasuredTurns > 0
       ? gt`${plural(
@@ -804,6 +818,17 @@ function Footnotes({ usage }: { readonly usage: MergedBotTokenUsage }) {
   ];
   return (
     <ul className="m-0 flex list-none flex-col gap-1 px-1 pt-1 text-2xs text-muted-foreground">
+      {offlineMachines.map((machine) => (
+        <li key={`offline:${machine.environmentId}`}>
+          {gt`${{ machine: machine.label }} is offline. Showing finished turns from the last sync.`}
+          {machine.snapshotAt === null ? null : (
+            <>
+              {" · "}
+              <RelativeTimeLabel timestamp={machine.snapshotAt} />
+            </>
+          )}
+        </li>
+      ))}
       {notes.map((note) => (note === null ? null : <li key={note}>{note}</li>))}
     </ul>
   );

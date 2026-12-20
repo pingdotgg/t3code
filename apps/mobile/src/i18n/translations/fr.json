@@ -12877,6 +12877,7 @@
   "721cb639ea5ceb9c": "Agent géré par le fournisseur. Son travail apparaît dans la transcription.",
   "80c7d5ba3fa1bc47": "Ouvre le fil de cet agent",
   "1d6d80b2f96bbc4e": ["Ouvre une vue en lecture seule du fil de cet agent sur ", ["label"]],
+  "65b1b0fe71ddecc8": "This machine is offline",
   "80ef8d73a3ac3bea": "Impossible d'envoyer les réponses.",
   "ef5edd2b47698b04": "En attente de votre réponse",
   "c6fda216837ebf4e": "Envoyées au bot",
@@ -13492,6 +13493,7 @@
   "808c9b0a602e6e89": "Dernières 24 heures",
   "dffc5fdf9ef947ab": "7 derniers jours",
   "64b1023f84cd0e93": "30 derniers jours",
+  "05fdb2e995bea0e3": "Offline",
   "77b412babfa42110": "All machines",
   "9d3d5a48cc9cc65e": "All",
   "1de8b4e6dfd6f1de": "Filter token usage by machine",
@@ -14870,6 +14872,7 @@
     ]
   ],
   "0d7bc4a6b90d1832": "Les fils lancés par le bot ne sont pas comptés.",
+  "24efda2659193e63": [["machine"], " is offline. Showing finished turns from the last sync."],
   "79b238660725c293": "Masquer le panneau de travail",
   "0a99446d8f00c253": "Afficher le panneau de travail",
   "e9fcb15fd7add506": [

@@ -7842,6 +7842,7 @@
   "abfca5724188e907": "Working",
   "738ac7479292dfc6": "Snoozed",
   "663f4b255cfd45d7": "Settled",
+  "05fdb2e995bea0e3": "Offline",
   "3fa8f2db539948b2": "Loading",
   "b655b62eded46c1a": "Could not load older threads. Retry",
   "08ff4b5e32bc46b8": "No matching projects.",
@@ -24063,6 +24064,7 @@
     " tokens came from other requests of the same agent, such as compaction and subagents. They have no cache split, so the cost leaves them out."
   ],
   "0d7bc4a6b90d1832": "Threads the bot launched are not counted.",
+  "24efda2659193e63": [["machine"], " is offline. Showing finished turns from the last sync."],
   "dd47d3df97fd884f": "Could not read token usage.",
   "fc54abde6d3c42ba": "No token usage in this window.",
   "197fd42be3cfb3d1": "Other requests",

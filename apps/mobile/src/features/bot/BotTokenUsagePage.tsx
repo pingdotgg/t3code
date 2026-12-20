@@ -7,6 +7,7 @@ import {
   BOT_TOKEN_USAGE_WINDOWS,
   botTokenUsageActivity,
   botTokenUsageBars,
+  botTokenUsageFromPeerSnapshot,
   DEFAULT_BOT_TOKEN_USAGE_WINDOW,
   itemTokenTotal,
   mergeBotTokenUsages,
@@ -44,6 +45,7 @@ import { msg, part, plural, useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
 
+import { RelativeTime } from "../../components/RelativeTime";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -52,9 +54,14 @@ import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { environmentCatalog } from "../../connection/catalog";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import type { MessageResolver } from "../../i18n/messages";
+import { useNowMinuteMs } from "../../lib/clock";
 import { cn } from "../../lib/cn";
 import { appAtomRegistry } from "../../state/atom-registry";
-import { pairedBotPeersAtom } from "../../state/bot";
+import {
+  connectedEnvironmentIdsAtom,
+  pairedBotPeersAtom,
+  pairedBotPeerWorkSnapshotsAtom,
+} from "../../state/bot";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { formatEnvironmentQueryError } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -110,6 +117,7 @@ function tokenLabel(count: number, tokens: string, resolve: MessageResolver) {
 interface PeerTokenUsageSnapshot {
   readonly environmentId: EnvironmentId;
   readonly label: string;
+  readonly connected: boolean;
   readonly supported: boolean;
   readonly active: boolean;
   readonly queryAtom: Atom.Atom<AsyncResult.AsyncResult<BotTokenUsage, unknown>> | null;
@@ -126,10 +134,12 @@ const pairedBotTokenUsageSnapshotsFamily = Atom.family((key: string) => {
   const target: BotTarget = { environmentId, threadId };
   return Atom.make((get): ReadonlyArray<PeerTokenUsageSnapshot> => {
     const peers = get(pairedBotPeersAtom(target));
+    const connectedIds = get(connectedEnvironmentIdsAtom);
     const catalog = get(environmentCatalog.catalogValueAtom);
     return peers.map((peer) => {
       const entry = catalog.entries.get(peer.environmentId);
       const label = entry?.target.label ?? peer.peerLabel ?? peer.environmentId;
+      const connected = connectedIds.has(peer.environmentId);
       const supported =
         get(serverEnvironment.configValueAtom(peer.environmentId))?.environment.capabilities
           .botTokenUsage === true;
@@ -137,6 +147,7 @@ const pairedBotTokenUsageSnapshotsFamily = Atom.family((key: string) => {
         return {
           environmentId: peer.environmentId,
           label,
+          connected,
           supported: false,
           active: false,
           queryAtom: null,
@@ -176,8 +187,9 @@ const pairedBotTokenUsageSnapshotsFamily = Atom.family((key: string) => {
       return {
         environmentId: peer.environmentId,
         label,
+        connected,
         supported: true,
-        active: activity.active,
+        active: connected && activity.active,
         queryAtom,
         result: get(queryAtom),
       };
@@ -190,7 +202,9 @@ const pairedBotTokenUsageActiveFamily = Atom.family((key: string) => {
   const target: BotTarget = { environmentId, threadId };
   return Atom.make((get) => {
     const peers = get(pairedBotPeersAtom(target));
+    const connectedIds = get(connectedEnvironmentIdsAtom);
     for (const peer of peers) {
+      if (!connectedIds.has(peer.environmentId)) continue;
       const ref = { environmentId: peer.environmentId, threadId: peer.threadId };
       const botShell = get(environmentThreadShells.quietThreadShellAtom(ref));
       if (botShell !== null && resolveThreadWorkingStartedAt(botShell) !== null) return true;
@@ -201,13 +215,20 @@ const pairedBotTokenUsageActiveFamily = Atom.family((key: string) => {
   }).pipe(Atom.withLabel(`mobile-paired-bot-token-usage-active:${environmentId}`));
 });
 
+interface MachineOption {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+  readonly offline: boolean;
+  readonly snapshotAt: string | null;
+}
+
 interface MachineFailure {
   readonly environmentId: EnvironmentId;
   readonly label: string;
   readonly error: string;
 }
 
-/** Re-reads per machine when runs start or end, and polls across paired bots while shown. */
+/** Re-reads per machine when runs start or end, and merges cached snapshots for offline paired bots. */
 function useBotTokenUsage(
   environmentId: EnvironmentId,
   threadId: ThreadId,
@@ -215,41 +236,134 @@ function useBotTokenUsage(
   shown: boolean,
 ) {
   const resolve = useMessages();
+  const target: BotTarget = { environmentId, threadId };
   const active = useAtomValue(pairedBotTokenUsageActiveFamily(`${environmentId}\u0000${threadId}`));
   const pollMs = active ? BOT_TOKEN_USAGE_POLL_MS : BOT_TOKEN_USAGE_IDLE_POLL_MS;
   const pollTick = useVisibleSecondClock(shown, (nowMs) => Math.floor(nowMs / pollMs));
+  const nowMinuteMs = useNowMinuteMs(shown);
   const pollSuffix = shown ? String(pollTick) : "";
   const snapshotsAtom = pairedBotTokenUsageSnapshotsFamily(
     `${environmentId}\u0000${threadId}\u0000${usageWindow}\u0000${pollSuffix}`,
   );
   const snapshots = useAtomValue(snapshotsAtom);
+  const peerWorkSnapshots = useAtomValue(pairedBotPeerWorkSnapshotsAtom(target));
+  const cachedByEnv = new Map(
+    peerWorkSnapshots.map((snapshot) => [snapshot.sourceEnvironmentId, snapshot]),
+  );
+
+  let latestLiveReadAt: string | null = null;
+  for (const entry of snapshots) {
+    if (!entry.connected || !entry.supported || entry.result === null) continue;
+    const data = AsyncResult.getOrElse(entry.result, () => null);
+    if (
+      data !== null &&
+      (latestLiveReadAt === null || Date.parse(data.readAt) > Date.parse(latestLiveReadAt))
+    ) {
+      latestLiveReadAt = data.readAt;
+    }
+  }
+  const effectiveNowIso = latestLiveReadAt ?? DateTime.formatIso(DateTime.makeUnsafe(nowMinuteMs));
 
   const sources: BotMachineTokenUsageInput[] = [];
-  const machines: Array<{ readonly environmentId: EnvironmentId; readonly label: string }> = [];
+  const machines: MachineOption[] = [];
   const failures: MachineFailure[] = [];
+  const coveredEnvs = new Set<EnvironmentId>();
 
   for (const entry of snapshots) {
-    if (!entry.supported) continue;
-    machines.push({ environmentId: entry.environmentId, label: entry.label });
+    const cached = cachedByEnv.get(entry.environmentId);
     const data = entry.result === null ? null : AsyncResult.getOrElse(entry.result, () => null);
-    if (data !== null) {
+    if (entry.connected && entry.supported) {
+      coveredEnvs.add(entry.environmentId);
+      machines.push({
+        environmentId: entry.environmentId,
+        label: entry.label,
+        offline: false,
+        snapshotAt: null,
+      });
+      if (data !== null) {
+        sources.push({
+          environmentId: entry.environmentId,
+          label: entry.label,
+          usage: data,
+          offline: false,
+          snapshotAt: null,
+        });
+      } else if (cached !== undefined) {
+        sources.push({
+          environmentId: entry.environmentId,
+          label: entry.label,
+          usage: botTokenUsageFromPeerSnapshot(cached, usageWindow, effectiveNowIso),
+          offline: true,
+          snapshotAt: cached.capturedAt,
+        });
+      } else if (entry.result?._tag === "Failure") {
+        failures.push({
+          environmentId: entry.environmentId,
+          label: entry.label,
+          error: formatEnvironmentQueryError(entry.result.cause, resolve),
+        });
+      }
+      continue;
+    }
+
+    if (cached !== undefined) {
+      coveredEnvs.add(entry.environmentId);
+      const label = entry.label || cached.sourceMachineLabel || entry.environmentId;
+      machines.push({
+        environmentId: entry.environmentId,
+        label,
+        offline: true,
+        snapshotAt: cached.capturedAt,
+      });
+      sources.push({
+        environmentId: entry.environmentId,
+        label,
+        usage: botTokenUsageFromPeerSnapshot(cached, usageWindow, effectiveNowIso),
+        offline: true,
+        snapshotAt: cached.capturedAt,
+      });
+    } else if (entry.supported && data !== null) {
+      coveredEnvs.add(entry.environmentId);
+      machines.push({
+        environmentId: entry.environmentId,
+        label: entry.label,
+        offline: true,
+        snapshotAt: data.readAt,
+      });
       sources.push({
         environmentId: entry.environmentId,
         label: entry.label,
-        usage: data,
-      });
-    } else if (entry.result?._tag === "Failure") {
-      failures.push({
-        environmentId: entry.environmentId,
-        label: entry.label,
-        error: formatEnvironmentQueryError(entry.result.cause, resolve),
+        usage: {
+          ...data,
+          items: data.items.map((item) => ({ ...item, running: [] })),
+        },
+        offline: true,
+        snapshotAt: data.readAt,
       });
     }
   }
 
+  for (const cached of peerWorkSnapshots) {
+    if (coveredEnvs.has(cached.sourceEnvironmentId)) continue;
+    const label = cached.sourceMachineLabel ?? cached.sourceEnvironmentId;
+    machines.push({
+      environmentId: cached.sourceEnvironmentId,
+      label,
+      offline: true,
+      snapshotAt: cached.capturedAt,
+    });
+    sources.push({
+      environmentId: cached.sourceEnvironmentId,
+      label,
+      usage: botTokenUsageFromPeerSnapshot(cached, usageWindow, effectiveNowIso),
+      offline: true,
+      snapshotAt: cached.capturedAt,
+    });
+  }
+
   const refresh = () => {
     for (const entry of appAtomRegistry.get(snapshotsAtom)) {
-      if (entry.queryAtom !== null) appAtomRegistry.refresh(entry.queryAtom);
+      if (entry.connected && entry.queryAtom !== null) appAtomRegistry.refresh(entry.queryAtom);
     }
   };
 
@@ -283,11 +397,17 @@ export function BotTokenUsagePage(props: {
     activeMachineFilter === "all"
       ? failures
       : failures.filter((failure) => failure.environmentId === activeMachineFilter);
-  const selectedMachineLabel =
+  const offlineLabel = gt({ context: "machine status when disconnected" })`Offline`;
+  const selectedMachineEntry =
     activeMachineFilter === "all"
+      ? null
+      : (machines.find((entry) => entry.environmentId === activeMachineFilter) ?? null);
+  const selectedMachineLabel =
+    selectedMachineEntry === null
       ? gt`All machines`
-      : (machines.find((entry) => entry.environmentId === activeMachineFilter)?.label ??
-        activeMachineFilter);
+      : selectedMachineEntry.offline
+        ? `${selectedMachineEntry.label} · ${offlineLabel}`
+        : selectedMachineEntry.label;
 
   return (
     <View>
@@ -316,6 +436,7 @@ export function BotTokenUsagePage(props: {
               ...machines.map((entry) => ({
                 value: entry.environmentId,
                 label: entry.label,
+                ...(entry.offline ? { accessibilityLabel: `${entry.label}, ${offlineLabel}` } : {}),
               })),
             ]}
           />
@@ -331,6 +452,7 @@ export function BotTokenUsagePage(props: {
               ...machines.map((entry) => ({
                 id: JSON.stringify(entry.environmentId),
                 title: entry.label,
+                ...(entry.offline ? { subtitle: offlineLabel } : {}),
                 state:
                   entry.environmentId === activeMachineFilter ? ("on" as const) : ("off" as const),
               })),
@@ -752,13 +874,14 @@ function Breakdown(props: { readonly usage: MergedBotTokenUsage; readonly showMa
 function MachineGroup({ machine }: { readonly machine: BotMachineTokenUsageGroup }) {
   const gt = useGT();
   const locale = useFormattingLocale();
+  const offlineLabel = gt({ context: "machine status when disconnected" })`Offline`;
   const activeItems = machine.items.filter(
     (item) => itemTokenTotal(item) > 0 || item.running.length > 0 || item.unmeasuredTurns > 0,
   );
   return (
     <>
       <SectionTitle
-        title={machine.label}
+        title={machine.offline ? `${machine.label} · ${offlineLabel}` : machine.label}
         trailing={[
           formatTokens(machine.tokens, locale),
           machine.costUsd === null ? null : formatUsd(machine.costUsd, locale),
@@ -837,6 +960,7 @@ function UsageItemRow({
   const count = item.runs;
   const meta = [
     showMachine ? item.machineLabel : null,
+    item.offline ? gt({ context: "machine status when disconnected" })`Offline` : null,
     gt`${plural({ count }, { one: part`${{ count }} run`, other: part`${{ count }} runs` })}`,
     modelName(item.model),
     item.source === "delegation" && item.status !== null
@@ -953,6 +1077,7 @@ function Footnotes(props: {
   const { usage } = props;
   const gt = useGT();
   const locale = useFormattingLocale();
+  const offlineMachines = usage.machines.filter((machine) => machine.offline);
   const unmeasured = usage.unmeasuredTurns;
   const unpriced = usage.unpricedTurns;
   const remote = usage.remoteDelegations.length;
@@ -989,9 +1114,20 @@ function Footnotes(props: {
         )}`,
     props.launchedThreads ? gt`Threads the bot launched are not counted.` : null,
   ].filter((note) => note !== null);
-  if (notes.length === 0) return null;
+  if (offlineMachines.length === 0 && notes.length === 0) return null;
   return (
     <View className="gap-1.5 pt-5">
+      {offlineMachines.map((machine) => (
+        <Text key={`offline:${machine.environmentId}`} className="text-xs text-foreground-muted">
+          {gt`${{ machine: machine.label }} is offline. Showing finished turns from the last sync.`}
+          {machine.snapshotAt === null ? null : (
+            <>
+              {" · "}
+              <RelativeTime timestamp={machine.snapshotAt} />
+            </>
+          )}
+        </Text>
+      ))}
       {notes.map((note) => (
         <Text key={note} className="text-xs text-foreground-muted">
           {note}

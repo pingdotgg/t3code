@@ -12858,6 +12858,7 @@
     "Öffnet eine schreibgeschützte Ansicht des Threads dieses Agenten auf ",
     ["label"]
   ],
+  "65b1b0fe71ddecc8": "This machine is offline",
   "80ef8d73a3ac3bea": "Die Antworten konnten nicht gesendet werden.",
   "ef5edd2b47698b04": "Wartet auf deine Antwort",
   "c6fda216837ebf4e": "An den Bot gesendet",
@@ -13489,6 +13490,7 @@
   "808c9b0a602e6e89": "Letzte 24 Stunden",
   "dffc5fdf9ef947ab": "Letzte 7 Tage",
   "64b1023f84cd0e93": "Letzte 30 Tage",
+  "05fdb2e995bea0e3": "Offline",
   "77b412babfa42110": "All machines",
   "9d3d5a48cc9cc65e": "All",
   "1de8b4e6dfd6f1de": "Filter token usage by machine",
@@ -14862,6 +14864,7 @@
     ]
   ],
   "0d7bc4a6b90d1832": "Threads, die der Bot gestartet hat, werden nicht mitgezählt.",
+  "24efda2659193e63": [["machine"], " is offline. Showing finished turns from the last sync."],
   "79b238660725c293": "Arbeitsbereich ausblenden",
   "0a99446d8f00c253": "Arbeitsbereich anzeigen",
   "e9fcb15fd7add506": [

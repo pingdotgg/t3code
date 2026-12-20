@@ -1,4 +1,5 @@
 import type {
+  BotPeerWorkSnapshot,
   BotTokenUsage,
   BotTokenUsageHour,
   BotTokenUsageItem,
@@ -399,5 +400,156 @@ export function mergeBotTokenUsages(
     live,
     multiMachine: sources.length > 1,
     ...tally(allItems),
+  };
+}
+
+/**
+ * Reconstructs a rolling-window `BotTokenUsage` report from a peer's synced finished-turn buckets
+ * so offline machines keep contributing accurate 24h / 7d / 30d counts without replicating threads.
+ */
+export function botTokenUsageFromPeerSnapshot(
+  snapshot: BotPeerWorkSnapshot,
+  window: BotTokenUsageWindow,
+  nowIso: string,
+): BotTokenUsage {
+  const parsedNowMs = Date.parse(nowIso);
+  const parsedCapturedMs = Date.parse(snapshot.capturedAt);
+  const nowMs = Number.isFinite(parsedNowMs)
+    ? parsedNowMs
+    : Number.isFinite(parsedCapturedMs)
+      ? parsedCapturedMs
+      : 0;
+  const effectiveNowIso = Number.isFinite(parsedNowMs) ? nowIso : snapshot.capturedAt;
+  const sinceMs = nowMs - WINDOW_HOURS[window] * HOUR_MS;
+  const sinceHourMs = Math.floor(sinceMs / HOUR_MS) * HOUR_MS;
+  const since = DateTime.formatIso(DateTime.makeUnsafe(sinceMs));
+
+  const metaByKey = new Map(snapshot.tokenItems.map((meta) => [meta.key, meta]));
+
+  interface MutableOfflineItem {
+    readonly key: string;
+    readonly source: BotTokenUsageSource;
+    readonly title: string | null;
+    readonly threadId: BotTokenUsageItem["threadId"];
+    readonly status: string | null;
+    readonly model: string | null;
+    runs: number;
+    totals: UsageTokenTotals;
+    cacheWriteReported: boolean;
+    costUsd: number | null;
+    unpricedTurns: number;
+    unmeasuredTurns: number;
+    otherTokens: { inputTokens: number; outputTokens: number } | null;
+    lastActivityAt: string | null;
+  }
+
+  const itemsMap = new Map<string, MutableOfflineItem>();
+  const ensureItem = (key: string, source: BotTokenUsageSource): MutableOfflineItem => {
+    let entry = itemsMap.get(key);
+    if (entry === undefined) {
+      const meta = metaByKey.get(key);
+      entry = {
+        key,
+        source: meta?.source ?? source,
+        title: meta?.title ?? null,
+        threadId: meta?.threadId ?? null,
+        status: meta?.status ?? null,
+        model: meta?.model ?? null,
+        runs: 0,
+        totals: EMPTY_TOTALS,
+        cacheWriteReported: false,
+        costUsd: null,
+        unpricedTurns: 0,
+        unmeasuredTurns: 0,
+        otherTokens: null,
+        lastActivityAt: null,
+      };
+      itemsMap.set(key, entry);
+    }
+    return entry;
+  };
+  ensureItem("main", "main");
+
+  const hoursMap = new Map<string, { main: number; routine: number; delegation: number }>();
+
+  for (const bucket of snapshot.tokenBuckets) {
+    const bucketMs = Date.parse(bucket.hourStart);
+    if (!Number.isFinite(bucketMs) || bucketMs < sinceHourMs || bucketMs > nowMs) continue;
+    const item = ensureItem(bucket.itemKey, bucket.source);
+    item.runs += bucket.runs;
+    item.totals = addTotals(item.totals, bucket.totals);
+    item.cacheWriteReported = item.cacheWriteReported || bucket.cacheWriteReported;
+    item.costUsd = addCost(item.costUsd, bucket.costUsd);
+    item.unpricedTurns += bucket.unpricedTurns;
+    item.unmeasuredTurns += bucket.unmeasuredTurns;
+    if (bucket.otherTokens !== null) {
+      item.otherTokens = {
+        inputTokens: (item.otherTokens?.inputTokens ?? 0) + bucket.otherTokens.inputTokens,
+        outputTokens: (item.otherTokens?.outputTokens ?? 0) + bucket.otherTokens.outputTokens,
+      };
+    }
+    const metaLast = metaByKey.get(bucket.itemKey)?.lastActivityAt ?? null;
+    const candidateActivity =
+      metaLast !== null && Date.parse(metaLast) >= sinceHourMs && Date.parse(metaLast) <= nowMs
+        ? metaLast
+        : bucket.hourStart;
+    if (item.lastActivityAt === null || candidateActivity > item.lastActivityAt) {
+      item.lastActivityAt = candidateActivity;
+    }
+
+    const otherCount =
+      bucket.otherTokens === null
+        ? 0
+        : bucket.otherTokens.inputTokens + bucket.otherTokens.outputTokens;
+    const hourTokens = tokenTotal(bucket.totals) + otherCount;
+    if (hourTokens > 0) {
+      let hour = hoursMap.get(bucket.hourStart);
+      if (hour === undefined) {
+        hour = { main: 0, routine: 0, delegation: 0 };
+        hoursMap.set(bucket.hourStart, hour);
+      }
+      hour[bucket.source] += hourTokens;
+    }
+  }
+
+  const items: BotTokenUsageItem[] = [...itemsMap.values()]
+    .map((entry) => ({
+      key: entry.key,
+      source: entry.source,
+      title: entry.title,
+      threadId: entry.threadId,
+      status: entry.status,
+      model: entry.model,
+      runs: entry.runs,
+      totals: entry.totals,
+      cacheWriteReported: entry.cacheWriteReported,
+      costUsd: entry.costUsd,
+      unpricedTurns: entry.unpricedTurns,
+      unmeasuredTurns: entry.unmeasuredTurns,
+      otherTokens: entry.otherTokens,
+      lastActivityAt: entry.lastActivityAt,
+      running: [],
+    }))
+    .sort((left, right) =>
+      left.key === "main"
+        ? -1
+        : right.key === "main"
+          ? 1
+          : (right.lastActivityAt ?? "").localeCompare(left.lastActivityAt ?? "") ||
+            left.key.localeCompare(right.key),
+    );
+
+  const hours: BotTokenUsageHour[] = [...hoursMap]
+    .map(([hourStart, counts]) => ({ hourStart, ...counts }))
+    .sort((left, right) => left.hourStart.localeCompare(right.hourStart));
+
+  return {
+    window,
+    since,
+    readAt: effectiveNowIso,
+    items,
+    hours,
+    remoteDelegations: [],
+    pricing: snapshot.pricing,
   };
 }

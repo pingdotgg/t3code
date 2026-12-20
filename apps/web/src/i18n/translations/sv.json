@@ -7919,6 +7919,7 @@
   "abfca5724188e907": "Arbetar",
   "738ac7479292dfc6": "Snoozade",
   "663f4b255cfd45d7": "Klara",
+  "05fdb2e995bea0e3": "Offline",
   "3fa8f2db539948b2": "Läser in",
   "b655b62eded46c1a": "Kunde inte läsa in äldre trådar. Försök igen",
   "08ff4b5e32bc46b8": "Inga matchande projekt.",
@@ -24208,6 +24209,7 @@
     " token kom från övriga förfrågningar från samma agent, till exempel komprimering och subagenter. De saknar cacheuppdelning, så kostnaden räknar inte med dem."
   ],
   "0d7bc4a6b90d1832": "Trådar som boten startade räknas inte.",
+  "24efda2659193e63": [["machine"], " is offline. Showing finished turns from the last sync."],
   "dd47d3df97fd884f": "Det gick inte att läsa tokenanvändningen.",
   "fc54abde6d3c42ba": "Ingen tokenanvändning under den här perioden.",
   "197fd42be3cfb3d1": "Övriga förfrågningar",

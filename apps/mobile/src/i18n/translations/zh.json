@@ -11765,6 +11765,7 @@
   "721cb639ea5ceb9c": "由提供方管理的智能体。其工作会显示在对话记录中。",
   "80c7d5ba3fa1bc47": "打开此智能体的会话",
   "1d6d80b2f96bbc4e": ["以只读方式打开此智能体在 ", ["label"], " 上的会话"],
+  "65b1b0fe71ddecc8": "This machine is offline",
   "80ef8d73a3ac3bea": "无法发送回答。",
   "ef5edd2b47698b04": "等待你的回答",
   "c6fda216837ebf4e": "已发送给机器人",
@@ -12349,6 +12350,7 @@
   "808c9b0a602e6e89": "过去 24 小时",
   "dffc5fdf9ef947ab": "过去 7 天",
   "64b1023f84cd0e93": "过去 30 天",
+  "05fdb2e995bea0e3": "Offline",
   "77b412babfa42110": "All machines",
   "9d3d5a48cc9cc65e": "All",
   "1de8b4e6dfd6f1de": "Filter token usage by machine",
@@ -13617,6 +13619,7 @@
     ]
   ],
   "0d7bc4a6b90d1832": "不统计机器人启动的会话。",
+  "24efda2659193e63": [["machine"], " is offline. Showing finished turns from the last sync."],
   "79b238660725c293": "隐藏工作面板",
   "0a99446d8f00c253": "显示工作面板",
   "e9fcb15fd7add506": [
