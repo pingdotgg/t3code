@@ -6,9 +6,9 @@ import { Command, CommandFooter, CommandInput, CommandPanel } from "./ui/command
 import { Kbd, KbdGroup } from "./ui/kbd";
 
 /**
- * A view replacing another inside an open dialog mounts with focus on the body,
- * left there by the removed input. Claim it so typing cannot reach the composer
- * behind the modal. On first open the dialog's own initial focus handles it.
+ * Keeps typing out of the composer behind the modal: a view that replaces another
+ * mounts with focus on the body, and enabling or disabling the input moves focus
+ * between it and the dialog. Focus the user put on another control stays there.
  */
 function claimFocusInOpenDialog(input: HTMLInputElement, disabled: boolean, isMount: boolean) {
   const active = input.ownerDocument.activeElement;

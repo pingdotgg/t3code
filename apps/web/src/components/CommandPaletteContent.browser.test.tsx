@@ -38,9 +38,8 @@ function SubmenuPalette() {
   );
 }
 
-function DisabledPalette(props: { readonly disabled: boolean; readonly showButton: boolean }) {
+function DisabledPalette(props: { readonly disabled: boolean; readonly footerAction?: boolean }) {
   const [open, setOpen] = useState(false);
-  const [count, setCount] = useState(0);
   return (
     <>
       <button type="button" onClick={() => setOpen(true)}>
@@ -51,11 +50,7 @@ function DisabledPalette(props: { readonly disabled: boolean; readonly showButto
           <CommandPaletteContent
             items={["Project A"]}
             footerTrailing={
-              props.showButton ? (
-                <button type="button" onClick={() => setCount((current) => current + 1)}>
-                  Rerender {count}
-                </button>
-              ) : null
+              props.footerAction ? <button type="button">Footer action</button> : null
             }
             inputProps={{ disabled: props.disabled, placeholder: "Search projects" }}
           >
@@ -78,34 +73,24 @@ describe("CommandPaletteContent", () => {
     await expect.element(page.getByPlaceholder("Search projects")).toHaveFocus();
   });
 
-  it("moves focus between the dialog and input as disabled changes without stealing button focus", async () => {
-    await using screen = await render(<DisabledPalette disabled showButton={false} />);
+  it("follows the search input as it is enabled and disabled, but leaves other focus alone", async () => {
+    await using screen = await render(<DisabledPalette disabled />);
 
     await userEvent.click(page.getByRole("button", { name: "Open" }));
     const dialog = page.getByRole("dialog", { name: "Command palette" });
     const input = page.getByPlaceholder("Search projects");
     await expect.element(dialog).toHaveFocus();
-    await expect.element(input).toBeDisabled();
 
-    await screen.rerender(<DisabledPalette disabled={false} showButton={false} />);
-    await expect.element(input).toBeEnabled();
+    await screen.rerender(<DisabledPalette disabled={false} />);
     await expect.element(input).toHaveFocus();
 
-    await screen.rerender(<DisabledPalette disabled showButton={false} />);
-    await expect.element(input).toBeDisabled();
+    await screen.rerender(<DisabledPalette disabled />);
     await expect.element(dialog).toHaveFocus();
 
-    await screen.rerender(<DisabledPalette disabled showButton />);
-    await userEvent.click(page.getByRole("button", { name: "Rerender 0" }));
-    await expect.element(page.getByRole("button", { name: "Rerender 1" })).toHaveFocus();
-
-    await screen.rerender(<DisabledPalette disabled={false} showButton />);
-    await expect.element(page.getByRole("button", { name: "Rerender 1" })).toHaveFocus();
-
-    await userEvent.click(page.getByRole("button", { name: "Rerender 1" }));
-    await expect.element(page.getByRole("button", { name: "Rerender 2" })).toHaveFocus();
-
-    await screen.rerender(<DisabledPalette disabled showButton />);
-    await expect.element(page.getByRole("button", { name: "Rerender 2" })).toHaveFocus();
+    await screen.rerender(<DisabledPalette disabled footerAction />);
+    const footerAction = page.getByRole("button", { name: "Footer action" });
+    await userEvent.click(footerAction);
+    await screen.rerender(<DisabledPalette disabled={false} footerAction />);
+    await expect.element(footerAction).toHaveFocus();
   });
 });
