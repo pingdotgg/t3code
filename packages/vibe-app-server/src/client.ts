@@ -183,7 +183,13 @@ export const make = Effect.fn("@t3tools/vibe-app-server/VibeAppServerClient.make
 
     initialize: (input: { clientName: string; clientVersion: string; capabilities?: unknown }) =>
       typed("initialize", InitializeResult, {
-        clientInfo: { name: input.clientName, version: input.clientVersion },
+        // Vibe ignores a browser sign-in for a client with no entrypoint; "programmatic" still
+        // prefers an API key from the environment.
+        clientInfo: {
+          name: input.clientName,
+          version: input.clientVersion,
+          entrypoint: "programmatic",
+        },
         capabilities: input.capabilities,
       }),
     initialized: () => protocol.notify("initialized", {}),
