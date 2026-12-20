@@ -405,18 +405,12 @@ export const make = Effect.gen(function* () {
       // whose baseline ref was later captured in Git.
       const parentCheckpoint =
         isSingleTurn && !hasStart
-          ? (projection.checkpoints.find(
+          ? projection.checkpoints.find(
               (checkpoint) =>
-                checkpoint.status === "ready" &&
+                checkpoint.status !== "stale" &&
                 checkpoint.scopeId === toCheckpoint.scopeId &&
                 checkpoint.ordinalWithinScope === toCheckpoint.ordinalWithinScope - 1,
-            ) ??
-            projection.checkpoints.find(
-              (checkpoint) =>
-                (checkpoint.status === "missing" || checkpoint.status === "error") &&
-                checkpoint.scopeId === toCheckpoint.scopeId &&
-                checkpoint.ordinalWithinScope === toCheckpoint.ordinalWithinScope - 1,
-            ))
+            )
           : undefined;
       const parentCheckpointRef =
         parentCheckpoint === undefined

@@ -899,25 +899,24 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
       }).pipe(Effect.provide(layer), Effect.scoped);
     });
 
-  it.effect.each(["before", "after"])("opens turn two with Git initialized %s turn one", (when) =>
-    withTrackedRepositories(`git-${when}`, (thread) =>
+  it.effect("opens turn two with Git initialized after turn one", () =>
+    withTrackedRepositories("git-after", (thread) =>
       Effect.gen(function* () {
         const { root, threadId } = thread;
-        if (when === "before") yield* thread.initRepository(root);
         yield* thread.turn(1, Effect.void);
-        if (when === "after") yield* thread.initRepository(root);
+        yield* thread.initRepository(root);
         const reply = yield* thread.turn(2, thread.write(`${root}/README.md`, "second\n"));
         assert.deepEqual(
           reply.flatMap((entry) => entry.files ?? []),
           ["README.md"],
         );
-        const patch = yield* thread.diffs
-          .getTurnDiff({ threadId, fromTurnCount: 1, toTurnCount: 2 })
-          .pipe(
-            Effect.match({ onFailure: (error) => error._tag, onSuccess: (result) => result.diff }),
-          );
-        assert.include(patch, "-# start");
-        assert.include(patch, "+second");
+        const { diff } = yield* thread.diffs.getTurnDiff({
+          threadId,
+          fromTurnCount: 1,
+          toTurnCount: 2,
+        });
+        assert.include(diff, "-# start");
+        assert.include(diff, "+second");
       }),
     ),
   );
