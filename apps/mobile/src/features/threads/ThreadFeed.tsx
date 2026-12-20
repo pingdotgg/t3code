@@ -60,6 +60,14 @@ import { SecretRequestCard } from "./SecretRequestCard";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { BotEmotionDotButton, BotEmotionInspector } from "./BotEmotionDot";
 import {
+  BOT_BUBBLE_ARRIVAL_STYLE,
+  BOT_BUBBLE_WIDTH_RATIO,
+  BotBubble,
+  type BotBubbleSide,
+  botBubbleContentWidth,
+  BotWorkingBubble,
+} from "./BotFeedBubbles";
+import {
   WorktreePreparingHeader,
   WorktreeSetupCard,
   WorktreeSetupDetails,
@@ -2139,6 +2147,8 @@ type AssistantMessageRowProps = {
   /** The row already plays its arrival, so the message does not fade in on top of it. */
   readonly arriving: boolean;
   readonly followsBotUpdate?: boolean;
+  /** Set in the bot's messages-only view, which draws the reply as a bubble this wide at most. */
+  readonly bubbleMaxWidth?: number | undefined;
   readonly detailRef: ScopedThreadRef | null;
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
@@ -2188,17 +2198,17 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
   const readAloudId = `${props.environmentId}:${props.threadId}:${message.id}`;
   // A sent reply's settled text takes the sent message's place: the same words, already shown.
   const enterAnimated = !props.arriving && !botMessage && isFreshTimestamp(message.createdAt);
-  const content = (
-    <Animated.View
-      className={cn(
-        showAssistantMeta && !failedRun ? "mb-5 px-1" : "mb-1 px-1",
-        hasWideBlock && "w-full",
-      )}
-      {...(enterAnimated ? { entering: FadeIn.duration(220) } : {})}
-    >
-      {props.followsBotUpdate ? <View className="mb-2.5 h-px bg-border" /> : null}
+  const { bubbleMaxWidth } = props;
+  const body = (
+    <>
       {renderedText.trim().length > 0 ? (
-        <MarkdownImageAvailableWidthContext value={props.markdownContentWidth}>
+        <MarkdownImageAvailableWidthContext
+          value={
+            bubbleMaxWidth === undefined
+              ? props.markdownContentWidth
+              : botBubbleContentWidth(bubbleMaxWidth, botMessage !== undefined)
+          }
+        >
           <AssistantMarkdownContent
             markdown={renderedText}
             environmentId={props.environmentId}
@@ -2221,10 +2231,42 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
         onPressPreview={props.onPressPreview}
         onPlaybackStart={props.onPlaybackStart}
       />
+    </>
+  );
+  const content = (
+    <Animated.View
+      className={
+        bubbleMaxWidth === undefined
+          ? cn(
+              showAssistantMeta && !failedRun ? "mb-5 px-1" : "mb-1 px-1",
+              hasWideBlock && "w-full",
+            )
+          : cn(
+              showAssistantMeta && !failedRun ? "mb-4" : "mb-2.5",
+              props.followsBotUpdate && "mt-1",
+            )
+      }
+      {...(enterAnimated ? { entering: FadeIn.duration(220) } : {})}
+    >
+      {bubbleMaxWidth === undefined ? (
+        <>
+          {props.followsBotUpdate ? <View className="mb-2.5 h-px bg-border" /> : null}
+          {body}
+        </>
+      ) : (
+        <BotBubble
+          tone="reply"
+          maxWidth={bubbleMaxWidth}
+          wide={hasWideBlock}
+          botMessage={botMessage}
+        >
+          {body}
+        </BotBubble>
+      )}
       {showAssistantMeta ? (
         <View className="mt-1">
           <View className="flex-row items-center gap-1">
-            {botMessage ? (
+            {botMessage && bubbleMaxWidth === undefined ? (
               <BotEmotionDotButton
                 meta={botMessage}
                 expanded={botInspectorOpen}
@@ -2265,9 +2307,11 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
               {props.formatMessageTime(message.updatedAt)}
             </Text>
           </View>
-          {botMessage && botInspectorOpen ? <BotEmotionInspector meta={botMessage} /> : null}
+          {botMessage && botInspectorOpen && bubbleMaxWidth === undefined ? (
+            <BotEmotionInspector meta={botMessage} />
+          ) : null}
         </View>
-      ) : botMessage ? (
+      ) : botMessage && bubbleMaxWidth === undefined ? (
         <View className="mt-1">
           <BotEmotionDotButton
             meta={botMessage}
@@ -2306,11 +2350,45 @@ const BotSentMessageRow = memo(function BotSentMessageRow(props: {
   readonly skills?: ReadonlyArray<SelectableMarkdownSkill>;
   readonly onCiteAssistantText?: (citation: AssistantCitation) => void;
   readonly onUseArtifactTemplate?: (template: CodexArtifactTemplate) => void;
+  /** Set in the bot's messages-only view, which draws the message as a bubble this wide at most. */
+  readonly bubbleMaxWidth?: number | undefined;
 }) {
   const [inspectorOpen, setInspectorOpen] = useState(false);
-  const { entry } = props;
+  const { entry, bubbleMaxWidth } = props;
   const botMessage = entry.botMessage;
   if (!botMessage) return null;
+  const markdown = (width: number) => (
+    <MarkdownImageAvailableWidthContext value={width}>
+      <AssistantMarkdownContent
+        markdown={entry.text}
+        environmentId={props.environmentId}
+        citationSource={{ threadId: props.threadId, messageId: MessageId.make(entry.itemId) }}
+        onCiteAssistantText={props.onCiteAssistantText}
+        markdownStyles={props.markdownStyles}
+        linkHandlers={props.markdownLinkHandlers}
+        onUseArtifactTemplate={props.onUseArtifactTemplate}
+        renderImage={props.renderMarkdownImage}
+        skills={props.skills}
+      />
+    </MarkdownImageAvailableWidthContext>
+  );
+
+  if (bubbleMaxWidth !== undefined) {
+    return (
+      <View
+        className={botMessage.final ? cn("mb-2.5", entry.followsBotUpdate && "mt-1") : "mb-1.5"}
+      >
+        <BotBubble
+          tone={botMessage.final ? "reply" : "update"}
+          maxWidth={bubbleMaxWidth}
+          wide={hasWideMarkdownBlock(entry.text, WIDE_MARKDOWN_BLOCK_OPTIONS)}
+          botMessage={botMessage}
+        >
+          {markdown(botBubbleContentWidth(bubbleMaxWidth, true))}
+        </BotBubble>
+      </View>
+    );
+  }
 
   if (!botMessage.final) {
     return (
@@ -2324,24 +2402,7 @@ const BotSentMessageRow = memo(function BotSentMessageRow(props: {
           />
           <View className="min-w-0 flex-1">
             <View className="opacity-75">
-              <MarkdownImageAvailableWidthContext
-                value={Math.max(120, props.markdownContentWidth - 28)}
-              >
-                <AssistantMarkdownContent
-                  markdown={entry.text}
-                  environmentId={props.environmentId}
-                  citationSource={{
-                    threadId: props.threadId,
-                    messageId: MessageId.make(entry.itemId),
-                  }}
-                  onCiteAssistantText={props.onCiteAssistantText}
-                  markdownStyles={props.markdownStyles}
-                  linkHandlers={props.markdownLinkHandlers}
-                  onUseArtifactTemplate={props.onUseArtifactTemplate}
-                  renderImage={props.renderMarkdownImage}
-                  skills={props.skills}
-                />
-              </MarkdownImageAvailableWidthContext>
+              {markdown(Math.max(120, props.markdownContentWidth - 28))}
             </View>
             {inspectorOpen ? <BotEmotionInspector meta={botMessage} /> : null}
           </View>
@@ -2353,19 +2414,7 @@ const BotSentMessageRow = memo(function BotSentMessageRow(props: {
   return (
     <View className="mb-1 px-1">
       {entry.followsBotUpdate ? <View className="mb-2.5 h-px bg-border" /> : null}
-      <MarkdownImageAvailableWidthContext value={props.markdownContentWidth}>
-        <AssistantMarkdownContent
-          markdown={entry.text}
-          environmentId={props.environmentId}
-          citationSource={{ threadId: props.threadId, messageId: MessageId.make(entry.itemId) }}
-          onCiteAssistantText={props.onCiteAssistantText}
-          markdownStyles={props.markdownStyles}
-          linkHandlers={props.markdownLinkHandlers}
-          onUseArtifactTemplate={props.onUseArtifactTemplate}
-          renderImage={props.renderMarkdownImage}
-          skills={props.skills}
-        />
-      </MarkdownImageAvailableWidthContext>
+      {markdown(props.markdownContentWidth)}
       <View className="mt-1">
         <BotEmotionDotButton
           meta={botMessage}
@@ -2440,6 +2489,8 @@ function renderFeedEntry(
     readonly workflowOpening: WorkflowOpening | null;
     readonly userMessageGrouping: GroupedThreadFeedRow["userMessageGrouping"];
     readonly arriving: boolean;
+    /** Set in the bot's messages-only view, which draws the bot's rows as bubbles this wide at most. */
+    readonly bubbleMaxWidth: number | undefined;
     readonly m: ReturnType<typeof useMessages>;
   },
 ) {
@@ -2546,6 +2597,18 @@ function renderFeedEntry(
     );
   }
 
+  if (entry.type === "thinking" && props.bubbleMaxWidth !== undefined) {
+    return (
+      <BotWorkingBubble
+        detailRef={props.detailRef}
+        maxWidth={props.bubbleMaxWidth}
+        label={entry.label}
+        providerStartingLabel={entry.providerStartingLabel}
+        streamingSource={entry.streamingSource}
+      />
+    );
+  }
+
   if (entry.type === "thinking") {
     return (
       <ThreadThinkingRow
@@ -2589,24 +2652,44 @@ function renderFeedEntry(
           skills={props.skills}
           onCiteAssistantText={props.onCiteAssistantText}
           onUseArtifactTemplate={props.onUseArtifactTemplate}
+          bubbleMaxWidth={props.bubbleMaxWidth}
         />
       );
     }
+    const sentText = (
+      <MarkdownImageAvailableWidthContext
+        value={
+          props.bubbleMaxWidth === undefined
+            ? props.markdownContentWidth
+            : botBubbleContentWidth(props.bubbleMaxWidth, false)
+        }
+      >
+        <AssistantMarkdownContent
+          markdown={entry.text}
+          environmentId={props.environmentId}
+          citationSource={{ threadId: props.threadId, messageId: MessageId.make(entry.itemId) }}
+          onCiteAssistantText={props.onCiteAssistantText}
+          markdownStyles={markdownStyles.assistant}
+          linkHandlers={props.markdownLinkHandlers}
+          onUseArtifactTemplate={props.onUseArtifactTemplate}
+          renderImage={props.renderMarkdownImage}
+          skills={props.skills}
+        />
+      </MarkdownImageAvailableWidthContext>
+    );
     return (
-      <View className="mb-1 px-1">
-        <MarkdownImageAvailableWidthContext value={props.markdownContentWidth}>
-          <AssistantMarkdownContent
-            markdown={entry.text}
-            environmentId={props.environmentId}
-            citationSource={{ threadId: props.threadId, messageId: MessageId.make(entry.itemId) }}
-            onCiteAssistantText={props.onCiteAssistantText}
-            markdownStyles={markdownStyles.assistant}
-            linkHandlers={props.markdownLinkHandlers}
-            onUseArtifactTemplate={props.onUseArtifactTemplate}
-            renderImage={props.renderMarkdownImage}
-            skills={props.skills}
-          />
-        </MarkdownImageAvailableWidthContext>
+      <View className={props.bubbleMaxWidth === undefined ? "mb-1 px-1" : "mb-2.5"}>
+        {props.bubbleMaxWidth === undefined ? (
+          sentText
+        ) : (
+          <BotBubble
+            tone="reply"
+            maxWidth={props.bubbleMaxWidth}
+            wide={hasWideMarkdownBlock(entry.text, WIDE_MARKDOWN_BLOCK_OPTIONS)}
+          >
+            {sentText}
+          </BotBubble>
+        )}
         {entry.text.trim().length > 0 ? (
           <View className="mt-1 flex-row items-center gap-1">
             <CopyTextButton
@@ -3229,6 +3312,7 @@ function renderFeedEntry(
         message={message}
         arriving={props.arriving}
         followsBotUpdate={entry.followsBotUpdate}
+        bubbleMaxWidth={props.bubbleMaxWidth}
         detailRef={props.detailRef}
         environmentId={props.environmentId}
         threadId={props.threadId}
@@ -3263,7 +3347,7 @@ function renderFeedEntry(
       />
     );
   }
-  return (
+  const workLog = (
     <ThreadWorkLog
       activities={entry.activities}
       continuesWorkLog={entry.continuesWorkLog}
@@ -3284,6 +3368,22 @@ function renderFeedEntry(
       renderReasoning={props.renderReasoning}
       onPressPreview={props.onPressPreview}
     />
+  );
+  const failures = entry.activities.flatMap(({ projectedItem: { item } }) =>
+    item.type === "error" && item.status === "failed" ? [item.failure] : [],
+  );
+  return props.bubbleMaxWidth !== undefined && failures.length === entry.activities.length ? (
+    <View className="mb-2.5">
+      <BotBubble
+        tone={failures[0]?.class === "usage_limit" ? "limit" : "failure"}
+        maxWidth={props.bubbleMaxWidth}
+        wide
+      >
+        {workLog}
+      </BotBubble>
+    </View>
+  ) : (
+    workLog
   );
 }
 
@@ -3679,6 +3779,8 @@ function DisclosureRow(props: {
   layout: DisclosureLayout | null;
   dimmed: boolean;
   arriving: boolean;
+  /** The bubble's side in the bot's messages-only view, whose arrivals grow out of its corner. */
+  arrivalSide: BotBubbleSide | undefined;
   flashing: boolean;
   children: ReactNode;
 }) {
@@ -3738,7 +3840,9 @@ function DisclosureRow(props: {
             : props.flashing
               ? ROW_FLASH_STYLE
               : props.arriving
-                ? ROW_ARRIVAL_STYLE
+                ? props.arrivalSide === undefined
+                  ? ROW_ARRIVAL_STYLE
+                  : BOT_BUBBLE_ARRIVAL_STYLE[props.arrivalSide]
                 : undefined
       }
     >
@@ -4750,6 +4854,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const botConversation = isBotThreadId(props.threadId);
   const isArriving = botConversation ? observeFeedArrivals(groupedFeed) : noFeedArrivals;
   const messagesOnly = props.botCleanView !== undefined;
+  const bubbleMaxWidth = messagesOnly ? contentWidth * BOT_BUBBLE_WIDTH_RATIO : undefined;
   // The steps of a run come too fast to rise one by one, so outside the messages-only view only
   // messages do. A sent reply's settled text takes the sent message's place and does not arrive.
   // An arrival also drops the fresh-row `entering`, which keeps a row hidden until the UI thread
@@ -5350,7 +5455,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       case "work-toggle":
         return entry.thought || entry.streamingThoughtItemId ? undefined : WORK_GROUP_TOGGLE_HEIGHT;
       case "thinking":
-        return WORK_GROUP_TOGGLE_HEIGHT;
+        // The messages-only view draws it as a taller pill, which the list measures.
+        return bubbleMaxWidth === undefined ? WORK_GROUP_TOGGLE_HEIGHT : undefined;
       case "activity-group":
         if (entry.activities[0]?.projectedItem.item.type === "subagent") {
           return undefined;
@@ -5451,6 +5557,13 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       index={info.index}
       layout={disclosureLayout}
       arriving={!reduceMotion && rowArrives(info.item)}
+      arrivalSide={
+        bubbleMaxWidth === undefined
+          ? undefined
+          : info.item.type === "message" && info.item.message.role === "user"
+            ? "end"
+            : "start"
+      }
       flashing={info.item.id === flashRowId}
       // Messages waiting to send are this device's own, so they stay clear.
       dimmed={
@@ -5492,6 +5605,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             detailRef: props.detailRef,
             userMessageGrouping: info.item.userMessageGrouping,
             arriving: rowArrives(info.item),
+            bubbleMaxWidth,
             formatMessageTime,
             environmentId: props.environmentId,
             dispatchingMessageId: props.dispatchingMessageId,

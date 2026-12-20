@@ -29,9 +29,11 @@ import Animated, {
   runOnJS,
   useAnimatedStyle,
   useSharedValue,
+  withSpring,
   withTiming,
 } from "react-native-reanimated";
 import { SafeAreaInsetsContext, useSafeAreaInsets } from "react-native-safe-area-context";
+import { withUniwind } from "uniwind";
 
 import { LoadingScreen } from "../../components/LoadingScreen";
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -40,6 +42,7 @@ import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { IconButton } from "../../components/ui/IconButton";
 import { Menu } from "../../components/ui/Menu";
+import { themeColorWithAlpha } from "../../lib/mobileTheme";
 import {
   NativeColumnLayoutMetricsContext,
   useNativeColumnLayoutMetrics,
@@ -63,8 +66,13 @@ import { InspectorContentScope } from "../threads/thread-inspector-preview";
 import { resolveNewThreadRuntimeMode } from "../threads/thread-settings-options";
 import { BotWorkPanel, useBotQuestions, useBotWorkDrawer } from "./BotWorkPanel";
 
-const OPEN_TIMING = { duration: 280, easing: Easing.out(Easing.cubic) };
+// Critically damped like the desktop's floating bot window, so it settles without a bounce and a
+// released drag carries its speed into the return. A fast flick could still carry the sheet past
+// its top, which would open a gap under it, so the spring stops there.
+const OPEN_SPRING = { duration: 420, dampingRatio: 1, overshootClamping: true };
 const CLOSE_TIMING = { duration: 220, easing: Easing.in(Easing.cubic) };
+// Below this width the header drops its labels, which otherwise squeeze the machine's name out.
+const COMPACT_HEADER_WIDTH = 420;
 const DRAG_CLOSE_DISTANCE = 72;
 const DRAG_CLOSE_VELOCITY = 700;
 const BACKDROP_COLOR = {
@@ -107,7 +115,7 @@ export function BotSheetRouteScreen(props: StaticScreenProps<BotSheetParams>) {
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts the one-shot slide up on the UI thread when the sheet mounts
   useEffect(() => {
-    offset.value = withTiming(0, OPEN_TIMING);
+    offset.value = withSpring(0, OPEN_SPRING);
   }, [offset]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- holds the route while the sheet slides down, whichever way it was closed
   useEffect(
@@ -136,7 +144,7 @@ export function BotSheetRouteScreen(props: StaticScreenProps<BotSheetParams>) {
         if (event.translationY > DRAG_CLOSE_DISTANCE || event.velocityY > DRAG_CLOSE_VELOCITY) {
           runOnJS(requestClose)();
         } else {
-          offset.value = withTiming(0, OPEN_TIMING);
+          offset.value = withSpring(0, { ...OPEN_SPRING, velocity: event.velocityY });
         }
       }),
   );
@@ -199,6 +207,7 @@ export function BotSheetRouteScreen(props: StaticScreenProps<BotSheetParams>) {
                 </InspectorContentScope>
               </BelowSheetHeader>
             </View>
+            <SheetHeaderFade colorClassName="accent-screen" />
             <BotWorkPanel drawer={workDrawer} environmentId={environmentId} threadId={threadId} />
           </View>
         </GestureDetector>
@@ -230,6 +239,12 @@ function BotSheetHeader(props: {
   const cleanView = useAtomValue(botCleanViewAtom);
   const savePreferences = useAtomCommand(saveMobilePreferences);
   const messages = useMessages();
+  const compact = useWindowDimensions().width < COMPACT_HEADER_WIDTH;
+  const folderLocked =
+    !canUpdate ||
+    current?.connection.phase !== "connected" ||
+    !config ||
+    isManagedSettingPath(config.managedPolicy, "botDirectory");
   const editFolder = () => {
     if (!config) return;
     Dialog.prompt({
@@ -255,7 +270,7 @@ function BotSheetHeader(props: {
     });
   };
   return (
-    <View className="min-h-12 flex-row items-center gap-2 border-b border-border-subtle pl-3 pr-1">
+    <View className="min-h-12 flex-row items-center gap-2 pl-3 pr-1">
       <Menu
         accessibilityLabel={gt`Choose the bot's machine`}
         className="min-w-0 shrink"
@@ -288,7 +303,7 @@ function BotSheetHeader(props: {
           className="min-h-[48px] min-w-0 flex-row items-center gap-1.5 active:opacity-70"
         >
           <SymbolView name="robot" size={16} tintColorClassName="accent-icon-muted" />
-          <Text className="text-sm text-foreground-muted">{gt`Machine`}</Text>
+          {compact ? null : <Text className="text-sm text-foreground-muted">{gt`Machine`}</Text>}
           <Text numberOfLines={1} className="shrink text-sm font-t3-bold text-foreground">
             {machine}
           </Text>
@@ -296,20 +311,24 @@ function BotSheetHeader(props: {
         </Pressable>
       </Menu>
       <View className="flex-1" />
-      <Pressable
-        accessibilityRole="button"
-        disabled={
-          !canUpdate ||
-          current?.connection.phase !== "connected" ||
-          !config ||
-          isManagedSettingPath(config.managedPolicy, "botDirectory")
-        }
-        onPress={editFolder}
-        className="min-h-[48px] flex-row items-center gap-1.5 px-1 active:opacity-70 disabled:opacity-50"
-      >
-        <SymbolView name="folder" size={16} tintColorClassName="accent-icon-muted" />
-        <Text className="text-sm font-t3-medium text-foreground">{gt`Bot folder`}</Text>
-      </Pressable>
+      {compact ? (
+        <IconButton
+          icon="folder"
+          accessibilityLabel={gt`Bot folder`}
+          disabled={folderLocked}
+          onPress={editFolder}
+        />
+      ) : (
+        <Pressable
+          accessibilityRole="button"
+          disabled={folderLocked}
+          onPress={editFolder}
+          className="min-h-[48px] flex-row items-center gap-1.5 px-1 active:opacity-70 disabled:opacity-50"
+        >
+          <SymbolView name="folder" size={16} tintColorClassName="accent-icon-muted" />
+          <Text className="text-sm font-t3-medium text-foreground">{gt`Bot folder`}</Text>
+        </Pressable>
+      )}
       <BotWorkButton
         environmentId={props.environmentId}
         shown={props.workShown}
@@ -372,6 +391,23 @@ function BotWorkButton(props: {
     </View>
   );
 }
+
+/** Fades the conversation out under the header, which has no rule of its own. */
+const SheetHeaderFade = withUniwind(
+  function SheetHeaderFadeView({ color }: { color?: string }) {
+    if (!color) return null;
+    return (
+      <View
+        pointerEvents="none"
+        className="absolute inset-x-0 top-0 h-3"
+        style={{
+          experimental_backgroundImage: `linear-gradient(to bottom, ${color}, ${themeColorWithAlpha(color, 0)})`,
+        }}
+      />
+    );
+  },
+  { color: { fromClassName: "colorClassName", styleProperty: "accentColor" } },
+);
 
 /** The sheet's header already sits below the status bar, so the thread below starts at its edge. */
 function BelowSheetHeader(props: { readonly children: ReactNode }) {
