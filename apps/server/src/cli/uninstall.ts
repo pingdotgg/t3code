@@ -386,7 +386,9 @@ const runUninstall = Effect.fn("cli.uninstall.run")(function* (input: {
       }),
     ).pipe(Effect.provide(ProcessRunner.layer), Effect.mapError(notRemoved));
     if (result.code === WSL_RUNTIME_CACHE_IN_USE_EXIT_CODE) {
-      yield* Console.log(`Left ${wslRuntimeDir}: a T3 Code backend is running from it.`);
+      yield* Console.log(
+        `Left WSL runtimes under ${wslRuntimeDir}: the desktop app is using them.`,
+      );
     } else if (result.code === WSL_RUNTIME_CACHE_LINKED_KEPT_EXIT_CODE) {
       yield* Console.log(
         `Removed the unused WSL runtimes under ${wslRuntimeDir}. Kept the one the desktop app's t3 command uses.`,

@@ -120,9 +120,10 @@ export const WSL_RUNTIME_CACHE_IN_USE_EXIT_CODE = 3;
 export const WSL_RUNTIME_CACHE_LINKED_KEPT_EXIT_CODE = 4;
 
 /**
- * Removes the cache unless a process runs from it or an install holds a lock in it: the desktop
- * app's WSL backend runs from there. The desktop's `t3` command runs the linked runtime, so that
- * one and the link stay. Runs under `sh`.
+ * Removes the cache the desktop app stages for its WSL backend, leaving what is in use: nothing
+ * goes while a process runs from it, and a runtime stays while an install holds its lock or a
+ * backend selected it within the grace period. The desktop's `t3` command runs the linked
+ * runtime, so that one and the link stay. Runs under `sh`.
  */
 export const buildWslRuntimeRemoveScript = (t3Home: string): string =>
   [
@@ -136,24 +137,49 @@ export const buildWslRuntimeRemoveScript = (t3Home: string): string =>
     'if grep -qF -e "$runtime_parent/" -e "$real_parent/" /proc/[0-9]*/cmdline 2>/dev/null; then',
     `  exit ${String(WSL_RUNTIME_CACHE_IN_USE_EXIT_CODE)}`,
     "fi",
-    'for install_lock in "$runtime_parent"/.sha256-*.install.lock; do',
-    '  [ -f "$install_lock" ] || continue',
-    '  exec 9< "$install_lock"',
-    `  flock -n 9 || exit ${String(WSL_RUNTIME_CACHE_IN_USE_EXIT_CODE)}`,
-    "done",
     `linked_runtime=$(readlink "$runtime_parent/${WSL_RUNTIME_CURRENT_LINK}" 2>/dev/null || true)`,
     'case "$linked_runtime" in',
     "  */*) linked_runtime= ;;",
     '  sha256-*) [ -d "$runtime_parent/$linked_runtime" ] || linked_runtime= ;;',
     "  *) linked_runtime= ;;",
     "esac",
-    'if [ -z "$linked_runtime" ]; then',
-    '  rm -rf -- "$runtime_parent"',
-    "  exit 0",
-    "fi",
-    'for entry in "$runtime_parent"/sha256-* "$runtime_parent"/.sha256-*; do',
-    '  [ "$entry" != "$runtime_parent/$linked_runtime" ] || continue',
-    '  rm -rf -- "$entry"',
+    "in_use=0",
+    // Each runtime goes under its own install lock, as in pruning: one descriptor holds one lock.
+    'for candidate in "$runtime_parent"/sha256-*; do',
+    '  [ -d "$candidate" ] || continue',
+    "  candidate_name=${candidate##*/}",
+    '  [ "$candidate_name" != "$linked_runtime" ] || continue',
+    '  candidate_lock="$runtime_parent/.${candidate_name}.install.lock"',
+    '  exec 9> "$candidate_lock"',
+    "  if ! flock -n 9; then",
+    "    in_use=1",
+    "    continue",
+    "  fi",
+    `  selected_marker="$candidate/${WSL_RUNTIME_SELECTED_MARKER}"`,
+    `  if [ -f "$selected_marker" ] && find "$selected_marker" -maxdepth 0 -mmin -${String(WSL_RUNTIME_SELECTION_GRACE_MINUTES)} -print -quit | grep -q .; then`,
+    "    flock -u 9",
+    "    in_use=1",
+    "    continue",
+    "  fi",
+    '  rm -rf -- "$candidate"',
+    '  rm -f -- "$candidate_lock"',
+    "  flock -u 9",
     "done",
-    `exit ${String(WSL_RUNTIME_CACHE_LINKED_KEPT_EXIT_CODE)}`,
+    // An install holds its lock before its runtime directory exists.
+    'for install_lock in "$runtime_parent"/.sha256-*.install.lock; do',
+    '  [ -f "$install_lock" ] || continue',
+    "  locked_runtime=${install_lock##*/.}",
+    '  locked_runtime="$runtime_parent/${locked_runtime%.install.lock}"',
+    '  [ ! -e "$locked_runtime" ] || continue',
+    '  exec 9< "$install_lock"',
+    "  if ! flock -n 9; then",
+    "    in_use=1",
+    "    continue",
+    "  fi",
+    '  [ -e "$locked_runtime" ] || rm -f -- "$install_lock"',
+    "  flock -u 9",
+    "done",
+    `[ "$in_use" = 0 ] || exit ${String(WSL_RUNTIME_CACHE_IN_USE_EXIT_CODE)}`,
+    `[ -z "$linked_runtime" ] || exit ${String(WSL_RUNTIME_CACHE_LINKED_KEPT_EXIT_CODE)}`,
+    'rm -rf -- "$runtime_parent"',
   ].join("\n");

@@ -165,6 +165,7 @@ it.layer(layerTest)("t3 uninstall command", (it) => {
         if (HostProcess.Platform.defaultValue() === "linux") {
           assert.deepStrictEqual((yield* fs.readDirectory(wslRuntime)).toSorted(), [
             ".prune.lock",
+            ".sha256-linked.install.lock",
             "current",
             "sha256-linked",
           ]);
@@ -182,7 +183,7 @@ it.layer(layerTest)("t3 uninstall command", (it) => {
 it.layer(NodeServices.layer)("t3 uninstall WSL runtimes", (it) => {
   // The desktop app's WSL backend and its `t3` command run from this directory.
   it.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
-    "removes unlinked WSL runtimes only once no process runs from them",
+    "removes WSL runtimes only once no process runs from them and none was just selected",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -190,6 +191,11 @@ it.layer(NodeServices.layer)("t3 uninstall WSL runtimes", (it) => {
         const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-uninstall-wsl-test-" });
         const runtime = path.join(baseDir, "wsl-runtime", "sha256-live");
         yield* fs.makeDirectory(runtime, { recursive: true });
+        // Selected by a desktop whose backend has not started yet.
+        const selected = path.join(baseDir, "wsl-runtime", "sha256-selected");
+        yield* fs.makeDirectory(selected, { recursive: true });
+        const marker = path.join(selected, ".t3code-wsl-runtime-selected");
+        yield* fs.writeFileString(marker, "");
         const remove = () =>
           NodeChildProcess.spawnSync("sh", ["-s"], {
             input: buildWslRuntimeRemoveScript(baseDir),
@@ -207,6 +213,11 @@ it.layer(NodeServices.layer)("t3 uninstall WSL runtimes", (it) => {
           backend.once("exit", () => resume(Effect.void));
           backend.kill("SIGKILL");
         });
+        assert.strictEqual(remove(), 3);
+        assert.isFalse(yield* fs.exists(runtime));
+        assert.isTrue(yield* fs.exists(selected));
+
+        yield* fs.utimes(marker, 0, 0);
         assert.strictEqual(remove(), 0);
         assert.isFalse(yield* fs.exists(path.join(baseDir, "wsl-runtime")));
       }),
