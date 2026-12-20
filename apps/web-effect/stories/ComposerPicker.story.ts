@@ -21,7 +21,7 @@ import { MeasurePermissionsFit } from "../src/components/composer/permissionsFit
 import * as SettingsCoreApi from "../src/services/SettingsCoreApi.ts";
 import { PlayServers, PRIMARY_ENVIRONMENT_ID } from "../testkit/PlayApp.ts";
 import { answer } from "../testkit/FakeWire.ts";
-import { CODEX_ENCODED, type FakeServer, provider, replay } from "../testkit/FakeServer.ts";
+import { CODEX_ENCODED, codex, type FakeServer, provider, replay } from "../testkit/FakeServer.ts";
 
 import {
   HostedComposer,
@@ -614,3 +614,47 @@ it.effect("a picked model starts with the traits last chosen for it, as apps/web
     ),
   );
 });
+
+it.effect(
+  "a custom endpoint's initials keep a flag or a joined emoji whole, as apps/web [#50979]",
+  () => {
+    const endpoint = (instanceId: string, driver: string, displayName: string) =>
+      provider({
+        instanceId,
+        driver,
+        displayName,
+        models: [{ slug: "default", name: "Default", isCustom: false, capabilities: null }],
+      });
+    const option = (instanceId: string, label: string) => ({
+      provider: ProviderInstanceId.make(instanceId),
+      providerLabel: label,
+      model: "default",
+      modelLabel: "Default",
+    });
+    return Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedComposer, {
+        ...threadComposerProps,
+        modelOptions: [...modelOptions, option("tokyo", "🇯🇵 Tokyo"), option("home", "👨‍👩‍👧 Home")],
+      });
+      yield* play.click(HtmlLocator.role("button", { name: /^GPT-5/ }));
+      yield* play.expect(Locator.text("🇯🇵T")).toExist();
+      yield* play.expect(Locator.text("👨‍👩‍👧H")).toExist();
+    }).pipe(
+      Effect.provide(
+        composerApp({
+          url: "/threads/thread-1",
+          primary: {
+            serverConfig: {
+              providers: [
+                replay,
+                codex,
+                endpoint("tokyo", "openaiCompatible", "🇯🇵 Tokyo"),
+                endpoint("home", "someUnknownDriver", "👨‍👩‍👧 Home"),
+              ],
+            },
+          },
+        }),
+      ),
+    );
+  },
+);
