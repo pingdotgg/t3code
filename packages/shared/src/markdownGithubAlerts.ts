@@ -14,7 +14,7 @@ interface MarkdownAstNode {
 export const GITHUB_ALERT_MARKER = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?:\r\n|\r|\n|$)/i;
 const ALERT_LINE_PREFIX = /^[ \t]*(?:\r\n|\r|\n)((?:[ \t]*>)*[ \t]*)/;
 
-function readGithubAlert(node: MarkdownAstNode, source: string | undefined): void {
+function readGithubAlert(node: MarkdownAstNode, source: string): void {
   if (node.type !== "blockquote" || node.data?.hProperties?.dataAlert) return;
   const paragraph = node.children?.[0];
   const text = paragraph?.children?.[0];
@@ -33,17 +33,10 @@ function readGithubAlert(node: MarkdownAstNode, source: string | undefined): voi
     const start = text.position?.start;
     if (text.position && start?.offset !== undefined) {
       const markerEnd = start.offset + match[0].replace(/[\r\n]+$/, "").length;
-      const limit =
-        source === undefined
-          ? 0
-          : Math.min(text.position.end?.offset ?? source.length, source.length);
-      const prefix =
-        source !== undefined && markerEnd <= limit
-          ? ALERT_LINE_PREFIX.exec(source.slice(markerEnd, limit))
-          : null;
+      const prefix = ALERT_LINE_PREFIX.exec(source.slice(markerEnd, text.position.end?.offset));
       text.position.start = {
         line: start.line + 1,
-        column: prefix ? 1 + (prefix[1]?.length ?? 0) : 1,
+        column: 1 + (prefix?.[1]?.length ?? 0),
         offset: prefix ? markerEnd + prefix[0].length : start.offset + match[0].length,
       };
     }
@@ -66,8 +59,9 @@ function readGithubAlert(node: MarkdownAstNode, source: string | undefined): voi
 }
 
 export function remarkGithubAlerts() {
-  return (tree: MarkdownAstNode, file?: unknown) => {
-    const source = file === undefined ? undefined : String(file).replace(/^\uFEFF/, "");
+  return (tree: MarkdownAstNode, file: unknown) => {
+    // Source offsets skip a byte order mark, as remark-parse drops it.
+    const source = String(file).replace(/^\uFEFF/, "");
     const visit = (node: MarkdownAstNode) => {
       node.children?.forEach(visit);
       readGithubAlert(node, source);

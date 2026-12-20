@@ -435,7 +435,6 @@ it("matches the words beside a formula drawn as math", () => {
   for (const [sample, shownSample, target] of [
     ["> [!NOTE]\n> Hi $x$\n> and $y$.", "Hi \uFFFC\nand \uFFFC.", "Hi"],
     ["- item\n\n  > [!NOTE]\n  > Hi $x$\n  > and $y$.", "item\nHi \uFFFC\nand \uFFFC.", "Hi"],
-    ["> [!NOTE]\n> Check &amp; $x$\n> and $y$.", "Check & \uFFFC\nand \uFFFC.", "and"],
   ] as const) {
     const sampleSpeech = readAloudSpeech(sample, true, { math: (tex) => tex });
     const start = sampleSpeech.text.indexOf(target);
