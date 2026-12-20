@@ -730,13 +730,18 @@ describe("extractTerminalLinks", () => {
     ).toEqual([{ kind: "path", text, start: 0, end: text.length }]);
   });
 
-  it.each([
+  it.each<[string, string, string?]>([
     ["Error: g.dot: syntax error in line 3 near '->'", "g.dot"],
     ["Error: graphs/g.gv: syntax error in line 3 near '->'", "graphs/g.gv"],
     ["Error: my app/g.dot: syntax error in line 3 near ';'", "my app/g.dot"],
     ["Error: /tmp/my app/g.dot: syntax error in line 3 near ';'", "/tmp/my app/g.dot"],
-  ])("opens the graph file of the Graphviz error %j at its line", (line, path) => {
-    expect(extractTerminalLinks(line)).toEqual([
+    [
+      "Error: /work/My App/diagrams/my graph.dot: syntax error in line 3 near ';'",
+      "/work/My App/diagrams/my graph.dot",
+      "/work/My App",
+    ],
+  ])("opens the graph file of the Graphviz error %j at its line", (line, path, folder) => {
+    expect(extractTerminalLinks(line, folder)).toEqual([
       { kind: "path", text: `${path}:3`, start: 7, end: 7 + path.length },
     ]);
   });
