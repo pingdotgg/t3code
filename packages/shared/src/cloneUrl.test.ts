@@ -105,6 +105,7 @@ describe("cloneUrlForProtocol", () => {
     "git@ssh.dev.azure.com:v3/Fabrikam/Project1/fab_repo",
     "ssh://git@ssh.dev.azure.com/v3/Fabrikam/Project1/fab_repo",
     "git@SSH.DEV.AZURE.COM:v3/Fabrikam/Project1/fab_repo",
+    "git@ssh.dev.azure.com:v3/Fabrikam/Project1/fab_repo/",
   ])("uses Azure's HTTPS host and repository path for %s", (url) => {
     expect(cloneUrlForProtocol(url, "https")).toBe(
       "https://dev.azure.com/Fabrikam/Project1/_git/fab_repo",
@@ -118,6 +119,10 @@ describe("cloneUrlForProtocol", () => {
     ],
     [
       "https://dev.azure.com/Fabrikam/Project1/_git/fab_repo",
+      "git@ssh.dev.azure.com:v3/Fabrikam/Project1/fab_repo",
+    ],
+    [
+      "https://dev.azure.com/Fabrikam/Project1/_git/fab_repo/",
       "git@ssh.dev.azure.com:v3/Fabrikam/Project1/fab_repo",
     ],
     [
