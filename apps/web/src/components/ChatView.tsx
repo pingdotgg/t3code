@@ -2211,7 +2211,12 @@ export default function ChatView(props: ChatViewProps) {
     turnDiffSummaries.some((summary) => summary.repositories !== undefined);
   // Provider-native subagents cannot take messages; approvals and questions go to the top-level parent.
   const showProviderSubagentBar = isProviderSubagent;
-  const composerMounted = !showProviderSubagentBar;
+  // Drafts follow a moved thread unless its destination was switched off. Editing here
+  // would put new text on the unreachable continuation as soon as it is pasted.
+  const showMovedThreadNotice =
+    activeThreadShell?.handoff?.state === "departed" &&
+    environmentById.get(activeThreadShell.handoff.environmentId)?.entry.enabled === true;
+  const composerMounted = !showProviderSubagentBar && !showMovedThreadNotice;
   const providerSubagentModels = selectedProviderEntry?.models ?? EMPTY_PROVIDER_MODELS;
   // Providers can report dated model ids or aliases.
   const providerSubagentModelSlug = selectedProviderEntry
@@ -2240,7 +2245,7 @@ export default function ChatView(props: ChatViewProps) {
     shouldShowComposerContextStrip({
       isDraftHeroState,
       persistInActiveThreads: settings.persistComposerContextStrip,
-      hasActiveProject: activeProject !== null && !showProviderSubagentBar,
+      hasActiveProject: activeProject !== null && composerMounted,
       isGitRepo,
       showEnvironmentIndicator: showComposerEnvironmentIndicator,
     });
@@ -3779,10 +3784,7 @@ export default function ChatView(props: ChatViewProps) {
     openExpandedImagePreview(routeThreadKey, preview);
   });
   const canAttachPreviewFile =
-    canOperateThread &&
-    supportsAttachmentUploads &&
-    !isProviderSubagent &&
-    activeThreadRef !== null;
+    canOperateThread && supportsAttachmentUploads && composerMounted && activeThreadRef !== null;
   const onAttachPreviewFile = useStableCallback(async (readFile: () => Promise<File>) => {
     const composer = composerRef.current;
     if (!canAttachPreviewFile || !composer?.acceptsNewAttachments) return;
@@ -4486,6 +4488,9 @@ export default function ChatView(props: ChatViewProps) {
                                   ) : null
                                 }
                               />
+                            ) : null}
+                            {showMovedThreadNotice ? (
+                              <ComposerBannerStack items={composerBannerItems} detached />
                             ) : null}
                             {!composerMounted ? null : (
                               <ChatComposer
