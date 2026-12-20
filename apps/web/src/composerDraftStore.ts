@@ -3185,7 +3185,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                     mappedDraftId !== draftId || logicalKey === mappingKey,
                 ),
               );
-            if (!options?.preserveProjectDraft || !previousThreadKeyForLogicalProject) {
+            if (!options?.preserveProjectDraft) {
               nextLogicalProjectDraftThreadKeyByLogicalProjectKey[mappingKey] = draftId;
             }
             const nextDraftThreadsByThreadKey: Record<string, DraftThreadState> = {
