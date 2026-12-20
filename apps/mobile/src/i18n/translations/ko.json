@@ -13793,5 +13793,27 @@
   "35191466396e93e0": ["지금 +", ["percent"], "%"],
   "eb1790e015a8b351": ["+", ["percent"], "% 곧 초기화됨"],
   "8e371011c030c973": [["duration"], " 후 +", ["percent"], "%"],
-  "69b9a667f6add019": [["source"], "의 참조"]
+  "69b9a667f6add019": [["source"], "의 참조"],
+  "dfa093e2e29e708f": [
+    ["count", "plural", { "other": ["제공자 CLI ", ["count"], "개 설치를 시도함"] }]
+  ],
+  "cd4ee2b42d9bf8b2": [["count", "plural", { "other": ["제공자 CLI ", ["count"], "개를 설치함"] }]],
+  "fea1df082d87879a": [
+    ["count", "plural", { "other": ["제공자 CLI ", ["count"], "개 설치를 시작함"] }]
+  ],
+  "82face1950d3ee67": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "제공자 CLI 설치를 시작함",
+        "declined": "제공자 CLI 설치를 거부함",
+        "failed": "제공자 CLI를 설치하지 못함",
+        "inProgress": "제공자 CLI를 설치하는 중",
+        "other": "제공자 CLI를 설치하는 중",
+        "stopped": "제공자 CLI 설치를 중지함"
+      }
+    ]
+  ],
+  "fdfe58c7e63a0fd2": "제공자 CLI 설치"
 }

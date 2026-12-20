@@ -23975,5 +23975,50 @@
     ]
   ],
   "945d51eefb352167": "Ein Gast hat diesem Thread eine Nachricht geschickt. Sieh sie dir an, bevor du den Thread zurückstellst.",
-  "1e7db752035af50b": "Dieser Thread startet noch eine Runde. Versuch es erneut, sobald er läuft."
+  "1e7db752035af50b": "Dieser Thread startet noch eine Runde. Versuch es erneut, sobald er läuft.",
+  "dfa093e2e29e708f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Installation von ", ["count"], " Anbieter-CLI versucht"],
+        "other": ["Installation von ", ["count"], " Anbieter-CLIs versucht"]
+      }
+    ]
+  ],
+  "cd4ee2b42d9bf8b2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["", ["count"], " Anbieter-CLI installiert"],
+        "other": ["", ["count"], " Anbieter-CLIs installiert"]
+      }
+    ]
+  ],
+  "fea1df082d87879a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Installation von ", ["count"], " Anbieter-CLI gestartet"],
+        "other": ["Installation von ", ["count"], " Anbieter-CLIs gestartet"]
+      }
+    ]
+  ],
+  "82face1950d3ee67": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Installation der Anbieter-CLI gestartet",
+        "declined": "Installieren der Anbieter-CLI abgelehnt",
+        "failed": "Anbieter-CLI konnte nicht installiert werden",
+        "inProgress": "Anbieter-CLI wird installiert",
+        "other": "Anbieter-CLI wird installiert",
+        "stopped": "Installieren der Anbieter-CLI abgebrochen"
+      }
+    ]
+  ],
+  "fdfe58c7e63a0fd2": "Anbieter-CLI installieren"
 }

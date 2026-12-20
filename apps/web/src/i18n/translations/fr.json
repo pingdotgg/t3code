@@ -24012,5 +24012,50 @@
     ]
   ],
   "945d51eefb352167": "Un invité a envoyé un message à ce fil. Consultez-le avant de reporter le fil.",
-  "1e7db752035af50b": "Ce fil est encore en train de démarrer un tour. Réessayez une fois qu’il est en cours."
+  "1e7db752035af50b": "Ce fil est encore en train de démarrer un tour. Réessayez une fois qu’il est en cours.",
+  "dfa093e2e29e708f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative d’installation de ", ["count"], " CLI de fournisseur"],
+        "other": ["Tentative d’installation de ", ["count"], " CLI de fournisseurs"]
+      }
+    ]
+  ],
+  "cd4ee2b42d9bf8b2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " CLI de fournisseur installée"],
+        "other": [["count"], " CLI de fournisseurs installées"]
+      }
+    ]
+  ],
+  "fea1df082d87879a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Installation de ", ["count"], " CLI de fournisseur lancée"],
+        "other": ["Installation de ", ["count"], " CLI de fournisseurs lancée"]
+      }
+    ]
+  ],
+  "82face1950d3ee67": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Installation d’une CLI de fournisseur lancée",
+        "declined": "Installation d’une CLI de fournisseur refusée",
+        "failed": "Impossible d’installer une CLI de fournisseur",
+        "inProgress": "Installation d’une CLI de fournisseur",
+        "other": "Installation d’une CLI de fournisseur",
+        "stopped": "Installation d’une CLI de fournisseur arrêtée"
+      }
+    ]
+  ],
+  "fdfe58c7e63a0fd2": "Installer une CLI de fournisseur"
 }

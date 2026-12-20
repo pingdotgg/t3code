@@ -23904,5 +23904,50 @@
     ]
   ],
   "945d51eefb352167": "Un invitado envió un mensaje a este hilo. Revísalo antes de posponer el hilo.",
-  "1e7db752035af50b": "Este hilo aún está iniciando un turno. Vuelve a intentarlo cuando esté en ejecución."
+  "1e7db752035af50b": "Este hilo aún está iniciando un turno. Vuelve a intentarlo cuando esté en ejecución.",
+  "dfa093e2e29e708f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Se intentó instalar ", ["count"], " CLI de proveedor"],
+        "other": ["Se intentó instalar ", ["count"], " CLI de proveedores"]
+      }
+    ]
+  ],
+  "cd4ee2b42d9bf8b2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Se instaló ", ["count"], " CLI de proveedor"],
+        "other": ["Se instalaron ", ["count"], " CLI de proveedores"]
+      }
+    ]
+  ],
+  "fea1df082d87879a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Se empezó a instalar ", ["count"], " CLI de proveedor"],
+        "other": ["Se empezaron a instalar ", ["count"], " CLI de proveedores"]
+      }
+    ]
+  ],
+  "82face1950d3ee67": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Se empezó a instalar una CLI de proveedor",
+        "declined": "Se rechazó instalar una CLI de proveedor",
+        "failed": "No se pudo instalar una CLI de proveedor",
+        "inProgress": "Instalando una CLI de proveedor",
+        "other": "Instalando una CLI de proveedor",
+        "stopped": "Se detuvo la instalación de una CLI de proveedor"
+      }
+    ]
+  ],
+  "fdfe58c7e63a0fd2": "Instalar una CLI de proveedor"
 }

@@ -22255,5 +22255,27 @@
     ]
   ],
   "945d51eefb352167": "访客向此会话发送了一条消息。请先查看，再将会话设为稍后处理。",
-  "1e7db752035af50b": "此会话仍在开始轮次。请在它运行后重试。"
+  "1e7db752035af50b": "此会话仍在开始轮次。请在它运行后重试。",
+  "dfa093e2e29e708f": [
+    ["count", "plural", { "other": ["尝试安装了 ", ["count"], " 个提供方 CLI"] }]
+  ],
+  "cd4ee2b42d9bf8b2": [["count", "plural", { "other": ["已安装 ", ["count"], " 个提供方 CLI"] }]],
+  "fea1df082d87879a": [
+    ["count", "plural", { "other": ["已开始安装 ", ["count"], " 个提供方 CLI"] }]
+  ],
+  "82face1950d3ee67": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "已开始安装提供方 CLI",
+        "declined": "已拒绝安装提供方 CLI",
+        "failed": "无法安装提供方 CLI",
+        "inProgress": "正在安装提供方 CLI",
+        "other": "正在安装提供方 CLI",
+        "stopped": "已停止安装提供方 CLI"
+      }
+    ]
+  ],
+  "fdfe58c7e63a0fd2": "安装提供方 CLI"
 }

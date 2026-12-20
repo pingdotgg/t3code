@@ -54,6 +54,10 @@ export class ProviderInstallation extends Context.Service<
     readonly subscribe: (
       input: ProviderSetupInput,
     ) => Stream.Stream<ProviderInstallState, ProviderSetupError>;
+    /** Like `start`, but a finished install this instance can run is returned instead of redone. */
+    readonly ensureInstalled: (
+      input: ProviderSetupInput,
+    ) => Effect.Effect<ProviderInstallState, ProviderSetupError>;
     readonly remove: (
       input: ProviderSetupInput,
     ) => Effect.Effect<ProviderInstallState, ProviderSetupError>;
@@ -353,6 +357,38 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
       ),
     );
 
+  // Ended installs already returned to a caller, by instance and operation.
+  const reportedEnds = new Set<string>();
+
+  const ensureInstalled = Effect.fn("ProviderInstallation.ensureInstalled")(function* (
+    input: ProviderSetupInput,
+  ) {
+    const { route } = yield* requireRoute(input.instanceId, "install", true);
+    const current = Option.getOrUndefined(yield* Stream.runHead(route.changes));
+    if (current?.phase === "succeeded") {
+      // Install state is per driver while environments are per instance, so only this instance's
+      // probe counts. The refresh after an install runs in the background, so probe once more.
+      const runsHere = (snapshots: ReadonlyArray<{ instanceId: string; installed: boolean }>) =>
+        snapshots.some((p) => p.instanceId === input.instanceId && p.installed);
+      if (
+        runsHere(yield* providers.getProviders) ||
+        runsHere(yield* providers.refreshInstance(input.instanceId))
+      ) {
+        return current;
+      }
+    }
+    if (current?.phase === "failed" || current?.phase === "cancelled") {
+      const key = `${input.instanceId}\n${current.operationId ?? ""}`;
+      if (!reportedEnds.has(key)) {
+        reportedEnds.add(key);
+        const ended =
+          current.phase === "failed" ? "The install failed." : "The install was cancelled.";
+        return { ...current, message: `${current.message ?? ended} Call again to retry.` };
+      }
+    }
+    return yield* start(input);
+  });
+
   const remove = Effect.fn("ProviderInstallation.remove")(function* (input: ProviderSetupInput) {
     const { route, driver } = yield* requireRoute(input.instanceId, "remove-install", true);
     if (!route.remove) {
@@ -387,7 +423,7 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
     return state;
   });
 
-  return { start, cancel, subscribe, remove };
+  return { start, cancel, subscribe, ensureInstalled, remove };
 });
 
 export const layer = Layer.effect(ProviderInstallation, make());

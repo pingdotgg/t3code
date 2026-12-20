@@ -63,6 +63,7 @@ export type T3McpToolSummaryAction =
   | "mcp-server-list"
   | "mcp-server-update"
   | "mcp-server-remove"
+  | "provider-install"
   | "attachment-prepare"
   | "attachment-discard"
   | "attachment-send"
@@ -462,6 +463,10 @@ const T3_MCP_TOOL_DEFINITIONS = {
   t3_mcp_server_update: tool(
     ["Set up", "Setting up", "Set up", "an MCP server"],
     "mcp-server-update",
+  ),
+  t3_provider_install: tool(
+    ["Install", "Installing", "Started installing", "a provider CLI"],
+    "provider-install",
   ),
   t3_thread_launch: tool(["Launch", "Launching", "Launched", "a project thread"], "thread-create"),
   t3_thread_import: tool(

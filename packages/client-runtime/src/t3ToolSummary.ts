@@ -80,7 +80,8 @@ export function t3ToolOutcomeLabel(
     action !== "create-pr" &&
     action !== "merge-pr" &&
     action !== "write-pr-guides" &&
-    action !== "ci-rerun"
+    action !== "ci-rerun" &&
+    action !== "provider-install"
   ) {
     return undefined;
   }
@@ -92,12 +93,14 @@ export function t3ToolOutcomeLabel(
         ? output?.state === undefined
           ? readInput(call.input)?.auto === true
           : output.state !== "merged"
-        : action === "write-pr-guides"
-          ? Array.isArray(output?.guides) &&
-            output.guides.some((guide) => asRecord(guide)?.outcome === "failed")
-          : Array.isArray(output?.checks) &&
-            (output.checks.length === 0 ||
-              output.checks.some((check) => asRecord(check)?.rerun !== true));
+        : action === "provider-install"
+          ? output?.phase === "succeeded"
+          : action === "write-pr-guides"
+            ? Array.isArray(output?.guides) &&
+              output.guides.some((guide) => asRecord(guide)?.outcome === "failed")
+            : Array.isArray(output?.checks) &&
+              (output.checks.length === 0 ||
+                output.checks.some((check) => asRecord(check)?.rerun !== true));
   return contradicted ? summarizeT3ToolCalls(action, [call], resolve).label : undefined;
 }
 
@@ -1756,6 +1759,45 @@ export function summarizeT3ToolCalls(
               },
             )}`,
           );
+      break;
+    }
+    case "provider-install": {
+      const instanceIds = entityIds("instanceId");
+      const count = countEntities(instanceIds);
+      // A call returns once the install starts, so each instance reads as its latest call left it.
+      const latestPhase = new Map(
+        selected.map((call, index) => [instanceIds[index] ?? index, call.output?.phase]),
+      );
+      const installed = [...latestPhase.values()].every((phase) => phase === "succeeded");
+      label = !done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to install ${{ count }} provider CLI`,
+                other: part`Tried to install ${{ count }} provider CLIs`,
+              },
+            )}`,
+          )
+        : installed
+          ? resolve(
+              msg`${plural(
+                { count },
+                {
+                  one: part`Installed ${{ count }} provider CLI`,
+                  other: part`Installed ${{ count }} provider CLIs`,
+                },
+              )}`,
+            )
+          : resolve(
+              msg`${plural(
+                { count },
+                {
+                  one: part`Started installing ${{ count }} provider CLI`,
+                  other: part`Started installing ${{ count }} provider CLIs`,
+                },
+              )}`,
+            );
       break;
     }
     case "environment-links": {

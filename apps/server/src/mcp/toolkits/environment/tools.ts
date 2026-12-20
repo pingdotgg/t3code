@@ -7,6 +7,8 @@ import {
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
   ProjectId,
+  ProviderInstallState,
+  ProviderInstanceId,
   ServerSettings,
   SecretRef,
   ServerSettingsPatch,
@@ -20,6 +22,7 @@ import * as HostResources from "../../../resourceTelemetry/HostResources.ts";
 import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as Project from "../../../project/ProjectService.ts";
+import * as ProviderInstallation from "../../../provider/providerInstallation.ts";
 import * as SecretRequests from "../../../secrets/SecretRequests.ts";
 import * as Settings from "../../../serverSettings.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -152,9 +155,21 @@ const McpServerUpdateTool = Tool.make("t3_mcp_server_update", {
     servers: Schema.Record(McpServerName, mcpServerFields(McpValueRead)),
   }),
 }).annotate(Tool.Destructive, true);
+const ProviderInstallTool = Tool.make("t3_provider_install", {
+  ...shared,
+  dependencies: [...shared.dependencies, ProviderInstallation.ProviderInstallation],
+  description:
+    "Install the CLI of a provider instance `orchestrator_capabilities` lists as not installed (Claude, Codex, Antigravity). Live full-access or default caller only. Returns at once; call again for its `phase`. Sign-in stays with the user.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    instanceId: ProviderInstanceId,
+  }),
+  success: ProviderInstallState,
+}).annotate(Tool.Destructive, false);
 export const EnvironmentToolkit = Toolkit.make(
   EnvironmentReadTool,
   EnvironmentPreferencesTool,
   McpServersReadTool,
   McpServerUpdateTool,
+  ProviderInstallTool,
 );

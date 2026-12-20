@@ -102,9 +102,13 @@ import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import { buildCodexAdditionalContext } from "./CodexDeveloperInstructions.ts";
 import * as DocumentText from "./DocumentText.ts";
 import * as ModelManifest from "./ModelManifest.ts";
+import * as AntigravityInstallation from "./AntigravityInstallation.ts";
+import * as CodexInstallation from "./CodexInstallation.ts";
+import * as ProviderInstallation from "./providerInstallation.ts";
 import * as ProviderInstallationGate from "./ProviderInstallationGate.ts";
 import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "./ProviderRegistry.ts";
+import * as VendorCliInstallation from "./VendorCliInstallation.ts";
 import budget from "./agentContextBudget.json" with { type: "json" };
 
 const layerOfflineHttpClient = Layer.succeed(
@@ -194,6 +198,15 @@ const layerSecrets = Layer.mergeAll(
   VcsProcess.layer,
   WorkspacePaths.layer,
   T3ProjectFileLoader.layer,
+  ProviderInstallation.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        AntigravityInstallation.AntigravityInstallation.layer,
+        CodexInstallation.CodexInstallation.layer,
+        VendorCliInstallation.layer,
+      ),
+    ),
+  ),
 ).pipe(Layer.provideMerge(layerBase));
 
 const layerIdentityAndStores = Layer.mergeAll(

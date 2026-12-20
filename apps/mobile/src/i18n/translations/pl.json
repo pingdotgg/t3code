@@ -15763,5 +15763,56 @@
   "35191466396e93e0": ["+", ["percent"], "% teraz"],
   "eb1790e015a8b351": ["+", ["percent"], "% resetuje się za chwilę"],
   "8e371011c030c973": ["+", ["percent"], "% za ", ["duration"]],
-  "69b9a667f6add019": ["Odwołanie w ", ["source"]]
+  "69b9a667f6add019": ["Odwołanie w ", ["source"]],
+  "dfa093e2e29e708f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Próbowano zainstalować ", ["count"], " CLI dostawcy"],
+        "few": ["Próbowano zainstalować ", ["count"], " CLI dostawców"],
+        "many": ["Próbowano zainstalować ", ["count"], " CLI dostawców"],
+        "other": ["Próbowano zainstalować ", ["count"], " CLI dostawców"]
+      }
+    ]
+  ],
+  "cd4ee2b42d9bf8b2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Zainstalowano ", ["count"], " CLI dostawcy"],
+        "few": ["Zainstalowano ", ["count"], " CLI dostawców"],
+        "many": ["Zainstalowano ", ["count"], " CLI dostawców"],
+        "other": ["Zainstalowano ", ["count"], " CLI dostawców"]
+      }
+    ]
+  ],
+  "fea1df082d87879a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Rozpoczęto instalowanie ", ["count"], " CLI dostawcy"],
+        "few": ["Rozpoczęto instalowanie ", ["count"], " CLI dostawców"],
+        "many": ["Rozpoczęto instalowanie ", ["count"], " CLI dostawców"],
+        "other": ["Rozpoczęto instalowanie ", ["count"], " CLI dostawców"]
+      }
+    ]
+  ],
+  "82face1950d3ee67": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Rozpoczęto instalowanie CLI dostawcy",
+        "declined": "Odrzucono instalowanie CLI dostawcy",
+        "failed": "Nie udało się zainstalować CLI dostawcy",
+        "inProgress": "Instalowanie CLI dostawcy",
+        "other": "Instalowanie CLI dostawcy",
+        "stopped": "Zatrzymano instalowanie CLI dostawcy"
+      }
+    ]
+  ],
+  "fdfe58c7e63a0fd2": "Zainstaluj CLI dostawcy"
 }

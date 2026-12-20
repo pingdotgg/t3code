@@ -13474,5 +13474,27 @@
   "35191466396e93e0": ["现在 +", ["percent"], "%"],
   "eb1790e015a8b351": ["+", ["percent"], "% 即将重置"],
   "8e371011c030c973": [["duration"], " 后 +", ["percent"], "%"],
-  "69b9a667f6add019": [["source"], "中的引用"]
+  "69b9a667f6add019": [["source"], "中的引用"],
+  "dfa093e2e29e708f": [
+    ["count", "plural", { "other": ["尝试安装了 ", ["count"], " 个提供方 CLI"] }]
+  ],
+  "cd4ee2b42d9bf8b2": [["count", "plural", { "other": ["已安装 ", ["count"], " 个提供方 CLI"] }]],
+  "fea1df082d87879a": [
+    ["count", "plural", { "other": ["已开始安装 ", ["count"], " 个提供方 CLI"] }]
+  ],
+  "82face1950d3ee67": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "已开始安装提供方 CLI",
+        "declined": "已拒绝安装提供方 CLI",
+        "failed": "无法安装提供方 CLI",
+        "inProgress": "正在安装提供方 CLI",
+        "other": "正在安装提供方 CLI",
+        "stopped": "已停止安装提供方 CLI"
+      }
+    ]
+  ],
+  "fdfe58c7e63a0fd2": "安装提供方 CLI"
 }

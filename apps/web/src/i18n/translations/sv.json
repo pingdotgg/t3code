@@ -23737,5 +23737,50 @@
     ]
   ],
   "945d51eefb352167": "En gäst har skickat ett meddelande till tråden. Läs det innan du snoozar tråden.",
-  "1e7db752035af50b": "Tråden håller fortfarande på att starta en omgång. Försök igen när den körs."
+  "1e7db752035af50b": "Tråden håller fortfarande på att starta en omgång. Försök igen när den körs.",
+  "dfa093e2e29e708f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte installera ", ["count"], " leverantörs-CLI"],
+        "other": ["Försökte installera ", ["count"], " leverantörs-CLI:er"]
+      }
+    ]
+  ],
+  "cd4ee2b42d9bf8b2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Installerade ", ["count"], " leverantörs-CLI"],
+        "other": ["Installerade ", ["count"], " leverantörs-CLI:er"]
+      }
+    ]
+  ],
+  "fea1df082d87879a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Började installera ", ["count"], " leverantörs-CLI"],
+        "other": ["Började installera ", ["count"], " leverantörs-CLI:er"]
+      }
+    ]
+  ],
+  "82face1950d3ee67": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Började installera en leverantörs-CLI",
+        "declined": "Avböjde att installera en leverantörs-CLI",
+        "failed": "Kunde inte installera en leverantörs-CLI",
+        "inProgress": "Installerar en leverantörs-CLI",
+        "other": "Installerar en leverantörs-CLI",
+        "stopped": "Slutade installera en leverantörs-CLI"
+      }
+    ]
+  ],
+  "fdfe58c7e63a0fd2": "Installera en leverantörs-CLI"
 }

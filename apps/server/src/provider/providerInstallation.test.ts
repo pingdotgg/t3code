@@ -5,6 +5,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   type ProviderInstallState,
+  type ServerProvider,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
@@ -76,6 +77,9 @@ const makeHarness = Effect.fn("providerInstallation.test.makeHarness")(function*
     vendorOperations?: ReadonlyArray<string>;
     /** The vendor service's current phase. */
     vendorPhase?: ProviderInstallState["phase"] | undefined;
+    /** The provider registry's snapshots, and what refreshing an instance finds. */
+    providers?: ReadonlyArray<ServerProvider>;
+    refreshed?: ReadonlyArray<ServerProvider>;
   } = {},
 ) {
   const calls: string[] = [];
@@ -118,11 +122,11 @@ const makeHarness = Effect.fn("providerInstallation.test.makeHarness")(function*
           refreshInstance: () =>
             Effect.sync(() => {
               calls.push("refresh");
-              return [];
+              return input.refreshed ?? [];
             }),
         });
       }),
-    ).pipe(Layer.provide(ProviderRegistryMock.layer())),
+    ).pipe(Layer.provide(ProviderRegistryMock.layer(input.providers))),
     Layer.succeed(
       VendorCliInstallation.VendorCliInstallation,
       VendorCliInstallation.VendorCliInstallation.of({
@@ -152,7 +156,11 @@ const makeHarness = Effect.fn("providerInstallation.test.makeHarness")(function*
             phase: input.vendorPhase ?? "idle",
           }),
         changes: (vendorDriver) =>
-          Stream.succeed({ ...state, driver: ProviderDriverKind.make(vendorDriver) }),
+          Stream.succeed({
+            ...state,
+            driver: ProviderDriverKind.make(vendorDriver),
+            phase: input.vendorPhase ?? "idle",
+          }),
       }),
     ),
     Layer.effect(
@@ -378,6 +386,58 @@ describe("provider installation routing", () => {
       const error = yield* Effect.flip(harness.router.start({ instanceId: id }));
       assert.include(error.detail, "custom executable");
       assert.deepEqual(harness.calls, []);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  const claude = ProviderInstanceId.make("claude-work");
+  const claudeSnapshot = (installed: boolean): ServerProvider => ({
+    instanceId: claude,
+    driver: ProviderDriverKind.make("claudeAgent"),
+    enabled: true,
+    installed,
+    version: null,
+    status: "ready",
+    auth: { status: "authenticated" },
+    checkedAt: "2026-12-20T00:00:00.000Z",
+    models: [],
+    slashCommands: [],
+    skills: [],
+  });
+
+  it.effect.each([
+    // Another instance's success, which this instance's environment cannot run.
+    { cached: false, refreshed: false, expected: ["refresh", "vendor-start:claudeAgent"] },
+    // The background refresh after the install has not reached this instance yet.
+    { cached: false, refreshed: true, expected: ["refresh"] },
+    { cached: true, refreshed: true, expected: [] },
+  ])(
+    "ensureInstalled keeps a success only when this instance runs it, cached=$cached refreshed=$refreshed",
+    ({ cached, refreshed, expected }) =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({
+          instance: instance(ProviderDriverKind.make("claudeAgent"), claude),
+          vendorPhase: "succeeded",
+          providers: [claudeSnapshot(cached)],
+          refreshed: [claudeSnapshot(refreshed)],
+        });
+        const result = yield* harness.router.ensureInstalled({ instanceId: claude });
+        assert.deepEqual(harness.calls, expected);
+        if (expected.length <= 1) assert.strictEqual(result.phase, "succeeded");
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("ensureInstalled reports a failed install once before retrying it", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        instance: instance(ProviderDriverKind.make("claudeAgent"), claude),
+        vendorPhase: "failed",
+      });
+      const first = yield* harness.router.ensureInstalled({ instanceId: claude });
+      assert.strictEqual(first.phase, "failed");
+      assert.include(first.message ?? "", "Call again to retry.");
+      assert.deepEqual(harness.calls, []);
+      yield* harness.router.ensureInstalled({ instanceId: claude });
+      assert.deepEqual(harness.calls, ["vendor-start:claudeAgent"]);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });
