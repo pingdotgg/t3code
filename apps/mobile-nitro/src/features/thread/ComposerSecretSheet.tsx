@@ -121,6 +121,14 @@ function SheetContent(props: { readonly target: SheetTarget }) {
   const source = sources.find((candidate) => candidate.id === sourceId) ?? null;
   const [reference, setReference] = useState("");
   const filled = source === null ? hasValue : reference.trim() !== "";
+  // Both fields are uncontrolled and remount on a switch, so what they held is dropped with them.
+  const selectSource = (id: SecretProviderId | null) => {
+    setSourceId(id);
+    value.current = "";
+    setHasValue(false);
+    setReference("");
+    setError(null);
+  };
 
   const changeValue = (text: string) => {
     value.current = text.trim();
@@ -196,10 +204,7 @@ function SheetContent(props: { readonly target: SheetTarget }) {
                 label={m(msg({ context: "noun, enter the secret value directly" })`Value`)}
                 selected={source === null}
                 disabled={saving}
-                onPress={() => {
-                  setSourceId(null);
-                  setError(null);
-                }}
+                onPress={() => selectSource(null)}
               />
               {sources.map((candidate) => (
                 <Chip
@@ -207,10 +212,7 @@ function SheetContent(props: { readonly target: SheetTarget }) {
                   label={candidate.label}
                   selected={candidate.id === source?.id}
                   disabled={saving}
-                  onPress={() => {
-                    setSourceId(candidate.id);
-                    setError(null);
-                  }}
+                  onPress={() => selectSource(candidate.id)}
                 />
               ))}
             </View>
