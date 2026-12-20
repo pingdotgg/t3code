@@ -1772,17 +1772,16 @@ export type ServerSettings = typeof ServerSettings.Type;
 
 export const DEFAULT_SERVER_SETTINGS: ServerSettings = Schema.decodeSync(ServerSettings)({});
 
-// Older clients reject unknown mode literals even inside project overrides. Send
-// a mode they understand and carry the opt-in separately on server replies only.
+// Older clients reject unknown mode literals even inside project overrides.
 type StreamingFields = {
   readonly responseStreamingMode?: ResponseStreamingMode;
   smoothResponseStreaming?: boolean;
 };
-function decodeStreamingFields<T extends StreamingFields>(value: T): T {
+function decodeStreamingFields<T extends StreamingFields>(value: T, fallback?: "paragraph"): T {
   if (value.smoothResponseStreaming === undefined) return value;
   const decoded = { ...value };
   delete decoded.smoothResponseStreaming;
-  return value.smoothResponseStreaming && value.responseStreamingMode === "paragraph"
+  return value.smoothResponseStreaming && value.responseStreamingMode === fallback
     ? { ...decoded, responseStreamingMode: "smooth" }
     : decoded;
 }
@@ -1790,7 +1789,7 @@ function withStreamingWire<S extends Schema.Constraint & { readonly Type: Stream
   schema: S,
 ) {
   return Schema.decode<S>({
-    decode: SchemaGetter.transform(decodeStreamingFields),
+    decode: SchemaGetter.transform((value) => decodeStreamingFields(value, "paragraph")),
     encode: SchemaGetter.transform((value) =>
       value.responseStreamingMode === "smooth"
         ? { ...value, responseStreamingMode: "paragraph" as const, smoothResponseStreaming: true }
@@ -1803,7 +1802,18 @@ const projectOverridesWire = keepUnknownOverrideKeys(
     ...ProjectSettingsOverrides.fields,
     smoothResponseStreaming: Schema.optionalKey(Schema.Boolean),
   }),
-).pipe(withStreamingWire);
+).pipe(
+  Schema.decode({
+    decode: SchemaGetter.transform(decodeStreamingFields),
+    encode: SchemaGetter.transform((value) => {
+      // Old clients echo whole project entries. Omit the mode so an explicit
+      // paragraph selection is distinguishable from an unrelated edit.
+      if (value.responseStreamingMode !== "smooth") return value;
+      const { responseStreamingMode: _, ...rest } = value;
+      return { ...rest, smoothResponseStreaming: true };
+    }),
+  }),
+);
 
 /**
  * Full settings as a server sends them. Servers older than prompt suggestions omit that key and

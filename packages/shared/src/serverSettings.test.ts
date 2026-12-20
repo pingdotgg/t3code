@@ -6,6 +6,7 @@ import {
   SecretProviderId,
   SecretProviderKind,
   ServerSettings,
+  ServerSettingsFullWire,
   ServerSettingsPatch,
   type ServerProvider,
 } from "@t3tools/contracts";
@@ -29,6 +30,7 @@ import {
 } from "./serverSettings.ts";
 
 const decodeServerSettings = Schema.decodeUnknownSync(ServerSettings);
+const encodeServerSettingsFullWire = Schema.encodeSync(ServerSettingsFullWire);
 const decodeServerSettingsPatch = Schema.decodeUnknownSync(ServerSettingsPatch);
 
 const FOLDED_SERVER_SETTINGS = { ...DEFAULT_SERVER_SETTINGS, projectSettingsFolded: true };
@@ -425,20 +427,15 @@ describe("serverSettings helpers", () => {
     });
   });
 
-  it("keeps smooth delivery when an older client echoes a project override", () => {
+  it("distinguishes an older client's project echo from an explicit paragraph selection", () => {
     const project = ProjectId.make("demo");
     const current = {
       ...FOLDED_SERVER_SETTINGS,
       projectSettingsOverrides: { [project]: { responseStreamingMode: "smooth" as const } },
     };
+    const entry = encodeServerSettingsFullWire(current).projectSettingsOverrides?.[project];
     const echoed = decodeServerSettingsPatch({
-      projectSettingsOverrides: {
-        [project]: {
-          responseStreamingMode: "paragraph",
-          smoothResponseStreaming: true,
-          defaultAutoPull: true,
-        },
-      },
+      projectSettingsOverrides: { [project]: { ...entry, defaultAutoPull: true } },
     });
     const updated = applyServerSettingsPatch(current, echoed);
     expect(updated.projectSettingsOverrides[project]).toEqual({
@@ -446,7 +443,7 @@ describe("serverSettings helpers", () => {
       defaultAutoPull: true,
     });
     const explicit = decodeServerSettingsPatch({
-      projectSettingsOverrides: { [project]: { responseStreamingMode: "paragraph" } },
+      projectSettingsOverrides: { [project]: { ...entry, responseStreamingMode: "paragraph" } },
     });
     expect(
       applyServerSettingsPatch(updated, explicit).projectSettingsOverrides[project]
