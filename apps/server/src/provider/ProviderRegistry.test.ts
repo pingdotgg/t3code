@@ -1781,7 +1781,7 @@ it.layer(
             );
           }
 
-          const scopedInstance = { ...instance, ownsModelCache: true };
+          const scopedInstance = { ...instance, ownsModelCache: () => true };
           yield* Ref.set(currentProvider, pendingProvider);
           yield* Ref.set(nextProvider, refreshedProvider);
           yield* Effect.gen(function* () {

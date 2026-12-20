@@ -609,7 +609,7 @@ export const layer = Layer.effect(
           const placeholder = awaitingBootInstances.has(bootInstances[index]!)
             ? fallbackProvider
             : undefined;
-          if (bootInstances[index]?.ownsModelCache) return placeholder;
+          if (bootInstances[index]?.ownsModelCache?.()) return placeholder;
           return yield* readProviderStatusCache(filePath).pipe(
             Effect.provideService(FileSystem.FileSystem, fileSystem),
             Effect.flatMap((cachedProvider) => {
@@ -727,7 +727,7 @@ export const layer = Layer.effect(
       );
       const driverCaches = new Set<ProviderInstanceId>();
       for (const provider of nextProvidersWithUpdateState) {
-        if ((yield* instanceRegistry.getInstance(provider.instanceId))?.ownsModelCache)
+        if ((yield* instanceRegistry.getInstance(provider.instanceId))?.ownsModelCache?.())
           driverCaches.add(provider.instanceId);
       }
       const [previousProviders, providers, providersToPersist] = yield* Ref.modify(
@@ -1215,8 +1215,8 @@ export const layer = Layer.effect(
               const providers = previousProviders.map((provider) => {
                 if (!rebuiltInstanceIds.has(provider.instanceId)) return provider;
                 const { workspaceSnapshots: _workspaceSnapshots, ...machineSnapshot } = provider;
-                return previousSubs.get(provider.instanceId)?.ownsModelCache ||
-                  nextByInstance.get(provider.instanceId)?.ownsModelCache
+                return previousSubs.get(provider.instanceId)?.ownsModelCache?.() ||
+                  nextByInstance.get(provider.instanceId)?.ownsModelCache?.()
                   ? { ...machineSnapshot, models: [] }
                   : machineSnapshot;
               });

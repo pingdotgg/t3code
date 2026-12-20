@@ -1,4 +1,5 @@
 import { parse as parseToml } from "smol-toml";
+import type { codexDiscoveryRoute } from "./CodexProvider.ts";
 import type { CodexSettings } from "@t3tools/contracts";
 import {
   fetchConfiguredModels,
@@ -83,12 +84,13 @@ export const makeCodexDiscovery = Effect.fn("CodexDiscovery.make")(function* (in
   readonly environment: NodeJS.ProcessEnv;
   readonly credentials: NodeJS.ProcessEnv;
   readonly request?: typeof globalThis.fetch;
+  readonly pinnedPath?: string;
 }) {
   const { config, environment } = input;
   const fallback = (warning?: string) => ({ settings: config, warning, candidate: undefined });
   if (
     !config.enabled ||
-    !config.autoDiscoverModels ||
+    config.autoDiscoverModels === false ||
     config.setupMode === "managed" ||
     !config.modelCatalogUrl ||
     environment.T3CODE_CODEX_LAUNCH_ARGS?.trim()
@@ -105,6 +107,7 @@ export const makeCodexDiscovery = Effect.fn("CodexDiscovery.make")(function* (in
     config.modelCatalogApiKeyEnv,
     config.launchArgs,
     config.homePath,
+    input.pinnedPath,
   ].join("\0");
   const key = Hex.encode(
     yield* digest.digest(Digest.sha256, new TextEncoder().encode(identity)).pipe(Effect.orDie),
@@ -166,7 +169,7 @@ export const makeCodexDiscovery = Effect.fn("CodexDiscovery.make")(function* (in
     if (!rows.some(compatible))
       return yield* new ModelCatalogError({ reason: "No compatible models." });
     const pinnedPath = yield* Effect.try({
-      try: () => explicitCatalog(config.launchArgs),
+      try: () => input.pinnedPath || explicitCatalog(config.launchArgs),
       catch: () => new ModelCatalogError({ reason: "Invalid catalog path." }),
     });
     const pinned = pinnedPath ? (yield* read(pinnedPath)).models : [];
@@ -220,7 +223,11 @@ export const probeDiscoveredCatalog = Effect.fn("CodexDiscovery.probe")(function
   Draft extends { status: string; models: readonly { slug: string }[] },
   E,
   R,
->(discovery: Discovery, probe: (settings: CodexSettings) => Effect.Effect<Draft, E, R>) {
+>(
+  discovery: Discovery,
+  probe: (settings: CodexSettings) => Effect.Effect<Draft, E, R>,
+  quiet = false,
+) {
   const { settings, candidate, warning } = yield* discovery.refresh;
   const draft = yield* probe(settings);
   if (candidate) {
@@ -236,7 +243,7 @@ export const probeDiscoveredCatalog = Effect.fn("CodexDiscovery.probe")(function
     return {
       settings: candidate.previous,
       draft:
-        previous.status === "ready"
+        !quiet && previous.status === "ready"
           ? {
               ...previous,
               status: "warning" as const,
@@ -249,8 +256,65 @@ export const probeDiscoveredCatalog = Effect.fn("CodexDiscovery.probe")(function
   return {
     settings,
     draft:
-      warning && draft.status === "ready"
+      !quiet && warning && draft.status === "ready"
         ? { ...draft, status: "warning" as const, message: warning }
         : draft,
   };
 });
+
+type Route = ReturnType<typeof codexDiscoveryRoute>;
+
+export function resolveDiscoveryTarget(config: CodexSettings, route: Route) {
+  if (config.autoDiscoverModels === false || config.setupMode === "managed" || !config.enabled)
+    return undefined;
+  const url = config.modelCatalogUrl || route?.url;
+  if (!url) return undefined;
+  // A catalog override must never reroute the inference credential.
+  const key = config.modelCatalogApiKeyEnv || (url === route?.url ? route.key : "");
+  return { url, key, pinnedPath: route?.pinnedPath ?? "" };
+}
+
+export function makeCodexCatalogProbe(input: Parameters<typeof makeCodexDiscovery>[0]) {
+  const { config } = input;
+  let current: { target: NonNullable<Route>; discovery: Discovery } | undefined;
+  const check = Effect.fn("CodexDiscovery.check")(function* <
+    Draft extends { status: string; models: readonly { slug: string }[] },
+    E,
+    R,
+  >(
+    probe: (
+      settings: CodexSettings,
+      onRoute?: (route: Route) => void,
+    ) => Effect.Effect<Draft, E, R>,
+  ) {
+    let route: Route;
+    const original = yield* probe(config, (value) => {
+      route = value;
+    });
+    const target = resolveDiscoveryTarget(config, route);
+    if (!target || input.environment.T3CODE_CODEX_LAUNCH_ARGS?.trim()) {
+      current = undefined;
+      return { draft: original, settings: config };
+    }
+    if (
+      !current ||
+      current.target.url !== target.url ||
+      current.target.key !== target.key ||
+      current.target.pinnedPath !== target.pinnedPath
+    ) {
+      const discovery = yield* makeCodexDiscovery({
+        ...input,
+        pinnedPath: target.pinnedPath,
+        config: { ...config, modelCatalogUrl: target.url, modelCatalogApiKeyEnv: target.key },
+      });
+      current = { target, discovery };
+    }
+    return yield* probeDiscoveredCatalog(
+      current.discovery,
+      (settings) =>
+        settings.launchArgs === config.launchArgs ? Effect.succeed(original) : probe(settings),
+      !config.modelCatalogUrl,
+    );
+  });
+  return { check, enabled: () => current?.discovery.enabled === true };
+}

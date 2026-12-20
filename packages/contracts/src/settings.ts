@@ -713,6 +713,7 @@ export interface ProviderSettingsFormOption {
 
 export interface ProviderSettingsFormAnnotation {
   readonly control?: ProviderSettingsFormControl | undefined;
+  readonly defaultBooleanValue?: boolean | undefined;
   readonly placeholder?: string | undefined;
   readonly hidden?: boolean | undefined;
   readonly clearWhenEmpty?: "omit" | "persist" | undefined;
@@ -831,16 +832,27 @@ export const CodexSettings = makeProviderSettingsSchema(
     autoDiscoverModels: Schema.optionalKey(Schema.Boolean).pipe(
       Schema.annotateKey({
         title: "Auto-discover models",
-        description: "Add compatible models from the catalog to the Codex model picker.",
-        providerSettingsForm: { control: "switch", clearWhenEmpty: "omit" },
+        description: "Discover models from your custom Codex provider by default.",
+        providerSettingsForm: {
+          control: "switch",
+          defaultBooleanValue: true,
+          clearWhenEmpty: "omit",
+        },
       }),
     ),
     modelCatalogUrl: ModelCatalogSettingsFields.modelCatalogUrl.pipe(
       Schema.annotateKey({
-        description: "Full URL of this provider’s OpenAI-compatible /v1/models endpoint.",
+        description: "Leave empty to use the provider’s base_url followed by /models.",
+        providerSettingsForm: { placeholder: "Automatic", clearWhenEmpty: "omit" },
       }),
     ),
-    modelCatalogApiKeyEnv: ModelCatalogSettingsFields.modelCatalogApiKeyEnv,
+    modelCatalogApiKeyEnv: ModelCatalogSettingsFields.modelCatalogApiKeyEnv.pipe(
+      Schema.annotateKey({
+        description:
+          "Use the provider’s env_key for its default catalog. For another URL, specify an instance variable. Tokens require HTTPS.",
+        providerSettingsForm: { placeholder: "Automatic", clearWhenEmpty: "omit" },
+      }),
+    ),
     customModels: Schema.Array(CustomModelSetting).pipe(
       Schema.withDecodingDefault(Effect.succeed([])),
       Schema.annotateKey({ providerSettingsForm: { hidden: true } }),

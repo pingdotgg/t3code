@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { CodexSettings } from "@t3tools/contracts";
+import { codexDiscoveryRoute } from "./CodexProvider.ts";
 import { tokenizeCliArgs } from "@t3tools/shared/cliArgs";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -9,6 +10,8 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import {
   makeCodexDiscovery,
+  makeCodexCatalogProbe,
+  resolveDiscoveryTarget,
   discoveredCodexModels,
   probeDiscoveredCatalog,
   explicitCatalog,
@@ -43,7 +46,76 @@ it("keeps pinned models first, filters incompatible models and preserves exact I
   assert.notProperty(models[2], "context_window");
 });
 
+const automatic = Schema.decodeSync(CodexSettings)({});
+const customRoute = codexDiscoveryRoute({
+  model_provider: "custom",
+  model_providers: {
+    other: { base_url: "https://other.example/v1", env_key: "OTHER" },
+    custom: { base_url: "https://gateway.example/service/v1/", env_key: "LAB" },
+  },
+});
+
+it("uses only the selected custom endpoint and keeps inherited auth on that URL", () => {
+  assert.deepStrictEqual(resolveDiscoveryTarget(automatic, customRoute), {
+    url: "https://gateway.example/service/v1/models",
+    key: "LAB",
+    pinnedPath: "",
+  });
+  const override = { ...automatic, modelCatalogUrl: "https://other.example/v1/models" };
+  assert.strictEqual(resolveDiscoveryTarget(override, customRoute)?.key, "");
+  assert.strictEqual(
+    resolveDiscoveryTarget({ ...override, modelCatalogApiKeyEnv: "OTHER" }, customRoute)?.key,
+    "OTHER",
+  );
+  assert.isUndefined(
+    resolveDiscoveryTarget({ ...override, autoDiscoverModels: false }, customRoute),
+  );
+  assert.isUndefined(resolveDiscoveryTarget({ ...override, setupMode: "managed" }, customRoute));
+  assert.isUndefined(
+    codexDiscoveryRoute({ model_provider: "openai", openai_base_url: "https://api.openai.com/v1" }),
+  );
+  assert.isUndefined(
+    codexDiscoveryRoute({
+      model_provider: "test",
+      model_providers: { test: { base_url: "https://gateway.example/v1?tenant=1" } },
+    }),
+  );
+});
+
 it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layer))("Codex model discovery", (it) => {
+  it.effect("keeps native and unsupported automatic routes ready without extra Codex probes", () =>
+    Effect.gen(function* () {
+      const healthy = { status: "ready", models: [{ slug: "pinned" }] };
+      let probes = 0;
+      const requests: Array<{ url: string; authenticated: boolean }> = [];
+      const discovery = makeCodexCatalogProbe({
+        ...options,
+        config: automatic,
+        credentials: { LAB: "fixture" },
+        request: async (url, init) => {
+          requests.push({
+            url: String(url),
+            authenticated: new Headers(init?.headers).has("Authorization"),
+          });
+          return new Response(null, { status: 404 });
+        },
+      });
+      for (const route of [undefined, customRoute, undefined]) {
+        const result = yield* discovery.check((settings, onRoute) => {
+          probes++;
+          assert.strictEqual(settings, automatic);
+          onRoute?.(route);
+          return Effect.succeed(healthy);
+        });
+        assert.strictEqual(result.draft, healthy);
+        assert.strictEqual(discovery.enabled(), route !== undefined);
+      }
+      assert.strictEqual(probes, 3);
+      assert.deepStrictEqual(requests, [
+        { url: "https://gateway.example/service/v1/models", authenticated: true },
+      ]);
+    }).pipe(Effect.scoped),
+  );
   it.effect(
     "preserves healthy probes when discovery cannot run and warns on configured failures",
     () =>

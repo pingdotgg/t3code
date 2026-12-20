@@ -18,25 +18,23 @@ import {
 } from "./ProviderSettingsForm";
 
 describe("ProviderSettingsForm helpers", () => {
-  it("keeps catalog discovery opt-in for existing Codex installations", () => {
+  it("defaults to automatic discovery for existing Codex and persists an explicit opt-out", () => {
     const codex = providerClients.get(ProviderDriverKind.make("codex"))!;
     const fields = deriveProviderSettingsFields(codex, {});
     const toggle = fields.find((field) => field.key === "autoDiscoverModels")!;
-    expect(toggle.control).toBe("switch");
+    expect(toggle).toMatchObject({ control: "switch", defaultBooleanValue: true });
     const catalog = {
       modelCatalogUrl: "https://gateway.example/v1/models",
       modelCatalogApiKeyEnv: "MODEL_TOKEN",
     };
-    const enabled = nextProviderConfigWithFieldValue(catalog, toggle, true);
-    expect(enabled).toEqual({ ...catalog, autoDiscoverModels: true });
-    expect(nextProviderConfigWithFieldValue(enabled, toggle, false)).toEqual(catalog);
-    expect(fields.find((field) => field.key === "modelCatalogUrl")).toMatchObject({
-      label: "Model catalog URL",
-      description: expect.stringContaining("/v1/models"),
-    });
-    expect(fields.some((field) => field.key === "modelCatalogApiKeyEnv")).toBe(true);
-    const managed = deriveProviderSettingsFields(codex, { ...enabled, setupMode: "managed" });
-    expect(managed.some((field) => field.key in enabled!)).toBe(false);
+    const disabled = nextProviderConfigWithFieldValue(catalog, toggle, false);
+    expect(disabled).toEqual({ ...catalog, autoDiscoverModels: false });
+    expect(nextProviderConfigWithFieldValue(disabled, toggle, true)).toEqual(catalog);
+    for (const key of Object.keys(catalog)) {
+      expect(fields.find((field) => field.key === key)?.placeholder).toBe("Automatic");
+    }
+    const managed = deriveProviderSettingsFields(codex, { ...disabled, setupMode: "managed" });
+    expect(managed.some((field) => field.key in disabled!)).toBe(false);
   });
 
   it("shows catalog endpoint and authentication settings for local ACP providers", () => {

@@ -51,7 +51,7 @@ import {
 } from "../../watchDirectoryReplacements.ts";
 import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
 import * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
-import { makeCodexDiscovery, probeDiscoveredCatalog } from "../codexDiscovery.ts";
+import { makeCodexCatalogProbe } from "../codexDiscovery.ts";
 import { applyCodexModelCatalog } from "../codexModelCatalog.ts";
 import type { ProviderDriver, ProviderInstance } from "@t3tools/provider-core/server/driver";
 import { withInstanceIdentity } from "@t3tools/provider-core/server/instanceIdentity";
@@ -277,7 +277,8 @@ export const CodexDriver: ProviderDriver<
     } satisfies CodexSettings;
     // The model array survives status enrichment. Bind each snapshot to its immutable catalog.
     const sessionSettings = new WeakMap<object, CodexSettings>();
-    const discovery = yield* makeCodexDiscovery({
+    const digest = yield* Digest.Digest;
+    const discovery = makeCodexCatalogProbe({
       config: effectiveConfig,
       instanceId,
       cacheDir: host.paths.providerStatusCacheDir,
@@ -325,13 +326,9 @@ export const CodexDriver: ProviderDriver<
           {
             onUsageLimits: (update) => snapshot.applyUsageLimits(update),
             usageLogin: () => login,
-            ...(discovery.enabled
-              ? {
-                  sessionSettings: Effect.suspend(() => snapshot.getSnapshot).pipe(
-                    Effect.map((value) => sessionSettings.get(value.models) ?? effectiveConfig),
-                  ),
-                }
-              : {}),
+            sessionSettings: Effect.suspend(() => snapshot.getSnapshot).pipe(
+              Effect.map((value) => sessionSettings.get(value.models) ?? effectiveConfig),
+            ),
             models: Effect.suspend(() => snapshot.getSnapshot).pipe(
               Effect.map((value) => value.models),
             ),
@@ -345,13 +342,18 @@ export const CodexDriver: ProviderDriver<
     const checkProvider = modelCatalog.refreshInBackground.pipe(
       Effect.andThen(
         Effect.zipWith(
-          probeDiscoveredCatalog(discovery, (settings) =>
-            checkCodexProviderStatus(settings, undefined, processEnv),
-          ).pipe(Effect.provideService(Scope.Scope, providerScope)),
+          discovery
+            .check((settings, onRoute) =>
+              checkCodexProviderStatus(settings, undefined, processEnv, undefined, onRoute),
+            )
+            .pipe(
+              Effect.provideService(Scope.Scope, providerScope),
+              Effect.provideService(Digest.Digest, digest),
+            ),
           currentCatalog,
           ({ draft, settings }, catalog) => {
             const provider = stampIdentity(applyCodexModelCatalog(draft, catalog));
-            if (discovery.enabled) sessionSettings.set(provider.models, settings);
+            if (discovery.enabled()) sessionSettings.set(provider.models, settings);
             return provider;
           },
           { concurrent: true },
@@ -375,7 +377,8 @@ export const CodexDriver: ProviderDriver<
       getSettings: snapshotSettings.getSettings,
       streamSettings: snapshotSettings.streamSettings,
       haveSettingsChanged: haveProviderSnapshotSettingsChanged,
-      refreshOnInterval: discovery.enabled ? true : shouldRefreshCodexProviderOnInterval,
+      refreshOnInterval: (provider) =>
+        discovery.enabled() || shouldRefreshCodexProviderOnInterval(provider),
       initialSnapshot: (settings) =>
         Effect.zipWith(
           makePendingCodexProvider(settings.provider),

@@ -124,12 +124,18 @@ const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string | Msg> = new Map([
   ["Server URL", msg("Server URL")],
   ["Auto-discover models", msg("Auto-discover models")],
   [
-    "Add compatible models from the catalog to the Codex model picker.",
-    msg("Add compatible models from the catalog to the Codex model picker."),
+    "Discover models from your custom Codex provider by default.",
+    msg("Discover models from your custom Codex provider by default."),
   ],
   [
-    "Full URL of this provider’s OpenAI-compatible /v1/models endpoint.",
-    msg("Full URL of this provider’s OpenAI-compatible /v1/models endpoint."),
+    "Leave empty to use the provider’s base_url followed by /models.",
+    msg("Leave empty to use the provider’s base_url followed by /models."),
+  ],
+  [
+    "Use the provider’s env_key for its default catalog. For another URL, specify an instance variable. Tokens require HTTPS.",
+    msg(
+      "Use the provider’s env_key for its default catalog. For another URL, specify an instance variable. Tokens require HTTPS.",
+    ),
   ],
   ["Model catalog URL", msg("Model catalog URL")],
   ["Model catalog API key variable", msg("Model catalog API key variable")],
@@ -410,7 +416,10 @@ export function deriveProviderSettingsFields(
           ...(isSecretSetting(fieldSchema) ? { secret: true } : {}),
           ...(acceptsSecretReference(fieldSchema) ? { acceptsSecretReference: true } : {}),
           ...(formAnnotation.control === "switch"
-            ? { defaultBooleanValue: readFieldBooleanDefault(fieldSchema) }
+            ? {
+                defaultBooleanValue:
+                  formAnnotation.defaultBooleanValue ?? readFieldBooleanDefault(fieldSchema),
+              }
             : {}),
           accepts: fieldAcceptsString(fieldSchema),
           ...(formAnnotation.control === "select" && formAnnotation.options

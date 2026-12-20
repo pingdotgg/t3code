@@ -15,13 +15,13 @@ If provider status checks time out on a slower machine, set `T3CODE_CODEX_PROBE_
 
 ## Discover models from a custom gateway
 
-In **Settings → Providers**, choose a manually configured Codex instance that already uses your gateway for inference. Discovery changes the model list and leaves the inference URL alone.
+If your Codex instance already uses a custom gateway, open the model picker in a new session. T3 automatically checks the selected provider’s `base_url` with `/models` appended. For example, `https://gateway.example/v1` becomes `https://gateway.example/v1/models`. Native OpenAI and managed Codex accounts keep their usual model lists.
 
-1. Set **Model catalog URL** to the full endpoint, such as `https://gateway.example/v1/models`.
-2. If the endpoint needs authentication, add the key to this instance's [environment](./provider-secrets.md) and enter its variable name in **Model catalog API key variable**. Bearer authentication requires HTTPS.
-3. Turn on **Auto-discover models** and open the model picker in a new session.
+For authentication, T3 uses the variable named by the provider’s `env_key` from this instance’s [environment](./provider-secrets.md). Bearer authentication requires HTTPS.
 
-T3 refreshes the list during provider checks. If the gateway is temporarily unavailable, T3 keeps the last list Codex accepted. Authenticated lists expire when the provider restarts or the gateway rejects the credential. Models pinned with `-c model_catalog_json` in **Launch arguments** stay first. Turn discovery off to use the original configuration again.
+In **Settings → Providers**, leave both catalog fields on **Automatic** to use these defaults. To use another endpoint, set **Model catalog URL** to the full URL. T3 never forwards the inherited key to a different URL. If that endpoint needs a token, set **Model catalog API key variable** to the name of an instance variable. These overrides leave the inference URL unchanged.
+
+T3 refreshes the list during provider checks. If the gateway is temporarily unavailable, T3 keeps the last list Codex accepted. Authenticated lists expire when the provider restarts or the gateway rejects the credential. Models pinned with `-c model_catalog_json` in **Launch arguments** stay first. Turn off **Auto-discover models** to use the original configuration again.
 
 Gateways can list models without reporting their capabilities. T3 skips models marked as lacking chat or tool support. Check that your chosen model supports the Responses API and tools before relying on it.
 
