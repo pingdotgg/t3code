@@ -50,7 +50,7 @@ import {
   CLAUDE_PROVIDER,
   CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL,
 } from "./Adapters/ClaudeAdapterSupport.ts";
-import { withTurnStartLease, withTurnStartReservation } from "../workspace/workspaceLease.ts";
+import { withTurnStartLeases, withTurnStartReservation } from "../workspace/workspaceLease.ts";
 import { projectFolders } from "../workspace/WorkspaceFolders.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import type * as ProjectService from "../project/ProjectService.ts";
@@ -3522,22 +3522,17 @@ export const layer: Layer.Layer<
           Effect.provideService(FileSystem.FileSystem, fileSystem),
           Effect.provideService(Path.Path, path),
         );
-        const roots = yield* Effect.forEach(
+        return yield* Effect.forEach(
           [project.workspaceRoot, ...folders.map((folder) => folder.path)],
           (folder) => {
             const cwd = path.resolve(folder);
             return gitWorkflow.repositoryRoot(cwd).pipe(
               Effect.orElseSucceed(() => null),
-              Effect.flatMap((root) => {
-                const target = root ?? cwd;
-                return fileSystem.realPath(target).pipe(Effect.orElseSucceed(() => target));
-              }),
+              Effect.map((root) => root ?? cwd),
             );
           },
           { concurrency: 8 },
         );
-        // Nested folders can share a lease, and projects can list the same checkouts in opposite orders.
-        return [...new Set(roots)].sort();
       },
     );
 
@@ -3611,7 +3606,7 @@ export const layer: Layer.Layer<
               fileSystem,
               path,
               resolvedCwd,
-              roots.reduceRight((effect, root) => withTurnStartLease(root, effect), startSettled),
+              withTurnStartLeases(roots, startSettled),
             );
           }
           // Keep the checkout's queue position across setup, without holding the git lease.
