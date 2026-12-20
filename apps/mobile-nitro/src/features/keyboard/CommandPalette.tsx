@@ -5,7 +5,10 @@ import {
   buildHomeProjectScopes,
   sortHomeProjectScopes,
 } from "@t3tools/client-runtime/state/home-project-scopes";
-import { sortProjectsByGroupOrder } from "@t3tools/client-runtime/state/project-grouping";
+import {
+  sameProjectGroupOrder,
+  sortProjectsByGroupOrder,
+} from "@t3tools/client-runtime/state/project-grouping";
 import { quietThreadShellList } from "@t3tools/client-runtime/state/threads";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -56,7 +59,7 @@ import {
   ViewController,
 } from "nitro-ui-renderer";
 
-import { useMessages } from "../../i18n/messages.ts";
+import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import {
   activeNavigationRouteAtom,
   canToggleActiveInspector,
@@ -74,6 +77,7 @@ import { useThreadSearch } from "../../state/threadList.ts";
 import {
   environmentProjects,
   environmentThreadShells,
+  steadyNavigationThreadShellsAtom,
   threadEnvironment,
 } from "../../state/threads.ts";
 import { launchingChatsAtom, withLaunchingThreads } from "../../state/threadOutbox.ts";
@@ -296,6 +300,7 @@ function CommandPaletteContent() {
 function OpenCommandPaletteContent() {
   const theme = useTheme();
   const m = useMessages();
+  const projectOrder = useAtomValue(paletteProjectOrderFamily(m));
   const insets = useSafeArea("left", "right");
   const bottomInset = useBottomInset();
   const query = useAtomValue(queryAtom);
@@ -303,10 +308,7 @@ function OpenCommandPaletteContent() {
   const activeRoute = useAtomValue(activeNavigationRouteAtom);
   const presentations = [...useAtomValue(environmentPresentations.presentationsAtom).values()];
   const projects = useAtomValue(environmentProjects.projectsAtom);
-  const projectGroupingMode = useAtomValue(preferencesAtom, (p) => p.projectGroupingMode);
   const threads = useAtomValue(paletteThreadShellsAtom);
-  const navigationThreads = useAtomValue(environmentThreadShells.navigationThreadShellsAtom);
-  const launching = useAtomValue(launchingChatsAtom);
   const draft = useAtomValue(newChatDraftAtom);
   const boringSidebarEnabled = useAtomValue(preferencesAtom, (prefs) =>
     prefs.labsWarningAccepted ? prefs.boringSidebarEnabled : null,
@@ -594,17 +596,7 @@ function OpenCommandPaletteContent() {
       }
     }
 
-    const projectGroups = sortHomeProjectScopes({
-      scopes: buildHomeProjectScopes({ projects, environmentId: null, projectGroupingMode }, m),
-      threads: withLaunchingThreads(navigationThreads, launching),
-      pendingTasks: [],
-      projectSortOrder: "updated_at",
-    }).map(({ projectRefs, pinned, archived }) => ({
-      memberProjectRefs: projectRefs,
-      pinned,
-      archived,
-    }));
-    const projectItems: CommandPaletteItem[] = sortProjectsByGroupOrder(projects, projectGroups)
+    const projectItems: CommandPaletteItem[] = sortProjectsByGroupOrder(projects, projectOrder)
       .filter((project) => project.archivedAt == null)
       .map((project) => {
         const pathTerm = projectSearchPathTerm(project.workspaceRoot);
@@ -670,11 +662,9 @@ function OpenCommandPaletteContent() {
     shareWithGuestAllowed,
     canTriage,
     labelByEnvironmentId,
-    launching,
     m,
-    navigationThreads,
     presentations.length,
-    projectGroupingMode,
+    projectOrder,
     projects,
     threads,
     triageEnvironmentId,
@@ -929,6 +919,30 @@ function OpenCommandPaletteContent() {
 const NO_THREAD_SHELL = Atom.make(null);
 // Read only while the palette is open, so it reseeds from live rows on each open. The palette
 // ranks Recent Threads by recorded opens, so it follows them.
+// Home's project order, from the rows Home lists. Shells change on every agent tick but the order
+// rarely does; the equality check keeps the open palette from rebuilding its items on each tick.
+const paletteProjectOrderFamily = Atom.family((m: MessageResolver) =>
+  Atom.make((get) =>
+    sortHomeProjectScopes({
+      scopes: buildHomeProjectScopes(
+        {
+          projects: get(environmentProjects.projectsAtom),
+          environmentId: null,
+          projectGroupingMode: get(preferencesAtom).projectGroupingMode,
+        },
+        m,
+      ),
+      threads: withLaunchingThreads(get(steadyNavigationThreadShellsAtom), get(launchingChatsAtom)),
+      pendingTasks: [],
+      projectSortOrder: "updated_at",
+    }).map(({ projectRefs, pinned, archived }) => ({
+      memberProjectRefs: projectRefs,
+      pinned,
+      archived,
+    })),
+  ).pipe(Atom.withEquality(sameProjectGroupOrder)),
+);
+
 const paletteThreadShellsAtom = quietThreadShellList(
   environmentThreadShells.visibleThreadShellsAtom,
   { followOpens: true },
