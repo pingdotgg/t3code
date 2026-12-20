@@ -9,7 +9,7 @@ import { View } from "nitro-ui-renderer";
 
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { platformFetch } from "../../platform/globals.ts";
-import { openUrl } from "../../platform/native.ts";
+import { openUrl, randomUUID, t3Platform } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { useAssetUrl } from "../../state/assets.ts";
 import { Button } from "../../ui/Button.tsx";
@@ -23,6 +23,7 @@ import {
   confirmAlert,
   impactHaptic,
   mediaLibraryKind,
+  previewCacheFile,
   saveToMediaLibrary,
   shareFile,
   shareUrl,
@@ -90,6 +91,83 @@ export function ExternalFilePreview(props: {
         </View>
       )}
     </View>
+  );
+}
+
+const SYSTEM_VIEWER_MAX_BYTES = 50 * 1024 * 1024;
+
+/**
+ * apps/mobile's native document viewer: a file this app cannot draw is downloaded and handed to
+ * Quick Look or another app. The native call reports no dismissal, so the screen stays behind it.
+ */
+export function SystemFilePreview(props: { readonly url: string | null; readonly name: string }) {
+  const { url, name } = props;
+  const m = useMessages();
+  const [directory] = useState(() => `attachment-previews/${randomUUID()}`);
+  const [state, setState] = useState<"opening" | "opened" | { readonly error: string | null }>(
+    "opening",
+  );
+  const opening = state === "opening";
+  useEffect(() => {
+    if (!opening || url === null) return;
+    const controller = new AbortController();
+    const path = `${directory}/${name.split(/[\\/]/).at(-1)?.trim() || "file"}`;
+    void (async () => {
+      try {
+        const response = await platformFetch(url, { signal: controller.signal });
+        if (!response.ok)
+          throw new Error(m(msg("The file could not be loaded. Reconnect and try again.")));
+        const bytes = await readBoundedResponseBytes(response, SYSTEM_VIEWER_MAX_BYTES, () =>
+          controller.abort(),
+        );
+        if (bytes === null) {
+          setState({ error: null });
+          return;
+        }
+        await t3Platform().writeCacheFileBytes(path, bytes.buffer);
+        if (controller.signal.aborted) return;
+        previewCacheFile(path, name);
+        setState("opened");
+      } catch (error: unknown) {
+        if (controller.signal.aborted) return;
+        setState({ error: error instanceof Error ? error.message : null });
+      }
+    })();
+    return () => controller.abort();
+  }, [opening, url, directory, name, m]);
+  useEffect(
+    () => () =>
+      void t3Platform()
+        .removeCacheFiles(directory)
+        .catch(() => undefined),
+    [directory],
+  );
+  if (opening) return <ListMessage icon="ellipsis" title={m(msg("Opening in file viewer..."))} />;
+  if (state !== "opened") {
+    return (
+      <ExternalFilePreview
+        url={url}
+        icon="exclamationmark.triangle"
+        title={m(msg("Could not open document"))}
+        detail={
+          state.error ??
+          m(
+            msg(
+              "No app on this device can show this format. Save or share it to open it elsewhere.",
+            ),
+          )
+        }
+      />
+    );
+  }
+  return (
+    <ListMessage
+      icon="doc"
+      title={name}
+      detail={m(msg("This file opens in the file viewer."))}
+      actionLabel={m(msg({ context: "verb, opens a file" })`Open`)}
+      onAction={() => setState("opening")}
+    />
   );
 }
 
@@ -215,7 +293,7 @@ async function readBoundedResponseBytes(
   response: Response,
   maxBytes: number,
   abort: () => void,
-): Promise<Uint8Array | null> {
+): Promise<Uint8Array<ArrayBuffer> | null> {
   if (response.body && typeof response.body.getReader === "function") {
     const reader = response.body.getReader();
     const chunks: Uint8Array[] = [];
