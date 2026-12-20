@@ -64,27 +64,26 @@ const UsageOutput = Schema.Struct({
   }),
 });
 const decodeUsageOutput = Schema.decodeUnknownOption(Schema.fromJsonString(UsageOutput));
-const decodeTokenPayload = Schema.decodeUnknownOption(
-  Schema.fromJsonString(
-    Schema.Struct({
-      id_token_email: Schema.optional(Schema.String),
-      email: Schema.optional(Schema.String),
-      id_token: Schema.optional(Schema.String),
-      refresh_token: Schema.optional(Schema.String),
-      token: Schema.optional(
-        Schema.Struct({
-          id_token: Schema.optional(Schema.String),
-          refresh_token: Schema.optional(Schema.String),
-        }),
-      ),
-    }),
-  ),
-);
-const decodeJwtEmail = Schema.decodeUnknownOption(
-  Schema.fromJsonString(Schema.Struct({ email: Schema.optional(Schema.String) })),
-);
+const decodeJsonUnknown = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
+
+function asJsonRecord(value: unknown): Readonly<Record<string, unknown>> | undefined {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Readonly<Record<string, unknown>>)
+    : undefined;
+}
+
+function readTrimmedString(
+  record: Readonly<Record<string, unknown>> | undefined,
+  key: string,
+): string | undefined {
+  const value = record?.[key];
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
 
 function decodeBase64UrlUtf8(segment: string): string | undefined {
+  if (!/^[A-Za-z0-9_-]+$/u.test(segment)) return undefined;
   const normalized = segment.replaceAll("-", "+").replaceAll("_", "/");
   const padding = (4 - (normalized.length % 4)) % 4;
   try {
@@ -95,11 +94,15 @@ function decodeBase64UrlUtf8(segment: string): string | undefined {
 }
 
 function emailFromIdToken(jwt: string | undefined): string | undefined {
-  const payload = jwt?.split(".")[1];
+  if (!jwt) return undefined;
+  const segments = jwt.split(".");
+  if (segments.length !== 3) return undefined;
+  const payload = segments[1];
   if (!payload) return undefined;
   const decoded = decodeBase64UrlUtf8(payload);
   if (!decoded) return undefined;
-  const email = Option.getOrUndefined(decodeJwtEmail(decoded))?.email?.trim();
+  const claims = asJsonRecord(Option.getOrUndefined(decodeJsonUnknown(decoded)));
+  const email = readTrimmedString(claims, "email");
   return email && email.includes("@") ? email : undefined;
 }
 
@@ -201,14 +204,16 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     const fingerprint = Hex.encode(
       yield* digest.digest(Digest.sha256, new TextEncoder().encode(text)),
     );
-    const parsed = Option.getOrUndefined(decodeTokenPayload(text));
+    const root = asJsonRecord(Option.getOrUndefined(decodeJsonUnknown(text)));
+    const nestedToken = asJsonRecord(root?.token);
     const email =
-      parsed?.id_token_email?.trim() ||
-      parsed?.email?.trim() ||
-      emailFromIdToken(parsed?.id_token ?? parsed?.token?.id_token) ||
-      undefined;
+      readTrimmedString(root, "id_token_email") ??
+      readTrimmedString(root, "email") ??
+      emailFromIdToken(readTrimmedString(root, "id_token")) ??
+      emailFromIdToken(readTrimmedString(nestedToken, "id_token"));
     // Hash the stable refresh token when present so access_token rotation keeps one account fingerprint.
-    const refreshToken = (parsed?.token?.refresh_token ?? parsed?.refresh_token)?.trim();
+    const refreshToken =
+      readTrimmedString(nestedToken, "refresh_token") ?? readTrimmedString(root, "refresh_token");
     const credentialSeed = refreshToken
       ? `antigravity-refresh\0${refreshToken}`
       : `antigravity-token\0${text}`;

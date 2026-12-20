@@ -203,6 +203,33 @@ describe("resolveThreadDetailsLimits", () => {
     const orgAResult = resolveThreadDetailsLimits(orgA.instanceId, null, [orgA, orgB], [], now);
     expect(orgAResult?.kind === "instance" && orgAResult.limits.windows[0]?.usedPercent).toBe(20);
   });
+
+  it("does not borrow a same-account sibling snapshot when the target instance is uninstalled or unavailable", () => {
+    const healthy: ServerProvider = {
+      ...claudeInstance(limitsAt(45, { checkedAt: "2026-10-30T11:58:00.000Z" })),
+      driver: antigravity,
+      instanceId: ProviderInstanceId.make("antigravity"),
+      auth: { status: "authenticated", email: "user@example.com" },
+    };
+    const uninstalled: ServerProvider = {
+      ...healthy,
+      instanceId: ProviderInstanceId.make("antigravity_missing"),
+      installed: false,
+      usageLimits: undefined,
+    };
+    const unavailable: ServerProvider = {
+      ...healthy,
+      instanceId: ProviderInstanceId.make("antigravity_unavailable"),
+      availability: "unavailable",
+      usageLimits: undefined,
+    };
+    expect(
+      resolveThreadDetailsLimits(uninstalled.instanceId, null, [uninstalled, healthy], [], now),
+    ).toBeNull();
+    expect(
+      resolveThreadDetailsLimits(unavailable.instanceId, null, [unavailable, healthy], [], now),
+    ).toBeNull();
+  });
 });
 
 describe("usageLimitInstances", () => {
@@ -215,6 +242,7 @@ describe("usageLimitInstances", () => {
     readonly usageLimits?: ServerProviderUsageLimits | undefined;
     readonly enabled?: boolean;
     readonly installed?: boolean;
+    readonly availability?: ServerProvider["availability"];
     readonly endpoint?: string;
   }): ServerProvider {
     const base = claudeInstance(input.usageLimits ?? limitsAt(10));
@@ -224,6 +252,7 @@ describe("usageLimitInstances", () => {
       driver: input.driver ?? antigravity,
       enabled: input.enabled ?? true,
       installed: input.installed ?? true,
+      ...(input.availability !== undefined ? { availability: input.availability } : {}),
       ...(input.displayName !== undefined ? { displayName: input.displayName } : {}),
       auth: {
         status: "authenticated",
@@ -564,5 +593,91 @@ describe("usageLimitInstances", () => {
       hubBacked.instanceId,
       native.instanceId,
     ]);
+  });
+
+  it("never merges a hub-routed instance into a same-email native card when usageLimits are missing or the hub failed", () => {
+    const native = makeProvider({
+      id: "claude_native",
+      driver: claude,
+      displayName: "Claude Native",
+      email: "same@example.com",
+      usageLimits: limitsAt(35),
+    });
+    const hubLoading = makeProvider({
+      id: "claude_hub_loading",
+      driver: claude,
+      displayName: "Claude Hub",
+      email: "same@example.com",
+      endpoint: "http://127.0.0.1:8317",
+      usageLimits: undefined,
+    });
+    const hubProbeFailed = makeProvider({
+      id: "claude_hub_failed",
+      driver: claude,
+      displayName: "Claude Hub",
+      email: "same@example.com",
+      endpoint: "http://127.0.0.1:8317",
+      usageLimits: {
+        checkedAt,
+        windows: [],
+        unavailable: { reason: "probeFailed", message: "Hub unreachable" },
+      },
+    });
+    const erroredHub: UsageLimitSourceSnapshot = {
+      ...hub("Hub", []),
+      error: "Connection refused",
+    };
+
+    for (const hubInstance of [hubLoading, hubProbeFailed]) {
+      const entries = usageLimitInstances(
+        [native, hubInstance],
+        [erroredHub],
+        hubInstance.instanceId,
+        new Map(),
+      );
+      expect(entries).toHaveLength(1);
+      expect(entries[0]).toMatchObject({
+        provider: native,
+        primaryProvider: native,
+        coveredProviders: [native],
+        instanceLabel: "Claude Native (claude_native)",
+      });
+    }
+  });
+
+  it("excludes uninstalled or unavailable instances from merging into a same-account card", () => {
+    const healthy = makeProvider({
+      id: "antigravity",
+      displayName: "Antigravity",
+      email: "same@example.com",
+      usageLimits: limitsAt(40),
+    });
+    const uninstalled = makeProvider({
+      id: "antigravity_missing",
+      displayName: "Antigravity Missing",
+      email: "same@example.com",
+      installed: false,
+      usageLimits: undefined,
+    });
+    const unavailable = makeProvider({
+      id: "antigravity_unavailable",
+      displayName: "Antigravity Unavailable",
+      email: "same@example.com",
+      availability: "unavailable",
+      usageLimits: undefined,
+    });
+    const entries = usageLimitInstances(
+      [healthy, uninstalled, unavailable],
+      [],
+      unavailable.instanceId,
+      new Map(),
+    );
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({
+      provider: healthy,
+      primaryProvider: healthy,
+      coveredProviders: [healthy],
+      instanceLabel: "Antigravity (antigravity)",
+    });
   });
 });

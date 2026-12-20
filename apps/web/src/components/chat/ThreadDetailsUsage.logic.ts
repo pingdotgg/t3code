@@ -1,5 +1,6 @@
 import {
   EnvironmentId,
+  isProviderAvailable,
   type ProviderInstanceId,
   type ServerProvider,
   type ServerProviderUsageLimits,
@@ -35,6 +36,8 @@ function sameAccountReportLimits(
   if (
     !report ||
     !provider.enabled ||
+    !provider.installed ||
+    !isProviderAvailable(provider) ||
     provider.auth.status === "unauthenticated" ||
     provider.usageLimits?.needsUsageAccess ||
     provider.usageLimits?.unavailable?.reason === "unsupported" ||
@@ -185,11 +188,13 @@ export function usageLimitInstances(
     const hasOwnUsableLimits =
       provider.usageLimits !== undefined && limitsNotice(provider.usageLimits) === null;
     const hasOwnWindows = Boolean(provider.usageLimits?.windows.length);
+    const hubs = instanceHubs(provider, sources);
+    const isHubRouted = hubs.length > 0;
     const hasHubPool = Boolean(
       !hasOwnUsableLimits &&
       !needsUsageAccess &&
       provider.usageLimits &&
-      instanceHubs(provider, sources).some((hub) =>
+      hubs.some((hub) =>
         hub.accounts.some((account) => limitsNotice(account.usageLimits) === null),
       ),
     );
@@ -202,7 +207,9 @@ export function usageLimitInstances(
     }
 
     const canDeduplicateByAccount =
+      !isHubRouted &&
       provider.installed &&
+      isProviderAvailable(provider) &&
       provider.auth.status !== "unauthenticated" &&
       provider.usageLimits?.unavailable?.reason !== "unsupported";
     const resolvedAccountKey = canDeduplicateByAccount

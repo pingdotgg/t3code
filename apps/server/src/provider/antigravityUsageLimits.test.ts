@@ -386,16 +386,25 @@ describe("Antigravity usage limits", () => {
           const rotated = yield* makeInstance({
             token: { access_token: "access-2", refresh_token: "shared-refresh-secret" },
           });
-          const other = yield* makeInstance({
-            token: { access_token: "access-3", refresh_token: "other-refresh-secret" },
+          const withNullsAndFallback = yield* makeInstance({
+            id_token_email: null,
+            email: 123,
+            id_token: null,
+            refresh_token: "  shared-refresh-secret  ",
+            token: { access_token: "access-3", refresh_token: "   ", id_token: null },
           });
-          const [firstLimits, rotatedLimits, otherLimits] = yield* Effect.all([
+          const other = yield* makeInstance({
+            token: { access_token: "access-4", refresh_token: "other-refresh-secret" },
+          });
+          const [firstLimits, rotatedLimits, fallbackLimits, otherLimits] = yield* Effect.all([
             first.probe,
             rotated.probe,
+            withNullsAndFallback.probe,
             other.probe,
           ]);
           expect(firstLimits.credentialFingerprint).toMatch(/^[0-9a-f]{64}$/u);
           expect(firstLimits.credentialFingerprint).toBe(rotatedLimits.credentialFingerprint);
+          expect(firstLimits.credentialFingerprint).toBe(fallbackLimits.credentialFingerprint);
           expect(firstLimits.credentialFingerprint).not.toBe(otherLimits.credentialFingerprint);
           expect(firstLimits.credentialFingerprint).not.toContain("shared-refresh-secret");
         }).pipe(Effect.scoped),
@@ -424,6 +433,55 @@ describe("Antigravity usage limits", () => {
           },
         }),
         expected: "jwt@x.com",
+      },
+      {
+        name: "a valid email even when sibling fields are null or non-string",
+        token: JSON.stringify({
+          id_token_email: null,
+          email: "  survives-null@x.com  ",
+          id_token: 42,
+          refresh_token: null,
+          token: null,
+        }),
+        expected: "survives-null@x.com",
+      },
+      {
+        name: "nested token.id_token when top-level id_token is blank or malformed",
+        token: JSON.stringify({
+          id_token_email: "   ",
+          email: "",
+          id_token: "not-a-three-part-jwt",
+          token: {
+            id_token: [
+              Buffer.from(JSON.stringify({ alg: "none" })).toString("base64url"),
+              Buffer.from(JSON.stringify({ email: "nested-jwt@x.com" })).toString("base64url"),
+              "sig",
+            ].join("."),
+          },
+        }),
+        expected: "nested-jwt@x.com",
+      },
+      {
+        name: "nothing for a two-segment malformed JWT",
+        token: JSON.stringify({
+          id_token: [
+            Buffer.from(JSON.stringify({ alg: "none" })).toString("base64url"),
+            Buffer.from(JSON.stringify({ email: "two-part@x.com" })).toString("base64url"),
+          ].join("."),
+        }),
+        expected: undefined,
+      },
+      {
+        name: "nothing for a four-segment malformed JWT",
+        token: JSON.stringify({
+          id_token: [
+            Buffer.from(JSON.stringify({ alg: "none" })).toString("base64url"),
+            Buffer.from(JSON.stringify({ email: "four-part@x.com" })).toString("base64url"),
+            "sig",
+            "extra",
+          ].join("."),
+        }),
+        expected: undefined,
       },
       {
         name: "nothing for an API key",
