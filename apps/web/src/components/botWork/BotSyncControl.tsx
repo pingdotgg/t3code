@@ -1,7 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
+  BOT_SYNC_INELIGIBLE_NO_BOT,
+  BOT_SYNC_INELIGIBLE_PAIRED_ELSEWHERE,
+  BOT_SYNC_INELIGIBLE_UNSUPPORTED_VERSION,
   botSyncAgeSeconds,
   deriveBotSyncPresentation,
+  resolveBotSyncCandidates,
   type BotSyncPresentation,
 } from "@t3tools/client-runtime/state/bot-sync";
 import {
@@ -16,11 +20,12 @@ import {
   type EnvironmentId,
 } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { useGT } from "gt-react";
+import { part, plural, useGT } from "gt-react";
 import {
   AlertTriangleIcon,
   ArrowRightLeftIcon,
   CheckCircle2Icon,
+  ChevronRightIcon,
   Link2Icon,
   RefreshCwIcon,
   SettingsIcon,
@@ -30,16 +35,19 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 
+import { cn } from "~/lib/utils";
 import { botSync } from "../../state/botSync";
-import { useEnvironmentIdentities } from "../../state/environments";
+import { useEnvironmentIdentities, useEnvironments } from "../../state/environments";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
+import { Checkbox } from "../ui/checkbox";
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
+import { Radio, RadioGroup } from "../ui/radio-group";
 import { Separator } from "../ui/separator";
 import { Spinner } from "../ui/spinner";
-import { Switch } from "../ui/switch";
 
 function formatAgeLabel(
   gt: ReturnType<typeof useGT>,
@@ -53,6 +61,49 @@ function formatAgeLabel(
   if (minutes < 60) return gt`${{ minutes }}m ago`;
   const hours = Math.floor(minutes / 60);
   return gt`${{ hours }}h ago`;
+}
+
+function formatAutoFailoverDescription(
+  gt: ReturnType<typeof useGT>,
+  failoverTimeoutSeconds: number,
+): string {
+  if (failoverTimeoutSeconds >= 60 && failoverTimeoutSeconds % 60 === 0) {
+    const minutes = Math.floor(failoverTimeoutSeconds / 60);
+    return gt`If the running machine stops replying for ${plural({ minutes }, { one: part`${{ minutes }} minute`, other: part`${{ minutes }} minutes` })}, the other machine takes over.`;
+  }
+  return gt`If the running machine stops replying for ${{ seconds: failoverTimeoutSeconds }} seconds, the other machine takes over.`;
+}
+
+function formatAutoSwitchSummary(
+  gt: ReturnType<typeof useGT>,
+  enabled: boolean,
+  failoverTimeoutSeconds: number,
+): string {
+  if (!enabled) return gt`Off (manual only)`;
+  if (failoverTimeoutSeconds >= 60 && failoverTimeoutSeconds % 60 === 0) {
+    const minutes = Math.floor(failoverTimeoutSeconds / 60);
+    return gt`On (after ${{ minutes }}m offline)`;
+  }
+  return gt`On (after ${{ seconds: failoverTimeoutSeconds }}s offline)`;
+}
+
+function formatIneligibleReason(gt: ReturnType<typeof useGT>, reason: string | null): string {
+  switch (reason) {
+    case "Requires full-access peer link":
+      return gt`Needs full-access link`;
+    case "Peer link expired":
+      return gt`Link expired`;
+    case "Peer is currently unreachable":
+      return gt`Offline right now`;
+    case BOT_SYNC_INELIGIBLE_UNSUPPORTED_VERSION:
+      return gt`Needs T3 Code update`;
+    case BOT_SYNC_INELIGIBLE_NO_BOT:
+      return gt`Bot not set up`;
+    case BOT_SYNC_INELIGIBLE_PAIRED_ELSEWHERE:
+      return gt`Paired with another machine`;
+    default:
+      return reason ?? gt`Not available`;
+  }
 }
 
 function errorMessageFromUnknown(error: unknown, fallback: string): string {
@@ -71,11 +122,20 @@ function errorMessageFromUnknown(error: unknown, fallback: string): string {
 
 function badgeVariantFor(
   presentation: BotSyncPresentation,
+  switching: boolean,
 ): "success" | "info" | "warning" | "error" {
+  if (switching) return "info";
   return presentation.tone;
 }
 
-function BadgeIcon({ kind }: { readonly kind: BotSyncPresentation["kind"] }) {
+function BadgeIcon({
+  kind,
+  switching,
+}: {
+  readonly kind: BotSyncPresentation["kind"];
+  readonly switching: boolean;
+}) {
+  if (switching) return <Spinner />;
   switch (kind) {
     case "off":
     case "failover-off":
@@ -99,6 +159,7 @@ export function BotSyncControl({ environmentId }: { readonly environmentId: Envi
   const gt = useGT();
   const navigate = useNavigate();
   const identities = useEnvironmentIdentities();
+  const { presentationById } = useEnvironments();
   const status = useAtomValue(botSync.statusValueAtom(environmentId));
   const canConfigurePair = useEnvironmentScope(environmentId, AuthAccessWriteScope);
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
@@ -151,41 +212,54 @@ export function BotSyncControl({ environmentId }: { readonly environmentId: Envi
     );
   };
 
+  const switching = busyAction === "failover";
   const serverNowMs = Date.parse(status.serverTime);
   const syncAge = formatAgeLabel(gt, status.lastSyncAt, serverNowMs);
   const heartbeatAge = formatAgeLabel(gt, status.lastHeartbeatAt, serverNowMs);
   const gitPushAge = formatAgeLabel(gt, status.lastGitPushAt, serverNowMs);
+  const localLabel = labelOf(environmentId);
   const peerName = labelOf(status.peerEnvironmentId, status.peerLabel);
   const primaryName = labelOf(status.primaryEnvironmentId);
+  const preferredPrimaryName = labelOf(status.preferredPrimaryId);
 
   const triggerLabel = (() => {
+    if (switching) return gt`Moving bot…`;
     switch (presentation.kind) {
       case "off":
         return gt`Sync off`;
       case "failover-off":
-        return gt`Failover off`;
+        return status.role === null ? gt`Auto-switch off` : gt`Manual switch`;
       case "fencing":
-        return gt`Checking primary…`;
+        return gt`Checking status…`;
       case "peer-offline":
-        return gt`Peer offline`;
+        return status.role === "standby" ? gt`Bot machine offline` : gt`Backup offline`;
       case "error":
         return gt`Sync error`;
       case "stale":
-        return status.lastSyncAt === null ? gt`Never synced` : gt`Sync stale`;
+        return status.lastSyncAt === null ? gt`First sync pending` : gt`Sync delayed`;
       case "failover-active":
-        return gt`Failover primary`;
+        return gt`Running as backup`;
       case "healthy-primary":
-        return gt`Primary`;
+        return gt`Running bot`;
       case "healthy-standby":
-        return gt`Standby`;
+        return gt`Backup ready`;
     }
   })();
 
-  const eligibleCandidates = (candidates ?? []).filter((candidate) => candidate.eligible);
+  const resolvedCandidates = resolveBotSyncCandidates({
+    candidates: candidates ?? [],
+    currentPeerId: status.peerEnvironmentId,
+    hasBotOf: (candidateId) => {
+      const serverConfig = presentationById.get(candidateId)?.serverConfig ?? null;
+      return serverConfig === null ? null : serverConfig.bot !== undefined;
+    },
+  });
+  const eligibleCandidates = resolvedCandidates.eligible;
+  const ineligibleCandidates = resolvedCandidates.ineligible;
   const effectivePeerId =
     selectedPeerId !== null && eligibleCandidates.some((c) => c.environmentId === selectedPeerId)
       ? selectedPeerId
-      : (eligibleCandidates[0]?.environmentId ?? null);
+      : resolvedCandidates.defaultPeerId;
 
   const needsSetup = !status.enabled || status.role === null;
   const loadPairingData = () => {
@@ -201,7 +275,7 @@ export function BotSyncControl({ environmentId }: { readonly environmentId: Envi
           setActionError(
             errorMessageFromUnknown(
               squashAtomCommandFailure(result),
-              gt`Could not load linked machines.`,
+              gt`Could not load linked machines. Try again in a moment.`,
             ),
           );
         }
@@ -235,7 +309,10 @@ export function BotSyncControl({ environmentId }: { readonly environmentId: Envi
       setBusyAction(null);
       if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
         setActionError(
-          errorMessageFromUnknown(squashAtomCommandFailure(result), gt`Could not enable bot sync.`),
+          errorMessageFromUnknown(
+            squashAtomCommandFailure(result),
+            gt`Could not turn on bot sync. Try again in a moment.`,
+          ),
         );
       }
     });
@@ -248,7 +325,10 @@ export function BotSyncControl({ environmentId }: { readonly environmentId: Envi
       setBusyAction(null);
       if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
         setActionError(
-          errorMessageFromUnknown(squashAtomCommandFailure(result), gt`Could not sync right now.`),
+          errorMessageFromUnknown(
+            squashAtomCommandFailure(result),
+            gt`Could not sync right now. Try again in a moment.`,
+          ),
         );
       }
     });
@@ -267,7 +347,7 @@ export function BotSyncControl({ environmentId }: { readonly environmentId: Envi
         setActionError(
           errorMessageFromUnknown(
             squashAtomCommandFailure(result),
-            gt`Could not switch the primary machine.`,
+            gt`Could not move the bot to the other machine. Try again in a moment.`,
           ),
         );
       }
@@ -282,7 +362,10 @@ export function BotSyncControl({ environmentId }: { readonly environmentId: Envi
       setBusyAction(null);
       if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
         setActionError(
-          errorMessageFromUnknown(squashAtomCommandFailure(result), gt`Could not disconnect pair.`),
+          errorMessageFromUnknown(
+            squashAtomCommandFailure(result),
+            gt`Could not disconnect bot sync. Try again in a moment.`,
+          ),
         );
       }
     });
@@ -295,22 +378,24 @@ export function BotSyncControl({ environmentId }: { readonly environmentId: Envi
           <Badge
             render={<button type="button" />}
             size="control"
-            variant={badgeVariantFor(presentation)}
+            variant={badgeVariantFor(presentation, switching)}
             aria-label={gt`Bot sync status: ${{ label: triggerLabel }}`}
           />
         }
       >
-        <BadgeIcon kind={presentation.kind} />
+        <BadgeIcon kind={presentation.kind} switching={switching} />
         <span className="truncate">{triggerLabel}</span>
-        {status.enabled && !presentation.prominent && status.lastSyncAt !== null ? (
-          <span className="opacity-75 @max-md:hidden">· {syncAge}</span>
+        {!switching && status.enabled && !presentation.prominent && status.lastSyncAt !== null ? (
+          <span className="opacity-75 tabular-nums @max-md:hidden">· {syncAge}</span>
         ) : null}
       </PopoverTrigger>
-      <PopoverPopup align="start" width="md">
+      <PopoverPopup align="start" width="lg">
         <div className="flex flex-col gap-3 text-xs">
           <div className="flex items-center justify-between gap-2">
-            <div className="font-medium text-foreground text-sm">{gt`Bot sync & failover`}</div>
-            <Badge size="sm" variant={badgeVariantFor(presentation)}>
+            <div className="min-w-0 truncate font-medium text-foreground text-sm">
+              {gt`Bot sync & auto-switch`}
+            </div>
+            <Badge size="sm" variant={badgeVariantFor(presentation, switching)}>
               {triggerLabel}
             </Badge>
           </div>
@@ -320,10 +405,11 @@ export function BotSyncControl({ environmentId }: { readonly environmentId: Envi
               status={status}
               canConfigurePair={canConfigurePair}
               loadingCandidates={loadingCandidates}
-              candidates={candidates}
               eligibleCandidates={eligibleCandidates}
+              ineligibleCandidates={ineligibleCandidates}
               effectivePeerId={effectivePeerId}
-              localLabel={labelOf(environmentId)}
+              localLabel={localLabel}
+              existingPeerName={status.peerEnvironmentId !== null ? peerName : null}
               preferredPrimaryChoice={preferredPrimaryChoice}
               autoFailover={autoFailover}
               autoFailback={autoFailback}
@@ -343,8 +429,12 @@ export function BotSyncControl({ environmentId }: { readonly environmentId: Envi
           ) : (
             <BotSyncActivePanel
               status={status}
+              presentation={presentation}
+              environmentId={environmentId}
+              localLabel={localLabel}
               peerName={peerName}
               primaryName={primaryName}
+              preferredPrimaryName={preferredPrimaryName}
               syncAge={syncAge}
               heartbeatAge={heartbeatAge}
               gitPushAge={gitPushAge}
@@ -364,7 +454,10 @@ export function BotSyncControl({ environmentId }: { readonly environmentId: Envi
           )}
 
           {actionError !== null ? (
-            <div className="rounded-md bg-destructive/10 px-2.5 py-2 text-destructive-foreground">
+            <div
+              role="alert"
+              className="rounded-md border border-destructive/30 bg-destructive/10 p-3 text-destructive-foreground"
+            >
               {actionError}
             </div>
           ) : null}
@@ -378,10 +471,11 @@ function BotSyncSetupPanel(props: {
   readonly status: BotSyncStatus;
   readonly canConfigurePair: boolean;
   readonly loadingCandidates: boolean;
-  readonly candidates: ReadonlyArray<BotSyncCandidate> | null;
   readonly eligibleCandidates: ReadonlyArray<BotSyncCandidate>;
+  readonly ineligibleCandidates: ReadonlyArray<BotSyncCandidate>;
   readonly effectivePeerId: EnvironmentId | null;
   readonly localLabel: string;
+  readonly existingPeerName: string | null;
   readonly preferredPrimaryChoice: "local" | "peer";
   readonly autoFailover: boolean;
   readonly autoFailback: boolean;
@@ -396,22 +490,32 @@ function BotSyncSetupPanel(props: {
   readonly onOpenConnections: () => void;
 }) {
   const gt = useGT();
+  const [unavailableOpen, setUnavailableOpen] = useState(false);
   const selectedCandidate = props.eligibleCandidates.find(
     (candidate) => candidate.environmentId === props.effectivePeerId,
   );
-  const peerLabel = selectedCandidate?.label ?? gt`Paired machine`;
+  const peerLabel = selectedCandidate?.label ?? gt`Second machine`;
 
   return (
-    <div className="flex flex-col gap-3">
-      <div className="rounded-md bg-warning/10 px-2.5 py-2 text-warning-foreground">
-        {props.status.enabled
-          ? gt`File sync is active, but automatic failover is not configured yet. Choose a preferred primary below to enable bidirectional failover.`
-          : gt`Automatic bot sync and failover are currently off. Pair with a trusted full-access machine so your bot keeps running if this machine goes offline.`}
+    <div className="flex flex-col gap-2.5">
+      <div className="flex flex-col gap-0.5 rounded-lg border border-warning/25 bg-warning/8 px-3 py-2.5 text-warning-foreground">
+        <div className="font-medium text-xs">{gt`Right now`}</div>
+        {props.status.enabled ? (
+          <p className="leading-snug">
+            {props.existingPeerName !== null
+              ? gt`Chats and files already sync with ${{ peer: props.existingPeerName }}, but auto-switch is still off.`
+              : gt`File sync is on, but auto-switch is still off.`}
+          </p>
+        ) : (
+          <p className="leading-snug">
+            {gt`Only this machine runs the bot. Connect a second machine so it keeps working if this one goes offline.`}
+          </p>
+        )}
       </div>
 
       {!props.canConfigurePair ? (
-        <p className="text-muted-foreground">
-          {gt`You need access-management permission on this machine to pair bot failover.`}
+        <p className="text-muted-foreground leading-relaxed">
+          {gt`You need access-management permission on this machine to turn on bot sync.`}
         </p>
       ) : props.loadingCandidates ? (
         <div className="flex items-center gap-2 py-2 text-muted-foreground">
@@ -419,19 +523,23 @@ function BotSyncSetupPanel(props: {
           <span>{gt`Checking linked machines…`}</span>
         </div>
       ) : props.eligibleCandidates.length === 0 ? (
-        <div className="flex flex-col gap-2">
-          <p className="text-muted-foreground">
-            {gt`No eligible full-access peer link found. Link another machine with full-access first.`}
+        <div className="flex flex-col gap-2.5">
+          <p className="text-muted-foreground leading-relaxed">
+            {gt`No other machine is ready to connect yet. Link another updated machine with full access in Connections settings.`}
           </p>
-          {(props.candidates ?? []).length > 0 ? (
-            <div className="flex flex-col gap-1 rounded-md border border-border/60 p-2">
-              {(props.candidates ?? []).map((candidate) => (
+          {props.ineligibleCandidates.length > 0 ? (
+            <div className="flex flex-col gap-1.5 rounded-lg border border-border/70 p-3">
+              {props.ineligibleCandidates.map((candidate) => (
                 <div
                   key={candidate.environmentId}
                   className="flex items-center justify-between gap-2 text-muted-foreground"
                 >
-                  <span className="truncate font-medium text-foreground">{candidate.label}</span>
-                  <span className="shrink-0">{candidate.ineligibleReason}</span>
+                  <span className="min-w-0 truncate font-medium text-foreground">
+                    {candidate.label}
+                  </span>
+                  <span className="shrink-0">
+                    {formatIneligibleReason(gt, candidate.ineligibleReason)}
+                  </span>
                 </div>
               ))}
             </div>
@@ -442,73 +550,209 @@ function BotSyncSetupPanel(props: {
           </Button>
         </div>
       ) : (
-        <div className="flex flex-col gap-3">
-          <div className="flex flex-col gap-1.5">
-            <div className="font-medium text-muted-foreground">{gt`Pair with machine`}</div>
-            <div className="flex flex-wrap gap-1.5">
-              {props.eligibleCandidates.map((candidate) => (
-                <Button
-                  key={candidate.environmentId}
-                  size="xs"
-                  variant={
-                    candidate.environmentId === props.effectivePeerId ? "default" : "outline"
-                  }
-                  onClick={() => props.onSelectPeer(candidate.environmentId)}
-                >
-                  <Link2Icon aria-hidden />
-                  {candidate.label}
-                </Button>
-              ))}
-            </div>
-          </div>
-
-          <div className="flex flex-col gap-1.5">
-            <div className="font-medium text-muted-foreground">{gt`Preferred primary`}</div>
-            <div className="flex gap-1.5">
-              <Button
-                size="xs"
-                variant={props.preferredPrimaryChoice === "local" ? "default" : "outline"}
-                onClick={() => props.onSelectPreferred("local")}
-              >
-                {props.localLabel}
-              </Button>
-              <Button
-                size="xs"
-                variant={props.preferredPrimaryChoice === "peer" ? "default" : "outline"}
-                onClick={() => props.onSelectPreferred("peer")}
-              >
-                {peerLabel}
-              </Button>
-            </div>
-          </div>
-
+        <div className="flex flex-col gap-2.5">
           <Separator />
 
-          <div className="flex flex-col gap-2">
-            <label className="flex items-center justify-between gap-2">
-              <span>{gt`Automatic failover (120s timeout)`}</span>
-              <Switch
-                size="sm"
-                checked={props.autoFailover}
-                onCheckedChange={props.onToggleAutoFailover}
-              />
-            </label>
-            <label className="flex items-center justify-between gap-2">
-              <span>{gt`Auto-return to preferred primary`}</span>
-              <Switch
-                size="sm"
-                checked={props.autoFailback}
-                onCheckedChange={props.onToggleAutoFailback}
-              />
-            </label>
-            <label className="flex items-center justify-between gap-2">
-              <span>{gt`Periodic git push of bot repo`}</span>
-              <Switch
-                size="sm"
-                checked={props.gitAutoPush}
-                onCheckedChange={props.onToggleGitAutoPush}
-              />
-            </label>
+          <div className="flex flex-col gap-0.5">
+            <div className="font-medium text-foreground">
+              {props.status.enabled ? gt`Set up auto-switch` : gt`Set up sync & auto-switch`}
+            </div>
+            <p className="text-muted-foreground">
+              {gt`Nothing changes until you press the button below.`}
+            </p>
+          </div>
+
+          <div className="flex flex-col gap-1">
+            <div className="font-medium text-muted-foreground">{gt`Second machine`}</div>
+            <RadioGroup
+              value={props.effectivePeerId ?? ""}
+              onValueChange={(value) => {
+                if (typeof value === "string" && value.length > 0) {
+                  props.onSelectPeer(value as EnvironmentId);
+                }
+              }}
+            >
+              <div className="flex flex-col gap-1.5">
+                {props.eligibleCandidates.map((candidate) => {
+                  const selected = candidate.environmentId === props.effectivePeerId;
+                  const isAlreadySyncing =
+                    candidate.environmentId === props.status.peerEnvironmentId;
+                  return (
+                    <label
+                      key={candidate.environmentId}
+                      className={cn(
+                        "flex cursor-pointer items-center gap-2.5 rounded-lg border px-3 py-2 transition-colors",
+                        selected
+                          ? "border-primary/40 bg-primary/8"
+                          : "border-border/70 hover:bg-accent/50",
+                      )}
+                    >
+                      <Radio value={candidate.environmentId} />
+                      <span className="min-w-0 flex-1 truncate font-medium text-foreground">
+                        {candidate.label}
+                      </span>
+                      {isAlreadySyncing ? (
+                        <Badge size="sm" variant="info">
+                          {gt`Syncing files`}
+                        </Badge>
+                      ) : null}
+                    </label>
+                  );
+                })}
+              </div>
+            </RadioGroup>
+
+            {props.ineligibleCandidates.length > 0 ? (
+              <Collapsible open={unavailableOpen} onOpenChange={setUnavailableOpen}>
+                <CollapsibleTrigger className="flex w-full items-center gap-1.5 py-1 text-muted-foreground transition-colors hover:text-foreground">
+                  <ChevronRightIcon
+                    aria-hidden
+                    className={cn(
+                      "size-3.5 shrink-0 transition-transform",
+                      unavailableOpen && "rotate-90",
+                    )}
+                  />
+                  <span>
+                    {gt`${plural(
+                      { count: props.ineligibleCandidates.length },
+                      {
+                        one: part`${{ count: props.ineligibleCandidates.length }} unavailable machine`,
+                        other: part`${{ count: props.ineligibleCandidates.length }} unavailable machines`,
+                      },
+                    )}`}
+                  </span>
+                </CollapsibleTrigger>
+                <CollapsiblePanel>
+                  <div className="mt-1 flex flex-col gap-1.5 rounded-lg border border-border/60 bg-muted/30 p-2.5">
+                    {props.ineligibleCandidates.map((candidate) => (
+                      <div
+                        key={candidate.environmentId}
+                        className="flex items-center justify-between gap-2 text-muted-foreground"
+                      >
+                        <span className="min-w-0 truncate text-foreground">{candidate.label}</span>
+                        <span className="shrink-0">
+                          {formatIneligibleReason(gt, candidate.ineligibleReason)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </CollapsiblePanel>
+              </Collapsible>
+            ) : null}
+          </div>
+
+          <div className="flex flex-col gap-1">
+            <div className="font-medium text-muted-foreground">
+              {gt`Which machine runs the bot normally?`}
+            </div>
+            <RadioGroup
+              value={props.preferredPrimaryChoice}
+              onValueChange={(value) => {
+                if (value === "local" || value === "peer") {
+                  props.onSelectPreferred(value);
+                }
+              }}
+            >
+              <div className="flex flex-col gap-1.5">
+                <label
+                  className={cn(
+                    "flex cursor-pointer items-start gap-2.5 rounded-lg border px-3 py-1.5 transition-colors",
+                    props.preferredPrimaryChoice === "local"
+                      ? "border-primary/40 bg-primary/8"
+                      : "border-border/70 hover:bg-accent/50",
+                  )}
+                >
+                  <Radio value="local" className="mt-0.5" />
+                  <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                    <span className="flex items-center gap-1.5">
+                      <span className="truncate font-medium text-foreground">
+                        {props.localLabel}
+                      </span>
+                      <Badge size="sm" variant="secondary">
+                        {gt`This machine`}
+                      </Badge>
+                    </span>
+                    <span className="text-muted-foreground">
+                      {props.preferredPrimaryChoice === "local"
+                        ? gt`Runs the bot normally`
+                        : gt`Takes over if the other stops`}
+                    </span>
+                  </span>
+                </label>
+
+                <label
+                  className={cn(
+                    "flex cursor-pointer items-start gap-2.5 rounded-lg border px-3 py-1.5 transition-colors",
+                    props.preferredPrimaryChoice === "peer"
+                      ? "border-primary/40 bg-primary/8"
+                      : "border-border/70 hover:bg-accent/50",
+                  )}
+                >
+                  <Radio value="peer" className="mt-0.5" />
+                  <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                    <span className="truncate font-medium text-foreground">{peerLabel}</span>
+                    <span className="text-muted-foreground">
+                      {props.preferredPrimaryChoice === "peer"
+                        ? gt`Runs the bot normally`
+                        : gt`Takes over if the other stops`}
+                    </span>
+                  </span>
+                </label>
+              </div>
+            </RadioGroup>
+          </div>
+
+          <div className="flex flex-col gap-1">
+            <div className="font-medium text-muted-foreground">{gt`Behavior when turned on`}</div>
+            <div className="flex flex-col gap-0.5">
+              <label className="flex cursor-pointer items-start gap-2.5 rounded-lg px-2 py-1 transition-colors hover:bg-accent/50">
+                <Checkbox
+                  checked={props.autoFailover}
+                  onCheckedChange={props.onToggleAutoFailover}
+                  className="mt-0.5"
+                />
+                <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                  <span className="font-medium text-foreground">
+                    {gt`Take over automatically when offline`}
+                  </span>
+                  <span className="text-muted-foreground leading-snug">
+                    {formatAutoFailoverDescription(gt, props.status.failoverTimeoutSeconds)}
+                  </span>
+                </span>
+              </label>
+
+              <label className="flex cursor-pointer items-start gap-2.5 rounded-lg px-2 py-1 transition-colors hover:bg-accent/50">
+                <Checkbox
+                  checked={props.autoFailback}
+                  onCheckedChange={props.onToggleAutoFailback}
+                  className="mt-0.5"
+                />
+                <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                  <span className="font-medium text-foreground">
+                    {gt`Return to the main machine automatically`}
+                  </span>
+                  <span className="text-muted-foreground leading-snug">
+                    {gt`Moves the bot back once the main machine reconnects and finishes syncing.`}
+                  </span>
+                </span>
+              </label>
+
+              <label className="flex cursor-pointer items-start gap-2.5 rounded-lg px-2 py-1 transition-colors hover:bg-accent/50">
+                <Checkbox
+                  checked={props.gitAutoPush}
+                  onCheckedChange={props.onToggleGitAutoPush}
+                  className="mt-0.5"
+                />
+                <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                  <span className="font-medium text-foreground">
+                    {gt`Back up bot folder to Git regularly`}
+                  </span>
+                  <span className="text-muted-foreground leading-snug">
+                    {gt`Uploads new commits in the bot folder to its remote repository automatically.`}
+                  </span>
+                </span>
+              </label>
+            </div>
           </div>
 
           <Button
@@ -517,7 +761,11 @@ function BotSyncSetupPanel(props: {
             onClick={props.onPair}
           >
             {props.busyAction === "pair" ? <Spinner /> : <Link2Icon aria-hidden />}
-            {gt`Enable sync & failover`}
+            {props.busyAction === "pair"
+              ? gt`Turning on…`
+              : props.status.enabled
+                ? gt`Turn on auto-switch`
+                : gt`Turn on sync & auto-switch`}
           </Button>
         </div>
       )}
@@ -527,8 +775,12 @@ function BotSyncSetupPanel(props: {
 
 function BotSyncActivePanel(props: {
   readonly status: BotSyncStatus;
+  readonly presentation: BotSyncPresentation;
+  readonly environmentId: EnvironmentId;
+  readonly localLabel: string;
   readonly peerName: string;
   readonly primaryName: string;
+  readonly preferredPrimaryName: string;
   readonly syncAge: string;
   readonly heartbeatAge: string;
   readonly gitPushAge: string;
@@ -546,45 +798,218 @@ function BotSyncActivePanel(props: {
   readonly onUnpair: () => void;
 }) {
   const gt = useGT();
-  const { status } = props;
-  const peerStateLabel =
-    status.peerConnection === "connected"
-      ? gt`Connected`
-      : status.peerConnection === "unreachable"
-        ? gt`Unreachable`
-        : gt`Unknown`;
-  const roleLabel =
-    status.role === "primary"
-      ? status.fencing
-        ? gt`Primary (fencing)`
-        : gt`Primary`
-      : gt`Standby`;
+  const { status, presentation } = props;
+  const switching = props.busyAction === "failover";
+  const primaryIsLocal = status.role === "primary";
+  const standbyIsLocal = !primaryIsLocal;
+  const standbyName = primaryIsLocal ? props.peerName : props.localLabel;
+  const isFailoverActive =
+    status.role === "primary" &&
+    status.preferredPrimaryId !== null &&
+    status.preferredPrimaryId !== status.environmentId;
+  const peerOffline = status.peerConnection === "unreachable";
+
+  const statusNotice: {
+    readonly tone: "info" | "warning" | "error";
+    readonly text: string;
+  } | null = (() => {
+    if (switching) {
+      return {
+        tone: "info",
+        text: gt`Moving the bot to the other machine. Wait a moment while chats and schedules sync.`,
+      };
+    }
+    if (status.fencing) {
+      return {
+        tone: "warning",
+        text: gt`Checking with ${{ peer: props.peerName }} to confirm which machine should run the bot.`,
+      };
+    }
+    if (peerOffline) {
+      if (primaryIsLocal) {
+        return {
+          tone: "error",
+          text: gt`Cannot reach ${{ peer: props.peerName }}. This machine keeps running the bot, and changes will sync once it reconnects.`,
+        };
+      }
+      return {
+        tone: "error",
+        text: status.autoFailover
+          ? gt`Cannot reach ${{ peer: props.peerName }}. This machine will take over automatically if it stays offline.`
+          : gt`Cannot reach ${{ peer: props.peerName }}. Auto-switch is off, so use the button below if you want this machine to take over.`,
+      };
+    }
+    if (status.lastSyncError !== null) {
+      return {
+        tone: "error",
+        text: gt`Sync failed: ${{ error: status.lastSyncError }}`,
+      };
+    }
+    if (isFailoverActive) {
+      return {
+        tone: "warning",
+        text: status.autoFailback
+          ? gt`This machine is running the bot in place of ${{ preferred: props.preferredPrimaryName }}. It will switch back automatically once ${{ preferred: props.preferredPrimaryName }} reconnects and catches up.`
+          : gt`This machine is running the bot in place of ${{ preferred: props.preferredPrimaryName }}. Move the bot back below when ${{ preferred: props.preferredPrimaryName }} is ready.`,
+      };
+    }
+    if (status.diverged) {
+      return {
+        tone: "warning",
+        text: gt`Both machines changed while disconnected. The next sync merges them and keeps a backup copy.`,
+      };
+    }
+    if (presentation.kind === "stale") {
+      return {
+        tone: "warning",
+        text:
+          status.lastSyncAt === null
+            ? gt`Waiting for the first sync with ${{ peer: props.peerName }} to finish.`
+            : gt`Sync is taking longer than usual. Try syncing now.`,
+      };
+    }
+    if (!status.autoFailover) {
+      return {
+        tone: "warning",
+        text: gt`Sync is on, but auto-switch is off. You can still move the bot manually below.`,
+      };
+    }
+    return null;
+  })();
+
+  const primaryRoleDetail = (() => {
+    if (switching) return gt`Handing off to the other machine…`;
+    if (primaryIsLocal && isFailoverActive) {
+      return gt`Took over while the main machine was away.`;
+    }
+    if (primaryIsLocal && status.fencing) {
+      return gt`Checking connection before resuming scheduled tasks.`;
+    }
+    if (primaryIsLocal) return gt`This machine is running your bot right now.`;
+    if (peerOffline) return gt`Cannot reach this machine right now.`;
+    return gt`Running your bot right now · Connected.`;
+  })();
+
+  const standbyRoleDetail = (() => {
+    if (switching) return gt`Getting ready to run the bot…`;
+    if (standbyIsLocal) {
+      return status.autoFailover
+        ? gt`Ready to take over if the other machine stops.`
+        : gt`Synced and waiting (manual switch only).`;
+    }
+    if (peerOffline) return gt`Offline right now. Cannot take over until it reconnects.`;
+    if (isFailoverActive) return gt`Reconnected · Ready to take the bot back.`;
+    return status.autoFailover
+      ? gt`Ready to take over if this machine stops · Connected.`
+      : gt`Synced and waiting · Connected.`;
+  })();
+
+  const primaryDotClass =
+    !primaryIsLocal && peerOffline
+      ? "bg-destructive"
+      : isFailoverActive || status.fencing
+        ? "bg-warning"
+        : "bg-success";
+
+  const standbyDotClass =
+    !standbyIsLocal && peerOffline ? "bg-destructive" : "bg-muted-foreground/60";
 
   return (
     <div className="flex flex-col gap-3">
+      {statusNotice !== null ? (
+        <div
+          aria-live="polite"
+          className={cn(
+            "flex items-start gap-2 rounded-lg border p-3 leading-relaxed",
+            statusNotice.tone === "error"
+              ? "border-destructive/30 bg-destructive/10 text-destructive-foreground"
+              : statusNotice.tone === "warning"
+                ? "border-warning/25 bg-warning/8 text-warning-foreground"
+                : "border-info/25 bg-info/8 text-info-foreground",
+          )}
+        >
+          {switching ? <Spinner className="mt-0.5 shrink-0" /> : null}
+          <span className="min-w-0 flex-1">{statusNotice.text}</span>
+        </div>
+      ) : null}
+
+      <div className="flex flex-col rounded-lg border border-border/70">
+        <div className="flex items-start gap-2.5 p-3">
+          <span aria-hidden className={cn("mt-1 size-2 shrink-0 rounded-full", primaryDotClass)} />
+          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="flex min-w-0 items-center gap-1.5">
+                <span className="truncate font-medium text-foreground">{props.primaryName}</span>
+                {primaryIsLocal ? (
+                  <Badge size="sm" variant="secondary">
+                    {gt`This machine`}
+                  </Badge>
+                ) : null}
+              </span>
+              <span className="shrink-0 text-muted-foreground">
+                {isFailoverActive ? gt`Running as backup` : gt`Running bot now`}
+              </span>
+            </div>
+            <p className="text-muted-foreground leading-snug">{primaryRoleDetail}</p>
+          </div>
+        </div>
+
+        <Separator />
+
+        <div className="flex items-start gap-2.5 p-3">
+          <span aria-hidden className={cn("mt-1 size-2 shrink-0 rounded-full", standbyDotClass)} />
+          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="flex min-w-0 items-center gap-1.5">
+                <span className="truncate font-medium text-foreground">{standbyName}</span>
+                {standbyIsLocal ? (
+                  <Badge size="sm" variant="secondary">
+                    {gt`This machine`}
+                  </Badge>
+                ) : null}
+              </span>
+              <span className="shrink-0 text-muted-foreground">
+                {isFailoverActive ? gt`Main machine` : gt`Backup machine`}
+              </span>
+            </div>
+            <p className="text-muted-foreground leading-snug">{standbyRoleDetail}</p>
+          </div>
+        </div>
+      </div>
+
       <div className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 text-muted-foreground">
-        <span>{gt`Current primary`}</span>
-        <span className="truncate text-right font-medium text-foreground">
-          {props.primaryName} (#{status.epoch})
-        </span>
-        <span>{gt`This machine`}</span>
-        <span className="text-right font-medium text-foreground">{roleLabel}</span>
-        <span>{gt`Paired peer`}</span>
-        <span className="truncate text-right font-medium text-foreground">
-          {props.peerName} · {peerStateLabel}
-        </span>
         <span>{gt`Last sync`}</span>
-        <span className="text-right font-medium text-foreground">{props.syncAge}</span>
-        <span>{gt`Last heartbeat`}</span>
-        <span className="text-right font-medium text-foreground">{props.heartbeatAge}</span>
-        <span>{gt`Schedules`}</span>
-        <span className="text-right font-medium text-foreground">
-          {gt`${{ schedules: status.scheduledTaskCount }} tasks · ${{ queued: status.pendingRunCount }} queued`}
+        <span className="text-right font-medium text-foreground tabular-nums">{props.syncAge}</span>
+        <span>{gt`Last check`}</span>
+        <span className="text-right font-medium text-foreground tabular-nums">
+          {props.heartbeatAge}
+        </span>
+        <span>{gt`Auto-switch`}</span>
+        <span className="text-right font-medium text-foreground tabular-nums">
+          {formatAutoSwitchSummary(gt, status.autoFailover, status.failoverTimeoutSeconds)}
+        </span>
+        {status.autoFailback ? (
+          <>
+            <span>{gt`Auto-return`}</span>
+            <span className="text-right font-medium text-foreground">{gt`On`}</span>
+          </>
+        ) : null}
+        <span>{gt`Scheduled tasks`}</span>
+        <span className="text-right font-medium text-foreground tabular-nums">
+          {status.pendingRunCount > 0
+            ? gt`${{ schedules: status.scheduledTaskCount }} tasks · ${{ queued: status.pendingRunCount }} queued`
+            : gt`${plural(
+                { count: status.scheduledTaskCount },
+                {
+                  one: part`${{ count: status.scheduledTaskCount }} task`,
+                  other: part`${{ count: status.scheduledTaskCount }} tasks`,
+                },
+              )}`}
         </span>
         {status.gitAutoPush ? (
           <>
-            <span>{gt`Git auto-push`}</span>
-            <span className="text-right font-medium text-foreground">
+            <span>{gt`Git backup`}</span>
+            <span className="truncate text-right font-medium text-foreground tabular-nums">
               {status.lastGitPushError !== null
                 ? status.lastGitPushError
                 : status.lastGitPushAt !== null
@@ -595,77 +1020,69 @@ function BotSyncActivePanel(props: {
         ) : null}
       </div>
 
-      {status.lastSyncError !== null ? (
-        <div className="rounded-md bg-destructive/10 px-2.5 py-2 text-destructive-foreground">
-          {gt`Last sync error: ${{ error: status.lastSyncError }}`}
-        </div>
-      ) : null}
-
-      {status.diverged ? (
-        <div className="rounded-md bg-warning/10 px-2.5 py-2 text-warning-foreground">
-          {gt`Both machines changed while disconnected; next sync reconciles with conflict-safe backup.`}
-        </div>
-      ) : null}
-
       <Separator />
 
       {props.canOperate ? (
         <div className="flex flex-col gap-2">
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <Button
               size="sm"
               variant="outline"
-              className="flex-1"
+              className="min-w-0 flex-1"
               disabled={props.busyAction !== null}
               onClick={props.onSyncNow}
             >
               {props.busyAction === "sync" ? <Spinner /> : <RefreshCwIcon aria-hidden />}
-              {gt`Sync now`}
+              {props.busyAction === "sync" ? gt`Syncing…` : gt`Sync now`}
             </Button>
 
             {status.role === "primary" ? (
               <Button
                 size="sm"
                 variant="outline"
-                className="flex-1"
+                className="min-w-0 flex-1"
                 disabled={props.busyAction !== null || status.peerConnection !== "connected"}
                 onClick={() => props.onFailover("handover-to-peer")}
               >
-                {props.busyAction === "failover" ? <Spinner /> : <ArrowRightLeftIcon aria-hidden />}
-                {gt`Hand over`}
+                {switching ? <Spinner /> : <ArrowRightLeftIcon aria-hidden />}
+                {switching
+                  ? gt`Moving…`
+                  : isFailoverActive
+                    ? gt`Return to main`
+                    : gt`Move to backup`}
               </Button>
             ) : status.peerConnection === "connected" ? (
               <Button
                 size="sm"
                 variant="outline"
-                className="flex-1"
+                className="min-w-0 flex-1"
                 disabled={props.busyAction !== null}
                 onClick={() => props.onFailover("promote-local")}
               >
-                {props.busyAction === "failover" ? <Spinner /> : <ArrowRightLeftIcon aria-hidden />}
-                {gt`Make primary`}
+                {switching ? <Spinner /> : <ArrowRightLeftIcon aria-hidden />}
+                {switching ? gt`Moving…` : gt`Run bot here`}
               </Button>
             ) : (
               <Button
                 size="sm"
                 variant="destructive-outline"
-                className="flex-1"
+                className="min-w-0 flex-1"
                 disabled={props.busyAction !== null}
                 onClick={props.onAskForceTakeover}
               >
                 <ShieldAlertIcon aria-hidden />
-                {gt`Force takeover`}
+                {gt`Take over now`}
               </Button>
             )}
           </div>
 
           {props.confirmForceTakeover ? (
-            <div className="flex flex-col gap-2 rounded-md border border-destructive/40 bg-destructive/8 p-2">
-              <span className="text-destructive-foreground">
-                {gt`The paired primary cannot be reached. Promote this machine now?`}
+            <div className="flex flex-col gap-2 rounded-lg border border-destructive/35 bg-destructive/8 p-3">
+              <span className="text-destructive-foreground leading-relaxed">
+                {gt`Cannot reach ${{ peer: props.peerName }}. Start running the bot on this machine right now?`}
               </span>
               <div className="flex justify-end gap-1.5">
-                <Button size="xs" variant="ghost" onClick={props.onCancelForceTakeover}>
+                <Button size="xs" variant="secondary" onClick={props.onCancelForceTakeover}>
                   {gt`Cancel`}
                 </Button>
                 <Button
@@ -674,7 +1091,7 @@ function BotSyncActivePanel(props: {
                   disabled={props.busyAction !== null}
                   onClick={() => props.onFailover("promote-local", true)}
                 >
-                  {gt`Take over now`}
+                  {gt`Yes, take over`}
                 </Button>
               </div>
             </div>
@@ -684,12 +1101,12 @@ function BotSyncActivePanel(props: {
 
       {props.canConfigurePair ? (
         props.confirmUnpair ? (
-          <div className="flex flex-col gap-2 rounded-md border border-border p-2">
-            <span className="text-muted-foreground">
-              {gt`Disconnect this pair? Your bot conversation and files are kept on both machines.`}
+          <div className="flex flex-col gap-2 rounded-lg border border-border p-3">
+            <span className="text-muted-foreground leading-relaxed">
+              {gt`Stop syncing these two machines? Bot chats and files stay saved on both machines.`}
             </span>
             <div className="flex justify-end gap-1.5">
-              <Button size="xs" variant="ghost" onClick={props.onCancelUnpair}>
+              <Button size="xs" variant="secondary" onClick={props.onCancelUnpair}>
                 {gt`Cancel`}
               </Button>
               <Button
@@ -698,7 +1115,7 @@ function BotSyncActivePanel(props: {
                 disabled={props.busyAction !== null}
                 onClick={props.onUnpair}
               >
-                {gt`Disconnect`}
+                {gt`Yes, disconnect`}
               </Button>
             </div>
           </div>
@@ -710,7 +1127,7 @@ function BotSyncActivePanel(props: {
             onClick={props.onAskUnpair}
           >
             <UnlinkIcon aria-hidden />
-            {gt`Disconnect pair`}
+            {gt`Disconnect sync`}
           </Button>
         )
       ) : null}

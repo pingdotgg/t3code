@@ -2002,11 +2002,46 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
     });
   }, Effect.mapError(refused));
 
+  const probePeerFailoverSupport = Effect.fn("BotSync.probePeerFailoverSupport")(function* (
+    environmentId: EnvironmentId,
+  ) {
+    const resolved = yield* links.resolve(environmentId).pipe(Effect.result);
+    if (resolved._tag === "Failure") {
+      return resolved.failure.reason === "incompatible"
+        ? "Peer needs a newer T3 Code version for automatic failover"
+        : "Peer is currently unreachable";
+    }
+    const probe = yield* Effect.scoped(
+      HttpClient.withScope(httpClient)
+        .execute(HttpClientRequest.get(`${resolved.success.url}${BOT_SYNC_STATUS_ROUTE}`))
+        .pipe(
+          Effect.map((response) => ({
+            status: response.status,
+            contentType: response.headers["content-type"] ?? "",
+          })),
+        ),
+    ).pipe(Effect.timeout("3 seconds"), Effect.result);
+    if (probe._tag === "Failure") {
+      return "Peer is currently unreachable";
+    }
+    const isJson = probe.success.contentType.toLowerCase().includes("application/json");
+    if (
+      isJson &&
+      (probe.success.status === 401 || probe.success.status === 403 || probe.success.status === 200)
+    ) {
+      return null;
+    }
+    return "Peer needs a newer T3 Code version for automatic failover";
+  });
+
   const listCandidates = Effect.fn("BotSync.listCandidates")(function* () {
+    const approved = yield* readPolicy.pipe(Effect.orElseSucceed(() => null));
+    const currentPeerId = approved ? peerOfPolicy(approved) : null;
     const all = yield* links.list.pipe(Effect.mapError(refused));
-    return {
-      candidates: all.map((entry) => {
-        const ineligibleReason =
+    const checked = yield* Effect.forEach(
+      all,
+      Effect.fn("BotSync.checkCandidate")(function* (entry) {
+        const basicReason =
           entry.access !== "full-access"
             ? "Requires full-access peer link"
             : entry.status === "expired"
@@ -2014,6 +2049,8 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
               : entry.status === "unreachable"
                 ? "Peer is currently unreachable"
                 : null;
+        const ineligibleReason =
+          basicReason ?? (yield* probePeerFailoverSupport(entry.environmentId));
         return {
           environmentId: entry.environmentId,
           label: entry.label,
@@ -2023,7 +2060,16 @@ export const make = Effect.fn("BotSync.make")(function* (input: {
           ineligibleReason,
         };
       }),
-    } satisfies BotSyncCandidatesResult;
+      { concurrency: "unbounded" },
+    );
+    const candidates = [...checked].sort((left, right) => {
+      const leftCurrent = left.environmentId === currentPeerId ? 0 : 1;
+      const rightCurrent = right.environmentId === currentPeerId ? 0 : 1;
+      if (leftCurrent !== rightCurrent) return leftCurrent - rightCurrent;
+      if (left.eligible !== right.eligible) return left.eligible ? -1 : 1;
+      return 0;
+    });
+    return { candidates } satisfies BotSyncCandidatesResult;
   });
 
   const pair = Effect.fn("BotSync.pair")(

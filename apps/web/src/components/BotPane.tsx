@@ -375,10 +375,13 @@ function BotMachinePickerItem({
   const gt = useGT();
   const syncStatus = useAtomValue(botSync.statusValueAtom(environmentId));
   const roleLabel =
-    syncStatus?.enabled === true
+    syncStatus?.enabled === true && syncStatus.role !== null
       ? syncStatus.role === "primary"
-        ? gt`Primary`
-        : gt`Standby`
+        ? syncStatus.preferredPrimaryId !== null &&
+          syncStatus.preferredPrimaryId !== syncStatus.environmentId
+          ? gt`Running as backup`
+          : gt`Running bot`
+        : gt`Backup`
       : null;
   const standbyWithConnectedPrimary =
     syncStatus?.enabled === true &&

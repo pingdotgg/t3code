@@ -497,12 +497,12 @@ function BotSyncStatusDot({ environmentId }: { readonly environmentId: Environme
   if (presentation === null) return null;
   const colorClass =
     presentation.tone === "error"
-      ? "bg-danger"
+      ? "bg-danger-foreground"
       : presentation.tone === "warning"
-        ? "bg-warning"
+        ? "bg-warning-foreground"
         : presentation.tone === "success"
-          ? "bg-success"
-          : "bg-info";
+          ? "bg-adaptive-emerald-600-400"
+          : "bg-adaptive-sky-600-400";
   return <View className={cn("size-2 shrink-0 rounded-full", colorClass)} />;
 }
 
@@ -524,20 +524,28 @@ function BotMachineMenu(props: {
   const machine = current?.label ?? props.environmentId;
   const syncActionTitle =
     syncPresentation?.kind === "off"
-      ? gt`Bot sync off: set up failover…`
+      ? gt`Bot sync: Off (set up…)`
       : syncPresentation?.kind === "failover-off"
-        ? gt`Bot failover off: finish setup…`
-        : syncPresentation?.kind === "peer-offline"
-          ? gt`Bot sync (Peer offline)…`
-          : syncPresentation?.kind === "stale"
-            ? gt`Bot sync (Stale)…`
-            : syncPresentation?.kind === "failover-active"
-              ? gt`Bot sync (Failover primary)…`
-              : syncPresentation?.kind === "healthy-primary"
-                ? gt`Bot sync (Primary)…`
-                : syncPresentation?.kind === "healthy-standby"
-                  ? gt`Bot sync (Standby)…`
-                  : gt`Bot sync & failover…`;
+        ? syncStatus?.role === null
+          ? gt`Bot sync: Auto-switch off (set up…)`
+          : gt`Bot sync: Manual switch only…`
+        : syncPresentation?.kind === "fencing"
+          ? gt`Bot sync: Checking status…`
+          : syncPresentation?.kind === "peer-offline"
+            ? syncStatus?.role === "standby"
+              ? gt`Bot sync: Running machine offline…`
+              : gt`Bot sync: Backup offline…`
+            : syncPresentation?.kind === "error"
+              ? gt`Bot sync: Sync error…`
+              : syncPresentation?.kind === "stale"
+                ? gt`Bot sync: Sync delayed…`
+                : syncPresentation?.kind === "failover-active"
+                  ? gt`Bot sync: Running as backup…`
+                  : syncPresentation?.kind === "healthy-primary"
+                    ? gt`Bot sync: Running here…`
+                    : syncPresentation?.kind === "healthy-standby"
+                      ? gt`Bot sync: Backup ready…`
+                      : gt`Bot sync & auto-switch…`;
 
   return (
     <Menu
