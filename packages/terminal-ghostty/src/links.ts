@@ -114,8 +114,9 @@ const XSLTPROC_FILE_PATTERN = new RegExp(
   "u",
 );
 // hadolint names a Dockerfile as given, with the rule after the line, e.g. `Dockerfile:2 DL3014 warning: ...`.
+// The path runs to the line, spaces included.
 const HADOLINT_LOCATION_PATTERN = new RegExp(
-  String.raw`^(?!-:)${BARE_CHAR}+:\d+(?= (?:DL|SC)\d{4} )`,
+  String.raw`^(?!-:|\s)(?:${BARE_CHAR}|[ /])+:\d+(?= (?:DL|SC)\d{4} )`,
   "u",
 );
 // codespell names a file as given, with the typo and its fix after the line, e.g. `README.md:1: teh ==> the`.
@@ -895,6 +896,7 @@ function extractUnframedLinks(
     ? ROFF_LOCATION_PATTERN.exec(separatedLine)
     : null;
   const swigFile = SWIG_LOCATION_PATTERN.exec(separatedLine);
+  const hadolintFile = HADOLINT_LOCATION_PATTERN.exec(separatedLine);
   const spaced =
     TSC_SPACED_LOCATION_PATTERN.exec(line) ??
     (line.startsWith("Found ") || /^ *\d/u.test(line)
@@ -909,10 +911,11 @@ function extractUnframedLinks(
     (pydocstyleFile?.[0].includes(" ") ? pydocstyleFile : null) ??
     (roffFile?.[0].includes(" ") ? roffFile : null) ??
     (swigFile?.[0].includes(" ") ? swigFile : null) ??
+    (hadolintFile?.[0].includes(" ") ? hadolintFile : null) ??
     (goFrame?.[1] ? { 0: line.slice(...goFrame[1]), index: goFrame[1][0] } : null);
   // Any space in a tsc, bash, Icarus Verilog, codespell, flawfinder, cpplint, Docutils, pydocstyle,
-  // roff or SWIG path or a Go frame may instead separate a build prefix or other paths, so its bare
-  // paths stay fallbacks.
+  // roff, SWIG or hadolint path or a Go frame may instead separate a build prefix or other paths, so
+  // its bare paths stay fallbacks.
   const mayIncludeProse = (match: TerminalLinkMatch) =>
     match.start === spaced?.index || QUOTED_PROSE_PATTERN.test(match.text);
   const delimitedMatches = collectMatches(line, "path", spaced ? [spaced, ...quoted] : quoted, [
@@ -960,7 +963,6 @@ function extractUnframedLinks(
     separatedLine.startsWith("runtime error: file ")
       ? XSLTPROC_FILE_PATTERN.exec(separatedLine)
       : null;
-  const hadolintFile = HADOLINT_LOCATION_PATTERN.exec(separatedLine);
   const codespellFile = CODESPELL_LOCATION_PATTERN.exec(separatedLine);
   const chktexFile = separatedLine.includes(" line ")
     ? CHKTEX_FILE_PATTERN.exec(separatedLine)
@@ -1002,7 +1004,7 @@ function extractUnframedLinks(
       ...(psqlFile ? [psqlFile] : []),
       ...(xmllintFile ? [xmllintFile] : []),
       ...(xsltprocFile ? [xsltprocFile] : []),
-      ...(hadolintFile ? [hadolintFile] : []),
+      ...(hadolintFile && hadolintFile !== spaced ? [hadolintFile] : []),
       ...(codespellFile ? [codespellFile] : []),
       ...(roffFile && roffFile !== spaced ? [roffFile] : []),
       ...(chktexFile ? [chktexFile] : []),

@@ -3165,10 +3165,6 @@
   "b194c0c461e28712": ["已向 OpenAI 发送反馈。会话 ID：`", ["feedbackId"], "`"],
   "a1dbcb6bfbe48af8": ["无法向 OpenAI 发送反馈。\n\n", ["errorMessage"]],
   "4f6f8b15315d1da7": "发生错误。",
-  "7c3356f5c9b20257": "<1分钟",
-  "be0b1613de92e6ea": [["count"], " 分钟"],
-  "2623428ac6566efa": [["count"], " 小时"],
-  "0494da6b334ce1dc": [["count"], " 天"],
   "99176868269d7231": "更多",
   "768276567a03861e": "收尾",
   "9d8419ae066f8832": "重新排序",
@@ -17830,6 +17826,7 @@
   "8093a166374c3111": "面板动画",
   "4289aa2fe13992f5": "语言",
   "3ac964c639e5b2de": "时间格式",
+  "652e3e4292197762": "仅在会话需要你时",
   "6a994710fa6038b8": "应用内通知",
   "34e6a30e96e3a25c": "跨环境仓库分组",
   "c1ad7ceaf68ebad5": "项目排序",
@@ -18005,6 +18002,7 @@
   "7c0512387c3a42ea": "稳定版",
   "3476687eaa175b32": "Nightly 版",
   "0dde92a0e2d0258a": "最新版",
+  "80a5a5cada75eaa6": "仅审批、提问和失败。已完成的轮次不再提醒。",
   "cbf6a6bbc17e75e1": "当应用处于前台，其他会话完成、失败或需要输入或批准时显示提示。",
   "83ca942c7163904f": "将不同环境中的相同仓库合并显示。",
   "609da998ca13521e": "侧边栏项目选择器和命令面板中的项目排序。",
@@ -19908,6 +19906,7 @@
   "6481013eafb34fdb": "PR 不活跃 自动搞定 合并 关闭 侧边栏",
   "f1c5283ef348ebb4": "会话 超时 活动 侧边栏",
   "06fc34ffaa476b64": "通知 声音 提醒 完成 输入 批准 桌面",
+  "0aa70bdc67e51816": "通知 声音 静音 完成 已完成 批准 输入 失败",
   "e53926e46882fb86": "通知 提示 弹窗 完成 输入 批准 失败",
   "5ac8ffe5a0115823": "语言 区域 翻译 english deutsch german español spanish français french português portuguese brasil brazilian chinese 中文 简体中文 japanese 日本語 korean 한국어 russian русский 瑞典语 swedish svenska sprache idioma langue 语言 言語 언어 язык",
   "c07429ef849c64c3": "时间格式 时钟 区域 系统 浏览器 操作系统 12 小时 24 小时",
@@ -22139,5 +22138,120 @@
   "d474542c17ada902": "添加覆盖",
   "8077d6efcae6cf94": "正在加载 issues",
   "cd87cdd348f8dc82": "无法加载 issues",
-  "8d152cc8a5489b5d": "值"
+  "8d152cc8a5489b5d": "值",
+  "9f42ea1a264a99bd": [
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], " 小时前打开"],
+        "minutes": [["count"], " 分钟前打开"],
+        "now": "刚刚打开",
+        "other": [["count"], " 天前打开"]
+      }
+    ]
+  ],
+  "dd64ea6549b72a54": [
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], " 小时前关闭"],
+        "minutes": [["count"], " 分钟前关闭"],
+        "now": "刚刚关闭",
+        "other": [["count"], " 天前关闭"]
+      }
+    ]
+  ],
+  "0ae5631a48a3f69f": [
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], " 小时前更新"],
+        "minutes": [["count"], " 分钟前更新"],
+        "now": "刚刚更新",
+        "other": [["count"], " 天前更新"]
+      }
+    ]
+  ],
+  "9da2c420fd6b4f71": [
+    "请求于 ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], " 小时前"],
+        "minutes": [["count"], " 分钟前"],
+        "now": "刚刚",
+        "other": [["count"], " 天前"]
+      }
+    ]
+  ],
+  "6788f89a9d8b676d": [
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], " 小时前提问"],
+        "minutes": [["count"], " 分钟前提问"],
+        "now": "刚刚提问",
+        "other": [["count"], " 天前提问"]
+      }
+    ]
+  ],
+  "82db057fe2984d62": [
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], " 小时前回答"],
+        "minutes": [["count"], " 分钟前回答"],
+        "now": "刚刚回答",
+        "other": [["count"], " 天前回答"]
+      }
+    ]
+  ],
+  "87b26e723e2264c4": [
+    "由你，",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], " 小时前"],
+        "minutes": [["count"], " 分钟前"],
+        "now": "刚刚",
+        "other": [["count"], " 天前"]
+      }
+    ]
+  ],
+  "f1acf6250b2122a1": [
+    "由 ",
+    ["who"],
+    "，",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], " 小时前"],
+        "minutes": [["count"], " 分钟前"],
+        "now": "刚刚",
+        "other": [["count"], " 天前"]
+      }
+    ]
+  ],
+  "0423fedc1a75d222": [
+    ["workflow"],
+    " · ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], " 小时前开始"],
+        "minutes": [["count"], " 分钟前开始"],
+        "now": "刚刚开始",
+        "other": [["count"], " 天前开始"]
+      }
+    ]
+  ]
 }

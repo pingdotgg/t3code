@@ -805,11 +805,6 @@
   "97be0bc26acbaf9b": "Could not move thread",
   "81e765a9d8205e0d": "This environment's server does not support reordering these threads. Update the server to arrange them.",
   "a43197fc01c3931b": "The thread could not be moved.",
-  "2c48d0c6ee3cc9ec": "now",
-  "be0b1613de92e6ea": [["count"], "m"],
-  "2623428ac6566efa": [["count"], "h"],
-  "0494da6b334ce1dc": [["count"], "d"],
-  "740d0e527a516259": [["count"], "w"],
   "b4ccae094c938f64": "Settled thread",
   "a8fc51f0b2663813": "Snoozed thread",
   "01d4c303ea0528cd": "Unpinned thread",
@@ -837,8 +832,6 @@
   "49e9fd60a80f16b4": ["Issue state, ", ["state"]],
   "10970e64555d9978": "Issue state",
   "dba9c00ab2c89e1a": "Unknown author",
-  "1f2a1a01291a134d": ["Closed ", ["time"], " ago"],
-  "e6b4b5bdcd6e1fdd": ["Opened ", ["time"], " ago"],
   "da726a0e478a93bd": "Edit",
   "c250e7baa84197cf": "Add labels",
   "f44329dc97a47c84": "none",
@@ -1297,7 +1290,6 @@
     " that reverses these changes?"
   ],
   "f1a92226021b1db2": "Private",
-  "635cf59a04929016": ["Updated ", ["time"], " ago"],
   "d87f14c8d9a1e099": "Overview",
   "bbb056dfb2f5537f": "Artifacts",
   "1fbb9b3b758e0d32": "Guide",
@@ -2422,6 +2414,8 @@
   "eaa192350a5a77de": "Fast worktree checkout",
   "852caba091be79ab": "On a Mac, clone new worktrees from a checkout cached in the T3 home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",
   "bfe8496c33b2169d": "Background compaction",
+  "889c35cc22f62748": "MCP gateway",
+  "4674823505f89562": "Agents reach HTTP MCP servers through T3 Code, which signs them in and keeps the sign-in out of the agent's config. Servers signed in elsewhere sign in again here. Open threads switch over when their agent restarts.",
   "6bcab932555ed08c": "Reports go to the T3 team. A report you ask for is shown to you first in a card, with an outline of recent turns. Turn on Include the conversation there to add the messages of the turns the report is about.",
   "e16a9dad2a2b646f": "Connect an environment to try its betas.",
   "2e9a0d339c3466d9": "The bottom bar shows the first three enabled sections alongside Settings. Remaining sections appear at the top of Settings. Hidden sections appear only here. Settings always stays last. Saved on this device.",
@@ -2631,6 +2625,7 @@
   "ee3624f690dee81b": "Run now",
   "fd18f42dccbb6610": "Delete task?",
   "323911d52a848a99": "New scheduled task",
+  "6c58d7f5133ae3a8": "Start from an example",
   "151c342d587d346a": "This task no longer exists.",
   "acd51e3666266cfb": "Choose model",
   "a24d19fb446705f6": "No models available",
@@ -2802,6 +2797,8 @@
   "8a0d63098b57730b": "Default workspace",
   "87116d3aa4641da2": "Default permissions",
   "6e01051c277edcf0": "Response streaming",
+  "ab8c13ed56c1c28b": "Suggest next prompt",
+  "8c876bf61f962449": "Show a predicted next message in the empty composer after a turn, for providers that support it. Tab uses it on web and desktop, Space on mobile. Each is an extra cached request on your plan. Open threads may need a restart to pick up a change.",
   "080216bcb7953282": "Preview browser",
   "cc274ca68179cb42": "Agent browser access",
   "f10b70ce3d236ea6": "Allow agents to use the in-app preview browser.",
@@ -2929,6 +2926,9 @@
   "732ee0e54c1a3a7a": "default permissions",
   "be92b27f88d00bca": "response streaming",
   "1bc077d73c9484de": "browser access",
+  "df8a013dbb54d56e": "suggest next prompt",
+  "a68b70b8c6e78dfc": "tab complete",
+  "04e194d3cc7ae81e": "autocomplete",
   "9ee8326c8132871d": "auto-settle",
   "e3e59889b55da4b1": "automations",
   "d1b6ae22b856c2b1": "schedule",
@@ -3147,6 +3147,12 @@
   "267814be0b7b15ce": "No model installed · Choose one to download",
   "782933c101bfbfda": ["No model installed · Add one using ", ["product"], " on ", ["environment"]],
   "a30f97d7f85ecb99": "Selected",
+  "eeb001ea5e6cefc8": "Could not unload the model",
+  "dc6f407ba5e69d41": "Model memory",
+  "64b7380f4187297c": "The speech engine is busy.",
+  "0f9626425493a0bf": "No speech model is loaded.",
+  "7a04546cd84a02fd": "The model reloads the next time you transcribe.",
+  "4e571ddcd370f1fc": "Unload now",
   "de8c535b20542f32": "Forget",
   "c067130b3f0daf9d": ["Forget ", ["title"]],
   "7fd64dbb5d3ef423": "Cloud provider",
@@ -4125,7 +4131,6 @@
   "71c5c59d780cc21a": "Voice transcription failed.",
   "d5c3087874b4aaba": "Could not send the answer",
   "a39bd5adbd093b60": "Needs you",
-  "d468c34ed4d4c170": ["asked ", ["time"]],
   "b309ef79a47395cb": "Why, in a sentence. It goes with whichever answer you pick.",
   "2aba4111ef8b63ea": [["choice"], " needs a reason."],
   "c1b3a8d67bf48697": "Ask the agent first",
@@ -4141,7 +4146,6 @@
   "c5b5baa12282ba8b": "It cannot go on until its workflow version is registered again.",
   "3c1a42111c032ddc": "It waits for you to resume it.",
   "a5c7dbc7c3a4452d": "It tries again by itself, or resume it now.",
-  "9c37dfce9fdbb448": [["workflow"], " · started ", ["time"]],
   "cc1e7cb932c643db": "Loading the run's steps…",
   "2f5a7fc2b59e90be": "Loading the run…",
   "1560ba9b106abab6": "Could not load the run",
@@ -4154,9 +4158,6 @@
   "6f9212ed860d178f": "Done",
   "8594db67359d5fac": ["Answered ", ["choice"]],
   "65ce18ed9e68a629": ["Answered ", ["choice"], ": ", ["reason"]],
-  "366e81c3514df129": ["by you, ", ["time"]],
-  "71c95a5976a3f601": ["answered ", ["time"]],
-  "2f09590a7f4f03e3": ["by ", ["who"], ", ", ["time"]],
   "cd29db2808e23bcb": ["Withdrawn by ", ["by"], "."],
   "f6f26af74f5e9ec3": ["Withdrawn by ", ["by"], ": ", ["reason"]],
   "5cf1711f75abaf49": "Watch live",
@@ -8026,7 +8027,6 @@
   "dd07bcf545851ad4": "Could not send feedback to OpenAI",
   "b194c0c461e28712": ["Feedback sent to OpenAI.\n\nThread ID: `", ["feedbackId"], "`"],
   "a1dbcb6bfbe48af8": ["Could not send feedback to OpenAI.\n\n", ["errorMessage"]],
-  "7c3356f5c9b20257": "<1m",
   "99176868269d7231": "More",
   "9d8419ae066f8832": "Reorder",
   "912fa18b4e5bb780": "Unsettle",
@@ -11366,26 +11366,6 @@
   "c8d9ad531533cb32": [["status"], " pull request ", ["number"], ", ", ["title"]],
   "ef739f0494c3851b": ["Open thread ", ["title"]],
   "ccb1bd8c7385aa66": "Loading issue",
-  "dd9fcfe87ea82d44": [
-    "Closed",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    "ago"
-  ],
-  "a2660cb34c30e67d": [
-    "Opened",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    "ago"
-  ],
   "115e0df4e8da2704": "Assignees",
   "7dd58ad67a6de5ba": "none",
   "325276a3fe4e9d12": "Linked pull requests",
@@ -11701,16 +11681,6 @@
   ],
   "14ef7f4326f2df8f": "Retry loading remaining files",
   "129a5cce3c991555": "No activity matches these filters.",
-  "eee7d2e73ea2c1eb": [
-    "Updated",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    "ago"
-  ],
   "624da266e73f125b": "Select a current line, then choose “Move draft to this line” from its menu.",
   "8731a3896978fa9f": "The branch changed. Reload before adding line comments.",
   "099f09dc56979b98": "Loading more files…",
@@ -12149,6 +12119,7 @@
       "v": "v"
     }
   ],
+  "a36c546f930bd744": "Start from an example",
   "9a37cdfacc43fef7": [["subtitle"], " ", ["reason"]],
   "3df28e6504fad0c4": "Use the filter above to select a connected environment.",
   "5debd2174f396089": "Selected project checkouts use different values",
@@ -13249,14 +13220,6 @@
   "136e886dfbe5951a": "The voice recorder isn’t ready. Try again.",
   "8aa3e3ac3bbc5255": "Update T3 Code to transcribe on an environment.",
   "60fbd9ca94b40a70": ["Reason for ", ["title"]],
-  "5609160185fd6322": [
-    "asked",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
   "15cf3d003cde7ed7": [
     {
       "i": 1,
@@ -13265,47 +13228,6 @@
     " needs a reason."
   ],
   "9de4e24c9273b496": "This connection can read runs but not answer them.",
-  "de0fac3298075778": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " · started",
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    }
-  ],
-  "4706e84535c91ec9": [
-    "by you,",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "182751b6ee839a4a": [
-    "answered",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "9697d26849df3c8d": [
-    "by ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ",",
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    }
-  ],
   "f86e230035fbc5eb": "Filter issues",
   "34bb3200495d37ad": "Filter pull requests",
   "51e4c77f8ed218f0": [
@@ -13508,7 +13430,6 @@
     ["version"]
   ],
   "e126665a344fb619": ["Seen from ", ["observed"]],
-  "ae12614ead202764": ["Requested ", ["time"]],
   "7edc09b5a4d33940": "Add it only if the machine shows this code.",
   "e302302d2510a1fc": "Waiting for the machine to connect",
   "b62ac288a6997417": "This request's key does not match. Reject it.",
@@ -13664,6 +13585,135 @@
   "e86e515f1ecc08b7": "This environment session was revoked. Pair this device again to restore access.",
   "efe351f7ec99eea8": "Could not read this response.",
   "15dd6ee655517763": "Could not resume speech.",
+  "e91952ce5869d80c": "now",
+  "a97d902d2ae15d65": [["count"], "m"],
+  "0cb3ef0a31d378bd": [["count"], "h"],
+  "1c5bbc27975de5fd": [["count"], "d"],
+  "b14f3ea04823081f": "just now",
+  "e8218ab1e3f848fe": [["count"], "m ago"],
+  "2ca22ce96f00d9a1": [["count"], "h ago"],
+  "fa500368c74b6c98": [["count"], "d ago"],
+  "72cd46bcad05b934": "ago",
+  "9f42ea1a264a99bd": [
+    "Opened ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h ago"],
+        "minutes": [["count"], "m ago"],
+        "now": "just now",
+        "other": [["count"], "d ago"]
+      }
+    ]
+  ],
+  "dd64ea6549b72a54": [
+    "Closed ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h ago"],
+        "minutes": [["count"], "m ago"],
+        "now": "just now",
+        "other": [["count"], "d ago"]
+      }
+    ]
+  ],
+  "0ae5631a48a3f69f": [
+    "Updated ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h ago"],
+        "minutes": [["count"], "m ago"],
+        "now": "just now",
+        "other": [["count"], "d ago"]
+      }
+    ]
+  ],
+  "9da2c420fd6b4f71": [
+    "Requested ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h ago"],
+        "minutes": [["count"], "m ago"],
+        "now": "just now",
+        "other": [["count"], "d ago"]
+      }
+    ]
+  ],
+  "6788f89a9d8b676d": [
+    "asked ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h ago"],
+        "minutes": [["count"], "m ago"],
+        "now": "just now",
+        "other": [["count"], "d ago"]
+      }
+    ]
+  ],
+  "82db057fe2984d62": [
+    "answered ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h ago"],
+        "minutes": [["count"], "m ago"],
+        "now": "just now",
+        "other": [["count"], "d ago"]
+      }
+    ]
+  ],
+  "87b26e723e2264c4": [
+    "by you, ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h ago"],
+        "minutes": [["count"], "m ago"],
+        "now": "just now",
+        "other": [["count"], "d ago"]
+      }
+    ]
+  ],
+  "f1acf6250b2122a1": [
+    "by ",
+    ["who"],
+    ", ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h ago"],
+        "minutes": [["count"], "m ago"],
+        "now": "just now",
+        "other": [["count"], "d ago"]
+      }
+    ]
+  ],
+  "0423fedc1a75d222": [
+    ["workflow"],
+    " · started ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h ago"],
+        "minutes": [["count"], "m ago"],
+        "now": "just now",
+        "other": [["count"], "d ago"]
+      }
+    ]
+  ],
   "a64fc1719e73c34e": "Read from here",
   "96596a9c1cf43dcc": "Could not read aloud",
   "728880184d08afe6": [["speed"], "×"],
@@ -14099,6 +14149,15 @@
   "a49146194dd37d55": "Waits for the current turn to finish, then starts a new turn.",
   "db00c929f2ff47c0": "Steer or start",
   "8f978068b714399f": "Steers the current turn when it can take new input. Otherwise works like Queue, which starts a new turn when the thread is idle.",
+  "e28153207f21dbf5": "Daily at 02:00",
+  "c7ad0565a997b609": "Nightly dependency check",
+  "a9578aef80c2bf95": "Update outdated dependencies and open a PR if tests pass.",
+  "e8026bc1ecebaeb9": "Weekdays at 09:30",
+  "6e3e60deba762662": "Triage new issues",
+  "4d9fd9a664938601": "Label and summarize issues opened since yesterday.",
+  "3a213909e52af774": "Every 6 hours",
+  "6cb54d08789d796f": "Watch flaky tests",
+  "0b56144cfba079e9": "Rerun the flaky suite and report tests that failed twice.",
   "ed38905fcb789a13": ["Your session on ", ["targetName"], " cannot create pairing codes."],
   "1ea17acfdb86b419": "Use a pairing code instead",
   "0f383e3376d7de0b": ["Checking access on ", ["target"], "…"],
