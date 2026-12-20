@@ -56,9 +56,9 @@ const groupsOf = (subagents: ReadonlyArray<ProjectedSubagent>) =>
 
 it("switches subagent waiting counts between the current UI languages", () => {
   for (const [locale, expected] of [
-    ["zh-CN", ["正在等待一个子代理", "正在等待 2 个子代理"]],
+    ["zh-CN", ["正在等待一个子智能体", "正在等待 2 个子智能体"]],
     ["en", ["Waiting on a subagent", "Waiting on 2 subagents"]],
-    ["zh-CN", ["正在等待一个子代理", "正在等待 2 个子代理"]],
+    ["zh-CN", ["正在等待一个子智能体", "正在等待 2 个子智能体"]],
   ] as const) {
     expect(
       [1, 2].map((count) => waitingOnSubagentsLabel(count, translateUi.bind(null, locale))),

@@ -1,6 +1,7 @@
 import { useUiTranslation } from "../../hooks/useUiTranslation";
 import { useGT, useLocale, useMessages, plural, part } from "gt-react";
 import { useLegendListRef } from "~/hooks/useLegendListRef";
+import { observeResize } from "~/lib/observeResize";
 import {
   ANTIGRAVITY_DEFAULT_MODEL,
   type ProviderInstanceId,
@@ -331,6 +332,50 @@ function ModelPickerList({
     bottom: false,
     overflows: false,
   });
+  const directScrollRef = useRef<HTMLDivElement | null>(null);
+  const directContentRef = useRef<HTMLDivElement | null>(null);
+  const useDirectList = itemKeys.length <= 80;
+  const updateDirectScrollFades = () => {
+    const scroller = directScrollRef.current;
+    if (!scroller) return;
+    const overflows =
+      scroller.clientHeight > 0 && scroller.scrollHeight > scroller.clientHeight + 1;
+    const top = overflows && scroller.scrollTop > 1;
+    const bottom =
+      overflows && scroller.scrollTop + scroller.clientHeight < scroller.scrollHeight - 1;
+    setScrollState((current) =>
+      current.top === top && current.bottom === bottom && current.overflows === overflows
+        ? current
+        : { top, bottom, overflows },
+    );
+  };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures native scroll overflow and fades for short non-virtualized model lists
+  useLayoutEffect(() => {
+    if (!useDirectList) return;
+    const scroller = directScrollRef.current;
+    if (!scroller) return;
+    const sync = () => {
+      const overflows =
+        scroller.clientHeight > 0 && scroller.scrollHeight > scroller.clientHeight + 1;
+      const top = overflows && scroller.scrollTop > 1;
+      const bottom =
+        overflows && scroller.scrollTop + scroller.clientHeight < scroller.scrollHeight - 1;
+      setScrollState((current) =>
+        current.top === top && current.bottom === bottom && current.overflows === overflows
+          ? current
+          : { top, bottom, overflows },
+      );
+    };
+    sync();
+    const stopScroller = observeResize(scroller, sync);
+    const content = directContentRef.current;
+    const stopContent = content ? observeResize(content, sync) : undefined;
+    return () => {
+      stopScroller();
+      stopContent?.();
+    };
+  }, [useDirectList]);
+
   const updateScrollFades = () => {
     const metrics = listRef.current?.getState();
     if (!metrics) return;
@@ -347,7 +392,7 @@ function ModelPickerList({
 
   // Short lists (including live search results) render directly to avoid LegendList
   // recycling/blank-frame flashes when container height shrinks during typing.
-  if (itemKeys.length <= 80) {
+  if (useDirectList) {
     return (
       <div
         className={cn(
@@ -359,10 +404,29 @@ function ModelPickerList({
         style={height === undefined ? undefined : { height }}
       >
         <ComboboxListVirtualized flush>
-          <div className="flex h-full flex-col gap-0.5 overflow-y-auto overflow-x-hidden overscroll-y-contain px-2 py-1.5">
-            {itemKeys.map((item, index) => (
-              <div key={item}>{renderItem({ item, index })}</div>
-            ))}
+          <div
+            ref={directScrollRef}
+            onScroll={updateDirectScrollFades}
+            className={cn(
+              "h-full overflow-y-auto overflow-x-hidden overscroll-y-contain [&::-webkit-scrollbar-track]:my-1.5",
+              scrollState.overflows && "scrollbar-gutter-stable",
+              getVirtualizedScrollFadeClassName({
+                top: scrollState.top,
+                bottom: scrollState.bottom,
+              }),
+            )}
+          >
+            <div
+              ref={directContentRef}
+              className={cn(
+                "flex flex-col gap-0.5 py-1.5",
+                scrollState.overflows ? "ps-2 pe-1" : "px-2",
+              )}
+            >
+              {itemKeys.map((item, index) => (
+                <div key={item}>{renderItem({ item, index })}</div>
+              ))}
+            </div>
           </div>
         </ComboboxListVirtualized>
       </div>

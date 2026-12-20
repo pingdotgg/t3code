@@ -722,7 +722,7 @@ export function resolveComposerProviderSelection(input: {
               entry.instanceId === candidate &&
               entry.enabled &&
               entry.isAvailable &&
-              entry.snapshot.installed,
+              (entry.snapshot.installed || entry.status !== "error"),
           ),
         )
         .find((entry) => entry !== undefined);
