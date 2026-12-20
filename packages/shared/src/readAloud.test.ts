@@ -65,22 +65,6 @@ it("never reads diagram source, and reads formulas as the words it is given for 
   expect(readAloudText(markdown, true)).toContain("$\\pi r^2$");
 });
 
-it.each([
-  ["inline", "[app.ts](/home/me/app.ts#L42)", ""],
-  ["reference", "[app.ts][src]", "\n\n[src]: /home/me/app.ts#L42"],
-])("reads the line number from %s file links", (_, link, definitions) => {
-  expect(readAloudText(`See ${link}${definitions}`, true)).toBe("See app.ts line 42.");
-  const speech = readAloudSpeech(`See ${link} on line 42.${definitions}`, true);
-  const cue = (word: string, last = false) => {
-    const at = last ? speech.text.lastIndexOf(word) : speech.text.indexOf(word);
-    return readAloudPosition(speech, at, at + word.length)?.word.cue;
-  };
-  expect(cue("line")).toBeNull();
-  expect(cue("42")).toEqual({ text: "42", occurrence: 0 });
-  expect(cue("line", true)).toEqual({ text: "line", occurrence: 0 });
-  expect(cue("42", true)).toEqual({ text: "42", occurrence: 1 });
-});
-
 it("reads file chips as they show, and bare addresses as a person would say them", () => {
   expect(
     readAloudText(
@@ -250,9 +234,12 @@ it("locates a spoken word by markdown range and by its repeats in the block", ()
 });
 
 it("cues a file's name and lines where its path holds them, and leaves out the words only said", () => {
-  const markdown = "See [app.ts](src/app.ts#L12) and `lib/b.ts:10-20` to line 20 of app.ts";
+  const markdown =
+    "See [c.ts][src], [app.ts](src/app.ts#L12), and `lib/b.ts:10-20` to line 20 of app.ts\n\n[src]: /home/me/c.ts#L42";
   const speech = readAloudSpeech(markdown, false);
-  expect(speech.text).toBe("See app.ts line 12 and b.ts lines 10 to 20 to line 20 of app.ts.");
+  expect(speech.text).toBe(
+    "See c.ts line 42, app.ts line 12, and b.ts lines 10 to 20 to line 20 of app.ts.",
+  );
   const word = (text: string, last = false) => {
     const at = last ? speech.text.lastIndexOf(text) : speech.text.indexOf(text);
     return readAloudPosition(speech, at, at + text.length)?.word;
@@ -263,6 +250,7 @@ it("cues a file's name and lines where its path holds them, and leaves out the w
     cue: { text: "app.ts", occurrence: 0 },
   });
   expect(word("12")?.cue).toEqual({ text: "12", occurrence: 0 });
+  expect(word("42")?.cue).toEqual({ text: "42", occurrence: 0 });
   expect(word("20")).toEqual({
     start: markdown.indexOf("20"),
     end: markdown.indexOf("20") + 2,
