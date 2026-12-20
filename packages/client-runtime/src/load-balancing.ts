@@ -15,8 +15,6 @@ export function chooseLoadBalancedEnvironment(
 ): string | null {
   let selected: string | null = null;
   let bestScore = 0;
-  // A machine that is often offline can leave in the middle of the work it is given.
-  let selectedStays = false;
   for (const { environmentId, resources, receivedAt, weight, alwaysOn } of candidates) {
     const sampledAt = receivedAt ?? resources?.sampledAt ?? 0;
     if (
@@ -34,12 +32,18 @@ export function chooseLoadBalancedEnvironment(
     }
     const memoryAvailable = resources.availableMemoryBytes / resources.totalMemoryBytes;
     if (memoryAvailable <= 0.05) continue;
-    const score = weight * resources.cpuCount * (1 - resources.cpuUtilization) * memoryAvailable;
-    const stays = alwaysOn !== false;
-    if (stays === selectedStays ? score > bestScore : stays) {
+    // A machine that is often offline can leave mid-work, so it counts one preference step lower.
+    // Only a penalty: a strict preference sends every thread to the one always-on machine.
+    const offlinePenalty = alwaysOn === false ? 0.5 : 1;
+    const score =
+      weight *
+      offlinePenalty *
+      resources.cpuCount *
+      (1 - resources.cpuUtilization) *
+      memoryAvailable;
+    if (score > bestScore) {
       selected = environmentId;
       bestScore = score;
-      selectedStays = stays;
     }
   }
   return selected;

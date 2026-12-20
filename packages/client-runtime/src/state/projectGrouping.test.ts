@@ -40,6 +40,24 @@ describe("load balancing shared project machines", () => {
     expect(chooseLoadBalancedEnvironment(candidates.slice(0, 2), now)).toBe("idle");
   });
 
+  it("counts an often-offline machine lower without always passing over it", () => {
+    const laptop = { environmentId: "laptop", resources, weight: 50, alwaysOn: false };
+    const server = { environmentId: "server", resources, weight: 50, alwaysOn: true };
+    expect(chooseLoadBalancedEnvironment([laptop, server], now)).toBe("server");
+    expect(
+      chooseLoadBalancedEnvironment(
+        [
+          laptop,
+          {
+            ...server,
+            resources: { ...resources, cpuCount: 16, availableMemoryBytes: 1_300 },
+          },
+        ],
+        now,
+      ),
+    ).toBe("laptop");
+  });
+
   it("rejects stale, unknown, excluded and saturated machines", () => {
     expect(
       chooseLoadBalancedEnvironment(
