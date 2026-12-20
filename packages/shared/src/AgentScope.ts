@@ -34,7 +34,8 @@ export interface AgentScopeShape {
   /**
    * Windows has no scope to launch into: once the agent is running, this puts it in a job
    * object that `stop` ends, so background work whose shell has exited ends with it.
-   * Elsewhere the scope already holds the agent.
+   * Elsewhere the scope already holds the agent; Linux records its PID to tell the agent's
+   * own OOM kill from a tool's.
    */
   readonly hold: (unit: string, pid: number) => Effect.Effect<void>;
   /** Windows only: the processes in the unit's job, including workers whose shell has exited. */

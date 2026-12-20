@@ -144,10 +144,12 @@ const exitedAgent = (
     populated,
     oomKills,
     oomPolicy = "stop",
+    procs = [],
   }: {
     readonly populated: boolean;
     readonly oomKills: number | undefined;
     readonly oomPolicy?: string;
+    readonly procs?: ReadonlyArray<number>;
   },
 ) => {
   const controlGroup = `/${unit}`;
@@ -155,6 +157,10 @@ const exitedAgent = (
   NodeFS.writeFileSync(
     NodePath.join(cgroupRoot, controlGroup, "cgroup.events"),
     `populated ${populated ? 1 : 0}\nfrozen 0\n`,
+  );
+  NodeFS.writeFileSync(
+    NodePath.join(cgroupRoot, controlGroup, "cgroup.procs"),
+    procs.map((pid) => `${pid}\n`).join(""),
   );
   // An undefined count leaves memory.events unreadable.
   if (oomKills !== undefined) {
@@ -237,35 +243,36 @@ describe("AgentScope service", () => {
       ),
   );
 
-  it.effect("keeps a thread's scope after a tool's OOM kill and answers without polling", () =>
+  it.effect("labels only the agent's own OOM kill in a continuing scope, without polling", () =>
     withFakeSystemd(({ scope, units, calls, cgroupRoot }) =>
       Effect.gen(function* () {
         const showsOf = (unit: string) =>
           calls.filter(([, verb, arg]) => verb === "show" && arg === unit).length;
-        const running = unitOf(
+        const agent = unitOf(
           yield* scope.wrap({ command: "agent", args: [], name: "t", threadId: "a" }),
         );
-        exitedAgent(units, cgroupRoot, running, {
-          populated: true,
-          oomKills: 1,
-          oomPolicy: "continue",
-        });
+        yield* scope.hold(agent, 100);
+        // A tool was killed, then the turn failed for another reason while the agent ran.
+        const continuing = { populated: true, oomPolicy: "continue" };
+        exitedAgent(units, cgroupRoot, agent, { ...continuing, oomKills: 1, procs: [100, 200] });
         expect(yield* scope.oomKilled("a")).toBe(false);
-        expect(showsOf(running)).toBe(1);
-        // Nothing else stops a continuing scope, so leftover tools are reaped here.
-        yield* scope.stop(running);
-        expect(stopsOf(calls)).toEqual([["--user", "stop", "--no-block", running]]);
+        expect(showsOf(agent)).toBe(1);
+        // The agent itself was killed; its surviving tool keeps the evidence readable.
+        exitedAgent(units, cgroupRoot, agent, { ...continuing, oomKills: 1, procs: [200] });
+        expect(yield* scope.oomKilled("a")).toBe(false);
+        exitedAgent(units, cgroupRoot, agent, { ...continuing, oomKills: 2, procs: [200] });
+        expect(yield* scope.oomKilled("a")).toBe(true);
 
-        const empty = unitOf(
+        // The adapter reaps the leftover tool before the failed turn asks.
+        const reaped = unitOf(
           yield* scope.wrap({ command: "agent", args: [], name: "t", threadId: "b" }),
         );
-        exitedAgent(units, cgroupRoot, empty, {
-          populated: false,
-          oomKills: 1,
-          oomPolicy: "continue",
-        });
-        expect(yield* scope.oomKilled("b")).toBe(false);
-        expect(showsOf(empty)).toBe(1);
+        yield* scope.hold(reaped, 300);
+        exitedAgent(units, cgroupRoot, reaped, { ...continuing, oomKills: 1, procs: [400] });
+        yield* scope.stop(reaped);
+        expect(stopsOf(calls)).toEqual([["--user", "stop", "--no-block", reaped]]);
+        units.delete(reaped);
+        expect(yield* scope.oomKilled("b")).toBe(true);
       }),
     ),
   );
