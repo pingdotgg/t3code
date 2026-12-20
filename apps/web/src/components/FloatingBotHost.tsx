@@ -92,6 +92,7 @@ import { SharedTooltipProvider } from "./ui/shared-tooltip";
 import { Spinner } from "./ui/spinner";
 
 const DRAG_THRESHOLD_PX = 3;
+const DRAG_BAR_HEIGHT_PX = 28;
 const CLICK_THROUGH_APPROACH_PAD_PX = 16;
 
 const FLOATING_OPEN_POPUP_SELECTOR = [
@@ -1183,6 +1184,25 @@ function FloatingBotAirFloatShell({
             ))}
           </div>
         ) : null}
+        {desktopPanel ? (
+          // Its surface is the box's air, so the stack's press handler moves the panel from it.
+          <div
+            data-slot="floating-bot-drag-bar"
+            className="floating-bot-glass-island floating-bot-drag-bar absolute z-5 flex items-center rounded-full px-2.5"
+            style={{
+              top: FLOATING_BOT_CONTENT_INSETS.top,
+              left: FLOATING_BOT_CONTENT_INSETS.left,
+              right: FLOATING_BOT_CONTENT_INSETS.right,
+              height: DRAG_BAR_HEIGHT_PX,
+            }}
+          >
+            <FloatingBotCloseButton onClose={closeFloatingBot} tooltipSide="bottom" />
+            <span
+              aria-hidden
+              className="absolute left-1/2 h-1 w-8 -translate-x-1/2 rounded-full bg-muted-foreground/35"
+            />
+          </div>
+        ) : null}
         {poppedOut ? (
           <>
             <div
@@ -1214,6 +1234,7 @@ function FloatingBotAirFloatShell({
             fadeRef={feedFadeRef}
             onGeometryChange={scheduleGeometrySync}
             onGeometryFrame={syncGeometryNow}
+            startInset={desktopPanel ? DRAG_BAR_HEIGHT_PX : 0}
             dock={
               <>
                 {hudError !== null ? (
