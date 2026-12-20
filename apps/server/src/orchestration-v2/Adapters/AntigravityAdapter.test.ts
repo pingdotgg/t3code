@@ -2722,6 +2722,14 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         const before = agy.harness.eventsOf("subagent.updated").length;
         yield* agy.send(u.tcu("call_research", "in_progress"));
         yield* agy.send(
+          u.tcu("call_research", "in_progress", { rawOutput: { model: "gemini-4-neon" } }),
+        );
+        const family = yield* agy.harness.awaitEventOf(
+          "subagent.updated",
+          (event) => event.subagent.model === "gemini-4-neon",
+        );
+        assert.isUndefined(family.subagent.modelSelection);
+        yield* agy.send(
           u.tcu("call_research", "completed", {
             rawOutput: { model: "gemini-4-neon-medium" },
           }),
