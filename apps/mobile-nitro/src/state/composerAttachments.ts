@@ -791,14 +791,19 @@ async function importPickedAttachments(
     void showAlert(title, mNow(msg("This server does not support file attachments.")));
     return;
   }
-  const draftLimit = () => PROVIDER_SEND_TURN_MAX_ATTACHMENTS - input.readExistingCount();
-  const remaining = draftLimit() - readDraftAttachments(key).length;
+  const draftSlots = PROVIDER_SEND_TURN_MAX_ATTACHMENTS - readDraftAttachments(key).length;
+  const remaining = draftSlots - input.readExistingCount();
   if (remaining <= 0) {
     void showAlert(title, mNow(ATTACHMENT_LIMIT_MESSAGE));
     return;
   }
   picker ??= new T3UIKit();
-  const options = pickerOptions(remaining, clampFileAttachmentUploadBytes(maxUploadBytes ?? 0));
+  // Android truncates document URIs before size validation. Keep the draft's import limit so
+  // an oversized file doesn't hide a later valid pick.
+  const options = pickerOptions(
+    source === "files" ? draftSlots : remaining,
+    clampFileAttachmentUploadBytes(maxUploadBytes ?? 0),
+  );
   let result: Awaited<ReturnType<T3UIKit["pickMedia"]>>;
   try {
     result =
@@ -820,7 +825,7 @@ async function importPickedAttachments(
   }
   if (!isCurrent()) return discardAttachmentFiles(result.attachments);
   const current = readDraftAttachments(key);
-  const available = draftLimit() - current.length;
+  const available = PROVIDER_SEND_TURN_MAX_ATTACHMENTS - current.length - input.readExistingCount();
   const fileLimit = clampFileAttachmentUploadBytes(
     maxUploadBytes ?? PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   );
