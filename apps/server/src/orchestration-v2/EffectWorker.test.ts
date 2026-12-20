@@ -3,9 +3,12 @@ import {
   CheckpointId,
   CheckpointScopeId,
   CommandId,
+  ProviderInstanceId,
   ProviderThreadId,
+  RunAttemptId,
   RunId,
   ThreadId,
+  TurnItemId,
   VcsProcessExitError,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
@@ -23,9 +26,11 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
 import * as CheckpointService from "./CheckpointService.ts";
+import * as DelegateLaunches from "./DelegateLaunches.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
@@ -102,6 +107,84 @@ function makeExecutorLayer(input: {
     Layer.provide(Layer.merge(baseRuntime, overrides)),
   );
 }
+
+it.effect(
+  "a 429 delays only that provider and retries rotate parents at the configured capacity",
+  () =>
+    Effect.gen(function* () {
+      const launches = yield* DelegateLaunches.DelegateLaunches;
+      const instance = ProviderInstanceId.make("codex");
+      const context = { timedRetries: new Map<string, number>() };
+      const limit = {
+        id: TurnItemId.make("retry"),
+        providerThreadId,
+        startedAt: yield* DateTime.now,
+        failure: {
+          class: "transport_error",
+          code: "responseStreamDisconnected",
+          message: "exceeded retry limit, last status: 429 Too Many Requests",
+          retryable: true,
+        },
+        retry: { attempt: 1, maxAttempts: null, retryDelayMs: 10_000 },
+      } as const;
+      yield* launches.observe(
+        instance,
+        {
+          ...limit,
+          status: "running",
+          updatedAt: yield* DateTime.now,
+        },
+        context,
+      );
+      const slot = { capacity: 1, release: Effect.void };
+      const started: number[] = [];
+      const first = yield* Deferred.make<void>();
+      const batch = yield* Effect.forEach(
+        [threadId, threadId, ThreadId.make("other-parent")],
+        (parent, index) =>
+          Effect.gen(function* () {
+            const attempt = RunAttemptId.make(String(index));
+            const { valid } = yield* launches.acquire(instance, parent, attempt, slot);
+            assert.isTrue(yield* valid);
+            started.push(index);
+            if (index === 0) yield* Deferred.await(first);
+            yield* launches.finish(attempt, true);
+          }).pipe(Effect.scoped),
+        { concurrency: "unbounded" },
+      ).pipe(Effect.forkScoped);
+      yield* TestClock.adjust(9_999);
+      // A failed continuation emits both a failed retry item and the turn terminal.
+      const failed = { ...limit, status: "failed", updatedAt: yield* DateTime.now } as const;
+      yield* launches.observe(instance, failed, context);
+      yield* launches.observe(
+        instance,
+        { ...failed, id: TurnItemId.make("continuation") },
+        context,
+      );
+      const independent = yield* launches
+        .acquire(ProviderInstanceId.make("other"), threadId, RunAttemptId.make("other"), slot)
+        .pipe(
+          Effect.flatMap((admission) => admission.valid),
+          Effect.scoped,
+        );
+      assert.isTrue(independent);
+      assert.deepEqual(started, []);
+      yield* TestClock.adjust(1);
+      assert.deepEqual(started, [0]);
+      yield* TestClock.adjust("65 seconds");
+      assert.deepEqual(started, [0]);
+      yield* Deferred.succeed(first, undefined);
+      yield* TestClock.adjust(1);
+      assert.deepEqual(started, [0, 2]);
+      yield* TestClock.adjust("1 second");
+      yield* Fiber.join(batch);
+      assert.deepEqual(started, [0, 2, 1]);
+    }).pipe(
+      Effect.provide(
+        DelegateLaunches.layer.pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty)),
+      ),
+    ),
+);
 
 const lockedIndexMessage =
   "Git's index is locked. Wait for other Git operations to finish, then try again.";

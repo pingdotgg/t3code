@@ -18,7 +18,8 @@ import {
   hydrateImagesFromPersisted,
   useComposerDraftStore,
 } from "../../composerDraftStore";
-import { useHandleNewThread } from "../../hooks/useHandleNewThread";
+import { LAST_USED_PROJECT_STORAGE_KEY, useHandleNewThread } from "../../hooks/useHandleNewThread";
+import { useThreadRouteTarget } from "../../hooks/useThreadRouteTarget";
 import {
   __resetClientSettingsPersistenceForTests,
   __setClientSettingsForTests,
@@ -42,6 +43,7 @@ import {
 
 vi.mock(import("../../hooks/useSettings"), { spy: true });
 vi.mock(import("../../hooks/useHandleNewThread"), { spy: true });
+vi.mock(import("../../hooks/useThreadRouteTarget"), { spy: true });
 vi.mock(import("../../lib/snapShotSound"), { spy: true });
 vi.mock(import("../../lib/imageCompression"), { spy: true });
 
@@ -295,6 +297,9 @@ describe("snapshot destination ownership", () => {
       routeDraftId: routeIsDraft ? draftId : null,
       routeThreadRef: routeIsDraft ? null : threadRef,
     }));
+    vi.mocked(useThreadRouteTarget).mockImplementation(() =>
+      routeIsDraft ? { kind: "draft", draftId } : { kind: "server", threadRef },
+    );
     let pending = false;
     let receive: ((event: DesktopSnapShotEvent) => void) | undefined;
     using _bridge = stubGlobal("desktopBridge", {
@@ -328,5 +333,125 @@ describe("snapshot destination ownership", () => {
         "window.png",
       ]),
     );
+  });
+
+  it("remembers the route's project without starting SnapShot while it is off", async () => {
+    using _env = setup();
+    using _settings = { [Symbol.dispose]: __resetClientSettingsPersistenceForTests };
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, snapShotEnabled: false });
+    const projectRef = scopeProjectRef(environmentId, ProjectId.make("remembered-project"));
+    const draftId = DraftId.make("remembered-draft");
+    useComposerDraftStore.getState().setProjectDraftThreadId(projectRef, draftId);
+    vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "draft", draftId });
+
+    await using _screen = await render(createElement(SnapShotCoordinator));
+
+    expect(JSON.parse(localStorage.getItem(LAST_USED_PROJECT_STORAGE_KEY) ?? "null")).toBe(
+      `${environmentId}:remembered-project`,
+    );
+    expect(useHandleNewThread).not.toHaveBeenCalled();
+  });
+
+  it("sends a capture to the conversation shown before SnapShot was turned on", async () => {
+    using _env = setup();
+    using _settings = { [Symbol.dispose]: __resetClientSettingsPersistenceForTests };
+    const settings = {
+      ...DEFAULT_CLIENT_SETTINGS,
+      snapShotAnimations: false,
+      snapShotPlaySound: false,
+    };
+    __setClientSettingsForTests({ ...settings, snapShotEnabled: false });
+    const projectRef = scopeProjectRef(environmentId, ProjectId.make("earlier-project"));
+    const draftId = DraftId.make("earlier-draft");
+    const store = useComposerDraftStore.getState();
+    store.setProjectDraftThreadId(projectRef, draftId);
+    const handleNewThread = vi.fn(async () => null);
+    vi.mocked(useHandleNewThread).mockImplementation(() => ({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: projectRef,
+      defaultProjectFallbackReady: true,
+      handleNewThread,
+      routeDraftId: null,
+      routeThreadRef: null,
+    }));
+    let routeIsDraft = true;
+    vi.mocked(useThreadRouteTarget).mockImplementation(() =>
+      routeIsDraft ? { kind: "draft", draftId } : null,
+    );
+    const capture = {
+      id: "12345678-1234-1234-1234-123456789abd" as DesktopSnapShotId,
+      name: "earlier.png",
+      dataUrl:
+        "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4nGP4/x8AAwAB//wl3FEAAAAASUVORK5CYII=",
+      mimeType: "image/png" as const,
+      sizeBytes: 68,
+      source: { kind: "snap-shot" as const, capturedAt: "2026-09-01T00:00:00.000Z" },
+    };
+    let pending = false;
+    let receive: ((event: DesktopSnapShotEvent) => void) | undefined;
+    using _bridge = stubGlobal("desktopBridge", {
+      onSnapShotEvent: (listener: (event: DesktopSnapShotEvent) => void) => {
+        receive = listener;
+        return () => {
+          receive = undefined;
+        };
+      },
+      listPendingSnapShots: async () => (pending ? [capture] : []),
+      readSnapShot: async () => capture,
+      acknowledgeSnapShot: async () => {
+        pending = false;
+      },
+    });
+    await using screen = await render(createElement(SnapShotCoordinator));
+    routeIsDraft = false;
+    await screen.rerender(createElement(SnapShotCoordinator));
+    __setClientSettingsForTests({ ...settings, snapShotEnabled: true });
+    await screen.rerender(createElement(SnapShotCoordinator));
+    await act(async () => {
+      pending = true;
+      receive?.({ type: "ready", id: capture.id });
+    });
+
+    await vi.waitFor(() =>
+      expect(store.getComposerDraft(draftId)?.images.map(({ name }) => name) ?? []).toEqual([
+        "earlier.png",
+      ]),
+    );
+    expect(handleNewThread).not.toHaveBeenCalled();
+  });
+
+  it("drops its bridge subscription, window listeners and animations when SnapShot is turned off", async () => {
+    using _env = setup();
+    using _settings = { [Symbol.dispose]: __resetClientSettingsPersistenceForTests };
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, snapShotEnabled: true });
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: null,
+      defaultProjectFallbackReady: true,
+      handleNewThread: async () => null,
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+    const unsubscribe = vi.fn();
+    using _bridge = stubGlobal("desktopBridge", {
+      onSnapShotEvent: () => unsubscribe,
+      listPendingSnapShots: async () => [],
+      dismissSnapShotAnimation: async () => undefined,
+    });
+    const removeListener = vi.spyOn(window, "removeEventListener");
+    await using screen = await render(createElement(SnapShotCoordinator));
+    beginSnapShotAnimation("in-flight", scopeThreadRef(environmentId, ThreadId.make("shown")));
+
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, snapShotEnabled: false });
+    await screen.rerender(createElement(SnapShotCoordinator));
+
+    expect(unsubscribe).toHaveBeenCalled();
+    expect(removeListener.mock.calls.map(([type]) => type)).toEqual(
+      expect.arrayContaining(["blur", "focus"]),
+    );
+    expect(getPendingSnapShotAnimations()).toHaveLength(0);
   });
 });
