@@ -138,6 +138,11 @@ const makeIdentity = Effect.gen(function* () {
       yield* fileSystem.writeFileString(tempPath, `${value}\n`);
       // Publish the completed file without replacing an ID created by another process.
       yield* fileSystem.link(tempPath, destinationPath).pipe(
+        // Some filesystems deny hard links (Windows containers, FAT); `wx` still never replaces.
+        Effect.catchIf(
+          (cause) => cause.reason._tag !== "AlreadyExists",
+          () => fileSystem.writeFileString(destinationPath, `${value}\n`, { flag: "wx" }),
+        ),
         Effect.catchIf(
           (cause) => cause.reason._tag === "AlreadyExists",
           () => Effect.void,
