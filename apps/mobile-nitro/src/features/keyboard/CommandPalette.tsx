@@ -1,10 +1,7 @@
 import { canShareWithGuest } from "@t3tools/client-runtime/state/guest-share";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import { threadCanChangeProject } from "@t3tools/client-runtime/state/peerLinks";
-import {
-  buildHomeProjectScopes,
-  sortHomeProjectScopes,
-} from "@t3tools/client-runtime/state/home-project-scopes";
+import { homeProjectGroupOrder } from "@t3tools/client-runtime/state/home-project-scopes";
 import {
   sameProjectGroupOrder,
   sortProjectsByGroupOrder,
@@ -923,23 +920,17 @@ const NO_THREAD_SHELL = Atom.make(null);
 // rarely does; the equality check keeps the open palette from rebuilding its items on each tick.
 const paletteProjectOrderFamily = Atom.family((m: MessageResolver) =>
   Atom.make((get) =>
-    sortHomeProjectScopes({
-      scopes: buildHomeProjectScopes(
-        {
-          projects: get(environmentProjects.projectsAtom),
-          environmentId: null,
-          projectGroupingMode: get(preferencesAtom).projectGroupingMode,
-        },
-        m,
-      ),
-      threads: withLaunchingThreads(get(steadyNavigationThreadShellsAtom), get(launchingChatsAtom)),
-      pendingTasks: [],
-      projectSortOrder: "updated_at",
-    }).map(({ projectRefs, pinned, archived }) => ({
-      memberProjectRefs: projectRefs,
-      pinned,
-      archived,
-    })),
+    homeProjectGroupOrder(
+      {
+        projects: get(environmentProjects.projectsAtom),
+        threads: withLaunchingThreads(
+          get(steadyNavigationThreadShellsAtom),
+          get(launchingChatsAtom),
+        ),
+        projectGroupingMode: get(preferencesAtom).projectGroupingMode,
+      },
+      m,
+    ),
   ).pipe(Atom.withEquality(sameProjectGroupOrder)),
 );
 

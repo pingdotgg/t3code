@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { homeProjectGroupOrder } from "@t3tools/client-runtime/state/home-project-scopes";
 import {
   sameProjectGroupOrder,
   sortProjectsByGroupOrder,
@@ -9,26 +10,16 @@ import { Atom } from "effect/reactivity";
 import { useMobileProjectGroupingSettings } from "../../state/project-grouping";
 import { environmentProjects } from "../../state/projects";
 import { environmentThreadShells } from "../../state/threads";
-import { buildHomeProjectScopes, sortHomeProjectScopes } from "./homeThreadList";
 
 // Thread shells change on every agent tick, but the sidebar order they decide rarely does. The
 // equality check keeps screens that list projects from re-rendering on each tick.
 const sidebarProjectOrderFamily = Atom.family((mode: SidebarProjectGroupingMode) =>
   Atom.make((get) =>
-    sortHomeProjectScopes({
-      scopes: buildHomeProjectScopes({
-        projects: get(environmentProjects.projectsAtom),
-        environmentId: null,
-        projectGroupingMode: mode,
-      }),
+    homeProjectGroupOrder({
+      projects: get(environmentProjects.projectsAtom),
       threads: get(environmentThreadShells.threadShellsAtom),
-      pendingTasks: [],
-      projectSortOrder: "updated_at",
-    }).map((scope) => ({
-      memberProjectRefs: scope.projectRefs,
-      pinned: scope.pinned,
-      archived: scope.archived,
-    })),
+      projectGroupingMode: mode,
+    }),
   ).pipe(Atom.withEquality(sameProjectGroupOrder)),
 );
 
