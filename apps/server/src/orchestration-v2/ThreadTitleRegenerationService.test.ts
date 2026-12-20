@@ -532,7 +532,7 @@ describe("ThreadTitleRegenerationService", () => {
             new TextGenerationError({
               operation: "generateThreadTitle",
               detail:
-                "Codex CLI command failed: OpenAI Codex\nuser\nConversation text\nmodel unavailable\n",
+                "Codex CLI command failed: OpenAI Codex\nuser\nConversation text\nWorking... 1s\rWorking... 2s\rmodel unavailable\r\n",
             }),
           ),
       });
