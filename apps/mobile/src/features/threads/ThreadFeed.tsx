@@ -399,7 +399,15 @@ import {
 } from "../files/filePath";
 import { useForkFromRun } from "./useForkFromRun";
 import { resolveUserMessageIntentBadge } from "./userMessageIntentBadge";
-import { fileChipClipboardPath, fileChipMenu, resolveFileChipTarget } from "./fileChipMenu";
+import {
+  fileChipClipboardPath,
+  fileChipMenu,
+  resolveFileChipTarget,
+  type FileChipTarget,
+} from "./fileChipMenu";
+import { findLatestTurnChangingFile } from "@t3tools/client-runtime/state/thread-checkpoints";
+import { getReviewSectionIdForCheckpoint } from "../review/reviewModel";
+import { setReviewSelectedSectionIdForThread } from "../review/reviewState";
 import { mediaLibraryKind } from "../../lib/saveToMediaLibrary";
 import { useFileChipShare } from "./useFileChipShare";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
@@ -3812,6 +3820,14 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   };
   const readHomeDirectory = () =>
     appAtomRegistry.get(serverEnvironment.configValueAtom(props.environmentId))?.homeDirectory;
+  // The review screen reads the thread's own folder, so a link outside it offers no diff.
+  const latestTurnChangingFile = (target: FileChipTarget) =>
+    props.detailRef && target.relativePath
+      ? findLatestTurnChangingFile(
+          appAtomRegistry.get(environmentThreadDetails.checkpointSummariesAtom(props.detailRef)),
+          target.relativePath,
+        )
+      : null;
   // Prefer the thread workspace before looking across projects or in agent directories.
   const findFileLinkTarget = async (
     linkPath: string,
@@ -4149,7 +4165,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         };
       }
       const target = resolveFileChipTarget(href, props.workspaceRoot, readHomeDirectory());
-      return target ? fileChipMenu(target, m, mediaLibraryKind) : undefined;
+      return target
+        ? fileChipMenu(target, m, mediaLibraryKind, latestTurnChangingFile(target) !== null)
+        : undefined;
     },
     onFileContextMenuAction: (href, actionId, reply) => {
       const skill = enrichedSkillReference(href, props.skills);
@@ -4221,6 +4239,22 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               actionId,
             );
             if (clipboardPath !== undefined) copyTextWithHaptic(clipboardPath);
+          });
+          return;
+        }
+        case "open-in-diff": {
+          const found = latestTurnChangingFile(target);
+          if (!found || !props.detailRef) return;
+          markdownLinkRequest.current?.abort();
+          void Haptics.selectionAsync();
+          setReviewSelectedSectionIdForThread(
+            props.detailRef,
+            getReviewSectionIdForCheckpoint(found.summary),
+          );
+          navigation.navigate("ThreadReview", {
+            ...props.detailRef,
+            turnCount: found.summary.checkpointTurnCount,
+            path: found.path,
           });
           return;
         }
