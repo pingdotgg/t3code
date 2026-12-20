@@ -257,10 +257,18 @@ export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(
       }
     }
   }
-  const claimed = yield* AttachmentClaims.claimPendingAttachments({
+  const claim = yield* AttachmentClaims.claimPendingAttachments({
     threadId: command.threadId,
     attachments: command.attachments ?? [],
-  });
+  }).pipe(Effect.result);
+  if (claim._tag === "Failure") {
+    // A retry can lose access to the upload after the first send committed its own copy.
+    if (command.type === "message.dispatch" && (yield* threads.hasReceipt(command.commandId))) {
+      return yield* threads.dispatch(command);
+    }
+    return yield* claim.failure;
+  }
+  const claimed = claim.success;
   return yield* threads
     .dispatch({
       ...command,
