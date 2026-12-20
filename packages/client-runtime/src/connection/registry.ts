@@ -346,7 +346,6 @@ export const make = Effect.gen(function* () {
   let startupGate: {
     readonly priorityId: EnvironmentId;
     readonly opened: Deferred.Deferred<void>;
-    readonly pending: Set<EnvironmentId>;
     readonly timer: Fiber.Fiber<boolean>;
   } | null = null;
   const openStartupGate = Effect.suspend(() => {
@@ -459,7 +458,7 @@ export const make = Effect.gen(function* () {
     });
 
   const createServiceScope = Effect.fn("EnvironmentRegistry.createServiceScope")(
-    (entry: ConnectionCatalogEntry) =>
+    (entry: ConnectionCatalogEntry, startup = false) =>
       Effect.uninterruptible(
         Effect.gen(function* () {
           const environmentId = entry.target.environmentId;
@@ -475,16 +474,15 @@ export const make = Effect.gen(function* () {
             learnRoutes: (input) => learnRoutes({ environmentId, ...input }),
             followLabel: (label) => followServerLabel(environmentId, label),
             rememberConnectedRoute: (routeId) => rememberConnectedRoute(environmentId, routeId),
-            ...(startupGate === null
-              ? {}
-              : startupGate.priorityId === environmentId
+            ...(startup && startupGate !== null
+              ? startupGate.priorityId === environmentId
                 ? { onStartupAttemptSettled: openStartupGate }
                 : entry.enabled &&
                     entry.unsupportedReason === undefined &&
-                    entry.target._tag !== "PrimaryConnectionTarget" &&
-                    startupGate.pending.delete(environmentId)
+                    entry.target._tag !== "PrimaryConnectionTarget"
                   ? { waitForStartupGate: Deferred.await(startupGate.opened) }
-                  : {}),
+                  : {}
+              : {}),
           }).pipe(
             Effect.provideService(Connectivity.Connectivity, connectivity),
             Effect.provideService(ConnectionDriver.ConnectionDriver, driver),
@@ -512,7 +510,7 @@ export const make = Effect.gen(function* () {
 
   const acquireSupervisor = Effect.fn("EnvironmentRegistry.acquireSupervisor", {
     attributes: routineSpan,
-  })(function* (environmentId: EnvironmentId) {
+  })(function* (environmentId: EnvironmentId, startup = false) {
     return yield* withLeaseLock(
       environmentId,
       Effect.gen(function* () {
@@ -524,7 +522,7 @@ export const make = Effect.gen(function* () {
           }
           yield* closeServiceScope(environmentId);
         }
-        return yield* createServiceScope(entry);
+        return yield* createServiceScope(entry, startup);
       }),
     );
   });
@@ -631,14 +629,13 @@ export const make = Effect.gen(function* () {
       currentEntries.get(initialPriority)?.target._tag !== "PrimaryConnectionTarget"
     ) {
       const opened = yield* Deferred.make<void>();
-      const pending = new Set(persistedRoutesByEnvironment.keys());
       yield* Effect.uninterruptible(
         Effect.sleep(PRIORITY_HEAD_START_MS).pipe(
           Effect.andThen(Deferred.succeed(opened, undefined)),
           Effect.interruptible,
           Effect.forkIn(registryScope),
           Effect.map((timer) => {
-            startupGate = { priorityId: initialPriority, opened, pending, timer };
+            startupGate = { priorityId: initialPriority, opened, timer };
           }),
         ),
       );
@@ -646,7 +643,7 @@ export const make = Effect.gen(function* () {
     yield* Effect.forEach(
       persistedRoutesByEnvironment.keys(),
       (environmentId) =>
-        acquireSupervisor(environmentId).pipe(
+        acquireSupervisor(environmentId, true).pipe(
           Effect.catchTags({ EnvironmentNotRegisteredError: () => Effect.void }),
         ),
       {
@@ -654,7 +651,6 @@ export const make = Effect.gen(function* () {
         discard: true,
       },
     );
-    startupGate?.pending.clear();
   }).pipe(Effect.withSpan("EnvironmentRegistry.start"));
 
   const installEntryLocked = Effect.fn("EnvironmentRegistry.installEntryLocked")(function* (
