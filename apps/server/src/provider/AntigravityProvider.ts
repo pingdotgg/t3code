@@ -911,13 +911,18 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     }),
     onConfigOptionsUpdated,
     onAvailableCommands,
-    // The new sign-in may be another account. Clear and republish its limits so a failed read
-    // cannot fall back to them; the session start then reads the new account's limits.
+    // A check started before sign-in may still return the previous account's identity.
     onSignedIn: resetUsage.pipe(
       Effect.andThen(
         SubscriptionRef.update(metadata, (state) => {
           const { usageLimits: _previousAccount, ...draft } = state.draft;
-          return { ...state, draft, license: { revision: state.license.revision + 1 } };
+          const { email: _previousEmail, ...auth } = draft.auth;
+          return {
+            ...state,
+            authRevision: state.authRevision + 1,
+            draft: { ...draft, auth },
+            license: { revision: state.license.revision + 1 },
+          };
         }),
       ),
       Effect.andThen(
