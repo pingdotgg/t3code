@@ -14,6 +14,7 @@ import {
   inlineCodeFilePathCandidate,
   parseMarkdownSandboxFileLink,
   markdownImageSizeKey,
+  safeDecodeURIComponent,
 } from "@t3tools/shared/markdownLinks";
 import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
 import { isHostPath, isWindowsDrivePath, resolveWorkspaceFilePath } from "@t3tools/shared/path";
@@ -2048,7 +2049,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
       return (
         <InlineAudioPreview
           key={classifiedSrc}
-          name={name}
+          name={filePath === null ? safeDecodeURIComponent(name) : name}
           copyMarkdown={copyMarkdown}
           {...(filePath && threadRef
             ? {
