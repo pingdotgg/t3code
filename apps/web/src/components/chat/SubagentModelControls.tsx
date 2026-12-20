@@ -23,12 +23,12 @@ export function SubagentModelControls(props: {
   /** The catalog slug for the model; providers can report a dated id or an alias. */
   readonly model: string;
 }) {
-  const { provider, modelSelection, model, threadRef } = props;
+  const { ref, provider, modelSelection, model, threadRef } = props;
   const settings = useEnvironmentSettings(threadRef.environmentId);
   const saveThreadModel = useSaveThreadModel();
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
-  useImperativeHandle(props.ref, () => ({
+  useImperativeHandle(ref, () => ({
     toggle: () => {
       if (!open) closeOpenPopups();
       setOpen(!open);
