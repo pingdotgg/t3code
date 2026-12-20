@@ -86,12 +86,14 @@ export function dedupeChecks<Check extends PullRequestCheck>(
     readonly at: string | null;
     // Hosts with one-second timestamps can date a final and an earlier status alike.
     readonly sequence?: number;
+    /** Stands in for workflow plus name where a check has no name of its own to tell it by. */
+    readonly identity?: string;
   }>,
 ): ReadonlyArray<Check> {
   const newestByCheck = new Map<string, (typeof entries)[number]>();
   const timestampCache = new Map<string, TimestampParts>();
   for (const entry of entries) {
-    const key = JSON.stringify([entry.workflowName ?? "", entry.check.name]);
+    const key = entry.identity ?? JSON.stringify([entry.workflowName ?? "", entry.check.name]);
     const kept = newestByCheck.get(key);
     if (kept !== undefined) {
       if (!isAtLeastAsNew(timestampCache, entry.at, kept.at)) continue;

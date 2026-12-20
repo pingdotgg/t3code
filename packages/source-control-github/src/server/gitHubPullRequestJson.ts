@@ -677,10 +677,6 @@ function realTimestamp(value: string | null | undefined): string | null {
   return at === null || at === UNSET_TIMESTAMP ? null : at;
 }
 
-function isNamelessCheck(raw: CheckFields): boolean {
-  return trimmed(raw.name) === null && trimmed(raw.context) === null;
-}
-
 const PULL_REQUEST_EVENTS = new Set(["pull_request", "pull_request_target"]);
 
 /**
@@ -693,6 +689,7 @@ function toCheckEntries(raw: ReadonlyArray<CheckFields> | null | undefined): Rea
   readonly check: PullRequestCheck;
   readonly workflowName: string | null;
   readonly at: string | null;
+  readonly identity?: string;
 }> {
   const lineageOf = (run: WorkflowRunFields) => `${run.workflow.id} ${run.event}`;
   const newestRunNumber = new Map<string, number>();
@@ -707,9 +704,11 @@ function toCheckEntries(raw: ReadonlyArray<CheckFields> | null | undefined): Rea
     note(lineageOf(run), run.runNumber);
     note(`${lineageOf(run)} ${trimmed(check.name) ?? ""}`, run.runNumber);
   }
-  return (raw ?? []).flatMap((check) => {
-    const name = trimmed(check.name) ?? trimmed(check.context);
-    if (name === null) return [];
+  return (raw ?? []).flatMap((check, index) => {
+    const ownName = trimmed(check.name) ?? trimmed(check.context);
+    // GitHub can report a run with a blank name. It still decides the rollup, so it stays listed,
+    // under its workflow's name, and apart from other unnamed runs.
+    const name = ownName ?? trimmed(check.workflowName) ?? "GitHub";
     const status = toCheckStatus(check);
     const run = check.workflowRun;
     if (status === "cancelled" && run != null) {
@@ -726,11 +725,12 @@ function toCheckEntries(raw: ReadonlyArray<CheckFields> | null | undefined): Rea
           url: trimmed(check.detailsUrl) ?? trimmed(check.targetUrl),
           ...(typeof check.isRequired === "boolean" ? { required: check.isRequired } : {}),
         },
-        workflowName: trimmed(check.workflowName),
+        workflowName: ownName === null ? null : trimmed(check.workflowName),
         at:
           status === "pending"
             ? STILL_RUNNING
             : (realTimestamp(check.completedAt) ?? realTimestamp(check.startedAt)),
+        ...(ownName === null ? { identity: `unnamed ${index}` } : {}),
       },
     ];
   });
@@ -739,10 +739,7 @@ function toCheckEntries(raw: ReadonlyArray<CheckFields> | null | undefined): Rea
 function rollupChecksState(
   raw: ReadonlyArray<CheckFields> | null | undefined,
 ): PullRequestChecksRollup | null {
-  return rollupCheckStatuses([
-    ...toChecks(raw).map((check) => check.status),
-    ...(raw ?? []).filter(isNamelessCheck).map((check) => toCheckStatus(check)),
-  ]);
+  return rollupCheckStatuses(toChecks(raw).map((check) => check.status));
 }
 
 function toChecks(

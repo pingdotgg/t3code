@@ -523,6 +523,23 @@ describe("pull request detail decoding", () => {
       commits: page.commits ?? [],
     }));
 
+  it("lists a cancelled run GitHub reports without a name, so the detail agrees with the rollup", () => {
+    const detail = detailOf([
+      check({ name: "build", conclusion: "SUCCESS" }),
+      check({ name: "", conclusion: "CANCELLED" }),
+      inWorkflow({ name: "", workflowName: "Deploy", conclusion: "SUCCESS" }),
+      inWorkflow({ name: "", workflowName: "Deploy", conclusion: "SUCCESS" }),
+    ]);
+
+    expect(detail.checks.map((check) => [check.name, check.status])).toEqual([
+      ["GitHub", "cancelled"],
+      ["build", "success"],
+      ["Deploy", "success"],
+      ["Deploy", "success"],
+    ]);
+    expect(detail.checksState).toBe("cancelled");
+  });
+
   it("keeps a workflow waiting for approval out of the passing state", () => {
     const detail = detailOf([
       check({ name: "build", status: "COMPLETED", conclusion: "SUCCESS" }),

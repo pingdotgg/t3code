@@ -263,6 +263,41 @@ export function withObservedMergeability<Entry extends PullRequestListEntry>(
     : { ...entry, mergeability: summary.mergeability };
 }
 
+const observedChecksAtom = Atom.family((key: string) =>
+  Atom.make((get) => get(pullRequestObservationsAtom(key)).checks?.checksState),
+);
+
+const rowChecksAtoms = new WeakMap<
+  PullRequestListEntry,
+  Atom.Atom<PullRequestChecksRollup | null>
+>();
+
+/**
+ * The checks a list row words itself with: the newest read of them, which a detail or checks
+ * read can make newer than the row. The row's own state still orders and filters the list.
+ */
+export function pullRequestRowChecksAtom(
+  entry: PullRequestListEntry & { readonly environmentId: EnvironmentId },
+): Atom.Atom<PullRequestChecksRollup | null> {
+  let atom = rowChecksAtoms.get(entry);
+  if (atom === undefined) {
+    atom = Atom.make((get) => {
+      const reference = entry.repository.includes("/")
+        ? entry
+        : pullRequestObservationReference(
+            entry,
+            projectRepositoryIdentity(get, entry.environmentId, entry),
+          );
+      const observed = get(
+        observedChecksAtom(pullRequestSummaryKey(entry.environmentId, reference)),
+      );
+      return observed === undefined ? pullRequestChecksRollup(entry) : observed;
+    });
+    rowChecksAtoms.set(entry, atom);
+  }
+  return atom;
+}
+
 export function observePullRequestChecks(
   current: PullRequestObservations,
   incoming: ObservedPullRequestChecks,

@@ -1,4 +1,5 @@
-import { pullRequestChecksRollup, type PullRequestAction } from "@t3tools/contracts";
+import { useAtomValue } from "@effect/atom-react";
+import type { PullRequestAction, PullRequestChecksRollup } from "@t3tools/contracts";
 import { type EnvironmentPullRequestEntry } from "@t3tools/client-runtime/pull-request-list-merge";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
@@ -15,6 +16,7 @@ import { memo, type ReactNode, type RefCallback } from "react";
 import type { MessageResolver } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
 import { getSourceControlPresentationForKind } from "~/sourceControlPresentation";
+import { pullRequestRowChecksAtom } from "~/state/pullRequests";
 
 import { PullRequestChecksPopover } from "./PullRequestChecksPopover";
 import { pullRequestPanelReference } from "./usePullRequestDetail";
@@ -95,9 +97,12 @@ function PullRequestRowStatusWord({
  * changes, a draft, your review, running checks, a missing review, and last ready or passing.
  * Null when there is nothing to say, so the row keeps its time-only layout.
  */
-function pullRequestRowStatus(entry: EnvironmentPullRequestEntry, resolve: MessageResolver) {
+function pullRequestRowStatus(
+  entry: EnvironmentPullRequestEntry,
+  rollup: PullRequestChecksRollup | null,
+  resolve: MessageResolver,
+) {
   if (entry.state !== "open") return null;
-  const rollup = pullRequestChecksRollup(entry);
   const checks = (label: ReactNode) =>
     rollup === null ? null : (
       <PullRequestChecksPopover
@@ -212,6 +217,7 @@ function PullRequestRowImpl({
   const m = useMessages();
   const { Icon, providerName, terminology } = getSourceControlPresentationForKind(entry.provider);
   const resolve = useMessages();
+  const checks = useAtomValue(pullRequestRowChecksAtom(entry));
   return (
     <div
       ref={statsRef}
@@ -343,7 +349,7 @@ function PullRequestRowImpl({
               {entry.labels.length > 0 ? <PullRequestRowLabels labels={entry.labels} /> : null}
             </>
           }
-          metaStatus={pullRequestRowStatus(entry, resolve)}
+          metaStatus={pullRequestRowStatus(entry, checks, resolve)}
           updatedAt={entry.updatedAt}
           layout="page"
         />

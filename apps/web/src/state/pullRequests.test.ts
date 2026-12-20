@@ -57,6 +57,7 @@ vi.mock("@t3tools/client-runtime/state/pull-requests", async (importOriginal) =>
 import { environmentProjects } from "./projects";
 import {
   deriveSavedPullRequestSummaries,
+  pullRequestRowChecksAtom,
   withObservedMergeability,
   newestPullRequestObservation,
   observedPullRequestSummary,
@@ -320,6 +321,30 @@ describe("pull request list answers across a reload", () => {
         registry,
       );
       expect(read(conflicting).mergeability).toBe("mergeable");
+    }),
+  );
+
+  effectIt.effect("a row words its checks from a newer detail read than its own list read", () =>
+    Effect.gen(function* () {
+      const row = {
+        ...listEntry(44),
+        environmentId: local,
+        checksState: "failing" as const,
+        observedAt: 10,
+      };
+      const read = () => registry.get(pullRequestRowChecksAtom(row));
+      expect(read()).toBe("failing");
+      yield* observations.handlers!.detail!(
+        { environmentId: local, input: row },
+        {
+          ...openMergeRequest,
+          ...row,
+          observedAt: 20,
+          checks: [{ name: "build", status: "cancelled", description: null, url: null }],
+        },
+        registry,
+      );
+      expect(read()).toBe("cancelled");
     }),
   );
 
