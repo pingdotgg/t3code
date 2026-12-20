@@ -1094,10 +1094,35 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
 
     const shellInfo = new Map<string, Shell.Info>();
     // A terminal shell event consumed while inventory is pending must win over the stale snapshot.
-    const retiredShells = new Set<string>();
+    const retiredShells = new Map<string, number>();
+    let shellRetireSeq = 0;
+    const shellInventoryReads = new Map<symbol, number>();
+    const pruneRetiredShells = () => {
+      if (retiredShells.size <= 512) return;
+      let oldestActiveRead = Infinity;
+      for (const startSeq of shellInventoryReads.values()) {
+        if (startSeq < oldestActiveRead) oldestActiveRead = startSeq;
+      }
+      for (const [id, seq] of retiredShells) {
+        if (retiredShells.size <= 512) break;
+        // Keep every tombstone retired after an active inventory read began; only its
+        // completion releases that read's retirement guard.
+        if (seq > oldestActiveRead) continue;
+        retiredShells.delete(id);
+      }
+    };
     const retireShell = (id: string) => {
-      retiredShells.add(id);
-      if (retiredShells.size > 512) retiredShells.delete(retiredShells.values().next().value!);
+      retiredShells.set(id, ++shellRetireSeq);
+      pruneRetiredShells();
+    };
+    const beginShellInventoryRead = () => {
+      const token = Symbol();
+      shellInventoryReads.set(token, shellRetireSeq);
+      return token;
+    };
+    const endShellInventoryRead = (token: symbol) => {
+      shellInventoryReads.delete(token);
+      pruneRetiredShells();
     };
     const shells = new Map<
       string,
@@ -2267,81 +2292,84 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           }),
         );
         if (ownershipAtStart === undefined) return;
-        const jobs =
-          compareSemverVersions(connection.version, "2.2.6") >= 0 &&
-          connection.shellJobs !== undefined
-            ? yield* connection
-                .shellJobs(state.sessionId)
-                .pipe(Effect.timeout(INVENTORY_TIMEOUT), Effect.option)
-            : undefined;
-        const data =
-          jobs?._tag === "Some"
-            ? jobs.value.data.map((job) => ({
-                id: Shell.ID.make(job.shellID),
-                command: job.command,
-                metadata: { sessionID: job.sessionID },
-              }))
-            : (yield* client.shell
-                .list({ location: { directory: state.directory } })
-                .pipe(Effect.timeout(INVENTORY_TIMEOUT))).data;
-        // Mutate state under a short lock, but keep every HTTP wait outside it so slow
-        // threads cannot make another thread's recovery expire waiting for the lock.
-        const snapshots = yield* lock.withPermit(
-          Effect.sync(() => {
-            if (threads.get(state.sessionId) !== state) return [];
-            for (const info of data) {
-              const sessionId = stringField(info.metadata, "sessionID");
-              const owner =
-                sessionId === undefined
-                  ? undefined
-                  : (threads.get(sessionId) ??
-                    ownerOf(sessionId) ??
-                    (jobs?._tag === "Some" ? state : undefined));
-              if (owner === undefined || !sessionsOf(state).includes(owner)) continue;
-              if (retiredShells.has(info.id)) continue;
-              if (!shells.has(info.id)) {
-                if (state.active === undefined && !hasBackground(state)) {
-                  state.sessionScopedBackground = true;
-                  delete state.publishedBackgroundWork;
+        const inventoryToken = beginShellInventoryRead();
+        const snapshots = yield* Effect.gen(function* () {
+          const jobs =
+            compareSemverVersions(connection.version, "2.2.6") >= 0 &&
+            connection.shellJobs !== undefined
+              ? yield* connection
+                  .shellJobs(state.sessionId)
+                  .pipe(Effect.timeout(INVENTORY_TIMEOUT), Effect.option)
+              : undefined;
+          const data =
+            jobs?._tag === "Some"
+              ? jobs.value.data.map((job) => ({
+                  id: Shell.ID.make(job.shellID),
+                  command: job.command,
+                  metadata: { sessionID: job.sessionID },
+                }))
+              : (yield* client.shell
+                  .list({ location: { directory: state.directory } })
+                  .pipe(Effect.timeout(INVENTORY_TIMEOUT))).data;
+          // Mutate state under a short lock, but keep every HTTP wait outside it so slow
+          // threads cannot make another thread's recovery expire waiting for the lock.
+          return yield* lock.withPermit(
+            Effect.sync(() => {
+              if (threads.get(state.sessionId) !== state) return [];
+              for (const info of data) {
+                const sessionId = stringField(info.metadata, "sessionID");
+                const owner =
+                  sessionId === undefined
+                    ? undefined
+                    : (threads.get(sessionId) ??
+                      ownerOf(sessionId) ??
+                      (jobs?._tag === "Some" ? state : undefined));
+                if (owner === undefined || !sessionsOf(state).includes(owner)) continue;
+                if (retiredShells.has(info.id)) continue;
+                if (!shells.has(info.id)) {
+                  if (state.active === undefined && !hasBackground(state)) {
+                    state.sessionScopedBackground = true;
+                    delete state.publishedBackgroundWork;
+                  }
+                  const identity = ownershipAtStart.get(owner) ?? captureShellOwnership(owner);
+                  const target = identity.target;
+                  const marked = state.providerThread.pendingBackgroundTasks?.find(
+                    (task) => task.taskId === info.id,
+                  );
+                  const held = wakeLaunchingShell(state, info.id);
+                  shells.set(info.id, {
+                    state: owner,
+                    ...(target === undefined
+                      ? { recoveredRunId: identity.recoveredRunId ?? null }
+                      : {
+                          turn: target.turn,
+                          toolId: info.id,
+                          tool: { name: "shell", input: { command: info.command } },
+                        }),
+                    command: info.command,
+                    awaited: marked?.awaited === true || held?.awaited.has(info.id) === true,
+                    ...(marked?.needsUserAction === true ||
+                    held?.needsUserAction.has(info.id) === true
+                      ? { needsUserAction: true }
+                      : {}),
+                    running: true,
+                    output: "",
+                    cursor: 0,
+                  });
                 }
-                const identity = ownershipAtStart.get(owner) ?? captureShellOwnership(owner);
-                const target = identity.target;
-                const marked = state.providerThread.pendingBackgroundTasks?.find(
-                  (task) => task.taskId === info.id,
-                );
-                const held = wakeLaunchingShell(state, info.id);
-                shells.set(info.id, {
-                  state: owner,
-                  ...(target === undefined
-                    ? { recoveredRunId: identity.recoveredRunId ?? null }
-                    : {
-                        turn: target.turn,
-                        toolId: info.id,
-                        tool: { name: "shell", input: { command: info.command } },
-                      }),
-                  command: info.command,
-                  awaited: marked?.awaited === true || held?.awaited.has(info.id) === true,
-                  ...(marked?.needsUserAction === true ||
-                  held?.needsUserAction.has(info.id) === true
-                    ? { needsUserAction: true }
-                    : {}),
-                  running: true,
-                  output: "",
-                  cursor: 0,
-                });
               }
-            }
-            return [...shells]
-              .filter(([, shell]) => shell.running && sessionsOf(state).includes(shell.state))
-              .map(([id, shell]) => ({
-                id,
-                shell,
-                directory: shell.state.directory,
-                cursor: shell.cursor,
-                output: shell.output,
-              }));
-          }),
-        );
+              return [...shells]
+                .filter(([, shell]) => shell.running && sessionsOf(state).includes(shell.state))
+                .map(([id, shell]) => ({
+                  id,
+                  shell,
+                  directory: shell.state.directory,
+                  cursor: shell.cursor,
+                  output: shell.output,
+                }));
+            }),
+          );
+        }).pipe(Effect.ensuring(Effect.sync(() => endShellInventoryRead(inventoryToken))));
         yield* Effect.forEach(
           snapshots,
           ({ id, shell, directory, cursor, output }) =>
