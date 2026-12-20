@@ -89,14 +89,38 @@ export const toOperationError = (
   });
 };
 
-/** Playwright puts why an element was not actionable in its call log, below the first line. */
-const withActionabilityReason = (message: string, cause: Error) => {
+// Retry, backoff and scrolling steps repeat on every attempt without saying what blocked it.
+const CALL_LOG_STEP =
+  /^(?:(?:attempting|retrying) \w+ action|waiting \d+ms|scrolling into view if needed|done scrolling|navigations have finished|locator resolved to )/;
+const ACTION_DONE = /^\w+ action done$/;
+const MAX_WAIT_REASON_CHARS = 160;
+
+/**
+ * Playwright's call log, below the first line, ends with what the action last waited for. An
+ * actionable element can still wait on an overlay that intercepts the pointer or on a navigation.
+ */
+const readCallLog = (cause: Error) => {
   // Playwright dims call-log lines with ANSI escapes when colour is on.
-  const reason = NodeUtil.stripVTControlCharacters(cause.message)
+  const lines = NodeUtil.stripVTControlCharacters(cause.message)
     .split("\n")
     .map((line) => line.trim())
-    .findLast((line) => line.startsWith("- element is "))
-    ?.slice(2);
+    .filter((line) => line.startsWith("- "))
+    .map((line) => line.slice(2).replace(/^\d+ × /, ""));
+  // Interception lines quote the page's HTML.
+  const reason = lines
+    .findLast((line) => !CALL_LOG_STEP.test(line) && !ACTION_DONE.test(line))
+    ?.replace(/\s+/g, " ");
+  return {
+    dispatched: lines.some((line) => ACTION_DONE.test(line)),
+    reason:
+      reason === undefined || reason.length <= MAX_WAIT_REASON_CHARS
+        ? reason
+        : `${reason.slice(0, MAX_WAIT_REASON_CHARS).replace(/[\uD800-\uDBFF]$/, "")}...`,
+  };
+};
+
+const withActionabilityReason = (message: string, cause: Error) => {
+  const { reason } = readCallLog(cause);
   return reason === undefined ? message : `${message} Playwright last saw: ${reason}.`;
 };
 
@@ -900,7 +924,7 @@ export const click = async (
   try {
     return await clickTarget(page, locator, input, remaining, pointer);
   } catch (cause) {
-    throw locator === null ? cause : await namedTargetTimeout(locator, input, cause);
+    throw locator === null ? cause : await namedTargetTimeout(locator, input, cause, "click");
   }
 };
 
@@ -914,6 +938,7 @@ const namedTargetTimeout = async (
   locator: Locator,
   input: { readonly locator?: string | undefined; readonly selector?: string | undefined },
   cause: unknown,
+  action: "click" | "hover",
 ) => {
   if (!(cause instanceof Error && cause.name === "TimeoutError")) return cause;
   const selector = JSON.stringify(input.locator ?? input.selector);
@@ -930,13 +955,26 @@ const namedTargetTimeout = async (
       timer = setTimeout(() => resolve(undefined), TARGET_COUNT_MS);
     }),
   ]).finally(() => clearTimeout(timer));
-  const reason =
+  const callLog = readCallLog(cause);
+  const match =
     matches === undefined
-      ? `The click may have happened; check the page before retrying. Whether ${target} still matches an element is unknown.`
+      ? `Whether ${target} still matches an element is unknown.`
       : matches === 0
-        ? `The click may have happened and removed its target or navigated; check the page before retrying. No element matches ${target} after the timeout; take a fresh snapshot and use its locator.`
-        : `The click may have happened; check the page before retrying. ${target} still matches an element after the timeout.`;
-  const message = withActionabilityReason(reason, cause);
+        ? `No element matches ${target} after the timeout; take a fresh snapshot and use its locator.`
+        : `${target} still matches an element after the timeout.`;
+  // A hover changes nothing a retry would repeat.
+  const warning =
+    action === "hover"
+      ? ""
+      : callLog.dispatched
+        ? "The click happened; check the page before retrying. "
+        : matches === 0
+          ? "The click may have happened and removed its target or navigated; check the page before retrying. "
+          : "The click may have happened; check the page before retrying. ";
+  const message =
+    callLog.reason === undefined
+      ? `${warning}${match}`
+      : `${warning}${match} Playwright last saw: ${callLog.reason}.`;
   return new ServerBrowserOperationError({
     tag: "PreviewAutomationTimeoutError",
     message,
@@ -1214,12 +1252,17 @@ export const hover = async (
   const deadline = Date.now() + (input.timeoutMs ?? DEFAULT_TIMEOUT_MS);
   const remaining = () => Math.max(1, deadline - Date.now());
   const locator = targetLocator(page, input);
-  await pointer(await targetPoint(page, locator, input, remaining), "move");
   if (locator === null) {
+    await pointer(await targetPoint(page, locator, input, remaining), "move");
     await page.mouse.move(input.x ?? 0, input.y ?? 0);
     return;
   }
-  await locator.hover({ timeout: remaining() });
+  try {
+    await pointer(await targetPoint(page, locator, input, remaining), "move");
+    await locator.hover({ timeout: remaining() });
+  } catch (cause) {
+    throw await namedTargetTimeout(locator, input, cause, "hover");
+  }
 };
 
 export const select = async (

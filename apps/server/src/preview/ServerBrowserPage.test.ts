@@ -211,6 +211,34 @@ describe("server browser element refs", () => {
     expect(await page.locator("li").count()).toBe(5);
   });
 
+  it("names the overlay a timed-out click waited on, not the earlier actionability check", async () => {
+    await page.setContent(
+      `<button id="save">Save</button><div style="position:fixed;inset:0" id="overlay"></div>`,
+    );
+    const failure = await ServerBrowserPage.click(page, { selector: "#save", timeoutMs: 500 }).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    expect(failure).toMatchObject({ tag: "PreviewAutomationTimeoutError" });
+    const { message } = failure as ServerBrowserPage.ServerBrowserOperationError;
+    expect(message).toContain("The click may have happened; check the page before retrying.");
+    expect(message).toMatch(/Playwright last saw: .*id="overlay".* intercepts pointer events\.$/);
+  });
+
+  it("says when a timed-out hover target matches nothing", async () => {
+    await page.setContent("<button>Present</button>");
+    await expect(
+      ServerBrowserPage.hover(page, { selector: "#absent", timeoutMs: 300 }),
+    ).rejects.toMatchObject({
+      tag: "PreviewAutomationTimeoutError",
+      detail: {
+        reason: expect.stringMatching(
+          /^No element matches "#absent" after the timeout; take a fresh snapshot/,
+        ),
+      },
+    });
+  });
+
   it("does not retarget a removed ref to a replacement node", async () => {
     await page.setContent("<button onclick=\"this.textContent='clicked'\">original</button>");
     const locator = buttonLocator((await takeSnapshot()).accessibilityTree, "original");
