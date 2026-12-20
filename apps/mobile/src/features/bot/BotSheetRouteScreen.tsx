@@ -238,7 +238,7 @@ export function BotSheetRouteScreen(props: StaticScreenProps<BotSheetParams>) {
         : 0;
   const chatTopInset =
     botLayout.mode === "vertical-rail-compact"
-      ? COMPACT_CHIP_HEADER_HEIGHT
+      ? (botLayout.usesNativeVerticalBar ? 0 : paneTopInset + 6) + COMPACT_CHIP_HEADER_HEIGHT
       : botLayout.mode === "vertical-rail-docked"
         ? paneTopInset + DOCKED_PILL_HEADER_HEIGHT
         : botLayout.mode === "horizontal-bar-overlay"
@@ -249,9 +249,13 @@ export function BotSheetRouteScreen(props: StaticScreenProps<BotSheetParams>) {
   const overlayTopInset =
     botLayout.mode === "horizontal-bar-overlay"
       ? Math.max(Math.round(insets.top), 8)
-      : botLayout.fullScreenSheet && !botLayout.usesNativeVerticalBar
-        ? Math.round(insets.top)
-        : 0;
+      : botLayout.mode === "vertical-rail-compact"
+        ? botLayout.usesNativeVerticalBar
+          ? 0
+          : paneTopInset + 2
+        : botLayout.fullScreenSheet && !botLayout.usesNativeVerticalBar
+          ? Math.round(insets.top)
+          : 0;
 
   const chatSafeLeft = botLayout.railEdge === "left" ? 0 : Math.round(insets.left);
   const chatSafeRight =
@@ -285,7 +289,13 @@ export function BotSheetRouteScreen(props: StaticScreenProps<BotSheetParams>) {
           environmentId={environmentId}
           onSelectMachine={selectMachine}
           compact={botLayout.mode === "vertical-rail-compact"}
-          topPadding={botLayout.mode === "vertical-rail-compact" ? 10 : paneTopInset + 14}
+          topPadding={
+            botLayout.mode === "vertical-rail-compact"
+              ? botLayout.usesNativeVerticalBar
+                ? 10
+                : paneTopInset + 16
+              : paneTopInset + 14
+          }
           leftPadding={chatSafeLeft + 12}
         />
       ) : (
@@ -363,6 +373,7 @@ export function BotSheetRouteScreen(props: StaticScreenProps<BotSheetParams>) {
           drawer={workDrawer}
           environmentId={environmentId}
           threadId={threadId}
+          hideTabs={botLayout.railEdge !== null}
           railInset={botLayout.overlayRailInset}
           topInset={overlayTopInset}
           onCloseSheet={close}
@@ -459,18 +470,20 @@ function BotMachineCornerHeader(props: {
       <BotMachineMenu environmentId={props.environmentId} onSelectMachine={props.onSelectMachine}>
         {(machine) =>
           props.compact ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={gt`Choose the bot's machine`}
-              accessibilityValue={{ text: machine }}
-              className="h-9 max-w-full flex-row items-center gap-1.5 rounded-full border border-border bg-grouped-card px-3 active:opacity-70"
-            >
-              <SymbolView name="robot" size={14} tintColorClassName="accent-foreground" />
-              <Text numberOfLines={1} className="shrink font-t3-semibold text-xs text-foreground">
-                {machine}
-              </Text>
-              <SymbolView name="chevron.down" size={10} tintColorClassName="accent-icon-muted" />
-            </Pressable>
+            <BotGlassPillSurface className="h-9 max-w-full justify-center">
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={gt`Choose the bot's machine`}
+                accessibilityValue={{ text: machine }}
+                className="h-9 max-w-full flex-row items-center gap-1.5 px-3 active:opacity-70"
+              >
+                <SymbolView name="robot" size={14} tintColorClassName="accent-foreground" />
+                <Text numberOfLines={1} className="shrink font-t3-semibold text-xs text-foreground">
+                  {machine}
+                </Text>
+                <SymbolView name="chevron.down" size={10} tintColorClassName="accent-icon-muted" />
+              </Pressable>
+            </BotGlassPillSurface>
           ) : (
             <BotGlassPillSurface className="h-10 max-w-full justify-center">
               <Pressable

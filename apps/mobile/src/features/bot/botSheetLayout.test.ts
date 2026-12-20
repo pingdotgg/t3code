@@ -198,12 +198,16 @@ describe("deriveBotSheetLayout", () => {
       safeAreaRight: 0,
     });
     expect(fold8Cover).toMatchObject({
-      mode: "phone-sheet",
-      railEdge: null,
+      mode: "vertical-rail-compact",
+      railEdge: "right",
+      railWidth: 72,
+      usesNativeVerticalBar: false,
+      railTopInset: 52,
       dockedWorkPanel: false,
-      fullScreenSheet: false,
-      workPaneWidth: 380,
-      chatPaneWidth: 475,
+      fullScreenSheet: true,
+      workPaneWidth: 350,
+      chatPaneWidth: 403,
+      overlayRailInset: 72,
     });
 
     const fold8Landscape = deriveBotSheetLayout({
@@ -262,6 +266,23 @@ describe("deriveBotSheetLayout", () => {
       mode: "phone-sheet",
       fullScreenSheet: false,
       dockedWorkPanel: false,
+    });
+
+    const largePhonePortrait = deriveBotSheetLayout({
+      width: 440,
+      height: 956,
+      deviceType: "phone",
+      nativeMetrics: null,
+      windowHinge: null,
+      safeAreaTop: 62,
+      safeAreaLeft: 0,
+      safeAreaRight: 0,
+    });
+    expect(largePhonePortrait).toMatchObject({
+      mode: "phone-sheet",
+      fullScreenSheet: false,
+      dockedWorkPanel: false,
+      railEdge: null,
     });
 
     const phoneLandscape = deriveBotSheetLayout({
