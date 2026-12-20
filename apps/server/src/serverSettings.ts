@@ -1280,18 +1280,27 @@ const make = Effect.gen(function* () {
       ? yield* moveInlineSettingsSecrets(sourceControlMigration.settings)
       : folded;
     const previous = yield* Ref.get(lastLoadedRef);
-    const syncEnabled =
-      settingsFileTrusted && (syncOptions.enabled ?? migrated.syncSettingsEnabled);
-    const finalSettings = syncEnabled
-      ? reconcileDiskSyncedSettings({
-          settings: migrated,
-          previousSettings: previous?.disk ?? null,
-          previousResolved: previous?.resolved,
-          envId: environmentId,
-          nowMs: yield* Clock.currentTimeMillis,
-          ...syncOptions,
-        }).settings
-      : migrated;
+    let finalSettings = migrated;
+    if (settingsFileTrusted && (syncOptions.enabled ?? migrated.syncSettingsEnabled)) {
+      finalSettings = reconcileDiskSyncedSettings({
+        settings: migrated,
+        previousSettings: previous?.disk ?? null,
+        previousResolved: previous?.resolved,
+        envId: environmentId,
+        nowMs: yield* Clock.currentTimeMillis,
+        ...syncOptions,
+      }).settings;
+    } else if (
+      settingsFileTrusted &&
+      previous?.resolved.settingsSyncLocal.participated &&
+      !migrated.settingsSyncLocal.participated
+    ) {
+      // The editor can pause sync before the first save has persisted enrollment.
+      finalSettings = {
+        ...migrated,
+        settingsSyncLocal: { ...migrated.settingsSyncLocal, participated: true },
+      };
+    }
     // External editors don't hold the semaphore. Seeding alone must never replace their file.
     const mustMigrate =
       migrated !== loaded ||

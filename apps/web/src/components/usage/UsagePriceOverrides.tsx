@@ -54,9 +54,7 @@ import {
 const priceTargetsAtom = Atom.make((get): readonly UsagePriceTarget[] =>
   [...get(environmentPresentations.presentationsAtom)].map(([environmentId, environment]) => {
     const settings = get(serverEnvironment.settingsValueAtom(environmentId));
-    const syncEnabled =
-      settings?.syncSettingsEnabled === true &&
-      environment.serverConfig?.environment.capabilities.settingsSync === true;
+    const supportsSync = environment.serverConfig?.environment.capabilities.settingsSync === true;
     const session = get(environmentSession.sessionStateAtom(environmentId));
     const sessionData = AsyncResult.getOrElse(session, () => null);
     const access =
@@ -72,16 +70,17 @@ const priceTargetsAtom = Atom.make((get): readonly UsagePriceTarget[] =>
     return {
       environmentId,
       label: environment.entry.target.label,
-      syncEnabled,
-      pinned: syncEnabled
-        ? (["usagePriceOverrides", "usageModelAliases"] as const).filter(
-            (key) =>
-              (key !== "usageModelAliases" ||
-                environment.serverConfig?.environment.capabilities.usageModelAliases === true) &&
-              !isManagedSettingPath(environment.serverConfig?.managedPolicy, key) &&
-              getSyncedKeyState(settings, environmentId, key).localOverride,
-          )
-        : [],
+      supportsSync,
+      pinned:
+        supportsSync && settings?.syncSettingsEnabled
+          ? (["usagePriceOverrides", "usageModelAliases"] as const).filter(
+              (key) =>
+                (key !== "usageModelAliases" ||
+                  environment.serverConfig?.environment.capabilities.usageModelAliases === true) &&
+                !isManagedSettingPath(environment.serverConfig?.managedPolicy, key) &&
+                getSyncedKeyState(settings, environmentId, key).localOverride,
+            )
+          : [],
       prices: settings?.usagePriceOverrides ?? null,
       aliases:
         environment.serverConfig?.environment.capabilities.usageModelAliases === true
@@ -405,7 +404,7 @@ export function UsagePriceOverrides({
                         const next = new Set(selected.map((target) => target.environmentId));
                         if (checked) next.add(environment.environmentId);
                         else next.delete(environment.environmentId);
-                        selectEnvironments(next.size === environments.length ? null : next);
+                        selectEnvironments(next);
                       }}
                     >
                       <span className="flex min-w-0 items-center gap-3">
