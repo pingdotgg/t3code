@@ -5,6 +5,8 @@ import {
   EnvironmentSpeechTranscriptionResult,
   ModelSelection,
   ORCHESTRATION_V2_WS_METHODS,
+  type OrchestrationV2Command,
+  type OrchestrationV2DispatchCommandError,
   OrchestrationV2ShellHttpSnapshot,
   OrchestrationV2ThreadBoundedSnapshot,
   type OrchestrationV2ThreadStreamItem,
@@ -65,6 +67,13 @@ export interface FakeServerOptions {
   readonly suggestion?: string;
   readonly pullRequests?: ReadonlyArray<PullRequestListEntry>;
   readonly voice?: FakeVoice;
+  /**
+   * The server's answer to each command it is sent, after a fork's side chat joins the shell;
+   * accepted unless set.
+   */
+  readonly dispatch?: (
+    command: OrchestrationV2Command,
+  ) => Effect.Effect<void, OrchestrationV2DispatchCommandError>;
   /** The status the upload endpoint answers each upload with; 200 unless set. */
   readonly upload?: (attachmentId: string) => Effect.Effect<number>;
   /** What the checkout's status reports first; open with no status yet unless set. */
@@ -318,9 +327,23 @@ export const makeFakeServer = (host: FakeHost, options: FakeServerOptions = {}) 
     secretCount += 1;
     return { file: `/state/secrets/files/${secretCount.toString(16).padStart(32, "0")}` };
   });
-  const commands = answer(host, ORCHESTRATION_V2_WS_METHODS.dispatchCommand, () => ({
-    sequence: 2,
-  }));
+  let sequence = 1;
+  const commands = answer(host, ORCHESTRATION_V2_WS_METHODS.dispatchCommand, (command) => {
+    // A fork's side chat joins the shell, as the server's projection adds it.
+    if (command.type === "thread.fork") {
+      const source = snapshot.threads.find((existing) => existing.id === command.sourceThreadId);
+      shell.updateThread(
+        thread({
+          id: command.targetThreadId,
+          projectId: source?.projectId ?? "proj-1",
+          title: command.title ?? "Side chat",
+        }),
+      );
+    }
+    return (options.dispatch?.(command) ?? Effect.void).pipe(
+      Effect.map(() => ({ sequence: (sequence += 1) })),
+    );
+  });
   let launchCount = 1;
   // A launched thread joins the shell, as the server's projection would add it.
   const launches = answer(host, ORCHESTRATION_V2_WS_METHODS.launchThread, (input) => {

@@ -4,11 +4,10 @@ import {
   EnvironmentId,
   MessageId,
   OrchestrationV2ThreadShell,
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   ProjectId,
   AssetAttachmentNotFoundError,
-  CommandId,
-  ORCHESTRATION_V2_WS_METHODS,
   OrchestrationV2DispatchCommandError,
   ServerProvider,
   WS_METHODS,
@@ -54,6 +53,7 @@ import { Composer, ComposerEvents, ComposerProps } from "../src/components/Compo
 import { AppRoute } from "../src/routes.ts";
 import type { PendingQuestion } from "../src/model.ts";
 import { ComposerAsk } from "../src/components/composer/composerState.ts";
+import { MAX_COMPRESSIBLE_SOURCE_BYTES } from "../src/lib/imageCompression.ts";
 import { reviewCommentContextId } from "../src/components/panel/reviewCommentContext.ts";
 import type { PromptEditorRecord } from "../src/components/composer/promptEditor/chips.ts";
 import { ReviewCommentInbox } from "../src/components/composer/reviewComments.ts";
@@ -470,13 +470,11 @@ it.effect("a send the server refuses puts its text back into the empty draft", (
   }).pipe(
     Effect.provide(
       playComposer({
-        setup: (server) =>
-          reject(
-            server.host,
-            ORCHESTRATION_V2_WS_METHODS.dispatchCommand,
+        dispatch: (command) =>
+          Effect.fail(
             new OrchestrationV2DispatchCommandError({
-              commandId: CommandId.make("command-1"),
-              commandType: "message.dispatch",
+              commandId: command.commandId,
+              commandType: command.type,
               message: "offline",
             }),
           ),
@@ -3416,4 +3414,168 @@ it.effect(
         ),
       );
     }),
+);
+
+it.effect("an image too large to compress does not take the last attachment slot [#52411]", () =>
+  Effect.gen(function* () {
+    const server = (yield* PlayServers).primary;
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    yield* play.drop(surface, {
+      files: Array.from(
+        { length: PROVIDER_SEND_TURN_MAX_ATTACHMENTS - 1 },
+        (_, index) => new File(["x"], `held-${index}.txt`, { type: "text/plain" }),
+      ),
+    });
+    yield* play.click(HtmlLocator.role("button", { name: "Attach files" }));
+    yield* TestFiles.choose([
+      new File([new Uint8Array(MAX_COMPRESSIBLE_SOURCE_BYTES + 1)], "huge.png", {
+        type: "image/png",
+      }),
+      new File(["notes"], "notes.txt", { type: "text/plain" }),
+    ]);
+    yield* TestClock.adjust("1 second");
+    assert.strictEqual(server.uploads.length, PROVIDER_SEND_TURN_MAX_ATTACHMENTS);
+    yield* play.expect(Locator.text("[notes.txt](t3-context:")).toExist();
+  }).pipe(Effect.provide(Layer.merge(playComposer(), TestFiles.layer))),
+);
+
+it.effect("`/side` opens the side chat it started in the thread's right panel, as apps/web", () =>
+  Effect.gen(function* () {
+    const server = (yield* PlayServers).primary;
+    const router = yield* Router.Router;
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    yield* play.mounted(MountPromptEditor, edited("/side what is this"));
+    yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
+    const fork = server.commands.find((command) => command.type === "thread.fork");
+    assert.isDefined(fork);
+    const sideChat = fork?.type === "thread.fork" ? fork.targetThreadId : null;
+    assert.deepStrictEqual(
+      play.root.emitted.filter((event) => event._tag === "StartedSideChat"),
+      [ComposerEvents.StartedSideChat({ threadId: sideChat! })],
+    );
+    // apps/web keeps the parent thread on screen; the side chat is a tab beside it.
+    assert.strictEqual(router.location().url, "/threads/thread-1");
+  }).pipe(Effect.provide(playComposer())),
+);
+
+it.effect("Mod+Enter sends and asks for the sidebar's next thread [#49032]", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    yield* play.mounted(MountPromptEditor, edited("Ship it"));
+    yield* play.keydown(HtmlLocator.label("Message"), "Enter", { meta: true, code: "Enter" });
+    yield* play.mounted(MountPromptEditor, submitRequested(1, "Ship it"));
+    assert.deepStrictEqual(
+      (yield* sentMessages).map((message) => message.text),
+      ["Ship it"],
+    );
+    assert.deepStrictEqual(
+      play.root.emitted.filter(
+        (event) => event._tag === "SentPrompt" || event._tag === "RequestedNextThread",
+      ),
+      [ComposerEvents.SentPrompt(), ComposerEvents.RequestedNextThread()],
+    );
+  }).pipe(Effect.provide(playComposer())),
+);
+
+it.effect("a failed send comes back after what was typed since, its files too, as apps/web", () => {
+  const refused = Deferred.makeUnsafe<void>();
+  return Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    yield* play.drop(surface, {
+      files: [new File(["hello"], "notes.txt", { type: "text/plain" })],
+    });
+    yield* play.mounted(MountPromptEditor, edited("Ship it [notes.txt]"));
+    yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
+    // The send is in flight while more is typed.
+    yield* play.mounted(MountPromptEditor, edited("And the tests"));
+    yield* Deferred.succeed(refused, undefined);
+    yield* TestClock.adjust("300 millis");
+    const api = yield* ComposerApi.ComposerApi;
+    const draft = Option.getOrThrow(
+      yield* api.loadDraft(
+        threadKey({ environmentId: PRIMARY_ENVIRONMENT_ID, threadId: ThreadId.make("thread-1") }),
+      ),
+    );
+    assert.isTrue(draft.text.startsWith("And the tests\n\n"));
+    assert.deepStrictEqual(
+      draft.attachments.map((attachment) => attachment.name),
+      ["notes.txt"],
+    );
+  }).pipe(
+    Effect.provide(
+      playComposer({
+        dispatch: (command) =>
+          Deferred.await(refused).pipe(
+            Effect.andThen(
+              Effect.fail(
+                new OrchestrationV2DispatchCommandError({
+                  commandId: command.commandId,
+                  commandType: command.type,
+                  message: "offline",
+                }),
+              ),
+            ),
+          ),
+      }),
+    ),
+  );
+});
+
+it.effect("a recalled prompt brings back the threads it linked, which go with the send", () => {
+  const linked = threadContextRecord(
+    { environmentId: PRIMARY_ENVIRONMENT_ID, threadId: ThreadId.make("thread-2") },
+    "Fix the build",
+  );
+  const recalled = `Compare with ${formatComposerContextReference(linked)}`;
+  return Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, {
+      ...threadComposerProps,
+      promptHistory: [recalled, "Ship it"],
+      promptHistoryMentions: [
+        [{ threadId: ThreadId.make("thread-2"), title: "Fix the build" }],
+        [],
+      ],
+    });
+    const prompt = HtmlLocator.label("Message");
+    yield* play.keydown(prompt, "ArrowUp");
+    yield* play.keydown(prompt, "ArrowUp");
+    yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
+    const [sent] = yield* sentMessages;
+    assert.strictEqual(sent?.text, recalled);
+    assert.deepStrictEqual(sent?.context?.records, [linked]);
+  }).pipe(Effect.provide(playComposer()));
+});
+
+it.effect("one ArrowUp loads at most one earlier page of prompt history", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, {
+      ...threadComposerProps,
+      promptHistory: [],
+      promptHistoryEarlier: "page-1",
+    });
+    yield* play.keydown(HtmlLocator.label("Message"), "ArrowUp");
+    // An agent-started page holds no typed prompt, only a cursor further back.
+    play.root.setProps({
+      ...threadComposerProps,
+      promptHistory: [],
+      promptHistoryEarlier: "page-2",
+    });
+    yield* play.expect(HtmlLocator.label("Message")).toExist();
+    assert.deepStrictEqual(
+      play.root.emitted.filter((event) => event._tag === "RequestedEarlierPrompts"),
+      [ComposerEvents.RequestedEarlierPrompts()],
+    );
+  }).pipe(Effect.provide(playComposer())),
+);
+
+it.effect("a recalled message ending in a file chip gets the space that keeps it a chip", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, {
+      ...threadComposerProps,
+      promptHistory: ["Check @README.md"],
+    });
+    yield* play.keydown(HtmlLocator.label("Message"), "ArrowUp");
+    yield* TestClock.adjust("300 millis");
+    yield* expectDraft(play, "Check @README.md ");
+  }).pipe(Effect.provide(playComposer())),
 );

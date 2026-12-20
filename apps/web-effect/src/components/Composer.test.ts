@@ -10,7 +10,6 @@ import {
   type TerminalContextRecord,
   MessageId,
   ProjectId,
-  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   ProviderInstanceId,
   RunId,
@@ -47,7 +46,6 @@ import { HeldSendFailures } from "./composer/heldSends.ts";
 import { DraftUploads } from "../services/AttachmentUploads.ts";
 import { MEMORY_COMPOSER_CATALOG } from "../services/ComposerApi.test-fixtures.ts";
 import { ResolveLocalFilePaths } from "./composer/attachmentCommands.ts";
-import { MAX_COMPRESSIBLE_SOURCE_BYTES } from "../lib/imageCompression.ts";
 import { permissionItems } from "./composer/ComposerControls.ts";
 import type { StoredDraft } from "../domain/composer/composerSchemas.ts";
 import { attachmentContextRecords, attachmentReference } from "../domain/composer/composerLogic.ts";
@@ -130,181 +128,6 @@ it.effect("an image keeps its uploaded bytes when its own read is late, or it is
     });
   }),
 );
-
-describe("Composer attachment slots", () => {
-  it("an image too large to compress does not take the last slot (#52411)", () => {
-    const held = Array.from({ length: PROVIDER_SEND_TURN_MAX_ATTACHMENTS - 1 }, (_, index) => ({
-      type: "file" as const,
-      id: ChatAttachmentId.make(`held-${index}`),
-      name: `held-${index}.txt`,
-      mimeType: "text/plain",
-      sizeBytes: 1,
-    }));
-    const s = Story.start(ComposerNoDeps, props)
-      .shared(DraftReviewComments, [])
-      .shared(DraftPendingKeys, [])
-      .shared(CodexFeedbackSubmissions, [])
-      .shared(HeldSendFailures, [])
-      .shared(DraftUploads, {})
-      .given((model) => ({ ...model, attachments: held }));
-    for (const pending of s.current.pending) s.keepPending(pending.command);
-    s.keepPending("settings").keepPending("notices");
-    s.loaded("catalog", MEMORY_COMPOSER_CATALOG);
-    for (const pending of s.current.pending) s.keepPending(pending.command);
-    s.send(
-      ComposerMessage.ChoseFiles({
-        files: [
-          new File([new Uint8Array(MAX_COMPRESSIBLE_SOURCE_BYTES + 1)], "huge.png", {
-            type: "image/png",
-          }),
-          new File(["notes"], "notes.txt", { type: "text/plain" }),
-        ],
-      }),
-    );
-    assert.deepStrictEqual(
-      s.current.model.pending.map((entry) => entry.file.name),
-      ["notes.txt"],
-    );
-  });
-});
-
-describe("Composer send", () => {
-  // Story.explore can't seed shared state, which the draft's review comments are, so the send's
-  // two outcomes are walked as explicit stories.
-  const started = () => {
-    const s = Story.start(ComposerNoDeps, props)
-      .shared(DraftReviewComments, [])
-      .shared(DraftPendingKeys, [])
-      .shared(CodexFeedbackSubmissions, [])
-      .shared(HeldSendFailures, [])
-      .shared(DraftUploads, {});
-    for (const pending of s.current.pending) s.keepPending(pending.command);
-    s.keepPending("settings").keepPending("catalog").keepPending("notices");
-    return s;
-  };
-  it("`/side` opens the side chat it started in the thread's right panel, as apps/web", () => {
-    const s = started();
-    s.send(ComposerMessage.UpdatedDraft({ value: "/side what is this" })).keepPending(
-      "serverConfig",
-    );
-    s.send(ComposerMessage.PressedSend({ alternate: false }));
-    assert.isTrue(
-      s.current.pending.some((pending) => pending.command.name === "t3/ComposerStartSideChat"),
-    );
-    for (const pending of s.current.pending) s.keepPending(pending.command);
-    const sideChat = ThreadId.make("thread-side-1");
-    s.send(ComposerMessage.SucceededStartSideChat({ threadId: sideChat })).emitted(
-      ComposerEvents.StartedSideChat({ threadId: sideChat }),
-    );
-    // apps/web keeps the parent thread on screen; the side chat is a tab beside it.
-    assert.isFalse(
-      s.current.pending.some((pending) => pending.command.name === "effect/ui/Router/Push"),
-    );
-  });
-
-  it("Mod+Enter sends and asks for the sidebar's next thread (#49032)", () => {
-    const s = started();
-    s.send(ComposerMessage.UpdatedDraft({ value: "Ship it" }));
-    s.send(ComposerMessage.PressedSendKey({ alternate: false, variant: "next" }));
-    const seq = s.current.model.pendingSend?.seq ?? 0;
-    s.send(ComposerMessage.ReceivedPromptToSend({ seq, value: "Ship it", cursor: 7 })).emitted(
-      ComposerEvents.SentPrompt(),
-      ComposerEvents.RequestedNextThread(),
-    );
-  });
-
-  it("a failed send comes back after what was typed since, attachments too, as apps/web", () => {
-    const s = started();
-    s.send(ComposerMessage.UpdatedDraft({ value: "Ship it" }));
-    s.send(ComposerMessage.PressedSend({ alternate: false })).emitted(ComposerEvents.SentPrompt());
-    for (const pending of s.current.pending) s.keepPending(pending.command);
-    s.send(ComposerMessage.UpdatedDraft({ value: "And the tests" }));
-    for (const pending of s.current.pending) s.keepPending(pending.command);
-    const screenshot = {
-      type: "image" as const,
-      id: ChatAttachmentId.make("att-shot"),
-      name: "shot.png",
-      mimeType: "image/png",
-      sizeBytes: 10,
-    };
-    s.send(
-      ComposerMessage.FailedSend({
-        message: "offline",
-        text: "Ship it",
-        attachments: [screenshot],
-        previews: { "att-shot": "data:image/webp;base64,AA==" },
-      }),
-    );
-    assert.strictEqual(s.current.model.draft, "And the tests\n\nShip it");
-    assert.deepStrictEqual(s.current.model.attachments, [screenshot]);
-    assert.strictEqual(s.current.model.uploadError, "offline");
-  });
-});
-
-it("a recalled prompt brings back the threads it linked", () => {
-  const linked = { threadId: ThreadId.make("thread-2"), title: "Fix the build" };
-  const s = Story.start(ComposerNoDeps, {
-    ...props,
-    promptHistory: ["Compare with @thread", "Ship it"],
-    promptHistoryMentions: [[linked], []],
-  })
-    .shared(DraftReviewComments, [])
-    .shared(DraftPendingKeys, [])
-    .shared(CodexFeedbackSubmissions, [])
-    .shared(HeldSendFailures, [])
-    .shared(DraftUploads, {});
-  for (const pending of s.current.pending) s.keepPending(pending.command);
-  s.keepPending("settings").keepPending("catalog").keepPending("notices");
-  // Recall places the caret in the prompt; that focus is not what this covers.
-  const back = () => {
-    s.send(ComposerMessage.PressedHistoryKey({ direction: "back" }));
-    for (const pending of s.current.pending) s.keepPending(pending.command);
-  };
-  back();
-  assert.deepStrictEqual(s.current.model.threadMentions, []);
-  back();
-  assert.strictEqual(s.current.model.draft, "Compare with @thread ");
-  assert.deepStrictEqual(s.current.model.threadMentions, [linked]);
-});
-
-it("one ArrowUp loads at most one earlier page of prompt history", () => {
-  const s = Story.start(ComposerNoDeps, {
-    ...props,
-    promptHistory: [],
-    promptHistoryEarlier: "page-1",
-  })
-    .shared(DraftReviewComments, [])
-    .shared(DraftPendingKeys, [])
-    .shared(CodexFeedbackSubmissions, [])
-    .shared(HeldSendFailures, [])
-    .shared(DraftUploads, {});
-  for (const pending of s.current.pending) s.keepPending(pending.command);
-  s.keepPending("settings").keepPending("catalog").keepPending("notices");
-  s.send(ComposerMessage.PressedHistoryKey({ direction: "back" })).emitted(
-    ComposerEvents.RequestedEarlierPrompts(),
-  );
-  // An agent-started page holds no typed prompt, only a cursor further back.
-  s.props((current) => ({ ...current, promptHistoryEarlier: "page-2" }));
-  s.send(ComposerMessage.ReceivedEarlierPrompts());
-  assert.isNull(s.current.model.historyLoading);
-  assert.notInclude(s.subscriptions.join(), "earlier-prompts");
-});
-
-it("a recalled message ending in a file chip gets the space that keeps it a chip", () => {
-  const s = Story.start(ComposerNoDeps, {
-    ...props,
-    promptHistory: ["Check @README.md"],
-  })
-    .shared(DraftReviewComments, [])
-    .shared(DraftPendingKeys, [])
-    .shared(CodexFeedbackSubmissions, [])
-    .shared(HeldSendFailures, [])
-    .shared(DraftUploads, {});
-  for (const pending of s.current.pending) s.keepPending(pending.command);
-  s.keepPending("settings").keepPending("catalog").keepPending("notices");
-  s.send(ComposerMessage.PressedHistoryKey({ direction: "back" }));
-  assert.strictEqual(s.current.model.draft, "Check @README.md ");
-});
 
 it.effect("a desktop capture keeps its window details once its upload lands", () =>
   Effect.sync(() => {

@@ -12,6 +12,7 @@ type RpcOf<T extends WsTag> = Rpc.ExtractTag<WsRpcs, T>;
 export type WsPayload<T extends WsTag> = Rpc.Payload<RpcOf<T>>;
 export type WsSuccess<T extends WsTag> = Rpc.Success<RpcOf<T>>;
 export type WsChunk<T extends WsTag> = Rpc.SuccessChunk<RpcOf<T>>;
+export type WsError<T extends WsTag> = Rpc.Error<RpcOf<T>>;
 
 const compiled = new Map<string, ReturnType<typeof compile>>();
 
@@ -44,20 +45,26 @@ const compile = (tag: string) => {
   };
 };
 
-/** Answers a unary RPC on `host` and returns the payloads it was sent, in order. */
+/**
+ * Answers a unary RPC on `host` and returns the payloads it was sent, in order. A reply that
+ * fails answers with that error, as the server's declared failure.
+ */
 export const answer = <T extends WsTag>(
   host: FakeHost,
   tag: T,
-  reply: (payload: WsPayload<T>) => WsSuccess<T> | Effect.Effect<WsSuccess<T>>,
+  reply: (payload: WsPayload<T>) => WsSuccess<T> | Effect.Effect<WsSuccess<T>, WsError<T>>,
 ): Array<WsPayload<T>> => {
-  const { decodePayload, encodeSuccess } = codecs(tag);
+  const { decodePayload, encodeSuccess, encodeError } = codecs(tag);
   const received: Array<WsPayload<T>> = [];
   host.setRpcHandler(tag, ({ socket, request }) => {
     const payload = decodePayload(request.payload) as WsPayload<T>;
     received.push(payload);
     const result = reply(payload);
     return (Effect.isEffect(result) ? result : Effect.succeed(result)).pipe(
-      Effect.map((value) => socket.sendExitSuccess(request.id, encodeSuccess(value))),
+      Effect.match({
+        onSuccess: (value) => socket.sendExitSuccess(request.id, encodeSuccess(value)),
+        onFailure: (error) => socket.sendExitFail(request.id, encodeError(error)),
+      }),
     );
   });
   return received;
