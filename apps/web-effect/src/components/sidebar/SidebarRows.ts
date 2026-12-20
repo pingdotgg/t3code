@@ -2354,7 +2354,10 @@ export function RecentThreadsOverlay(h: H, ctx: RowContext, switcher: RecentSwit
               h.span
                 .class("flex h-5 min-w-0 items-center gap-1.5")
                 .children(
-                  h.span.class("min-w-0 flex-1 truncate font-medium").children(row.thread.title),
+                  h.span
+                    .class("min-w-0 flex-1 truncate font-medium")
+                    .attr("dir", textDirection(row.thread.title))
+                    .children(row.thread.title),
                   h.span
                     .class("flex shrink-0 items-center text-xs tabular-nums text-muted-foreground")
                     .children(
@@ -2370,7 +2373,10 @@ export function RecentThreadsOverlay(h: H, ctx: RowContext, switcher: RecentSwit
                 .class("flex h-4 min-w-0 items-center gap-1.5 text-xs text-secondary-label")
                 .children(
                   project !== undefined &&
-                    h.span.class("max-w-[40%] shrink-0 truncate").children(project.title),
+                    h.span
+                      .class("max-w-[40%] shrink-0 truncate")
+                      .attr("dir", textDirection(project.title))
+                      .children(project.title),
                   environment === null
                     ? h.span.class("flex-1")
                     : [
