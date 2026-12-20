@@ -2591,7 +2591,7 @@ function isBackgroundWakeRunForShell(
   const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
   return (
     message?.delegatedCompletion === undefined &&
-    // Only progress wakes; a terminal one ("Command â€¦ finished") is the work reporting its end.
+    // Only progress wakes; a terminal one ("Command … finished") is the work reporting its end.
     message?.notification?.outcome === "updated" &&
     BACKGROUND_WAKE_SOURCE_KINDS.has(message.notification.source.kind) &&
     // A follow-up the user steered into the wake makes the run theirs.
