@@ -18,7 +18,8 @@ import { Pressable, View } from "react-native";
 import { parseMarkdownDocument } from "../../lib/markdownDocument";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
-import { byTimestamp, relativeTime } from "../../lib/time";
+import { orderByTime } from "@t3tools/client-runtime/time-order";
+import { relativeTime } from "../../lib/time";
 import { PullRequestAvatar } from "./PullRequestPresentation";
 import { PullRequestMarkdown } from "./PullRequestMarkdown";
 import { PullRequestCommentFooter } from "./PullRequestReactions";
@@ -195,7 +196,7 @@ export function pullRequestTimelineRows(
   const discussionIds = new Set(
     threads.flatMap((thread) => thread.comments.map((comment) => comment.id)),
   );
-  const events = [
+  const unordered = [
     ...activity.comments
       .filter((comment) => !discussionIds.has(comment.id))
       .map((comment) => ({
@@ -310,7 +311,8 @@ export function pullRequestTimelineRows(
         </TimelineEvent>
       ),
     })),
-  ].sort(byTimestamp(newestFirst));
+  ];
+  const events = orderByTime(unordered, (event) => event.date, newestFirst);
   if (activity.commentsTruncated || activity.reviewThreadsTruncated)
     events.push({
       key: "truncated",
