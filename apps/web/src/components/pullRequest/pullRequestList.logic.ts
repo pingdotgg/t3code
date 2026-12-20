@@ -5,7 +5,7 @@ import {
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { msg } from "gt-react";
 
-import { matchesPullRequestAuthorFilter } from "@t3tools/contracts";
+import { matchesPullRequestAuthorFilter, pullRequestAuthorFilterValue } from "@t3tools/contracts";
 import type {
   EnvironmentId,
   PullRequestListEntry,
@@ -50,6 +50,8 @@ export interface PullRequestGroup<Entry extends PullRequestListEntry = PullReque
 
 export interface PullRequestAuthorFacet {
   readonly actor: PullRequestActor;
+  /** The author filter that names this actor; see `pullRequestAuthorFilterValue`. */
+  readonly value: string;
   readonly count: number;
   readonly mergedCount: number;
 }
@@ -98,11 +100,13 @@ export function collectPullRequestListFacets(
   for (const entry of uniqueEntries.values()) {
     const inState = state === "all" || entry.state === state;
     if (entry.author !== null) {
-      const key = normalize(entry.author.login);
+      const value = pullRequestAuthorFilterValue(entry.author, entry.provider);
+      const key = normalize(value);
       if (key !== null) {
         const held = authors.get(key);
         authors.set(key, {
           actor: held?.actor ?? entry.author,
+          value: held?.value ?? value,
           count: (held?.count ?? 0) + Number(inState),
           mergedCount: (held?.mergedCount ?? 0) + Number(entry.state === "merged"),
         });
@@ -153,14 +157,14 @@ export function pullRequestAuthorChoices(
   const loaded = facets.filter(
     (facet) => matches(facet.actor.login) || matches(facet.actor.name ?? ""),
   );
-  const known = new Map(facets.map((facet) => [normalize(facet.actor.login), facet]));
-  const seen = new Set(loaded.map((facet) => normalize(facet.actor.login)));
+  const known = new Map(facets.map((facet) => [normalize(facet.value), facet]));
+  const seen = new Set(loaded.map((facet) => normalize(facet.value)));
   const added: PullRequestAuthorFacet[] = [];
   for (const actor of hosted) {
     const key = normalize(actor.login);
     if (seen.has(key)) continue;
     seen.add(key);
-    added.push(known.get(key) ?? { actor, count: 0, mergedCount: 0 });
+    added.push(known.get(key) ?? { actor, value: actor.login, count: 0, mergedCount: 0 });
   }
   // The picker shows a short list, and loaded matches alone could fill it.
   return [...loaded.slice(0, HOSTED_CHOICE_ROOM), ...added, ...loaded.slice(HOSTED_CHOICE_ROOM)];
@@ -178,12 +182,13 @@ export function selectedPullRequestAuthor(
   if (value === undefined) return undefined;
   const key = normalize(value);
   return (
-    facets.find((facet) => normalize(facet.actor.login) === key) ?? {
+    facets.find((facet) => normalize(facet.value) === key) ?? {
       actor: hosted.find((actor) => normalize(actor.login) === key) ?? {
         login: value,
         name: null,
         avatarUrl: null,
       },
+      value,
       count: 0,
       mergedCount: 0,
     }

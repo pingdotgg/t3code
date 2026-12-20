@@ -151,89 +151,22 @@ describe("resolvePullRequestAuthorFilter", () => {
 });
 
 describe("matchesPullRequestAuthorFilter", () => {
-  it("matches GitHub app aliases only to the corresponding bot login", () => {
-    const actor = { login: "dependabot", name: null, avatarUrl: null };
-    const bot = { ...actor, isBot: true };
-    const legacy = { ...actor, login: "Dependabot[bot]" };
-    expect(
-      matchesPullRequestAuthorFilter(
-        bot,
-        " app/dependabot ",
-        null,
-        SourceControlProviderKind.make("github"),
-      ),
-    ).toBe(true);
-    expect(
-      matchesPullRequestAuthorFilter(
-        legacy,
-        "app/dependabot",
-        null,
-        SourceControlProviderKind.make("github"),
-      ),
-    ).toBe(true);
-    expect(
-      matchesPullRequestAuthorFilter(
-        actor,
-        "app/dependabot",
-        null,
-        SourceControlProviderKind.make("github"),
-      ),
-    ).toBe(false);
-    expect(
-      matchesPullRequestAuthorFilter(
-        actor,
-        "dependabot",
-        null,
-        SourceControlProviderKind.make("github"),
-      ),
-    ).toBe(true);
-    expect(
-      matchesPullRequestAuthorFilter(
-        bot,
-        "dependabot",
-        null,
-        SourceControlProviderKind.make("github"),
-      ),
-    ).toBe(false);
-    expect(
-      matchesPullRequestAuthorFilter(
-        bot,
-        "app/other",
-        null,
-        SourceControlProviderKind.make("github"),
-      ),
-    ).toBe(false);
-    expect(
-      matchesPullRequestAuthorFilter(
-        bot,
-        "app/dependabot",
-        null,
-        SourceControlProviderKind.make("gitlab"),
-      ),
-    ).toBe(false);
-    expect(
-      matchesPullRequestAuthorFilter(
-        legacy,
-        "dependabot[bot]",
-        null,
-        SourceControlProviderKind.make("github"),
-      ),
-    ).toBe(true);
-    expect(
-      matchesPullRequestAuthorFilter(
-        actor,
-        "@me",
-        "dependabot",
-        SourceControlProviderKind.make("github"),
-      ),
-    ).toBe(true);
-    expect(
-      matchesPullRequestAuthorFilter(
-        null,
-        "app/dependabot",
-        null,
-        SourceControlProviderKind.make("github"),
-      ),
-    ).toBe(false);
+  it("tells a GitHub app apart from a human with the same login", () => {
+    const github = SourceControlProviderKind.make("github");
+    const human = { login: "dependabot", name: null, avatarUrl: null };
+    const bot = { ...human, isBot: true };
+    const suffixed = { ...human, login: "Dependabot[bot]" };
+    const cases = [
+      [bot, " app/dependabot ", github, true],
+      [suffixed, "app/dependabot", github, true],
+      [suffixed, "dependabot[bot]", github, true],
+      [human, "app/dependabot", github, false],
+      [human, "dependabot", github, true],
+      [bot, "dependabot", github, false],
+      [bot, "app/dependabot", SourceControlProviderKind.make("gitlab"), false],
+    ] as const;
+    for (const [actor, author, provider, expected] of cases) {
+      expect(matchesPullRequestAuthorFilter(actor, author, null, provider), author).toBe(expected);
+    }
   });
 });

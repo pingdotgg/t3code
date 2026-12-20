@@ -1114,7 +1114,19 @@ export function resolvePullRequestAuthorFilter(
   return viewer === null || viewer === undefined || viewer.trim().length === 0 ? trimmed : viewer;
 }
 
-/** GitHub returns app/<slug> as a GraphQL bot login or <slug>[bot]. */
+/**
+ * The author filter that names `actor`. GitHub searches an app as `app/<slug>`, and its GraphQL
+ * reports the bot's login as the bare slug, which a human account can also hold.
+ */
+export function pullRequestAuthorFilterValue(
+  actor: PullRequestActor,
+  provider: SourceControlProviderKind,
+): string {
+  return provider === "github" && actor.isBot === true && !actor.login.endsWith("[bot]")
+    ? `app/${actor.login}`
+    : actor.login;
+}
+
 export function matchesPullRequestAuthorFilter(
   actor: PullRequestActor | null,
   author: string,
@@ -1122,16 +1134,11 @@ export function matchesPullRequestAuthorFilter(
   provider: SourceControlProviderKind,
 ): boolean {
   if (!actor) return false;
-  const login = actor.login.toLowerCase();
   const filter = resolvePullRequestAuthorFilter(author, viewer).toLowerCase();
-  if (login === filter) {
-    return provider !== "github" || actor.isBot !== true || login.endsWith("[bot]");
-  }
-  return (
-    provider === "github" &&
-    (actor.isBot ?? login.endsWith("[bot]")) &&
-    filter === `app/${login.replace(/\[bot\]$/, "")}`
-  );
+  if (filter === pullRequestAuthorFilterValue(actor, provider).toLowerCase()) return true;
+  // REST and older rows spell the same app `<slug>[bot]`.
+  const login = actor.login.toLowerCase();
+  return provider === "github" && login.endsWith("[bot]") && filter === `app/${login.slice(0, -5)}`;
 }
 
 export class PullRequestUnavailableError extends Schema.TaggedError<PullRequestUnavailableError>()(

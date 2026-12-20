@@ -3,6 +3,7 @@ import {
   PullRequestListFilters,
   PullRequestListState,
   matchesPullRequestAuthorFilter,
+  pullRequestAuthorFilterValue,
   type EnvironmentId,
   type PullRequestListEntry,
   type PullRequestListResult,
@@ -144,7 +145,9 @@ export function toggledPullRequestLabels(selected: readonly string[], label: str
 export function pullRequestListFacets(entries: readonly PullRequestListEntry[]) {
   return {
     authors: distinctIgnoringCase(
-      entries.flatMap((entry) => (entry.author ? [entry.author.login] : [])),
+      entries.flatMap((entry) =>
+        entry.author ? [pullRequestAuthorFilterValue(entry.author, entry.provider)] : [],
+      ),
     ).sort((a, b) => a.localeCompare(b)),
     labels: distinctIgnoringCase(
       entries.flatMap((entry) => entry.labels.map((label) => label.name)),

@@ -338,7 +338,7 @@ function PullRequestAuthorChoices({
   const visible = [
     ...(selected ? [selected] : []),
     ...pullRequestAuthorChoices(options, hosted.authors, query).filter(
-      (option) => option.actor.login.toLowerCase() !== login,
+      (option) => option.value.toLowerCase() !== login,
     ),
   ].slice(0, 30);
   const select = (next: string) => next.toLowerCase() !== login && onChange(next || undefined);
@@ -354,7 +354,7 @@ function PullRequestAuthorChoices({
         aria-label={gt`Search authors`}
       />
       <MenuPrimitive.List>
-        <MenuRadioGroup value={selected?.actor.login ?? value ?? ""} onValueChange={select}>
+        <MenuRadioGroup value={selected?.value ?? value ?? ""} onValueChange={select}>
           <MenuRadioItem value="">
             <span className="flex min-w-0 items-center gap-2">
               <LayersIcon aria-hidden className="size-3.5" />
@@ -362,7 +362,7 @@ function PullRequestAuthorChoices({
             </span>
           </MenuRadioItem>
           {visible.map((option) => (
-            <MenuRadioItem key={option.actor.login.toLowerCase()} value={option.actor.login}>
+            <MenuRadioItem key={option.value.toLowerCase()} value={option.value}>
               <span className="flex min-w-0 items-center gap-2">
                 <PullRequestActorAvatar actor={option.actor} />
                 <span className="min-w-0 flex-1 truncate">{option.actor.login}</span>

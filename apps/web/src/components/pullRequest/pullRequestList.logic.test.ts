@@ -16,6 +16,7 @@ import {
   pullRequestQuickActions,
   filterPullRequestsByInvolvement,
   findProjectForRepository,
+  collectPullRequestListFacets,
   matchesPullRequestFilters,
   matchesPullRequestQuery,
   samePullRequestListCursors,
@@ -585,8 +586,8 @@ describe("filter picker choices", () => {
 
   it("offers authors the host found that no loaded row carries, after the loaded ones", () => {
     const loaded = [
-      { actor: actor("julius", "Julius"), count: 4, mergedCount: 3 },
-      { actor: actor("theo"), count: 1, mergedCount: 0 },
+      { actor: actor("julius", "Julius"), value: "julius", count: 4, mergedCount: 3 },
+      { actor: actor("theo"), value: "theo", count: 1, mergedCount: 0 },
     ];
 
     const choices = pullRequestAuthorChoices(
@@ -601,8 +602,28 @@ describe("filter picker choices", () => {
     ]);
   });
 
+  it("picks a GitHub app apart from a human with the same login", () => {
+    const rows = [
+      entry({
+        number: 1,
+        author: { login: "dependabot", name: null, avatarUrl: null, isBot: true },
+      }),
+      entry({ number: 2, author: { login: "dependabot", name: null, avatarUrl: null } }),
+    ];
+    const values = collectPullRequestListFacets(rows, "open").authors.map((facet) => facet.value);
+
+    expect(values.toSorted()).toEqual(["app/dependabot", "dependabot"]);
+    expect(
+      values.map((author) =>
+        rows.filter((row) => matchesPullRequestFilters(row, { author })).map((row) => row.number),
+      ),
+    ).toEqual(values.map((value) => (value === "app/dependabot" ? [1] : [2])));
+  });
+
   it("matches loaded authors typed without their accents", () => {
-    const authors = [{ actor: actor("rlefevre", "Ren\u00e9e"), count: 1, mergedCount: 0 }];
+    const authors = [
+      { actor: actor("rlefevre", "Ren\u00e9e"), value: "rlefevre", count: 1, mergedCount: 0 },
+    ];
 
     expect(pullRequestAuthorChoices(authors, [], "Renee")).toEqual(authors);
   });
