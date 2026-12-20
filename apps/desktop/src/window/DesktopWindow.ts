@@ -986,18 +986,6 @@ export const make = Effect.gen(function* () {
         quitShortcutHandler(inputEvent, input);
         if (window.isDestroyed()) return;
         altMenuTap?.onKey(input);
-        if (
-          environment.platform !== "darwin" &&
-          input.type === "keyDown" &&
-          input.key === "F11" &&
-          !input.control &&
-          !input.meta &&
-          !input.shift &&
-          !input.alt
-        ) {
-          inputEvent.preventDefault();
-          if (!input.isAutoRepeat) window.setFullScreen(!window.isFullScreen());
-        }
       });
       if (altMenuTap) {
         contents.on("input-event", (_inputEvent, input) => {
@@ -1009,6 +997,20 @@ export const make = Effect.gen(function* () {
       quitShortcutHandler(event, input);
       if (window.isDestroyed()) return;
       altMenuTap?.onKey(input);
+      // The advertised exit key takes priority over a custom binding while fullscreen.
+      if (
+        environment.platform !== "darwin" &&
+        input.type === "keyDown" &&
+        input.key === "F11" &&
+        !input.control &&
+        !input.meta &&
+        !input.shift &&
+        !input.alt &&
+        (input.isAutoRepeat || window.isFullScreen())
+      ) {
+        event.preventDefault();
+        if (!input.isAutoRepeat) window.setFullScreen(false);
+      }
       // Cmd/Ctrl+W reaches the renderer; DevTools uses the native menu shortcut.
       window.webContents.setIgnoreMenuShortcuts(
         (environment.platform === "darwin" ? input.meta : input.control) &&

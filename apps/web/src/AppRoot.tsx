@@ -50,12 +50,15 @@ function FullscreenExitHint() {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Listen for native window fullscreen transitions.
   useEffect(() => {
     let timer: number | undefined;
-    const unsubscribe = window.desktopBridge?.onWindowFullscreenStateChange?.((fullscreen) => {
+    const onFullscreenChange = (fullscreen: boolean) => {
       window.clearTimeout(timer);
       const show = fullscreen && !document.fullscreenElement;
       setVisible(show);
       if (show) timer = window.setTimeout(() => setVisible(false), 3000);
-    });
+    };
+    const bridge = window.desktopBridge;
+    const unsubscribe = bridge?.onWindowFullscreenStateChange?.(onFullscreenChange);
+    if (bridge?.getWindowFullscreenState?.()) onFullscreenChange(true);
     return () => {
       window.clearTimeout(timer);
       unsubscribe?.();
