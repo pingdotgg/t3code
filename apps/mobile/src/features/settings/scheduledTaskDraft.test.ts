@@ -1,3 +1,4 @@
+import { displayedScheduledTaskEnabled } from "./scheduledTaskPresentation";
 import { describe, expect, it } from "vite-plus/test";
 import {
   ProviderInstanceId,
@@ -144,4 +145,14 @@ describe("scheduled task worktree base", () => {
     expect(moved.threadId).toBeNull();
     expect(changeDraftProject(moved, rootTask.projectId).threadId).toBe("thread-bound");
   });
+});
+
+it("shows the requested switch value only until the task changes", () => {
+  const task = { enabled: false, updatedAt: "2026-10-30T07:00:00.000Z" };
+  const request = { enabled: true, since: task.updatedAt };
+  expect(displayedScheduledTaskEnabled(task, request)).toBe(true);
+  expect(displayedScheduledTaskEnabled(task, undefined)).toBe(false);
+  expect(
+    displayedScheduledTaskEnabled({ ...task, updatedAt: "2026-10-30T07:05:00.000Z" }, request),
+  ).toBe(false);
 });
