@@ -122,6 +122,7 @@ const COMMENT_LINE = new RegExp(
 );
 const QUOTED_LINE_START = /^\s*["']/;
 const DANGLING_IMPORT = /^\s*(?:import|(?:import|export)\b[^;]*\bfrom|\}\s*from)\s*$/;
+const DANGLING_DYNAMIC_IMPORT = /\bimport\s*\(\s*$/;
 
 function importedPaths(
   path: string,
@@ -168,7 +169,7 @@ function importedPaths(
         previous !== undefined &&
         QUOTED_LINE_START.test(line) &&
         (DANGLING_IMPORT.test(previous) ||
-          (/\bimport\s*\(\s*$/.test(previous) && !COMMENT_LINE.test(previous))) &&
+          (DANGLING_DYNAMIC_IMPORT.test(previous) && !COMMENT_LINE.test(previous))) &&
         !file.hunks?.some((hunk) => hunk[hunkStart] === index);
       scan(continuesImport ? `import ${line.trimStart()}` : line);
     });
