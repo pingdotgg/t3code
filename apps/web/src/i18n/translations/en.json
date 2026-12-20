@@ -16669,6 +16669,7 @@
   "2cf70b56d2730517": "Copy full trace ID",
   "9af1bc483925f286": ["Collapse ", ["name"]],
   "5ea671b718c8311f": ["Expand ", ["name"]],
+  "7bf3de04eeab472b": [["count"], " completed"],
   "c46e85ad555813b3": "No live descendant processes found.",
   "37ebcf30468d3996": ["Root process ", ["name"]],
   "cbff403bb81f8934": ["Child process ", ["name"]],

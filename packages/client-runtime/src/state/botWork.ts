@@ -241,21 +241,75 @@ export const totalBotTodoCount = (counts: BotTodoCounts) =>
 /** The order a collapsed to-do lists its children's statuses in. */
 export const BOT_TODO_SUMMARY_ORDER = ["waiting", "doing", "open", "done", "cancelled"] as const;
 
-export interface BotTodoRow {
-  readonly todo: BotTodo;
-  readonly depth: number;
-  readonly parent: BotTodo | null;
+export interface BotTodoChildPartition {
+  /** Children with open work left (or every child of a fully closed to-do). */
+  readonly active: ReadonlyArray<BotTodo>;
+  /** Direct children whose whole subtree is done or cancelled, under a to-do with open work. */
+  readonly closed: ReadonlyArray<BotTodo>;
+  /** Total to-dos across `closed` at any depth. */
+  readonly closedCount: number;
 }
 
-/** The rows the trees show, depth first, without the children of collapsed to-dos. */
+/** Splits a parent's children so an open to-do folds its finished subtrees behind one toggle. */
+export function partitionBotTodoChildren(todo: BotTodo): BotTodoChildPartition {
+  if (todo.children.length === 0 || allBotTodosClosed(todo)) {
+    return { active: todo.children, closed: [], closedCount: 0 };
+  }
+  const active: BotTodo[] = [];
+  const closed: BotTodo[] = [];
+  for (const child of todo.children) {
+    if (allBotTodosClosed(child)) closed.push(child);
+    else active.push(child);
+  }
+  return {
+    active,
+    closed,
+    closedCount: closed.length === 0 ? 0 : totalBotTodoCount(countBotTodos(closed)),
+  };
+}
+
+const EMPTY_TODO_IDS: ReadonlySet<string> = new Set();
+
+export type BotTodoRow =
+  | {
+      readonly kind: "todo";
+      readonly todo: BotTodo;
+      readonly depth: number;
+      readonly parent: BotTodo | null;
+    }
+  | {
+      readonly kind: "closed-group";
+      readonly parent: BotTodo;
+      readonly depth: number;
+      readonly count: number;
+      readonly expanded: boolean;
+    };
+
+/** The rows the trees show, depth first, with closed children of open parents folded until expanded. */
 export function visibleBotTodoRows(
   trees: ReadonlyArray<BotTodo>,
   collapsed: ReadonlySet<string>,
+  expandedClosed: ReadonlySet<string> = EMPTY_TODO_IDS,
 ): ReadonlyArray<BotTodoRow> {
   const rows: BotTodoRow[] = [];
   const visit = (todo: BotTodo, depth: number, parent: BotTodo | null) => {
-    rows.push({ todo, depth, parent });
-    if (!collapsed.has(todo.id)) for (const child of todo.children) visit(child, depth + 1, todo);
+    rows.push({ kind: "todo", todo, depth, parent });
+    if (collapsed.has(todo.id)) return;
+    const { active, closed, closedCount } = partitionBotTodoChildren(todo);
+    for (const child of active) visit(child, depth + 1, todo);
+    if (closed.length > 0) {
+      const expanded = expandedClosed.has(todo.id);
+      rows.push({
+        kind: "closed-group",
+        parent: todo,
+        depth: depth + 1,
+        count: closedCount,
+        expanded,
+      });
+      if (expanded) {
+        for (const child of closed) visit(child, depth + 1, todo);
+      }
+    }
   };
   for (const tree of trees) visit(tree, 0, null);
   return rows;
