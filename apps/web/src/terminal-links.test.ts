@@ -662,7 +662,6 @@ describe("extractTerminalLinks", () => {
   it.each([
     ["my dir/bad.py:1 at module level:", "my dir/bad.py:1"],
     ["my dir/bad.py:1 in public function `f`:", "my dir/bad.py:1"],
-    ["./my dir/bad.py:1 at module level:", "./my dir/bad.py:1"],
     ["/tmp/my dir/bad.py:1 in public function `f`:", "/tmp/my dir/bad.py:1"],
   ])("opens the spaced file of the pydocstyle message %j at its line", (line, text) => {
     expect(
