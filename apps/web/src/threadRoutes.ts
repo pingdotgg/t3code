@@ -34,6 +34,8 @@ export function resolveThreadRouteRenderState(input: {
   serverThreadExists: boolean;
   serverThreadDeleted: boolean;
   unlistedThreadDetail: EnvironmentThreadState;
+  previouslyOpen?: boolean;
+  removedAt?: number | undefined;
   draftThreadExists: boolean;
   /** The app has no enabled connection to the thread's environment, so its shell never goes live. */
   environmentUnreachable?: boolean;
@@ -44,18 +46,13 @@ export function resolveThreadRouteRenderState(input: {
   if (input.environmentUnreachable) {
     return "unreachable";
   }
-  if (!input.bootstrapComplete) {
-    // A partial shell can leave out the open thread while its family reloads.
-    const { status, data } = input.unlistedThreadDetail;
-    const thread = Option.getOrNull(data)?.thread;
-    return !input.serverThreadExists &&
-      (status === "synchronizing" || status === "live") &&
-      thread?.deletedAt === null &&
-      thread.archivedAt === null
-      ? "ready"
-      : "loading";
+  if (!input.bootstrapComplete && !input.previouslyOpen) {
+    return "loading";
   }
   if (input.serverThreadExists || input.unlistedThreadDetail.status === "deleted") {
+    return "missing";
+  }
+  if (input.removedAt !== undefined && input.unlistedThreadDetail.sequence <= input.removedAt) {
     return "missing";
   }
   // Shell membership can lag a new thread; its detail decides.

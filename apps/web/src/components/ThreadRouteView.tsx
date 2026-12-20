@@ -8,6 +8,7 @@ import {
 } from "@t3tools/client-runtime/state/threads";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import * as Option from "effect/Option";
+import { Atom } from "effect/reactivity";
 import { Link, Navigate, useNavigate, useRouterState } from "@tanstack/react-router";
 import { T, useMessages } from "gt-react";
 import { useEffect, useState } from "react";
@@ -26,7 +27,7 @@ import { useThreadPopout } from "../threadPopoutStore";
 import { useAnyEnvironmentHiding, useQuietThreadShell } from "../state/entities";
 import { environmentUnreachableAtom } from "../state/presentation";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { useEnvironmentShellStatus } from "../state/shell";
+import { environmentShell, useEnvironmentShellStatus } from "../state/shell";
 import { environmentThreadShells, threadFamilies, useEnvironmentThread } from "../state/threads";
 import {
   buildThreadRouteParams,
@@ -35,6 +36,8 @@ import {
   type ThreadRouteRenderState,
   type ThreadRouteTarget,
 } from "../threadRoutes";
+
+const NO_REMOVAL = Atom.make(undefined);
 
 /**
  * Keeps the family of an open thread the shell leaves out (an older settled thread) in the shell
@@ -166,7 +169,18 @@ export function ThreadRouteView({
       unlistedParentShell !== null &&
       !hiddenKeys.has(unlistedParentKey)
     );
+  const removedAt = useAtomValue(
+    unlistedThreadRef === null
+      ? NO_REMOVAL
+      : environmentShell.stateValueAtom(unlistedThreadRef.environmentId),
+    (shell) => shell?.removedAt.get(unlistedThreadRef!.threadId),
+  );
+  // Only a continuously open route can keep its cached detail through a partial shell.
+  const key = serverThreadRef === null ? null : scopedThreadKey(serverThreadRef);
+  const [openKey, setOpenKey] = useState<string | null>(null);
   const renderState = resolveThreadRouteRenderState({
+    previouslyOpen: key !== null && openKey === key,
+    removedAt,
     bootstrapComplete,
     serverThreadExists: serverThreadShell !== null,
     serverThreadDeleted: serverThreadShell?.deletedAt != null,
@@ -174,6 +188,14 @@ export function ThreadRouteView({
     draftThreadExists: draftThread !== null,
     environmentUnreachable,
   });
+  const nextOpenKey =
+    renderState === "ready" &&
+    !hiddenByTagFilter &&
+    !offShellBlocked &&
+    (bootstrapComplete || openKey === key)
+      ? key
+      : null;
+  if (nextOpenKey !== openKey) setOpenKey(nextOpenKey);
   const loadFailure = useThreadLoadFailure(
     unlistedThreadRef,
     renderState,

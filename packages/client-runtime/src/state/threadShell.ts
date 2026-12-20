@@ -29,6 +29,7 @@ import {
   threadFollowsConnection,
   threadRuntimeIsActive,
 } from "./models.ts";
+import { threadFamilyRead } from "./threadFamilies.ts";
 import { createListedThreadGroupsCache } from "./threadGroups.ts";
 import { hiddenThreadKeys, NO_HIDDEN_THREADS } from "./threadTagFilter.ts";
 import { type EnvironmentCatalogState, enabledEnvironmentIds } from "./connections.ts";
@@ -1398,7 +1399,21 @@ export function createEnvironmentThreadShellAtoms(input: {
     );
   });
 
+  // A pending read cannot prove a new absence. Keep the last settled membership for display
+  // only, so a parent's historical records do not bring archived children back.
+  const settledSubagentIds = Atom.family((key: string) => {
+    const { environmentId, threadId } = parseThreadKey(key);
+    return Atom.make((get): ReadonlySet<ThreadId> | null => {
+      if (get(environmentRemovedAtom(environmentId))) return null;
+      const read = threadFamilyRead(get(input.threadFamilyAtom(environmentId, threadId)));
+      if (read === "failed") return null;
+      if (read === "pending") return Option.getOrNull(get.self<ReadonlySet<ThreadId> | null>());
+      return new Set(get(descendantSubagentsAtomFamily(key)).map((shell) => shell.id));
+    }).pipe(Atom.setIdleTTL(0));
+  });
+
   return {
+    settledSubagentIdsAtom: (ref: ScopedThreadRef) => settledSubagentIds(threadKey(ref)),
     environmentThreadsAtom,
     environmentThreadIndexAtom,
     environmentThreadRefsAtom,
