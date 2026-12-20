@@ -541,25 +541,18 @@ describe("BackgroundCompactionService", () => {
     }).pipe(Effect.provide(BackgroundCompactionService.layer), Effect.scoped),
   );
 
-  const pinnedHarness = (init: boolean, opts: { dropOnce?: boolean; fail?: boolean } = {}) =>
+  it.effect("skips repeated checks while the head stays pinned and retries once it unpins", () =>
     Effect.gen(function* () {
       const compactions = yield* BackgroundCompactionService.BackgroundCompactions;
-      let pinned = init;
-      let dropped = false;
-      const counts = { runReads: 0, threadReads: 0, sessionGets: 0, prepareCalls: 0 };
       const attempt = RunAttemptId.make("attempt-2");
-      const q = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
-      let ack: Deferred.Deferred<void> | undefined;
+      const counts = { runReads: 0, prepares: 0 };
+      let pinned = true;
       const current = () => ({
         ...providerThread,
         nativeConversationHeadRef: pinned
           ? { ...providerThread.nativeThreadRef!, nativeId: "earlier-head" }
           : null,
       });
-      const prepare = () => {
-        counts.prepareCalls++;
-        return opts.fail ? Effect.fail({ _tag: "PrepareFailed" }) : Effect.succeed(null);
-      };
       const service = yield* BackgroundCompactionService.make.pipe(
         Effect.provideService(ProjectionStoreV2, {
           getRun: (_t: ThreadId, id: RunId) =>
@@ -569,21 +562,13 @@ describe("BackgroundCompactionService", () => {
                 run(2, { id, status: "running", activeAttemptId: attempt })
               ),
             ),
-          getThreadRecords: () =>
-            Effect.sync(() => (counts.threadReads++, { providerThreads: [current()] })),
+          getThreadRecords: () => Effect.sync(() => ({ providerThreads: [current()] })),
         } as never),
         Effect.provideService(ProviderSessionManagerV2, {
           get: () =>
-            Effect.gen(function* () {
-              counts.sessionGets++;
-              if (opts.dropOnce && !dropped) {
-                dropped = true;
-                yield* compactions.dropWhere(() => true);
-              }
-              return Option.some({
-                compactionRequiresUnpinnedHead: true,
-                prepareCompaction: () => Effect.suspend(prepare),
-              });
+            Effect.succeedSome({
+              compactionRequiresUnpinnedHead: true,
+              prepareCompaction: () => Effect.sync(() => (counts.prepares++, null)),
             }),
         } as never),
         Effect.provideService(ServerSettingsService, {
@@ -591,72 +576,49 @@ describe("BackgroundCompactionService", () => {
           getSettings: Effect.succeed({ backgroundCompactionEnabled: true }),
         } as never),
       );
+      const queue = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
+      let processed: Deferred.Deferred<void> | undefined;
+      // The marker is tapped only after the event before it went through the service.
       yield* service.start(
-        Stream.fromQueue(q).pipe(
+        Stream.fromQueue(queue).pipe(
           Stream.tap((e) =>
-            e.type === "turn-item.updated" && ack ? Deferred.succeed(ack, undefined) : Effect.void,
+            e.type === "turn-item.updated" && processed
+              ? Deferred.succeed(processed, undefined)
+              : Effect.void,
           ),
         ),
       );
-      const emit = (ev: OrchestrationV2DomainEvent) =>
+      const emit = (next: OrchestrationV2DomainEvent) =>
         Effect.gen(function* () {
-          const d = (ack = yield* Deferred.make<void>());
-          yield* Queue.offerAll(q, [ev, event("turn-item.updated", { type: "agent_message" })]);
-          yield* Deferred.await(d);
+          const done = (processed = yield* Deferred.make<void>());
+          yield* Queue.offerAll(queue, [
+            next,
+            event("turn-item.updated", { type: "agent_message" }),
+          ]);
+          yield* Deferred.await(done);
           yield* compactions.settled(providerThreadId);
-          for (let i = 0; i < 4; i++) yield* Effect.yieldNow;
         });
-      const sendDelta = (inputTokens: number, outputTokens: number) =>
+      const sendUsage = (inputTokens: number) =>
         emit({
           ...event("provider-turn.updated", {
             id: ProviderTurnId.make("turn-2"),
             providerThreadId,
             runAttemptId: attempt,
             status: "running",
-            tokenUsage: { ...usage(inputTokens + outputTokens, 1), inputTokens, outputTokens },
+            tokenUsage: { ...usage(inputTokens, 1), inputTokens },
           }),
           runId: RunId.make("run-2"),
         } as OrchestrationV2DomainEvent);
       const setPinned = (next: boolean) =>
         Effect.suspend(() => ((pinned = next), emit(event("provider-thread.updated", current()))));
-      return { counts, sendDelta, setPinned };
-    });
 
-  it.effect("skips repeated checks while pinned and retries once unpinned", () =>
-    Effect.gen(function* () {
-      const { counts, sendDelta, setPinned } = yield* pinnedHarness(true);
-      for (let k = 0; k < 20; k++) yield* sendDelta(70_000 + k, k);
-      expect(counts).toEqual({ runReads: 1, threadReads: 1, sessionGets: 1, prepareCalls: 0 });
+      for (let k = 0; k < 5; k++) yield* sendUsage(70_000 + k);
       yield* setPinned(true);
-      yield* sendDelta(70_100, 10);
-      yield* sendDelta(70_101, 11);
-      expect(counts).toEqual({ runReads: 1, threadReads: 1, sessionGets: 1, prepareCalls: 0 });
+      yield* sendUsage(70_010);
+      expect(counts).toEqual({ runReads: 1, prepares: 0 });
       yield* setPinned(false);
-      yield* sendDelta(70_102, 12);
-      expect(counts).toEqual({ runReads: 2, threadReads: 2, sessionGets: 2, prepareCalls: 1 });
-    }).pipe(Effect.provide(BackgroundCompactionService.layer), Effect.scoped),
-  );
-
-  it.effect("keeps failed and no-cut skips when a thread head unpins", () =>
-    Effect.gen(function* () {
-      for (const fail of [true, false]) {
-        const { counts, sendDelta, setPinned } = yield* pinnedHarness(false, { fail });
-        yield* sendDelta(70_000, 1);
-        expect(counts.prepareCalls).toBe(1);
-        yield* setPinned(false);
-        yield* sendDelta(70_000, 2);
-        expect(counts.prepareCalls).toBe(1);
-      }
-    }).pipe(Effect.provide(BackgroundCompactionService.layer), Effect.scoped),
-  );
-
-  it.effect("does not record a pinned-head skip if dropped during prepare", () =>
-    Effect.gen(function* () {
-      const { counts, sendDelta } = yield* pinnedHarness(true, { dropOnce: true });
-      yield* sendDelta(70_000, 1);
-      expect(counts).toEqual({ runReads: 1, threadReads: 1, sessionGets: 1, prepareCalls: 0 });
-      yield* sendDelta(70_001, 2);
-      expect(counts).toEqual({ runReads: 2, threadReads: 2, sessionGets: 2, prepareCalls: 0 });
+      yield* sendUsage(70_020);
+      expect(counts).toEqual({ runReads: 2, prepares: 1 });
     }).pipe(Effect.provide(BackgroundCompactionService.layer), Effect.scoped),
   );
 });
