@@ -19,6 +19,7 @@ import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay, type MenuItem } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ProjectFavicon } from "../../ui/ProjectFavicon.tsx";
+import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme, type Theme } from "../../ui/theme.ts";
 import { ThreadGroupIcon, ThreadGroupTint } from "./ThreadGroupEditSheet.tsx";
@@ -435,7 +436,8 @@ export function HomeEmptyState(props: {
   readonly sidebarPane?: boolean;
 }) {
   const theme = useTheme();
-  const insets = useSafeArea("top", "bottom", "left", "right");
+  const insets = useSafeArea("top", "left", "right");
+  const bottomInset = useBottomInset();
   return (
     <View
       layout={{
@@ -443,7 +445,7 @@ export function HomeEmptyState(props: {
         alignItems: "center",
         justifyContent: "center",
         paddingTop: insets.top,
-        paddingBottom: insets.bottom,
+        paddingBottom: bottomInset,
         paddingLeft: insets.left + 32,
         paddingRight: insets.right + 32,
       }}
