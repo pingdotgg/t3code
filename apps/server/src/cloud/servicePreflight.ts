@@ -1,11 +1,15 @@
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import { windowsPowerShellPath } from "@t3tools/shared/windowsSystem";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import packageJson from "../../package.json" with { type: "json" };
 import { recordedMigrations } from "../persistence/databaseMigrationHead.ts";
 import { checkMigrationHistory } from "../persistence/Migrations.ts";
-import type * as ProcessRunner from "../processRunner.ts";
+import * as ProcessRunner from "../processRunner.ts";
 import {
   pinnedRuntimeCommand,
   PinnedRuntimeInstallError,
@@ -14,7 +18,9 @@ import {
 } from "./pinnedRuntime.ts";
 import {
   compareExactServiceVersions,
+  isExactServiceVersion,
   isSupportedLauncherProtocol,
+  SERVICE_LAUNCHER_CONTEXT_ENV,
   SERVICE_LAUNCHER_PROTOCOL,
   type SupportedLauncherProtocol,
 } from "./serviceProtocol.ts";
@@ -36,10 +42,76 @@ export type ServicePreflightResult =
       readonly reason: string;
     };
 
+// A remote update replaces the child and can repoint the unit while the old launcher
+// keeps running. Only the staged target can check it before an older server hands off.
+export const runningServiceLauncherVersion = Effect.fn("cloud.service_preflight.launcher_version")(
+  function* () {
+    const env = yield* HostProcess.Environment;
+    if (!env[SERVICE_LAUNCHER_CONTEXT_ENV]) return undefined;
+    const platform = yield* HostProcess.Platform;
+    const parentPid = process.ppid;
+    if (platform === "linux") {
+      const fs = yield* FileSystem.FileSystem;
+      // Linux servers can spawn preflight through their long-lived process launcher.
+      let pid = String(parentPid);
+      for (;;) {
+        const args = yield* fs.readFileString(`/proc/${pid}/cmdline`);
+        const [program, command] = args.split("\0");
+        if (command === "__service-launcher") return program;
+        if (command !== "__process-launcher" && command !== "serve") return undefined;
+        const status = yield* fs.readFileString(`/proc/${pid}/status`);
+        const parent = /^PPid:\s*(\d+)$/m.exec(status)?.[1];
+        if (!parent) return undefined;
+        pid = parent;
+      }
+    }
+    const runner = yield* ProcessRunner.make();
+    if (platform === "win32") {
+      const result = yield* runner.run({
+        command: windowsPowerShellPath(env),
+        args: [
+          "-NoProfile",
+          "-NonInteractive",
+          "-Command",
+          `(Get-Process -Id (Get-CimInstance Win32_Process -Filter 'ProcessId=${parentPid}').ParentProcessId).Path`,
+        ],
+        timeout: Duration.seconds(5),
+      });
+      return result.stdout.trim();
+    }
+    const parent = yield* runner.run({
+      command: "/bin/ps",
+      args: ["-o", "ppid=", "-p", String(parentPid)],
+      timeout: Duration.seconds(5),
+    });
+    const pid = parent.stdout.trim();
+    if (!/^\d+$/.test(pid)) return undefined;
+    const result = yield* runner.run({
+      command: "/bin/ps",
+      args: ["-ww", "-o", "command=", "-p", pid],
+      timeout: Duration.seconds(5),
+    });
+    return result.stdout.trim().split(" __service-launcher", 1)[0];
+  },
+  Effect.flatMap((program) =>
+    Effect.gen(function* () {
+      if (!program || !/[\\/]t3(?:\.exe)?$/i.test(program)) return undefined;
+      const path = yield* Path.Path;
+      const dir = path.dirname(program);
+      if (path.basename(path.dirname(dir)) === "versions") return path.basename(dir);
+      if (path.basename(dir) !== "launcher") return undefined;
+      const fs = yield* FileSystem.FileSystem;
+      return (yield* fs.readFileString(path.join(dir, ".install-complete"))).trim();
+    }),
+  ),
+  Effect.orElseSucceed(() => undefined),
+);
+
 export function runServicePreflight(input: {
   readonly databasePath: string;
   readonly launcherProtocol: number;
   readonly version?: string;
+  readonly launcherVersion?: string | undefined;
 }): ServicePreflightResult {
   const version = input.version ?? packageJson.version;
   const { launcherProtocol } = input;
@@ -55,6 +127,20 @@ export function runServicePreflight(input: {
         `Check that \`t3 --version\` prints ${version} and that \`which -a t3\` lists no older t3 (such as an npm or nvm install) first, then run \`~/.local/bin/t3 service install\` (the installer's default path).`,
         "Updating the desktop app does not update this CLI, and `t3 service update` only repairs the service with whichever CLI runs it.",
       ].join(" "),
+    };
+  }
+
+  // First nightly with both the WAL snapshot and the locked restore.
+  const { launcherVersion } = input;
+  if (
+    launcherVersion !== undefined &&
+    isExactServiceVersion(launcherVersion) &&
+    compareExactServiceVersions(launcherVersion, "0.1.17-nightly.20261217.6373") < 0
+  ) {
+    return {
+      status: "blocked",
+      version,
+      reason: `The running t3@${launcherVersion} service launcher can damage the database if an update rolls back. In a terminal outside T3 Code on the server machine, stop the service and back up the database, then run \`t3 update ${version} --yes\` to replace the launcher.`,
     };
   }
 

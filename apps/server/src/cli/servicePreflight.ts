@@ -2,10 +2,13 @@ import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import { Command, Flag } from "effect/cli";
 
 import packageJson from "../../package.json" with { type: "json" };
-import { runServicePreflight } from "../cloud/servicePreflight.ts";
+import { runningServiceLauncherVersion, runServicePreflight } from "../cloud/servicePreflight.ts";
+
+const encodeResult = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 export const servicePreflightCommand = Command.make("__service-preflight", {
   databasePath: Flag.String("database-path"),
@@ -13,9 +16,11 @@ export const servicePreflightCommand = Command.make("__service-preflight", {
 }).pipe(
   Command.unlisted,
   Command.withHandler(({ databasePath, launcherProtocol }) =>
-    Console.log(JSON.stringify(runServicePreflight({ databasePath, launcherProtocol }))).pipe(
-      Effect.asVoid,
-    ),
+    Effect.gen(function* () {
+      const launcherVersion = yield* runningServiceLauncherVersion();
+      const result = runServicePreflight({ databasePath, launcherProtocol, launcherVersion });
+      yield* Console.log(yield* encodeResult(result));
+    }),
   ),
 );
 
