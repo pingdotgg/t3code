@@ -1877,6 +1877,19 @@ const decodePullRequestThread = Schema.decodeUnknownEffect(
   Schema.fromJsonString(PullRequestThread),
 );
 
+const SettlementThread = OrchestrationV2AppThreadJsonSchema.mapFields((fields) => ({
+  ...PullRequestThread.fields,
+  activeProviderThreadId: fields.activeProviderThreadId,
+  delegatedFrom: fields.delegatedFrom,
+  guestShare: fields.guestShare,
+  pinnedAt: fields.pinnedAt,
+  autoSettleDisabledAt: fields.autoSettleDisabledAt,
+  snoozedUntil: fields.snoozedUntil,
+  snoozedAt: fields.snoozedAt,
+  lastSnoozeWakeAt: fields.lastSnoozeWakeAt,
+}));
+const decodeSettlementThread = Schema.decodeUnknownEffect(Schema.fromJsonString(SettlementThread));
+
 const forkRunIdsJson = Schema.fromJsonString(Schema.Array(RunId));
 const decodeForkRunIds = Schema.decodeUnknownEffect(forkRunIdsJson);
 const encodeForkRunIds = Schema.encodeEffect(forkRunIdsJson);
@@ -12711,12 +12724,20 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       return { providerThreadsByThreadId, pendingTurnItemsByThreadId };
     });
 
+    // The startup sweep holds every candidate at once. Drop unused fields before the
+    // SQLite worker copies them to the server, using only keys from the stored schema.
+    const unusedSettlementPaths = sql.literal(
+      Object.keys(OrchestrationV2AppThreadJsonSchema.fields)
+        .filter((key) => !Object.hasOwn(SettlementThread.fields, key))
+        .map((key) => `'$.${key}'`)
+        .join(", "),
+    );
     const getSettlementCandidates: ProjectionStoreV2Shape["getSettlementCandidates"] = (threadId) =>
       sql
         .withTransaction(
           Effect.gen(function* () {
             const rows = yield* sql<SettlementThreadRow>`
-            SELECT t.thread_id, t.payload_json,
+            SELECT t.thread_id, json_remove(t.payload_json, ${unusedSettlementPaths}) AS payload_json,
               r.run_id AS latest_run_id,
               r.status AS latest_run_status,
               r.requested_at AS latest_run_requested_at,
@@ -12851,7 +12872,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               });
             return yield* Effect.forEach(rows, (row) =>
               Effect.gen(function* () {
-                const thread = yield* decodeThreadPayload(row.payload_json);
+                const thread = yield* decodeSettlementThread(row.payload_json);
                 const status = shellStatusFromStoredRunStatus(row.latest_run_status);
                 const latestRunId =
                   row.latest_run_id === null ? null : RunId.make(row.latest_run_id);
