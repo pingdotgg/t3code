@@ -15284,25 +15284,27 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             Effect.gen(function* () {
               const handle = yield* fileSystem.open(transcriptPath, { flag: "r" });
               const size = Number((yield* handle.stat).size);
-              const start = Math.max(0, size - maxBytes);
+              // Include one byte before a cut so the first split piece is empty when
+              // the window starts on a line boundary, or the partial line otherwise.
+              const cut = size > maxBytes;
+              const start = cut ? size - maxBytes - 1 : 0;
               yield* handle.seek(BigInt(start), "start");
               const bytes = yield* handle.readAlloc(size - start);
               // A short probe can miss a later emitted message. Let the normal scan decide.
               if (
-                start > 0 &&
+                cut &&
                 maxBytes === CLAUDE_TRANSCRIPT_SMALL_TAIL_BYTES &&
-                Option.getOrUndefined(bytes)?.length !== maxBytes
+                Option.getOrUndefined(bytes)?.length !== size - start
               ) {
                 return { lines: [], wholeFile: false };
               }
               const lines = (
                 Option.isSome(bytes) ? new TextDecoder().decode(bytes.value) : ""
               ).split("\n");
-              // The last piece is empty or a line Claude is still writing; a cut tail starts
-              // mid-line.
+              // The last piece is empty or a line Claude is still writing.
               lines.pop();
-              if (start > 0) lines.shift();
-              return { lines, wholeFile: start === 0 };
+              if (cut) lines.shift();
+              return { lines, wholeFile: !cut };
             }),
           );
 
@@ -15319,7 +15321,19 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             }
             return recorded;
           },
-          Effect.orElseSucceed(() => []),
+          // Opening a file can be uninterruptible. Bound the join, not the I/O cleanup,
+          // so a stalled mount cannot hold Stop or the next turn open.
+          (lookup) =>
+            lookup.pipe(
+              Effect.forkDetach,
+              Effect.flatMap((read) =>
+                Fiber.join(read).pipe(
+                  Effect.onInterrupt(() => Effect.asVoid(Effect.forkDetach(Fiber.interrupt(read)))),
+                  Effect.timeout("500 millis"),
+                ),
+              ),
+              Effect.orElseSucceed(() => []),
+            ),
         );
 
         // A failed read keeps the process: replacing it is only right when the file proves a miss.
