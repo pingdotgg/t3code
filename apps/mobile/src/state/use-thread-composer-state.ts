@@ -756,6 +756,7 @@ export function useThreadComposerState(input: {
             {
               ...serializeComposerMessageForServer(sideChatCommand.prompt, undefined),
               attachments: [],
+              draftAttachments: [],
               titleSeed: deriveThreadTitleSeed(
                 { text: sideChatCommand.prompt, attachments: [] },
                 resolve,

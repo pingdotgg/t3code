@@ -937,6 +937,7 @@ export function useComposerSend(input: ComposerSendInput) {
             : {
                 text: sidePrompt,
                 attachments: [],
+                draftAttachments: [],
                 titleSeed: deriveThreadTitleSeed({ text: sidePrompt, attachments: [] }, m),
               },
         ),

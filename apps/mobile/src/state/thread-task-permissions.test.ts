@@ -536,7 +536,12 @@ describe("mobile task permissions", () => {
     expect(await useThreadComposerState({ startSideChat }).onSendMessage()).toBe("message");
     expect(startSideChat).toHaveBeenCalledExactlyOnceWith(
       { environmentId: "secondary", threadId: "thread" },
-      { text: "what was that about?", attachments: [], titleSeed: "what was that about?" },
+      {
+        text: "what was that about?",
+        attachments: [],
+        draftAttachments: [],
+        titleSeed: "what was that about?",
+      },
       expect.anything(),
     );
     expect(state.enqueue).toHaveBeenCalledExactlyOnceWith(

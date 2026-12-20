@@ -1139,6 +1139,7 @@ export const Composer = memo(function Composer(props: {
           source: props.threadRef,
           prompt: sideChat.prompt,
           attachments: [],
+          draftAttachments: [],
           context: undefined,
           modelSelection: picks.selection,
           runtimeMode: picks.runtimeMode,
