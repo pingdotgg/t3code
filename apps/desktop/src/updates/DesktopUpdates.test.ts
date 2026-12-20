@@ -213,6 +213,8 @@ describe("DesktopUpdates", () => {
   it.effect("recovers only desiredRunning backends and clears markers on failed install", () => {
     const starts: string[] = [];
     const stops: string[] = [];
+    const quitBlocked: boolean[] = [];
+    let isInstallBlockingQuit: Effect.Effect<boolean> = Effect.succeed(false);
     const makeInstance = (id: DesktopBackendPool.BackendInstanceId, initiallyRunning: boolean) => {
       let desiredRunning = initiallyRunning;
       return {
@@ -224,8 +226,9 @@ describe("DesktopUpdates", () => {
           desiredRunning = true;
         }),
         stop: () =>
-          Effect.sync(() => {
+          Effect.gen(function* () {
             stops.push(id);
+            quitBlocked.push(yield* isInstallBlockingQuit);
             desiredRunning = false;
           }),
         snapshot: Effect.sync(() => ({
@@ -256,11 +259,14 @@ describe("DesktopUpdates", () => {
       Effect.gen(function* () {
         const updates = yield* DesktopUpdates.DesktopUpdates;
         const desktopState = yield* DesktopState.DesktopState;
+        isInstallBlockingQuit = updates.isInstallBlockingQuit;
         yield* updates.configure;
         yield* updates.check("manual");
         yield* updates.download;
         const install = yield* updates.install;
 
+        assert.deepEqual(quitBlocked, [true, true]);
+        assert.isFalse(yield* updates.isInstallBlockingQuit);
         assert.isTrue(install.accepted);
         assert.isFalse(install.completed);
         assert.equal(install.state.errorContext, "install");

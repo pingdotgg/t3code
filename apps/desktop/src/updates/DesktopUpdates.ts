@@ -148,6 +148,7 @@ export class DesktopUpdates extends Context.Service<
     readonly getState: Effect.Effect<DesktopUpdateState>;
     readonly isActionActive: Effect.Effect<boolean>;
     readonly isInstallActive: Effect.Effect<boolean>;
+    readonly isInstallBlockingQuit: Effect.Effect<boolean>;
     readonly subscribe: Effect.Effect<
       { readonly latest: DesktopUpdateState; readonly changes: Stream.Stream<DesktopUpdateState> },
       never,
@@ -859,11 +860,18 @@ const make = Effect.gen(function* () {
     return { ...result, state: yield* Ref.get(updateStateRef) };
   });
 
+  const isInstallActive = Ref.get(activeUpdateActionRef).pipe(
+    Effect.map((a) => Option.isSome(a) && a.value === "install"),
+  );
+
   return DesktopUpdates.of({
     getState: Ref.get(updateStateRef),
     isActionActive: Ref.get(activeUpdateActionRef).pipe(Effect.map(Option.isSome)),
-    isInstallActive: Ref.get(activeUpdateActionRef).pipe(
-      Effect.map((a) => Option.isSome(a) && a.value === "install"),
+    isInstallActive,
+    isInstallBlockingQuit: Effect.zipWith(
+      isInstallActive,
+      releaseInstaller.isPackageInstalled,
+      (active, installed) => active && !installed,
     ),
     subscribe: stateMutex.withPermits(1)(
       Effect.gen(function* () {

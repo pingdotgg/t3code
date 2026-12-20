@@ -152,6 +152,7 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
   });
 
   const releaseInstallerLayer = DesktopReleaseInstaller.layerTest({
+    isPackageInstalled: Effect.succeed(false),
     installAndRelaunch: (input) => {
       installCount += 1;
       installSteps.push(`install:${input.mode}`);

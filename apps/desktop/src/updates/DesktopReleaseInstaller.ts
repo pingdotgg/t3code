@@ -7,6 +7,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 
 import * as DesktopConfig from "../app/DesktopConfig.ts";
@@ -45,6 +46,8 @@ export class DesktopReleaseInstaller extends Context.Service<
     readonly installAndRelaunch: (
       input: InstallDesktopReleaseInput,
     ) => Effect.Effect<InstallDesktopReleaseResult, DesktopReleaseInstallError>;
+    /** True once the package manager is done, when the installer itself quits the app. */
+    readonly isPackageInstalled: Effect.Effect<boolean>;
   }
 >()("@t3tools/desktop/updates/DesktopReleaseInstaller") {}
 
@@ -164,6 +167,7 @@ const installDebPackage = Effect.fn("DesktopReleaseInstaller.installDebPackage")
   filePath: string,
   ops: DesktopInstallerPlatformOps,
   electronApp: ElectronApp.ElectronApp["Service"],
+  packageInstalled: Ref.Ref<boolean>,
 ): Effect.fn.Return<InstallDesktopReleaseResult, DesktopReleaseInstallError> {
   const installScript = 'dpkg -i "$1" || (apt-get install -f -y && dpkg -i "$1")';
   const attempts: ReadonlyArray<readonly [string, ReadonlyArray<string>]> = [
@@ -202,6 +206,7 @@ const installDebPackage = Effect.fn("DesktopReleaseInstaller.installDebPackage")
       reason: `Failed to install .deb update package: ${lastFailure}`,
     });
   }
+  yield* Ref.set(packageInstalled, true);
   yield* electronApp.relaunch({});
   yield* electronApp.quit;
   return { mechanism: "self-update" as const };
@@ -267,8 +272,10 @@ export const makeWithOps = Effect.fn("desktop.releaseInstaller.make")(function* 
   const electronApp = yield* ElectronApp.ElectronApp;
   const electronShell = yield* ElectronShell.ElectronShell;
   const releaseClient = yield* DesktopReleaseClient.DesktopReleaseClient;
+  const packageInstalled = yield* Ref.make(false);
 
   return DesktopReleaseInstaller.of({
+    isPackageInstalled: Ref.get(packageInstalled),
     installAndRelaunch: Effect.fn("desktop.releaseInstaller.installAndRelaunch")(function* (input) {
       const verified = yield* releaseClient.verifyFileSha256(
         input.filePath,
@@ -296,7 +303,7 @@ export const makeWithOps = Effect.fn("desktop.releaseInstaller.make")(function* 
           return yield* installAppImage(input.filePath, appImagePath, ops, electronApp);
         }
         case "deb":
-          return yield* installDebPackage(input.filePath, ops, electronApp);
+          return yield* installDebPackage(input.filePath, ops, electronApp, packageInstalled);
         case "nsis":
           return yield* installNsisPackage(input.filePath, ops, electronApp, electronShell);
       }

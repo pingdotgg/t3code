@@ -418,7 +418,7 @@ const startup = Effect.gen(function* () {
   }
 
   yield* appIdentity.configure;
-  yield* lifecycle.register;
+  yield* lifecycle.register(updates.isInstallBlockingQuit);
   yield* clerk.configure;
 
   yield* electronApp.whenReady.pipe(

@@ -4,6 +4,7 @@ import * as NodePath from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 
@@ -20,6 +21,7 @@ function makeTestInstallerLayer(options: {
   readonly ops?: Partial<DesktopReleaseInstaller.DesktopInstallerPlatformOps>;
   readonly events?: string[];
   readonly openPathResult?: string;
+  readonly onQuit?: Effect.Effect<void>;
 }) {
   const events = options.events ?? [];
   const electronApp = Layer.mock(ElectronApp.ElectronApp, {
@@ -29,7 +31,7 @@ function makeTestInstallerLayer(options: {
       }),
     quit: Effect.sync(() => {
       events.push("quit");
-    }),
+    }).pipe(Effect.andThen(options.onQuit ?? Effect.void)),
     relaunch: () =>
       Effect.sync(() => {
         events.push("relaunch");
@@ -154,6 +156,46 @@ describe("DesktopReleaseInstaller", () => {
       assert.isTrue(events[0]?.startsWith("run:pkexec:"));
       assert.deepEqual(events.slice(1), ["relaunch", "quit"]);
     }).pipe(Effect.provide(makeTestInstallerLayer({ events })));
+  });
+
+  it.effect("reports the .deb package as installed only when it quits the app itself", () => {
+    const started = Promise.withResolvers<void>();
+    const dpkg = Promise.withResolvers<{ readonly code: number; readonly stderr: string }>();
+    let installedAtQuit: boolean | undefined;
+    let readInstalled: Effect.Effect<boolean> = Effect.succeed(false);
+    return Effect.gen(function* () {
+      const installer = yield* DesktopReleaseInstaller.DesktopReleaseInstaller;
+      readInstalled = installer.isPackageInstalled;
+      const install = yield* installer
+        .installAndRelaunch({
+          mode: "deb",
+          filePath: "/tmp/AgentVela-0.1.12.deb",
+          expectedSha256: "a".repeat(64),
+          expectedSize: 100,
+        })
+        .pipe(Effect.forkChild);
+      yield* Effect.promise(() => started.promise);
+      assert.isFalse(yield* installer.isPackageInstalled);
+      dpkg.resolve({ code: 0, stderr: "" });
+      yield* Fiber.join(install);
+      assert.isTrue(installedAtQuit);
+    }).pipe(
+      Effect.provide(
+        makeTestInstallerLayer({
+          onQuit: Effect.suspend(() => readInstalled).pipe(
+            Effect.map((installed) => {
+              installedAtQuit = installed;
+            }),
+          ),
+          ops: {
+            runCommand: () => {
+              started.resolve();
+              return dpkg.promise;
+            },
+          },
+        }),
+      ),
+    );
   });
 
   it.effect(
