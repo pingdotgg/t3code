@@ -480,6 +480,15 @@ describe("appendTerminalOutput under adversarial output", () => {
     }
     expect(terminalOutputReplayLineEdits("12345678\u009bIX")).toBe("12345678        X");
   });
+
+  it("coalesces consecutive CSI P deletes so repeated single deletes keep later erases", () => {
+    const line = "FAILED: uploading build artifacts to the staging environment\r";
+    const expected = "uploading build artifacts to the staging environment";
+    expect(terminalOutputReplayLineEdits(`${line}\u001b[8P`)).toBe(expected);
+    expect(terminalOutputReplayLineEdits(`${line}${"\u001b[P".repeat(8)}`)).toBe(expected);
+    expect(terminalOutputReplayLineEdits(`${line}${"\u001b[P".repeat(8)}\u001b[KOK`)).toBe("OK");
+    expect(terminalOutputReplayLineEdits(`${line}${"\r\u001b[P".repeat(8)}\u001b[KOK`)).toBe("OK");
+  });
 });
 
 describe("terminalOutputResumeText", () => {
