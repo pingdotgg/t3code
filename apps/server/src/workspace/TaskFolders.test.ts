@@ -93,6 +93,7 @@ const create = Effect.fnUntraced(function* (
   branch: string,
   repositories?: ReadonlyArray<{ readonly path: string }>,
   baseBranch?: string,
+  startFromOrigin = false,
 ) {
   const taskFolders = yield* TaskFolders.TaskFolders;
   const plan = yield* taskFolders.plan({ projectId, repositories });
@@ -102,7 +103,7 @@ const create = Effect.fnUntraced(function* (
     branch,
     projectStart: { refName: "main", baseRefName: "main" },
     baseBranch,
-    startFromOrigin: false,
+    startFromOrigin,
     projectCommands: "permitted",
   });
 });
@@ -906,6 +907,7 @@ it.live("starts each repository from the base branch where it has one", () =>
       yield* run(api, "checkout", "-b", "release");
       yield* run(api, "commit", "--allow-empty", "-m", "release work");
       yield* run(api, "checkout", "main");
+      yield* run(api, "tag", "release", "main");
       state.workspaceRoot = path.join(tmp, "shop");
       state.trackedFolders = tracked(api, web);
 
@@ -914,7 +916,7 @@ it.live("starts each repository from the base branch where it has one", () =>
       const head = (cwd: string, ref: string) => run(cwd, "rev-parse", ref);
       assert.equal(
         yield* head(path.join(taskFolder.root, "api"), "HEAD"),
-        yield* head(api, "release"),
+        yield* head(api, "refs/heads/release"),
       );
       assert.equal(
         yield* head(path.join(taskFolder.root, "web"), "HEAD"),
@@ -927,7 +929,7 @@ it.live("starts each repository from the base branch where it has one", () =>
       );
       assert.equal(
         yield* head(path.join(requested!.worktree.path, "api"), "HEAD"),
-        yield* head(api, "release"),
+        yield* head(api, "refs/heads/release"),
       );
 
       // `HEAD` is what a client sends for no base: the local default branch, unpushed work and
@@ -942,6 +944,22 @@ it.live("starts each repository from the base branch where it has one", () =>
         yield* head(path.join(unset.taskFolder.root, "web"), "HEAD"),
         yield* head(web, "main"),
       );
+
+      // Only the remote has published. A local branch named origin/published tracks main.
+      yield* run(web, "push", "origin", "HEAD:refs/heads/published");
+      yield* run(web, "branch", "--track", "origin/published", "refs/remotes/origin/main");
+      for (const fresh of [false, true]) {
+        const result = yield* create(
+          fresh ? "fresh" : "cached",
+          [{ path: web }],
+          "published",
+          fresh,
+        );
+        assert.equal(
+          yield* head(path.join(result.taskFolder.root, "web"), "HEAD"),
+          yield* head(web, "refs/remotes/origin/published"),
+        );
+      }
     }),
   ),
 );
@@ -952,7 +970,7 @@ it.live("gives every repository one branch name when one of them already has it"
       const { path, tmp, run, repository } = yield* fixture;
       const api = yield* repository("shop/api");
       const web = yield* repository("shop/web");
-      yield* run(web, "branch", "feature");
+      yield* run(web, "branch", "Feature");
       state.workspaceRoot = path.join(tmp, "shop");
       state.trackedFolders = tracked(api, web);
 
@@ -988,7 +1006,7 @@ it.live("gives every repository one branch name when one of them already has it"
           (_, index) => `create refs/heads/fix-login-${index + 2} HEAD\n`,
         ).join(""),
       });
-      yield* run(api, "branch", "fix-login-51/child");
+      yield* run(api, "branch", "Fix-Login-51/child");
       assert.deepEqual(
         yield* (yield* TaskFolders.TaskFolders).renameBranch({
           root: taskFolder.root,
@@ -1010,7 +1028,7 @@ it.live("flattens a branch name whose parent path is a branch in one repository"
       const { path, tmp, run, repository } = yield* fixture;
       const api = yield* repository("shop/api");
       const web = yield* repository("shop/web");
-      yield* run(web, "branch", "dev");
+      yield* run(web, "branch", "Dev");
       yield* run(web, "branch", "feat");
       state.workspaceRoot = path.join(tmp, "shop");
       state.trackedFolders = tracked(api, web);
@@ -1021,13 +1039,13 @@ it.live("flattens a branch name whose parent path is a branch in one repository"
         yield* (yield* TaskFolders.TaskFolders).renameBranch({
           root: taskFolder.root,
           oldBranch: branch,
-          newBranch: "feat/add-search",
+          newBranch: "Feat/add-search",
         }),
-        { branch: "feat-add-search" },
+        { branch: "Feat-add-search" },
       );
       assert.equal(
         yield* run(path.join(taskFolder.root, "web"), "symbolic-ref", "--short", "HEAD"),
-        "feat-add-search",
+        "Feat-add-search",
       );
     }),
   ),

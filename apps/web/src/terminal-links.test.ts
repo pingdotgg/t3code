@@ -530,6 +530,35 @@ describe("extractTerminalLinks", () => {
     ).toEqual([{ text, start: 0, end: text.length }]);
   });
 
+  it.each([
+    [
+      "my dir/Dockerfile:1 DL3006 warning: Always tag the version of an image explicitly",
+      "my dir/Dockerfile:1",
+      ["dir/Dockerfile:1"],
+    ],
+    [
+      "./my dir/Dockerfile:2 DL3003 warning: Use WORKDIR to switch to a directory",
+      "./my dir/Dockerfile:2",
+      ["./my", "dir/Dockerfile:2"],
+    ],
+    [
+      "/tmp/my dir/Dockerfile:2 SC2164 warning: Use 'cd ... || exit' or 'cd ... || return' in case cd fails.",
+      "/tmp/my dir/Dockerfile:2",
+      ["/tmp/my", "dir/Dockerfile:2"],
+    ],
+  ])(
+    "opens the spaced Dockerfile of the hadolint rule %j, with its bare paths as fallbacks",
+    (line, text, inner) => {
+      expect(
+        extractTerminalLinks(line).map((link) => [
+          link.text,
+          link.start,
+          (link.inner ?? []).map((path) => path.text),
+        ]),
+      ).toEqual([[text, 0, inner]]);
+    },
+  );
+
   it("links nothing for hadolint's standard input", () => {
     expect(extractTerminalLinks("-:2 DL3008 warning: Pin versions in apt get install.")).toEqual(
       [],
@@ -549,6 +578,9 @@ describe("extractTerminalLinks", () => {
       "troff:/tmp/a372/plain/ls.1:3: warning: name 'bogus' not defined [-w mac]",
       "/tmp/a372/plain/ls.1:3",
     ],
+    ["pic:p.ms:3: error: newline in string", "p.ms:3"],
+    ["eqn:e.ms:1: error: syntax error", "e.ms:1"],
+    ["refer:r.ms:2: error: unknown command 'foo'", "r.ms:2"],
   ])("opens the document of the roff diagnostic %j at its line", (line, text) => {
     const start = line.indexOf(text);
     expect(extractTerminalLinks(line)).toEqual([
@@ -574,6 +606,10 @@ describe("extractTerminalLinks", () => {
       "/tmp/a372/my dir/ls.1:3",
     ],
     ["tbl:my dir/t.ms:4: error: unexpected end of input", "my dir/t.ms:4"],
+    [
+      "soelim:./my dir/s.ms:1: error: cannot open 'nosuch.ms': No such file or directory",
+      "./my dir/s.ms:1",
+    ],
   ])("opens the spaced document of the groff message %j at its line", (line, text) => {
     const start = line.indexOf(":") + 1;
     expect(
@@ -719,6 +755,27 @@ describe("extractTerminalLinks", () => {
       { kind: "path", text, start: 0, end: text.length },
     ]);
   });
+
+  it.each([
+    ["my dir/m.i:3: Error: Syntax error in input(1).", "my dir/m.i:3", ["dir/m.i:3"]],
+    ["./my dir/m.i:3: Error: Syntax error in input(1).", "./my dir/m.i:3", ["./my", "dir/m.i:3"]],
+    [
+      "/tmp/my dir/ex.i:2: Warning 401: Nothing known about base class 'Bar'. Ignored.",
+      "/tmp/my dir/ex.i:2",
+      ["/tmp/my", "dir/ex.i:2"],
+    ],
+  ])(
+    "opens the spaced file of the SWIG message %j, with its bare paths as fallbacks",
+    (line, text, inner) => {
+      expect(
+        extractTerminalLinks(line).map((link) => [
+          link.text,
+          link.start,
+          (link.inner ?? []).map((path) => path.text),
+        ]),
+      ).toEqual([[text, 0, inner]]);
+    },
+  );
 
   it.each([
     ["possible bashism in build.sh line 3 (exponentiation is not POSIX):", "build.sh"],

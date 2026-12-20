@@ -20,6 +20,7 @@ import { foldSearchQuery } from "@t3tools/shared/paletteSearch";
 import * as Schema from "effect/Schema";
 import { mSource, msg, type M } from "gt-i18n";
 
+import { formatCompactRelativeElapsed, relativeTimeElapsedMs } from "../relativeTime.ts";
 import { resolveThreadProviderStack, type EnvironmentThreadShell } from "./models.ts";
 import { createInboxReturnTracker } from "./threadInbox.ts";
 import { canMarkThreadUnread } from "./threadSelection.ts";
@@ -88,41 +89,6 @@ export type ThreadListMenuGroup<A> =
       image: string;
       subactions: ThreadListMenuGroup<A>[];
     };
-
-type ElapsedTime = { readonly unit: "now" | "minutes" | "hours" | "days"; readonly count: number };
-
-function elapsedTime(timestamp: number, nowMs: number): ElapsedTime {
-  if (Number.isNaN(timestamp)) return { unit: "now", count: 0 };
-  const deltaSeconds = Math.max(0, Math.floor((nowMs - timestamp) / 1000));
-  if (deltaSeconds < 60) return { unit: "now", count: 0 };
-  const deltaMinutes = Math.floor(deltaSeconds / 60);
-  if (deltaMinutes < 60) return { unit: "minutes", count: deltaMinutes };
-  const deltaHours = Math.floor(deltaMinutes / 60);
-  if (deltaHours < 24) return { unit: "hours", count: deltaHours };
-  return { unit: "days", count: Math.floor(deltaHours / 24) };
-}
-
-function formatElapsedTime({ unit, count }: ElapsedTime, resolve: M): string {
-  switch (unit) {
-    case "now":
-      return resolve(msg({ context: "compact elapsed time, under one minute" })`<1m`);
-    case "minutes":
-      return resolve(msg({ context: "compact elapsed minutes" })`${{ count: String(count) }}m`);
-    case "hours":
-      return resolve(msg({ context: "compact elapsed hours" })`${{ count: String(count) }}h`);
-    case "days":
-      return resolve(msg({ context: "compact elapsed days" })`${{ count: String(count) }}d`);
-  }
-}
-
-/** Compact elapsed time for list rows: "<1m", "5m", "3h", "2d". */
-export function relativeTime(
-  input: string,
-  nowMs: number = Date.now(),
-  resolve: M = mSource,
-): string {
-  return formatElapsedTime(elapsedTime(Date.parse(input), nowMs), resolve);
-}
 
 export const threadListInboxReturns = createInboxReturnTracker();
 
@@ -1002,6 +968,27 @@ function threadTimeLabelTimestamp(
   return timestamp;
 }
 
+/**
+ * Resolves row time labels for one list build. Rows share few distinct elapsed times, so each
+ * is translated once per resolver; make a new one per build so the clock and language stay current.
+ */
+export function createThreadListTimeLabelResolver(resolve: M) {
+  const elapsedLabels = new Map<number, string>();
+  return (item: ThreadListItem, showSnoozeWakeLabel: boolean): string => {
+    if (showSnoozeWakeLabel || (item.variant !== "slim" && item.wokeAt !== null)) return "";
+    const timestamp = threadTimeLabelTimestamp(item.thread, item.variant, item.snoozed);
+    if (timestamp === null) return "";
+    const elapsedMs = relativeTimeElapsedMs(timestamp);
+    if (elapsedMs === null) return "";
+    let label = elapsedLabels.get(elapsedMs);
+    if (label === undefined) {
+      label = formatCompactRelativeElapsed(elapsedMs, resolve);
+      elapsedLabels.set(elapsedMs, label);
+    }
+    return label;
+  };
+}
+
 export function buildThreadListRowItems<P extends ThreadListPendingTask>(input: {
   readonly items: ReadonlyArray<ThreadListItem>;
   readonly pendingTasks: ReadonlyArray<P>;
@@ -1030,21 +1017,7 @@ export function buildThreadListRowItems<P extends ThreadListPendingTask>(input: 
   const sharedWakeGroups = new Set(
     headings.flatMap(({ heading }) => (heading.sharedWakeAt !== null ? [heading.group.id] : [])),
   );
-  // Rows share few distinct elapsed times; translate each once per build, never across builds.
-  const elapsedLabels = new Map<string, string>();
-  const timeLabel = (item: ThreadListItem, showSnoozeWakeLabel: boolean) => {
-    if (showSnoozeWakeLabel || (item.variant !== "slim" && item.wokeAt !== null)) return "";
-    const timestamp = threadTimeLabelTimestamp(item.thread, item.variant, item.snoozed);
-    if (timestamp === null) return "";
-    const elapsed = elapsedTime(timestamp, Date.now());
-    const key = `${elapsed.unit}:${elapsed.count}`;
-    let label = elapsedLabels.get(key);
-    if (label === undefined) {
-      label = formatElapsedTime(elapsed, resolve);
-      elapsedLabels.set(key, label);
-    }
-    return label;
-  };
+  const timeLabel = createThreadListTimeLabelResolver(resolve);
   const threadItems = input.items.map((item): ThreadListRowItem<P> => {
     const snoozeWakeLabelText =
       item.snoozed &&
