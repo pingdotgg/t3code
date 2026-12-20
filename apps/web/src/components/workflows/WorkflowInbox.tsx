@@ -22,6 +22,7 @@ import {
   WorkflowRequestError,
   type WorkflowStep,
 } from "@t3tools/contracts";
+import { useLocation } from "@tanstack/react-router";
 import { useMessages, part, plural, T, useGT, Var } from "gt-react";
 import {
   ArrowLeftIcon,
@@ -302,17 +303,20 @@ export function WorkflowInbox({
   const [focusArea, setFocusArea] = useState<FocusArea>("list");
   const listbox = useRef<HTMLDivElement | null>(null);
   const list = useRef<LegendListRef | null>(null);
-  // Picks made by the person, so an answer that lands later knows whether they moved on.
-  const picks = useRef(0);
+  // A pick or a history change takes precedence over an answer that lands later.
+  const [picks, setPicks] = useState(0);
   const detailSection = useRef<HTMLElement | null>(null);
 
   // A run the address comes to name, as from a link, shows as itself, whatever the list holds:
   // a run another invoked, or one this scope does not list. Picking a row leaves it.
   const [linkedRun, setLinkedRun] = useState(selectedRun);
   const selectedKey = selectedRun === null ? null : workflowRunKey(selectedRun);
-  const [seenKey, setSeenKey] = useState(selectedKey);
-  if (selectedKey !== seenKey) {
-    setSeenKey(selectedKey);
+  // Back and Forward can name the same run on either side of a local pick.
+  const index = useLocation({ select: (location) => location.state.__TSR_index });
+  const [seen, setSeen] = useState({ index, selectedKey });
+  if (index !== seen.index || selectedKey !== seen.selectedKey) {
+    setSeen({ index, selectedKey });
+    setPicks(picks + 1);
     setLinkedRun(selectedRun);
     if (selectedRun !== null) setReading(true);
   }
@@ -331,6 +335,16 @@ export function WorkflowInbox({
         })
       : null,
   );
+  const unlistedKey = lookUp ? workflowRunKey(wanted) : null;
+  const recheckSkipped = useEffectEvent(() => {
+    if (unlisted.isSuccess && !unlisted.isPending && unlisted.data?.run.status === "skipped") {
+      unlisted.refresh();
+    }
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- retention can delete a skipped run whose cached detail is final
+  useEffect(() => {
+    if (unlistedKey !== null) recheckSkipped();
+  }, [unlistedKey]);
   const lookupPending = lookUp && unlisted.data === null && unlisted.error === null;
   const unlistedError = isWorkflowRequestError(unlisted.failure) ? null : unlisted.error;
   // Keep the pick while its linked item is open or its server cannot confirm its state.
@@ -441,7 +455,7 @@ export function WorkflowInbox({
   // Opening the picked question's run names that run; the question stays the one picked, even
   // while a filter hides it from the list.
   const selected: WorkflowInboxRow | null =
-    namedRow !== null && picked !== null && workflowRunKey(picked) === namedRow.key
+    !allRuns && namedRow !== null && picked !== null && workflowRunKey(picked) === namedRow.key
       ? (queueByKey.get(picked.key) ?? picked)
       : named !== null || lookupPending
         ? namedRow === null
@@ -683,7 +697,7 @@ export function WorkflowInbox({
     setPicked(row);
     setLinkedRun(null);
     setArmed(null);
-    picks.current += 1;
+    setPicks(picks + 1);
     if (key !== null) setReading(true);
   };
 
@@ -691,7 +705,7 @@ export function WorkflowInbox({
   // still in Needs you. Not by the row's key: the subscription can drop the question before the
   // answer's reply arrives.
   const advance = useStableCallback((from: string, picksAtAnswer: number) => {
-    if (root.current === null || allRuns || picks.current !== picksAtAnswer) return;
+    if (root.current === null || allRuns || picks !== picksAtAnswer) return;
     const next = workflowInboxNext(queue, from, (key) => key !== from && stops(key));
     const row = queue.find((candidate) => candidate.key === next) ?? null;
     keepFocusInQueue(row);
@@ -735,7 +749,6 @@ export function WorkflowInbox({
       return;
     }
     setArmed(null);
-    const picksAtAnswer = picks.current;
     setErrors((current) => setIn(current, question.key, undefined));
     setPending((current) => setIn(current, question.key, choice.value));
     const result = await answer({
@@ -758,7 +771,7 @@ export function WorkflowInbox({
     setAnswered((current) => setIn(current, question.key, { row: listed, choice: choice.value }));
     setReasons((current) => setIn(current, question.key, undefined));
     // Needs you is worked through, so it moves on; All runs stays on the run, which goes on.
-    if (!allRuns) advance(question.key, picksAtAnswer);
+    if (!allRuns) advance(question.key, picks);
   };
 
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
