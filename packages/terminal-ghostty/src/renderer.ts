@@ -262,7 +262,6 @@ function fillGhosttyRunText(
   cells: readonly GhosttyCell[],
   start: number,
   end: number,
-  text: string,
   left: number,
   baseline: number,
   cellWidth: number,
@@ -272,10 +271,8 @@ function fillGhosttyRunText(
     let segmentEnd = segment;
     while (segmentEnd < end && !isWideGlyph(cells, segmentEnd)) segmentEnd += 1;
     if (segmentEnd > segment) {
-      const segmentText =
-        segment === start && segmentEnd === end ? text : runText(cells, segment, segmentEnd);
       context.fillText(
-        segmentText,
+        runText(cells, segment, segmentEnd),
         left + (segment - start) * cellWidth,
         baseline,
         (segmentEnd - segment) * cellWidth,
@@ -526,7 +523,6 @@ export function renderGhosttySnapshot(options: {
             row.cells,
             runStart,
             runEnd,
-            text,
             left,
             top + metrics.baseline,
             metrics.width,
