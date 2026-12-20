@@ -114,6 +114,8 @@ it.layer(layerTest)("t3 uninstall command", (it) => {
           yield* fs.makeDirectory(path.dirname(executable), { recursive: true });
           yield* fs.writeFileString(executable, "", { mode: 0o755 });
         }
+        const wslRuntime = path.join(baseDir, "wsl-runtime");
+        yield* fs.makeDirectory(path.join(wslRuntime, "sha256-staged"), { recursive: true });
         const binDir = path.join(home, ".local/bin");
         const launcher = path.join(binDir, "t3");
         yield* fs.makeDirectory(binDir, { recursive: true });
@@ -147,6 +149,7 @@ it.layer(layerTest)("t3 uninstall command", (it) => {
         );
 
         assert.isFalse(yield* fs.exists(path.join(baseDir, "runtime")));
+        assert.isFalse(yield* fs.exists(wslRuntime));
         assert.isFalse(yield* fs.exists(path.join(baseDir, "userdata")));
         assert.isFalse(yield* fs.readLink(launcher).pipe(Effect.isSuccess));
       }),

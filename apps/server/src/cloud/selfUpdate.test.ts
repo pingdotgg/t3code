@@ -438,6 +438,51 @@ it.layer(NodeServices.layer)("server self update", (it) => {
   );
 });
 
+it.layer(NodeServices.layer)("pruning the WSL runtime cache on start", (it) => {
+  // The desktop app only links the runtime it started since 0.1.17; older caches have no link.
+  it.effect.each([
+    { name: "the linked runtime", linked: "sha256-a", kept: ["sha256-a", "sha256-c"] },
+    { name: "the runtime selected last without a link", kept: ["sha256-b", "sha256-c"] },
+  ])("keeps $name and the newest other one", ({ linked, kept }) =>
+    Effect.gen(function* () {
+      if ((yield* HostProcess.Platform) !== "linux") return;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-wsl-runtime-prune-" });
+      const cacheDir = path.join(baseDir, "wsl-runtime");
+      const hour = 60 * 60;
+      const now = 1_700_000_000;
+      for (const [index, [id, selectedHoursAgo]] of (
+        [
+          ["sha256-a", 9],
+          ["sha256-b", 1],
+          ["sha256-c", 5],
+        ] as const
+      ).entries()) {
+        const directory = path.join(cacheDir, id);
+        yield* fs.makeDirectory(directory, { recursive: true });
+        yield* fs.writeFileString(path.join(directory, ".t3code-wsl-runtime-ready"), "digest\n");
+        const selected = path.join(directory, ".t3code-wsl-runtime-selected");
+        yield* fs.writeFileString(selected, "");
+        yield* fs.utimes(selected, now, now - selectedHoursAgo * hour);
+        yield* fs.writeFileString(path.join(cacheDir, `.${id}.install.lock`), "");
+        yield* fs.utimes(directory, now, now - (9 - index) * hour);
+      }
+      yield* fs.writeFileString(path.join(cacheDir, ".sha256-gone.install.lock"), "");
+      if (linked !== undefined) yield* fs.symlink(linked, path.join(cacheDir, "current"));
+
+      yield* ServerSelfUpdate.pruneWslRuntimeCache({ baseDir }).pipe(
+        Effect.provide(ProcessRunner.layer),
+      );
+
+      const remaining = (yield* fs.readDirectory(cacheDir)).filter((name) => name !== "current");
+      expect(remaining.toSorted()).toEqual(
+        [".prune.lock", ...kept.map((id) => `.${id}.install.lock`), ...kept].toSorted(),
+      );
+    }),
+  );
+});
+
 it.layer(NodeServices.layer)("pruning runtimes on start", (it) => {
   const staleVersion = "0.0.1";
   const otherProcesses = ProcessRunner.ProcessRunner.of({

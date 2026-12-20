@@ -162,6 +162,10 @@
       "types": "./src/appImageRuntimeEnv.ts",
       "import": "./src/appImageRuntimeEnv.ts"
     },
+    "./wslRuntimeCache": {
+      "types": "./src/wslRuntimeCache.ts",
+      "import": "./src/wslRuntimeCache.ts"
+    },
     "./windowsSystem": {
       "types": "./src/windowsSystem.ts",
       "import": "./src/windowsSystem.ts"

@@ -27,6 +27,10 @@ import {
   cliReleaseChannelOf,
   crossesReleaseTrack,
 } from "@t3tools/shared/cliRelease";
+import {
+  buildWslRuntimePruneScript,
+  WSL_RUNTIME_CACHE_DIRECTORY,
+} from "@t3tools/shared/wslRuntimeCache";
 
 import packageJson from "../../package.json" with { type: "json" };
 import { resolveMirrorVersion, resolveNewestVersion } from "../cli/update.ts";
@@ -129,6 +133,34 @@ export const pruneRuntimes = Effect.fn("cloud.server_self_update.prune")(functio
   return removed;
 });
 
+/**
+ * The desktop app stages the runtimes of its WSL backend under this home and prunes them when it
+ * starts one. A home that runs through the boot service alone would keep every copy.
+ */
+export const pruneWslRuntimeCache = Effect.fn("cloud.server_self_update.prune_wsl_runtime_cache")(
+  function* (input: { readonly baseDir: string }) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const runner = yield* ProcessRunner.ProcessRunner;
+    if ((yield* HostProcess.Platform) !== "linux") return;
+    const cacheDir = path.join(input.baseDir, WSL_RUNTIME_CACHE_DIRECTORY);
+    if (!(yield* fs.exists(cacheDir).pipe(Effect.orElseSucceed(() => false)))) return;
+    const result = yield* runner.run({
+      command: "sh",
+      args: ["-s"],
+      stdin: buildWslRuntimePruneScript(null, input.baseDir),
+      timeout: "30 seconds",
+      outputMode: "truncate",
+    });
+    if (result.code !== 0) {
+      yield* Effect.logWarning("Could not prune old WSL runtime caches.", {
+        detail: result.stderr.trim().slice(-500) || `exit ${result.code}`,
+      });
+    }
+  },
+  Effect.catch((cause) => Effect.logWarning("Could not prune old WSL runtime caches.", { cause })),
+);
+
 /** The client checks this when planning; the host checks again because its database may have
  * moved on since (another client updated it). Stable and Nightly each build their own commits,
  * so crossing tracks needs the target release to know every migration this database holds. */
@@ -167,6 +199,10 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
   const installing = yield* Ref.make(false);
 
   yield* pruneRuntimes({ baseDir: serverConfig.baseDir, managed: launcher.managed }).pipe(
+    Effect.forkScoped,
+  );
+  yield* pruneWslRuntimeCache({ baseDir: serverConfig.baseDir }).pipe(
+    Effect.provideService(ProcessRunner.ProcessRunner, runner),
     Effect.forkScoped,
   );
 
