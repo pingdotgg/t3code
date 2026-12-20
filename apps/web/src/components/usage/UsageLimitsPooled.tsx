@@ -630,7 +630,7 @@ function PoolBar({
                 account={member.account}
                 className="sr-only min-w-0 truncate @2xl/pool:not-sr-only @2xl/pool:inline-flex"
               />
-              <span className="min-w-0 truncate">
+              <span className="min-w-0 truncate @2xl/pool:shrink-0">
                 {pool.kind === "monthly" && member.account.limits.zeroSpendCap
                   ? gt`$0 cap`
                   : gt`Not reported`}
