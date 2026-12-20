@@ -12898,6 +12898,18 @@
   "c92b6506debbe40f": ["Pospuesto, quedan ", ["time"]],
   "26eefc67379c4b39": "Resuelto",
   "a94e98bb5f6ae323": "Reactivado tras posponer",
+  "b3f3e50ee53cad55": "No se pudo eliminar la tarea",
+  "d5e712feec1f55de": ["¿Eliminar «", ["title"], "» y sus subtareas?"],
+  "55dfd39fbf5fc367": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["También se eliminará ", ["count"], " subtarea debajo."],
+        "other": ["También se eliminarán ", ["count"], " subtareas debajo."]
+      }
+    ]
+  ],
   "4a837115df4980bb": "Reactivando...",
   "6f1c7414253a4eeb": "Quitando de resueltos...",
   "172c38e93cdcebc6": "Descartando...",
@@ -14755,6 +14767,7 @@
   "5d00c8c1b5dcd9e8": ["Abiertas debajo: ", ["open"], " de ", ["total"]],
   "5ea671b718c8311f": ["Expandir ", ["name"]],
   "9af1bc483925f286": ["Contraer ", ["name"]],
+  "9198f59bd6ac1462": "Eliminar",
   "1c921624673c6e99": ["Código · ", ["count"]],
   "7f7d1bafd540ad32": "Código",
   "1834303e11bbbebd": ["Preguntas · ", ["count"]],

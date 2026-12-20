@@ -10894,6 +10894,19 @@
   "79977d0c5da9592a": ["Avbruten: ", ["reason"]],
   "8add4081e25298b3": "Besvarad",
   "3c759bd460fcd593": ["Svar: ", ["answer"]],
+  "9198f59bd6ac1462": "Ta bort",
+  "d5e712feec1f55de": ["Ta bort ”", ["title"], "” och dess underuppgifter?"],
+  "55dfd39fbf5fc367": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " underuppgift under den tas också bort."],
+        "other": [["count"], " underuppgifter under den tas också bort."]
+      }
+    ]
+  ],
+  "b3f3e50ee53cad55": "Kunde inte ta bort uppgiften",
   "04abeda4a56d909d": "Andra repon...",
   "320889a026aa8c2a": ["Lägger till en worktree av ", ["name"], "..."],
   "e89974d6fdbe5552": "Ta bort från den här tråden",
