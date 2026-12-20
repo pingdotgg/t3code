@@ -653,3 +653,69 @@ it("does not let an image too large to compress take the last attachment slot", 
   );
   expect(store.getComposerDraft(target)?.images.map((image) => image.name)).toEqual(["image.png"]);
 });
+
+it("adds a pasted file whose held match was removed while another file was read", async () => {
+  const target = DraftId.make("intake-distinct-files-removed");
+  const store = useComposerDraftStore.getState();
+  using _draft = { [Symbol.dispose]: () => store.clearComposerContent(target) };
+  const limit = 1024 * 1024;
+  const reading = deferred<void>();
+  const read = deferred<void>();
+  let intake!: Intake;
+  await using _screen = await render(
+    <Harness
+      input={{
+        activeThreadId: ThreadId.make("thread"),
+        activePendingProgress: null,
+        activePendingIsResponding: false,
+        pendingUserInputs: [],
+        supportsQuestionAttachments: false,
+        isLiteralPendingAnswer: false,
+        projectSelectionRequired: false,
+        questionAttachmentTarget: null,
+        attachmentTargetKey: target,
+        attachmentDraftTarget: target,
+        fileStagingLimit: limit,
+        promptRef: { current: "" },
+        composerImagesRef: { current: [] },
+        composerFilesRef: { current: [] },
+        composerEditorRef: { current: null },
+        isRevertingCheckpointRef: { current: false },
+        setThreadError: () => {},
+        countReservedAttachments: () => 0,
+        addComposerImage: (image) => [image.id],
+        addComposerImagesToDraft: () => [],
+        addComposerFilesToDraft: (files, options) => store.addFiles(target, files, options),
+        removeComposerImageFromDraft: () => {},
+        insertAttachmentReferences: () => false,
+      }}
+      ready={(value) => {
+        intake = value;
+      }}
+    />,
+  );
+  const textFile = (name: string, text: string) => new File([text], name, { type: "text/plain" });
+  const slow = textFile("slow.txt", "same");
+  slow.slice = (...range) => {
+    const part = File.prototype.slice.apply(slow, range);
+    part.arrayBuffer = async () => {
+      reading.resolve();
+      await read.promise;
+      return Blob.prototype.arrayBuffer.call(part);
+    };
+    return part;
+  };
+  await act(() =>
+    intake.addComposerAttachments([textFile("slow.txt", "same"), textFile("notes.txt", "blue")]),
+  );
+  const original = store.getComposerDraft(target)!.files[1]!;
+
+  const paste = intake.addComposerAttachments([slow, textFile("notes.txt", "gold")]);
+  await reading.promise;
+  act(() => store.removeFile(target, original.id));
+  read.resolve();
+  await act(() => paste);
+
+  const files = store.getComposerDraft(target)?.files ?? [];
+  expect(await Promise.all(files.map((file) => file.file?.text()))).toEqual(["same", "gold"]);
+});

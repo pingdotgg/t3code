@@ -291,13 +291,13 @@ export function useComposerAttachmentIntake(input: {
     // The draft drops a file whose name, type and size match one it holds. Only those files are
     // read, so an edited copy is kept and a byte-for-byte repeat is still dropped. A question
     // answer keeps the drop: an option picked during the read sets its attachments aside.
-    const heldFileIds = new Set(
-      useComposerDraftStore
-        .getState()
-        .getComposerDraft(attachmentDraftTarget)
-        ?.files.map((f) => f.id),
+    const heldFiles =
+      useComposerDraftStore.getState().getComposerDraft(attachmentDraftTarget)?.files ?? [];
+    const heldFileIds = new Set(heldFiles.map((f) => f.id));
+    const heldDedupKeys = new Set(heldFiles.map(composerFileDedupKey));
+    const repeatedFiles = acceptedFiles.filter(
+      (file) => !heldFileIds.has(file.id) && heldDedupKeys.has(composerFileDedupKey(file)),
     );
-    const repeatedFiles = acceptedFiles.filter((file) => !heldFileIds.has(file.id));
     const keepDistinctFiles = () => {
       if (repeatedFiles.length === 0 || questionAttachmentTarget) return Promise.resolve();
       pendingDraftWork.begin(attachmentTargetKey);
@@ -315,7 +315,7 @@ export function useComposerAttachmentIntake(input: {
                   composerFileDedupKey(held) === composerFileDedupKey(file),
               );
           let held = nextHeld();
-          let drop = held === undefined;
+          let drop = false;
           while (held && !drop) {
             compared.add(held.id);
             // A file restored after a reload has no bytes to compare, so it never counts as a repeat.
