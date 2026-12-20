@@ -9,7 +9,6 @@ import { useGT } from "gt-react";
 import { PencilIcon, QuoteIcon } from "lucide-react";
 import {
   useEffect,
-  useEffectEvent,
   useRef,
   useState,
   type MouseEvent as ReactMouseEvent,
@@ -242,18 +241,22 @@ export function AssistantCitationChip({
   const commentInputRef = useRef<HTMLTextAreaElement>(null);
   const commentPopupRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
-  const [composerSource, setComposerSource] = useState<AssistantCitationSourceAnchor | null>(null);
+  // Undefined follows Cite. Null keeps the pencil active while the quoted row is unmounted.
+  const [composerSource, setComposerSource] = useState<AssistantCitationSourceAnchor | null>();
   const draftCommentRef = useRef<string | null>(null);
   const editorRef = useRef<AssistantCitationCommentEditorHandle>(null);
   const [voiceSetupOpen, setVoiceSetupOpen] = useState(false);
-  const [unavailableSourceAnchor, setUnavailableSourceAnchor] =
-    useState<AssistantCitationSourceAnchor | null>(null);
   const commentOpen = commentEditor?.open ?? false;
   const sourceAnchor = commentEditor?.sourceAnchor;
-  const activeSourceAnchor = sourceAnchor === unavailableSourceAnchor ? undefined : sourceAnchor;
+  const source = composerSource === undefined ? sourceAnchor : composerSource;
+  const activeSourceAnchor = composerSource === undefined ? sourceAnchor : undefined;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drops the uncommitted comment draft held in a ref once the parent closes the comment editor
   useEffect(() => {
-    if (!commentOpen) draftCommentRef.current = null;
+    if (!commentOpen) return;
+    return () => {
+      draftCommentRef.current = null;
+      setComposerSource(undefined);
+    };
   }, [commentOpen]);
   const settleDraft = (reason: string): boolean => {
     const dismissal = resolveAssistantCitationCommentDismissal({
@@ -277,34 +280,42 @@ export function AssistantCitationChip({
     });
     return !finishing && settleDraft(reason);
   };
-  // The timeline virtualizes rows, so a vanished source is routine; the user may still be typing.
-  const onSourceUnavailable = useEffectEvent(() => {
-    if (sourceAnchor) setUnavailableSourceAnchor(sourceAnchor);
-    setComposerSource(null);
-  });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observes the cited DOM source while the comment editor is open and reacts when it disappears
   useEffect(() => {
-    if (!commentOpen || sourceAnchor === unavailableSourceAnchor) return;
-    const anchor =
-      sourceAnchor ?? composerSource ?? findAssistantCitationSourceAnchor(view.document, citation);
+    if (!commentOpen) return;
+    if (source === null) {
+      const viewport =
+        sourceAnchor?.viewport ??
+        triggerRef.current
+          ?.closest("[data-chat-canvas]")
+          ?.querySelector("[data-assistant-citation-viewport]");
+      if (!viewport) return;
+      const reconnect = () => {
+        const anchor = findAssistantCitationSourceAnchor(view.document, citation);
+        if (anchor?.viewport === viewport) setComposerSource(anchor);
+      };
+      const observer = new MutationObserver(reconnect);
+      observer.observe(viewport, { childList: true, subtree: true });
+      reconnect();
+      return () => observer.disconnect();
+    }
+    const anchor = source ?? findAssistantCitationSourceAnchor(view.document, citation);
     if (!anchor) return;
     const stopObserving = observeAssistantCitationCommentSource({
       anchor,
       citation,
-      onUnavailable: onSourceUnavailable,
+      onUnavailable: () => setComposerSource(null),
     });
-    if (!sourceAnchor) {
-      return () => {
-        setComposerSource(null);
-        stopObserving();
-      };
-    }
+    if (anchor !== sourceAnchor) return stopObserving;
     // Base UI hides the popup once its anchor scrolls out of view, leaving focus in an unseen editor.
     const { viewport } = sourceAnchor;
     const checkInView = () => {
       const rect = resolveCommentAnchorRect(sourceAnchor);
       const bounds = viewport.getBoundingClientRect();
-      if (rect.bottom <= bounds.top || rect.top >= bounds.bottom) onSourceUnavailable();
+      // Keep tracking the range while the pencil anchors the editor for an offscreen endpoint.
+      setComposerSource(
+        rect.bottom <= bounds.top || rect.top >= bounds.bottom ? sourceAnchor : undefined,
+      );
     };
     checkInView();
     viewport.addEventListener("scroll", checkInView, { capture: true, passive: true });
@@ -312,8 +323,7 @@ export function AssistantCitationChip({
       viewport.removeEventListener("scroll", checkInView, { capture: true });
       stopObserving();
     };
-  }, [citation, commentOpen, composerSource, sourceAnchor, unavailableSourceAnchor, view]);
-  const source = activeSourceAnchor ?? composerSource;
+  }, [citation, commentOpen, source, sourceAnchor, view]);
   const popupAnchor = source
     ? {
         // Cite can sit in the margin outside the clipped text column. Use the column itself
@@ -357,7 +367,12 @@ export function AssistantCitationChip({
               eventDetails.cancel();
               return;
             }
-            if (open) setComposerSource(findAssistantCitationSourceAnchor(view.document, citation));
+            if (open) {
+              const anchor = findAssistantCitationSourceAnchor(view.document, citation);
+              // A side chat's pencil is outside the parent timeline's clipping bounds.
+              const canvas = triggerRef.current?.closest("[data-chat-canvas]");
+              setComposerSource(anchor && !canvas?.contains(anchor.source) ? undefined : anchor);
+            }
             commentEditor.onOpenChange(open);
           }}
         >
@@ -381,7 +396,7 @@ export function AssistantCitationChip({
                   ? () => -(saveOffset(commentPopupRef.current)?.x ?? 0)
                   : undefined
               }
-              sideOffset={({ side, positioner }) => {
+              sideOffset={({ side, align, positioner }) => {
                 if (!source || !popupAnchor || (side !== "top" && side !== "bottom")) return 4;
                 const quote = source.range.getBoundingClientRect();
                 // Leave the 4px gap and Base UI's 6px collision padding on the preferred side.
@@ -392,7 +407,10 @@ export function AssistantCitationChip({
                 if (!activeSourceAnchor) {
                   if (side !== "top") return 4;
                   const viewport = source.viewport.getBoundingClientRect();
-                  const right = Math.max(anchor.right, positioner.width + 5);
+                  const right =
+                    align === "start"
+                      ? Math.min(anchor.left + positioner.width, view.innerWidth - 5)
+                      : Math.max(anchor.right, positioner.width + 5);
                   if (
                     quote.bottom <= Math.max(viewport.top, anchor.top - positioner.height - 4) ||
                     quote.top >= Math.min(viewport.bottom, anchor.top - 4) ||
