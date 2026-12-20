@@ -1,6 +1,6 @@
 import { msg } from "gt-i18n";
 import { T3MarkdownView } from "app-t3markdown";
-import { memo, type ReactNode, useCallback, useState } from "react";
+import { memo, type ReactNode, useCallback, useLayoutEffect, useState } from "react";
 import { Platform } from "nitro-ui-core";
 import { registerView, type SharedViewProps, View, viewPropsSetters } from "nitro-ui-renderer";
 
@@ -161,6 +161,12 @@ interface CitationGroup {
 export const Markdown = memo(function Markdown(props: MarkdownProps) {
   const [group] = useState<CitationGroup>(() => ({ views: new Map(), parts: [], cite: undefined }));
   const parts = props.renderImage ? markdownParts(props.text) : null;
+  const cite = props.onCite;
+  // A render that never commits must not change what the committed text views cite.
+  useLayoutEffect(() => {
+    group.parts = parts ?? [];
+    group.cite = cite;
+  }, [group, parts, cite]);
   if (parts === null || parts.length === 1) {
     const only = parts?.[0];
     return only?.kind === "image" ? (
@@ -183,8 +189,6 @@ export const Markdown = memo(function Markdown(props: MarkdownProps) {
       />
     );
   }
-  group.parts = parts;
-  group.cite = props.onCite;
   const citationGroup = props.onCite ? group : undefined;
   let imageIndex = 0;
   return (
