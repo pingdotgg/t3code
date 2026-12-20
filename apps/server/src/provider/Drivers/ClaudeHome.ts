@@ -147,10 +147,14 @@ const withProfileCloudBackend = Effect.fn("withProfileCloudBackend")(function* (
   readonly instanceEnvironment: ProviderInstanceEnvironment | undefined;
   readonly settingsEnv: Partial<Record<(typeof CLAUDE_ACCOUNT_VARIABLES)[number], unknown>>;
   readonly launchArgs: string | undefined;
+  readonly homePath: string;
 }) {
   // A name the instance configures counts whatever its value: a secret has none until it resolves.
   const instanceNames = new Set(input.instanceEnvironment?.map((variable) => variable.name));
   const accountChosen =
+    // A Claude home picked for this instance is an account of its own, with its own saved login.
+    input.homePath.trim().length > 0 ||
+    instanceNames.has("CLAUDE_CONFIG_DIR") ||
     CLAUDE_ACCOUNT_VARIABLES.some(
       (name) =>
         instanceNames.has(name) ||
@@ -206,6 +210,7 @@ export const mergeClaudeProcessEnvironment = Effect.fn("mergeClaudeProcessEnviro
     instanceEnvironment,
     settingsEnv,
     launchArgs: config.launchArgs,
+    homePath: config.homePath,
   });
   return settingsEnv.CLAUDE_CODE_ENTRYPOINT
     ? { ...withBackend, CLAUDE_CODE_ENTRYPOINT: settingsEnv.CLAUDE_CODE_ENTRYPOINT }

@@ -108,9 +108,9 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const homePath = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-home-" });
+        const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-home-" });
         // Stands in for a login shell whose profile exports these.
-        const shell = path.join(homePath, "profile-shell");
+        const shell = path.join(home, "profile-shell");
         const useProfile = Effect.fn(function* (exports: Record<string, string>) {
           const lines = Object.entries(exports).map(([name, value]) => `export ${name}='${value}'`);
           yield* fileSystem.writeFileString(
@@ -119,17 +119,24 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
           );
           yield* fileSystem.chmod(shell, 0o755);
         });
+        // The default Claude home unless a case picks another.
         const merge = (input: {
           readonly instance?: Parameters<typeof mergeClaudeProcessEnvironment>[1];
           readonly host?: NodeJS.ProcessEnv;
           readonly launchArgs?: string;
+          readonly homePath?: string;
         }) =>
           mergeClaudeProcessEnvironment(
-            { homePath, enabled: true, launchArgs: input.launchArgs ?? "" },
+            {
+              homePath: input.homePath ?? "",
+              enabled: true,
+              launchArgs: input.launchArgs ?? "",
+            },
             input.instance,
             input.host ?? {},
           ).pipe(
             Effect.provideService(HostProcess.Platform, "linux"),
+            Effect.provideService(HostProcess.HomeDirectory, home),
             Effect.provideService(HostProcess.Environment, { SHELL: shell }),
           );
         yield* useProfile({
@@ -156,6 +163,18 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
           expect(env.ANTHROPIC_DEFAULT_SONNET_MODEL).toBeUndefined();
         };
         // Each of these is an account of its own, which the profile must not replace.
+        untouched(yield* merge({ homePath: path.join(home, ".claude_personal") }));
+        untouched(
+          yield* merge({
+            instance: [
+              {
+                name: "CLAUDE_CONFIG_DIR",
+                value: path.join(home, ".claude_personal"),
+                sensitive: false,
+              },
+            ],
+          }),
+        );
         untouched(
           yield* merge({
             instance: [{ name: "CLAUDE_CODE_OAUTH_TOKEN", value: "oauth", sensitive: true }],
@@ -170,12 +189,14 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
         untouched(yield* merge({ host: { ANTHROPIC_AUTH_TOKEN: "host-token" } }));
         untouched(yield* merge({ host: { CLAUDE_CODE_USE_BEDROCK: "1" } }));
         untouched(yield* merge({ launchArgs: "--settings /etc/claude/router.json" }));
+        const settingsPath = path.join(home, ".claude", "settings.json");
+        yield* fileSystem.makeDirectory(path.dirname(settingsPath));
         yield* fileSystem.writeFileString(
-          path.join(homePath, "settings.json"),
+          settingsPath,
           JSON.stringify({ env: { CLAUDE_CODE_USE_VERTEX: 1 } }),
         );
         untouched(yield* merge({}));
-        yield* fileSystem.remove(path.join(homePath, "settings.json"));
+        yield* fileSystem.remove(settingsPath);
 
         // A switch the profile turns off selects nothing, and its settings stay behind.
         yield* useProfile({ CLAUDE_CODE_USE_BEDROCK: "0", AWS_PROFILE: "work" });
