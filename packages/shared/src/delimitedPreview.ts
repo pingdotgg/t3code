@@ -43,6 +43,7 @@ export function parseDelimitedPreview(
   const rows: string[][] = [];
   let row: string[] = [];
   let cell = "";
+  let cellHasContent = false;
   let quoted = false;
   let truncated = false;
   let rowStart = stripBom && text.charCodeAt(0) === 0xfeff ? 1 : 0;
@@ -61,18 +62,22 @@ export function parseDelimitedPreview(
     if (row.length < maxColumns) row.push(cell);
     else truncated = true;
     cell = "";
+    cellHasContent = false;
   };
   const boundary = delimiter === "," ? /[",\r\n]/g : delimiter === ";" ? /[";\r\n]/g : /["\t\r\n]/g;
   for (let index = rowStart; index < text.length; index++) {
     const char = text[index];
     if (char === '"') {
       if (quoted && text[index + 1] === '"') {
-        if (cell.length <= maxCellLength) cell += '"';
-        else truncated = true;
+        if (row.length < maxColumns) {
+          if (cell.length <= maxCellLength) cell += '"';
+          else truncated = true;
+        }
+        cellHasContent = true;
         index++;
         continue;
       }
-      if (quoted || cell === "") {
+      if (quoted || !cellHasContent) {
         quoted = !quoted;
         continue;
       }
@@ -88,8 +93,19 @@ export function parseDelimitedPreview(
           return { rows, truncated: truncated || index < text.length - 1 };
       }
     } else {
-      boundary.lastIndex = index + 1;
-      const next = boundary.exec(text)?.index ?? text.length;
+      let next: number;
+      if (quoted) {
+        const close = text.indexOf('"', index + 1);
+        next = close === -1 ? text.length : close;
+      } else {
+        boundary.lastIndex = index + 1;
+        next = boundary.exec(text)?.index ?? text.length;
+      }
+      cellHasContent = true;
+      if (row.length >= maxColumns) {
+        index = next - 1;
+        continue;
+      }
       // Keep one code unit past the limit so endCell still sees and reports the overflow.
       if (cell.length <= maxCellLength)
         cell += text.slice(index, Math.min(next, index + maxCellLength + 1 - cell.length));
@@ -155,15 +171,18 @@ export function createCsvPreviewDetector({ stripBom = true } = {}) {
         if (/^(?:sep=;|"sep=;")[\r\n]/i.test(prefix)) return ";";
       }
       for (let index = start; index < text.length; index++) {
+        if (quote === "quoted") {
+          hasContent = true;
+          const next = text.indexOf('"', index);
+          if (next === -1) return;
+          quote = "closed";
+          index = next;
+          continue;
+        }
         const char = text[index];
         if (afterCr) {
           afterCr = false;
           if (char === "\n") continue;
-        }
-        if (quote === "quoted") {
-          hasContent = true;
-          if (char === '"') quote = "closed";
-          continue;
         }
         if (quote === "closed") {
           if (char === '"') {
@@ -202,10 +221,10 @@ export function createCsvPreviewDetector({ stripBom = true } = {}) {
         if (delimiter !== undefined) return delimiter;
       }
       if (dataRecords > 0) return quotedDelimiter ?? ",";
-      if (inHeader) return ",";
+      if (inHeader) return quotedDelimiter ?? ",";
       if (inputComplete) return quotedDelimiter ?? (headerSemicolons > headerCommas ? ";" : ",");
       // Trust a comma-free header unless the partial record already rules it out.
-      return headerCommas === 0 && semicolons <= headerSemicolons ? ";" : ",";
+      return quotedDelimiter ?? (headerCommas === 0 && semicolons <= headerSemicolons ? ";" : ",");
     },
   };
 }
