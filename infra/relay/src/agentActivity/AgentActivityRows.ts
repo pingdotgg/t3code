@@ -121,6 +121,8 @@ const make = Effect.gen(function* () {
             }),
         ),
       );
+      // When an older sibling returns, a device can still be showing the newer wait.
+      const latestWait = sql`greatest(${relayAgentActivityRows.updatedAt}, ${relayAgentActivityRows.stateJson} ->> 'latestWait')`;
       yield* db
         .insert(relayAgentActivityRows)
         .values({
@@ -143,12 +145,17 @@ const make = Effect.gen(function* () {
             stateJson: sql`excluded.state_json || case
               when excluded.state_json ->> 'phase' in ('starting', 'running')
                 and ${relayAgentActivityRows.stateJson} ->> 'phase' in ('waiting_for_approval', 'waiting_for_input')
-                then jsonb_build_object('waitBeforeRunning', ${relayAgentActivityRows.updatedAt})
+                then jsonb_build_object('waitBeforeRunning', ${latestWait})
               when ${relayAgentActivityRows.stateJson} ? 'waitBeforeRunning'
                 and (excluded.state_json ->> 'phase' in ('starting', 'running')
                   or (excluded.state_json ->> 'phase' in ('waiting_for_approval', 'waiting_for_input')
                     and excluded.updated_at > ${relayAgentActivityRows.stateJson} ->> 'waitBeforeRunning'))
                 then jsonb_build_object('waitBeforeRunning', ${relayAgentActivityRows.stateJson} ->> 'waitBeforeRunning')
+              else '{}'::jsonb end || case
+              when excluded.state_json ->> 'phase' in ('waiting_for_approval', 'waiting_for_input')
+                and ${relayAgentActivityRows.stateJson} ->> 'phase' in ('waiting_for_approval', 'waiting_for_input')
+                and excluded.updated_at < ${latestWait}
+                then jsonb_build_object('latestWait', ${latestWait})
               else '{}'::jsonb end`,
             updatedAt: input.state.updatedAt,
           },
