@@ -15,6 +15,7 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { CommandId, MessageId } from "@t3tools/contracts";
 import {
+  MCP_APP_NOTICE_MIN_HEIGHT,
   mcpAppAllowAttribute,
   mcpAppFileName,
   mcpAppReferencesEqual,
@@ -539,8 +540,13 @@ export function ThreadMcpApp(props: {
           ),
         };
 
+  const showsApp = source !== null && !crashed && !navigatedAway && !unsupported;
+  const rowHeight =
+    showsApp && !presentedFullscreen && !closed
+      ? height
+      : Math.max(height, MCP_APP_NOTICE_MIN_HEIGHT);
   // React Native draws the border inside the height, so a framed row adds it back.
-  const framedHeight = app.prefersBorder === true ? height + 2 : height;
+  const framedHeight = app.prefersBorder === true ? rowHeight + 2 : rowHeight;
 
   if (presentedFullscreen) {
     return (

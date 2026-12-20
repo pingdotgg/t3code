@@ -2,6 +2,7 @@ import * as NodeVM from "node:vm";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  clampMcpAppHeight,
   injectMcpAppCsp,
   injectMcpAppCookieBootstrap,
   injectMcpAppDocumentBootstrap,
@@ -148,6 +149,13 @@ describe("injectMcpAppDocumentBootstrap", () => {
       { jsonrpc: "2.0", id: "init", result: {} },
     ]);
     expect(delivered[0]?.source).toBe(parent);
+  });
+});
+
+describe("clampMcpAppHeight", () => {
+  it("keeps the tiny height an app reports when it has nothing to show", () => {
+    expect(clampMcpAppHeight(1)).toBe(1);
+    expect(clampMcpAppHeight(-5)).toBe(0);
   });
 });
 

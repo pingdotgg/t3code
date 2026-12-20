@@ -8,7 +8,8 @@ export const MCP_APP_OUTPUT_KEY = "t3McpApp";
 /** Frame URL query parameter carrying the host's color scheme before `ui/initialize`. */
 export const MCP_APP_COLOR_SCHEME_PARAM = "t3-color-scheme";
 
-const MCP_APP_MIN_HEIGHT = 80;
+/** Room for the notices a frame shows in place of its app; the app itself may report less. */
+export const MCP_APP_NOTICE_MIN_HEIGHT = 80;
 export const MCP_APP_DEFAULT_HEIGHT = 320;
 export const MCP_APP_MAX_HEIGHT = 2000;
 export const MCP_APP_MAX_HTML_BYTES = 5 * 1024 * 1024;
@@ -312,7 +313,7 @@ export function mcpAppAllowAttribute(permissions: McpAppPermissions | undefined)
 
 export function clampMcpAppHeight(height: number): number {
   if (!Number.isFinite(height)) return MCP_APP_DEFAULT_HEIGHT;
-  return Math.round(Math.min(MCP_APP_MAX_HEIGHT, Math.max(MCP_APP_MIN_HEIGHT, height)));
+  return Math.round(Math.min(MCP_APP_MAX_HEIGHT, Math.max(0, height)));
 }
 
 export function mcpAppFileName(reference: McpAppReference): string {

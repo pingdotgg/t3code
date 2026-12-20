@@ -14,6 +14,7 @@ import {
   clampMcpAppHeight,
   MCP_APP_COLOR_SCHEME_PARAM,
   MCP_APP_DEFAULT_HEIGHT,
+  MCP_APP_NOTICE_MIN_HEIGHT,
   MCP_APP_MAX_HEIGHT,
   mcpAppAllowAttribute,
   mcpAppFileName,
@@ -469,6 +470,7 @@ export function McpAppFrame(props: {
           onClick={() => {
             setAppDocument(null);
             setDocumentId(randomUUID());
+            setHeight(MCP_APP_DEFAULT_HEIGHT);
             setClosed(false);
           }}
         >
@@ -494,6 +496,7 @@ export function McpAppFrame(props: {
   }
 
   const fullscreen = displayMode === "fullscreen";
+  const showsNotice = navigatedAway || appDocument === null;
   return (
     // Preserve inline row height during fullscreen to prevent timeline jumps.
     <div
@@ -503,7 +506,7 @@ export function McpAppFrame(props: {
           ? "box-content overflow-hidden rounded-lg border border-border"
           : undefined
       }
-      style={{ height }}
+      style={{ height: showsNotice ? Math.max(height, MCP_APP_NOTICE_MIN_HEIGHT) : height }}
     >
       <div
         ref={attachBox}
