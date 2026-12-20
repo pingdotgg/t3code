@@ -5,13 +5,20 @@ import type {
   ReviewDiffPreviewInput,
   ReviewDiffPreviewSource,
 } from "@t3tools/contracts";
-import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { useContext, useState } from "react";
 import { useStableCallback } from "~/hooks/useStableCallback";
-import { getRenderablePatch, resolveFileDiffPath, type RenderablePatch } from "~/lib/diffRendering";
+import {
+  getRenderablePatch,
+  resolveFileDiffPath,
+  retainedReviewFile,
+  retainLoadedReviewFiles,
+  type RenderablePatch,
+} from "~/lib/diffRendering";
 import { reviewEnvironment } from "~/state/review";
+
+const EMPTY_RETAINED_FILES: ReadonlyMap<string, FileDiffMetadata> = new Map();
 
 const filePathCollator = new Intl.Collator(undefined, {
   numeric: true,
@@ -21,6 +28,7 @@ const FILE_BATCH_SIZE = 4;
 
 export function useReviewFilePatches({
   enabled = true,
+  reviewKey,
   environmentId,
   cwd,
   source,
@@ -31,6 +39,7 @@ export function useReviewFilePatches({
   preview,
 }: {
   enabled?: boolean;
+  reviewKey: string | null;
   environmentId: EnvironmentId | undefined;
   cwd: string | undefined;
   source: ReviewDiffPreviewSource | null;
@@ -42,22 +51,39 @@ export function useReviewFilePatches({
   preview: RenderablePatch | null;
 }) {
   const registry = useContext(RegistryContext);
-  const scope = JSON.stringify([
+  // A refresh of the same review keeps its family; only the diff hash changes the scope.
+  const family = JSON.stringify([
+    reviewKey,
     environmentId,
     cwd,
+    source?.id,
     source?.kind,
     source?.baseRef,
     source?.headRef,
     baseRef,
     ignoreWhitespace,
   ]);
+  const scope = JSON.stringify([family, source?.diffHash]);
   const files = sortedReviewFiles(source);
   const automaticPaths = files.slice(0, FILE_BATCH_SIZE).map((file) => file.path);
-  const [requested, setRequested] = useState(() => ({ scope, paths: automaticPaths }));
-  const previousPaths = requested.scope === scope ? requested.paths : [];
-  const paths = new Set([...previousPaths, ...automaticPaths]);
-  if (requested.scope !== scope || paths.size !== previousPaths.length) {
-    setRequested({ scope, paths: [...paths] });
+  const [retained, setRetained] = useState(() => ({
+    family,
+    source,
+    byKey: EMPTY_RETAINED_FILES,
+  }));
+  const previousByKey = retained.family === family ? retained.byKey : EMPTY_RETAINED_FILES;
+  const previousByPath = new Map<string, FileDiffMetadata[]>();
+  for (const file of previousByKey.values()) {
+    const path = resolveFileDiffPath(file);
+    const entries = previousByPath.get(path) ?? [];
+    entries.push(file);
+    previousByPath.set(path, entries);
+  }
+  const [requested, setRequested] = useState(() => ({ family, paths: automaticPaths }));
+  const previousPaths = requested.family === family ? requested.paths : [];
+  const paths = new Set([...previousPaths, ...automaticPaths, ...previousByPath.keys()]);
+  if (requested.family !== family || paths.size !== previousPaths.length) {
+    setRequested({ family, paths: [...paths] });
   }
   const queryAt = (index: number) => {
     const file = files[index];
@@ -93,30 +119,87 @@ export function useReviewFilePatches({
   );
   const livePatches = useAtomValue(queriedPatchesAtom);
   const [retainedPatches, setRetainedPatches] = useState<{
-    readonly scope: string;
+    readonly family: string;
     readonly patches: typeof livePatches;
   } | null>(null);
   if (
     enabled &&
     source !== null &&
-    (retainedPatches?.scope !== scope || retainedPatches.patches !== livePatches)
+    (retainedPatches?.family !== family || retainedPatches.patches !== livePatches)
   ) {
-    setRetainedPatches({ scope, patches: livePatches });
-  } else if (retainedPatches !== null && (source === null || retainedPatches.scope !== scope)) {
+    setRetainedPatches({ family, patches: livePatches });
+  } else if (retainedPatches !== null && (source === null || retainedPatches.family !== family)) {
     setRetainedPatches(null);
   }
   const patches =
-    !enabled && source !== null && retainedPatches?.scope === scope
+    !enabled && source !== null && retainedPatches?.family === family
       ? retainedPatches.patches
       : livePatches;
   const retry = useStableCallback((path: string) => {
     const query = queries.find(({ index }) => files[index]?.path === path)?.query;
     if (query) registry.refresh(query);
   });
-  const pendingIndex = files.findIndex((_, index) => {
-    const patch = patches.get(index);
-    return !patch || patch._tag === "Initial";
-  });
+  const renderableFiles = source
+    ? files.flatMap((file, index): FileDiffMetadata[] => {
+        const result = patches.get(index);
+        // A failed refresh shows the file's error, not its last patch as if it were current.
+        const loaded =
+          result?._tag === "Success" && result.value.patch?.kind === "files"
+            ? result.value.patch.files.filter(
+                (candidate) => resolveFileDiffPath(candidate) === file.path,
+              )
+            : [];
+        if (loaded.length > 0) return loaded;
+        // While a refresh reloads a file, keep showing what it showed before.
+        const pending =
+          result === undefined ||
+          result._tag === "Initial" ||
+          (result._tag === "Success" && result.waiting);
+        const previous = pending ? previousByPath.get(file.path) : undefined;
+        return (previous ?? [undefined]).map((previous) =>
+          retainedReviewFile({
+            loaded: null,
+            previous,
+            sameFamily: true,
+            pending,
+            placeholder: {
+              name: file.path,
+              ...(file.previousPath ? { prevName: file.previousPath } : {}),
+              type: file.changeType ?? (file.previousPath ? "rename-changed" : "change"),
+              hunks: [],
+              additionLines: [],
+              deletionLines: [],
+              additionCharacterCount: 0,
+              deletionCharacterCount: 0,
+              splitLineCount: 0,
+              unifiedLineCount: 0,
+              isPartial: true,
+              cacheKey: `${scope}:${file.path}:pending`,
+            },
+          }),
+        );
+      })
+    : (preview?.kind === "files" ? preview.files : []).toSorted((a, b) =>
+        filePathCollator.compare(resolveFileDiffPath(a), resolveFileDiffPath(b)),
+      );
+  const nextRetained = source
+    ? retainLoadedReviewFiles(previousByKey, renderableFiles)
+    : EMPTY_RETAINED_FILES;
+  if (retained.family !== family || retained.source !== source || retained.byKey !== nextRetained) {
+    setRetained({ family, source, byKey: nextRetained });
+  }
+  const retainedPaths = new Set(
+    renderableFiles.filter((file) => !file.cacheKey?.endsWith(":pending")).map(resolveFileDiffPath),
+  );
+  const readyFilePaths = new Set(
+    files
+      .filter((file, index) => {
+        const patch = patches.get(index);
+        return (patch !== undefined && patch._tag !== "Initial") || retainedPaths.has(file.path);
+      })
+      .map((file) => file.path),
+  );
+  const pendingIndex = files.findIndex((file) => !readyFilePaths.has(file.path));
   const settledFileCount = source
     ? pendingIndex < 0
       ? files.length
@@ -124,11 +207,30 @@ export function useReviewFilePatches({
     : preview?.kind === "files"
       ? preview.files.length
       : 0;
+  const fileStates = new Map(
+    files.map((file, index) => {
+      const patch = patches.get(index);
+      return [
+        file.path,
+        {
+          error:
+            patch?._tag === "Failure" ||
+            (patch?._tag === "Success" &&
+              !patch.waiting &&
+              (patch.value.patch?.kind !== "files" ||
+                !patch.value.patch.files.some(
+                  (candidate) => resolveFileDiffPath(candidate) === file.path,
+                ))),
+          truncated: patch?._tag === "Success" && patch.value.source.truncated,
+        },
+      ] as const;
+    }),
+  );
   const requestFiles = (added: string[]) =>
     setRequested((current) => {
-      const previous = current.scope === scope ? current.paths : [];
+      const previous = current.family === family ? current.paths : [];
       const next = new Set([...previous, ...added]);
-      return next.size === previous.length ? current : { scope, paths: [...next] };
+      return next.size === previous.length ? current : { family, paths: [...next] };
     });
   // The first unsettled file already requested means a batch is in flight; wait for it.
   const loadNextFiles = useStableCallback((mode?: "restore") => {
@@ -154,61 +256,16 @@ export function useReviewFilePatches({
   const requestFile = useStableCallback((path: string) => {
     if (files.some((file) => file.path === path)) requestFiles([path]);
   });
-  const renderableFiles = source
-    ? files.flatMap((file, index): FileDiffMetadata[] => {
-        const result = patches.get(index);
-        const value = result && Option.getOrUndefined(AsyncResult.value(result));
-        if (value?.patch?.kind === "files") {
-          const loaded = value.patch.files.filter(
-            (candidate) => resolveFileDiffPath(candidate) === file.path,
-          );
-          if (loaded.length > 0) return loaded;
-        }
-        return [
-          {
-            name: file.path,
-            ...(file.previousPath ? { prevName: file.previousPath } : {}),
-            type: file.changeType ?? (file.previousPath ? "rename-changed" : "change"),
-            hunks: [],
-            additionLines: [],
-            deletionLines: [],
-            additionCharacterCount: 0,
-            deletionCharacterCount: 0,
-            splitLineCount: 0,
-            unifiedLineCount: 0,
-            isPartial: true,
-            cacheKey: `${scope}:${file.path}:pending`,
-          },
-        ];
-      })
-    : (preview?.kind === "files" ? preview.files : []).toSorted((a, b) =>
-        filePathCollator.compare(resolveFileDiffPath(a), resolveFileDiffPath(b)),
-      );
-  const fileStates = new Map(
-    files.map((file, index) => {
-      const patch = patches.get(index);
-      return [
-        file.path,
-        {
-          error:
-            patch?._tag === "Failure" ||
-            (patch?._tag === "Success" &&
-              (patch.value.patch?.kind !== "files" ||
-                !patch.value.patch.files.some(
-                  (candidate) => resolveFileDiffPath(candidate) === file.path,
-                ))),
-          truncated: patch?._tag === "Success" && patch.value.source.truncated,
-        },
-      ] as const;
-    }),
-  );
   return {
+    scope,
+    family,
     fileStates,
     isPending:
       enabled &&
       [...livePatches.values()].some((patch) => patch._tag === "Initial" || patch.waiting),
     retry,
     requestFile,
+    readyFilePaths,
     renderableFiles,
     remainingFileCount: source ? files.length - settledFileCount : 0,
     loadNextFiles,

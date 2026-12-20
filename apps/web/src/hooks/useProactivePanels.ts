@@ -256,6 +256,7 @@ export function useProactivePanels(input: {
           : activeRunningTurnId,
     };
     if (diffAction !== "open" || newlyCompletedTurnId === null) return;
+    const alreadyReviewingDiff = openSurface?.kind === "diff";
     if (
       !panels.openProactive(
         threadRef,
@@ -265,7 +266,9 @@ export function useProactivePanels(input: {
     ) {
       return;
     }
-    useDiffPanelStore.getState().selectDefaultScope(threadRef);
+    if (!alreadyReviewingDiff) {
+      useDiffPanelStore.getState().selectDefaultScope(threadRef);
+    }
     onDiffPanelOpen?.();
   }, [
     activeLatestRun?.runId,
