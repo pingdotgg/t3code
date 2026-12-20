@@ -686,7 +686,7 @@ export function reconcileDiskSyncedSettings(input: {
     } else {
       const hasAnyEntry =
         getEntry(entries, key) !== undefined ||
-        activeHostOverride(entries, input.envId, key) !== undefined;
+        getEntry(entries, hostOverrideEntryKey(input.envId, key)) !== undefined;
       if (!hasAnyEntry && !resuming) {
         // Seed unstamped non-default values per key at ms = 0 (first boot AND future allowlist additions).
         if (!jsonEqual(diskValue, readValue(input.defaults ?? DEFAULT_SERVER_SETTINGS, key))) {
