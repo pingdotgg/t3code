@@ -986,6 +986,18 @@ export const make = Effect.gen(function* () {
         quitShortcutHandler(inputEvent, input);
         if (window.isDestroyed()) return;
         altMenuTap?.onKey(input);
+        if (
+          environment.platform !== "darwin" &&
+          input.type === "keyDown" &&
+          input.key === "F11" &&
+          !input.control &&
+          !input.meta &&
+          !input.shift &&
+          !input.alt
+        ) {
+          inputEvent.preventDefault();
+          if (!input.isAutoRepeat) window.setFullScreen(!window.isFullScreen());
+        }
       });
       if (altMenuTap) {
         contents.on("input-event", (_inputEvent, input) => {
@@ -1048,14 +1060,14 @@ export const make = Effect.gen(function* () {
         if (direction === "left" && history.canGoBack()) history.goBack();
         else if (direction === "right" && history.canGoForward()) history.goForward();
       });
-      window.on("enter-full-screen", () => {
-        window.webContents.send(WINDOW_FULLSCREEN_STATE_CHANNEL, true);
-      });
-      window.on("leave-full-screen", () => {
-        syncMacosWindowButtons(window);
-        window.webContents.send(WINDOW_FULLSCREEN_STATE_CHANNEL, false);
-      });
     }
+    window.on("enter-full-screen", () => {
+      window.webContents.send(WINDOW_FULLSCREEN_STATE_CHANNEL, true);
+    });
+    window.on("leave-full-screen", () => {
+      if (environment.platform === "darwin") syncMacosWindowButtons(window);
+      window.webContents.send(WINDOW_FULLSCREEN_STATE_CHANNEL, false);
+    });
 
     let developmentLoadRetryIndex = 0;
     let developmentLoadRetryFiber: Fiber.Fiber<void, never> | undefined;
