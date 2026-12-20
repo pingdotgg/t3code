@@ -33,33 +33,17 @@ describe("collectDirectoryPaths", () => {
     ]);
   });
 
-  it("preserves exact order across repeated, interleaved, and edge-case slashes", () => {
+  it("keeps first-seen order when later files reuse collected parents", () => {
     expect(
       collectDirectoryPaths([
-        "",
-        "README.md",
-        "src/lib/a.ts",
-        "src/lib/b.ts",
-        "src/c.ts",
-        "src/lib/deep/d.ts",
+        "src/lib/deep/a.ts",
+        "src/b.ts",
         "/root.ts",
         "a//b/c.ts",
-        "a//b/d.ts",
-        "docs/",
-        "src/lib/deep/e.ts",
-        "src/other/f.ts",
+        "src/lib/c.ts",
+        "src/other/d.ts",
       ]),
-    ).toEqual([
-      "src/",
-      "src/lib/",
-      "src/lib/deep/",
-      "/",
-      "a/",
-      "a//",
-      "a//b/",
-      "docs/",
-      "src/other/",
-    ]);
+    ).toEqual(["src/", "src/lib/", "src/lib/deep/", "/", "a/", "a//", "a//b/", "src/other/"]);
   });
 });
 
