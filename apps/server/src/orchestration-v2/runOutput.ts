@@ -32,10 +32,14 @@ const outputSchemaProblem = (schema: OutputSchema): string | null =>
 export const isProviderCommand = (message: {
   readonly text: string;
   readonly attachments?: ReadonlyArray<unknown> | undefined;
-}): boolean =>
-  (message.attachments?.length ?? 0) === 0 &&
-  (["/compact", "/logout"].includes(message.text.trim().toLowerCase()) ||
-    parseGoalCommand(message) !== null);
+}): boolean => {
+  if ((message.attachments?.length ?? 0) !== 0) return false;
+  const text = message.text.trim();
+  return (
+    text.startsWith("/") &&
+    (["/compact", "/logout"].includes(text.toLowerCase()) || parseGoalCommand(message) !== null)
+  );
+};
 
 /** Why a message cannot be asked for a result under this schema, or null when it can. */
 export const outputRequestProblem = (

@@ -128,14 +128,15 @@ describe("resolveUsageLimitsAfterProbe", () => {
     expect(resolveUsageLimitsAfterProbe({ published, probed: failed })).toBe(published);
     expect(resolveUsageLimitsAfterProbe({ published, probed: unsupported })).toBe(unsupported);
     expect(resolveUsageLimitsAfterProbe({ published: undefined, probed: failed })).toBe(failed);
-    const streamed = {
+    const streamed = applyUsageLimitsUpdate({
+      previous: undefined,
       checkedAt,
-      windows: [weekly],
-      unavailable: { reason: "probeFailed" as const },
-    };
+      update: { windows: [weekly] },
+    });
+    expect(streamed?.unavailable).toEqual({ reason: "probeFailed" });
     expect(resolveUsageLimitsAfterProbe({ published: streamed, probed: failed })).toBe(streamed);
     expect(
-      resolveUsageLimitsAfterProbe({ published: { ...streamed, windows: [] }, probed: failed }),
+      resolveUsageLimitsAfterProbe({ published: { ...streamed!, windows: [] }, probed: failed }),
     ).toBe(failed);
     // Windows that reset before the failed probe are dropped; with none left the failure shows.
     const later = { ...failed, checkedAt: session.resetsAt };

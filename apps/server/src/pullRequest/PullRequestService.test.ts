@@ -1,13 +1,18 @@
 import { SourceControlProviderKind } from "@t3tools/contracts";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+import { HttpClient, HttpClientResponse } from "effect/http";
 import type {
   OrchestrationProjectShell,
   PullRequestReviewCapabilities,
@@ -16,6 +21,10 @@ import type {
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { ProjectId, PullRequestOperationError } from "@t3tools/contracts";
 
+import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
+import { driver as bitbucketDriver } from "@t3tools/source-control-bitbucket/server/driver";
+import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
+import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 import {
   fakePullRequestProvider,
   fakeSourceControlProvider,
@@ -380,6 +389,101 @@ it.effect("lists GitHub Enterprise PRs for a stored unknown repository after hos
 function batchedChangeRequest(number: number, repository: string, updatedAt: string) {
   return { ...changeRequest(number, updatedAt), repository };
 }
+
+it.effect("reads each repository as the account its scope names", () =>
+  Effect.gen(function* () {
+    const viewerAsked: Array<string | undefined> = [];
+    const searches: Array<{ readonly viewer: string; readonly repositories: string }> = [];
+    const statsAsked: Array<ReadonlyArray<string>> = [];
+    // Two tokens belong to the personal login; they must still use separate batches.
+    const accountOf = (repository: string | undefined) =>
+      repository === "acme/web" || repository === "acme-labs/api" ? "work" : "personal";
+    const service = yield* makeService({
+      projects: [
+        project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" }),
+        project({ id: "p2", title: "api", workspaceRoot: "/b", repository: "acme-labs/api" }),
+        project({ id: "p3", title: "docs", workspaceRoot: "/c", repository: "acme/docs" }),
+        project({ id: "p4", title: "blog", workspaceRoot: "/d", repository: "me/blog" }),
+      ],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          // The host's own account is the empty scope.
+          credentialScope: ({ repository }) =>
+            Effect.succeed(
+              repository === "acme/docs"
+                ? "docs-token"
+                : accountOf(repository) === "work"
+                  ? "work"
+                  : "",
+            ),
+          getViewer: (input) =>
+            Effect.sync(() => {
+              viewerAsked.push(input.repository);
+              return accountOf(input.repository);
+            }),
+          listChangeRequestsAcross: (input) =>
+            Effect.sync(() => {
+              searches.push({
+                viewer: input.viewer,
+                repositories: input.repositories.toSorted().join(","),
+              });
+              return {
+                items: input.repositories.map((repository, index) => ({
+                  ...batchedChangeRequest(index + 1, repository, "2026-07-02T00:00:00Z"),
+                  author: { login: accountOf(repository), name: null, avatarUrl: null },
+                })),
+                truncated: false,
+              };
+            }),
+          listChangeRequestStats: (input) =>
+            Effect.sync(() => {
+              statsAsked.push(input.changeRequests.map((entry) => entry.repository));
+              return [];
+            }),
+        }),
+      ],
+    });
+
+    const result = yield* service.list({ state: "open", involvement: "all" });
+    assert.strictEqual(viewerAsked.length, 3);
+    // Each account's repositories share one search, whoever owns them.
+    assert.deepStrictEqual(
+      searches.toSorted((left, right) => left.viewer.localeCompare(right.viewer)),
+      [
+        { viewer: "personal", repositories: "acme/docs" },
+        { viewer: "personal", repositories: "me/blog" },
+        { viewer: "work", repositories: "acme-labs/api,acme/web" },
+      ],
+    );
+    // Every row names who it was read as, so each is "authored" by its own account.
+    assert.deepStrictEqual(
+      result.entries
+        .map((entry) => `${entry.repository} ${entry.viewer} ${entry.author?.login}`)
+        .toSorted(),
+      [
+        "acme-labs/api work work",
+        "acme/docs personal personal",
+        "acme/web work work",
+        "me/blog personal personal",
+      ],
+    );
+    assert.strictEqual(result.providers.length, 1);
+    assert.strictEqual(result.providers[0]?.configured, true);
+
+    yield* service.listStats({
+      refs: result.entries.map(({ projectId, repository, number }) => ({
+        projectId,
+        repository,
+        number,
+      })),
+    });
+    assert.deepStrictEqual(statsAsked.map((repositories) => repositories.toSorted()).toSorted(), [
+      ["acme-labs/api", "acme/web"],
+      ["acme/docs"],
+      ["me/blog"],
+    ]);
+  }),
+);
 
 it.effect("reads nothing from a host with no implementation, but reports it", () =>
   Effect.gen(function* () {
@@ -821,7 +925,11 @@ it.effect("routing verifies the current account on the requested host without ca
       providers: [
         fakePullRequestProvider(SourceControlProviderKind.make("github"), {
           getRoutingIdentity: (input) => {
-            assert.deepStrictEqual(input, { cwd: "/a", host: "github.example.test" });
+            assert.deepStrictEqual(input, {
+              cwd: "/a",
+              host: "github.example.test",
+              repository: "acme/web",
+            });
             return Effect.succeed({
               viewer,
               accountId: viewer === "first-account" ? "123" : "456",
@@ -1334,9 +1442,14 @@ it.effect("routes a hosted reference to another repository through a project on 
   Effect.gen(function* () {
     const seen: Array<{ cwd: string; repository: string; host: string }> = [];
     let projectReads = 0;
+    let failNextRead = false;
     const service = yield* makeService({
       onProjectRead: () => {
         projectReads += 1;
+        if (failNextRead) {
+          failNextRead = false;
+          throw new Error("transient project read failure");
+        }
       },
       projects: [
         project({ id: "frontend", title: "web", workspaceRoot: "/web", repository: "acme/web" }),
@@ -1373,6 +1486,14 @@ it.effect("routes a hosted reference to another repository through a project on 
     assert.strictEqual(projectReads, readsPerReference + 2);
     yield* read(11);
     assert.strictEqual(projectReads, readsPerReference * 2 + 2);
+
+    // A failed read is not replayed to later lookups in the same sweep.
+    const recovered = yield* service.withSharedProjectReads(
+      Effect.sync(() => {
+        failNextRead = true;
+      }).pipe(Effect.andThen(Effect.exit(read(12))), Effect.andThen(read(13))),
+    );
+    assert.strictEqual(recovered.number, 7);
   }),
 );
 
@@ -2101,6 +2222,31 @@ it.effect("deduplicates routed PR reports without dropping draft changes", () =>
       events.map((event) => event.number),
       [1, 1, 1, 1],
     );
+  }),
+);
+
+it.effect("shares artifact reads only for the same page and revision", () =>
+  Effect.gen(function* () {
+    let reads = 0;
+    const service = yield* makeService({
+      projects: [project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" })],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          getChangeRequestArtifacts: () =>
+            Effect.sync(() => {
+              reads += 1;
+              return { items: [], hasNextPage: false };
+            }),
+        }),
+      ],
+    });
+    const ref = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1, page: 1 };
+    yield* Effect.all([service.artifacts(ref), service.artifacts(ref)], { concurrency: 2 });
+    yield* service.artifacts(ref);
+    expect(reads).toBe(1);
+    yield* service.artifacts({ ...ref, page: 2 });
+    yield* service.artifacts({ ...ref, headSha: "a".repeat(40) });
+    expect(reads).toBe(3);
   }),
 );
 
@@ -3991,4 +4137,89 @@ it.effect(
       assert.strictEqual((yield* service.summary(refP2)).title, "Fresh v3");
       assert.strictEqual(summaryReads, readsBeforeV3 + 1);
     }),
+);
+
+it.effect("pauses anonymous Bitbucket reads and resumes background reads after connecting", () =>
+  Effect.gen(function* () {
+    const provider = SourceControlProviderKind.make("bitbucket");
+    const host = "bitbucket.org";
+    const detail =
+      "Bitbucket isn't connected. Add your Bitbucket token in Settings → Source control & issues.";
+    const rateLimits = yield* SourceControlRateLimit.make;
+    const settings = yield* TestSourceControlHost.TestSourceControlHostSettings;
+    const authorizations: Array<string | undefined> = [];
+    const { pullRequests } = yield* bitbucketDriver.make.pipe(
+      Effect.provideService(SourceControlRateLimit.SourceControlRateLimit, rateLimits),
+      Effect.provideService(
+        HttpClient.HttpClient,
+        HttpClient.make((request, url) =>
+          Effect.sync(() => {
+            const authorization = request.headers.authorization;
+            authorizations.push(authorization);
+            const response =
+              authorization === undefined
+                ? new Response(null, { status: 429, headers: { "retry-after": "60" } })
+                : url.pathname.endsWith("/user")
+                  ? Response.json({ nickname: "bitbucket-user" })
+                  : Response.json({ values: [] });
+            return HttpClientResponse.fromWeb(request, response);
+          }),
+        ),
+      ),
+    );
+    assert.isNotNull(pullRequests);
+    const service = yield* makeService({
+      projects: [
+        project({
+          id: "p1",
+          title: "web",
+          workspaceRoot: "/repo",
+          repository: "acme/web",
+          provider: "bitbucket",
+          host,
+        }),
+      ],
+      providers: [pullRequests],
+      rateLimits,
+    });
+    const unauthenticated = {
+      _tag: "PullRequestUnavailableError",
+      reason: "cli-unauthenticated",
+      provider,
+      requirement: detail,
+    };
+
+    expect(yield* Effect.flip(service.list({ state: "open" }))).toMatchObject(unauthenticated);
+    expect(yield* Effect.flip(service.list({ state: "open" }))).toMatchObject(unauthenticated);
+    expect(
+      yield* Effect.flip(
+        service.activity({ projectId: "p1" as ProjectId, repository: "acme/web", number: 1 }),
+      ),
+    ).toMatchObject(unauthenticated);
+    expect(authorizations).toEqual([undefined]);
+    expect(yield* rateLimits.check({ provider, host })).toBe(0);
+
+    yield* settings.update({
+      sourceControlHosts: { bitbucket: { accessToken: "saved-access-token" } },
+    });
+    expect(yield* service.list({ state: "open" })).toMatchObject({
+      viewers: { [host]: "bitbucket-user" },
+      errors: [],
+    });
+    expect(authorizations).toEqual([
+      undefined,
+      "Bearer saved-access-token",
+      "Bearer saved-access-token",
+    ]);
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        TestSourceControlHost.layer(),
+        NodeServices.layer,
+        NodeCrypto.layer,
+        FeatureFlags.layerTest(),
+        ConfigProvider.layer(ConfigProvider.fromUnknown({})),
+      ),
+    ),
+  ),
 );
