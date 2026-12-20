@@ -1,4 +1,4 @@
-import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
+import { foldSearchText } from "@t3tools/shared/path";
 
 export interface IssueLabelChoice {
   readonly name: string;
@@ -16,10 +16,8 @@ export function matchesIssueFilterQuery(
   ...fields: ReadonlyArray<string | null | undefined>
 ): boolean {
   if (needle.length === 0) return true;
-  const folded = foldPullRequestCompletionSearch(needle);
-  return fields.some(
-    (field) => field != null && foldPullRequestCompletionSearch(field).includes(folded),
-  );
+  const folded = foldSearchText(needle);
+  return fields.some((field) => field != null && foldSearchText(field).includes(folded));
 }
 
 export function issueFilterLabelChoices(

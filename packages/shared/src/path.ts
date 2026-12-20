@@ -128,10 +128,14 @@ export function foldLatinDiacritics(text: string): string {
 /** Lowercases and folds accented Latin letters, leaving marks on other scripts intact. */
 export function foldSearchText(text: string): string {
   if (!/[^\x00-\x7f]/.test(text)) return text.toLowerCase();
-  return text
-    .toLowerCase()
-    .normalize("NFC")
-    .replace(/\p{Script=Latin}\p{M}*/gu, (letter) => foldLatinDiacritics(letter));
+  return (
+    text
+      .toLowerCase()
+      .normalize("NFC")
+      .replace(/\p{Script=Latin}\p{M}*/gu, (letter) => foldLatinDiacritics(letter))
+      // A query ending in Σ lowercases to final ς, while longer names keep σ mid-word.
+      .replace(/ς/g, "σ")
+  );
 }
 
 export function newProjectFolderName(name: string): string {
