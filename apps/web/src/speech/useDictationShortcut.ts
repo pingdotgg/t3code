@@ -103,13 +103,13 @@ function inOtherShortcutTarget(targets: ShortcutTargets, id: symbol, event: Even
 // An open drawer, menu or find bar that does not host this editor dismisses on Escape first.
 // Every find bar takes Escape from inside it; the thread find bar also takes it from its own
 // chat pane and focus context, as useChatShortcuts does, and the stash drawer only from the
-// targets it handles.
+// targets it handles. A docked MCP app takes Escape only from inside it, to leave full screen.
 function openLayerOutside(
   target: Element,
   own: HTMLElement | null | undefined,
   modelPickerOpen: boolean,
 ) {
-  if (target.closest('[role="search"]')) return true;
+  if (target.closest('[role="search"],[data-mcp-app-docked]')) return true;
   const doc = target.ownerDocument;
   const pane = target.closest("[data-side-chat-pane]");
   const findTakesEscape = threadFindTakesEscape({

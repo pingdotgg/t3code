@@ -240,6 +240,28 @@ it("cancels dictation on Escape from a control the open stash drawer does not se
   await expect.element(screen.getByRole("list", { name: "Stashed prompts" })).toBeInTheDocument();
 });
 
+it("leaves Escape to a docked MCP app only from inside it", async () => {
+  const speech = recording();
+  await using screen = await render(
+    <>
+      <Probe speech={speech} />
+      <div data-mcp-app-fullscreen="" data-mcp-app-docked="">
+        <button type="button">Exit full screen</button>
+      </div>
+      <textarea aria-label="Composer" />
+    </>,
+  );
+  for (const [control, cancels] of [
+    [screen.getByRole("button", { name: "Exit full screen" }), 0],
+    [screen.getByLabelText("Composer"), 1],
+  ] as const) {
+    const element = control.element() as HTMLElement;
+    element.focus();
+    element.dispatchEvent(escape());
+    expect(speech.cancel).toHaveBeenCalledTimes(cancels);
+  }
+});
+
 it("leaves Escape to an open find bar unless the terminal has focus outside it", async () => {
   const speech = recording();
   await using screen = await render(
