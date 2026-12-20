@@ -724,6 +724,7 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
 
   const obtainAccessToken = Effect.fn("clientRuntime.managedRelay.obtainAccessToken")(
     function* (input: {
+      readonly startGeneration: number;
       readonly clerkToken: string;
       readonly scopes: ReadonlyArray<RelayDpopAccessTokenScope>;
       readonly thumbprint: string;
@@ -760,7 +761,7 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
       };
       const snapshot = yield* SynchronizedRef.get(cachedTokens);
       const cached =
-        resetsInFlight === 0
+        resetsInFlight === 0 && snapshot.generation === input.startGeneration
           ? snapshot.tokens.find((token) => tokenMatches(token, match))
           : undefined;
       if (cached) {
@@ -769,10 +770,9 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
         });
         return cached;
       }
-      const startGeneration = snapshot.generation;
       const result = yield* SynchronizedRef.modifyEffect(cachedTokens, (state) =>
         Effect.gen(function* () {
-          if (state.generation !== startGeneration) {
+          if (state.generation !== input.startGeneration) {
             return [Option.none<ManagedRelayAccessTokenCacheEntry>(), state] as const;
           }
           const lookupMillis = yield* Clock.currentTimeMillis;
@@ -829,6 +829,7 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
   );
 
   const authorize = Effect.fn("clientRuntime.managedRelay.authorize")(function* (input: {
+    readonly startGeneration: number;
     readonly clerkToken: string;
     readonly scopes: ReadonlyArray<RelayDpopAccessTokenScope>;
     readonly target: DpopProofTarget;
@@ -841,6 +842,7 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
     });
     const thumbprint = yield* signer.thumbprint;
     const token = yield* obtainAccessToken({
+      startGeneration: input.startGeneration,
       clerkToken: input.clerkToken,
       scopes: input.scopes,
       thumbprint,
@@ -859,8 +861,9 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
   });
 
   const invalidateAccessToken = Effect.fn("clientRuntime.managedRelay.invalidateAccessToken")(
-    function* (accessToken: string) {
+    function* (accessToken: string, startGeneration: number) {
       return yield* SynchronizedRef.modifyEffect(cachedTokens, (state) => {
+        if (state.generation !== startGeneration) return Effect.succeed([false, state] as const);
         const nextTokens = state.tokens.filter((token) => token.accessToken !== accessToken);
         if (nextTokens.length === state.tokens.length) {
           return Effect.succeed([false, state] as const);
@@ -882,12 +885,15 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
       authorization: ManagedRelayAuthorization,
     ) => Effect.Effect<A, ManagedRelayClientError>,
   ): Effect.Effect<A, ManagedRelayClientError> => {
-    const attempt = (refreshRejectedToken: boolean): Effect.Effect<A, ManagedRelayClientError> =>
-      authorize(input).pipe(
+    const attempt = (
+      startGeneration: number,
+      refreshRejectedToken: boolean,
+    ): Effect.Effect<A, ManagedRelayClientError> =>
+      authorize({ ...input, startGeneration }).pipe(
         Effect.flatMap((authorization) =>
           request(authorization).pipe(
             Effect.catchIf(isRejectedDpopAccessToken, (error) =>
-              invalidateAccessToken(authorization.accessToken).pipe(
+              invalidateAccessToken(authorization.accessToken, startGeneration).pipe(
                 Effect.tap((invalidated) =>
                   Effect.annotateCurrentSpan({
                     "relay.token_cache.invalidated": invalidated,
@@ -902,13 +908,17 @@ export const make = Effect.fn("ManagedRelayClient.make")(function* (
                       )
                     : Effect.void,
                 ),
-                Effect.andThen(refreshRejectedToken ? attempt(false) : Effect.fail(error)),
+                Effect.andThen(
+                  refreshRejectedToken ? attempt(startGeneration, false) : Effect.fail(error),
+                ),
               ),
             ),
           ),
         ),
       );
-    return attempt(true);
+    return SynchronizedRef.get(cachedTokens).pipe(
+      Effect.flatMap(({ generation }) => attempt(generation, true)),
+    );
   };
 
   const mobileRegistrationRequest = <A>(
