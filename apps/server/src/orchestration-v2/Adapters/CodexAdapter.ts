@@ -2948,13 +2948,17 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         const emitProviderEvent = (event: ProviderAdapter.ProviderAdapterEvent) =>
           Queue.offer(events, event).pipe(Effect.asVoid);
 
-        const markSteerRecorded = (
+        const markSteerRecorded = Effect.fn("CodexAdapter.markSteerRecorded")(function* (
           context: ActiveCodexTurnContext,
           clientId: string | null | undefined,
-        ) =>
-          Effect.forEach(recordCodexSteers(context, clientId), emitProviderEvent, {
-            discard: true,
-          });
+        ) {
+          const recorded = recordCodexSteers(context, clientId);
+          yield* Effect.forEach(recorded, emitProviderEvent, { discard: true });
+          // Codex abandons its own retry wait for a steer and sends a fresh request.
+          if (recorded.length > 0) {
+            yield* closeProviderRetry(context, "interrupted", yield* DateTime.now);
+          }
+        });
 
         // Every Codex thread shares this session, so a phase names the one thread it describes.
         // Once a turn opens Codex may answer without its servers, so only a thread still
@@ -3175,17 +3179,15 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             return emitGoalUpdate(nativeThreadId);
           });
 
-        // Only new model output proves recovery; local item/completed can arrive during upstream retries.
-        // Runs on every model output frame and is almost always a no-op; only a pending retry gets a span.
-        const completeProviderRetry = Effect.fnUntraced(function* (
+        const closeProviderRetry = Effect.fnUntraced(function* (
           context: ActiveCodexTurnContext,
+          status: "completed" | "interrupted",
           updatedAt: DateTime.Utc,
         ) {
-          // A native goal follow-up can make progress after its retry row has closed.
-          context.modelOutputSinceLateInterrupt ??= true;
           const providerRetry = yield* Ref.modify(providerRetries, (current) => {
             const retry = current.get(context.providerTurnId);
-            if (retry === undefined) {
+            // A steer does not end a retry T3 Code runs itself, which carries its context.
+            if (retry === undefined || (status === "interrupted" && retry.context !== undefined)) {
               return [undefined, current] as const;
             }
             const updated = new Map(current);
@@ -3199,9 +3201,18 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           yield* emitProviderEvent({
             type: "turn_item.updated",
             driver: CODEX_PROVIDER,
-            turnItem: codexRetryTurnItem(context, providerRetry, "completed", updatedAt),
-          }).pipe(Effect.withSpan("CodexAdapter.completeProviderRetry"));
+            turnItem: codexRetryTurnItem(context, providerRetry, status, updatedAt),
+          }).pipe(Effect.withSpan("CodexAdapter.closeProviderRetry"));
         });
+
+        // Only new model output proves recovery; local item/completed can arrive during upstream retries.
+        // Runs on every model output frame and is almost always a no-op; only a pending retry gets a span.
+        const completeProviderRetry = (context: ActiveCodexTurnContext, updatedAt: DateTime.Utc) =>
+          Effect.suspend(() => {
+            // A native goal follow-up can make progress after its retry row has closed.
+            context.modelOutputSinceLateInterrupt ??= true;
+            return closeProviderRetry(context, "completed", updatedAt);
+          });
 
         const registerRootTurn = Effect.fn("CodexAdapter.registerRootTurn")(function* (input: {
           readonly turnInput: ProviderAdapter.ProviderAdapterTurnInput;
