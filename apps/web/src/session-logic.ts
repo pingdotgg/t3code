@@ -685,7 +685,7 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
         id: item.id,
         kind: "work",
         createdAt,
-        entry: {
+        entry: reusableWorkEntries?.get(row) ?? {
           id: item.id,
           createdAt,
           runId: item.runId,
