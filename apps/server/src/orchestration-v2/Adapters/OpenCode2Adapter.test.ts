@@ -1441,6 +1441,122 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  it.effect("recovers every thread's shells at once when a reconnected server stalls", () =>
+    Effect.gen(function* () {
+      const listing = yield* Queue.unbounded<void>();
+      const ended = msgList([idleMsg("msg_idle_gap", "succeeded", 3), userMsg(PROMPT_ID, "hi")], {
+        limit: "50",
+      });
+      let stalled = false;
+      const { thread } = yield* openResumed(
+        [
+          ...promptSeq("<any>", PROMPT_ID),
+          execStart(),
+          ...subagentStart(SESSION, "call-background", CHILD, "Sleep"),
+          returnedRunning(),
+          execStart(CHILD),
+          { type: "runtime_exit", status: "success" },
+          out("event.subscribe"),
+          ...emptyShells,
+          ...emptyShells,
+          ...activeSeq(),
+          ...ended,
+        ],
+        {
+          version: "2.2.1",
+          beforeResponse: (p) =>
+            stalled && p === "/api/shell"
+              ? Queue.offer(listing, undefined).pipe(Effect.andThen(Effect.never))
+              : Effect.void,
+        },
+      );
+      stalled = true;
+      const turn = yield* thread.startTurn("hi");
+      // Both lists are in flight before any deadline passes, so one deadline covers every thread.
+      yield* Queue.take(listing);
+      yield* Queue.take(listing);
+      yield* TestClock.adjust("5 seconds");
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+    }),
+  );
+
+  it.effect("fails the session when reconnecting dies", () =>
+    Effect.gen(function* () {
+      let broken = false;
+      const { harness, thread } = yield* openResumed(
+        [...promptSeq(), { type: "runtime_exit", status: "success" }, out("event.subscribe")],
+        {
+          beforeResponse: (p) =>
+            broken && p === "/api/event" ? Effect.die("reconnect defect") : Effect.void,
+        },
+      );
+      broken = true;
+      const turn = yield* thread.startTurn("hi");
+      assert.equal((yield* turn.awaitTerminal()).status, "failed");
+      assert.equal(harness.session.providerSession.status, "error");
+    }),
+  );
+
+  it.effect("attaches a shell found late in recovery to the turn that launched it", () =>
+    Effect.gen(function* () {
+      const id = "sh_gap";
+      const info = shellInfo(id);
+      const [listing, resume] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+      const gate = makeProviderReplayGate(["shell-exit"]);
+      let held = false;
+      const { harness, thread } = yield* openResumed(
+        [
+          ...promptSeq("<any>", PROMPT_ID),
+          execStart(),
+          { type: "runtime_exit", status: "success" },
+          out("event.subscribe"),
+          ...req("shell.list", "<any>", dirResp([info])),
+          ...req("shell.get", { id }, dirResp(info)),
+          ...shellOut("gap", 3, 3, { id, cursor: "0" }),
+          ...activeSeq(),
+          ...msgList([idleMsg("msg_idle_gap", "succeeded", 3), userMsg(PROMPT_ID, "hi")], {
+            limit: "50",
+          }),
+          ...promptSeq(),
+          execStart(),
+          ev("shell.exited", { id, exit: 0, status: "exited" }, "shell-exit"),
+          ...shellOut("", 3, 3, { id, cursor: "3" }),
+          execOk(),
+        ],
+        {
+          version: "2.2.1",
+          replayGate: gate,
+          beforeResponse: (p) =>
+            held && p === "/api/shell"
+              ? Deferred.succeed(listing, undefined).pipe(Effect.andThen(Deferred.await(resume)))
+              : Effect.void,
+        },
+      );
+      held = true;
+      const first = yield* thread.startTurn("hi");
+      yield* Deferred.await(listing);
+      // Sent while the list is still unanswered; it must not start until the shell has its turn.
+      const second = yield* thread.startTurn("again").pipe(Effect.forkScoped);
+      yield* Deferred.succeed(resume, undefined);
+      assert.equal((yield* first.awaitTerminal()).status, "completed");
+      const next = yield* Fiber.join(second);
+      yield* next.awaitStarted();
+      gate.release("shell-exit");
+      assert.equal((yield* next.awaitTerminal()).status, "completed");
+      const commands = harness
+        .eventsOf("turn_item.updated")
+        .flatMap((e) => (e.turnItem.type === "command_execution" ? [e.turnItem] : []));
+      assert.deepEqual(
+        commands.map((c) => c.status),
+        ["running", "completed"],
+      );
+      const providerTurnId = yield* first.providerTurnId;
+      assert.isTrue(
+        commands.every((c) => c.runId === first.runId && c.providerTurnId === providerTurnId),
+      );
+    }),
+  );
+
   it.effect.each([false, true])(
     "handles background subagents on interrupt (userStop=%s)",
     (userStop) =>
