@@ -230,6 +230,10 @@ it.layer(NodeServices.layer)("t3 install", (it) => {
         yield* fs.writeFileString(path.join(outside, "t3"), "", { mode: 0o755 });
         yield* fs.writeFileString(path.join(outside, "bin/t3"), "", { mode: 0o755 });
         yield* fs.symlink(path.join(outside, "d0/d1/d2"), path.join(runtimeDir, "versions/evil"));
+        yield* fs.makeDirectory(path.join(runtimeDir, "versions/0.0.1\\tools"));
+        yield* fs.writeFileString(path.join(runtimeDir, "versions/0.0.1\\tools/t3"), "", {
+          mode: 0o755,
+        });
 
         const replaced = <E>(write: Effect.Effect<void, E>) =>
           Effect.gen(function* () {
@@ -265,6 +269,8 @@ it.layer(NodeServices.layer)("t3 install", (it) => {
           // On POSIX this is one literal filename in binDir, not a path up to the runtime.
           "..\\.t3\\runtime\\versions\\0.0.1\\t3",
           "../alias/runtime/versions/0.0.1\\t3",
+          // A backslash inside the version directory, followed by a real separator.
+          "../alias/runtime/versions/0.0.1\\tools/t3",
           path.join(outside, "t3"),
         ];
         for (const bad of rejected) {

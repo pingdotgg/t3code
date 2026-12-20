@@ -825,6 +825,7 @@ export function isVersionExecutable(
     rest.length === 0 &&
     !!version &&
     !version.startsWith("..") &&
+    !version.includes("\\") &&
     executable !== undefined &&
     /^t3(?:\.exe)?$/i.test(executable)
   );
