@@ -380,3 +380,83 @@ it("shows a queued follow-up to a linked-environment thread in that thread's one
   // Previous agents stays collapsed, so every visible row is in the active group.
   expect(screen.getByRole("button", { name: /Remote work/ }).all()).toHaveLength(1);
 });
+
+const staleTask = (
+  parentThreadId: ThreadId,
+  title: string,
+  minute: number,
+  status: "running" | "completed" = "running",
+) => ({
+  id: NodeId.make(`${title}-${minute}`),
+  threadId: parentThreadId,
+  childThreadId: ThreadId.make(title),
+  origin: "app_owned",
+  driver: "claudeAgent",
+  title,
+  prompt: title,
+  status,
+  startedAt: DateTime.makeUnsafe(`2026-12-17T12:${minute}:00Z`),
+  completedAt:
+    status === "completed" ? DateTime.makeUnsafe(`2026-12-17T12:${minute + 1}:00Z`) : null,
+  updatedAt: DateTime.makeUnsafe(`2026-12-17T12:${minute}:00Z`),
+  result: null,
+});
+
+it("a newer completed task for a local child retires its older running task", async () => {
+  setup();
+  const projection = makeThreadProjectionFixture();
+  state.projection = {
+    ...projection,
+    subagents: [
+      staleTask(projection.thread.id, "Superseded", 20, "completed"),
+      staleTask(projection.thread.id, "Superseded", 10),
+    ],
+  };
+  await using screen = await render(
+    <ThreadRelationshipsPanel
+      environmentId={environmentId}
+      threadId={projection.thread.id}
+      showLineage
+      showSideChats={false}
+    />,
+  );
+  await expect.element(screen.getByRole("button", { name: /Previous agents/ })).toBeVisible();
+  expect(screen.getByText(/running/).all()).toHaveLength(0);
+});
+
+it("the family response retires a stale running task but not one started after it", async () => {
+  setup();
+  const projection = makeThreadProjectionFixture();
+  state.projection = {
+    ...projection,
+    subagents: [
+      staleTask(projection.thread.id, "Omitted", 10),
+      staleTask(projection.thread.id, "Followup", 30),
+    ],
+  };
+  const finished = (title: string) => ({
+    id: ThreadId.make(title),
+    title,
+    lineage: {
+      parentThreadId: projection.thread.id,
+      rootThreadId: projection.thread.id,
+      relationshipToParent: "subagent" as const,
+    },
+    activeRunId: null,
+    activityRunStatus: null,
+    latestRunStartedAt: DateTime.makeUnsafe("2026-12-17T12:20:00Z"),
+    latestRunCompletedAt: DateTime.makeUnsafe("2026-12-17T12:21:00Z"),
+    status: "completed",
+  });
+  state.family = { threads: [finished("Omitted"), finished("Followup")] } as never;
+  await using screen = await render(
+    <ThreadRelationshipsPanel
+      environmentId={environmentId}
+      threadId={projection.thread.id}
+      showLineage
+      showSideChats={false}
+    />,
+  );
+  await expect.element(screen.getByText(/^Lineage/)).toHaveTextContent("Lineage · 1 running");
+  await expect.element(screen.getByRole("button", { name: /^Followup/ })).toBeVisible();
+});
