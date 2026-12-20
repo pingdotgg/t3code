@@ -1838,14 +1838,27 @@ const make = Effect.gen(function* () {
             () => Effect.succeed(false),
           ),
         );
-        // Threads bound to another checkout or a subdirectory inside the removed folder share it.
-        const threadsElsewhereInFolder = (keys: ReadonlyArray<string>) =>
-          Effect.filter(keys, (key) =>
-            key === worktreeKey ? Effect.succeed(false) : occupies(guardedPaths, key),
-          ).pipe(Effect.map((nested) => nested.length));
+        // A link can point outside the folder, or its original destination can be relinked into it.
+        const threadsElsewhereInFolder = Effect.fnUntraced(function* (
+          bindings: ReadonlyArray<{ readonly worktreePath: string | null }>,
+          keys: ReadonlyArray<string>,
+        ) {
+          let count = 0;
+          for (const [index, binding] of bindings.entries()) {
+            const key = keys[index]!;
+            const stored = binding.worktreePath!;
+            if (key === worktreeKey) continue;
+            if (
+              (stored !== key && guardedPaths.some((root) => inside(root, stored))) ||
+              (yield* occupies(guardedPaths, key))
+            )
+              count++;
+          }
+          return count;
+        });
         if (!exists) return;
         if (deleted && !settings.worktreeOnDelete) return keep("no rules apply");
-        const elsewhere = yield* threadsElsewhereInFolder(liveKeys);
+        const elsewhere = yield* threadsElsewhereInFolder(liveThreads, liveKeys);
         if (elsewhere > 0 || (members.length > 1 && worktreeOwner(members) === undefined))
           return keep(`shared by ${members.length + elsewhere} threads`);
         if (project === undefined) return keep("project is unavailable");
@@ -1930,7 +1943,7 @@ const make = Effect.gen(function* () {
             canonical(binding.worktreePath),
           );
           const latest = bindings.filter((_binding, index) => bindingKeys[index] === worktreeKey);
-          const latestElsewhere = yield* threadsElsewhereInFolder(bindingKeys);
+          const latestElsewhere = yield* threadsElsewhereInFolder(bindings, bindingKeys);
           if (latestElsewhere > 0) return `shared by ${members.length + latestElsewhere} threads`;
           if (yield* hasTerminal(guardedPaths)) return waitForStop("open terminal");
           const latestThreadIds = fresh

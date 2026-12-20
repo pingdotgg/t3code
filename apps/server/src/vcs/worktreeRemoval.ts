@@ -109,6 +109,7 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
   readonly worktreePath: string;
   readonly force: boolean;
   readonly allowUntracked?: boolean;
+  readonly checkUnused?: Effect.Effect<string | null> | undefined;
   readonly execute: GitVcsDriver.GitVcsDriver["Service"]["execute"];
   readonly run: (args: ReadonlyArray<string>, cwd: string) => Effect.Effect<A, E, R>;
 }) {
@@ -156,7 +157,13 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
     Effect.map((info) => info.type === "File"),
     Effect.orElseSucceed(() => false),
   );
+  const checkUnused = Effect.gen(function* () {
+    if (!input.checkUnused) return;
+    const reason = yield* input.checkUnused;
+    if (reason !== null) return yield* refuse(reason);
+  });
   if (!linked) {
+    yield* checkUnused;
     return yield* input.run(
       [
         // Git's own check honors status.showUntrackedFiles=no and would delete untracked files.
@@ -300,6 +307,8 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
       );
   }
 
+  // Git's status and registration checks can outlast the caller's last binding read.
+  yield* checkUnused;
   const failedToDelete = (cause: unknown) => refuse(`failed to delete '${worktreePath}'`, cause);
   const folderFailure = yield* removeFolder(worktreePath).pipe(
     Effect.mapError(failedToDelete),

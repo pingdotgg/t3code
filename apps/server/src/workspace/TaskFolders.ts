@@ -1027,12 +1027,14 @@ const make = Effect.gen(function* () {
     force: boolean,
     deleteBranch: string | undefined,
     allowUntracked = false,
+    checkUnused?: Effect.Effect<string | null>,
   ) {
     yield* git.removeWorktree({
       cwd: checkout.repositoryPath,
       path: checkout.worktreePath,
       force,
       allowUntracked,
+      checkUnused,
     });
     if (deleteBranch !== undefined) {
       yield* git
@@ -1112,22 +1114,21 @@ const make = Effect.gen(function* () {
     if (typeof reason === "string")
       return { removed, kept: [{ path: taskFolder.projectPath, reason }] };
     if (reason !== null) return yield* reason;
-    const blockedBeforeRemoval = Effect.fnUntraced(function* (path: string) {
+    const removalBlock = Effect.fnUntraced(function* (path: string) {
       const block = yield* checkUnused;
-      if (block === null) return false;
-      kept.push(
-        isTaskFolderError(block)
-          ? { path, reason: block.detail, failed: true }
-          : { path, reason: block },
-      );
-      return true;
+      if (block === null) return null;
+      const entry = isTaskFolderError(block)
+        ? { path, reason: block.detail, failed: true }
+        : { path, reason: block };
+      kept.push(entry);
+      return entry.reason;
     });
     const removeOne = Effect.fnUntraced(function* (checkout: TaskFolderCheckout) {
       if (!(yield* exists(checkout.worktreePath))) {
         // Before layout, a missing checkout is one Git never made. A prune then could delete a
         // concurrent `git worktree add`'s folder before Git locks it.
         if (laidOut) {
-          if (yield* blockedBeforeRemoval(checkout.worktreePath)) return false;
+          if ((yield* removalBlock(checkout.worktreePath)) !== null) return false;
           yield* git
             .pruneWorktrees({ cwd: checkout.repositoryPath })
             .pipe(Effect.ignoreCause({ log: true }));
@@ -1139,7 +1140,7 @@ const make = Effect.gen(function* () {
         kept.push({ path: checkout.worktreePath, reason: keep });
         return false;
       }
-      if (yield* blockedBeforeRemoval(checkout.worktreePath)) return false;
+      if ((yield* removalBlock(checkout.worktreePath)) !== null) return false;
       return yield* removeCheckout(
         checkout,
         force,
@@ -1148,12 +1149,14 @@ const make = Effect.gen(function* () {
           ? undefined
           : input.deleteBranch,
         allowUntracked,
+        input.checkUnused && removalBlock(checkout.worktreePath),
       ).pipe(
         Effect.as(true),
         Effect.tap(() => Effect.sync(() => removed.push(checkout.worktreePath))),
         Effect.catch((cause) =>
           Effect.sync(() => {
-            kept.push({ path: checkout.worktreePath, reason: failureDetail(cause) });
+            if (blocked === null)
+              kept.push({ path: checkout.worktreePath, reason: failureDetail(cause) });
             return false;
           }),
         ),
@@ -1209,12 +1212,12 @@ const make = Effect.gen(function* () {
     } else if (!projectHoldsKept) {
       // A folder that stays keeps its links: restoring relinks only a folder that is gone.
       if (yield* holdsOnlyLinks(projectPath).pipe(Effect.orElseSucceed(() => false))) {
-        if (yield* blockedBeforeRemoval(projectPath)) return { removed, kept };
+        if ((yield* removalBlock(projectPath)) !== null) return { removed, kept };
         projectGone = yield* removeLinks(projectPath).pipe(Effect.orElseSucceed(() => false));
       }
       if (!projectGone && input.force && input.inspect === undefined) {
         // Forced: what is left are files the thread wrote beside the links.
-        if (yield* blockedBeforeRemoval(projectPath)) return { removed, kept };
+        if ((yield* removalBlock(projectPath)) !== null) return { removed, kept };
         projectGone = yield* fileSystem.remove(projectPath, { recursive: true, force: true }).pipe(
           Effect.as(true),
           Effect.orElseSucceed(() => false),
@@ -1224,11 +1227,11 @@ const make = Effect.gen(function* () {
       else kept.push({ path: projectPath, reason: "has files that exist only in this folder" });
     }
     if (kept.length === 0) {
-      if (taskFolder.root !== projectPath && (yield* blockedBeforeRemoval(taskFolder.root)))
+      if (taskFolder.root !== projectPath && (yield* removalBlock(taskFolder.root)) !== null)
         return { removed, kept };
       let rootGone = yield* removeLinks(taskFolder.root).pipe(Effect.orElseSucceed(() => false));
       if (!rootGone && input.force && input.inspect === undefined) {
-        if (yield* blockedBeforeRemoval(taskFolder.root)) return { removed, kept };
+        if ((yield* removalBlock(taskFolder.root)) !== null) return { removed, kept };
         rootGone = yield* fileSystem.remove(taskFolder.root, { recursive: true, force: true }).pipe(
           Effect.as(true),
           Effect.orElseSucceed(() => false),
