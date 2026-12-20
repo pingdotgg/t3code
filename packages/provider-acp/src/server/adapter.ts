@@ -2163,6 +2163,7 @@ interface ActiveAcpTurn {
   finalizedStatus: "completed" | "interrupted" | "failed" | "cancelled" | null;
   promptSettled: boolean;
   promptSettledStatus: "completed" | "interrupted" | "failed" | "cancelled" | null;
+  replacedTurnId?: OrchestrationV2ProviderTurn["id"];
   stopCloseFailure?: OrchestrationV2ProviderFailure;
   workAccepted: boolean;
   /** Settles with the turn's latest prompt; a prompt-steer replaces a settled one. */
@@ -13213,7 +13214,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               });
             }
             yield* Ref.set(activeTurn, context);
-            yield* Ref.set(lastPromptedTurn, context);
+            const prior = yield* Ref.getAndSet(lastPromptedTurn, context);
+            // Stop may still target the last stored turn while its replacement waits to be stored.
+            if (sessionToClose === requestedSessionId && prior?.input.runId === turnInput.runId) {
+              context.replacedTurnId = prior.providerTurnId;
+            }
             yield* Ref.set(stoppedRunQuarantine, false);
             const runningTurn = providerTurnPayload(context, "running", null);
             yield* emitProviderEvent({
@@ -14289,7 +14294,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                         turnInput.requestRuntimeRestart === true &&
                         (followsAgentWorkState || sessionToClose === stopSessionId) &&
                         (interruptContext === null ||
-                          interruptContext.providerTurnId === turnInput.providerTurnId)
+                          interruptContext.providerTurnId === turnInput.providerTurnId ||
+                          interruptContext.replacedTurnId === turnInput.providerTurnId)
                       ) {
                         // ACP cancel leaves native children alive; close confirms session-wide Stop.
                         pendingStopCloseTurn = interruptContext;

@@ -15813,14 +15813,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         .pipe(mapDispatchError(command));
       // A pre-start result confirms only the replacement was cancelled, not its predecessor's children.
       const result = turnItems.find((item) => item.type === "run_interrupt_result");
-      if (
-        result !== undefined &&
-        (attempt.status !== "superseded" || result.providerTurnId !== null)
-      )
-        return;
+      if (result && (attempt.status !== "superseded" || result.providerTurnId !== null)) return;
       const request = turnItems.find((item) => item.type === "run_interrupt_request");
       if (request?.type !== "run_interrupt_request" || request.unresponsiveAt !== undefined) return;
       const now = yield* DateTime.now;
+      const message =
+        "The agent did not confirm that it stopped. Background work may still be running.";
       yield* emit(
         events,
         command,
@@ -15831,15 +15829,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(request.nodeId === null ? {} : { nodeId: request.nodeId }),
         providerInstanceId: attempt.providerInstanceId,
         occurredAt: now,
-        payload:
-          result === undefined
-            ? { ...request, unresponsiveAt: now, updatedAt: now }
-            : {
-                ...result,
-                message:
-                  "The agent did not confirm that it stopped. Background work may still be running.",
-                updatedAt: now,
-              },
+        payload: result
+          ? { ...result, message, updatedAt: now }
+          : { ...request, unresponsiveAt: now, updatedAt: now },
       });
     },
   );
