@@ -83,6 +83,7 @@ const SearchRequest = Schema.Struct({
     Schema.Array(
       Schema.Struct({
         token: Schema.String,
+        asciiToken: Schema.optional(Schema.String),
         accentInsensitive: Schema.String,
         needsGlob: Schema.Boolean,
       }),
@@ -228,6 +229,13 @@ function buildMessageSearch(
       : [...long.filter((token) => token.length > 2 || !cjkWords.includes(token)), ...narrowing]
     ).map((token) => ({
       token,
+      // The only ASCII spelling admitted by each Latin GLOB class, ignoring case.
+      asciiToken:
+        NON_ASCII.test(token) && !token.includes("\0") && isLatinSubstringToken(token)
+          ? Array.from(token, (char) =>
+              ACCENTED_LATIN.has(char) ? foldSearchQuery(char) : char,
+            ).join("")
+          : undefined,
       accentInsensitive: accentInsensitiveGlob(token),
       needsGlob: Array.from(token).some(
         (char) => ACCENTED_LATIN.has(char) || (NON_ASCII.test(char) && char.toUpperCase() !== char),
@@ -388,6 +396,24 @@ export const messageHitsQuery = (
     cjkMatch === null ? "orchestration_v2_message_search" : "orchestration_v2_message_cjk_search",
   );
   const indexMatch = cjkMatch ?? match;
+  const substringMissWithGlob = sql`
+    instr(lower(message.text), json_extract(substring.value, '$.token')) = 0
+      AND NOT (
+        (json_extract(substring.value, '$.needsGlob') OR ${sql.literal(MESSAGE_HOLDS_ACCENTED_LATIN)})
+        AND message.text GLOB json_extract(substring.value, '$.accentInsensitive')
+      )
+  `;
+  // Only accented Latin filters have an ASCII alternative. Keep plain searches
+  // free of per-message length checks.
+  const substringMiss = substrings.includes('"asciiToken":')
+    ? sql`CASE
+        -- Equal UTF-8 byte and character counts exclude multibyte text and NULs.
+        WHEN json_extract(substring.value, '$.asciiToken') IS NOT NULL
+          AND length(message.text) = length(CAST(message.text AS BLOB))
+        THEN instr(lower(message.text), json_extract(substring.value, '$.asciiToken')) = 0
+        ELSE ${substringMissWithGlob}
+      END`
+    : substringMissWithGlob;
   const everyThread =
     projectIds === null
       ? sql`INDEXED BY orchestration_v2_projection_threads_active_shell_idx`
@@ -519,11 +545,7 @@ export const messageHitsQuery = (
             AND NOT EXISTS (
               SELECT 1 FROM (SELECT ${unaccentedMessageSearchText(sql)} AS text) AS message,
                 json_each(${substrings}) AS substring
-              WHERE instr(lower(message.text), json_extract(substring.value, '$.token')) = 0
-                AND NOT (
-                  (json_extract(substring.value, '$.needsGlob') OR ${sql.literal(MESSAGE_HOLDS_ACCENTED_LATIN)})
-                  AND message.text GLOB json_extract(substring.value, '$.accentInsensitive')
-                )
+              WHERE ${substringMiss}
             )
           `
       }
