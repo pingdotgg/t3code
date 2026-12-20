@@ -256,6 +256,25 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layer))("Codex model discove
           credentials: { LAB: "fixture" },
           request: async () => Response.json({ data: [{ id: "private" }] }, { status }),
         };
+        const checks = makeCodexCatalogProbe(secured);
+        let probes = 0;
+        const check = checks.check((next, onRoute) => {
+          probes++;
+          const pinnedPath = explicitCatalog(next.launchArgs)!;
+          onRoute?.({ url: config.modelCatalogUrl!, key: "LAB", pinnedPath });
+          return pinnedPath === pinned ? ready("seed") : ready("private");
+        });
+        const initial = yield* check;
+        assert.notStrictEqual(initial.settings.launchArgs, settings.launchArgs);
+        probes = 0;
+        const refreshed = yield* check;
+        assert.strictEqual(refreshed.settings.launchArgs, initial.settings.launchArgs);
+        assert.strictEqual(probes, 1);
+        status = 403;
+        const denied = yield* check;
+        assert.strictEqual(denied.settings.launchArgs, settings.launchArgs);
+        assert.deepStrictEqual(denied.draft.models, [{ slug: "pinned" }, { slug: "seed" }]);
+        status = 200;
         const session = yield* makeCodexDiscovery(secured);
         const accepted = yield* probeDiscoveredCatalog(session, () => ready("private"));
         assert.notStrictEqual(accepted.settings, protectedConfig);

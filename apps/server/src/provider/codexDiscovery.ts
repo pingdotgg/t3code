@@ -44,6 +44,12 @@ export function explicitCatalog(args: string) {
   return decoded;
 }
 
+const catalogFromArgs = (args: string) =>
+  Effect.try({
+    try: () => explicitCatalog(args),
+    catch: () => new ModelCatalogError({ reason: "Invalid catalog path." }),
+  });
+
 export function discoveredCodexModels(
   rows: readonly CatalogModel[],
   pinned: readonly Readonly<Record<string, unknown>>[],
@@ -171,10 +177,7 @@ export const makeCodexDiscovery = Effect.fn("CodexDiscovery.make")(function* (in
     const rows = yield* fetchConfiguredModels(config, input.credentials, input.request);
     if (!rows.some(compatible))
       return yield* new ModelCatalogError({ reason: "No compatible models." });
-    const pinnedPath = yield* Effect.try({
-      try: () => input.pinnedPath || explicitCatalog(config.launchArgs),
-      catch: () => new ModelCatalogError({ reason: "Invalid catalog path." }),
-    });
+    const pinnedPath = input.pinnedPath || (yield* catalogFromArgs(config.launchArgs));
     const pinned = pinnedPath ? (yield* read(pinnedPath)).models : [];
     if (pinnedPath && !validCatalog(pinned))
       return yield* new ModelCatalogError({ reason: "Invalid pinned catalog." });
@@ -279,7 +282,9 @@ export function resolveDiscoveryTarget(config: CodexSettings, route: Route) {
 
 export function makeCodexCatalogProbe(input: Parameters<typeof makeCodexDiscovery>[0]) {
   const { config } = input;
-  let current: { target: NonNullable<Route>; discovery: Discovery } | undefined;
+  let current:
+    | { target: NonNullable<Route>; discovery: Discovery; settings: CodexSettings }
+    | undefined;
   const allowed = () => allowsDiscovery(config, input.environment);
   const check = Effect.fn("CodexDiscovery.check")(function* <
     Draft extends { status: string; models: readonly { slug: string }[] },
@@ -295,14 +300,25 @@ export function makeCodexCatalogProbe(input: Parameters<typeof makeCodexDiscover
       current = undefined;
       return { draft: yield* probe(config), settings: config, active: false };
     }
+    // A CLI pin is known without config/read. Probe the accepted catalog first so an
+    // unchanged revision needs only one launch. Preserve the seed path for the next merge.
+    const pin = yield* catalogFromArgs(config.launchArgs).pipe(
+      Effect.orElseSucceed(() => undefined),
+    );
+    const previous = pin && config.modelCatalogUrl ? current : undefined;
+    const initial = previous?.settings ?? config;
     let route: Route;
-    const original = yield* probe(config, (value) => {
-      route = value;
+    const original = yield* probe(initial, (value) => {
+      route = value && previous ? { ...value, pinnedPath: previous.target.pinnedPath } : value;
     });
     const target = resolveDiscoveryTarget(config, route);
     if (!target || !allowed()) {
       current = undefined;
-      return { draft: original, settings: config, active: false };
+      return {
+        draft: initial === config ? original : yield* probe(config),
+        settings: config,
+        active: false,
+      };
     }
     if (
       !current ||
@@ -315,15 +331,16 @@ export function makeCodexCatalogProbe(input: Parameters<typeof makeCodexDiscover
         pinnedPath: target.pinnedPath,
         config: { ...config, modelCatalogUrl: target.url, modelCatalogApiKeyEnv: target.key },
       });
-      current = { target, discovery };
+      current = { target, discovery, settings: config };
     }
     const { discovery } = current;
     const result = yield* probeDiscoveredCatalog(
       discovery,
       (settings) =>
-        settings.launchArgs === config.launchArgs ? Effect.succeed(original) : probe(settings),
+        settings.launchArgs === initial.launchArgs ? Effect.succeed(original) : probe(settings),
       !config.modelCatalogUrl,
     );
+    current.settings = result.settings;
     return { ...result, active: discovery.enabled && allowed() };
   });
   return { check, enabled: () => allowed() && current?.discovery.enabled === true };
