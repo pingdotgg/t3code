@@ -97,7 +97,8 @@ export function ResetCredits(props: {
     (result) => sessionHasScope(result, AuthProvidersManageScope),
   );
   const [busy, setBusy] = useState(false);
-  const [confirming, setConfirming] = useState<string | null>(null);
+  // The choice as it was offered, so confirming checks that credit's own expiry.
+  const [confirming, setConfirming] = useState<ResetCreditChoice | null>(null);
   const [status, setStatus] = useState<string | null>(null);
 
   const redeem = async (choice: ResetCreditChoice) => {
@@ -131,7 +132,7 @@ export function ResetCredits(props: {
             <Text fontSize={12} color={theme.tertiary} numberOfLines={0} layout={{ flexShrink: 1 }}>
               {choice.summary}
             </Text>
-            {choice.availableCount > 0 && confirming !== choice.key ? (
+            {choice.availableCount > 0 && confirming?.key !== choice.key ? (
               <PillButton
                 label={
                   busy
@@ -139,21 +140,21 @@ export function ResetCredits(props: {
                     : choice.actionLabel
                 }
                 disabled={busy || !canManage}
-                onPress={() => setConfirming(choice.key)}
+                onPress={() => setConfirming(choice)}
               />
             ) : null}
           </View>
-          {confirming === choice.key ? (
+          {confirming !== null && confirming.key === choice.key && choice.availableCount > 0 ? (
             <View layout={{ gap: 8 }}>
               <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
                 {m(msg("Use a reset credit?"))}
               </Text>
               <Text fontSize={14} color={theme.secondary} numberOfLines={0}>
-                {choice.confirmDescription}
+                {confirming.confirmDescription}
               </Text>
               <View layout={{ flexDirection: "row", gap: 8 }}>
                 <PillButton label={m(msg("Cancel"))} onPress={() => setConfirming(null)} />
-                <PillButton label={m(msg("Use credit"))} onPress={() => void redeem(choice)} />
+                <PillButton label={m(msg("Use credit"))} onPress={() => void redeem(confirming)} />
               </View>
             </View>
           ) : null}

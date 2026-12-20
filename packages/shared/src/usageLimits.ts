@@ -458,6 +458,21 @@ export function activeResetCredits(
   return { availableCount: credits.availableCount - 1 };
 }
 
+// Redemption can target a hub credit while the balance comes from a fresher read;
+// the next credit and its deadline must be that target's, so confirming checks the right expiry.
+function withRedeemTarget(
+  shown: ServerProviderResetCredits | undefined,
+  target: ServerProviderResetCredits | undefined,
+): ServerProviderResetCredits | undefined {
+  if (shown === undefined || shown === target || target?.nextCreditId === undefined) return shown;
+  const { nextCreditId: _shownId, nextExpiresAt: _shownExpiry, ...rest } = shown;
+  return {
+    ...rest,
+    nextCreditId: target.nextCreditId,
+    ...(target.nextExpiresAt === undefined ? {} : { nextExpiresAt: target.nextExpiresAt }),
+  };
+}
+
 function withActiveResetCredits(
   limits: ServerProviderUsageLimits,
   now: number,
@@ -537,9 +552,10 @@ export function collectLimitAccounts(
         (creditSource ? creditSource.redeem : (winner.redeem ?? previous.redeem ?? next.redeem)),
       limits: {
         ...winner.limits,
-        ...(creditSource?.limits.resetCredits
-          ? { resetCredits: creditSource.limits.resetCredits }
-          : { resetCredits: undefined }),
+        resetCredits: withRedeemTarget(
+          creditSource?.limits.resetCredits,
+          hubRedeems.get(key)?.limits.resetCredits,
+        ),
       },
     });
   };
@@ -1245,19 +1261,16 @@ export function collectProviderUsageLimits(
         (a, b) =>
           Date.parse(b.account.usageLimits.checkedAt) - Date.parse(a.account.usageLimits.checkedAt),
       )[0];
-    const hubCreditId = activeResetCredits(
-      hubCredits?.account.usageLimits.resetCredits,
-      now,
-    )?.nextCreditId;
+    const hubActive = activeResetCredits(hubCredits?.account.usageLimits.resetCredits, now);
+    const hubCreditId = hubActive?.nextCreditId;
     const showHubCredits =
       hubCredits &&
       (!credits ||
         Date.parse(hubCredits.account.usageLimits.checkedAt) >
           Date.parse(credits.limits.checkedAt));
-    const shownCredits = activeResetCredits(
-      showHubCredits ? hubCredits.account.usageLimits.resetCredits : credits?.limits.resetCredits,
-      now,
-    );
+    const shownCredits = showHubCredits
+      ? hubActive
+      : withRedeemTarget(activeResetCredits(credits?.limits.resetCredits, now), hubActive);
     const orderedLimits = withOrderedWindows(provider.driver, limits);
     accounts.push({
       id: provider.instanceId,

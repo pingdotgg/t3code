@@ -76,7 +76,7 @@ import {
   type ApprovalResponder,
   type ThreadUserInputQuestion,
 } from "@t3tools/client-runtime/state/thread-requests";
-import { useDeadlinePassed } from "../../lib/clock";
+import { useDeadlinePassed, useNowMinuteMs } from "../../lib/clock";
 import {
   BACKGROUND_WORK_STOP_RETRY_AFTER_MS,
   type BackgroundWorkStopRequest,
@@ -1225,13 +1225,18 @@ function ThreadDetailBody(
   if (usageLimitsPanel !== null && usageLimitsPanel.key !== usageLimitsKey) {
     setUsageLimitsPanel(null);
   }
+  // Ticks only while open so credits that expire meanwhile drop out.
+  const usageLimitsNow = Math.max(
+    usageLimitsPanel?.now ?? 0,
+    useNowMinuteMs(usageLimitsPanel !== null),
+  );
   const usageLimitsReport =
     usageLimitsPanel !== null && usageLimitsPanel.key === usageLimitsKey
       ? collectProviderUsageLimits(
           props.selectedThread.modelSelection.instanceId,
           props.serverConfig?.providers ?? [],
           props.serverConfig?.usageLimitSources ?? [],
-          usageLimitsPanel.now,
+          usageLimitsNow,
           props.selectedThread.modelSelection.model,
         )
       : null;

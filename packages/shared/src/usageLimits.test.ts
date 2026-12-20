@@ -8,6 +8,7 @@ import {
   UsageLimitSourceId,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
+import type { M } from "gt-i18n";
 
 import {
   type LimitAccount,
@@ -26,6 +27,9 @@ import {
   resolveNewThreadModelSelection,
   unshownFailedHubAccounts,
 } from "./usageLimits.ts";
+import { resetCreditChoices } from "./usageLimitsCopy.ts";
+
+const resolve = (() => "") as M;
 
 const now = Date.parse("2026-09-03T12:00:00.000Z");
 
@@ -1442,11 +1446,27 @@ describe("expired reset credits", () => {
         hubs({ availableCount: 1, nextExpiresAt: liveAt, nextCreditId: "weekly" }),
         now,
       );
-      expect(report?.accounts[0]?.resetCreditInput).toEqual({
+      const account = report?.accounts[0];
+      expect(account?.resetCreditInput).toEqual({
         sourceId: "hub",
         accountId: "claude",
         creditId: "weekly",
       });
+      // Confirmation checks the hub credit's deadline, not the native balance's.
+      const choices = (at: number) =>
+        resetCreditChoices(
+          account!.limits.resetCredits!,
+          account!.resetCreditInput!,
+          at,
+          false,
+          resolve,
+        );
+      expect(choices(now)[0]).toMatchObject({
+        availableCount: 1,
+        expiresAt: liveAt,
+        input: { creditId: "weekly" },
+      });
+      expect(choices(Date.parse(liveAt))[0]?.availableCount).toBe(0);
     });
   });
 });

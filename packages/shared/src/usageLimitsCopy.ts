@@ -173,10 +173,9 @@ export function resetCreditChoices(
       };
     });
   }
-  const choiceInput =
-    "creditId" in input && active.nextCreditId !== undefined
-      ? { ...input, creditId: active.nextCreditId }
-      : input;
+  // A hub redeems one named credit; with none live there is nothing to send.
+  const hubTarget = "sourceId" in input ? (active.nextCreditId ?? null) : undefined;
+  const choiceInput = hubTarget ? { ...input, creditId: hubTarget } : input;
   const count = active.availableCount;
   const expires = expiresIn(active.nextExpiresAt);
   return [
@@ -214,7 +213,7 @@ export function resetCreditChoices(
           "This redeems one credit on your account and clears the current rate-limit windows. It cannot be undone.",
         ),
       ),
-      availableCount: count,
+      availableCount: hubTarget === null ? 0 : count,
       ...(active.nextExpiresAt === undefined ? {} : { expiresAt: active.nextExpiresAt }),
       input: choiceInput,
     },
