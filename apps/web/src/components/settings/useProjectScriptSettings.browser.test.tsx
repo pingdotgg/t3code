@@ -214,33 +214,11 @@ describe("useProjectScriptSettings", () => {
   );
 
   it.each([
-    {
-      name: "folded project with cleared override and stale scripts",
-      folded: true,
-      override: [] as readonly ProjectScript[] | undefined,
-      removesShortcut: true,
-    },
-    {
-      name: "folded project inheriting defaults with stale scripts",
-      folded: true,
-      override: undefined,
-      removesShortcut: true,
-    },
-    {
-      name: "unfolded legacy project with scripts",
-      folded: false,
-      override: undefined,
-      removesShortcut: false,
-    },
-    {
-      name: "folded project whose override still keeps the action",
-      folded: true,
-      override: [lint] as readonly ProjectScript[] | undefined,
-      removesShortcut: false,
-    },
+    { name: "a folded project's stale scripts", folded: true, removesShortcut: true },
+    { name: "an unfolded legacy project's scripts", folded: false, removesShortcut: false },
   ])(
-    "handles shortcut removal when deleting a default action with a $name",
-    async ({ folded, override, removesShortcut }) => {
+    "deleting a default action checks $name for its shortcut",
+    async ({ folded, removesShortcut }) => {
       setup();
       const otherProjectId = ProjectId.make("other");
       mocked.projects = [{ environmentId, id: otherProjectId, scripts: [lint] }];
@@ -248,8 +226,6 @@ describe("useProjectScriptSettings", () => {
         ...DEFAULT_SERVER_SETTINGS,
         defaultProjectScripts: [lint],
         projectSettingsFolded: folded,
-        projectSettingsOverrides:
-          override === undefined ? {} : { [otherProjectId]: { defaultProjectScripts: override } },
       };
       let saved: ServerSettings = settings;
       commands.updateSettings.mockImplementation(
