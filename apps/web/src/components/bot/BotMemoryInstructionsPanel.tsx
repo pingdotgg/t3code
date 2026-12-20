@@ -15,6 +15,8 @@ export interface BotMemoryInstructionsPanelProps {
   readonly activeTab?: BotMemoryTab | undefined;
   readonly onTabChange?: ((tab: BotMemoryTab) => void) | undefined;
   readonly onBack?: (() => void) | undefined;
+  readonly showMemory?: boolean | undefined;
+  readonly showInstructions?: boolean | undefined;
 }
 
 export function BotMemoryInstructionsPanel({
@@ -22,18 +24,27 @@ export function BotMemoryInstructionsPanel({
   activeTab: controlledTab,
   onTabChange,
   onBack,
+  showMemory = true,
+  showInstructions = true,
 }: BotMemoryInstructionsPanelProps) {
   const gt = useGT();
   const [uncontrolledTab, setUncontrolledTab] = useState<BotMemoryTab>("memory");
-  const activeTab = controlledTab ?? uncontrolledTab;
+  const requestedTab = controlledTab ?? uncontrolledTab;
+  const showTabs = showMemory && showInstructions;
+  const activeTab: BotMemoryTab = showTabs ? requestedTab : showMemory ? "memory" : "instructions";
   const setActiveTab = (tab: BotMemoryTab) => {
     onTabChange?.(tab);
     if (controlledTab === undefined) setUncontrolledTab(tab);
   };
+  const headerTitle = showTabs
+    ? gt`Memory & instructions`
+    : showMemory
+      ? gt({ context: "bot details item: persistent MEMORY.md notes" })`Memory`
+      : gt`Standing instructions`;
 
   return (
     <section
-      aria-label={gt`Memory & instructions`}
+      aria-label={headerTitle}
       data-bot-memory-instructions-panel={activeTab}
       tabIndex={-1}
       className="flex min-w-0 flex-col outline-none"
@@ -45,54 +56,56 @@ export function BotMemoryInstructionsPanel({
             {gt`Back`}
           </Button>
           <span className="min-w-0 truncate pe-2.5 text-2xs font-medium text-muted-foreground">
-            {gt`Memory & instructions`}
+            {headerTitle}
           </span>
         </div>
       ) : null}
-      <div className="px-2 pt-2 pb-0.5">
-        <div
-          role="tablist"
-          aria-label={gt`Memory and instructions`}
-          className="grid grid-cols-2 items-center gap-0.5 rounded-lg bg-black/[0.04] p-0.5 dark:bg-white/[0.06]"
-        >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === "memory"}
-            onClick={() => setActiveTab("memory")}
-            className={cn(
-              "inline-flex h-7 min-w-0 cursor-pointer items-center justify-center gap-1 rounded-md px-1.5 text-xs font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-              activeTab === "memory"
-                ? "bg-background text-foreground shadow-2xs"
-                : "text-muted-foreground hover:text-foreground",
-            )}
+      {showTabs ? (
+        <div className="px-2 pt-2 pb-0.5">
+          <div
+            role="tablist"
+            aria-label={gt`Memory and instructions`}
+            className="grid grid-cols-2 items-center gap-0.5 rounded-lg bg-black/[0.04] p-0.5 dark:bg-white/[0.06]"
           >
-            <span className="truncate">
-              {gt({ context: "bot details item: persistent MEMORY.md notes" })`Memory`}
-            </span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === "instructions"}
-            onClick={() => setActiveTab("instructions")}
-            className={cn(
-              "inline-flex h-7 min-w-0 cursor-pointer items-center justify-center gap-1 rounded-md px-1.5 text-xs font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-              activeTab === "instructions"
-                ? "bg-background text-foreground shadow-2xs"
-                : "text-muted-foreground hover:text-foreground",
-            )}
-          >
-            <span className="truncate">{gt`Standing instructions`}</span>
-          </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "memory"}
+              onClick={() => setActiveTab("memory")}
+              className={cn(
+                "inline-flex h-7 min-w-0 cursor-pointer items-center justify-center gap-1 rounded-md px-1.5 text-xs font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                activeTab === "memory"
+                  ? "bg-background text-foreground shadow-2xs"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              <span className="truncate">
+                {gt({ context: "bot details item: persistent MEMORY.md notes" })`Memory`}
+              </span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "instructions"}
+              onClick={() => setActiveTab("instructions")}
+              className={cn(
+                "inline-flex h-7 min-w-0 cursor-pointer items-center justify-center gap-1 rounded-md px-1.5 text-xs font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                activeTab === "instructions"
+                  ? "bg-background text-foreground shadow-2xs"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              <span className="truncate">{gt`Standing instructions`}</span>
+            </button>
+          </div>
         </div>
-      </div>
+      ) : null}
       <div className="min-w-0">
-        {activeTab === "memory" ? (
+        {activeTab === "memory" && showMemory ? (
           <BotMemoryPanel environmentId={environmentId} />
-        ) : (
+        ) : showInstructions ? (
           <BotInstructionsPanel environmentId={environmentId} />
-        )}
+        ) : null}
       </div>
     </section>
   );

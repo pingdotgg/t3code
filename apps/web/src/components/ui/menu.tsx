@@ -47,7 +47,7 @@ function MenuPopup({
   collisionAvoidance?: MenuPrimitive.Positioner.Props["collisionAvoidance"];
   anchor?: MenuPrimitive.Positioner.Props["anchor"];
   keepMounted?: boolean;
-  width?: "default" | "content";
+  width?: "default" | "content" | "panel";
 }) {
   return (
     <MenuPrimitive.Portal container={usePortalContainer()} keepMounted={keepMounted}>
@@ -71,7 +71,11 @@ function MenuPopup({
             // hoverable.
             "[-webkit-app-region:no-drag]",
             "max-w-[calc(100vw-2rem)]",
-            width === "content" ? "w-max min-w-0" : "min-w-[min(10rem,calc(100vw-2rem))]",
+            width === "content"
+              ? "w-max min-w-0"
+              : width === "panel"
+                ? "w-(--thread-details-panel-menu-width) max-w-(--available-width)"
+                : "min-w-[min(10rem,calc(100vw-2rem))]",
             className,
           )}
           data-slot="menu-popup"

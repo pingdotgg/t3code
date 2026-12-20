@@ -442,8 +442,7 @@ export default function ProjectScriptsControl({
             </SharedTooltipTrigger>
             <MenuPopup
               align="end"
-              {...(isPanel ? { anchor: panelAnchorRef } : {})}
-              className={isPanel ? "w-(--anchor-width)" : undefined}
+              {...(isPanel ? { anchor: panelAnchorRef, width: "panel" as const } : {})}
             >
               {scriptItems}
             </MenuPopup>
@@ -487,7 +486,7 @@ export default function ProjectScriptsControl({
               >
                 <ChevronDownIcon className={THREAD_DETAILS_PANEL_CHEVRON_CLASS} />
               </MenuTrigger>
-              <MenuPopup align="end" anchor={panelAnchorRef} className="w-(--anchor-width)">
+              <MenuPopup align="end" anchor={panelAnchorRef} width="panel">
                 {scriptItems}
               </MenuPopup>
             </Menu>

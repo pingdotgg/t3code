@@ -93,6 +93,9 @@ export interface BotMissionPanelProps extends BotMissionPanelRuntime {
   readonly activeTab?: BotMissionPanelTab | undefined;
   readonly onTabChange?: ((tab: BotMissionPanelTab) => void) | undefined;
   readonly onHandoffStarted?: (() => void) | undefined;
+  readonly showQueue?: boolean | undefined;
+  readonly showFleet?: boolean | undefined;
+  readonly bordered?: boolean | undefined;
 }
 
 interface MissionProject {
@@ -206,11 +209,19 @@ export function BotMissionPanel({
   activeTab: controlledTab,
   onTabChange,
   onHandoffStarted,
+  showQueue = true,
+  showFleet = true,
+  bordered = true,
 }: BotMissionPanelProps) {
   const gt = useGT();
   const [uncontrolledTab, setUncontrolledTab] = useState<BotMissionPanelTab>("queue");
-  const activeTab = controlledTab ?? uncontrolledTab;
-  const isFleetTab = activeTab === "fleet";
+  const showTabs = showQueue && showFleet;
+  const activeTab: BotMissionPanelTab = showTabs
+    ? (controlledTab ?? uncontrolledTab)
+    : showFleet
+      ? "fleet"
+      : "queue";
+  const isFleetTab = showFleet && activeTab === "fleet";
   const [nowMs, setNowMs] = useState(() => Date.now());
   const setActiveTab = (tab: BotMissionPanelTab) => {
     if (tab === "fleet") setNowMs(Date.now());
@@ -262,6 +273,8 @@ export function BotMissionPanel({
     todoProjects[0] === undefined ? null : { id: todoProjects[0].id, title: todoProjects[0].title };
   const needsYou = inbox.buckets.needsYou;
 
+  if (!showQueue && !showFleet) return null;
+
   return (
     <section
       aria-label={gt`Mission panel`}
@@ -269,52 +282,54 @@ export function BotMissionPanel({
       tabIndex={-1}
       className="flex min-w-0 flex-col outline-none"
     >
-      <div className="border-t border-border/65 px-2 pt-2 pb-1.5">
-        <div
-          role="tablist"
-          aria-label={gt`Mission tabs`}
-          className="grid grid-cols-2 items-center gap-0.5 rounded-lg bg-black/[0.04] p-0.5 dark:bg-white/[0.06]"
-        >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === "queue"}
-            onClick={() => setActiveTab("queue")}
-            className={cn(
-              "inline-flex h-7 min-w-0 cursor-pointer items-center justify-center gap-1 rounded-md px-1.5 text-xs font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-              activeTab === "queue"
-                ? "bg-background text-foreground shadow-2xs"
-                : "text-muted-foreground hover:text-foreground",
-            )}
+      {showTabs ? (
+        <div className={cn(bordered && "border-t border-border/65", "px-2 pt-2 pb-1.5")}>
+          <div
+            role="tablist"
+            aria-label={gt`Mission tabs`}
+            className="grid grid-cols-2 items-center gap-0.5 rounded-lg bg-black/[0.04] p-0.5 dark:bg-white/[0.06]"
           >
-            <span className="truncate">{gt`Needs your call`}</span>
-            {needsYou.length > 0 ? (
-              <span className="shrink-0 text-2xs font-semibold tabular-nums text-warning-foreground">
-                {needsYou.length}
-              </span>
-            ) : null}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === "fleet"}
-            onClick={() => setActiveTab("fleet")}
-            className={cn(
-              "inline-flex h-7 min-w-0 cursor-pointer items-center justify-center gap-1 rounded-md px-1.5 text-xs font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-              activeTab === "fleet"
-                ? "bg-background text-foreground shadow-2xs"
-                : "text-muted-foreground hover:text-foreground",
-            )}
-          >
-            <span className="truncate">{gt`Active & deliveries`}</span>
-            {activeFleetCount > 0 ? (
-              <span className="shrink-0 text-2xs tabular-nums text-muted-foreground">
-                {activeFleetCount}
-              </span>
-            ) : null}
-          </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "queue"}
+              onClick={() => setActiveTab("queue")}
+              className={cn(
+                "inline-flex h-7 min-w-0 cursor-pointer items-center justify-center gap-1 rounded-md px-1.5 text-xs font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                activeTab === "queue"
+                  ? "bg-background text-foreground shadow-2xs"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              <span className="truncate">{gt`Needs your call`}</span>
+              {needsYou.length > 0 ? (
+                <span className="shrink-0 text-2xs font-semibold tabular-nums text-warning-foreground">
+                  {needsYou.length}
+                </span>
+              ) : null}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "fleet"}
+              onClick={() => setActiveTab("fleet")}
+              className={cn(
+                "inline-flex h-7 min-w-0 cursor-pointer items-center justify-center gap-1 rounded-md px-1.5 text-xs font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                activeTab === "fleet"
+                  ? "bg-background text-foreground shadow-2xs"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              <span className="truncate">{gt`Active & deliveries`}</span>
+              {activeFleetCount > 0 ? (
+                <span className="shrink-0 text-2xs tabular-nums text-muted-foreground">
+                  {activeFleetCount}
+                </span>
+              ) : null}
+            </button>
+          </div>
         </div>
-      </div>
+      ) : null}
 
       {activeTab === "queue" ? (
         <MissionQueueTab

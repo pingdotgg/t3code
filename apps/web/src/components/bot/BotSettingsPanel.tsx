@@ -38,6 +38,8 @@ export function BotSettingsPanel({
   botIcon,
   forceExpanded = false,
   onExpandedChange,
+  showMemory = true,
+  showInstructions = true,
   onOpenMemory,
   onOpenWatchdog,
 }: {
@@ -46,8 +48,10 @@ export function BotSettingsPanel({
   readonly botIcon?: BotIconId | null | undefined;
   readonly forceExpanded?: boolean | undefined;
   readonly onExpandedChange?: ((expanded: boolean) => void) | undefined;
+  readonly showMemory?: boolean | undefined;
+  readonly showInstructions?: boolean | undefined;
   readonly onOpenMemory: () => void;
-  readonly onOpenWatchdog: () => void;
+  readonly onOpenWatchdog?: (() => void) | undefined;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -139,6 +143,29 @@ export function BotSettingsPanel({
     setStoredExpanded(next);
     onExpandedChange?.(next);
   };
+  const showMemoryEntry = showMemory || showInstructions;
+  const memoryEntryLabel =
+    showMemory && showInstructions
+      ? gt`Memory & instructions`
+      : showMemory
+        ? gt({ context: "bot details item: persistent MEMORY.md notes" })`Memory`
+        : gt`Standing instructions`;
+  const watchdogRowContent = (
+    <>
+      <span className="min-w-0 truncate text-xs text-foreground/85">{gt`Background watchdog`}</span>
+      <span className="flex shrink-0 items-center gap-1.5">
+        <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", watchdogDotClass)} />
+        <span className={cn("text-2xs font-medium", watchdogTextClass)}>{watchdogLabel}</span>
+        {onOpenWatchdog !== undefined ? (
+          <ChevronRightIcon
+            className="size-3.5 shrink-0 text-muted-foreground"
+            aria-hidden
+            strokeWidth={1.5}
+          />
+        ) : null}
+      </span>
+    </>
+  );
 
   return (
     <div data-bot-settings-panel className="flex min-w-0 flex-col px-2 pt-2 pb-2">
@@ -178,22 +205,21 @@ export function BotSettingsPanel({
           />
         </ThreadDetailsControl>
         <div className="flex shrink-0 items-center gap-0.5 pe-0.5">
-          <SharedTooltipTrigger
-            label={gt`Memory & instructions`}
-            render={<span className="flex" />}
-          >
-            <ThreadDetailsControl
-              part="icon"
-              aria-label={gt`Memory & instructions`}
-              onClick={onOpenMemory}
-            >
-              <BookMarkedIcon
-                className={THREAD_DETAILS_PANEL_ICON_CLASS}
-                aria-hidden
-                strokeWidth={1.5}
-              />
-            </ThreadDetailsControl>
-          </SharedTooltipTrigger>
+          {showMemoryEntry ? (
+            <SharedTooltipTrigger label={memoryEntryLabel} render={<span className="flex" />}>
+              <ThreadDetailsControl
+                part="icon"
+                aria-label={memoryEntryLabel}
+                onClick={onOpenMemory}
+              >
+                <BookMarkedIcon
+                  className={THREAD_DETAILS_PANEL_ICON_CLASS}
+                  aria-hidden
+                  strokeWidth={1.5}
+                />
+              </ThreadDetailsControl>
+            </SharedTooltipTrigger>
+          ) : null}
           <SharedTooltipTrigger label={gt`Open full settings`} render={<span className="flex" />}>
             <ThreadDetailsControl
               part="icon"
@@ -230,29 +256,19 @@ export function BotSettingsPanel({
 
           <SharedTooltipTrigger
             render={
-              <ThreadDetailsControl
-                part="row"
-                onClick={onOpenWatchdog}
-                className="justify-between"
-              />
+              onOpenWatchdog !== undefined ? (
+                <ThreadDetailsControl
+                  part="row"
+                  onClick={onOpenWatchdog}
+                  className="justify-between"
+                />
+              ) : (
+                <div className="flex min-h-8 min-w-0 items-center justify-between gap-2 rounded-lg px-2.5 py-1" />
+              )
             }
             label={watchdogTooltip}
           >
-            <span className="min-w-0 truncate text-xs text-foreground/85">
-              {gt`Background watchdog`}
-            </span>
-            <span className="flex shrink-0 items-center gap-1.5">
-              <span
-                aria-hidden
-                className={cn("size-1.5 shrink-0 rounded-full", watchdogDotClass)}
-              />
-              <span className={cn("text-2xs font-medium", watchdogTextClass)}>{watchdogLabel}</span>
-              <ChevronRightIcon
-                className="size-3.5 shrink-0 text-muted-foreground"
-                aria-hidden
-                strokeWidth={1.5}
-              />
-            </span>
+            {watchdogRowContent}
           </SharedTooltipTrigger>
         </div>
       ) : null}

@@ -9682,6 +9682,8 @@
   "dee784c753004b05": "Sign in to use it here.",
   "fb5da2e7b41533ea": ["Set up ", ["provider"]],
   "c363944848453019": ["Dismiss ", ["provider"], " setup"],
+  "e83780b58312feeb": [["provider"], ": ", ["quota"], ", ", ["percent"], "% used"],
+  "d7d78f1d58b12922": [["provider"], ": ", ["percent"], "% weekly used"],
   "660cc8dae49b790d": "Could not send queued message",
   "c2d2854c41d42826": [
     [

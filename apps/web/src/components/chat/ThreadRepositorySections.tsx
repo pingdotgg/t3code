@@ -372,7 +372,7 @@ export function ThreadRepositorySections(props: ThreadRepositorySectionsProps) {
                 : gt`Adding a worktree of ${{ name: addingName }}...`}
             </span>
           </MenuTrigger>
-          <MenuPopup align="start">
+          <MenuPopup align="start" width="panel">
             {isPickerOpen ? (
               <OtherRepositoryItems
                 environmentId={props.environmentId}

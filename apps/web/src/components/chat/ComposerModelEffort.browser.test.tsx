@@ -4,7 +4,9 @@ import {
   type ProviderOptionSelection,
   type ServerProviderModel,
 } from "@t3tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { createModelCapabilities } from "@t3tools/shared/model";
+import { translateUi } from "@t3tools/shared/uiLocale";
 import { useState } from "react";
 import { createPortal } from "react-dom";
 import { expect, it } from "vite-plus/test";
@@ -13,6 +15,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 
 import { act, render } from "../../../test/render";
+import { __setClientSettingsForTests } from "../../hooks/useSettings";
 import { OwnerWindowContext } from "../../lib/ownerWindow";
 import { PortalContainerContext } from "../ui/portal-container";
 import {
@@ -103,12 +106,7 @@ function Column({ supportsUltracode = true }: { supportsUltracode?: boolean }) {
       <div data-model-picker-effort>
         <ComposerEffortColumn traits={traits} />
       </div>
-      <ComposerPickerFooter
-        traits={traits}
-        runtimeMode="full-access"
-        runtimeModeOptions={[]}
-        onRuntimeModeChange={() => {}}
-      />
+      <ComposerPickerFooter traits={traits} />
       <p role="status" data-options={JSON.stringify(options)}>
         {describeComposerEffort(traits, "bars", "sm").suffix}
       </p>
@@ -337,4 +335,65 @@ it("moves between effort and option rows with arrow keys in a thread pop-out", a
 
   await press("ArrowUp");
   expect(popoutWindow.document.activeElement?.textContent).toContain("Medium");
+});
+
+it("translates Thinking Level to 推理强度 in Chinese while keeping effort level values untranslated", async () => {
+  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, uiLanguage: "zh-CN" });
+  using _restore = {
+    [Symbol.dispose]: () => __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS),
+  };
+  const traits: TraitsSelectionInput = {
+    provider: ProviderDriverKind.make("antigravity"),
+    instanceId: ProviderInstanceId.make("antigravity"),
+    model: "gemini-neon",
+    models: [
+      {
+        slug: "gemini-neon",
+        name: "Gemini Neon",
+        isCustom: false,
+        capabilities: createModelCapabilities({
+          optionDescriptors: [
+            {
+              id: "thought_level",
+              label: "Thinking Level",
+              type: "select",
+              role: "reasoning",
+              currentValue: "high",
+              options: [
+                { id: "low", label: "Low" },
+                { id: "medium", label: "Medium" },
+                { id: "high", label: "High" },
+                { id: "extra", label: "Extra" },
+              ],
+            },
+          ],
+        }),
+      },
+    ],
+    modelOptions: [],
+    onModelOptionsChange: () => {},
+  };
+  const zhTranslate = (text: string) => translateUi("zh-CN", text);
+  const effort = describeComposerEffort(traits, "label", "sm", undefined, zhTranslate);
+
+  await using screen = await render(
+    <div>
+      <ComposerEffortColumn traits={traits} />
+      <p role="status">{effort.suffix}</p>
+    </div>,
+    { router: false },
+  );
+
+  const group = screen.getByRole("radiogroup", { name: "推理强度" });
+  await expect.element(group.getByRole("radio", { name: "Low", exact: true })).toBeInTheDocument();
+  await expect
+    .element(group.getByRole("radio", { name: "Medium", exact: true }))
+    .toBeInTheDocument();
+  await expect.element(group.getByRole("radio", { name: "High", exact: true })).toBeChecked();
+  await expect
+    .element(group.getByRole("radio", { name: "Extra", exact: true }))
+    .toBeInTheDocument();
+  await expect.element(screen.getByText("推理强度")).toBeInTheDocument();
+  await expect.element(screen.getByRole("status")).toHaveTextContent("High");
+  expect(effort.detail).toBe("High");
 });

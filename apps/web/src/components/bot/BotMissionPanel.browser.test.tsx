@@ -1,6 +1,7 @@
 // oxlint-disable t3code/no-mock-soup-in-tests -- renders the panel against mocked environment queries and commands, matching the existing bot browser tests.
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
+  DEFAULT_CLIENT_SETTINGS,
   EnvironmentId,
   ProjectId,
   ThreadId,
@@ -17,6 +18,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
+import { __setClientSettingsForTests } from "../../hooks/useSettings";
 import { BotMemoryInstructionsPanel, type BotMemoryTab } from "./BotMemoryInstructionsPanel";
 import { BotMissionFallbackPopover, type BotMissionDetailsView } from "./BotMissionDetailsCard";
 import { BotMissionPanel, type BotMissionPanelTab } from "./BotMissionPanel";
@@ -327,6 +329,7 @@ function todoItem(): WorkItemSummary {
 }
 
 function reset(overrides: { readonly settings?: Record<string, unknown> } = {}) {
+  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, uiLanguage: "en" });
   state.settings = settings(overrides.settings);
   state.overview = overview([]);
   state.watchdog = watchdogSnapshot([]);
@@ -622,7 +625,7 @@ it("expands bot config inside the unified details card, jumps to deliveries from
     .element(dialog.getByRole("tab", { name: /Active & deliveries/i }))
     .toHaveAttribute("aria-selected", "true");
 
-  await userEvent.click(dialog.getByRole("button", { name: "Memory & instructions" }));
+  await userEvent.click(dialog.getByRole("button", { name: "Memory", exact: true }));
   await expect.element(dialog.getByText("Remember the deploy checklist")).toBeVisible();
   await userEvent.click(dialog.getByRole("button", { name: "Back" }));
   await expect.element(dialog.getByRole("tab", { name: /Active & deliveries/i })).toBeVisible();
@@ -1140,7 +1143,7 @@ it("switches between Mission and Memory inside the fallback details popover with
   await expect.element(page.getByRole("dialog", { name: "Thread details" })).toBeVisible();
   await expect.element(page.getByText("Release candidate")).toBeVisible();
 
-  await userEvent.click(page.getByRole("button", { name: "Memory & instructions" }));
+  await userEvent.click(page.getByRole("button", { name: "Memory", exact: true }));
   await expect.element(page.getByText("Remember the deploy checklist")).toBeVisible();
 
   await userEvent.click(page.getByRole("button", { name: "Back" }));
@@ -1150,4 +1153,33 @@ it("switches between Mission and Memory inside the fallback details popover with
   await expect
     .element(page.getByRole("dialog", { name: "Thread details" }))
     .not.toBeInTheDocument();
+});
+
+it("applies botDetailsItems visibility inside the mission details card", async () => {
+  reset();
+  state.overview = overview([approvalItem()]);
+  state.shellThreads = [threadShell()];
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    uiLanguage: "en",
+    botDetailsItems: {
+      inbox: false,
+      supervisedThreads: true,
+      memory: false,
+      instructions: true,
+    },
+  });
+  await using _screen = await render(<FallbackPopoverHarness />);
+
+  await userEvent.click(page.getByRole("button", { name: /needs your call/i }));
+  const dialog = page.getByRole("dialog", { name: "Thread details" });
+  await expect.element(dialog).toBeVisible();
+  // With inbox off and supervisedThreads on, Mission skips the tab bar and opens directly to fleet.
+  expect(dialog.getByRole("tablist", { name: "Mission tabs" }).query()).toBeNull();
+  await expect.element(dialog.getByText("Running lane work")).toBeVisible();
+
+  // With only instructions on, the header button adapts its label and opens directly to Standing instructions without tabs.
+  await userEvent.click(dialog.getByRole("button", { name: "Standing instructions", exact: true }));
+  expect(dialog.getByRole("tablist", { name: "Memory and instructions" }).query()).toBeNull();
+  await expect.element(dialog.getByText("Always keep changes small.")).toBeVisible();
 });

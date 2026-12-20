@@ -40,7 +40,7 @@ export function ProjectOverflowMenu({
       >
         {triggerIcon ?? <EllipsisIcon aria-hidden />}
       </SharedTooltipTrigger>
-      <MenuPopup align="end" className="w-60">
+      <MenuPopup align="end" alignOffset={-4} width="panel">
         {primary && (
           <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center divide-x divide-border">
             {primary}
