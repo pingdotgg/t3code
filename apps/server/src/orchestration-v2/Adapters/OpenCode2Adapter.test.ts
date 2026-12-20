@@ -1396,6 +1396,9 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
                       ),
                     ),
                     ev("session.execution.succeeded", { sessionID: "ses_unrelated" }, "polled"),
+                    // The status pass outlives the resume deadline and still reaches the next shell.
+                    ...req("shell.get", { id: ids[1] }, dirResp(shellInfo(ids[1]))),
+                    ...shellOut("late", 4, 4, { id: ids[1] }),
                   ]
                 : ids.flatMap((id) => [
                     ...req(
@@ -1429,6 +1432,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           gate.release("recovery-pending");
           yield* Effect.promise(() => gate.waitForReached("polled"));
           gate.release("polled");
+          yield* harness.awaitEventOf("command_output.delta", (e) => e.chunk === "late");
         }
         const turn = yield* thread.startTurn("hi");
         yield* harness.awaitEventOf("subagent.updated", (e) => e.subagent.childThreadId !== null);
@@ -1523,6 +1527,111 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         (e) => e.turnItem.type === "command_execution" && e.turnItem.status === "completed",
       );
       assert.deepInclude(settled.turnItem, { output: "retained\npolled\nFINAL DIAGNOSTIC\n" });
+    }),
+  );
+
+  it.effect("settles a shell that exited unseen after its recovery deadline passes", () =>
+    Effect.gen(function* () {
+      const id = "sh_background";
+      const launched = shellInfo(id, { command: "echo retained" });
+      const [getting, got] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+      const [reading, read] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+      let reads = 0;
+      const hold = (reached: Deferred.Deferred<void>, release: Deferred.Deferred<void>) =>
+        Deferred.succeed(reached, undefined).pipe(Effect.andThen(Deferred.await(release)));
+      const { harness, thread } = yield* openResumed(
+        [
+          ...promptSeq(),
+          execStart(),
+          ...toolOk(
+            "call-shell",
+            "shell",
+            { command: "echo retained", background: true },
+            [{ type: "text", text: "Launched" }],
+            { shellID: id },
+          ),
+          ...shellOut("retained\n", 9),
+          execOk(),
+          { type: "runtime_exit", status: "success" },
+          out("event.subscribe"),
+          ...req("shell.list", "<any>", "<hang>"),
+          ...req("shell.get", { id }, dirResp({ ...launched, status: "exited", exit: 0 })),
+          // The two-second poll reads before and after recovery's own read, and finds nothing new.
+          ...shellOut("", 9, 9, { id, cursor: "9" }),
+          ...shellOut("done\n", 14, 14, { id, cursor: "9" }),
+          ...shellOut("", 9, 9, { id, cursor: "9" }),
+          ...activeSeq(),
+        ],
+        {
+          version: "2.2.1",
+          beforeResponse: (p) =>
+            p === `/api/shell/${id}`
+              ? hold(getting, got)
+              : p === `/api/shell/${id}/output` && ++reads === 3
+                ? hold(reading, read)
+                : Effect.void,
+        },
+      );
+      yield* thread.turn("hi");
+      yield* Deferred.await(getting);
+      yield* TestClock.adjust("3 seconds");
+      yield* Deferred.succeed(got, undefined);
+      yield* Deferred.await(reading);
+      // The list never answers, so the recovery deadline passes with the status read in flight.
+      yield* TestClock.adjust("2500 millis");
+      yield* Deferred.succeed(read, undefined);
+      const settled = yield* harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "command_execution" && e.turnItem.status === "completed",
+      );
+      assert.deepInclude(settled.turnItem, { output: "retained\ndone\n" });
+    }),
+  );
+
+  it.effect("applies image reports as they arrive and leaves Stop free during a slow read", () =>
+    Effect.gen(function* () {
+      const listed = { sessionID: SESSION, type: "synthetic", limit: "100" };
+      const { harness, thread } = yield* openResumed([
+        ...promptSeq("<any>", PROMPT_ID),
+        execStart(),
+        ...toolOk(
+          "call-image",
+          "experimental_image_generate",
+          { prompt: "A tree" },
+          [{ type: "text", text: "Job launched" }],
+          { jobID: "image_test", path: "/work/opencode2/image", model: "test/image" },
+        ),
+        { type: "runtime_exit", status: "success" },
+        out("event.subscribe"),
+        ...activeSeq({ [SESSION]: { type: "running" } }),
+        ...msgList([userMsg(PROMPT_ID, "hi")], { limit: "50" }),
+        ...req("message.list", listed, {
+          data: [
+            {
+              id: "msg_image_report",
+              time: { created: 3 },
+              type: "synthetic",
+              text: "Image generation failed.",
+              metadata: {
+                source: "experimental_image_generate",
+                jobID: "image_test",
+                state: "error",
+              },
+            },
+          ],
+          cursor: { next: "page-2" },
+        }),
+        ...req("message.list", { ...listed, cursor: "page-2" }, "<hang>"),
+        ...interruptSeq(),
+      ]);
+      const turn = yield* thread.startTurn("hi");
+      yield* harness.awaitEventOf(
+        "turn_item.updated",
+        (e) =>
+          e.turnItem.nativeItemRef?.nativeId === "call-image" && e.turnItem.status === "failed",
+      );
+      yield* turn.interrupt();
+      assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
     }),
   );
 

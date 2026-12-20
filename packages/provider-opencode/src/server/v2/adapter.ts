@@ -2216,10 +2216,106 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       yield* syncRosterAncestors(shell.state);
     });
 
+    type ShellSnapshot = {
+      readonly id: string;
+      readonly shell: TrackedShell;
+      readonly cursor: number;
+      readonly output: string;
+      readonly directory: string;
+    };
+    const runningShells = (state: ThreadState): ReadonlyArray<ShellSnapshot> =>
+      [...shells]
+        .filter(([, shell]) => shell.running && sessionsOf(state).includes(shell.state))
+        .map(([id, shell]) => ({
+          id,
+          shell,
+          cursor: shell.cursor,
+          output: shell.output,
+          directory: shell.state.directory,
+        }));
+
+    const recoverShell = (snapshot: ShellSnapshot) => {
+      const { id, shell } = snapshot;
+      // An exit, Stop, or poll may have settled the shell or moved its cursor during the reads.
+      const current = () => shells.get(id) === shell && shell.running;
+      return Effect.gen(function* () {
+        const found = yield* client.shell
+          .get({ id: Shell.ID.make(id), location: { directory: snapshot.directory } })
+          .pipe(
+            Effect.timeout(INVENTORY_TIMEOUT),
+            Effect.catchTags({ ShellNotFoundError: () => Effect.undefined }),
+          );
+        const info = found?.data;
+        const next =
+          info === undefined
+            ? undefined
+            : yield* fetchShellOutput(id, snapshot, info.status !== "running").pipe(
+                Effect.tapCause((cause) =>
+                  Effect.logDebug("Could not read OpenCode shell output.", cause),
+                ),
+                Effect.orElseSucceed(() => undefined),
+              );
+        yield* lock.withPermit(
+          Effect.gen(function* () {
+            if (!current()) return;
+            if (info === undefined) {
+              shell.running = false;
+              yield* emitShell(id, "interrupted");
+              shells.delete(id);
+              return;
+            }
+            shell.startedAt = DateTime.makeUnsafe(info.time.started);
+            let delta = "";
+            if (next !== undefined) {
+              if (shell.cursor === snapshot.cursor) delta = commitShellOutput(shell, next);
+              // A poll already streamed part of this range; the final read still holds the rest.
+              else if (info.status !== "running") commitShellOutput(shell, next);
+            }
+            shell.running = info.status === "running";
+            if (!shell.running) {
+              yield* emitShell(
+                id,
+                info.status === "killed" ? "interrupted" : info.exit === 0 ? "completed" : "failed",
+                info.exit,
+              );
+              shells.delete(id);
+            } else {
+              if (shell.published !== true || needsOutputRow(shell))
+                yield* emitShell(id, "running");
+              yield* emitShellOutputDelta(id, delta, snapshot.cursor === 0);
+            }
+          }),
+        );
+      }).pipe(
+        Effect.catch((cause) =>
+          Effect.logWarning("Could not recover an OpenCode shell.", cause).pipe(
+            Effect.andThen(
+              lock.withPermit(
+                Effect.suspend(() =>
+                  current() && shell.published !== true ? emitShell(id, "running") : Effect.void,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    };
+
+    // Forked so a caller's deadline cannot cancel them: a shell that exited unseen gets no later event.
+    const forkShellStatus = (state: ThreadState, snapshots: ReadonlyArray<ShellSnapshot>) =>
+      (snapshots.length === 0
+        ? Effect.void
+        : Effect.forEach(snapshots, recoverShell, { discard: true }).pipe(
+            Effect.ensuring(lock.withPermit(Effect.suspend(() => syncRosterAncestors(state)))),
+          )
+      ).pipe(Effect.forkIn(sessionScope));
+
     // Requests stay off the event lock, so one slow thread cannot hold up Stop or another thread's recovery.
     const recoverShells = Effect.fn("OpenCode2Adapter.recoverShells")(
       function* (state: ThreadState) {
         if (compareSemverVersions(connection.version, "2.2.1") < 0) return;
+        const known = yield* lock.withPermit(Effect.sync(() => runningShells(state)));
+        const status = yield* forkShellStatus(state, known);
         const jobs =
           compareSemverVersions(connection.version, "2.2.6") >= 0 &&
           connection.shellJobs !== undefined
@@ -2233,7 +2329,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 metadata: { sessionID: job.sessionID },
               }))
             : (yield* client.shell.list({ location: { directory: state.directory } })).data;
-        const tracked = yield* lock.withPermit(
+        const found = yield* lock.withPermit(
           Effect.sync(() => {
             if (threads.get(state.sessionId) !== state) return [];
             for (const info of data) {
@@ -2283,89 +2379,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 cursor: 0,
               });
             }
-            return [...shells]
-              .filter(([, shell]) => shell.running && sessionsOf(state).includes(shell.state))
-              .map(([id, shell]) => ({
-                id,
-                shell,
-                cursor: shell.cursor,
-                output: shell.output,
-                directory: shell.state.directory,
-              }));
+            return runningShells(state).filter(
+              (snapshot) => !known.some((entry) => entry.shell === snapshot.shell),
+            );
           }),
         );
-        for (const snapshot of tracked) {
-          const { id, shell } = snapshot;
-          // An exit, Stop, or poll may have settled the shell or moved its cursor during the reads.
-          const current = () => shells.get(id) === shell && shell.running;
-          yield* Effect.gen(function* () {
-            const found = yield* client.shell
-              .get({ id: Shell.ID.make(id), location: { directory: snapshot.directory } })
-              .pipe(
-                Effect.timeout(INVENTORY_TIMEOUT),
-                Effect.catchTags({ ShellNotFoundError: () => Effect.undefined }),
-              );
-            const info = found?.data;
-            const next =
-              info === undefined
-                ? undefined
-                : yield* fetchShellOutput(id, snapshot, info.status !== "running").pipe(
-                    Effect.tapCause((cause) =>
-                      Effect.logDebug("Could not read OpenCode shell output.", cause),
-                    ),
-                    Effect.orElseSucceed(() => undefined),
-                  );
-            yield* lock.withPermit(
-              Effect.gen(function* () {
-                if (!current()) return;
-                if (info === undefined) {
-                  shell.running = false;
-                  yield* emitShell(id, "interrupted");
-                  shells.delete(id);
-                  return;
-                }
-                shell.startedAt = DateTime.makeUnsafe(info.time.started);
-                let delta = "";
-                if (next !== undefined) {
-                  if (shell.cursor === snapshot.cursor) delta = commitShellOutput(shell, next);
-                  // A poll already streamed part of this range; the final read still holds the rest.
-                  else if (info.status !== "running") commitShellOutput(shell, next);
-                }
-                shell.running = info.status === "running";
-                if (!shell.running) {
-                  yield* emitShell(
-                    id,
-                    info.status === "killed"
-                      ? "interrupted"
-                      : info.exit === 0
-                        ? "completed"
-                        : "failed",
-                    info.exit,
-                  );
-                  shells.delete(id);
-                } else {
-                  if (shell.published !== true || needsOutputRow(shell))
-                    yield* emitShell(id, "running");
-                  yield* emitShellOutputDelta(id, delta, snapshot.cursor === 0);
-                }
-              }),
-            );
-          }).pipe(
-            Effect.catch((cause) =>
-              Effect.logWarning("Could not recover an OpenCode shell.", cause).pipe(
-                Effect.andThen(
-                  lock.withPermit(
-                    Effect.suspend(() =>
-                      current() && shell.published !== true
-                        ? emitShell(id, "running")
-                        : Effect.void,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          );
-        }
+        yield* Fiber.join(yield* forkShellStatus(state, found));
+        yield* Fiber.join(status);
       },
       (effect, state) =>
         effect.pipe(
@@ -3415,29 +3435,31 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         readonly text: string;
         readonly metadata?: Readonly<Record<string, unknown>> | undefined;
       },
+      // Recovery passes the event lock here, so the preview read runs outside it.
+      commit: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R> = (effect) =>
+        effect,
     ) {
-      const jobID = stringField(payload.metadata, "jobID");
-      const job = jobID === undefined ? undefined : state.imageJobs.get(jobID);
       const outcome = stringField(payload.metadata, "state");
-      if (
-        job === undefined ||
-        (outcome !== "completed" && outcome !== "error" && outcome !== "cancelled")
-      )
-        return;
-      // Native job inventory exposes the stem, while a completion notice names the saved file.
-      const saved = /Saved image: (.+) \([^\n]+\)\./.exec(payload.text)?.[1];
-      const previewPath =
-        saved !== undefined && saved.startsWith(job.path + ".") ? saved : undefined;
-      if (
-        job.status !== "running" &&
-        !(
-          job.status === "completed" &&
-          outcome === "completed" &&
-          !job.previewed &&
-          previewPath !== undefined
-        )
-      )
-        return;
+      if (outcome !== "completed" && outcome !== "error" && outcome !== "cancelled") return;
+      const due = () => {
+        const jobID = stringField(payload.metadata, "jobID");
+        const job = jobID === undefined ? undefined : state.imageJobs.get(jobID);
+        if (job === undefined) return undefined;
+        // Native job inventory exposes the stem, while a completion notice names the saved file.
+        const saved = /Saved image: (.+) \([^\n]+\)\./.exec(payload.text)?.[1];
+        const previewPath =
+          saved !== undefined && saved.startsWith(job.path + ".") ? saved : undefined;
+        return job.status === "running" ||
+          (job.status === "completed" &&
+            outcome === "completed" &&
+            !job.previewed &&
+            previewPath !== undefined)
+          ? { job, previewPath }
+          : undefined;
+      };
+      const first = due();
+      if (first === undefined) return;
+      const { previewPath } = first;
       const files: Array<{ uri: string; mime: string }> = [];
       yield* Effect.gen(function* () {
         if (outcome !== "completed" || previewPath === undefined) return;
@@ -3467,6 +3489,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         Effect.ensuring(
           Effect.gen(function* () {
             // A known outcome must still settle its tool if preview I/O is interrupted.
+            const job = due()?.job;
+            if (job !== first.job) return;
             job.status = outcome;
             job.previewed ||= files.length > 0;
             job.turn.tools.set(job.toolId, job.tool);
@@ -3483,7 +3507,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             );
             job.turn.tools.delete(job.toolId);
             yield* syncRosterAncestors(state);
-          }),
+          }).pipe(commit),
         ),
       );
     });
@@ -4107,7 +4131,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         Stream.runForEach((message) =>
           message.type === "synthetic" &&
           stringField(message.metadata, "source") === "experimental_image_generate"
-            ? imageReport(state, message)
+            ? imageReport(state, message, lock.withPermit)
             : Effect.void,
         ),
       );
@@ -4119,12 +4143,16 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const jobs = yield* connection.imageJobs(state.sessionId);
       for (const job of jobs) {
         if (job.status === "running") continue;
-        yield* imageReport(state, {
-          text: `Image generation ${job.status}. Output path: ${job.path} (${job.model}).`,
-          metadata: { source: "experimental_image_generate", jobID: job.id, state: job.status },
-        });
+        yield* imageReport(
+          state,
+          {
+            text: `Image generation ${job.status}. Output path: ${job.path} (${job.model}).`,
+            metadata: { source: "experimental_image_generate", jobID: job.id, state: job.status },
+          },
+          lock.withPermit,
+        );
       }
-    });
+    }, Effect.timeout(INVENTORY_TIMEOUT));
 
     const recoverScripts = Effect.fn("OpenCode2Adapter.recoverScripts")(function* (
       state: ThreadState,
@@ -4230,11 +4258,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         recoverScripts,
         { concurrency: "unbounded", discard: true },
       );
-      for (const state of threads.values()) {
-        yield* lock
-          .withPermit(recoverImages(state).pipe(Effect.timeout(INVENTORY_TIMEOUT)))
-          .pipe(Effect.ignore({ log: true }));
-      }
+      // Reads run off the event lock and for every thread at once, so the wait is one deadline.
+      yield* Effect.forEach(
+        [...threads.values()],
+        (state) => recoverImages(state).pipe(Effect.ignore({ log: true })),
+        { concurrency: "unbounded", discard: true },
+      );
       yield* lock.withPermit(
         Effect.gen(function* () {
           for (const state of background) {
