@@ -882,6 +882,14 @@ describe("extractTerminalLinks", () => {
     ["fatal: bad config line 10 in file .git/config", ".git/config", "10"],
     ["fatal: bad config line 2 in file .gitmodules", ".gitmodules", "2"],
     ["fatal: bad config line 1 in file /home/dev/.gitconfig", "/home/dev/.gitconfig", "1"],
+    ["fatal: bad config line 1 in file my dir/cfg", "my dir/cfg", "1"],
+    ["fatal: bad config line 1 in file /home/my home/.gitconfig", "/home/my home/.gitconfig", "1"],
+    ["fatal: bad config line 1 in file C:/Users/A B/.gitconfig", "C:/Users/A B/.gitconfig", "1"],
+    [
+      String.raw`fatal: bad config line 1 in file C:\Users\A B\.gitconfig`,
+      String.raw`C:\Users\A B\.gitconfig`,
+      "1",
+    ],
   ])("opens the file of the Git config error %j at its line", (line, path, row) => {
     const start = line.length - path.length;
     expect(extractTerminalLinks(line)).toEqual([
