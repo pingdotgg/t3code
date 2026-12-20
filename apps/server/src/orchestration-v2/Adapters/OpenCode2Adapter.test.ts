@@ -1002,6 +1002,9 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         const shellID = "sh_background";
         const streamShell = shellInfo(shellID, { command: "echo retained" });
         const gate = makeProviderReplayGate(["shell-exit"]);
+        const polledDuringRecovery = yield* Deferred.make<void>();
+        let recoveryGets = 0;
+        let outputsAfterGet = 0;
         const { harness, thread, session } = yield* openResumed(
           [
             ...promptSeq(),
@@ -1021,6 +1024,8 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
                   out("event.subscribe"),
                   ...req("shell.list", "<any>", dirResp([streamShell])),
                   ...req("shell.get", { id: shellID }, dirResp(streamShell)),
+                  // The 2s poll reads part of the output while recovery waits on shell.get.
+                  ...shellOut("recon", 14, 14, { id: shellID, cursor: "9" }),
                   ...shellOut("reconnected\n", 21, 21, { id: shellID, cursor: "9" }),
                   ...activeSeq({ [SESSION]: { type: "running" } }),
                   ...msgList(
@@ -1057,7 +1062,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
               : []),
             execOk(),
             ...(stop === "stream"
-              ? shellOut("polled\n", 28, 28, { id: shellID, cursor: "21" })
+              ? shellOut("nected\npolled\n", 28, 28, { id: shellID, cursor: "14" })
               : []),
             ...(stopped
               ? []
@@ -1088,7 +1093,26 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
                 ]
               : []),
           ],
-          { replayGate: gate, ...(stop === "stream" ? { version: "2.2.1" as const } : {}) },
+          {
+            replayGate: gate,
+            ...(stop === "stream"
+              ? {
+                  version: "2.2.1" as const,
+                  beforeResponse: (path: string) => {
+                    if (path === `/api/shell/${shellID}` && recoveryGets++ === 0)
+                      return TestClock.adjust("2 seconds").pipe(
+                        Effect.andThen(Deferred.await(polledDuringRecovery)),
+                      );
+                    if (path === `/api/shell/${shellID}/output` && recoveryGets > 0)
+                      if (outputsAfterGet++ === 0)
+                        return Deferred.succeed(polledDuringRecovery, undefined).pipe(
+                          Effect.asVoid,
+                        );
+                    return Effect.void;
+                  },
+                }
+              : {}),
+          },
         );
         const turn = yield* thread.startTurn("hi");
         if (stop === "poll") {
@@ -1146,7 +1170,10 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         const seen = new Set(harness.events());
         if (stop === "stream") {
           yield* TestClock.adjust("2 seconds");
-          yield* harness.awaitEventOf("command_output.delta", (e) => e.chunk === "polled\n");
+          yield* harness.awaitEventOf(
+            "command_output.delta",
+            (e) => e.chunk === "nected\npolled\n",
+          );
           gate.release("shell-exit");
         } else if (stop === "thread") yield* turn.interrupt({ requestRuntimeRestart: true });
         else if (stopped) yield* session.stopTask!({ providerThread: pt, taskId: shellID });
@@ -1180,7 +1207,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             chunk: d.chunk,
             replace: d.replace,
           })),
-          (stop === "stream" ? ["retained\n", "reconnected\n", "polled\n"] : ["retained\n"]).map(
+          (stop === "stream" ? ["retained\n", "recon", "nected\npolled\n"] : ["retained\n"]).map(
             (chunk, index) => ({
               threadId,
               itemId: finalCommand?.id,

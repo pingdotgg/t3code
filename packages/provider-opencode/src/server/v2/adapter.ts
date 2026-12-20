@@ -2335,7 +2335,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                   if (shells.get(id) !== shell || !shell.running) return;
                   shell.startedAt = DateTime.makeUnsafe(info.time.started);
                   const fromStart = shell.cursor === 0;
-                  const delta = commitShellOutput(shell, next);
+                  // A poll that moved the cursor meanwhile already published part of this read; a running
+                  // shell leaves the rest to the poller, while settlement keeps the full retained tail.
+                  const delta =
+                    settled || shell.cursor === cursor ? commitShellOutput(shell, next) : "";
                   shell.running = !settled;
                   if (!shell.running) {
                     yield* emitShell(
