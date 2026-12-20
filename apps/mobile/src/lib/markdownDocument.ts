@@ -22,6 +22,15 @@ import { hasRightToLeftLetter, textDirection } from "@t3tools/shared/textDirecti
 const parser = unified().use(remarkParse).use(remarkGfm).use(remarkKeepWindowsProsePaths);
 export type MarkdownNode = Root | RootContent;
 
+// A message usually reaches native unchanged by the HTML pass, so the file link pass after it
+// would parse the same text again (~20 ms for a long reply on Android). These passes only read
+// the tree; parseMarkdownDocument hands its tree out, so it parses its own.
+let lastParse: { readonly markdown: string; readonly root: Root } | null = null;
+function parse(markdown: string): Root {
+  if (lastParse?.markdown !== markdown) lastParse = { markdown, root: parser.parse(markdown) };
+  return lastParse.root;
+}
+
 interface MarkdownEdit {
   readonly start: number;
   readonly end: number;
@@ -377,7 +386,7 @@ export function markdownWithHtml(markdown: string): string {
       edits.push({ start, end, content });
     }
   };
-  visit(parser.parse(markdown), false, false);
+  visit(parse(markdown), false, false);
   return applyMarkdownEdits(markdown, edits);
 }
 
@@ -399,7 +408,7 @@ export function markdownReferenceDefinitions(markdown: string): string[] {
     if (!("children" in node)) return;
     for (const child of node.children) visit(child, quotes + (node.type === "blockquote" ? 1 : 0));
   };
-  visit(parser.parse(flattened), 0);
+  visit(parse(flattened), 0);
   return definitions;
 }
 
@@ -450,6 +459,10 @@ function transformNativeMarkdown(
   const linkProseFiles =
     fileLink !== undefined && absoluteFilePathMatches(markdown, drivePaths).length > 0;
   if (!linkFiles && !linkProseFiles && !breakTables && !linkUrls) return markdown;
+  // Without a tree an earlier pass already parsed, URL-only edits go through the shared rewriter,
+  // which reparses only what a streaming reply added.
+  if (!linkFiles && !linkProseFiles && !breakTables && lastParse?.markdown !== markdown)
+    return markdownWithNativeAutolinks(markdown);
   const [, source] = splitLeadingBom(markdown);
   const edits: MarkdownEdit[] = [];
   const fileEdits: MarkdownEdit[] = [];
@@ -531,7 +544,7 @@ function transformNativeMarkdown(
       });
     }
   };
-  visit(parser.parse(markdown));
+  visit(parse(markdown));
   // Rewritten pipes can change table structure, so preserve the original pass ordering.
   if (breakTables && rewritesPipe)
     return markdownWithTableBreaks(applyMarkdownEdits(markdown, fileEdits));
@@ -627,7 +640,7 @@ function markdownWithImageParagraphs(markdown: string): string {
     const ending = /\r\n?|\n/.exec(gap)?.[0] ?? "\n";
     edits.set(start, { start, end: start + gap.length, content: ending.repeat(2) });
   };
-  for (const block of parser.parse(markdown).children) {
+  for (const block of parse(markdown).children) {
     const blockStart = block.position?.start.offset;
     const blockEnd = block.position?.end.offset;
     if (block.type !== "paragraph" || blockStart === undefined || blockEnd === undefined) continue;
@@ -681,7 +694,7 @@ export function markdownWithFileEmbeds(
 ): { markdown: string; fileHrefs: ReadonlySet<string> } {
   const fileHrefs = new Set<string>();
   if (!markdown.includes("![")) return { markdown, fileHrefs };
-  const root = parser.parse(markdown);
+  const root = parse(markdown);
   const topLevelBlocks = new Set<MarkdownNode>(root.children);
   const definitions = new Map<string, string>();
   const collect = (node: MarkdownNode) => {
@@ -773,8 +786,7 @@ export function markdownWithTextDirection(markdown: string, math = false): strin
     return markdown;
   }
   const edits: MarkdownEdit[] = [];
-  const root =
-    math && mayContainMath(markdown) ? parseMarkdownWithMath(markdown) : parser.parse(markdown);
+  const root = math && mayContainMath(markdown) ? parseMarkdownWithMath(markdown) : parse(markdown);
   for (const block of root.children) {
     if (block.type === "code" || block.type === "html") continue;
     const direction =
