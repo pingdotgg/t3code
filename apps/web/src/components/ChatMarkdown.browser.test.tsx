@@ -5,7 +5,7 @@ import { AsyncResult } from "effect/reactivity";
 import { type ReactElement } from "react";
 import { createPortal } from "react-dom";
 import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { cdp, userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../test/render";
 import "../index.css";
@@ -972,18 +972,30 @@ describe("ChatMarkdown media previews", () => {
 
   it("names a linked audio file by its decoded filename and plays the escaped URL", async () => {
     setup();
-    await using screen = await renderText(
-      "![](https://example.com/My%20Song.mp3?v=1)\n\n![](https://example.com/bad%E0%A4%A.mp3)",
-    );
+    const session = cdp();
+    try {
+      // A failed metadata request removes the audio element before we can read its label.
+      await session.send("Fetch.enable", {
+        patterns: [
+          { urlPattern: "https://example.com/My%20Song.mp3\\?v=1" },
+          { urlPattern: "https://example.com/bad%E0%A4%A.mp3" },
+        ],
+      });
+      await using screen = await renderText(
+        "![](https://example.com/My%20Song.mp3?v=1)\n\n![](https://example.com/bad%E0%A4%A.mp3)",
+      );
 
-    await vi.waitFor(() => {
-      const audio = [...screen.container.querySelectorAll("audio")];
-      expect(audio.map((element) => element.getAttribute("aria-label"))).toEqual([
-        "My Song.mp3",
-        "bad%E0%A4%A.mp3",
-      ]);
-      expect(audio[0]!.getAttribute("src")).toBe("https://example.com/My%20Song.mp3?v=1");
-    });
+      await vi.waitFor(() => {
+        const audio = [...screen.container.querySelectorAll("audio")];
+        expect(audio.map((element) => element.getAttribute("aria-label"))).toEqual([
+          "My Song.mp3",
+          "bad%E0%A4%A.mp3",
+        ]);
+        expect(audio[0]!.getAttribute("src")).toBe("https://example.com/My%20Song.mp3?v=1");
+      });
+    } finally {
+      await session.send("Fetch.disable");
+    }
   });
 });
 
