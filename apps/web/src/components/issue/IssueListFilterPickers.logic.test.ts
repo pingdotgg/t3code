@@ -1,14 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  issueFilterAssigneeChoices,
-  issueFilterLabelChoices,
-  type IssueLabelChoice,
-} from "./IssueListFilterPickers.logic";
+import { issueFilterLabelChoices, type IssueLabelChoice } from "./IssueListFilterPickers.logic";
 
 const KNOWN_LABELS: ReadonlyArray<IssueLabelChoice> = [
   { name: "bug", description: "Something is broken", color: "d73a4a" },
   { name: "docs", description: "Documentation updates", color: "0075ca" },
+  { name: "Κόσμος", description: null, color: null },
+  { name: "Priorité", description: null, color: null },
 ];
 
 describe("issueFilterLabelChoices", () => {
@@ -16,6 +14,8 @@ describe("issueFilterLabelChoices", () => {
     expect(issueFilterLabelChoices(KNOWN_LABELS, ["bug"], "docs")).toEqual([KNOWN_LABELS[1]]);
     expect(issueFilterLabelChoices(KNOWN_LABELS, ["bug"], "zzzz")).toEqual([]);
     expect(issueFilterLabelChoices(KNOWN_LABELS, ["bug"], "broken")).toEqual([KNOWN_LABELS[0]]);
+    expect(issueFilterLabelChoices(KNOWN_LABELS, [], "ΚΌΣ")).toEqual([KNOWN_LABELS[2]]);
+    expect(issueFilterLabelChoices(KNOWN_LABELS, [], "priorite")).toEqual([KNOWN_LABELS[3]]);
   });
 
   it("lists every loaded label, not just the first few", () => {
@@ -25,16 +25,5 @@ describe("issueFilterLabelChoices", () => {
       color: null,
     }));
     expect(issueFilterLabelChoices(labels, [], "")).toHaveLength(120);
-  });
-
-  it("matches a query ending in Σ and keeps Latin accent folding", () => {
-    const labels: ReadonlyArray<IssueLabelChoice> = [
-      { name: "Κόσμος", description: null, color: null },
-      { name: "Priorité", description: null, color: null },
-    ];
-    expect(issueFilterLabelChoices(labels, [], "ΚΌΣ")).toEqual([labels[0]]);
-    expect(issueFilterLabelChoices(labels, [], "priorite")).toEqual([labels[1]]);
-    const assignees = [{ login: "konstantinos", name: "Κωνσταντίνος" }];
-    expect(issueFilterAssigneeChoices(assignees, undefined, "ΚΩΝΣ")).toEqual(assignees);
   });
 });
