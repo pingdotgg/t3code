@@ -1061,43 +1061,50 @@ export const layer: Layer.Layer<
               projection.contextHandoffs,
             )
           : undefined;
-      // A resume fallback keeps the provider thread. Its inline summary was lost with the
-      // discarded prompt, but a deeper rewind may also have discarded part of that summary.
-      const recoveryHandoffAtBoundary =
-        run.freshContext !== true && providerThread !== undefined
-          ? projection.contextHandoffs.findLast(
-              (handoff) =>
-                handoff.delivery === undefined &&
-                handoff.status === "ready" &&
-                handoff.strategy === "full_thread_summary" &&
-                handoff.toProviderThreadId === providerThread.id &&
-                handoff.fromProviderThreadIds.length === 1 &&
-                handoff.fromProviderThreadIds[0] === providerThread.id &&
-                handoff.coveredRunOrdinals.from >= contextBoundary &&
-                projection.runs.some(
-                  (source) =>
-                    source.ordinal === handoff.coveredRunOrdinals.to &&
-                    source.status !== "rolled_back",
-                ),
-            )
-          : undefined;
-      const firstHandoff = recoveryHandoffAtBoundary ?? switchHandoff;
-      const isRewoundBoundaryHandoff =
-        firstHandoff !== undefined &&
-        (firstHandoff.delivery === undefined || firstHandoff.delivery.status === "pending") &&
+      const rewoundSwitch =
+        switchHandoff !== undefined &&
+        (switchHandoff.delivery === undefined || switchHandoff.delivery.status === "pending") &&
         projection.runs.some(
-          (source) => source.id === firstHandoff.targetRunId && source.status === "rolled_back",
-        );
-      const keptAcceptedAfterFirstHandoff = isRewoundBoundaryHandoff
-        ? keptAcceptedRunsAfter(firstHandoff.coveredRunOrdinals.to)
-        : [];
-      const rewoundHandoff =
-        isRewoundBoundaryHandoff && keptAcceptedAfterFirstHandoff.length === 0
-          ? firstHandoff
+          (source) => source.id === switchHandoff.targetRunId && source.status === "rolled_back",
+        )
+          ? switchHandoff
           : undefined;
+      let rewoundRunIds: ReadonlySet<RunId> | undefined;
+      const firstHandoff =
+        rewoundSwitch ??
+        (run.freshContext !== true && providerThread !== undefined
+          ? projection.contextHandoffs.findLast((handoff) => {
+              if (
+                handoff.delivery !== undefined ||
+                handoff.status !== "ready" ||
+                handoff.strategy !== "full_thread_summary" ||
+                handoff.toProviderThreadId !== providerThread.id ||
+                handoff.fromProviderThreadIds.length !== 1 ||
+                handoff.fromProviderThreadIds[0] !== providerThread.id ||
+                handoff.coveredRunOrdinals.from < contextBoundary
+              )
+                return false;
+              // A queued run can survive a deeper rewind at the end of the covered range.
+              // Check the messages that actually went into this recovery summary.
+              const discarded = (rewoundRunIds ??= new Set(
+                projection.runs
+                  .filter((source) => source.status === "rolled_back")
+                  .map((source) => source.id),
+              ));
+              return (
+                discarded.has(handoff.targetRunId) &&
+                handoff.history?.messages.every(
+                  (item) => item.runId === null || !discarded.has(item.runId),
+                )
+              );
+            })
+          : undefined);
+      const keptAcceptedAfterFirstHandoff =
+        firstHandoff !== undefined ? keptAcceptedRunsAfter(firstHandoff.coveredRunOrdinals.to) : [];
+      const rewoundHandoff = keptAcceptedAfterFirstHandoff.length === 0 ? firstHandoff : undefined;
       // Slash commands defer inline delivery, so keep the rewound handoff pending until a prompt consumes it.
       const deferredRewoundHandoff =
-        isRewoundBoundaryHandoff &&
+        firstHandoff !== undefined &&
         firstHandoff.delivery === undefined &&
         keptAcceptedAfterFirstHandoff.every((source) =>
           slashCommandMessageIds.has(source.userMessageId),
