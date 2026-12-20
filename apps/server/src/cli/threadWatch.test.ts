@@ -1160,9 +1160,9 @@ it("finishes announced runs on a resnapshot and asks for background work that ne
       "runId" in event ? event.runId : null,
     ]),
     [
+      ["waiting_for_input", historyRun.id],
       ["run_started", retriedRun.id],
       ["run_finished", retriedRun.id],
-      ["waiting_for_input", historyRun.id],
     ],
   );
   assert.deepStrictEqual(reduce(makeSnapshotItem(6, retrySnapshot)).events, []);

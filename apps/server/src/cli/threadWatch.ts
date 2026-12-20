@@ -428,8 +428,6 @@ export function makeThreadWatchReducer(threadId: ThreadId): (
         }
       }
       events.push(...finishedEvents);
-      // The sort is stable, so on a tie a run still starts, then speaks, then finishes.
-      events.sort((left, right) => Date.parse(left.occurredAt) - Date.parse(right.occurredAt));
 
       const requests = projection.runtimeRequests.toSorted(
         (left, right) =>
@@ -489,6 +487,8 @@ export function makeThreadWatchReducer(threadId: ThreadId): (
         events.push(...backgroundTaskWaits(providerThread, projection.updatedAt));
       }
 
+      // The sort is stable, so on a tie a run still starts, then speaks, then finishes.
+      events.sort((left, right) => Date.parse(left.occurredAt) - Date.parse(right.occurredAt));
       return { events, done: false };
     }
 
