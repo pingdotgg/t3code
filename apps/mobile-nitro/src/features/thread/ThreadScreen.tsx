@@ -120,6 +120,7 @@ import { useIOSChromePosture } from "../../ui/chromePosture.ts";
 import { appearanceTypographyAtom } from "../../ui/fonts.ts";
 import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
+import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { type Theme, useTheme } from "../../ui/theme.ts";
 import {
@@ -434,7 +435,7 @@ function useSyncingMessages(threadRef: ScopedThreadRef, hasDetail: boolean) {
 
 export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspectorPreviewProps }) {
   const theme = useTheme();
-  const insets = useSafeArea("bottom");
+  const bottomInset = useBottomInset();
   const contentSides = useThreadContentInsets();
   const posture = useIOSChromePosture();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
@@ -1399,7 +1400,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
               position: "absolute",
               left: contentSides.left + 12,
               right: contentSides.right + 12,
-              bottom: insets.bottom + 8,
+              bottom: bottomInset + 8,
               gap: 6,
             }}
           >
@@ -1444,7 +1445,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
               position: "absolute",
               left: contentSides.left + 12,
               right: contentSides.right + 12,
-              bottom: insets.bottom + 8,
+              bottom: bottomInset + 8,
               gap: 6,
             }}
           >
@@ -1453,7 +1454,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         ) : (
           <Composer
             threadRef={threadRef}
-            bottomInset={insets.bottom}
+            bottomInset={bottomInset}
             workspaceMissing={missingWorkspace !== null}
             run={composerRun}
             accessory={composerAccessory}
@@ -2054,7 +2055,8 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
 function EmptyThreadPlaceholder(props: { readonly left: number; readonly right: number }) {
   const theme = useTheme();
   const m = useMessages();
-  const vertical = useSafeArea("top", "bottom");
+  const vertical = useSafeArea("top");
+  const bottomInset = useBottomInset();
   return (
     <View
       layout={{
@@ -2062,7 +2064,7 @@ function EmptyThreadPlaceholder(props: { readonly left: number; readonly right: 
         top: vertical.top,
         left: props.left + 24,
         right: props.right + 24,
-        bottom: vertical.bottom + 84,
+        bottom: bottomInset + 84,
         justifyContent: "center",
         alignItems: "center",
         gap: 6,
