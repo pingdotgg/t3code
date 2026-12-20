@@ -639,6 +639,27 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    [
+      'my dir/README.rst:4: (ERROR/3) Content block expected for the "note" directive; none found.',
+      "my dir/README.rst:4",
+    ],
+    [
+      'my dir/README.rst:4: D000 Content block expected for the "note" directive; none found.',
+      "my dir/README.rst:4",
+    ],
+    [
+      '/tmp/my dir/README.rst:4: (ERROR/3) Content block expected for the "note" directive; none found.',
+      "/tmp/my dir/README.rst:4",
+    ],
+  ])("opens the spaced file of the Docutils or doc8 message %j at its line", (line, text) => {
+    expect(
+      extractTerminalLinks(line)
+        .filter((match) => match.start === 0)
+        .map(({ text, start, end }) => ({ text, start, end })),
+    ).toEqual([{ text, start: 0, end: text.length }]);
+  });
+
+  it.each([
     ["README.rst:4: D001 Line too long", "README.rst:4"],
     ["notes.txt:5: D005 No newline at end of file", "notes.txt:5"],
   ])("opens the file of the doc8 error %j at its line", (line, text) => {

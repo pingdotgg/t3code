@@ -4020,24 +4020,28 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
       if (hasLazyPackage(rootfile)) await loadEpubTextPart(rootfile);
       const packageXml = read(rootfile);
       const items = new Map(
-        [...all(packageXml, "item")].map((item) => [item.attrs.id, item.attrs]),
+        [...all(packageXml, "item")].flatMap((item) => {
+          const id = item.attrs.id?.trim();
+          return id ? [[id, item.attrs] as const] : [];
+        }),
       );
       let index = 0;
       for (const item of all(packageXml, "itemref")) {
         yield `\n\n## Chapter ${++index}\n`;
-        let source = items.get(item.attrs.idref);
+        let source = items.get(item.attrs.idref?.trim() ?? "");
         const seen = new Set<string>();
         let isTextDocument = false;
         while (source) {
           const mime = source["media-type"]?.trim().toLowerCase();
           isTextDocument = EPUB_TEXT_MEDIA_TYPES.has(mime ?? "");
-          if (!source.fallback || (source.href && (!mime || isTextDocument))) break;
-          if (seen.has(source.fallback)) {
+          const fallback = source.fallback?.trim();
+          if (!fallback || (source.href && (!mime || isTextDocument))) break;
+          if (seen.has(fallback)) {
             source = undefined;
             break;
           }
-          seen.add(source.fallback);
-          source = items.get(source.fallback);
+          seen.add(fallback);
+          source = items.get(fallback);
         }
         const href = source?.href?.trim();
         if (!href) {
