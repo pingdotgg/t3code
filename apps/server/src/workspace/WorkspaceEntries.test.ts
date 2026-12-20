@@ -335,6 +335,27 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
       }),
     );
 
+    it.effect("drops zero-score fuzzy matches for short non-matching queries", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTempDir({ prefix: "t3code-workspace-cjk-noise-" });
+        yield* writeTextFile(cwd, "src/index.ts");
+        yield* writeTextFile(cwd, "src/notes.md");
+        yield* writeTextFile(cwd, "src/精简方案.md");
+
+        const unmatched = yield* searchWorkspaceEntries({ cwd, query: "无关", limit: 10 });
+        expect(unmatched).toEqual({ entries: [], truncated: false });
+
+        const matched = yield* searchWorkspaceEntries({ cwd, query: "精简", limit: 10 });
+        expect(matched).toEqual({
+          entries: [{ path: "src/精简方案.md", kind: "file" }],
+          truncated: false,
+        });
+
+        const empty = yield* searchWorkspaceEntries({ cwd, query: "", limit: 10 });
+        expect(empty.entries.length).toBeGreaterThanOrEqual(3);
+      }),
+    );
+
     it.effect("excludes gitignored paths for git repositories", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTempDir({ prefix: "t3code-workspace-gitignore-", git: true });
