@@ -3975,14 +3975,13 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
               client.session.fork(params, { signal }),
             ),
           );
-          // The old session may change between validation and the native fork.
-          if (boundary && (rewindMessages || boundary.sessionId !== sessionId)) {
+          // Another client can change the source or the new copy before session.fork returns.
+          if (boundary) {
             const retained = yield* readMessages(fork.id);
             if (
               retained.length !== boundary.index ||
-              (boundary.sessionId !== sessionId &&
-                openCodeForkContent(retained) !==
-                  openCodeForkContent(boundary.messages.slice(0, boundary.index)))
+              openCodeForkContent(retained) !==
+                openCodeForkContent(boundary.messages.slice(0, boundary.index))
             )
               return yield* protocolError(
                 "OpenCode did not preserve the requested fork or rewind boundary.",

@@ -234,6 +234,7 @@ interface SubagentCall {
 }
 
 interface Wake {
+  hasLaterBufferedWake?: boolean;
   readonly messageId: MessageId | undefined;
   readonly events: Array<OpenCode2Client.OpenCode2StreamEvent>;
   running: boolean;
@@ -4667,8 +4668,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         driver: OPENCODE_PROVIDER,
         detail: "T3 Code could not locate the exact turn boundary in this OpenCode conversation.",
       });
-      // A finished wake precedes the foreground prompt in OpenCode but follows it in T3.
-      // No native prefix can keep the foreground turn alone.
+      // OpenCode puts finished wakes before the foreground prompt. T3 replays them after it.
+      // Only the last replay includes the whole group in both histories.
       if (operation === "fork" && kept?.nativeTurnRef?.fingerprint?.startsWith(BUFFERED_WAKE)) {
         return yield* missing;
       }
@@ -5071,7 +5072,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       if (turn !== undefined && wake.first !== undefined) {
         turn.providerTurn = {
           ...turn.providerTurn,
-          nativeTurnRef: { ...turn.providerTurn.nativeTurnRef, ...ref(wake.first, "weak") },
+          nativeTurnRef: {
+            ...turn.providerTurn.nativeTurnRef,
+            ...ref(wake.first, "weak"),
+            ...(wake.hasLaterBufferedWake ? { fingerprint: BUFFERED_WAKE + wake.first } : {}),
+          },
         };
         yield* emitProviderTurn(turn, turn.providerTurn);
       }
@@ -5127,6 +5132,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const buffered = state.wakes[0];
       const turn = state.active;
       if (buffered?.running === false && turn?.providerTurn.nativeTurnRef != null) {
+        for (const [index, wake] of state.wakes.entries()) {
+          wake.hasLaterBufferedWake = state.wakes[index + 1]?.running === false;
+        }
         // A queued wake owns its own reply. Keep the foreground ID for rollback and reconnect.
         turn.providerTurn = {
           ...turn.providerTurn,
