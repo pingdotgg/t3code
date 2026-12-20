@@ -63,8 +63,8 @@ export function createOverrideRateTable(
 
 type LiteLlmEntry = Readonly<Record<string, unknown>>;
 
-function finiteNumber(value: unknown): number | null {
-  return typeof value === "number" && Number.isFinite(value) ? value : null;
+function finiteNumber(value: unknown, min = -Infinity): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value >= min ? value : null;
 }
 
 // Missing cache write rates fall back to input pricing (1-hour to 5-minute); an unpublished cache read rate stays null.
@@ -162,6 +162,37 @@ function readContextTiers(entry: LiteLlmEntry, base: TokenRates): ContextTier[] 
     .toSorted((a, b) => b.thresholdTokens - a.thresholdTokens);
 }
 
+function readTieredPricing(entry: LiteLlmEntry, match?: TokenRates): ModelRate | null {
+  const raw = entry["tiered_pricing"];
+  if (!Array.isArray(raw) || raw.length === 0) return null;
+  const tiers: { start: number; end: number; rate: SpeedRates }[] = [];
+  for (const item of raw) {
+    if (typeof item !== "object" || item === null || Array.isArray(item)) return null;
+    const t = item as LiteLlmEntry;
+    const r = t["range"];
+    const start = Array.isArray(r) && r.length === 2 ? finiteNumber(r[0], 0) : null;
+    const end = Array.isArray(r) && r.length === 2 ? finiteNumber(r[1], 0) : null;
+    const base = readTokenRates(t, "");
+    const ok = (k: string) => t[k] === undefined || t[k] === null || finiteNumber(t[k], 0) !== null;
+    if (start === null || end === null || start >= end || base === null) return null;
+    if (base.inputCostPerToken < 0 || base.outputCostPerToken < 0) return null;
+    if (!ok("cache_read_input_token_cost") || !ok("cache_creation_input_token_cost")) return null;
+    if (!ok("cache_creation_input_token_cost_above_1hr")) return null;
+    tiers.push({ start, end, rate: { ...base, fast: null, ultrafast: null } });
+  }
+  tiers.sort((a, b) => a.start - b.start);
+  const first = tiers[0]!;
+  if (first.start !== 0) return null;
+  if (match && first.rate.inputCostPerToken !== match.inputCostPerToken) return null;
+  if (match && first.rate.outputCostPerToken !== match.outputCostPerToken) return null;
+  const contextTiers: ContextTier[] = [];
+  for (let i = tiers.length - 1; i > 0; i--) {
+    if (tiers[i - 1]!.end !== tiers[i]!.start) return null;
+    contextTiers.push({ thresholdTokens: tiers[i]!.start, rate: tiers[i]!.rate });
+  }
+  return { ...first.rate, contextTiers };
+}
+
 // LiteLLM prefixes for the model makers' own APIs; their price beats a cloud's or reseller's for a bare name.
 const FIRST_PARTY_PROVIDERS = new Set([
   "anthropic",
@@ -182,6 +213,7 @@ export function parseRateTable(document: unknown): RateTable {
   if (typeof document !== "object" || document === null) return table;
 
   const aliasTargets = new Map<string, string>();
+  const tieredOnly = new Map<string, ModelRate>();
   for (const [name, raw] of Object.entries(document as Record<string, unknown>)) {
     if (typeof raw !== "object" || raw === null) continue;
     const entry = raw as LiteLlmEntry;
@@ -189,14 +221,16 @@ export function parseRateTable(document: unknown): RateTable {
     if (key.length === 0) continue;
     const standard = readTokenRates(entry, "");
     if (standard === null) {
+      const tiered = readTieredPricing(entry);
       const target = entry["alias_of"];
-      if (typeof target === "string") aliasTargets.set(key, normalizeRateKey(target));
+      if (tiered !== null) tieredOnly.set(key, tiered);
+      else if (typeof target === "string") aliasTargets.set(key, normalizeRateKey(target));
       continue;
     }
-    table.set(key, {
-      ...readSpeedRates(entry, standard),
-      contextTiers: readContextTiers(entry, standard),
-    });
+    const flat = readContextTiers(entry, standard);
+    const contextTiers =
+      flat.length > 0 ? flat : (readTieredPricing(entry, standard)?.contextTiers ?? []);
+    table.set(key, { ...readSpeedRates(entry, standard), contextTiers });
   }
   addBareNames(table);
 
@@ -217,16 +251,21 @@ export function parseRateTable(document: unknown): RateTable {
   }
   for (const [key, rate] of aliases) table.set(key, rate);
   addBareNames(table);
+  const reserved = new Set(table.keys());
+  for (const key of table.keys())
+    reserved.add(key.includes("/") ? bareModelName(key) : bedrockBaseModelName(key));
+  addBareNames(tieredOnly, reserved);
+  for (const [key, rate] of tieredOnly) if (!table.has(key)) table.set(key, rate);
 
   return table;
 }
 
-function addBareNames(table: Map<string, ModelRate>) {
+function addBareNames(table: Map<string, ModelRate>, reserved?: ReadonlySet<string>) {
   const aliasCandidates = new Map<string, { rate: ModelRate | null; firstParty: boolean }>();
   for (const [key, rate] of table) {
     const slash = key.indexOf("/");
     const alias = slash === -1 ? bedrockBaseModelName(key) : bareModelName(key);
-    if (alias.length === 0 || alias === key || table.has(alias)) continue;
+    if (alias.length === 0 || alias === key || table.has(alias) || reserved?.has(alias)) continue;
     const firstParty = slash !== -1 && FIRST_PARTY_PROVIDERS.has(key.slice(0, slash));
     const held = aliasCandidates.get(alias);
     if (held === undefined || (firstParty && !held.firstParty)) {

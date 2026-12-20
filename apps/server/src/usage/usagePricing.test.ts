@@ -401,4 +401,148 @@ describe("usage pricing", () => {
       );
     }
   });
+
+  it("prices tiered-only entries across exact boundaries and ignores explicit cache read cost", () => {
+    const tiered = [
+      {
+        range: [128_000, 256_000],
+        input_cost_per_token: 3e-6,
+        output_cost_per_token: 1.5e-5,
+      },
+      {
+        range: [0, 32_000],
+        input_cost_per_token: 1e-6,
+        output_cost_per_token: 5e-6,
+        cache_read_input_token_cost: 1e-7,
+        explicit_cache_read_input_token_cost: 5e-8,
+      },
+      {
+        range: [32_000, 128_000],
+        input_cost_per_token: 1.8e-6,
+        output_cost_per_token: 9e-6,
+        explicit_cache_read_input_token_cost: 9e-8,
+      },
+    ];
+    const table = parseRateTable({ "dashscope/qwen3-coder-plus": { tiered_pricing: tiered } });
+    const req = (input: number, cached = 0) => ({
+      model: "qwen3-coder-plus",
+      reportedCostUsd: null,
+      speed: "standard" as const,
+      totals: {
+        uncachedInputTokens: input,
+        cachedInputTokens: cached,
+        cacheCreationTokens: 0,
+        outputTokens: 1_000,
+        reasoningTokens: 0,
+      },
+    });
+
+    expect(priceUsage(table, req(32_000)).costUsd).toBeCloseTo(0.037, 12);
+    expect(priceUsage(table, req(32_001)).costUsd).toBeCloseTo(32_001 * 1.8e-6 + 0.009, 12);
+    expect(priceUsage(table, req(300_000)).costUsd).toBeCloseTo(0.915, 12);
+    expect(priceUsageWithCacheSavings(table, req(10_000, 10_000))).toMatchObject({
+      costUsd: expect.closeTo(0.016),
+      cacheSavingsUsd: expect.closeTo(0.009),
+    });
+    expect(priceUsageWithCacheSavings(table, req(30_000, 10_000))).toMatchObject({
+      costUsd: expect.closeTo(40_000 * 1.8e-6 + 0.009),
+      cacheSavingsUsd: null,
+    });
+  });
+
+  it("rejects malformed tiered_pricing blocks as a whole", () => {
+    const t0 = { range: [0, 32_000], input_cost_per_token: 1e-6, output_cost_per_token: 5e-6 };
+    const t1 = {
+      range: [32_000, 128_000],
+      input_cost_per_token: 2e-6,
+      output_cost_per_token: 1e-5,
+    };
+    const badBlocks = [
+      [{ ...t1 }],
+      [t0, { ...t1, range: [32_001, 128_000] }],
+      [t0, { ...t1, range: [31_999, 128_000] }],
+      [t0, { ...t1, input_cost_per_token: -1e-6 }],
+      [t0, { ...t1, cache_read_input_token_cost: -1e-7 }],
+      [t0, { ...t1, range: [32_000, Number.POSITIVE_INFINITY] }],
+      [t0, { ...t1, range: [32_000, 32_000] }],
+      [t0, null],
+      [],
+    ];
+    for (const [index, tiered_pricing] of badBlocks.entries()) {
+      const table = parseRateTable({
+        [`only-${index}`]: { tiered_pricing },
+        [`mixed-${index}`]: { ...rate(1e-6), tiered_pricing },
+      });
+      expect(lookupRate(table, `only-${index}`)).toBeNull();
+      expect(lookupRate(table, `mixed-${index}`)?.contextTiers).toEqual([]);
+    }
+    const mismatch = parseRateTable({
+      mixed: { ...rate(9e-7), tiered_pricing: [t0, t1] },
+    });
+    expect(lookupRate(mismatch, "mixed")?.contextTiers).toEqual([]);
+    expect(lookupRate(mismatch, "mixed")?.inputCostPerToken).toBe(9e-7);
+  });
+
+  it("attaches tiered_pricing higher tiers to mixed entries unless above_Nk_tokens exists", () => {
+    const tiered_pricing = [
+      {
+        range: [0, 100_000],
+        input_cost_per_token: 1e-7,
+        output_cost_per_token: 5e-7,
+        cache_read_input_token_cost: 1e-8,
+      },
+      {
+        range: [100_000, 1_000_000],
+        input_cost_per_token: 5e-7,
+        output_cost_per_token: 2.5e-6,
+        cache_read_input_token_cost: 5e-8,
+      },
+    ];
+    const table = parseRateTable({
+      "opencode_go/claude-haiku-5-5": {
+        ...rate(1e-7, 1e-8),
+        cache_creation_input_token_cost: 1.25e-7,
+        provider_specific_entry: { fast: 2 },
+        tiered_pricing,
+      },
+      "opencode_go/with-flat-tier": {
+        ...rate(1e-7, 1e-8),
+        input_cost_per_token_above_200k_tokens: 3e-7,
+        output_cost_per_token_above_200k_tokens: 1.5e-6,
+        tiered_pricing,
+      },
+    });
+    const mixed = lookupRate(table, "opencode_go/claude-haiku-5-5");
+    expect(mixed?.cacheCreationCostPerToken).toBe(1.25e-7);
+    expect(mixed?.fast?.inputCostPerToken).toBe(2e-7);
+    expect(mixed?.contextTiers).toHaveLength(1);
+    expect(mixed?.contextTiers[0]?.thresholdTokens).toBe(100_000);
+    expect(mixed?.contextTiers[0]?.rate.inputCostPerToken).toBe(5e-7);
+    expect(lookupRate(table, "opencode_go/with-flat-tier")?.contextTiers[0]?.thresholdTokens).toBe(
+      200_000,
+    );
+  });
+
+  it("adds unambiguous tiered-only bare names without voiding or resurrecting flat bare names", () => {
+    const tiered = [
+      { range: [0, 256_000], input_cost_per_token: 2.76e-7, output_cost_per_token: 1.651e-6 },
+    ];
+    const table = parseRateTable({
+      "gmi/qwen3.6-plus": rate(5e-7),
+      "together_ai/qwen3.6-plus": rate(5e-7),
+      "qwen_ai_platform/qwen3.6-plus": { tiered_pricing: tiered },
+      "provider-a/conflict": rate(1e-6),
+      "provider-b/conflict": rate(2e-6),
+      "provider-c/conflict": { tiered_pricing: tiered },
+      "dashscope/tiered-only-model": { tiered_pricing: tiered },
+      "qwencloud/tiered-only-model": { tiered_pricing: tiered },
+    });
+
+    expect(lookupRate(table, "qwen3.6-plus")).toEqual(lookupRate(table, "gmi/qwen3.6-plus"));
+    expect(lookupRate(table, "conflict")).toBeNull();
+    expect(lookupRate(table, "dashscope/tiered-only-model")).not.toBeNull();
+    expect(lookupRate(table, "tiered-only-model")).toEqual(
+      lookupRate(table, "dashscope/tiered-only-model"),
+    );
+  });
 });
