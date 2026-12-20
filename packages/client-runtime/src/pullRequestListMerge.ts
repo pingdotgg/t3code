@@ -104,15 +104,18 @@ export function mergePullRequestLists(
       nextCursors[environmentId] = { ...nextCursors[environmentId], ...answer.nextCursors };
     }
   }
-  const merged = Array.from(entries.values(), (entry) => ({
-    entry,
-    updatedAtMs: toSortableTimestamp(entry.updatedAt) ?? Number.NEGATIVE_INFINITY,
-  }))
-    // Equal times compare as 0 explicitly: -Infinity minus -Infinity is NaN.
-    .sort((left, right) =>
-      right.updatedAtMs === left.updatedAtMs ? 0 : right.updatedAtMs - left.updatedAtMs,
-    )
-    .map(({ entry }) => entry);
+  const merged =
+    entries.size < 2
+      ? Array.from(entries.values())
+      : Array.from(entries.values(), (entry) => ({
+          entry,
+          updatedAtMs: toSortableTimestamp(entry.updatedAt) ?? Number.NEGATIVE_INFINITY,
+        }))
+          // Equal times compare as 0 explicitly: -Infinity minus -Infinity is NaN.
+          .sort((left, right) =>
+            right.updatedAtMs === left.updatedAtMs ? 0 : right.updatedAtMs - left.updatedAtMs,
+          )
+          .map(({ entry }) => entry);
   return {
     viewers,
     providers: [...providers.values()],
