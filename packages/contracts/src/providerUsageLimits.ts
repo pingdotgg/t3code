@@ -36,6 +36,12 @@ export type ServerProviderResetCreditOption = typeof ServerProviderResetCreditOp
 export const ServerProviderResetCredits = Schema.Struct({
   availableCount: NonNegativeInt,
   nextExpiresAt: Schema.optional(IsoDateTime),
+  /** Every counted credit with a deadline, earliest first, so clients drop each as it passes. */
+  expiries: Schema.optional(
+    ForwardCompatibleArray(
+      Schema.Struct({ expiresAt: IsoDateTime, creditId: Schema.optional(TrimmedNonEmptyString) }),
+    ),
+  ),
   /** Pins hub redemption to the displayed credit, including retries from another client. */
   nextCreditId: Schema.optional(TrimmedNonEmptyString),
   /** Present when resets differ in what they refill; redeem one by its `creditId`. */

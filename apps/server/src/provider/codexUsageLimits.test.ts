@@ -80,6 +80,30 @@ describe("codexRateLimitsToLimits", () => {
     });
   });
 
+  it("keeps every available reset credit's deadline, earliest first", () => {
+    expect(
+      codexRateLimitsToLimits({
+        checkedAt,
+        snapshot: { planType: "plus" },
+        resetCredits: {
+          availableCount: 2,
+          credits: [
+            { status: "available", expiresAt: 1_784_000_060 },
+            { status: "redeemed", expiresAt: 1_783_000_000 },
+            { status: "available", expiresAt: 1_784_000_000 },
+          ],
+        },
+      }).resetCredits,
+    ).toEqual({
+      availableCount: 2,
+      nextExpiresAt: "2026-07-14T03:33:20.000Z",
+      expiries: [
+        { expiresAt: "2026-07-14T03:33:20.000Z" },
+        { expiresAt: "2026-07-14T03:34:20.000Z" },
+      ],
+    });
+  });
+
   it("selects the main Codex allowance and leaves Spark out", () => {
     const spark = {
       limitId: "codex_bengalfox",

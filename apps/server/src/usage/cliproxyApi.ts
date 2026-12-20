@@ -350,6 +350,10 @@ const CODEX_HUB: HubProvider = {
                   ? {
                       nextCreditId: next.id,
                       nextExpiresAt: DateTime.formatIso(DateTime.makeUnsafe(next.expires_at)),
+                      expiries: available.map((credit) => ({
+                        creditId: credit.id,
+                        expiresAt: DateTime.formatIso(DateTime.makeUnsafe(credit.expires_at)),
+                      })),
                     }
                   : {}),
               },

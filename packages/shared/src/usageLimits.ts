@@ -454,7 +454,20 @@ export function activeResetCredits(
     };
   }
   if (credits.availableCount === 0 || !creditExpired(credits.nextExpiresAt, now)) return credits;
-  // Without options only the earliest expiry is known; drop that one credit until the next read.
+  if (credits.expiries !== undefined) {
+    const live = credits.expiries.filter((credit) => !creditExpired(credit.expiresAt, now));
+    const next =
+      live.find(
+        (credit) => credit.creditId !== undefined && credit.creditId === credits.nextCreditId,
+      ) ?? live[0];
+    return {
+      availableCount: Math.max(0, credits.availableCount - (credits.expiries.length - live.length)),
+      ...(next === undefined ? {} : { nextExpiresAt: next.expiresAt }),
+      ...(next?.creditId === undefined ? {} : { nextCreditId: next.creditId }),
+      expiries: live,
+    };
+  }
+  // A server without `expiries` sends only the earliest deadline; drop that one credit.
   return { availableCount: credits.availableCount - 1 };
 }
 
@@ -465,11 +478,12 @@ function withRedeemTarget(
   target: ServerProviderResetCredits | undefined,
 ): ServerProviderResetCredits | undefined {
   if (shown === undefined || shown === target || target?.nextCreditId === undefined) return shown;
-  const { nextCreditId: _shownId, nextExpiresAt: _shownExpiry, ...rest } = shown;
+  const { nextCreditId: _id, nextExpiresAt: _at, expiries: _expiries, ...rest } = shown;
   return {
     ...rest,
     nextCreditId: target.nextCreditId,
     ...(target.nextExpiresAt === undefined ? {} : { nextExpiresAt: target.nextExpiresAt }),
+    ...(target.expiries === undefined ? {} : { expiries: target.expiries }),
   };
 }
 

@@ -1333,7 +1333,29 @@ describe("expired reset credits", () => {
     });
   });
 
-  it("drops the one credit whose expiry is known when there are no options", () => {
+  it("drops each credit whose known deadline passed when there are no options", () => {
+    const expiries = [
+      { creditId: "a", expiresAt: expiredAt },
+      { creditId: "b", expiresAt: liveAt },
+    ];
+    expect(
+      activeResetCredits(
+        { availableCount: 2, nextExpiresAt: expiredAt, nextCreditId: "a", expiries },
+        now,
+      ),
+    ).toEqual({
+      availableCount: 1,
+      nextExpiresAt: liveAt,
+      nextCreditId: "b",
+      expiries: [expiries[1]],
+    });
+    expect(
+      activeResetCredits(
+        { availableCount: 2, nextExpiresAt: expiredAt, nextCreditId: "a", expiries },
+        Date.parse(liveAt),
+      ),
+    ).toEqual({ availableCount: 0, expiries: [] });
+    // A server without `expiries` sends only the earliest deadline.
     expect(activeResetCredits({ availableCount: 2, nextExpiresAt: expiredAt }, now)).toEqual({
       availableCount: 1,
     });
