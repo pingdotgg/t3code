@@ -4382,6 +4382,7 @@
   "d524cd04871cfc98": "Das Modell konnte nicht heruntergeladen werden",
   "36a4bac7c3370acb": "Das Modell konnte nicht ausgewählt werden",
   "1ce93a052681b78a": "Der Download konnte nicht abgebrochen werden",
+  "2644a28faf1c980a": "Das Modell konnte nicht entladen werden",
   "58a4b7a47e362024": "Download wird verifiziert…",
   "de3a5b5d8a16671e": "{percent} % heruntergeladen · Zum Abbrechen tippen",
   "0cbb237e7f7dfa44": "Downloadfortschritt von {model}",
@@ -4397,6 +4398,11 @@
   "65b725b77a16087c": "Lokales Modell · {size}",
   "6f264ac32e19ba55": "Kein Modell installiert · Wähle eines zum Herunterladen",
   "daf814b14b8f779b": "Kein Modell installiert · Füge eines mit {product} auf {environment} hinzu",
+  "d7a25ee6a73e5473": "Modell im Speicher",
+  "56b256e3715d01ef": "Jetzt entladen",
+  "443b2aff18705d0b": "Die Spracherkennung ist gerade beschäftigt.",
+  "b8138ed58839368c": "Es ist kein Sprachmodell geladen.",
+  "d4c9f5632bb56b56": "Das Modell wird bei der nächsten Transkription erneut geladen.",
   "7657374ffb043ca6": [
     {
       "i": 1,
