@@ -5106,6 +5106,59 @@
   "ea21c65daf87e2cb": "Podaj nazwę tego widoku.",
   "e904762129dd1de6": ["Użyj co najwyżej ", ["max"], " znaków."],
   "171d2bd28d10fcc1": "Widok o tej nazwie już istnieje.",
+  "71dc12ebbfbd0093": "Zegar: lokalny",
+  "f37d6d30aefe5816": "Nie można połączyć się z harmonogramem. Ponawianie co kilka sekund.",
+  "6a62db8cfc0241a1": ["Ostatni błąd: ", ["lastError"]],
+  "82a9921b4bf30d84": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " timer nie został jeszcze potwierdzony przez harmonogram."],
+        "few": [["count"], " timery nie zostały jeszcze potwierdzone przez harmonogram."],
+        "many": [["count"], " timerów nie zostało jeszcze potwierdzonych przez harmonogram."],
+        "other": [["count"], " timera nie zostało jeszcze potwierdzonych przez harmonogram."]
+      }
+    ]
+  ],
+  "3d108e5ef8397e91": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " włączone zadanie nie ma timera harmonogramu i nie zostanie uruchomione."
+        ],
+        "few": [
+          ["count"],
+          " włączone zadania nie mają timera harmonogramu i nie zostaną uruchomione."
+        ],
+        "many": [
+          ["count"],
+          " włączonych zadań nie ma timera harmonogramu i nie zostanie uruchomionych."
+        ],
+        "other": [
+          ["count"],
+          " włączonego zadania nie ma timera harmonogramu i nie zostanie uruchomionych."
+        ]
+      }
+    ]
+  ],
+  "1a7c678fb00af727": [
+    "Zegar: Trogon (",
+    ["owner"],
+    ") · ",
+    [
+      "connection",
+      "select",
+      {
+        "connected": "połączono",
+        "connecting": "łączenie",
+        "other": "ponawianie"
+      }
+    ]
+  ],
   "e72bf3694ce42fdd": "równa się",
   "128f0ff976464016": "nie równa się",
   "5b87f053a6eade85": "jest jednym z",

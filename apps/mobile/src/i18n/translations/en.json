@@ -4858,6 +4858,43 @@
   "ea21c65daf87e2cb": "Enter a name for this view.",
   "e904762129dd1de6": ["Use ", ["max"], " characters or fewer."],
   "171d2bd28d10fcc1": "A view with this name already exists.",
+  "71dc12ebbfbd0093": "Clock: Local",
+  "f37d6d30aefe5816": "Cannot reach the scheduler. Retrying every few seconds.",
+  "6a62db8cfc0241a1": ["Last error: ", ["lastError"]],
+  "82a9921b4bf30d84": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " timer is not confirmed by the scheduler yet."],
+        "other": [["count"], " timers are not confirmed by the scheduler yet."]
+      }
+    ]
+  ],
+  "3d108e5ef8397e91": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " enabled task has no scheduler timer and will not run."],
+        "other": [["count"], " enabled tasks have no scheduler timer and will not run."]
+      }
+    ]
+  ],
+  "1a7c678fb00af727": [
+    "Clock: Trogon (",
+    ["owner"],
+    ") · ",
+    [
+      "connection",
+      "select",
+      {
+        "connected": "connected",
+        "connecting": "connecting",
+        "other": "retrying"
+      }
+    ]
+  ],
   "e72bf3694ce42fdd": "equals",
   "128f0ff976464016": "does not equal",
   "5b87f053a6eade85": "is one of",

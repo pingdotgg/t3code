@@ -79,6 +79,7 @@ import { webhookAddress } from "@t3tools/client-runtime/webhook-address";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { ScheduledRelativeLabel } from "./ScheduledRelativeLabel";
+import { ScheduledTaskClockBadge, ScheduledTaskClockRow } from "./ScheduledTaskClockStatus";
 import {
   useEnvironment,
   useEnvironmentHttpBaseUrl,
@@ -657,6 +658,7 @@ function ScheduledTaskEnvironmentList({
                   />
                 }
               >
+                <ScheduledTaskClockBadge environmentId={environment.environmentId} />
                 <ConnectionStatusDot
                   dotClassName={connectionPhaseDotClassName(environment.connection.phase)}
                   tooltipText={connectionStatusTitle(environment.connection, messages)}
@@ -790,6 +792,7 @@ function ScheduledTaskEnvironmentSection({
           <ScheduledTaskRowsSkeleton />
         ) : (
           <>
+            <ScheduledTaskClockRow environmentId={environment.environmentId} />
             {taskId && !linkedTask ? (
               <SettingsRow
                 title={gt`Task unavailable`}

@@ -469,6 +469,49 @@
   "ea21c65daf87e2cb": "Gib einen Namen für diese Ansicht ein.",
   "e904762129dd1de6": ["Verwende höchstens ", ["max"], " Zeichen."],
   "171d2bd28d10fcc1": "Eine Ansicht mit diesem Namen existiert bereits.",
+  "71dc12ebbfbd0093": "Uhr: Lokal",
+  "f37d6d30aefe5816": "Der Scheduler ist nicht erreichbar. Neuer Versuch in wenigen Sekunden.",
+  "6a62db8cfc0241a1": ["Letzter Fehler: ", ["lastError"]],
+  "82a9921b4bf30d84": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Timer wurde vom Scheduler noch nicht bestätigt."],
+        "other": [["count"], " Timer wurden vom Scheduler noch nicht bestätigt."]
+      }
+    ]
+  ],
+  "3d108e5ef8397e91": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " aktivierte Aufgabe hat keinen Scheduler-Timer und wird nicht ausgeführt."
+        ],
+        "other": [
+          ["count"],
+          " aktivierte Aufgaben haben keinen Scheduler-Timer und werden nicht ausgeführt."
+        ]
+      }
+    ]
+  ],
+  "1a7c678fb00af727": [
+    "Uhr: Trogon (",
+    ["owner"],
+    ") · ",
+    [
+      "connection",
+      "select",
+      {
+        "connected": "verbunden",
+        "connecting": "verbindet",
+        "other": "erneuter Versuch"
+      }
+    ]
+  ],
   "e72bf3694ce42fdd": "ist gleich",
   "128f0ff976464016": "ist ungleich",
   "5b87f053a6eade85": "ist einer von",
@@ -18833,6 +18876,17 @@
   "ffd3cdd328e21c9d": "Kopieren",
   "8693499e957364d1": "Mehr Tunnel erhalten",
   "903d91cbbe864b52": "Keine gespeicherten Remote-Umgebungen",
+  "71fd2f807cabba80": "Aufgabenuhr",
+  "636ddb6f064a979e": "Was geplante Aufgaben auf diesem Server startet.",
+  "13d6850857e23c42": "Aufgaben laufen mit dem eigenen Timer dieses Servers.",
+  "72fb6366cf110e95": "Die Timer sind synchron.",
+  "04927aa3f1bac276": [
+    "Zuletzt synchronisiert ",
+    {
+      "t": "ScheduledRelativeLabel",
+      "i": 1
+    }
+  ],
   "b7ea7dfbb8ca647c": "So",
   "eaa3e59bdbab5a0c": "Mo",
   "e18b319fd0e2ab91": "Di",

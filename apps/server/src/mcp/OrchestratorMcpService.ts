@@ -2863,7 +2863,9 @@ const make = Effect.gen(function* () {
               failure("orchestration_error", `Could not list scheduled tasks: ${error.message}`),
             ),
           );
+        const clock = yield* scheduledTasks.subscribeClock().pipe(Stream.runHead);
         return {
+          ...(Option.isSome(clock) ? { clock: clock.value } : {}),
           tasks: tasks
             .filter(
               (task) =>

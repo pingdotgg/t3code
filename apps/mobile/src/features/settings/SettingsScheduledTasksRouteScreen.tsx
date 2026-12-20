@@ -67,6 +67,7 @@ import type { ComposerEditorSelection } from "../../components/ComposerEditor";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
+import { presentScheduledTaskClock } from "@t3tools/client-runtime/scheduled-task-clock";
 import { webhookAddress } from "@t3tools/client-runtime/webhook-address";
 import {
   SCHEDULED_TASK_SEND_MODE_COPY,
@@ -1648,6 +1649,10 @@ function EnvironmentTasks({
   const tasks = useEnvironmentQuery(
     serverEnvironment.scheduledTasksLive({ environmentId, input: {} }),
   );
+  const clock = useEnvironmentQuery(
+    serverEnvironment.scheduledTaskClockLive({ environmentId, input: {} }),
+  ).data;
+  const clockView = clock ? presentScheduledTaskClock(clock, m) : null;
   const visibleTasks = tasks.data?.tasks.filter(
     (task) => projectIds === null || projectIds.includes(task.projectId),
   );
@@ -1704,6 +1709,17 @@ function EnvironmentTasks({
         />
       }
     >
+      {clockView ? (
+        <Text
+          className={
+            clockView.tone === "warning"
+              ? "px-4 pt-3 text-sm text-warning-foreground"
+              : "px-4 pt-3 text-sm text-foreground-muted"
+          }
+        >
+          {[clockView.summary, ...clockView.issues].join("\n")}
+        </Text>
+      ) : null}
       {tasks.error ? (
         <Text className="p-4 text-base text-danger-foreground">{tasks.error}</Text>
       ) : !tasks.data ? (
