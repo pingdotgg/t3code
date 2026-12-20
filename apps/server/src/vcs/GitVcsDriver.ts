@@ -438,6 +438,7 @@ export class GitVcsDriver extends Context.Service<
   {
     readonly execute: (input: ExecuteGitInput) => Effect.Effect<ExecuteGitResult, GitCommandError>;
     readonly status: (input: VcsStatusInput) => Effect.Effect<VcsStatusResult, GitCommandError>;
+    readonly readNonDefaultBranch: (cwd: string) => Effect.Effect<string | null, GitCommandError>;
     readonly readCurrentBranch: (cwd: string) => Effect.Effect<string | null, GitCommandError>;
     readonly statusDetails: (
       cwd: string,
@@ -608,7 +609,11 @@ export class GitVcsDriver extends Context.Service<
     readonly pruneWorktrees: (input: {
       readonly cwd: string;
     }) => Effect.Effect<void, GitCommandError>;
-    readonly listWorktreePaths: (cwd: string) => Effect.Effect<string[], GitCommandError>;
+    /** `include` skips registrations before their per-worktree Git probe. */
+    readonly listWorktreePaths: (
+      cwd: string,
+      include?: (worktree: string) => boolean,
+    ) => Effect.Effect<string[], GitCommandError>;
     readonly deleteLocalBranch: (
       input: GitDeleteLocalBranchInput,
     ) => Effect.Effect<void, GitCommandError>;

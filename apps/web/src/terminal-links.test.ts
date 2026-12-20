@@ -545,11 +545,42 @@ describe("extractTerminalLinks", () => {
     ["troff: ls.1:4: warning: can't find font 'Q'", "ls.1:4"],
     ["tbl:table.ms:4: error: premature end of file", "table.ms:4"],
     ["mandoc: ls.1:3:2: ERROR: skipping unknown macro: .foo bar", "ls.1:3:2"],
+    [
+      "troff:/tmp/a372/plain/ls.1:3: warning: name 'bogus' not defined [-w mac]",
+      "/tmp/a372/plain/ls.1:3",
+    ],
   ])("opens the document of the roff diagnostic %j at its line", (line, text) => {
     const start = line.indexOf(text);
     expect(extractTerminalLinks(line)).toEqual([
       { kind: "path", text, start, end: start + text.length },
     ]);
+  });
+
+  it.each([
+    ["mandoc: my dir/ls.1:4:2: ERROR: skipping unknown macro: .BOGUS", "my dir/ls.1:4:2"],
+    ["mandoc: /tmp/my dir/ls.1:4:2: ERROR: skipping unknown macro: .BOGUS", "/tmp/my dir/ls.1:4:2"],
+  ])("opens the spaced document of the mandoc message %j at its line", (line, text) => {
+    expect(
+      extractTerminalLinks(line)
+        .filter((match) => match.start === 8)
+        .map(({ text, start, end }) => ({ text, start, end })),
+    ).toEqual([{ text, start: 8, end: 8 + text.length }]);
+  });
+
+  it.each([
+    ["troff:my dir/ls.1:3: warning: name 'bogus' not defined [-w mac]", "my dir/ls.1:3"],
+    [
+      "troff:/tmp/a372/my dir/ls.1:3: warning: name 'bogus' not defined [-w mac]",
+      "/tmp/a372/my dir/ls.1:3",
+    ],
+    ["tbl:my dir/t.ms:4: error: unexpected end of input", "my dir/t.ms:4"],
+  ])("opens the spaced document of the groff message %j at its line", (line, text) => {
+    const start = line.indexOf(":") + 1;
+    expect(
+      extractTerminalLinks(line)
+        .filter((match) => match.start === start)
+        .map(({ text, start, end }) => ({ text, start, end })),
+    ).toEqual([{ text, start, end: start + text.length }]);
   });
 
   it("links nothing for a troff warning on standard input", () => {
@@ -652,6 +683,18 @@ describe("extractTerminalLinks", () => {
       "/tmp/my dir/README.rst:4",
     ],
   ])("opens the spaced file of the Docutils or doc8 message %j at its line", (line, text) => {
+    expect(
+      extractTerminalLinks(line)
+        .filter((match) => match.start === 0)
+        .map(({ text, start, end }) => ({ text, start, end })),
+    ).toEqual([{ text, start: 0, end: text.length }]);
+  });
+
+  it.each([
+    ["my dir/bad.py:1 at module level:", "my dir/bad.py:1"],
+    ["my dir/bad.py:1 in public function `f`:", "my dir/bad.py:1"],
+    ["/tmp/my dir/bad.py:1 in public function `f`:", "/tmp/my dir/bad.py:1"],
+  ])("opens the spaced file of the pydocstyle message %j at its line", (line, text) => {
     expect(
       extractTerminalLinks(line)
         .filter((match) => match.start === 0)

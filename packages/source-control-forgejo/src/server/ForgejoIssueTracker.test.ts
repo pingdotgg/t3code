@@ -520,6 +520,23 @@ describe("ForgejoIssueTracker", () => {
       expect(
         (yield* shortLastPage.listIssues({ ...pagedBase, cursor: "2" })).nextCursor,
       ).toBeNull();
+
+      const labels = [...ISSUE.labels, { id: 4, name: "p1", color: "ffffff" }];
+      const matching = [44, 43, 45].map((number) => ({ ...ISSUE, number, labels }));
+      let firstIssueOpen = true;
+      const limitedApi = yield* tracker(() => ({
+        stdout: encode([ISSUE, ...matching.slice(firstIssueOpen ? 0 : 1)]),
+      }));
+      const query = { ...pagedBase, labels: ["bug", "p1"], limit: 1 };
+      const first = yield* limitedApi.listIssues(query);
+      expect(first.items.map((item) => item.key)).toEqual(["44"]);
+      const resume = { ...query, cursor: first.nextCursor ?? undefined };
+      const second = yield* limitedApi.listIssues(resume);
+      expect(second.items.map((item) => item.key)).toEqual(["43"]);
+      firstIssueOpen = false;
+      const afterClose = yield* limitedApi.listIssues({ ...resume, limit: 2 });
+      expect(afterClose.items.map((item) => item.key)).toEqual(["43", "45"]);
+      expect(afterClose.nextCursor).toBeNull();
     }),
   );
 
