@@ -81,7 +81,11 @@ export function presentConnectionState(
       return { phase: "offline", error: null, traceId: null };
     case "connecting":
       return {
-        phase: state.attempt <= 1 && state.lastFailure === null ? "connecting" : "reconnecting",
+        phase:
+          state.attempt <= 1 &&
+          (state.lastFailure === null || state.lastFailure.reason === "session-pending")
+            ? "connecting"
+            : "reconnecting",
         ...failureError(state.lastFailure),
       };
     case "connected":

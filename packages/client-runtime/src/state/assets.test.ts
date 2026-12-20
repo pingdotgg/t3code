@@ -9,10 +9,12 @@ import {
   WS_METHODS,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
+import { RpcClientError } from "effect/rpc";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
@@ -665,4 +667,280 @@ describe("retainShownAssetUrl", () => {
     ).toBeNull();
     expect(retainShownAssetUrl(shown, "other", { _tag: "Loading" }, false)).toBeNull();
   });
+});
+
+describe("assets.createUrls micro-batching", () => {
+  const makeBatchHarness = Effect.fn("TestAssetBatch.makeHarness")(function* (handlers: {
+    readonly createUrl: (input: {
+      readonly resource: AssetResource;
+    }) => Effect.Effect<AssetCreateUrlResult, unknown>;
+    readonly createUrls: (input: {
+      readonly resources: ReadonlyArray<AssetResource>;
+    }) => Effect.Effect<
+      {
+        readonly results: ReadonlyArray<
+          | { readonly _tag: "ok"; readonly value: AssetCreateUrlResult }
+          | { readonly _tag: "err"; readonly error: unknown }
+        >;
+      },
+      unknown
+    >;
+  }) {
+    const envId = EnvironmentId.make("env-batch");
+    const makeSession = () =>
+      ({
+        client: {
+          [WS_METHODS.assetsCreateUrl]: handlers.createUrl,
+          [WS_METHODS.assetsCreateUrls]: handlers.createUrls,
+        },
+      }) as unknown as RpcSession.RpcSession;
+    const sessionRef = yield* SubscriptionRef.make(Option.some(makeSession()));
+    const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
+      target: new PrimaryConnectionTarget({
+        environmentId: envId,
+        label: "Batch Env",
+        httpBaseUrl: "https://assets.example.test",
+        wsBaseUrl: "wss://assets.example.test",
+      }),
+      state: yield* SubscriptionRef.make<SupervisorConnectionState>({
+        ...AVAILABLE_CONNECTION_STATE,
+        desired: true,
+        network: "online",
+        phase: "connected",
+        attempt: 1,
+        generation: 1,
+      }),
+      session: sessionRef,
+      prepared: yield* SubscriptionRef.make<Option.Option<PreparedConnection>>(Option.none()),
+      connect: Effect.void,
+      disconnect: Effect.void,
+      retryNow: Effect.void,
+    } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
+    const run: EnvironmentRegistry.EnvironmentRegistry["Service"]["run"] = (
+      _environmentId,
+      effect,
+    ) => Effect.provideService(effect, EnvironmentSupervisor.EnvironmentSupervisor, supervisor);
+    const followStream: EnvironmentRegistry.EnvironmentRegistry["Service"]["followStream"] = (
+      _environmentId,
+      stream,
+    ) => Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor);
+    const registryLayer = Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, {
+      run,
+      followStream,
+    } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+    const runtime = Atom.runtime(registryLayer);
+    const atoms = createAssetEnvironmentAtoms(runtime);
+    const atomRegistry = AtomRegistry.make();
+    const awaitSettled = (
+      atom: Atom.Atom<AsyncResult.AsyncResult<AssetCreateUrlResult, unknown>>,
+    ) =>
+      Effect.callback<AsyncResult.AsyncResult<AssetCreateUrlResult, unknown>>((resume) => {
+        const current = atomRegistry.get(atom);
+        if (AsyncResult.isSuccess(current) || AsyncResult.isFailure(current)) {
+          resume(Effect.succeed(current));
+          return;
+        }
+        const unsubscribe = atomRegistry.subscribe(atom, (next) => {
+          if (AsyncResult.isSuccess(next) || AsyncResult.isFailure(next)) {
+            unsubscribe();
+            resume(Effect.succeed(next));
+          }
+        });
+        return Effect.sync(unsubscribe);
+      });
+    const replaceSession = () => SubscriptionRef.set(sessionRef, Option.some(makeSession()));
+    return { envId, atoms, atomRegistry, awaitSettled, replaceSession };
+  });
+
+  it.effect(
+    "coalesces concurrent asset URL mints by scope class and preserves per-item errors",
+    () =>
+      Effect.gen(function* () {
+        const batchCalls: Array<ReadonlyArray<AssetResource>> = [];
+        const singleCalls: Array<AssetResource> = [];
+        const threadId = ThreadId.make("thread-batch");
+        const { envId, atoms, atomRegistry, awaitSettled } = yield* makeBatchHarness({
+          createUrl: ({ resource }) =>
+            Effect.sync(() => {
+              singleCalls.push(resource);
+              return { relativeUrl: "/api/assets/single/ok.png", expiresAt: 1 };
+            }),
+          createUrls: ({ resources }) =>
+            Effect.sync(() => {
+              batchCalls.push(resources);
+              return {
+                results: resources.map((resource, index) =>
+                  resource._tag === "media-file" && resource.path === "/missing.png"
+                    ? {
+                        _tag: "err" as const,
+                        error: new AssetWorkspaceAssetNotFoundError({ resource }),
+                      }
+                    : {
+                        _tag: "ok" as const,
+                        value: {
+                          relativeUrl: `/api/assets/batch/${index}.png`,
+                          expiresAt: 2,
+                        },
+                      },
+                ),
+              };
+            }),
+        });
+
+        const mediaOk: AssetResource = { _tag: "media-file", threadId, path: "/ok.png" };
+        const mediaMissing: AssetResource = { _tag: "media-file", threadId, path: "/missing.png" };
+        const attachment1: AssetResource = { _tag: "attachment", attachmentId: "att-1" };
+        const attachment2: AssetResource = { _tag: "attachment", attachmentId: "att-2" };
+
+        const a1 = atoms.createUrl({ environmentId: envId, input: { resource: mediaOk } });
+        const a2 = atoms.createUrl({ environmentId: envId, input: { resource: mediaMissing } });
+        const a3 = atoms.createUrl({ environmentId: envId, input: { resource: attachment1 } });
+        const a4 = atoms.createUrl({ environmentId: envId, input: { resource: attachment2 } });
+        const unmounts = [a1, a2, a3, a4].map((atom) => atomRegistry.mount(atom));
+
+        const [r1, r2, r3, r4] = yield* Effect.all(
+          [awaitSettled(a1), awaitSettled(a2), awaitSettled(a3), awaitSettled(a4)],
+          { concurrency: "unbounded" },
+        );
+
+        expect(singleCalls).toEqual([]);
+        expect(batchCalls).toHaveLength(2);
+        expect(batchCalls[0]).toEqual([mediaOk, mediaMissing]);
+        expect(batchCalls[1]).toEqual([attachment1, attachment2]);
+        expect(AsyncResult.isSuccess(r1)).toBe(true);
+        expect(AsyncResult.isFailure(r2)).toBe(true);
+        expect(AsyncResult.isSuccess(r3)).toBe(true);
+        expect(AsyncResult.isSuccess(r4)).toBe(true);
+
+        for (const unmount of unmounts) unmount();
+        atomRegistry.dispose();
+      }),
+  );
+
+  it.effect(
+    "falls back to assets.createUrl once when an older server rejects assets.createUrls with RpcClientDefect",
+    () =>
+      Effect.gen(function* () {
+        let batchAttempts = 0;
+        const singleCalls: Array<string> = [];
+        const { envId, atoms, atomRegistry, awaitSettled } = yield* makeBatchHarness({
+          createUrl: ({ resource }) =>
+            Effect.sync(() => {
+              singleCalls.push(resource._tag === "attachment" ? resource.attachmentId : "other");
+              return { relativeUrl: "/api/assets/fallback/ok.png", expiresAt: 1 };
+            }),
+          createUrls: () => {
+            batchAttempts += 1;
+            return Effect.fail(
+              new RpcClientError.RpcClientError({
+                reason: new RpcClientError.RpcClientDefect({
+                  message: "Unknown RPC method assets.createUrls",
+                  cause: new Error("Unknown RPC method assets.createUrls"),
+                }),
+              }),
+            );
+          },
+        });
+
+        const a1 = atoms.createUrl({
+          environmentId: envId,
+          input: { resource: { _tag: "attachment", attachmentId: "att-1" } },
+        });
+        const a2 = atoms.createUrl({
+          environmentId: envId,
+          input: { resource: { _tag: "attachment", attachmentId: "att-2" } },
+        });
+        const u1 = atomRegistry.mount(a1);
+        const u2 = atomRegistry.mount(a2);
+
+        const [r1, r2] = yield* Effect.all([awaitSettled(a1), awaitSettled(a2)], {
+          concurrency: "unbounded",
+        });
+
+        expect(batchAttempts).toBe(1);
+        expect(singleCalls.toSorted()).toEqual(["att-1", "att-2"]);
+        expect(AsyncResult.isSuccess(r1)).toBe(true);
+        expect(AsyncResult.isSuccess(r2)).toBe(true);
+
+        // Subsequent batches on the same session skip assets.createUrls completely.
+        const a3 = atoms.createUrl({
+          environmentId: envId,
+          input: { resource: { _tag: "attachment", attachmentId: "att-3" } },
+        });
+        const a4 = atoms.createUrl({
+          environmentId: envId,
+          input: { resource: { _tag: "attachment", attachmentId: "att-4" } },
+        });
+        const u3 = atomRegistry.mount(a3);
+        const u4 = atomRegistry.mount(a4);
+        yield* Effect.all([awaitSettled(a3), awaitSettled(a4)], { concurrency: "unbounded" });
+        expect(batchAttempts).toBe(1);
+        expect(singleCalls.toSorted()).toEqual(["att-1", "att-2", "att-3", "att-4"]);
+
+        u1();
+        u2();
+        u3();
+        u4();
+        atomRegistry.dispose();
+      }),
+  );
+
+  it.effect(
+    "interrupts an in-flight batch and releases its semaphore permit when the session is replaced",
+    () =>
+      Effect.gen(function* () {
+        const batchStarted = yield* Deferred.make<void>();
+        const batchInterrupted = yield* Deferred.make<void>();
+        let callIndex = 0;
+        const { envId, atoms, atomRegistry, awaitSettled, replaceSession } =
+          yield* makeBatchHarness({
+            createUrl: () =>
+              Effect.succeed({ relativeUrl: "/api/assets/single/ok.png", expiresAt: 1 }),
+            createUrls: ({ resources }) => {
+              callIndex += 1;
+              if (callIndex === 1) {
+                return Deferred.succeed(batchStarted, undefined).pipe(
+                  Effect.andThen(Effect.never),
+                  Effect.onInterrupt(() =>
+                    Deferred.succeed(batchInterrupted, undefined).pipe(Effect.asVoid),
+                  ),
+                );
+              }
+              return Effect.succeed({
+                results: resources.map((_, index) => ({
+                  _tag: "ok" as const,
+                  value: { relativeUrl: `/api/assets/second/${index}.png`, expiresAt: 2 },
+                })),
+              });
+            },
+          });
+
+        const a1 = atoms.createUrl({
+          environmentId: envId,
+          input: { resource: { _tag: "attachment", attachmentId: "stall-1" } },
+        });
+        const a2 = atoms.createUrl({
+          environmentId: envId,
+          input: { resource: { _tag: "attachment", attachmentId: "stall-2" } },
+        });
+        const u1 = atomRegistry.mount(a1);
+        const u2 = atomRegistry.mount(a2);
+        yield* Deferred.await(batchStarted);
+
+        // Replacing the session interrupts every waiting caller and must interrupt the detached flusher immediately.
+        yield* replaceSession();
+        yield* Deferred.await(batchInterrupted);
+
+        // The interrupted queries re-run on the new session and succeed cleanly with the freed permit.
+        const [r1, r2] = yield* Effect.all([awaitSettled(a1), awaitSettled(a2)], {
+          concurrency: "unbounded",
+        });
+        expect(AsyncResult.isSuccess(r1)).toBe(true);
+        expect(AsyncResult.isSuccess(r2)).toBe(true);
+
+        u1();
+        u2();
+        atomRegistry.dispose();
+      }),
+  );
 });

@@ -1112,11 +1112,14 @@ it.effect("separates host file URLs from readable attachment URLs", () =>
       ...[...WsRpcGroup.requests.keys()].filter(
         (
           tag,
-        ): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, typeof WS_METHODS.assetsCreateUrl> =>
-          tag !== WS_METHODS.assetsCreateUrl,
+        ): tag is Exclude<
+          keyof typeof RPC_REQUIRED_SCOPES,
+          typeof WS_METHODS.assetsCreateUrl | typeof WS_METHODS.assetsCreateUrls
+        > => tag !== WS_METHODS.assetsCreateUrl && tag !== WS_METHODS.assetsCreateUrls,
       ),
     );
     let handled = 0;
+    let batchHandled = 0;
     const client = yield* RpcTest.makeClient(group).pipe(
       Effect.provide(
         Layer.mergeAll(
@@ -1124,6 +1127,17 @@ it.effect("separates host file URLs from readable attachment URLs", () =>
             Effect.sync(() => {
               handled++;
               return { relativeUrl: "/api/assets/file", expiresAt: 1 };
+            }),
+          ),
+          group.toLayerHandler(WS_METHODS.assetsCreateUrls, ({ resources }) =>
+            Effect.sync(() => {
+              batchHandled++;
+              return {
+                results: resources.map(() => ({
+                  _tag: "ok" as const,
+                  value: { relativeUrl: "/api/assets/file", expiresAt: 1 },
+                })),
+              };
             }),
           ),
           RpcAuthorization.layer([AuthOrchestrationReadScope]),
@@ -1135,6 +1149,12 @@ it.effect("separates host file URLs from readable attachment URLs", () =>
     });
     yield* client[WS_METHODS.assetsCreateUrl]({
       resource: { _tag: "native-app-icon", app: { _tag: "app-id", appId: "com.apple.calculator" } },
+    });
+    yield* client[WS_METHODS.assetsCreateUrls]({
+      resources: [
+        { _tag: "attachment", attachmentId: "image" },
+        { _tag: "native-app-icon", app: { _tag: "app-id", appId: "com.apple.calculator" } },
+      ],
     });
     for (const resource of [
       { _tag: "workspace-file", threadId: ThreadId.make("thread"), path: "file.txt" },
@@ -1148,8 +1168,17 @@ it.effect("separates host file URLs from readable attachment URLs", () =>
         requiredScope: AuthOrchestrationReadScope,
         requiredPermission: AuthFilesystemReadScope,
       });
+      expect(
+        yield* client[WS_METHODS.assetsCreateUrls]({
+          resources: [{ _tag: "attachment", attachmentId: "image" }, resource],
+        }).pipe(Effect.flip),
+      ).toMatchObject({
+        requiredScope: AuthOrchestrationReadScope,
+        requiredPermission: AuthFilesystemReadScope,
+      });
     }
     expect(handled).toBe(2);
+    expect(batchHandled).toBe(1);
   }),
 );
 

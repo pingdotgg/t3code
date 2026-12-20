@@ -1,3 +1,4 @@
+import type { EnvironmentId } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
 import { translatableDetail } from "../errors/translatable.ts";
 import type {
@@ -23,6 +24,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as ManagedRelay from "./managedRelay.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
 import * as Connectivity from "../connection/connectivity.ts";
+import * as EnvironmentRegistry from "../connection/registry.ts";
 import { mapManagedRelayError } from "../connection/errors.ts";
 import { ConnectionBlockedError, type ConnectionAttemptError } from "../connection/model.ts";
 import * as ConnectionWakeups from "../connection/wakeups.ts";
@@ -119,6 +121,26 @@ const relayAccountId = Effect.fn("clientRuntime.discovery.relayAccountId")(funct
 
 /** Switching back to the window should not poll the relay every focus; coalesce checks for two minutes. */
 const FOCUS_CHECK_COOLDOWN_MS = 120_000;
+// Long-offline environments back off exponentially during routine background checks (2m -> 4m -> 8m -> 15m).
+const OFFLINE_STATUS_BACKOFF_BASE_MS = 120_000;
+const OFFLINE_STATUS_BACKOFF_MAX_MS = 900_000;
+
+interface OfflineStatusBackoff {
+  readonly failures: number;
+  readonly nextCheckAtMs: number;
+}
+
+function nextOfflineStatusBackoff(
+  previous: OfflineStatusBackoff | undefined,
+  nowMs: number,
+): OfflineStatusBackoff {
+  const failures = (previous?.failures ?? 0) + 1;
+  const delayMs = Math.min(
+    OFFLINE_STATUS_BACKOFF_MAX_MS,
+    OFFLINE_STATUS_BACKOFF_BASE_MS * 2 ** (failures - 1),
+  );
+  return { failures, nextCheckAtMs: nowMs + delayMs };
+}
 
 /** @public */
 export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
@@ -126,10 +148,14 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
   const session = yield* ClientCapabilities.CloudSession;
   const connectivity = yield* Connectivity.Connectivity;
   const wakeups = yield* ConnectionWakeups.ConnectionWakeups;
+  const registry = Option.getOrNull(
+    yield* Effect.serviceOption(EnvironmentRegistry.EnvironmentRegistry),
+  );
   const state = yield* SubscriptionRef.make(EMPTY_RELAY_ENVIRONMENT_DISCOVERY_STATE);
   const refreshLock = yield* Semaphore.make(1);
   const foregroundCheckLock = yield* Semaphore.make(1);
   const registrationCheckRequested = yield* Ref.make(false);
+  const forceStatusCheckRequested = yield* Ref.make(false);
   const focusCheckRequested = yield* Ref.make(false);
   const focusCooldownEndsAtMs = yield* Ref.make(0);
   const focusCheckScheduled = yield* Ref.make(false);
@@ -138,6 +164,25 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
   const activeAccountId = yield* Ref.make<Option.Option<string>>(Option.none());
   const refreshGeneration = yield* Ref.make(0);
   const offlineReportFingerprints = yield* Ref.make<ReadonlyMap<string, string>>(new Map());
+  const offlineStatusBackoffs = yield* Ref.make<ReadonlyMap<string, OfflineStatusBackoff>>(
+    new Map(),
+  );
+
+  const clearOfflineStatusBackoff = (environmentId: string) =>
+    Ref.update(offlineStatusBackoffs, (current) => {
+      if (!current.has(environmentId)) return current;
+      const next = new Map(current);
+      next.delete(environmentId);
+      return next;
+    });
+
+  const isLiveConnected = (environmentId: EnvironmentId) =>
+    registry === null
+      ? Effect.succeed(false)
+      : registry.state(environmentId).pipe(
+          Effect.map((current) => current.phase === "connected"),
+          Effect.orElseSucceed(() => false),
+        );
 
   const clearOfflineReport = Effect.fn("RelayEnvironmentDiscovery.clearOfflineReport")(function* (
     environmentId: string,
@@ -190,6 +235,15 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
 
     if (result._tag === "Success") {
       if (result.success.status === "offline") {
+        const nowMs = yield* Clock.currentTimeMillis;
+        yield* Ref.update(offlineStatusBackoffs, (current) => {
+          const next = new Map(current);
+          next.set(
+            environment.environmentId,
+            nextOfflineStatusBackoff(current.get(environment.environmentId), nowMs),
+          );
+          return next;
+        });
         const fingerprint = `${result.success.endpoint.httpBaseUrl}\n${result.success.error ?? ""}`;
         const shouldReport = yield* Ref.modify(offlineReportFingerprints, (current) => {
           if (current.get(environment.environmentId) === fingerprint) {
@@ -207,6 +261,7 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
         }
       } else {
         yield* clearOfflineReport(environment.environmentId);
+        yield* clearOfflineStatusBackoff(environment.environmentId);
       }
       const live = result.success.descriptor;
       yield* updateEnvironment(generation, environment.environmentId, (current) => ({
@@ -221,6 +276,7 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
     }
 
     yield* clearOfflineReport(environment.environmentId);
+    yield* clearOfflineStatusBackoff(environment.environmentId);
     yield* updateEnvironment(generation, environment.environmentId, (current) => ({
       ...current,
       availability: "error",
@@ -307,6 +363,7 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
       yield* Ref.set(activeAccountId, accountId);
 
       yield* beginList;
+      yield* Ref.set(offlineStatusBackoffs, new Map());
       const environments = yield* relay
         .listEnvironments({ clerkToken })
         .pipe(Effect.mapError(mapManagedRelayError));
@@ -364,7 +421,7 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
   // Relists only when the account's registrations changed, so foregrounding keeps unchanged rows;
   // their statuses are rechecked in place because a host may have been updated meanwhile.
   const checkRegistrations = Effect.fn("RelayEnvironmentDiscovery.checkRegistrations")(
-    function* () {
+    function* (forceAllStatuses: boolean) {
       if (
         !(yield* Ref.get(hasRefreshed)) ||
         (yield* connectivity.status) === "offline" ||
@@ -388,12 +445,29 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
         listed.length === known.size &&
         listed.every((environment) => known.has(environment.environmentId))
       ) {
+        const nowMs = yield* Clock.currentTimeMillis;
+        const backoffs = forceAllStatuses ? new Map() : yield* Ref.get(offlineStatusBackoffs);
         // A refresh already holding the lock checks every status itself; one queued behind
         // this recheck publishes after it, so a late reply never overwrites newer state.
         return yield* refreshLock.withPermitsIfAvailable(1)(
           Effect.forEach(
             listed,
-            (environment) => refreshStatus(generation, clerkToken, environment),
+            (environment) =>
+              Effect.gen(function* () {
+                if (!forceAllStatuses) {
+                  const backoff = backoffs.get(environment.environmentId);
+                  if (backoff !== undefined && nowMs < backoff.nextCheckAtMs) {
+                    return;
+                  }
+                  if (
+                    known.get(environment.environmentId)?.availability === "online" &&
+                    (yield* isLiveConnected(environment.environmentId))
+                  ) {
+                    return;
+                  }
+                }
+                yield* refreshStatus(generation, clerkToken, environment);
+              }),
             { concurrency: "unbounded", discard: true },
           ).pipe(Effect.andThen(startFocusCooldown(generation))),
         );
@@ -416,7 +490,8 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
   const runRegistrationChecks: Effect.Effect<void, never, Scope.Scope> = Effect.gen(function* () {
     while (true) {
       if (yield* Ref.getAndSet(registrationCheckRequested, false)) {
-        yield* checkRegistrations();
+        const forceAll = yield* Ref.getAndSet(forceStatusCheckRequested, false);
+        yield* checkRegistrations(forceAll);
         continue;
       }
       if (!(yield* Ref.get(focusCheckRequested))) {
@@ -434,7 +509,7 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
         return;
       }
       yield* Ref.set(focusCheckRequested, false);
-      yield* checkRegistrations();
+      yield* checkRegistrations(false);
     }
   });
   const requestRegistrationChecks =
@@ -462,14 +537,22 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
             yield* Ref.update(accountGeneration, (current) => current + 1);
             yield* Ref.set(activeAccountId, Option.none());
             yield* Ref.set(offlineReportFingerprints, new Map());
+            yield* Ref.set(offlineStatusBackoffs, new Map());
             yield* SubscriptionRef.set(state, EMPTY_RELAY_ENVIRONMENT_DISCOVERY_STATE);
             yield* refresh.pipe(Effect.forkScoped);
           })
         : ConnectionWakeups.shouldRelistAccountAfterWakeup(reason)
-          ? Ref.set(
-              reason === "application-focused" ? focusCheckRequested : registrationCheckRequested,
-              true,
-            ).pipe(Effect.andThen(requestRegistrationChecks), Effect.forkScoped)
+          ? Effect.gen(function* () {
+              if (reason === "application-active-long") {
+                yield* Ref.set(offlineStatusBackoffs, new Map());
+                yield* Ref.set(forceStatusCheckRequested, true);
+              }
+              yield* Ref.set(
+                reason === "application-focused" ? focusCheckRequested : registrationCheckRequested,
+                true,
+              );
+              yield* requestRegistrationChecks;
+            }).pipe(Effect.forkScoped)
           : Effect.void,
     ),
     Effect.forkScoped,

@@ -1,5 +1,7 @@
 import type { DeviceToolVersions } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { officialNpmRegistryArgs } from "@t3tools/shared/npmRegistry";
+import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 // npm exposes entry files before extraction completes; their presence does not prove a usable tree.
 import * as Duration from "effect/Duration";
 import { directoryCandidateNames } from "@t3tools/shared/directoryEntries";
@@ -115,6 +117,27 @@ const installTool = Effect.fn("DeviceToolchain.installTool")(function* (
 
   if (yield* isInstalled(fs, paths, spec.version)) return paths;
 
+  const resolveExecutable = yield* SpawnExecutableResolution;
+  const hostPlatform = yield* HostProcess.Platform;
+  const hostEnv = yield* HostProcess.Environment;
+  const hasExecutable = (command: string) =>
+    Effect.promise(async () => {
+      try {
+        return (await resolveExecutable(command, hostPlatform, hostEnv)) !== undefined;
+      } catch {
+        return false;
+      }
+    });
+  const hasNpm = yield* hasExecutable("npm");
+  const hasPnpm = hasNpm ? false : yield* hasExecutable("pnpm");
+  if (!hasNpm && !hasPnpm) {
+    return yield* new DeviceToolchainInstallError({
+      tool: spec.name,
+      step: "running npm install",
+      reason: "npm_not_found",
+    });
+  }
+
   const parentDir = path.dirname(paths.installDir);
   yield* fs
     .remove(paths.installDir, { recursive: true, force: true })
@@ -136,36 +159,39 @@ const installTool = Effect.fn("DeviceToolchain.installTool")(function* (
       `${spec.name}@${spec.version}`,
       ...officialNpmRegistryArgs(spec.name),
     ];
-    const result = yield* runner
-      .run({ command: "npm", args: installArgs, timeout: INSTALL_TIMEOUT })
-      .pipe(
-        Effect.catchTags({
-          ProcessSpawnError: (error) =>
-            isCommandNotFound(error)
-              ? runner.run({
-                  command: "pnpm",
-                  args: [
-                    ...officialNpmRegistryArgs("npm"),
-                    "--package=npm@11",
-                    "dlx",
-                    "npm",
-                    ...installArgs,
-                  ],
-                  timeout: INSTALL_TIMEOUT,
-                })
-              : Effect.fail(error),
-        }),
-        Effect.mapError((cause) =>
-          isCommandNotFound(cause)
-            ? new DeviceToolchainInstallError({
-                tool: spec.name,
-                step: "running npm install",
-                reason: "npm_not_found",
-                cause,
-              })
-            : fail("running npm install")(cause),
-        ),
-      );
+    const runPnpmInstall = () =>
+      runner.run({
+        command: "pnpm",
+        args: [...officialNpmRegistryArgs("npm"), "--package=npm@11", "dlx", "npm", ...installArgs],
+        timeout: INSTALL_TIMEOUT,
+      });
+    const result = yield* (
+      hasNpm
+        ? runner.run({ command: "npm", args: installArgs, timeout: INSTALL_TIMEOUT }).pipe(
+            Effect.catchTags({
+              ProcessSpawnError: (error) =>
+                isCommandNotFound(error)
+                  ? hasExecutable("pnpm").pipe(
+                      Effect.flatMap((available) =>
+                        available ? runPnpmInstall() : Effect.fail(error),
+                      ),
+                    )
+                  : Effect.fail(error),
+            }),
+          )
+        : runPnpmInstall()
+    ).pipe(
+      Effect.mapError((cause) =>
+        isCommandNotFound(cause)
+          ? new DeviceToolchainInstallError({
+              tool: spec.name,
+              step: "running npm install",
+              reason: "npm_not_found",
+              cause,
+            })
+          : fail("running npm install")(cause),
+      ),
+    );
     if (result.code !== 0) {
       return yield* new DeviceToolchainInstallError({
         tool: spec.name,

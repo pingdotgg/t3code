@@ -208,7 +208,7 @@ export function layerWithOptions(options: ConnectionLayerOptions) {
   const layerOnboarding = ConnectionOnboarding.layer.pipe(Layer.provide(layerRegistry));
   const layerConnectionServices = Layer.mergeAll(
     layerRegistry,
-    RelayEnvironmentDiscovery.layer,
+    RelayEnvironmentDiscovery.layer.pipe(Layer.provide(layerRegistry)),
     layerOnboarding,
     ConnectionResolver.layer,
   );

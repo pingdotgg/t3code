@@ -456,3 +456,33 @@ export const AssetAccessError = Schema.Union([
   AssetSigningKeyLoadError,
 ]);
 export type AssetAccessError = typeof AssetAccessError.Type;
+
+export const ASSET_CREATE_URLS_MAX_BATCH = 64;
+
+export function assetResourceRequiresFilesystemRead(resource: AssetResource): boolean {
+  return (
+    resource._tag === "workspace-file" ||
+    resource._tag === "media-file" ||
+    resource._tag === "draft-workspace-file" ||
+    (resource._tag === "native-app-icon" && resource.app._tag === "app-path")
+  );
+}
+
+export const AssetCreateUrlsInput = Schema.Struct({
+  resources: Schema.Array(AssetResource).check(
+    Schema.isMinLength(1),
+    Schema.isMaxLength(ASSET_CREATE_URLS_MAX_BATCH),
+  ),
+});
+export type AssetCreateUrlsInput = typeof AssetCreateUrlsInput.Type;
+
+export const AssetCreateUrlsItem = Schema.Union([
+  Schema.TaggedStruct("ok", { value: AssetCreateUrlResult }),
+  Schema.TaggedStruct("err", { error: AssetAccessError }),
+]);
+export type AssetCreateUrlsItem = typeof AssetCreateUrlsItem.Type;
+
+export const AssetCreateUrlsResult = Schema.Struct({
+  results: Schema.Array(AssetCreateUrlsItem),
+});
+export type AssetCreateUrlsResult = typeof AssetCreateUrlsResult.Type;

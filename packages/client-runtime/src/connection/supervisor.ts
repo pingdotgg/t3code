@@ -33,6 +33,7 @@ import {
   type SupervisorConnectionState,
 } from "./model.ts";
 import * as RpcSession from "../rpc/session.ts";
+import * as ClientCapabilities from "../platform/capabilities.ts";
 import type { ConnectionPersistenceError } from "../platform/persistence.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 import { NETWORK_BLOCKING_HINT } from "../errors/network.ts";
@@ -314,6 +315,30 @@ function offlineState(
   };
 }
 
+function requiresCloudSession(route: ConnectionRoute): boolean {
+  return route.target._tag === "RelayConnectionTarget" || isOrdinaryConnectRoute(route);
+}
+
+function sessionPendingState(
+  intent: SupervisorIntent,
+  generation: number,
+): SupervisorConnectionState {
+  return {
+    desired: true,
+    network: intent.network,
+    phase: "connecting",
+    stage: "preparing",
+    attempt: 0,
+    generation,
+    lastFailure: new ConnectionTransientError({
+      reason: "session-pending",
+      ...translatableDetail(msg("Waiting for the T3 Connect sign-in to load.")),
+    }),
+    retryAt: null,
+    refusedRouteIds: NO_REFUSED_ROUTES,
+  };
+}
+
 function connectingState(
   intent: SupervisorIntent,
   generation: number,
@@ -406,6 +431,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   const connectivity = yield* Connectivity.Connectivity;
   const driver = yield* ConnectionDriver.ConnectionDriver;
   const wakeups = yield* ConnectionWakeups.ConnectionWakeups;
+  const cloudSession = Option.getOrNull(
+    yield* Effect.serviceOption(ClientCapabilities.CloudSession),
+  );
   // The primary environment served this client or runs beside it on loopback,
   // so the device reporting offline (often wrongly) never parks it. The report
   // still probes its live session, like any other network change.
@@ -453,6 +481,35 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     generation: generation + 1,
     routes: new Map(),
   }));
+  const activeSilentRouteIds = Effect.gen(function* () {
+    const now = yield* Clock.monotonicTimeNanos;
+    const current = yield* Ref.get(silentRoutes);
+    const ids = new Set<string>();
+    for (const [id, silent] of current.routes) {
+      if (silent.until > now) ids.add(id);
+    }
+    return { generation: current.generation, ids };
+  });
+  const recordSilentRouteCheck = (
+    silentGeneration: number,
+    routeId: string,
+    check: ConnectionDriver.RouteCheck,
+  ) => {
+    if (check === "unchecked") return Effect.void;
+    return Effect.gen(function* () {
+      const now = yield* Clock.monotonicTimeNanos;
+      yield* Ref.update(silentRoutes, (previous) => {
+        if (previous.generation !== silentGeneration) return previous;
+        const routes = new Map(previous.routes);
+        if (check === "silent") {
+          routes.set(routeId, backOffSilentRoute(previous.routes.get(routeId), now));
+        } else {
+          routes.delete(routeId);
+        }
+        return { generation: previous.generation, routes };
+      });
+    });
+  };
 
   const attemptEntry = Effect.gen(function* () {
     const latest = yield* Ref.get(currentEntry);
@@ -726,16 +783,31 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     const activeId = connectionRouteId(lease.prepared.target);
     const checkNow = yield* Clock.monotonicTimeNanos;
     const cooldowns = yield* Ref.get(routeCooldowns);
-    const alternates = usableRoutes(latest).filter((route) => {
+    const silent = yield* Ref.get(silentRoutes);
+    const nonCooledAlternates = usableRoutes(latest).filter((route) => {
       const id = connectionRouteId(route.target);
       return id !== activeId && (cooldowns.get(id) ?? 0n) <= checkNow;
     });
-    if (alternates.length === 0) return;
+    if (nonCooledAlternates.length === 0) return;
+    const unmutedAlternates = nonCooledAlternates.filter(
+      (route) => (silent.routes.get(connectionRouteId(route.target))?.until ?? 0n) <= checkNow,
+    );
+    const alternates = unmutedAlternates.length > 0 ? unmutedAlternates : nonCooledAlternates;
     const results = yield* Effect.forEach(
       alternates,
       (route: ConnectionRoute) => driver.preflight(latest, route),
       { concurrency: "unbounded" },
     );
+    yield* Ref.update(silentRoutes, (previous) => {
+      if (previous.generation !== silent.generation) return previous;
+      const routes = new Map(previous.routes);
+      for (const [position, route] of alternates.entries()) {
+        const id = connectionRouteId(route.target);
+        if (results[position] !== "silent") routes.delete(id);
+        else routes.set(id, backOffSilentRoute(previous.routes.get(id), checkNow));
+      }
+      return { generation: previous.generation, routes };
+    });
     if (!(yield* isLiveLease(lease))) return;
     yield* recordRefusedRoutes(lease, alternates, results);
     const pickReadyRouteId = () =>
@@ -867,6 +939,10 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     bypassSshUnreachableBackoff: boolean,
     synchronizedRoutes: Ref.Ref<number>,
   ) {
+    if (bypassSshUnreachableBackoff) {
+      yield* forgetSilentRoutes;
+    }
+    const silent = yield* activeSilentRouteIds;
     return yield* driver.connect(
       yield* attemptEntry,
       (progress) =>
@@ -877,7 +953,12 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           yield* Queue.offer(progressEvents, { progress, at: yield* Clock.monotonicTimeNanos });
           yield* reportProgress(attempt, nextGeneration, lastFailure, progress);
         }),
-      { bypassSshUnreachableBackoff },
+      {
+        bypassSshUnreachableBackoff,
+        silentRouteIds: silent.ids,
+        onRouteChecked: (routeId, check) =>
+          recordSilentRouteCheck(silent.generation, routeId, check),
+      },
     );
   });
 
@@ -1021,11 +1102,19 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       ),
     ).pipe(Effect.ignore, Effect.timeoutOption(RESUME_HOST_CHECK_LIMIT));
     const scope = yield* Scope.make();
+    const silent = yield* activeSilentRouteIds;
     // Progress is not published, so the live session stays the one on screen.
-    const dial = driver.connect(yield* Ref.get(currentEntry), (progress) =>
-      progress.stage === "synchronizing"
-        ? Ref.update(replacementSynchronizedRoutes, (count) => count + 1)
-        : Effect.void,
+    const dial = driver.connect(
+      yield* Ref.get(currentEntry),
+      (progress) =>
+        progress.stage === "synchronizing"
+          ? Ref.update(replacementSynchronizedRoutes, (count) => count + 1)
+          : Effect.void,
+      {
+        silentRouteIds: silent.ids,
+        onRouteChecked: (routeId, check) =>
+          recordSilentRouteCheck(silent.generation, routeId, check),
+      },
     );
     return yield* traceEstablishment(dial, 1, lease.generation + 1, Option.none()).pipe(
       Scope.provide(scope),
@@ -1796,6 +1885,19 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         continue;
       }
 
+      const routes = usableRoutes(yield* Ref.get(currentEntry));
+      const needsCloudSession =
+        cloudSession !== null && routes.length > 0 && routes.every(requiresCloudSession);
+      if (needsCloudSession && Option.isNone(yield* cloudSession.identity)) {
+        yield* clearLease;
+        yield* setState(sessionPendingState(currentIntent, generation));
+        const applicationActivated = yield* waitForSignal;
+        if (applicationActivated) {
+          resetRetryLadder();
+        }
+        continue;
+      }
+
       const attempt = failureCount + 1;
       const nextGeneration = generation + 1;
       wokeDuringSetup = false;
@@ -1866,6 +1968,14 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           retryAt: null,
           refusedRouteIds: NO_REFUSED_ROUTES,
         });
+        const applicationActivated = yield* waitForSignal;
+        if (applicationActivated) {
+          resetRetryLadder();
+        }
+        continue;
+      }
+      if (error.reason === "session-pending" && needsCloudSession) {
+        yield* setState(sessionPendingState(yield* Ref.get(intent), generation));
         const applicationActivated = yield* waitForSignal;
         if (applicationActivated) {
           resetRetryLadder();
@@ -1971,7 +2081,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         current = onRestart ? onRestart.pipe(Effect.andThen(effect)) : effect;
       }
     },
-    (self) => Effect.forkScoped(self),
+    (self) => Effect.forkScoped(self, { startImmediately: true }),
   );
 
   const applyNetwork = (network: NetworkStatus) =>
@@ -2003,10 +2113,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         (reason) => typeof reason !== "object" || reason.environmentId === target.environmentId,
       ),
       Stream.runForEach((reason) =>
-        // A suspended app can miss a network change.
-        (reason === "network-changed" ||
-        reason === "application-active-probe" ||
-        reason === "application-active-long"
+        // A long suspension or network change can move the device onto a saved LAN;
+        // a brief app switch on the same network keeps silent-route backoff intact.
+        (reason === "network-changed" || reason === "application-active-long"
           ? forgetSilentRoutes
           : Effect.void
         ).pipe(Effect.andThen(signal({ _tag: "Wakeup", reason }))),

@@ -1,3 +1,4 @@
+import type { EnvironmentId } from "@t3tools/contracts";
 import {
   createVcsActionManager,
   createVcsEnvironmentAtoms,
@@ -6,6 +7,7 @@ import {
 import * as Equal from "effect/Equal";
 import { AsyncResult, Atom } from "effect/reactivity";
 
+import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { subscribeDocumentReturn } from "../lib/documentActivity";
 import { getClientSettings } from "../hooks/useSettings";
@@ -43,6 +45,14 @@ export const chatGitStatusAtom = Atom.family((status: ReturnType<typeof vcsEnvir
 );
 export const NO_CHAT_GIT_STATUS_ATOM: ReturnType<typeof chatGitStatusAtom> = Atom.make(null);
 
+const environmentConnectedAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make(
+    (get) =>
+      AsyncResult.getOrElse(get(environmentCatalog.stateAtom(environmentId)), () => null)?.phase ===
+      "connected",
+  ).pipe(Atom.withLabel(`web:vcs-environment-connected:${environmentId}`)),
+);
+
 /**
  * Refreshes a checkout's status when the user comes back to the window, where
  * edits made in another app or terminal may be waiting.
@@ -50,12 +60,16 @@ export const NO_CHAT_GIT_STATUS_ATOM: ReturnType<typeof chatGitStatusAtom> = Ato
 export const vcsStatusRevalidation = createVcsStatusRevalidationAtomFamily({
   refreshStatus: vcsEnvironment.refreshStatus,
   makeInput: (cwd) => ({ cwd, omitResult: true }),
+  connected: environmentConnectedAtom,
+  refreshOnConnect: false,
   subscribeWake: subscribeDocumentReturn,
   wakeDebounceMs: 250,
 });
 
 export const vcsBranchRevalidation = createVcsStatusRevalidationAtomFamily({
   refreshStatus: vcsEnvironment.refreshBranch,
+  connected: environmentConnectedAtom,
+  refreshOnConnect: false,
   subscribeWake: subscribeDocumentReturn,
   wakeDebounceMs: 250,
   // Branch refreshes fan out across every visible sidebar row, so coalesce
