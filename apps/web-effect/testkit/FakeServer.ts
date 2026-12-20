@@ -90,6 +90,23 @@ export const makeFakeServer = (host: FakeHost, options: FakeServerOptions = {}) 
     expiresAt: Number.MAX_SAFE_INTEGER,
   }));
   const deletedAttachments = answer(host, WS_METHODS.attachmentsDelete, () => undefined);
+  // A local speech model, ready.
+  host.setHttpHandler("/api/voice/status", () =>
+    Effect.succeed(
+      Response.json({
+        supported: true,
+        state: "ready",
+        modelId: "base-en",
+        model: "Base (English)",
+        size: 150_000_000,
+        supportsStreaming: false,
+        supportsTranslation: false,
+        acceleration: "auto",
+        modelUnloadTimeout: "min_15",
+        gpuDevices: [],
+      }),
+    ),
+  );
   const commands = answer(host, ORCHESTRATION_V2_WS_METHODS.dispatchCommand, () => ({
     sequence: 2,
   }));

@@ -100,6 +100,7 @@ import type * as ThreadApi from "../src/services/ThreadApi.ts";
 import * as LinkedEnvironmentsFixtures from "../src/services/LinkedEnvironments.test-fixtures.ts";
 import { makePlayApp, PlayServers } from "../testkit/PlayApp.ts";
 import { answer, reject } from "../testkit/FakeWire.ts";
+import * as FakeMicrophone from "../testkit/FakeMicrophone.ts";
 import {
   CODEX_ENCODED,
   type FakeServer,
@@ -540,7 +541,7 @@ it.effect("the mic sits apart from Send, which keeps its own fill, as apps/web [
         ),
       )
       .toHaveAttribute("class", /overflow-hidden rounded-full shadow-xs/);
-  }).pipe(Effect.provide(composerLayers({}))),
+  }).pipe(Effect.provide(playComposer())),
 );
 
 it.effect(
@@ -1255,41 +1256,28 @@ it.effect("a failed transcription offers Retry, which transcribes the kept recor
   );
 });
 
-it.effect("a microphone that failed to open offers Record again, which records anew", () => {
-  let starts = 0;
-  return Effect.gen(function* () {
+it.effect("a microphone that failed to open offers Record again, which records anew", () =>
+  Effect.gen(function* () {
     yield* chooseEnvironmentVoice;
+    const microphone = yield* FakeMicrophone.FakeMicrophone;
+    microphone.failNextOpen("NotAllowedError");
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
     yield* play.click(HtmlLocator.role("button", { name: "Start voice input" }));
     yield* play.expect(Locator.text("Mic blocked")).toExist();
+    assert.strictEqual(microphone.open(), 0);
     yield* play.click(HtmlLocator.role("button", { name: "Record again" }));
     yield* play.expect(HtmlLocator.role("button", { name: "Stop voice input" })).toExist();
-    assert.strictEqual(starts, 2);
+    assert.strictEqual(microphone.open(), 1);
     yield* play.expect(Locator.text("Mic blocked")).toBeAbsent();
     // A thread's recording outlives its composer, so stop it before this one unmounts.
     yield* play.click(HtmlLocator.role("button", { name: "Stop voice input" }));
-  }).pipe(
-    Effect.provide(
-      composerLayers({
-        voice: {
-          start: () =>
-            starts++ === 0
-              ? Effect.fail(
-                  new ComposerApi.VoiceCaptureError({
-                    stage: "microphone",
-                    cause: { name: "NotAllowedError" },
-                  }),
-                )
-              : Effect.void,
-        },
-      }),
-    ),
-  );
-});
+  }).pipe(Effect.provide(playComposer())),
+);
 
 it.effect("a missing microphone says so and offers Voice settings, as apps/web [#53894]", () =>
   Effect.gen(function* () {
     yield* chooseEnvironmentVoice;
+    (yield* FakeMicrophone.FakeMicrophone).failNextOpen("NotFoundError");
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
     yield* play.click(HtmlLocator.role("button", { name: "Start voice input" }));
     yield* play.expect(Locator.text("No mic found")).toExist();
@@ -1298,21 +1286,7 @@ it.effect("a missing microphone says so and offers Voice settings, as apps/web [
       .expect(HtmlLocator.role("link", { name: "Open voice settings" }))
       .toHaveAttribute("href", "/settings/voice");
     yield* play.expect(HtmlLocator.role("button", { name: "Record again" })).toBeAbsent();
-  }).pipe(
-    Effect.provide(
-      composerLayers({
-        voice: {
-          start: () =>
-            Effect.fail(
-              new ComposerApi.VoiceCaptureError({
-                stage: "microphone",
-                cause: { name: "NotFoundError" },
-              }),
-            ),
-        },
-      }),
-    ),
-  ),
+  }).pipe(Effect.provide(playComposer())),
 );
 
 it.effect("a cloud choice records at once and transcribes with that provider", () => {
@@ -2032,19 +2006,16 @@ const answerQuote: AssistantCitation = {
 };
 
 /** Opens a comment on a quote of the thread's answer and checks whether it offers the mic. */
-const expectCommentMic = Effect.fn("expectCommentMic")(
-  function* (destinationChosen: boolean) {
-    if (destinationChosen) yield* chooseEnvironmentVoice;
-    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
-    const inbox = yield* PreviewComposerInbox;
-    yield* inbox.deliverCitation(ThreadId.make("thread-1"), answerQuote);
-    yield* play.mounted(MountPromptEditor, { _tag: "AnchoredCitation", start: 0 });
-    yield* play.expect(HtmlLocator.label("Comment on selected text")).toExist();
-    const mic = play.expect(commentMic);
-    yield* destinationChosen ? mic.toExist() : mic.toBeAbsent();
-  },
-  Effect.provide(composerLayers({})),
-);
+const expectCommentMic = Effect.fn("expectCommentMic")(function* (destinationChosen: boolean) {
+  if (destinationChosen) yield* chooseEnvironmentVoice;
+  const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+  const inbox = yield* PreviewComposerInbox;
+  yield* inbox.deliverCitation(ThreadId.make("thread-1"), answerQuote);
+  yield* play.mounted(MountPromptEditor, { _tag: "AnchoredCitation", start: 0 });
+  yield* play.expect(HtmlLocator.label("Comment on selected text")).toExist();
+  const mic = play.expect(commentMic);
+  yield* destinationChosen ? mic.toExist() : mic.toBeAbsent();
+}, Effect.provide(playComposer()));
 
 it.effect("a citation comment hides its mic until a voice destination is chosen, as apps/web", () =>
   Effect.gen(function* () {

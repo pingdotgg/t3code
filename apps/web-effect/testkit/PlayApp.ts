@@ -32,6 +32,7 @@ import { analyticsDevice } from "../src/services/connection/platform.ts";
 import * as Environments from "../src/services/Environments.ts";
 import * as Layers from "../src/services/layers.ts";
 import { layerStorage, layerXmlHttpRequest } from "./FakeBrowser.ts";
+import * as FakeMicrophone from "./FakeMicrophone.ts";
 import {
   codex,
   type FakeServer,
@@ -82,6 +83,7 @@ const DEFAULT_CAPABILITIES = {
   fileAttachments: { maxUploadBytes: 50 * 1024 * 1024 },
   freshContext: true,
   requiredWorktreeBootstrap: true,
+  voiceTranscription: true,
 } satisfies FakeHostOptions["capabilities"];
 
 export interface PlayAppOptions {
@@ -182,5 +184,5 @@ export const makePlayApp = (options: PlayAppOptions = {}) =>
   Layer.unwrap(servers(options)).pipe(
     Layer.merge(Router.memory({ routes: AppRoute, url: options.url ?? "/" })),
     Layer.provideMerge(AtomRegistry.layer),
-    Layer.provideMerge(Layer.merge(testHost, layerStorage)),
+    Layer.provideMerge(Layer.mergeAll(testHost, layerStorage, FakeMicrophone.layer)),
   );
