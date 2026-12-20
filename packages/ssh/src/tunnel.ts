@@ -560,27 +560,68 @@ t3_acquire_lock() {
         exit 1
       fi
       T3_UNSAFE=0
-      T3_PID_FILE="$1"
       if [ -d "$1" ] && [ ! -L "$1" ] && [ "$4" = installation ]; then
         # Older installers rename pid.tmp to pid and never take the guard.
-        T3_PID_FILE="$1/pid"
-      fi
-      if [ -f "$T3_PID_FILE" ] && T3_OWNER="$(cat "$T3_PID_FILE" 2>/dev/null)"; then
-        if [ "$T3_PID_FILE" != "$1" ]; then
+        T3_ENTRY=
+        if [ -e "$1/pid" ]; then T3_ENTRY=pid
+        elif [ -e "$1/pid.tmp" ]; then T3_ENTRY=pid.tmp
+        fi
+        T3_OWNER=
+        T3_STALE=0
+        if [ -n "$T3_ENTRY" ] && { [ ! -f "$1/$T3_ENTRY" ] ||
+          ! T3_OWNER="$(cat "$1/$T3_ENTRY" 2>/dev/null)" || t3_pid_alive "$T3_OWNER"; }; then
           T3_LOCK_UNOWNED=0
-          case "$T3_OWNER" in "" | 0* | *[!0-9]*) T3_OWNER= ;; esac
-        elif [ -z "$T3_OWNER" ]; then
+        elif [ "$T3_ENTRY" != pid ]; then
+          T3_LOCK_UNOWNED=$((T3_LOCK_UNOWNED + 1))
+          if [ "$T3_LOCK_UNOWNED" -ge 5 ]; then T3_STALE=1; fi
+        else
+          T3_LOCK_UNOWNED=0
+          case "$T3_OWNER" in "" | 0* | *[!0-9]*) ;; *) T3_STALE=1 ;; esac
+        fi
+        if [ "$T3_STALE" = 1 ]; then
+          if [ "$T3_GUARDED" = 0 ]; then
+            T3_UNSAFE=1
+          else
+            # Pin the directory across the reread and unlink. A replacement
+            # directory keeps its own pid, and rmdir refuses a late publication.
+            (
+              cd "$1" 2>/dev/null || exit 0
+              if [ "$T3_ENTRY" != pid ] && [ -e pid ]; then exit 0; fi
+              if [ -f "$T3_ENTRY" ] && T3_CURRENT_OWNER="$(cat "$T3_ENTRY" 2>/dev/null)" &&
+                [ "$T3_CURRENT_OWNER" = "$T3_OWNER" ] && ! t3_pid_alive "$T3_CURRENT_OWNER"; then
+                rm -f "$T3_ENTRY"
+              fi
+              if [ . -ef "$1" ]; then rmdir "$1" 2>/dev/null || true; fi
+            )
+          fi
+        fi
+      elif [ -f "$1" ] && T3_OWNER="$(cat "$1" 2>/dev/null)"; then
+        if [ -z "$T3_OWNER" ]; then
           T3_LOCK_UNOWNED=$((T3_LOCK_UNOWNED + 1))
         else
           T3_LOCK_UNOWNED=0
         fi
         if { [ -n "$T3_OWNER" ] || [ "$T3_LOCK_UNOWNED" -ge 5 ]; } && ! t3_pid_alive "$T3_OWNER"; then
           if [ "$T3_GUARDED" = 0 ] || [ -e "$1.releasing.$T3_OWNER" ]; then T3_UNSAFE=1; fi
-          if ! T3_CURRENT_OWNER="$(cat "$T3_PID_FILE" 2>/dev/null)" || [ "$T3_CURRENT_OWNER" != "$T3_OWNER" ]; then
+          if ! T3_CURRENT_OWNER="$(cat "$1" 2>/dev/null)" || [ "$T3_CURRENT_OWNER" != "$T3_OWNER" ]; then
             T3_UNSAFE=0
+          elif [ "$T3_UNSAFE" = 0 ] && [ "$4" = installation ]; then
+            # Old installers can replace the file without taking either guard.
+            # Update the opened inode only. Trailing newlines cover a longer old PID.
+            if [ ! -L "$1" ] && (
+              [ "$(cat "$1" 2>/dev/null)" = "$T3_OWNER" ] || exit 1
+              printf '%s\\n\\n\\n\\n\\n\\n\\n\\n\\n\\n' "$$" >&8 || exit 3
+            ) 8<>"$1"; then
+              if [ "$(cat "$1" 2>/dev/null)" = "$$" ]; then
+                T3_LOCK_HELD=1
+                return 0
+              fi
+            elif [ "$?" = 3 ]; then
+              T3_RC=3
+              T3_WRITE_PATH="$1"
+            fi
           elif [ "$T3_UNSAFE" = 0 ]; then
-            rm -f "$T3_PID_FILE"
-            if [ "$T3_PID_FILE" != "$1" ]; then rmdir "$1"; fi
+            rm -f "$1"
           fi
         fi
       else
