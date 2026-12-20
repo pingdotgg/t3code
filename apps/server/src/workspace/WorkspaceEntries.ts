@@ -219,12 +219,11 @@ export const make = Effect.gen(function* () {
       ) {
         return false;
       }
-      // Windows lacks O_NOFOLLOW and O_NONBLOCK; `|` reads their absence as 0.
+      // Windows has no O_NOFOLLOW or O_NONBLOCK, so lstat first keeps open off a symlink.
+      const headPath = path.join(gitDir, "HEAD");
+      if (!(await NodeFSP.lstat(headPath)).isFile()) return false;
       const { O_RDONLY, O_NOFOLLOW, O_NONBLOCK } = NodeFSP.constants;
-      const head = await NodeFSP.open(
-        path.join(gitDir, "HEAD"),
-        O_RDONLY | O_NOFOLLOW | O_NONBLOCK,
-      );
+      const head = await NodeFSP.open(headPath, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
       try {
         if (!(await head.stat()).isFile()) return false;
         const buffer = Buffer.alloc(HEAD_READ_LIMIT);
