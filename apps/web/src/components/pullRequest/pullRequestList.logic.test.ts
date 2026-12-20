@@ -289,6 +289,24 @@ describe("merging the environments' own listings", () => {
     ]);
   });
 
+  it("puts unreadable times last and keeps equal times in arrival order", () => {
+    const merged = mergePullRequestLists([
+      [
+        ENV_1,
+        answer({
+          entries: [
+            entry({ number: 1, updatedAt: "not a date" }),
+            entry({ number: 2, updatedAt: "2026-07-01T00:00:00Z" }),
+            entry({ number: 3, updatedAt: "" }),
+            entry({ number: 4, updatedAt: "2026-07-01T00:00:00Z" }),
+            entry({ number: 5, updatedAt: "2026-08-01T00:00:00Z" }),
+          ],
+        }),
+      ],
+    ]);
+    expect(merged?.entries.map((row) => row.number)).toEqual([5, 2, 4, 1, 3]);
+  });
+
   it.each([false])("merges worktree batches without duplicate rows (reversed: %s)", (reverse) => {
     const older = entry({
       projectId: "worktree-1" as ProjectId,
