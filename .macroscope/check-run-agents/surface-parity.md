@@ -25,9 +25,9 @@ conclusion: neutral
 
 # Surface parity review
 
-T3 Code ships one product on web (also wrapped by desktop), `apps/mobile` (React Native, the shipping app) and `apps/mobile-nitro` (Nitro UI). Shared client logic belongs in `packages/client-runtime`. This check catches a change that lands on one client and silently skips another. Unlike the other checks, it reviews the whole PR: what matters is which clients the diff does not touch.
+T3 Code ships one product on web (also wrapped by desktop) and mobile: `apps/mobile` (React Native, shipping today) and `apps/mobile-nitro` (Nitro UI, the future mobile client that will supersede `apps/mobile`, so new mobile work belongs there too). Shared client logic belongs in `packages/client-runtime`. This check catches a change that lands on one client and silently skips another. Unlike the other checks, it reviews the whole PR: what matters is which clients the diff does not touch.
 
-Read the PR description first. When its **Surfaces** section gives a concrete reason a client is left out ("keyboard shortcut", "mobile has no terminal", "follow-up #123"), accept it and do not flag that client. A blank or "N/A" with no reason is not a reason.
+Read the PR description first. When its **Surfaces** section gives a concrete reason a client is left out ("Electron window management", "browser panel only", "follow-up #123"), accept it and do not flag that client. A blank or "N/A" with no reason is not a reason.
 
 Answer four questions. Check each claim with `browse_code` on the PR head before you post it: name the file and symbol in the other client that is missing the change. If you cannot point at one, there is no finding.
 
@@ -36,7 +36,8 @@ Answer four questions. Check each claim with `browse_code` on the PR head before
 The PR adds or changes something a user does or sees (a setting, thread or project action, PR/issue feature, composer or model-picker behavior, notification option) in one client's directory only.
 
 - Flag it when the other client already has the surrounding feature (the same settings page, menu, sheet or list) and lacks this addition. Name where it would go.
-- Do not flag platform-bound work: keyboard shortcuts, Electron windows and pop-outs, the browser panel, desktop install and update flows, drag and drop, hover; or haptics, widgets, Live Activities, camera, swipe gestures and native navigation on mobile.
+- Do not flag platform-bound work: Electron windows and pop-outs, the browser panel, desktop install and update flows, drag and drop, hover; or haptics, widgets, Live Activities, camera, swipe gestures and native navigation on mobile.
+- Keyboard shortcuts are not automatically platform-bound. A shortcut for a core command (send, new thread, switch threads, stop, model or effort) belongs on mobile too, because iPad with a hardware keyboard is supported. Shortcuts for desktop-only features (windows, browser panel, terminal pop-outs) are fine on web alone.
 - When the contract or client-runtime piece already exists and only the other client's UI is missing, say so: that port is cheap.
 
 ## 2. A fix in one copy of duplicated logic

@@ -17,13 +17,13 @@ explain why those changes are needed for the same fix. Split independent fixes. 
 
 ## Surfaces
 
-<!-- For each line, say "done", or why it does not apply ("keyboard shortcut",
-"mobile has no terminal"). A one-sided change needs a reason; "N/A" alone is not one.
+<!-- For each line, say "done", a linked follow-up, or why it does not apply ("Electron
+window management", "browser panel only"). A one-sided change needs a reason; "N/A" alone is not one.
 Delete this section only when the PR touches no client, contract or user-triggered capability. -->
 
 - Web / desktop:
 - Mobile (`apps/mobile`):
-- Nitro (`apps/mobile-nitro`):
+- Nitro (`apps/mobile-nitro`, the future mobile client):
 - Shared logic in `client-runtime`:
 - Agents (MCP tool):
 
