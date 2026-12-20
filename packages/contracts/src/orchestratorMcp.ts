@@ -22,6 +22,7 @@ import {
   TrimmedNonEmptyString,
   TurnItemId,
 } from "./baseSchemas.ts";
+import { PROJECT_CONTEXT_DELEGATE_MAX_IDS } from "./projectContext.ts";
 import {
   ScheduledTask,
   ScheduledTaskRunStatus,
@@ -238,6 +239,14 @@ export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
     }),
   ),
   interactionMode: Schema.optional(OrchestratorMcpInteractionMode),
+  contextIds: Schema.optional(
+    Schema.Array(TrimmedNonEmptyString.check(Schema.isMaxLength(128)))
+      .check(Schema.isMaxLength(PROJECT_CONTEXT_DELEGATE_MAX_IDS))
+      .annotate({
+        description:
+          "Optional project memory or library IDs (from <project_context_index>) to pre-expand at L2 for this worker. Omit to pass only L0 pinned rules and the compact L1 index.",
+      }),
+  ),
 });
 export type OrchestratorMcpDelegateTaskInput = typeof OrchestratorMcpDelegateTaskInput.Type;
 

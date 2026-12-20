@@ -3008,6 +3008,7 @@ export const CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS: ReadonlyArray<string> = [
   "mcp__t3-code__t3_project_list",
   "mcp__t3-code__t3_project_read",
   "mcp__t3-code__t3_project_memory_list",
+  "mcp__t3-code__t3_project_context_read",
   "mcp__t3-code__t3_cloud_env_status",
   "mcp__t3-code__t3_coordinator_context_status",
   "mcp__t3-code__t3_project_library_list",

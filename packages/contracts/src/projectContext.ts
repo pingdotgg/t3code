@@ -1,3 +1,4 @@
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import {
   EnvironmentId,
@@ -10,11 +11,25 @@ import {
 
 export const PROJECT_INSTRUCTIONS_MAX_CHARS = 16_000;
 export const PROJECT_INSTRUCTIONS_INJECT_MAX_CHARS = 6_000;
+export const PROJECT_REANCHOR_INSTRUCTIONS_MAX_CHARS = 2_000;
 
 export const PROJECT_MEMORY_TITLE_MAX_CHARS = 160;
 export const PROJECT_MEMORY_CONTENT_MAX_CHARS = 2_000;
 export const PROJECT_MEMORY_INJECT_MAX_CHARS = 4_000;
 export const PROJECT_MEMORY_INJECT_MAX_ENTRIES = 20;
+export const PROJECT_MEMORY_PINNED_INJECT_MAX_CHARS = 2_400;
+export const PROJECT_MEMORY_PINNED_INJECT_MAX_ENTRIES = 10;
+export const PROJECT_REANCHOR_PINNED_MAX_CHARS = 1_600;
+export const PROJECT_CONTEXT_MANIFEST_MAX_CHARS = 2_400;
+export const PROJECT_CONTEXT_MANIFEST_MAX_MEMORIES = 40;
+export const PROJECT_CONTEXT_MANIFEST_MAX_LIBRARY_ITEMS = 20;
+export const PROJECT_CONTEXT_EXPANDED_MAX_CHARS = 4_000;
+export const PROJECT_CONTEXT_READ_MAX_IDS = 20;
+export const PROJECT_CONTEXT_DELEGATE_MAX_IDS = 10;
+export const PROJECT_CONTEXT_REANCHOR_TOKEN_DELTA = 64_000;
+export const PROJECT_CONTEXT_REANCHOR_CONTEXT_RATIO = 0.5;
+export const PROJECT_CONTEXT_REANCHOR_TURN_SPAN = 12;
+export const PROJECT_CONTEXT_REANCHOR_MAX_TURN_SPAN = 24;
 
 export const PROJECT_LIBRARY_TITLE_MAX_CHARS = 200;
 export const PROJECT_LIBRARY_SUMMARY_MAX_CHARS = 1_000;
@@ -48,6 +63,7 @@ export const ProjectMemoryEntry = Schema.Struct({
   title: TrimmedNonEmptyString.check(Schema.isMaxLength(PROJECT_MEMORY_TITLE_MAX_CHARS)),
   content: TrimmedNonEmptyString.check(Schema.isMaxLength(PROJECT_MEMORY_CONTENT_MAX_CHARS)),
   status: ProjectMemoryStatus,
+  pinned: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   revision: PositiveInt,
   source: ProjectMemorySource,
   updatedBy: ProjectMemorySource,
@@ -125,6 +141,7 @@ export const ProjectContextUpsertMemoryInput = Schema.Struct({
   category: ProjectMemoryCategory,
   title: TrimmedNonEmptyString.check(Schema.isMaxLength(PROJECT_MEMORY_TITLE_MAX_CHARS)),
   content: TrimmedNonEmptyString.check(Schema.isMaxLength(PROJECT_MEMORY_CONTENT_MAX_CHARS)),
+  pinned: Schema.optionalKey(Schema.Boolean),
 });
 export type ProjectContextUpsertMemoryInput = typeof ProjectContextUpsertMemoryInput.Type;
 
@@ -134,6 +151,21 @@ export const ProjectContextSetMemoryStatusInput = Schema.Struct({
   status: ProjectMemoryStatus,
 });
 export type ProjectContextSetMemoryStatusInput = typeof ProjectContextSetMemoryStatusInput.Type;
+
+export const ProjectContextSetMemoryPinnedInput = Schema.Struct({
+  projectId: ProjectId,
+  memoryId: ProjectMemoryId,
+  pinned: Schema.Boolean,
+});
+export type ProjectContextSetMemoryPinnedInput = typeof ProjectContextSetMemoryPinnedInput.Type;
+
+export const ProjectContextReanchorReason = Schema.Literals([
+  "compaction",
+  "token_span",
+  "turn_span",
+  "forced",
+]);
+export type ProjectContextReanchorReason = typeof ProjectContextReanchorReason.Type;
 
 export const ProjectContextAddLibraryItemInput = Schema.Struct({
   projectId: ProjectId,
@@ -317,4 +349,573 @@ export function formatProjectContextForPrompt(input: {
       ? ""
       : `\nProject context home: environmentId="${input.remoteHome.environmentId}", projectId="${input.remoteHome.projectId}".`;
   return `<project_context>\n${sections.join("\n\n")}${homeLine}\n</project_context>`;
+}
+
+function compactSingleLine(value: string): string {
+  return value.replace(/\s+/g, " ").trim();
+}
+
+function clipText(value: string, maxChars: number): string {
+  if (value.length <= maxChars) return value;
+  if (maxChars <= 1) return value.slice(0, Math.max(0, maxChars));
+  return `${value.slice(0, maxChars - 1).trimEnd()}…`;
+}
+
+function formatFullMemoryLine(entry: ProjectMemoryEntry): string {
+  const singleLineContent = compactSingleLine(entry.content);
+  return `- [${entry.category}] ${compactSingleLine(entry.title)} (id=${entry.id}, rev=${entry.revision}): ${singleLineContent}`;
+}
+
+function formatManifestMemoryLine(entry: ProjectMemoryEntry, note?: string): string {
+  const suffix = note === undefined ? "" : `, ${note}`;
+  return `- [${entry.category}] ${compactSingleLine(entry.title)} (id=${entry.id}, rev=${entry.revision}${suffix})`;
+}
+
+function formatManifestLibraryLine(item: ProjectLibraryItem): string {
+  const location =
+    item.filePath !== null
+      ? `, path=${clipText(compactSingleLine(item.filePath), 64)}`
+      : item.url !== null
+        ? `, url=${clipText(compactSingleLine(item.url), 64)}`
+        : "";
+  return `- [${item.kind}] ${compactSingleLine(item.title)} (id=${item.id}${location})`;
+}
+
+function formatExpandedLibraryLine(item: ProjectLibraryItem): string {
+  const details: Array<string> = [];
+  if (item.filePath !== null) details.push(`path=${compactSingleLine(item.filePath)}`);
+  if (item.url !== null) details.push(`url=${compactSingleLine(item.url)}`);
+  if (item.summary !== null) details.push(compactSingleLine(item.summary));
+  const detailText = details.length > 0 ? `: ${details.join(" | ")}` : "";
+  return `- [${item.kind}] ${compactSingleLine(item.title)} (id=${item.id})${detailText}`;
+}
+
+export interface FormattedPinnedProjectMemories {
+  readonly text: string;
+  readonly includedIds: ReadonlyArray<ProjectMemoryId>;
+  readonly overflowedMemories: ReadonlyArray<ProjectMemoryEntry>;
+  readonly includedCount: number;
+  readonly omittedCount: number;
+  readonly totalPinnedCount: number;
+  readonly charCount: number;
+}
+
+export function formatPinnedProjectMemoriesForPrompt(
+  memories: ReadonlyArray<ProjectMemoryEntry>,
+  options?: {
+    readonly maxChars?: number | undefined;
+    readonly maxEntries?: number | undefined;
+  },
+): FormattedPinnedProjectMemories {
+  const maxChars = options?.maxChars ?? PROJECT_MEMORY_PINNED_INJECT_MAX_CHARS;
+  const maxEntries = options?.maxEntries ?? PROJECT_MEMORY_PINNED_INJECT_MAX_ENTRIES;
+  const pinned = memories
+    .filter((entry) => entry.status === "active" && entry.pinned === true)
+    .sort(
+      (left, right) =>
+        right.updatedAt.localeCompare(left.updatedAt) || left.id.localeCompare(right.id),
+    );
+  if (pinned.length === 0) {
+    return {
+      text: "",
+      includedIds: [],
+      overflowedMemories: [],
+      includedCount: 0,
+      omittedCount: 0,
+      totalPinnedCount: 0,
+      charCount: 0,
+    };
+  }
+
+  const selected: Array<{ readonly entry: ProjectMemoryEntry; readonly line: string }> = [];
+  const selectedIds = new Set<ProjectMemoryId>();
+  let charCount = 0;
+  for (const entry of pinned) {
+    if (selected.length >= maxEntries) break;
+    const prefix = `- [${entry.category}] ${compactSingleLine(entry.title)} (id=${entry.id}, rev=${entry.revision}): `;
+    const singleLineContent = compactSingleLine(entry.content);
+    const candidate = `${prefix}${singleLineContent}`;
+    const separatorLen = selected.length === 0 ? 0 : 1;
+    if (charCount + separatorLen + candidate.length <= maxChars) {
+      selected.push({ entry, line: candidate });
+      selectedIds.add(entry.id);
+      charCount += separatorLen + candidate.length;
+      continue;
+    }
+    if (selected.length === 0) {
+      const available = Math.max(0, maxChars - prefix.length - 1);
+      const clipped =
+        available > 0
+          ? `${prefix}${singleLineContent.slice(0, available).trimEnd()}…`
+          : prefix.trimEnd();
+      selected.push({ entry, line: clipped });
+      selectedIds.add(entry.id);
+      charCount = clipped.length;
+    }
+    break;
+  }
+
+  selected.sort(
+    (left, right) =>
+      left.entry.createdAt.localeCompare(right.entry.createdAt) ||
+      left.entry.id.localeCompare(right.entry.id),
+  );
+  const overflowedMemories = pinned.filter((entry) => !selectedIds.has(entry.id));
+  const lines = selected.map((item) => item.line);
+  return {
+    text: `<project_memory_pinned>\n${lines.join("\n")}\n</project_memory_pinned>`,
+    includedIds: selected.map((item) => item.entry.id),
+    overflowedMemories,
+    includedCount: lines.length,
+    omittedCount: overflowedMemories.length,
+    totalPinnedCount: pinned.length,
+    charCount,
+  };
+}
+
+export interface FormattedProjectContextManifest {
+  readonly text: string;
+  readonly includedMemoryIds: ReadonlyArray<ProjectMemoryId>;
+  readonly includedLibraryIds: ReadonlyArray<ProjectLibraryItemId>;
+  readonly omittedMemoryCount: number;
+  readonly omittedLibraryCount: number;
+  readonly charCount: number;
+}
+
+export function formatProjectContextManifestForPrompt(input: {
+  readonly memories: ReadonlyArray<ProjectMemoryEntry>;
+  readonly libraryItems?: ReadonlyArray<ProjectLibraryItem> | undefined;
+  readonly maxChars?: number | undefined;
+  readonly maxMemories?: number | undefined;
+  readonly maxLibraryItems?: number | undefined;
+}): FormattedProjectContextManifest {
+  const maxChars = input.maxChars ?? PROJECT_CONTEXT_MANIFEST_MAX_CHARS;
+  const maxMemories = input.maxMemories ?? PROJECT_CONTEXT_MANIFEST_MAX_MEMORIES;
+  const maxLibraryItems = input.maxLibraryItems ?? PROJECT_CONTEXT_MANIFEST_MAX_LIBRARY_ITEMS;
+  const activeMemories = input.memories
+    .filter((entry) => entry.status === "active")
+    .sort(
+      (left, right) =>
+        right.updatedAt.localeCompare(left.updatedAt) || left.id.localeCompare(right.id),
+    );
+  const activeLibrary = (input.libraryItems ?? [])
+    .filter((item) => item.archivedAt === null)
+    .sort(
+      (left, right) =>
+        right.updatedAt.localeCompare(left.updatedAt) || left.id.localeCompare(right.id),
+    );
+  if (activeMemories.length === 0 && activeLibrary.length === 0) {
+    return {
+      text: "",
+      includedMemoryIds: [],
+      includedLibraryIds: [],
+      omittedMemoryCount: 0,
+      omittedLibraryCount: 0,
+      charCount: 0,
+    };
+  }
+
+  let remainingChars = maxChars;
+  const selectedMemories: Array<{ readonly entry: ProjectMemoryEntry; readonly line: string }> = [];
+  for (const entry of activeMemories) {
+    if (selectedMemories.length >= maxMemories) break;
+    const line = formatManifestMemoryLine(entry);
+    const cost = (selectedMemories.length === 0 ? 0 : 1) + line.length;
+    if (cost <= remainingChars) {
+      selectedMemories.push({ entry, line });
+      remainingChars -= cost;
+    } else if (selectedMemories.length === 0) {
+      const clipped = clipText(line, Math.max(24, remainingChars));
+      selectedMemories.push({ entry, line: clipped });
+      remainingChars = Math.max(0, remainingChars - clipped.length);
+      break;
+    } else {
+      break;
+    }
+  }
+
+  const selectedLibrary: Array<{ readonly item: ProjectLibraryItem; readonly line: string }> = [];
+  for (const item of activeLibrary) {
+    if (selectedLibrary.length >= maxLibraryItems) break;
+    const line = formatManifestLibraryLine(item);
+    const cost = (selectedLibrary.length === 0 ? 0 : 1) + line.length;
+    if (cost <= remainingChars) {
+      selectedLibrary.push({ item, line });
+      remainingChars -= cost;
+    } else if (selectedLibrary.length === 0 && selectedMemories.length === 0) {
+      const clipped = clipText(line, Math.max(24, remainingChars));
+      selectedLibrary.push({ item, line: clipped });
+      remainingChars = Math.max(0, remainingChars - clipped.length);
+      break;
+    } else {
+      break;
+    }
+  }
+
+  selectedMemories.sort(
+    (left, right) =>
+      left.entry.createdAt.localeCompare(right.entry.createdAt) ||
+      left.entry.id.localeCompare(right.entry.id),
+  );
+  selectedLibrary.sort(
+    (left, right) =>
+      left.item.createdAt.localeCompare(right.item.createdAt) ||
+      left.item.id.localeCompare(right.item.id),
+  );
+
+  const omittedMemoryCount = activeMemories.length - selectedMemories.length;
+  const omittedLibraryCount = activeLibrary.length - selectedLibrary.length;
+
+  const sections: Array<string> = [
+    "On-demand index (call t3_project_context_read with specific IDs only when relevant):",
+  ];
+  if (selectedMemories.length > 0) {
+    const note =
+      omittedMemoryCount > 0
+        ? `\n(+${omittedMemoryCount} more memories; call t3_project_memory_list to browse)`
+        : "";
+    sections.push(`Memories:\n${selectedMemories.map((item) => item.line).join("\n")}${note}`);
+  } else if (omittedMemoryCount > 0) {
+    sections.push(`Memories: (+${omittedMemoryCount} available via t3_project_memory_list)`);
+  }
+  if (selectedLibrary.length > 0) {
+    const note =
+      omittedLibraryCount > 0
+        ? `\n(+${omittedLibraryCount} more library items; call t3_project_library_list to browse)`
+        : "";
+    sections.push(`Library:\n${selectedLibrary.map((item) => item.line).join("\n")}${note}`);
+  } else if (omittedLibraryCount > 0) {
+    sections.push(`Library: (+${omittedLibraryCount} available via t3_project_library_list)`);
+  }
+
+  const body = sections.join("\n");
+  return {
+    text: `<project_context_index>\n${body}\n</project_context_index>`,
+    includedMemoryIds: selectedMemories.map((item) => item.entry.id),
+    includedLibraryIds: selectedLibrary.map((item) => item.item.id),
+    omittedMemoryCount,
+    omittedLibraryCount,
+    charCount: body.length,
+  };
+}
+
+export function formatSelectedProjectContextForPrompt(input: {
+  readonly memories: ReadonlyArray<ProjectMemoryEntry>;
+  readonly libraryItems?: ReadonlyArray<ProjectLibraryItem> | undefined;
+  readonly maxChars?: number | undefined;
+  readonly tagName?: "project_context_selected" | "project_context_expanded" | undefined;
+}): {
+  readonly text: string;
+  readonly includedMemoryIds: ReadonlyArray<ProjectMemoryId>;
+  readonly includedLibraryIds: ReadonlyArray<ProjectLibraryItemId>;
+} {
+  const maxChars = input.maxChars ?? PROJECT_CONTEXT_EXPANDED_MAX_CHARS;
+  const tagName = input.tagName ?? "project_context_selected";
+  const lines: Array<string> = [];
+  const includedMemoryIds: Array<ProjectMemoryId> = [];
+  const includedLibraryIds: Array<ProjectLibraryItemId> = [];
+  let charCount = 0;
+
+  for (const entry of input.memories) {
+    if (entry.status !== "active") continue;
+    const line = formatFullMemoryLine(entry);
+    const cost = (lines.length === 0 ? 0 : 1) + line.length;
+    if (charCount + cost <= maxChars) {
+      lines.push(line);
+      includedMemoryIds.push(entry.id);
+      charCount += cost;
+    } else if (lines.length === 0) {
+      const clipped = clipText(line, Math.max(48, maxChars));
+      lines.push(clipped);
+      includedMemoryIds.push(entry.id);
+      charCount += clipped.length;
+      break;
+    } else {
+      break;
+    }
+  }
+
+  for (const item of input.libraryItems ?? []) {
+    if (item.archivedAt !== null) continue;
+    const line = formatExpandedLibraryLine(item);
+    const cost = (lines.length === 0 ? 0 : 1) + line.length;
+    if (charCount + cost <= maxChars) {
+      lines.push(line);
+      includedLibraryIds.push(item.id);
+      charCount += cost;
+    } else if (lines.length === 0) {
+      const clipped = clipText(line, Math.max(48, maxChars));
+      lines.push(clipped);
+      includedLibraryIds.push(item.id);
+      charCount += clipped.length;
+      break;
+    } else {
+      break;
+    }
+  }
+
+  if (lines.length === 0) {
+    return { text: "", includedMemoryIds: [], includedLibraryIds: [] };
+  }
+  const allIds = [...includedMemoryIds, ...includedLibraryIds];
+  const openTag =
+    tagName === "project_context_selected"
+      ? `<${tagName} ids="${allIds.join(",")}">`
+      : `<${tagName}>`;
+  return {
+    text: `${openTag}\n${lines.join("\n")}\n</${tagName}>`,
+    includedMemoryIds,
+    includedLibraryIds,
+  };
+}
+
+export function extractPreExpandedProjectContextIds(text: string): ReadonlyArray<string> {
+  const match = /<project_context_selected\s+ids="([^"]+)">/.exec(text);
+  if (match?.[1] === undefined) return [];
+  return match[1]
+    .split(",")
+    .map((id) => id.trim())
+    .filter((id) => id.length > 0);
+}
+
+export interface FormattedProgressiveProjectContext {
+  readonly text: string;
+  readonly deliveredMemoryTiers: Readonly<Record<string, "l0" | "l1" | "l2">>;
+  readonly deliveredLibraryTiers: Readonly<Record<string, "l1" | "l2">>;
+}
+
+export function formatProgressiveProjectContextForPrompt(input: {
+  readonly instructions: string;
+  readonly memories: ReadonlyArray<ProjectMemoryEntry>;
+  readonly libraryItems?: ReadonlyArray<ProjectLibraryItem> | undefined;
+  readonly preExpandIds?: ReadonlyArray<string> | undefined;
+  readonly alreadyExpandedIds?: ReadonlyArray<string> | undefined;
+  readonly maxInstructionChars?: number | undefined;
+  readonly maxPinnedChars?: number | undefined;
+  readonly maxPinnedEntries?: number | undefined;
+  readonly maxManifestChars?: number | undefined;
+  readonly remoteHome?: ProjectContextPromptHome | undefined;
+}): FormattedProgressiveProjectContext {
+  const sections: Array<string> = [];
+  const deliveredMemoryTiers: Record<string, "l0" | "l1" | "l2"> = {};
+  const deliveredLibraryTiers: Record<string, "l1" | "l2"> = {};
+
+  const instructionsBlock = formatProjectInstructionsForPrompt(
+    input.instructions,
+    input.maxInstructionChars,
+  );
+  if (instructionsBlock.length > 0) {
+    sections.push(instructionsBlock);
+  }
+
+  const activeMemories = input.memories.filter((entry) => entry.status === "active");
+  const activeLibrary = (input.libraryItems ?? []).filter((item) => item.archivedAt === null);
+
+  const pinnedResult = formatPinnedProjectMemoriesForPrompt(activeMemories, {
+    maxChars: input.maxPinnedChars,
+    maxEntries: input.maxPinnedEntries,
+  });
+  if (pinnedResult.text.length > 0) {
+    sections.push(pinnedResult.text);
+  }
+  const pinnedIncludedSet = new Set<string>(pinnedResult.includedIds);
+  for (const id of pinnedResult.includedIds) {
+    deliveredMemoryTiers[id] = "l0";
+  }
+
+  const alreadyExpandedSet = new Set<string>(input.alreadyExpandedIds ?? []);
+  for (const entry of activeMemories) {
+    if (!pinnedIncludedSet.has(entry.id) && alreadyExpandedSet.has(entry.id)) {
+      deliveredMemoryTiers[entry.id] = "l2";
+    }
+  }
+  for (const item of activeLibrary) {
+    if (alreadyExpandedSet.has(item.id)) {
+      deliveredLibraryTiers[item.id] = "l2";
+    }
+  }
+
+  const preExpandSet = new Set<string>(input.preExpandIds ?? []);
+  const expandedIncludedMemorySet = new Set<string>(alreadyExpandedSet);
+  const expandedIncludedLibrarySet = new Set<string>(alreadyExpandedSet);
+  if (preExpandSet.size > 0) {
+    const requestedMemories = activeMemories.filter(
+      (entry) =>
+        !pinnedIncludedSet.has(entry.id) &&
+        !alreadyExpandedSet.has(entry.id) &&
+        preExpandSet.has(entry.id),
+    );
+    const requestedLibrary = activeLibrary.filter(
+      (item) => !alreadyExpandedSet.has(item.id) && preExpandSet.has(item.id),
+    );
+    const expanded = formatSelectedProjectContextForPrompt({
+      memories: requestedMemories,
+      libraryItems: requestedLibrary,
+      tagName: "project_context_expanded",
+    });
+    if (expanded.text.length > 0) {
+      sections.push(expanded.text);
+    }
+    for (const id of expanded.includedMemoryIds) {
+      deliveredMemoryTiers[id] = "l2";
+      expandedIncludedMemorySet.add(id);
+    }
+    for (const id of expanded.includedLibraryIds) {
+      deliveredLibraryTiers[id] = "l2";
+      expandedIncludedLibrarySet.add(id);
+    }
+  }
+
+  const manifestMemories = [
+    ...pinnedResult.overflowedMemories.filter((entry) => !expandedIncludedMemorySet.has(entry.id)),
+    ...activeMemories.filter((entry) => !entry.pinned && !expandedIncludedMemorySet.has(entry.id)),
+  ];
+  const manifestLibrary = activeLibrary.filter((item) => !expandedIncludedLibrarySet.has(item.id));
+  const manifest = formatProjectContextManifestForPrompt({
+    memories: manifestMemories,
+    libraryItems: manifestLibrary,
+    maxChars: input.maxManifestChars,
+  });
+  if (manifest.text.length > 0) {
+    sections.push(manifest.text);
+  }
+  for (const id of manifest.includedMemoryIds) {
+    deliveredMemoryTiers[id] = "l1";
+  }
+  for (const id of manifest.includedLibraryIds) {
+    deliveredLibraryTiers[id] = "l1";
+  }
+
+  if (sections.length === 0) {
+    return { text: "", deliveredMemoryTiers, deliveredLibraryTiers };
+  }
+  const homeLine =
+    input.remoteHome === undefined
+      ? ""
+      : `\nProject context home: environmentId="${input.remoteHome.environmentId}", projectId="${input.remoteHome.projectId}".`;
+  return {
+    text: `<project_context>\n${sections.join("\n\n")}${homeLine}\n</project_context>`,
+    deliveredMemoryTiers,
+    deliveredLibraryTiers,
+  };
+}
+
+export function formatProjectContextDeltaForPrompt(input: {
+  readonly instructions?: string | undefined;
+  readonly instructionsCleared?: boolean | undefined;
+  readonly pinnedMemories?: ReadonlyArray<ProjectMemoryEntry> | undefined;
+  readonly manifestMemories?:
+    | ReadonlyArray<{
+        readonly entry: ProjectMemoryEntry;
+        readonly note?: string | undefined;
+      }>
+    | undefined;
+  readonly removedMemoryIds?: ReadonlyArray<string> | undefined;
+  readonly allMemoriesCleared?: boolean | undefined;
+  readonly manifestLibraryItems?: ReadonlyArray<ProjectLibraryItem> | undefined;
+  readonly removedLibraryIds?: ReadonlyArray<string> | undefined;
+  readonly maxInstructionChars?: number | undefined;
+  readonly remoteHome?: ProjectContextPromptHome | undefined;
+}): string {
+  const sections: Array<string> = [];
+  if (input.instructions !== undefined && input.instructions.trim().length > 0) {
+    sections.push(
+      formatProjectInstructionsForPrompt(input.instructions, input.maxInstructionChars),
+    );
+  } else if (input.instructionsCleared === true) {
+    sections.push(
+      "<project_instructions>\nProject instructions were cleared. Disregard any previously delivered <project_instructions> from earlier in this session.\n</project_instructions>",
+    );
+  }
+
+  if (input.pinnedMemories !== undefined && input.pinnedMemories.length > 0) {
+    const pinnedLines = [...input.pinnedMemories]
+      .sort(
+        (left, right) =>
+          left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id),
+      )
+      .map((entry) => formatFullMemoryLine(entry));
+    sections.push(`<project_memory_pinned>\n${pinnedLines.join("\n")}\n</project_memory_pinned>`);
+  }
+
+  const indexLines: Array<string> = [];
+  if (input.manifestMemories !== undefined && input.manifestMemories.length > 0) {
+    const sorted = [...input.manifestMemories].sort(
+      (left, right) =>
+        left.entry.createdAt.localeCompare(right.entry.createdAt) ||
+        left.entry.id.localeCompare(right.entry.id),
+    );
+    indexLines.push("Updated/added memories (read on demand via t3_project_context_read):");
+    for (const item of sorted) {
+      indexLines.push(formatManifestMemoryLine(item.entry, item.note));
+    }
+  }
+  if (input.manifestLibraryItems !== undefined && input.manifestLibraryItems.length > 0) {
+    const sorted = [...input.manifestLibraryItems].sort(
+      (left, right) =>
+        left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id),
+    );
+    indexLines.push("Updated/added library items (read on demand via t3_project_context_read):");
+    for (const item of sorted) {
+      indexLines.push(formatManifestLibraryLine(item));
+    }
+  }
+  if (indexLines.length > 0) {
+    sections.push(`<project_context_index>\n${indexLines.join("\n")}\n</project_context_index>`);
+  }
+
+  if (input.allMemoriesCleared === true) {
+    sections.push(
+      "<project_memory>\nAll active project memories were archived or cleared. Disregard any previously delivered project memory entries from earlier in this session.\n</project_memory>",
+    );
+  } else if (input.removedMemoryIds !== undefined && input.removedMemoryIds.length > 0) {
+    sections.push(
+      `<project_memory_removed>\nArchived or removed memories (disregard earlier entries): ${input.removedMemoryIds.join(", ")}\n</project_memory_removed>`,
+    );
+  }
+
+  if (input.removedLibraryIds !== undefined && input.removedLibraryIds.length > 0) {
+    sections.push(
+      `<project_library_removed>\nArchived or removed library items: ${input.removedLibraryIds.join(", ")}\n</project_library_removed>`,
+    );
+  }
+
+  if (sections.length === 0) return "";
+  const homeLine =
+    input.remoteHome === undefined
+      ? ""
+      : `\nProject context home: environmentId="${input.remoteHome.environmentId}", projectId="${input.remoteHome.projectId}".`;
+  return `<project_context_delta>\n${sections.join("\n\n")}${homeLine}\n</project_context_delta>`;
+}
+
+export function formatProjectContextReanchorForPrompt(input: {
+  readonly reason: ProjectContextReanchorReason;
+  readonly instructions: string;
+  readonly memories: ReadonlyArray<ProjectMemoryEntry>;
+  readonly maxInstructionChars?: number | undefined;
+  readonly maxPinnedChars?: number | undefined;
+  readonly maxPinnedEntries?: number | undefined;
+  readonly remoteHome?: ProjectContextPromptHome | undefined;
+}): string {
+  const sections: Array<string> = [];
+  const instructionsBlock = formatProjectInstructionsForPrompt(
+    input.instructions,
+    input.maxInstructionChars ?? PROJECT_REANCHOR_INSTRUCTIONS_MAX_CHARS,
+  );
+  if (instructionsBlock.length > 0) {
+    sections.push(instructionsBlock);
+  }
+  const pinnedBlock = formatPinnedProjectMemoriesForPrompt(input.memories, {
+    maxChars: input.maxPinnedChars ?? PROJECT_REANCHOR_PINNED_MAX_CHARS,
+    maxEntries: input.maxPinnedEntries ?? PROJECT_MEMORY_PINNED_INJECT_MAX_ENTRIES,
+  }).text;
+  if (pinnedBlock.length > 0) {
+    sections.push(pinnedBlock);
+  }
+  if (sections.length === 0) return "";
+  const homeLine =
+    input.remoteHome === undefined
+      ? ""
+      : `\nProject context home: environmentId="${input.remoteHome.environmentId}", projectId="${input.remoteHome.projectId}".`;
+  return `<project_context_reanchor reason="${input.reason}">\nL0 project invariants re-anchored; use t3_project_context_read for any L1/L2 details.\n${sections.join("\n\n")}${homeLine}\n</project_context_reanchor>`;
 }

@@ -89,11 +89,42 @@ export const layer = McpToolAccess.toLayer(ProjectContextToolkit, {
             category: input.category,
             title: input.title,
             content: input.content,
+            ...(input.pinned === undefined ? {} : { pinned: input.pinned }),
             actor: deriveMemoryActor(caller),
           })
           .pipe(Effect.mapError(mapContextError));
       }),
     { linkedCallers: "allowed" },
+  ),
+  t3_project_context_read: McpToolAccess.reads((input) =>
+    Effect.gen(function* () {
+      const memoryIds = input.memoryIds ?? [];
+      const libraryItemIds = input.libraryItemIds ?? [];
+      if (
+        memoryIds.length === 0 &&
+        libraryItemIds.length === 0 &&
+        input.includeInstructions !== true
+      ) {
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message:
+            "Pass at least one memoryId, libraryItemId, or includeInstructions: true to read project context.",
+        });
+      }
+      const caller = yield* readCaller();
+      const projectId = yield* resolveProjectId(caller, input.projectId);
+      const projectContext = yield* ProjectContextService.ProjectContextService;
+      return yield* projectContext
+        .readContextItems({
+          projectId,
+          memoryIds,
+          libraryItemIds,
+          ...(input.includeInstructions === undefined
+            ? {}
+            : { includeInstructions: input.includeInstructions }),
+        })
+        .pipe(Effect.mapError(mapContextError));
+    }),
   ),
   t3_project_library_list: McpToolAccess.reads((input) =>
     Effect.gen(function* () {

@@ -497,6 +497,11 @@ const migrationEntries = [
     "ProjectionThreadsWatchdogIndex",
     () => import("./Migrations/171_ProjectionThreadsWatchdogIndex.ts"),
   ],
+  [
+    172,
+    "ProgressiveContextInjection",
+    () => import("./Migrations/172_ProgressiveContextInjection.ts"),
+  ],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

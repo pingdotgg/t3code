@@ -1994,7 +1994,7 @@ describe("CoordinatorRollover", () => {
         }),
       );
       expect(startedTurns[1]?.nativeThreadId).toBe(startedTurns[0]?.nativeThreadId);
-      expect(startedTurns[1]?.text).toContain("<project_context>");
+      expect(startedTurns[1]?.text).toContain("<project_context_delta>");
       expect(startedTurns[1]?.text).toContain("<project_instructions>");
       expect(startedTurns[1]?.text).toContain(
         "Rule v2: run vp run check:changed before committing.",
@@ -2037,9 +2037,10 @@ describe("CoordinatorRollover", () => {
         }),
       );
       expect(startedTurns[2]?.nativeThreadId).toBe(startedTurns[0]?.nativeThreadId);
-      expect(startedTurns[2]?.text).toContain("<project_context>");
-      expect(startedTurns[2]?.text).toContain("<project_memory>");
-      expect(startedTurns[2]?.text).toContain("Target Windows x64 Electron installer.");
+      expect(startedTurns[2]?.text).toContain("<project_context_delta>");
+      expect(startedTurns[2]?.text).toContain("<project_context_index>");
+      expect(startedTurns[2]?.text).toContain(`Build target (id=${addedMemory.id}, rev=1)`);
+      expect(startedTurns[2]?.text).not.toContain("Target Windows x64 Electron installer.");
       expect(startedTurns[2]?.text).not.toContain("<project_instructions>");
 
       // Turn 4 with no further changes sends raw user text without repeating project context.
@@ -2097,7 +2098,7 @@ describe("CoordinatorRollover", () => {
         }),
       );
       expect(startedTurns[4]?.nativeThreadId).toBe(startedTurns[0]?.nativeThreadId);
-      expect(startedTurns[4]?.text).toContain("<project_context>");
+      expect(startedTurns[4]?.text).toContain("<project_context_delta>");
       expect(startedTurns[4]?.text).toContain("Project instructions were cleared.");
       expect(startedTurns[4]?.text).toContain(
         "All active project memories were archived or cleared.",
@@ -2215,7 +2216,7 @@ describe("CoordinatorRollover", () => {
         }),
       );
       expect(startedTurns[7]?.nativeThreadId).toBe(startedTurns[0]?.nativeThreadId);
-      expect(startedTurns[7]?.text).toContain("<project_context>");
+      expect(startedTurns[7]?.text).toContain("<project_context_delta>");
       expect(startedTurns[7]?.text).toContain("Rule v3: resend after rollback.");
     }).pipe(Effect.provide(runtimeLayer), Effect.runPromise);
   });
@@ -2542,8 +2543,9 @@ describe("CoordinatorRollover", () => {
       expect(startedTurns[1]?.text).toContain("<project_context>");
       expect(startedTurns[1]?.text).toContain("<project_instructions>");
       expect(startedTurns[1]?.text).toContain("Pre-attach rule: always keep changes minimal.");
-      expect(startedTurns[1]?.text).toContain("<project_memory>");
-      expect(startedTurns[1]?.text).toContain("SQLite stores project context watermarks.");
+      expect(startedTurns[1]?.text).toContain("<project_context_index>");
+      expect(startedTurns[1]?.text).toContain("Storage choice");
+      expect(startedTurns[1]?.text).not.toContain("SQLite stores project context watermarks.");
       expect(startedTurns[1]?.text).toContain("接管后第一轮");
 
       // Turn 3 with unchanged context sends raw user text without repeating the snapshot.

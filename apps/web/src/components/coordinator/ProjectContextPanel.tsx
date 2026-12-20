@@ -3,11 +3,11 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import {
-  formatProjectMemoriesForPrompt,
+  formatPinnedProjectMemoriesForPrompt,
   PROJECT_INSTRUCTIONS_INJECT_MAX_CHARS,
   PROJECT_INSTRUCTIONS_MAX_CHARS,
   PROJECT_MEMORY_CONTENT_MAX_CHARS,
-  PROJECT_MEMORY_INJECT_MAX_CHARS,
+  PROJECT_MEMORY_PINNED_INJECT_MAX_CHARS,
   PROJECT_MEMORY_TITLE_MAX_CHARS,
   type EnvironmentId,
   type ProjectContextSnapshot,
@@ -24,6 +24,8 @@ import {
   BrainIcon,
   CheckIcon,
   PencilIcon,
+  PinIcon,
+  PinOffIcon,
   PlusIcon,
   RefreshCwIcon,
   RotateCcwIcon,
@@ -220,6 +222,7 @@ function MemoryEditorForm(props: {
   );
   const [title, setTitle] = useState(props.initialEntry?.title ?? "");
   const [content, setContent] = useState(props.initialEntry?.content ?? "");
+  const [pinned, setPinned] = useState(props.initialEntry?.pinned ?? false);
   const [saving, setSaving] = useState(false);
   const upsertMemoryCommand = useAtomCommand(projectContextEnvironment.upsertMemory, {
     reportFailure: false,
@@ -239,6 +242,7 @@ function MemoryEditorForm(props: {
         category,
         title: title.trim(),
         content: content.trim(),
+        pinned,
       },
     });
     setSaving(false);
@@ -309,12 +313,25 @@ function MemoryEditorForm(props: {
         placeholder={gt`Record the decision, convention, or background detail…`}
       />
 
-      <div className="flex items-center justify-between gap-2 text-2xs text-muted-foreground">
-        <span className="tabular-nums">
-          <T>
-            <Var>{content.trim().length}</Var> / <Var>{PROJECT_MEMORY_CONTENT_MAX_CHARS}</Var> chars
-          </T>
-        </span>
+      <div className="flex flex-wrap items-center justify-between gap-2 text-2xs text-muted-foreground">
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            size="xs"
+            variant={pinned ? "secondary" : "outline"}
+            disabled={saving}
+            aria-pressed={pinned}
+            onClick={() => setPinned((current) => !current)}
+          >
+            <PinIcon aria-hidden />
+            {pinned ? <T>Pinned to L0</T> : <T>Pin to L0</T>}
+          </Button>
+          <span className="tabular-nums">
+            <T>
+              <Var>{content.trim().length}</Var> / <Var>{PROJECT_MEMORY_CONTENT_MAX_CHARS}</Var>{" "}
+              chars
+            </T>
+          </span>
+        </div>
         <div className="flex items-center gap-1.5">
           <Button size="xs" variant="ghost" disabled={saving} onClick={props.onCancel}>
             <XIcon aria-hidden />
@@ -343,20 +360,54 @@ function SharedMemorySection(props: {
   const [adding, setAdding] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [togglingId, setTogglingId] = useState<string | null>(null);
+  const [pinningId, setPinningId] = useState<string | null>(null);
 
   const setMemoryStatusCommand = useAtomCommand(projectContextEnvironment.setMemoryStatus, {
+    reportFailure: false,
+  });
+  const setMemoryPinnedCommand = useAtomCommand(projectContextEnvironment.setMemoryPinned, {
     reportFailure: false,
   });
 
   const activeMemories = props.memories.filter((entry) => entry.status === "active");
   const archivedCount = props.memories.length - activeMemories.length;
-  const promptBudget = formatProjectMemoriesForPrompt(props.memories);
+  const pinnedBudget = formatPinnedProjectMemoriesForPrompt(props.memories);
 
   const visibleMemories = props.memories.filter(
     (entry) =>
       (showArchived || entry.status === "active") &&
       (filterCategory === "all" || entry.category === filterCategory),
   );
+
+  const handleTogglePinned = async (entry: ProjectMemoryEntry) => {
+    if (!props.canOperate || pinningId !== null || entry.status !== "active") return;
+    const nextPinned = !entry.pinned;
+    setPinningId(entry.id);
+    const result = await setMemoryPinnedCommand({
+      environmentId: props.environmentId,
+      input: {
+        projectId: props.projectId,
+        memoryId: entry.id,
+        pinned: nextPinned,
+      },
+    });
+    setPinningId(null);
+    if (result._tag === "Success") {
+      toastManager.add({
+        type: "success",
+        title: nextPinned ? gt`Pinned to L0 context` : gt`Unpinned to L1 index`,
+      });
+      return;
+    }
+    if (!isAtomCommandInterrupted(result)) {
+      const error = squashAtomCommandFailure(result);
+      toastManager.add({
+        type: "error",
+        title: gt`Could not update L0 pin state`,
+        ...(error instanceof Error ? { description: error.message } : {}),
+      });
+    }
+  };
 
   const handleToggleStatus = async (entry: ProjectMemoryEntry) => {
     if (!props.canOperate || togglingId !== null) return;
@@ -403,18 +454,25 @@ function SharedMemorySection(props: {
             <Badge size="sm" variant="secondary">
               {activeMemories.length}
             </Badge>
-            {promptBudget.omittedCount > 0 ? (
+            {pinnedBudget.totalPinnedCount > 0 ? (
+              <Badge size="sm" variant="info">
+                <T>
+                  L0: <Var>{pinnedBudget.totalPinnedCount}</Var>
+                </T>
+              </Badge>
+            ) : null}
+            {pinnedBudget.omittedCount > 0 ? (
               <Badge size="sm" variant="warning">
                 <T>
-                  +<Var>{promptBudget.omittedCount}</Var> over budget
+                  +<Var>{pinnedBudget.omittedCount}</Var> over L0 budget
                 </T>
               </Badge>
             ) : null}
           </div>
           <p className="mt-1 text-2xs leading-relaxed text-muted-foreground">
             <T>
-              Decisions, conventions, and context loaded on Coordinator and subagent start. Entries
-              are versioned and never silently deleted.
+              Pinned entries stay in L0 and re-anchor on long sessions. Other entries load as a
+              compact L1 index and expand on demand.
             </T>
           </p>
         </div>
@@ -466,8 +524,8 @@ function SharedMemorySection(props: {
         <div className="flex items-center gap-2 text-2xs text-muted-foreground">
           <span className="tabular-nums">
             <T>
-              <Var>{promptBudget.charCount}</Var> / <Var>{PROJECT_MEMORY_INJECT_MAX_CHARS}</Var>{" "}
-              chars
+              L0 <Var>{pinnedBudget.charCount}</Var> /{" "}
+              <Var>{PROJECT_MEMORY_PINNED_INJECT_MAX_CHARS}</Var> chars
             </T>
           </span>
           {archivedCount > 0 ? (
@@ -542,6 +600,11 @@ function SharedMemorySection(props: {
                     >
                       {m(MEMORY_CATEGORY_LABELS[entry.category])}
                     </Badge>
+                    {entry.pinned && entry.status === "active" ? (
+                      <Badge size="sm" variant="info">
+                        <T>L0 Pinned</T>
+                      </Badge>
+                    ) : null}
                     <span className="min-w-0 max-w-full truncate text-xs font-medium text-foreground">
                       {entry.title}
                     </span>
@@ -552,6 +615,36 @@ function SharedMemorySection(props: {
                     ) : null}
                   </div>
                   <div className="flex shrink-0 items-center gap-0.5">
+                    {entry.status === "active" ? (
+                      <SharedTooltipTrigger
+                        render={
+                          <Button
+                            size="icon-micro"
+                            variant={entry.pinned ? "secondary" : "ghost-muted"}
+                            aria-label={
+                              entry.pinned
+                                ? gt`Unpin memory from L0 context`
+                                : gt`Pin memory to L0 context`
+                            }
+                            aria-pressed={entry.pinned}
+                            disabled={!props.canOperate || pinningId !== null}
+                            onClick={() => void handleTogglePinned(entry)}
+                          >
+                            {pinningId === entry.id ? (
+                              <Spinner size="xs" />
+                            ) : entry.pinned ? (
+                              <PinOffIcon aria-hidden />
+                            ) : (
+                              <PinIcon aria-hidden />
+                            )}
+                          </Button>
+                        }
+                        label={
+                          entry.pinned ? gt`Unpin from L0 (move to L1)` : gt`Pin to L0 (always-on)`
+                        }
+                        side="bottom"
+                      />
+                    ) : null}
                     <SharedTooltipTrigger
                       render={
                         <Button

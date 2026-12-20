@@ -8,6 +8,7 @@ import { projectComposerContextForProvider } from "@t3tools/shared/composerConte
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import {
   CommandId,
+  extractPreExpandedProjectContextIds,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   findProviderHandoffAtRewindBoundary,
   latestProviderTurnForAttempt,
@@ -3404,11 +3405,61 @@ export const layer: Layer.Layer<
                 pushPriorKey(targetThread.id);
               }
             }
+            const preExpandedIds = extractPreExpandedProjectContextIds(userText);
+            let compactionOrdinal = 0;
+            if (survivingDeliveredTurns.length > 0) {
+              const runOrdinalById = new Map(
+                projection.runs.map((candidate) => [candidate.id, candidate.ordinal]),
+              );
+              const compactionCommandMessageIds = new Set(
+                projection.messages
+                  .filter(isCompactionCommandMessage)
+                  .map((candidate) => candidate.id),
+              );
+              for (const candidateRun of projection.runs) {
+                if (
+                  candidateRun.ordinal < run.ordinal &&
+                  candidateRun.providerThreadId === targetThread.id &&
+                  candidateRun.status === "completed" &&
+                  compactionCommandMessageIds.has(candidateRun.userMessageId)
+                ) {
+                  compactionOrdinal = Math.max(compactionOrdinal, candidateRun.ordinal);
+                }
+              }
+              const compactionTurnItems = yield* projectionStore
+                .getThreadRecords(projection.thread.id, ["turnItems"], {
+                  turnItemTypes: ["compaction"],
+                })
+                .pipe(
+                  Effect.map(({ turnItems }) => turnItems),
+                  Effect.orElseSucceed(() => [] as ReadonlyArray<OrchestrationV2TurnItem>),
+                );
+              for (const item of compactionTurnItems) {
+                if (
+                  item.type === "compaction" &&
+                  item.status === "completed" &&
+                  item.providerThreadId === targetThread.id &&
+                  (item.runId === null || !rolledBackRunIds.has(item.runId))
+                ) {
+                  const ordinal =
+                    item.runId === null ? item.ordinal : (runOrdinalById.get(item.runId) ?? 0);
+                  if (ordinal <= run.ordinal) {
+                    compactionOrdinal = Math.max(compactionOrdinal, ordinal);
+                  }
+                }
+              }
+            }
             const preparedProjectContext = yield* projectContextService.value
               .preparePromptContextDelivery({
                 projectId: projection.thread.projectId,
                 deliveryKey: projectContextDeliveryKey,
                 priorDeliveryKeys,
+                ...(preExpandedIds.length === 0 ? {} : { preExpandedIds }),
+                sessionMetrics: {
+                  usedTokens: targetThread.contextUsage?.usedTokens ?? null,
+                  maxTokens: targetThread.contextUsage?.maxTokens ?? null,
+                  compactionOrdinal,
+                },
               })
               .pipe(
                 Effect.tapError((cause) =>

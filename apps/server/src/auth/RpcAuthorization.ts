@@ -216,6 +216,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.projectContextSetInstructions]: AuthOrchestrationOperateScope,
   [WS_METHODS.projectContextUpsertMemory]: AuthOrchestrationOperateScope,
   [WS_METHODS.projectContextSetMemoryStatus]: AuthOrchestrationOperateScope,
+  [WS_METHODS.projectContextSetMemoryPinned]: AuthOrchestrationOperateScope,
   [WS_METHODS.projectContextAddLibraryItem]: AuthOrchestrationOperateScope,
   [WS_METHODS.projectContextSetLibraryItemArchived]: AuthOrchestrationOperateScope,
   [WS_METHODS.projectContextRemoveLibraryItem]: AuthOrchestrationOperateScope,

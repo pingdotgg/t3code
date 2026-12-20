@@ -207,6 +207,82 @@ it.effect("appends, updates, and lists project memories with source tracking via
       if (!libraryListed || libraryListed.isFailure || !("items" in libraryListed.result)) return;
       expect(libraryListed.result.items).toHaveLength(1);
       expect(libraryListed.result.items[0]?.environmentId).toBe(remoteEnv);
+
+      // L2 on-demand batch read via t3_project_context_read (including cross-project isolation).
+      const projectContextService = yield* ProjectContextService.ProjectContextService.pipe(
+        Effect.provide(dependencies),
+      );
+      yield* projectContextService.setInstructions({
+        projectId: PROJECT_ID,
+        instructions: "Always run targeted tests.",
+      });
+      const foreignProject = ProjectId.make("project-foreign");
+      const foreignMemory = yield* projectContextService.upsertMemory({
+        projectId: foreignProject,
+        category: "decision",
+        title: "Foreign secret",
+        content: "MUST_NOT_LEAK",
+        actor: { kind: "user" },
+      });
+
+      const readItems = yield* toolkit
+        .handle("t3_project_context_read", {
+          memoryIds: [created.result.id, foreignMemory.id, ProjectMemoryId.make("pmem_unknown")],
+          libraryItemIds: [registered.result.id],
+          includeInstructions: true,
+        })
+        .pipe(
+          Stream.unwrap,
+          Stream.runCollect,
+          Effect.provideService(McpInvocationContext.McpInvocationContext, workerScope),
+          Effect.provide(dependencies),
+        );
+      const readRes = readItems.at(-1);
+      expect(readRes?.isFailure).toBe(false);
+      if (!readRes || readRes.isFailure || !("missingIds" in readRes.result)) return;
+      expect(readRes.result.projectId).toBe(PROJECT_ID);
+      expect(readRes.result.instructions).toBe("Always run targeted tests.");
+      expect(readRes.result.memories.map((m) => m.id)).toEqual([created.result.id]);
+      expect(readRes.result.libraryItems.map((i) => i.id)).toEqual([registered.result.id]);
+      expect(readRes.result.missingIds).toEqual([foreignMemory.id, "pmem_unknown"]);
+
+      // Empty read request fails cleanly with invalid_request.
+      const emptyReadItems = yield* toolkit
+        .handle("t3_project_context_read", {})
+        .pipe(
+          Stream.unwrap,
+          Stream.runCollect,
+          Effect.provideService(McpInvocationContext.McpInvocationContext, workerScope),
+          Effect.provide(dependencies),
+        );
+      const emptyRead = emptyReadItems.at(-1);
+      expect(emptyRead?.isFailure).toBe(true);
+      if (emptyRead?.isFailure) {
+        expect("code" in emptyRead.result ? emptyRead.result.code : undefined).toBe(
+          "invalid_request",
+        );
+      }
+
+      // Pinning via t3_project_memory_upsert works and updates pinned flag.
+      const pinnedItems = yield* toolkit
+        .handle("t3_project_memory_upsert", {
+          memoryId: created.result.id,
+          category: "convention",
+          title: "Keep SQLite storage",
+          content: "Use Effect services over statev2.sqlite tables.",
+          pinned: true,
+        })
+        .pipe(
+          Stream.unwrap,
+          Stream.runCollect,
+          Effect.provideService(McpInvocationContext.McpInvocationContext, coordScope),
+          Effect.provide(dependencies),
+        );
+      const pinned = pinnedItems.at(-1);
+      expect(pinned?.isFailure).toBe(false);
+      if (!pinned || pinned.isFailure || !("pinned" in pinned.result)) return;
+      expect(pinned.result.pinned).toBe(true);
+      expect(pinned.result.revision).toBe(3);
     }),
   ),
 );

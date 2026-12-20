@@ -95,6 +95,7 @@ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
 import { buildUnavailableProviderSnapshot } from "../provider/unavailableProviderSnapshot.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import * as ProjectContextService from "../project/ProjectContextService.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
@@ -3187,6 +3188,56 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
             assert.deepEqual(status.isolationFallback, delegated.isolationFallback);
           }).pipe(Effect.provide(layerService));
         }),
+    );
+
+    it.effect("pre-expands only requested contextIds into childPrompt on local delegate_task", () =>
+      Effect.gen(function* () {
+        const commands: Array<Record<string, unknown>> = [];
+        const layerProjectContext = ProjectContextService.layer.pipe(
+          Layer.provide(SqlitePersistence.layerMemory),
+          Layer.provide(NodeCrypto.layer),
+        );
+        const layerService = makeWorkspaceServiceLayer({
+          workspaceRoot: "/tmp/plain-project",
+          workspace: {
+            vcs: null,
+            worktreeSupported: false,
+            folders: [],
+          },
+          commands,
+        }).pipe(Layer.provideMerge(layerProjectContext));
+        yield* Effect.gen(function* () {
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          const projectContext = yield* ProjectContextService.ProjectContextService;
+          const relevant = yield* projectContext.upsertMemory({
+            projectId,
+            category: "decision",
+            title: "Selected decision",
+            content: "ONLY_SELECTED_BODY_FOR_WORKER",
+            actor: { kind: "coordinator" },
+          });
+          yield* projectContext.upsertMemory({
+            projectId,
+            category: "context",
+            title: "Unrelated decision",
+            content: "UNRELATED_BODY_OMITTED_FROM_WORKER",
+            actor: { kind: "coordinator" },
+          });
+
+          yield* service.delegateTask(scope, {
+            task: "Implement selective context.",
+            role: "implementation",
+            mode: "async",
+            contextIds: [relevant.id],
+            clientRequestId: "local-selective-context",
+          });
+
+          const childPrompt = String(commands[0]?.childPrompt ?? "");
+          assert.include(childPrompt, `<project_context_selected ids="${relevant.id}">`);
+          assert.include(childPrompt, "ONLY_SELECTED_BODY_FOR_WORKER");
+          assert.notInclude(childPrompt, "UNRELATED_BODY_OMITTED_FROM_WORKER");
+        }).pipe(Effect.provide(layerService));
+      }),
     );
 
     it.effect(

@@ -189,7 +189,7 @@ export function makeManualActions<SettingsError, SendError>(
       record(projectId, "instructions", "Updated project instructions"),
     memory: (
       projectId: ProjectId,
-      verb: "Added" | "Edited" | "Archived" | "Restored",
+      verb: "Added" | "Edited" | "Archived" | "Restored" | "Pinned" | "Unpinned",
       title: string,
     ) => record(projectId, "memory", verb + " memory · " + title),
     library: (
