@@ -34,7 +34,6 @@ import type { DetailRoutes } from "../../routes.ts";
 import { useAssetUrlState } from "../../state/assets.ts";
 import { mcpAppEnvironment } from "../../state/mcpApps.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
-import { readEnvironmentPreviewTunnelOff } from "../../state/preview.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentThreadShells, sendMessage } from "../../state/threads.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
@@ -43,7 +42,7 @@ import { useTheme } from "../../ui/theme.ts";
 import { confirmAlert, shareFile } from "../../ui/uikit.ts";
 import { type PostToPage, WebView } from "../../ui/WebView.tsx";
 import { loopbackUrlForDevice } from "../browser/browserTabs.ts";
-import { openLocalPreview } from "../browser/openLocalPreview.ts";
+import { openLocalPreview, shouldOpenLoopbackExternally } from "../browser/openLocalPreview.ts";
 import { useScreenSize, useTimelineEmbedWidth } from "./embedWidth.ts";
 import { useHtmlRenderTheme } from "./htmlRenderTheme.ts";
 import { mcpAppRelayDocument } from "./mcpAppRelayDocument.ts";
@@ -383,23 +382,16 @@ export function McpAppFrame(props: {
           );
           return;
         }
-        const loopback = readEnvironmentPreviewTunnelOff(environmentId)
+        const loopback = shouldOpenLoopbackExternally(environmentId)
           ? null
           : loopbackUrlForDevice(url);
         if (loopback !== null) {
-          if (latest.current.openInspectorPreview !== null) {
-            latest.current.openInspectorPreview({
-              type: "localPreview",
-              environmentId,
-              url: loopback,
-            });
-          } else {
-            openLocalPreview(
-              latest.current.navigation,
-              { environmentId, threadId: conversationThreadId },
-              loopback,
-            );
-          }
+          await openLocalPreview(
+            latest.current.navigation,
+            { environmentId, threadId: conversationThreadId },
+            loopback,
+            latest.current.openInspectorPreview,
+          );
           return;
         }
         if (!(await t3Platform().openURL(url))) {

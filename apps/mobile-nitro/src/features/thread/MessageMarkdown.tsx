@@ -45,6 +45,7 @@ import { Image, Text, View } from "nitro-ui-renderer";
 import type { View as NativeView } from "nitro-ui-renderer/hybrids";
 
 import { m, type MessageResolver, useMessages } from "../../i18n/messages.ts";
+import { isIOSBefore } from "../../platform/iosVersion.ts";
 import { copyText, openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { refreshAssetUrl, useAssetUrlState, useImageAssetUrlState } from "../../state/assets.ts";
@@ -52,7 +53,6 @@ import { environmentPresentations } from "../../state/environments.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
 import { peerLinkEnvironment } from "../../state/peerLinks.ts";
 import { projectEnvironment } from "../../state/projects.ts";
-import { readEnvironmentPreviewTunnelOff } from "../../state/preview.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentSession, serverEnvironment } from "../../state/server.ts";
 import {
@@ -67,7 +67,7 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { imageLoaderFor, svgImageLoaderFor } from "../../ui/RemoteImage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { shareFile, shareUrl, showAlert } from "../../ui/uikit.ts";
-import { openLocalPreview } from "../browser/openLocalPreview.ts";
+import { openLocalPreview, shouldOpenLoopbackExternally } from "../browser/openLocalPreview.ts";
 import { openImagePreview } from "../files/openImagePreview.ts";
 import { VideoFilePreview } from "../files/VideoFilePreview.tsx";
 import { forgeMediaUri } from "../forge/forgeMediaSource.ts";
@@ -402,7 +402,7 @@ function openMessageLink(
 ) {
   const target = messageLinkTarget(
     href,
-    readEnvironmentPreviewTunnelOff(threadRef.environmentId),
+    shouldOpenLoopbackExternally(threadRef.environmentId),
     readEnvironmentAppOrigins(threadRef.environmentId),
   );
   switch (target.kind) {
@@ -413,16 +413,7 @@ function openMessageLink(
       navigation.push("WorkflowRun", { ...target.run, title: m(msg("Workflow")) });
       return;
     case "loopback":
-      // Safari would open the phone's own localhost, so these open through the environment's tunnel.
-      if (openInspectorPreview !== null) {
-        openInspectorPreview({
-          type: "localPreview",
-          environmentId: threadRef.environmentId,
-          url: target.url,
-        });
-      } else {
-        openLocalPreview(navigation, threadRef, target.url);
-      }
+      void openLocalPreview(navigation, threadRef, target.url, openInspectorPreview);
       return;
     case "web": {
       const projectId = appAtomRegistry.get(environmentThreadDetails.threadAtom(threadRef))
@@ -522,7 +513,9 @@ function menuItemLabel(id: MessageLinkMenuItemId, resolve: MessageResolver): str
     case "copy-link":
       return resolve(msg("Copy link"));
     case "open-on-device":
-      return resolve(msg("Open on this device"));
+      return isIOSBefore(17)
+        ? resolve(msg("Open in browser"))
+        : resolve(msg("Open on this device"));
     case "copy-full-path":
       return resolve(msg("Copy full path"));
     case "copy-relative-path":
@@ -575,12 +568,12 @@ function threadLinkMenusJson(
     }
   }
   if (urls.size === 0) return "";
-  const tunnelOff = readEnvironmentPreviewTunnelOff(threadRef.environmentId);
+  const external = shouldOpenLoopbackExternally(threadRef.environmentId);
   const appOrigins = readEnvironmentAppOrigins(threadRef.environmentId);
   const homeDirectory = environmentHomeDirectory(threadRef.environmentId);
   const menus = [];
   for (const [url, kindUrl] of urls) {
-    const target = messageLinkTarget(kindUrl, tunnelOff, appOrigins);
+    const target = messageLinkTarget(kindUrl, external, appOrigins);
     const ids = messageLinkMenuItems(
       target,
       fileLinkPaths(target, directory, workspaceRoot, homeDirectory),
@@ -601,16 +594,16 @@ function runLinkMenuAction(
   directory: string | null,
   open: (url: string) => void,
 ) {
-  const tunnelOff = readEnvironmentPreviewTunnelOff(threadRef.environmentId);
+  const external = shouldOpenLoopbackExternally(threadRef.environmentId);
   const appOrigins = readEnvironmentAppOrigins(threadRef.environmentId);
   // A bare thread URL can arrive with the sentence's punctuation still on it (see the menus).
   const trimmed = url.replace(/[.,;:!?]+$/, "");
-  const written = messageLinkTarget(url, tunnelOff, appOrigins);
+  const written = messageLinkTarget(url, external, appOrigins);
   const target =
     written.kind !== "thread" &&
     trimmed !== url &&
     parseThreadLinkHref(trimmed, appOrigins) !== null
-      ? messageLinkTarget(trimmed, tunnelOff, appOrigins)
+      ? messageLinkTarget(trimmed, external, appOrigins)
       : written;
   switch (id as MessageLinkMenuItemId) {
     case "open-thread":

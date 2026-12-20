@@ -194,6 +194,7 @@ struct HomeWidgetQuery: EntityQuery {
   }
 }
 
+@available(iOS 17, *)
 struct HomeWidgetConfigurationIntent: WidgetConfigurationIntent {
   static let title: LocalizedStringResource = "Agent Widget"
   static let description = IntentDescription("Choose a widget an agent made in T3 Code.")
@@ -216,6 +217,7 @@ struct HomeWidgetEntry: TimelineEntry {
   let payload: HomeWidgetPayload?
 }
 
+@available(iOS 17, *)
 struct HomeWidgetTimelineProvider: AppIntentTimelineProvider {
   func placeholder(in context: Context) -> HomeWidgetEntry {
     HomeWidgetEntry(date: Date(), content: .empty, payload: nil)
@@ -251,6 +253,7 @@ struct HomeWidgetTimelineProvider: AppIntentTimelineProvider {
   }
 }
 
+@available(iOS 17, *)
 struct HomeWidget: Widget {
   var body: some WidgetConfiguration {
     AppIntentConfiguration(
@@ -293,6 +296,7 @@ private struct HomeWidgetColors {
   }
 }
 
+@available(iOS 17, *)
 private struct HomeWidgetView: View {
   @Environment(\.widgetFamily) private var family
   @Environment(\.colorScheme) private var colorScheme
@@ -364,6 +368,7 @@ private struct HomeWidgetView: View {
   }
 }
 
+@available(iOS 17, *)
 private struct HomeWidgetBody: View {
   let item: HomeWidgetItem
   let edits: HomeWidgetEdits?

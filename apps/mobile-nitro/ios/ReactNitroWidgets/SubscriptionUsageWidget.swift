@@ -20,6 +20,7 @@ enum UsagePeriodOption: String, AppEnum {
   }
 }
 
+@available(iOS 17, *)
 struct SubscriptionUsageConfigurationIntent: WidgetConfigurationIntent {
   static let title: LocalizedStringResource = "Subscription Usage"
   static let description = IntentDescription("Choose which usage windows to show per provider.")
@@ -31,12 +32,14 @@ struct SubscriptionUsageConfigurationIntent: WidgetConfigurationIntent {
   var claudePeriod: UsagePeriodOption
 }
 
+@available(iOS 17, *)
 struct SubscriptionUsageEntry: TimelineEntry {
   let date: Date
   let configuration: SubscriptionUsageConfigurationIntent
   let payload: SubscriptionUsagePayload?
 }
 
+@available(iOS 17, *)
 struct SubscriptionUsageTimelineProvider: AppIntentTimelineProvider {
   func placeholder(in context: Context) -> SubscriptionUsageEntry {
     SubscriptionUsageEntry(
@@ -99,6 +102,7 @@ struct SubscriptionUsageTimelineProvider: AppIntentTimelineProvider {
   }
 }
 
+@available(iOS 17, *)
 struct SubscriptionUsageWidget: Widget {
   static let kind = "SubscriptionUsage"
 
@@ -122,6 +126,7 @@ struct SubscriptionUsageWidget: Widget {
   }
 }
 
+@available(iOS 17, *)
 private struct SubscriptionUsageWidgetView: View {
   @Environment(\.widgetFamily) private var family
   @Environment(\.colorScheme) private var colorScheme

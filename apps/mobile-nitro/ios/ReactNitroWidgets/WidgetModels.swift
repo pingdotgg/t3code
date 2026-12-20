@@ -3,6 +3,7 @@ import Foundation
 import SwiftUI
 
 /// Matches the relay APNs `content-state: { name, props }` schema used by T3 Connect.
+@available(iOS 16.2, *)
 public struct LiveActivityAttributes: ActivityAttributes {
   public var url: String?
 

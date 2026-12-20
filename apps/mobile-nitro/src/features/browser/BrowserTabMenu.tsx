@@ -13,6 +13,7 @@ import { PREVIEW_VIEWPORT_PRESETS } from "@t3tools/shared/previewViewport";
 import { msg } from "gt-i18n";
 
 import { m as resolveNow, useMessages } from "../../i18n/messages.ts";
+import { isIOSBefore } from "../../platform/iosVersion.ts";
 import { previewEnvironment, useEnvironmentPreviewTunnelOff } from "../../state/preview.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { MenuOverlay, type MenuItem } from "../../ui/MenuButton.tsx";
@@ -83,7 +84,7 @@ export function BrowserTabMenu(props: {
         ? `preset:${tab.viewport.presetId}`
         : "custom";
 
-  const deviceUrl = tunnelOff ? null : loopbackUrlForDevice(browserTabUrl(tab));
+  const deviceUrl = tunnelOff || isIOSBefore(17) ? null : loopbackUrlForDevice(browserTabUrl(tab));
   const item = (
     group: string,
     id: string,

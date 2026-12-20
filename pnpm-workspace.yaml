@@ -339,7 +339,6 @@ patchedDependencies:
   # imports changes, so warm runs report stale setup files. Config files are loaded on every run.
   knip@6.53.0: patches/knip@6.53.0.patch
   # clerk-ios needs iOS 17, and the generated app package must not declare a lower floor than its modules.
-  nitro-ui-cli@0.6.1: patches/nitro-ui-cli@0.6.1.patch
   nitro-ui-renderer@0.6.1: patches/nitro-ui-renderer@0.6.1.patch
   nitro-ui-navigation@0.6.1: patches/nitro-ui-navigation@0.6.1.patch
   # Dev bundles carried each font as a decimal byte array; the 2.6 MB mono font alone made Hermes run

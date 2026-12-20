@@ -116,7 +116,7 @@ let coreDependencies: [Target.Dependency] = enableMath ? [.target(name: "ReactNa
 // Bare-host integration. Nitrogen generates the bindings; this manifest owns the targets.
 let package = Package(
   name: name,
-  platforms: [.iOS(.v17), .macOS(.v14)],
+  platforms: [.iOS(.v16), .macOS(.v14)],
   products: [
     .library(name: name, targets: ["\(name)Cxx", name, "\(name)SwiftBridge"])
   ],

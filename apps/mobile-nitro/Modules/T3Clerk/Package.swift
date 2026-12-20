@@ -39,7 +39,7 @@ func userHeaderSearchPaths(relativeTo targetPath: String) -> [CXXSetting] {
 // Bare-host integration. Nitrogen generates the bindings; this manifest owns the targets.
 let package = Package(
   name: name,
-  platforms: [.iOS(.v17), .macOS(.v14)],
+  platforms: [.iOS(.v16), .macOS(.v14)],
   products: [
     .library(name: name, targets: ["\(name)Cxx", name, "\(name)SwiftBridge"])
   ],
@@ -47,7 +47,11 @@ let package = Package(
     .package(path: "../nitro-core"),
     .package(path: "../nitro-ui-renderer"),
     .package(path: "../nitro-ui-layout"),
-    .package(url: "https://github.com/clerk/clerk-ios", exact: "1.8.1"),
+    // Pin ios16-1.8.1-backport so the native build cache tracks changes to Clerk.
+    .package(
+      url: "https://github.com/Yash-Singh1/clerk-ios.git",
+      revision: "4228b700a6d65a48da8125e3119b8c4fbfad7da5"
+    ),
   ],
   targets: [
     .target(

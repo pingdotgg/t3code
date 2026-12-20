@@ -146,7 +146,7 @@ private struct AgentActivityWidgetView: View {
       ? .clear
       : Color(hex: colorScheme == .light ? "#ffffff" : "#1c1c1e")
 
-    VStack(alignment: .leading, spacing: accessory ? 2 : 8) {
+    let content = VStack(alignment: .leading, spacing: accessory ? 2 : 8) {
       HStack(spacing: 6) {
         if !accessory {
           T3MarkLogo(height: 13, color: .primary)
@@ -213,6 +213,13 @@ private struct AgentActivityWidgetView: View {
       }
     }
     .widgetURL(deepLinkURL)
-    .containerBackground(background, for: .widget)
+
+    if #available(iOS 17, *) {
+      content.containerBackground(background, for: .widget)
+    } else if accessory {
+      content
+    } else {
+      content.padding().background(background)
+    }
   }
 }

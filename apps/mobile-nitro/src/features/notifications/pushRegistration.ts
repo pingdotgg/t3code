@@ -15,6 +15,7 @@ import { loadDeviceId, loadOrCreateDeviceId } from "../../connection/backgroundA
 import { connectionAtomRuntime } from "../../connection/runtime.ts";
 import { m } from "../../i18n/messages.ts";
 import { onAppStateChange } from "../../platform/deviceSignals.ts";
+import { isIOSBefore } from "../../platform/iosVersion.ts";
 import { t3Platform } from "../../platform/native.ts";
 import { markStartupPhase } from "../../platform/startupTrace.ts";
 import { loadPreferences, readPreferences } from "../../state/preferences.ts";
@@ -125,8 +126,8 @@ function readPushToken(): Promise<string | null> {
   });
 }
 
-function isLiveActivitiesEnabled(): boolean {
-  return liveActivitiesOverride ?? readPreferences().liveActivitiesEnabled !== false;
+function isLiveActivitiesEnabled(override = liveActivitiesOverride): boolean {
+  return !isIOSBefore(16, 2) && (override ?? readPreferences().liveActivitiesEnabled !== false);
 }
 
 function appUrlScheme(bundleId: string): string {
@@ -141,7 +142,7 @@ async function registerOnce(overrideLiveActivities?: boolean): Promise<boolean> 
   // Sign-in can start this before App reads the saved preferences.
   await loadPreferences();
   if (expected !== generation) return true;
-  const liveActivitiesEnabled = overrideLiveActivities ?? isLiveActivitiesEnabled();
+  const liveActivitiesEnabled = isLiveActivitiesEnabled(overrideLiveActivities);
   const build = t3Platform().getAppBuild();
   const isAndroid = build.apsEnvironment === "";
   const deviceId = loadOrCreateDeviceId();

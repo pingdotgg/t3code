@@ -29,8 +29,8 @@ Native modules in `Modules/`:
   `apps/mobile`: an `AVAudioRecorder` (16 kHz mono AAC) and Apple's on-device `SpeechTranscriber`
   (iOS 26+), copied from `apps/mobile/modules/t3-voice-transcription`. There is no server
   transcription fallback yet, and pool simulators cannot record (the host has no microphone).
-- `T3Clerk`: clerk-ios 1.8.1, the version `@clerk/expo-native-components` pins, with its native
-  `AuthView`.
+- `T3Clerk` uses the [iOS 16 backport of clerk-ios 1.8.1](https://github.com/Yash-Singh1/clerk-ios/tree/4228b700a6d65a48da8125e3119b8c4fbfad7da5)
+  for native sign-in and account management.
 - `T3UIKit`: keyboard avoidance, sheets and scroll edge effects, none of which alpha.17 exposes.
   `presentSheet` wraps a Nitro `ViewController` (a separate `renderRoot`, given the app's atom
   registry) in a navigation controller page sheet with a native search field;
@@ -104,8 +104,10 @@ Release builds compile part of the JavaScript into the binary, so they are not s
 - Swift receives JS callbacks as `any Callback<(Args), Return>` and calls them with
   `callAndForget`, not as closures. Don't name a spec parameter after a C++ keyword such as
   `template`.
-- Clerk needs iOS 17. `patches/nitro-ui-cli@0.6.1.patch` raises the iOS 16 that the
-  CLI writes into its generated app package.
+- The app and extensions target iOS 16.0. The Agent Activity widget works on iOS 16,
+  Live Activities require 16.2, and the configurable widgets require 17. On iOS 16,
+  localhost links use the environment's streamed browser because WebKit only supports
+  a per-store proxy on iOS 17 and later.
 - `patches/nitro-ui-renderer@0.6.1.patch` makes `List` re-measure a cell whose
   content changed height (flow layout keeps a cell's first size otherwise) and caches text
   measurement and cell portal updates. Native views whose height changes outside a React commit

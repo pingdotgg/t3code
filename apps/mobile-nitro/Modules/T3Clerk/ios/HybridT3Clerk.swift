@@ -1,8 +1,8 @@
 internal import ClerkKit
 internal import ClerkKitUI
+internal import Combine
 internal import Foundation
 internal import NitroModules
-internal import Observation
 internal import NitroUIRenderer
 internal import SwiftUI
 internal import UIKit
@@ -20,17 +20,20 @@ final class HybridT3Clerk: HybridT3ClerkSpec {
       guard !clerk.isLoaded else { return }
 
       let (changes, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+      // Clerk publishes before assigning its client or environment. Recheck both on the main actor.
+      let observation = clerk.objectWillChange.sink { continuation.yield(()) }
       let timeout = Task {
         try await Task.sleep(for: .seconds(10))
         continuation.finish()
       }
       defer {
+        observation.cancel()
         timeout.cancel()
         continuation.finish()
       }
 
       var iterator = changes.makeAsyncIterator()
-      while !withObservationTracking({ clerk.isLoaded }, onChange: { continuation.yield(()) }) {
+      while !clerk.isLoaded {
         guard await iterator.next() != nil else {
           try Task.checkCancellation()
           if !clerk.isLoaded {
@@ -164,7 +167,7 @@ private final class AuthHostingController: UIHostingController<AnyView> {
 /// Sign-in until a session exists, then the profile. Signing out from the profile closes the
 /// sheet instead of flashing the sign-in form, like apps/mobile's SettingsAuthRouteScreen.
 private struct AccountSheet: SwiftUI.View {
-  @Environment(Clerk.self) private var clerk
+  @EnvironmentObject private var clerk: Clerk
   @Environment(\.clerkTheme) private var theme
   let connectPage: UIViewController
   let onSignedIn: () -> Void
@@ -204,7 +207,7 @@ private struct AccountSheet: SwiftUI.View {
           })
       }
     }
-    .onChange(of: clerk.user?.id) { _, userId in
+    .onChange(of: clerk.user?.id) { userId in
       if userId == nil, hasBeenSignedIn { onSignedOut() }
     }
   }

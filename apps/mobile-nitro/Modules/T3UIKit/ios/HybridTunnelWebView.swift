@@ -109,7 +109,7 @@ final class TunnelHostView: UIView, WKNavigationDelegate {
 
   /// JavaScript remounts the view for another environment, so only the first one counts.
   func setEnvironment(_ environmentId: String) {
-    guard self.environmentId == nil else { return }
+    guard #available(iOS 17, *), self.environmentId == nil else { return }
     self.environmentId = environmentId
     T3EnvironmentProxy.forEnvironment(environmentId).attach(self) { [weak self] port in
       self?.proxyPort = port
@@ -125,6 +125,7 @@ final class TunnelHostView: UIView, WKNavigationDelegate {
     onAccessRequest.callAndForget(requestId)
   }
 
+  @available(iOS 17, *)
   private func attachWebView() {
     guard webView == nil, let proxyPort, let environmentId else { return }
     let configuration = WKWebViewConfiguration()
@@ -362,6 +363,7 @@ private final class T3EnvironmentProxy {
   private var waiting: [(UInt16) -> Void] = []
   private var dataStore: WKWebsiteDataStore?
 
+  @available(iOS 17, *)
   func store(proxyPort: UInt16) -> WKWebsiteDataStore {
     if let dataStore { return dataStore }
     let store = WKWebsiteDataStore.nonPersistent()
