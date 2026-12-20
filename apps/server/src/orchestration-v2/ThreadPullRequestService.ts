@@ -8,6 +8,7 @@ import {
   type ThreadLinkedPullRequest,
 } from "@t3tools/contracts";
 import { makeDrainableWorker } from "@t3tools/shared/DrainableWorker";
+import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -131,6 +132,7 @@ export const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
+  const rateLimits = yield* SourceControlRateLimit.SourceControlRateLimit;
   const pendingBackfill = new Map<ThreadId, number>();
   const noPullRequestRechecks = makeNoPullRequestRechecks();
   let sweep = 0;
@@ -300,7 +302,7 @@ export const make = Effect.gen(function* () {
     );
 
     // A thread's own events and a backfill read at once; only scheduled sweeps wait.
-    const periodic = request.threadId === null && !request.backfill;
+    const periodic = request.threadId === null;
     if (periodic) sweep++;
     const scheduled = new Map(
       request.threadId !== null
@@ -351,6 +353,26 @@ export const make = Effect.gen(function* () {
               refresh: request.refresh,
             });
           if (first.branch !== null && repository === null) return finishBackfill(group);
+          // A sweep's branch lookups do not check the host's background pause themselves, so a
+          // paused host's groups wait for a later sweep. Backfill stays pending until then.
+          const identity = resolvedProject.repositoryIdentity;
+          const provider = identity?.provider;
+          if (
+            periodic &&
+            first.branch !== null &&
+            identity != null &&
+            provider !== undefined &&
+            Option.isNone(
+              yield* Effect.option(
+                rateLimits.check({
+                  provider,
+                  host: sourceControlDefinitions.changeRequestHost(identity, provider),
+                }),
+              ),
+            )
+          ) {
+            return;
+          }
           const cwd = lookupCwds.get(first.id) ?? project.workspaceRoot;
           // A detected PR is confirmed against fresh git state before it is saved.
           const detected =

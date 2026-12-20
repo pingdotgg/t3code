@@ -18,8 +18,10 @@ import {
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { describe, expect, it } from "@effect/vitest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -269,6 +271,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
       backgroundPolicyTestLayer(options.backgroundPolicy),
       Layer.succeed(ServerActivation.ServerActivation, options.activation ?? Effect.void),
       Layer.succeed(SecureRandom.SecureRandom, testCrypto),
+      SourceControlRateLimit.layer,
       FileSystem.layerNoop(options.fileSystem ?? {}),
       Path.layer,
     );
@@ -382,6 +385,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
         yield* service.start();
         yield* Queue.take(sweeps);
         yield* service.drain;
+        expect(reads.length).toBeLessThan(threads.length);
         reads.length = 0;
         for (let i = 0; i < 5; i++) {
           const before = reads.length;
@@ -391,6 +395,24 @@ describe("ThreadPullRequestServiceV2 reads", () => {
           expect(reads.length - before).toBeLessThan(threads.length);
         }
         expect(reads.toSorted()).toEqual(threads.map((thread) => thread.branch).toSorted());
+        // Background branch lookups wait out a host's quota pause; a thread's own event does not.
+        const limits = yield* SourceControlRateLimit.SourceControlRateLimit;
+        const key = {
+          provider: SourceControlProviderKind.make("gitlab"),
+          host: "code.example.test",
+        };
+        yield* limits.recordRateLimit({
+          ...key,
+          lease: yield* limits.check(key),
+          retryAt: (yield* Clock.currentTimeMillis) + 60 * 60 * 1000,
+        });
+        const beforePause = reads.length;
+        for (let i = 0; i < 5; i++) {
+          yield* TestClock.adjust("1 minute");
+          yield* Queue.take(sweeps);
+          yield* service.drain;
+        }
+        expect(reads.length).toBe(beforePause);
         yield* Queue.offer(events, checkpointCapturedEvent(threads[0]!.id));
         yield* Deferred.await(refreshed);
         yield* service.drain;
