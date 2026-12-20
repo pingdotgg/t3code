@@ -73,6 +73,16 @@ describe("matchesKeybindingShortcutModifiers", () => {
 });
 
 describe("matchesKeybindingShortcut", () => {
+  it("does not read Dvorak Cmd+, (the comma on the W key) as Cmd+W on macOS", () => {
+    const dvorakCmdComma = event(",", { code: "KeyW", metaKey: true });
+    expect(
+      matchesKeybindingShortcut(dvorakCmdComma, { ...shortcut("w"), modKey: true }, "MacIntel"),
+    ).toBe(false);
+    expect(
+      matchesKeybindingShortcut(dvorakCmdComma, { ...shortcut(","), modKey: true }, "MacIntel"),
+    ).toBe(true);
+  });
+
   it("treats AltGraph text entry as typing, not a Ctrl+Alt chord, off macOS", () => {
     const ctrlAltEuro = { ...shortcut("€"), ctrlKey: true, altKey: true };
     const typed = event("€", { ctrlKey: true, altKey: true });
