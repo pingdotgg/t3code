@@ -2997,8 +2997,9 @@ async function readArchiveParts(zip: Yauzl.ZipFile, extension: string) {
 }
 
 const NOTEBOOK_CELL_TYPES = ["code", "markdown", "raw"];
-// Strip ESC sequences as the preview does before Node can consume digits after ESC ( 0.
-// The shared helper only handles 7-bit escapes, so keep the C1 cursor-style fix here.
+// Node's stripper eats the text after a charset switch such as ESC ( 0, so strip ESC
+// sequences as the preview does first. That helper skips C1 CSI, which Node leaves the
+// intermediate and final bytes of (CSI Ps SP q, cursor style).
 const NOTEBOOK_C1_INTERMEDIATE_CSI = /\u009b[0-?]*[ -/]+[@-~]/gu;
 const stripNotebookControls = (text: string) =>
   NodeUtil.stripVTControlCharacters(
