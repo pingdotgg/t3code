@@ -1759,7 +1759,12 @@ function shortestSpan(places: ReadonlyArray<ReadonlyArray<number>>): {
  * snippet, and a short long token only counts where it starts a word.
  * Snippets vary per query, so they skip the field cache.
  */
-export function findSearchTokenRanges(text: string, query: string): SearchRange[] {
+export function findSearchTokenRanges(
+  text: string,
+  query: string,
+  // Find needs "error" in "errorerror" apart; highlights join it into one run.
+  separateTouching = false,
+): SearchRange[] {
   const { long, words, exact } = messageSearchTokens(query);
   // An exact query lights up only where its words are written together.
   if (exact && words.length > 1) {
@@ -1819,8 +1824,7 @@ export function findSearchTokenRanges(text: string, query: string): SearchRange[
       lit = matchEnd;
     }
   }
-  // Touching hits stay apart so find opens on one ("error" in "errorerror"), not on both.
-  return exact ? separateExactRanges(ranges) : mergeRanges(ranges, true);
+  return exact ? separateExactRanges(ranges) : mergeRanges(ranges, separateTouching);
 }
 
 // Overlaps go, longest first; touching exact matches stay apart, so find opens
