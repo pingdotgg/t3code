@@ -609,11 +609,8 @@ describe("DocumentText", () => {
           expect(attachmentStoragePaths(path)).toContain(stale);
         }
         expect(yield* Effect.promise(() => extractDocumentText(path, ".rtf"))).toBe(expected);
-        const sidecar = yield* documents.ensure(path);
-        expect(sidecar).toBe(
-          name === "raised-and-lowered" ? path + "-v14.txt" : extractedTextPath(path),
-        );
-        expect(NodeFS.readFileSync(sidecar!, "utf8")).toBe(expected);
+        expect(yield* documents.ensure(path)).toBe(extractedTextPath(path));
+        expect(NodeFS.readFileSync(extractedTextPath(path), "utf8")).toBe(expected);
       }
 
       const unsupportedPath = NodePath.join(config.attachmentsDir, "unsupported-codepage.rtf");
