@@ -1190,14 +1190,20 @@ describe("AcpRuntimeModel", () => {
   it("releases exited terminal output but keeps metadata and live output", () => {
     const terminals = makeAcpAgentTerminals();
     const finish = (terminalId: string) =>
-      terminals.update(terminalId, {
-        sessionUpdate: "terminal_update",
+      terminals.update(
         terminalId,
-        command: "pnpm test",
-        output: { data: Buffer.from("done").toString("base64") },
-        exitStatus: { exitCode: 0 },
-      });
+        {
+          sessionUpdate: "terminal_update",
+          terminalId,
+          command: "pnpm test",
+          output: { data: Buffer.from("done").toString("base64") },
+          exitStatus: { exitCode: 0 },
+        },
+        undefined,
+        (key) => key === "old",
+      );
 
+    finish("forgotten");
     finish("old");
     terminals.update("running", {
       sessionUpdate: "terminal_update",
@@ -1206,6 +1212,7 @@ describe("AcpRuntimeModel", () => {
     });
     for (let index = 0; index < 300; index += 1) finish(String(index));
 
+    expect(terminals.get("forgotten")).toBeUndefined();
     expect(terminals.get("old")).toEqual({
       command: "pnpm test",
       exitStatus: { exitCode: 0 },
@@ -1223,12 +1230,29 @@ describe("AcpRuntimeModel", () => {
     expect(unrecoverable.outputKnown).toBe(false);
     expect(terminals.get("old")?.exitStatus).toEqual({ exitCode: 0 });
 
+    const chunk = {
+      sessionUpdate: "terminal_output_chunk" as const,
+      terminalId: "old",
+      data: Buffer.from("!").toString("base64"),
+    };
+    expect(terminals.update("old", chunk).outputKnown).toBe(false);
+    terminals.update("old", {
+      sessionUpdate: "terminal_update",
+      terminalId: "old",
+      exitStatus: null,
+    });
+    expect(terminals.update("old", chunk).outputKnown).toBe(false);
     const rejected = terminals.update(
       "old",
-      { sessionUpdate: "terminal_update", terminalId: "old", output: { data: "b2s-" } },
+      {
+        sessionUpdate: "terminal_update",
+        terminalId: "old",
+        output: { data: "b2s-" },
+        exitStatus: { exitCode: 0 },
+      },
       () => "done",
     );
-    expect(rejected).toMatchObject({ outputKnown: true, state: { output: "done" } });
+    expect(rejected).toMatchObject({ outputKnown: true, state: { output: "done!!" } });
     const late = terminals.update("old", {
       sessionUpdate: "terminal_output_chunk",
       terminalId: "old",
@@ -1236,7 +1260,7 @@ describe("AcpRuntimeModel", () => {
     });
     expect(late).toMatchObject({
       outputKnown: true,
-      state: { output: "done!", exitStatus: { exitCode: 0 } },
+      state: { output: "done!!!", exitStatus: { exitCode: 0 } },
     });
     terminals.clear();
     expect(terminals.get("running")).toBeUndefined();

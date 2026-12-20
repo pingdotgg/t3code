@@ -8186,6 +8186,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               }
               return undefined;
             },
+            (key, terminalId) =>
+              toolCallIdsByAgentTerminalId.has(key) ||
+              (context !== null &&
+                key === sessionScopedId(context.nativeThreadId, terminalId) &&
+                context.tools.has(`acp-agent-terminal:${terminalId}`)) ||
+              agentBackgroundWork?.some(
+                (work) => work.type === "terminal" && work.terminalId === terminalId,
+              ) === true,
           );
           if (next.exitStatus !== undefined && agentBackgroundWork !== null) {
             yield* refreshSettledBackgroundRoster(notification.sessionId);
@@ -8202,6 +8210,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           const output = next.output.slice(-MAX_AGENT_TERMINAL_OUTPUT_CHARS);
           for (const toolCallId of projectedToolCallIds) {
             const existing = context.tools.get(toolCallId);
+            if (!outputKnown && existing === undefined) continue;
             const seeded: AcpToolCallState =
               existing ??
               ({
@@ -8218,7 +8227,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               status: (linked ? existing?.status : undefined) ?? status,
               ...(next.command === undefined ? {} : { command: next.command }),
             };
-            if (outputKnown || existing === undefined) {
+            if (outputKnown) {
               const projected = setToolOutputText(patched, output);
               projectedOutputTerminal.set(projected.data.rawOutput as object, terminalKey);
               yield* emitTool(context, projected);

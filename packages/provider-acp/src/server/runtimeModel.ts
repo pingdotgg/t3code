@@ -217,9 +217,9 @@ export function applyAcpAgentTerminalUpdate(
   return next;
 }
 
-// Late ACP patches may follow exit, so exited terminals keep their metadata. Only the
-// eight most recent keep output: together their tails stay within a 10 MiB UTF-8 budget.
+// Late patches can follow exit. Eight retained tails share a 10 MiB UTF-8 budget.
 const MAX_RECENT_TERMINALS = 8;
+const MAX_TERMINAL_HISTORY = 256;
 
 const replacesOutput = (update: AcpAgentTerminalUpdate) =>
   update.sessionUpdate === "terminal_update" &&
@@ -229,54 +229,70 @@ const replacesOutput = (update: AcpAgentTerminalUpdate) =>
 
 export function makeAcpAgentTerminals() {
   const active = new Map<string, AcpAgentTerminalState>();
-  const recent = new Map<string, AcpAgentTerminalState>();
-  const history = new Map<string, AcpAgentTerminalState>();
-  const get = (key: string) => active.get(key) ?? recent.get(key) ?? history.get(key);
+  type Exited = { terminalId: string; state: AcpAgentTerminalState };
+  const recent = new Map<string, Exited>();
+  const history = new Map<string, Exited>();
+  const incomplete = new WeakSet<AcpAgentTerminalState>();
+  const get = (key: string) => active.get(key) ?? recent.get(key)?.state ?? history.get(key)?.state;
+  let trimAt = MAX_TERMINAL_HISTORY;
 
   return {
     get,
-    // An evicted terminal whose output cannot be recovered stays evicted, and `outputKnown`
-    // tells the caller not to project its empty output over what is already shown.
     update(
       key: string,
       update: AcpAgentTerminalUpdate,
       readProjectedOutput: () => string | undefined = () => undefined,
+      isReferenced: (key: string, terminalId: string) => boolean = () => false,
     ): { readonly state: AcpAgentTerminalState; readonly outputKnown: boolean } {
       let previous = get(key);
-      if (history.has(key) && !replacesOutput(update)) {
+      let outputKnown = true;
+      if (previous && incomplete.has(previous) && !replacesOutput(update)) {
         const output = readProjectedOutput();
         if (output === undefined) {
-          const next = applyAcpAgentTerminalUpdate(previous, update);
-          if (next.exitStatus !== undefined) {
-            history.set(key, { ...next, output: "", outputBytes: 0 });
-          } else {
-            history.delete(key);
-            active.set(key, next);
-          }
-          return { state: next, outputKnown: false };
+          outputKnown = false;
+        } else {
+          // A late suffix may have arrived while the owning tool was unavailable.
+          previous = {
+            ...previous,
+            ...appendTerminalOutput(output, Buffer.byteLength(output), previous.output),
+          };
         }
-        previous = { ...previous!, output, outputBytes: Buffer.byteLength(output) };
       }
       const next = applyAcpAgentTerminalUpdate(previous, update);
+      if (!outputKnown) incomplete.add(next);
       recent.delete(key);
       history.delete(key);
       if (next.exitStatus === undefined) {
         active.set(key, next);
-        return { state: next, outputKnown: true };
+        return { state: next, outputKnown };
       }
       active.delete(key);
-      recent.set(key, next);
+      recent.set(key, { terminalId: update.terminalId, state: next });
       if (recent.size > MAX_RECENT_TERMINALS) {
-        const [oldest, state] = recent.entries().next().value!;
+        const [oldest, entry] = recent.entries().next().value!;
         recent.delete(oldest);
-        history.set(oldest, { ...state, output: "", outputBytes: 0 });
+        const state = { ...entry.state, output: "", outputBytes: 0 };
+        incomplete.add(state);
+        history.set(oldest, { terminalId: entry.terminalId, state });
+        if (history.size > trimAt) {
+          for (const [id, terminal] of history) {
+            if (history.size <= MAX_TERMINAL_HISTORY) break;
+            if (!isReferenced(id, terminal.terminalId)) history.delete(id);
+          }
+          // Avoid rescanning a long turn's pinned tools on every exit.
+          trimAt =
+            history.size > MAX_TERMINAL_HISTORY
+              ? history.size + MAX_TERMINAL_HISTORY
+              : MAX_TERMINAL_HISTORY;
+        }
       }
-      return { state: next, outputKnown: true };
+      return { state: next, outputKnown };
     },
     clear() {
       active.clear();
       recent.clear();
       history.clear();
+      trimAt = MAX_TERMINAL_HISTORY;
     },
   };
 }

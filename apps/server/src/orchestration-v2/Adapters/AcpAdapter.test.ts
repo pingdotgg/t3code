@@ -2979,12 +2979,23 @@ describe("AcpAdapter", () => {
 
   it.effect("keeps projected output when late updates reach evicted ACP terminals", () =>
     Effect.gen(function* () {
+      let firstTurn = true;
       const out = (text: string) => ({ data: Buffer.from(text).toString("base64") });
       const acp = yield* openAcpHarness({
         runtime: {
           onPrompt: Effect.fn("evictedTerm.onPrompt")(function* (_p, _o, ctrl) {
+            if (!firstTurn) {
+              yield* emit(ctrl, u.termChunk("prior", "only the suffix"));
+              return END_TURN;
+            }
+            firstTurn = false;
             yield* emit(
               ctrl,
+              u.term("prior", {
+                command: "prior command",
+                output: out("original"),
+                exitStatus: { exitCode: 0 },
+              }),
               u.tc("shared", "Run both", "execute", "in_progress", {
                 rawInput: { command: "run both" },
                 content: [
@@ -3049,6 +3060,9 @@ describe("AcpAdapter", () => {
       assert.equal(shared?.type === "command_execution" ? shared.output : undefined, "done!?");
       assert.equal(solo?.type === "command_execution" ? solo.output : undefined, "done!");
       assert.equal(solo?.status, "completed");
+      yield* acp.thread.turn("next");
+      const prior = last("prior command");
+      assert.equal(prior?.type === "command_execution" ? prior.output : undefined, "original");
     }).pipe(Effect.provide(layerTest)),
   );
 
