@@ -440,17 +440,18 @@ export function hubPoolHasRoom(
 ): boolean | undefined {
   const routes = hubRoutes(sources, driver, model);
   const accounts = sources.flatMap((source) => source.accounts).filter(routes);
-  const read = accounts.filter(
-    (account) =>
-      !account.usageLimits.unavailable && !(Date.parse(account.usageLimits.checkedAt) < readSince),
-  );
-  const hasRoom = read.some((account) =>
-    account.usageLimits.windows.every(
-      (window) =>
-        window.usedPercent < 100 ||
-        !windowLimitsModel(window, model) ||
-        Date.parse(window.resetsAt ?? "") <= now,
-    ),
+  const read = accounts
+    .filter(
+      (account) =>
+        !account.usageLimits.unavailable &&
+        !(Date.parse(account.usageLimits.checkedAt) < readSince),
+    )
+    .map((account) =>
+      account.usageLimits.windows.filter((window) => windowLimitsModel(window, model)),
+    )
+    .filter((windows) => windows.length > 0);
+  const hasRoom = read.some((windows) =>
+    windows.every((window) => window.usedPercent < 100 || Date.parse(window.resetsAt ?? "") <= now),
   );
   if (hasRoom) return true;
   return read.length > 0 && read.length === accounts.length ? false : undefined;

@@ -106,9 +106,11 @@ const PREFLIGHT_PRIMARY_STATES = [
   "exhausted, hub refresh failed",
   "exhausted, hub pool spent without resets",
   "exhausted, hub account unread",
+  "exhausted, hub account has no windows",
   "exhausted, hub account reading kept from before",
   "exhausted, fallback hub pool spent",
   "ready, hub pool spent",
+  "ready, hub account has no windows",
   "not installed",
   "disabled",
   "disabled, thread default model cannot generate text",
@@ -153,17 +155,20 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
             primaryState.endsWith("kept from before") && id === "other"
               ? "1969-12-31T23:59:00Z"
               : checkedAt,
-          windows: [
-            {
-              id: "session",
-              kind: "session" as const,
-              label: "Session",
-              usedPercent,
-              ...(primaryState.endsWith("without resets")
-                ? {}
-                : { resetsAt: "1970-01-02T00:00:00Z" }),
-            },
-          ],
+          windows:
+            primaryState.endsWith("has no windows") && id === "other"
+              ? []
+              : [
+                  {
+                    id: "session",
+                    kind: "session" as const,
+                    label: "Session",
+                    usedPercent,
+                    ...(primaryState.endsWith("without resets")
+                      ? {}
+                      : { resetsAt: "1970-01-02T00:00:00Z" }),
+                  },
+                ],
           ...(primaryState.endsWith("unread") && id === "other"
             ? { unavailable: { reason: "probeFailed" as const } }
             : {}),
@@ -307,6 +312,7 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
     expect(generated).toEqual(Exit.succeed({ title: "Generated title" }));
     expect(calls).toEqual([
       primaryState === "ready" ||
+      primaryState === "ready, hub account has no windows" ||
       primaryState === "pending" ||
       primaryState === "exhausted, hub pool has room" ||
       primaryState === "exhausted, fallback hub pool spent"
