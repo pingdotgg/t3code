@@ -329,6 +329,7 @@ export default function BinaryViewer(props: {
               // The list unmounts while a member is open, so restore where the user left it.
               const list = archiveListRef.current;
               if (selectedPath && list) list.scrollTop = archiveMemberScrollTopRef.current;
+              else if (list) list.scrollTop = 0;
               if (reachesRoot) list?.focus({ preventScroll: true });
             }}
           >
@@ -478,6 +479,9 @@ export default function BinaryViewer(props: {
                             send({ type: "entry", id, path: item.entryPath });
                           }
                         });
+                        if (item.directory && archiveListRef.current) {
+                          archiveListRef.current.scrollTop = 0;
+                        }
                         archiveHeaderRef.current
                           ?.querySelector<HTMLElement>("button:not(:disabled)")
                           ?.focus({ preventScroll: true });
