@@ -17,7 +17,7 @@ import { cn } from "../../lib/cn";
 import { NATIVE_LIQUID_GLASS_SUPPORTED } from "../../native/native-glass";
 import { useQuietThreadShell } from "../../state/entities";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
-import { useBotQuestions } from "./BotWorkPanel";
+import { useBotQuestions } from "./BotQuestions";
 
 const WORKING_DOT_STEP_MS = 750;
 
