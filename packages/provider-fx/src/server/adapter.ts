@@ -261,6 +261,8 @@ function makeFxAcpAdapterFlavor(options: FxAdapterV2Options): AcpAdapterV2Flavor
     // fx ends a prompt only once its subagents are quiet, so a child still shown running then
     // sends no report, e.g. under a `never` rule the clipped answer cut off.
     subagentsIdleOnTurnCompletion: true,
+    // fx's cancel only stops waiting for subagent reports; close stops their work.
+    closeSessionOnStop: true,
     isCancelledToolCall: fxToolCallWasCancelled,
     ...(options.assertComplete === undefined ? {} : { assertComplete: options.assertComplete }),
   };
