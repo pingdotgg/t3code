@@ -368,6 +368,49 @@ describe("LinearIssueTracker", () => {
     }),
   );
 
+  it.effect("reports a failed viewer lookup when removing a reaction", () =>
+    Effect.gen(function* () {
+      let limited = true;
+      const deleted: unknown[] = [];
+      const { tracker } = fakeLinear({
+        T3Issue: () => ({ issue: bareDetail("ENG-7") }),
+        T3IssueReactions: () => ({
+          issue: {
+            reactions: [
+              { id: "theirs", emoji: "rocket", user: THEO },
+              { id: "mine", emoji: "rocket", user: JULIUS },
+            ],
+          },
+        }),
+        T3Viewer: () =>
+          limited
+            ? new Response(null, { status: 429 })
+            : { viewer: JULIUS, organization: { urlKey: "acme" }, teams: { nodes: [] } },
+        T3ReactionDelete: ({ id }) => {
+          deleted.push(id);
+          return { reactionDelete: { success: true } };
+        },
+      });
+      const api = yield* tracker;
+      const remove = api.setReaction({
+        ...target,
+        key: "ENG-7",
+        content: "rocket",
+        reacted: false,
+      });
+      const result = yield* remove.pipe(
+        Effect.match({ onFailure: (error) => error.reason, onSuccess: () => "removed" }),
+      );
+      expect(result).toBe("rate-limited");
+      expect(deleted).toEqual([]);
+      // An absent reaction needs no viewer lookup.
+      yield* api.setReaction({ ...target, key: "ENG-7", content: "heart", reacted: false });
+      limited = false;
+      yield* remove;
+      expect(deleted).toEqual(["mine"]);
+    }),
+  );
+
   it.effect("reads every label before the label picker replaces the issue's labels", () =>
     Effect.gen(function* () {
       const labels = Array.from({ length: 51 }, (_, index) => ({

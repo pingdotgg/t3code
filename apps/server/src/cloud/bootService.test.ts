@@ -1224,6 +1224,35 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
     }),
   );
 
+  it.effect("repair starts again a Windows launcher whose task was deleted while it ran", () =>
+    Effect.gen(function* () {
+      const { service, control, commands } = yield* makeHarness("win32");
+      const plan = yield* service.install();
+      const launcher = new NodeSqlite.DatabaseSync(serviceLauncherLockPath(plan.baseDir));
+      launcher.exec("BEGIN EXCLUSIVE");
+      control.launcher = launcher;
+      control.processes = [
+        {
+          ProcessId: 4242,
+          ParentProcessId: 8,
+          Name: "conhost.exe",
+          CommandLine: `C:\\Windows\\System32\\conhost.exe --headless "C:\\t3\\t3.exe" "__service-launcher" "--base-dir" "${plan.baseDir}"`,
+        },
+        { ProcessId: 4243, ParentProcessId: 4242, Name: "t3.exe", CommandLine: null },
+      ];
+      delete control.task;
+      commands.length = 0;
+
+      const repaired = yield* service.withStopped(Effect.succeed("repaired")).pipe(Effect.exit);
+      if (launcher.isOpen) launcher.close();
+
+      expect(repaired).toMatchObject({ _tag: "Success", value: "repaired" });
+      expect(commands).toContain(`${TASKKILL} /PID 4242 /F`);
+      expect(control.task).toMatchObject({ enabled: true });
+      expect(commands.at(-1)).toBe(`${SCHTASKS} /Run /TN t3code-PC-theo`);
+    }),
+  );
+
   it.effect("hands an in-service install and restart to Task Scheduler on Windows", () =>
     Effect.gen(function* () {
       const {
