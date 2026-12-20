@@ -1,15 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  HTML_RENDER_DEFAULT_FONTS,
-  htmlRenderTheme,
-  type HtmlRenderTheme,
-} from "@t3tools/shared/htmlRender";
+import type { HtmlRenderTheme } from "@t3tools/shared/htmlRender";
 import {
   DEFAULT_MOBILE_THEME_ID,
-  getMobileThemeColors,
   getMobileThemeVariables,
+  mobileHtmlRenderTheme,
   type MobileThemeAppearance,
-  nativeColors,
 } from "@t3tools/shared/mobileTheme";
 import { preferencesAtom } from "../../state/preferences.ts";
 import type { ThemeId } from "../../state/preferences.logic.ts";
@@ -22,8 +17,7 @@ import { useTheme } from "../../ui/theme.ts";
 const cache = new Map<string, HtmlRenderTheme>();
 
 /**
- * apps/mobile's mobileHtmlRenderTheme: the app theme as CSS variables for HTML renders and MCP
- * apps. WebViews cannot load bundled fonts, so it uses system stacks.
+ * The app theme as CSS variables for HTML renders and MCP apps.
  * One object per theme, so a changed identity means a changed theme.
  */
 function themeFor(themeId: ThemeId, appearance: MobileThemeAppearance): HtmlRenderTheme {
@@ -37,26 +31,13 @@ function themeFor(themeId: ThemeId, appearance: MobileThemeAppearance): HtmlRend
     const variables = systemPalette
       ? materialYouPaletteToMobileThemeVariables(systemPalette, appearance, baseVariables)
       : baseVariables;
-    const canvas = variables["--color-screen"];
-    const baseColors = getMobileThemeColors(builtinId, appearance);
-    const colors = systemPalette
-      ? {
-          ...baseColors,
-          background: variables["--color-screen"],
-          foreground: variables["--color-foreground"],
-          muted: variables["--color-subtle"],
-          mutedForeground: variables["--color-foreground-muted"],
-          border: variables["--color-border"],
-          card: variables["--color-card"],
-          primary: variables["--color-primary"],
-          primaryForeground: variables["--color-primary-foreground"],
-        }
-      : baseColors;
-    theme = htmlRenderTheme(
-      { ...nativeColors(colors), canvas },
+    theme = mobileHtmlRenderTheme({
+      themeId,
       appearance,
-      HTML_RENDER_DEFAULT_FONTS,
-    );
+      variables,
+      systemColors: systemPalette !== null,
+      canvasVariable: "--color-screen",
+    });
     cache.set(key, theme);
   }
   return theme;

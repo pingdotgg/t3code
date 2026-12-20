@@ -1,5 +1,10 @@
 import type { ProjectIconColor } from "@t3tools/contracts";
 import {
+  HTML_RENDER_DEFAULT_FONTS,
+  htmlRenderTheme,
+  type HtmlRenderTheme,
+} from "@t3tools/shared/htmlRender";
+import {
   BUILT_IN_THEMES,
   T3_CHAT_THEME,
   T3_CODE_LIGHT_THEME_COLORS,
@@ -148,7 +153,7 @@ export function themeColorToNativeColor(value: string): string {
     : `#${[red, green, blue].map((channel) => channel.toString(16).padStart(2, "0")).join("")}`;
 }
 
-export function nativeColors(colors: ThemeColors): ThemeColors {
+function nativeColors(colors: ThemeColors): ThemeColors {
   return Object.fromEntries(
     Object.entries(colors).map(([role, color]) => [role, themeColorToNativeColor(color)]),
   ) as ThemeColors;
@@ -537,4 +542,50 @@ export function getMobileThemePreviewColors(
     accent: themeColorToNativeColor(colors.accent),
     messageAction: themeColorToNativeColor(colors.messageAction),
   };
+}
+
+/** WebViews cannot load bundled app fonts; use system stacks. */
+export function mobileHtmlRenderTheme(input: {
+  readonly themeId: MobileThemeId;
+  readonly appearance: MobileThemeAppearance;
+  readonly variables: MobileThemeVariables;
+  readonly systemColors: boolean;
+  readonly canvasVariable: "--color-screen" | "--color-thread-canvas";
+}): HtmlRenderTheme {
+  const { variables: v } = input;
+  const palette = getMobileThemeColors(
+    input.themeId === "material-you" ? DEFAULT_MOBILE_THEME_ID : input.themeId,
+    input.appearance,
+  );
+  const colors = nativeColors(
+    input.systemColors
+      ? {
+          ...palette,
+          text: v["--color-foreground"],
+          textMuted: v["--color-foreground-secondary"],
+          muted: v["--color-subtle"],
+          mutedForeground: v["--color-foreground-muted"],
+          surface: v["--color-card"],
+          surfaceRaised: v["--color-card-alt"],
+          surfaceOverlay: v["--color-card-alt"],
+          border: v["--color-border"],
+          input: v["--color-input-border"],
+          focus: v["--color-focus"],
+          accent: v["--color-primary"],
+          accentForeground: v["--color-primary-foreground"],
+          accentSurface: v["--color-inline-skill-background"],
+          accentSurfaceForeground: v["--color-inline-skill-foreground"],
+          messageAction: v["--color-primary"],
+          messageActionForeground: v["--color-primary-foreground"],
+          secondary: v["--color-secondary"],
+          secondaryForeground: v["--color-secondary-foreground"],
+          errorSurface: v["--color-danger"],
+          errorForeground: v["--color-danger-foreground"],
+          codeBackground: v["--color-md-code-bg"],
+          codeForeground: v["--color-md-code-text"],
+        }
+      : palette,
+  );
+  const canvas = v[input.canvasVariable];
+  return htmlRenderTheme({ ...colors, canvas }, input.appearance, HTML_RENDER_DEFAULT_FONTS);
 }

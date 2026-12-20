@@ -18,6 +18,7 @@ import {
   DEFAULT_MOBILE_THEME_ID,
   flattenThemeColor,
   getMobileThemeVariables,
+  mobileHtmlRenderTheme,
   resolveMobileThemeIds,
   themeColorWithAlpha,
   themeColorToNativeColor,
@@ -207,4 +208,84 @@ describe("mobile themes", () => {
       dark: "grove",
     });
   });
+
+  it.each(["dark", "light"] as const)(
+    "maps Material You variables, canvas selection, and fallback in mobileHtmlRenderTheme (%s)",
+    (appearance) => {
+      const dark = appearance === "dark";
+      const overrides = {
+        "--color-screen": dark ? "#11140f" : "#f8faf0",
+        "--color-thread-canvas": dark ? "#191d17" : "#f1f4e8",
+        "--color-foreground": dark ? "#e1e4da" : "#191d17",
+        "--color-foreground-secondary": dark ? "#c3c8bc" : "#43483f",
+        "--color-subtle": dark ? "#22261f" : "#e5e9dc",
+        "--color-foreground-muted": dark ? "#b9beb2" : "#4d5249",
+        "--color-card": dark ? "#1d211b" : "#edf1e4",
+        "--color-card-alt": dark ? "#272c25" : "#e2e6da",
+        "--color-border": dark ? "#43483f" : "#c3c8bc",
+        "--color-input-border": dark ? "#8d9387" : "#73796e",
+        "--color-focus": dark ? "#a1d39a" : "#3b6939",
+        "--color-primary": dark ? "#a1d39a" : "#3b6939",
+        "--color-primary-foreground": dark ? "#0a390f" : "#ffffff",
+        "--color-inline-skill-background": dark ? "#1f4e53" : "#bcebef",
+        "--color-inline-skill-foreground": dark ? "#bcebef" : "#002022",
+        "--color-secondary": dark ? "#3b4b38" : "#d5e8cf",
+        "--color-secondary-foreground": dark ? "#d5e8cf" : "#111f0f",
+        "--color-danger": dark ? "#93000a" : "#ffdad6",
+        "--color-danger-foreground": dark ? "#ffdad6" : "#410002",
+        "--color-md-code-bg": dark ? "#2a2f28" : "#e0e4d8",
+        "--color-md-code-text": dark ? "#dce1d6" : "#1d211b",
+      };
+      const variables = getMobileThemeVariables(DEFAULT_MOBILE_THEME_ID, appearance, overrides);
+      const fromScreen = mobileHtmlRenderTheme({
+        themeId: "material-you",
+        appearance,
+        variables,
+        systemColors: true,
+        canvasVariable: "--color-screen",
+      });
+      expect(fromScreen.variables).toMatchObject({
+        "--background": overrides["--color-screen"],
+        "--foreground": overrides["--color-foreground"],
+        "--muted": overrides["--color-subtle"],
+        "--muted-foreground": overrides["--color-foreground-muted"],
+        "--card": overrides["--color-card"],
+        "--popover": overrides["--color-card-alt"],
+        "--border": overrides["--color-border"],
+        "--input": overrides["--color-input-border"],
+        "--ring": overrides["--color-focus"],
+        "--primary": overrides["--color-primary"],
+        "--primary-foreground": overrides["--color-primary-foreground"],
+        "--accent": overrides["--color-primary"],
+        "--accent-foreground": overrides["--color-primary-foreground"],
+        "--accent-surface": overrides["--color-inline-skill-background"],
+        "--accent-surface-foreground": overrides["--color-inline-skill-foreground"],
+        "--secondary": overrides["--color-secondary"],
+        "--secondary-foreground": overrides["--color-secondary-foreground"],
+        "--destructive-surface": overrides["--color-danger"],
+        "--destructive-foreground": overrides["--color-danger-foreground"],
+        "--code-background": overrides["--color-md-code-bg"],
+        "--code-foreground": overrides["--color-md-code-text"],
+      });
+      const fromThreadCanvas = mobileHtmlRenderTheme({
+        themeId: "material-you",
+        appearance,
+        variables,
+        systemColors: true,
+        canvasVariable: "--color-thread-canvas",
+      });
+      expect(fromThreadCanvas.variables["--background"]).toBe(overrides["--color-thread-canvas"]);
+      const fallback = mobileHtmlRenderTheme({
+        themeId: "material-you",
+        appearance,
+        variables: getMobileThemeVariables(DEFAULT_MOBILE_THEME_ID, appearance),
+        systemColors: false,
+        canvasVariable: "--color-screen",
+      });
+      expect(fallback.variables["--card"]).toBe(
+        getMobileThemeVariables(DEFAULT_MOBILE_THEME_ID, appearance)["--color-card"],
+      );
+      expect(fallback.variables["--primary"]).not.toBe(overrides["--color-primary"]);
+    },
+  );
 });
