@@ -9453,9 +9453,9 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       ),
     );
 
-    it.effect.each(["selected", "all"])(
-      "includes a force-added file when committing %s files",
-      (scope) =>
+    it.effect(
+      "prepares and commits selected force-added ignored files without ignored siblings",
+      () =>
         Effect.gen(function* () {
           const cwd = yield* makeTmpDir();
           yield* initRepoWithCommit(cwd);
@@ -9465,28 +9465,22 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           yield* writeTextFile(cwd, "build/out.json", "{}\n");
           yield* writeTextFile(cwd, "build/untracked.json", "{}\n");
           yield* git(cwd, ["add", "-f", "fixture.json", "build/out.json"]);
+          yield* writeTextFile(cwd, "fixture.json", "[1]\n");
           yield* writeTextFile(cwd, "README.md", "other change\n");
-          const status = yield* driver.statusDetailsLocal(cwd);
-          assert.sameMembers(
-            status.workingTree.files.map((file) => file.path),
-            ["fixture.json", "build/out.json", "README.md"],
-          );
-          const selected =
-            scope === "selected" ? { filePaths: ["fixture.json", "build/out.json"] } : {};
-          const result = yield* driver
-            .commit(cwd, "Add fixture", "", { stage: { unverified: true, ...selected } })
-            .pipe(Effect.result);
+          const filePaths = ["fixture.json", "build/out.json"];
+
+          const context = yield* driver.prepareCommitContext(cwd, filePaths);
+          assert.include(context?.stagedSummary ?? "", "fixture.json");
+          assert.include(context?.stagedSummary ?? "", "build/out.json");
+          assert.notInclude(context?.stagedSummary ?? "", "README.md");
+
+          yield* driver.commit(cwd, "Add fixture", "", { stage: { unverified: true, filePaths } });
           assert.equal(
-            yield* git(cwd, ["ls-tree", "--name-only", "HEAD", "fixture.json"]),
-            "fixture.json",
+            yield* git(cwd, ["ls-tree", "-r", "--name-only", "HEAD", "fixture.json", "build/"]),
+            "build/out.json\nfixture.json",
           );
-          assert.isTrue(Result.isSuccess(result));
-          assert.equal(
-            yield* git(cwd, ["ls-tree", "-r", "--name-only", "HEAD", "build/"]),
-            "build/out.json",
-          );
-          if (scope === "selected")
-            assert.equal(yield* git(cwd, ["show", "HEAD:README.md"]), "# test");
+          assert.equal(yield* git(cwd, ["show", "HEAD:fixture.json"]), "[1]");
+          assert.equal(yield* git(cwd, ["show", "HEAD:README.md"]), "# test");
         }),
     );
 

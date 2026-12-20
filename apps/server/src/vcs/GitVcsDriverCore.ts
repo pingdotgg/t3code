@@ -5269,11 +5269,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     if (filePaths && filePaths.length > 0) {
       const fromStdin = yield* supportsPathspecFromFile(cwd);
       const selection = commitPathspecs(filePaths, fromStdin);
-      const listIndexPaths = (paths: ReadonlyArray<string>, lsArgs: ReadonlyArray<string>) => {
+      // read-tree and reset drop force-added ignored files, and add -A then refuses them.
+      const readStagedIgnored = Effect.fnUntraced(function* () {
         // ls-files takes no pathspecs on stdin; stay well below Windows' command-line limit.
         const chunks: Array<Array<string>> = [];
         let chunkLength = 0;
-        for (const repoPath of paths) {
+        for (const repoPath of filePaths) {
           const pathspec = `:(top,literal)${repoPath}`;
           const chunk = chunks.at(-1);
           if (chunk === undefined || chunkLength + pathspec.length > 8_000) {
@@ -5284,39 +5285,39 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             chunkLength += pathspec.length + 1;
           }
         }
-        return Effect.forEach(
+        const outputs = yield* Effect.forEach(
           chunks,
           (chunk) =>
             runGitStdoutWithOptions(
               "GitVcsDriver.commit.stagedIgnored",
               cwd,
-              ["ls-files", ...lsArgs, "--full-name", "-z", "--", ...chunk],
+              [
+                "ls-files",
+                "--cached",
+                "--ignored",
+                "--exclude-standard",
+                "--stage",
+                "--full-name",
+                "-z",
+                "--",
+                ...chunk,
+              ],
               { ...(env ? { env } : {}), maxOutputBytes: Number.POSITIVE_INFINITY },
             ),
           { concurrency: 4 },
         );
-      };
-      const readStagedIgnored = () =>
-        listIndexPaths(filePaths, ["--cached", "--ignored", "--exclude-standard", "--stage"]).pipe(
-          Effect.map((outputs) => {
-            const entries = new Map<string, string>();
-            for (const stdout of outputs) {
-              for (const [filePath, record] of indexEntriesByPath(stdout)) {
-                const tab = record.indexOf("\t");
-                // Unmerged conflict entries (stages 1-3) are not force-added files; keep stage 0.
-                if (
-                  tab !== -1 &&
-                  record.slice(0, tab).endsWith(" 0") &&
-                  record.indexOf("\0") === record.length - 1 &&
-                  !entries.has(filePath)
-                ) {
-                  entries.set(filePath, record);
-                }
-              }
+        const entries = new Map<string, string>();
+        for (const stdout of outputs) {
+          for (const [filePath, record] of indexEntriesByPath(stdout)) {
+            // Skip unmerged paths: they carry stages 1-3, not one force-added stage-0 entry.
+            const single = record.indexOf("\0") === record.length - 1;
+            if (single && record.slice(0, record.indexOf("\t")).endsWith(" 0")) {
+              entries.set(filePath, record);
             }
-            return entries;
-          }),
-        );
+          }
+        }
+        return entries;
+      });
       let stagedIgnored: Map<string, string>;
       if (env) {
         stagedIgnored = yield* readStagedIgnored();
@@ -5411,28 +5412,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         });
       }
       if (stagedIgnored.size > 0) {
-        // Restore force-added ignored additions dropped by read-tree/reset, then refresh them with
-        // add -u so ignored ancestor directories do not make add -A reject them.
-        const stagedIgnoredPaths = [...stagedIgnored.keys()];
-        const remainingOutputs = yield* listIndexPaths(stagedIgnoredPaths, ["--cached"]);
-        const remaining = new Set(
-          remainingOutputs.flatMap((stdout) =>
-            stdout.split("\0").filter((entry) => entry.length > 0),
-          ),
+        // add -u refreshes the restored entries without tripping over ignored parent directories.
+        yield* runGit(
+          "GitVcsDriver.commit.restoreStagedIgnored",
+          cwd,
+          [...config, "update-index", "-z", "--index-info"],
+          { ...(env ? { env } : {}), stdin: [...stagedIgnored.values()].join("") },
         );
-        const restoreRecords: string[] = [];
-        for (const [filePath, record] of stagedIgnored) {
-          if (!remaining.has(filePath)) restoreRecords.push(record);
-        }
-        if (restoreRecords.length > 0) {
-          yield* runGit(
-            "GitVcsDriver.commit.restoreStagedIgnored",
-            cwd,
-            [...config, "update-index", "-z", "--index-info"],
-            { ...(env ? { env } : {}), stdin: restoreRecords.join("") },
-          );
-        }
-        const ignoredSelection = commitPathspecs(stagedIgnoredPaths, fromStdin);
+        const ignoredSelection = commitPathspecs([...stagedIgnored.keys()], fromStdin);
         yield* runGit(
           "GitVcsDriver.commit.addSelectedIgnored",
           cwd,
