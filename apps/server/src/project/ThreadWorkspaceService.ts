@@ -266,7 +266,7 @@ const make = Effect.gen(function* () {
             reason: "This thread does not use the project directory.",
           });
         }
-        // A capture can still read the project's tracked folders after its thread is archived.
+        // Archiving does not stop a run or checkpoint capture, so either can still use the project folder.
         const rooted = yield* threads.getShellSnapshot({ projectId }).pipe(
           Effect.map(({ threads, archivedThreads }) =>
             [...threads, ...archivedThreads].filter(
@@ -279,17 +279,14 @@ const make = Effect.gen(function* () {
         );
         for (const candidate of rooted) {
           if (candidate.id === threadId) continue;
-          const candidateBlocker = yield* (
-            candidate.archivedAt === null
-              ? threads
-                  .getThreadRecords(candidate.id, ["runs", "runtimeRequests"], {
-                    turnItemTypes: [],
-                  })
-                  .pipe(Effect.flatMap(threads.getWorkspaceMoveBlocker))
-              : threads
-                  .hasUnsettledCheckpointCapture(candidate.id)
-                  .pipe(Effect.map((pending) => (pending ? "checkpoint-capture" : null)))
-          ).pipe(Effect.mapError(fail(`Could not read "${candidate.title}".`)));
+          const candidateBlocker = yield* threads
+            .getThreadRecords(candidate.id, ["runs", "runtimeRequests"], {
+              turnItemTypes: [],
+            })
+            .pipe(
+              Effect.flatMap(threads.getWorkspaceMoveBlocker),
+              Effect.mapError(fail(`Could not read "${candidate.title}".`)),
+            );
           if (candidateBlocker !== null) {
             return yield* new ThreadWorkspaceError({
               reason:

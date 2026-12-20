@@ -5354,6 +5354,118 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
       assert.isUndefined(yield* session);
     }).pipe(Effect.scoped),
   );
+
+  it.effect("blocks project folder repair while an archived thread is still running", () =>
+    Effect.gen(function* () {
+      const workspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;
+      const projects = yield* ProjectService.ProjectService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const missing = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-repair-missing-" });
+      const replacement = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-repair-replacement-",
+      });
+      const prefix = "repair-archived-running";
+      const projectId = ProjectId.make(`${prefix}-project`);
+      yield* projects.create({
+        commandId: CommandId.make(`${prefix}-project-create`),
+        projectId,
+        title: "Repair",
+        workspaceRoot: missing,
+      });
+      const createThread = (suffix: string) =>
+        orchestrator
+          .dispatch({
+            type: "thread.create",
+            createdBy: "user",
+            creationSource: "web",
+            commandId: CommandId.make(`${prefix}-${suffix}-create`),
+            threadId: ThreadId.make(`${prefix}-${suffix}`),
+            projectId,
+            title: suffix,
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+          })
+          .pipe(Effect.as(ThreadId.make(`${prefix}-${suffix}`)));
+      const caller = yield* createThread("caller");
+      const archived = yield* createThread("archived");
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`${prefix}-send`),
+        threadId: archived,
+        messageId: MessageId.make(`${prefix}-send`),
+        text: "Keep running.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const { runs } = yield* orchestrator.getThreadProjection(archived);
+      const run = runs[0]!;
+      const now = yield* DateTime.now;
+      yield* outbox.cancelUnsettled({
+        threadId: archived,
+        effectTypes: ["provider-turn.start"],
+        reason: "provider run supplied by fixture",
+      });
+      yield* eventSink.writeWithEffects({
+        commandId: CommandId.make(`${prefix}-run-running`),
+        events: [
+          {
+            id: EventId.make(`${prefix}-run-running`),
+            type: "run.updated",
+            threadId: archived,
+            runId: run.id,
+            occurredAt: now,
+            payload: { ...run, status: "running", startedAt: now },
+          },
+        ],
+        effects: [],
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.archive",
+        commandId: CommandId.make(`${prefix}-archive`),
+        threadId: archived,
+      });
+      const archivedProjection = yield* orchestrator.getThreadProjection(archived);
+      assert.isNotNull(archivedProjection.thread.archivedAt);
+      assert.equal(archivedProjection.runs[0]?.status, "running");
+      yield* fileSystem.remove(missing, { recursive: true });
+
+      const target = { type: "project-directory", path: replacement } as const;
+      const root = projects.getById(projectId).pipe(Effect.map(Option.getOrThrow));
+      const blocked = yield* workspace
+        .moveWorkspace({ threadId: caller, target })
+        .pipe(Effect.result);
+      assert.equal((yield* root).workspaceRoot, missing);
+      assert.match(Option.getOrThrow(Result.getFailure(blocked)).message, /still working/);
+
+      yield* eventSink.writeWithEffects({
+        commandId: CommandId.make(`${prefix}-run-completed`),
+        events: [
+          {
+            id: EventId.make(`${prefix}-run-completed`),
+            type: "run.updated",
+            threadId: archived,
+            runId: run.id,
+            occurredAt: now,
+            payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+          },
+        ],
+        effects: [],
+      });
+      assert.deepEqual(yield* workspace.moveWorkspace({ threadId: caller, target }), {
+        projectId,
+        cwd: replacement,
+      });
+      assert.equal((yield* root).workspaceRoot, replacement);
+    }).pipe(Effect.scoped),
+  );
 });
 
 it.layer(Layer.fresh(layerSharedApplicationDataPlaneTest))("PR link events", (it) => {
