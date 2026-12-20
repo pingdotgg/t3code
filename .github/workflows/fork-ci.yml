@@ -60,6 +60,9 @@ jobs:
     if: github.repository != 'pingdotgg/t3code' && github.event_name == 'workflow_dispatch' && inputs.build_windows == true
     runs-on: windows-latest
     timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -74,6 +77,10 @@ jobs:
         uses: ./.github/actions/setup-ci-deps
         with:
           install-args: --filter=. --filter=@t3tools/desktop... --filter=t3... --filter=@t3tools/scripts...
+
+      - name: Add Windows Vite+ bin to PATH
+        shell: pwsh
+        run: Add-Content -Path $env:GITHUB_PATH -Value "$env:USERPROFILE\.vite-plus\bin"
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
@@ -94,6 +101,7 @@ jobs:
       - name: Build Windows x64 NSIS installer
         env:
           T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR: "true"
+          T3CODE_DESKTOP_UNTRUSTED_BUNDLE: "true"
         run: node scripts/build-desktop-artifact.ts --platform win --target nsis --arch x64 --skip-build --verbose
 
       - name: Upload Windows installer
