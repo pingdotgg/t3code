@@ -78,6 +78,8 @@ it("reads file chips as they show, and bare addresses as a person would say them
         "https://github.com/pingdotgg/t3code/pull/35910",
         "https://github.com/pingdotgg/t3code/commit/7ff4ccb5231f9e0a8d6c4b2e1f0a9b8c7d6e5f4a",
         "https://github.com/pingdotgg/t3code/blob/main/apps/web/src/index.css#L4",
+        "https://github.com/o/docs/blob/main/Release%20Notes.md",
+        "https://gitlab.com/o/r/-/blob/main/a%0Ab.md",
         "https://gitlab.com/group/sub/proj/-/merge_requests/7",
         "<https://t3.codes/docs>",
         "https://example.com/api/v2/users?filter=active",
@@ -88,7 +90,7 @@ it("reads file chips as they show, and bare addresses as a person would say them
       true,
     ),
   ).toBe(
-    "t3code pull request 35910, t3code commit 7ff4ccb, index.css in t3code, proj merge request 7, t3.codes/docs, example.com, labeled, [::1]/settings, example.com.",
+    "t3code pull request 35910, t3code commit 7ff4ccb, index.css in t3code, Release Notes.md in docs, a b.md in r, proj merge request 7, t3.codes/docs, example.com, labeled, [::1]/settings, example.com.",
   );
   const reply = "下载 https://example.com/api/v2。不要安装旧版。";
   expect(readAloudText(reply, true)).toBe(
@@ -273,6 +275,38 @@ it("leaves rendered formulas out of the cues a renderer searches its text for", 
   const plain = readAloudSpeech(markdown, true);
   const tex = plain.text.indexOf("$i$");
   expect(readAloudPosition(plain, tex, tex + 3)?.word.cue).toEqual({ text: "$i$", occurrence: 0 });
+});
+
+it("cues a decoded file name by the escapes the bare address shows", () => {
+  const markdown = "See https://github.com/o/docs/blob/main/caf%C3%A9.md for details.";
+  const speech = readAloudSpeech(markdown, true);
+  expect(speech.text).toBe("See café.md in docs for details.");
+  const name = speech.text.indexOf("café.md");
+  expect(readAloudPosition(speech, name, name + "café.md".length)?.word.cue).toEqual({
+    text: "caf%C3%A9.md",
+    occurrence: 0,
+  });
+  // Every word of a name with a space is cued by the whole name, not the branch it repeats.
+  const branch =
+    "See https://github.com/o/docs/blob/main/main%20file.md, then %E6%97%A5%20%E7%89%88.";
+  const words = readAloudSpeech(branch, true);
+  expect(words.text).toBe("See main file.md in docs, then %E6%97%A5%20%E7%89%88.");
+  for (const word of ["main", "file.md"]) {
+    const at = words.text.indexOf(word);
+    expect(readAloudPosition(words, at, at + word.length)?.word.cue).toEqual({
+      text: "main%20file.md",
+      occurrence: 0,
+    });
+  }
+  const japanese = readAloudSpeech(
+    "Open https://github.com/o/docs/blob/main/%E6%97%A5%E6%9C%AC%E8%AA%9E%20%E7%89%88 now.",
+    true,
+  );
+  const last = japanese.text.indexOf("版");
+  expect(readAloudPosition(japanese, last, last + 1)?.word.cue).toEqual({
+    text: "%E6%97%A5%E6%9C%AC%E8%AA%9E%20%E7%89%88",
+    occurrence: 0,
+  });
 });
 
 it("leaves key and emoji names out of the cues, since renderers show the symbols", () => {
