@@ -46,7 +46,6 @@ import {
   type ThreadFeedCache,
   deriveThreadFeedPresentation,
   failedFeedRunIds,
-  isContextCompactionActivityGroup,
   type ThreadFeedEntry,
   type ThreadFeedLatestRun,
   type WorkRowCopyCoordinator,
@@ -197,10 +196,10 @@ import {
   LoadEarlier,
   PendingGuestMessageRow,
   type TimelineActions,
+  TimelineActivityContext,
   TimelineContext,
   TimelineEntry,
   type TimelineRow,
-  WorkingSinceContext,
 } from "./Timeline.tsx";
 import { UsageLimitRecoveryCard } from "./UsageLimitRecoveryCard.tsx";
 import {
@@ -267,11 +266,9 @@ const sameEntryRow = (
 ) =>
   left.data.entry === right.data.entry &&
   left.data.showAssistantMeta === right.data.showAssistantMeta &&
-  left.data.compactionActive === right.data.compactionActive &&
   left.data.foldLoadFailed === right.data.foldLoadFailed &&
   left.data.worktreeSetupFold?.snapshot === right.data.worktreeSetupFold?.snapshot &&
   left.data.worktreeSetupFold?.turnStarted === right.data.worktreeSetupFold?.turnStarted &&
-  left.data.dimmed === right.data.dimmed &&
   sameIds(left.data.expandedRowIds, right.data.expandedRowIds);
 
 const sameHistoryRow = (
@@ -303,12 +300,16 @@ const renderers = {
   history: ({ item }: { readonly item: { readonly data: Rows["history"] } }) => (
     <LoadEarlier {...item.data} />
   ),
-  worktreeSetup: ({ item }: { readonly item: { readonly data: Rows["worktreeSetup"] } }) =>
-    item.data.setup === null ? (
-      <WorktreePreparingHeader />
-    ) : (
-      <WorktreeSetupCard {...item.data.setup} chipCarried={item.data.chipCarried} />
-    ),
+  worktreeSetup: ({ item }: { readonly item: { readonly data: Rows["worktreeSetup"] } }) => (
+    <TimelineActivityContext.Consumer>
+      {({ setupLive }) => {
+        const { setup, chipCarried } = item.data;
+        if (setup === null) return setupLive ? <WorktreePreparingHeader /> : null;
+        if (!setupLive && setup.snapshot.phase === "running") return null;
+        return <WorktreeSetupCard {...setup} chipCarried={chipCarried} />;
+      }}
+    </TimelineActivityContext.Consumer>
+  ),
   pendingGuest: ({ item }: { readonly item: { readonly data: Rows["pendingGuest"] } }) => (
     <PendingGuestMessageRow guestName={item.data.guestName} message={item.data.message} />
   ),
@@ -1417,6 +1418,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           projection={projection}
           guestShare={guestShare}
           shellPreparing={shell?.runtime?.status === "preparing"}
+          shellConfirmed={sync.shellLive && !hideStop}
           hasWorktree={shell?.worktreePath != null}
           detailLive={sync.live}
           dimMessages={dimMessages}
@@ -1514,6 +1516,7 @@ interface ThreadTimelinePaneProps {
   readonly projection: ThreadStructure | null;
   readonly guestShare: ReturnType<typeof useThreadGuestShare>;
   readonly shellPreparing: boolean;
+  readonly shellConfirmed: boolean;
   readonly hasWorktree: boolean;
   readonly detailLive: boolean;
   readonly dimMessages: boolean;
@@ -1540,6 +1543,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     projection,
     guestShare,
     shellPreparing,
+    shellConfirmed,
     hasWorktree,
     detailLive,
     dimMessages,
@@ -1694,9 +1698,16 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
   const preparingWorktree =
     worktreeSetupProps === null && (latestRun?.status === "preparing" || shellPreparing);
 
+  const setupLive =
+    (shellConfirmed && shellPreparing) ||
+    pendingEntry !== null ||
+    (detailLive &&
+      (latestRun?.status === "preparing" || worktreeSetupSnapshot?.phase === "running"));
   useEffect(() => {
-    syncWorktreeSetupDetails(worktreeSetupProps);
-  }, [worktreeSetupProps]);
+    syncWorktreeSetupDetails(
+      !setupLive && worktreeSetupProps?.snapshot.phase === "running" ? null : worktreeSetupProps,
+    );
+  }, [setupLive, worktreeSetupProps]);
 
   const prewarmedEntriesRef = useRef<{
     readonly environmentId: string;
@@ -1768,13 +1779,6 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
         !message.streaming &&
         !(unsettledRunId !== null && message.runId === unsettledRunId) &&
         !(message.runId !== null && failedRunIds.has(message.runId));
-      const compactionActive =
-        detailLive &&
-        entry.type === "activity-group" &&
-        isContextCompactionActivityGroup(entry) &&
-        unsettledRunId !== null &&
-        entry.runId === unsettledRunId &&
-        entry.activities[0]?.projectedItem.item.status === "running";
       return {
         type: entryCellType(entry),
         key: entry.id,
@@ -1782,9 +1786,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
           entry,
           expandedRowIds: expandedIdsForEntry(entry, expandedRows),
           showAssistantMeta,
-          compactionActive,
           foldLoadFailed: isRunFoldLoadFailed(entry, failedAnchorsByRun),
-          dimmed: dimMessages,
           ...(entry.id === setupFoldRowId ? { worktreeSetupFold: worktreeSetupProps } : {}),
         },
       };
@@ -1816,7 +1818,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
           entry: pendingEntry,
           expandedRowIds: NO_EXPANDED_ROWS,
           showAssistantMeta: false,
-          compactionActive: false,
+          pending: true,
         },
       });
     }
@@ -1964,7 +1966,6 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     };
   }, [
     activeWorkStartedAt,
-    detailLive,
     embedWidth,
     environmentId,
     expandedGroups,
@@ -1992,7 +1993,6 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     rows,
     runlessWorkStartedAt,
     setupTurnStarted,
-    dimMessages,
     theme,
     threadId,
     toolCallVisibility,
@@ -2059,6 +2059,13 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     [canQuote, cwd, environmentId, foldExpansion, openAgents, threadId, threadRef],
   );
 
+  // The list can retain its rows during a scroll. Their live indicators must update immediately.
+  const liveRunId = detailLive && threadFeedRunIsUnsettled(latestRun) ? latestRun.runId : null;
+  const activity = useMemo(
+    () => ({ workingSince: activeWorkStartedAt, liveRunId, dimMessages, setupLive }),
+    [activeWorkStartedAt, liveRunId, dimMessages, setupLive],
+  );
+
   const timeline = useMemo(
     () => (
       <List
@@ -2091,7 +2098,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
 
   return (
     <TimelineContext.Provider value={actions}>
-      <WorkingSinceContext value={activeWorkStartedAt}>{timeline}</WorkingSinceContext>
+      <TimelineActivityContext value={activity}>{timeline}</TimelineActivityContext>
       {showEmptyPlaceholder ? (
         <EmptyThreadPlaceholder left={contentSidesLeft} right={contentSidesRight} />
       ) : null}

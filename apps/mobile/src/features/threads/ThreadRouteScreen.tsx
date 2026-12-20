@@ -1356,8 +1356,31 @@ function ThreadRouteContent(
       input: { threadId: selectedThread.id },
     });
   };
+  const environmentUnconfirmed = useAtomValue(
+    environmentId === null ? NO_ENVIRONMENT_ATOM : unconfirmedEnvironmentAtom(environmentId),
+  );
+  // A warm link can render before the active event starts the resume check.
+  const appActive = useAppActive();
+  const connectionConfirmed =
+    appActive && routeConnectionState === "connected" && !environmentUnconfirmed;
+  const detailLive = connectionConfirmed && props.detailStatus === "live";
+  const staleWork =
+    selectedThreadCreation === null &&
+    !detailLive &&
+    (composer.activeWorkStartedAt !== null ||
+      awaitingBootstrapTurn ||
+      worktreeSetup?.phase === "running");
+  const shellConfirmsRun =
+    connectionConfirmed &&
+    props.shellSynced &&
+    composer.interruptibleRunId !== null &&
+    selectedThread?.runtime?.activeRunId === composer.interruptibleRunId;
+  const showSetup =
+    !staleWork || (shellConfirmsRun && selectedThread?.runtime?.status === "preparing");
   const stopTarget =
-    selectedThread && (awaitingBootstrapTurn || composer.interruptibleRunId !== null)
+    selectedThread &&
+    (!staleWork || shellConfirmsRun) &&
+    (awaitingBootstrapTurn || composer.interruptibleRunId !== null)
       ? JSON.stringify([
           selectedThread.environmentId,
           selectedThread.id,
@@ -1367,7 +1390,7 @@ function ThreadRouteContent(
   const stopConfirmedRun = useStableCallback(async (target: string) => {
     if (!selectedThread || target !== stopTarget) return;
     confirmedStopTargetsRef.current.add(target);
-    if (awaitingBootstrapTurn) {
+    if (awaitingBootstrapTurn && showSetup) {
       const result = await handleCancelWorktreeSetup();
       if (result?._tag !== "Success" || result.value.cancelled) return;
     }
@@ -1445,7 +1468,7 @@ function ThreadRouteContent(
   };
   const creationState = ((): ThreadDetailScreenProps["creationState"] => {
     if (selectedThreadCreation === null) {
-      return awaitingBootstrapTurn
+      return awaitingBootstrapTurn && showSetup
         ? { kind: "preparing", preparingWorktree: true, serverOwned: true }
         : null;
     }
@@ -1492,21 +1515,12 @@ function ThreadRouteContent(
     },
     m,
   );
-  const environmentUnconfirmed = useAtomValue(
-    environmentId === null ? NO_ENVIRONMENT_ATOM : unconfirmedEnvironmentAtom(environmentId),
-  );
-  // A warm link can render before the active event starts the resume check.
-  const appActive = useAppActive();
-  const connectionConfirmed =
-    appActive && routeConnectionState === "connected" && !environmentUnconfirmed;
-  const detailLive = connectionConfirmed && props.detailStatus === "live";
-  const staleWork = creationState === null && composer.activeWorkStartedAt !== null && !detailLive;
   const syncError = props.detailError !== null;
   // A thread this client is creating has nothing older to sync, and cached messages only sync on
   // a connected host. One that reads live can still be behind while its socket has not answered
   // since the app came back.
   const threadSyncLabel =
-    creationState === null &&
+    selectedThreadCreation === null &&
     connectionStatusLabel === null &&
     (routeConnectionState === "connected" || contentPresentation.kind !== "ready" || syncError)
       ? threadSyncStatusLabel(
@@ -1523,10 +1537,6 @@ function ThreadRouteContent(
     selectedThread === null ? "" : scopedThreadKey(selectedThread.environmentId, selectedThread.id);
   const delayedConnectionLabel = useDelayedStatus(statusKey, connectionStatusLabel);
   const delayedSyncLabel = useDelayedStatus(statusKey, threadSyncLabel, SYNCING_SHOW_DELAY_MS);
-  const shellConfirmsRun =
-    connectionConfirmed &&
-    props.shellSynced &&
-    selectedThread?.runtime?.activeRunId === composer.interruptibleRunId;
   const threadStatusLabel = staleWork
     ? (connectionStatusLabel ?? threadSyncLabel)
     : (delayedConnectionLabel ?? delayedSyncLabel);
@@ -1692,7 +1702,7 @@ function ThreadRouteContent(
         providerSubagentStatus={composer.providerSubagentStatus}
         creationState={creationState}
         worktreeSetup={
-          worktreeSetup
+          worktreeSetup && (showSetup || worktreeSetup.phase !== "running")
             ? {
                 snapshot: worktreeSetup,
                 turnStarted: setupTurnStartedAt !== null,
@@ -1711,7 +1721,7 @@ function ThreadRouteContent(
         connectionStateLabel={routeConnectionState}
         historyControls={historyControls}
         activeThreadBusy={composer.activeThreadBusy}
-        canStopThread={stopTarget !== null && (!staleWork || shellConfirmsRun)}
+        canStopThread={stopTarget !== null}
         queuedRunEdit={composer.queuedRunEdit}
         composerDraftKey={composer.composerDraftKey}
         followUpBehavior={composer.followUpBehavior}

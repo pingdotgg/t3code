@@ -147,7 +147,12 @@ export interface TimelineActions {
 }
 
 export const TimelineContext = createContext<TimelineActions | null>(null);
-export const WorkingSinceContext = createContext<string | null>(null);
+export const TimelineActivityContext = createContext({
+  workingSince: null as string | null,
+  liveRunId: null as RunId | null,
+  dimMessages: false,
+  setupLive: false,
+});
 
 function useActions(): TimelineActions {
   const actions = useContext(TimelineContext);
@@ -165,11 +170,9 @@ export interface TimelineRow {
   /** Expanded work rows among this entry's activities, joined, so a toggle redraws the cell. */
   readonly expandedRowIds: ReadonlyArray<string>;
   readonly showAssistantMeta: boolean;
-  readonly compactionActive: boolean;
+  readonly pending?: boolean;
   readonly foldLoadFailed?: boolean;
   readonly worktreeSetupFold?: WorktreeSetupCardProps | null;
-  /** The cached entry can be out of date while the thread checks in. */
-  readonly dimmed?: boolean;
 }
 
 // toLocaleString builds a new ICU formatter per call, which is slow on Hermes.
@@ -984,7 +987,7 @@ const RunFold = memo(function RunFold(props: {
           );
   const workingSince = entry.workingSince;
   const working = workingSince !== undefined;
-  const current = useContext(WorkingSinceContext) === workingSince;
+  const current = useContext(TimelineActivityContext).workingSince === workingSince;
   const nowMs = useSecondClock(working && current);
   if (working && !current) return null;
   const hasDeferredWork = (entry.deferredWorkItemIds?.length ?? 0) > 0;
@@ -1093,6 +1096,7 @@ function ShimmerWorkContent(props: {
   readonly iconSlot?: boolean;
 }) {
   const theme = useTheme();
+  const { workingSince } = useContext(TimelineActivityContext);
   const copy = (highlighted: boolean) => (
     <View layout={SHIMMER_CONTENT}>
       {props.iconSlot ? (
@@ -1123,7 +1127,11 @@ function ShimmerWorkContent(props: {
   );
   return (
     <View layout={SHIMMER_SLOT}>
-      <Shimmer active={props.active} base={copy(false)} highlight={copy(true)} />
+      <Shimmer
+        active={props.active && workingSince !== null}
+        base={copy(false)}
+        highlight={copy(true)}
+      />
     </View>
   );
 }
@@ -1141,6 +1149,7 @@ const ThinkingRow = memo(function ThinkingRow(props: {
         : environmentThreadDetails.assistantMessageTextAtom(threadRef, streamingSource.itemId)
       : noStreamingText,
   );
+  if (useContext(TimelineActivityContext).workingSince !== props.entry.createdAt) return null;
   const liveLabel = liveText !== null ? formatLiveThoughtPreview(liveText) || undefined : undefined;
   const label =
     props.entry.providerStartingLabel ?? liveLabel ?? props.entry.label ?? m(msg("Thinking"));
@@ -1913,6 +1922,7 @@ const ActivityGroup = memo(function ActivityGroup(props: {
   const { entry } = props;
   const m = useMessages();
   const { threadRef } = useActions();
+  const { liveRunId } = useContext(TimelineActivityContext);
   const first = entry.activities[0];
   if (first === undefined) return null;
   const expanded = new Set(props.row.expandedRowIds);
@@ -1939,6 +1949,7 @@ const ActivityGroup = memo(function ActivityGroup(props: {
     return <Subagents entry={entry} />;
   }
   if (isContextCompactionActivityGroup(entry)) {
+    const active = liveRunId !== null && entry.runId === liveRunId && item.status === "running";
     const failure =
       item.type === "compaction" && item.status === "failed" ? item.summary?.trim() : undefined;
     return (
@@ -1946,12 +1957,12 @@ const ActivityGroup = memo(function ActivityGroup(props: {
         label={
           failure
             ? `${first.summary} · ${failure}`
-            : !props.row.compactionActive && item.status === "running"
+            : !active && item.status === "running"
               ? m(msg("Context compaction"))
               : first.summary
         }
         failed={item.status === "failed"}
-        active={props.row.compactionActive}
+        active={active}
       />
     );
   }
@@ -1969,9 +1980,10 @@ const UNDIMMED_STYLE = { opacity: 1 } as const;
 
 /** One timeline cell, as apps/mobile's renderFeedEntry draws each entry kind. */
 export const TimelineEntry = memo(function TimelineEntry(props: { readonly row: TimelineRow }) {
+  const dimmed = useContext(TimelineActivityContext).dimMessages && !props.row.pending;
   // Always wrapped, so a sync that starts or ends does not rebuild the cell.
   return (
-    <View style={props.row.dimmed ? SYNC_DIMMED_STYLE : UNDIMMED_STYLE}>
+    <View style={dimmed ? SYNC_DIMMED_STYLE : UNDIMMED_STYLE}>
       <TimelineEntryContent row={props.row} />
     </View>
   );
