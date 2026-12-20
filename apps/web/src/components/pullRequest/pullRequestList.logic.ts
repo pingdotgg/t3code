@@ -742,13 +742,21 @@ export function rankPullRequestsByMergeReadiness<Entry extends PullRequestListEn
   entries: ReadonlyArray<Entry>,
   hasMeasuredSize: (entry: Entry) => boolean = (entry) => entry.additions + entry.deletions > 0,
 ): ReadonlyArray<Entry> {
-  return entries.toSorted((left, right) => {
-    const byTier = pullRequestMergeReadinessTier(left) - pullRequestMergeReadinessTier(right);
-    if (byTier !== 0) return byTier;
-    const measured = Number(hasMeasuredSize(right)) - Number(hasMeasuredSize(left));
-    const sized = left.additions + left.deletions - (right.additions + right.deletions);
-    return measured || sized || comparePullRequestsByRecency(left, right);
-  });
+  return entries
+    .map((entry) => ({
+      entry,
+      tier: pullRequestMergeReadinessTier(entry),
+      measured: Number(hasMeasuredSize(entry)),
+      size: entry.additions + entry.deletions,
+    }))
+    .sort(
+      (left, right) =>
+        left.tier - right.tier ||
+        right.measured - left.measured ||
+        left.size - right.size ||
+        comparePullRequestsByRecency(left.entry, right.entry),
+    )
+    .map(({ entry }) => entry);
 }
 
 function rankByTierThenRecency<Entry extends PullRequestListEntry>(
@@ -806,23 +814,29 @@ export function sortPullRequestGroups<Entry extends PullRequestListEntry>(
 
   const timestamp = (entry: Entry) =>
     toSortableTimestamp(entry.updatedAt) ?? toSortableTimestamp(entry.createdAt) ?? 0;
+  // Both modes rank by whether a row has a value, then the value; missing values go last.
+  const byDate = sort === "newest" || sort === "oldest";
+  const direction = sort === "newest" || sort === "largest" ? -1 : 1;
   return sortWithinGroups((entries) =>
-    entries.toSorted((left, right) => {
-      if (sort === "newest" || sort === "oldest") {
-        const leftCreated = toSortableTimestamp(left.createdAt);
-        const rightCreated = toSortableTimestamp(right.createdAt);
-        const measured = Number(rightCreated !== null) - Number(leftCreated !== null);
-        const dated = (leftCreated ?? 0) - (rightCreated ?? 0);
-        return (
-          measured || (sort === "newest" ? -dated : dated) || timestamp(right) - timestamp(left)
-        );
-      }
-      const measured = Number(hasMeasuredSize(right)) - Number(hasMeasuredSize(left));
-      const sized = left.additions + left.deletions - (right.additions + right.deletions);
-      return (
-        measured || (sort === "largest" ? -sized : sized) || timestamp(right) - timestamp(left)
-      );
-    }),
+    entries
+      .map((entry) => {
+        if (byDate) {
+          const created = toSortableTimestamp(entry.createdAt);
+          return { entry, known: Number(created !== null), value: created ?? 0 };
+        }
+        return {
+          entry,
+          known: Number(hasMeasuredSize(entry)),
+          value: entry.additions + entry.deletions,
+        };
+      })
+      .sort(
+        (left, right) =>
+          right.known - left.known ||
+          direction * (left.value - right.value) ||
+          timestamp(right.entry) - timestamp(left.entry),
+      )
+      .map(({ entry }) => entry),
   );
 }
 
