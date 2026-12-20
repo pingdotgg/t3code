@@ -163,6 +163,7 @@ function layerProjectionStore(
       getTurnStartContext: () => Effect.die("unused"),
       getTurnStartHistory: () => Effect.die("unused"),
       getHandoffItems: () => Effect.die("unused"),
+      getPullRequestThreadContext: () => Effect.die("unused"),
       sumTurnStartHistory: () => Effect.die("unused"),
       getProviderSwitchHistory: () => Effect.die("unused"),
       getTurnItemTail: () => Effect.die("unused"),
