@@ -2586,7 +2586,13 @@ export const layerServerConfigWsRpc = (options: {
               input.reloadSecrets &&
               cwd === undefined
             ) {
-              yield* liveSessions.reloadUserConfig(instanceId);
+              yield* liveSessions.reloadUserConfig(instanceId).pipe(
+                // The RPC codec serializes nested causes, including native configuration errors.
+                Effect.mapError(
+                  ({ instanceId, operation, detail }) =>
+                    new ProviderSetupError({ instanceId, operation, detail }),
+                ),
+              );
             }
             if (input.omitProviders === true && (instanceId === undefined || cwd === undefined)) {
               return { providers: [] };

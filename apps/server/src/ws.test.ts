@@ -37,6 +37,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderSessionId,
+  ProviderSetupError,
   RunId,
   WS_METHODS,
   WsRpcGroup,
@@ -2243,16 +2244,21 @@ it.effect("only a provider manager's full refresh reloads live sessions", () =>
     const reloaded: Array<ProviderInstanceId | undefined> = [];
     const instanceId = ProviderInstanceId.make("codex-instance");
     const full = { refreshModels: true, reloadSecrets: true };
+    const targeted = { ...full, instanceId };
+    const failure = new ProviderSetupError({
+      instanceId,
+      operation: "reload-user-config",
+      detail: "Could not reload the running Codex configuration",
+      cause: new Error("private provider diagnostics"),
+    });
     for (const manage of [false, true]) {
-      const responses = yield* Queue.unbounded<boolean>();
+      const responses = yield* Queue.unbounded<Exit.Exit<unknown, unknown>>();
       const server = yield* RpcServer.makeNoSerialization(
         RpcGroup.make(WsServerRefreshProvidersRpc),
         {
           ...WS_RPC_SERVER_OPTIONS,
           onFromServer: (response) =>
-            response._tag === "Exit"
-              ? Queue.offer(responses, response.exit._tag === "Success")
-              : Effect.void,
+            response._tag === "Exit" ? Queue.offer(responses, response.exit) : Effect.void,
         },
       ).pipe(
         Effect.provide(
@@ -2264,8 +2270,9 @@ it.effect("only a provider manager's full refresh reloads live sessions", () =>
             Layer.provide(
               overrideService(ProviderSessionManager.ProviderSessionManagerV2, {
                 reloadUserConfig: (id) =>
-                  Effect.sync(() => {
+                  Effect.suspend(() => {
                     reloaded.push(id);
+                    return id === instanceId ? Effect.fail(failure) : Effect.void;
                   }),
               }),
             ),
@@ -2278,7 +2285,7 @@ it.effect("only a provider manager's full refresh reloads live sessions", () =>
         { ...full, limitsOnly: true },
         { ...full, modelCatalogOnly: true },
         { ...full, instanceId, cwd: "/workspace" },
-        { ...full, instanceId },
+        targeted,
         full,
       ].entries()) {
         yield* server.write(0, {
@@ -2288,7 +2295,15 @@ it.effect("only a provider manager's full refresh reloads live sessions", () =>
           payload,
           headers: Headers.empty,
         });
-        assert.isTrue(yield* Queue.take(responses));
+        const exit = yield* Queue.take(responses);
+        if (manage && payload === targeted) {
+          const error = Exit.isFailure(exit) ? Cause.squash(exit.cause) : exit;
+          assert.instanceOf(error, ProviderSetupError);
+          assert.equal(error.detail, failure.detail);
+          assert.isUndefined(error.cause);
+        } else {
+          assert.isTrue(Exit.isSuccess(exit));
+        }
       }
       assert.deepEqual(reloaded, manage ? [instanceId, undefined] : []);
     }

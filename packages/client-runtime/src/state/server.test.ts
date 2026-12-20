@@ -2,6 +2,7 @@ import {
   EnvironmentId,
   ProviderInstanceId,
   UsageDay,
+  WS_METHODS,
   type ServerConfig,
   type ServerConfigStreamEvent,
   type UsageSummary,
@@ -9,18 +10,22 @@ import {
 import { describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
-import { AtomRegistry } from "effect/reactivity";
+import { Atom, AtomRegistry } from "effect/reactivity";
 import { RpcClientError } from "effect/rpc";
 import * as Socket from "effect/socket/Socket";
 
+import * as Story from "../../testkit/story/Story.ts";
 import {
+  createServerEnvironmentAtoms,
   diagnosticsHistorySinceTimestamp,
   hydrateUsageSummary,
   isLegacyUpdateHandoffLoss,
@@ -56,6 +61,54 @@ const snapshotEvent = (config: ServerConfig): ServerConfigStreamEvent => ({
 });
 
 const ENVIRONMENT_ID = EnvironmentId.make("environment-1");
+
+it.effect("keeps a full provider refresh separate from an in-flight model check", () =>
+  Effect.gen(function* () {
+    const host = Story.Host.define(ENVIRONMENT_ID, {
+      label: "Provider refresh",
+      httpBaseUrl: "https://environment.example.test",
+    });
+    const release = yield* Deferred.make<void>();
+    const started = yield* Deferred.make<void>();
+    const requests: Array<boolean> = [];
+    yield* Story.make({ name: "provider-refresh", hosts: [host] })(
+      Story.Host.configure(host, "hold provider refreshes", (h) => {
+        h.setRpcHandler(WS_METHODS.serverRefreshProviders, ({ socket, request }) =>
+          Effect.gen(function* () {
+            requests.push((request.payload as { reloadSecrets?: boolean }).reloadSecrets === true);
+            yield* Deferred.succeed(started, undefined);
+            yield* Deferred.await(release);
+            socket.sendExitSuccess(request.id, { providers: [] });
+          }),
+        );
+      }),
+      Story.Client.registerBearer(host, { bearerToken: "test-token" }),
+      Story.Client.awaitConnected(host, { minGeneration: 1 }),
+      Story.do("overlap a background check with two manual refreshes", (state) =>
+        Effect.gen(function* () {
+          const { refreshProviders } = createServerEnvironmentAtoms(
+            Atom.runtime(state.runtimeLayer()),
+            {
+              initialConfigValueAtom: () => Atom.make(state.host(host).serverConfig),
+            },
+          );
+          const start = (input: { refreshModels: true; reloadSecrets?: boolean }) =>
+            Effect.forkScoped(
+              refreshProviders.run(state.atomRegistry, { environmentId: ENVIRONMENT_ID, input }),
+              { startImmediately: true },
+            );
+          const check = yield* start({ refreshModels: true });
+          yield* Deferred.await(started);
+          const first = yield* start({ refreshModels: true, reloadSecrets: true });
+          const second = yield* start({ refreshModels: true, reloadSecrets: true });
+          yield* Deferred.succeed(release, undefined);
+          yield* Fiber.joinAll([check, first, second]);
+          expect(requests).toEqual([false, true]);
+        }),
+      ),
+    );
+  }),
+);
 
 describe("update restart reconnect nudges", () => {
   it.effect("retries a desktop commit that was lost before delivery", () =>
