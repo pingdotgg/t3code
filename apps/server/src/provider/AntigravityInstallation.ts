@@ -531,11 +531,19 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     ensureLockHeld: LockGuard,
   ) {
     const detached = path.join(path.dirname(directory), `.remove-${yield* random.uuidV4()}`);
+    const restoreForRetry = Effect.gen(function* () {
+      if ((yield* fs.exists(directory)) || (yield* isSymlink(directory))) return;
+      yield* ensureLockHeld;
+      yield* fs.rename(detached, directory);
+    });
     yield* ensureLockHeld.pipe(
       Effect.andThen(fs.rename(directory, detached)),
       retryWhileWindowsHoldsHandles,
       Effect.andThen(
-        fs.remove(detached, { recursive: true, force: true }).pipe(retryWhileWindowsHoldsHandles),
+        fs.remove(detached, { recursive: true, force: true }).pipe(
+          retryWhileWindowsHoldsHandles,
+          Effect.onError(() => restoreForRetry.pipe(Effect.ignore)),
+        ),
       ),
       Effect.catchIf(
         (error) => error._tag === "PlatformError" && error.reason._tag === "NotFound",
