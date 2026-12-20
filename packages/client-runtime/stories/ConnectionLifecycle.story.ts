@@ -1114,4 +1114,99 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
       !fallback && Connection.expectState(box, { failure: { reason: "timeout" } }),
     );
   });
+
+  it.effect(
+    "waits for cloud sign-in before attempting relay connection and connects once credentials arrive",
+    () => {
+      const remote = Story.Host.define("env-session-pending-gate", {
+        label: "Pending Cloud Box",
+        httpBaseUrl: "https://pending-cloud.example.test",
+        dpopEnabled: true,
+      });
+
+      return Story.make({
+        name: "relay-waits-for-cloud-session-before-connecting",
+        hosts: [remote],
+      })(
+        Story.Relay.linkHost(remote),
+        Auth.setCloudState("pending"),
+        Story.Client.registerRelay(remote),
+        Story.settle(6),
+        Story.advance("10 seconds"),
+
+        Connection.expectState(remote, {
+          phase: "connecting",
+          failure: { reason: "session-pending" },
+        }),
+        Connection.expectTransport(remote, { relayConnectCalls: 0, socketCount: 0 }),
+
+        Story.Relay.signIn("account-1"),
+        Story.Network.wakeup("credentials-changed"),
+        Story.Client.awaitConnected(remote, { minGeneration: 1 }),
+      );
+    },
+  );
+
+  it.effect(
+    "reuses silent LAN backoff across reconnects and brief app resumes until network changes or user retries",
+    () => {
+      const lanOrigin = "http://192.168.31.71:3773";
+      const box = Story.Host.define("env-silent-lan-backoff", {
+        label: "Silent LAN Box",
+        httpBaseUrl: "https://silent-lan-relay.example.test",
+        aliasOrigins: [lanOrigin],
+        dpopEnabled: true,
+      });
+      const expectLanProbes = (count: number) =>
+        Story.do(`expect ${count} LAN descriptor probe(s)`, (state) => {
+          const lanProbes = state
+            .host(box)
+            .httpRequests.filter(
+              (request) =>
+                new URL(request.url).origin === lanOrigin &&
+                new URL(request.url).pathname === "/.well-known/t3/environment",
+            );
+          expect(lanProbes).toHaveLength(count);
+        });
+
+      return Story.make({
+        name: "silent-lan-backoff-shared-with-connect",
+        initialCloudAccount: { accountId: "account-1" },
+        hosts: [box],
+      })(
+        Story.Relay.linkHost(box, { httpBaseUrl: "https://silent-lan-relay.example.test" }),
+        Story.Client.registerRelay(box),
+        Story.Client.awaitConnected(box, { minGeneration: 1 }),
+
+        // Learn a LAN route that is unreachable from this network.
+        Connection.setEndpoint(box, {
+          origin: lanOrigin,
+          httpSilent: true,
+          socketSilent: true,
+        }),
+        Connection.pushDiscovery(box, {
+          directEndpoints: [{ httpBaseUrl: lanOrigin, kind: "lan" }],
+        }),
+        // Let the initial better-route preflight probe time out (2.5s) and enter silent backoff.
+        Story.advance("3 seconds"),
+        Story.settle(6),
+        expectLanProbes(1),
+
+        // Brief app switch (application-active-probe) must preserve silent-route backoff,
+        // and reconnecting over relay must not re-probe the known-silent LAN route.
+        Story.Network.wakeup("application-active-probe"),
+        Story.settle(4),
+        Story.Host.dropSockets(box, { code: 1012 }),
+        Story.advance("3 seconds"),
+        Story.Client.awaitConnected(box, { minGeneration: 2 }),
+        expectLanProbes(1),
+
+        // Network change clears silent-route backoff and probes the LAN route again.
+        Story.Network.wakeup("network-changed"),
+        Story.advance("3 seconds"),
+        Story.settle(6),
+        expectLanProbes(2),
+      );
+    },
+  );
 });

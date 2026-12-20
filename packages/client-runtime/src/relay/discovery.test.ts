@@ -19,7 +19,13 @@ import * as ManagedRelay from "./managedRelay.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
 import { orchestrationProtocolCompatibilityError } from "../connection/compatibility.ts";
 import * as Connectivity from "../connection/connectivity.ts";
-import { ConnectionBlockedError, type NetworkStatus } from "../connection/model.ts";
+import * as EnvironmentRegistry from "../connection/registry.ts";
+import {
+  ConnectionBlockedError,
+  NO_REFUSED_ROUTES,
+  type NetworkStatus,
+  type SupervisorConnectionState,
+} from "../connection/model.ts";
 import * as ConnectionWakeups from "../connection/wakeups.ts";
 import * as RelayEnvironmentDiscovery from "./discovery.ts";
 import { createRelayEnvironmentDiscoveryAtoms } from "../state/relayDiscovery.ts";
@@ -786,6 +792,118 @@ describe("RelayEnvironmentDiscovery", () => {
           ]);
         }).pipe(Effect.provide(harness.layer), Effect.scoped);
       }),
+    );
+
+    it.effect(
+      "backs off offline status checks across routine focus checks and resets on explicit refresh",
+      () =>
+        Effect.gen(function* () {
+          const harness = yield* makeHarness();
+          const host = environments[0]!;
+          yield* Ref.set(harness.listedEnvironments, [host]);
+          yield* Effect.gen(function* () {
+            const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
+            const requests = yield* Ref.get(harness.statusRequests);
+            yield* Deferred.succeed(requests.get(host.environmentId)!, status(host, "offline"));
+            yield* TestClock.adjust(0);
+            yield* discovery.refresh;
+            expect(yield* Ref.get(harness.statusCalls)).toBe(1);
+
+            // First offline backoff is 2m, so at +120s the second check runs and advances backoff to 4m.
+            yield* TestClock.adjust("120 seconds");
+            yield* harness.wake("application-focused");
+            yield* harness.awaitListCalls(2);
+            yield* TestClock.adjust(0);
+            expect(yield* Ref.get(harness.statusCalls)).toBe(2);
+
+            // At +240s (only 2m after the second offline check), the 4m backoff skips status polling.
+            yield* TestClock.adjust("120 seconds");
+            yield* harness.wake("application-focused");
+            yield* harness.awaitListCalls(3);
+            yield* TestClock.adjust(0);
+            expect(yield* Ref.get(harness.statusCalls)).toBe(2);
+
+            // At +360s (4m elapsed), status polling runs again.
+            yield* TestClock.adjust("120 seconds");
+            yield* harness.wake("application-focused");
+            yield* harness.awaitListCalls(4);
+            yield* TestClock.adjust(0);
+            expect(yield* Ref.get(harness.statusCalls)).toBe(3);
+
+            // An explicit refresh always probes offline hosts immediately.
+            yield* discovery.refresh;
+            expect(yield* Ref.get(harness.statusCalls)).toBe(4);
+          }).pipe(Effect.provide(harness.layer), Effect.scoped);
+        }),
+    );
+
+    it.effect(
+      "skips redundant routine status polls only for live-connected environments already online",
+      () =>
+        Effect.gen(function* () {
+          const harness = yield* makeHarness();
+          const connectedState: SupervisorConnectionState = {
+            desired: true,
+            network: "online",
+            phase: "connected",
+            stage: null,
+            attempt: 1,
+            generation: 1,
+            lastFailure: null,
+            retryAt: null,
+            refusedRouteIds: NO_REFUSED_ROUTES,
+          };
+          const registryLayer = Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, {
+            state: (environmentId: EnvironmentId) =>
+              Effect.succeed(
+                environmentId === environments[0]!.environmentId
+                  ? connectedState
+                  : { ...connectedState, phase: "backoff" as const },
+              ),
+          } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+          yield* Effect.gen(function* () {
+            const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
+            const requests = yield* Ref.get(harness.statusRequests);
+            // environments[0] is live-connected, but its initial relay status lookup failed ("error").
+            yield* Deferred.fail(
+              requests.get(environments[0]!.environmentId)!,
+              new ManagedRelay.ManagedRelayRequestFailedError({
+                action: "get relay environment status",
+                cause: new Error("Temporary relay error"),
+              }),
+            );
+            yield* Deferred.succeed(
+              requests.get(environments[1]!.environmentId)!,
+              status(environments[1]!, "online"),
+            );
+            yield* TestClock.adjust(0);
+            yield* discovery.refresh;
+            expect(yield* Ref.get(harness.statusCalls)).toBe(2);
+
+            // Because environments[0] is in "error" (not "online"), focus must still refresh it so
+            // it recovers to "online" and restores the 2-minute focus cooldown.
+            const recovered = yield* harness.holdStatuses;
+            yield* Deferred.succeed(
+              recovered.get(environments[0]!.environmentId)!,
+              status(environments[0]!, "online"),
+            );
+            yield* Deferred.succeed(
+              recovered.get(environments[1]!.environmentId)!,
+              status(environments[1]!, "online"),
+            );
+            yield* harness.wake("application-focused");
+            yield* harness.awaitListCalls(2);
+            yield* TestClock.adjust(0);
+            expect(yield* Ref.get(harness.statusCalls)).toBe(4);
+
+            // Once environments[0] is "online" and live-connected, routine focus skips polling it.
+            yield* TestClock.adjust("120 seconds");
+            yield* harness.wake("application-focused");
+            yield* harness.awaitListCalls(3);
+            yield* TestClock.adjust(0);
+            expect(yield* Ref.get(harness.statusCalls)).toBe(5);
+          }).pipe(Effect.provide(harness.layer.pipe(Layer.provide(registryLayer))), Effect.scoped);
+        }),
     );
   });
 });

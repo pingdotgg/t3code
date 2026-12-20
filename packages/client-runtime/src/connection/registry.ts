@@ -251,6 +251,9 @@ export const make = Effect.gen(function* () {
   const driver = yield* ConnectionDriver.ConnectionDriver;
   const wakeups = yield* ConnectionWakeups.ConnectionWakeups;
   const ssh = yield* ClientCapabilities.SshEnvironmentGateway;
+  const cloudSession = Option.getOrNull(
+    yield* Effect.serviceOption(ClientCapabilities.CloudSession),
+  );
   const persistedTargets = yield* storage.list;
   const disabledEnvironmentIds = new Set(yield* storage.listDisabled);
   const initialPinnedEnvironmentIds = new Set(yield* storage.listPinned);
@@ -409,6 +412,9 @@ export const make = Effect.gen(function* () {
             Effect.provideService(Connectivity.Connectivity, connectivity),
             Effect.provideService(ConnectionDriver.ConnectionDriver, driver),
             Effect.provideService(ConnectionWakeups.ConnectionWakeups, wakeups),
+            cloudSession !== null
+              ? Effect.provideService(ClientCapabilities.CloudSession, cloudSession)
+              : (effect) => effect,
             Scope.provide(scope),
             Effect.onError(() => Scope.close(scope, Exit.void)),
           );

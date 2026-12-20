@@ -242,6 +242,8 @@ import {
   AssetAttachmentNotFoundError,
   AssetCreateUrlInput,
   AssetCreateUrlResult,
+  AssetCreateUrlsInput,
+  AssetCreateUrlsResult,
   AttachmentCreateUploadUrlInput,
   AttachmentCreateUploadUrlResult,
   AttachmentDeleteInput,
@@ -715,6 +717,7 @@ export const WS_METHODS = {
   agentSessionsScan: "agentSessions.scan",
   agentSessionsImport: "agentSessions.import",
   assetsCreateUrl: "assets.createUrl",
+  assetsCreateUrls: "assets.createUrls",
   assetsReadWorkspaceChunk: "assets.readWorkspaceChunk",
   assetsPersistChatAttachments: "assets.persistChatAttachments",
   attachmentsCreateUploadUrl: "attachments.createUploadUrl",
@@ -2500,6 +2503,12 @@ const WsAssetsCreateUrlRpc = Rpc.make(WS_METHODS.assetsCreateUrl, {
   error: Schema.Union([AssetAccessError, EnvironmentAuthorizationError]),
 });
 
+const WsAssetsCreateUrlsRpc = Rpc.make(WS_METHODS.assetsCreateUrls, {
+  payload: AssetCreateUrlsInput,
+  success: AssetCreateUrlsResult,
+  error: EnvironmentAuthorizationError,
+});
+
 const WsAssetsReadWorkspaceChunkRpc = Rpc.make(WS_METHODS.assetsReadWorkspaceChunk, {
   payload: WorkspaceFileReadChunkInput,
   success: WorkspaceFileReadChunkResult,
@@ -3649,6 +3658,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsAgentSessionsScanRpc,
   WsAgentSessionsImportRpc,
   WsAssetsCreateUrlRpc,
+  WsAssetsCreateUrlsRpc,
   WsAssetsReadWorkspaceChunkRpc,
   WsAssetsPersistChatAttachmentsRpc,
   WsAttachmentsCreateUploadUrlRpc,

@@ -106,6 +106,22 @@ describe("connection presentation", () => {
       presentConnectionState(
         supervisorState({
           phase: "connecting",
+          attempt: 0,
+          lastFailure: new ConnectionTransientError({
+            reason: "session-pending",
+            detail: "Waiting for the T3 Connect sign-in to load.",
+          }),
+        }),
+      ),
+    ).toEqual({
+      phase: "connecting",
+      error: "Waiting for the T3 Connect sign-in to load.",
+      traceId: null,
+    });
+    expect(
+      presentConnectionState(
+        supervisorState({
+          phase: "connecting",
           attempt: 2,
           lastFailure: new ConnectionTransientError({
             reason: "transport",

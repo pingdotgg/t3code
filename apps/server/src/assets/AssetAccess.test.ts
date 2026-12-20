@@ -10,6 +10,8 @@ import {
   AssetCreateUrlInput,
   AssetCreateUrlResult,
   AssetPreviewTypeValidationError,
+  AuthOrchestrationReadScope,
+  AuthSessionId,
   CommandId,
   EventId,
   ProjectId,
@@ -18,6 +20,7 @@ import {
   SOURCE_CONTROL_MEDIA_ASSET,
   ThreadId,
   TurnItemId,
+  WS_METHODS,
 } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { PROJECT_FAVICON_FALLBACK_MARKER } from "@t3tools/shared/projectFavicon";
@@ -33,9 +36,12 @@ import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
+import { RpcTest } from "effect/rpc";
 import { HttpClientRequest, HttpClientResponse, HttpRouter, HttpServerResponse } from "effect/http";
 
 import * as AssetSigner from "./AssetSigner.ts";
+import * as RpcAuthorization from "../auth/RpcAuthorization.ts";
+import * as RpcInstrumentation from "../observability/RpcInstrumentation.ts";
 import * as WorkspacePreviewRevisions from "./WorkspacePreviewRevisions.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
@@ -43,9 +49,15 @@ import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAda
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
+import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
 import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
+import * as ProjectService from "../project/ProjectService.ts";
+import * as ProjectStoreV2 from "../orchestration-v2/ProjectStore.ts";
+import * as SourceControlRepositoryService from "../sourceControl/SourceControlRepositoryService.ts";
 import * as T3ProjectFileLoader from "../project/T3ProjectFileLoader.ts";
+import * as Ws from "../ws.ts";
 import * as KnownWorkspaces from "../workspace/KnownWorkspaces.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import { assetFileResponse, layerAssetRoute } from "../http.ts";
@@ -278,6 +290,73 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
       }).pipe(Effect.flip);
       expect(oversized._tag).toBe("AssetWorkspaceAssetNotFoundError");
     }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "assets.createUrls batches valid and missing resources in order with isolated per-item errors",
+    () => {
+      const sourceControlRepoLayer = Layer.succeed(
+        SourceControlRepositoryService.SourceControlRepositoryService,
+        {} as SourceControlRepositoryService.SourceControlRepositoryService["Service"],
+      );
+      const rpcLayer = Ws.layerAssetsCreateUrlWsRpc({
+        sessionId: AuthSessionId.make("asset-batch-test"),
+        subject: "desktop-bootstrap",
+        method: "bearer-access-token",
+        scopes: [AuthOrchestrationReadScope],
+      }).pipe(
+        Layer.provideMerge(
+          Layer.mergeAll(
+            layerTest,
+            ProjectCloneTracker.layer.pipe(Layer.provide(sourceControlRepoLayer)),
+            Layer.succeed(
+              ProjectStoreV2.ProjectStoreV2,
+              {} as ProjectStoreV2.ProjectStoreV2["Service"],
+            ),
+            Layer.succeed(
+              KnownWorkspaces.KnownWorkspaces,
+              {} as KnownWorkspaces.KnownWorkspaces["Service"],
+            ),
+            Layer.succeed(
+              ProjectService.ProjectService,
+              {} as ProjectService.ProjectService["Service"],
+            ),
+            Layer.succeed(
+              ThreadManagementService.ThreadManagementService,
+              {} as ThreadManagementService.ThreadManagementService["Service"],
+            ),
+            sourceControlRepoLayer,
+          ),
+        ),
+        Layer.merge(RpcAuthorization.layer([AuthOrchestrationReadScope])),
+        Layer.merge(
+          RpcInstrumentation.makeRpcInstrumentationLayer({
+            userAgent: undefined,
+            surface: undefined,
+          }),
+        ),
+      );
+      return Effect.gen(function* () {
+        const valid = {
+          _tag: "tool-output-image" as const,
+          threadId: screenshotItem.threadId,
+          itemId: screenshotItem.id,
+          index: 0,
+        };
+        const missing = { ...valid, index: 1 };
+        const client = yield* RpcTest.makeClient(Ws.AssetsCreateUrlWsRpcGroup);
+        const { results } = yield* client[WS_METHODS.assetsCreateUrls]({
+          resources: [valid, missing, valid],
+        });
+        expect(results).toHaveLength(3);
+        expect(results[0]).toMatchObject({ _tag: "ok" });
+        expect(results[1]).toMatchObject({
+          _tag: "err",
+          error: { _tag: "AssetWorkspaceAssetNotFoundError" },
+        });
+        expect(results[2]).toMatchObject({ _tag: "ok" });
+      }).pipe(Effect.provide(rpcLayer), Effect.scoped);
+    },
   );
 
   it.effect("serves the background image published beside an environment theme", () =>

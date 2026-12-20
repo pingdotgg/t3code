@@ -125,7 +125,7 @@ describe("createVcsStatusRevalidationAtomFamily", () => {
     vi.useFakeTimers();
     try {
       vi.setSystemTime(0);
-      const connectedAtom = Atom.make(false);
+      const connectedAtom = Atom.make(true);
       const wakes = new Set<() => void>();
       const run = vi.fn(() => Effect.succeed(null));
       const family = createVcsStatusRevalidationAtomFamily({
@@ -143,12 +143,10 @@ describe("createVcsStatusRevalidationAtomFamily", () => {
         for (const listener of wakes) listener();
       };
       const unmount = registry.mount(family({ environmentId, cwd: "/repo" }));
-      expect(run).not.toHaveBeenCalled();
-
-      wake();
       await vi.runAllTimersAsync();
       expect(run).toHaveBeenCalledTimes(1);
 
+      // Inside the cooldown after the initial connect refresh, wake is skipped.
       wake();
       await vi.runAllTimersAsync();
       expect(run).toHaveBeenCalledTimes(1);
@@ -158,10 +156,66 @@ describe("createVcsStatusRevalidationAtomFamily", () => {
       await vi.runAllTimersAsync();
       expect(run).toHaveBeenCalledTimes(2);
 
+      // Inside the cooldown after a wake refresh, another wake is skipped.
+      wake();
+      await vi.runAllTimersAsync();
+      expect(run).toHaveBeenCalledTimes(2);
+
       // A reconnect bypasses the cooldown.
+      registry.set(connectedAtom, false);
       registry.set(connectedAtom, true);
       await vi.runAllTimersAsync();
       expect(run).toHaveBeenCalledTimes(3);
+
+      unmount();
+      registry.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("skips wake refreshes while disconnected and supports wake-only gating via refreshOnConnect: false", async () => {
+    vi.useFakeTimers();
+    try {
+      const connectedAtom = Atom.make(false);
+      const wakes = new Set<() => void>();
+      const run = vi.fn(() => Effect.succeed(null));
+      const family = createVcsStatusRevalidationAtomFamily({
+        refreshStatus: { label: "refresh-status", run },
+        connected: () => connectedAtom,
+        refreshOnConnect: false,
+        subscribeWake: (wake: () => void) => {
+          wakes.add(wake);
+          return () => wakes.delete(wake);
+        },
+        wakeDebounceMs: 0,
+      });
+      const registry = AtomRegistry.make();
+      const wake = () => {
+        for (const listener of wakes) listener();
+      };
+      const unmount = registry.mount(family({ environmentId, cwd: "/repo" }));
+
+      // Disconnected wake is short-circuited before calling refreshStatus.
+      wake();
+      await vi.runAllTimersAsync();
+      expect(run).not.toHaveBeenCalled();
+
+      // Transitioning to connected does not force an immediate refresh when refreshOnConnect is false.
+      registry.set(connectedAtom, true);
+      await vi.runAllTimersAsync();
+      expect(run).not.toHaveBeenCalled();
+
+      // Once connected, wake refreshes run normally.
+      wake();
+      await vi.runAllTimersAsync();
+      expect(run).toHaveBeenCalledTimes(1);
+
+      // Dropping back to disconnected suppresses subsequent wakes again.
+      registry.set(connectedAtom, false);
+      wake();
+      await vi.runAllTimersAsync();
+      expect(run).toHaveBeenCalledTimes(1);
 
       unmount();
       registry.dispose();

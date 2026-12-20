@@ -1,5 +1,6 @@
 import { expect, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -29,6 +30,9 @@ it.effect("failed installation cleans staging and exposes only a safe failure me
       stderrInvalidUtf8: false,
     };
     const error = yield* ensureDeviceHub(baseDir).pipe(
+      Effect.provideService(SpawnExecutableResolution, (command) =>
+        command === "npm" ? "/usr/local/bin/npm" : undefined,
+      ),
       Effect.provideService(ProcessRunner.ProcessRunner, {
         run: (input) => {
           expect(input.args).toContain("--registry=https://registry.npmjs.org/");
@@ -44,6 +48,28 @@ it.effect("failed installation cleans staging and exposes only a safe failure me
     expect(yield* isDeviceHubInstalled(baseDir)).toBe(false);
     expect(yield* fs.readDirectory(path.join(baseDir, "tools", "expo-device-hub"))).toEqual([]);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "fails fast with npm_not_found without spawning when neither npm nor pnpm is on PATH",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-device-no-npm-" });
+      let spawned = 0;
+      const error = yield* ensureDeviceHub(baseDir).pipe(
+        Effect.provideService(SpawnExecutableResolution, () => undefined),
+        Effect.provideService(ProcessRunner.ProcessRunner, {
+          run: () => {
+            spawned += 1;
+            return Effect.die("should not spawn missing package manager");
+          },
+        }),
+        Effect.flip,
+      );
+      expect(error.reason).toBe("npm_not_found");
+      expect(spawned).toBe(0);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 it.effect("inventory reports only completed versions without installing the required version", () =>

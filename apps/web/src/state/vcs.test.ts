@@ -9,6 +9,9 @@ const { revalidationConfigs } = vi.hoisted(() => ({
 }));
 
 vi.mock("../hooks/useSettings", () => ({ getClientSettings: () => ({ uiLanguage: "en" }) }));
+vi.mock("../connection/catalog", () => ({
+  environmentCatalog: { stateAtom: () => Atom.make(AsyncResult.initial()) },
+}));
 vi.mock("../connection/runtime", () => ({ connectionAtomRuntime: {} }));
 vi.mock("@t3tools/client-runtime/state/vcs", () => ({
   createVcsActionManager: () => ({}),
@@ -35,15 +38,21 @@ const status = (changes: Partial<VcsStatusResult> = {}) =>
   } satisfies VcsStatusResult);
 
 describe("vcs revalidation", () => {
-  it("coalesces and caps branch refreshes while leaving status refreshes immediate", () => {
+  it("coalesces and caps branch refreshes while gating both wake revalidations on connection state", () => {
     const branch = revalidationConfigs.find((config) => "wakeCooldownMs" in config);
     expect(branch).toMatchObject({
       wakeDebounceMs: 250,
       wakeCooldownMs: 15_000,
       wakeMaxConcurrency: 3,
+      refreshOnConnect: false,
     });
+    expect(typeof branch?.connected).toBe("function");
     const statusConfig = revalidationConfigs.find((config) => !("wakeCooldownMs" in config));
-    expect(statusConfig).toBeDefined();
+    expect(statusConfig).toMatchObject({
+      wakeDebounceMs: 250,
+      refreshOnConnect: false,
+    });
+    expect(typeof statusConfig?.connected).toBe("function");
     expect(statusConfig).not.toHaveProperty("wakeMaxConcurrency");
   });
 });

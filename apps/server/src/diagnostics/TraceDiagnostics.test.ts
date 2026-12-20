@@ -188,7 +188,7 @@ describe("TraceDiagnostics", () => {
         }),
       ]);
 
-      assert.equal(diagnostics.failureCount, 3);
+      assert.equal(diagnostics.failureCount, 1);
       assert.equal(diagnostics.commonFailures.length, 1);
       assert.equal(diagnostics.commonFailures[0]?.name, "provider.call");
       assert.equal(diagnostics.commonFailures[0]?.cause, "TypeError: boom");
@@ -217,6 +217,36 @@ describe("TraceDiagnostics", () => {
           spanId: "span-app",
           startMs: 2_000,
           durationMs: 1_800_000,
+        },
+        {
+          name: "CodexInstallation.install",
+          traceId: "trace-install",
+          spanId: "span-install",
+          startMs: 2_100,
+          durationMs: 471_000,
+        },
+        {
+          name: "CodexInstallation.acquire",
+          traceId: "trace-install",
+          spanId: "span-install-child",
+          parentSpanId: "span-install",
+          startMs: 2_200,
+          durationMs: 460_000,
+        },
+        {
+          name: "AntigravityAuth.runSignIn",
+          traceId: "trace-signin",
+          spanId: "span-signin",
+          startMs: 2_200,
+          durationMs: 184_000,
+        },
+        {
+          name: "processRunner.runProcessCore",
+          traceId: "trace-signin",
+          spanId: "span-signin-child",
+          parentSpanId: "span-signin",
+          startMs: 2_300,
+          durationMs: 180_000,
         },
         {
           name: "runBackendProcess",
@@ -516,7 +546,7 @@ describe("TraceDiagnostics", () => {
         }),
       ]);
 
-      assert.equal(diagnostics.slowSpanCount, 9);
+      assert.equal(diagnostics.slowSpanCount, 5);
       assert.deepEqual(
         diagnostics.slowestSpans.map((span) => ({
           name: span.name,
