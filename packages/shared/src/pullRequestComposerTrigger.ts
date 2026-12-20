@@ -7,6 +7,7 @@ import type {
 } from "@t3tools/contracts";
 
 import { replaceTextRange } from "./composerTrigger.ts";
+import { SCRIPT_PUNCTUATION } from "./markdownLinks.ts";
 import { foldSearchText } from "./path.ts";
 
 export type PullRequestComposerTrigger = {
@@ -30,9 +31,14 @@ export type PullRequestCompletionSupport = Pick<
   "mentions" | "referenceSigils"
 >;
 
+function isTriggerBoundary(char: string): boolean {
+  return /\s/.test(char) || SCRIPT_PUNCTUATION.test(char);
+}
+
 /**
  * The `@login`, `#123` or `!123` being typed at the caret, when the caret sits at its end and the
- * host completes that sigil. A mention may also sit in parentheses: `(@login)`, `(cc @login)`.
+ * host completes that sigil. A mention may also sit in parentheses (`(@login)`, `(cc @login)`),
+ * and full-width or script punctuation (`SCRIPT_PUNCTUATION`) bounds a trigger like whitespace.
  */
 export function detectPullRequestComposerTrigger(
   text: string,
@@ -42,9 +48,9 @@ export function detectPullRequestComposerTrigger(
   const end = Math.max(0, Math.min(text.length, cursor));
   const next = text[end];
   const closesParenthesis = next === ")";
-  if (next !== undefined && !/\s/.test(next) && !closesParenthesis) return null;
+  if (next !== undefined && !isTriggerBoundary(next) && !closesParenthesis) return null;
   let start = end;
-  while (start > 0 && !/\s/.test(text[start - 1] ?? "")) start -= 1;
+  while (start > 0 && !isTriggerBoundary(text[start - 1] ?? "")) start -= 1;
   const match = TOKEN.exec(text.slice(start, end));
   if (!match) return null;
   const sigil = match[3];
@@ -65,9 +71,10 @@ export function detectPullRequestComposerTrigger(
 }
 
 /**
- * Replaces the trigger with `token` and leaves the caret past the space after it. Before a `)` no
- * space is added and the caret stays at the token's end, where the trigger is detected again:
- * `stillTriggers` tells the caller to keep its suggestions closed until the text changes.
+ * Replaces the trigger with `token` and leaves the caret past the space after it. Before `)` or
+ * `SCRIPT_PUNCTUATION` no space is added and the caret stays at the token's end, where the trigger
+ * is detected again: `stillTriggers` tells the caller to keep its suggestions closed until the
+ * text changes.
  */
 export function insertPullRequestCompletion(
   text: string,
@@ -75,7 +82,7 @@ export function insertPullRequestCompletion(
   token: string,
 ): { text: string; cursor: number; stillTriggers: boolean } {
   const following = text[trigger.rangeEnd] ?? "";
-  const stillTriggers = following === ")";
+  const stillTriggers = following === ")" || SCRIPT_PUNCTUATION.test(following);
   const followedBySpace = /[ \t]/.test(following);
   const inserted = replaceTextRange(
     text,

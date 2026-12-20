@@ -123,11 +123,12 @@ const CODESPELL_LOCATION_PATTERN = new RegExp(
   String.raw`^(?!-:)${BARE_CHAR}+:\d+(?=: [^\s:]+ ==> )`,
   "u",
 );
-// groff's troff and tbl and mandoc name a man page or document as given, after the program, e.g.
-// `troff:ls.1:3: warning: ...`, `troff: ls.1:3: warning: ...` (groff 1.22) and `mandoc: ls.1:3:2: ERROR: ...`.
+// groff's troff, tbl, pic, eqn, refer and soelim and mandoc name a man page or document as given,
+// after the program, e.g. `troff:ls.1:3: warning: ...`, `troff: ls.1:3: warning: ...` (groff 1.22),
+// `pic:my dir/p.ms:3: error: ...` and `mandoc: ls.1:3:2: ERROR: ...`.
 // The path runs to the line, spaces included.
 const ROFF_LOCATION_PATTERN = new RegExp(
-  String.raw`(?<=^(?:(?:troff|tbl): ?|mandoc: ))(?!\s)(?:${BARE_CHAR}|[ /])+:\d+(?::\d+)?(?=: )`,
+  String.raw`(?<=^(?:(?:troff|tbl|pic|eqn|refer|soelim): ?|mandoc: ))(?!\s)(?:${BARE_CHAR}|[ /])+:\d+(?::\d+)?(?=: )`,
   "u",
 );
 // ChkTeX names a LaTeX file as given, after the message number, e.g. `Warning 26 in doc.tex line 3: ...`.
