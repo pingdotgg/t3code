@@ -113,6 +113,9 @@ describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
             Story.succeed(Provider.startTurn),
             Story.emit(Provider.turnRunning(t1)),
             Story.emit(Provider.turnCompleted(t1)),
+            Story.projection(t1, (p) => {
+              assert.equal(p.thread.settledOverride, "settled");
+            }),
           ]
         : []),
     );
