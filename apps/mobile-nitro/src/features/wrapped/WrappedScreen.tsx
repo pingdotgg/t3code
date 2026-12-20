@@ -351,7 +351,8 @@ function ChapterContent({
 
   if (chapter.id === "fleet") {
     const peakAgents = Math.max(1, model.peakConcurrentAgents);
-    const peakThreads = Math.max(1, model.peakConcurrentThreads);
+    const barCount = Math.min(peakAgents, 26);
+    const fanOut = model.maxSubagentFanOut;
     return (
       <View layout={{ gap: 10, paddingTop: 16, paddingBottom: 16 }}>
         <Text fontSize={11} fontWeight="semibold" color={chapter.accent}>
@@ -361,13 +362,39 @@ function ChapterContent({
           {String(peakAgents)}
         </Text>
         <Text fontSize={22} fontWeight="bold" color={chapter.ink}>
-          {m(msg("Peak agents at once."))}
+          {m(msg("agents running in parallel at your peak."))}
         </Text>
-        <Text fontSize={15} color={chapter.dim}>
-          {m(
-            msg`${{ threads: peakThreads }} threads · ${{ subagents: model.peakConcurrentSubagents }} subagents`,
-          )}
-        </Text>
+        {fanOut >= 2 ? (
+          <Text fontSize={15} color={chapter.accent}>
+            {m(msg`1→${{ count: fanOut }} from a single prompt`)}
+          </Text>
+        ) : null}
+        <View
+          layout={{
+            flexDirection: "row",
+            alignItems: "flex-end",
+            height: 84,
+            gap: 3,
+            paddingTop: 16,
+          }}
+        >
+          {Array.from({ length: barCount }, (_, i) => {
+            const center = (barCount - 1) / 2;
+            const norm = center > 0 ? 1 - Math.abs(i - center) / center : 1;
+            const wave = 0.5 + 0.5 * Math.sin((norm * Math.PI) / 2);
+            const h = Math.max(18, Math.round(wave * 68));
+            return (
+              <View
+                key={`fleet-${i}`}
+                layout={{ flex: 1, height: h }}
+                style={{
+                  background: i === Math.round(center) ? chapter.accent : chapter.ink,
+                  cornerRadius: 3,
+                }}
+              />
+            );
+          })}
+        </View>
       </View>
     );
   }

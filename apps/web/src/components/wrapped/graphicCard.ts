@@ -8,7 +8,6 @@ import type { WrappedCopy } from "./wrappedCopy";
 import {
   DAY_HUE,
   T3_BOX,
-  buildFleetGroups,
   deriveHourly,
   deriveModels,
   deriveSoloShare,
@@ -448,7 +447,7 @@ const smallSizes = (port: boolean): SmallSizes =>
     ? { hero: 112, title: 33, detail: 25, gap: 23 }
     : { hero: 124, title: 27, detail: 20, gap: 19 };
 
-/* 04 · Peak fleet: thread lanes, each carrying its subagents. */
+/* 04 · Peak fleet: 1-to-N radial horizon fan matching FleetBeat. */
 function tilePeak(k: Kit, R: Rect, model: WrappedStoryModel) {
   const { c, o, port } = k;
   const { x, y, w, h } = R;
@@ -456,30 +455,18 @@ function tilePeak(k: Kit, R: Rect, model: WrappedStoryModel) {
   const peakAgents = Math.max(1, model.peakConcurrentAgents);
   const peakThreads = Math.max(1, model.peakConcurrentThreads);
   const peakSubagents = Math.max(0, model.peakConcurrentSubagents);
-  const lanes = buildFleetGroups(peakThreads, peakSubagents, 6);
-  const maxSubsInLane = Math.max(0, ...lanes);
 
   block(k, R, COBALT);
 
-  const pitch = port ? 25 : 27;
-  const baseStep = port ? 34 : 40;
-  const baseLead = port ? 40 : 46;
-  const rT = port ? 7.5 : 8.5;
-  const rS = port ? 5.5 : 6.5;
-  const rawSpan = maxSubsInLane > 0 ? baseLead + baseStep * (maxSubsInLane - 1) + rS : rT * 2;
-  const maxDiagramW = Math.max(80, w - PAD * 2 - 124);
-  const diagramScale = rawSpan > maxDiagramW ? maxDiagramW / rawSpan : 1;
-  const step = baseStep * diagramScale;
-  const lead = baseLead * diagramScale;
-  const diagramSpan = maxSubsInLane > 0 ? lead + step * (maxSubsInLane - 1) + rS : rT * 2;
-  const x0 = x + w - PAD - diagramSpan;
-  const lanesH = (lanes.length - 1) * pitch;
-  const y0 = y + PAD + rT + Math.max(0, ((5 * pitch - lanesH) / 2) * (lanes.length < 6 ? 0.6 : 0));
+  const fanMaxW = Math.max(110, Math.round((w - PAD * 2) * 0.56));
+  const fanRx = Math.round(fanMaxW / 2);
+  const fanRy = Math.round(Math.min(port ? 116 : 126, h * 0.44));
+  const fanCx = x + w - PAD - fanRx;
+  const fanHy = y + PAD + fanRy + 6;
 
   const heroStr = String(peakAgents);
-  const heroMaxW = Math.max(90, x0 - (x + PAD) - 18);
+  const heroMaxW = Math.max(90, fanCx - fanRx - (x + PAD) - 18);
   const heroS = fit(heroStr, z.hero, 700, false, -0.06, heroMaxW);
-  /* The hero's top sits on the same line as the first lane; the labels stand on the bottom edge. */
   const heroBase = y + PAD + inkBounds(heroStr, heroS, 700, false).ascent;
   flush(o, x + PAD, heroBase, heroStr, heroS, 700, "#FFFFFF", { track: -0.06 });
   const detail =
@@ -494,22 +481,48 @@ function tilePeak(k: Kit, R: Rect, model: WrappedStoryModel) {
   });
   flush(o, x + PAD, detailBase, detail, detailS, 600, white(0.8), { track: -0.01 });
 
-  lanes.forEach((subs, i) => {
-    const cy = y0 + i * pitch;
-    if (subs > 0) {
-      o.push({
-        k: "line",
-        x1: x0,
-        y1: cy,
-        x2: x0 + lead + step * (subs - 1),
-        y2: cy,
-        stroke: SKY,
-        sw: 3,
-      });
-      for (let s = 0; s < subs; s++) dot(o, x0 + lead + step * s, cy, rS, SKY);
-    }
-    dot(o, x0, cy, rT, "#FFFFFF");
+  const rayCount = Math.min(peakAgents, 26);
+  const spanDeg = rayCount <= 1 ? 0 : Math.min(168, Math.max(60, (rayCount - 1) * 14));
+  const spanRad = (spanDeg * Math.PI) / 180;
+  const splitColors = peakThreads >= 2 && peakSubagents >= 2;
+  const subRayCount = splitColors
+    ? Math.max(1, Math.round((peakSubagents / peakAgents) * rayCount))
+    : 0;
+  const sw = Math.max(2, Math.min(5, Math.round((14 / Math.sqrt(rayCount)) * 2) / 2));
+
+  /* Mini horizon baseline under the radial fan */
+  o.push({
+    k: "line",
+    x1: fanCx - fanRx,
+    y1: fanHy,
+    x2: fanCx + fanRx,
+    y2: fanHy,
+    stroke: white(0.35),
+    sw: 2,
   });
+
+  for (let i = 0; i < rayCount; i++) {
+    const theta = rayCount <= 1 ? 0 : -spanRad / 2 + (i / (rayCount - 1)) * spanRad;
+    const wave = 0.82 + 0.18 * Math.abs(Math.cos(i * 1.15));
+    const dx = fanRx * Math.sin(theta);
+    const dy = fanRy * Math.cos(theta);
+    const x1 = fanCx + dx * 0.16;
+    const y1 = fanHy - dy * 0.16;
+    const x2 = fanCx + dx * wave;
+    const y2 = fanHy - dy * wave;
+    const isSub = subRayCount > 0 && i >= rayCount - subRayCount;
+    o.push({
+      k: "line",
+      x1,
+      y1,
+      x2,
+      y2,
+      stroke: isSub ? SKY : "#FFFFFF",
+      sw,
+    });
+    dot(o, x2, y2, Math.max(2, sw * 0.65), SKY);
+  }
+  dot(o, fanCx, fanHy, port ? 6.5 : 7.5, SKY);
 }
 
 /* 07 · Model lineup. */

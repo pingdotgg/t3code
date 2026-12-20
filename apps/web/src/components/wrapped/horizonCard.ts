@@ -156,26 +156,6 @@ export function splitTitle(title: string): { readonly line1: string; readonly li
   };
 }
 
-export function buildFleetGroups(
-  threads: number,
-  subagents: number,
-  maxThreads = 6,
-): readonly number[] {
-  const t = clampNum(1, Math.round(threads), maxThreads);
-  const subs = Math.max(0, Math.round(subagents));
-  if (t === 6 && subs === 11) return [3, 2, 2, 2, 1, 1];
-  const cappedSubs = Math.min(subs, 14);
-  const groups = Array.from({ length: t }, () => 0);
-  if (cappedSubs === 0) return groups;
-  const base = Math.floor(cappedSubs / t);
-  let rem = cappedSubs % t;
-  for (let i = 0; i < t; i++) {
-    groups[i] = base + (rem > 0 ? 1 : 0);
-    if (rem > 0) rem -= 1;
-  }
-  return groups;
-}
-
 export interface DerivedCadence {
   readonly dayCount: number;
   readonly days: readonly string[];
