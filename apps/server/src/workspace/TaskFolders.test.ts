@@ -981,6 +981,47 @@ it.live("gives every repository one branch name when one of them already has it"
   ),
 );
 
+it.live(
+  "gives parallel renames to one name distinct names, each the same in every repository",
+  () =>
+    withState((state) =>
+      Effect.gen(function* () {
+        const { path, tmp, run, repository } = yield* fixture;
+        const api = yield* repository("shop/api");
+        const web = yield* repository("shop/web");
+        state.workspaceRoot = path.join(tmp, "shop");
+        state.trackedFolders = tracked(api, web);
+        const first = yield* create("a1b2c3d4");
+        const second = yield* create("e5f6a7b8");
+        const taskFolders = yield* TaskFolders.TaskFolders;
+
+        const renamed = yield* Effect.forEach(
+          [first, second],
+          ({ taskFolder, branch }) =>
+            taskFolders.renameBranch({
+              root: taskFolder.root,
+              oldBranch: branch,
+              newBranch: "Julius/Add-Search.v2",
+            }),
+          { concurrency: "unbounded" },
+        );
+
+        assert.deepEqual(renamed.map(({ branch }) => branch).toSorted(), [
+          "Julius/Add-Search.v2",
+          "Julius/Add-Search.v2-2",
+        ]);
+        for (const [index, { taskFolder }] of [first, second].entries()) {
+          for (const checkout of taskFolder.repositories) {
+            assert.equal(
+              yield* run(checkout.worktreePath, "branch", "--show-current"),
+              renamed[index]!.branch,
+            );
+          }
+        }
+      }),
+    ),
+);
+
 it.live("flattens a branch name whose parent path is a branch in one repository", () =>
   withState((state) =>
     Effect.gen(function* () {
