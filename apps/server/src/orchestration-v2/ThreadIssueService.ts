@@ -41,7 +41,10 @@ export interface UnlinkThreadIssueInput {
 export class ThreadIssueService extends Context.Service<
   ThreadIssueService,
   {
-    /** Linking a linked issue is a no-op. */
+    /**
+     * Linking a linked issue is a no-op. A tracker's link replaces the one saved by the same URL
+     * alone, in the one thread update that stores it.
+     */
     readonly link: (
       input: LinkThreadIssueInput,
     ) => Effect.Effect<{ readonly alreadyLinked: boolean }, Orchestrator.OrchestratorV2Error>;

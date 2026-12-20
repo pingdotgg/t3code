@@ -19,7 +19,13 @@ import {
   usageLimitContinuationChain,
   usageLimitRecoveryResetAt,
 } from "@t3tools/shared/orchestrationV2ThreadError";
-import { isListedThreadLineage, sameThreadGroup, threadIssueKeysEqual } from "@t3tools/contracts";
+import {
+  isListedThreadLineage,
+  sameThreadGroup,
+  threadIssueKeysEqual,
+  URL_ISSUE_TRACKER,
+  urlIssueKey,
+} from "@t3tools/contracts";
 import { canonicalizeGitCafePullRequestUrl } from "@t3tools/source-control-definitions/registry";
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
 import {
@@ -6359,10 +6365,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             };
           }
           if (existing) return thread;
+          // The link saved by this URL alone, before a tracker could read it, gives way to the
+          // tracker's in the same update, so the URL is never dropped without its replacement.
+          const savedByUrl =
+            command.tracker === URL_ISSUE_TRACKER ? undefined : urlIssueKey(command.url)?.key;
           return {
             ...thread,
             issues: [
-              ...links,
+              ...links.filter(
+                (link) => link.tracker !== URL_ISSUE_TRACKER || link.key !== savedByUrl,
+              ),
               {
                 tracker: command.tracker,
                 host: command.host.trim().toLowerCase(),

@@ -559,16 +559,29 @@ describe("issue toolkit handlers", () => {
           alreadyLinked: true,
         });
         yield* Ref.set(own, `${url}/in-b`);
+        const live = { projectId: PROJECT_ID, tracker: "linear", key: "ENG-1" };
+        const linkedIssues = harness
+          .call("list_thread_issues", {})
+          .pipe(Effect.map((result) => result.issues));
+        // A's ENG-1 holds the same tracker key: B's URL stays rather than vanish behind it.
+        const a = { tracker: LINEAR, host: "linear.app", scope: "ENG", key: "ENG-1" };
+        yield* harness.threadIssues.link({
+          threadId: THREAD_ID,
+          ref: { ...a, projectId: PROJECT_ID },
+          url: "https://linear.app/a/issue/ENG-1",
+          displayKey: "ENG-1",
+          title: "A",
+          source: "manual",
+        });
+        expect(yield* harness.call("link_issue", { url })).toMatchObject({ alreadyLinked: true });
+        expect(yield* linkedIssues).toMatchObject([byUrl, { ...live, title: "A" }]);
+        yield* harness.threadIssues.unlink({ threadId: THREAD_ID, key: a });
+        // With the key free, the live link replaces the one saved by URL in one update.
         expect(yield* harness.call("link_issue", { url })).toMatchObject({
-          projectId: PROJECT_ID,
-          tracker: "linear",
-          key: "ENG-1",
+          ...live,
           alreadyLinked: false,
         });
-        // The live link replaced the one saved by URL.
-        expect((yield* harness.call("list_thread_issues", {})).issues).toMatchObject([
-          { projectId: PROJECT_ID, tracker: "linear", key: "ENG-1", title: "B", url },
-        ]);
+        expect(yield* linkedIssues).toMatchObject([{ ...live, title: "B", url }]);
       }),
     ),
   );

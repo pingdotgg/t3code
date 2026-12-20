@@ -1,6 +1,5 @@
 import {
   IssueOperationError,
-  URL_ISSUE_TRACKER,
   threadIssueKeysEqual,
   urlIssueKey,
   type IssueDetail,
@@ -373,12 +372,6 @@ const make = Effect.gen(function* () {
         if (saved !== undefined && link === byUrl) {
           // A link whose tracker went away since is the same link, not a second one.
           return { ...identityOfLink(saved), alreadyLinked: true };
-        }
-        if (saved?.tracker === URL_ISSUE_TRACKER) {
-          // A tracker reads it now: the live link replaces the one saved by URL.
-          yield* threadIssues
-            .unlink({ threadId: thread.id, key: saved })
-            .pipe(Effect.catchCause(linkFailure));
         }
         const { alreadyLinked } = yield* threadIssues
           .link({ threadId: thread.id, ...link, source: "agent" })
