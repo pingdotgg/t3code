@@ -39,6 +39,15 @@ type ProjectThread = Parameters<typeof threadPullRequestsOf>[0] & { readonly pro
 const linkedKeysByThreads = new WeakMap<object, ReadonlySet<string>>();
 const branchPullRequestKeys = new WeakMap<object, string | null>();
 
+/** Lets an array whose rows carry the same links reuse an index built for another. */
+export function shareBranchPullRequestLinks(
+  from: ReadonlyArray<ProjectThread>,
+  to: ReadonlyArray<ProjectThread>,
+) {
+  const linked = linkedKeysByThreads.get(from);
+  if (linked !== undefined && !linkedKeysByThreads.has(to)) linkedKeysByThreads.set(to, linked);
+}
+
 /**
  * Threads in a project's own checkout all sit on its branch, so each finds the branch's open pull
  * request. Once one of them links it (stack layers are derived), the others leave it to that thread.

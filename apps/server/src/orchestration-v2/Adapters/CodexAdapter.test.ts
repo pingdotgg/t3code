@@ -2948,6 +2948,30 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("accepts a trailing size-0 moov box in M4A audio files", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const dir = yield* fs.makeTempDirectoryScoped();
+      // ISO BMFF size 0: the box runs to the end of the file.
+      const box0 = (type: string, data = "") => "\0\0\0\0" + type + data;
+      const check = (data: string) =>
+        fs.writeFile(`${dir}/sample.m4a`, Buffer.from(data, "latin1")).pipe(
+          Effect.andThen(fs.open(`${dir}/sample.m4a`)),
+          Effect.flatMap((file) => isCodexAudio(file, ".m4a", data.length)),
+          Effect.scoped,
+        );
+      const head = box("ftyp", "isom\0\0\0\0") + box("mdat", "abc");
+      assert.isTrue(yield* check(head + box0("moov", track("soun"))));
+      assert.isFalse(yield* check(head + box0("moov", track("soun") + track("vide"))));
+      assert.isFalse(yield* check(head + box0("moov", box0("trak", track("soun")))));
+      assert.isFalse(
+        yield* check(
+          box("ftyp", "isom\0\0\0\0") + box0("mdat", "abc") + box("moov", track("soun")),
+        ),
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #60027 five 16 kHz recordings fit in 50 MiB on disk but not Codex's decoded budget
   it.effect.each(["wav", "mp3"])("skips over-budget native audio (%s)", (format) =>
     Effect.gen(function* () {
@@ -3390,7 +3414,47 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
       yield* unload;
       yield* unload;
       assert.equal(controller.requests().filter((r) => r.method === "thread/archive").length, 1);
+      assert.isFalse(controller.requests().some((r) => r.method === "thread/list"));
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each(["archived", "active", "unrelated", "unsupported"] as const)(
+    "checks a previous session's archive before unloading a child (%s)",
+    (state) =>
+      Effect.gen(function* () {
+        const previous = yield* openCodexHarness({ scenario: "codex-previous-session" });
+        const providerThread = previous.thread.currentProviderThread();
+        const id = previous.nativeThreadId();
+        const { harness, controller } = yield* openCodexHarness({
+          scenario: "codex-restarted-session",
+          ensureThread: false,
+          client: {
+            onRequest: (method, params, _ctrl, fallback) => {
+              if (method === "thread/list") {
+                assert.deepInclude(params, { archived: true, includedThreadIds: [id], limit: 1 });
+                if (state === "unsupported") {
+                  return Effect.fail(codexRpcError(method, -32602, "unknown parameter"));
+                }
+                return Effect.succeed({
+                  data: state === "active" ? [] : [{ id: state === "archived" ? id : "other" }],
+                });
+              }
+              if (method === "thread/archive") return Effect.succeed({});
+              return fallback();
+            },
+          },
+        });
+        const archive = harness.session.unloadThread!({ providerThread, archive: true });
+        yield* archive;
+        yield* archive;
+        assert.isTrue(harness.session.isThreadArchived!(providerThread));
+        const requests = controller.requests().map((request) => request.method);
+        assert.equal(requests.filter((method) => method === "thread/list").length, 1);
+        assert.equal(
+          requests.filter((method) => method === "thread/archive").length,
+          state === "archived" ? 0 : 1,
+        );
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
   // regression: #56610 a rollout archived before this session opened is refused once, not per pass
