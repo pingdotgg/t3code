@@ -67,8 +67,10 @@ export function queuedEditDraftKey(threadKey: string, runId: string): string {
   return `${threadKey}${QUEUED_EDIT_MARKER}${runId}`;
 }
 
-const isEmptyDraft = (draft: ComposerDraft | undefined) =>
-  draft === undefined || (draft.text.trim() === "" && draft.records.length === 0);
+/** Records only back mention chips inside `text`, so whitespace-only text has no live draft. */
+export function isEmptyComposerDraft(draft: ComposerDraft | undefined): boolean {
+  return draft === undefined || draft.text.trim() === "";
+}
 
 const DraftsDocument = Schema.Struct({
   version: Schema.Literal(1),
@@ -143,7 +145,7 @@ function load() {
             ? ""
             : reference.source,
         );
-        if (isEmptyDraft(drafts[threadKey])) drafts[threadKey] = { ...draft, text };
+        if (isEmptyComposerDraft(drafts[threadKey])) drafts[threadKey] = { ...draft, text };
       }
       removedUnread.clear();
       appAtomRegistry.set(state, { drafts, ready: true });
@@ -158,7 +160,7 @@ function save() {
     .then(() => {
       const drafts = Object.fromEntries(
         Object.entries(appAtomRegistry.get(state).drafts).flatMap(([key, draft]) =>
-          isEmptyDraft(draft) && !draft.newChatPicks?.attachments.length
+          isEmptyComposerDraft(draft) && !draft.newChatPicks?.attachments.length
             ? []
             : [
                 [
