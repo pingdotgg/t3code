@@ -7,6 +7,7 @@ import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime"
 import { threadGroupName } from "@t3tools/client-runtime/state/thread-groups";
 import { filterVisibleThreadListThreads } from "@t3tools/client-runtime/state/thread-list";
 import type { ThreadGroup } from "@t3tools/contracts";
+import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
 import { T, useGT, useMessages } from "gt-react";
 import { ListTreeIcon } from "lucide-react";
@@ -14,14 +15,9 @@ import { lazy, Suspense, useState } from "react";
 import { create } from "zustand";
 
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import {
-  readEnvironmentThreadGroupsEnabled,
-  readThreadShell,
-  readThreadShells,
-} from "../state/entities";
+import { readEnvironmentThreadGroupsEnabled, readThreadShells } from "../state/entities";
 import { environmentThreadShells, threadEnvironment } from "../state/threads";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
-import { waitForAtomValue } from "../state/waitForAtomValue";
 import { textDirection } from "../textDirection";
 import { Button } from "./ui/button";
 import { DialogWindow } from "./DialogWindow";
@@ -144,10 +140,38 @@ const visibleGroupMemberCountAtom = Atom.family((groupId: string) =>
 const createdGroupAtom = Atom.family((group: ThreadGroup | null) =>
   Atom.make((get) => {
     if (!group) return null;
+    const listed = get(environmentThreadShells.listedThreadGroupsAtom).find(
+      (g) => g.id === group.id,
+    );
+    if (listed) return listed;
     const member = get(environmentThreadShells.threadShellsAtom).find(
       (thread) => thread.group?.id === group.id,
     );
     return member?.group ?? group;
+  }),
+);
+
+type PendingThread = { thread: Thread; conflict: boolean };
+
+// The conflict can arrive before the shell update. Capture only the first move so a later
+// change while the dialog is open still fails the next membership check.
+const pendingThreadsAtom = Atom.family((failed: readonly PendingThread[]) =>
+  Atom.make((get) => {
+    const previous = Option.getOrElse(get.self<readonly PendingThread[]>(), () => failed);
+    return previous.map((entry) => {
+      if (!entry.conflict) return entry;
+      const { thread } = entry;
+      const ref = scopeThreadRef(thread.environmentId, thread.id);
+      const current = get(environmentThreadShells.threadShellAtom(ref));
+      if (
+        current &&
+        current.group?.id === thread.group?.id &&
+        current.group?.name === thread.group?.name
+      ) {
+        return entry;
+      }
+      return { thread: current ?? thread, conflict: false };
+    });
   }),
 );
 
@@ -173,12 +197,12 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
         )?.group?.icon)
       : undefined,
   );
-  const [busy, setBusy] = useState(false);
-  // After a partial failure, retry only the threads that did not move: the moved ones no longer
-  // match their snapshot group, so resending them would fail the server's membership check.
-  const [pendingThreads, setPendingThreads] = useState(
-    request.kind === "add" ? request.threads : [],
-  );
+  const [saving, setSaving] = useState(false);
+  const [failedThreads, setFailedThreads] = useState<readonly PendingThread[]>([]);
+  const pending = useAtomValue(pendingThreadsAtom(failedThreads));
+  const busy = saving || pending.some((entry) => entry.conflict);
+  const pendingThreads =
+    pending.length > 0 ? pending.map((entry) => entry.thread) : request.threads;
   const [created, setCreated] = useState<ThreadGroup | null>(null);
   const retryGroup = useAtomValue(createdGroupAtom(created));
   const setGroups = useSetThreadGroups();
@@ -191,7 +215,7 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
       : groups.find((g) => g.name.toLowerCase() === groupName?.toLowerCase());
 
   const apply = async (target: ThreadGroup | null) => {
-    setBusy(true);
+    setSaving(true);
     // A rename or ungroup covers every member, including threads a filter or the archive hides.
     const targets =
       request.kind === "add"
@@ -206,28 +230,9 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
       if (failed.length < targets.length && target && !groups.some((g) => g.id === target.id)) {
         setCreated(target);
       }
-      setPendingThreads(
-        await Promise.all(
-          failed.map(async ({ thread, conflict }) => {
-            if (!conflict) return thread;
-            // The conflict can beat the shell update. Capture that move before enabling retry
-            // so another move while the user reviews the dialog still conflicts.
-            const ref = scopeThreadRef(thread.environmentId, thread.id);
-            await waitForAtomValue({
-              registry: appAtomRegistry,
-              atom: environmentThreadShells.threadShellAtom(ref),
-              predicate: (current) =>
-                current === null ||
-                current.group?.id !== thread.group?.id ||
-                current.group?.name !== thread.group?.name,
-              timeoutMs: 1_000,
-            });
-            return readThreadShell(ref) ?? thread;
-          }),
-        ),
-      );
+      setFailedThreads(failed);
     }
-    setBusy(false);
+    setSaving(false);
   };
 
   const title =
@@ -246,7 +251,7 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open && !busy) close();
+        if (!open && !saving) close();
       }}
     >
       <DialogPopup className={request.kind === "rename" ? "sm:w-[34rem]" : "sm:max-w-md"}>
@@ -326,7 +331,7 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
             ) : null}
           </DialogPanel>
           <DialogFooter>
-            <Button type="button" variant="outline" disabled={busy} onClick={close}>
+            <Button type="button" variant="outline" disabled={saving} onClick={close}>
               <T>Cancel</T>
             </Button>
             <Button
