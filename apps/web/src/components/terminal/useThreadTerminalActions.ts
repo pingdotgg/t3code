@@ -144,11 +144,11 @@ export function useThreadTerminalActions(threadRef: ScopedThreadRef | null) {
     const { environmentId, threadId } = threadRef;
     const results: Array<Awaited<ReturnType<typeof writeTerminal>>> = [];
     await terminalInputWriter(JSON.stringify([environmentId, threadId, terminalId]))(
-      data,
+      { script: data },
       async (chunk, framing) => {
         const result = await writeTerminal({
           environmentId,
-          input: { threadId, terminalId, data: chunk, afterShellStartup: true, ...framing },
+          input: { threadId, terminalId, data: chunk, ...framing },
         });
         if (framing?.plainWrite === "abort" && isLegacyPlainWriteAbort(result)) return true;
         const phase = framing?.plainWrite ?? framing?.bracketedPaste;

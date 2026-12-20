@@ -9,7 +9,7 @@ const fitsWrite = (data: string) => isWriteInput({ threadId: "t", terminalId: "d
 
 /** A `send` whose calls stay pending until the test settles them. */
 function heldSend() {
-  type Framing = Pick<TerminalWriteInput, "bracketedPaste" | "plainWrite">;
+  type Framing = Pick<TerminalWriteInput, "bracketedPaste" | "plainWrite" | "afterShellStartup">;
   const sent: Array<{
     readonly chunk: string;
     readonly framing: Framing | undefined;
@@ -76,6 +76,29 @@ describe("createTerminalInputWriter", () => {
     sent[3]!.settle(true);
     await sends(5);
     expect(chunks()).toEqual(["a", first, second, "b", "c"]);
+  });
+
+  it("allows prompt answers until the first script chunk is acknowledged", async () => {
+    const write = createTerminalInputWriter();
+    const { sent, chunks, sends, send } = heldSend();
+    const script = "echo test\r".repeat(7_000);
+    const running = write({ script }, send);
+    const answer = write("y\r", send);
+    expect(chunks()).toEqual([script.slice(0, 65_536), "y\r"]);
+    expect(sent[0]!.framing).toEqual({ plainWrite: "start", afterShellStartup: true });
+    sent[1]!.settle(true);
+    await answer;
+    sent[0]!.settle(true);
+    await sends(3);
+
+    const later = write("next\r", send);
+    expect(chunks()).toEqual([script.slice(0, 65_536), "y\r", script.slice(65_536)]);
+    sent[2]!.settle(true);
+    await running;
+    await sends(4);
+    expect(sent[3]!.chunk).toBe("next\r");
+    sent[3]!.settle(true);
+    await later;
   });
 
   it("dispatches small writes without waiting for acknowledgements and queues a paste behind them", async () => {
