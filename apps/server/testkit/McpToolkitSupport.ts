@@ -75,6 +75,7 @@ import * as VcsDriverRegistry from "../src/vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../src/vcs/VcsProcess.ts";
 import * as VcsProjectConfig from "../src/vcs/VcsProjectConfig.ts";
 import * as LayoutCommandApprovals from "../src/workspace/LayoutCommandApprovals.ts";
+import * as WorktreeRestore from "../src/workspace/restoreMissingWorktree.ts";
 import * as TaskFolders from "../src/workspace/TaskFolders.ts";
 import * as TaskFolderStore from "../src/workspace/TaskFolderStore.ts";
 import * as WorkspacePaths from "../src/workspace/WorkspacePaths.ts";
@@ -114,7 +115,8 @@ const layerFoundation = Layer.mergeAll(
   Scheduler.layer,
 );
 
-const layerVcsBase = Layer.mergeAll(GitVcsDriver.layer, VcsDriverRegistry.layer).pipe(
+// Fresh so a test that already provides its own Git driver does not lend it this config.
+const layerVcsBase = Layer.mergeAll(Layer.fresh(GitVcsDriver.layer), VcsDriverRegistry.layer).pipe(
   Layer.provideMerge(layerFoundation),
 );
 
@@ -151,6 +153,7 @@ const layerWorkspaceServices = Layer.mergeAll(
 const layerProjectOrchestration = Layer.mergeAll(
   ProjectCloneTracker.layer,
   ProjectSetupScriptRunner.layer,
+  Layer.fresh(WorktreeRestore.layerThreadWorktreeRestore),
   Layer.fresh(RemoteDelegation.layer),
   Layer.fresh(ThreadHandoff.layer),
 ).pipe(

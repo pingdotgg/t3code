@@ -238,6 +238,8 @@ it.effect.each([
       pendingSetup: () => Effect.undefined,
       setupDone: () => Effect.void,
       runSetupOnce: (_worktreePath, setup) => setup,
+      restoreAndRunSetup: (_thread, options) =>
+        Effect.flatMap(options.claimSetup, (claim) => (claim ? options.setup : Effect.undefined)),
       restoreLeased: () => Effect.void,
       restore: () =>
         Effect.fail(

@@ -29,6 +29,7 @@ import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import type * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as WorktreeRestore from "../workspace/restoreMissingWorktree.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
 import {
   approveLayoutCommands,
@@ -142,7 +143,10 @@ const makeLaunchFixture = (options: LaunchFixtureOptions) => {
       ),
     ),
   ).pipe(Layer.provideMerge(base));
-  const layerLaunch = Layer.fresh(ThreadLaunch.layer).pipe(Layer.provideMerge(overrides));
+  const layerLaunch = Layer.fresh(ThreadLaunch.layer).pipe(
+    Layer.provideMerge(Layer.fresh(WorktreeRestore.layerThreadWorktreeRestore)),
+    Layer.provideMerge(overrides),
+  );
   return {
     setupCalls,
     layer: Layer.merge(layerLaunch, EffectOutbox.layer.pipe(Layer.provide(overrides))),
@@ -217,7 +221,7 @@ function launchInput(options: {
   };
 }
 
-const preparationSettled = (threadId: ThreadId) =>
+const preparationSettled = (threadId: ThreadId, afterSequence = 0) =>
   Effect.gen(function* () {
     const threads = yield* ThreadManagement.ThreadManagementService;
     const initial = yield* threads.getThreadProjection(threadId);
@@ -229,7 +233,7 @@ const preparationSettled = (threadId: ThreadId) =>
     ) {
       return initial;
     }
-    yield* threads.streamStoredEventsFrom({ threadId }).pipe(
+    yield* threads.streamStoredEventsFrom({ threadId, afterSequence }).pipe(
       Stream.filter((stored) => {
         if (stored.event.type !== "run.updated") return false;
         const status = stored.event.payload.status;
@@ -996,6 +1000,96 @@ it.live(
             assert.lengthOf(createdFolder?.repositories ?? [], count - 1);
           }).pipe(Effect.provide(fixture.layer));
         }).pipe(Effect.provide(layerTaskFolders));
+      }),
+    ),
+);
+
+it.live.each(["present", "removed", "branchless"] as const)(
+  "retries synchronous setup in a %s worktree with node_modules",
+  (state) =>
+    withGitRepo("launch-retry-", ({ repo, git }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        yield* fs.writeFileString(`${repo}/package.json`, "{}");
+        for (const args of [
+          ["add", "."],
+          ["commit", "-m", "package"],
+        ])
+          yield* git.execute({ operation: "launch-test", cwd: repo, args });
+        let file = "package.jso";
+        const exits: number[] = [];
+        const fixture = makeLaunchFixture({
+          workspaceRoot: repo,
+          runSetup: ({ worktreePath: cwd }) => {
+            const args = ["ls-files", "--error-unmatch", file];
+            return Effect.succeed({
+              status: "started",
+              async: false,
+              scriptId: "setup",
+              scriptName: "Setup",
+              scriptCommand: `git ${args.join(" ")}`,
+              terminalId: "setup",
+              cwd,
+              completion: git
+                .execute({ operation: "setup", cwd, args, allowNonZeroExit: true })
+                .pipe(
+                  Effect.map(({ exitCode }) => {
+                    exits.push(exitCode);
+                    return { exitCode, durationMs: 0 };
+                  }),
+                  Effect.orDie,
+                ),
+            });
+          },
+        });
+        yield* Effect.gen(function* () {
+          const launches = yield* ThreadLaunch.ThreadLaunchService;
+          const first = yield* launches.launch(
+            launchInput({
+              command: "command:launch:retry",
+              message: "Start",
+              workspace: { type: "worktree", baseRef: "main", branch: "feature" },
+            }),
+          );
+          let failed = yield* preparationSettled(first.threadId);
+          assert.equal(failed.runs[0]?.status, "failed");
+          const cwd = failed.thread.worktreePath!;
+          assert.isTrue(yield* fs.exists(`${cwd}/package.json`));
+          let threadId = first.threadId;
+          // A checkout picked by path alone, as the clients save it.
+          if (state === "branchless") {
+            threadId = (yield* launches.launch(
+              launchInput({
+                command: "command:launch:branchless",
+                thread: "thread:branchless",
+                message: "Start",
+                workspace: { type: "existing_worktree", worktreePath: cwd },
+              }),
+            )).threadId;
+            failed = yield* preparationSettled(threadId);
+            assert.equal(failed.runs[0]?.status, "failed");
+            assert.equal(failed.thread.branch, "feature");
+          }
+          if (state !== "present")
+            yield* git.execute({
+              operation: "launch-test",
+              cwd: repo,
+              args: ["worktree", "remove", cwd],
+            });
+          yield* fs.makeDirectory(`${cwd}/node_modules`, { recursive: true });
+          file = "package.json";
+          const retry = yield* launches.retryPreparation({
+            commandId: CommandId.make("command:retry"),
+            threadId,
+            runId: failed.runs[0]!.id,
+          });
+          const retried = yield* preparationSettled(threadId, retry.sequence);
+          assert.equal(
+            retried.runs[0]?.status,
+            "starting",
+            `setup exit codes: ${exits.join(", ")}`,
+          );
+        }).pipe(Effect.provide(fixture.layer));
       }),
     ),
 );
