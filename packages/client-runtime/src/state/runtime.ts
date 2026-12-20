@@ -41,6 +41,7 @@ import {
   type EnvironmentSubscriptionRpcTag,
   type EnvironmentUnaryRpcTag,
   EnvironmentRpcUnavailableError,
+  isAuthorizationFailure,
   isLostTransportCause,
   request,
   requestGuarded,
@@ -410,13 +411,14 @@ export function isAtomCommandInterrupted(result: AtomCommandResult<unknown, unkn
   return result._tag === "Failure" && Cause.hasInterruptsOnly(result.cause);
 }
 
-/** Losing the session before a retry can dispatch leaves the original command unanswered. */
+/** Losing the session or permission before a retry can dispatch leaves the original command unanswered. */
 export function isAtomCommandOutcomeUnknown(
   result: AtomCommandResult<unknown, unknown>,
   previouslyUnanswered = false,
 ): boolean {
   if (result._tag !== "Failure") return false;
   if (isLostTransportCause(result.cause)) return true;
+  if (previouslyUnanswered && isAuthorizationFailure(result.cause)) return true;
   const error = Cause.squash(result.cause);
   return (
     isEnvironmentRpcUnavailable(error) && (previouslyUnanswered || error.outcomeUnknown === true)
