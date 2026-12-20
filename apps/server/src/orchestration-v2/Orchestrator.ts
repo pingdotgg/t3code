@@ -17384,6 +17384,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
   };
 
+  // A restart cancels the run but keeps its question answerable by message, as in a top-level
+  // thread; the answer continues the task. A stop the user asked for still ends it.
+  const restartQuestionAwaitsAnswer = Effect.fnUntraced(function* (run: OrchestrationV2Run) {
+    if (run.status !== "cancelled") return false;
+    const { runtimeRequests } = yield* projectionStore.getThreadRecords(
+      run.threadId,
+      ["runtimeRequests"],
+      { runtimeRequestStatuses: ["pending"] },
+    );
+    const questions = runtimeRequests.filter(
+      (request) => request.kind === "user_input" && request.responseCapability.type === "message",
+    );
+    if (questions.length === 0) return false;
+    const { nodes } = yield* projectionStore.getThreadRecords(run.threadId, ["nodes"], {
+      nodeIds: questions.map((request) => request.nodeId),
+    });
+    return (
+      nodes.some((node) => node.runId === run.id) &&
+      !(yield* projectionStore.hasRunInterruptRequest(run.threadId, run.id))
+    );
+  });
+
   const planDelegatedCompletionDelivery = Effect.fn(
     "orchestrationV2.planDelegatedCompletionDelivery",
   )(function* (input: {
@@ -17783,6 +17805,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ) {
         return;
       }
+      if (
+        options.task.cancelledRunId === undefined &&
+        (yield* restartQuestionAwaitsAnswer(childRun))
+      )
+        return;
 
       // A run queued behind the report can end the task without saying anything.
       const reportFrom = { ...childRun, status: outcome };
@@ -18099,6 +18126,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       )
     )
       return;
+    if (!taskCancelled && (yield* restartQuestionAwaitsAnswer(resultRun))) return;
     // Callers hold the parent lock; dismiss takes the child lock, as follow-up intake does.
     const { runtimeRequests } = yield* projectionStore.getThreadRecords(childThreadId, [
       "runtimeRequests",
