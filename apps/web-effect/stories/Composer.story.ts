@@ -5932,3 +5932,130 @@ it.effect("a picture sent without text goes as apps/web sends it: a prompt and i
     );
   }).pipe(Effect.provide(Layer.merge(playComposer(), TestFiles.layer))),
 );
+
+const BUILD_FAILURE = terminalContextRecord({
+  id: "selection-1",
+  terminalId: "default",
+  terminalLabel: "Terminal 1",
+  lineStart: 3,
+  lineEnd: 4,
+  text: "npm ERR! missing script: lint",
+});
+
+it.effect("a reloaded draft still holds the terminal excerpt and thread its chips cite", () =>
+  Effect.gen(function* () {
+    const threads = [
+      thread({ id: "thread-1", projectId: "proj-1" }),
+      thread({ id: "thread-notes", projectId: "proj-1", title: "Release notes" }),
+    ];
+    const stored = yield* Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      const inbox = yield* PreviewComposerInbox;
+      yield* inbox.deliverTerminal(ThreadId.make("thread-1"), BUILD_FAILURE);
+      yield* play.drop(surface, {
+        data: {
+          [THREAD_DRAG_TYPE]: threadKey({
+            environmentId: PRIMARY_ENVIRONMENT_ID,
+            threadId: ThreadId.make("thread-notes"),
+          }),
+        },
+      });
+      yield* TestClock.adjust("300 millis");
+      return yield* storedLocally;
+    }).pipe(Effect.scoped, Effect.provide(playComposer({ threads })));
+    yield* Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      yield* play.mounted(MountPromptEditor, edited(`${yield* editorValue}see`));
+      yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
+      const [sent] = (yield* PlayServers).primary.messages();
+      assert.sameMembers(sent?.context?.records.map((record) => record.kind) ?? [], [
+        "terminal",
+        "thread",
+      ]);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        composerApp({ url: "/threads/thread-1", storage: stored, primary: { threads } }),
+      ),
+    );
+  }),
+);
+
+it.effect("a stashed prompt keeps the context its chips cite, and brings it back", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    const inbox = yield* PreviewComposerInbox;
+    yield* play.mounted(MountPromptEditor, edited("Look at this "));
+    yield* inbox.deliverTerminal(ThreadId.make("thread-1"), BUILD_FAILURE);
+    yield* play.expect(HtmlLocator.label("Message")).toExist();
+    yield* play.press("s", { meta: true });
+    assert.strictEqual(yield* editorValue, "");
+    yield* play.click(HtmlLocator.role("button", { name: /^Stashed prompts: 1/ }));
+    yield* play.click(
+      HtmlLocator.role("button", { name: /^Restore stashed prompt: Look at this/ }),
+    );
+    yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
+    const [sent] = (yield* PlayServers).primary.messages();
+    assert.deepStrictEqual(sent?.context?.records, [BUILD_FAILURE]);
+  }).pipe(Effect.provide(playComposer())),
+);
+
+it.effect("a picked model starts with the traits last chosen for it, as apps/web", () => {
+  const mini = {
+    slug: "gpt-5-mini",
+    name: "GPT-5 mini",
+    isCustom: false,
+    capabilities: CODEX_ENCODED.models[0]!.capabilities,
+  };
+  const withMini = [
+    ...modelOptions,
+    {
+      provider: ProviderInstanceId.make("codex"),
+      providerLabel: "Codex",
+      model: "gpt-5-mini",
+      modelLabel: "GPT-5 mini",
+    },
+  ];
+  return Effect.gen(function* () {
+    // Choosing a trait on GPT-5 remembers it for GPT-5.
+    const onGpt5 = yield* HtmlPlay.make(HostedComposer, {
+      ...threadComposerProps,
+      modelOptions: withMini,
+    });
+    yield* onGpt5.click(HtmlLocator.role("button", { name: /^GPT-5/ }));
+    yield* onGpt5.click(Locator.text("High"));
+    // A composer on another model that picks GPT-5 starts it with that trait.
+    const onMini = yield* HtmlPlay.make(HostedComposer, {
+      ...threadComposerProps,
+      model: "gpt-5-mini",
+      modelOptions: withMini,
+    });
+    yield* onMini.click(Locator.attr("data-chat-provider-model-picker", "true"));
+    yield* onMini.type(HtmlLocator.label("Search models"), "gpt-5 ");
+    yield* onMini.keydown(HtmlLocator.label("Search models"), "Enter");
+    assert.deepStrictEqual(
+      onMini.root.emitted.filter((event) => event._tag === "SelectedModel"),
+      [
+        ComposerEvents.SelectedModel({
+          provider: ProviderInstanceId.make("codex"),
+          model: "gpt-5",
+          options: [{ id: "reasoningEffort", value: "high" }],
+        }),
+      ],
+    );
+  }).pipe(
+    Effect.provide(
+      composerApp({
+        url: "/threads/thread-1",
+        primary: {
+          serverConfig: {
+            providers: [
+              replay,
+              provider({ ...CODEX_ENCODED, models: [...CODEX_ENCODED.models, mini] }),
+            ],
+          },
+        },
+      }),
+    ),
+  );
+});
