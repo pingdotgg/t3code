@@ -3837,6 +3837,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           }),
       });
 
+      expect(commit.trim()).not.toBe("");
       expect(commit).not.toContain("Implementation metadata");
       expect(commit).not.toContain("claude-opus-5-5");
       expect(message).toBe("Add commit model file");
