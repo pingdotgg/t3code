@@ -567,9 +567,31 @@ export function normalizeSelectionOptions(
   selection: ModelSelection,
   driver: string | undefined,
   capabilities: ModelCapabilities | null | undefined,
+  current?: ModelSelection | null,
 ): ModelSelection {
-  if (!capabilities || !selection.options?.length || driver === "antigravity") return selection;
+  if (!capabilities || driver === "antigravity") return selection;
   let selections = selection.options;
+  // An ACP provider choice can select the entire catalog. Restoring another model's saved
+  // provider would switch back before the agent can load the picked model.
+  if (
+    driver === "acpRegistry" &&
+    current?.instanceId === selection.instanceId &&
+    current.model !== selection.model
+  ) {
+    const provider = getModelSelectionStringOptionValue(current, "provider");
+    const selector = capabilities.optionDescriptors?.find(({ id }) => id === "provider");
+    if (
+      provider &&
+      selector?.type === "select" &&
+      selector.options.some(({ id }) => id === provider)
+    ) {
+      selections = [
+        ...(selections ?? []).filter(({ id }) => id !== "provider"),
+        { id: "provider", value: provider },
+      ];
+    }
+  }
+  if (!selections?.length) return selection;
   if (driver === "codex") {
     const saved = getModelSelectionStringOptionValue(selection, "serviceTier");
     const tier = capabilities.optionDescriptors?.find(({ id }) => id === "serviceTier");

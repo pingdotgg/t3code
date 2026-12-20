@@ -16,6 +16,7 @@ import {
 import {
   getProviderOptionCurrentLabel,
   getProviderOptionCurrentValue,
+  normalizeSelectionOptions,
 } from "@t3tools/shared/model";
 import { themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
 import {
@@ -726,7 +727,16 @@ function ModelPickerContent() {
       selectModel: (key) => {
         const option = options.find((candidate) => candidate.key === key);
         if (!option || target === null) return;
-        if (key !== current?.key) applySelection(option.selection);
+        if (key !== current?.key) {
+          applySelection(
+            normalizeSelectionOptions(
+              option.selection,
+              option.driver,
+              option.capabilities,
+              selection,
+            ),
+          );
+        }
         uikit().dismissSheet();
       },
       toggleLegacy: (providerKey) => {
