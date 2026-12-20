@@ -1,6 +1,7 @@
 import * as NodeUtil from "node:util";
 
 import { assert, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
 import {
   CommandId,
   EventId,
@@ -41,6 +42,7 @@ import {
 import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ScheduledTaskService from "./ScheduledTaskService.ts";
@@ -1557,10 +1559,37 @@ it.effect("checks a task's destination thread only when the destination changes"
     const project = ProjectId.make("project:test");
     const otherProject = ProjectId.make("project:other");
     const destination = ThreadId.make("thread:destination");
+    const racedSubagent = ThreadId.make("thread:raced-subagent");
     const archivedAt = DateTime.makeUnsafe("2026-11-05T00:00:00.000Z");
+    const oldSettledAt = DateTime.makeUnsafe("2026-10-01T00:00:00.000Z");
+    const cutoff = DateTime.makeUnsafe("2026-11-01T00:00:00.000Z");
     const consumed = yield* Ref.make(0);
+    const upsertValidated = yield* Deferred.make<void>();
+    const releaseUpsert = yield* Deferred.make<void>();
+    const deleteQueued = yield* Deferred.make<void>();
     const layer = makeScheduledTaskServiceLayer({
       sql,
+      decorateThreadManagement: (real) => ({
+        ...real,
+        getThreadShell: (threadId) =>
+          real
+            .getThreadShell(threadId)
+            .pipe(
+              Effect.tap(() =>
+                threadId === racedSubagent
+                  ? Deferred.isDone(upsertValidated).pipe(
+                      Effect.flatMap((done) =>
+                        done
+                          ? Effect.void
+                          : Deferred.succeed(upsertValidated, undefined).pipe(
+                              Effect.andThen(Deferred.await(releaseUpsert)),
+                            ),
+                      ),
+                    )
+                  : Effect.void,
+              ),
+            ),
+      }),
       decorateSecretRequests: (real) => ({
         ...real,
         consume: (ref) =>
@@ -1569,7 +1598,20 @@ it.effect("checks a task's destination thread only when the destination changes"
     });
     yield* Effect.gen(function* () {
       const eventSink = yield* EventSink.EventSinkV2;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
       yield* seedThread(destination, project);
+      yield* seedThread(racedSubagent, project, {
+        lineage: {
+          rootThreadId: destination,
+          parentThreadId: destination,
+          relationshipToParent: "subagent",
+        },
+        createdAt: oldSettledAt,
+        updatedAt: oldSettledAt,
+        settledOverride: "settled",
+        settledAt: oldSettledAt,
+      });
       yield* seedThread(ThreadId.make("thread:archived"), project, { archivedAt });
       yield* seedThread(ThreadId.make("thread:deleted"), project, { deletedAt: archivedAt });
       yield* seedThread(ThreadId.make("thread:other-project"), otherProject);
@@ -1630,7 +1672,58 @@ it.effect("checks a task's destination thread only when the destination changes"
         ],
       });
       assert.equal((yield* save(destination)).task.threadId, destination);
-    }).pipe(Effect.provide(layer));
+
+      // A concurrent retention delete waits for an in-flight binding save and then skips deletion.
+      const racedTaskId = ScheduledTaskId.make("task:raced-subagent");
+      const originalWithLock = executor.withLock;
+      const observeLock: ThreadCommandExecutor.ThreadCommandExecutor["Service"]["withLock"] = (
+        key,
+        effect,
+      ) =>
+        key === racedSubagent
+          ? Deferred.isDone(upsertValidated).pipe(
+              Effect.flatMap((waiting) =>
+                waiting ? Deferred.succeed(deleteQueued, undefined) : Effect.void,
+              ),
+              Effect.andThen(originalWithLock(key, effect)),
+            )
+          : originalWithLock(key, effect);
+      using _lockSpy = vi.spyOn(executor, "withLock").mockImplementation(observeLock);
+      const upsertFiber = yield* Effect.forkChild(
+        service.upsert({
+          id: racedTaskId,
+          title: "Follow up",
+          prompt: "Check progress",
+          enabled: true,
+          schedule: { type: "interval", everyMs: 60_000 },
+          projectId: project,
+          threadId: racedSubagent,
+          workspaceStrategy: { type: "root" },
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+        }),
+      );
+      yield* Deferred.await(upsertValidated);
+      const deleteFiber = yield* Effect.forkChild(
+        orchestrator.dispatch({
+          type: "thread.delete",
+          commandId: CommandId.make("delete:raced-subagent"),
+          threadId: racedSubagent,
+          onlyIfSettledSubagentBefore: cutoff,
+        }),
+      );
+      yield* Deferred.await(deleteQueued);
+      yield* Deferred.succeed(releaseUpsert, undefined);
+      const [savedRaced, deleteOutcome] = yield* Effect.all([
+        Fiber.join(upsertFiber),
+        Fiber.join(deleteFiber),
+      ]);
+      assert.equal(savedRaced.task.threadId, racedSubagent);
+      assert.lengthOf(deleteOutcome.storedEvents, 0);
+      assert.isNull((yield* orchestrator.getThreadShell(racedSubagent))?.deletedAt);
+      assert.equal((yield* service.find(racedTaskId))?.threadId, racedSubagent);
+    }).pipe(Effect.provide(Layer.merge(layer, ThreadCommandExecutor.layer)));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 

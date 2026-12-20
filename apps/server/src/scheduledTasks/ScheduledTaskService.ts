@@ -59,6 +59,7 @@ import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as Metrics from "../observability/Metrics.ts";
 import * as ProcessRunner from "../processRunner.ts";
+import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import {
   OrchestratorDispatchError,
@@ -553,6 +554,7 @@ export const layer = Layer.effect(
     const digest = yield* Digest.Digest;
     const mac = yield* Mac.Mac;
     const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
+    const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
     const threadManagement = yield* ThreadManagementService.ThreadManagementService;
     const serviceScope = yield* Effect.scope;
     // Every outcome write names its own run, so a newer run's watch replaces the task's last one.
@@ -2124,25 +2126,34 @@ export const layer = Layer.effect(
       // An unchanged destination is not validated (it may be archived). Inherit the
       // binding at commit time so a concurrent unbind cannot restore the old thread.
       const threadId = input.threadId === initial?.threadId ? null : (input.threadId ?? null);
-      if (threadId !== null && input.threadMode !== "new_thread") {
-        yield* requireDestinationThread(threadId, input.projectId, id);
-      }
+      const boundThreadId =
+        threadId !== null && input.threadMode !== "new_thread" ? threadId : null;
       const workspaceStrategy = yield* resolveWorkspaceStrategy(
         input.projectId,
         input.workspaceStrategy,
       );
       const origin = yield* readWebhookOrigin;
-      const saved = yield* sql
-        .withTransaction(
-          saveTaskInTx(id, { ...input, threadId, workspaceStrategy }, initial, origin),
-        )
-        .pipe(
-          Effect.mapError((cause) =>
-            isScheduledTaskError(cause)
-              ? cause
-              : taskError("Could not save schedule task.", { taskId: id, cause }),
-          ),
-        );
+      // Serialize destination validation and the binding commit with thread deletion so
+      // a guarded retention delete cannot interleave after the blocker check.
+      const commitSave = Effect.gen(function* () {
+        if (boundThreadId !== null) {
+          yield* requireDestinationThread(boundThreadId, input.projectId, id);
+        }
+        return yield* sql
+          .withTransaction(
+            saveTaskInTx(id, { ...input, threadId, workspaceStrategy }, initial, origin),
+          )
+          .pipe(
+            Effect.mapError((cause) =>
+              isScheduledTaskError(cause)
+                ? cause
+                : taskError("Could not save schedule task.", { taskId: id, cause }),
+            ),
+          );
+      });
+      const saved = yield* boundThreadId === null
+        ? commitSave
+        : threadCommands.withLock(boundThreadId, commitSave);
       yield* notifyChanged;
       return { task: saved };
     });
@@ -3445,4 +3456,4 @@ export const layer = Layer.effect(
       triggerWebhook,
     });
   }),
-);
+).pipe(Layer.provide(ThreadCommandExecutor.layer));

@@ -450,7 +450,28 @@ describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
           Story.when(Thread.settle(child)),
           Story.advance("10 days"),
 
+          // Archived subagent is kept untouched under the deletion lock while still settled past the cutoff.
+          Story.when(Thread.archive(child)),
+          Story.when(Thread.delete(child, { onlyIfSettledSubagentOlderThanMs: SEVEN_DAYS_MS })),
+          Story.projection(child, (p) => {
+            assert.isNull(p.thread.deletedAt);
+            assert.isNotNull(p.thread.archivedAt);
+            assert.isNotNull(p.thread.settledAt);
+          }),
+
+          // Unshared live worktree bound after the sweep snapshot keeps the settled subagent when worktreeOnDelete is off.
+          Story.when(Thread.unarchive(child)),
+          Story.when(Thread.updateMetadata(child, { worktreePath: worktreeDir })),
+          Story.when(Thread.delete(child, { onlyIfSettledSubagentOlderThanMs: SEVEN_DAYS_MS })),
+          Story.projection(child, (p) => {
+            assert.isNull(p.thread.deletedAt);
+            assert.isNull(p.thread.archivedAt);
+            assert.isNotNull(p.thread.settledAt);
+            assert.equal(p.thread.worktreePath, worktreeDir);
+          }),
+
           // Pinned subagent is kept untouched under the deletion lock.
+          Story.when(Thread.updateMetadata(child, { worktreePath: null })),
           Story.when(Thread.pin(child)),
           Story.when(Thread.delete(child, { onlyIfSettledSubagentOlderThanMs: SEVEN_DAYS_MS })),
           Story.projection(child, (p) => {
@@ -458,26 +479,10 @@ describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
             assert.isNotNull(p.thread.pinnedAt);
           }),
 
-          // Archived subagent is kept untouched under the deletion lock even with an older activity clock.
-          Story.when(Thread.unpin(child)),
-          Story.when(Thread.archive(child)),
-          Story.when(Thread.delete(child, { onlyIfSettledSubagentOlderThanMs: SEVEN_DAYS_MS })),
-          Story.projection(child, (p) => {
-            assert.isNull(p.thread.deletedAt);
-            assert.isNotNull(p.thread.archivedAt);
-          }),
-
-          // Unshared live worktree bound after the sweep snapshot keeps the subagent when worktreeOnDelete is off.
-          Story.when(Thread.unarchive(child)),
-          Story.when(Thread.updateMetadata(child, { worktreePath: worktreeDir })),
-          Story.when(Thread.delete(child, { onlyIfSettledSubagentOlderThanMs: SEVEN_DAYS_MS })),
-          Story.projection(child, (p) => {
-            assert.isNull(p.thread.deletedAt);
-            assert.equal(p.thread.worktreePath, worktreeDir);
-          }),
-
           // Newly resumed subagent keeps its active run and history.
-          Story.when(Thread.updateMetadata(child, { worktreePath: null })),
+          Story.when(Thread.unpin(child)),
+          Story.when(Thread.settle(child)),
+          Story.advance("10 days"),
           Story.when(Thread.send(child, "keep working")),
           Story.turnStarts(child, "keep working"),
           Story.when(Thread.delete(child, { onlyIfSettledSubagentOlderThanMs: SEVEN_DAYS_MS })),
