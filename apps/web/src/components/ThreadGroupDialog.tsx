@@ -142,8 +142,9 @@ const visibleGroupMemberCountAtom = Atom.family((groupId: string) =>
 
 // A partially created group may be settled or still in flight. Respect a subsequent rename.
 const createdGroupsAtom = Atom.family((created: readonly ThreadGroup[]) =>
-  Atom.make((get) =>
-    created.map((group) => {
+  Atom.make((get) => {
+    const previous = Option.getOrElse(get.self<readonly ThreadGroup[]>(), () => created);
+    return previous.map((group) => {
       const listed = get(environmentThreadShells.listedThreadGroupsAtom).find(
         (g) => g.id === group.id,
       );
@@ -152,8 +153,8 @@ const createdGroupsAtom = Atom.family((created: readonly ThreadGroup[]) =>
         (thread) => thread.group?.id === group.id,
       );
       return member?.group ?? group;
-    }),
-  ),
+    });
+  }),
 );
 
 type PendingThread = { thread: Thread; conflict: boolean };
@@ -238,15 +239,11 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
     }
     if (request.kind === "add") {
       if (failed.length < targets.length && target && !groups.some((g) => g.id === target.id)) {
-        setCreated([target, ...created.filter((g) => g.id !== target.id)]);
+        const known = appAtomRegistry.get(createdGroupsAtom(created));
+        if (!known.some((g) => g.id === target.id)) setCreated([target, ...known]);
       }
-      // A retry can fail while the first conflicting membership arrives. Keep that
-      // observation even if the thread has already moved again.
-      const latest = appAtomRegistry.get(pendingThreadsAtom(failedThreads));
       setFailedThreads(
         failed.map((failure) => {
-          const observed = latest[failure.index];
-          if (observed && observed.thread !== failure.thread) return observed;
           const firstMove = duringSave[failure.index];
           if (!failure.conflict || !firstMove || firstMove.conflict) return failure;
           const { thread } = failure;
