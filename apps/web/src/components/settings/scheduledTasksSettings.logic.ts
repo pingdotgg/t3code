@@ -194,7 +194,8 @@ export function parseDateTimeLocalParts(value: string): {
 
 export function updateDateTimeLocalDate(current: string, selected: Date): string {
   const parts = parseDateTimeLocalParts(current);
-  const timePart = parts.timePart || "09:00";
+  // Keep an invalidated empty time (`YYYY-MM-DDT`) invalid when changing the date; only default when starting empty.
+  const timePart = parts.datePart ? parts.timePart : "09:00";
   return `${formatLocalDatePart(selected)}T${timePart}`;
 }
 

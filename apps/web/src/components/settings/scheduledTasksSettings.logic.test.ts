@@ -202,9 +202,11 @@ describe("one-time scheduled tasks", () => {
       "2026-11-02T08:45",
     );
     expect(updateDateTimeLocalTime("", "08:45", new Date(2026, 0, 2))).toBe("2026-01-02T08:45");
+    expect(updateDateTimeLocalDate("", new Date(2026, 10, 2))).toBe("2026-11-02T09:00");
     expect(updateDateTimeLocalTime("2026-11-02T15:30", "", new Date(2026, 0, 1))).toBe(
       "2026-11-02T",
     );
+    expect(updateDateTimeLocalDate("2026-11-02T", new Date(2026, 10, 5))).toBe("2026-11-05T");
     expect(parseDateTimeLocalParts("2026-11-02T")).toMatchObject({
       datePart: "2026-11-02",
       timePart: "",

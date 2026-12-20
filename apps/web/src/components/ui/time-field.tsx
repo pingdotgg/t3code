@@ -62,22 +62,25 @@ export function TimeField({
   const formattedValue = formatSlot(normalizedValue);
 
   const [draftQuery, setDraftQuery] = useState<string | null>(null);
+  const [committedInvalid, setCommittedInvalid] = useState(false);
   const [prevNormalizedValue, setPrevNormalizedValue] = useState(normalizedValue);
-  // Mirror draftQuery synchronously so focus-out + blur in the same tick never commit twice.
-  const draftQueryRef = useRef<string | null>(null);
+  // Mirror draftQuery synchronously with its base value so focus-out + blur never commit twice or overwrite external updates.
+  const draftQueryRef = useRef<{ readonly text: string; readonly baseValue: string } | null>(null);
   const selectOnMouseUpRef = useRef(false);
   const hasScrolledOnOpenRef = useRef(false);
 
   if (prevNormalizedValue !== normalizedValue) {
     setPrevNormalizedValue(normalizedValue);
-    if (normalizedValue !== "" && draftQuery !== null) {
-      setDraftQuery(null);
+    if (normalizedValue !== "") {
+      if (draftQuery !== null) setDraftQuery(null);
+      if (committedInvalid) setCommittedInvalid(false);
     }
   }
 
   const setDraft = (next: string | null) => {
-    draftQueryRef.current = next;
+    draftQueryRef.current = next === null ? null : { text: next, baseValue: normalizedValue };
     setDraftQuery(next);
+    setCommittedInvalid(false);
   };
 
   const parseOptions: TimeParseOptions = {
@@ -97,21 +100,21 @@ export function TimeField({
   });
 
   const hasNoMatches = draftQuery !== null && draftQuery.trim() !== "" && items.length === 0;
-  const isCommittedInvalid =
-    allowInvalid &&
-    draftQuery !== null &&
-    draftQuery.trim() !== "" &&
-    normalizedValue === "" &&
-    parseTimeInput(draftQuery, parseOptions) === null;
-  const isInvalidDraft = hasNoMatches || isCommittedInvalid;
+  const isInvalidDraft = hasNoMatches || committedInvalid;
 
   const commitDraft = () => {
     const pending = draftQueryRef.current;
     if (pending === null) return;
     draftQueryRef.current = null;
-    const parsed = parseTimeInput(pending, parseOptions);
+    if (pending.baseValue !== normalizedValue) {
+      setDraftQuery(null);
+      setCommittedInvalid(false);
+      return;
+    }
+    const parsed = parseTimeInput(pending.text, parseOptions);
     if (parsed !== null) {
       setDraftQuery(null);
+      setCommittedInvalid(false);
       if (parsed !== normalizedValue) {
         onValueChange(parsed);
       }
@@ -119,13 +122,15 @@ export function TimeField({
     }
     if (allowInvalid) {
       // Keep the unparsed text visible and clear the committed value so form submission validates it.
-      setDraftQuery(pending);
+      setDraftQuery(pending.text);
+      setCommittedInvalid(pending.text.trim() !== "");
       if (normalizedValue !== "") {
         onValueChange("");
       }
       return;
     }
     setDraftQuery(null);
+    setCommittedInvalid(false);
   };
 
   const scrollSelectedIntoView = (element: HTMLDivElement | null) => {
