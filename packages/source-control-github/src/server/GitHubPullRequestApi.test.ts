@@ -2618,6 +2618,27 @@ layer("GitHubPullRequestApi.layer", (it) => {
       }).pipe(Effect.provideService(SourceControlRateLimit.CredentialScope, "workflow-approval")),
   );
 
+  it.effect.each([
+    new GitHubRequestPolicy.GitHubApiRequestError({
+      host: "github.com",
+      operation: "listWorkflowRunsRequiringApproval",
+      cause: new Error("connect ECONNREFUSED"),
+    }),
+    new GitHubRequestPolicy.GitHubApiRateLimitError({
+      host: "github.com",
+      operation: "listWorkflowRunsRequiringApproval",
+    }),
+  ])("keeps a $_tag from the workflow-run read instead of calling it unreadable", (failure) =>
+    Effect.gen(function* () {
+      mockedExecute.mockImplementation(() => Effect.fail(failure));
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const error = yield* Effect.flip(
+        cli.listWorkflowRunsRequiringApproval(workflowApprovalInput),
+      );
+      expect(error._tag).toBe(failure._tag);
+    }),
+  );
+
   it.effect("counts revalidated runs that wait on a maintainer as GitHub reports them", () =>
     Effect.gen(function* () {
       workflowApprovalRoutes(() => workflowApprovalDetail(), heads([7]), workflowRuns([]));
