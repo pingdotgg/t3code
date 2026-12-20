@@ -1,7 +1,14 @@
 import {
   AVAILABLE_CONNECTION_STATE,
+  type Connection,
   connectionProjectionPhase,
 } from "@t3tools/client-runtime/connection";
+import {
+  managedRelayAuthBootstrapAtom,
+  managedRelaySessionAtom,
+  type ManagedRelayAuthBootstrapState,
+} from "@t3tools/client-runtime/relay";
+import { createCloudAdoptionStatusAtom } from "@t3tools/client-runtime/state/relay";
 import {
   createEnvironmentShellAtoms,
   createEnvironmentSnapshotAtom,
@@ -18,6 +25,7 @@ import { useAtomValue } from "@effect/atom-react";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 
+import { hasCloudPublicConfig } from "../cloud/publicConfig";
 import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { isHostedStaticApp } from "../hostedPairing";
@@ -90,18 +98,52 @@ export const allEnvironmentShellsBootstrappedAtom = Atom.make((get) => {
   return true;
 }).pipe(Atom.withLabel("web-all-environment-shells-bootstrapped"));
 
-// Catalog can precede primary discovery, so it proves absence only once the primary is in it.
-// Without a primary to discover, a ready catalog is complete even when empty.
+export type EmptyCatalogCloudDiscoveryState = "pending" | "settled" | "unavailable";
+
+export const cloudAdoptionStatusAtom = createCloudAdoptionStatusAtom(connectionAtomRuntime);
+
+export function resolveEmptyCatalogCloudDiscoveryState(
+  auth: ManagedRelayAuthBootstrapState | "signed-in",
+  adoption: Connection.CloudAdoptionStatus,
+): EmptyCatalogCloudDiscoveryState {
+  if (adoption === "unavailable") return "unavailable";
+  if (auth === "pending") return "pending";
+  if (auth === "unavailable") return "unavailable";
+  if (auth === "signed-in") {
+    return adoption === "settled" ? "settled" : "pending";
+  }
+  return adoption === "settled" || adoption === "unauthenticated" ? "settled" : "pending";
+}
+
+const emptyCatalogCloudDiscoveryAtom = Atom.make((get) => {
+  const session = get(managedRelaySessionAtom);
+  const auth: ManagedRelayAuthBootstrapState | "signed-in" =
+    session !== null
+      ? "signed-in"
+      : hasCloudPublicConfig()
+        ? get(managedRelayAuthBootstrapAtom)
+        : "signed-out";
+  return resolveEmptyCatalogCloudDiscoveryState(auth, get(cloudAdoptionStatusAtom));
+}).pipe(Atom.withLabel("web-empty-catalog-cloud-discovery"));
+
+// Catalog can precede primary or cloud discovery; an empty catalog proves absence only once
+// expected discovery and adoption settle.
 function catalogIsComplete(
   catalog: EnvironmentCatalogState,
   requiresPrimaryEnvironment: boolean,
+  readEmptyCatalogCloudDiscovery: () => EmptyCatalogCloudDiscoveryState,
+  allowUnavailableDiscovery: boolean,
 ): boolean {
   if (!catalog.isReady) return false;
-  return (
-    !requiresPrimaryEnvironment ||
-    Array.from(catalog.entries.values()).some(
+  if (requiresPrimaryEnvironment) {
+    return Array.from(catalog.entries.values()).some(
       (entry) => entry.target._tag === "PrimaryConnectionTarget",
-    )
+    );
+  }
+  if (catalog.entries.size > 0) return true;
+  const cloudDiscovery = readEmptyCatalogCloudDiscovery();
+  return (
+    cloudDiscovery === "settled" || (allowUnavailableDiscovery && cloudDiscovery === "unavailable")
   );
 }
 
@@ -109,10 +151,21 @@ export function createAllEnvironmentProjectSnapshotsReadyAtom(input: {
   readonly catalogValueAtom: Atom.Atom<EnvironmentCatalogState>;
   readonly shellStateValueAtom: (environmentId: EnvironmentId) => Atom.Atom<EnvironmentShellState>;
   readonly requiresPrimaryEnvironment: boolean;
+  readonly emptyCatalogCloudDiscoveryAtom?: Atom.Atom<EmptyCatalogCloudDiscoveryState>;
 }) {
+  const cloudDiscoveryAtom = input.emptyCatalogCloudDiscoveryAtom ?? emptyCatalogCloudDiscoveryAtom;
   return Atom.make((get) => {
     const catalog = get(input.catalogValueAtom);
-    if (!catalogIsComplete(catalog, input.requiresPrimaryEnvironment)) return false;
+    if (
+      !catalogIsComplete(
+        catalog,
+        input.requiresPrimaryEnvironment,
+        () => get(cloudDiscoveryAtom),
+        false,
+      )
+    ) {
+      return false;
+    }
     for (const environmentId of enabledEnvironmentIds(catalog)) {
       const shell = get(input.shellStateValueAtom(environmentId));
       if (shell.status !== "live" || Option.isNone(shell.snapshot)) return false;
@@ -135,7 +188,16 @@ export function expectsPrimaryEnvironment(): boolean {
 
 export const allReachableShellsLiveAtom = Atom.make((get) => {
   const catalog = get(environmentCatalog.catalogValueAtom);
-  if (!catalogIsComplete(catalog, expectsPrimaryEnvironment())) return false;
+  if (
+    !catalogIsComplete(
+      catalog,
+      expectsPrimaryEnvironment(),
+      () => get(emptyCatalogCloudDiscoveryAtom),
+      true,
+    )
+  ) {
+    return false;
+  }
   for (const environmentId of enabledEnvironmentIds(catalog)) {
     const shell = get(environmentShell.stateValueAtom(environmentId));
     if (shell.status === "live" && Option.isSome(shell.snapshot)) continue;

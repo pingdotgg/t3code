@@ -2,6 +2,7 @@ import { useClerk } from "@clerk/react";
 import {
   createCloudAccountService,
   ManagedRelay,
+  setManagedRelayAuthBootstrap,
   setManagedRelaySession,
 } from "@t3tools/client-runtime/relay";
 import {
@@ -62,6 +63,12 @@ const managedRelayAccountService = createCloudAccountService<ClerkInstance>({
   cleanUp: cleanUpManagedRelayAccount,
   activate: ({ source, accountId }) =>
     activateManagedRelayAuthentication(accountId, clerkTokenReader(source)),
+  onStateChange: (state) => {
+    if (state._tag === "SignedOut") setManagedRelayAuthBootstrap(appAtomRegistry, "signed-out");
+    else if (state._tag === "Failed") setManagedRelayAuthBootstrap(appAtomRegistry, "unavailable");
+    else if (state._tag !== "Active") setManagedRelayAuthBootstrap(appAtomRegistry, "pending");
+  },
+  onLaunchUnavailable: () => setManagedRelayAuthBootstrap(appAtomRegistry, "unavailable"),
 });
 
 export function ManagedRelayAuthProvider({ children }: { readonly children: ReactNode }) {
@@ -70,5 +77,11 @@ export function ManagedRelayAuthProvider({ children }: { readonly children: Reac
   const clerk = useClerk();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- attaches the Clerk instance to the managed relay account service for the provider's lifetime
   useEffect(() => managedRelayAccountService.attach(clerk), [clerk]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- surfaces Clerk script load failure to cloud bootstrap readiness
+  useEffect(() => {
+    if (clerk.status === "error") {
+      setManagedRelayAuthBootstrap(appAtomRegistry, "unavailable");
+    }
+  }, [clerk.status]);
   return children;
 }

@@ -78,6 +78,21 @@ export const managedRelaySessionAtom = Atom.make<ManagedRelaySession | null>(nul
   Atom.withLabel("managed-relay:session"),
 );
 
+export type ManagedRelayAuthBootstrapState = "pending" | "signed-out" | "unavailable";
+
+export const managedRelayAuthBootstrapAtom = Atom.make<ManagedRelayAuthBootstrapState>(
+  "pending",
+).pipe(Atom.keepAlive, Atom.withLabel("managed-relay:auth-bootstrap"));
+
+export function setManagedRelayAuthBootstrap(
+  registry: AtomRegistry.AtomRegistry,
+  state: ManagedRelayAuthBootstrapState,
+): void {
+  if (registry.get(managedRelayAuthBootstrapAtom) !== state) {
+    registry.set(managedRelayAuthBootstrapAtom, state);
+  }
+}
+
 const managedRelaySessionControls = new WeakMap<ManagedRelaySession, ManagedRelaySessionControl>();
 
 export function createManagedRelaySession(input: ManagedRelaySessionInput): ManagedRelaySession {

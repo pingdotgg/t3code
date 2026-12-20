@@ -40,6 +40,7 @@ export interface RelayEnvironmentDiscoveryState {
   readonly listed: boolean;
   readonly refreshing: boolean;
   readonly offline: boolean;
+  readonly unauthenticated: boolean;
   readonly error: Option.Option<ConnectionAttemptError>;
 }
 
@@ -56,6 +57,7 @@ export const EMPTY_RELAY_ENVIRONMENT_DISCOVERY_STATE: RelayEnvironmentDiscoveryS
   listed: false,
   refreshing: false,
   offline: false,
+  unauthenticated: false,
   error: Option.none(),
 };
 
@@ -239,6 +241,7 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
         listed: false,
         refreshing: true,
         offline: false,
+        unauthenticated: false,
         error: Option.none(),
       });
 
@@ -254,6 +257,7 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
           yield* SubscriptionRef.update(state, (current) => ({
             ...current,
             refreshing: false,
+            unauthenticated: true,
           }));
           return;
         }

@@ -3,6 +3,7 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { AsyncResult, Atom } from "effect/reactivity";
 
+import * as Connection from "../connection/layer.ts";
 import * as RelayEnvironmentDiscovery from "../relay/discovery.ts";
 import { createRuntimeCommand } from "./runtime.ts";
 
@@ -47,4 +48,20 @@ export function createRelayEnvironmentDiscoveryAtoms<R, E>(
     refresh,
     refreshAfterMutation,
   };
+}
+
+export function createCloudAdoptionStatusAtom<R, E>(
+  runtime: Atom.AtomRuntime<Connection.CloudEnvironmentAdoption | R, E>,
+) {
+  const statusAtom = runtime.atom(
+    Stream.unwrap(
+      Connection.CloudEnvironmentAdoption.pipe(
+        Effect.map((adoption) => SubscriptionRef.changes(adoption.status)),
+      ),
+    ),
+    { initialValue: "pending" as Connection.CloudAdoptionStatus },
+  );
+  return Atom.make((get) =>
+    AsyncResult.getOrElse(get(statusAtom), () => "pending" as Connection.CloudAdoptionStatus),
+  ).pipe(Atom.withLabel("cloud-environment-adoption-status"));
 }

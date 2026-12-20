@@ -85,6 +85,8 @@ export interface CloudAccountHandlers<S extends CloudAccountSource> {
     readonly isAccountTransition: boolean;
   }) => void;
   readonly onSignOutTransition?: () => void;
+  readonly onStateChange?: (state: CloudAccountState) => void;
+  readonly onLaunchUnavailable?: () => void;
   /** Releases credentials when the service stops observing a Clerk instance. */
   readonly detach: () => void;
 }
@@ -120,6 +122,10 @@ export function createCloudAccountService<S extends CloudAccountSource>(
 ): CloudAccountService<S> {
   let attached: { readonly source: S; readonly unsubscribe: () => void } | null = null;
   let state: CloudAccountState = { _tag: "Unobserved" };
+  const setState = (next: CloudAccountState) => {
+    state = next;
+    handlers.onStateChange?.(next);
+  };
   // Bumped on every account change so a superseded activation never applies.
   let generation = 0;
   let tail: Promise<void> = Promise.resolve();
@@ -147,7 +153,7 @@ export function createCloudAccountService<S extends CloudAccountSource>(
   const activate = (source: S, step: CloudAccountSignIn, wasActive: boolean) => {
     const activation = generation;
     const isCurrent = () => activation === generation;
-    state = { _tag: "Activating", accountId: step.accountId };
+    setState({ _tag: "Activating", accountId: step.accountId });
     if (step.switchFromAccountId !== null) handlers.deactivate();
     enqueue("cloud account activation", async () => {
       try {
@@ -157,11 +163,11 @@ export function createCloudAccountService<S extends CloudAccountSource>(
         if (!isCurrent()) return;
         await handlers.prepare?.({ source, accountId: step.accountId, isCurrent });
       } catch (error) {
-        if (isCurrent()) state = { _tag: "Failed", accountId: step.accountId, step, wasActive };
+        if (isCurrent()) setState({ _tag: "Failed", accountId: step.accountId, step, wasActive });
         throw error;
       }
       if (!isCurrent()) return;
-      state = { _tag: "Active", accountId: step.accountId };
+      setState({ _tag: "Active", accountId: step.accountId });
       handlers.activate({
         source,
         accountId: step.accountId,
@@ -183,7 +189,7 @@ export function createCloudAccountService<S extends CloudAccountSource>(
     const wasActive = previousState._tag === "Active";
 
     if (step._tag === "SignOut") {
-      state = { _tag: "SignedOut" };
+      setState({ _tag: "SignedOut" });
       if (step.isAccountTransition) handlers.onSignOutTransition?.();
       handlers.deactivate();
       enqueue("cloud account cleanup", () =>
@@ -200,7 +206,7 @@ export function createCloudAccountService<S extends CloudAccountSource>(
     attached.unsubscribe();
     attached = null;
     generation += 1;
-    state = { _tag: "Unobserved" };
+    setState({ _tag: "Unobserved" });
     handlers.detach();
   };
 
@@ -221,6 +227,7 @@ export function createCloudAccountService<S extends CloudAccountSource>(
             state._tag === "Unobserved" &&
             !isClientFromClerkApi(resources.client)
           ) {
+            handlers.onLaunchUnavailable?.();
             return;
           }
           observe(source, next);

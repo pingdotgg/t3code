@@ -1,4 +1,5 @@
 import type { RelayEnvironmentStatusResponse } from "@t3tools/contracts/relay";
+import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -77,20 +78,32 @@ export const watchDiscoveredCompatibility = Effect.fn("connection.watchDiscovere
  * connects to all of them. A listing saves only in the relay generation it started in, so a
  * listing still in memory does not undo the sign-out cleanup.
  */
+export type CloudAdoptionStatus = "pending" | "unauthenticated" | "settled" | "unavailable";
+
+export class CloudEnvironmentAdoption extends Context.Service<
+  CloudEnvironmentAdoption,
+  {
+    readonly status: SubscriptionRef.SubscriptionRef<CloudAdoptionStatus>;
+  }
+>()("@t3tools/client-runtime/connection/layer/CloudEnvironmentAdoption") {}
+
 export const adoptDiscoveredEnvironments = Effect.fn("connection.adoptDiscoveredEnvironments")(
-  function* () {
+  function* (adoptionStatus?: SubscriptionRef.SubscriptionRef<CloudAdoptionStatus>) {
     const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
     const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
     // Unset until a listing starts here: what discovery already holds may predate a sign-out.
     let listingGeneration: number | undefined;
     let asked = false;
     const scope = yield* Effect.scope;
+    const setStatus = (next: CloudAdoptionStatus) =>
+      adoptionStatus === undefined ? Effect.void : SubscriptionRef.set(adoptionStatus, next);
     yield* SubscriptionRef.changes(discovery.state).pipe(
       // Stamped ahead of the buffer, so a listing that waits behind a slow save keeps the
       // generation it started in and a sign-out cleanup in between still rejects it.
       Stream.mapEffect(
         Effect.fnUntraced(function* (current) {
-          if (!asked) {
+          const initialReplay = !asked;
+          if (initialReplay) {
             // The first state replays what discovery holds. Discovery lists only on request, and
             // nothing else asks before a settings page opens, so ask once this subscription is live.
             asked = true;
@@ -99,13 +112,27 @@ export const adoptDiscoveredEnvironments = Effect.fn("connection.adoptDiscovered
             // Only a refresh that starts. A reset or an offline update is not a new listing.
             listingGeneration = yield* registry.relayGeneration;
           }
-          return { current, generation: listingGeneration };
+          return { current, generation: listingGeneration, initialReplay };
         }),
       ),
       Stream.buffer({ capacity: "unbounded" }),
       Stream.runForEach(
-        Effect.fnUntraced(function* ({ current, generation }) {
-          if (!current.listed || generation === undefined) return;
+        Effect.fnUntraced(function* ({ current, generation, initialReplay }) {
+          const nextStatus: CloudAdoptionStatus | null = initialReplay
+            ? null
+            : current.refreshing
+              ? "pending"
+              : current.listed && generation !== undefined
+                ? "settled"
+                : current.unauthenticated
+                  ? "unauthenticated"
+                  : current.offline || Option.isSome(current.error)
+                    ? "unavailable"
+                    : "pending";
+          if (!current.listed || generation === undefined) {
+            if (nextStatus !== null) yield* setStatus(nextStatus);
+            return;
+          }
           const saved = yield* SubscriptionRef.get(registry.entries);
           for (const { environment, availability, status } of current.environments.values()) {
             const environmentId = environment.environmentId;
@@ -136,6 +163,7 @@ export const adoptDiscoveredEnvironments = Effect.fn("connection.adoptDiscovered
                 ),
               );
           }
+          if (nextStatus !== null) yield* setStatus(nextStatus);
         }),
       ),
     );
@@ -159,9 +187,16 @@ export function layerWithOptions(options: ConnectionLayerOptions) {
   );
   const layerRegistry = EnvironmentRegistry.layer.pipe(Layer.provide(layerDriver));
   const layerOnboarding = ConnectionOnboarding.layer.pipe(Layer.provide(layerRegistry));
+  const layerCloudAdoption = Layer.effect(
+    CloudEnvironmentAdoption,
+    SubscriptionRef.make<CloudAdoptionStatus>("pending").pipe(
+      Effect.map((status) => CloudEnvironmentAdoption.of({ status })),
+    ),
+  );
   const layerConnectionServices = Layer.mergeAll(
     layerRegistry,
     RelayEnvironmentDiscovery.layer,
+    layerCloudAdoption,
     layerOnboarding,
     ConnectionResolver.layer,
   );
@@ -169,6 +204,7 @@ export function layerWithOptions(options: ConnectionLayerOptions) {
     Effect.gen(function* () {
       const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
       const platformSource = yield* PlatformConnectionSource.PlatformConnectionSource;
+      const cloudAdoption = yield* CloudEnvironmentAdoption;
       yield* watchDiscoveredCompatibility().pipe(Effect.forkScoped);
       yield* registry.start;
       // Platform environments are applied first, or this machine's own environment, which the
@@ -187,7 +223,7 @@ export function layerWithOptions(options: ConnectionLayerOptions) {
       );
       yield* Deferred.await(platformApplied).pipe(
         Effect.timeoutOption("10 seconds"),
-        Effect.andThen(adoptDiscoveredEnvironments()),
+        Effect.andThen(adoptDiscoveredEnvironments(cloudAdoption.status)),
         Effect.forkScoped,
       );
     }).pipe(Effect.withSpan("clientRuntime.connection.application.start")),
