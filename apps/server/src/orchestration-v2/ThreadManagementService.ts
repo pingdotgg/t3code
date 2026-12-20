@@ -2454,6 +2454,15 @@ const layerThreadWorktreeRestoreNoop = Layer.succeed(ThreadWorktreeRestore, {
   ) {
     return yield* setup;
   }),
+  restoreAndRunSetup: Effect.fn("ThreadWorktreeRestore.restoreAndRunSetup")(function* <A, E, R>(
+    _thread: unknown,
+    options: {
+      readonly claimSetup: Effect.Effect<boolean>;
+      readonly setup: Effect.Effect<A, E, R>;
+    },
+  ) {
+    return (yield* options.claimSetup) ? yield* options.setup : undefined;
+  }),
 });
 
 const layerCommandOutputPassThrough = Layer.mock(CommandOutputHub.CommandOutputHub)({

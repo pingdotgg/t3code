@@ -775,8 +775,7 @@ export function makeWireBenchmarkServicesLayer(input: WireBenchmarkServicesInput
   ).pipe(Layer.provideMerge(stageProjectsAndWorkspaces));
 
   return Layer.mergeAll(
-    ThreadLaunchService.layer,
-    layerThreadWorktreeRestore,
+    ThreadLaunchService.layer.pipe(Layer.provideMerge(layerThreadWorktreeRestore)),
     VcsStatusBroadcaster.layer.pipe(
       Layer.provide(
         Layer.succeed(

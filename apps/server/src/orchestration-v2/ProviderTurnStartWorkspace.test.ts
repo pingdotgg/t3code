@@ -24,7 +24,7 @@ import * as WorktreeRestore from "../workspace/restoreMissingWorktree.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
-import { withTurnStartLease } from "../workspace/workspaceLease.ts";
+import { withTerminalLease, withTurnStartLease } from "../workspace/workspaceLease.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { layerRealGit } from "../../testkit/ProviderTurnStartFixtures.ts";
@@ -454,5 +454,64 @@ it.effect.each([
       yield* scenario === "setup marker write failure"
         ? retry
         : retry.pipe(Effect.provide(Layer.fresh(layerRestore)));
+    }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect(
+  "coordinates restored setup claims across retries and turn starts without holding the workspace lease",
+  () =>
+    Effect.gen(function* () {
+      const { worktreePath, restore, thread } = yield* fixture;
+      // Denied callers restore without claiming and leave pending setup for authorized threads.
+      assert.isUndefined(
+        yield* restore.restoreAndRunSetup(thread, {
+          claimSetup: Effect.succeed(false),
+          setup: Effect.die("denied caller must not run setup"),
+          onAwaitedSetupCompleted: Effect.die("denied caller must not await setup"),
+          mapAwaitedFailure: (cause) => cause,
+        }),
+      );
+      assert.equal((yield* restore.pendingSetup(thread))?.worktreePath, worktreePath);
+
+      const entered = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      let runs = 0;
+      const first = yield* restore
+        .restoreAndRunSetup(thread, {
+          claimSetup: Effect.succeed(true),
+          setup: Effect.gen(function* () {
+            runs++;
+            // Opening a setup terminal needs the shared workspace lease.
+            yield* withTerminalLease(worktreePath, Effect.void);
+            yield* Deferred.succeed(entered, undefined);
+            yield* Deferred.await(release);
+            yield* restore.setupDone(worktreePath);
+            return "ran";
+          }),
+          onAwaitedSetupCompleted: Effect.succeed("awaited"),
+          mapAwaitedFailure: (cause) => cause,
+        })
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.await(entered);
+      // Provider startup sees no unclaimed pending setup while the retry holds the claim.
+      assert.isUndefined(yield* restore.pendingSetup(thread));
+      assert.isUndefined(
+        yield* restore.runSetupOnce(worktreePath, Effect.die("duplicate setup"), {
+          recreated: false,
+        }),
+      );
+      const second = yield* restore
+        .restoreAndRunSetup(thread, {
+          claimSetup: Effect.succeed(true),
+          setup: Effect.die("waiting retry must not run duplicate setup"),
+          onAwaitedSetupCompleted: Effect.succeed("awaited"),
+          mapAwaitedFailure: (cause) => cause,
+        })
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.succeed(release, undefined);
+      assert.equal(yield* Fiber.join(first), "ran");
+      assert.equal(yield* Fiber.join(second), "awaited");
+      assert.equal(runs, 1);
+      assert.isUndefined(yield* restore.pendingSetup(thread));
     }).pipe(Effect.provide(layerTest)),
 );

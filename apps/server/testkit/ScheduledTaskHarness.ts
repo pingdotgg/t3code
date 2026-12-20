@@ -58,6 +58,7 @@ import * as GitVcsDriver from "../src/vcs/GitVcsDriver.ts";
 import * as VcsDriverRegistry from "../src/vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../src/vcs/VcsProcess.ts";
 import * as LayoutCommandApprovals from "../src/workspace/LayoutCommandApprovals.ts";
+import * as WorktreeRestore from "../src/workspace/restoreMissingWorktree.ts";
 import * as TaskFolders from "../src/workspace/TaskFolders.ts";
 import * as TaskFolderStore from "../src/workspace/TaskFolderStore.ts";
 import * as WorkspacePaths from "../src/workspace/WorkspacePaths.ts";
@@ -316,6 +317,9 @@ function makeScheduledTaskDepsLayer(options: ScheduledTaskDepsOptions = {}) {
         layerCheckpointStore,
         layerTerminalManager,
         layerTaskFolders,
+        WorktreeRestore.layerThreadWorktreeRestore.pipe(
+          Layer.provide(Layer.mergeAll(layerConfig, layerProjectService, layerTaskFolders)),
+        ),
         WorktreeSetupTracker.layer,
         ProviderRegistry.layerEmpty,
         ProjectCloneTracker.layer.pipe(

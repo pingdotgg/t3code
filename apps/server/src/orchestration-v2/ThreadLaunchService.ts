@@ -364,11 +364,7 @@ const make = Effect.gen(function* () {
   const eventSink = yield* EventSink.EventSinkV2;
   const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
   const taskFolders = yield* TaskFolders.TaskFolders;
-  // Optional so test layers without ThreadWorktreeRestore still use the shared restore helper.
-  const worktreeRestore = yield* Effect.serviceOption(WorktreeRestore.ThreadWorktreeRestore);
-  const restoreMissingWorktree = yield* WorktreeRestore.makeRestoreMissingWorktree(
-    Option.isSome(worktreeRestore) ? worktreeRestore.value.markSetupPending : () => Effect.void,
-  );
+  const worktreeRestore = yield* WorktreeRestore.ThreadWorktreeRestore;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -1046,10 +1042,253 @@ const make = Effect.gen(function* () {
         yield* leftOutDetail === undefined
           ? setupTracker.stageStatus(threadId, "checkout", "done")
           : setupTracker.stageStatus(threadId, "checkout", "warning", leftOutDetail);
-      } else if (worktreePath !== null) {
-        yield* withWorkspaceLease(
-          path.resolve(worktreePath),
-          restoreMissingWorktree(
+      }
+
+      const recordWorkspaceAndBranchRename = Effect.gen(function* () {
+        // Do not rewrite reused worktrees; that could undo the original branch rename.
+        if (reused === undefined) {
+          // An existing worktree launched without a branch records its checkout's. Kept out of
+          // `branch` so a checkout on a temporary branch is not renamed below.
+          const recordedBranch =
+            branch ??
+            (worktreePath === null
+              ? null
+              : yield* git.currentBranch(worktreePath).pipe(Effect.orElseSucceed(() => null)));
+          yield* threads
+            .dispatch({
+              type: "thread.metadata.update",
+              commandId: CommandId.make(`${input.commandId}:workspace`),
+              threadId,
+              branch: recordedBranch,
+              worktreePath,
+            })
+            .pipe(
+              Effect.mapError(mapError(input, "update-thread", threadId)),
+              Effect.tap(() =>
+                Effect.sync(() => {
+                  workspaceRecorded = true;
+                }),
+              ),
+              Effect.uninterruptible,
+            );
+        } else {
+          workspaceRecorded = true;
+        }
+
+        if (
+          reused === undefined &&
+          worktreePath !== null &&
+          branch !== null &&
+          initialMessage !== undefined &&
+          (generatedTemporaryBranch || isTemporaryWorktreeBranch(branch))
+        ) {
+          const oldBranch = branch;
+          const worktreeCwd = worktreePath;
+          const generatedName =
+            branchName === null
+              ? generateBranchNameFor(worktreeCwd, initialMessage)
+              : Fiber.join(branchName);
+          branchRename = yield* generatedName.pipe(
+            Effect.flatMap(({ branch: newBranch }) =>
+              Effect.gen(function* () {
+                // Finish the rename and all shared thread updates before cleanup or retry.
+                const renamed =
+                  createdTaskFolder === null
+                    ? yield* git.renameBranch({ cwd: worktreeCwd, oldBranch, newBranch })
+                    : yield* taskFolders.renameBranch({
+                        root: createdTaskFolder,
+                        oldBranch,
+                        newBranch,
+                      });
+                createdBranch = renamed.branch;
+                yield* threads
+                  .dispatch({
+                    type: "thread.metadata.update",
+                    commandId: CommandId.make(`${input.commandId}:branch-rename`),
+                    threadId,
+                    branch: renamed.branch,
+                    worktreePath: worktreeCwd,
+                    expectedBranch: oldBranch,
+                    expectedWorktreePath: worktreeCwd,
+                  })
+                  .pipe(
+                    Effect.catchCause((cause) =>
+                      Effect.logWarning("Parent thread worktree branch update failed", {
+                        threadId,
+                        cause,
+                      }),
+                    ),
+                  );
+                // Update parents first so children inherit names; reread each pass for newly updated descendants.
+                const visited = new Set([threadId]);
+                while (true) {
+                  const snapshot = yield* threads.getShellSnapshot({ worktreePath: worktreeCwd });
+                  const sharing = [...snapshot.threads, ...snapshot.archivedThreads].filter(
+                    (thread) => !visited.has(thread.id) && thread.branch === oldBranch,
+                  );
+                  if (sharing.length === 0) break;
+                  for (const thread of sharing) {
+                    visited.add(thread.id);
+                    yield* threads
+                      .dispatch({
+                        type: "thread.metadata.update",
+                        commandId: CommandId.make(`${input.commandId}:branch-rename:${thread.id}`),
+                        threadId: thread.id,
+                        branch: renamed.branch,
+                        expectedBranch: oldBranch,
+                        expectedWorktreePath: worktreeCwd,
+                      })
+                      .pipe(
+                        Effect.catchCause((cause) =>
+                          Effect.logWarning("Shared thread worktree branch update failed", {
+                            threadId: thread.id,
+                            cause,
+                          }),
+                        ),
+                      );
+                  }
+                }
+              }).pipe(Effect.uninterruptible),
+            ),
+            Effect.catchCause((cause) =>
+              Effect.logWarning("Thread worktree branch rename failed", {
+                commandId: input.commandId,
+                threadId,
+                oldBranch,
+                cause,
+              }).pipe(
+                Effect.andThen(
+                  runId === null || Cause.hasInterruptsOnly(cause)
+                    ? Effect.void
+                    : recordBranchRenameFailure(threadId, runId, oldBranch, cause),
+                ),
+              ),
+            ),
+            Effect.forkIn(preparationScope),
+          );
+        } else {
+          yield* stopBranchName;
+        }
+      });
+
+      const reportSetupProgress =
+        runId === null || worktreePath === null
+          ? Effect.void
+          : threads
+              .dispatch({
+                type: "prepared-run.progress",
+                commandId: CommandId.make(`${input.commandId}:progress:setup`),
+                threadId,
+                runId,
+                phase: "setup",
+              })
+              .pipe(Effect.mapError(mapError(input, "update-thread", threadId)));
+
+      const runSetupScript = Effect.fnUntraced(function* (clearPendingSetup: boolean) {
+        yield* reportSetupProgress;
+        yield* setupTracker.stageStatus(threadId, "setup-script", "running");
+        const setupPermitted = worktreePath !== null && (yield* projectCommandsNow) === "permitted";
+        const setup =
+          worktreePath === null || !setupPermitted
+            ? ({ status: "no-script" } as const)
+            : yield* setupScripts
+                .runForThread({
+                  threadId,
+                  projectId: input.projectId,
+                  projectCwd: project.workspaceRoot,
+                  worktreePath,
+                  canWriteCommand: projectCommandsNow.pipe(
+                    Effect.map((policy) => policy === "permitted"),
+                  ),
+                  ...(tracked
+                    ? {
+                        observeCompletion: {
+                          onOutputLine: (line: string) =>
+                            setupTracker.appendTail(threadId, "setup-script", line),
+                        },
+                      }
+                    : {}),
+                  project: {
+                    id: project.id,
+                    workspaceRoot: project.workspaceRoot,
+                    scripts: project.scripts,
+                  },
+                })
+                .pipe(Effect.mapError(mapError(input, "run-setup-script", threadId)));
+
+        let asyncSetupWait: Effect.Effect<void> = Effect.void;
+        let setupSkipped = !setupPermitted || setup.status === "skipped-for-link";
+        if (setup.status === "started") {
+          setupTerminalId = setup.terminalId;
+          yield* setupTracker.update(threadId, (snapshot) => ({
+            ...snapshot,
+            setupScript: {
+              name: setup.scriptName,
+              command: setup.scriptCommand,
+              terminalId: setup.terminalId,
+            },
+          }));
+          if (setup.completion) {
+            const awaitCompletion = Effect.gen(function* () {
+              const completion = yield* setup.completion!;
+              if (completion.skipped) {
+                setupSkipped = true;
+                if (clearPendingSetup && setup.async && worktreePath !== null) {
+                  yield* worktreeRestore.markSetupPending(worktreePath);
+                }
+                yield* setupTracker.stageStatus(threadId, "setup-script", "skipped");
+                return;
+              }
+              // A composer may have scanned the worktree before the script linked its skills.
+              yield* providerRegistry.rescanWorkspace(setup.cwd);
+              yield* setupTracker.stageStatus(
+                threadId,
+                "setup-script",
+                completion.exitCode === 0 ? "done" : "failed",
+                `exited with ${completion.exitCode ?? "no exit code"}`,
+              );
+              if (completion.exitCode !== 0 && !setup.async)
+                return yield* mapError(
+                  input,
+                  "run-setup-script",
+                  threadId,
+                )(`Setup script exited with ${completion.exitCode ?? "no exit code"}.`);
+            });
+            if (setup.async) {
+              // Record the result when the script ends, not after the agent starts.
+              const asyncSetup = yield* awaitCompletion.pipe(
+                Effect.catchCause((cause) =>
+                  setupTracker.stageStatus(
+                    threadId,
+                    "setup-script",
+                    "failed",
+                    failureDetail(Cause.squash(cause)),
+                  ),
+                ),
+                Effect.forkChild,
+              );
+              asyncSetupWait = Fiber.join(asyncSetup);
+            } else {
+              yield* awaitCompletion;
+            }
+          } else {
+            yield* setupTracker.stageStatus(threadId, "setup-script", "done");
+          }
+        } else {
+          yield* setupTracker.stageStatus(threadId, "setup-script", "skipped");
+        }
+        if (clearPendingSetup && worktreePath !== null && !setupSkipped) {
+          yield* worktreeRestore
+            .setupDone(worktreePath)
+            .pipe(Effect.mapError(mapError(input, "run-setup-script", threadId)));
+        }
+        return asyncSetupWait;
+      });
+
+      let awaitAsyncSetup: Effect.Effect<void> = Effect.void;
+      if (input.workspaceStrategy.type === "existing_worktree" && worktreePath !== null) {
+        const claimed = yield* worktreeRestore
+          .restoreAndRunSetup(
             {
               id: threadId,
               projectId: input.projectId,
@@ -1057,252 +1296,35 @@ const make = Effect.gen(function* () {
               branch,
               linkOrigin: input.linkOrigin,
             },
-            { projectCommands: projectCommandsNow },
-          ).pipe(
-            Effect.tap((restored) =>
-              restored !== undefined && Option.isSome(worktreeRestore)
-                ? Effect.uninterruptible(
-                    worktreeRestore.value.markSetupPending(restored.worktreePath),
-                  )
-                : Effect.void,
-            ),
-          ),
-        ).pipe(Effect.mapError(mapError(input, "provision-worktree", threadId)));
-      }
-
-      // Do not rewrite reused worktrees; that could undo the original branch rename.
-      if (reused === undefined) {
-        // An existing worktree launched without a branch records its checkout's. Kept out of
-        // `branch` so a checkout on a temporary branch is not renamed below.
-        const recordedBranch =
-          branch ??
-          (worktreePath === null
-            ? null
-            : yield* git.currentBranch(worktreePath).pipe(Effect.orElseSucceed(() => null)));
-        yield* threads
-          .dispatch({
-            type: "thread.metadata.update",
-            commandId: CommandId.make(`${input.commandId}:workspace`),
-            threadId,
-            branch: recordedBranch,
-            worktreePath,
-          })
+            {
+              projectCommands: projectCommandsNow,
+              claimSetup: projectCommandsNow.pipe(Effect.map((policy) => policy === "permitted")),
+              setup: recordWorkspaceAndBranchRename.pipe(Effect.andThen(runSetupScript(true))),
+              onAwaitedSetupCompleted: recordWorkspaceAndBranchRename.pipe(
+                Effect.andThen(reportSetupProgress),
+                Effect.andThen(setupTracker.stageStatus(threadId, "setup-script", "done")),
+                Effect.as(Effect.void),
+              ),
+              mapAwaitedFailure: mapError(input, "run-setup-script", threadId),
+            },
+          )
           .pipe(
-            Effect.mapError(mapError(input, "update-thread", threadId)),
-            Effect.tap(() =>
-              Effect.sync(() => {
-                workspaceRecorded = true;
-              }),
+            Effect.mapError((error) =>
+              isThreadLaunchError(error)
+                ? error
+                : mapError(input, "provision-worktree", threadId)(error),
             ),
-            Effect.uninterruptible,
           );
-      } else {
-        workspaceRecorded = true;
-      }
-
-      if (
-        reused === undefined &&
-        worktreePath !== null &&
-        branch !== null &&
-        initialMessage !== undefined &&
-        (generatedTemporaryBranch || isTemporaryWorktreeBranch(branch))
-      ) {
-        const oldBranch = branch;
-        const worktreeCwd = worktreePath;
-        const generatedName =
-          branchName === null
-            ? generateBranchNameFor(worktreeCwd, initialMessage)
-            : Fiber.join(branchName);
-        branchRename = yield* generatedName.pipe(
-          Effect.flatMap(({ branch: newBranch }) =>
-            Effect.gen(function* () {
-              // Finish the rename and all shared thread updates before cleanup or retry.
-              const renamed =
-                createdTaskFolder === null
-                  ? yield* git.renameBranch({ cwd: worktreeCwd, oldBranch, newBranch })
-                  : yield* taskFolders.renameBranch({
-                      root: createdTaskFolder,
-                      oldBranch,
-                      newBranch,
-                    });
-              createdBranch = renamed.branch;
-              yield* threads
-                .dispatch({
-                  type: "thread.metadata.update",
-                  commandId: CommandId.make(`${input.commandId}:branch-rename`),
-                  threadId,
-                  branch: renamed.branch,
-                  worktreePath: worktreeCwd,
-                  expectedBranch: oldBranch,
-                  expectedWorktreePath: worktreeCwd,
-                })
-                .pipe(
-                  Effect.catchCause((cause) =>
-                    Effect.logWarning("Parent thread worktree branch update failed", {
-                      threadId,
-                      cause,
-                    }),
-                  ),
-                );
-              // Update parents first so children inherit names; reread each pass for newly updated descendants.
-              const visited = new Set([threadId]);
-              while (true) {
-                const snapshot = yield* threads.getShellSnapshot({ worktreePath: worktreeCwd });
-                const sharing = [...snapshot.threads, ...snapshot.archivedThreads].filter(
-                  (thread) => !visited.has(thread.id) && thread.branch === oldBranch,
-                );
-                if (sharing.length === 0) break;
-                for (const thread of sharing) {
-                  visited.add(thread.id);
-                  yield* threads
-                    .dispatch({
-                      type: "thread.metadata.update",
-                      commandId: CommandId.make(`${input.commandId}:branch-rename:${thread.id}`),
-                      threadId: thread.id,
-                      branch: renamed.branch,
-                      expectedBranch: oldBranch,
-                      expectedWorktreePath: worktreeCwd,
-                    })
-                    .pipe(
-                      Effect.catchCause((cause) =>
-                        Effect.logWarning("Shared thread worktree branch update failed", {
-                          threadId: thread.id,
-                          cause,
-                        }),
-                      ),
-                    );
-                }
-              }
-            }).pipe(Effect.uninterruptible),
-          ),
-          Effect.catchCause((cause) =>
-            Effect.logWarning("Thread worktree branch rename failed", {
-              commandId: input.commandId,
-              threadId,
-              oldBranch,
-              cause,
-            }).pipe(
-              Effect.andThen(
-                runId === null || Cause.hasInterruptsOnly(cause)
-                  ? Effect.void
-                  : recordBranchRenameFailure(threadId, runId, oldBranch, cause),
-              ),
-            ),
-          ),
-          Effect.forkIn(preparationScope),
-        );
-      } else {
-        yield* stopBranchName;
-      }
-
-      if (runId !== null && worktreePath !== null) {
-        yield* threads
-          .dispatch({
-            type: "prepared-run.progress",
-            commandId: CommandId.make(`${input.commandId}:progress:setup`),
-            threadId,
-            runId,
-            phase: "setup",
-          })
-          .pipe(Effect.mapError(mapError(input, "update-thread", threadId)));
-      }
-      yield* setupTracker.stageStatus(threadId, "setup-script", "running");
-      const setupPermitted = worktreePath !== null && (yield* projectCommandsNow) === "permitted";
-      const setup =
-        worktreePath === null || !setupPermitted
-          ? ({ status: "no-script" } as const)
-          : yield* setupScripts
-              .runForThread({
-                threadId,
-                projectId: input.projectId,
-                projectCwd: project.workspaceRoot,
-                worktreePath,
-                canWriteCommand: projectCommandsNow.pipe(
-                  Effect.map((policy) => policy === "permitted"),
-                ),
-                ...(tracked
-                  ? {
-                      observeCompletion: {
-                        onOutputLine: (line: string) =>
-                          setupTracker.appendTail(threadId, "setup-script", line),
-                      },
-                    }
-                  : {}),
-                project: {
-                  id: project.id,
-                  workspaceRoot: project.workspaceRoot,
-                  scripts: project.scripts,
-                },
-              })
-              .pipe(Effect.mapError(mapError(input, "run-setup-script", threadId)));
-
-      let awaitAsyncSetup = Effect.void;
-      let setupSkipped = !setupPermitted || setup.status === "skipped-for-link";
-      if (setup.status === "started") {
-        setupTerminalId = setup.terminalId;
-        yield* setupTracker.update(threadId, (snapshot) => ({
-          ...snapshot,
-          setupScript: {
-            name: setup.scriptName,
-            command: setup.scriptCommand,
-            terminalId: setup.terminalId,
-          },
-        }));
-        if (setup.completion) {
-          const awaitCompletion = Effect.gen(function* () {
-            const completion = yield* setup.completion!;
-            if (completion.skipped) {
-              setupSkipped = true;
-              yield* setupTracker.stageStatus(threadId, "setup-script", "skipped");
-              return;
-            }
-            // A composer may have scanned the worktree before the script linked its skills.
-            yield* providerRegistry.rescanWorkspace(setup.cwd);
-            yield* setupTracker.stageStatus(
-              threadId,
-              "setup-script",
-              completion.exitCode === 0 ? "done" : "failed",
-              `exited with ${completion.exitCode ?? "no exit code"}`,
-            );
-            if (completion.exitCode !== 0 && !setup.async)
-              return yield* mapError(
-                input,
-                "run-setup-script",
-                threadId,
-              )(`Setup script exited with ${completion.exitCode ?? "no exit code"}.`);
-          });
-          if (setup.async) {
-            // Record the result when the script ends, not after the agent starts.
-            const asyncSetup = yield* awaitCompletion.pipe(
-              Effect.catchCause((cause) =>
-                setupTracker.stageStatus(
-                  threadId,
-                  "setup-script",
-                  "failed",
-                  failureDetail(Cause.squash(cause)),
-                ),
-              ),
-              Effect.forkChild,
-            );
-            awaitAsyncSetup = Fiber.join(asyncSetup);
-          } else {
-            yield* awaitCompletion;
-          }
+        if (claimed === undefined) {
+          yield* recordWorkspaceAndBranchRename;
+          yield* reportSetupProgress;
+          yield* setupTracker.stageStatus(threadId, "setup-script", "skipped");
         } else {
-          yield* setupTracker.stageStatus(threadId, "setup-script", "done");
+          awaitAsyncSetup = claimed;
         }
       } else {
-        yield* setupTracker.stageStatus(threadId, "setup-script", "skipped");
-      }
-      if (
-        input.workspaceStrategy.type === "existing_worktree" &&
-        worktreePath !== null &&
-        !setupSkipped &&
-        Option.isSome(worktreeRestore)
-      ) {
-        yield* worktreeRestore.value
-          .setupDone(worktreePath)
-          .pipe(Effect.ignoreCause({ log: true }));
+        yield* recordWorkspaceAndBranchRename;
+        awaitAsyncSetup = yield* runSetupScript(false);
       }
       // The agent must start on the branch name the thread will show.
       if (branchRename !== null) yield* Fiber.join(branchRename);

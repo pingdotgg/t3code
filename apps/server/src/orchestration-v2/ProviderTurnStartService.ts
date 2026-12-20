@@ -63,7 +63,7 @@ import {
   makeRestoreMissingWorktree,
   ThreadWorktreeRestore,
 } from "../workspace/restoreMissingWorktree.ts";
-import type * as TaskFolders from "../workspace/TaskFolders.ts";
+import * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as DelegateLaunches from "./DelegateLaunches.ts";
 import * as EventSink from "./EventSink.ts";
 import { withMessageReferences } from "./NotificationMailbox.ts";
@@ -505,6 +505,32 @@ export const layer: Layer.Layer<
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
     const backgroundCompactions = yield* BackgroundCompactionService.BackgroundCompactions;
     const serverSettings = yield* ServerSettings.ServerSettingsService;
+    const maxRuntimeMode = serverSettings.managedPolicy?.limits?.maxRuntimeMode;
+    const projectCommandsForTurn = Effect.fn("ProviderTurnStartService.projectCommandsForTurn")(
+      function* (
+        thread: Pick<OrchestrationV2ThreadProjection["thread"], "id" | "createdBy" | "linkOrigin">,
+        message: Pick<
+          OrchestrationV2ThreadProjection["messages"][number],
+          "createdBy" | "senderThreadId"
+        >,
+      ) {
+        if ((message.createdBy ?? thread.createdBy) !== "agent") {
+          return TaskFolders.projectCommandsForLink(thread.linkOrigin);
+        }
+        const asker = yield* projectionStore
+          .getThreadShell(message.senderThreadId ?? thread.id)
+          .pipe(
+            Effect.map((shell) => (shell === null || shell.deletedAt !== null ? null : shell)),
+            Effect.orElseSucceed(() => null),
+          );
+        // A thread that cannot be read might be below Full access, the one that asked included.
+        return TaskFolders.projectCommandsForAgent(
+          thread.linkOrigin,
+          asker ?? { runtimeMode: "approval-required", interactionMode: "default" },
+          maxRuntimeMode,
+        );
+      },
+    );
 
     // Build draining callbacks outside startup scope so they cannot retain full thread history.
     const makeRunControls = (input: {
@@ -1387,7 +1413,10 @@ export const layer: Layer.Layer<
         });
         return;
       }
-      const recreateResult = yield* Effect.result(restoreMissingWorktree(projection.thread));
+      const projectCommandsNow = projectCommandsForTurn(projection.thread, providerMessage);
+      const recreateResult = yield* Effect.result(
+        restoreMissingWorktree(projection.thread, { projectCommands: projectCommandsNow }),
+      );
       if (recreateResult._tag === "Failure") {
         if (input.willRetry === true) return yield* recreateResult.failure;
         const { worktreePath } = projection.thread;
@@ -1410,7 +1439,7 @@ export const layer: Layer.Layer<
         yield* worktreeRestore.markSetupPending(recreateResult.success.worktreePath);
       const recreated =
         recreateResult.success ?? (yield* worktreeRestore.pendingSetup(projection.thread));
-      if (recreated !== undefined) {
+      if (recreated !== undefined && (yield* projectCommandsNow) === "permitted") {
         const { project, worktreePath } = recreated;
         // Opening the setup terminal takes its own workspace lease.
         return {
@@ -1419,19 +1448,32 @@ export const layer: Layer.Layer<
               worktreeRestore.runSetupOnce(
                 worktreePath,
                 Effect.gen(function* () {
+                  if ((yield* projectCommandsNow) !== "permitted") return;
                   const setup = yield* setupScripts.runForThread({
                     threadId: projection.thread.id,
                     projectId: project.id,
                     projectCwd: project.workspaceRoot,
                     worktreePath,
+                    canWriteCommand: projectCommandsNow.pipe(
+                      Effect.map((policy) => policy === "permitted"),
+                    ),
                     project,
                     observeCompletion: {},
                   });
+                  if (setup.status === "skipped-for-link") return;
                   if (setup.status === "started" && setup.completion) {
                     if (setup.async) {
-                      yield* setup.completion.pipe(Effect.forkDetach);
+                      yield* setup.completion.pipe(
+                        Effect.tap((completion) =>
+                          completion.skipped
+                            ? worktreeRestore.markSetupPending(worktreePath)
+                            : Effect.void,
+                        ),
+                        Effect.forkDetach,
+                      );
                     } else {
-                      const { exitCode } = yield* setup.completion;
+                      const { exitCode, skipped } = yield* setup.completion;
+                      if (skipped) return;
                       if (Option.isSome(providerRegistry)) {
                         yield* providerRegistry.value.rescanWorkspace(worktreePath);
                       }

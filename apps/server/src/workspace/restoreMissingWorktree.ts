@@ -5,10 +5,13 @@ import {
   type ProjectId,
   type TerminalCwdNotFoundError,
 } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
+import * as Deferred from "effect/Deferred";
 import * as Hex from "effect/encoding/Hex";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -428,12 +431,22 @@ type RestoreError =
   | WorktreeRecreateNoBaseError
   | TaskFolders.TaskFolderCheckoutBlockedError;
 
+interface RestoreWorktreeOptions {
+  readonly projectCommands?: TaskFolders.ProjectCommandsNow;
+}
+
 export class ThreadWorktreeRestore extends Context.Service<
   ThreadWorktreeRestore,
   {
-    readonly restore: (thread: WorktreeThread) => Effect.Effect<void, RestoreError>;
+    readonly restore: (
+      thread: WorktreeThread,
+      options?: RestoreWorktreeOptions,
+    ) => Effect.Effect<void, RestoreError>;
     /** `restore` for a caller already holding the worktree's workspace lease. */
-    readonly restoreLeased: (thread: WorktreeThread) => Effect.Effect<void, RestoreError>;
+    readonly restoreLeased: (
+      thread: WorktreeThread,
+      options?: RestoreWorktreeOptions,
+    ) => Effect.Effect<void, RestoreError>;
     /** Records that a recreated checkout still needs its setup. */
     readonly markSetupPending: (worktreePath: string) => Effect.Effect<void>;
     /** A checkout this service recreated whose setup has not succeeded yet. */
@@ -450,6 +463,20 @@ export class ThreadWorktreeRestore extends Context.Service<
       setup: Effect.Effect<A, E, R>,
       options: { readonly recreated: boolean },
     ) => Effect.Effect<A | undefined, E, R>;
+    /**
+     * Restores a missing checkout under its workspace lease, then either claims the checkout's
+     * setup slot before releasing that lease and runs `setup`, or awaits an in-flight setup
+     * outside the lease. When `claimSetup` is false, restores without claiming or running `setup`.
+     */
+    readonly restoreAndRunSetup: <A, E, R>(
+      thread: WorktreeThread,
+      options: RestoreWorktreeOptions & {
+        readonly claimSetup: Effect.Effect<boolean>;
+        readonly setup: Effect.Effect<A, E, R>;
+        readonly onAwaitedSetupCompleted: Effect.Effect<A, E, R>;
+        readonly mapAwaitedFailure: (cause: unknown) => E;
+      },
+    ) => Effect.Effect<A | undefined, RestoreError | E, R>;
   }
 >()("t3/workspace/restoreMissingWorktree/ThreadWorktreeRestore") {}
 
@@ -472,10 +499,30 @@ export const layerThreadWorktreeRestore = Layer.effect(
           .digest(Digest.sha256, new TextEncoder().encode(path.resolve(worktreePath)))
           .pipe(Effect.map((hash) => path.join(pendingSetupDir, Hex.encode(hash)))),
     );
+    interface ActiveSetup {
+      readonly done: Deferred.Deferred<Exit.Exit<boolean, unknown>>;
+      completed: boolean;
+    }
     // The marker stays until setup succeeds, so this keeps a second thread sharing the checkout
-    // from starting the same setup while the first one runs.
-    const setupRunning = new Set<string>();
+    // from starting the same setup while the first one runs and lets retries await its outcome.
+    const setupRunning = new Map<string, ActiveSetup>();
     const setupPendingInMemory = new Set<string>();
+    const releaseSetupClaim = (
+      key: string,
+      active: ActiveSetup,
+      exit: Exit.Exit<unknown, unknown>,
+    ) =>
+      Effect.sync(() => {
+        setupRunning.delete(key);
+      }).pipe(
+        Effect.andThen(
+          Deferred.succeed(
+            active.done,
+            Exit.isSuccess(exit) ? Exit.succeed(active.completed) : Exit.failCause(exit.cause),
+          ),
+        ),
+        Effect.asVoid,
+      );
     const hasPendingSetup = (worktreePath: string) =>
       setupPendingInMemory.has(path.resolve(worktreePath))
         ? Effect.succeed(true)
@@ -500,18 +547,19 @@ export const layerThreadWorktreeRestore = Layer.effect(
     });
     const restore = yield* makeRestoreMissingWorktree(markSetupPending);
     const restoreLeased = Effect.fn("ThreadWorktreeRestore.restoreLeased")(
-      function* (thread: WorktreeThread) {
-        const result = yield* restore(thread);
+      function* (thread: WorktreeThread, options?: RestoreWorktreeOptions) {
+        const result = yield* restore(thread, options);
         if (result !== undefined) yield* markSetupPending(result.worktreePath);
       },
       // A cancelled request must not leave a recreated checkout without its pending setup.
       Effect.uninterruptible,
     );
     return {
-      restore: Effect.fn("ThreadWorktreeRestore.restore")((thread: WorktreeThread) =>
-        thread.worktreePath === null
-          ? restoreLeased(thread)
-          : withWorkspaceLease(path.resolve(thread.worktreePath), restoreLeased(thread)),
+      restore: Effect.fn("ThreadWorktreeRestore.restore")(
+        (thread: WorktreeThread, options?: RestoreWorktreeOptions) =>
+          thread.worktreePath === null
+            ? restoreLeased(thread, options)
+            : withWorkspaceLease(path.resolve(thread.worktreePath), restoreLeased(thread, options)),
       ),
       restoreLeased,
       markSetupPending,
@@ -530,6 +578,7 @@ export const layerThreadWorktreeRestore = Layer.effect(
       }),
       // A marker left behind would rerun setup on the retried start, so this fails instead.
       setupDone: Effect.fn("ThreadWorktreeRestore.setupDone")(function* (worktreePath: string) {
+        const key = path.resolve(worktreePath);
         const marker = yield* pendingSetupMarker(worktreePath);
         yield* fileSystem.remove(marker, { force: true }).pipe(
           // A regular file in place of the setup directory means the marker cannot exist.
@@ -541,7 +590,9 @@ export const layerThreadWorktreeRestore = Layer.effect(
             () => Effect.void,
           ),
         );
-        setupPendingInMemory.delete(path.resolve(worktreePath));
+        setupPendingInMemory.delete(key);
+        const active = setupRunning.get(key);
+        if (active !== undefined) active.completed = true;
       }),
       runSetupOnce: Effect.fn("ThreadWorktreeRestore.runSetupOnce")(function* <A, E, R>(
         worktreePath: string,
@@ -550,18 +601,90 @@ export const layerThreadWorktreeRestore = Layer.effect(
       ) {
         const key = path.resolve(worktreePath);
         return yield* Effect.acquireUseRelease(
-          Effect.sync(() => !setupRunning.has(key) && setupRunning.add(key).has(key)),
+          Effect.sync(() => {
+            if (setupRunning.has(key)) return null;
+            const active: ActiveSetup = { done: Deferred.makeUnsafe(), completed: false };
+            setupRunning.set(key, active);
+            return active;
+          }),
           // Another thread may have read the marker before this one's setup finished.
-          (claimed): Effect.Effect<A | undefined, E, R> =>
-            !claimed
+          (active): Effect.Effect<A | undefined, E, R> =>
+            active === null
               ? Effect.undefined
               : recreated
                 ? setup
                 : Effect.flatMap(hasPendingSetup(worktreePath), (pending) =>
                     pending ? setup : Effect.undefined,
                   ),
-          (claimed) => Effect.sync(() => claimed && setupRunning.delete(key)),
+          (active, exit) => (active === null ? Effect.void : releaseSetupClaim(key, active, exit)),
         );
+      }),
+      restoreAndRunSetup: Effect.fn("ThreadWorktreeRestore.restoreAndRunSetup")(function* <A, E, R>(
+        thread: WorktreeThread,
+        options: RestoreWorktreeOptions & {
+          readonly claimSetup: Effect.Effect<boolean>;
+          readonly setup: Effect.Effect<A, E, R>;
+          readonly onAwaitedSetupCompleted: Effect.Effect<A, E, R>;
+          readonly mapAwaitedFailure: (cause: unknown) => E;
+        },
+      ) {
+        if (thread.worktreePath === null) return undefined;
+        const key = path.resolve(thread.worktreePath);
+        type Step =
+          | { readonly done: true; readonly value: A | undefined }
+          | { readonly done: false };
+        while (true) {
+          const permitted = yield* options.claimSetup;
+          const activeExisting = permitted ? setupRunning.get(key) : undefined;
+          const result = yield* Effect.acquireUseRelease(
+            activeExisting !== undefined
+              ? Effect.succeed({
+                  status: "running" as const,
+                  awaitDone: Deferred.await(activeExisting.done),
+                })
+              : withWorkspaceLease(
+                  key,
+                  Effect.gen(function* () {
+                    yield* restoreLeased(thread, options);
+                    if (!permitted) return { status: "unclaimed" as const };
+                    const existing = setupRunning.get(key);
+                    if (existing !== undefined) {
+                      return {
+                        status: "running" as const,
+                        awaitDone: Deferred.await(existing.done),
+                      };
+                    }
+                    const active: ActiveSetup = { done: Deferred.makeUnsafe(), completed: false };
+                    setupRunning.set(key, active);
+                    return { status: "claimed" as const, active };
+                  }),
+                ),
+            (acquired): Effect.Effect<Step, RestoreError | E, R> =>
+              Effect.gen(function* () {
+                if (acquired.status === "unclaimed") {
+                  return { done: true, value: undefined };
+                }
+                if (acquired.status === "claimed") {
+                  return { done: true, value: yield* options.setup };
+                }
+                const exit = yield* acquired.awaitDone;
+                if (Exit.isSuccess(exit)) {
+                  return exit.value
+                    ? { done: true, value: yield* options.onAwaitedSetupCompleted }
+                    : { done: false };
+                }
+                if (Cause.hasInterruptsOnly(exit.cause)) {
+                  return { done: false };
+                }
+                return yield* Effect.fail(options.mapAwaitedFailure(Cause.squash(exit.cause)));
+              }),
+            (acquired, exit) =>
+              acquired.status !== "claimed"
+                ? Effect.void
+                : releaseSetupClaim(key, acquired.active, exit),
+          );
+          if (result.done) return result.value;
+        }
       }),
     };
   }),
