@@ -4607,7 +4607,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             "GitVcsDriver.statusDetails.refreshIndex",
             cwd,
             [
-              // fsmonitor stays off as in every workspace read; keep leaves the untracked cache alone.
+              // Keep fsmonitor off for index writes and leave the untracked cache alone.
               "-c",
               "core.fsmonitor=false",
               "-c",
@@ -4703,7 +4703,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             "config",
             "--null",
             "--get-regexp",
-            "^(status\\.showuntrackedfiles|core\\.trustctime|core\\.checkstat)$",
+            "^(status\\.showuntrackedfiles|core\\.(trustctime|checkstat|fsmonitor|untrackedcache))$",
           ],
           { allowNonZeroExit: true, env: configEnv },
         ).pipe(Effect.orElseSucceed(() => null)),
@@ -4747,8 +4747,25 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       configLookupOk &&
       /^true$/i.test(configValues.get("core.trustctime") ?? "true") &&
       /^default$/i.test(configValues.get("core.checkstat") ?? "default");
+    // Before Git 2.37 even "true" could name a hook. Pin a literal boolean so a config
+    // change between the lookup and either read cannot substitute a command.
+    const useBuiltinMonitor =
+      !includeDivergence &&
+      indexRefreshReusable &&
+      /^true$/i.test(configValues.get("core.fsmonitor") ?? "") &&
+      (yield* gitAtLeast(cwd, 37));
+    const statusConfig = useBuiltinMonitor
+      ? [
+          "-c",
+          "core.fsmonitor=true",
+          "-c",
+          /^true$/i.test(configValues.get("core.untrackedcache") ?? "")
+            ? "core.untrackedCache=true"
+            : "core.untrackedCache=false",
+        ]
+      : WORKSPACE_GIT_HARDENED_CONFIG_ARGS;
     const statusArgs = [
-      ...WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
+      ...statusConfig,
       "status",
       "--porcelain=2",
       "--branch",
@@ -4827,7 +4844,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       executeGitWithStableDiagnostics(
         "GitVcsDriver.statusDetails.numstat",
         cwd,
-        [...WORKSPACE_GIT_HARDENED_CONFIG_ARGS, "diff-index", "-M", "--numstat", "-z", ref, "--"],
+        [...statusConfig, "diff-index", "-M", "--numstat", "-z", ref, "--"],
         {
           allowNonZeroExit: true,
           maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES,
