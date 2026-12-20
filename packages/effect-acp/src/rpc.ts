@@ -403,7 +403,8 @@ export const CompatClientRpcs = RpcGroup.make(
   legacyElicitationRpc(V1_CLIENT_METHODS.session_elicitation),
   legacyElicitationRpc(V1_CLIENT_METHODS.unstable_session_elicitation),
   ConnectMcpRpc,
-  MessageMcpRpc,
+  // Decode in the handler so malformed messages get ACP invalid params instead of an RPC defect.
+  MessageMcpRpc.setPayload(Schema.Unknown),
   DisconnectMcpRpc,
   ReadTextFileV1Rpc,
   WriteTextFileV1Rpc,
