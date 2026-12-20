@@ -99,7 +99,8 @@ export function GitBranchesScreen() {
   );
   const [newBranch, setNewBranch] = useState("");
   const [baseOverride, setBaseOverride] = useState<string | null>(null);
-  const worktreeBaseBranch = baseOverride ?? currentBranch ?? target?.branch ?? "main";
+  const defaultBaseBranch = currentBranch ?? target?.branch ?? "main";
+  const worktreeBaseBranch = baseOverride ?? defaultBaseBranch;
   const baseBranch = trimAsciiWhitespace(worktreeBaseBranch);
   const [worktreeBranch, setWorktreeBranch] = useState("");
 
@@ -132,7 +133,7 @@ export function GitBranchesScreen() {
         <View key="worktree" layout={{ gap: 12 }}>
           <GroupedSection title={m(msg("New worktree"))}>
             <FieldRow
-              key={currentBranch ?? ""}
+              key={defaultBaseBranch}
               placeholder="main"
               defaultValue={worktreeBaseBranch}
               onChange={setBaseOverride}
