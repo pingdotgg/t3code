@@ -298,15 +298,15 @@ export function startAppServices(): AppRouter {
   startClientAppearance();
   startI18n();
   if (isElectron && !isLocalEnvironmentDisabled()) {
-    void ensureClientSettingsHydrated()
-      .catch(() => undefined)
-      .then(whenLocaleReady)
-      .then(async () => {
-        const panel = document.getElementById("boot-shell-progress");
-        if (!panel) return;
-        const m = await getMessages();
-        panel.dataset.connecting = m(msg("Connecting to environment"));
-      });
+    const writeConnectionLabel = async () => {
+      await whenLocaleReady();
+      const panel = document.getElementById("boot-shell-progress");
+      if (!panel) return;
+      const m = await getMessages();
+      panel.dataset.connecting = m(msg("Connecting to environment"));
+    };
+    void writeConnectionLabel();
+    void ensureClientSettingsHydrated().then(writeConnectionLabel, () => undefined);
   }
   void whenLocaleReady().then(() => startDocumentTitle(router));
   startKeybindingsUpdateToasts();
