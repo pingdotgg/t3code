@@ -76,6 +76,7 @@ import {
   environmentThreadShells,
   threadEnvironment,
 } from "../../state/threads.ts";
+import { launchingChatsAtom, withLaunchingThreads } from "../../state/threadOutbox.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ProjectFavicon } from "../../ui/ProjectFavicon.tsx";
@@ -305,6 +306,7 @@ function OpenCommandPaletteContent() {
   const projectGroupingMode = useAtomValue(preferencesAtom, (p) => p.projectGroupingMode);
   const threads = useAtomValue(paletteThreadShellsAtom);
   const navigationThreads = useAtomValue(environmentThreadShells.navigationThreadShellsAtom);
+  const launching = useAtomValue(launchingChatsAtom);
   const draft = useAtomValue(newChatDraftAtom);
   const boringSidebarEnabled = useAtomValue(preferencesAtom, (prefs) =>
     prefs.labsWarningAccepted ? prefs.boringSidebarEnabled : null,
@@ -594,7 +596,7 @@ function OpenCommandPaletteContent() {
 
     const projectGroups = sortHomeProjectScopes({
       scopes: buildHomeProjectScopes({ projects, environmentId: null, projectGroupingMode }, m),
-      threads: navigationThreads,
+      threads: withLaunchingThreads(navigationThreads, launching),
       pendingTasks: [],
       projectSortOrder: "updated_at",
     }).map(({ projectRefs, pinned, archived }) => ({
@@ -668,6 +670,7 @@ function OpenCommandPaletteContent() {
     shareWithGuestAllowed,
     canTriage,
     labelByEnvironmentId,
+    launching,
     m,
     navigationThreads,
     presentations.length,
