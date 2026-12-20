@@ -110,6 +110,12 @@ import {
 } from "../../ui/index.ts";
 import { readDiffSelection } from "../panel/diffSelection.ts";
 import { ChangeBreakdownGrid } from "../pullRequest/ChangeBreakdownGrid.ts";
+import {
+  ActorAvatar,
+  HostMark,
+  IssueStateGlyph,
+  providerPresentation,
+} from "../pullRequest/presentation.ts";
 import { LinkedThreadTarget, PanelAsk } from "../panel/panelRequest.ts";
 import { LiveLinkedThreadOpen, linkedThreadOpenOf } from "./sideThreadOpen.ts";
 import { ScriptIcon } from "../scriptIcon.ts";
@@ -2063,6 +2069,33 @@ function issueComments(h: H, m: M, count: number) {
     );
 }
 
+/** apps/web LinkedIssueRow's assignees: up to three faces, named together for a screen reader. */
+function issueAssignees(h: H, m: M, assignees: IssueDetail["assignees"]) {
+  if (assignees.length === 0) return null;
+  const names = new Intl.ListFormat(localeOf(m)).format(
+    assignees.map((assignee) => assignee.name || assignee.login),
+  );
+  const label = m(msg`Assignees: ${{ names }}`);
+  return h.span
+    .attr("role", "img")
+    .attr("aria-label", label)
+    .attr("title", label)
+    .class("flex shrink-0 items-center gap-1")
+    .children(
+      h.span
+        .class("flex items-center -space-x-1")
+        .children(
+          assignees
+            .slice(0, 3)
+            .map((assignee) =>
+              ActorAvatar(h, assignee).key(assignee.login).class("ring-1 ring-background"),
+            ),
+        ),
+      assignees.length > 3 &&
+        h.span.attr("aria-hidden", "true").children(`+${assignees.length - 3}`),
+    );
+}
+
 /** apps/web ThreadDetailsIssueRows (compact): the first linked issue, the rest behind "Show N more". */
 function issueRows(
   h: H,
@@ -2073,8 +2106,10 @@ function issueRows(
 ) {
   const [first, ...rest] = issues;
   if (first === undefined) return null;
-  const row = (link: ThreadIssueLink) =>
-    h.div
+  const row = (link: ThreadIssueLink) => {
+    const detail = detailOf(link);
+    const title = detail?.title ?? link.title;
+    return h.div
       .key(`issue:${link.url}`)
       .class("pb-1.5")
       .children(
@@ -2082,15 +2117,18 @@ function issueRows(
           .on("click", ({ meta, ctrl, shift, alt }) =>
             ThreadDetailsCardMessage.PressedIssue({ link, external: meta || ctrl || shift || alt }),
           )
-          .attr("aria-label", m(msg`Issue ${{ key: link.displayKey }}: ${{ title: link.title }}`))
-          .attr("title", link.title)
+          .attr("aria-label", m(msg`Issue ${{ key: link.displayKey }}: ${{ title }}`))
+          .attr("title", title)
           .class(ROW, "h-auto min-h-8 items-start pt-1.5 pb-0")
           .children(
-            icon(h, CircleDot, "mt-px"),
+            // apps/web's state glyph once the issue is read, the plain issue mark until then.
+            detail === null
+              ? icon(h, CircleDot, "mt-px")
+              : IssueStateGlyph(h, detail.state).class("mt-px"),
             h.span
-              .attr("dir", textDirection(link.title))
+              .attr("dir", textDirection(title))
               .class("min-w-0 flex-1 line-clamp-2 whitespace-normal text-start leading-4.5")
-              .children(link.title),
+              .children(title),
           ),
         h.div
           .class("flex h-5 min-w-0 items-center gap-1.5 ps-9 pe-2.5 text-xs text-muted-foreground")
@@ -2099,10 +2137,16 @@ function issueRows(
               .attr("aria-hidden", "true")
               .class("shrink-0 tabular-nums")
               .children(link.displayKey),
-            h.span.class("truncate").children(link.scope),
-            issueComments(h, m, detailOf(link)?.commentCount ?? 0),
+            h.span
+              .attr("role", "img")
+              .attr("aria-label", providerPresentation(link.tracker).name)
+              .class("inline-flex shrink-0")
+              .children(HostMark(h, link.tracker, "size-3 shrink-0")),
+            issueAssignees(h, m, detail?.assignees ?? []),
+            issueComments(h, m, detail?.commentCount ?? 0),
           ),
       );
+  };
   if (rest.length === 0) return row(first);
   return h.div.class("contents").children(
     row(first),
