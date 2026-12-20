@@ -364,6 +364,7 @@ describe("V2 thread find", () => {
           requestId: "question",
           answers: { q: "quixmorn please" },
           attachmentsByQuestionId: {},
+          questionTextById: { q: "Which zorblatt should I use?" },
         },
       };
       yield* putItems([
@@ -373,6 +374,80 @@ describe("V2 thread find", () => {
       ]);
       for (const query of ["zorblatt", "quixmorn"])
         assert.equal((yield* projection.searchThread({ threadId, query })).totalMatches, 1, query);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("skips the question an older answered card without question text does not show", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      const card: OrchestrationV2TurnItem = {
+        ...item("question", 1, ""),
+        type: "user_input_request",
+        requestId: RuntimeRequestId.make("question"),
+        questions: [
+          {
+            id: "q",
+            header: "Pick",
+            question: "Which zorblatt should I use?",
+            options: [{ label: "Alpha", description: "Use alpha." }],
+          },
+        ],
+        questionAnswer: {
+          requestId: "question",
+          answers: { q: "quixmorn please" },
+          attachmentsByQuestionId: {},
+        },
+      };
+      yield* putItems([card]);
+      assert.equal(
+        (yield* projection.searchThread({ threadId, query: "zorblatt" })).totalMatches,
+        0,
+      );
+      assert.equal(
+        (yield* projection.searchThread({ threadId, query: "quixmorn" })).totalMatches,
+        1,
+      );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("counts the None selected label an answered card shows for an empty choice", () =>
+    Effect.gen(function* () {
+      const projection = yield* setup;
+      const card: OrchestrationV2TurnItem = {
+        ...item("question", 1, ""),
+        type: "user_input_request",
+        requestId: RuntimeRequestId.make("question"),
+        questions: [
+          {
+            id: "q",
+            header: "Extras",
+            question: "Which extras should I add?",
+            options: [{ label: "Lint", description: "Add lint." }],
+            multiSelect: true,
+          },
+        ],
+        questionAnswer: {
+          requestId: "question",
+          answers: { q: [] },
+          attachmentsByQuestionId: {},
+          questionTextById: { q: "Which extras should I add?" },
+        },
+      };
+      yield* putItems([card, item("status", 2, "Status so far: None selected.")]);
+      assert.equal(
+        (yield* projection.searchThread({ threadId, query: "None selected" })).totalMatches,
+        2,
+      );
+      const translated = { threadId, noneSelectedLabel: "Nichts ausgewählt" };
+      for (const [query, total] of [
+        ["None selected", 1],
+        ["Nichts ausgewählt", 1],
+      ] as const)
+        assert.equal(
+          (yield* projection.searchThread({ ...translated, query })).totalMatches,
+          total,
+          query,
+        );
     }).pipe(Effect.provide(layerTest)),
   );
 

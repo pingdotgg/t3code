@@ -2675,6 +2675,9 @@
   "b069ded57ef01684": "Revisar los textos de bienvenida",
   "01f591cca48d38b4": "Actualizar el editor a la nueva API",
   "10205cfa484b5416": "Averiguar por qué la barra lateral salta al cambiar el tamaño de la ventana en vista dividida",
+  "d6064ab3de2ceb9b": "¿Olvidar este intento de envío?",
+  "95f6e6eb39eb739a": "No se ha confirmado la entrega. El mensaje original aún podría llegar.",
+  "5862b59a59f2ffb3": "Tu borrador se conservará aquí. Si olvidas este intento, al volver a enviar se iniciará un chat lateral aparte.",
   "df4fdf30955a7955": "Compactando antes de que caduque la caché…",
   "01072a167f10eb08": "Compactando…",
   "cd7b04b6cf312a8e": "Compactado automáticamente antes de que caducara la caché",
@@ -5927,6 +5930,7 @@
   "68a6002c522ab033": ["Leyó un archivo y ", ["count"], " más"],
   "27b24e3e8eaada60": ["Leyó ", ["path"], " y ", ["count"], " más"],
   "1eda8f0046341481": ["Leyó ", ["path"]],
+  "9934be8a15d616f3": [["amount"], " (parcial)"],
   "730cbd27813906fc": [
     [
       "count",
@@ -7356,6 +7360,7 @@
   "f1f3d81d2a97f0ed": "Inicializando...",
   "463a465f7da99e88": "Inicializar Git",
   "f138b297bd462725": "Opciones de acciones de Git",
+  "2f138fe15b316411": "Cargando totales",
   "52a49c91029053f0": "Carpeta",
   "49ab62abc64e7594": "Rama predeterminada",
   "105f99a4e5b6c362": "Archivos",
@@ -7981,6 +7986,7 @@
   "08ff4b5e32bc46b8": "No hay proyectos que coincidan.",
   "6392f9e0f61ae70c": "Aún no hay proyectos",
   "19df05d390e2c3ae": "Mostrar todos los proyectos",
+  "2c9a9539e606d4fd": "No hay hilos en los entornos seleccionados",
   "84fa7d3765db7e84": "Aún no hay hilos",
   "5a1318ba39deca58": [
     {
@@ -8943,6 +8949,17 @@
   "3b890173a6021412": "Actualiza el servidor de este entorno para reordenar los hilos activos.",
   "54604e3f4e62f601": ["¿Desfijar el grupo \"", ["name"], "\"?"],
   "a7c968e6e1d16e87": "Esto sacará los hilos del grupo de tu sección de fijados.",
+  "7bac7ac07f4f49f6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["¿Desfijar ", ["count"], " hilo?"],
+        "other": ["¿Desfijar ", ["count"], " hilos?"]
+      }
+    ]
+  ],
+  "d6c1accd646153b4": "Esto sacará estos hilos de tu sección de fijados.",
   "d1b05dce314d9c1e": "¿Desfijar el hilo \"este hilo\"?",
   "d76787f796274a3c": ["¿Desfijar el hilo \"", ["title"], "\"?"],
   "6695b76e97426e7a": "Esto sacará el hilo de tu sección de fijados.",
@@ -9383,6 +9400,11 @@
   "984c25ffcae69300": "Añadir backend",
   "08570ee0982df89d": "Emparejando...",
   "3bbae7c96b6cbfc3": "Abrir app",
+  "b2df1f5aabfaddb7": "Añadir al mensaje",
+  "27418c5d14b935cf": "Usa letras, dígitos y guiones bajos, empezando por una letra o un guion bajo.",
+  "706af922fb7e59d9": "Este mensaje ya tiene una clave con ese nombre.",
+  "cabc718fa1a5c436": "Valor",
+  "34aabf4a37fed1e5": "Añadir un secreto",
   "4ece402ab42212cd": [["seconds"], " s"],
   "8e4c1631604e90ae": [["minutes"], " min ", ["seconds"], " s"],
   "bd43ef78050fc7b2": [["hours"], " h ", ["minutes"], " min"],
@@ -9606,11 +9628,13 @@
   ],
   "a13e3bbafd7c8946": "Adjuntar archivos",
   "0ebf9046d78c81e0": "Adjuntar archivos o una carpeta",
+  "6b9a9acebe42c1e4": "Adjuntar",
+  "e5c66582b2bd9e12": "Adjuntar archivos o un secreto",
   "3e04fb123bbf31b4": "No se pudo guardar localmente el adjunto del borrador y puede perderse al navegar.",
   "81709882b9996586": "Adjuntar archivos",
-  "4b560e8031503fc3": "Adjuntar archivos o una carpeta",
   "5f1018e6ac1d0b37": "Archivos…",
   "5170ee5a3814cc69": "Carpeta…",
+  "faa1b39d65f7cb62": "Secreto…",
   "7f8baa751c911108": "Detalles del aviso",
   "40a8b4e2270637a2": ["Mostrar el título completo: ", ["title"]],
   "2deeb2e7526036bb": "Mostrar detalles del título",
@@ -10033,7 +10057,6 @@
   "1b701d046029f013": "No se puede abrir el archivo en el navegador",
   "e302f2ff8b95e12b": "No se pudo copiar la ruta relativa",
   "62464c2e857ca14f": "No se pudo copiar la ruta completa",
-  "b0f0eb1ac68d5dc8": "La API del portapapeles no está disponible.",
   "c0da2587fc795ced": "Vista previa del contenido",
   "ca22903258f8a238": "Abrir en el navegador integrado",
   "46377bad527326ed": "Descargar",
@@ -10139,28 +10162,9 @@
   "af6bc7ae73374c91": "Cargando el historial de trabajo",
   "015a485547489ae6": "Aún no hay mensajes",
   "70267e0b78c1df51": "Envía un mensaje para empezar la conversación.",
-  "8c2d81e40e6a8454": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    {
-      "t": "ArrowRightIcon",
-      "i": 3
-    },
-    {
-      "i": 4,
-      "v": "v"
-    },
-    " tokens"
-  ],
-  "1ef62b9636671aea": [
-    "Contexto compactado ",
+  "34cd7ecdba15034c": "Contexto compactado",
+  "6e66ea25a61c51a4": [
+    "(",
     {
       "i": 1,
       "v": "v"
@@ -10173,7 +10177,7 @@
       "i": 3,
       "v": "v"
     },
-    " tokens"
+    " tokens)"
   ],
   "5e304d3afa0b58f1": "Cortado por una redirección",
   "a060187e70ab99ff": "Modelo nuevo",
@@ -11154,6 +11158,7 @@
       }
     }
   ],
+  "08e4f118ba567126": "Esperando para volver a intentarlo",
   "46119b67f9a0235a": ["Se reanuda ", ["time"]],
   "d476966d0432c477": ["Se restableció ", ["time"]],
   "48ccf4190b671dc7": ["Se restablece ", ["time"]],
@@ -11499,6 +11504,7 @@
   "0eb20c05c6f7254f": "Se alcanzó el límite de adjuntos.",
   "ee0fa654072fd5eb": "El borrador rechazó este adjunto (duplicado o límite de adjuntos alcanzado).",
   "9b9e4718603d7ee4": "Cambiar el modelo de respuesta de este hilo",
+  "d081e3732b61a373": "Añadir una clave o contraseña, fuera del chat",
   "7622fc5f36567f48": "Hacer una pregunta aparte en un chat lateral nuevo",
   "fc03ea4f0b8998b7": "Igual que /side",
   "18617c48ad63b6fb": "Bifurcar desde la última respuesta",
@@ -12735,6 +12741,7 @@
   "6040bfe66c32b5d2": "Falló la consulta al espacio de trabajo.",
   "ba30c99f384b47e2": ["'", ["path"], "' no existe."],
   "889dc706634b035f": "No se puede cargar la carpeta.",
+  "fd0322cdd77dacec": "Preparando la descarga del archivo…",
   "5b1c5de444b1e917": "No se pudo descargar el archivo",
   "d498e8e9a32fe62b": "No se pudo acceder al servidor.",
   "0f6d03b1323bca27": "Algo salió mal. Vuelve a intentarlo.",
@@ -13853,6 +13860,7 @@
       }
     ]
   ],
+  "ddadb39f4b251309": [["count"], "+ archivos"],
   "f192df1431dc553d": ["visto en ", ["app"]],
   "b220feac2662ad6e": "vistos",
   "5ed25b84783d8069": "Estas marcas se guardan aquí, no en el host",
@@ -17542,6 +17550,7 @@
   "7654e172ff3b2511": "No se pudo quitar el atajo de teclado",
   "f8c163a469780599": "No se quitó el atajo de teclado.",
   "0d1271defa812dae": "Abrir keybindings.json",
+  "7baeba88b961ec4c": "Ajuste de todo el entorno. Selecciona Todos los proyectos para cambiarlo.",
   "ba861fd9cbf4595e": "Conecta un entorno para cambiar los atajos de teclado.",
   "d2579ef5c9a5da83": "Esta conexión puede ver los atajos de teclado, pero no cambiarlos.",
   "64b7e0256ef5677d": "T3 Code aún no reconoce esta condición. Se puede guardar, pero puede que no coincida a menos que el runtime la proporcione.",
@@ -18985,7 +18994,7 @@
     " para gestionar sus proveedores de secretos."
   ],
   "13d4f258e93f1dc1": "Conecta un entorno para gestionar los proveedores de secretos de los que leen sus variables de proveedor.",
-  "88466f5a03be2419": "Ajuste de todo el entorno. Selecciona un entorno para cambiarlo.",
+  "613ad09677b05c45": "Ajuste de todo el entorno. Selecciona Todos los proyectos para cambiarlo.",
   "086f5a6d6476d383": [
     "¿Quitar ",
     {
@@ -21164,7 +21173,6 @@
   "e84e6c201ab89df1": "Restablecer al valor heredado",
   "ee3a7b625ec7399d": "Esta conexión no tiene permiso para cambiar los ajustes del entorno principal.",
   "68449937bfdab97c": "Vuelve a conectar el entorno seleccionado para cambiar este ajuste.",
-  "2e31de228d8d4aa6": "Ajuste de todo el entorno. Selecciona un entorno para cambiarlo.",
   "ef28651b439c7ef2": "Guardado en este dispositivo. Selecciona Todos los proyectos para cambiarlo.",
   "4bec371d2bc40155": "Varía entre los entornos seleccionados",
   "3e5dfaef8d5cc08a": "Anulado para este proyecto",
@@ -23772,5 +23780,8 @@
   "db7510b9fd01d062": "Anulaciones",
   "4b0d04596075e4c8": "Todos los repositorios usan la cuenta predeterminada. Añade una anulación para usar otro inicio de sesión en un propietario o repositorio.",
   "1c62629150f90c20": "Todos los repositorios de este propietario",
-  "d474542c17ada902": "Añadir anulación"
+  "d474542c17ada902": "Añadir anulación",
+  "8077d6efcae6cf94": "Cargando issues",
+  "cd87cdd348f8dc82": "No se pudieron cargar las issues",
+  "8d152cc8a5489b5d": "Valor"
 }

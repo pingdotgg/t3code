@@ -441,6 +441,7 @@ export function SettingsVoiceAdvancedRouteScreen() {
     <SettingsScreen title={gt`Advanced`}>
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
+        keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
         className="flex-1"
         contentContainerClassName="gap-3 px-5 pt-4"

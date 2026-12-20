@@ -4,6 +4,7 @@ import {
   splitsSurrogatePair,
 } from "@t3tools/shared/assistantCitations";
 import { GITHUB_ALERT_MARKER } from "@t3tools/shared/markdownGithubAlerts";
+import { scriptNumber } from "@t3tools/shared/markdownClipboard";
 import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
 import {
   isAttachmentOnlyBootstrapPrompt,
@@ -134,6 +135,9 @@ function markdownNodeText(node: Nodes): string {
   if (node.type === "text") return node.value;
   if (node.type === "element" && node.tagName === "br") return " ";
   if (node.type === "element" && node.tagName === "img") return String(node.properties.alt ?? "");
+  if (node.type === "element" && node.tagName === "input" && node.properties.type === "checkbox") {
+    return node.properties.checked ? "[x]" : "[ ]";
+  }
   if (node.type !== "element" && node.type !== "root") return "";
   // Footnote markers and the footnote list are not part of the message's prose.
   if (
@@ -167,6 +171,11 @@ function markdownNodeText(node: Nodes): string {
           )
           .join("")
       : node.children.map(markdownNodeText).join(" ");
+  // Like copied text: 10<sup>6</sup> is not 106.
+  if (node.type === "element" && node.children.every((child) => child.type === "text")) {
+    const scripted = scriptNumber(node.tagName, text);
+    if (scripted !== null) return scripted;
+  }
   // A thread autolink's only text is its URL.
   return node.type === "element" && node.tagName === "a" && parseThreadLinkHref(text) !== null
     ? "a thread"

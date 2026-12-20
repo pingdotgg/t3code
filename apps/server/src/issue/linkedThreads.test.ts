@@ -71,3 +71,33 @@ it.effect("finds every thread linked to exactly one issue, newest activity first
     expect(plan).not.toContain("TEMP B-TREE");
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
+
+it.effect("finds threads by a key with an uppercase non-ASCII letter in either case", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const issue = { tracker: "linear", host: "linear.app", scope: "eng", key: "ÄB-1" };
+    const fixtures = [
+      { id: "lowercase", day: 1, key: "äb-1" },
+      { id: "umlaut", day: 2, key: "ÄB-1" },
+    ];
+    for (const fixture of fixtures) {
+      const payload = yield* encodePayload({ issues: [{ ...issue, key: fixture.key }] });
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_threads (
+          thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+          created_at, updated_at, archived_at, deleted_at, payload_json
+        ) VALUES (
+          ${fixture.id}, 'project-1', ${fixture.id}, 'codex', 'full-access', 'default',
+          '2026-11-01T00:00:00.000Z', ${`2026-11-0${fixture.day}T00:00:00.000Z`}, null, null,
+          ${payload}
+        )
+      `;
+    }
+
+    const result = yield* listLinkedIssueThreads({
+      ...issue,
+      tracker: IssueTrackerKind.make("linear"),
+    });
+    expect(result.threads.map((thread) => thread.id)).toEqual(["umlaut", "lowercase"]);
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
