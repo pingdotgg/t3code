@@ -447,7 +447,7 @@ export function resolveAgentAwarenessRelayActiveThreadIds(input: {
 export interface AgentAwarenessSource {
   readonly threads: Pick<
     ThreadManagement.ThreadManagementService["Service"],
-    "getAgentAwarenessSnapshot" | "streamDomainEvents"
+    "getAgentAwarenessSnapshot" | "streamReactorEvents"
   >;
   readonly projects: Pick<ProjectService.ProjectService["Service"], "getById" | "snapshot">;
 }
@@ -1183,7 +1183,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       );
       const isForegroundItem = makeForegroundWorkTracker();
       yield* forkParked(
-        Stream.runForEach(threads.streamDomainEvents, (event) => {
+        Stream.runForEach(threads.streamReactorEvents("withTurnItems"), (event) => {
           const threadId = eventThreadId(event);
           if (!shouldPublishAgentAwarenessEvent(event, isForegroundItem(event))) {
             return Effect.void;
