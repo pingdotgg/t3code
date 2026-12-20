@@ -74,6 +74,17 @@ export function relayEnvironmentRegistration(
   return state.environments.has(environmentId) ? "registered" : "unregistered";
 }
 
+function sameEndpoint(
+  left: RelayClientEnvironmentRecord["endpoint"],
+  right: RelayClientEnvironmentRecord["endpoint"],
+): boolean {
+  return (
+    left.httpBaseUrl === right.httpBaseUrl &&
+    left.wsBaseUrl === right.wsBaseUrl &&
+    left.providerKind === right.providerKind
+  );
+}
+
 function validateStatus(
   environment: RelayClientEnvironmentRecord,
   status: RelayEnvironmentStatusResponse,
@@ -86,11 +97,7 @@ function validateStatus(
       }),
     );
   }
-  if (
-    status.endpoint.httpBaseUrl !== environment.endpoint.httpBaseUrl ||
-    status.endpoint.wsBaseUrl !== environment.endpoint.wsBaseUrl ||
-    status.endpoint.providerKind !== environment.endpoint.providerKind
-  ) {
+  if (!sameEndpoint(status.endpoint, environment.endpoint)) {
     return Effect.fail(
       new ConnectionBlockedError({
         reason: "configuration",
@@ -279,16 +286,19 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* (
           options?.readRelayGeneration === undefined
             ? undefined
             : yield* options.readRelayGeneration;
-        yield* SubscriptionRef.update(state, (current) => ({
-          environments: keepRows ? current.environments : new Map(),
-          listed: false,
-          refreshing: true,
-          offline: false,
-          error: Option.none(),
-          ...(listingRelayGeneration === undefined
-            ? {}
-            : { relayGeneration: listingRelayGeneration }),
-        }));
+        const previousEnvironments = yield* SubscriptionRef.modify(state, (current) => [
+          current.environments,
+          {
+            environments: keepRows ? current.environments : new Map(),
+            listed: false,
+            refreshing: true,
+            offline: false,
+            error: Option.none(),
+            ...(listingRelayGeneration === undefined
+              ? {}
+              : { relayGeneration: listingRelayGeneration }),
+          },
+        ]);
 
         // Sign-out triggers credentials-changed refreshes and must settle to an empty list.
         // Only session-level missing credentials are benign; relay-side auth failures must surface.
@@ -359,10 +369,20 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* (
         }
         const next = new Map<string, RelayDiscoveredEnvironment>();
         for (const environment of environments) {
+          const previous = sameAccount
+            ? previousEnvironments.get(environment.environmentId)
+            : undefined;
+          const status =
+            previous !== undefined &&
+            sameEndpoint(previous.environment.endpoint, environment.endpoint) &&
+            Option.isSome(previous.status) &&
+            sameEndpoint(previous.status.value.endpoint, environment.endpoint)
+              ? previous.status
+              : Option.none();
           next.set(environment.environmentId, {
             environment,
             availability: "checking",
-            status: Option.none(),
+            status,
             error: Option.none(),
           });
         }
