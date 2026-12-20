@@ -2148,6 +2148,7 @@ const make = Effect.gen(function* () {
                 entries.push({
                   ...entry,
                   path: keptCheckout.path,
+                  outcome: keptCheckout.failed ? "failed" : "kept",
                   reason: sentence(keptCheckout.reason),
                 });
                 const adminDir = adminDirs.get(keptCheckout.path);

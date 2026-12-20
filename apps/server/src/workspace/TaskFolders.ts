@@ -126,7 +126,11 @@ export const leftOutRepositoriesDetail = (
 
 interface TaskFolderRemoval {
   readonly removed: ReadonlyArray<string>;
-  readonly kept: ReadonlyArray<{ readonly path: string; readonly reason: string }>;
+  readonly kept: ReadonlyArray<{
+    readonly path: string;
+    readonly reason: string;
+    readonly failed?: boolean;
+  }>;
 }
 
 /** One checkout of a task folder, as removal sees it. */
@@ -1052,12 +1056,18 @@ const make = Effect.gen(function* () {
     const laidOut = failed?.layoutStarted ?? true;
     const keepBranchIn = failed?.hadBranch ?? new Set<string>();
     const removed: string[] = [];
-    const kept: Array<{ path: string; reason: string }> = [];
+    const kept: Array<TaskFolderRemoval["kept"][number]> = [];
     let remaining = taskFolder.repositories;
     const inspect = (checkout: TaskFolderCheckout, phase: "teardown" | "remove") =>
       input.inspect?.(checkout, phase) ??
       Effect.succeed({ keep: null, force: input.force, allowUntracked: false });
-    let blocked: string | null = null;
+    // The command is best effort, but a failed check while waiting for its turn must stick.
+    let blocked: string | TaskFolderError | null = null;
+    const checkUnused = Effect.gen(function* () {
+      if (input.checkUnused)
+        blocked ??= yield* input.checkUnused.pipe(Effect.catch((error) => Effect.succeed(error)));
+      return blocked;
+    });
     // The project's own teardown goes first; what it leaves is removed below as usual. Only when
     // every checkout may go: the command cannot be told which ones to keep.
     const layout = laidOut
@@ -1076,8 +1086,7 @@ const make = Effect.gen(function* () {
           : []),
       ];
       const allGo = Effect.gen(function* () {
-        if (input.checkUnused) blocked = yield* input.checkUnused;
-        if (blocked !== null) return false;
+        if ((yield* checkUnused) !== null) return false;
         for (const checkout of checkouts) {
           if (!(yield* exists(checkout.worktreePath))) continue;
           if ((yield* inspect(checkout, "teardown")).keep !== null) return false;
@@ -1099,9 +1108,21 @@ const make = Effect.gen(function* () {
       }
     }
     // Teardown can take minutes. A thread may have joined before Git gets its turn.
-    if (input.checkUnused) blocked ??= yield* input.checkUnused;
-    if (blocked !== null)
-      return { removed, kept: [{ path: taskFolder.projectPath, reason: blocked }] };
+    const reason = yield* checkUnused;
+    if (typeof reason === "string")
+      return { removed, kept: [{ path: taskFolder.projectPath, reason }] };
+    if (reason !== null) return yield* reason;
+    const blockedAfterInspection = Effect.fnUntraced(function* (path: string) {
+      if (!input.inspect) return false;
+      const block = yield* checkUnused;
+      if (block === null) return false;
+      kept.push(
+        isTaskFolderError(block)
+          ? { path, reason: block.detail, failed: true }
+          : { path, reason: block },
+      );
+      return true;
+    });
     const removeOne = Effect.fnUntraced(function* (checkout: TaskFolderCheckout) {
       if (!(yield* exists(checkout.worktreePath))) {
         // Before layout, a missing checkout is one Git never made. A prune then could delete a
@@ -1118,6 +1139,7 @@ const make = Effect.gen(function* () {
         kept.push({ path: checkout.worktreePath, reason: keep });
         return false;
       }
+      if (yield* blockedAfterInspection(checkout.worktreePath)) return false;
       return yield* removeCheckout(
         checkout,
         force,
@@ -1161,7 +1183,10 @@ const make = Effect.gen(function* () {
         kept.push({ path: repository.worktreePath, reason: "holds a repository that was kept" });
         continue;
       }
-      if (!(yield* removeOne(repository))) continue;
+      if (!(yield* removeOne(repository))) {
+        if (blocked !== null) return { removed, kept };
+        continue;
+      }
       // A checkout held by another stays recorded until that one goes: the holder's next check
       // reads the missing gitlink as this folder's own, not as an uncommitted change.
       if (holders.some((holder) => holds(holder, repository.worktreePath))) continue;
@@ -1183,12 +1208,10 @@ const make = Effect.gen(function* () {
       }
     } else if (!projectHoldsKept) {
       // A folder that stays keeps its links: restoring relinks only a folder that is gone.
-      projectGone = yield* holdsOnlyLinks(projectPath).pipe(
-        Effect.flatMap((onlyLinks) =>
-          onlyLinks ? removeLinks(projectPath) : Effect.succeed(false),
-        ),
-        Effect.orElseSucceed(() => false),
-      );
+      if (yield* holdsOnlyLinks(projectPath).pipe(Effect.orElseSucceed(() => false))) {
+        if (yield* blockedAfterInspection(projectPath)) return { removed, kept };
+        projectGone = yield* removeLinks(projectPath).pipe(Effect.orElseSucceed(() => false));
+      }
       if (!projectGone && input.force && input.inspect === undefined) {
         // Forced: what is left are files the thread wrote beside the links.
         projectGone = yield* fileSystem.remove(projectPath, { recursive: true, force: true }).pipe(
