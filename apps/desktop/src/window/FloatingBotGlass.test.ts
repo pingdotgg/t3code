@@ -2,6 +2,7 @@ import {
   FLOATING_BOT_CONTENT_INSETS,
   FLOATING_BOT_DEFAULT_CONTENT_SIZE,
   FLOATING_BOT_MIN_CONTENT_SIZE,
+  type FloatingBotGlassFrame,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -12,6 +13,9 @@ import {
   computeFloatingBotPanelBounds,
   computeFloatingBotReleaseVelocity,
   computeFloatingBotResizedBounds,
+  computeFloatingBotResizeSnapshot,
+  createFloatingBotPlacementController,
+  finishFloatingBotResize,
   FLOATING_BOT_BOTTOM_MARGIN,
   FLOATING_BOT_COLLAPSE_SNAP_MARGIN,
   FLOATING_BOT_MIN_VISIBLE_EDGE,
@@ -34,8 +38,12 @@ import {
   parseFloatingBotGlassFrame,
   planFloatingBotThrow,
   recoverFloatingBotBoundsForDisplays,
+  shiftFloatingBotGlassFrame,
   toAppKitViewRect,
   type FloatingBotCursorSample,
+  type FloatingBotNativeGlass,
+  type FloatingBotPanelWindowLike,
+  type FloatingBotRect,
 } from "./FloatingBotGlass.ts";
 
 describe("FloatingBotGlass", () => {
@@ -848,5 +856,334 @@ describe("FloatingBotGlass", () => {
       // Electron's own panel setter adds CanJoinAllSpaces, and AppKit throws on both bits together.
       expect((behavior & moveToActiveSpace) !== 0n).toBe(plainSetter);
     }
+  });
+
+  it("keeps the dragged height after a height resize on a short conversation, even below minimum", () => {
+    const insetH = insets.top + insets.bottom;
+    const shortFit = 185;
+    const shownStart: FloatingBotRect = { x: 500, y: 671, width: 444, height: shortFit + insetH };
+
+    // Top-edge enlarge past minimum stays at the dragged height without snapping back to 249.
+    const draggedUp: FloatingBotRect = { ...shownStart, y: 551, height: 369 };
+    const up = finishFloatingBotResize({
+      kind: "n",
+      dragged: draggedUp,
+      startBox: shownStart,
+      fitHeight: shortFit,
+      minFitHeight: null,
+      platform: "darwin",
+    });
+    expect(up.box).toEqual(draggedUp);
+    expect(up.headroom).toBe(0);
+    expect(up.minFitHeight).toBe(369 - insetH);
+
+    // Bottom-edge enlarge staying below minimum height keeps the shown window identical while
+    // saving the minimum content height as targetSize.
+    const draggedSmall: FloatingBotRect = { ...shownStart, height: 261 };
+    const small = finishFloatingBotResize({
+      kind: "s",
+      dragged: draggedSmall,
+      startBox: shownStart,
+      fitHeight: shortFit,
+      minFitHeight: null,
+      platform: "darwin",
+    });
+    expect(small.targetSize.height).toBe(FLOATING_BOT_MIN_CONTENT_SIZE.height);
+    expect(small.box.y - small.headroom).toBe(draggedSmall.y);
+    expect(small.box.height + small.headroom).toBe(draggedSmall.height);
+    // Growth above the dragged height still expands the shown window up to box.height.
+    expect(floatingBotFitHeadroom(small.box, 215, small.minFitHeight)).toBe(
+      -(FLOATING_BOT_MIN_CONTENT_SIZE.height - 215),
+    );
+
+    // A 0px click on an edge does not pin a manual height floor.
+    const clicked = finishFloatingBotResize({
+      kind: "n",
+      dragged: shownStart,
+      startBox: shownStart,
+      fitHeight: shortFit,
+      minFitHeight: null,
+      platform: "darwin",
+    });
+    expect(clicked.minFitHeight).toBeNull();
+  });
+
+  it("computes exact overlap snapshots and shifted glass frames for top-edge resizes", () => {
+    const expanded: FloatingBotRect = { x: 484, y: 10, width: 554, height: 922 };
+    const trimmed: FloatingBotRect = { x: 484, y: 528, width: 554, height: 404 };
+    expect(computeFloatingBotResizeSnapshot(expanded, trimmed)).toEqual({
+      captureRect: { x: 0, y: 518, width: 554, height: 404 },
+      layerFrame: { x: 0, y: 0, width: 554, height: 404 },
+      deltaCssY: -518,
+    });
+    expect(computeFloatingBotResizeSnapshot(trimmed, expanded)).toEqual({
+      captureRect: { x: 0, y: 0, width: 554, height: 404 },
+      layerFrame: { x: 0, y: 0, width: 554, height: 404 },
+      deltaCssY: 518,
+    });
+    // Diagonal nw expansion shifts layerFrame.x so the captured content does not jump left.
+    expect(
+      computeFloatingBotResizeSnapshot(trimmed, { x: 480, y: 10, width: 558, height: 922 }),
+    ).toEqual({
+      captureRect: { x: 0, y: 0, width: 554, height: 404 },
+      layerFrame: { x: 4, y: 0, width: 554, height: 404 },
+      deltaCssY: 518,
+    });
+
+    const frame: FloatingBotGlassFrame = {
+      rects: [{ x: 32, y: 834, width: 490, height: 48, cornerRadius: 20, opacity: 1 }],
+      feedRects: [{ x: 32, y: 600, width: 300, height: 40, cornerRadius: 16, opacity: 1 }],
+      feedMask: { fadeInStart: 542, fadeInEnd: 570, fadeOutStart: 810, fadeOutEnd: 832 },
+      interactiveRect: { x: 32, y: 542, width: 490, height: 340 },
+      backdrop: { x: 26, y: 536, width: 502, height: 352, cornerRadius: 30 },
+      fitHeight: 624,
+      composerOnlyHeight: null,
+      composerOnly: false,
+      isDark: true,
+    };
+    const shifted = shiftFloatingBotGlassFrame(frame, -518, 0);
+    expect(shifted.rects[0]?.y).toBe(316);
+    expect(shifted.feedRects[0]?.y).toBe(82);
+    expect(shifted.feedMask).toEqual({
+      fadeInStart: 24,
+      fadeInEnd: 52,
+      fadeOutStart: 292,
+      fadeOutEnd: 314,
+    });
+    expect(shifted.backdrop).toEqual({ x: 26, y: 18, width: 502, height: 352, cornerRadius: 30 });
+  });
+
+  it("bridges top-edge resize without opacity flashes and skips post-release bounce on short/long drags", async () => {
+    const makeHarness = (canBridge = true) => {
+      let bounds: FloatingBotRect = { x: 500, y: 671, width: 444, height: 249 };
+      let resizable = false;
+      const opacityCalls: number[] = [];
+      const setBoundsCalls: FloatingBotRect[] = [];
+      const sentHeadrooms: number[] = [];
+      const updateFrameCalls: FloatingBotGlassFrame[] = [];
+      const pendingTimers: Array<{ delayMs: number; fn: () => void }> = [];
+      const captureResolvers: Array<(png: Buffer | null) => void> = [];
+      let bridgeActive = false;
+      let bridgeStarts = 0;
+      let bridgeEnds = 0;
+
+      const panel: FloatingBotPanelWindowLike = {
+        isDestroyed: () => false,
+        isVisible: () => true,
+        isResizable: () => resizable,
+        setResizable: (next) => {
+          resizable = next;
+        },
+        getBounds: () => ({ ...bounds }),
+        setBounds: (next) => {
+          bounds = { ...next };
+          setBoundsCalls.push({ ...next });
+        },
+        setPosition: (x, y) => {
+          bounds = { ...bounds, x, y };
+        },
+        setOpacity: (value) => {
+          opacityCalls.push(value);
+        },
+        getContentSize: () => [bounds.width, bounds.height],
+        capturePagePng: () =>
+          new Promise<Buffer | null>((resolve) => {
+            captureResolvers.push(resolve);
+          }),
+      };
+
+      const glass: FloatingBotNativeGlass = {
+        kind: "liquid",
+        canBridgeTopResize: canBridge,
+        updateFrame: (frame) => {
+          updateFrameCalls.push(frame);
+        },
+        beginTopResizeBridge: ({ applyBounds }) => {
+          if (!canBridge) return false;
+          bridgeActive = true;
+          bridgeStarts += 1;
+          applyBounds();
+          return true;
+        },
+        endTopResizeBridge: () => {
+          if (!bridgeActive) return;
+          bridgeActive = false;
+          bridgeEnds += 1;
+        },
+        isPrimaryMouseButtonDown: () => false,
+        isOnActiveSpace: () => true,
+        dispose: () => {},
+      };
+
+      const controller = createFloatingBotPlacementController({
+        platform: "darwin",
+        getGlass: () => glass,
+        sendHeadroom: (h) => sentHeadrooms.push(h),
+        scheduleAfter: (delayMs, fn) => pendingTimers.push({ delayMs, fn }),
+      });
+
+      const flushCapture = async () => {
+        const resolve = captureResolvers.shift();
+        if (resolve) resolve(Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+        await Promise.resolve();
+        await Promise.resolve();
+      };
+      const flushTimers = () => {
+        const batch = pendingTimers.splice(0, pendingTimers.length);
+        for (const timer of batch) timer.fn();
+      };
+
+      return {
+        panel,
+        controller,
+        getBounds: () => bounds,
+        opacityCalls,
+        setBoundsCalls,
+        sentHeadrooms,
+        updateFrameCalls,
+        pendingTimers,
+        flushCapture,
+        flushTimers,
+        getBridgeStats: () => ({ bridgeActive, bridgeStarts, bridgeEnds }),
+      };
+    };
+
+    const makeFrame = (
+      y: number,
+      height: number,
+      fitHeight: number | null,
+      options?: { composerOnlyHeight?: number | null; composerOnly?: boolean },
+    ): FloatingBotGlassFrame => ({
+      rects: [],
+      feedRects: [],
+      feedMask: null,
+      interactiveRect: { x: insets.left, y, width: 380, height },
+      backdrop: null,
+      fitHeight,
+      composerOnlyHeight: options?.composerOnlyHeight ?? null,
+      composerOnly: options?.composerOnly ?? false,
+      isDark: true,
+    });
+
+    // 1. Short conversation: south-edge enlarge stays at dragged height with 0 setBounds & 0 opacity on release.
+    const south = makeHarness(true);
+    south.controller.resetForNewWindow({ x: 500, y: 520, width: 444, height: 400 });
+    south.panel.setBounds({ x: 500, y: 671, width: 444, height: 249 });
+    south.controller.onFrame(south.panel, makeFrame(insets.top, 185, 185), true);
+    // Simulate south drag enlarging from 249 -> 360 (headroom=0 during drag).
+    const southStart: FloatingBotRect = { x: 500, y: 671, width: 444, height: 249 };
+    const southDragged: FloatingBotRect = { x: 500, y: 671, width: 444, height: 360 };
+    south.controller.place(south.panel, southDragged, 0);
+    south.setBoundsCalls.length = 0;
+    south.opacityCalls.length = 0;
+
+    south.controller.finishResizeGesture(south.panel, { kind: "s", startBox: southStart });
+    expect(south.setBoundsCalls).toHaveLength(0);
+    expect(south.opacityCalls).toHaveLength(0);
+    expect(south.getBounds()).toEqual(southDragged);
+    // Subsequent idle frames with the same short fitHeight do not snap the window back.
+    south.controller.onFrame(south.panel, makeFrame(insets.top, 296, 185), false);
+    expect(south.setBoundsCalls).toHaveLength(0);
+    expect(south.opacityCalls).toHaveLength(0);
+    expect(south.getBounds()).toEqual(southDragged);
+
+    // Closing & reopening resets the manual floor so short conversations fit again.
+    south.controller.resetOnHide();
+    expect(south.controller.fitHeadroomFor(southDragged)).toBe(-(296 - 185));
+
+    // 2. Top-edge enlarge on a short conversation: release trims positive headroom via snapshot bridge
+    // with 0 opacity flashes, keeps exact dragged height, and ignores stale mismatched frames.
+    const north = makeHarness(true);
+    north.controller.resetForNewWindow({ x: 500, y: 520, width: 444, height: 400 });
+    north.panel.setBounds({ x: 500, y: 10, width: 444, height: 910 });
+    // Pretend drag already expanded to area.y (headroom=541, box height=369).
+    north.controller.place(north.panel, { x: 500, y: 551, width: 444, height: 369 }, 541);
+    north.controller.onFrame(north.panel, makeFrame(541 + insets.top, 305, 185), true);
+    north.setBoundsCalls.length = 0;
+    north.opacityCalls.length = 0;
+    north.updateFrameCalls.length = 0;
+
+    north.controller.finishResizeGesture(north.panel, {
+      kind: "n",
+      startBox: { x: 500, y: 671, width: 444, height: 249 },
+    });
+    await north.flushCapture();
+    expect(north.opacityCalls).toHaveLength(0);
+    expect(north.getBridgeStats()).toEqual({ bridgeActive: true, bridgeStarts: 1, bridgeEnds: 0 });
+    expect(north.getBounds()).toEqual({ x: 500, y: 551, width: 444, height: 369 });
+
+    // Stale mismatched frame (height=0 from window.resize before headroom IPC) must be ignored.
+    north.controller.onFrame(north.panel, makeFrame(565, 0, 107), false);
+    expect(north.updateFrameCalls).toHaveLength(0);
+    expect(north.controller.getFitHeight()).toBe(185);
+
+    // Matching fitted frame schedules swap-back and restores live view cleanly.
+    north.controller.onFrame(north.panel, makeFrame(insets.top, 305, 185), false);
+    expect(north.updateFrameCalls).toHaveLength(1);
+    north.flushTimers();
+    expect(north.getBridgeStats()).toEqual({ bridgeActive: false, bridgeStarts: 1, bridgeEnds: 1 });
+    expect(north.opacityCalls).toHaveLength(0);
+    expect(north.getBounds()).toEqual({ x: 500, y: 551, width: 444, height: 369 });
+
+    // 3. Collapsing into composer-only clears the manual floor and trims headroom via snapshot bridge
+    // with 0 opacity flashes, preserving the pre-collapse restore height for later unfold.
+    const collapsedHeight = 120 + insets.top + insets.bottom;
+    north.controller.beginGesture();
+    north.controller.place(
+      north.panel,
+      { x: 500, y: 551 + 369 - collapsedHeight, width: 444, height: collapsedHeight },
+      369 - collapsedHeight,
+    );
+    north.opacityCalls.length = 0;
+    const restoredTarget = north.controller.finishResizeGesture(
+      north.panel,
+      {
+        kind: "n",
+        startBox: { x: 500, y: 551, width: 444, height: 369 },
+        restoreHeight: 500,
+        collapsedContentHeight: 120,
+        startedCollapsed: false,
+        collapsed: true,
+        moved: true,
+      },
+      area,
+    );
+    await north.flushCapture();
+    expect(restoredTarget).toEqual({
+      width: 444 - insets.left - insets.right,
+      height: 500 - insets.top - insets.bottom,
+    });
+    expect(north.controller.getComposerOnly()).toBe(true);
+    expect(north.controller.getMinFitHeight()).toBeNull();
+    expect(north.opacityCalls).toHaveLength(0);
+    expect(north.getBounds()).toEqual({
+      x: 500,
+      y: 551 + 369 - collapsedHeight,
+      width: 444,
+      height: collapsedHeight,
+    });
+    north.controller.onFrame(
+      north.panel,
+      makeFrame(insets.top, 120, 120, { composerOnlyHeight: 120, composerOnly: true }),
+      false,
+    );
+    north.flushTimers();
+    expect(north.getBridgeStats()).toEqual({ bridgeActive: false, bridgeStarts: 2, bridgeEnds: 2 });
+    expect(north.opacityCalls).toHaveLength(0);
+
+    // 4. Fallback when native bridge is unavailable still hides & reveals via setOpacity.
+    const fallback = makeHarness(false);
+    fallback.controller.resetForNewWindow({ x: 500, y: 428, width: 554, height: 504 });
+    fallback.panel.setBounds({ x: 500, y: 428, width: 554, height: 504 });
+    fallback.controller.place(fallback.panel, { x: 500, y: 528, width: 554, height: 404 }, 100);
+    fallback.opacityCalls.length = 0;
+    fallback.controller.finishResizeGesture(fallback.panel, {
+      kind: "n",
+      startBox: { x: 500, y: 428, width: 554, height: 504 },
+    });
+    expect(fallback.opacityCalls).toEqual([0]);
+    fallback.controller.onFrame(fallback.panel, makeFrame(insets.top, 340, 624), false);
+    fallback.flushTimers();
+    expect(fallback.opacityCalls).toEqual([0, 1]);
   });
 });

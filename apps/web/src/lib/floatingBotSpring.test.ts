@@ -255,23 +255,38 @@ describe("floatingBotSpring", () => {
     });
     expect(at(20_100, { contentHeight: 400 }).height).toBe(400);
 
+    // An edge drag holds the fit height and move timestamp steady so wrapping text settles in one
+    // move after release instead of stepping mid-drag and again on the growth timer.
+    expect(at(30_000, { contentHeight: 420, resizing: true })).toEqual({
+      height: 400,
+      waitMs: null,
+    });
+    expect(at(30_100, { contentHeight: 460, resizing: true })).toEqual({
+      height: 400,
+      waitMs: null,
+    });
+    expect(at(30_120, { contentHeight: 460, resizing: false })).toEqual({
+      height: 460,
+      waitMs: null,
+    });
+
     // Composer-only fits the composer's growth immediately without taking the whole box, and
     // shrinks back after settling.
     fit = null;
-    expect(at(30_000, { contentHeight: 120, immediateGrow: true })).toEqual({
+    expect(at(40_000, { contentHeight: 120, immediateGrow: true })).toEqual({
       height: 120,
       waitMs: null,
     });
-    expect(at(30_050, { contentHeight: 152, immediateGrow: true })).toEqual({
+    expect(at(40_050, { contentHeight: 152, immediateGrow: true })).toEqual({
       height: 152,
       waitMs: null,
     });
-    expect(at(30_100, { contentHeight: 120, immediateGrow: true })).toEqual({
+    expect(at(40_100, { contentHeight: 120, immediateGrow: true })).toEqual({
       height: 152,
       waitMs: FLOATING_BOT_FIT_SETTLE_MS,
     });
     expect(
-      at(30_100 + FLOATING_BOT_FIT_SETTLE_MS, { contentHeight: 120, immediateGrow: true }),
+      at(40_100 + FLOATING_BOT_FIT_SETTLE_MS, { contentHeight: 120, immediateGrow: true }),
     ).toEqual({
       height: 120,
       waitMs: null,
