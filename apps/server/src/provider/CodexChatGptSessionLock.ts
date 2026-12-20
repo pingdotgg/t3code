@@ -19,6 +19,7 @@ export const withChatGptSessionLock = <A, E, R>(
   key: string,
   instanceId: ProviderInstanceId,
   task: SessionLockTask<A, E, R>,
+  lockFile: typeof lock = lock,
 ): Effect.Effect<A, E | ProviderSetupError, R> => {
   const failure = () =>
     new ProviderSetupError({
@@ -50,7 +51,7 @@ export const withChatGptSessionLock = <A, E, R>(
               exclusive = true;
             }
             lost = false;
-            return lock(file, {
+            return lockFile(file, {
               realpath: false,
               stale: 120_000,
               update: 10_000,
