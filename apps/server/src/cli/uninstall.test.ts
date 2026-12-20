@@ -1,3 +1,6 @@
+// oxlint-disable effecttsgo/node-builtin-import -- holds a real process open so the removal script sees it in /proc
+import * as NodeChildProcess from "node:child_process";
+
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
@@ -11,6 +14,7 @@ import * as TestConsole from "effect/testing/TestConsole";
 import { Command } from "effect/cli";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
+import { buildWslRuntimeRemoveScript } from "@t3tools/shared/wslRuntimeCache";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as BootService from "../cloud/bootService.ts";
@@ -114,6 +118,8 @@ it.layer(layerTest)("t3 uninstall command", (it) => {
           yield* fs.makeDirectory(path.dirname(executable), { recursive: true });
           yield* fs.writeFileString(executable, "", { mode: 0o755 });
         }
+        const wslRuntime = path.join(baseDir, "wsl-runtime");
+        yield* fs.makeDirectory(path.join(wslRuntime, "sha256-staged"), { recursive: true });
         const binDir = path.join(home, ".local/bin");
         const launcher = path.join(binDir, "t3");
         yield* fs.makeDirectory(binDir, { recursive: true });
@@ -147,8 +153,38 @@ it.layer(layerTest)("t3 uninstall command", (it) => {
         );
 
         assert.isFalse(yield* fs.exists(path.join(baseDir, "runtime")));
+        if (HostProcess.Platform.defaultValue() === "linux") {
+          assert.isFalse(yield* fs.exists(wslRuntime));
+        }
         assert.isFalse(yield* fs.exists(path.join(baseDir, "userdata")));
         assert.isFalse(yield* fs.readLink(launcher).pipe(Effect.isSuccess));
+      }),
+  );
+});
+
+it.layer(NodeServices.layer)("t3 uninstall WSL runtimes", (it) => {
+  // The desktop app's WSL backend and its `t3` command run from this directory.
+  it.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
+    "keeps the WSL runtimes while a process runs from them",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-uninstall-wsl-test-" });
+        const runtime = path.join(baseDir, "wsl-runtime", "sha256-live");
+        yield* fs.makeDirectory(runtime, { recursive: true });
+        const remove = () =>
+          NodeChildProcess.spawnSync("sh", ["-s"], {
+            input: buildWslRuntimeRemoveScript(baseDir),
+          }).status;
+
+        yield* fs.writeFileString(path.join(runtime, "t3"), "");
+        const backend = NodeChildProcess.spawn("tail", ["-f", path.join(runtime, "t3")], {
+          stdio: "ignore",
+        });
+        yield* Effect.addFinalizer(() => Effect.sync(() => backend.kill("SIGKILL")));
+        assert.strictEqual(remove(), 3);
+        assert.isTrue(yield* fs.exists(runtime));
       }),
   );
 });

@@ -115,3 +115,29 @@ export const buildWslRuntimePruneScript = (
     '  rm -rf -- "$scratch"',
     "done",
   ].join("\n");
+
+export const WSL_RUNTIME_CACHE_IN_USE_EXIT_CODE = 3;
+
+/**
+ * Removes the whole cache unless a process runs from it or an install holds a lock in it: the
+ * desktop app's WSL backend and its `t3` command run from there. Runs under `sh`.
+ */
+export const buildWslRuntimeRemoveScript = (t3Home: string): string =>
+  [
+    "set -eu",
+    wslRuntimeParentAssignment(t3Home),
+    '[ -d "$runtime_parent" ] || exit 0',
+    `[ -d /proc/1 ] || exit ${String(WSL_RUNTIME_CACHE_IN_USE_EXIT_CODE)}`,
+    'exec 8> "$runtime_parent/.prune.lock"',
+    "flock -x 8",
+    'real_parent=$(cd -P "$runtime_parent" && pwd -P)',
+    'if grep -qF -e "$runtime_parent/" -e "$real_parent/" /proc/[0-9]*/cmdline 2>/dev/null; then',
+    `  exit ${String(WSL_RUNTIME_CACHE_IN_USE_EXIT_CODE)}`,
+    "fi",
+    'for install_lock in "$runtime_parent"/.sha256-*.install.lock; do',
+    '  [ -f "$install_lock" ] || continue',
+    '  exec 9< "$install_lock"',
+    `  flock -n 9 || exit ${String(WSL_RUNTIME_CACHE_IN_USE_EXIT_CODE)}`,
+    "done",
+    'rm -rf -- "$runtime_parent"',
+  ].join("\n");
