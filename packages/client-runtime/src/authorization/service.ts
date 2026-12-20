@@ -996,11 +996,25 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
           expectedEnvironmentId: prepared.environmentId,
           rejectedAccessToken: auth.accessToken,
         });
-        yield* assertSession(refreshed.identity);
         const nextEndpoint =
           dpopMethod === "direct"
             ? { httpBaseUrl: prepared.httpBaseUrl, wsBaseUrl }
             : refreshed.token.endpoint;
+        // A concurrent HTTP refresh can supply a cached token for a different tunnel.
+        const descriptor =
+          (dpopMethod === "direct" ? prepared.descriptor : refreshed.descriptor) ??
+          (yield* fetchDescriptor(
+            nextEndpoint.httpBaseUrl,
+            dpopMethod,
+            CACHED_ENDPOINT_SOCKET_TIMEOUT_MS,
+          ).pipe(Effect.provideService(HttpClient.HttpClient, httpClient)));
+        if (descriptor.environmentId !== prepared.environmentId) {
+          return yield* environmentMismatchError({
+            expected: prepared.environmentId,
+            actual: descriptor.environmentId,
+          });
+        }
+        yield* assertSession(refreshed.identity);
         const freshSocket = yield* resolveDirectDpopWebSocketConnection({
           wsBaseUrl: nextEndpoint.wsBaseUrl,
           accessToken: refreshed.token.accessToken,
@@ -1012,7 +1026,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
           connection: {
             ...httpAuthorization(refreshed.token, nextEndpoint.httpBaseUrl),
             ...freshSocket,
-            ...(refreshed.descriptor ? { descriptor: refreshed.descriptor } : descriptorFields),
+            descriptor,
           },
           fellBackToTicket: false,
         };
