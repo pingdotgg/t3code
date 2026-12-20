@@ -87,7 +87,108 @@ describe("DocumentText", () => {
       const expected = "α = 5±2®";
       expect(yield* Effect.promise(() => extractDocumentText(path, ".docx"))).toBe(expected);
       const sidecar = yield* documents.ensure(path);
-      expect(sidecar).toBe(path + "-v30.txt");
+      expect(sidecar).toBe(path + "-v31.txt");
+      expect(NodeFS.readFileSync(sidecar!, "utf8")).toBe(expected);
+      expect(attachmentStoragePaths(path)).toContain(stale);
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("keeps Word form check boxes and drop-down choices in attachment text", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const documents = yield* DocumentText.DocumentText;
+      const path = NodePath.join(config.attachmentsDir, "form.docx");
+      // LibreOffice and Word save legacy form fields with the value in ffData and an empty result.
+      const field = (
+        data: string,
+        code: string,
+        run = "<w:r>",
+        result = "<w:r><w:rPr></w:rPr></w:r>",
+      ) =>
+        `${run}<w:fldChar w:fldCharType="begin"><w:ffData><w:enabled/>${data}</w:ffData></w:fldChar></w:r>` +
+        `<w:r><w:instrText xml:space="preserve"> ${code} </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>` +
+        `${result}<w:r><w:fldChar w:fldCharType="end"/></w:r>`;
+      const box = (state: string) =>
+        field(`<w:checkBox><w:sizeAuto></w:sizeAuto>${state}</w:checkBox>`, "FORMCHECKBOX");
+      const { local, central, end } = buildZip({
+        "word/document.xml":
+          '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>' +
+          `<w:p>${box("<w:checked/>")}<w:r><w:t>Paid</w:t></w:r></w:p>` +
+          `<w:p>${box("")}<w:r><w:t>Shipped</w:t></w:r></w:p>` +
+          `<w:p>${box('<w:default w:val="1"/>')}<w:r><w:t>Signed</w:t></w:r></w:p>` +
+          `<w:p>${box('<w:default w:val="1"/><w:checked w:val="0"/>')}<w:r><w:t>Filed</w:t></w:r></w:p>` +
+          '<w:p><w:r><w:t xml:space="preserve">Size: </w:t></w:r>' +
+          field(
+            '<w:ddList><w:result w:val="1"/><w:listEntry w:val="Small"/><w:listEntry w:val="Large"/></w:ddList>',
+            "FORMDROPDOWN",
+          ) +
+          '<w:r><w:t xml:space="preserve"> </w:t></w:r>' +
+          field(
+            '<w:ddList><w:listEntry w:val="Red"/><w:listEntry w:val="Blue"/></w:ddList>',
+            "FORMDROPDOWN",
+          ) +
+          "</w:p>" +
+          `<w:p>${field("<w:checkBox><w:checked/></w:checkBox>", "FORMCHECKBOX", "<w:r><w:rPr><w:vanish/></w:rPr>")}<w:r><w:t>Secret</w:t></w:r></w:p>` +
+          `<w:p>${box('<w:checked w:val="false"/>')}<w:r><w:t>Open</w:t></w:r></w:p>` +
+          // Word writes the chosen entry as the result text, so it must show once, not twice.
+          '<w:p><w:r><w:t xml:space="preserve">Word: </w:t></w:r>' +
+          field(
+            '<w:ddList><w:result w:val="1"/><w:listEntry w:val="Small"/><w:listEntry w:val="Large"/></w:ddList>',
+            "FORMDROPDOWN",
+            "<w:r>",
+            "<w:r><w:t>Large</w:t></w:r>",
+          ) +
+          "</w:p>" +
+          '<w:p><w:r><w:t xml:space="preserve">Split:</w:t></w:r>' +
+          field(
+            '<w:ddList><w:result w:val="1"/><w:listEntry w:val="Small"/><w:listEntry w:val="Large"/></w:ddList>',
+            "FORMDROPDOWN",
+            "<w:r>",
+            '<w:r><w:t xml:space="preserve"> </w:t><w:t>Large</w:t></w:r>',
+          ) +
+          "</w:p>" +
+          // Hidden text after a check box is not the next text, so the mark keeps its space.
+          `<w:p>${box("<w:checked/>")}<w:r><w:rPr><w:vanish/></w:rPr><w:t xml:space="preserve"> Hidden</w:t></w:r><w:r><w:t>Seen</w:t></w:r></w:p>` +
+          // Word keeps a space typed after the box; the mark's own space must not double it.
+          `<w:p>${box("<w:checked/>")}<w:r><w:t xml:space="preserve"> Late</w:t></w:r></w:p>` +
+          // A hidden field end still closes the drop-down, so later text cannot take its choice.
+          '<w:p><w:r><w:t xml:space="preserve">Hid: </w:t></w:r>' +
+          field(
+            '<w:ddList><w:result w:val="1"/><w:listEntry w:val="Small"/><w:listEntry w:val="Large"/></w:ddList>',
+            "FORMDROPDOWN",
+          ).replace(
+            '<w:r><w:fldChar w:fldCharType="end"/>',
+            '<w:r><w:rPr><w:vanish/></w:rPr><w:fldChar w:fldCharType="end"/>',
+          ) +
+          "</w:p>" +
+          '<w:p><w:r><w:t xml:space="preserve">Range: </w:t></w:r>' +
+          field(
+            '<w:ddList><w:result w:val="5"/><w:listEntry w:val="Small"/></w:ddList>',
+            "FORMDROPDOWN",
+          ) +
+          "<w:r><w:t>x</w:t></w:r></w:p>" +
+          '<w:p><w:r><w:t xml:space="preserve">Empty: </w:t></w:r>' +
+          field("<w:ddList/>", "FORMDROPDOWN") +
+          "<w:r><w:t>x</w:t></w:r></w:p>" +
+          `<w:p><w:del w:id="1">${box("<w:checked/>")}</w:del><w:r><w:t>Kept</w:t></w:r></w:p>` +
+          // A form field inside another field's code is code; one inside its result is shown.
+          '<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> IF </w:instrText></w:r>' +
+          `${box("<w:checked/>")}<w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>Shown</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>` +
+          '<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> IF </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>' +
+          `${box("<w:checked/>")}<w:r><w:t>Inner</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>` +
+          // The whole field, with its cached result, can sit in one run.
+          '<w:p><w:r><w:t>One:</w:t><w:fldChar w:fldCharType="begin"><w:ffData><w:ddList><w:result w:val="1"/><w:listEntry w:val="Small"/><w:listEntry w:val="Large"/></w:ddList></w:ffData></w:fldChar>' +
+          '<w:instrText xml:space="preserve"> FORMDROPDOWN </w:instrText><w:fldChar w:fldCharType="separate"/><w:t>Large</w:t><w:fldChar w:fldCharType="end"/></w:r></w:p>' +
+          "</w:body></w:document>",
+      });
+      NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
+      const stale = path + "-v30.txt";
+      NodeFS.writeFileSync(stale, "Paid\nShipped");
+      const expected =
+        "☒ Paid\n☐ Shipped\n☒ Signed\n☐ Filed\nSize: Large Red\nSecret\n☐ Open\nWord: Large\nSplit: Large\n☒ Seen\n☒ Late\nHid: Large\nRange: x\nEmpty: x\nKept\nShown\n☒ Inner\nOne:Large";
+      expect(yield* Effect.promise(() => extractDocumentText(path, ".docx"))).toBe(expected);
+      const sidecar = yield* documents.ensure(path);
+      expect(sidecar).toBe(path + "-v31.txt");
       expect(NodeFS.readFileSync(sidecar!, "utf8")).toBe(expected);
       expect(attachmentStoragePaths(path)).toContain(stale);
     }).pipe(Effect.provide(layer)),
@@ -155,7 +256,7 @@ describe("DocumentText", () => {
         "Angle \u03b1 = 5\u00b12 \uf061\u2192 \uf061\u2264\u2265\uf0b1 \u2192(\uf061)";
       expect(yield* Effect.promise(() => extractDocumentText(path, ".odt"))).toBe(expected);
       const sidecar = yield* documents.ensure(path);
-      expect(sidecar).toBe(path + "-v13.txt");
+      expect(sidecar).toBe(path + "-v14.txt");
       expect(NodeFS.readFileSync(sidecar!, "utf8")).toBe(expected);
       expect(attachmentStoragePaths(path)).toContain(stale);
       // A font-face declared only in styles.xml still names the family for content.xml.
@@ -197,6 +298,29 @@ describe("DocumentText", () => {
         expect(yield* Effect.promise(() => extractDocumentText(file, extension))).toContain(
           "5\u00b12",
         );
+      }
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("keeps paragraphs apart around an empty table in an inline ODT text box", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const documents = yield* DocumentText.DocumentText;
+      const box = (middle: string) =>
+        '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0">' +
+        `<office:body><office:text><text:p>Lead <draw:frame text:anchor-type="as-char"><draw:text-box><text:p>Before</text:p>${middle}<text:p>After</text:p></draw:text-box></draw:frame> tail.</text:p></office:text></office:body></office:document-content>`;
+      for (const [name, middle] of [
+        ["no-table.odt", ""],
+        ["empty-table.odt", '<table:table table:name="Empty"><table:table-column/></table:table>'],
+      ] as const) {
+        const path = NodePath.join(config.attachmentsDir, name);
+        const zip = buildZip({ "content.xml": box(middle) });
+        NodeFS.writeFileSync(path, Buffer.concat([...zip.local, ...zip.central, zip.end]));
+        expect(yield* Effect.promise(() => extractDocumentText(path, ".odt"))).toBe(
+          "Lead Before\nAfter tail.",
+        );
+        const sidecar = yield* documents.ensure(path);
+        expect(NodeFS.readFileSync(sidecar!, "utf8")).toBe("Lead Before\nAfter tail.");
       }
     }).pipe(Effect.provide(layer)),
   );
@@ -814,7 +938,7 @@ describe("DocumentText", () => {
         NodeFS.writeFileSync(stale, "([a+b])^2");
         const expected = (word ? "" : "## Slide 1\n") + cases.map(([, text]) => text).join("\n");
         expect(yield* Effect.promise(() => extractDocumentText(path, extension))).toBe(expected);
-        const current = path + (word ? "-v30.txt" : "-v26.txt");
+        const current = path + (word ? "-v31.txt" : "-v26.txt");
         expect(yield* documents.ensure(path)).toBe(current);
         expect(NodeFS.readFileSync(current, "utf8")).toBe(expected);
         expect(attachmentStoragePaths(path)).toContain(stale);
@@ -1068,7 +1192,7 @@ describe("DocumentText", () => {
               '<text:p>Fee <office:annotation><text:p>Reviewer note</text:p></office:annotation>$700<text:note text:note-class="footnote"><text:note-citation>1</text:note-citation><text:note-body><text:p>Includes freight.</text:p></text:note-body></text:note></text:p>' +
               '<text:p>10<text:span text:style-name="Raised">3</text:span><text:span text:style-name="Hidden">4</text:span> L vs 103 L and 10<text:span text:style-name="Shift">−12</text:span> L, ' +
               '10<text:span text:style-name="Raised"><text:a>2</text:a></text:span> m and 10<text:span text:style-name="Raised">−</text:span><text:span text:style-name="Raised">6</text:span> m</text:p>' +
-              '<text:p>log<text:span text:style-name="Lowered">2</text:span>16 = 4; H<text:span text:style-name="Drop">2</text:span>O; Ca<text:span text:style-name="Raised">2+</text:span></text:p>' +
+              '<text:p>log<text:span text:style-name="Lowered">2</text:span>16 = 4; H<text:span text:style-name="Drop">2</text:span>O; Ca<text:span text:style-name="Raised">2+</text:span>; Fe<text:span text:style-name="Raised">3 +</text:span>; m<text:span text:style-name="Raised">2 </text:span>area; H<text:span text:style-name="Lowered">2 </text:span>gas; 1<text:span text:style-name="Raised">st </text:span>floor</text:p>' +
               `<text:p>Before <draw:frame text:anchor-type="as-char"><draw:text-box><text:p>Sales</text:p>${odtSalesTable}<text:p>Net sales.</text:p></draw:text-box></draw:frame> after.</text:p>` +
               '<text:p>Energy is <draw:frame text:anchor-type="as-char"><draw:object xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="./Object 1" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/><draw:image xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="./ObjectReplacements/Object 1" xlink:type="simple"/></draw:frame> here.</text:p>' +
               '<text:p>Let <draw:frame text:anchor-type="as-char"><draw:object xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="././Object 2/" xlink:type="simple"/></draw:frame> be real, <draw:frame text:anchor-type="as-char"><draw:object xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="./Object 2"/></draw:frame> too.</text:p>' +
@@ -1082,7 +1206,7 @@ describe("DocumentText", () => {
           },
           expected: [
             "Fee $700[1: Includes freight.]",
-            "10³ L vs 103 L and 10⁻¹² L, 10² m and 10⁻⁶ m\nlog₂16 = 4; H₂O; Ca²⁺",
+            "10³ L vs 103 L and 10⁻¹² L, 10² m and 10⁻⁶ m\nlog₂16 = 4; H₂O; Ca²⁺; Fe³ ⁺; m² area; H₂ gas; 1st floor",
             "Before Sales\nItem\tQ1\tQ2\nRevenue\t100\t200\nNet sales. after.\nEnergy is E=m c^2 here.\nLet [x]_i be real, [x]_i too.\nCost[2: [x]_i]",
           ],
           absent: ["$500", "Reviewer note", "StarMath", "{c}"],
@@ -1095,11 +1219,11 @@ describe("DocumentText", () => {
               '<office:automatic-styles><style:style style:name="T1" style:family="text"><style:text-properties style:text-position="super 58%"/></style:style>' +
               '<style:style style:name="T2" style:family="text"><style:text-properties text:display="none"/></style:style></office:automatic-styles>' +
               '<table:table table:name="Cargo&#xD;&#xA;East"><table:table-row><table:table-cell><text:p>Violet</text:p></table:table-cell><table:table-cell office:value="19"/>' +
-              '<table:table-cell><text:p>10<text:span text:style-name="T1">6</text:span><text:span text:style-name="T2">Draft</text:span> m</text:p></table:table-cell></table:table-row><table:table-row table:number-rows-repeated="1048575"><table:table-cell/></table:table-row></table:table>' +
+              '<table:table-cell><text:p>10<text:span text:style-name="T1">6</text:span><text:span text:style-name="T2">Draft</text:span> m, m<text:span text:style-name="T1">2 </text:span>area</text:p></table:table-cell></table:table-row><table:table-row table:number-rows-repeated="1048575"><table:table-cell/></table:table-row></table:table>' +
               '<table:table table:name="Second"><table:table-row><table:table-cell><text:p>South</text:p></table:table-cell></table:table-row></table:table>' +
               "</office:document>",
           },
-          expected: ["## Sheet: Cargo East\nViolet\t19\t10⁶ m", "## Sheet: Second\nSouth"],
+          expected: ["## Sheet: Cargo East\nViolet\t19\t10⁶ m, m² area", "## Sheet: Second\nSouth"],
           absent: ["[Extracted text truncated", "Draft"],
         },
         {
@@ -1110,7 +1234,7 @@ describe("DocumentText", () => {
               '<office:automatic-styles><style:style style:name="T1" style:family="text"><style:text-properties style:text-position="33% 58%"/></style:style></office:automatic-styles>' +
               '<office:body><office:presentation><draw:page draw:name="Q4 &amp; Results">' +
               '<draw:custom-shape><text:p><loext:page-name xmlns:loext="urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0">&lt;slide-name&gt;</loext:page-name> / <text:page-number>&lt;number&gt;</text:page-number></text:p></draw:custom-shape>' +
-              '<draw:custom-shape draw:name="Visible"><text:p>Visible slide text</text:p><text:p>10<text:span text:style-name="T1">6</text:span> vs 106 users, 10<text:span text:style-name="T1">−3</text:span> s</text:p></draw:custom-shape>' +
+              '<draw:custom-shape draw:name="Visible"><text:p>Visible slide text</text:p><text:p>10<text:span text:style-name="T1">6</text:span> vs 106 users, 10<text:span text:style-name="T1">−3</text:span> s, m<text:span text:style-name="T1">2 </text:span>area, Fe<text:span text:style-name="T1">3 +</text:span></text:p></draw:custom-shape>' +
               '<draw:custom-shape draw:name="Draft" ooo:display="none"><text:p>Hidden draft</text:p></draw:custom-shape>' +
               // Impress saves an inserted formula as an object frame; its MathML is in its own folder.
               '<draw:frame xmlns:xlink="http://www.w3.org/1999/xlink"><draw:object xlink:href="./Object 1" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"><loext:p xmlns:loext="urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0"/></draw:object><draw:image xlink:href="./ObjectReplacements/Object 1" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/></draw:frame>' +
@@ -1120,7 +1244,7 @@ describe("DocumentText", () => {
               '<?xml version="1.0" encoding="UTF-8"?><math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><semantics><mrow><mrow><mi>E</mi><mo stretchy="false">=</mo><mi>m</mi></mrow><msup><mi>c</mi><mn>2</mn></msup></mrow><annotation encoding="StarMath 5.0">E = m c^2</annotation></semantics></math>',
           },
           expected: [
-            "## Slide 1\nQ4 & Results / 1\nVisible slide text\n10⁶ vs 106 users, 10⁻³ s\nE=m c^2\n\nNotes:\nSpeaker notes",
+            "## Slide 1\nQ4 & Results / 1\nVisible slide text\n10⁶ vs 106 users, 10⁻³ s, m² area, Fe³ ⁺\nE=m c^2\n\nNotes:\nSpeaker notes",
             "## Slide 2\nSlide 2 / Cached title",
           ],
           absent: ["Hidden draft", "StarMath"],
@@ -1306,6 +1430,7 @@ describe("DocumentText", () => {
             NodeFS.writeFileSync(path + "-v6.txt", "Energy is  here.");
             NodeFS.writeFileSync(path + "-v7.txt", "Integral: ∫^¯.");
             NodeFS.writeFileSync(path + "-v8.txt", "Rows: 123≠123≠1.5≠1.5≠123.");
+            NodeFS.writeFileSync(path + "-v13.txt", "Fe3 +; m2 area; H2 gas");
           }
           if (item.ext === "odp") {
             NodeFS.writeFileSync(path + "-v5.txt", "a/b′");
@@ -1314,6 +1439,7 @@ describe("DocumentText", () => {
             NodeFS.writeFileSync(path + "-v2.txt", "106 vs 106 users");
             NodeFS.writeFileSync(path + "-v3.txt", "Slide text\n\nphoto.png");
             NodeFS.writeFileSync(path + "-v4.txt", "Visible slide text\n10⁶ vs 106 users");
+            NodeFS.writeFileSync(path + "-v9.txt", "m2 area, Fe3 +");
           }
           if (item.ext === "xlsx" || item.ext === "ods")
             NodeFS.writeFileSync(path + ".txt", "Stale text");
@@ -1325,6 +1451,7 @@ describe("DocumentText", () => {
           if (item.ext === "ods") {
             NodeFS.writeFileSync(path + "-v2.txt", "106 mDraft");
             NodeFS.writeFileSync(path + "-v3.txt", "Sheet text\n\nchart.png");
+            NodeFS.writeFileSync(path + "-v6.txt", "10⁶ m, m2 area");
           }
           if (item.ext === "pptx") {
             NodeFS.writeFileSync(path + "-v22.txt", "a/b′");
@@ -1371,16 +1498,23 @@ describe("DocumentText", () => {
           }
           const sidecar =
             item.ext === "odt"
-              ? path + "-v13.txt"
-              : item.ext === "docx"
-                ? path + "-v30.txt"
-                : item.ext === "pptx"
-                  ? path + "-v26.txt"
-                  : item.ext === "epub"
-                    ? path + "-v24.txt"
-                    : extractedTextPath(path);
+              ? path + "-v14.txt"
+              : item.ext === "odp"
+                ? path + "-v10.txt"
+                : item.ext === "ods"
+                  ? path + "-v7.txt"
+                  : item.ext === "docx"
+                    ? path + "-v31.txt"
+                    : item.ext === "pptx"
+                      ? path + "-v26.txt"
+                      : item.ext === "epub"
+                        ? path + "-v24.txt"
+                        : extractedTextPath(path);
           expect(yield* documents.ensure(path)).toBe(sidecar);
           expect(NodeFS.readFileSync(sidecar, "utf8")).toBe(extracted);
+          if (item.ext === "odt") expect(attachmentStoragePaths(path)).toContain(path + "-v13.txt");
+          if (item.ext === "odp") expect(attachmentStoragePaths(path)).toContain(path + "-v9.txt");
+          if (item.ext === "ods") expect(attachmentStoragePaths(path)).toContain(path + "-v6.txt");
         }
 
         if (caseIndex === 0) {
@@ -1579,14 +1713,14 @@ describe("DocumentText", () => {
             "</w:body></w:document>",
         });
         NodeFS.writeFileSync(docxPath, Buffer.concat([...docx.local, ...docx.central, docx.end]));
-        const staleDocx = docxPath + "-v28.txt";
+        const staleDocx = docxPath + "-v30.txt";
         NodeFS.writeFileSync(staleDocx, "# \nVisible body");
         const expectedDocx = "Visible body\n## Report\n## Diagram\nSummary.";
         expect(yield* Effect.promise(() => extractDocumentText(docxPath, ".docx"))).toBe(
           expectedDocx,
         );
         const docxSidecar = yield* documents.ensure(docxPath);
-        expect(docxSidecar).toBe(docxPath + "-v30.txt");
+        expect(docxSidecar).toBe(docxPath + "-v31.txt");
         expect(NodeFS.readFileSync(docxSidecar!, "utf8")).toBe(expectedDocx);
         expect(attachmentStoragePaths(docxPath)).toContain(staleDocx);
 
@@ -1606,7 +1740,7 @@ describe("DocumentText", () => {
         const expectedOdt = "## Revenue\nQ4 summary.";
         expect(yield* Effect.promise(() => extractDocumentText(odtPath, ".odt"))).toBe(expectedOdt);
         const odtSidecar = yield* documents.ensure(odtPath);
-        expect(odtSidecar).toBe(odtPath + "-v13.txt");
+        expect(odtSidecar).toBe(odtPath + "-v14.txt");
         expect(NodeFS.readFileSync(odtSidecar!, "utf8")).toBe(expectedOdt);
         expect(attachmentStoragePaths(odtPath)).toContain(staleOdt);
       }).pipe(Effect.provide(layer)),
