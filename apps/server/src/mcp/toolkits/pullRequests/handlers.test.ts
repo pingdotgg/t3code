@@ -1408,6 +1408,37 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
       }),
     );
 
+    it.effect("keeps a PR the host did not list back yet owned by the thread that opened it", () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({
+          thread: { ...makeThread([]), worktreePath: "/workspace/worktree" },
+          git: {
+            createPullRequest: (input) =>
+              Effect.succeed({
+                status: "created" as const,
+                baseBranch: "main",
+                headBranch: "tools",
+                title: input.title,
+              }),
+          },
+        });
+        // The recovery the create call's answer points the agent to.
+        yield* harness
+          .call("pull_request_create", { title: "Add tools", body: "Adds tools." })
+          .pipe(Effect.ignore);
+        yield* harness
+          .call("link_pull_request", { url: "https://github.com/t3tools/t3code/pull/43" })
+          .pipe(Effect.ignore);
+        expect(yield* Ref.get(harness.commands)).toContainEqual(
+          expect.objectContaining({
+            type: "thread.pull-request.link",
+            number: 43,
+            source: "created",
+          }),
+        );
+      }),
+    );
+
     it.effect("opens a PR from the one repository inside a project folder that is not one", () =>
       Effect.gen(function* () {
         const opened: Array<string> = [];
