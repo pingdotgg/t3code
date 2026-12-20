@@ -487,30 +487,56 @@ ensure_remote_node_path() {
 }
 `;
 
-const REMOTE_LOCK_SCRIPT = `t3_claim_lock() {
-  # noclobber works on SSHFS without hard links. A failed write owns only the file it created.
-  (umask 077; set -C; { printf '%s\\n' "$$" || { rm -f "$1"; exit 1; }; } >"$1") 2>/dev/null
+const REMOTE_LOCK_SCRIPT = `t3_claim_guard() {
+  if command -v flock >/dev/null 2>&1; then
+    flock -n 9
+  elif command -v perl >/dev/null 2>&1; then
+    # macOS ships Perl but no flock command.
+    perl -MFcntl=:flock -e 'flock(STDOUT, LOCK_EX | LOCK_NB) or do {
+      exit 1 if $!{EWOULDBLOCK};
+      die "Failed to lock $ARGV[0]: $!\\n";
+    }' "$1" >&9
+  else
+    printf 'Remote host needs flock or Perl to lock %s.\\n' "$1" >&2
+    return 2
+  fi
 }
-t3_release_locks() {
-  for T3_OWNED_LOCK in "$@"; do
-    if [ "$(cat "$T3_OWNED_LOCK" 2>/dev/null || true)" = "$$" ]; then
-      rm -f "$T3_OWNED_LOCK"
-    fi
-  done
+T3_LOCK_HELD=0
+t3_release_lock() {
+  if [ "$T3_LOCK_HELD" = 1 ] && [ "$(cat "$1" 2>/dev/null || true)" = "$$" ]; then
+    rm -f "$1"
+  fi
+  T3_LOCK_HELD=0
+  exec 9>&-
 }
 t3_pid_alive() {
   case "$1" in "" | 0* | *[!0-9]*) return 1 ;; esac
   kill -0 "$1" 2>/dev/null
 }
 t3_acquire_lock() {
+  # Keep the guard inode in place. Even if the shell dies mid-release, its
+  # rm inherits fd 9 and excludes the next owner until the unlink completes.
+  exec 9>>"$1.guard"
   T3_LOCK_WAITED=0
   T3_LOCK_UNOWNED=0
   T3_BREAK_UNOWNED=0
+  T3_WRITE_FAILURES=0
   while true; do
-    # Serialize PID publication with stale recovery. No waiter can see a new
-    # empty lock as abandoned, and no waiter ever removes another's .break.
-    if t3_claim_lock "$1.break"; then
-      T3_BREAK_UNOWNED=0
+    T3_RC=0
+    t3_claim_guard "$1" || T3_RC=$?
+    if [ "$T3_RC" -gt 1 ]; then exit 1; fi
+    # Older shells may still be publishing a PID under a .break marker.
+    # Leave that path alone, even when its owner has died.
+    if [ "$T3_RC" = 0 ] && [ -f "$1.break" ] && T3_BREAK_OWNER="$(cat "$1.break")"; then
+      if [ -z "$T3_BREAK_OWNER" ]; then
+        T3_BREAK_UNOWNED=$((T3_BREAK_UNOWNED + 1))
+        if [ "$T3_BREAK_UNOWNED" -lt 5 ]; then T3_RC=1; fi
+      else
+        T3_BREAK_UNOWNED=0
+        if t3_pid_alive "$T3_BREAK_OWNER"; then T3_RC=1; fi
+      fi
+    fi
+    if [ "$T3_RC" = 0 ]; then
       if [ -d "$1" ] && [ "$4" = installation ]; then
         # Older installers used a directory instead of a PID file.
         T3_LOCK_UNOWNED=$((T3_LOCK_UNOWNED + 1))
@@ -528,33 +554,25 @@ t3_acquire_lock() {
       else
         T3_LOCK_UNOWNED=0
       fi
-      if t3_claim_lock "$1"; then
-        t3_release_locks "$1.break"
-        return 0
-      fi
-      t3_release_locks "$1.break"
-    elif T3_BREAK_OWNER="$(cat "$1.break" 2>/dev/null)"; then
-      if [ -n "$T3_BREAK_OWNER" ]; then
-        T3_BREAK_UNOWNED=0
-        if ! t3_pid_alive "$T3_BREAK_OWNER" && [ "$(cat "$1.break" 2>/dev/null || true)" = "$T3_BREAK_OWNER" ]; then
-          break
+      # Desktop also claims the PID file with exclusive create.
+      if [ ! -e "$1" ]; then
+        if (umask 077; set -C; { printf '%s\\n' "$$" || { rm -f "$1"; exit 3; }; } >"$1") 2>/dev/null; then
+          T3_LOCK_HELD=1
+          return 0
+        elif [ "$?" = 3 ] || [ ! -e "$1" ]; then
+          T3_WRITE_FAILURES=$((T3_WRITE_FAILURES + 1))
+          if [ "$T3_WRITE_FAILURES" -gt 5 ] || [ "$T3_LOCK_WAITED" -ge "$2" ]; then
+            printf 'Failed to write lock %s.\\n' "$1" >&2
+            exit 1
+          fi
         fi
-      else
-        T3_BREAK_UNOWNED=$((T3_BREAK_UNOWNED + 1))
-        if [ "$T3_BREAK_UNOWNED" -ge 5 ]; then break; fi
       fi
-    else
-      T3_BREAK_UNOWNED=0
     fi
     if [ "$T3_LOCK_WAITED" -ge "$2" ]; then break; fi
     sleep 1
     T3_LOCK_WAITED=$((T3_LOCK_WAITED + 1))
   done
-  if [ -e "$1.break" ]; then
-    printf 'A %s %s stopped while recovering %s. If no %s is running, delete %s.\\n' "$3" "$4" "$1" "$4" "$1.break" >&2
-  else
-    printf 'Another %s %s has held %s for too long.\\n' "$3" "$4" "$1" >&2
-  fi
+  printf 'Another %s %s has held %s for too long.\\n' "$3" "$4" "$1" >&2
   exit 1
 }`;
 
@@ -598,7 +616,7 @@ T3_STAGING=
 ${REMOTE_LOCK_SCRIPT}
 t3_cleanup_install() {
   if [ -n "$T3_STAGING" ]; then rm -rf "$T3_STAGING"; fi
-  t3_release_locks "$T3_LOCK" "$T3_LOCK.break"
+  t3_release_lock "$T3_LOCK"
 }
 trap t3_cleanup_install EXIT
 trap 'exit 1' HUP INT PIPE TERM
@@ -654,7 +672,7 @@ if ! t3_runtime_ready; then
   rm -rf "$T3_RUNTIME_DIR"
   mv "$T3_STAGING" "$T3_RUNTIME_DIR"
 fi
-t3_release_locks "$T3_LOCK"
+t3_release_lock "$T3_LOCK"
 trap - EXIT HUP INT PIPE TERM
 exec "$T3_RUNTIME_DIR/t3" "$@"
 `;
@@ -726,7 +744,7 @@ mkdir -p "$STATE_DIR"
 chmod 700 "$STATE_DIR"
 cleanup_launch() {
   rm -f "$RUNNER_NEXT"
-  t3_release_locks "$LAUNCH_LOCK" "$LAUNCH_LOCK.break"
+  t3_release_lock "$LAUNCH_LOCK"
 }
 trap cleanup_launch EXIT
 # A dropped SSH session signals the launch (PIPE on its next write); exit so
@@ -1123,7 +1141,7 @@ if [ -z "$REMOTE_PORT" ]; then
   # earlier launch can still hold the old log open and keep writing to it.
   rm -f "$LOG_FILE"
   (umask 077 && : >"$LOG_FILE")
-  nohup env T3CODE_NO_BROWSER=1 "$RUNNER_FILE" serve --host 127.0.0.1 --port "$REMOTE_PORT" --base-dir "$DEFAULT_SERVER_HOME" >>"$LOG_FILE" 2>&1 < /dev/null &
+  nohup env T3CODE_NO_BROWSER=1 "$RUNNER_FILE" serve --host 127.0.0.1 --port "$REMOTE_PORT" --base-dir "$DEFAULT_SERVER_HOME" 9>&- >>"$LOG_FILE" 2>&1 < /dev/null &
   REMOTE_PID="$!"
   printf '%s\\n' "$REMOTE_PID" >"$PID_FILE"
   printf '%s\\n' "$REMOTE_PORT" >"$PORT_FILE"
