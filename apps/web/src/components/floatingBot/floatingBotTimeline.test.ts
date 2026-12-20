@@ -116,12 +116,16 @@ function sendMessage(fields: Fields, message: string, final: boolean): Orchestra
   };
 }
 
-function providerError(fields: Fields, message: string): OrchestrationV2TurnItem {
+function providerError(
+  fields: Fields,
+  message: string,
+  failureClass: "usage_limit" | "provider_error" = "usage_limit",
+): OrchestrationV2TurnItem {
   return {
     ...fields,
     status: "failed",
     type: "error",
-    failure: { class: "usage_limit", message, code: null, retryable: null },
+    failure: { class: failureClass, message, code: null, retryable: null },
   };
 }
 
@@ -246,7 +250,7 @@ describe("floatingBotTimeline", () => {
       providerError(baseFields("e2", 4), rateLimit),
       agentPrompt("p2", 5),
       providerError(baseFields("e3", 6), rateLimit),
-      providerError(baseFields("e4", 7), "Network unreachable."),
+      providerError(baseFields("e4", 7), "Network unreachable.", "provider_error"),
       providerError(baseFields("e5", 8), rateLimit),
       userMessage(baseFields("u2", 9), "다시 해줘"),
       providerError(baseFields("e6", 10), rateLimit),
@@ -260,11 +264,11 @@ describe("floatingBotTimeline", () => {
       }),
     ).toMatchObject([
       { kind: "user", text: "상태 알려줘" },
-      { kind: "error", id: "e1", message: rateLimit, count: 3 },
-      { kind: "error", id: "e4", message: "Network unreachable.", count: 1 },
-      { kind: "error", id: "e5", message: rateLimit, count: 1 },
+      { kind: "error", id: "e1", message: rateLimit, tone: "limit", count: 3 },
+      { kind: "error", id: "e4", message: "Network unreachable.", tone: "failure", count: 1 },
+      { kind: "error", id: "e5", message: rateLimit, tone: "limit", count: 1 },
       { kind: "user", text: "다시 해줘" },
-      { kind: "error", id: "e6", message: rateLimit, count: 1 },
+      { kind: "error", id: "e6", message: rateLimit, tone: "limit", count: 1 },
     ]);
   });
 

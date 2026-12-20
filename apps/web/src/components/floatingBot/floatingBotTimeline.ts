@@ -73,6 +73,7 @@ export type FloatingBotBubble =
       /** The first of the merged errors, so a repeat updates the bubble in place. */
       readonly id: string;
       readonly message: string;
+      readonly tone: "failure" | "limit";
       /** How many times in a row the error came, with no message in between. */
       readonly count: number;
     }
@@ -279,12 +280,13 @@ export function deriveFloatingBotBubbles(input: {
       });
     } else if (item.type === "error") {
       const message = item.failure.message || m(msg("Turn failed"));
+      const tone = item.failure.class === "usage_limit" ? "limit" : "failure";
       const index = lastBubbleIndexPast(bubbles, "automation");
       const previous = bubbles[index];
-      if (previous?.kind === "error" && previous.message === message) {
+      if (previous?.kind === "error" && previous.message === message && previous.tone === tone) {
         bubbles[index] = { ...previous, count: previous.count + 1 };
       } else {
-        bubbles.push({ kind: "error", id: item.id, message, count: 1 });
+        bubbles.push({ kind: "error", id: item.id, message, tone, count: 1 });
       }
     }
   }

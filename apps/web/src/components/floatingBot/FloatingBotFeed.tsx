@@ -80,6 +80,7 @@ import {
   type FloatingBotBubble,
   type FloatingBotOptimisticMessage,
 } from "./floatingBotTimeline";
+import { useBotBubbleThemeStyle } from "./useBotBubbleThemeStyle";
 
 const NO_SKILLS: ReadonlyArray<ProviderMentionSkill> = [];
 const selectDeliveryStatus = (shell: EnvironmentThreadShell | null) =>
@@ -240,6 +241,7 @@ export function FloatingBotFeed({
   const gt = useGT();
   const m = useMessages();
   const ownerWindow = useOwnerWindow();
+  const botBubbleThemeStyle = useBotBubbleThemeStyle();
   const visibleTurnItems = useTimelineVisibleTurnItems(threadRef);
   const projection = useQuietThreadProjection(threadRef)?.projection ?? null;
   const threadHistory = useThreadHistory(threadRef);
@@ -876,6 +878,7 @@ export function FloatingBotFeed({
     <div
       data-floating-bot-feed-viewport=""
       className="pointer-events-none relative flex min-h-0 flex-1 flex-col"
+      style={botBubbleThemeStyle}
     >
       {feedVisible ? (
         <div
@@ -1124,7 +1127,8 @@ function FloatingBotBubbleRow({
           data-floating-glass-rect="bubble"
           data-floating-glass-radius="12"
           className={cn(
-            "floating-bot-glass-island floating-bot-bubble-error self-start max-w-[92%] rounded-xl text-error-foreground",
+            "floating-bot-glass-island self-start max-w-[92%] rounded-xl",
+            bubble.tone === "limit" ? "floating-bot-bubble-limit" : "floating-bot-bubble-error",
             pane ? "px-3.5 py-2 text-sm" : "px-2.5 py-1.5 text-2xs",
           )}
         >
@@ -1227,7 +1231,7 @@ function FloatingBotUserBubble({
       data-floating-glass-rect="bubble"
       data-floating-glass-radius="16"
       className={cn(
-        "floating-bot-glass-island floating-bot-bubble-user self-end max-w-[84%] min-w-0 rounded-2xl text-foreground *:last:mb-0",
+        "floating-bot-glass-island floating-bot-bubble-user self-end max-w-[84%] min-w-0 rounded-2xl *:last:mb-0",
         pane ? "px-3.5 py-2 text-sm leading-relaxed" : "px-2.5 py-1.5 text-xs leading-snug",
         bubble.pending && "opacity-75",
       )}
@@ -1286,7 +1290,7 @@ function FloatingBotUserBubble({
             );
           })}
           {unknownAttachments.map((attachment) => (
-            <span key={attachment.id} className="min-w-0 truncate text-muted-foreground">
+            <span key={attachment.id} className="min-w-0 truncate opacity-80">
               {attachment.name}
             </span>
           ))}
@@ -1298,7 +1302,7 @@ function FloatingBotUserBubble({
         skills={NO_SKILLS}
         markdownCwd={workspaceRoot ?? undefined}
         threadRef={threadRef}
-        className={cn("text-foreground", !pane && "floating-bot-md text-xs! leading-snug!")}
+        className={cn("text-inherit", !pane && "floating-bot-md text-xs! leading-snug!")}
       />
     </div>
   );
@@ -1351,7 +1355,7 @@ function FloatingBotAssistantBubble({
       data-floating-glass-rect="bubble"
       data-floating-glass-radius="16"
       className={cn(
-        "floating-bot-glass-island group relative self-start max-w-[min(94%,calc(100%-1.5rem))] rounded-2xl text-foreground",
+        "floating-bot-glass-island floating-bot-bubble-assistant group relative self-start max-w-[min(94%,calc(100%-1.5rem))] rounded-2xl text-foreground",
         pane ? "px-3.5 py-2 text-sm leading-relaxed" : "px-2.5 py-1.5 text-xs leading-snug",
       )}
     >
@@ -1364,7 +1368,7 @@ function FloatingBotAssistantBubble({
             className={pane ? "mt-[3px] -ml-0.5" : "-ml-0.5"}
           />
         ) : null}
-        <div className="min-w-0 flex-1">
+        <div className={cn("min-w-0 flex-1", bubble.botMessage?.final === false && "opacity-80")}>
           {text.length > 0 ? (
             <ChatMarkdown
               text={text}
@@ -1411,7 +1415,7 @@ function FloatingBotWorkingBubble() {
       data-slot="floating-bot-working"
       data-floating-glass-rect="bubble"
       data-floating-glass-radius="999"
-      className="floating-bot-glass-island self-start rounded-full px-3 py-2 text-muted-foreground"
+      className="floating-bot-glass-island floating-bot-bubble-assistant self-start rounded-full px-3 py-2 text-muted-foreground"
     >
       <span className="relative flex gap-1">
         <span className="size-1.5 rounded-full bg-current opacity-50" />
