@@ -1248,6 +1248,66 @@ it.live("a refused retry of a move whose import reply was lost releases the sour
   ).pipe(Effect.provide(layerTestHost)),
 );
 
+it.live("a move a restart left on an archived thread settles once it is unarchived", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+      const a = yield* makeLaptop(laptopRepo, turns);
+      yield* linkTo(a.links, b, "full-access");
+      yield* createThread(a, laptopRepo);
+      yield* a.orchestrator.dispatch({
+        type: "thread.handoff.update",
+        commandId: CommandId.make("command:handoff:archived"),
+        threadId,
+        expected: null,
+        handoff: {
+          state: "departing",
+          handoffId: "archived-move",
+          environmentId: box.environmentId,
+          label: "Box",
+          projectId: ProjectId.make("project:box"),
+          confirmingImport: true,
+        },
+      });
+      // A move to an environment that is gone fails at once, which marks the sweep's pass.
+      const active = ThreadId.make("thread:laptop-active");
+      yield* createThread(a, laptopRepo, active);
+      yield* a.orchestrator.dispatch({
+        type: "thread.handoff.update",
+        commandId: CommandId.make("command:handoff:active"),
+        threadId: active,
+        expected: null,
+        handoff: {
+          state: "departing",
+          handoffId: "active-move",
+          environmentId: EnvironmentId.make("environment-gone"),
+          label: "Gone",
+        },
+      });
+      yield* a.orchestrator.dispatch({
+        type: "thread.archive",
+        commandId: CommandId.make("command:archive"),
+        threadId,
+      });
+
+      yield* a.handoff.start_();
+      yield* until(a.orchestrator, active, ({ thread }) => thread.handoff?.state !== "departing");
+      expect((yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff?.state).toBe(
+        "departing",
+      );
+      yield* a.orchestrator.dispatch({
+        type: "thread.unarchive",
+        commandId: CommandId.make("command:unarchive"),
+        threadId,
+      });
+      yield* until(a.orchestrator, threadId, ({ thread }) => thread.handoff?.state !== "departing");
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
 it.live("a stalled upload does not block another thread's accepted move", () =>
   Effect.gen(function* () {
     const nativeFetch = yield* FetchHttpClient.Fetch;
