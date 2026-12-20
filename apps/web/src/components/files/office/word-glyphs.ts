@@ -32,8 +32,11 @@ export function withWholeMissingGlyphs(
     for (const primitive of primitives) {
       const previous = joined.at(-1);
       if (
-        missing(previous) &&
-        (missing(primitive) || joins(previous, primitive)) &&
+        previous?.kind === "glyphRun" &&
+        primitive.kind === "glyphRun" &&
+        (missing(previous)
+          ? missing(primitive) || joins(previous, primitive)
+          : keycap(previous, primitive)) &&
         continues(previous, primitive)
       ) {
         if (!active) {
@@ -108,13 +111,18 @@ function joins(previous: GlyphRunPrimitive, next: DisplayPrimitive): next is Gly
   );
 }
 
+/** Bundled faces cover ASCII keycap bases but miss U+20E3, so join the pair across faces. */
+function keycap(a: GlyphRunPrimitive, b: GlyphRunPrimitive) {
+  return !a.rtl && /^[0-9#*]$/u.test(a.text) && missing(b) && /^\uFE0F\u20E3$/u.test(b.text);
+}
+
 /** Neighbours in the document on one baseline whose runs differ only in their text and where it sits. */
 function continues(previous: GlyphRunPrimitive, next: GlyphRunPrimitive) {
   return (
     previous.docEnd !== undefined &&
     previous.docEnd === next.docStart &&
     previous.glyphs[0]?.y === next.glyphs[0]?.y &&
-    (joins(previous, next) || style(previous) === style(next))
+    (joins(previous, next) || keycap(previous, next) || style(previous) === style(next))
   );
 }
 
