@@ -120,19 +120,39 @@ export function computeFloatingBotPanelBounds(
   return { x: clamped.x, y: clamped.y, width, height };
 }
 
-/**
- * The room a shown panel's window keeps above its box, so the box's top edge can be dragged up to
- * the placement area's top without resizing the window. With another display connected the room
- * is at most the box's height, so the box always fills most of the window wherever it is moved:
- * macOS may draw a window that lies mostly on another display only there.
- */
-export function floatingBotShownHeadroom(
+/** Whether `point` lies in the transparent margin of a window that fits `box`. */
+export function isPointOverFloatingBotMargin(
+  point: FloatingBotPoint,
   box: FloatingBotRect,
-  area: FloatingBotRect,
-  otherDisplays: boolean,
-): number {
-  const room = Math.max(0, box.y - area.y);
-  return otherDisplays ? Math.min(room, box.height) : room;
+): boolean {
+  const insideWindow =
+    point.x >= box.x &&
+    point.x < box.x + box.width &&
+    point.y >= box.y &&
+    point.y < box.y + box.height;
+  const insideIslands =
+    point.x >= box.x + FLOATING_BOT_CONTENT_INSETS.left &&
+    point.x < box.x + box.width - FLOATING_BOT_CONTENT_INSETS.right &&
+    point.y >= box.y + FLOATING_BOT_CONTENT_INSETS.top &&
+    point.y < box.y + box.height - FLOATING_BOT_CONTENT_INSETS.bottom;
+  return insideWindow && !insideIslands;
+}
+
+/**
+ * Whether the page measured the islands' box at the bottom of a window `viewHeight` tall, below
+ * one of `headrooms`: then it has drawn the window's latest geometry.
+ */
+export function floatingBotFrameFitsWindow(
+  frame: Pick<FloatingBotGlassFrame, "interactiveRect">,
+  viewHeight: number,
+  headrooms: ReadonlySet<number>,
+): boolean {
+  const box = frame.interactiveRect;
+  return (
+    box !== null &&
+    Math.abs(box.y + box.height + FLOATING_BOT_CONTENT_INSETS.bottom - viewHeight) < 1 &&
+    headrooms.has(Math.round(box.y - FLOATING_BOT_CONTENT_INSETS.top))
+  );
 }
 
 /**

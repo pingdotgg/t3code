@@ -1243,8 +1243,8 @@ export interface DesktopBridge {
   setFloatingBotGesture?: (gesture: FloatingBotGesture | null) => void;
   getFloatingBotContentSize?: () => Promise<FloatingBotContentSize | null>;
   /**
-   * How far the panel's window reaches above its islands' box, in points. The page draws the box
-   * below it, so a top-edge resize changes only this and never the window.
+   * How far the panel's window reaches above its islands' box, in points: the room a top-edge drag
+   * holds there, and 0 at rest. The page draws the box below it.
    */
   onFloatingBotHeadroom?: (listener: (headroom: number) => void) => () => void;
   setFloatingBotShortcut?: (accelerator: string | null) => Promise<boolean>;

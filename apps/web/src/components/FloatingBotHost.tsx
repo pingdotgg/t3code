@@ -385,7 +385,6 @@ function FloatingBotAirFloatShell({
   const shell = useQuietThreadShell(threadRef);
   const status = shell === null ? null : resolveThreadListStatus(shell);
 
-  const shellRef = useRef<HTMLDivElement>(null);
   const stackRef = useRef<HTMLDivElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
   const focusGainedAtRef = useRef(Number.NEGATIVE_INFINITY);
@@ -739,6 +738,13 @@ function FloatingBotAirFloatShell({
       attributeFilter: ["class", "data-theme-id"],
     });
     const stopResize = stack ? observeResize(stack, scheduleGeometrySync) : null;
+    // A window whose top edge moved also moves the box without resizing it, and puts a resting
+    // pointer at other client coordinates than the last pointermove gave.
+    const onWindowResize = () => {
+      pointerRef.current = null;
+      scheduleGeometrySync();
+    };
+    ownerWindow.addEventListener("resize", onWindowResize);
     const domObserver = stack
       ? new MutationObserver(() => {
           if (openSpringRef.current.x > 0) scheduleGeometrySync();
@@ -751,6 +757,7 @@ function FloatingBotAirFloatShell({
       themeObserver.disconnect();
       domObserver?.disconnect();
       stopResize?.();
+      ownerWindow.removeEventListener("resize", onWindowResize);
     };
   }, [desktopPanel, ownerWindow, scheduleGeometrySync]);
 
@@ -850,11 +857,6 @@ function FloatingBotAirFloatShell({
       }
       if (held || event.buttons !== 0) {
         setIgnoreMouse(false);
-        return;
-      }
-      // Nothing is drawn in the headroom the window keeps above the box, popups included.
-      if (event.clientY < (shellRef.current?.getBoundingClientRect().top ?? 0)) {
-        setIgnoreMouse(true);
         return;
       }
       if (popupContainer.childElementCount > 0 && hasOpenPopup(doc)) {
@@ -1136,7 +1138,6 @@ function FloatingBotAirFloatShell({
 
   return (
     <div
-      ref={shellRef}
       className={cn(
         "relative select-none",
         desktopPanel

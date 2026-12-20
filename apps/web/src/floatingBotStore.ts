@@ -16,7 +16,7 @@ import { setFocusedFloatingWindow } from "./threadPopoutStore";
 export interface FloatingBotSurface {
   readonly name: string;
   readonly window: Window;
-  /** The islands' box, below the headroom the desktop panel's window keeps above it. */
+  /** The islands' box, below the headroom the desktop panel's window takes for a top-edge drag. */
   readonly box: HTMLElement;
   readonly root: HTMLElement;
   readonly popups: HTMLElement;
@@ -76,21 +76,9 @@ export function focusedFloatingBotWindow(): Window | undefined {
   return win !== undefined && !win.closed && win.document.hasFocus() ? win : undefined;
 }
 setFocusedFloatingWindow(focusedFloatingBotWindow);
-let headroomSettleTimer: ReturnType<typeof setTimeout> | undefined;
 window.desktopBridge?.onFloatingBotHeadroom?.((headroom) => {
   const surface = useFloatingBotStore.getState().surface;
-  if (!surface) return;
-  surface.box.style.top = `${headroom}px`;
-  // Viewport units and innerHeight still count the headroom, so previews subtract it as a caption
-  // strip. A root custom property restyles the whole panel, too slow for every drag step.
-  clearTimeout(headroomSettleTimer);
-  headroomSettleTimer = setTimeout(() => {
-    surface.window.document.documentElement.style.setProperty(
-      "--native-titlebar-height",
-      `${headroom}px`,
-    );
-    surface.window.dispatchEvent(new Event("resize"));
-  }, 100);
+  if (surface) surface.box.style.top = `${headroom}px`;
 });
 
 function mirrorFloatingBotStyles(child: Document): () => void {
