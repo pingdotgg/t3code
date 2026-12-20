@@ -37,6 +37,7 @@ import { runtimeModeRank } from "../../mcp/delegatedTaskModes.ts";
 import type * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import { AttachmentToolkit } from "../../mcp/toolkits/attachment/tools.ts";
 import { ProjectToolkit } from "../../mcp/toolkits/project/tools.ts";
+import * as CommandReceiptStore from "../../orchestration-v2/CommandReceiptStore.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
@@ -199,6 +200,7 @@ const reportMessages = (summary: string, sections: ReadonlyArray<string>) => {
 const make = Effect.gen(function* () {
   const handoffs = yield* Scope.Scope;
   const threads = yield* ThreadManagement.ThreadManagementService;
+  const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const projects = yield* ProjectService.ProjectService;
   const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
@@ -706,6 +708,7 @@ const make = Effect.gen(function* () {
       // A retry still confirms the import it sent when the checkout is gone since.
       const orSentBundle = <E>(error: E) =>
         handoff.sentBundle === undefined ? Effect.fail(error) : Effect.undefined;
+      let scratch = handoff.sentScratch;
       const uploadScratch = Effect.gen(function* () {
         if (!project) {
           return yield* new ThreadHandoffError({
@@ -723,7 +726,6 @@ const make = Effect.gen(function* () {
         );
         return yield* upload(scope, handoff.environmentId, archive);
       });
-      let scratch = handoff.sentScratch;
       if (projectId === undefined && scratch === undefined) {
         scratch = yield* uploadScratch;
       }
@@ -833,9 +835,27 @@ const make = Effect.gen(function* () {
         (reply.failure.code === "invalid_request" || reply.failure.code === "thread_not_found") &&
         reply.failure.message === UPLOAD_OWNER_REFUSAL
       ) {
+        // The replacement command is durable even if its import reply never arrived.
+        const replaced = yield* receipts
+          .getByCommandId(
+            CommandId.make(
+              `command:handoff:${threadId}:${handoff.handoffId}:replace-scratch:${scratch}`,
+            ),
+          )
+          .pipe(
+            Effect.mapError(
+              (cause) =>
+                new ThreadHandoffError({ reason: "failed", message: cause.message, cause }),
+            ),
+          );
+        if (Option.isSome(replaced)) {
+          uncertain = reply.failure.code !== "thread_not_found";
+          return yield* fromRemote(reply.failure);
+        }
         const replacement = yield* Effect.result(uploadScratch);
         if (replacement._tag === "Failure") {
-          uncertain = false;
+          uncertain =
+            handoff.confirmingImport === true && reply.failure.code !== "thread_not_found";
           return yield* replacement.failure;
         }
         scratch = replacement.success;
