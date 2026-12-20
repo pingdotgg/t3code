@@ -884,7 +884,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
       connectorToken: "recovered-token",
       tunnelId: "recovered-tunnel",
     } as const;
-    const { store } = makeMemorySecretStore([
+    const { store, values } = makeMemorySecretStore([
       [CLOUD_ENDPOINT_RUNTIME_CONFIG, JSON.stringify(first)],
       [RELAY_URL_SECRET, "https://relay.example.test"],
       [CLOUD_LINKED_USER_ID, "user-123"],
@@ -916,14 +916,14 @@ describe("releaseManagedTunnelOnShutdown", () => {
         applyConfigCalls,
         requests,
         onRequest: () =>
-          Effect.suspend(() =>
-            requests.length === 1
-              ? store.set(
-                  CLOUD_ENDPOINT_RUNTIME_CONFIG,
-                  new TextEncoder().encode(JSON.stringify(relinked)),
-                )
-              : Effect.void,
-          ),
+          Effect.sync(() => {
+            if (requests.length === 1) {
+              values.set(
+                CLOUD_ENDPOINT_RUNTIME_CONFIG,
+                new TextEncoder().encode(JSON.stringify(relinked)),
+              );
+            }
+          }),
         respond: () =>
           Response.json({
             endpoint: {
