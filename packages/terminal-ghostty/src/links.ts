@@ -897,16 +897,6 @@ function extractUnframedLinks(
     ...promptMatches,
     ...urlMatches,
   ]).filter((match) => !mayIncludeProse(match) || isPath(match));
-  const folderMatches =
-    folder !== undefined && /\s/u.test(folder)
-      ? collectMatches(
-          line,
-          "path",
-          spacedFolderCandidates(line, separatedLine, folder),
-          [...promptMatches, ...urlMatches],
-          continues,
-        )
-      : [];
   const goConfigFile = GO_CONFIG_LOCATION_PATTERN.exec(separatedLine);
   // A line cut off by the viewport does not show where its message ends.
   const dashScript = continues ? null : DASH_SCRIPT_NAME_PATTERN.exec(separatedLine);
@@ -969,16 +959,19 @@ function extractUnframedLinks(
       ...(bibtexFile ? [bibtexFile] : []),
       ...(groovyFile ? [groovyFile] : []),
       ...(gitConfigFile ? [gitConfigFile] : []),
+      ...(folder !== undefined && /\s/u.test(folder)
+        ? spacedFolderCandidates(line, separatedLine, folder)
+        : []),
       ...separatedLine.matchAll(FILE_PATH_PATTERN),
     ],
-    [...promptMatches, ...urlMatches, ...folderMatches],
+    [...promptMatches, ...urlMatches],
     continues,
   );
   const indexedDelimited = delimitedMatches
     .map((match, order) => ({ match, order, start: match.start, end: match.end }))
     .sort((a, b) => a.start - b.start);
   const unquotedMatches: TerminalLinkMatch[] = [];
-  for (const match of [...folderMatches, ...bareMatches]) {
+  for (const match of bareMatches) {
     let delimited: (typeof indexedDelimited)[number] | undefined;
     for (
       let i = firstEndingAfter(indexedDelimited, match.start);
