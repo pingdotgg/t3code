@@ -102,6 +102,22 @@ function matchedLine<Msg>(h: Html.H<Msg>, line: string, matcher: RegExp | undefi
   );
 }
 
+/**
+ * Each file's shown path. Formatting can give config.py and demo/config.py the same label in a
+ * workspace named demo, so files whose labels collide keep their original names.
+ */
+export function fileSearchDisplayPaths(
+  fileNames: ReadonlyArray<string>,
+  workspaceRoot: string | undefined,
+): ReadonlyArray<string> {
+  const labels = fileNames.map((fileName) => formatWorkspaceRelativePath(fileName, workspaceRoot));
+  const counts = new Map<string, number>();
+  for (const label of labels) counts.set(label, (counts.get(label) ?? 0) + 1);
+  return labels.map((label, index) =>
+    counts.get(label) === 1 ? label : (fileNames[index] ?? label),
+  );
+}
+
 const RESULTS = `max-h-96 overflow-y-auto ${FILE_TOOL_RESULT_TEXT}`;
 
 /** apps/web FileSearchResults: a search's matched lines under each file, the matches marked. */
@@ -116,13 +132,17 @@ export function FileSearchResults<Msg>(
 ) {
   const root = options.workspaceRoot || undefined;
   const groups = groupFileSearchResults(options.results);
+  const paths = fileSearchDisplayPaths(
+    groups.map((group) => group.fileName),
+    root,
+  );
   if (!hasFileSearchLines(options.results)) {
     return h.ul.class("list-none", RESULTS).children(
-      groups.map(({ fileName }) =>
+      groups.map(({ fileName }, index) =>
         h.li
           .key(fileName)
           .class("wrap-anywhere")
-          .children(FileToolResultPath(h, formatWorkspaceRelativePath(fileName, root))),
+          .children(FileToolResultPath(h, paths[index] ?? fileName)),
       ),
     );
   }
@@ -134,7 +154,7 @@ export function FileSearchResults<Msg>(
     .attr("data-file-search-results", "")
     .class("divide-y divide-border/60 rounded-md border border-border/70 bg-muted/45", RESULTS)
     .children(
-      groups.map((group) => {
+      groups.map((group, index) => {
         const lines = group.results.filter((result) => result.line !== undefined);
         const notes = group.results.flatMap((result) =>
           result.line === undefined && result.preview?.trim() ? [result.preview.trimEnd()] : [],
@@ -150,11 +170,7 @@ export function FileSearchResults<Msg>(
           .class("min-w-0 px-2.5 py-1.5")
           .children(
             h.div.class("flex min-w-0 items-baseline gap-2").children(
-              FileToolResultPath(
-                h,
-                formatWorkspaceRelativePath(group.fileName, root),
-                "min-w-0 truncate",
-              ),
+              FileToolResultPath(h, paths[index] ?? group.fileName, "min-w-0 truncate"),
               lines.length > 1 &&
                 h.span.class("shrink-0 text-muted-foreground/60 tabular-nums").children(
                   m(
