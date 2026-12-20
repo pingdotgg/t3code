@@ -497,6 +497,19 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating, UISearchCon
     name == "robot" ? robot : UIImage(systemName: name)
   }
 
+  private func labelButton(_ button: UIBarButtonItem, title: String) {
+    button.accessibilityLabel = title
+    // UIKit's keyboard overflow ignores the rail button's accessibility label.
+    guard actions.first?.threadToolVisible != nil else { return }
+    if let menu = button.menu {
+      button.menuRepresentation = UIMenu(title: title, image: button.image, children: menu.children)
+    } else if let action = button.primaryAction?.copy() as? UIAction {
+      action.title = title
+      action.image = button.image
+      button.menuRepresentation = action
+    }
+  }
+
   private func apply() {
     guard window != nil, let controller = hostViewController() else {
       dirty = true
@@ -713,7 +726,7 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating, UISearchCon
               self?.onActionSelected?.callAndForget(action.id)
             })
         }
-        button.accessibilityLabel = action.title
+        labelButton(button, title: action.title)
         if #available(iOS 26.0, *), Self.isStandaloneAction(action.id) {
           button.sharesBackground = false
         }
@@ -726,14 +739,14 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating, UISearchCon
           }
         ])
         let button = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: deferred)
-        button.accessibilityLabel = moreLabel
+        labelButton(button, title: moreLabel)
         actionButtons.append(button)
       }
       item.rightBarButtonItems = actionButtons.reversed() + others
     } else if hasOverflowMenu, let menuButton = actionButtons.last,
       menuButton.accessibilityLabel != moreLabel
     {
-      menuButton.accessibilityLabel = moreLabel
+      labelButton(menuButton, title: moreLabel)
     }
 
     if filters.isEmpty || filterInBottomToolbar {
