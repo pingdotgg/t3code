@@ -1,4 +1,4 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -10,18 +10,11 @@ import {
   StoredDraft,
   ComposerCatalog,
   type ComposerEnvironmentNotices,
-  type LaunchThreadInput,
   ThreadMention,
   type SendPromptInput,
 } from "../domain/composer/composerSchemas.ts";
 import * as T3Server from "./T3Server.ts";
-import {
-  ComposerRequestError,
-  type DraftRef,
-  IDLE_ACTIVITY,
-  ComposerApi,
-  makeStashEntry,
-} from "./ComposerApi.ts";
+import { ComposerRequestError, IDLE_ACTIVITY, ComposerApi, makeStashEntry } from "./ComposerApi.ts";
 
 const NO_NOTICES: ComposerEnvironmentNotices = { connection: null, serverUpdate: null };
 
@@ -96,27 +89,10 @@ const MEMORY_THREADS = Schema.decodeSync(Schema.Array(ThreadMention))([
 
 export interface ComposerApiMemoryOptions {
   readonly catalog?: ComposerCatalog;
-  readonly threads?: ReadonlyArray<ThreadMention>;
-  readonly suggestion?: string;
   readonly onSend?: (input: SendPromptInput) => void;
-  /** Every send fails, as a dropped connection would. */
-  readonly failSend?: boolean;
-  readonly onDiscardSideChat?: (threadId: ThreadId) => void;
   readonly onForkSideChat?: (threadId: ThreadId) => void;
-  readonly onLaunch?: (input: LaunchThreadInput) => void;
   /** The banner stack's environment state, so a test can drive offline and update notices. */
   readonly notices?: Stream.Stream<ComposerEnvironmentNotices>;
-  readonly onRetryConnection?: (environmentId: EnvironmentId) => void;
-  readonly onDisconnect?: (environmentId: EnvironmentId) => Effect.Effect<void>;
-  readonly refs?: ReadonlyArray<DraftRef>;
-  readonly tracksFolders?: boolean;
-  /** Codex `/feedback`: whether the thread has a provider session, and what the upload answers. */
-  readonly providerThreadStarted?: boolean;
-  readonly feedback?: Effect.Effect<string, ComposerRequestError>;
-  /** Dictation in place of the microphone and transcriber, which tests never touch. */
-  readonly voice?: Partial<ComposerApi["Service"]["voice"]>;
-  /** Runs before each draft load, so a test can hold one in flight. */
-  readonly beforeLoadDraft?: Effect.Effect<void>;
 }
 
 export const makeMemory = (options?: ComposerApiMemoryOptions) =>
@@ -131,33 +107,15 @@ export const makeMemory = (options?: ComposerApiMemoryOptions) =>
       // Whether a recording is under way, as the real service's capture: start opens it, and
       // stopping or cancelling ends it.
       let recording = false;
-      const voiceCapture = (voice: ComposerApiMemoryOptions["voice"]) => {
-        const ended = <A, E>(effect: Effect.Effect<A, E>) =>
-          Effect.andThen(
-            Effect.sync(() => {
-              recording = false;
-            }),
-            effect,
-          );
-        return {
-          start: (...args: Parameters<ComposerApi["Service"]["voice"]["start"]>) =>
-            Effect.tap(voice?.start?.(...args) ?? Effect.void, () =>
-              Effect.sync(() => {
-                recording = true;
-              }),
-            ),
-          stop: ended(voice?.stop ?? Effect.succeed("")),
-          stopRecording: ended(voice?.stopRecording ?? Effect.succeed(null)),
-          cancel: ended(voice?.cancel ?? Effect.void),
-        };
-      };
+      const ended = <A>(value: A) =>
+        Effect.sync(() => {
+          recording = false;
+          return value;
+        });
       return {
         catalog: Stream.succeed(options?.catalog ?? MEMORY_COMPOSER_CATALOG),
         loadDraft: (key) =>
-          Effect.andThen(
-            options?.beforeLoadDraft ?? Effect.void,
-            Ref.get(drafts).pipe(Effect.map((map) => Option.fromNullishOr(map.get(key)))),
-          ),
+          Ref.get(drafts).pipe(Effect.map((map) => Option.fromNullishOr(map.get(key)))),
         saveDraft: (key, draft) =>
           Ref.update(drafts, (map) => {
             const next = new Map(map);
@@ -189,26 +147,9 @@ export const makeMemory = (options?: ComposerApiMemoryOptions) =>
         removeStash: (id) => Ref.updateAndGet(stash, (list) => list.filter((e) => e.id !== id)),
         // The memory queue has every upload landed, so a held send goes at once.
         sendWhenUploaded: (input, _waitFor, settle) =>
-          Effect.sync(() => options?.onSend?.(input)).pipe(
-            Effect.andThen(
-              options?.failSend === true
-                ? Effect.fail(
-                    new ComposerRequestError({ operation: "sendPrompt", cause: "offline" }),
-                  )
-                : Effect.void,
-            ),
-            Effect.match({ onSuccess: () => null, onFailure: (error) => error.message }),
-            Effect.flatMap(settle),
-          ),
+          Effect.sync(() => options?.onSend?.(input)).pipe(Effect.andThen(settle(null))),
         sendPrompt: (input) =>
           Effect.sync(() => options?.onSend?.(input)).pipe(
-            Effect.andThen(
-              options?.failSend === true
-                ? Effect.fail(
-                    new ComposerRequestError({ operation: "sendPrompt", cause: "offline" }),
-                  )
-                : Effect.void,
-            ),
             Effect.andThen(
               Option.match(server, {
                 onNone: () => Effect.void,
@@ -229,21 +170,20 @@ export const makeMemory = (options?: ComposerApiMemoryOptions) =>
           ),
         launchThread: (input, threadId) =>
           Effect.sync(() => {
-            options?.onLaunch?.(input);
             launched += 1;
             return threadId ?? ThreadId.make(`thread-launched-${launched}`);
           }),
-        listDraftRefs: () => Effect.succeed(options?.refs ?? []),
+        listDraftRefs: () => Effect.succeed([]),
         previousWorktree: () => Stream.succeed(null),
-        tracksFolders: () => Stream.succeed(options?.tracksFolders ?? false),
+        tracksFolders: () => Stream.succeed(false),
         ensureScratchProject: Effect.fail(
           new ComposerRequestError({ operation: "ensureScratch", cause: "no scratch project" }),
         ),
         refreshWorkspace: () => Effect.void,
         canManageProviders: Effect.succeed(true),
         consumeResetCredit: () => Effect.succeed({ outcome: "reset" }),
-        providerThreadStarted: () => Effect.succeed(options?.providerThreadStarted ?? true),
-        uploadFeedback: () => options?.feedback ?? Effect.succeed("feedback-1"),
+        providerThreadStarted: () => Effect.succeed(true),
+        uploadFeedback: () => Effect.succeed("feedback-1"),
         limitRecovery: () => Stream.succeed(null),
         updateLimitRecovery: () => Effect.void,
         providerStatus: () => Stream.succeed(null),
@@ -254,24 +194,22 @@ export const makeMemory = (options?: ComposerApiMemoryOptions) =>
           Effect.succeed(
             query.trim().length < 2
               ? []
-              : (options?.threads ?? MEMORY_THREADS).filter((thread) =>
+              : MEMORY_THREADS.filter((thread) =>
                   thread.title.toLowerCase().includes(query.trim().toLowerCase()),
                 ),
           ),
         searchProjects: () => Effect.succeed([]),
-        promptSuggestion: () =>
-          options?.suggestion === undefined ? Stream.empty : Stream.succeed(options.suggestion),
+        promptSuggestion: () => Stream.empty,
         forkSideChat: (threadId) =>
           Effect.sync(() => {
             options?.onForkSideChat?.(threadId);
             return ThreadId.make("thread-side-1");
           }),
-        discardSideChat: (threadId) => Effect.sync(() => options?.onDiscardSideChat?.(threadId)),
+        discardSideChat: () => Effect.void,
         restartAgentSession: () => Effect.void,
         notices: () => options?.notices ?? Stream.succeed(NO_NOTICES),
-        retryConnection: (environmentId) =>
-          Effect.sync(() => options?.onRetryConnection?.(environmentId)),
-        disconnect: (environmentId) => options?.onDisconnect?.(environmentId) ?? Effect.void,
+        retryConnection: () => Effect.void,
+        disconnect: () => Effect.void,
         voice: {
           status: () => Effect.succeed(null),
           prewarm: () => Effect.void,
@@ -286,8 +224,13 @@ export const makeMemory = (options?: ComposerApiMemoryOptions) =>
           downloadModel: () => Effect.succeed({ models: [] }),
           selectModel: () => Effect.void,
           cancelModelDownload: () => Effect.void,
-          ...options?.voice,
-          ...voiceCapture(options?.voice),
+          start: () =>
+            Effect.sync(() => {
+              recording = true;
+            }),
+          stop: ended(""),
+          stopRecording: ended(null),
+          cancel: ended(undefined),
         },
       } satisfies ComposerApi["Service"];
     }),
