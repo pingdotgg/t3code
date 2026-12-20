@@ -208,28 +208,25 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
     }
   }
 
-  // How much of the list's bottom the resting composer covers: from its top edge down to this
-  // view's bottom, so the gap it keeps above the navigation bar counts too. Overlays in the upper
-  // half, such as the browser float, cover no part of the end of the list.
-  private fun computeComposerOverlayHeightPx(): Int {
-    var maxOverlay = 0
-    for (i in 0 until childCount) {
+  // How far the bottom accessory reaches up from this view's bottom at rest. Top-anchored overlays
+  // can cross the midpoint in a short window, so use their bottom gap to identify the accessory.
+  private fun bottomOverlayReachPx(): Int {
+    val bottomTolerance =
+      max(
+        navWindowPx + (16 * density).roundToInt(),
+        (64 * density).roundToInt(),
+      )
+    for (i in childCount - 1 downTo 0) {
       val child = getChildAt(i)
-      if (child === scrollToEndButton || child.visibility == View.GONE) continue
-      // The first child is typically the scrolling List; subsequent absolute children are overlays (composer).
-      if (child is HybridListView.ListViewShell) continue
-      val childHeight = child.height.takeIf { it > 0 } ?: child.measuredHeight
-      if (childHeight > 0 && height > 0 && childHeight < height - (48 * density).roundToInt()) {
-        val top = child.top.takeIf { child.height > 0 } ?: (height - childHeight)
-        if (top + childHeight / 2 > height / 2) maxOverlay = max(maxOverlay, height - top)
-      }
+      if (child.visibility == View.GONE || !isRiding(child)) continue
+      if (height - child.bottom <= bottomTolerance) return height - child.top
     }
-    return maxOverlay
+    return 0
   }
 
   private fun applyInsetsToChildren() {
     syncBoundList()
-    val overlayHeight = computeComposerOverlayHeightPx()
+    val overlayReach = bottomOverlayReachPx()
     imeBottomPx = keyboardLiftPx()
     val translation = -imeBottomPx.toFloat()
 
@@ -252,17 +249,17 @@ private class KeyboardInsetHostView(context: Context) : NitroViewGroup(context) 
       }
     }
 
-    // Pad the scrolling list's bottom by composer overlay height + active IME height so messages stay visible.
-    val extraListBottom = overlayHeight + imeBottomPx
+    // Pad the scrolling list's bottom by the accessory reach plus active IME height.
+    val extraListBottom = overlayReach + imeBottomPx
     boundList?.setExtraBottomPaddingPx(extraListBottom)
 
-    positionScrollToEndButton(overlayHeight)
+    positionScrollToEndButton(overlayReach)
   }
 
-  private fun positionScrollToEndButton(overlayHeight: Int) {
+  private fun positionScrollToEndButton(overlayReach: Int) {
     if (width <= 0 || height <= 0) return
     val left = width - scrollToEndSizePx - scrollToEndMarginPx
-    val bottomClearance = overlayHeight + imeBottomPx + (12 * density).roundToInt()
+    val bottomClearance = overlayReach + imeBottomPx + (12 * density).roundToInt()
     val top = (height - bottomClearance - scrollToEndSizePx).coerceAtLeast(0)
     scrollToEndButton.measure(
       MeasureSpec.makeMeasureSpec(scrollToEndSizePx, MeasureSpec.EXACTLY),
