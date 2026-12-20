@@ -1331,10 +1331,7 @@ const make = Effect.gen(function* () {
   >(input: I) {
     if (input.attachments.length === 0) return input;
     const environmentId = yield* rpc.environmentId;
-    const renamed = yield* uploads.prepareSend(
-      environmentId,
-      input.attachments.map((attachment) => attachment.id),
-    );
+    const renamed = yield* uploads.prepareSend(environmentId, input.attachments);
     if (renamed.size === 0) return input;
     const references = new Map<string, string>();
     const attachments = input.attachments.map((attachment) => {

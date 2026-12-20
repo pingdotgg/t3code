@@ -23,6 +23,7 @@ import { Atom, AtomRegistry } from "effect/reactivity";
 import { UiAtom } from "effect/ui";
 import { msg } from "gt-i18n";
 
+import { forgetVoiceRecording, readVoiceRecording } from "../lib/voiceRecordingStore.ts";
 import * as Environments from "./Environments.ts";
 
 const UPLOAD_STALL_TIMEOUT_MS = 5 * 60_000;
@@ -73,7 +74,7 @@ export class AttachmentUploads extends Context.Service<
      */
     readonly prepareSend: (
       environmentId: EnvironmentId,
-      attachmentIds: ReadonlyArray<string>,
+      attachments: ReadonlyArray<SendAttachment>,
     ) => Effect.Effect<ReadonlyMap<string, string>, AttachmentUploadError>;
     /** The sent message claimed these attachments; their uploads are done with. */
     readonly claim: (attachmentIds: ReadonlyArray<string>) => Effect.Effect<void>;
@@ -81,6 +82,15 @@ export class AttachmentUploads extends Context.Service<
     readonly discard: (environmentId: EnvironmentId, attachmentId: string) => Effect.Effect<void>;
   }
 >()("@t3tools/web-effect/services/AttachmentUploads") {}
+
+/** What the send-time check reads of an attachment. */
+export interface SendAttachment {
+  readonly id: string;
+  readonly type: "image" | "file";
+  readonly name: string;
+  readonly mimeType: string;
+  readonly sizeBytes: number;
+}
 
 /** apps/web's uploadBytes: an XHR, for its upload progress; interrupting it aborts. */
 const postBytes = (
@@ -145,20 +155,25 @@ export const make = Effect.fn("AttachmentUploads.make")(function* (
         Effect.sync(() => queue.retry(id)),
       ),
       release: Effect.fn("AttachmentUploads.release")((id: string) =>
-        Effect.sync(() => queue.release(id)),
+        Effect.sync(() => {
+          const name = queue.job(id)?.name;
+          if (name !== undefined) forgetVoiceRecording(name);
+          queue.release(id);
+        }),
       ),
       forget: Effect.fn("AttachmentUploads.forget")((id: string) =>
         Effect.sync(() => queue.forget(id)),
       ),
       prepareSend: Effect.fn("AttachmentUploads.prepareSend")(function* (
         environmentId: EnvironmentId,
-        attachmentIds: ReadonlyArray<string>,
+        attachments: ReadonlyArray<SendAttachment>,
       ) {
         const renamed = new Map<string, string>();
         yield* Effect.forEach(
-          attachmentIds,
-          (attachmentId) =>
+          attachments,
+          (attachment) =>
             Effect.gen(function* () {
+              const attachmentId = attachment.id;
               const local = queue.idOf(attachmentId);
               if (local !== undefined) {
                 yield* queue.verify([local]);
@@ -168,6 +183,25 @@ export const make = Effect.fn("AttachmentUploads.make")(function* (
               }
               const verification = yield* verify(environmentId, attachmentId);
               if (verification.status === "verified") return;
+              // A voice recording outlives its pending upload; its saved bytes upload again.
+              const recording =
+                verification.status === "missing" && attachment.type === "file"
+                  ? yield* Effect.promise(() => readVoiceRecording(attachment))
+                  : null;
+              if (recording !== null) {
+                const id = `recovered:${attachmentId}`;
+                queue.start({
+                  id,
+                  owner: "",
+                  environmentId,
+                  type: "file",
+                  name: attachment.name,
+                  mimeType: attachment.mimeType,
+                  file: recording,
+                });
+                renamed.set(attachmentId, (yield* queue.await(id)).id);
+                return;
+              }
               return yield* new AttachmentUploadError({
                 ...translatableMessage(
                   verification.status === "missing"
@@ -196,7 +230,11 @@ export const make = Effect.fn("AttachmentUploads.make")(function* (
         attachmentId: string,
       ) {
         const local = queue.idOf(attachmentId);
-        if (local !== undefined) return queue.release(local);
+        if (local !== undefined) {
+          const name = queue.job(local)?.name;
+          if (name !== undefined) forgetVoiceRecording(name);
+          return queue.release(local);
+        }
         yield* Effect.forkDetach(Effect.ignore(remove(environmentId, attachmentId)));
       }),
       verify: Effect.fn("AttachmentUploads.verify")(function* (ids: ReadonlyArray<string>) {

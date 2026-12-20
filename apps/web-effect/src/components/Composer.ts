@@ -392,6 +392,7 @@ import { LazyPullRequestLinkCard } from "./pullRequest/lazyPullRequestLinkCard.t
 import { LazyThreadChipCard } from "./thread/lazyThreadChipCard.ts";
 import { addRemark, appendHandoff } from "./pullRequest/pullRequestHandoff.ts";
 import { RAW_AUDIO_HINT_TOAST_ID, recordingFile } from "./composer/voiceRawAudio.ts";
+import { readVoiceRecording, saveVoiceRecording } from "../lib/voiceRecordingStore.ts";
 import { AttachmentImage } from "./thread/AttachmentImage.ts";
 import {
   contextDetailsLabel,
@@ -883,26 +884,34 @@ export class LoadComposerState extends Command.Service<LoadComposerState>()(
         Effect.gen(function* () {
           const draft = draftKey === null ? Option.none() : yield* api.loadDraft(draftKey);
           const stash = yield* api.listStash;
-          // Files still uploading when the composer left come back from the page's queue.
+          // Files still uploading when the composer left come back from the page's queue; an
+          // in-app recording a reload interrupted comes back from where its bytes were saved.
           const held = yield* Effect.forEach(
             Option.match(draft, { onNone: () => [], onSome: (saved) => saved.files ?? [] }),
             (marker) =>
               uploads.job(marker.id).pipe(
-                Effect.map(
+                Effect.flatMap(
                   Option.match({
-                    onNone: () => [],
-                    onSome: (job) => [
-                      {
-                        id: marker.id,
-                        file:
-                          job.file instanceof File
-                            ? job.file
-                            : new File([job.file], job.name, { type: job.mimeType }),
-                      },
-                    ],
+                    onNone: () =>
+                      marker.dataUrl !== undefined
+                        ? Effect.succeed([])
+                        : Effect.promise(() => readVoiceRecording(marker)).pipe(
+                            Effect.map((file) => (file === null ? [] : [{ id: marker.id, file }])),
+                          ),
+                    onSome: (job) =>
+                      Effect.succeed([
+                        {
+                          id: marker.id,
+                          file:
+                            job.file instanceof File
+                              ? job.file
+                              : new File([job.file], job.name, { type: job.mimeType }),
+                        },
+                      ]),
                   }),
                 ),
               ),
+            { concurrency: "unbounded" },
           ).pipe(Effect.map((lists) => lists.flat()));
           // Held sends that failed while the draft was away; the draft takes them back now.
           const away = draftKey === null ? [] : registry.get(HeldSendFailures.family(draftKey));
@@ -1308,8 +1317,9 @@ class StopRawVoice extends Command.Service<StopRawVoice>()("t3/ComposerStopRawVo
         Effect.gen(function* () {
           const pcm = yield* api.voice.stopRecording;
           if (pcm === null) return ComposerMessage.FoundVoiceOff();
-          const now = yield* Clock.currentTimeMillis;
-          return ComposerMessage.SucceededRawVoice({ file: recordingFile(pcm, now) });
+          const file = recordingFile(pcm, yield* Clock.currentTimeMillis);
+          yield* Effect.sync(() => saveVoiceRecording(file));
+          return ComposerMessage.SucceededRawVoice({ file });
         });
     }),
   );

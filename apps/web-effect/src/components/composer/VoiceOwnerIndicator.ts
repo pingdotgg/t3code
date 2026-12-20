@@ -45,6 +45,7 @@ import { VoiceTarget } from "./composerState.ts";
 import { addQuestionTranscript, readQuestionAnswer } from "./questionDrafts.ts";
 import { VoiceOwner, VoiceOwners, type VoiceOwnersService } from "./voiceOwners.ts";
 import { recordingFile } from "./voiceRawAudio.ts";
+import { saveVoiceRecording } from "../../lib/voiceRecordingStore.ts";
 
 const VoiceOwnerIndicatorMessage = UiSchema.TaggedEnum({
   ChangedOwner: { owner: Schema.NullOr(VoiceOwner) },
@@ -233,6 +234,7 @@ class FinishDetachedRawVoice extends Command.Service<FinishDetachedRawVoice>()(
           const pcm = yield* api.voice.stopRecording;
           if (pcm === null) return yield* owners.endDetached(key);
           const file = recordingFile(pcm, yield* Clock.currentTimeMillis);
+          yield* Effect.sync(() => saveVoiceRecording(file));
           if (yield* owners.deliverRecording(key, file)) return yield* owners.endDetached(key);
           yield* uploads.start({
             id: file.name,
