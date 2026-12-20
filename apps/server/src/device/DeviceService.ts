@@ -420,25 +420,26 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
     }),
   );
 
-  const releaseLaunchers = (sessions: ReadonlyArray<DeviceSession>) =>
-    launcherLock.withPermit(
-      Effect.forEach(
-        sessions,
-        (session) =>
-          Effect.gen(function* () {
-            const name = yield* agentDeviceSession(
-              session.threadId,
-              session.hostId,
-              session.deviceId,
-            ).pipe(Effect.provideService(Digest.Digest, digest));
-            const launcher = boundLaunchers.get(name);
-            if (!launcher || hostSessionLaunchers.has(name) || !launchers?.release) return;
-            yield* launchers.release(launcher);
-            boundLaunchers.delete(name);
-          }),
-        { discard: true },
-      ),
-    );
+  const shutdownWithLaunchers = Effect.fn("DeviceService.shutdownWithLaunchers")(function* (
+    sessions: ReadonlyArray<DeviceSession>,
+    shutdown: Effect.Effect<void, DeviceError>,
+  ) {
+    const released: string[] = [];
+    for (const session of sessions) {
+      const name = yield* agentDeviceSession(
+        session.threadId,
+        session.hostId,
+        session.deviceId,
+      ).pipe(Effect.provideService(Digest.Digest, digest));
+      const launcher = boundLaunchers.get(name);
+      if (!launcher || hostSessionLaunchers.has(name) || !launchers?.release) continue;
+      yield* launchers.release(launcher);
+      released.push(name);
+    }
+    // Close while booted, but keep the binding for a retry if power-off fails.
+    yield* shutdown;
+    for (const name of released) boundLaunchers.delete(name);
+  }, launcherLock.withPermit);
 
   // Uninterruptible so a committed retirement always prunes, even if its caller is cancelled.
   const publish = (update: (state: DeviceServiceState) => DeviceServiceState) =>
@@ -1199,8 +1200,10 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
                 const deviceSessions = ending.filter(
                   (entry) => entry.hostId === session.hostId && entry.deviceId === session.deviceId,
                 );
-                yield* releaseLaunchers(deviceSessions);
-                yield* shutdownDevice(ready, session.deviceId, session.platform);
+                yield* shutdownWithLaunchers(
+                  deviceSessions,
+                  shutdownDevice(ready, session.deviceId, session.platform),
+                );
                 retired.push(...deviceSessions);
               }
             }).pipe(
