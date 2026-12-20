@@ -22,7 +22,7 @@ import {
   DIALOG_POPUP_CLASS,
 } from "~/components/ui/dialog-styles";
 import { ScrollArea } from "~/components/ui/scroll-area";
-import { usePortalContainer } from "./portal-container";
+import { usePortalContainer, usePortalOpen } from "./portal-container";
 
 const ControlledOpenContext = createContext<boolean | undefined>(undefined);
 const DialogOpenerContext = createContext<HTMLElement | null>(null);
@@ -51,10 +51,11 @@ function renderRetainedPopup(props: ComponentProps<"div">, state: { open: boolea
 }
 
 function Dialog<Payload>(props: DialogPrimitive.Root.Props<Payload>) {
+  const open = usePortalOpen(props.open);
   const portalContainer = usePortalContainer();
   const ownerDoc =
     portalContainer?.ownerDocument ?? (typeof document !== "undefined" ? document : undefined);
-  const isOpen = props.open === true;
+  const isOpen = open === true;
   const [prevOpen, setPrevOpen] = useState(isOpen);
   // Capture before commit so child autoFocus doesn't overwrite Base UI's return-focus target.
   const [opener, setOpener] = useState<HTMLElement | null>(() =>
@@ -67,9 +68,9 @@ function Dialog<Payload>(props: DialogPrimitive.Root.Props<Payload>) {
     }
   }
   return (
-    <ControlledOpenContext value={props.open}>
+    <ControlledOpenContext value={open}>
       <DialogOpenerContext value={opener}>
-        <DialogPrimitive.Root {...props} />
+        <DialogPrimitive.Root {...props} open={open} />
       </DialogOpenerContext>
     </ControlledOpenContext>
   );

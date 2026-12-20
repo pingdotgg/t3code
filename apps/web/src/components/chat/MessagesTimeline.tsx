@@ -1181,6 +1181,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   // A follow release without a scroll after it would leave the position
   // remembered as following.
   const rememberReleasedPosition = () => {
+    if (hiddenThread) return;
     const last = lastRememberedRef.current;
     if (last && listRef.current?.getState().data === last.data) {
       rememberTimelinePosition(last.threadKey, last.position, false);
@@ -1274,7 +1275,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const dispatchHistoryAutoLoadStable = useStableCallback(dispatchHistoryAutoLoad);
 
   const handleScroll = () => {
-    if (restoringThreadPosition || listRef.current?.getState?.().data !== rows) return;
+    if (hiddenThread || restoringThreadPosition || listRef.current?.getState?.().data !== rows)
+      return;
     const isAtEnd = rememberPosition(liveFollowEnabled && !anchoredEndSpace);
     if (isAtEnd !== undefined && !citationPositioning) {
       onIsAtEndChange(isAtEnd);

@@ -5,7 +5,10 @@ import { dismissChatOverlays } from "./components/chat/threadOverlayRetention";
 import { resolveThreadRouteTarget, type ThreadRouteTarget } from "./threadRoutes";
 
 export const usePendingThread = create<ThreadRouteTarget | null>(() => null);
-export const preparedChats = new WeakMap<HTMLElement, () => Set<() => void>>();
+export const preparedChats = new WeakMap<
+  HTMLElement,
+  { portals: HTMLElement; show: () => Set<() => void> }
+>();
 
 let finish: (() => void) | undefined;
 let pendingFocus: (() => void) | undefined;
@@ -81,9 +84,10 @@ export function loadThreadRoute(path: string, load: () => Promise<void>): Promis
     };
     finish = commit;
     if (target) {
-      const onShow = preparedChats.get(target)?.();
+      const onShow = preparedChats.get(target)?.show();
       if (!target.isConnected) return commit();
       if (current.dataset.threadSlot) dismissChatOverlays(current.dataset.threadSlot, current);
+      preparedChats.get(current)?.portals.remove();
       current.inert = true;
       current.ariaHidden = "true";
       target.inert = false;

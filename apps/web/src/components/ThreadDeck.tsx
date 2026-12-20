@@ -3,6 +3,7 @@ import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { htmlRenderFromToolItem, mcpAppFromToolItem } from "@t3tools/shared/toolOutput";
 import { createStore, useStore } from "zustand";
+import { shallow } from "zustand/vanilla/shallow";
 import { use, useLayoutEffect, useRef, useState, type ComponentProps } from "react";
 import { ComposerHandleContext, useComposerHandleContext } from "../composerHandleContext";
 import { flushSync } from "react-dom";
@@ -11,7 +12,7 @@ import { setResizePaused } from "../lib/observeResize";
 import { preparedChats } from "../threadSwitch";
 import { ThreadShowContext } from "../state/useVisibleAtom";
 import { pausableRegistry } from "../state/pausedRegistry";
-import { useComposerDraftStore } from "../composerDraftStore";
+import { useComposerDraftStore, type DraftSessionState } from "../composerDraftStore";
 import { useRightPanelSheetLayout } from "../hooks/useRightPanelSheetLayout";
 import {
   selectThreadPreviewMiniPlayer,
@@ -27,18 +28,34 @@ import { environmentUnreachableAtom } from "../state/presentation";
 import { environmentThreadShells } from "../state/threads";
 import { useThreadPopout } from "../threadPopoutStore";
 import ChatView from "./ChatView";
+import { PortalContainerContext } from "./ui/portal-container";
 import { BackgroundThreadContext, HiddenThreadContext } from "./chat/backgroundThread";
 import { TerminalDrawerHost } from "./chat/ChatTerminalDrawers";
 import { useThreadIntent } from "./sidebar/useThreadIntentPrefetch";
 
-type Chat = ComponentProps<typeof ChatView>;
+type DraftLocation = Pick<
+  DraftSessionState,
+  "environmentId" | "threadId" | "projectId" | "worktreePath"
+>;
+type Chat = ComponentProps<typeof ChatView> &
+  ({ routeKind: "server" } | ({ routeKind: "draft" } & DraftLocation));
+
+function ownsDraft(chat: DraftLocation, draft: DraftSessionState | null) {
+  return (
+    draft?.environmentId === chat.environmentId &&
+    draft.threadId === chat.threadId &&
+    draft.projectId === chat.projectId &&
+    draft.worktreePath === chat.worktreePath
+  );
+}
+
 type Slot = { id: number; chat: Chat };
 
 const CAPACITY = 6;
 
 function place(slots: readonly Slot[], chat: Chat, position: number, limit: number) {
   const match = slots.find((slot) => scopedThreadKey(slot.chat) === scopedThreadKey(chat));
-  if (match && slots[position] === match && match.chat.routeKind === chat.routeKind) return slots;
+  if (match && slots[position] === match && shallow(match.chat, chat)) return slots;
   const previous =
     match ?? (position === 0 ? slots[0] : slots.length >= limit ? slots.at(-1) : undefined);
   const next = slots.filter((slot) => slot !== previous);
@@ -116,6 +133,12 @@ export function ThreadDeck({ background, ...chat }: Chat & { background: boolean
         setTimeout(
           () => {
             if (deck.getState().recent !== slots) return;
+            const old = previous.chat;
+            if (
+              old.routeKind === "draft" &&
+              !ownsDraft(old, useComposerDraftStore.getState().getDraftSession(old.draftId))
+            )
+              return;
             deck.setState({ recent: place(slots, previous.chat, 1, CAPACITY) });
           },
           lastUse !== undefined && now - lastUse < 10_000 ? 1000 : 0,
@@ -168,7 +191,7 @@ function ThreadSlot({
   const unreachable = useAtomValue(environmentUnreachableAtom(chat.environmentId));
   const poppedOut = useThreadPopout(chat);
   const draft = useComposerDraftStore(
-    (s) => chat.routeKind === "draft" && !!s.getDraftSession(chat.draftId),
+    (s) => chat.routeKind === "draft" && ownsDraft(chat, s.getDraftSession(chat.draftId)),
   );
   const sheet = useRightPanelSheetLayout();
   const player = usePreviewMiniPlayerStore((s) =>
@@ -215,6 +238,7 @@ function SlotContent({
   resume: () => void;
 }) {
   const composer = useComposerHandleContext();
+  const [portals] = useState(() => document.createElement("div"));
   const [onShow] = useState(() => new Set<() => void>());
   // Embedded documents must stop on exit. A placeholder would change the list height.
   const rows = useQuietThreadVisibleTurnItems(!active && chat.routeKind === "server" ? chat : null);
@@ -222,28 +246,36 @@ function SlotContent({
     ({ item }) =>
       item.type === "dynamic_tool" && (htmlRenderFromToolItem(item) || mcpAppFromToolItem(item)),
   );
-  if (drop) return null;
-
   const inactive = !active || background;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- body portals must leave the document with their chat, including portals opened by a side chat
+  useLayoutEffect(() => {
+    if (inactive || drop) return;
+    document.body.append(portals);
+    return () => portals.remove();
+  }, [inactive, drop, portals]);
+  if (drop) return null;
   return (
     <div
       ref={(element) => {
         if (!element) return;
         if (active || preparing) setResizePaused(element, false);
         const updated = active ? undefined : readThreadShell(chat)?.updatedAt;
-        preparedChats.set(element, () => {
-          setResizePaused(element, false);
-          // Legend applies its end pin on the next frame. Preserve it while
-          // applying local changes without moving someone reading older rows.
-          const shell = readThreadShell(chat);
-          const list =
-            shell && (shell.updatedAt !== updated || isThreadWorking(shell))
-              ? element.querySelector<HTMLElement>(".messages-timeline-scroll")
-              : null;
-          const pinned = list && list.scrollHeight - list.scrollTop - list.clientHeight <= 1;
-          flushSync(resume);
-          if (list && pinned) list.scrollTop = list.scrollHeight;
-          return onShow;
+        preparedChats.set(element, {
+          portals,
+          show: () => {
+            setResizePaused(element, false);
+            // Legend applies its end pin on the next frame. Preserve it while
+            // applying local changes without moving someone reading older rows.
+            const shell = readThreadShell(chat);
+            const list =
+              shell && (shell.updatedAt !== updated || isThreadWorking(shell))
+                ? element.querySelector<HTMLElement>(".messages-timeline-scroll")
+                : null;
+            const pinned = list && list.scrollHeight - list.scrollTop - list.clientHeight <= 1;
+            flushSync(resume);
+            if (list && pinned) list.scrollTop = list.scrollHeight;
+            return onShow;
+          },
         });
         if (active) return;
         for (const media of element.querySelectorAll<HTMLMediaElement>("audio,video"))
@@ -268,7 +300,9 @@ function SlotContent({
         <HiddenThreadContext value={inactive}>
           <ComposerHandleContext value={active ? composer : null}>
             <ThreadShowContext value={inactive ? onShow : null}>
-              <ChatView {...chat} />
+              <PortalContainerContext value={portals}>
+                <ChatView {...chat} />
+              </PortalContainerContext>
             </ThreadShowContext>
           </ComposerHandleContext>
         </HiddenThreadContext>

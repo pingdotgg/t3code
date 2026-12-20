@@ -18,6 +18,7 @@ import * as Stream from "effect/Stream";
 import { expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
+import { readAttachmentUpload } from "~/lib/attachmentUploadQueue";
 import { AppRoot } from "~/AppRoot";
 // The route loads ChatView lazily, and its first transform (React Compiler over ~4k lines)
 // takes 6-11s; importing it here keeps that out of the test's timeout.
@@ -153,6 +154,44 @@ it("a new draft does not load its reserved thread before the server lists it", a
     .filter((url) => url.includes(`/api/orchestration/threads/${threadId}/`));
   // A 404 here marks the thread deleted, and the view never loads it once the send creates it.
   expect(threadRequests).toEqual([]);
+});
+
+it("a retained draft waits to upload an image that finishes preparing after navigation", async () => {
+  const other = threadWithHistory("other-while-preparing", 1);
+  using _environment = installFakeEnvironment([other]);
+  using _uploads = acceptAttachmentUploads();
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const draftId = DraftId.make("delayed-image");
+  const drafts = useComposerDraftStore.getState();
+  drafts.setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId);
+  const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${draftId}`] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  await expect.element(page.getByTestId("composer-editor")).toBeVisible();
+  await router.navigate({ to: `/${ENVIRONMENT_ID}/${other.id}` });
+  await expect.element(page.getByText(`Answer 0 for ${other.id}.`)).toBeVisible();
+  await vi.waitFor(() =>
+    expect(document.querySelector(`[data-thread-route="draft:${draftId}"][inert]`)).not.toBeNull(),
+  );
+
+  const file = new File([PNG], "late.png", { type: "image/png" });
+  await act(() => {
+    drafts.addImage(draftId, {
+      type: "image",
+      id: "late-upload",
+      name: file.name,
+      mimeType: file.type,
+      sizeBytes: file.size,
+      file,
+      previewUrl: URL.createObjectURL(file),
+    });
+  });
+  expect(readAttachmentUpload("late-upload")).toBeUndefined();
+  await router.navigate({ to: "/draft/$draftId", params: { draftId } });
+  await vi.waitFor(() => expect(readAttachmentUpload("late-upload")?.status).toBe("ready"));
 });
 
 it("a first New worktree send reaches launch while Git status is pending", async () => {

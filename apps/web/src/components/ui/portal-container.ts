@@ -7,3 +7,10 @@ import { createContext, use } from "react";
 export const PortalContainerContext = createContext<HTMLElement | undefined>(undefined);
 
 export const usePortalContainer = () => use(PortalContainerContext);
+
+export const HiddenPortalContext = createContext(false);
+
+// A detached portal must also release the modal's document scroll lock.
+export function usePortalOpen(open: boolean | undefined) {
+  return open && use(HiddenPortalContext) ? false : open;
+}

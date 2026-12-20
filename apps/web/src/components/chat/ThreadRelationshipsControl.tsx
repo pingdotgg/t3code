@@ -871,6 +871,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
     setBusyAction(null);
     if (result._tag === "Failure") {
       mergeErrorToastId.current = toastManager.add({
+        data: { threadRef: ref },
         type: "error",
         title: gt`Could not merge back`,
       });
@@ -893,6 +894,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
     setBusyAction(null);
     if (result._tag === "Failure") {
       detachErrorToastId.current = toastManager.add({
+        data: { threadRef: ref },
         type: "error",
         title: gt`Could not disconnect agent session`,
       });

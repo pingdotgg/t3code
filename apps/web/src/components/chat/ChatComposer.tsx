@@ -983,7 +983,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const nonPersistedComposerImageIds = attachmentDraft.nonPersistedImageIds;
   const uploadsByImageId = useAttachmentUploadStore((state) => state.uploadsByImageId);
   const openPrLink = useOpenPrLink(routeThreadRef);
+  const hiddenThread = use(HiddenThreadContext);
   const [previewFileId, setPreviewFileId] = useState<string | null>(null);
+  if (hiddenThread && previewFileId !== null) setPreviewFileId(null);
   const previewFile = composerFiles.find((file) => file.id === previewFileId);
   const expandComposerImage = (imageId: string) => {
     const preview =
@@ -1179,6 +1181,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- restores saved voice recordings from IndexedDB and starts or releases server attachment uploads as upload capability, limits and draft attachments change
   useEffect(() => {
+    if (hiddenThread) return;
+    if (draftId !== null) {
+      const draft = useComposerDraftStore.getState().getDraftSession(draftId);
+      if (draft?.environmentId !== environmentId || draft.threadId !== activeThreadId) return;
+    }
     let cancelled = false;
     const cancel = () => {
       cancelled = true;
@@ -1225,6 +1232,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     }
     return cancel;
   }, [
+    hiddenThread,
+    draftId,
+    activeThreadId,
     attachmentUploadsCapabilityKnown,
     attachmentDraftTarget,
     canOperateThread,
@@ -1444,7 +1454,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   });
 
   const backgroundThread = use(BackgroundThreadContext);
-  const hiddenThread = use(HiddenThreadContext);
   // The window that shows this composer: a thread pop-out's keys and focus are its own.
   const view = useOwnerWindow();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to keydown, window blur and the desktop paste-as-text event to arm plain-text paste

@@ -5,12 +5,13 @@ import type { CSSProperties } from "react";
 import { cn } from "~/lib/utils";
 import { Button } from "~/components/ui/button";
 import { ControlledOpenContext, renderRetainedPopup } from "~/components/ui/dialog";
-import { usePortalContainer } from "./portal-container";
+import { usePortalContainer, usePortalOpen } from "./portal-container";
 
 function Sheet<Payload>(props: SheetPrimitive.Root.Props<Payload>) {
+  const open = usePortalOpen(props.open);
   return (
-    <ControlledOpenContext value={props.open}>
-      <SheetPrimitive.Root {...props} />
+    <ControlledOpenContext value={open}>
+      <SheetPrimitive.Root {...props} open={open} />
     </ControlledOpenContext>
   );
 }

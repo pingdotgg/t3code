@@ -8,4 +8,4 @@ import { createContext } from "react";
 export const BackgroundThreadContext = createContext(false);
 
 /** True for a chat kept mounted out of sight, including its side chats. */
-export const HiddenThreadContext = createContext(false);
+export { HiddenPortalContext as HiddenThreadContext } from "../ui/portal-container";

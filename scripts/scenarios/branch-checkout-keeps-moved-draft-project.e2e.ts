@@ -67,7 +67,7 @@ test(
     });
 
     await t3.open("/");
-    const projectPicker = browser.locator("[data-draft-project-trigger]");
+    const projectPicker = browser.locator("[data-draft-project-trigger]:not([inert] *)");
     await projectPicker.waitFor();
     if ((await projectPicker.textContent())?.trim() !== "demo") {
       await projectPicker.tap();
@@ -76,7 +76,7 @@ test(
     await screen.getByRole("textbox").fill("Plan the next change");
     const draftPath = await browser.evaluate(() => location.pathname);
     const branchPicker = browser
-      .locator('[data-slot="combobox-trigger"][aria-label^="Branch:"]:visible')
+      .locator('[data-slot="combobox-trigger"][aria-label^="Branch:"]:not([inert] *):visible')
       .first();
     await branchPicker.click();
     await screen.getByRole("option", /^feature\b/).tap();

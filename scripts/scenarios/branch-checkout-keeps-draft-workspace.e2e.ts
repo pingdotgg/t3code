@@ -74,13 +74,13 @@ test(
     });
 
     await t3.open("/");
-    const projectPicker = browser.locator("[data-draft-project-trigger]");
+    const projectPicker = browser.locator("[data-draft-project-trigger]:not([inert] *)");
     await projectPicker.waitFor();
     const branchPicker = browser
-      .locator('[data-slot="combobox-trigger"][aria-label^="Branch:"]:visible')
+      .locator('[data-slot="combobox-trigger"][aria-label^="Branch:"]:not([inert] *):visible')
       .first();
     const workspace = browser
-      .locator('[data-composer-shortcut~="composer.workspace"]:visible')
+      .locator('[data-composer-shortcut~="composer.workspace"]:not([inert] *):visible')
       .first();
     const moveDraft = async (project: string) => {
       await projectPicker.tap();

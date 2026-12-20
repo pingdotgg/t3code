@@ -124,6 +124,15 @@ import { ThreadRelationshipsPanel } from "./ThreadRelationshipsControl";
 const environmentId = EnvironmentId.make("environment");
 const threadId = ThreadId.make("fork");
 
+// The test router only has a root route, so it cannot supply thread params to scoped toasts.
+vi.mock(import("../../hooks/useThreadRouteTarget"), async (original) => ({
+  ...(await original()),
+  useThreadRouteTarget: () => ({
+    kind: "server" as const,
+    threadRef: scopeThreadRef(environmentId, threadId),
+  }),
+}));
+
 function setup() {
   useRightPanelStore.setState(useRightPanelStore.getInitialState());
   state.commandSucceeds = false;

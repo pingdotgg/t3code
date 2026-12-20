@@ -820,7 +820,8 @@ function AnchoredToasts() {
   const visibleToasts = toasts.filter(
     (toast) =>
       shouldRenderThreadScopedToast(toast.data, activeThreadRef) &&
-      toast.positionerProps?.anchor?.ownerDocument === targetDocument,
+      toast.positionerProps?.anchor?.ownerDocument === targetDocument &&
+      !toast.positionerProps.anchor.closest("[data-thread-slot][inert]"),
   );
 
   return (
