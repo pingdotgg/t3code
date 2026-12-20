@@ -104,13 +104,13 @@ export const threadOutboxAtom = Atom.make<ReadonlyArray<QueuedNewChat>>([]).pipe
 );
 
 /** Chats waiting out a retry backoff after a transient failure, or held while a delete is confirmed. */
-type MessageIdSet = Readonly<Partial<Record<MessageId, true>>>;
-const retryingAtom = Atom.make<MessageIdSet>({}).pipe(Atom.keepAlive);
+type MessageIdSet = Readonly<Partial<Record<MessageId, true | number>>>;
+export const retryingAtom = Atom.make<MessageIdSet>({}).pipe(Atom.keepAlive);
 const heldAtom = Atom.make<MessageIdSet>({}).pipe(Atom.keepAlive);
 
-function toggle(atom: typeof retryingAtom, messageId: MessageId, on: boolean) {
+function toggle(atom: typeof retryingAtom, messageId: MessageId, on: boolean | number) {
   const { [messageId]: _current, ...rest } = appAtomRegistry.get(atom);
-  appAtomRegistry.set(atom, on ? { ...rest, [messageId]: true } : rest);
+  appAtomRegistry.set(atom, on === false ? rest : { ...rest, [messageId]: on });
 }
 
 const environmentReadyAtom = Atom.family((environmentId: EnvironmentId) =>
@@ -146,7 +146,7 @@ export const launchingChatsAtom = Atom.make((get) => {
   return get(threadOutboxAtom).filter(
     (chat) =>
       chat.failure === undefined &&
-      retrying[chat.messageId] !== true &&
+      retrying[chat.messageId] === undefined &&
       held[chat.messageId] !== true &&
       get(environmentReadyAtom(chat.environmentId)),
   );
@@ -330,10 +330,10 @@ function finish(chat: QueuedNewChat, attachments: DeliveredChat["attachments"] =
   return settleChats((current) => current.messageId === chat.messageId);
 }
 
-function scheduleRetry(chat: QueuedNewChat) {
+function scheduleRetry(chat: QueuedNewChat, status?: number) {
   const attempt = (attempts.get(chat.messageId) ?? 0) + 1;
   attempts.set(chat.messageId, attempt);
-  toggle(retryingAtom, chat.messageId, true);
+  toggle(retryingAtom, chat.messageId, status ?? true);
   setTimeout(() => toggle(retryingAtom, chat.messageId, false), threadOutboxRetryDelayMs(attempt));
 }
 
@@ -375,7 +375,8 @@ async function deliver(chat: QueuedNewChat) {
     const uploaded = await uploadAttachmentsForSend(chat.environmentId, chat.attachments, signal);
     if (signal.aborted) return;
     if (uploaded._tag === "Failed") {
-      if (uploaded.temporary || !readEnvironmentReady(chat.environmentId)) scheduleRetry(chat);
+      if (uploaded.temporary || !readEnvironmentReady(chat.environmentId))
+        scheduleRetry(chat, typeof uploaded.advice === "number" ? uploaded.advice : undefined);
       else await fail(chat, uploaded.message, uploaded.advice);
       return;
     }

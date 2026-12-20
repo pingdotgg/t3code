@@ -98,6 +98,7 @@ import {
   addPastedTextAttachment,
   addVoiceRecording,
   attachmentSendBlockReason,
+  offlineUploadFailuresAtom,
   type DraftAttachment,
   draftImportsPending,
   pickDraftAttachments,
@@ -1011,6 +1012,10 @@ export const Composer = memo(function Composer(props: {
     uploadStatuses,
     m,
   );
+  const offlineFailures = useAtomValue(offlineUploadFailuresAtom);
+  const attachmentNotice =
+    attachmentBlock ??
+    (connected ? null : attachmentSendBlockReason(environmentId, attachments, offlineFailures, m));
   const reviewCommentCount = useAtomValue(pendingReviewCommentsAtom(props.threadRef), (comments) =>
     props.run === undefined ? 0 : comments.length,
   );
@@ -1803,12 +1808,12 @@ export const Composer = memo(function Composer(props: {
             onDismiss={dictation.cancel}
           />
         )
-      ) : attachmentBlock !== null ? (
+      ) : attachmentNotice !== null ? (
         <Pressable
-          onPress={() => copyText(attachmentBlock)}
+          onPress={() => copyText(attachmentNotice)}
           layout={{ minHeight: 36, justifyContent: "center" }}
         >
-          <ComposerNotice icon="doc.on.doc" text={attachmentBlock} tone="danger" />
+          <ComposerNotice icon="doc.on.doc" text={attachmentNotice} tone="danger" />
         </Pressable>
       ) : error === null ? null : (
         <Text

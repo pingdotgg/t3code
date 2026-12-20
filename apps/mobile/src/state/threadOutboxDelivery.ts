@@ -2,7 +2,7 @@ import { sourceControlClients } from "@t3tools/client-runtime/source-control-cli
 import { trimMessageText } from "@t3tools/shared/model";
 import { changeRequestTermKind } from "../lib/changeRequestTerm";
 import { AttachmentUploadError } from "@t3tools/client-runtime/state/attachment-uploads";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { errorDisplayMessage, type Marked } from "@t3tools/client-runtime/errors";
 import * as Dialog from "../components/ui/Dialog";
 import {
   type EnvironmentProject,
@@ -473,7 +473,7 @@ export const recoverEditedCreationAfterDelivery = Effect.fn("ThreadOutbox.recove
  * cannot take it yet (attachment cap); "deferred" means an editor or newer write owns it.
  */
 export const restoreRejectedQueuedMessage = Effect.fn("ThreadOutbox.restoreRejectedMessage")(
-  function* (queuedMessage: QueuedThreadMessage, message: string, inlineUploadError = false) {
+  function* (queuedMessage: QueuedThreadMessage, message: string, uploadAdvice?: Marked) {
     const draftKey = recoveryDraftKey(queuedMessage);
     const threadKey = scopedThreadKey(queuedMessage.environmentId, queuedMessage.threadId);
     const editing = () => isEditingQueuedMessage(queuedMessage.messageId);
@@ -525,7 +525,7 @@ export const restoreRejectedQueuedMessage = Effect.fn("ThreadOutbox.restoreRejec
         );
       if (!queuedMessage.creation) {
         // The restored attachment already shows live advice through retry and removal.
-        if (inlineUploadError) clearThreadComposerError(threadKey, queuedMessage.messageId);
+        if (uploadAdvice) clearThreadComposerError(threadKey, queuedMessage.messageId);
         else setThreadComposerError(threadKey, message, queuedMessage.messageId);
       }
       stampRecoveryDraftProject(queuedMessage, draftKey);
@@ -585,7 +585,7 @@ export const restoreRejectedQueuedMessage = Effect.fn("ThreadOutbox.restoreRejec
         recordPendingThreadCreationOutcome({
           kind: "failed",
           message: queuedMessage,
-          reason: message,
+          reason: uploadAdvice ?? message,
         });
       }
       return "restored" as const;
@@ -844,9 +844,9 @@ export function createThreadOutboxDelivery(): {
   const restoreQueuedMessage = Effect.fn("ThreadOutbox.restoreQueuedMessage")(function* (
     queuedMessage: QueuedThreadMessage,
     message: string,
-    inlineUploadError = false,
+    uploadAdvice?: Marked,
   ) {
-    const result = yield* restoreRejectedQueuedMessage(queuedMessage, message, inlineUploadError);
+    const result = yield* restoreRejectedQueuedMessage(queuedMessage, message, uploadAdvice);
     if (result === "retry") return yield* retryDelivery;
     if (result !== "blocked" || disposed || blockedRecoveries.has(queuedMessage.messageId)) {
       return;
@@ -969,7 +969,7 @@ export function createThreadOutboxDelivery(): {
         return yield* restoreQueuedMessage(
           queuedMessage,
           errorDisplayMessage(error, m) ?? m(msg("An attachment could not upload.")),
-          isAttachmentUploadError(error) && error.advice !== undefined,
+          isAttachmentUploadError(error) ? error.advice : undefined,
         );
       }
       return yield* retryDelivery;
@@ -1147,6 +1147,7 @@ export function createThreadOutboxDelivery(): {
         return yield* restoreQueuedMessage(
           queuedMessage,
           errorDisplayMessage(error, m) ?? m(msg("An attachment could not upload.")),
+          isAttachmentUploadError(error) ? error.advice : undefined,
         );
       }
       return yield* retryDelivery;

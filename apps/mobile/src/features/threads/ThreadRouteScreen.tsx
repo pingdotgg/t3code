@@ -1449,7 +1449,7 @@ function ThreadRouteContent(
     if (selectedThreadCreation.outcome?.kind === "failed") {
       return {
         kind: "failed",
-        reason: selectedThreadCreation.outcome.reason,
+        reason: m(selectedThreadCreation.outcome.reason),
         onEditTask: handleEditFailedCreation,
       };
     }

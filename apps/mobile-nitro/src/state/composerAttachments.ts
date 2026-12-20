@@ -117,6 +117,9 @@ export function draftImportsPending(key: string): boolean {
 const uploadStatusesAtom = Atom.make<Readonly<Record<string, AttachmentUploadStatus>>>({}).pipe(
   Atom.keepAlive,
 );
+export const offlineUploadFailuresAtom = Atom.make<
+  Readonly<Record<string, AttachmentUploadStatus>>
+>({}).pipe(Atom.keepAlive);
 const uploadStatusAtom = Atom.family((key: string) =>
   Atom.map(uploadStatusesAtom, (statuses) => statuses[key]),
 );
@@ -353,7 +356,18 @@ function createRegistry() {
   };
   appAtomRegistry.subscribe(
     uploadRequestsAtom,
-    (entries) => uploads.sync(entries.filter(held).map((entry) => entry.request)),
+    (entries) => {
+      const previous = appAtomRegistry.get(offlineUploadFailuresAtom);
+      const offline: Record<string, AttachmentUploadStatus> = {};
+      for (const { startable, request } of entries) {
+        if (startable) continue;
+        const key = uploadKey(request.environmentId, request.attachment.id);
+        const status = uploads.status(key) ?? previous[key];
+        if (status?.status === "failed" && status.advice) offline[key] = status;
+      }
+      appAtomRegistry.set(offlineUploadFailuresAtom, offline);
+      uploads.sync(entries.filter(held).map((entry) => entry.request));
+    },
     { immediate: true },
   );
   return uploads;
@@ -364,7 +378,10 @@ function uploads() {
 }
 
 export function retryAttachmentUpload(environmentId: EnvironmentId, attachmentId: string): void {
-  uploads().retry(uploadKey(environmentId, attachmentId));
+  if (
+    appAtomRegistry.get(environmentPresentations.connectionPhaseAtom(environmentId)) === "connected"
+  )
+    uploads().retry(uploadKey(environmentId, attachmentId));
 }
 
 function setLiveDraft(
@@ -450,7 +467,9 @@ export function takeDraftAttachments(
   environmentId: EnvironmentId,
   attachments: ReadonlyArray<DraftAttachment>,
 ): () => void {
-  const releases = attachments.map((attachment) => uploads().hold({ environmentId, attachment }));
+  const releases = attachments
+    .filter(({ id }) => uploads().status(uploadKey(environmentId, id)))
+    .map((attachment) => uploads().hold({ environmentId, attachment }));
   const ids = new Set(attachments.map((attachment) => attachment.id));
   // Keep the saved files until the outbox write succeeds and resetNewChat retires the draft.
   setLiveDraft(
@@ -559,7 +578,9 @@ export async function uploadAttachmentsForSend(
             ? error.cause.status
             : typeof error.advice === "string"
               ? error.advice
-              : undefined,
+              : isConnectionTransientError(error.cause)
+                ? error.cause.httpStatus
+                : undefined,
           // Only a typed transient failure: native file errors carry the filename in their text.
           temporary: isConnectionTransientError(error.cause),
         }),

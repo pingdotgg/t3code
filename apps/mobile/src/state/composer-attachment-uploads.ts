@@ -1,6 +1,7 @@
+import { msg, useMessages } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
 import { AuthOrchestrationOperateScope, type EnvironmentId } from "@t3tools/contracts";
-import type { Marked } from "@t3tools/client-runtime/errors";
+import { resolveMarkedText, type Marked } from "@t3tools/client-runtime/errors";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -23,6 +24,8 @@ import {
   canUploadComposerAttachment,
   type ComposerAttachmentUploadState,
 } from "../lib/composerAttachmentUploadQueue";
+import { scopedThreadKey } from "../lib/scopedEntities";
+import { restoredNewTaskDraftKey } from "./new-task-draft-key";
 import { appAtomRegistry } from "./atom-registry";
 import { assetEnvironment } from "./assets";
 import { environmentServerConfigsAtom } from "./server";
@@ -32,7 +35,7 @@ import {
   modifyThreadOutboxMessage,
   type QueuedThreadMessage,
 } from "./thread-outbox";
-import { editingQueuedMessageIdsAtom } from "./use-thread-outbox";
+import { editingQueuedMessageIdsAtom, retryingQueuedMessageIdsAtom } from "./use-thread-outbox";
 import {
   ComposerDraftPersistenceError,
   type ComposerDraft,
@@ -67,6 +70,24 @@ export function useComposerAttachmentUploadState(
   return useAtomValue(
     uploadStateAtom(environmentId ? composerAttachmentUploadKey(environmentId, attachmentId) : ""),
   );
+}
+
+export function useQueuedUploadRetry(message: QueuedThreadMessage | undefined) {
+  const m = useMessages();
+  const retrying = useAtomValue(
+    retryingQueuedMessageIdsAtom,
+    (ids) => message && ids[message.messageId],
+  );
+  const detail = useAtomValue(composerAttachmentUploadsAtom, (states) => {
+    if (!retrying || !message) return;
+    for (const attachment of message.attachments) {
+      const state = states[composerAttachmentUploadKey(message.environmentId, attachment.id)];
+      if (state?.status === "failed" && state.advice) return state.i18nMessage;
+    }
+  });
+  return detail
+    ? m(msg`The app will keep retrying automatically. ${{ error: resolveMarkedText(detail, m) }}`)
+    : null;
 }
 
 export function retryComposerAttachmentUpload(environmentId: EnvironmentId, attachmentId: string) {
@@ -134,6 +155,7 @@ export function composerAttachmentUploadRequests(input: {
             message.attachments.filter(
               (attachment) => attachment.uploadedAttachmentId === undefined,
             ),
+            `queued:${message.creation ? restoredNewTaskDraftKey(message.messageId) : scopedThreadKey(message.environmentId, message.threadId)}`,
           ),
     ),
   ];
@@ -209,12 +231,15 @@ const composerAttachmentUploadPlanAtom = Atom.make((get) => {
     // Snapshot advice before sync releases the last upload hold. Never hold a transfer offline.
     onOfflineDraft(key, environmentId, attachments) {
       const states = get.once(composerAttachmentUploadsAtom);
-      const failures = new Map<string, Marked>();
+      const failures = offline.get(key) ?? new Map<string, Marked>();
       for (const attachment of attachments) {
         const id = composerAttachmentUploadKey(environmentId, attachment.id);
         const state = states[id];
         if (state && state.status !== "failed") continue;
-        const advice = state?.advice ?? previous?.offline.get(key)?.get(id);
+        const advice =
+          state?.advice ??
+          previous?.offline.get(key)?.get(id) ??
+          previous?.offline.get(`queued:${key}`)?.get(id);
         if (advice) failures.set(id, advice);
       }
       if (failures.size) offline.set(key, failures);

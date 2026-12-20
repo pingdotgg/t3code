@@ -134,7 +134,6 @@ import {
 } from "@t3tools/client-runtime/state/composer-dispatch";
 import {
   getUploadedAttachments,
-  refreshExpiredAttachmentUploads,
   readAttachmentUpload,
   releaseDraftAttachments,
   retryAttachmentUpload,
@@ -1342,11 +1341,18 @@ export function useComposerSend(input: ComposerSendInput) {
       composerAttachmentsSnapshot.length > 0 &&
       (sendCtx?.shownPendingApprovalIds.length ?? 0) > 0
     ) {
-      await refreshExpiredAttachmentUploads({
+      const uploadError = await prepareTurnAttachments({
         environmentId,
-        images: composerAttachmentsSnapshot,
+        attachments: composerAttachmentsSnapshot,
+        usesAttachmentUploads: true,
         draftTarget: composerDraftTarget,
-      });
+      }).then(
+        () => null,
+        (error: unknown) =>
+          isAttachmentSendError(error)
+            ? error
+            : m(msg("Retry or remove failed uploads before sending.")),
+      );
       if (draftChangedDuringPreparation()) {
         sendInFlightRef.current = false;
         setThreadError(
@@ -1360,6 +1366,7 @@ export function useComposerSend(input: ComposerSendInput) {
       }
       const uploadBlockReason =
         readLiveAttachmentCapabilities().fileBlockReason ??
+        uploadError ??
         (getUploadedAttachments({ environmentId, images: composerAttachmentsSnapshot }) === null
           ? m(msg("Retry or remove failed uploads before sending."))
           : null);

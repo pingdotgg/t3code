@@ -1,3 +1,4 @@
+import { useQueuedUploadRetry } from "../../state/composer-attachment-uploads";
 import type { ThreadGroupRow } from "@t3tools/client-runtime/state/thread-groups";
 import { useAtomValue } from "@effect/atom-react";
 import * as Dialog from "../../components/ui/Dialog";
@@ -1097,6 +1098,7 @@ export const ThreadListPendingRow = memo(function ThreadListPendingRow(props: {
   const gt = useGT();
   const m = useMessages();
   const isDraft = pendingTask.kind === "draft";
+  const uploadRetry = useQueuedUploadRetry(isDraft ? undefined : pendingTask.message);
   const deleteLabel = isDraft
     ? gt({ context: "verb, thread action" })`Discard`
     : gt({ context: "verb, thread action" })`Delete`;
@@ -1215,7 +1217,7 @@ export const ThreadListPendingRow = memo(function ThreadListPendingRow(props: {
                 : rowAppearance.tertiaryForegroundClassName,
             )}
           >
-            <T>Sends on reconnect</T>
+            {uploadRetry ?? <T>Sends on reconnect</T>}
           </Text>
         ) : null
       }

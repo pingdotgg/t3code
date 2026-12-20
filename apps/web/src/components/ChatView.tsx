@@ -995,12 +995,21 @@ export default function ChatView(props: ChatViewProps) {
       ? localDraftErrorsByDraftId[draftId]?.message
       : null;
   const uploadError = typeof localError === "object" ? localError : null;
+  // Deleted inline chips keep their upload for undo.
+  const inDraft = useComposerDraftStore((store) => {
+    if (!uploadError) return false;
+    const draft = store.getComposerDraft(composerDraftTarget);
+    return (
+      draft?.files.some(({ id }) => id === uploadError.attachmentId) ||
+      draft?.images.some(({ id }) => id === uploadError.attachmentId)
+    );
+  });
   const failedUpload = useAttachmentUploadStore((state) => {
     const upload = uploadError && state.uploadsByImageId[uploadError.attachmentId];
     return upload?.status === "failed" && upload.environmentId === environmentId ? upload : null;
   });
   let localMessage = typeof localError === "string" ? localError : null;
-  if (uploadError && failedUpload) {
+  if (inDraft && uploadError && failedUpload) {
     const reason = attachmentUploadFailureText(failedUpload, messages);
     localMessage = sanitizeThreadErrorMessage([messages(uploadError.label), reason].join(" "));
   }

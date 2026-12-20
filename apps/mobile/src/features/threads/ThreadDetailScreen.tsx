@@ -1,3 +1,5 @@
+import { useQueuedUploadRetry } from "../../state/composer-attachment-uploads";
+import { Notice } from "../../components/ui/Notice";
 import { ChildThreadApprovals } from "./ChildThreadApprovals";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { FORK_UNAVAILABLE } from "@t3tools/client-runtime/state/composer-dispatch";
@@ -645,6 +647,7 @@ function ThreadDetailBody(
     environmentId: props.environmentId,
     threadId: props.selectedThread.id,
   });
+  const uploadRetry = useQueuedUploadRetry(props.queuedMessages[0]);
   const composerError = messages(
     useAtomValue(threadComposerErrorsAtom)[selectedThreadKey]?.message ?? null,
   );
@@ -2112,6 +2115,11 @@ function ThreadDetailBody(
                         }
                         policy={props.serverConfig?.managedPolicy}
                       />
+                    ) : null}
+                    {uploadRetry ? (
+                      <View className="px-4 pb-3">
+                        <Notice floating message={uploadRetry} />
+                      </View>
                     ) : null}
                     {composerError !== null ? (
                       <Animated.View

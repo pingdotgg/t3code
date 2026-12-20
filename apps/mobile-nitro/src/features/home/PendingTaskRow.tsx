@@ -14,6 +14,7 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { clearReviewComments } from "../../state/reviewComments.ts";
 import {
   queuedUploadAdvice,
+  retryingAtom,
   holdQueuedChat,
   removeQueuedChat,
   retryQueuedChat,
@@ -74,7 +75,7 @@ async function confirmDelete(task: PendingTask): Promise<boolean> {
   }
 }
 
-async function openTask(task: PendingTask, environmentLabel: string | null) {
+async function openTask(task: PendingTask, label: string | null, retry: string | null) {
   if ("draft" in task) {
     appAtomRegistry.set(newChatDraftAtom, task.draft);
     openNewChatWithDraft();
@@ -95,9 +96,10 @@ async function openTask(task: PendingTask, environmentLabel: string | null) {
   }
   const index = await showAlert(
     task.title,
-    environmentLabel === null
-      ? mNow(msg("Sends when its environment reconnects."))
-      : mNow(msg`Sends when ${{ environment: environmentLabel }} reconnects.`),
+    retry ??
+      (label === null
+        ? mNow(msg("Sends when its environment reconnects."))
+        : mNow(msg`Sends when ${{ environment: label }} reconnects.`)),
     [
       { title: mNow(msg("OK")), style: "cancel" },
       {
@@ -170,6 +172,15 @@ export function PendingTaskRow(props: {
     }),
   );
   const isDraft = "draft" in task;
+  const retryStatus = useAtomValue(retryingAtom, (ids) =>
+    isDraft ? undefined : ids[task.messageId],
+  );
+  const retryMessage =
+    typeof retryStatus === "number"
+      ? m(
+          msg`The app will keep retrying automatically. ${{ error: [m(msg("Attachment")), `(HTTP ${retryStatus})`].join(" ") }}`,
+        )
+      : null;
   const failed = !isDraft && task.failure !== undefined;
   const deleteLabel = isDraft
     ? m(msg({ context: "verb, thread action" })`Discard`)
@@ -189,7 +200,7 @@ export function PendingTaskRow(props: {
   const titleInset = project === null ? 0 : PROJECT_ICON_SIZE + 8;
   const row = (
     <Pressable
-      onPress={() => void openTask(task, props.environmentLabel)}
+      onPress={() => void openTask(task, props.environmentLabel, retryMessage)}
       style={sidebarPane ? rowStyles.sidebarBg : rowStyles.screenBg}
     >
       <View
@@ -245,10 +256,12 @@ export function PendingTaskRow(props: {
         <Text
           fontSize={13}
           color={failed ? theme.danger : tone.tertiary}
-          numberOfLines={failed ? 2 : 1}
+          numberOfLines={failed || retryMessage ? 2 : 1}
           layout={{ marginTop: 4, marginLeft: titleInset }}
         >
-          {isDraft ? m(msg("Draft")) : (task.failure ?? m(msg("Sends on reconnect")))}
+          {isDraft
+            ? m(msg("Draft"))
+            : (task.failure ?? retryMessage ?? m(msg("Sends on reconnect")))}
         </Text>
         {task.branch !== null || props.environmentLabel !== null ? (
           <View
