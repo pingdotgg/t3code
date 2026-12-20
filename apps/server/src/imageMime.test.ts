@@ -8,6 +8,17 @@ describe("imageMime", () => {
       mimeType: "image/png",
       base64: "SGVsbG8=",
     });
+    expect(parseBase64DataUrl("data:image/png;base64,SGVsbG8=")).toEqual({
+      mimeType: "image/png",
+      base64: "SGVsbG8=",
+    });
+  });
+
+  it("rejects empty or parameter-only media types", () => {
+    expect(parseBase64DataUrl("data:;charset=utf-8;base64,SGVsbG8=")).toBeNull();
+    expect(parseBase64DataUrl("data:;base64,SGVsbG8=")).toBeNull();
+    expect(parseBase64DataUrl("data: ;charset=utf-8;base64,SGVsbG8=")).toBeNull();
+    expect(parseBase64DataUrl("data:charset=utf-8;base64,SGVsbG8=")).toBeNull();
   });
 
   it("accepts base64 with one or two trailing padding characters", () => {
