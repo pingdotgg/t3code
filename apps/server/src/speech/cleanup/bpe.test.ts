@@ -1,6 +1,7 @@
 import { expect, it } from "vite-plus/test";
 
 import { loadBpe } from "./bpe.ts";
+import { formatWithContext } from "./itn.ts";
 
 const byteVocab = () => {
   const vocab: Record<string, number> = {};
@@ -68,4 +69,40 @@ it("rejects tokenizers the cleanup model was not trained with", () => {
     { added_tokens: [{ id: 900, content: "[CLS]" }] },
   ];
   for (const overrides of bad) expect(() => loadBpe(tokenizer(overrides))).toThrow();
+});
+
+const formatUrl = (tokens: ReadonlyArray<string>) =>
+  formatWithContext("url", tokens, undefined, undefined);
+
+it("formats dictated bare URLs with query or fragment suffixes", () => {
+  expect(formatUrl(["example", "dot", "com", "hash", "pricing"])).toBe("example.com#pricing");
+  expect(formatUrl(["Example", "dot", "COM", "hash", "Pricing"])).toBe("example.com#Pricing");
+  expect(
+    formatUrl(["docs", "dot", "github", "dot", "com", "question", "tab", "equals", "Settings"]),
+  ).toBe("docs.github.com?tab=Settings");
+  expect(
+    formatUrl([
+      "example",
+      "dot",
+      "com",
+      "question",
+      "a",
+      "equals",
+      "1",
+      "ampersand",
+      "b",
+      "equals",
+      "2",
+    ]),
+  ).toBe("example.com?a=1&b=2");
+  expect(formatUrl(["example", "dot", "com", "slash", "docs", "hash", "install"])).toBe(
+    "example.com/docs#install",
+  );
+});
+
+it("keeps non-URL phrases with query or fragment words unformatted", () => {
+  expect(formatUrl(["foo", "hash", "bar"])).toBeUndefined();
+  expect(formatUrl(["foo", "dot", "unknown", "hash", "bar"])).toBeUndefined();
+  expect(formatUrl(["foo.com", "hash", "bar"])).toBeUndefined();
+  expect(formatUrl(["example", "dot", "com", "colon", "8080"])).toBeUndefined();
 });

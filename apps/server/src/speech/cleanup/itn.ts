@@ -514,7 +514,7 @@ function url(tokens: ReadonlyArray<string>): string | undefined {
   if (words.length === 0) return undefined;
   const joined = symbolJoin(words);
   const scheme = ["http://", "https://", "www."].some((prefix) => joined.startsWith(prefix));
-  const host = joined.split("/")[0] ?? "";
+  const host = joined.split(/[/?#]/)[0] ?? "";
   const tld = HOST_TLD.exec(host)?.[1];
   const bare =
     tld !== undefined && WEB_TLDS.has(tld) && (joined.includes("/") || words.includes("dot"));
