@@ -28,6 +28,7 @@ import { codexAppServerEnvironment, probeCodexCliVersion } from "../provider/Cod
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 import {
   normalizeCliError,
+  resolveTerminalRedraws,
   toJsonSchemaObject,
 } from "@t3tools/provider-core/server/textGenerationUtils";
 import {
@@ -426,8 +427,8 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
       );
 
       if (exitCode !== 0) {
-        const stderrDetail = stderr.trim();
-        const stdoutDetail = stdout.trim();
+        const stderrDetail = resolveTerminalRedraws(stderr).trim();
+        const stdoutDetail = resolveTerminalRedraws(stdout).trim();
         const detail = stderrDetail.length > 0 ? stderrDetail : stdoutDetail;
         return yield* new TextGenerationError({
           operation,

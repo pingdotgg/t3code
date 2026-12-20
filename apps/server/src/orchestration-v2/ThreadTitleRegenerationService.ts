@@ -70,8 +70,7 @@ function failureMessage(cause: Cause.Cause<unknown>): string {
   const error = Cause.squash(cause);
   const output = isTextGenerationError(error) ? error.detail.trimEnd() : "";
   if (output.length === 0) return "Title generation failed.";
-  const line = output.slice(output.lastIndexOf("\n") + 1);
-  const detail = line.slice(line.lastIndexOf("\r") + 1).trimStart();
+  const detail = output.slice(output.lastIndexOf("\n") + 1).trimStart();
   if (detail.length <= MAX_FAILURE_MESSAGE_LENGTH) return detail;
   const keep = MAX_FAILURE_MESSAGE_LENGTH - 1;
   const last = detail.charCodeAt(keep - 1);

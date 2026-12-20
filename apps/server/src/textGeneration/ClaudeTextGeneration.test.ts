@@ -382,7 +382,7 @@ it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
   );
 
   it.effect("reports the stdout error over a stderr notice when the Claude CLI fails", () => {
-    const apiError = "API Error: 400 Model blocked by guardrail: 4 endpoints excluded";
+    const apiError = "API Error: 400 Model blocked by guardrail\rRequest ID: abc123";
     const wrapperNotice = "Using the OpenRouter credential from the global credential file.";
     return withFakeClaudeEnv(
       {
@@ -407,4 +407,29 @@ it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
         }),
     );
   });
+
+  it.effect("reports the last progress redraw on stderr when the Claude CLI fails", () =>
+    withFakeClaudeEnv(
+      {
+        output: "",
+        stderr: "Starting\r\nWorking... 1s\rWorking... 2s\rmodel unavailable\r\n",
+        exitCode: 1,
+      },
+      (textGeneration) =>
+        Effect.gen(function* () {
+          const error = yield* Effect.flip(
+            textGeneration.generateThreadTitle({
+              cwd: process.cwd(),
+              message: "Name this thread",
+              modelSelection: {
+                instanceId: ProviderInstanceId.make("claudeAgent"),
+                model: SYNTHETIC_CLAUDE_STANDARD_MODEL,
+              },
+            }),
+          );
+
+          expect(error.detail).toBe("Claude CLI command failed: Starting\nmodel unavailable");
+        }),
+    ),
+  );
 });

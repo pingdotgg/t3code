@@ -27,6 +27,17 @@ export function limitSection(value: string, maxChars: number): string {
   return `${truncated}\n\n[truncated]`;
 }
 
+// CLIs redraw progress in place with bare carriage returns; keep what a terminal would show.
+export function resolveTerminalRedraws(output: string): string {
+  return output
+    .split(/\r*\n/)
+    .map((line) => {
+      const visible = line.replace(/\r+$/, "");
+      return visible.slice(visible.lastIndexOf("\r") + 1);
+    })
+    .join("\n");
+}
+
 function sliceWholeGraphemes(value: string, maxUnits: number): string {
   let result = "";
   for (const { segment } of graphemeSegmenter().segment(value)) {

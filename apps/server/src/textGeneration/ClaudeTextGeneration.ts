@@ -16,6 +16,7 @@ import { deepMerge } from "@t3tools/shared/Struct";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 import {
   normalizeCliError,
+  resolveTerminalRedraws,
   toJsonSchemaObject,
 } from "@t3tools/provider-core/server/textGenerationUtils";
 import {
@@ -432,11 +433,11 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
       ),
       Effect.flatMap(({ stdout, stderr, exitCode }) => {
         if (exitCode === 0) return Effect.succeed(stdout);
-        const stderrDetail = stderr.trim();
+        const stderrDetail = resolveTerminalRedraws(stderr).trim();
         const stdoutDetail = stdout.trim();
         const detail =
           claudeErrorResult(stdoutDetail) ??
-          (stderrDetail.length > 0 ? stderrDetail : stdoutDetail);
+          (stderrDetail.length > 0 ? stderrDetail : resolveTerminalRedraws(stdoutDetail).trim());
         return Effect.fail(
           new TextGenerationError({
             operation,
