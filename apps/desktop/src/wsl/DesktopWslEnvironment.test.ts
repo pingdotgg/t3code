@@ -259,6 +259,38 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
 
     expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
   });
+
+  it("removes the install locks of pruned and long-gone caches", () => {
+    const result = runShell(
+      [
+        "set -eu",
+        "work=$(mktemp -d)",
+        'home="$work/home"',
+        'runtime_parent="$home/.t3/wsl-runtime"',
+        'mkdir -p "$runtime_parent"',
+        'make_ready() { mkdir -p "$runtime_parent/$1"; printf ready > "$runtime_parent/$1/.t3code-wsl-runtime-ready"; : > "$runtime_parent/.$1.install.lock"; }',
+        "make_ready sha256-current",
+        "make_ready sha256-previous",
+        "make_ready sha256-old",
+        'touch -d "1 minute ago" "$runtime_parent/sha256-previous"',
+        'touch -d "3 minutes ago" "$runtime_parent/sha256-old"',
+        ': > "$runtime_parent/.sha256-gone.install.lock"',
+        'touch -d "1 day ago" "$runtime_parent/.sha256-gone.install.lock"',
+        `HOME="$home"`,
+        "export HOME",
+        buildWslRuntimePruneScript("sha256-current", null),
+        'test ! -e "$runtime_parent/sha256-old"',
+        'leftover=""',
+        'for lock in "$runtime_parent/.sha256-old.install.lock" "$runtime_parent/.sha256-gone.install.lock"; do',
+        '  [ ! -e "$lock" ] || leftover="$leftover ${lock##*/}"',
+        "done",
+        'rm -rf "$work"',
+        '[ -z "$leftover" ] || { echo "orphaned install locks left:$leftover"; exit 1; }',
+      ].join("\n"),
+    );
+
+    expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
+  });
 });
 
 // Path.layer joins with POSIX separators here, so the test windir is a POSIX path.
