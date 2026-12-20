@@ -8,7 +8,6 @@ import {
   type PullRequestDetailView,
   type PullRequestRef,
   type PullRequestReviewThread,
-  type PullRequestState,
   type RepositoryIdentity,
   type ThreadPullRequestLink,
 } from "@t3tools/contracts";
@@ -32,7 +31,6 @@ import {
   resolveThreadPanelPullRequestAction,
   buildPullRequestCommentContext,
   buildFixFindingHandoff,
-  canDeletePullRequestBranch,
   buildFixFindingsHandoff,
   groupPullRequestTimelineConversations,
   filterPullRequestConversationItems,
@@ -1693,16 +1691,22 @@ describe("a second handoff into the same composer", () => {
 });
 
 describe("how the branch stands against its base", () => {
-  const detail = (overrides: Record<string, unknown> = {}) =>
-    ({
-      state: "open",
-      mergeability: "mergeable",
-      baseComparison: "behind",
-      behindBy: 12,
-      capabilities: { updateMethods: ["merge", "rebase"] },
-      viewerPermissions: { updateMethods: ["merge", "rebase"] },
-      ...overrides,
-    }) as Parameters<typeof resolveBaseFreshness>[0];
+  type Detail = Parameters<typeof resolveBaseFreshness>[0];
+  const detail = (overrides: Partial<Detail> = {}): Detail => ({
+    state: "open",
+    isDraft: false,
+    mergeability: "mergeable",
+    baseComparison: "behind",
+    behindBy: 12,
+    capabilities: {
+      actions: ["update-branch"],
+      mergeMethods: ["squash"],
+      updateMethods: ["merge", "rebase"],
+    },
+    mergeCapabilities: { merge: false, squash: true, rebase: false },
+    viewerPermissions: { actions: ["update-branch"], updateMethods: ["merge", "rebase"] },
+    ...overrides,
+  });
 
   it("says nothing where the host could not compare, rather than claiming it is current", () => {
     expect(resolveBaseFreshness(detail({ baseComparison: "unknown" }))).toBeNull();
@@ -1711,7 +1715,9 @@ describe("how the branch stands against its base", () => {
 
   it("narrows to what this reader may actually take", () => {
     expect(
-      resolveBaseFreshness(detail({ viewerPermissions: { updateMethods: ["merge"] } }))?.methods,
+      resolveBaseFreshness(
+        detail({ viewerPermissions: { actions: ["update-branch"], updateMethods: ["merge"] } }),
+      )?.methods,
     ).toEqual(["merge"]);
   });
 });
@@ -1887,27 +1893,6 @@ describe("pull request panel context beside a thread", () => {
       ).toEqual(legacy(3));
       expect(threadPullRequestPanelTarget({ projectId: "proj-a", pullRequests: [] })).toBeNull();
     });
-  });
-});
-
-describe("when the source branch can be deleted", () => {
-  const branchDetail = (
-    state: PullRequestState,
-    overrides: { deleteBranch?: boolean; allowed?: boolean } = {},
-  ) => ({
-    state,
-    capabilities: {
-      deleteBranch: overrides.deleteBranch ?? true,
-      actions: ["delete-branch" as const],
-    },
-    viewerPermissions: {
-      actions: overrides.allowed === false ? [] : (["delete-branch"] as const),
-    },
-  });
-
-  it("needs both the host capability and the viewer's permission", () => {
-    expect(canDeletePullRequestBranch(branchDetail("merged", { deleteBranch: false }))).toBe(false);
-    expect(canDeletePullRequestBranch(branchDetail("merged", { allowed: false }))).toBe(false);
   });
 });
 
