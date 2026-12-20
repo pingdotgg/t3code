@@ -96,12 +96,19 @@ function clockTime(beforeLead: string, lead: string, word: string, ahead: Readon
   const follows = trail === "" ? norm(next) : "";
   if (isAmountWord(follows) || AMOUNT_FOLLOWERS.includes(follows)) return undefined;
   const timed = meridiem !== "" || MERIDIEMS.includes(follows) || follows === "o'clock";
+  const bareLead = norm(lead);
+  const anchored =
+    trail === "" &&
+    timeAnchor(next, ahead[1] ?? "") &&
+    !NON_TIME_LEADS.includes(bareLead) &&
+    !VERSION_LEADS.includes(bareLead) &&
+    !AMOUNT_LEADS.includes(bareLead);
   if (
     !timed &&
-    (!TIME_LEADS.includes(norm(lead)) ||
+    (!(TIME_LEADS.includes(bareLead) || anchored) ||
       AMOUNT_LEADS.includes(norm(beforeLead)) ||
       VERSION_LEADS.includes(norm(beforeLead)) ||
-      (RANGE_WORDS.includes(norm(lead)) && DOTTED.test(norm(beforeLead))) ||
+      (!anchored && RANGE_WORDS.includes(bareLead) && DOTTED.test(norm(beforeLead))) ||
       (trail === "" && versionOrAmountRange(ahead)))
   )
     return undefined;
