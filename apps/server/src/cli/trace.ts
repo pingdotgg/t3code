@@ -1,4 +1,4 @@
-import { PositiveInt } from "@t3tools/contracts";
+import { NonBlankString, PositiveInt } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
 import * as Console from "effect/Console";
@@ -21,7 +21,9 @@ const decodeTraceSpanLine = Schema.decodeUnknownOption(
     Schema.Struct({
       name: Schema.String,
       durationMs: Schema.Finite,
-      endTimeUnixNano: Schema.Union([Schema.BigIntFromString, Schema.FiniteFromString]),
+      endTimeUnixNano: NonBlankString.pipe(
+        Schema.decodeTo(Schema.Union([Schema.BigIntFromString, Schema.FiniteFromString])),
+      ),
       exit: Schema.optional(Schema.Struct({ _tag: Schema.String })),
       // OTLP errors use code 2; interrupts carry effect.fiber.interrupted, or code 1 with Interrupted before Effect 4.0.2.
       status: Schema.optional(

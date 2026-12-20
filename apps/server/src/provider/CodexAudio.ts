@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 
-import { mp3FrameAt } from "../speech/synthesisTimings.ts";
+import { mp3Duration, mp3FrameAt } from "../speech/synthesisTimings.ts";
 
 // Codex chooses the audio MIME type from the saved path, even for files with no declared type.
 export const codexAudioExtensions = new Set([".wav", ".mp3", ".m4a", ".ogg", ".webm"]);
@@ -113,6 +113,83 @@ function isAudioWebm(bytes: Buffer) {
   return false;
 }
 
+// Codex budgets a turn's audio as 24 kHz PCM16 after decoding, not as bytes on disk.
+export const codexDecodedAudioBudget = 64 * 1024 * 1024;
+const mp3ChunkBytes = 64 * 1024;
+
+function mp3AudioStart(bytes: Uint8Array) {
+  if (bytes.length < 10 || bytes[0] !== 0x49 || bytes[1] !== 0x44 || bytes[2] !== 0x33) return 0;
+  // ID3 artwork can be much larger than the first audio frame.
+  const tagSize = (bytes[6]! << 21) | (bytes[7]! << 14) | (bytes[8]! << 7) | bytes[9]!;
+  const footerSize = bytes[3] === 4 && (bytes[5]! & 0x10) !== 0 ? 10 : 0;
+  return 10 + tagSize + footerSize;
+}
+
+function decodedPcm16Bytes(seconds: number) {
+  // Subtract a tiny epsilon so accumulated float rounding across thousands of MP3 frames does
+  // not bump an exact sample count up by one sample.
+  return Math.ceil(seconds * 24_000 - 1e-3) * 2;
+}
+
+const mp3DecodedAudioBytes = Effect.fn("CodexAudio.mp3DecodedAudioBytes")(function* (
+  file: FileSystem.File,
+  size: number,
+) {
+  const duration = mp3Duration();
+  for (let at = 0; at < size;) {
+    const chunk = yield* file.readAlloc(Math.min(mp3ChunkBytes, size - at), {
+      position: BigInt(at),
+    });
+    if (Option.isNone(chunk) || chunk.value.length === 0) break;
+    if (at === 0) {
+      const start = mp3AudioStart(chunk.value);
+      if (start >= size) return size;
+      if (start >= chunk.value.length) {
+        at = start;
+        continue;
+      }
+      duration.push(chunk.value.subarray(start));
+    } else {
+      duration.push(chunk.value);
+    }
+    at += chunk.value.length;
+    if (duration.seconds > 0) {
+      const decoded = decodedPcm16Bytes(duration.seconds);
+      if (decoded > codexDecodedAudioBudget) return decoded;
+    }
+  }
+  return duration.seconds > 0 ? decodedPcm16Bytes(duration.seconds) : size;
+});
+
+// Estimates a WAV or MP3's decoded 24 kHz PCM16 size. Other formats count their size on
+// disk, which underestimates compressed audio.
+export const codexDecodedAudioBytes = Effect.fn("CodexAudio.codexDecodedAudioBytes")(function* (
+  file: FileSystem.File,
+  extension: string,
+  size: number,
+) {
+  if (extension === ".mp3") return yield* mp3DecodedAudioBytes(file, size);
+  if (extension !== ".wav") return size;
+  let byteRate = 0;
+  for (let at = 12, chunks = 0; at + 8 <= size && chunks < 64; chunks++) {
+    const header = yield* file.readAlloc(24, { position: BigInt(at) });
+    if (Option.isNone(header) || header.value.length < 8) return size;
+    const bytes = Buffer.from(header.value);
+    const id = bytes.toString("latin1", 0, 4);
+    const length = bytes.readUInt32LE(4);
+    if (id === "fmt " && bytes.length >= 20) byteRate = bytes.readUInt32LE(16);
+    if (id === "data") {
+      if (byteRate === 0) return size;
+      // Streaming encoders can leave the data length unknown.
+      const data = length === 0 || at + 8 + length > size ? size - at - 8 : length;
+      return Math.ceil((data * 24_000) / byteRate) * 2;
+    }
+    // RIFF pads odd-sized chunks to an even length.
+    at += 8 + length + (length % 2);
+  }
+  return size;
+});
+
 export const isCodexAudio = Effect.fn("CodexAudio.isCodexAudio")(function* (
   file: FileSystem.File,
   extension: string,
@@ -126,11 +203,8 @@ export const isCodexAudio = Effect.fn("CodexAudio.isCodexAudio")(function* (
     case ".wav":
       return hasWavHeader(bytes, size);
     case ".mp3": {
-      if (bytes.toString("latin1", 0, 3) !== "ID3") return mp3FrameAt(bytes, 0)?.offset === 0;
-      // ID3 artwork can be much larger than the first audio frame.
-      const tagSize = (bytes[6]! << 21) | (bytes[7]! << 14) | (bytes[8]! << 7) | bytes[9]!;
-      const footerSize = bytes[3] === 4 && (bytes[5]! & 0x10) !== 0 ? 10 : 0;
-      const start = 10 + tagSize + footerSize;
+      const start = mp3AudioStart(bytes);
+      if (start === 0) return mp3FrameAt(bytes, 0)?.offset === 0;
       if (start >= size) return false;
       const frame = yield* file.readAlloc(2048, { position: BigInt(start) });
       return Option.isSome(frame) && mp3FrameAt(frame.value, 0)?.offset === 0;
