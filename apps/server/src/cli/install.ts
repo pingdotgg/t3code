@@ -202,7 +202,6 @@ export const installCli = Effect.fn("cli.install.install")(function* () {
       for (const name of windows ? ["t3.cmd", "t3.exe"] : ["t3"]) {
         const candidate = path.join(dir, name);
         if (!(yield* resolveCommandPath(candidate, { env: environment }))) continue;
-        if (windows) return candidate;
         const resolved = yield* fs.realPath(candidate).pipe(Effect.orElseSucceed(() => candidate));
         if (normalize(resolved) !== normalize(recorded)) return candidate;
         if (absolute) return null;
