@@ -1230,7 +1230,16 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                 (entry) =>
                   entry.environmentKey === environmentKey && !entry.directories.has(directory),
               ) ?? { environmentKey, directories: new Set<string>(), connect });
-        if (server && directory) server.directories.add(directory);
+        let usedDirectory = false;
+        if (server && directory) {
+          yield* Effect.acquireRelease(
+            Effect.sync(() => server.directories.add(directory)),
+            (directories) =>
+              Effect.sync(() => {
+                if (!usedDirectory) directories.delete(directory);
+              }),
+          );
+        }
         const connection = server ? yield* RcMap.get(servers, server) : yield* connect;
         const broken = brokenVersionDetail({
           name: "OpenCode",
@@ -1246,15 +1255,16 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
         }
         const client = yield* runtime.createOpenCodeSdkClient({
           baseUrl: connection.url,
-          directory: cwd,
+          directory: directory ?? cwd,
           ...(connection.serverPassword !== undefined
             ? { serverPassword: connection.serverPassword }
             : {}),
         });
 
-        if (server && directory) {
-          // A sibling can keep the process alive. Never reuse a directory if its
-          // old tools and credentials could still be registered.
+        if (server) {
+          usedDirectory = true;
+          // OpenCode acknowledges disposal before teardown finishes. Keep the
+          // directory reserved for the lifetime of this process.
           yield* Scope.addFinalizer(
             scope,
             OpenCodeRuntime.runOpenCodeSdk("instance.dispose", (signal) =>
@@ -1262,11 +1272,6 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
             ).pipe(
               Effect.interruptible,
               Effect.timeout("2 seconds"),
-              Effect.tap(({ data }) =>
-                Effect.sync(() => {
-                  if (data === true) server.directories.delete(directory);
-                }),
-              ),
               Effect.ignore({ log: true }),
               Effect.when(RcMap.has(servers, server)),
             ),
