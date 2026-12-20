@@ -569,11 +569,12 @@ export const make = Effect.gen(function* () {
           });
         }
       }
-      const retryableItems =
+      const { turnItems: retryableItems, runs: cancelledRuns } =
         retryableRuns.length === 0
-          ? []
-          : (yield* projections
-              .getThreadRecords(projection.thread.id, ["turnItems"], {
+          ? { turnItems: [], runs: [] }
+          : yield* projections
+              .getThreadRecords(projection.thread.id, ["turnItems", "runs"], {
+                runStatuses: ["cancelled"],
                 turnItemTypes: ["user_message"],
                 turnItemRunIds: retryableRuns.map((run) => run.id),
               })
@@ -586,7 +587,7 @@ export const make = Effect.gen(function* () {
                       cause,
                     }),
                 ),
-              )).turnItems;
+              );
       for (const item of retryableItems) {
         if (item.type !== "user_message" || !retryableMessageIds.has(item.messageId)) continue;
         events.push({
@@ -607,7 +608,15 @@ export const make = Effect.gen(function* () {
       }
       runs = runs.filter((run) => !keptRuns.some((kept) => kept.id === run.id));
       const heldRuns = [
-        ...retryableRuns,
+        ...retryableRuns.map((run) => {
+          // Starting a recovered user prompt drops its continuation link. If setup was cut
+          // short, the cancelled run still owns the same original message id.
+          const source = cancelledRuns.findLast(
+            (candidate) =>
+              candidate.userMessageId === run.userMessageId && candidate.startedAt !== null,
+          );
+          return source === undefined ? run : { ...run, restartContinuationOfRunId: source.id };
+        }),
         ...queuedRunsInDeliveryOrder({ runs: queuedRuns, messages: queuedMessages }),
       ];
       for (const [index, run] of heldRuns.entries()) {

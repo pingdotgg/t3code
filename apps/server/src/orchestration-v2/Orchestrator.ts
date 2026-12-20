@@ -2914,7 +2914,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         options?.queuedRunId === undefined
           ? nextQueuedRun(projection)
           : projection.runs.find(
-              (run) => run.id === options.queuedRunId && run.status === "queued",
+              (run) =>
+                run.id === options.queuedRunId && run.status === "queued" && run.queueHeld !== true,
             );
       while (
         storedQueuedRun !== undefined &&
@@ -3981,6 +3982,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         .filter((message) => message.createdBy !== "user" || message.scheduledTaskId !== undefined)
         .map((message) => message.id),
     );
+    if (
+      held.some(
+        (run) => run.restartContinuationOfRunId !== undefined && !unattended.has(run.userMessageId),
+      )
+    )
+      return;
     const now = yield* DateTime.now;
     const released = held.filter((run) => unattended.has(run.userMessageId));
     if (released.length === 0) return;
@@ -9400,10 +9407,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.createdBy === "user" &&
       (command.creationSource === "web" || command.creationSource === "mobile") &&
       command.scheduledTaskId === undefined;
-    const heldRunsToRelease =
+    const heldRuns =
       sentByUserFromClient && startsOrQueuesRun && !worktreeSetupUnresolved
         ? projection.runs.filter((run) => run.status === "queued" && run.queueHeld === true)
         : [];
+    // A fresh question does not authorize replaying an unconfirmed prompt or skipping past it.
+    const heldRunsToRelease = heldRuns.some(
+      (run) =>
+        run.restartContinuationOfRunId !== undefined &&
+        userMessages.some((msg) => msg.id === run.userMessageId && msg.createdBy === "user"),
+    )
+      ? []
+      : heldRuns;
     const releasedAt = yield* DateTime.now;
     for (const held of heldRunsToRelease) {
       yield* emit(
@@ -19029,6 +19044,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   (run) => run.id !== selectedRun.id && !isAutomaticCompletionRun(projection, run),
                 ),
               ];
+        // Sending a different item now leaves the recovered prompt and its followers held.
+        const keepHeld =
+          selectedRun !== undefined &&
+          queued.some(
+            (run) =>
+              run !== selectedRun &&
+              run.queueHeld === true &&
+              run.restartContinuationOfRunId !== undefined &&
+              messages.some((msg) => msg.id === run.userMessageId && msg.createdBy === "user"),
+          );
         for (const run of queued) {
           const position = messageOrder.indexOf(run);
           yield* emit(
@@ -19042,7 +19067,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             occurredAt: now,
             payload: {
               ...run,
-              queueHeld: false,
+              queueHeld: keepHeld && run !== selectedRun && run.queueHeld === true,
               ...(position === -1 ? {} : { queuePosition: position + 1 }),
             },
           });
